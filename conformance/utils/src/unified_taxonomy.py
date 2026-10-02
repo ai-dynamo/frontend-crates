@@ -421,6 +421,9 @@ UNIFIED_TAX = {
     "gpt_oss_invalid_json_quote_prefix_then_final": ("gpt_oss", "75"),
     "gpt_oss_quoted_call_header_then_visible_prose": ("gpt_oss", "76"),
 
+    "deepseek_v41_quoted_calls_block_in_string": ("deepseek_v41", "quoted_calls_block_in_string"),
+    "deepseek_v41_quoted_mixed_dialect_block_in_string": ("deepseek_v41", "quoted_mixed_dialect_block_in_string"),
+    "deepseek_v41_quoted_parameter_close_in_string": ("deepseek_v41", "quoted_parameter_close_in_string"),
 
     # Group 40 — Prefilled reasoning, happy
     "prefilled_reasoning_with_tool": (40, "1"), "prefilled_reasoning_with_guided_json": (40, "2"),
@@ -677,6 +680,7 @@ GROUP_DESCRIPTION_PREFIXES = {
     "mistral": ("mistral_",),
     "solar": ("solar_open2_",),
     "deepseek": ("deepseek_v41_",),
+    "deepseek_v41": ("deepseek_v41_",),
     "muse": ("muse_",),
     "dsml": ("dsml_",),
     "gpt_oss": ("gpt_oss_",),

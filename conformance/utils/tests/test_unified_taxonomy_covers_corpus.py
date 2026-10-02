@@ -2779,7 +2779,50 @@ def _assert_ergo_admitted_events(case):
     return output
 
 
+_QUOTED_DSML_VALUES = {name: content for name, _, content in G._DSV41_QUOTED_STRINGS}
+
+
+def _mask_quoted_dsml_value(scenario: str, case: dict) -> dict:
+    """Mask the authored value of a quoted-DSML case on input and golden.
+
+    Those values quote DSML markup byte-identical to structure, which is the
+    ambiguity the cases exist to test; a marker-level projection cannot read
+    them. Every other scenario is returned unchanged.
+    """
+    quoted = _QUOTED_DSML_VALUES.get(scenario)
+    if quoted is None:
+        return case
+    masked = json.loads(json.dumps(case))
+    assert masked["input"].count(quoted) == 1, (scenario, "authored quoted value")
+    masked["input"] = masked["input"].replace(quoted, "QUOTED_DSML_VALUE")
+    replaced = 0
+    for event in masked["golden"]:
+        for key, value in event.get("arguments", {}).items():
+            if value == quoted:
+                event["arguments"][key] = "QUOTED_DSML_VALUE"
+                replaced += 1
+    assert replaced == 1, (scenario, "authored quoted value in golden")
+    return masked
+
+
+@pytest.mark.parametrize("scenario", sorted(_QUOTED_DSML_VALUES))
+@pytest.mark.parametrize("mutation", ["later_argument", "quoted_value", "golden_value"])
+def test_quoted_dsml_mask_still_rejects_a_changed_call(scenario: str, mutation: str) -> None:
+    case = build_cases("deepseek_v41")[f"UNIFIED.{scenario}.deepseek_v41"]
+    _assert_input_carries_events("deepseek_v41", scenario, case)
+    case = json.loads(json.dumps(case))
+    if mutation == "later_argument":
+        case["input"] = case["input"].replace(">doc<", ">other<")
+    elif mutation == "quoted_value":
+        case["input"] = case["input"].replace("app/main.py", "other.py").replace("close tag", "end tag")
+    else:
+        case["golden"][0]["arguments"]["content"] += " "
+    with pytest.raises(AssertionError):
+        _assert_input_carries_events("deepseek_v41", scenario, case)
+
+
 def _assert_input_carries_events(family: str, scenario: str, case: dict) -> None:
+    case = _mask_quoted_dsml_value(scenario, case)
     if family == "ergo":
         actual = _assert_ergo_admitted_events(case)
         expected = json.loads(json.dumps(case["golden"]), parse_float=Decimal)
