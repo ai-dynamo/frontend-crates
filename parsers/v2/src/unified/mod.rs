@@ -57,6 +57,7 @@ pub mod glm47;
 mod guided_cursor;
 pub mod harmony;
 pub mod hermes;
+pub mod hy_v4;
 pub mod kimi_k2;
 pub mod kimi_k3;
 pub mod minimax_m3;
@@ -366,6 +367,7 @@ unified_registry! {
     "kimi_k3" | "kimi-k3"   => kimi_k3::kimi_k3_unified,
     "mistral_4" => mistral::mistral_unified,
     "gpt_oss" | "harmony"   => harmony::gpt_oss_unified,
+    "hy_v4"                => hy_v4::hy_v4_unified,
 }
 
 #[cfg(test)]
