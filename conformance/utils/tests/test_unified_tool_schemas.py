@@ -129,7 +129,7 @@ def _assert_golden_schemas(cases, tools):
                     continue
                 if case_id.startswith("UNIFIED.malformed_json_then_two_valid_calls.") and event["name"] == "bad":
                     family = G.unified_grammar_family(case_id.rsplit(".", 1)[1])
-                    assert family in {"kimi_k2", "mistral_4", "qwen3", "glm47", "deepseek_v4", "muse_glimmer", "muse_spark", "gpt_oss", "beam", "minimax_m3", "hermes", "deepseek_v3_2", "minimax_m2", "nemotron_nano", "qwen3_coder"}
+                    assert family in {"kimi_k2", "mistral_4", "qwen3", "glm47", "hy_v4", "deepseek_v4", "muse_glimmer", "muse_spark", "gpt_oss", "beam", "minimax_m3", "hermes", "deepseek_v3_2", "minimax_m2", "nemotron_nano", "qwen3_coder"}
                     assert event["arguments"] == ({} if family in {"kimi_k2", "mistral_4"} else {"value": '{"x":"unfinished'})
                     continue
                 if case_id.startswith("UNIFIED.mistral_name_before_marker.") and event["name"] == "":
