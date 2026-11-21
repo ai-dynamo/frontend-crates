@@ -519,6 +519,8 @@ Native Kimi progress cases `kimi-9` through `kimi-14` use `write_file(count: int
 
 `kimi-short_reasoning_close_split_before_gt` (`kimi-33`) delivers the `kimi-31` input split after `<|close|>think` (`chunk_sizes: [18, 1, 29]`), so the parser must wait for `>` to distinguish the compact close from the separator form. GOLDEN is Reasoning `plan` followed by Text `answer`.
 
+`kimi-abandoned_argument_then_retry` (`kimi-34`) starts in Reasoning, emits visible response text, abandons a partial typed string at a response close, and then completes a retry in a fresh tools section. GOLDEN keeps the visible text and only the retry call. This XTML sequence applies to Kimi K3.
+
 - **`kimi-typed_argument_values`** through **`kimi-guided_native_wrapper`** cover Kimi K3 XTML typed arguments, raw JSON blocks, spacing variants, message termination, reasoning closure, recovery, and guided wrappers.
 
 ### Mistral-specific
