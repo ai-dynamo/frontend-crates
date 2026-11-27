@@ -25,6 +25,9 @@ pub struct TikTokenTokenizer {
     bpe: CoreBPE,
     special_token_ids: HashSet<u32>,
     special_tokens: Vec<String>,
+    /// Built with [`KIMI_PATTERN`]: ordinary segments follow
+    /// [`crate::cache::OrdinaryChunking::KimiReference`].
+    kimi_pattern: bool,
 }
 
 pub(crate) fn sorted_special_token_strings(special_tokens: &FxHashMap<String, u32>) -> Vec<String> {
@@ -57,6 +60,7 @@ impl TikTokenTokenizer {
             bpe,
             special_token_ids,
             special_tokens: special_token_strings,
+            kimi_pattern: pattern == KIMI_PATTERN,
         })
     }
 
@@ -84,6 +88,7 @@ impl TikTokenTokenizer {
             bpe,
             special_token_ids: skip_ids,
             special_tokens: special_token_strings,
+            kimi_pattern: pattern == KIMI_PATTERN,
         })
     }
 
@@ -225,6 +230,13 @@ impl Decoder for TikTokenTokenizer {
 impl Tokenizer for TikTokenTokenizer {
     fn validate_prefix_cache(&self) -> Result<()> {
         Ok(())
+    }
+
+    // `encode_segments` encodes ordinary text as `for_each_reference_piece` pieces passed
+    // to `encode_ordinary`, which is the rule's definition for the Kimi pattern.
+    fn ordinary_segment_chunking(&self) -> Option<crate::cache::OrdinaryChunking> {
+        self.kimi_pattern
+            .then_some(crate::cache::OrdinaryChunking::KimiReference)
     }
 
     // `tiktoken_rs::CoreBPE`'s `encoder` field is `pub(crate)`, so this
@@ -1045,6 +1057,36 @@ mod tests {
         // Chunks of 400k characters, even without long runs.
         let chunked: String = "ab ".repeat(136_667).chars().take(410_000).collect();
         assert_eq!(piece_chars(&chunked), vec![400_000, 10_000]);
+    }
+
+    #[test]
+    fn test_chunk_cut_state_matches_reference_pieces() {
+        // The chunk cache tracks the reference cuts incrementally; it must cut where
+        // `for_each_reference_piece` does, wherever the text is split into chunks.
+        let alphabet = ["a", " ", "\n", "\u{1c}", "é", "\u{2028}", "中", "x y"];
+        let mut seed = 0x2545_F491_4F6C_DD1Du64;
+        for case in 0..40 {
+            let mut text = String::new();
+            while text.chars().count() < 30_000 + case * 11_000 {
+                seed ^= seed << 13;
+                seed ^= seed >> 7;
+                seed ^= seed << 17;
+                let pick = (seed % 64) as usize;
+                if pick == 0 {
+                    text.push_str(&"b".repeat(24_990 + (seed >> 40) as usize % 30));
+                } else if pick == 1 {
+                    text.push_str(&" ".repeat(24_990 + (seed >> 40) as usize % 30));
+                } else {
+                    text.push_str(alphabet[pick % alphabet.len()]);
+                }
+            }
+            let mut expected = Vec::new();
+            for_each_reference_piece(&text, |piece| expected.push(piece.len()));
+            let mut state = crate::cache::chunked::ReferenceCutState::default();
+            let mut actual = Vec::new();
+            state.split(&text, |piece| actual.push(piece.len()));
+            assert_eq!(actual, expected, "case {case}");
+        }
     }
 
     #[test]
