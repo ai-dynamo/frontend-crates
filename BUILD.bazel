@@ -28,12 +28,40 @@ workspace_crate(
     crate_name = "dynamo_parsers_v2",
     deps = [":parsers_structural-tag"],
     rustc_flags = ["-Copt-level=2"],
-    feature_tests = {"gemma4_native_recovery": ["test-utils"]},
     test_binaries = {"stamp_stream_token_ids_cli": ["stamp_stream_token_ids"]},
     test_compile_data = {
         "glm47_schema_conformance": [":glm47_schema_matrix"],
         "vendor_parser_example": ["parsers/v2/CUSTOM_PARSERS.md"],
     },
+)
+
+# Feature builds that the Cargo job runs with --features.
+workspace_crate(
+    path = "parsers/v2",
+    crate_name = "dynamo_parsers_v2",
+    suffix = "_test_utils",
+    crate_features = ["test-utils"],
+    deps = [":parsers_structural-tag"],
+    rustc_flags = ["-Copt-level=2"],
+    tests = ["gemma4_native_recovery"],
+    unit_test = False,
+    doc_test = False,
+)
+
+# The ignored structural-tag contracts compare against XGrammar in a Python worker.
+workspace_crate(
+    path = "parsers/v2",
+    crate_name = "dynamo_parsers_v2",
+    suffix = "_xgrammar",
+    tests = ["structural_tag_xgrammar"],
+    unit_test = False,
+    doc_test = False,
+    test_args = ["--ignored"],
+    test_data = [
+        "parsers/v2/tests/check_structural_tag_xgrammar.py",
+        "//ci/bazel:grammar_python",
+    ],
+    test_env = {"CONFORMANCE_GRAMMAR_PYTHON": "$(rootpath //ci/bazel:grammar_python)"},
 )
 
 workspace_crate(

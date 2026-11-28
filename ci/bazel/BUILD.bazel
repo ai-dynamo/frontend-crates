@@ -1,7 +1,22 @@
 # Bazel package for the workspace Rust macro and CI helpers.
+load(":python.bzl", "python_env")
 load(":rust.bzl", "toolchain_tool")
 
-exports_files(["tool_test.sh"])
+exports_files([
+    "requirements.txt",
+    "tool_test.sh",
+])
+
+# `python3` for the structural-tag grammar worker (XGrammar).
+python_env(
+    name = "grammar_python",
+    visibility = ["//visibility:public"],
+    packages = [
+        "@pypi//apache_tvm_ffi:extracted_whl_files",
+        "@pypi//typing_extensions:extracted_whl_files",
+        "@pypi//xgrammar:extracted_whl_files",
+    ],
+)
 
 toolchain_tool(name = "cargo", tool = "cargo", visibility = ["//visibility:public"])
 

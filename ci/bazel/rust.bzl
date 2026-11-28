@@ -14,17 +14,27 @@ def workspace_crate(
         test_binaries = {},
         rustc_flags = [],
         unit_size = "medium",
-        feature_tests = {}):
-    """Build one Cargo package at `path` as `//:<path with _>` plus its binaries and tests.
+        suffix = "",
+        crate_features = [],
+        tests = None,
+        unit_test = True,
+        doc_test = True,
+        test_args = [],
+        test_env = {},
+        test_data = []):
+    """Build one Cargo package at `path` as `//:<path with _><suffix>` plus its tests.
 
     Binaries and tests follow Cargo auto-discovery: `src/bin/*.rs` and `tests/*.rs`.
-    `feature_tests` maps an integration test to Cargo features; each entry adds
-    `<name>_<test>_features`, built against a library compiled with those features.
+    A call with `suffix` builds a variant: only the listed `tests` (None means
+    all), run with `test_args`, `test_env`, and `test_data`. A variant with
+    `crate_features` compiles its own library; otherwise it reuses the default one.
+    Binaries belong to the default variant only.
 
     All packages share the root BUILD file, so `path` replaces the Bazel package
     for source globs, Cargo dependency lookup, and CARGO_MANIFEST_DIR.
     """
-    name = path.replace("/", "_")
+    base = path.replace("/", "_")
+    name = base + suffix
     env_files = [":" + name + "_cargo_env"]
     environment = {"CARGO_MANIFEST_DIR": path}
     manifests = [path + "/Cargo.toml", "Cargo.toml"]
@@ -44,61 +54,15 @@ def workspace_crate(
     fixtures = native.glob([path + "/tests/fixtures/**", path + "/tests/data/**"], allow_empty = True)
     support = native.glob([path + "/tests/support/**", path + "/tests/common/**"], allow_empty = True)
 
-    (rust_binary if main_only else rust_library)(
-        name = name,
-        crate_name = crate_name,
-        crate_root = path + ("/src/main.rs" if main_only else "/src/lib.rs"),
-        srcs = native.glob([path + "/src/**/*.rs"], exclude = [path + "/src/bin/**"]),
-        edition = "2024",
-        rustc_flags = rustc_flags,
-        aliases = crate_aliases(),
-        deps = normal,
-        proc_macro_deps = macros,
-        rustc_env = environment,
-        rustc_env_files = env_files,
-        compile_data = manifests,
-    )
-    rust_test(
-        name = name + "_unit_test",
-        size = unit_size,
-        crate = ":" + name,
-        rustc_flags = rustc_flags,
-        deps = test_deps,
-        proc_macro_deps = test_macros,
-        aliases = test_aliases,
-        compile_data = manifests + fixtures + support,
-        data = fixtures,
-        rustc_env = environment,
-        rustc_env_files = env_files,
-    )
-    for source in native.glob([path + "/src/bin/*.rs"], allow_empty = True):
-        binary = source.removeprefix(path + "/src/bin/").removesuffix(".rs")
-        rust_binary(
-            name = binary,
-            crate_root = source,
-            srcs = [source],
-            edition = "2024",
-            deps = [":" + name] + normal,
-            proc_macro_deps = macros,
-            aliases = crate_aliases(),
-            rustc_env = environment,
-            rustc_env_files = env_files,
-        )
-    if not main_only:
-        rust_doc_test(
-            name = name + "_doc_test",
-            crate = ":" + name,
-            deps = test_deps,
-            proc_macro_deps = test_macros,
-        )
-    for features in {tuple(f): None for f in feature_tests.values()}:
-        rust_library(
-            name = _variant(name, features),
+    library = ":" + (name if crate_features or not suffix else base)
+    if library == ":" + name:
+        _library(main_only)(
+            name = name,
             crate_name = crate_name,
-            crate_root = path + "/src/lib.rs",
+            crate_root = path + ("/src/main.rs" if main_only else "/src/lib.rs"),
             srcs = native.glob([path + "/src/**/*.rs"], exclude = [path + "/src/bin/**"]),
             edition = "2024",
-            crate_features = list(features),
+            crate_features = crate_features,
             rustc_flags = rustc_flags,
             aliases = crate_aliases(),
             deps = normal,
@@ -107,32 +71,67 @@ def workspace_crate(
             rustc_env_files = env_files,
             compile_data = manifests,
         )
-    for source in native.glob([path + "/tests/*.rs"], allow_empty = True):
-        test = source.removeprefix(path + "/tests/").removesuffix(".rs")
-        children = test_binaries.get(test, [])
-        variants = [("", ":" + name, [])]
-        if test in feature_tests:
-            features = tuple(feature_tests[test])
-            variants.append(("_features", ":" + _variant(name, features), list(features)))
-        for suffix, library, features in variants:
-            rust_test(
-                name = name + "_" + test + suffix,
-                crate_name = test,
+    if unit_test:
+        rust_test(
+            name = name + "_unit_test",
+            size = unit_size,
+            crate = library,
+            crate_features = crate_features,
+            rustc_flags = rustc_flags,
+            deps = test_deps,
+            proc_macro_deps = test_macros,
+            aliases = test_aliases,
+            compile_data = manifests + fixtures + support,
+            data = fixtures,
+            rustc_env = environment,
+            rustc_env_files = env_files,
+        )
+    if not suffix:
+        for source in native.glob([path + "/src/bin/*.rs"], allow_empty = True):
+            binary = source.removeprefix(path + "/src/bin/").removesuffix(".rs")
+            rust_binary(
+                name = binary,
                 crate_root = source,
-                srcs = [source] + native.glob([path + "/tests/common/**/*.rs", path + "/tests/support/**/*.rs"], allow_empty = True),
+                srcs = [source],
                 edition = "2024",
-                crate_features = features,
-                deps = [library] + normal + test_deps,
-                proc_macro_deps = macros + test_macros,
-                aliases = test_aliases,
-                compile_data = manifests + fixtures + support + test_compile_data.get(test, []),
-                data = fixtures + [":" + child for child in children],
-                rustc_env = environment | {"CARGO_BIN_EXE_" + child: "$(rootpath :" + child + ")" for child in children},
+                deps = [":" + name] + normal,
+                proc_macro_deps = macros,
+                aliases = crate_aliases(),
+                rustc_env = environment,
                 rustc_env_files = env_files,
             )
+    if doc_test and not main_only:
+        rust_doc_test(
+            name = name + "_doc_test",
+            crate = library,
+            deps = test_deps,
+            proc_macro_deps = test_macros,
+        )
+    for source in native.glob([path + "/tests/*.rs"], allow_empty = True):
+        test = source.removeprefix(path + "/tests/").removesuffix(".rs")
+        if tests != None and test not in tests:
+            continue
+        children = test_binaries.get(test, [])
+        rust_test(
+            name = name + "_" + test,
+            crate_name = test,
+            crate_root = source,
+            srcs = [source] + native.glob([path + "/tests/common/**/*.rs", path + "/tests/support/**/*.rs"], allow_empty = True),
+            edition = "2024",
+            crate_features = crate_features,
+            deps = [library] + normal + test_deps,
+            proc_macro_deps = macros + test_macros,
+            aliases = test_aliases,
+            compile_data = manifests + fixtures + support + test_compile_data.get(test, []),
+            data = fixtures + test_data + [":" + child for child in children],
+            args = test_args,
+            env = test_env,
+            rustc_env = environment | {"CARGO_BIN_EXE_" + child: "$(rootpath :" + child + ")" for child in children},
+            rustc_env_files = env_files,
+        )
 
-def _variant(name, features):
-    return name + "_" + "_".join([f.replace("-", "_") for f in features])
+def _library(main_only):
+    return rust_binary if main_only else rust_library
 
 def _toolchain_tool_impl(ctx):
     toolchain = ctx.toolchains["@rules_rust//rust:toolchain_type"]

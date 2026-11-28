@@ -2,6 +2,7 @@ module(name = "frontend_crates")
 
 bazel_dep(name = "rules_rust", version = "0.75.0")
 bazel_dep(name = "platforms", version = "1.1.0")
+bazel_dep(name = "rules_python", version = "1.7.0")
 bazel_dep(name = "rules_shell", version = "0.6.1")
 
 rust = use_extension("@rules_rust//rust:extensions.bzl", "rust")
@@ -36,6 +37,18 @@ crate.from_cargo(
     supported_platform_triples = ["x86_64-unknown-linux-gnu"],
 )
 use_repo(crate, "crates")
+
+# Python for tests that start a Python worker, with hash-pinned wheels.
+python = use_extension("@rules_python//python/extensions:python.bzl", "python")
+python.toolchain(python_version = "3.12")
+
+pip = use_extension("@rules_python//python/extensions:pip.bzl", "pip")
+pip.parse(
+    hub_name = "pypi",
+    python_version = "3.12",
+    requirements_lock = "//ci/bazel:requirements.txt",
+)
+use_repo(pip, "pypi")
 
 # Cargo hygiene tools, pinned to their published release checksums.
 http_archive = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
