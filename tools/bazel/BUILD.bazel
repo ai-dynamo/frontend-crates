@@ -7,12 +7,14 @@ exports_files([
     "tool_test.sh",
 ])
 
-# `python3` for the structural-tag grammar worker (XGrammar).
+# `python3` for tests and build steps that run repository Python: PyYAML for
+# the conformance tooling and XGrammar for the structural-tag worker.
 python_env(
-    name = "grammar_python",
+    name = "test_python",
     visibility = ["//visibility:public"],
     packages = [
         "@pypi//apache_tvm_ffi:extracted_whl_files",
+        "@pypi//pyyaml:extracted_whl_files",
         "@pypi//typing_extensions:extracted_whl_files",
         "@pypi//xgrammar:extracted_whl_files",
     ],
