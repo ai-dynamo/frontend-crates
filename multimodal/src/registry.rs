@@ -704,6 +704,8 @@ fn resolve_kimi_k3(config: &Value, pre: &Value) -> Result<KimiK3Spec> {
 /// checkpoint ships only the nested transformers v5 file (GLM-5.3-Flash).
 /// `nemotron_h_omni` also needs `tokenizer.json`, reads both processor files
 /// when both exist, and resolves to the HF processor's sizing.
+/// `muse_spark` reads only `config.json` and `tokenizer.json`, as SGLang's
+/// Muse processor does.
 /// A Qwen3-VL, Qwen3.5 or `qwen4_exp` directory also resolves
 /// [`QwenVlSpec::video`] from the `video_processor` entry of
 /// `processor_config.json` or, without one, `video_preprocessor_config.json`;
@@ -727,6 +729,9 @@ pub fn spec_from_model_dir(dir: &std::path::Path) -> Result<ProcessorSpec> {
         let pre = read_optional_json(dir, "processor_config.json")?
             .ok_or_else(|| MmError::invalid_input("cannot read processor_config.json"))?;
         return resolve_pixtral(&params, parsed.as_ref(), &pre).map(ProcessorSpec::Pixtral);
+    }
+    if let Some(config) = (parsed.as_ref()).filter(|config| config["model_type"] == "muse_spark") {
+        return resolve_muse_spark(config, &read("tokenizer.json")?).map(ProcessorSpec::MuseSpark);
     }
     let config = read("config.json")?;
     let pre = match std::fs::read_to_string(dir.join("preprocessor_config.json")) {
@@ -762,17 +767,6 @@ pub fn spec_from_model_dir(dir: &std::path::Path) -> Result<ProcessorSpec> {
         let tokenizer = read("tokenizer.json")?;
         return resolve_nemotron_vl(&config, &pre, nested.as_deref(), &tokenizer)
             .map(ProcessorSpec::NemotronVl);
-    }
-    if parsed
-        .as_ref()
-        .is_some_and(|config| config["model_type"] == "muse_spark")
-    {
-        let pre = serde_json::from_str(&pre).map_err(|error| {
-            MmError::invalid_input_with_source("invalid processor_config.json", error)
-        })?;
-        let tokenizer = read("tokenizer.json")?;
-        return resolve_muse_spark(parsed.as_ref().unwrap(), &pre, &tokenizer)
-            .map(ProcessorSpec::MuseSpark);
     }
     let mut spec = spec_from_hf_configs(&config, &pre)?;
     if let ProcessorSpec::QwenVl(qwen) = &mut spec
@@ -1267,36 +1261,11 @@ fn resolve_nemotron_vl_video(
     .filter(|video| video.validate().is_ok())
 }
 
-/// `MuseGlimmerImageProcessor` knobs, which SGLang's Muse processor never
-/// reads. Each must hold the value that processor applies, so that HF and
-/// SGLang agree: Lanczos (PIL 1), the 1/255 rescale, 1 to 4096 tokens, and
-/// mean and std 0.5.
-const MUSE_SPARK_PINNED: &[(&str, Predicate)] = &[
-    ("image_processor_type", |v| {
-        v.as_str() == Some("MuseGlimmerImageProcessor")
-    }),
-    ("do_resize", |v| v.as_bool() == Some(true)),
-    ("do_rescale", |v| v.as_bool() == Some(true)),
-    ("do_normalize", |v| v.as_bool() == Some(true)),
-    ("do_convert_rgb", |v| {
-        v.is_null() || v.as_bool() == Some(true)
-    }),
-    ("resample", |v| v.as_u64() == Some(1)),
-    ("rescale_factor", |v| v.as_f64() == Some(1.0 / 255.0)),
-    ("min_image_tokens", |v| v.as_u64() == Some(1)),
-    ("max_image_tokens", |v| v.as_u64() == Some(4096)),
-    ("image_mean", |v| {
-        serde_json::from_value::<[f32; 3]>(v.clone()).is_ok_and(|mean| mean == [0.5; 3])
-    }),
-    ("image_std", |v| {
-        serde_json::from_value::<[f32; 3]>(v.clone()).is_ok_and(|std| std == [0.5; 3])
-    }),
-];
-
-/// The ids come from `tokenizer.json` and the cell from `vision_config`, as
-/// SGLang reads them; the bounds and normalization are SGLang's, which
-/// [`MUSE_SPARK_PINNED`] checks against `processor_config.json`.
-fn resolve_muse_spark(config: &Value, pre: &Value, tokenizer_json: &str) -> Result<MuseSparkSpec> {
+/// What SGLang's Muse processor reads for images: the ids from
+/// `tokenizer.json`, the cell from `config.json` `vision_config`, and its own
+/// `PreprocessConfig` bounds and normalization. It reads no image processor
+/// file, so neither does this.
+fn resolve_muse_spark(config: &Value, tokenizer_json: &str) -> Result<MuseSparkSpec> {
     #[derive(serde::Deserialize)]
     struct AddedToken {
         id: i32,
@@ -1322,12 +1291,6 @@ fn resolve_muse_spark(config: &Value, pre: &Value, tokenizer_json: &str) -> Resu
                 MmError::invalid_input(format!("muse_spark: tokenizer.json lacks {content}"))
             })
     };
-    let image_token_id = token("<|patch|>")?;
-    if (config.get("image_token_id")).is_some_and(|id| id.as_i64() != Some(image_token_id.into())) {
-        return Err(MmError::invalid_input(
-            "muse_spark: config.json image_token_id is not the <|patch|> id of tokenizer.json",
-        ));
-    }
     let vision: Vision =
         serde_json::from_value(config["vision_config"].clone()).map_err(|error| {
             MmError::invalid_input_with_source(
@@ -1335,31 +1298,8 @@ fn resolve_muse_spark(config: &Value, pre: &Value, tokenizer_json: &str) -> Resu
                 error,
             )
         })?;
-
-    // The flat `preprocessor_config.json`, or the `image_processor` object that
-    // `processor_config.json` nests.
-    let knobs = (pre.get("image_processor").unwrap_or(pre).as_object()).ok_or_else(|| {
-        MmError::invalid_input("muse_spark: the image processor config is not an object")
-    })?;
-    for (knob, value) in knobs {
-        let honored = match knob.as_str() {
-            "patch_size" => value.as_u64() == Some(vision.patch_size.into()),
-            "merge_size" => value.as_u64() == Some(vision.merge_size.into()),
-            // A video knob; an image is one frame.
-            "temporal_patch_size" => true,
-            knob => match MUSE_SPARK_PINNED.iter().find(|(name, _)| *name == knob) {
-                Some((_, honored)) => honored(value),
-                None => value.is_null(),
-            },
-        };
-        if !honored {
-            return Err(MmError::unsupported(format!(
-                "muse_spark: image_processor knob {knob} = {value} differs from what SGLang applies"
-            )));
-        }
-    }
     Ok(MuseSparkSpec {
-        image_token_id,
+        image_token_id: token("<|patch|>")?,
         image_start_token_id: token("<|image_start|>")?,
         image_end_token_id: token("<|image_end|>")?,
         patch_size: vision.patch_size,

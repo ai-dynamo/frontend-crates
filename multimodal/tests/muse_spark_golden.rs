@@ -148,7 +148,8 @@ fn grids_match_find_resize_target_over_a_size_sweep() {
     assert!(rows.len() > 2000, "{}", rows.len());
 }
 
-/// The checkpoint's files, with `tokenizer.json` cut to its added tokens.
+/// The checkpoint's files, with `tokenizer.json` cut to its added tokens. A
+/// file whose value an edit sets to null is not written.
 fn checkpoint_dir(name: &str, edit: impl FnOnce(&mut Value)) -> std::path::PathBuf {
     let mut checkpoint = fixture("cases.json")["checkpoint"].clone();
     edit(&mut checkpoint);
@@ -165,74 +166,61 @@ fn checkpoint_dir(name: &str, edit: impl FnOnce(&mut Value)) -> std::path::PathB
             json!({"added_tokens": checkpoint["added_tokens"]}),
         ),
     ];
-    for (file, value) in files {
+    for (file, value) in files.into_iter().filter(|(_, value)| !value.is_null()) {
         std::fs::write(dir.join(file), value.to_string()).unwrap();
     }
     dir
 }
 
-/// The nested `processor_config.json` the checkpoint ships, and a flat
-/// `preprocessor_config.json` beside it, which the resolver reads first.
+fn resolve(name: &str, edit: fn(&mut Value)) -> dynamo_multimodal::Result<ProcessorSpec> {
+    let dir = checkpoint_dir(name, edit);
+    let resolved = spec_from_model_dir(&dir);
+    std::fs::remove_dir_all(&dir).unwrap();
+    resolved
+}
+
+/// SGLang reads `vision_config` and the tokenizer's ids, not the image
+/// processor file, so a checkpoint without one, or with other knobs in it,
+/// resolves to the same spec.
 #[test]
 fn checkpoint_resolves_to_the_recorded_spec() {
     let recorded: MuseSparkSpec =
         serde_json::from_value(fixture("cases.json")["spec"].clone()).unwrap();
-    for flat in [false, true] {
-        // SGLang's minimum, written out, resolves like an absent one.
-        let dir = checkpoint_dir(&format!("spec-{flat}"), |c| {
-            c["processor_config"]["image_processor"]["min_image_tokens"] = json!(1)
-        });
-        if flat {
-            let knobs = &fixture("cases.json")["checkpoint"]["processor_config"]["image_processor"];
-            std::fs::write(dir.join("preprocessor_config.json"), knobs.to_string()).unwrap();
-        }
-        let resolved = spec_from_model_dir(&dir);
-        std::fs::remove_dir_all(&dir).unwrap();
-        let ProcessorSpec::MuseSpark(spec) = resolved.unwrap() else {
-            panic!("expected a Muse Spark spec");
+    for (name, edit) in [
+        ("shipped", (|_| {}) as fn(&mut Value)),
+        ("knobs", |c| {
+            c["processor_config"]["image_processor"]["max_image_tokens"] = json!(2048)
+        }),
+        ("no-file", |c| c["processor_config"] = Value::Null),
+    ] {
+        let Ok(ProcessorSpec::MuseSpark(spec)) = resolve(name, edit) else {
+            panic!("{name}: expected a Muse Spark spec");
         };
-        assert_eq!(spec, recorded, "flat: {flat}");
+        assert_eq!(spec, recorded, "{name}");
     }
 }
 
-/// A knob SGLang ignores must hold the value SGLang applies, and the
-/// `<|patch|>` id must be the config's `image_token_id`.
+/// SGLang cannot serve the checkpoint without these either.
 #[test]
-fn checkpoint_drift_is_refused() {
-    let refused = |name: &str, edit: fn(&mut Value)| {
-        let dir = checkpoint_dir(name, edit);
-        let resolved = spec_from_model_dir(&dir);
-        std::fs::remove_dir_all(&dir).unwrap();
-        resolved.err().unwrap()
-    };
+fn checkpoint_without_its_ids_or_cell_is_refused() {
     for (name, edit) in [
         (
-            "max",
+            "token",
             (|c: &mut Value| {
-                c["processor_config"]["image_processor"]["max_image_tokens"] = json!(2048)
+                (c["added_tokens"].as_array_mut().unwrap())
+                    .retain(|token| token["content"] != "<|image_start|>")
             }) as fn(&mut Value),
         ),
-        ("resample", |c| {
-            c["processor_config"]["image_processor"]["resample"] = json!(3)
-        }),
-        ("mean", |c| {
-            c["processor_config"]["image_processor"]["image_mean"] = json!([0.48, 0.45, 0.4])
-        }),
-        ("patch", |c| {
-            c["processor_config"]["image_processor"]["patch_size"] = json!(16)
-        }),
-        ("unknown", |c| {
-            c["processor_config"]["image_processor"]["min_pixels"] = json!(3136)
-        }),
-        ("min", |c| {
-            c["processor_config"]["image_processor"]["min_image_tokens"] = json!(2)
+        ("cell", |c| {
+            c["config"]["vision_config"]
+                .as_object_mut()
+                .unwrap()
+                .remove("merge_size");
         }),
     ] {
         assert!(
-            matches!(refused(name, edit), MmError::Unsupported { .. }),
+            matches!(resolve(name, edit), Err(MmError::InvalidInput { .. })),
             "{name}"
         );
     }
-    let error = refused("token", |c| c["config"]["image_token_id"] = json!(200091));
-    assert!(matches!(error, MmError::InvalidInput { .. }), "{error}");
 }

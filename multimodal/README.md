@@ -1013,18 +1013,25 @@ token minimum and with another fallback, so SGLang is the reference.
   `<|image_end|>`; the `<|patch|>` run takes the embeddings. Positions are
   1-D. `num_media_tokens` is the span, `rows * cols + 2`.
 
-`spec_from_model_dir` reads the ids from `tokenizer.json`, the cell from
-`config.json` `vision_config`, and takes SGLang's bounds and normalization
-(1 to 4096 tokens, mean and std 0.5). SGLang reads none of the
-`processor_config.json` image knobs, so each must hold the value SGLang
-applies; another value, or an unknown knob, is refused.
+`spec_from_model_dir` reads what SGLang reads: the ids from `tokenizer.json`
+and the cell from `config.json` `vision_config`. The bounds and
+normalization are SGLang's (1 to 4096 tokens, mean and std 0.5). SGLang reads
+no image processor file for Muse, so neither does the resolver.
 `spec_from_hf_configs` refuses `muse_spark`: the two files lack the
 `<|image_start|>` and `<|image_end|>` ids.
 
-Not implemented: video and audio; a prompt that already holds an expanded
-`<|image_start|>` span (SGLang keeps it, this crate refuses it); samples
-deeper than 8 bits (PIL clips them; `InvalidInput` here); and SGLang's
-optional GPU resize.
+Not implemented, each an `InvalidInput` where SGLang serves the request:
+
+- Video and audio.
+- A prompt that already holds an expanded `<|image_start|>` span. SGLang
+  keeps the span.
+- SGLang's text placeholder `<image>` in a raw prompt. SGLang expands it;
+  the chat template never writes it (it escapes `<image>` in user text).
+- Samples deeper than 8 bits. PIL clips them.
+
+SGLang's optional GPU resize gives other pixel values. Pillow 12.1 and 13
+order the two Lanczos passes differently from Pillow 12.2 and 12.3, which
+this crate mirrors, so pixels differ for some sizes.
 
 `tests/muse_spark_golden.rs` replays `tests/fixtures/muse_spark/cases.json`
 (16 requests: corpus images in each format, below the token minimum, above
