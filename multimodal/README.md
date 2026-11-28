@@ -1031,7 +1031,10 @@ Not implemented, each an `InvalidInput` where SGLang serves the request:
 
 SGLang's optional GPU resize gives other pixel values. Pillow 12.1 and 13
 order the two Lanczos passes differently from Pillow 12.2 and 12.3, which
-this crate mirrors, so pixels differ for some sizes.
+this crate mirrors, so pixels differ for some sizes. SGLang's default image
+backend resizes with its own Rust copy of Lanczos when that extension loads;
+like Pillow 12.1, it always runs the width pass first, so an image taller than
+100 times its width that shrinks gets other pixels.
 
 `tests/muse_spark_golden.rs` replays `tests/fixtures/muse_spark/cases.json`
 (16 requests: corpus images in each format, below the token minimum, above
