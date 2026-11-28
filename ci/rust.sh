@@ -57,8 +57,11 @@ if [[ "$mode" == full ]]; then
   exit 0
 fi
 
-run 'Unused dependencies' cargo machete
-run 'Dependency policy' cargo deny --all-features check bans licenses
+# Bazel (ci/bazel/ci.sh) owns machete, deny, clippy and rustfmt for its crates,
+# doctests, the XGrammar contracts, and every test it can run hermetically. This
+# script keeps what Bazel can't: native video libs, PyO3, non-default features,
+# git provenance, and the capture receipts. Formatting stays here because it
+# also covers files outside Bazel targets and takes seconds.
 run 'Formatting' cargo fmt --all -- --check
 export CONFORMANCE_GOLDEN_ROOT="$runtime/unified-golden"
 run 'Authored oracle preparation' python3 conformance/utils/src/gen_unified_golden.py --output "$CONFORMANCE_GOLDEN_ROOT"
@@ -67,25 +70,25 @@ if [[ -z "${CONFORMANCE_GRAMMAR_PYTHON:-}" ]]; then
   run 'Grammar dependencies' "$runtime/structural-tag-venv/bin/pip" install --no-deps -r conformance/utils/structural-tag-requirements.in
   export CONFORMANCE_GRAMMAR_PYTHON="$runtime/structural-tag-venv/bin/python"
 fi
-run 'Structural-tag contracts' cargo test --locked -p dynamo-parsers-v2 --test structural_tag_xgrammar -- --ignored --nocapture
 
-run 'Workspace test build' cargo test --workspace --all-targets --locked --no-run
+# These read git provenance or write the capture receipts the publication checks.
+conformance_tests=(-p dynamo-conformance-fixtures-v2 --test unified_render --test capture_cross_version --test unified_parity)
+run 'Conformance test build' cargo test --locked "${conformance_tests[@]}" --no-run
 # Publish receipts after test failures, but never when an earlier check skipped the tests.
 tests_started=true
 if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
   printf 'capture_report_directory=%s\n' "$CONFORMANCE_CAPTURE_REPORT_DIR" >> "$GITHUB_OUTPUT"
 fi
-run 'Workspace tests' cargo nextest run --workspace --all-targets --locked
-run 'Optimized Python grammar' env PYTHONOPTIMIZE=1 cargo test --workspace --locked --test unified_parity structural_response_case_checks_the_schema_before_parsing
+run 'Conformance tests' cargo nextest run --locked "${conformance_tests[@]}" \
+  -E 'not binary(unified_parity) or test(=unified_parser_matches_the_golden_oracle)'
 # Video tests use libvpx for CPU decoding on runners without an NVIDIA GPU.
 if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
   run 'Refresh package index' sudo apt-get update
   run 'Install video dependencies' sudo apt-get install -y --no-install-recommends libvpx9
 fi
 run 'Multimodal features' cargo test -p dynamo-multimodal --all-targets --all-features --locked
-run 'Parser recovery work bounds' cargo test --locked -p dynamo-parsers-v2 --features test-utils --test gemma4_native_recovery
-# nextest excludes doctests, so they need their own invocation.
-run 'Doctests' cargo test --workspace --doc --locked
-run 'Protocol schema' cargo test -p dynamo-protocols --features protocol-schema --locked
-run 'Clippy' cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+run 'Doctests' cargo test --doc --locked -p dynamo-multimodal -p dynamo-parsers-v2-py
+# Bazel lints default features; these crates have the other features or aren't in Bazel.
+run 'Clippy' cargo clippy --all-targets --all-features --locked -p dynamo-multimodal -p dynamo-parsers-v2-py \
+  -p dynamo-decisions -p dynamo-parsers-v2 -- -D warnings
 run 'Publishability' cargo publish --workspace --dry-run --locked
