@@ -1,8 +1,9 @@
 # Cargo workspace members built and tested by Bazel, plus Cargo hygiene checks.
-# Cargo.toml remains the dependency authority; packages that need Python or
-# native media libraries (conformance, multimodal, parsers/v2-py) stay
+# Cargo.toml remains the dependency authority. multimodal (native media
+# libraries), parsers/v2-py (PyO3), and the conformance report tests stay
 # Cargo-only for now.
 load("@rules_shell//shell:sh_test.bzl", "sh_test")
+load("//ci/bazel:python.bzl", "python_output_dir")
 load("//ci/bazel:rust.bzl", "workspace_crate")
 
 workspace_crate(path = "protocols", crate_name = "dynamo_protocols")
@@ -59,9 +60,9 @@ workspace_crate(
     test_args = ["--ignored"],
     test_data = [
         "parsers/v2/tests/check_structural_tag_xgrammar.py",
-        "//ci/bazel:grammar_python",
+        "//ci/bazel:test_python",
     ],
-    test_env = {"CONFORMANCE_GRAMMAR_PYTHON": "$(rootpath //ci/bazel:grammar_python)"},
+    test_env = {"CONFORMANCE_GRAMMAR_PYTHON": "$(rootpath //ci/bazel:test_python)"},
 )
 
 workspace_crate(
@@ -76,6 +77,71 @@ workspace_crate(
     crate_name = "dynamo_demo_server",
     main_only = True,
     deps = [":protocols", ":parsers_v1", ":renderer", ":tokenizers"],
+)
+
+# Conformance tests that read only repository files and the authored golden
+# corpus. unified_render and capture_cross_version also read git provenance
+# and write the published report, so they stay Cargo-only for now.
+_CONFORMANCE_TESTS = [
+    "beam_original_fixtures",
+    "beam_reference_goldens",
+    "dsml_roundtrip",
+    "guided_streaming_contract",
+    "unified_parity",
+    "unified_schema_roundtrip",
+]
+
+# Tests and scripts read conformance files through __file__ and
+# CARGO_MANIFEST_DIR, so the whole tree (minus generated output) is an input.
+filegroup(
+    name = "conformance_files",
+    srcs = glob(["conformance/**"], exclude = [
+        "conformance/unified/**",
+        "**/__pycache__/**",
+    ]),
+)
+
+_CONFORMANCE_ENV = {
+    "CONFORMANCE_GOLDEN_ROOT": "$(rootpath :unified_golden)",
+    # Tests start `python3` by name; the pinned launcher comes first.
+    "PATH": "ci/bazel/test_python:/usr/bin:/bin",
+}
+
+python_output_dir(
+    name = "unified_golden",
+    args = ["--output", "{output}"],
+    python = "//ci/bazel:test_python",
+    script = "conformance/utils/src/gen_unified_golden.py",
+    srcs = [":conformance_files"],
+)
+
+workspace_crate(
+    path = "conformance",
+    crate_name = "dynamo_conformance_fixtures_v2",
+    dev_deps = [":parsers_v1", ":parsers_v2", ":protocols", ":renderer"],
+    tests = _CONFORMANCE_TESTS,
+    # This case regenerates the golden corpus inside the source tree, which a
+    # sandboxed test cannot do; the Cargo job still runs it.
+    test_args = ["--skip", "golden_only_change_warns_through_real_corpus_execution"],
+    # include_str! embeds conformance files at compile time.
+    test_compile_data = {test: [":conformance_files"] for test in _CONFORMANCE_TESTS},
+    test_data = [":conformance_files", ":unified_golden", "//ci/bazel:test_python"],
+    test_env = _CONFORMANCE_ENV,
+)
+
+# The Cargo job reruns one schema check with PYTHONOPTIMIZE=1 so asserts are stripped.
+workspace_crate(
+    path = "conformance",
+    crate_name = "dynamo_conformance_fixtures_v2",
+    suffix = "_optimized",
+    dev_deps = [":parsers_v1", ":parsers_v2", ":protocols", ":renderer"],
+    tests = ["unified_parity"],
+    unit_test = False,
+    doc_test = False,
+    test_args = ["structural_response_case_checks_the_schema_before_parsing"],
+    test_compile_data = {"unified_parity": [":conformance_files"]},
+    test_data = [":conformance_files", ":unified_golden", "//ci/bazel:test_python"],
+    test_env = _CONFORMANCE_ENV | {"PYTHONOPTIMIZE": "1"},
 )
 
 filegroup(
