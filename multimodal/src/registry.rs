@@ -12,6 +12,7 @@ use crate::models::glm5_next::{
     Glm5NextSpec, Glm5NextVideoSpec,
 };
 use crate::models::kimi_k3::{KimiK3Processor, KimiK3Spec};
+use crate::models::muse_spark::{MuseSparkProcessor, MuseSparkSpec};
 use crate::models::nemotron_vl::{
     NemotronVlProcessor, NemotronVlSizing, NemotronVlSpec, NemotronVlVideoSpec,
     default_video_placeholder,
@@ -48,6 +49,8 @@ pub enum ProcessorSpec {
     NemotronVl(NemotronVlSpec),
     /// HF `PixtralProcessor` image pipeline (Mistral Large 4).
     Pixtral(PixtralSpec),
+    /// Muse Spark Omni images as SGLang's processor runs them.
+    MuseSpark(MuseSparkSpec),
 }
 
 // serde's internally tagged enum buffer treats arbitrary-precision decimals
@@ -84,6 +87,7 @@ impl TryFrom<Value> for ProcessorSpec {
             }
             Some("nemotron_vl") => serde_json::from_value(value).map(Self::NemotronVl),
             Some("pixtral") => serde_json::from_value(value).map(Self::Pixtral),
+            Some("muse_spark") => serde_json::from_value(value).map(Self::MuseSpark),
             _ => Err(serde::de::Error::custom(
                 "unknown or missing processor family",
             )),
@@ -108,6 +112,7 @@ pub fn build_processor(
         ProcessorSpec::KimiK3(spec) => Ok(Box::new(KimiK3Processor::new(spec)?)),
         ProcessorSpec::NemotronVl(spec) => Ok(Box::new(NemotronVlProcessor::new(spec)?)),
         ProcessorSpec::Pixtral(spec) => Ok(Box::new(PixtralProcessor::new(spec)?)),
+        ProcessorSpec::MuseSpark(spec) => Ok(Box::new(MuseSparkProcessor::new(spec)?)),
     }
 }
 
@@ -154,6 +159,10 @@ pub fn spec_from_hf_configs(
         Some("kimi_k3" | "kimi_k31") => Ok(ProcessorSpec::KimiK3(resolve_kimi_k3(&config, &pre)?)),
         Some("nemotron_h_omni") => Err(MmError::unsupported(
             "nemotron_h_omni keeps its <img> and </img> ids in tokenizer.json; use spec_from_model_dir",
+        )),
+        Some("muse_spark") => Err(MmError::unsupported(
+            "muse_spark keeps its <|image_start|> and <|image_end|> ids in tokenizer.json; use \
+             spec_from_model_dir",
         )),
         Some("mistral_large4") => Err(MmError::unsupported(
             "mistral_large4: the [IMG_BREAK] and [IMG_END] ids are only in params.json; \
@@ -754,6 +763,17 @@ pub fn spec_from_model_dir(dir: &std::path::Path) -> Result<ProcessorSpec> {
         return resolve_nemotron_vl(&config, &pre, nested.as_deref(), &tokenizer)
             .map(ProcessorSpec::NemotronVl);
     }
+    if parsed
+        .as_ref()
+        .is_some_and(|config| config["model_type"] == "muse_spark")
+    {
+        let pre = serde_json::from_str(&pre).map_err(|error| {
+            MmError::invalid_input_with_source("invalid processor_config.json", error)
+        })?;
+        let tokenizer = read("tokenizer.json")?;
+        return resolve_muse_spark(parsed.as_ref().unwrap(), &pre, &tokenizer)
+            .map(ProcessorSpec::MuseSpark);
+    }
     let mut spec = spec_from_hf_configs(&config, &pre)?;
     if let ProcessorSpec::QwenVl(qwen) = &mut spec
         && let Some(config) = &parsed
@@ -1245,6 +1265,112 @@ fn resolve_nemotron_vl_video(
         },
     })
     .filter(|video| video.validate().is_ok())
+}
+
+/// `MuseGlimmerImageProcessor` knobs, which SGLang's Muse processor never
+/// reads. Each must hold the value that processor applies, so that HF and
+/// SGLang agree: Lanczos (PIL 1), the 1/255 rescale, at most 4096 tokens,
+/// and mean and std 0.5.
+const MUSE_SPARK_PINNED: &[(&str, Predicate)] = &[
+    ("image_processor_type", |v| {
+        v.as_str() == Some("MuseGlimmerImageProcessor")
+    }),
+    ("do_resize", |v| v.as_bool() == Some(true)),
+    ("do_rescale", |v| v.as_bool() == Some(true)),
+    ("do_normalize", |v| v.as_bool() == Some(true)),
+    ("do_convert_rgb", |v| {
+        v.is_null() || v.as_bool() == Some(true)
+    }),
+    ("resample", |v| v.as_u64() == Some(1)),
+    ("rescale_factor", |v| v.as_f64() == Some(1.0 / 255.0)),
+    ("max_image_tokens", |v| v.as_u64() == Some(4096)),
+    ("image_mean", |v| {
+        serde_json::from_value::<[f32; 3]>(v.clone()).is_ok_and(|mean| mean == [0.5; 3])
+    }),
+    ("image_std", |v| {
+        serde_json::from_value::<[f32; 3]>(v.clone()).is_ok_and(|std| std == [0.5; 3])
+    }),
+];
+
+/// The ids come from `tokenizer.json` and the cell from `vision_config`, as
+/// SGLang reads them; the bounds and normalization are SGLang's, which
+/// [`MUSE_SPARK_PINNED`] checks against `processor_config.json`.
+fn resolve_muse_spark(config: &Value, pre: &Value, tokenizer_json: &str) -> Result<MuseSparkSpec> {
+    #[derive(serde::Deserialize)]
+    struct AddedToken {
+        id: i32,
+        content: String,
+    }
+    #[derive(serde::Deserialize)]
+    struct Tokenizer {
+        added_tokens: Vec<AddedToken>,
+    }
+    #[derive(serde::Deserialize)]
+    struct Vision {
+        patch_size: u32,
+        merge_size: u32,
+    }
+
+    let tokenizer: Tokenizer = serde_json::from_str(tokenizer_json)
+        .map_err(|error| MmError::invalid_input_with_source("invalid tokenizer.json", error))?;
+    let token = |content: &str| {
+        (tokenizer.added_tokens.iter())
+            .find(|token| token.content == content)
+            .map(|token| token.id)
+            .ok_or_else(|| {
+                MmError::invalid_input(format!("muse_spark: tokenizer.json lacks {content}"))
+            })
+    };
+    let image_token_id = token("<|patch|>")?;
+    if (config.get("image_token_id")).is_some_and(|id| id.as_i64() != Some(image_token_id.into())) {
+        return Err(MmError::invalid_input(
+            "muse_spark: config.json image_token_id is not the <|patch|> id of tokenizer.json",
+        ));
+    }
+    let vision: Vision =
+        serde_json::from_value(config["vision_config"].clone()).map_err(|error| {
+            MmError::invalid_input_with_source(
+                "muse_spark: config.json vision_config needs patch_size and merge_size",
+                error,
+            )
+        })?;
+
+    let knobs = match pre.get("image_processor") {
+        Some(Value::Object(knobs)) => knobs,
+        _ => {
+            return Err(MmError::invalid_input(
+                "muse_spark: processor_config.json needs an image_processor object",
+            ));
+        }
+    };
+    for (knob, value) in knobs {
+        let honored = match knob.as_str() {
+            "patch_size" => value.as_u64() == Some(vision.patch_size.into()),
+            "merge_size" => value.as_u64() == Some(vision.merge_size.into()),
+            // A video knob; an image is one frame.
+            "temporal_patch_size" => true,
+            knob => match MUSE_SPARK_PINNED.iter().find(|(name, _)| *name == knob) {
+                Some((_, honored)) => honored(value),
+                None => value.is_null(),
+            },
+        };
+        if !honored {
+            return Err(MmError::unsupported(format!(
+                "muse_spark: image_processor knob {knob} = {value} differs from what SGLang applies"
+            )));
+        }
+    }
+    Ok(MuseSparkSpec {
+        image_token_id,
+        image_start_token_id: token("<|image_start|>")?,
+        image_end_token_id: token("<|image_end|>")?,
+        patch_size: vision.patch_size,
+        merge_size: vision.merge_size,
+        min_image_tokens: 1,
+        max_image_tokens: 4096,
+        image_mean: [0.5; 3],
+        image_std: [0.5; 3],
+    })
 }
 
 fn read_optional_json(dir: &std::path::Path, name: &str) -> Result<Option<Value>> {
