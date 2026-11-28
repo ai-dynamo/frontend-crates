@@ -192,6 +192,8 @@ fn checkpoint_resolves_to_the_recorded_spec() {
             c["processor_config"]["image_processor"]["max_image_tokens"] = json!(2048)
         }),
         ("no-file", |c| c["processor_config"] = Value::Null),
+        // SGLang takes <|patch|> from the tokenizer, not this id.
+        ("config-id", |c| c["config"]["image_token_id"] = json!(1)),
     ] {
         let Ok(ProcessorSpec::MuseSpark(spec)) = resolve(name, edit) else {
             panic!("{name}: expected a Muse Spark spec");

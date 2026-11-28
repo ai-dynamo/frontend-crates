@@ -13,7 +13,8 @@
 //! Transformers has no `MuseSparkProcessor`. Its `MuseGlimmerImageProcessor`,
 //! which the checkpoint names, fits without the token minimum and with another
 //! fallback, so SGLang's processor is the reference. A prompt with an
-//! expanded `<|image_start|>` span, which SGLang also accepts, is refused.
+//! expanded `<|image_start|>` span or SGLang's raw `<image>` text
+//! placeholder, both of which SGLang accepts, is refused.
 
 use crate::image::resize::{Filter, Resample, resize_rgb};
 use crate::models::qwen_vl::{Resampler, normalize_lut};
