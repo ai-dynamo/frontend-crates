@@ -53,27 +53,7 @@ jobs:
           fi
           printf 'conformance=%s\n' "$conformance" >> "$GITHUB_OUTPUT"
 
-  structural-tag-compat:
-    needs: prepare
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    steps:
-      - name: Checkout
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
-      - name: Install Rust
-        run: rustup toolchain install
-      - name: Install lean XGrammar 0.2.7 compatibility verifier
-        run: |
-          python3 -m venv /tmp/structural-tag-compat
-          /tmp/structural-tag-compat/bin/pip install --no-deps -r conformance/utils/structural-tag-requirements.in
-          /tmp/structural-tag-compat/bin/pip install --no-deps xgrammar==0.2.7
-      - name: Execute structural-tag contracts
-        env:
-          CONFORMANCE_GRAMMAR_PYTHON: /tmp/structural-tag-compat/bin/python
-          CONFORMANCE_GRAMMAR_VERSION: "0.2.7"
-        run: cargo test --locked -p dynamo-parsers-v2 --test structural_tag_xgrammar -- --ignored --nocapture
-
-  # Measures Bazel action reuse beside the authoritative rust job; not required.
+  # Required: conformance-table needs it. The XGrammar 0.2.7 contracts run here.
   # Tool versions, cache keys, and Bazel flags live in ci/bazel/ci.sh.
   bazel-rust:
     runs-on:
@@ -323,7 +303,7 @@ jobs:
 
 
   conformance-table:
-    needs: [prepare, rust, structural-tag-compat, pages-build, conformance-fixtures, conformance-check]
+    needs: [prepare, rust, bazel-rust, pages-build, conformance-fixtures, conformance-check]
     if: ${{ always() && needs.prepare.outputs.conformance != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
