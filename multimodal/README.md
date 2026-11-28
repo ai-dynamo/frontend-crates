@@ -468,18 +468,18 @@ Three layers, all pinned to bitwise-equality:
    (a systematic skew reads as fluent text; only the benchmark catches it
    end-to-end).
 
-## 5. DSV4.1 geometry planning
+## 5. DSV4.1 image planning and preprocessing
 
 `models::deepseek_v41::plan_image_grid(width, height, &spec)` returns resized
 dimensions, ViT/LLM grids, and the full `llm_height * (llm_width + 1) + 2`
 placeholder span, including row separators and boundary positions. Supply
 the same resolved `DeepseekV41GeometrySpec` on the frontend and encoder.
 
-The pixel-free planner mirrors [pinned SGLang](https://github.com/sgl-project/sglang/blob/ffac53d779c08dcdab2d07e5e2a41dba83f0e65c/python/sglang/srt/multimodal/deepseek_v41_image_processing.py).
+The planner mirrors [pinned SGLang](https://github.com/sgl-project/sglang/blob/ffac53d779c08dcdab2d07e5e2a41dba83f0e65c/python/sglang/srt/multimodal/deepseek_v41_image_processing.py).
 Invalid inputs/settings and unrepresentable `u32` output dimensions return
 errors.
 
-The registry also exposes **metadata-only** DSV4.1 planning:
+The registry exposes DSV4.1 planning and preprocessing:
 `ProcessorSpec::DeepseekV41` / `{"family": "deepseek_v41", ...}` accept
 `image_token_id` and the geometry fields above. `spec_from_hf_configs` selects
 this family for `deepseek_v4` and `deepseek_v41`; it accepts flat `vision_*`
@@ -504,9 +504,17 @@ Adjacent images retain distinct item offsets even when their repeated ids
 form one contiguous run. Consumers must pass those offsets to workers rather
 than rediscovering items by scanning token ids.
 
-`process_item` and processed-item `layout` explicitly return `Unsupported`.
-Full pixel processing and frontend/worker integration remain separate work;
-this registration does not make a DSV4.1 image encoding pipeline available.
+`process_item` follows the pinned source's `patchify_image` on decoded RGB: a
+PIL bicubic resize that centers the image on a gray (127) canvas, as Pillow's
+`ImageOps.pad` does, or stretches it to the canvas when it is at least
+`vision_max_wh_ratio` times as wide as it is tall. Each value becomes
+`(v / 255 - 0.5) / 0.5` in f32, rounded to bfloat16, and the feature is
+`[n_vit_h * n_vit_w, 3, patch, patch]` CHW patches in reading order. The item
+carries `n_vit_h` and `n_vit_w` as scalar i64 aux tensors (SGLang's model
+kwargs), and its `feature_token_count` is the whole placeholder span, which
+`layout` expands. `tests/fixtures/mm_parity/deepseek-v4.1-flash.json` gates
+this path bit for bit against the checkpoint's own
+`inference/image_processor.py`; SGLang's processor gives the same values.
 
 Regenerate/check the Python-derived fixtures with:
 
@@ -1015,7 +1023,8 @@ What remains:
 2. **Video families** — temporal patchify, timestamp layouts and video
    M-RoPE on decoded frames (`models::qwen_vl` first).
 3. **Family coverage** — GLM-5.3-Flash has image and video preprocessing and
-   metadata-only image planning (§6), Kimi-K3 has image preprocessing (§7),
+   metadata-only image planning (§6), DeepSeek-V4.1 has image preprocessing
+   (§5), Kimi-K3 has image preprocessing (§7),
    and Mistral Large 4 has image preprocessing (§9).
 
 ### Video and audio: planned layout

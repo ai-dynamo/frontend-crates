@@ -82,7 +82,7 @@ fn layouts_include_boundaries_and_keep_adjacent_items_distinct() {
 }
 
 #[test]
-fn serialized_spec_keeps_pixel_execution_and_other_modalities_unsupported() {
+fn serialized_spec_refuses_bad_buffers_and_other_modalities() {
     let mut json = config();
     json["family"] = "deepseek_v41".into();
     let processor = processor_from_spec(&json.to_string()).unwrap();
@@ -93,10 +93,21 @@ fn serialized_spec_keeps_pixel_execution_and_other_modalities_unsupported() {
     };
     assert!(matches!(
         processor.process_item(&image),
-        Err(MmError::Unsupported { .. })
+        Err(MmError::InvalidInput { .. })
     ));
     assert!(matches!(
         processor.layout(&[100], &[]),
+        Err(MmError::InvalidInput { .. })
+    ));
+    let video = DecodedMedia::Video {
+        rgb: vec![0; 3],
+        height: 1,
+        width: 1,
+        frame_indices: vec![0],
+        fps: 1.0,
+    };
+    assert!(matches!(
+        processor.process_item(&video),
         Err(MmError::Unsupported { .. })
     ));
     let audio = MediaMetadata::Audio {

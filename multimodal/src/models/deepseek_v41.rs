@@ -1,16 +1,21 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
-// Geometry math adapted from SGLang's deepseek_v41_image_processing.py (Apache-2.0).
+// Geometry and pixel steps adapted from SGLang's deepseek_v41_image_processing.py (Apache-2.0).
 // Pinned source: sgl-project/sglang@ffac53d779c08dcdab2d07e5e2a41dba83f0e65c.
 
-//! Pixel-free DSV4.1 image geometry, shared by routers and encoders.
+//! DSV4.1 image geometry and pixel preprocessing, shared by routers and encoders.
 //!
-//! The registered processor supports metadata-only counting and prompt layout.
-//! It does not decode, resize pixels, or produce vision embeddings. Configuration
-//! is supplied explicitly so both consumers use the same model revision's rules.
+//! Counting and prompt layout need only the image size. `process_item` turns
+//! decoded RGB into the bfloat16 ViT patches of SGLang's CPU path; it does not
+//! produce vision embeddings. Configuration is supplied explicitly so both
+//! consumers use the same model revision's rules.
 
+use crate::execution;
+use crate::image::resize::{self, Filter, Resample};
+use crate::models::qwen_vl::{Resampler, normalize_lut};
 use crate::processor::{
-    DecodedMedia, MediaMetadata, MmFamilyProcessor, ProcessedItem, TokenLayout,
+    DecodedMedia, MediaMetadata, MmFamilyProcessor, Modality, ProcessedItem, Tensor, TensorData,
+    TokenLayout,
 };
 use crate::{MmError, Result};
 
@@ -37,7 +42,7 @@ pub struct DeepseekV41Spec {
     pub geometry: DeepseekV41GeometrySpec,
 }
 
-/// DSV4.1 metadata-only processor. Pixel preprocessing is explicitly unsupported.
+/// DSV4.1 images: metadata-only planning, and SGLang's CPU pixel path.
 ///
 /// ```
 /// use dynamo_multimodal::{Result, registry, token_layout};
@@ -62,6 +67,8 @@ pub struct DeepseekV41Spec {
 /// ```
 pub struct DeepseekV41Processor {
     spec: DeepseekV41Spec,
+    /// bfloat16 bits of `(v / 255 - 0.5) / 0.5` in f32, per u8 value.
+    lut: [u16; 256],
 }
 
 impl DeepseekV41Processor {
@@ -72,7 +79,10 @@ impl DeepseekV41Processor {
                 "deepseek_v41: image_token_id must be nonnegative",
             ));
         }
-        Ok(Self { spec })
+        Ok(Self {
+            spec,
+            lut: normalize_lut(Resampler::Pil, 0.5, 0.5).map(bf16_bits),
+        })
     }
 
     pub fn plan_image(&self, width: u32, height: u32) -> Result<DeepseekV41ImagePlan> {
@@ -105,17 +115,147 @@ impl MmFamilyProcessor for DeepseekV41Processor {
         crate::token_layout::layout_by_placeholder(input_ids, self.spec.image_token_id, &counts)
     }
 
-    fn process_item(&self, _media: &DecodedMedia) -> Result<ProcessedItem> {
-        Err(MmError::unsupported(
-            "deepseek_v41 pixel preprocessing is not implemented; use metadata-only planning",
-        ))
+    /// SGLang's `patchify_image`: `[n_vit_h * n_vit_w, 3, p, p]` bfloat16
+    /// patches, with `n_vit_h` and `n_vit_w` as the model kwargs.
+    fn process_item(&self, media: &DecodedMedia) -> Result<ProcessedItem> {
+        let DecodedMedia::Image { rgb, height, width } = media else {
+            return Err(MmError::unsupported(
+                "deepseek_v41 supports only RGB images",
+            ));
+        };
+        let (height, width) = (*height, *width);
+        if height.checked_mul(width).and_then(|n| n.checked_mul(3)) != Some(rgb.len()) {
+            return Err(MmError::invalid_input(
+                "deepseek_v41: RGB buffer does not match the image size",
+            ));
+        }
+        let side = |value: usize| {
+            u32::try_from(value)
+                .map_err(|_| MmError::limit_exceeded("deepseek_v41: image side exceeds u32"))
+        };
+        let plan = self.plan_image(side(width)?, side(height)?)?;
+        let at = place(width, height, &plan, self.spec.geometry.vision_max_wh_ratio)?;
+        let resized = resize::resize_rgb(
+            rgb,
+            height,
+            width,
+            at.height,
+            at.width,
+            Resample::Pil(Filter::Bicubic),
+        );
+        let p = self.spec.geometry.vision_patch_size as usize;
+        let patches = plan.vit_height as usize * plan.vit_width as usize;
+        let scalar = |value: u32| Tensor {
+            shape: vec![],
+            data: TensorData::I64(vec![i64::from(value)]),
+        };
+        Ok(ProcessedItem {
+            modality: Modality::Image,
+            feature_token_count: plan.num_image_tokens as usize,
+            feature: Tensor {
+                shape: vec![patches, 3, p, p],
+                data: TensorData::Bf16(self.patchify(&resized, &at, &plan)?),
+            },
+            aux: vec![
+                ("n_vit_h".into(), scalar(plan.vit_height)),
+                ("n_vit_w".into(), scalar(plan.vit_width)),
+            ],
+            geometry: None,
+        })
     }
 
-    fn layout(&self, _input_ids: &[i32], _items: &[ProcessedItem]) -> Result<TokenLayout> {
-        Err(MmError::unsupported(
-            "deepseek_v41 processed-item layout is not implemented; use layout_from_metadata",
-        ))
+    fn layout(&self, input_ids: &[i32], items: &[ProcessedItem]) -> Result<TokenLayout> {
+        let counts: Vec<usize> = items.iter().map(|item| item.feature_token_count).collect();
+        crate::token_layout::layout_by_placeholder(input_ids, self.spec.image_token_id, &counts)
     }
+}
+
+impl DeepseekV41Processor {
+    /// The canvas, gray (127) where `resized` does not cover it, normalized and
+    /// cut into CHW patches in reading order.
+    fn patchify(
+        &self,
+        resized: &[u8],
+        at: &Placement,
+        plan: &DeepseekV41ImagePlan,
+    ) -> Result<Vec<u16>> {
+        let p = self.spec.geometry.vision_patch_size as usize;
+        let grid_w = plan.vit_width as usize;
+        let patch_len = 3 * p * p;
+        let len = (plan.vit_height as usize)
+            .checked_mul(grid_w)
+            .and_then(|n| n.checked_mul(patch_len))
+            .ok_or_else(|| MmError::limit_exceeded("deepseek_v41: patch buffer exceeds usize"))?;
+        let mut out = vec![0u16; len];
+        let (rows, cols) = (at.top..at.top + at.height, at.left..at.left + at.width);
+        execution::for_chunks_mut(&mut out, patch_len, |index, patch| {
+            let (py, px) = (index / grid_w * p, index % grid_w * p);
+            for (c, plane) in patch.chunks_exact_mut(p * p).enumerate() {
+                for (y, row) in plane.chunks_exact_mut(p).enumerate() {
+                    let iy = py + y;
+                    for (x, value) in row.iter_mut().enumerate() {
+                        let ix = px + x;
+                        let pixel = if rows.contains(&iy) && cols.contains(&ix) {
+                            resized[((iy - at.top) * at.width + ix - at.left) * 3 + c]
+                        } else {
+                            127
+                        };
+                        *value = self.lut[usize::from(pixel)];
+                    }
+                }
+            }
+        });
+        Ok(out)
+    }
+}
+
+/// Where the resized image sits on the planned canvas, in pixels.
+struct Placement {
+    height: usize,
+    width: usize,
+    top: usize,
+    left: usize,
+}
+
+/// SGLang's `prepare_image`: Pillow's `ImageOps.pad` (`contain`, then a
+/// centered paste), or a stretch to the canvas for an image at least
+/// `max_wh_ratio` times as wide as it is tall. Python's `round` is half to even.
+fn place(
+    width: usize,
+    height: usize,
+    plan: &DeepseekV41ImagePlan,
+    max_wh_ratio: Option<f64>,
+) -> Result<Placement> {
+    let (w, h) = (width as f64, height as f64);
+    let (canvas_h, canvas_w) = (plan.resized_height as usize, plan.resized_width as usize);
+    let (mut resize_h, mut resize_w) = (canvas_h, canvas_w);
+    if !max_wh_ratio.is_some_and(|ratio| w >= ratio * h) {
+        let canvas_ratio = canvas_w as f64 / canvas_h as f64;
+        if w / h > canvas_ratio {
+            resize_h = (h / w * canvas_w as f64).round_ties_even() as usize;
+        } else if w / h < canvas_ratio {
+            resize_w = (w / h * canvas_h as f64).round_ties_even() as usize;
+        }
+    }
+    if resize_h == 0 || resize_w == 0 {
+        // Pillow refuses to resize to an empty side.
+        return Err(MmError::invalid_input(
+            "deepseek_v41: the image is too narrow to fit its canvas",
+        ));
+    }
+    let center = |free: usize| (free as f64 / 2.0).round_ties_even() as usize;
+    Ok(Placement {
+        height: resize_h,
+        width: resize_w,
+        top: center(canvas_h - resize_h),
+        left: center(canvas_w - resize_w),
+    })
+}
+
+/// `torch.Tensor.to(torch.bfloat16)` on a non-NaN f32: round to nearest even.
+fn bf16_bits(value: f32) -> u16 {
+    let bits = value.to_bits();
+    ((bits + 0x7FFF + ((bits >> 16) & 1)) >> 16) as u16
 }
 
 /// Grids and full placeholder span for one image; all dimensions are height/width.
