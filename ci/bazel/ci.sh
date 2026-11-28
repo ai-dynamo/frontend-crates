@@ -95,7 +95,7 @@ run_tests() {
         cache_cutoff=$(mktemp "$RUNNER_TEMP/bazel-cache-cutoff.XXXXXX")
     fi
     timeout --signal=INT --kill-after=2m "$TEST_BUDGET" \
-        bazel --nohome_rc --nosystem_rc test //... \
+        bazel --nohome_rc --nosystem_rc test //... --config=ci \
             --disk_cache="$CACHE_ROOT/actions" \
             --repository_cache="$CACHE_ROOT/repository" \
             --lockfile_mode=update \

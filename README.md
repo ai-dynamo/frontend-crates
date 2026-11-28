@@ -74,4 +74,6 @@ CI also runs the pure-Rust crates through Bazel in the `bazel-rust` job. Bazel k
 bazelisk test //... --disk_cache=$HOME/.cache/frontend-crates-bazel/actions
 ```
 
+Add `--config=ci` to also run clippy and rustfmt on every Rust target, the way CI does. Doctests, the `test-utils` feature tests, `cargo machete`, and `cargo deny` are regular Bazel tests, so they rerun only when their inputs change.
+
 New `tests/*.rs` and `src/bin/*.rs` files are picked up without BUILD edits. After changing `Cargo.toml` or `Cargo.lock`, run `bazelisk build //... --lockfile_mode=update` and commit the updated `MODULE.bazel.lock`.

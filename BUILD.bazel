@@ -1,6 +1,8 @@
-# Cargo workspace members built and tested by Bazel. Cargo.toml remains the
-# dependency authority; packages that need Python or native media libraries
-# (conformance, multimodal, parsers/v2-py) stay Cargo-only for now.
+# Cargo workspace members built and tested by Bazel, plus Cargo hygiene checks.
+# Cargo.toml remains the dependency authority; packages that need Python or
+# native media libraries (conformance, multimodal, parsers/v2-py) stay
+# Cargo-only for now.
+load("@rules_shell//shell:sh_test.bzl", "sh_test")
 load("//ci/bazel:rust.bzl", "workspace_crate")
 
 workspace_crate(path = "protocols", crate_name = "dynamo_protocols")
@@ -26,6 +28,7 @@ workspace_crate(
     crate_name = "dynamo_parsers_v2",
     deps = [":parsers_structural-tag"],
     rustc_flags = ["-Copt-level=2"],
+    feature_tests = {"gemma4_native_recovery": ["test-utils"]},
     test_binaries = {"stamp_stream_token_ids_cli": ["stamp_stream_token_ids"]},
     test_compile_data = {
         "glm47_schema_conformance": [":glm47_schema_matrix"],
@@ -54,4 +57,28 @@ filegroup(
         "parsers/tests/check_glm47_schema_roundtrip.py",
         "parsers/tests/glm47_schema_matrix.rs",
     ],
+)
+
+# Cargo hygiene checks over every Cargo package, including the Cargo-only ones.
+# They rerun only when a manifest, Rust source, or policy file changes.
+filegroup(
+    name = "cargo_workspace",
+    srcs = glob(["**/Cargo.toml", "**/*.rs"], exclude = ["target/**"]) + ["Cargo.lock"],
+)
+
+sh_test(
+    name = "cargo_machete",
+    srcs = ["//ci/bazel:tool_test.sh"],
+    args = ["$(rootpath @cargo_machete//:cargo-machete)", "."],
+    data = ["@cargo_machete//:cargo-machete", ":cargo_workspace"],
+)
+
+# cargo metadata downloads the crate manifests that the license check reads.
+sh_test(
+    name = "cargo_deny",
+    srcs = ["//ci/bazel:tool_test.sh"],
+    args = ["$(rootpath @cargo_deny//:cargo-deny)", "--all-features", "check", "bans", "licenses"],
+    data = ["deny.toml", "@cargo_deny//:cargo-deny", ":cargo_workspace", "//ci/bazel:cargo", "//ci/bazel:rustc"],
+    env = {"CARGO": "$(rootpath //ci/bazel:cargo)", "RUSTC": "$(rootpath //ci/bazel:rustc)"},
+    tags = ["requires-network"],
 )
