@@ -1,1 +1,8 @@
-# Package marker for the shared Rust macros in rust.bzl.
+# Bazel package for the workspace Rust macro and CI helpers.
+load(":rust.bzl", "toolchain_tool")
+
+exports_files(["tool_test.sh"])
+
+toolchain_tool(name = "cargo", tool = "cargo", visibility = ["//visibility:public"])
+
+toolchain_tool(name = "rustc", tool = "rustc", visibility = ["//visibility:public"])

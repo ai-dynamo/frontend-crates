@@ -2,7 +2,7 @@
 
 load("@crates//:crates.bzl", "aliases", "all_crate_deps")
 load("@rules_rust//cargo:defs.bzl", "cargo_toml_env_vars")
-load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library", "rust_test")
+load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_doc_test", "rust_library", "rust_test")
 
 def workspace_crate(
         path,
@@ -14,15 +14,16 @@ def workspace_crate(
         test_binaries = {},
         binaries = {},
         explicit_tests = {},
-        test_data = [],
         rustc_flags = [],
-        unit_size = "medium"):
+        unit_size = "medium",
+        feature_tests = {}):
     """Build one Cargo package at `path` as `//:<path with _>` plus its binaries and tests.
 
     Binaries and tests follow Cargo auto-discovery: `src/bin/*.rs`, `tests/*.rs`,
     and `tests/<dir>/main.rs`. `explicit_tests` maps each `[[test]]` name in the
     package's Cargo.toml to its path; a pytest keeps the two lists equal.
-    `test_data` lists files integration tests read while they run.
+    `feature_tests` maps an integration test to Cargo features; each entry adds
+    `<name>_<test>_features`, built against a library compiled with those features.
 
     All packages share the root BUILD file, so `path` replaces the Bazel package
     for source globs, Cargo dependency lookup, and CARGO_MANIFEST_DIR.
@@ -90,6 +91,29 @@ def workspace_crate(
             rustc_env = environment,
             rustc_env_files = env_files,
         )
+    if not main_only:
+        rust_doc_test(
+            name = name + "_doc_test",
+            crate = ":" + name,
+            deps = test_deps,
+            proc_macro_deps = test_macros,
+        )
+    for features in {tuple(f): None for f in feature_tests.values()}:
+        rust_library(
+            name = _variant(name, features),
+            crate_name = crate_name,
+            crate_root = path + "/src/lib.rs",
+            srcs = native.glob([path + "/src/**/*.rs"], exclude = [path + "/src/bin/**"]),
+            edition = "2024",
+            crate_features = list(features),
+            rustc_flags = rustc_flags,
+            aliases = crate_aliases(),
+            deps = normal,
+            proc_macro_deps = macros,
+            rustc_env = environment,
+            rustc_env_files = env_files,
+            compile_data = manifests,
+        )
     shared = native.glob([path + "/tests/common/**/*.rs", path + "/tests/support/**/*.rs", path + "/tests/shared/**/*.rs"], allow_empty = True)
     roots = {}
     for source in native.glob([path + "/tests/*.rs"], allow_empty = True):
@@ -103,17 +127,39 @@ def workspace_crate(
         roots[test] = (source, native.glob([directory + "/**/*.rs"]))
     for test, (source, local) in roots.items():
         children = test_binaries.get(test, [])
-        rust_test(
-            name = name + "_" + test,
-            crate_name = test,
-            crate_root = source,
-            srcs = depset([source] + local + shared).to_list(),
-            edition = "2024",
-            deps = [":" + name] + normal + test_deps,
-            proc_macro_deps = macros + test_macros,
-            aliases = test_aliases,
-            compile_data = manifests + fixtures + support + test_compile_data.get(test, []),
-            data = fixtures + test_data + [":" + child for child in children],
-            rustc_env = environment | {"CARGO_BIN_EXE_" + child: "$(rootpath :" + child + ")" for child in children},
-            rustc_env_files = env_files,
-        )
+        variants = [("", ":" + name, [])]
+        if test in feature_tests:
+            features = tuple(feature_tests[test])
+            variants.append(("_features", ":" + _variant(name, features), list(features)))
+        for suffix, library, features in variants:
+            rust_test(
+                name = name + "_" + test + suffix,
+                crate_name = test,
+                crate_root = source,
+                srcs = depset([source] + local + shared).to_list(),
+                edition = "2024",
+                crate_features = features,
+                deps = [library] + normal + test_deps,
+                proc_macro_deps = macros + test_macros,
+                aliases = test_aliases,
+                compile_data = manifests + fixtures + support + test_compile_data.get(test, []),
+                data = fixtures + [":" + child for child in children],
+                rustc_env = environment | {"CARGO_BIN_EXE_" + child: "$(rootpath :" + child + ")" for child in children},
+                rustc_env_files = env_files,
+            )
+
+def _variant(name, features):
+    return name + "_" + "_".join([f.replace("-", "_") for f in features])
+
+def _toolchain_tool_impl(ctx):
+    toolchain = ctx.toolchains["@rules_rust//rust:toolchain_type"]
+    tool = {"cargo": toolchain.cargo, "rustc": toolchain.rustc}[ctx.attr.tool]
+    return [DefaultInfo(files = depset([tool]), runfiles = ctx.runfiles(transitive_files = toolchain.rustc_lib))]
+
+# Exposes the registered toolchain's cargo or rustc, so Cargo-only checks use
+# the same pinned Rust as every Bazel build.
+toolchain_tool = rule(
+    implementation = _toolchain_tool_impl,
+    attrs = {"tool": attr.string(values = ["cargo", "rustc"], mandatory = True)},
+    toolchains = ["@rules_rust//rust:toolchain_type"],
+)
