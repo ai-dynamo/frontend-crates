@@ -120,14 +120,11 @@ pub fn processor_from_spec(json: &str) -> Result<Box<dyn crate::processor::MmFam
     build_processor(spec)
 }
 
-/// The resize kernel of HF image processor class `name`, for each class that
-/// a resolver here accepts, or `None` for a class that this crate does not
-/// mirror. `name` is the class that the host loaded (in Python,
-/// `type(image_processor).__name__`). It can differ from the class that the
-/// checkpoint declares: with `backend="pil"`, Transformers loads the `…Pil`
-/// class. Such a host sets the spec's `resample` from this function.
+/// The resize kernel of HF image processor class `name`, the class that a
+/// host loaded (in Python, `type(image_processor).__name__`), or `None` for a
+/// class that this crate does not mirror.
 pub fn image_processor_resampler(name: &str) -> Option<Resampler> {
-    // One arm per class, so that a new family adds each class in one line.
+    // One arm per class, so that a new class is a one-line change.
     match name {
         "Glm5NextImageProcessor" => Some(Resampler::AtenU8),
         "Glm5NextImageProcessorPil" => Some(Resampler::Pil),
@@ -144,8 +141,8 @@ pub fn image_processor_resampler(name: &str) -> Option<Resampler> {
 }
 
 /// The kernel of the class that a default host loads for the declared
-/// `image_processor_type`. Transformers 5 loads the torchvision class for each
-/// declared variant (`…Fast` and `…Pil` too); only `backend` loads another.
+/// `image_processor_type`. With torchvision installed, Transformers 5 loads the
+/// torchvision class for each declared variant; only `backend` loads another.
 fn default_resampler(knobs: &Map<String, Value>) -> Resampler {
     let declared = (knobs.get("image_processor_type"))
         .and_then(Value::as_str)
@@ -1497,7 +1494,6 @@ mod tests {
             ("Qwen2VLImageProcessorFast", Some(AtenU8)),
             ("Qwen2VLImageProcessorPil", Some(Pil)),
             ("SiglipImageProcessor", None),
-            ("NoneType", None),
         ] {
             assert_eq!(image_processor_resampler(class), kernel, "{class}");
         }

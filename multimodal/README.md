@@ -149,12 +149,9 @@ only. A Mistral Large 4 directory resolves from
 `params.json` and `processor_config.json` to the HF `PixtralProcessor`
 pipeline; a mistral-common engine such as vLLM counts differently (§9).
 
-The resolvers give the kernel of the image processor class that Transformers
-5 loads by default, the torchvision class for each declared variant. A host
-that loads another class, for example SGLang under
-`--image-processor-backend pil`, sets the spec's `resample` from
+A host that loads another image processor class than a default host, for
+example SGLang under `--image-processor-backend pil`, sets `resample` from
 `registry::image_processor_resampler` with the name of the loaded class.
-`None` means that the crate does not mirror that class.
 
 ### 2.1 A router (e.g. dynamo) — accounting and routing, no pixel work
 
