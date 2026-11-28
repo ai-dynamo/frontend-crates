@@ -67,7 +67,6 @@ pub struct DeepseekV41Spec {
 /// ```
 pub struct DeepseekV41Processor {
     spec: DeepseekV41Spec,
-    /// bfloat16 bits of `(v / 255 - 0.5) / 0.5` in f32, per u8 value.
     lut: [u16; 256],
 }
 
@@ -115,8 +114,7 @@ impl MmFamilyProcessor for DeepseekV41Processor {
         crate::token_layout::layout_by_placeholder(input_ids, self.spec.image_token_id, &counts)
     }
 
-    /// SGLang's `patchify_image`: `[n_vit_h * n_vit_w, 3, p, p]` bfloat16
-    /// patches, with `n_vit_h` and `n_vit_w` as the model kwargs.
+    /// SGLang's `patchify_image`.
     fn process_item(&self, media: &DecodedMedia) -> Result<ProcessedItem> {
         let DecodedMedia::Image { rgb, height, width } = media else {
             return Err(MmError::unsupported(
@@ -154,7 +152,7 @@ impl MmFamilyProcessor for DeepseekV41Processor {
             feature_token_count: plan.num_image_tokens as usize,
             feature: Tensor {
                 shape: vec![patches, 3, p, p],
-                data: TensorData::Bf16(self.patchify(&resized, &at, &plan)?),
+                data: TensorData::Bf16(self.patchify(&resized, &at, patches, plan.vit_width)),
             },
             aux: vec![
                 ("n_vit_h".into(), scalar(plan.vit_height)),
@@ -171,22 +169,10 @@ impl MmFamilyProcessor for DeepseekV41Processor {
 }
 
 impl DeepseekV41Processor {
-    /// The canvas, gray (127) where `resized` does not cover it, normalized and
-    /// cut into CHW patches in reading order.
-    fn patchify(
-        &self,
-        resized: &[u8],
-        at: &Placement,
-        plan: &DeepseekV41ImagePlan,
-    ) -> Result<Vec<u16>> {
+    fn patchify(&self, resized: &[u8], at: &Placement, patches: usize, grid_w: u32) -> Vec<u16> {
         let p = self.spec.geometry.vision_patch_size as usize;
-        let grid_w = plan.vit_width as usize;
-        let patch_len = 3 * p * p;
-        let len = (plan.vit_height as usize)
-            .checked_mul(grid_w)
-            .and_then(|n| n.checked_mul(patch_len))
-            .ok_or_else(|| MmError::limit_exceeded("deepseek_v41: patch buffer exceeds usize"))?;
-        let mut out = vec![0u16; len];
+        let (grid_w, patch_len) = (grid_w as usize, 3 * p * p);
+        let mut out = vec![0u16; patches * patch_len];
         let (rows, cols) = (at.top..at.top + at.height, at.left..at.left + at.width);
         execution::for_chunks_mut(&mut out, patch_len, |index, patch| {
             let (py, px) = (index / grid_w * p, index % grid_w * p);
@@ -205,11 +191,10 @@ impl DeepseekV41Processor {
                 }
             }
         });
-        Ok(out)
+        out
     }
 }
 
-/// Where the resized image sits on the planned canvas, in pixels.
 struct Placement {
     height: usize,
     width: usize,

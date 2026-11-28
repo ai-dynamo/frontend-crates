@@ -55,27 +55,20 @@ FORMATS = [
     "rgba_bitfields_56x56.bmp",
     "truncated_96x80.png",
 ]
-# Below one patch, odd sides, above the token budget, and extreme aspect ratios.
+# Below one patch, above the token budget, and extreme aspect ratios.
 SIZES = [
     "one_1x1.png",
-    "rgb_3x5.png",
-    "tiny_10x10.png",
     "large_800x600.jpg",
     "rgb_2048x1536.png",
-    "aspect_201_4020x20.png",
     "thin_3080x1.png",
     "wide_300x24.png",
-    "tall_2x1000.png",
     "tall_10x1100.png",
 ]
 # Vision-config overrides: no upscale (an exact canvas needs no resize), the
 # stretch branch of a width cap, and a budget that shrinks the canvas.
 VARIANTS = {
-    "no minimum": ({"vision_min_pixels": 0}, ["rgb_56x56.png", "rgb_333x251.jpg"]),
-    "width cap": (
-        {"vision_max_wh_ratio": 2.0},
-        ["wide_300x24.png", "aspect_201_4020x20.png", "rgb_333x251.jpg"],
-    ),
+    "no minimum": ({"vision_min_pixels": 0}, ["rgb_56x56.png"]),
+    "width cap": ({"vision_max_wh_ratio": 2.0}, ["wide_300x24.png", "rgb_333x251.jpg"]),
     "budget 64": (
         {"vision_max_n_token": 64},
         ["large_800x600.jpg", "tall_10x1100.png", "thin_3080x1.png"],

@@ -3,7 +3,7 @@
 
 use dynamo_multimodal::MmError;
 use dynamo_multimodal::models::deepseek_v41::{DeepseekV41Processor, DeepseekV41Spec};
-use dynamo_multimodal::processor::{DecodedMedia, MediaMetadata};
+use dynamo_multimodal::processor::{DecodedMedia, MediaMetadata, TensorData};
 use dynamo_multimodal::registry::{
     ProcessorSpec, build_processor, processor_from_spec, spec_from_hf_configs,
 };
@@ -82,6 +82,24 @@ fn layouts_include_boundaries_and_keep_adjacent_items_distinct() {
 }
 
 #[test]
+fn pixel_items_carry_the_grid_as_scalar_kwargs() {
+    let processor = build_processor(ProcessorSpec::DeepseekV41(spec(&config()))).unwrap();
+    let image = DecodedMedia::Image {
+        rgb: vec![200; 84 * 126 * 3],
+        height: 126,
+        width: 84,
+    };
+    let item = processor.process_item(&image).unwrap();
+    assert_eq!(item.feature.shape, [54, 3, 14, 14]);
+    assert_eq!(item.feature_token_count, 11);
+    for ((name, tensor), expected) in item.aux.iter().zip([("n_vit_h", 9), ("n_vit_w", 6)]) {
+        assert_eq!(name, expected.0);
+        assert!(tensor.shape.is_empty(), "the model reads {name} as an int");
+        assert!(matches!(&tensor.data, TensorData::I64(v) if v[..] == [expected.1]));
+    }
+}
+
+#[test]
 fn serialized_spec_refuses_bad_buffers_and_other_modalities() {
     let mut json = config();
     json["family"] = "deepseek_v41".into();
@@ -99,6 +117,19 @@ fn serialized_spec_refuses_bad_buffers_and_other_modalities() {
         processor.layout(&[100], &[]),
         Err(MmError::InvalidInput { .. })
     ));
+    // The checkpoint's `load_image` raises Pillow's "height and width must be
+    // > 0" for both: the padded resize rounds the short side to 0.
+    for (width, height) in [(100_000, 1), (1, 100_000)] {
+        let image = DecodedMedia::Image {
+            rgb: vec![0; width * height * 3],
+            height,
+            width,
+        };
+        assert!(matches!(
+            processor.process_item(&image),
+            Err(MmError::InvalidInput { .. })
+        ));
+    }
     let video = DecodedMedia::Video {
         rgb: vec![0; 3],
         height: 1,

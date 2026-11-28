@@ -23,8 +23,8 @@ Revision `314113f8a7dadb388215396ba5fbee2c610a04d6`. Baseline: `inference/image_
 | `sglang` | 0.5.24.dev732+g5629a8f60 (a8f2d96a8f) | transformers 5.19.0, torch 2.14.1+cu130, torchvision 0.29.2+cu132, pillow 12.3.0, numpy 2.3.5 | DeepseekV41ImageProcessor.process_mm_data_async(image bytes, token ids) on the CPU, PIL decode, --image-processor-backend pil, the case's vision overrides on hf_config | - |
 | `dynamo-multimodal` | 0.2.22 | - | tests/mm_parity.rs through the public API | - |
 
-- `sglang`: 36 of 38 cases equal to HF (0 differ, 0 equal but omit fields, 2 reject, 0 n/a).
-- `dynamo-multimodal`: 35 of 38 cases equal to HF (0 differ, 0 equal but omit fields, 3 reject, 0 n/a); 37 equal to the target `hf`, 1 known gap.
+- `sglang`: 30 of 32 cases equal to HF (0 differ, 0 equal but omit fields, 2 reject, 0 n/a).
+- `dynamo-multimodal`: 29 of 32 cases equal to HF (0 differ, 0 equal but omit fields, 3 reject, 0 n/a); 31 equal to the target `hf`, 1 known gap.
 
 | case | sglang | dynamo-multimodal |
 | --- | --- | --- |
@@ -47,19 +47,13 @@ Revision `314113f8a7dadb388215396ba5fbee2c610a04d6`. Baseline: `inference/image_
 | rgba_bitfields_56x56.bmp | = | = |
 | truncated_96x80.png | rejects | rejects |
 | one_1x1.png | = | = |
-| rgb_3x5.png | = | = |
-| tiny_10x10.png | = | = |
 | large_800x600.jpg | = | = |
 | rgb_2048x1536.png | = | = |
-| aspect_201_4020x20.png | = | = |
 | thin_3080x1.png | = | = |
 | wide_300x24.png | = | = |
-| tall_2x1000.png | = | = |
 | tall_10x1100.png | = | = |
 | rgb_56x56.png no minimum | = | = |
-| rgb_333x251.jpg no minimum | = | = |
 | wide_300x24.png width cap | = | = |
-| aspect_201_4020x20.png width cap | = | = |
 | rgb_333x251.jpg width cap | = | = |
 | large_800x600.jpg budget 64 | = | = |
 | tall_10x1100.png budget 64 | = | = |

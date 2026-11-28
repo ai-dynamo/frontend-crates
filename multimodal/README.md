@@ -504,17 +504,10 @@ Adjacent images retain distinct item offsets even when their repeated ids
 form one contiguous run. Consumers must pass those offsets to workers rather
 than rediscovering items by scanning token ids.
 
-`process_item` follows the pinned source's `patchify_image` on decoded RGB: a
-PIL bicubic resize that centers the image on a gray (127) canvas, as Pillow's
-`ImageOps.pad` does, or stretches it to the canvas when it is at least
-`vision_max_wh_ratio` times as wide as it is tall. Each value becomes
-`(v / 255 - 0.5) / 0.5` in f32, rounded to bfloat16, and the feature is
-`[n_vit_h * n_vit_w, 3, patch, patch]` CHW patches in reading order. The item
-carries `n_vit_h` and `n_vit_w` as scalar i64 aux tensors (SGLang's model
-kwargs), and its `feature_token_count` is the whole placeholder span, which
-`layout` expands. `tests/fixtures/mm_parity/deepseek-v4.1-flash.json` gates
-this path bit for bit against the checkpoint's own
-`inference/image_processor.py`; SGLang's processor gives the same values.
+`process_item` follows the pinned source's `patchify_image`: bfloat16 patches
+`[n_vit_h * n_vit_w, 3, patch, patch]`, with `n_vit_h` and `n_vit_w` as scalar
+i64 aux tensors (SGLang's model kwargs). `tests/fixtures/mm_parity/deepseek-v4.1-flash.json`
+gates it bit for bit against the checkpoint's own `inference/image_processor.py`.
 
 Regenerate/check the Python-derived fixtures with:
 
