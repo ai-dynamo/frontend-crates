@@ -69,7 +69,7 @@ cargo deny --all-features check bans licenses
 
 ## Bazel
 
-CI also runs the pure-Rust crates through Bazel in the `bazel-rust` job. Bazel keys each compile and test step by its inputs, so a push only rebuilds and reruns what it changed. Cargo stays the dependency authority: [`MODULE.bazel`](./MODULE.bazel) reads `Cargo.toml` and `Cargo.lock`, and the targets live in [`BUILD.bazel`](./BUILD.bazel) and [`tools/bazel/rust.bzl`](./tools/bazel/rust.bzl). Python-backed tests use a pinned CPython 3.12 and hash-pinned wheels from [`tools/bazel/requirements.txt`](./tools/bazel/requirements.txt). `multimodal`, `parsers/v2-py`, and the `conformance` report tests (`unified_render`, `capture_cross_version`) are Cargo-only.
+CI builds and tests the Rust crates through Bazel in the required `bazel-rust` job. Bazel keys each compile and test step by its inputs, so a push only rebuilds and reruns what it changed. Cargo stays the dependency authority: [`MODULE.bazel`](./MODULE.bazel) reads `Cargo.toml` and `Cargo.lock`, and the targets live in [`BUILD.bazel`](./BUILD.bazel) and [`tools/bazel/rust.bzl`](./tools/bazel/rust.bzl). Python-backed tests use a pinned CPython 3.12 and hash-pinned wheels from [`tools/bazel/requirements.txt`](./tools/bazel/requirements.txt). The `rust` job ([`tools/rust.sh`](./tools/rust.sh)) runs only what Bazel doesn't: `multimodal`, `parsers/v2-py`, the `conformance` report tests (`unified_render`, `capture_cross_version`, and the golden-oracle receipt), clippy for non-default features, formatting, and `cargo publish --dry-run`.
 
 ```bash
 bazelisk test //... --disk_cache=$HOME/.cache/frontend-crates-bazel/actions
