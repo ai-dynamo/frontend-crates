@@ -38,6 +38,16 @@ workspace_crate(
 
 # Feature builds that the Cargo job runs with --features.
 workspace_crate(
+    path = "protocols",
+    crate_name = "dynamo_protocols",
+    suffix = "_schema",
+    crate_features = ["protocol-schema"],
+    # Optional in [dependencies]; protocols lists it as a dev-dependency too so
+    # Bazel's default-feature resolution includes it.
+    deps = ["@crates//:utoipa"],
+)
+
+workspace_crate(
     path = "parsers/v2",
     crate_name = "dynamo_parsers_v2",
     suffix = "_test_utils",
@@ -65,6 +75,25 @@ workspace_crate(
     test_env = {"CONFORMANCE_GRAMMAR_PYTHON": "$(rootpath //ci/bazel:test_python)"},
 )
 
+# The same contracts against the oldest supported XGrammar.
+workspace_crate(
+    path = "parsers/v2",
+    crate_name = "dynamo_parsers_v2",
+    suffix = "_xgrammar_0_2_7",
+    tests = ["structural_tag_xgrammar"],
+    unit_test = False,
+    doc_test = False,
+    test_args = ["--ignored"],
+    test_data = [
+        "parsers/v2/tests/check_structural_tag_xgrammar.py",
+        "//ci/bazel:xgrammar_0_2_7_python",
+    ],
+    test_env = {
+        "CONFORMANCE_GRAMMAR_PYTHON": "$(rootpath //ci/bazel:xgrammar_0_2_7_python)",
+        "CONFORMANCE_GRAMMAR_VERSION": "0.2.7",
+    },
+)
+
 workspace_crate(
     path = "renderer",
     crate_name = "dynamo_renderer",
@@ -77,6 +106,17 @@ workspace_crate(
     crate_name = "dynamo_demo_server",
     main_only = True,
     deps = [":protocols", ":parsers_v1", ":renderer", ":tokenizers"],
+)
+
+workspace_crate(
+    path = "conformance/publisher",
+    crate_name = "conformance_publisher",
+    binaries = {"conformance-publish": "src/main.rs"},
+    compile_data = [
+        "conformance/src/normalization.rs",
+        "conformance/utils/tests/fixtures/normalized.yaml",
+    ],
+    test_binaries = {"publication": ["conformance-publish"]},
 )
 
 # Conformance tests that read only repository files and the authored golden
@@ -120,9 +160,6 @@ workspace_crate(
     crate_name = "dynamo_conformance_fixtures_v2",
     dev_deps = [":parsers_v1", ":parsers_v2", ":protocols", ":renderer"],
     tests = _CONFORMANCE_TESTS,
-    # This case regenerates the golden corpus inside the source tree, which a
-    # sandboxed test cannot do; the Cargo job still runs it.
-    test_args = ["--skip", "golden_only_change_warns_through_real_corpus_execution"],
     # include_str! embeds conformance files at compile time.
     test_compile_data = {test: [":conformance_files"] for test in _CONFORMANCE_TESTS},
     test_data = [":conformance_files", ":unified_golden", "//ci/bazel:test_python"],

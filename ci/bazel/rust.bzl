@@ -21,14 +21,18 @@ def workspace_crate(
         doc_test = True,
         test_args = [],
         test_env = {},
-        test_data = []):
+        test_data = [],
+        compile_data = [],
+        binaries = {}):
     """Build one Cargo package at `path` as `//:<path with _><suffix>` plus its tests.
 
     Binaries and tests follow Cargo auto-discovery: `src/bin/*.rs` and `tests/*.rs`.
     A call with `suffix` builds a variant: only the listed `tests` (None means
     all), run with `test_args`, `test_env`, and `test_data`. A variant with
     `crate_features` compiles its own library; otherwise it reuses the default one.
-    Binaries belong to the default variant only.
+    Binaries belong to the default variant only: `src/bin/*.rs`, plus `binaries`
+    for `[[bin]]` entries with an explicit path (name -> path under the package).
+    `compile_data` lists files the library embeds with include_str!.
 
     All packages share the root BUILD file, so `path` replaces the Bazel package
     for source globs, Cargo dependency lookup, and CARGO_MANIFEST_DIR.
@@ -69,7 +73,7 @@ def workspace_crate(
             proc_macro_deps = macros,
             rustc_env = environment,
             rustc_env_files = env_files,
-            compile_data = manifests,
+            compile_data = manifests + compile_data,
         )
     if unit_test:
         rust_test(
@@ -81,14 +85,17 @@ def workspace_crate(
             deps = test_deps,
             proc_macro_deps = test_macros,
             aliases = test_aliases,
-            compile_data = manifests + fixtures + support,
+            compile_data = manifests + fixtures + support + compile_data,
             data = fixtures,
             rustc_env = environment,
             rustc_env_files = env_files,
         )
     if not suffix:
-        for source in native.glob([path + "/src/bin/*.rs"], allow_empty = True):
-            binary = source.removeprefix(path + "/src/bin/").removesuffix(".rs")
+        discovered = {
+            source.removeprefix(path + "/src/bin/").removesuffix(".rs"): source
+            for source in native.glob([path + "/src/bin/*.rs"], allow_empty = True)
+        }
+        for binary, source in (discovered | {name: path + "/" + file for name, file in binaries.items()}).items():
             rust_binary(
                 name = binary,
                 crate_root = source,
