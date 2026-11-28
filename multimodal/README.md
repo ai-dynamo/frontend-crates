@@ -1042,7 +1042,7 @@ SGLang's CPU path with Pillow 12.3 (SGLang pins `pillow<13`; Pillow 13
 orders the two Lanczos passes differently):
 
 ```sh
-python multimodal/tests/fixtures/muse_spark/generate.py [--check] \
+CUDA_VISIBLE_DEVICES="" python multimodal/tests/fixtures/muse_spark/generate.py [--check] \
     <amd/Muse-Spark-Open-816B-A42B-Quark-MXFP4 dir>
 ```
 

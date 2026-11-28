@@ -3,7 +3,7 @@
 """Record the Muse Spark fixtures from SGLang's Python CPU path: cases.json and sizes.json.
 
 Usage, with SGLang's `python/` on PYTHONPATH and Pillow 12 (SGLang pins `pillow<13`):
-    python generate.py [--check] <amd/Muse-Spark-Open-816B-A42B-Quark-MXFP4 dir>
+    CUDA_VISIBLE_DEVICES="" python generate.py [--check] <amd/Muse-Spark-Open-816B-A42B-Quark-MXFP4 dir>
 
 - `cases.json`: each case's chat-templated prompt, its token ids, and what
   `process_mm_data_async` returns for that prompt and the image bytes, with the
