@@ -171,17 +171,28 @@ fn checkpoint_dir(name: &str, edit: impl FnOnce(&mut Value)) -> std::path::PathB
     dir
 }
 
+/// The nested `processor_config.json` the checkpoint ships, and a flat
+/// `preprocessor_config.json` beside it, which the resolver reads first.
 #[test]
 fn checkpoint_resolves_to_the_recorded_spec() {
-    let dir = checkpoint_dir("spec", |_| {});
-    let resolved = spec_from_model_dir(&dir);
-    std::fs::remove_dir_all(&dir).unwrap();
-    let ProcessorSpec::MuseSpark(spec) = resolved.unwrap() else {
-        panic!("expected a Muse Spark spec");
-    };
     let recorded: MuseSparkSpec =
         serde_json::from_value(fixture("cases.json")["spec"].clone()).unwrap();
-    assert_eq!(spec, recorded);
+    for flat in [false, true] {
+        // SGLang's minimum, written out, resolves like an absent one.
+        let dir = checkpoint_dir(&format!("spec-{flat}"), |c| {
+            c["processor_config"]["image_processor"]["min_image_tokens"] = json!(1)
+        });
+        if flat {
+            let knobs = &fixture("cases.json")["checkpoint"]["processor_config"]["image_processor"];
+            std::fs::write(dir.join("preprocessor_config.json"), knobs.to_string()).unwrap();
+        }
+        let resolved = spec_from_model_dir(&dir);
+        std::fs::remove_dir_all(&dir).unwrap();
+        let ProcessorSpec::MuseSpark(spec) = resolved.unwrap() else {
+            panic!("expected a Muse Spark spec");
+        };
+        assert_eq!(spec, recorded, "flat: {flat}");
+    }
 }
 
 /// A knob SGLang ignores must hold the value SGLang applies, and the
@@ -212,6 +223,9 @@ fn checkpoint_drift_is_refused() {
         }),
         ("unknown", |c| {
             c["processor_config"]["image_processor"]["min_pixels"] = json!(3136)
+        }),
+        ("min", |c| {
+            c["processor_config"]["image_processor"]["min_image_tokens"] = json!(2)
         }),
     ] {
         assert!(

@@ -1269,8 +1269,8 @@ fn resolve_nemotron_vl_video(
 
 /// `MuseGlimmerImageProcessor` knobs, which SGLang's Muse processor never
 /// reads. Each must hold the value that processor applies, so that HF and
-/// SGLang agree: Lanczos (PIL 1), the 1/255 rescale, at most 4096 tokens,
-/// and mean and std 0.5.
+/// SGLang agree: Lanczos (PIL 1), the 1/255 rescale, 1 to 4096 tokens, and
+/// mean and std 0.5.
 const MUSE_SPARK_PINNED: &[(&str, Predicate)] = &[
     ("image_processor_type", |v| {
         v.as_str() == Some("MuseGlimmerImageProcessor")
@@ -1283,6 +1283,7 @@ const MUSE_SPARK_PINNED: &[(&str, Predicate)] = &[
     }),
     ("resample", |v| v.as_u64() == Some(1)),
     ("rescale_factor", |v| v.as_f64() == Some(1.0 / 255.0)),
+    ("min_image_tokens", |v| v.as_u64() == Some(1)),
     ("max_image_tokens", |v| v.as_u64() == Some(4096)),
     ("image_mean", |v| {
         serde_json::from_value::<[f32; 3]>(v.clone()).is_ok_and(|mean| mean == [0.5; 3])
@@ -1335,14 +1336,11 @@ fn resolve_muse_spark(config: &Value, pre: &Value, tokenizer_json: &str) -> Resu
             )
         })?;
 
-    let knobs = match pre.get("image_processor") {
-        Some(Value::Object(knobs)) => knobs,
-        _ => {
-            return Err(MmError::invalid_input(
-                "muse_spark: processor_config.json needs an image_processor object",
-            ));
-        }
-    };
+    // The flat `preprocessor_config.json`, or the `image_processor` object that
+    // `processor_config.json` nests.
+    let knobs = (pre.get("image_processor").unwrap_or(pre).as_object()).ok_or_else(|| {
+        MmError::invalid_input("muse_spark: the image processor config is not an object")
+    })?;
     for (knob, value) in knobs {
         let honored = match knob.as_str() {
             "patch_size" => value.as_u64() == Some(vision.patch_size.into()),

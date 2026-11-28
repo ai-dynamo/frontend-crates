@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """Record the Muse Spark fixtures from SGLang's Python CPU path: cases.json and sizes.json.
 
-Usage:
-    CUDA_VISIBLE_DEVICES="" python generate.py [--check] <amd/Muse-Spark-Open-816B-A42B-Quark-MXFP4 dir>
+Usage, with SGLang's `python/` on PYTHONPATH and Pillow 12 (SGLang pins `pillow<13`):
+    python generate.py [--check] <amd/Muse-Spark-Open-816B-A42B-Quark-MXFP4 dir>
 
 - `cases.json`: each case's chat-templated prompt, its token ids, and what
   `process_mm_data_async` returns for that prompt and the image bytes, with the
@@ -15,8 +15,8 @@ Usage:
 
 import argparse
 import asyncio
-import io
 import json
+import platform
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -26,9 +26,6 @@ import numpy as np
 import PIL
 import torch
 import transformers
-from PIL import Image, ImageOps
-from PIL.ExifTags import Base
-from sglang.srt.multimodal.modality import Modality
 from sglang.srt.multimodal.processors import muse_spark_omni as muse
 
 HERE = Path(__file__).resolve().parent
@@ -79,22 +76,14 @@ EDGES += [1280, 1792, 1920, 2048, 2400, 3000, 3840, 4096, 5000, 8000, 10000, 200
 EDGES += [200000]
 
 
-def processor_commit():
-    """The last commit of SGLang's Muse processor, which these values come from."""
+def processor_blob():
+    """The git blob of SGLang's Muse processor that gave these values;
+    `git log --find-object=<blob>` names its commits."""
     import subprocess
 
-    path = Path(muse.__file__)
     return subprocess.run(
-        ["git", "-C", str(path.parent), "log", "-1", "--format=%h", "--abbrev=10", "--", path.name],
-        capture_output=True,
-        text=True,
-        check=True,
+        ["git", "hash-object", muse.__file__], capture_output=True, text=True, check=True
     ).stdout.strip()
-
-
-def revision(model_dir):
-    metadata = model_dir / ".cache/huggingface/download/config.json.metadata"
-    return metadata.read_text().split()[0]
 
 
 class MusePath(sglang_framework.SglangPath):
@@ -157,20 +146,6 @@ def image_bytes(image):
     return encode(draw(**image), "PNG", compress_level=1)
 
 
-def orientation(data):
-    """Whether SGLang's loader turns the image by its EXIF orientation: `none`
-    when the file has no turning tag, else `applied` or `ignored`."""
-    stored = Image.open(io.BytesIO(data))
-    if stored.getexif().get(Base.Orientation, 1) == 1:
-        return "none"
-    loaded = muse.MuseSpark1xOmniMultimodalProcessor._load_single_item(data, Modality.IMAGE)
-    loaded = np.asarray(loaded)
-    if np.array_equal(loaded, np.asarray(ImageOps.exif_transpose(stored).convert("RGB"))):
-        return "applied"
-    assert np.array_equal(loaded, np.asarray(stored.convert("RGB")))
-    return "ignored"
-
-
 def prompt(tokenizer, count):
     content = [{"type": "image"}] * count + [{"type": "text", "text": QUESTION}]
     text = tokenizer.apply_chat_template(
@@ -213,7 +188,6 @@ def record(path, tokenizer):
         text, ids = prompt(tokenizer, len(images))
         key = "draw" if isinstance(images[0], dict) else "images"
         case = {"name": name, key: images, "prompt": text, "input_ids": ids}
-        case["decode"] = [orientation(one) for one in data]
         try:
             case["expected"] = expected(path.process(text, data))
         except Exception as error:  # noqa: BLE001 -- the refusal is the recorded result
@@ -279,13 +253,15 @@ def main():
     sizes_text, fallbacks = sizes()
     fixture = {
         "model": MODEL,
-        "revision": revision(args.model_dir),
-        "sglang": processor_commit(),
+        "revision": generate.header(args.model_dir)["revision"],
+        "sglang_processor_blob": processor_blob(),
         "pillow": PIL.__version__,
         "versions": {
             "torch": torch.__version__,
             "transformers": transformers.__version__,
             "numpy": np.__version__,
+            # The grid tie-break follows CPython's tuple hash and set order.
+            "python": platform.python_version(),
         },
         "checkpoint": checkpoint(args.model_dir),
         "spec": SPEC,
