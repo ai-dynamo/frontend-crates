@@ -48,7 +48,12 @@ pip.parse(
     python_version = "3.12",
     requirements_lock = "//tools/bazel:requirements.txt",
 )
-use_repo(pip, "pypi")
+pip.parse(
+    hub_name = "pypi_xgrammar_0_2_7",
+    python_version = "3.12",
+    requirements_lock = "//tools/bazel:requirements-xgrammar-0.2.7.txt",
+)
+use_repo(pip, "pypi", "pypi_xgrammar_0_2_7")
 
 # Cargo hygiene tools, pinned to their published release checksums.
 http_archive = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")

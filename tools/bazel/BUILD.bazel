@@ -3,6 +3,7 @@ load(":python.bzl", "python_env")
 load(":rust.bzl", "toolchain_tool")
 
 exports_files([
+    "requirements-xgrammar-0.2.7.txt",
     "requirements.txt",
     "tool_test.sh",
 ])
@@ -23,3 +24,14 @@ python_env(
 toolchain_tool(name = "cargo", tool = "cargo", visibility = ["//visibility:public"])
 
 toolchain_tool(name = "rustc", tool = "rustc", visibility = ["//visibility:public"])
+
+# `python3` with the oldest supported XGrammar, for the compatibility contracts.
+python_env(
+    name = "xgrammar_0_2_7_python",
+    visibility = ["//visibility:public"],
+    packages = [
+        "@pypi_xgrammar_0_2_7//apache_tvm_ffi:extracted_whl_files",
+        "@pypi_xgrammar_0_2_7//typing_extensions:extracted_whl_files",
+        "@pypi_xgrammar_0_2_7//xgrammar:extracted_whl_files",
+    ],
+)
