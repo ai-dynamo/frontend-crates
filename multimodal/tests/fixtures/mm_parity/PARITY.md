@@ -6,17 +6,19 @@ tables.
 
 Each model page compares SGLang, vLLM, llm-multimodal and this crate
 (`dynamo-multimodal`) with the checkpoint's own Hugging Face processor (HF),
-case by case. It gives one sentence for each difference, and it says which
-output the crate is tested against, bit for bit, and why.
+case by case. It gives one sentence for each difference from HF, the crate's
+included, and one for each known gap of the crate.
 
-| model | cases | crate tested against | crate matches | SGLang | vLLM | llm-multimodal |
-| --- | ---: | --- | --- | --- | --- | --- |
-| [GLM-5.3-Flash](parity/glm-5.3-flash.md) | 26 | SGLang | 25 of 26, 1 gap | mrope, features | features | features, omits mrope, grid, rejects |
-| [Kimi-K3](parity/kimi-k3.md) | 65 | SGLang | 56 of 65, 9 gaps | same | features, n/a, accepts | cannot run |
-| [Mistral-Large-4-1T-A52B](parity/mistral-large-4.md) | 41 | HF | 37 of 41, 4 gaps | cannot run | features, rejects | cannot run |
-| [NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-BF16](parity/nemotron-3.5-super-vl.md) | 33 | SGLang | 31 of 33, 2 gaps | features, shapes, ids, offsets, accepts, rejects | features, shapes, ids, offsets, accepts, rejects | cannot run |
-| [Qwen2-VL-2B-Instruct](parity/qwen2-vl.md) | 5 | HF | 5 of 5 | same | same | omits mrope, features |
+| model | cases | crate gaps | dynamo-multimodal | SGLang | vLLM | llm-multimodal |
+| --- | ---: | ---: | --- | --- | --- | --- |
+| [GLM-5.3-Flash](parity/glm-5.3-flash.md) | 26 | 1 | mrope, features | mrope, features | features | features, omits mrope, grid, rejects |
+| [Kimi-K3](parity/kimi-k3.md) | 65 | 9 | same | same | features, n/a, accepts | cannot run |
+| [Mistral-Large-4-1T-A52B](parity/mistral-large-4.md) | 41 | 4 | same | cannot run | features, rejects | cannot run |
+| [NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-BF16](parity/nemotron-3.5-super-vl.md) | 33 | 2 | features, shapes, ids, offsets, rejects | features, shapes, ids, offsets, accepts, rejects | features, shapes, ids, offsets, accepts, rejects | cannot run |
+| [Qwen2-VL-2B-Instruct](parity/qwen2-vl.md) | 5 | 0 | same | same | same | omits mrope, features |
 
 A framework cell lists the fields where the framework differs from HF. The model
 page gives the reason for each. `same`: no difference. `n/a`: the framework
-cannot run some cases. `cannot run`: the framework runs no case.
+cannot run some cases. `cannot run`: the framework runs no case. Crate gaps: the
+cases where the crate does not give its expected values yet; the model page says
+why.

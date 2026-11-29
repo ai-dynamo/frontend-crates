@@ -4,16 +4,14 @@
 
 `mistralai/Mistral-Large-4-1T-A52B` at revision `af26e7869a`, 41 cases. Each framework runs each case from the image bytes. Its output is compared with the baseline (HF): `PixtralProcessor`, transformers 5.19.0, `torchvision` backend.
 
-**Tested against.** The crate is tested bit for bit against the HF processor's output. HF's output is the one to match, because SGLang cannot load this checkpoint and vLLM runs HF's own `PixtralProcessor`.
-
 | framework | same as HF | differs | cannot run |
 | --- | ---: | ---: | ---: |
+| dynamo-multimodal | 37 | 4 | 0 |
 | SGLang | 0 | 0 | 41 |
 | vLLM | 32 | 9 | 0 |
 | llm-multimodal | 0 | 0 | 41 |
-| dynamo-multimodal | 37 | 4 | 0 |
 
-The crate gives the HF processor's output in 37 of 41 cases; 4 cases are known gaps.
+The crate gives its expected values in 37 of 41 cases; 4 cases are known gaps.
 
 ## Why each framework differs from HF
 
@@ -21,7 +19,7 @@ The crate gives the HF processor's output in 37 of 41 cases; 4 cases are known g
 | --- | --- | --- | --- |
 | SGLang | n/a | all 41 | SGLang reads the config with transformers 5.19.0, which does not know the model type `mistral_large4`. |
 | vLLM | features | 8 of 37 | On an image with transparency, vLLM puts the image over white when it decodes, where HF's `load_image` drops alpha. |
-| vLLM | rejects | 1 of 38 | With two images and one `[IMG]`, vLLM fails on the second image, where HF expands the one `[IMG]` and returns the pixels of both. |
+| vLLM | rejects | 1 of 38 | With two images and one `[IMG]`, vLLM refuses the request, where HF expands the one `[IMG]` and returns the pixels of both. |
 | llm-multimodal | n/a | all 41 | llm-multimodal 1.15.0 has no Pixtral or Mistral spec in its model registry. |
 
 Fields: `ids` the expanded prompt, `offsets` the feature spans, `grid` the
@@ -42,29 +40,29 @@ framework runs the case, and HF or the framework gives a value for the field).
 
 <details><summary>Case by case</summary>
 
-| case | vLLM | dynamo-multimodal |
+| case | dynamo-multimodal | vLLM |
 | --- | --- | --- |
 | rgb_96x80.png | = | = |
 | rgb_333x251.jpg | = | = |
 | rgb_444_120x90.jpg | = | = |
 | progressive_200x150.jpg | = | = |
 | cmyk_80x64.jpg | = | = |
-| exif_orientation6_64x48.jpg | = | gap |
+| exif_orientation6_64x48.jpg | gap | = |
 | gray_64x64.png | = | = |
-| rgba_80x60.png | features | = |
-| palette_transparency_70x50.png | features | = |
-| gray16_40x30.png | = | gap |
+| rgba_80x60.png | = | features |
+| palette_transparency_70x50.png | = | features |
+| gray16_40x30.png | gap | = |
 | animated_48x40.gif | = | = |
 | lossy_90x70.webp | = | = |
-| lossless_alpha_60x40.webp | features | = |
-| transparent_56x56.gif | features | = |
-| rgba_raw_exif6_56x48.png | features | gap |
+| lossless_alpha_60x40.webp | = | features |
+| transparent_56x56.gif | = | features |
+| rgba_raw_exif6_56x48.png | gap | features |
 | rgb_50x40.bmp | = | = |
-| rgba_bitfields_56x56.bmp | features | = |
+| rgba_bitfields_56x56.bmp | = | features |
 | tiny_10x10.png | = | = |
 | large_800x600.jpg | = | = |
 | aspect_201_4020x20.png | = | = |
-| gray_alpha_noise_84x60.png | features | = |
+| gray_alpha_noise_84x60.png | = | features |
 | rgb_56x56.png | = | = |
 | rgb_2048x1536.png | = | = |
 | thin_640x3.png | = | = |
@@ -72,7 +70,7 @@ framework runs the case, and HF or the framework gives a value for the field).
 | rgb_56x56.png pil | = | = |
 | rgb_96x80.png pil | = | = |
 | rgb_333x251.jpg pil | = | = |
-| rgba_80x60.png pil | features | = |
+| rgba_80x60.png pil | = | features |
 | large_800x600.jpg pil | = | = |
 | aspect_201_4020x20.png pil | = | = |
 | rgb_2048x1536.png pil | = | = |
@@ -81,7 +79,7 @@ framework runs the case, and HF or the framework gives a value for the field).
 | two images pil | = | = |
 | three one-row images | = | = |
 | three one-row images pil | = | = |
-| two images, one [IMG] | rejects | gap |
+| two images, one [IMG] | gap | rejects |
 | truncated_96x80.png | = | = |
 | garbage.bin | = | = |
 | thin_3080x1.png | = | = |

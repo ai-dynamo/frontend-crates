@@ -3,8 +3,10 @@
 # One sentence for each difference from HF in glm-5.3-flash.json. README.md, "The report",
 # gives the format. A comment names the code that the sentence rests on.
 
-# sglang a2ffd21469: srt/multimodal/media_io.py smart_to_rgb, processors/glm4v.py get_rope_index_glm4v
-tested_against = "SGLang serves other values than HF for this model, because it puts a transparent image over a background and gives M-RoPE positions."
+["dynamo-multimodal"]
+# image::decode::decode_rgb_smart; multimodal/README.md, the GLM section.
+features = "On an image with transparency, the crate puts the image over dark gray, light gray or white, chosen from the edge pixels, where HF's `load_image` drops alpha."
+mrope = "The crate gives M-RoPE positions by GLM-4V's rule, but the model reads 1-D positions, so these positions have no effect."
 
 [sglang]
 # processors/glm4v.py runs get_rope_index_glm4v on every request; config.json has no mrope_section.

@@ -22,10 +22,10 @@ decodes with `decode_rgb` keeps the stored orientation, so declare its EXIF
 cases as known gaps.
 
 The target is the column that the crate must equal. Use `hf`. Use the serving
-engine's column (for example `sglang`) only when that engine serves other
-values for the model, and give the reason in the `tested_against` sentence of
-`notes/<model>.toml`, which the model's page shows. GLM-5.3-Flash is the example: SGLang puts alpha over a
-background chosen from the image edges, and HF drops alpha.
+engine's column only when that engine serves other values for the model, and
+explain each difference of the crate from HF in `notes/<model>.toml`.
+GLM-5.3-Flash is the example: the crate puts alpha over a background chosen
+from the image edges, and HF drops alpha.
 
 Pause for human review of the case list and the target before you implement.
 
@@ -104,6 +104,5 @@ contract"); never hand-edit `expected`, a framework cell, `PARITY.md` or a page 
 
 ## 5. The PR description
 
-Show the model's page in `parity/`: the counts, the output that the crate is
-tested against and why, each known gap, and each difference between
-frameworks with its sentence.
+Show the model's page in `parity/`: the counts, each difference from HF with
+its sentence, the crate's included, and each known gap.

@@ -4,21 +4,22 @@
 
 `nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-BF16` at revision `fb0ee0bc6b`, 33 cases. Each framework runs each case from the image bytes. Its output is compared with the baseline (HF): `NemotronH_Omni_Reasoning_V3Processor`, transformers 5.19.0, `torchvision` backend.
 
-**Tested against.** The crate is tested bit for bit against SGLang's output. SGLang serves other values than HF for this model, because it sizes all images against the request's token budget, resizes with PIL and sends bfloat16.
-
 | framework | same as HF | differs | cannot run |
 | --- | ---: | ---: | ---: |
+| dynamo-multimodal | 4 | 29 | 0 |
 | SGLang | 3 | 30 | 0 |
 | vLLM | 3 | 30 | 0 |
 | llm-multimodal | 0 | 0 | 33 |
-| dynamo-multimodal | 4 | 29 | 0 |
 
-The crate gives SGLang's output in 31 of 33 cases; 2 cases are known gaps.
+The crate gives its expected values in 31 of 33 cases; 2 cases are known gaps.
 
 ## Why each framework differs from HF
 
 | framework | difference | cases | why |
 | --- | --- | --- | --- |
+| dynamo-multimodal | features | all 26 | In the `sizing = sglang` mode that this table checks, the crate resizes 8-bit pixels with PIL's bicubic and gives bfloat16, where HF resizes in float32 with torch's antialiased bicubic. |
+| dynamo-multimodal | shapes, ids, offsets | 15 of 27 | In that mode, the crate sizes all images together against the context less the text, where HF sizes each image alone; the `sizing = hf` mode gives HF's sizes and token counts. |
+| dynamo-multimodal | rejects | 2 of 29 | The crate refuses a prompt whose `<image>` count differs from the image count, which HF's processor does not check. |
 | SGLang | features | all 27 | SGLang resizes 8-bit pixels with PIL's bicubic and sends bfloat16, where HF resizes in float32 with torch's antialiased bicubic and keeps float32. |
 | SGLang | shapes, ids, offsets | 16 of 28 | SGLang picks the tile sizes by its own formula and sizes all images together against the context less the text, where HF sizes each image alone. |
 | SGLang | accepts | 1 of 3 | SGLang turns off Pillow's decompression-bomb limit, so it accepts a 182-megapixel image that HF refuses. |
@@ -27,9 +28,8 @@ The crate gives SGLang's output in 31 of 33 cases; 2 cases are known gaps.
 | vLLM | shapes, ids | 3 of 29 | When the text and images do not fit in the context, vLLM shrinks all images together toward the context less the text, where HF gives each image the whole context. |
 | vLLM | offsets | 4 of 28 | vLLM shrinks the images when the text and images do not fit in the context, and it gives a lone `<image>` id no span when the request has no image. |
 | vLLM | accepts | 1 of 3 | With two `<image>` placeholders and one image, vLLM expands one placeholder and leaves the other as text, where HF fails with an IndexError. |
-| vLLM | rejects | 1 of 30 | vLLM stops when an image has no placeholder in the prompt, where HF's processor returns the pixels. |
+| vLLM | rejects | 1 of 30 | vLLM refuses a prompt that has no placeholder for an image, where HF's processor returns the pixels. |
 | llm-multimodal | n/a | all 33 | llm-multimodal's Nemotron spec matches only the model type `NemotronH_Nano_Omni_Reasoning_V3`, and this checkpoint's type is `nemotron_h_omni`. |
-| dynamo-multimodal | features, shapes, ids, offsets, rejects | 28 of 29 | The crate is tested against SGLang's output, so it has the same difference. |
 
 Fields: `ids` the expanded prompt, `offsets` the feature spans, `grid` the
 patch grid, `shapes` and `features` the pixel values, `mrope` the M-RoPE
@@ -48,45 +48,45 @@ framework runs the case, and HF or the framework gives a value for the field).
 
 <details><summary>Case by case</summary>
 
-| case | SGLang ¹ | vLLM ² | dynamo-multimodal ³ |
+| case | dynamo-multimodal ¹ | SGLang ² | vLLM ³ |
 | --- | --- | --- | --- |
-| rgb_96x80.png | shapes, ids, offsets |  | shapes, ids, offsets |
-| rgb_333x251.jpg | shapes, ids, offsets |  | shapes, ids, offsets |
+| rgb_96x80.png | shapes, ids, offsets | shapes, ids, offsets |  |
+| rgb_333x251.jpg | shapes, ids, offsets | shapes, ids, offsets |  |
 | rgb_444_120x90.jpg |  |  |  |
-| progressive_200x150.jpg | shapes, ids, offsets |  | shapes, ids, offsets |
-| cmyk_80x64.jpg | shapes, ids, offsets |  | shapes, ids, offsets |
+| progressive_200x150.jpg | shapes, ids, offsets | shapes, ids, offsets |  |
+| cmyk_80x64.jpg | shapes, ids, offsets | shapes, ids, offsets |  |
 | exif_orientation6_64x48.jpg |  |  |  |
 | gray_64x64.png |  |  |  |
-| rgba_80x60.png | shapes, ids, offsets |  | shapes, ids, offsets |
-| palette_transparency_70x50.png | shapes, ids, offsets |  | shapes, ids, offsets |
-| gray16_40x30.png | shapes, ids, offsets |  | gap |
-| animated_48x40.gif | shapes, ids, offsets |  | shapes, ids, offsets |
-| lossy_90x70.webp | shapes, ids, offsets |  | shapes, ids, offsets |
-| lossless_alpha_60x40.webp | shapes, ids, offsets |  | shapes, ids, offsets |
+| rgba_80x60.png | shapes, ids, offsets | shapes, ids, offsets |  |
+| palette_transparency_70x50.png | shapes, ids, offsets | shapes, ids, offsets |  |
+| gray16_40x30.png | gap | shapes, ids, offsets |  |
+| animated_48x40.gif | shapes, ids, offsets | shapes, ids, offsets |  |
+| lossy_90x70.webp | shapes, ids, offsets | shapes, ids, offsets |  |
+| lossless_alpha_60x40.webp | shapes, ids, offsets | shapes, ids, offsets |  |
 | transparent_56x56.gif |  |  |  |
 | rgba_raw_exif6_56x48.png |  |  |  |
-| rgb_50x40.bmp | shapes, ids, offsets |  | shapes, ids, offsets |
+| rgb_50x40.bmp | shapes, ids, offsets | shapes, ids, offsets |  |
 | rgba_bitfields_56x56.bmp |  |  |  |
 | tiny_10x10.png |  |  |  |
 | large_800x600.jpg |  |  |  |
 | aspect_201_4020x20.png |  |  |  |
-| la_40x30.png | shapes, ids, offsets |  | shapes, ids, offsets |
-| huge_palette_14000x13000.png | accepts | = | gap |
+| la_40x30.png | shapes, ids, offsets | shapes, ids, offsets |  |
+| huge_palette_14000x13000.png | gap | accepts | = |
 | on_tile_512x512.png |  |  |  |
-| tall_10x1100.png | shapes, ids, offsets |  | shapes, ids, offsets |
+| tall_10x1100.png | shapes, ids, offsets | shapes, ids, offsets |  |
 | lone image ctx 256 |  |  |  |
 | text between images ctx 1024 | shapes, ids, offsets | shapes, ids, offsets | shapes, ids, offsets |
 | text longer than context | shapes, ids, offsets | shapes, ids, offsets | shapes, ids, offsets |
 | served over budget | shapes, ids, offsets | shapes, ids, offsets | shapes, ids, offsets |
 | no image | = | = | = |
-| reject two placeholders one image | = | accepts | = |
+| reject two placeholders one image | = | = | accepts |
 | reject no placeholder one image | rejects | rejects | rejects |
-| reject one placeholder no image | rejects | offsets | rejects |
+| reject one placeholder no image | rejects | rejects | offsets |
 | reject corrupt bytes | = | = | = |
 
-¹ SGLang: `features` in every case where it can occur.  
-² vLLM: `features` in every case where it can occur.  
-³ dynamo-multimodal: `features` in every case where it can occur.  
+¹ dynamo-multimodal: `features` in every case where it can occur.  
+² SGLang: `features` in every case where it can occur.  
+³ vLLM: `features` in every case where it can occur.  
 Not shown, because they run no case: llm-multimodal.  
 A cell lists the differences that are not in its column's note. A blank cell has only the note's differences. `=`: the same as HF. `gap`: a known gap of the crate.
 

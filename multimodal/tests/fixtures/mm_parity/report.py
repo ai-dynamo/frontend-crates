@@ -36,7 +36,6 @@ SHORT = {
     "error": "accepts",
 }
 MARKS = "¹²³⁴⁵⁶⁷⁸⁹"
-SAME = "The crate is tested against {}'s output, so it has the same difference."
 INDEX = """\
 # Multimodal parity
 
@@ -46,14 +45,16 @@ tables.
 
 Each model page compares SGLang, vLLM, llm-multimodal and this crate
 (`dynamo-multimodal`) with the checkpoint's own Hugging Face processor (HF),
-case by case. It gives one sentence for each difference, and it says which
-output the crate is tested against, bit for bit, and why.
+case by case. It gives one sentence for each difference from HF, the crate's
+included, and one for each known gap of the crate.
 
 """
 INDEX_LEGEND = """
 A framework cell lists the fields where the framework differs from HF. The model
 page gives the reason for each. `same`: no difference. `n/a`: the framework
-cannot run some cases. `cannot run`: the framework runs no case.
+cannot run some cases. `cannot run`: the framework runs no case. Crate gaps: the
+cases where the crate does not give its expected values yet; the model page says
+why.
 """
 LEGEND = """\
 Fields: `ids` the expanded prompt, `offsets` the feature spans, `grid` the
@@ -139,27 +140,17 @@ def matches_target(case, target):
 def explain(table, notes, found, source, problems):
     """The rows of the "why" table: (column, labels, cases with them, cases where
     they can occur, sentence)."""
-    target, cases = table["target"], {case["name"]: case for case in table["cases"]}
 
     def row(column, group, sentence):
         hits = set().union(*(found[column][label][0] for label in group))
         total = set().union(*(found[column][label][1] for label in group))
         return column, group, len(hits), len(total), sentence
 
-    for column in sorted(set(notes) - set(found) - {"tested_against"}):
+    for column in sorted(set(notes) - set(found)):
         problems.append(f"{source}: [{column}] is not a column of the table")
     rows = []
     for column, diffs in found.items():
         given = notes.get(column, {})
-        if column == CRATE:
-            same = [
-                label
-                for label, (names, _) in diffs.items()
-                if all(matches_target(cases[n], target) for n in names)
-            ]
-            if same:
-                rows.append(row(column, same, SAME.format(name(target))))
-            diffs = {label: v for label, v in diffs.items() if label not in same}
         keys = {}
         for key, sentence in given.items():
             if not isinstance(sentence, str) or not sentence.strip():
@@ -230,11 +221,8 @@ def page(table, stem, notes, problems):
     """The model's page and its row of the index."""
     target, cases = table["target"], table["cases"]
     source = f"notes/{stem}.toml"
-    found = {column: differences(table, column) for column in cases[0]["frameworks"]}
-    reason = notes.get("tested_against")
-    if not isinstance(reason, str) or not reason.strip():
-        problems.append(f"{source}: no `tested_against` sentence")
-    tested = "the HF processor's output" if target == "hf" else f"{name(target)}'s output"
+    columns = [CRATE, *(c for c in cases[0]["frameworks"] if c != CRATE)]
+    found = {column: differences(table, column) for column in columns}
     title, baseline = table["model"].split("/")[-1], table["baseline"]
     lines = [
         f"# {title}",
@@ -251,8 +239,6 @@ def page(table, stem, notes, problems):
             f"{table['frameworks']['hf']['version']}, `{baseline['backend']}` backend."
         ),
         "",
-        f"**Tested against.** The crate is tested bit for bit against {tested}. {reason}",
-        "",
         "| framework | same as HF | differs | cannot run |",
         "| --- | ---: | ---: | ---: |",
     ]
@@ -267,7 +253,10 @@ def page(table, stem, notes, problems):
     )
     lines += [
         "",
-        f"The crate gives {tested} in {matched} of {len(cases)} cases{known if gaps else ''}.",
+        (
+            f"The crate gives its expected values in {matched} of {len(cases)} cases"
+            f"{known if gaps else ''}."
+        ),
         "",
         "## Why each framework differs from HF",
         "",
@@ -309,12 +298,10 @@ def page(table, stem, notes, problems):
     lines += ["", "</details>"]
     cells = {}
     for column in found:
-        if column != CRATE:
-            diffs = [label for c, group, *_ in rows if c == column for label in group]
-            runs = any(labels(c, c["frameworks"][column]) != ["n/a"] for c in cases)
-            cells[column] = ", ".join(diffs) or "same" if runs else "cannot run"
-    crate = f"{matched} of {len(cases)}" + (f", {count(len(gaps), 'gap')}" if gaps else "")
-    index = [f"[{title}](parity/{stem}.md)", str(len(cases)), name(target), crate]
+        diffs = [label for c, group, *_ in rows if c == column for label in group]
+        runs = any(labels(c, c["frameworks"][column]) != ["n/a"] for c in cases)
+        cells[column] = ", ".join(diffs) or "same" if runs else "cannot run"
+    index = [f"[{title}](parity/{stem}.md)", str(len(cases)), str(len(gaps))]
     return "\n".join(lines) + "\n", (index, cells)
 
 
@@ -338,10 +325,8 @@ def render():
         sys.exit("\n".join(problems))
     columns = list(dict.fromkeys(column for _, cells in index for column in cells))
     lines = [
-        "| model | cases | crate tested against | crate matches | "
-        + " | ".join(name(c) for c in columns)
-        + " |",
-        "| --- | ---: | --- | --- |" + " --- |" * len(columns),
+        "| model | cases | crate gaps | " + " | ".join(name(c) for c in columns) + " |",
+        "| --- | ---: | ---: |" + " --- |" * len(columns),
     ]
     for head, cells in index:
         lines.append("| " + " | ".join([*head, *(cells.get(c, "-") for c in columns)]) + " |")

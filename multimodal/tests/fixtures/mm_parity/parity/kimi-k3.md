@@ -4,16 +4,14 @@
 
 `moonshotai/Kimi-K3` at revision `f831ab6681`, 65 cases. Each framework runs each case from the image bytes. Its output is compared with the baseline (HF): `KimiK3Processor`, transformers 5.19.0, `KimiK3VisionProcessor` backend.
 
-**Tested against.** The crate is tested bit for bit against SGLang's output. SGLang's CPU path gives HF's output on every case, refusals included, so the test checks the same values as a test against HF.
-
 | framework | same as HF | differs | cannot run |
 | --- | ---: | ---: | ---: |
+| dynamo-multimodal | 56 | 9 | 0 |
 | SGLang | 65 | 0 | 0 |
 | vLLM | 10 | 14 | 41 |
 | llm-multimodal | 0 | 0 | 65 |
-| dynamo-multimodal | 56 | 9 | 0 |
 
-The crate gives SGLang's output in 56 of 65 cases; 9 cases are known gaps.
+The crate gives its expected values in 56 of 65 cases; 9 cases are known gaps.
 
 ## Why each framework differs from HF
 
@@ -41,73 +39,73 @@ framework runs the case, and HF or the framework gives a value for the field).
 
 <details><summary>Case by case</summary>
 
-| case | SGLang | vLLM | dynamo-multimodal |
+| case | dynamo-multimodal | SGLang | vLLM |
 | --- | --- | --- | --- |
 | rgb_96x80.png | = | = | = |
-| rgba_80x60.png | = | features | = |
+| rgba_80x60.png | = | = | features |
 | palette_transparency_70x50.png | = | = | = |
-| gray16_40x30.png | = | = | gap |
-| lossless_alpha_60x40.webp | = | features | = |
+| gray16_40x30.png | gap | = | = |
+| lossless_alpha_60x40.webp | = | = | features |
 | tiny_10x10.png | = | = | = |
 | aspect_201_4020x20.png | = | = | = |
-| alpha_noise_84x60.png | = | features | = |
-| gray_alpha_noise_84x60.png | = | features | = |
-| rgb_trns_64x48.png | = | features | = |
-| gray_trns_64x48.png | = | features | = |
-| bilevel_trns_64x48.png | = | features | = |
-| transparent_56x56.gif | = | features | = |
-| lossy_alpha_60x40.webp | = | features | = |
-| rgba_bitfields_56x56.bmp | = | features | = |
+| alpha_noise_84x60.png | = | = | features |
+| gray_alpha_noise_84x60.png | = | = | features |
+| rgb_trns_64x48.png | = | = | features |
+| gray_trns_64x48.png | = | = | features |
+| bilevel_trns_64x48.png | = | = | features |
+| transparent_56x56.gif | = | = | features |
+| lossy_alpha_60x40.webp | = | = | features |
+| rgba_bitfields_56x56.bmp | = | = | features |
 | wide_300x24.png | = | = | = |
-| wide_alpha_300x24.png | = | features | = |
+| wide_alpha_300x24.png | = | = | features |
 | tall_2x1000.png | = | = | = |
-| tall_alpha_3x700.png | = | features | = |
+| tall_alpha_3x700.png | = | = | features |
 | one_1x1.png | = | = | = |
 | rgb_3x5.png | = | = | = |
 | truncated_96x80.png | = | = | = |
-| rgb_96x80.png small | = | n/a | = |
-| rgb_333x251.jpg small | = | n/a | = |
-| rgb_444_120x90.jpg small | = | n/a | = |
-| progressive_200x150.jpg small | = | n/a | = |
-| cmyk_80x64.jpg small | = | n/a | gap |
-| exif_orientation6_64x48.jpg small | = | n/a | = |
-| gray_64x64.png small | = | n/a | = |
-| rgba_80x60.png small | = | n/a | = |
-| palette_transparency_70x50.png small | = | n/a | gap |
-| animated_48x40.gif small | = | n/a | gap |
-| lossy_90x70.webp small | = | n/a | = |
-| lossless_alpha_60x40.webp small | = | n/a | = |
-| rgb_50x40.bmp small | = | n/a | = |
-| large_800x600.jpg small | = | n/a | = |
-| aspect_201_4020x20.png small | = | n/a | = |
-| alpha_noise_84x60.png small | = | n/a | = |
-| gray_alpha_noise_84x60.png small | = | n/a | = |
-| rgb_trns_64x48.png small | = | n/a | = |
-| gray_trns_64x48.png small | = | n/a | gap |
-| palette_64x48.png small | = | n/a | gap |
-| bilevel_64x48.png small | = | n/a | gap |
-| bilevel_trns_64x48.png small | = | n/a | gap |
-| gray4_64x48.png small | = | n/a | = |
-| transparent_56x56.gif small | = | n/a | gap |
-| lossy_alpha_60x40.webp small | = | n/a | = |
-| rgbx_56x40.bmp small | = | n/a | = |
-| rgba_bitfields_56x56.bmp small | = | n/a | = |
-| gray_90x70.jpg small | = | n/a | = |
-| wide_300x24.png small | = | n/a | = |
-| wide_alpha_300x24.png small | = | n/a | = |
-| tall_2x1000.png small | = | n/a | = |
-| tall_alpha_3x700.png small | = | n/a | = |
-| libvpx_filter_above63_96x80.webp small | = | n/a | = |
-| libvpx_filter_in_range_96x80.webp small | = | n/a | = |
-| gray_alpha_noise_84x60.png medium | = | n/a | = |
-| side cap | = | n/a | = |
-| tall | = | n/a | = |
-| two images | = | features | = |
-| two images medium | = | n/a | = |
-| background | = | n/a | = |
-| clip normalize | = | n/a | = |
-| odd side limit | = | n/a | = |
-| two placeholders one image | = | accepts | = |
+| rgb_96x80.png small | = | = | n/a |
+| rgb_333x251.jpg small | = | = | n/a |
+| rgb_444_120x90.jpg small | = | = | n/a |
+| progressive_200x150.jpg small | = | = | n/a |
+| cmyk_80x64.jpg small | gap | = | n/a |
+| exif_orientation6_64x48.jpg small | = | = | n/a |
+| gray_64x64.png small | = | = | n/a |
+| rgba_80x60.png small | = | = | n/a |
+| palette_transparency_70x50.png small | gap | = | n/a |
+| animated_48x40.gif small | gap | = | n/a |
+| lossy_90x70.webp small | = | = | n/a |
+| lossless_alpha_60x40.webp small | = | = | n/a |
+| rgb_50x40.bmp small | = | = | n/a |
+| large_800x600.jpg small | = | = | n/a |
+| aspect_201_4020x20.png small | = | = | n/a |
+| alpha_noise_84x60.png small | = | = | n/a |
+| gray_alpha_noise_84x60.png small | = | = | n/a |
+| rgb_trns_64x48.png small | = | = | n/a |
+| gray_trns_64x48.png small | gap | = | n/a |
+| palette_64x48.png small | gap | = | n/a |
+| bilevel_64x48.png small | gap | = | n/a |
+| bilevel_trns_64x48.png small | gap | = | n/a |
+| gray4_64x48.png small | = | = | n/a |
+| transparent_56x56.gif small | gap | = | n/a |
+| lossy_alpha_60x40.webp small | = | = | n/a |
+| rgbx_56x40.bmp small | = | = | n/a |
+| rgba_bitfields_56x56.bmp small | = | = | n/a |
+| gray_90x70.jpg small | = | = | n/a |
+| wide_300x24.png small | = | = | n/a |
+| wide_alpha_300x24.png small | = | = | n/a |
+| tall_2x1000.png small | = | = | n/a |
+| tall_alpha_3x700.png small | = | = | n/a |
+| libvpx_filter_above63_96x80.webp small | = | = | n/a |
+| libvpx_filter_in_range_96x80.webp small | = | = | n/a |
+| gray_alpha_noise_84x60.png medium | = | = | n/a |
+| side cap | = | = | n/a |
+| tall | = | = | n/a |
+| two images | = | = | features |
+| two images medium | = | = | n/a |
+| background | = | = | n/a |
+| clip normalize | = | = | n/a |
+| odd side limit | = | = | n/a |
+| two placeholders one image | = | = | accepts |
 
 Not shown, because they run no case: llm-multimodal.  
 A cell lists the differences that are not in its column's note. A blank cell has only the note's differences. `=`: the same as HF. `gap`: a known gap of the crate.

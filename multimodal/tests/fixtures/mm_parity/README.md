@@ -11,7 +11,7 @@ one driver that writes the tables; it reads images only by name from
 and one page per model in `parity/`, which gives one sentence from `notes/`
 for each difference (see "The report").
 
-| Table | Baseline | Tested against | Provenance |
+| Table | Baseline | `target` | Provenance |
 |---|---|---|---|
 | `glm-5.3-flash.json` | `Glm5NextProcessor` of `zai-org/GLM-5.3-Flash` | `sglang` | SGLang's values of every case are byte-identical to `rust/sglang-processor/tests/fixtures/mm_parity/glm-5.3-flash.json` of SGLang PR #46563 at `916577f5`. `generate.py` reproduces them at SGLang `a2ffd21469`. |
 | `kimi-k3.json` | `KimiK3Processor` (remote code) of `moonshotai/Kimi-K3`, with each case's `media_proc_cfg` overrides | `sglang` | Each value is byte-identical to the former `tests/fixtures/kimi_k3/cases.json`, but for the cases of `transparent_56x56.gif`, `rgba_bitfields_56x56.bmp` and `truncated_96x80.png`, which are other files than the former ones. Kimi-K3.1-Pro gives the same cases; `../kimi_k3/generate.py` checks it. |
@@ -100,15 +100,14 @@ the fields that `expected` holds. `spec_shared` holds the spec fields of every
 case, such as a token table; the replay merges it into each case's `spec`.
 
 Unlike SGLang's tables, `expected` holds the HF baseline, not the gate: the
-crate is tested against the column that `target` names. These keys add the
-framework comparison:
+crate must equal the column that `target` names. These keys add the framework
+comparison:
 
 - `baseline` (table): the HF processor class, its default backend and the
   decode. `expected` and `error` are the baseline's. `pillow` and `versions`
   are the libraries of the driver's environment, where `hf` runs.
 - `target` (table): the column whose output the crate must equal, `hf` or a
-  framework. `target_reason` says why, when it is not `hf`. The pages show the
-  `tested_against` sentence of `notes/` instead (see "The report").
+  framework. `target_reason` says why, when it is not `hf`.
 - `frameworks` (table): per column, `version`, `source` (the code path run),
   `omits` (fields the framework does not compute) and `versions` (the
   libraries of the environment the column ran in).
@@ -192,37 +191,30 @@ reason names the checkpoint `<model_dir>` and holds no object address
 ## The report
 
 `report.py` writes `PARITY.md` and one page per table in `parity/`. It runs
-no framework. The index has one row per model: the output that the crate is
-tested against, the number of cases where the crate gives that output, and the
-fields where each framework differs from HF. A model page gives the counts, one
-row per difference with its sentence, the crate's known gaps, and the
-case-by-case table.
+no framework. The index has one row per model: the number of known gaps of the
+crate, and the fields where each column, the crate included, differs from HF. A
+model page gives the counts, one row per difference with its sentence, the
+crate's known gaps, and the case-by-case table.
 
 The sentences are in `notes/<model>.toml`, one file per table. People write
-them; no script does. A file holds:
-
-- `tested_against`: why the crate is tested against the output of the column
-  that the table's `target` key names.
-- one section per framework column, with one key per difference and one plain
-  sentence as its value. A key is the label that the page shows: a field
-  (`ids`, `offsets`, `grid`, `shapes`, `features`, `mrope`), `omits <field>`,
-  `rejects`, `accepts` or `n/a`. One key can name several labels that have
-  one cause, for example `"shapes, ids, offsets"`.
+them; no script does. A file has one section per column, the crate included,
+with one key per difference and one plain sentence as its value. A key is the
+label that the page shows: a field (`ids`, `offsets`, `grid`, `shapes`,
+`features`, `mrope`), `omits <field>`, `rejects`, `accepts` or `n/a`. One key
+can name several labels that have one cause, for example
+`"shapes, ids, offsets"`. A known gap of the crate takes the `known_gap`
+sentence of the family's `CRATE` table.
 
 ```toml
-tested_against = "SGLang ..."
+["dynamo-multimodal"]
+mrope = "The crate gives ..."
 
-[sglang]
-mrope = "SGLang ..."
+[vllm]
+features = "On an image with transparency, vLLM ..."
 
 ["llm-multimodal"]
 "omits mrope" = "llm-multimodal has no position code."
 ```
-
-A difference of the crate needs no sentence when the crate gives the output of
-the column that it is tested against in each case with that difference: the
-page says so. A known gap of the crate takes the `known_gap` sentence of the
-family's `CRATE` table.
 
 In both modes, `report.py` stops when a difference has no sentence, when a
 sentence is empty or names no difference, when two keys name one difference,

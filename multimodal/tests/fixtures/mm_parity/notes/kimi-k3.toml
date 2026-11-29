@@ -3,8 +3,6 @@
 # One sentence for each difference from HF in kimi-k3.json. README.md, "The report",
 # gives the format. A comment names the code that the sentence rests on.
 
-tested_against = "SGLang's CPU path gives HF's output on every case, refusals included, so the test checks the same values as a test against HF."
-
 [vllm]
 # vllm 4e3463c87: vllm/multimodal/image.py; the checkpoint's media_utils.ensure_media_type
 features = "On an image with transparency, vLLM puts the image over white when it decodes, where HF's Kimi-K3 processor keeps alpha and fills it with a chessboard after the resize."

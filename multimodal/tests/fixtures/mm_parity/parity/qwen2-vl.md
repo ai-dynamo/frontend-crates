@@ -4,16 +4,14 @@
 
 `Qwen/Qwen2-VL-2B-Instruct` at revision `895c3a49bc`, 5 cases. Each framework runs each case from the image bytes. Its output is compared with the baseline (HF): `Qwen2VLProcessor`, transformers 5.19.0, `torchvision` backend.
 
-**Tested against.** The crate is tested bit for bit against the HF processor's output. HF's output is the one to match, because SGLang and vLLM give HF's output on every case.
-
 | framework | same as HF | differs | cannot run |
 | --- | ---: | ---: | ---: |
+| dynamo-multimodal | 5 | 0 | 0 |
 | SGLang | 5 | 0 | 0 |
 | vLLM | 5 | 0 | 0 |
 | llm-multimodal | 0 | 5 | 0 |
-| dynamo-multimodal | 5 | 0 | 0 |
 
-The crate gives the HF processor's output in 5 of 5 cases.
+The crate gives its expected values in 5 of 5 cases.
 
 ## Why each framework differs from HF
 
@@ -32,13 +30,13 @@ framework runs the case, and HF or the framework gives a value for the field).
 
 <details><summary>Case by case</summary>
 
-| case | SGLang | vLLM | llm-multimodal ¹ | dynamo-multimodal |
+| case | dynamo-multimodal | SGLang | vLLM | llm-multimodal ¹ |
 | --- | --- | --- | --- | --- |
-| aten_downscale | = | = |  | = |
-| aten_multi | = | = |  | = |
-| aten_upscale | = | = |  | = |
-| pil_round | = | = | features | = |
-| pil_tall | = | = | features | = |
+| aten_downscale | = | = | = |  |
+| aten_multi | = | = | = |  |
+| aten_upscale | = | = | = |  |
+| pil_round | = | = | = | features |
+| pil_tall | = | = | = | features |
 
 ¹ llm-multimodal: `omits mrope` in every case where it can occur.  
 A cell lists the differences that are not in its column's note. A blank cell has only the note's differences. `=`: the same as HF. `gap`: a known gap of the crate.
