@@ -1,0 +1,18 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+# One sentence for each difference from HF in mistral-large-4.json. README.md, "The report",
+# gives the format. A comment names the code that the sentence rests on.
+
+tested_against = "HF's output is the one to match, because SGLang cannot load this checkpoint and vLLM runs HF's own `PixtralProcessor`."
+
+[sglang]
+"n/a" = "SGLang reads the config with transformers 5.19.0, which does not know the model type `mistral_large4`."
+
+[vllm]
+# vllm 4e3463c87: vllm/multimodal/image.py pastes an image with alpha over (255, 255, 255).
+features = "On an image with transparency, vLLM puts the image over white when it decodes, where HF's `load_image` drops alpha."
+# vllm/multimodal/processing/processor.py; families/pixtral.py
+rejects = "With two images and one `[IMG]`, vLLM fails on the second image, where HF expands the one `[IMG]` and returns the pixels of both."
+
+["llm-multimodal"]
+"n/a" = "llm-multimodal 1.15.0 has no Pixtral or Mistral spec in its model registry."

@@ -454,8 +454,9 @@ Three layers, all pinned to bitwise-equality:
    failure names the stage. `tests/fixtures/mm_parity/generate.py`
    regenerates each table: the checkpoint's own HF processor writes
    `expected`, SGLang, vLLM and llm-multimodal each get a cell against it,
-   and the crate must equal the table's target column.
-   `tests/fixtures/mm_parity/PARITY.md` shows every column side by side. To
+   and the crate must equal the output of the column that the table's
+   `target` key names. `tests/fixtures/mm_parity/PARITY.md` links one page per
+   model, which explains each difference in one sentence. To
    add a family, follow `.agents/skills/mm-preprocessor-generator/SKILL.md`.
    The decode stage has its own table: `tests/fixtures/mm_parity/decode.json`
    gives Pillow's output for each image of the shared corpus
@@ -758,10 +759,10 @@ SGLang's GPU path, the default for Kimi-K3 on a CUDA host, is a different
 implementation (float bicubic, straight alpha, a one-step f32 normalize) and
 is not mirrored here.
 
-`tests/mm_parity.rs` replays `tests/fixtures/mm_parity/kimi-k3.json`. Its
-target is SGLang's Python CPU path, which gives the same values as the
-checkpoint's own processor. The decode forms at the shipped limits are rows
-of `decode.json`. The `kimi_k3_golden` test checks what the table cannot
+`tests/mm_parity.rs` replays `tests/fixtures/mm_parity/kimi-k3.json`. It
+tests the crate against SGLang's Python CPU path, which gives the same values
+as the checkpoint's own processor. The decode forms at the shipped limits are
+rows of `decode.json`. The `kimi_k3_golden` test checks what the table cannot
 hold: the prompt expansion from sizes alone, two drawn images (7300x64 and
 9000x4000) at the checkpoint's limits, the configs of both checkpoints, and
 a size sweep of the plan and the prompt span. `kimi_k3/generate.py` runs the
