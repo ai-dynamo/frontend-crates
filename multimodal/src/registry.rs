@@ -11,6 +11,7 @@ use crate::models::glm5_next::{
     Glm5NextGeometrySpec, Glm5NextImageProcessor, Glm5NextImageSpec, Glm5NextProcessor,
     Glm5NextSpec, Glm5NextVideoSpec,
 };
+use crate::models::inkling::{InklingProcessor, InklingSpec};
 use crate::models::kimi_k3::{KimiK3Processor, KimiK3Spec};
 use crate::models::muse_spark::{MuseSparkProcessor, MuseSparkSpec};
 use crate::models::nemotron_vl::{
@@ -43,6 +44,8 @@ pub enum ProcessorSpec {
     /// Full GLM image and video pipeline, selected by `glm5_next` specs with
     /// pixel knobs; [`glm5_next_pixel_spec`] resolves it from a checkpoint.
     Glm5NextImage(Glm5NextImageSpec),
+    /// Inkling and Inkling-Small images as SGLang's `InklingImageProcessor` gives them.
+    Inkling(InklingSpec),
     /// Kimi-K3 and K3.1 images. The prompt expansion and its length need
     /// `size_tokens`, which the consumer fills from the model's tokenizer.
     KimiK3(KimiK3Spec),
@@ -79,6 +82,13 @@ impl TryFrom<Value> for ProcessorSpec {
                 serde_json::from_value(value).map(Self::Glm5NextImage)
             }
             Some("glm5_next") => serde_json::from_value(value).map(Self::Glm5Next),
+            Some("inkling") => {
+                // `InklingSpec` refuses unknown keys, the tag included.
+                if let Some(spec) = value.as_object_mut() {
+                    spec.remove("family");
+                }
+                serde_json::from_value(value).map(Self::Inkling)
+            }
             Some("kimi_k3") => {
                 // `KimiK3Spec` refuses unknown keys, the tag included.
                 if let Some(spec) = value.as_object_mut() {
@@ -110,6 +120,7 @@ pub fn build_processor(
         ProcessorSpec::DeepseekV41(spec) => Ok(Box::new(DeepseekV41Processor::new(spec)?)),
         ProcessorSpec::Glm5Next(spec) => Ok(Box::new(Glm5NextProcessor::new(spec)?)),
         ProcessorSpec::Glm5NextImage(spec) => Ok(Box::new(Glm5NextImageProcessor::new(spec)?)),
+        ProcessorSpec::Inkling(spec) => Ok(Box::new(InklingProcessor::new(spec)?)),
         ProcessorSpec::KimiK3(spec) => Ok(Box::new(KimiK3Processor::new(spec)?)),
         ProcessorSpec::NemotronVl(spec) => Ok(Box::new(NemotronVlProcessor::new(spec)?)),
         ProcessorSpec::Pixtral(spec) => Ok(Box::new(PixtralProcessor::new(spec)?)),
@@ -190,6 +201,7 @@ pub fn spec_from_hf_configs(
             resolve_deepseek_v41(&config, &pre)?,
         )),
         Some("glm5_next") => Ok(ProcessorSpec::Glm5Next(resolve_glm5_next(&config, &pre)?)),
+        Some("inkling_mm_model") => Ok(ProcessorSpec::Inkling(resolve_inkling(&config)?)),
         Some("kimi_k3" | "kimi_k31") => Ok(ProcessorSpec::KimiK3(resolve_kimi_k3(&config, &pre)?)),
         Some("nemotron_h_omni") => Err(MmError::unsupported(
             "nemotron_h_omni keeps its <img> and </img> ids in tokenizer.json; use spec_from_model_dir",
@@ -592,6 +604,47 @@ pub fn glm5_next_pixel_spec(
         resample: default_resampler(knobs),
     };
     Glm5NextImageProcessor::new(spec.clone())?;
+    Ok(spec)
+}
+
+/// SGLang's `InklingMultimodalProcessor` reads only `config.json`; the other
+/// values are the defaults of its `InklingImageProcessor`, so the
+/// checkpoint's processor file plays no part.
+fn resolve_inkling(config: &Value) -> Result<InklingSpec> {
+    let vision = &config["vision_config"];
+    if vision["decoder_dmodel"].is_null() {
+        return Err(MmError::unsupported(
+            "inkling_mm_model: vision_config.decoder_dmodel is unset, so the checkpoint takes no images",
+        ));
+    }
+    // `InklingVisionConfig`'s default when config.json has no patch size.
+    let patch_size = match vision.get("patch_size") {
+        None => 16,
+        Some(value) => (value.as_u64())
+            .and_then(|n| u32::try_from(n).ok())
+            .ok_or_else(|| {
+                MmError::invalid_input("inkling_mm_model: vision_config.patch_size is not a u32")
+            })?,
+    };
+    // SGLang's `IMAGE_TOKEN_ID`, the renderer's placeholder.
+    let image_token_id = match &config["image_token_id"] {
+        Value::Null => -101,
+        value => (value.as_i64())
+            .and_then(|n| i32::try_from(n).ok())
+            .ok_or_else(|| {
+                MmError::invalid_input("inkling_mm_model: image_token_id is not an i32")
+            })?,
+    };
+    let spec = InklingSpec {
+        image_token_id,
+        patch_size,
+        rescale_image_frac: Some(2.0),
+        rescale_image_max_upscaled_long_edge: Some(2048),
+        // OpenAI CLIP's, which SGLang names `IMAGE_MEAN` and `IMAGE_STD`.
+        image_mean: [0.481_454_66, 0.457_827_5, 0.408_210_73],
+        image_std: [0.268_629_54, 0.261_302_6, 0.275_777_1],
+    };
+    InklingProcessor::new(spec.clone())?;
     Ok(spec)
 }
 
