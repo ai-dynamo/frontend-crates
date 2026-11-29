@@ -12,7 +12,7 @@
 
 use crate::execution;
 use crate::image::resize::{self, Filter, Resample};
-use crate::models::qwen_vl::{Resampler, normalize_lut};
+use crate::models::qwen_vl::{Resampler, bf16_bits, normalize_lut};
 use crate::processor::{
     DecodedMedia, MediaMetadata, MmFamilyProcessor, Modality, ProcessedItem, Tensor, TensorData,
     TokenLayout,
@@ -133,6 +133,18 @@ impl MmFamilyProcessor for DeepseekV41Processor {
         };
         let plan = self.plan_image(side(width)?, side(height)?)?;
         let at = place(width, height, &plan, self.spec.geometry.vision_max_wh_ratio)?;
+        let p = self.spec.geometry.vision_patch_size as usize;
+        let patches = plan.vit_height as usize * plan.vit_width as usize;
+        // Before the resize: a spec, not an image, can plan a canvas that no buffer holds.
+        let len = [3, p, p]
+            .iter()
+            .try_fold(patches, |len, &n| len.checked_mul(n))
+            .ok_or_else(|| MmError::limit_exceeded("deepseek_v41: feature size overflows usize"))?;
+        let mut feature = Vec::new();
+        feature
+            .try_reserve_exact(len)
+            .map_err(|_| MmError::limit_exceeded("deepseek_v41: feature allocation failed"))?;
+        feature.resize(len, 0);
         let resized = resize::resize_rgb(
             rgb,
             height,
@@ -141,8 +153,7 @@ impl MmFamilyProcessor for DeepseekV41Processor {
             at.width,
             Resample::Pil(Filter::Bicubic),
         );
-        let p = self.spec.geometry.vision_patch_size as usize;
-        let patches = plan.vit_height as usize * plan.vit_width as usize;
+        self.patchify(&resized, &at, plan.vit_width, &mut feature);
         let scalar = |value: u32| Tensor {
             shape: vec![],
             data: TensorData::I64(vec![i64::from(value)]),
@@ -152,7 +163,7 @@ impl MmFamilyProcessor for DeepseekV41Processor {
             feature_token_count: plan.num_image_tokens as usize,
             feature: Tensor {
                 shape: vec![patches, 3, p, p],
-                data: TensorData::Bf16(self.patchify(&resized, &at, patches, plan.vit_width)),
+                data: TensorData::Bf16(feature),
             },
             aux: vec![
                 ("n_vit_h".into(), scalar(plan.vit_height)),
@@ -169,12 +180,11 @@ impl MmFamilyProcessor for DeepseekV41Processor {
 }
 
 impl DeepseekV41Processor {
-    fn patchify(&self, resized: &[u8], at: &Placement, patches: usize, grid_w: u32) -> Vec<u16> {
+    fn patchify(&self, resized: &[u8], at: &Placement, grid_w: u32, out: &mut [u16]) {
         let p = self.spec.geometry.vision_patch_size as usize;
         let (grid_w, patch_len) = (grid_w as usize, 3 * p * p);
-        let mut out = vec![0u16; patches * patch_len];
         let (rows, cols) = (at.top..at.top + at.height, at.left..at.left + at.width);
-        execution::for_chunks_mut(&mut out, patch_len, |index, patch| {
+        execution::for_chunks_mut(out, patch_len, |index, patch| {
             let (py, px) = (index / grid_w * p, index % grid_w * p);
             for (c, plane) in patch.chunks_exact_mut(p * p).enumerate() {
                 for (y, row) in plane.chunks_exact_mut(p).enumerate() {
@@ -191,7 +201,6 @@ impl DeepseekV41Processor {
                 }
             }
         });
-        out
     }
 }
 
@@ -235,12 +244,6 @@ fn place(
         top: center(canvas_h - resize_h),
         left: center(canvas_w - resize_w),
     })
-}
-
-/// `torch.Tensor.to(torch.bfloat16)` on a non-NaN f32: round to nearest even.
-fn bf16_bits(value: f32) -> u16 {
-    let bits = value.to_bits();
-    ((bits + 0x7FFF + ((bits >> 16) & 1)) >> 16) as u16
 }
 
 /// Grids and full placeholder span for one image; all dimensions are height/width.

@@ -2,8 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use dynamo_multimodal::MmError;
-use dynamo_multimodal::models::deepseek_v41::{DeepseekV41Processor, DeepseekV41Spec};
-use dynamo_multimodal::processor::{DecodedMedia, MediaMetadata, TensorData};
+use dynamo_multimodal::models::deepseek_v41::{
+    DeepseekV41GeometrySpec, DeepseekV41Processor, DeepseekV41Spec,
+};
+use dynamo_multimodal::processor::{DecodedMedia, MediaMetadata, MmFamilyProcessor, TensorData};
 use dynamo_multimodal::registry::{
     ProcessorSpec, build_processor, processor_from_spec, spec_from_hf_configs,
 };
@@ -97,6 +99,31 @@ fn pixel_items_carry_the_grid_as_scalar_kwargs() {
         assert!(tensor.shape.is_empty(), "the model reads {name} as an int");
         assert!(matches!(&tensor.data, TensorData::I64(v) if v[..] == [expected.1]));
     }
+}
+
+#[test]
+fn refuses_a_spec_whose_canvas_no_buffer_holds() {
+    let processor = DeepseekV41Processor::new(DeepseekV41Spec {
+        image_token_id: 100,
+        geometry: DeepseekV41GeometrySpec {
+            vision_patch_size: 1 << 31,
+            vision_downsample_ratio: 1,
+            vision_min_pixels: 0,
+            vision_max_n_token: 4,
+            vision_max_wh_ratio: None,
+        },
+    })
+    .unwrap();
+    // A 2^31-square canvas for a 1x1 image: refused before the resize allocates it.
+    let image = DecodedMedia::Image {
+        rgb: vec![0; 3],
+        height: 1,
+        width: 1,
+    };
+    assert!(matches!(
+        processor.process_item(&image),
+        Err(MmError::LimitExceeded { .. })
+    ));
 }
 
 #[test]
