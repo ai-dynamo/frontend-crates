@@ -54,7 +54,13 @@ run_tests() {
         bazel --nohome_rc --nosystem_rc test //... \
             --disk_cache="$CACHE_ROOT/actions" \
             --repository_cache="$CACHE_ROOT/repository" \
+            --lockfile_mode=update \
             --keep_going 2>&1 | tee "$log" || status=$?
+    if ! git diff --quiet -- MODULE.bazel.lock; then
+        local warning="WARNING: committed MODULE.bazel.lock is stale; regenerate it with bazelisk build //... --lockfile_mode=update, then commit the updated lockfile."
+        printf '%s\n' "$warning" | tee -a "$log"
+        printf '%s\n' "$warning" >> "$GITHUB_STEP_SUMMARY"
+    fi
     {
         echo "### Bazel action reuse"
         echo '```'
