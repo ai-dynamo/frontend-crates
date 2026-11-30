@@ -85,7 +85,14 @@ impl DeepseekV41Processor {
     }
 
     pub fn plan_image(&self, width: u32, height: u32) -> Result<DeepseekV41ImagePlan> {
-        plan_image_grid(width, height, &self.spec.geometry)
+        self.plan_and_place(width, height).map(|(plan, _)| plan)
+    }
+
+    fn plan_and_place(&self, width: u32, height: u32) -> Result<(DeepseekV41ImagePlan, Placement)> {
+        let plan = plan_image_grid(width, height, &self.spec.geometry)?;
+        let max_wh_ratio = self.spec.geometry.vision_max_wh_ratio;
+        let at = place(width as usize, height as usize, &plan, max_wh_ratio)?;
+        Ok((plan, at))
     }
 }
 
@@ -131,8 +138,7 @@ impl MmFamilyProcessor for DeepseekV41Processor {
             u32::try_from(value)
                 .map_err(|_| MmError::limit_exceeded("deepseek_v41: image side exceeds u32"))
         };
-        let plan = self.plan_image(side(width)?, side(height)?)?;
-        let at = place(width, height, &plan, self.spec.geometry.vision_max_wh_ratio)?;
+        let (plan, at) = self.plan_and_place(side(width)?, side(height)?)?;
         let p = self.spec.geometry.vision_patch_size as usize;
         let patches = plan.vit_height as usize * plan.vit_width as usize;
         // Before the resize: a spec, not an image, can plan a canvas that no buffer holds.

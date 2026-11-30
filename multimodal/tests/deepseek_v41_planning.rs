@@ -156,6 +156,18 @@ fn serialized_spec_refuses_bad_buffers_and_other_modalities() {
             processor.process_item(&image),
             Err(MmError::InvalidInput { .. })
         ));
+        let media = MediaMetadata::Image {
+            width: width as u32,
+            height: height as u32,
+        };
+        assert!(matches!(
+            processor.num_media_tokens(&media),
+            Err(MmError::InvalidInput { .. })
+        ));
+        assert!(matches!(
+            processor.layout_from_metadata(&[100], &[media]),
+            Err(MmError::InvalidInput { .. })
+        ));
     }
     let video = DecodedMedia::Video {
         rgb: vec![0; 3],
