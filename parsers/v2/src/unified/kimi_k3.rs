@@ -1553,18 +1553,7 @@ impl KimiK3Native {
                 Mode::Response => self.drain_response(flush, output),
                 Mode::Tools => self.drain_tools(flush, output),
                 Mode::Call => self.drain_call(flush, output),
-                Mode::Done => {
-                    if !self.warned_trailing_after_done && !self.buffer.trim().is_empty() {
-                        self.warned_trailing_after_done = true;
-                        tracing::warn!(
-                            why = "kimi_k3_trailing_after_message_end",
-                            dropped_bytes = self.buffer.len(),
-                            "discarding Kimi K3 output after message end"
-                        );
-                    }
-                    self.buffer.clear();
-                    false
-                }
+                Mode::Done => self.drain_done(flush),
             };
             if self.mode != previous_mode {
                 self.prose.clear();
@@ -1573,6 +1562,38 @@ impl KimiK3Native {
                 break;
             }
         }
+    }
+
+    fn drain_done(&mut self, flush: bool) -> bool {
+        let mut rest = self.buffer.as_str();
+        loop {
+            let trimmed = rest.trim_start();
+            if let Some(after) = trimmed.strip_prefix(END_OF_MSG) {
+                rest = after;
+                continue;
+            }
+            rest = trimmed;
+            break;
+        }
+        if rest.is_empty() {
+            self.buffer.clear();
+            return false;
+        }
+        if !flush && END_OF_MSG.starts_with(rest) {
+            let keep = rest.to_string();
+            self.buffer = keep;
+            return false;
+        }
+        if !self.warned_trailing_after_done {
+            self.warned_trailing_after_done = true;
+            tracing::warn!(
+                why = "kimi_k3_trailing_after_message_end",
+                dropped_bytes = rest.len(),
+                "discarding Kimi K3 output after message end"
+            );
+        }
+        self.buffer.clear();
+        false
     }
 
     fn consume_response_open(&mut self) -> bool {
@@ -5400,6 +5421,45 @@ mod tests {
         assert!(
             !parser.warned_trailing_after_done,
             "whitespace-only trailing bytes after message end should not warn"
+        );
+
+        // Normal `<|end_of_msg|>` EOS after `<|close|>message<|sep|>` (whole or split) must not warn.
+        let eom_whole = format!(
+            "{}ok{}{}{}",
+            RESPONSE_OPEN.canonical, RESPONSE_CLOSE.canonical, MESSAGE_CLOSE.canonical, END_OF_MSG
+        );
+        let mut parser = KimiK3Native::new();
+        let mut output = UnifiedParserOutput::default();
+        parser.push_native(&eom_whole, &mut output).unwrap();
+        parser.finish_native(&mut output).unwrap();
+        assert_eq!(
+            assemble(&output.events),
+            vec![UnifiedEvent::Text { text: "ok".into() }]
+        );
+        assert!(
+            !parser.warned_trailing_after_done,
+            "benign trailing <|end_of_msg|> after message close should not warn"
+        );
+
+        let mut parser = KimiK3Native::new();
+        let mut output = UnifiedParserOutput::default();
+        let head_only = format!(
+            "{}ok{}{}",
+            RESPONSE_OPEN.canonical, RESPONSE_CLOSE.canonical, MESSAGE_CLOSE.canonical
+        );
+        parser.push_native(&head_only, &mut output).unwrap();
+        parser.push_native(" <|end_of_", &mut output).unwrap();
+        parser
+            .push_native(
+                "msg|>
+",
+                &mut output,
+            )
+            .unwrap();
+        parser.finish_native(&mut output).unwrap();
+        assert!(
+            !parser.warned_trailing_after_done,
+            "split trailing <|end_of_msg|> after message close should not warn"
         );
 
         let mut parser = KimiK3Native::new();
