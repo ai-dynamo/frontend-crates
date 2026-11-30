@@ -1034,3 +1034,88 @@ fn invalid_required_and_named_requests_fail() {
     };
     assert!(QWEN3_CODER.build(&named).is_err());
 }
+
+#[test]
+fn kimi_k3_standalone_structured_output_wraps_native_response_envelope() {
+    let schema = json!({
+        "type": "object",
+        "properties": {"answer": {"type": "string"}},
+        "required": ["answer"],
+        "additionalProperties": false
+    });
+    let expected_response = json!({
+        "type": "sequence",
+        "elements": [
+            {
+                "type": "optional",
+                "content": {
+                    "type": "const_string",
+                    "value": "<|open|>response<|sep|>"
+                }
+            },
+            {
+                "type": "json_schema",
+                "json_schema": schema,
+                "style": "json"
+            },
+            {
+                "type": "optional",
+                "content": {
+                    "type": "const_string",
+                    "value": "<|close|>response<|sep|>"
+                }
+            },
+            {
+                "type": "optional",
+                "content": {
+                    "type": "const_string",
+                    "value": "<|close|>message<|sep|>"
+                }
+            }
+        ]
+    });
+
+    let offered_tools = tools();
+    let cases = [
+        (StructuralTagToolChoice::Auto, &[][..]),
+        (StructuralTagToolChoice::None, &[][..]),
+        (StructuralTagToolChoice::None, &offered_tools[..]),
+    ];
+
+    for (choice, request_tools) in cases {
+        let with_thinking =
+            build_with_structured_output(&KIMI_K3, choice, request_tools, None, true, &schema);
+        assert_eq!(with_thinking["format"]["type"], "sequence");
+        let elements = with_thinking["format"]["elements"].as_array().unwrap();
+        assert_eq!(elements.len(), 2);
+        assert_eq!(elements[0]["type"], "tag");
+        assert_eq!(elements[0]["begin"], "");
+        assert_eq!(elements[0]["end"], "<|close|>think<|sep|>");
+        assert_eq!(elements[0]["content"]["type"], "any_text");
+        assert_eq!(elements[1], expected_response);
+
+        let without_thinking =
+            build_with_structured_output(&KIMI_K3, choice, request_tools, None, false, &schema);
+        assert_eq!(without_thinking["format"], expected_response);
+
+        let external_boundary = KIMI_K3
+            .build_with_options(
+                &StructuralTagContext {
+                    tool_choice: choice,
+                    tools: request_tools,
+                    parallel_tool_calls: None,
+                    schema_mode: StructuralTagSchemaMode::Auto,
+                    structured_output_schema: Some(&schema),
+                    starts_in_reasoning: true,
+                },
+                &StructuralTagOptions {
+                    reasoning_boundary: ReasoningBoundary::External,
+                    tool_arguments_any_order: true,
+                    ..Default::default()
+                },
+            )
+            .expect("kimi_k3 external-boundary structured output should build")
+            .expect("kimi_k3 standalone structured output should emit a tag");
+        assert_eq!(external_boundary["format"], expected_response);
+    }
+}
