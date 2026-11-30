@@ -205,6 +205,34 @@ def has_repo_write_permission(repo: str, username: str, token: str) -> bool:
     return status == 200 and body.get("permission") in {"write", "maintain", "admin"}
 
 
+def fetch_linear_token(client_id: str, client_secret: str) -> str:
+    """Exchange OAuth2 client credentials for a Linear access token.
+
+    Returns an empty string on any failure, so lookups report unverified.
+    """
+    if not client_id or not client_secret:
+        return ""
+    data = urllib.parse.urlencode(
+        {
+            "grant_type": "client_credentials",
+            "client_id": client_id,
+            "client_secret": client_secret,
+            "scope": "read",
+        }
+    ).encode()
+    req = urllib.request.Request(
+        "https://api.linear.app/oauth/token",
+        data=data,
+        headers={"Content-Type": "application/x-www-form-urlencoded"},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            token = json.loads(resp.read().decode() or "{}").get("access_token", "")
+    except (urllib.error.URLError, TimeoutError, OSError, ValueError):
+        return ""
+    return token if isinstance(token, str) else ""
+
+
 def verify_linear_issue(identifier: str, api_key: str) -> tuple[bool, bool]:
     """Return (exists, api_ok)."""
     if not api_key:
@@ -215,7 +243,10 @@ def verify_linear_issue(identifier: str, api_key: str) -> tuple[bool, bool]:
             "query": "query($id: String!) { issue(id: $id) { identifier } }",
             "variables": {"id": identifier},
         },
-        headers={"Authorization": api_key, "Content-Type": "application/json"},
+        headers={
+            "Authorization": f"Bearer {api_key}",
+            "Content-Type": "application/json",
+        },
     )
     if status == 200:
         issue = (body.get("data") or {}).get("issue")
@@ -246,7 +277,10 @@ def linear_issue_has_project(identifier: str, api_key: str) -> tuple[bool, bool]
             "query": "query($id: String!) { issue(id: $id) { project { id } } }",
             "variables": {"id": identifier},
         },
-        headers={"Authorization": api_key, "Content-Type": "application/json"},
+        headers={
+            "Authorization": f"Bearer {api_key}",
+            "Content-Type": "application/json",
+        },
     )
     issue = (body.get("data") or {}).get("issue") if status == 200 else None
     if not issue:
@@ -328,7 +362,9 @@ def main() -> int:
     trusted_author = association in {"OWNER", "MEMBER", "COLLABORATOR"}
     needs_permission_check = head_repo.lower() != repo.lower() and not trusted_author
     gh_token = os.environ.get("GITHUB_TOKEN", "")
-    linear_key = os.environ.get("LINEAR_API_KEY", "")
+    linear_client_id = os.environ.get("LINEAR_CLIENT_ID", "")
+    linear_client_secret = os.environ.get("LINEAR_CLIENT_SECRET", "")
+    linear_key = ""
     blocking_branch = os.environ.get("BLOCKING_BRANCH", "")
 
     if author in BOT_AUTHORS:
@@ -452,6 +488,9 @@ def main() -> int:
         and not verified
         and has_repo_write_permission(repo, author, gh_token)
     )
+    if all_linear_ids and not verified and not is_untrusted_fork:
+        # Fetched only when a Linear lookup will happen.
+        linear_key = fetch_linear_token(linear_client_id, linear_client_secret)
     fork_linear_ids: list[str] = []
     verified_linear = ""
     decided_linear = False
