@@ -137,6 +137,9 @@ pub fn spec_from_model_dir(dir: &Path) -> Result<ProcessorSpec>;
 
 // The resize kernel of the HF image processor class that a host loaded:
 pub fn image_processor_resampler(name: &str) -> Option<Resampler>;
+
+// One way in for a host that holds only the model directory:
+pub fn resolve_model_dir(dir: &Path) -> Result<ResolvedModel>;  // spec + HostFacts
 ```
 
 `spec_from_model_dir` reads `preprocessor_config.json`, or the nested
@@ -154,6 +157,14 @@ A host that loads another image processor class than a default host, for
 example SGLang under `--image-processor-backend pil`, sets `resample` from
 `registry::image_processor_resampler` with the name of the loaded class.
 The class names are those of Transformers 5.4 and later.
+
+`resolve_model_dir` gives the spec of `spec_from_model_dir` and the
+`HostFacts` of its family: the position scheme, the token ids of the
+expanded prompt, the code that selects the resize kernel (the HF image
+processor class or the family), and the `config.json` keys the result comes
+from. A host reads these instead of a table per family. For GLM-5.3-Flash it
+gives the pixel spec of `glm5_next_pixel_spec`, and a DeepSeek-V4 or V4.1
+directory without a processor file resolves from `config.json` alone.
 
 ### 2.1 A router (e.g. dynamo) — accounting and routing, no pixel work
 
@@ -178,6 +189,7 @@ decoded media or a passthrough URL.
 
 | when | API | in → out |
 | --- | --- | --- |
+| boot, per model | `registry::resolve_model_dir` | config dir → `ResolvedModel`: the spec and its `HostFacts`; `Err` = model unsupported |
 | boot, per worker pool | `registry::build_processor` | spec pre-resolved by the engine's gate or config dir → `Box<dyn MmFamilyProcessor>` |
 | per image without a supplied hash | `content_hash_bytes` | encoded bytes → SGLang's fallback `u64` identity |
 | per image | `MmFamilyProcessor::decode_image` | bytes + `DecodeLimits` → `DecodedMedia::Image`, or `DecodedMedia::ImageRgba` for a family that composites alpha after its resize (8-bit only, header-checked caps, family-specific EXIF and alpha policy) |

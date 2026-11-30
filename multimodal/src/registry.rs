@@ -25,6 +25,11 @@ use crate::models::qwen3_asr::{Qwen3AsrProcessor, Qwen3AsrSpec};
 use crate::{MmError, Result};
 use serde_json::{Map, Value, json};
 
+mod resolve;
+pub use resolve::{
+    HostFacts, MediaTokenIds, PositionKind, ResizeOwner, ResolvedModel, resolve_model_dir,
+};
+
 /// Resolved parameters of one family processor, one variant per family.
 /// Built directly or deserialized via [`processor_from_spec`], where the
 /// `family` key selects the variant.
@@ -815,23 +820,7 @@ pub fn spec_from_model_dir(dir: &std::path::Path) -> Result<ProcessorSpec> {
         return resolve_inkling(config).map(ProcessorSpec::Inkling);
     }
     let config = read("config.json")?;
-    let pre = match std::fs::read_to_string(dir.join("preprocessor_config.json")) {
-        Ok(json) => json,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            std::fs::read_to_string(dir.join("processor_config.json")).map_err(|error| {
-                MmError::invalid_input_with_source(
-                    "cannot read preprocessor_config.json or processor_config.json",
-                    error,
-                )
-            })?
-        }
-        Err(error) => {
-            return Err(MmError::invalid_input_with_source(
-                "cannot read preprocessor_config.json",
-                error,
-            ));
-        }
-    };
+    let pre = read_processor_config(dir)?;
     if let Ok(config) = serde_json::from_str::<Value>(&config)
         && config["model_type"] == "nemotron_h_omni"
     {
@@ -1473,6 +1462,25 @@ fn resolve_muse_spark(config: &Value, tokenizer_json: &str) -> Result<MuseSparkS
         image_mean: [0.5; 3],
         image_std: [0.5; 3],
     })
+}
+
+/// `preprocessor_config.json`, or `processor_config.json` when the first is absent.
+fn read_processor_config(dir: &std::path::Path) -> Result<String> {
+    match std::fs::read_to_string(dir.join("preprocessor_config.json")) {
+        Ok(json) => Ok(json),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            std::fs::read_to_string(dir.join("processor_config.json")).map_err(|error| {
+                MmError::invalid_input_with_source(
+                    "cannot read preprocessor_config.json or processor_config.json",
+                    error,
+                )
+            })
+        }
+        Err(error) => Err(MmError::invalid_input_with_source(
+            "cannot read preprocessor_config.json",
+            error,
+        )),
+    }
 }
 
 fn read_optional_json(dir: &std::path::Path, name: &str) -> Result<Option<Value>> {
