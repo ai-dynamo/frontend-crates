@@ -27,6 +27,7 @@ from typing import Any
 
 import yaml
 import yaml_fast  # noqa: F401
+from packaging.version import Version
 import capture_sources
 import dynamo_version
 import unified_history
@@ -47,6 +48,8 @@ from impls import (
 )
 from fixture_disposition import TOOLCALLING_CASE_ALIASES
 
+IMPL_LANGUAGE = {spec.key: spec.language for spec in IMPL_SPECS}
+
 VIEWER_SELECTION_POLICY = {
     "unified": {
         "capture_contracts": {
@@ -58,6 +61,10 @@ VIEWER_SELECTION_POLICY = {
             },
             "vllm_python": {"label": "batch + stream, Combined", "assembled": "final"},
             "vllm_rust": {"label": "stream, Combined & Unified", "assembled": "stream"},
+            "dynamo_sglang_python": {
+                "label": "stream, SGLang detectors",
+                "assembled": "stream",
+            },
         },
         "reference": "dynamo_v2",
         "implementation_order": [
@@ -66,6 +73,7 @@ VIEWER_SELECTION_POLICY = {
             "sglang_python",
             "vllm_python",
             "vllm_rust",
+            "dynamo_sglang_python",
         ],
         "golden_bucket": "C",
         "historical_control_aliases": {
@@ -86,18 +94,6 @@ VIEWER_TAB_SPECS = (
 )
 
 UNIFIED_LEAK_MARKERS = ("<|", "|>", "<think>", "</think>", "◁", "<channel", "channel|>")
-
-UNIFIED_FAMILY_LEAK_MARKERS = {
-    "gemma4": ("thought\n",),
-    "qwen3": (
-        "<tool_call>",
-        "</tool_call>",
-        "<function=",
-        "</function>",
-        "<parameter=",
-        "</parameter>",
-    ),
-}
 
 
 def generation_metadata(revision: str, catalog_revision: str, command: str, output: str) -> dict:
@@ -215,6 +211,16 @@ def _unified_records(root: Path = ROOT, unified: Path | None = None, *, store=No
             **({"receipts": receipts} if receipts is not None else {}),
         })
     return records
+
+
+def _selectable_v1_history(item: dict[str, Any]) -> bool:
+    if item["implementation"] not in {"dynamo_v1", "dynamo_v1_jail"}:
+        return True
+    if item.get("kind") == "history" and Version(item["version"]) >= Version("11.0.0"):
+        return False
+    if not item.get("archive"):
+        return True
+    return not Version(item["version"]).is_prerelease
 
 
 def _dynamo_v2_display_producer(root: Path) -> dict[str, str]:
@@ -353,9 +359,9 @@ def _source_metadata(root: Path = ROOT) -> dict[str, Any]:
                 else "vllm"
                 if implementation.startswith("vllm")
                 else "sglang",
-                "language": "rust"
-                if implementation.startswith("dynamo") or implementation == "vllm_rust"
-                else "python",
+                "language": IMPL_LANGUAGE[
+                    BATCH_SOURCE_IMPL.get(implementation, implementation)
+                ],
                 "mode": "batch" if implementation in UNIFIED_BATCH_IMPLS else "stream",
                 "source_blockers": {
                     version: reason
@@ -371,8 +377,8 @@ def _source_metadata(root: Path = ROOT) -> dict[str, Any]:
         "unified_leak_markers": {
             "common": list(UNIFIED_LEAK_MARKERS),
             "families": {
-                family: list(markers)
-                for family, markers in UNIFIED_FAMILY_LEAK_MARKERS.items()
+                family: list(spec["leak_markers"])
+                for family, spec in parser_declarations["unified"].items()
             },
         },
         "implementations": implementations,
@@ -549,6 +555,9 @@ def _index_unified_families(store: unified_history.Store, candidates: list[dict]
             eligible = [available for checkpoint, available in checkpoints if checkpoint <= version]
             if not eligible or eligible[-1]:
                 families.append(family)
+        families, candidate["has_captured_results"] = _archive_v1_families(
+            candidate, families, candidate["has_captured_results"]
+        )
         candidate["capture_families"] = families
         if candidate["implementation"] == "dynamo_v2":
             candidate["native_unified_families"] = [
@@ -595,6 +604,13 @@ def _native_catalog_document_index(unified_root: Path, *, generation=None, worke
     for rows in snapshots.values():
         rows.sort(key=lambda row: row["version"])
     return result["inventory"], result["documents"], {"families": result["families"], "snapshots": snapshots}
+
+
+def _archive_v1_families(candidate: dict, families: list[str], has_captured_results: bool) -> tuple[list[str], bool]:
+    archived_families = candidate.get("capture_families", [])
+    if candidate["implementation"] in {"dynamo_v1", "dynamo_v1_jail"} and archived_families:
+        return archived_families, True
+    return families, has_captured_results
 
 
 def _catalog_document_index(unified_root: Path, *, generation=None) -> tuple[list[dict], dict[str, dict], dict]:
@@ -695,9 +711,7 @@ def _history_dataset_sources(root: Path, unified: list[dict], metadata: dict, so
         resources = _unified_records(dataset_root, store_root, inventory=inventory, document_index=documents)
         for resource in resources:
             resource.update(dataset=identity, dataset_root=prefix)
-            # Families absent from latest still need their original request and GOLDEN.
-            if resource["kind"] != "inputs-and-golden" or resource["path"] not in selected:
-                selected[resource["path"]] = resource
+        capture_sources.merge_retained_unified(selected, resources)
         # Native indexing uses the same pre-envelope conversion cache as final
         # assembly, resolving each dataset against its own authored evidence.
         for (family, implementation), rows in indexed["snapshots"].items():
@@ -705,7 +719,7 @@ def _history_dataset_sources(root: Path, unified: list[dict], metadata: dict, so
                 snapshots[family, implementation, row["version"]] = row
         result.append({**dataset, "resources": resources, "checkpoints": [
             {"family": family, "implementation": implementation,
-             "version": row["runtime_version"], "fragment": row["fragment"], "capture": row["capture"]}
+             "version": row["runtime_version"], "fragment": row["fragment"], "capture_fragment": row["capture_fragment"]}
             for (family, implementation), rows in indexed["snapshots"].items() for row in rows]})
     metadata["snapshots"] = {}
     for (family, implementation, _version), row in snapshots.items():
@@ -775,6 +789,9 @@ def _index_snapshot_families(candidates: list[dict], metadata: dict, *,
                                and selected["record_count"] and not selected["route_recorded"])
             if selected["native"] or implicit_native:
                 native_families.append(family)
+        families, has_captured_results = _archive_v1_families(
+            candidate, families, has_captured_results
+        )
         candidate["has_captured_results"] = has_captured_results
         candidate["capture_families"] = families
         if implementation == "dynamo_v2":
@@ -901,9 +918,14 @@ def build_catalog(
     )
     if datasets:
         snapshot_format = True
+    generation_path = root / "conformance/capture-generation.json"
+    generation = json.loads(generation_path.read_bytes()) if generation_path.is_file() else None
+    current_sources = {row["source"] for row in generation["current"]} if generation else set()
     candidates = []
     for item in unified:
         if item["implementation"]:
+            if item["path"] not in current_sources and not _selectable_v1_history(item):
+                continue
             policy = source_metadata["unified_capture_policy"].get(
                 item["implementation"], {}
             )
@@ -917,9 +939,8 @@ def build_catalog(
                     "language": policy.get("language"),
                     "capture_mode": policy.get("mode"),
                     "producer": policy.get("producer"),
-                    "source_blocker": policy.get("source_blockers", {}).get(
-                        item["version"]
-                    ),
+                    "source_blocker": None if item.get("archive") and item["implementation"] in {"dynamo_v1", "dynamo_v1_jail"} else policy.get("source_blockers", {}).get(item["version"]),
+                    "capture_families": [item["family"]] if item.get("archive") or item["implementation"] in {"dynamo_v1", "dynamo_v1_jail"} else [],
                 }
             )
     unique_candidates = {}
@@ -934,10 +955,14 @@ def build_catalog(
                 **candidate,
                 "id": "@".join(identity),
                 "sources": [],
+                "capture_families": [],
             }
         unique_candidates[identity]["sources"].append(
             candidate.get("archive", candidate.get("source"))
         )
+        unique_candidates[identity]["capture_families"].extend(candidate["capture_families"])
+    for candidate in unique_candidates.values():
+        candidate["capture_families"] = sorted(set(candidate["capture_families"]))
     if unified:
         if snapshot_format:
             _index_snapshot_families(

@@ -4,7 +4,7 @@
 
 The GOLDEN event list is the authored oracle (best-effort error recovery, see
 UNIFIED_CASES.md). Scenario meaning is shared; family-specific marker values and
-the DSML missing-invoke-close contract are explicit exceptions. Native inputs use
+recovery or argument-ownership rules have explicit per-family oracles. Native inputs use
 each family's grammar, while request modes and payloads keep the same contract.
 
 The family registry supplies the golden-spec paths under the gitignored
@@ -42,6 +42,7 @@ from numeric_cases import (
     OVERFLOW_SIBLING_VARIANTS,
     SCHEMA_DIRECTED_FAMILIES,
     NumericLiteral,
+    json_with_numeric_literals,
     applicable,
     arguments_json,
     numeric_description,
@@ -57,7 +58,17 @@ from unified_tools import unified_tools
 # Families and their golden-spec filenames come from the ONE declaration in
 # parser_families.yaml (`unified:`), so adding a family to this generator is adding a
 # row there rather than editing three lists that had to agree.
-_MANIFEST = yaml.safe_load(markers.parser_families_path().read_text())["unified"]
+_REGISTRY = yaml.safe_load(markers.parser_families_path().read_text())
+_MANIFEST = _REGISTRY["unified"]
+NATIVE_SCENARIO_PARENTS = {
+    "qwen25": "hermes",
+    "qwen3_coder": "qwen3",
+    "nemotron_nano": "qwen3",
+    "deepseek_v3_2": "deepseek_v4",
+    "harmony": "gpt_oss",
+    "harmony_text": "gpt_oss",
+    "minimax_m2": "qwen3",
+}
 FAMILIES = sorted(f for f, row in _MANIFEST.items() if row.get("scenario_profile") != "native")
 TEMPLATE_FAMILIES = sorted(
     f for f, row in _MANIFEST.items()
@@ -73,22 +84,14 @@ DOTTED_NAME_SCENARIOS = frozenset({
     "dotted_name_multiple_segments",
     "dotted_name_shared_prefix",
 })
-DOTTED_NAME_FAMILIES = frozenset({
-    "beam",
-    "deepseek_v4",
-    "deepseek_v41",
-    "gemma4",
-    "glm47",
-    "gpt_oss",
-    "hermes",
-    "kimi_k2",
-    "kimi_k3",
-    "minimax_m3",
-    "mistral_4",
-    "muse_glimmer",
-    "muse_spark",
-    "nemotron_v3",
-    "qwen3",
+DOTTED_NAME_FAMILIES = frozenset(_MANIFEST) - {"pythonic"}
+# The Pythonic public call grammar requires a simple identifier, not attributes.
+DOTTED_NAME_EXCLUSIONS = {("pythonic", name) for name in DOTTED_NAME_SCENARIOS}
+JSON_BODY_FAMILIES = frozenset({
+    "deepseek_v3", "deepseek_v3_1", "deepseek_v3_2", "deepseek_v4", "deepseek_v41",
+    "gpt_oss", "harmony", "harmony_text", "hermes", "inkling", "jamba",
+    "kimi_k2", "kimi_k3", "llama3_json", "mistral", "mistral_4",
+    "nemotron_deci", "phi4", "qwen25",
 })
 _REGISTRY_UNIFIED_FAMILIES = {row.get("registry", family) for family, row in _MANIFEST.items()}
 MUSE_FAMILIES = {"muse_glimmer", "muse_spark"}
@@ -269,18 +272,6 @@ def r_tool(fam, name, key, val, idx):
     return r_tool_arguments(fam, name, {key: val}, idx)
 
 
-def _json_with_numeric_literals(value):
-    if isinstance(value, NumericLiteral):
-        return str(value)
-    if isinstance(value, dict):
-        return "{" + ",".join(
-            json.dumps(key, ensure_ascii=False) + ":" + _json_with_numeric_literals(item)
-            for key, item in value.items()
-        ) + "}"
-    if isinstance(value, list):
-        return "[" + ",".join(_json_with_numeric_literals(item) for item in value) + "]"
-    return json.dumps(value, ensure_ascii=False)
-
 
 def _contains_numeric_literal(value):
     if isinstance(value, NumericLiteral):
@@ -297,14 +288,14 @@ def r_tool_arguments(fam, name, arguments, idx, raw_arguments=None):
     # Raw spellings preserve published stimuli independently of the typed oracle.
     raw = raw_arguments if raw_arguments is not None else {
         key: str(value) if isinstance(value, NumericLiteral)
-        else value if isinstance(value, str) else _json_with_numeric_literals(value)
+        else value if isinstance(value, str) else json_with_numeric_literals(value)
         for key, value in arguments.items()
     }
     if fam == "hermes":
-        call = _json_with_numeric_literals({"name": name, "arguments": arguments})
+        call = json_with_numeric_literals({"name": name, "arguments": arguments})
         return f"<tool_call>{call}</tool_call>"
     if fam == "gpt_oss":
-        args = (_json_with_numeric_literals(arguments)
+        args = (json_with_numeric_literals(arguments)
                 if _contains_numeric_literal(arguments)
                 else json.dumps(arguments, ensure_ascii=False))
         return (f"<|start|>assistant<|channel|>commentary to=functions.{name} "
@@ -358,12 +349,12 @@ def r_tool_arguments(fam, name, arguments, idx, raw_arguments=None):
         return k3_tools(k3_call(name, idx + 1, params))
     if fam == "mistral_4":
         # mistral-common writes the arguments with `json.dumps(..., ensure_ascii=False)`.
-        args = (_json_with_numeric_literals(arguments) if _contains_numeric_literal(arguments)
+        args = (json_with_numeric_literals(arguments) if _contains_numeric_literal(arguments)
                 else json.dumps(arguments, ensure_ascii=False))
         return f"[TOOL_CALLS]{name}[ARGS]{args}"
     if fam != "kimi_k2":
         return native_call_wire(fam, name, arguments, raw, r_tool_arguments)
-    args = (_json_with_numeric_literals(arguments) if _contains_numeric_literal(arguments)
+    args = (json_with_numeric_literals(arguments) if _contains_numeric_literal(arguments)
             else json.dumps(arguments, ensure_ascii=False))
     return (f"<|tool_calls_section_begin|><|tool_call_begin|>functions.{name}:{idx}"
             f"<|tool_call_argument_begin|>{args}<|tool_call_end|><|tool_calls_section_end|>")
@@ -577,6 +568,20 @@ GRAMMAR_EXCLUSIONS = {
 }
 
 
+for _family in ("llama3_json", "phi4", "pythonic"):
+    GRAMMAR_EXCLUSIONS.setdefault(_family, {}).update({
+        scenario: "This grammar has no independent tool close marker; the retained opener/payload scenario owns this request."
+        for scenario in (
+            "guided_json_tool_close_after_payload", "guided_json_orphan_tool_close_before_payload",
+            "guided_json_wrapped_in_tool_markup", "guided_json_schema_error_not_a_call_trailing_close",
+            "guided_json_schema_error_nameless_element_trailing_close", "guided_json_gt_in_argument_trailing_close",
+        )
+    })
+GRAMMAR_EXCLUSIONS.setdefault("inkling", {})["guided_json_orphan_tool_close_before_payload"] = (
+    "Reasoning and tool channels share the same end_message closer; the orphan reasoning-close case owns these bytes."
+)
+
+
 def _call_is_followed(segs):
     """Whether text or reasoning follows a call in a clean scenario."""
     kinds = [seg[0] for seg in segs]
@@ -619,10 +624,17 @@ def every_family(input_text, vllm, dynamo, *rest):
     }
 
 
+
+class FamilyInputs(dict):
+    def __init__(self, render):
+        self.render = render
+        super().__init__((family, render(family)) for family in TEMPLATE_FAMILIES)
+
+
 def by_family(render, vllm, dynamo, *rest):
     """`render(fam) -> input` for the scenarios where only the reasoning envelope
     around an otherwise identical payload is grammar-specific."""
-    return {fam: (render(fam), vllm, dynamo, *rest) for fam in TEMPLATE_FAMILIES}
+    return FamilyInputs(lambda fam: (render(fam), vllm, dynamo, *rest))
 
 
 # A family whose tool block opener spans more than its first control token, mapped to
@@ -653,6 +665,12 @@ def stray_tool_close(fam):
     return _STRAY_TOOL_CLOSE.get(fam, control_tokens(fam)[3])
 
 
+def argument_control_marker(family):
+    reason_open, reason_close, tool_open, tool_close = control_tokens(family)
+    return next(token for token in (reason_close, tool_close, tool_open) if token)
+
+
+@cache
 def control_tokens(fam):
     """Bare control tokens for `fam`, DERIVED from the renderers the corpus already
     uses (`r_reason` / `r_tool`) rather than a second grammar table — a parallel
@@ -667,6 +685,23 @@ def control_tokens(fam):
 
     Returns `(reason_open, reason_close, tool_open, tool_close)`.
     """
+    if fam in {"harmony", "harmony_text"}:
+        return *r_reason(fam, "\0").split("\0"), "<|call|>", "<|call|>"
+    if _MANIFEST[fam].get("scenario_profile") == "native":
+        reason = (r_reason(fam, "\0").split("\0")
+                  if _MANIFEST[fam].get("reasoning_grammar") != "none" else ("", ""))
+        call = r_tool(fam, "NAMEX", "KEYX", "VALX", 0)
+        declaration = _REGISTRY["markers"].get(fam, {})
+        pair = next(((left, right) for left, right in declaration.get("pairs", [])
+                     if left in call and right in call), None)
+        if pair:
+            opener, closer = pair
+            # Inkling's tool-kind delimiter follows its routed recipient; the
+            # outer opener includes both, just as the ATEM header does.
+            return *reason, call[:call.index(opener) + len(opener)], closer
+        singletons = declaration.get("singletons", []) + declaration.get("leak", [])
+        opener = next((token for token in singletons if call.startswith(token)), "")
+        return *reason, opener, ""
     if fam == "minimax_m3":
         return "<mm:think>", "</mm:think>", "]<]minimax[>[<tool_call>", "]<]minimax[>[</tool_call>"
     if fam == "gpt_oss":
@@ -695,7 +730,7 @@ def invoke_header_prefix(fam):
     """Inner invoke header through the tool name, without its terminator."""
     if fam == "hermes":
         return ""
-    if fam == "gpt_oss":
+    if fam in {"gpt_oss", "harmony", "harmony_text"}:
         return ""
     if fam == "kimi_k3":
         return '<|open|>call tool="'
@@ -724,8 +759,11 @@ def guided_invoke_prefix(fam):
 
 def guided_named_invoke_prefix(fam):
     fam = unified_grammar_family(fam)
-    if fam == "gpt_oss":
+    if fam in {"gpt_oss", "harmony", "harmony_text"}:
         return ""
+    if _MANIFEST[fam].get("scenario_profile") == "native":
+        wire = r_tool(fam, "get_weather", "city", "Paris", 0)
+        return wire[:wire.index("get_weather") + len("get_weather")]
     return {
         # Beam routes on the recipient in the message header, before the channel marker.
         "beam": "<|start|>assistant to=get_weather",
@@ -776,15 +814,11 @@ def guided_surroundings(render, dynamo_note, fill=None):
         "no native unified parser in this build, so the split path ignores `init` "
         "and cannot honour a guided request mode",
     )
-    return {
-        fam: (
-            render(fam),
-            GUIDED_UNSUPPORTED,
-            {"verdict": "match", "note": dynamo_note} if fam in UNIFIED_FAMILIES else split,
-            *( (fill(fam),) if fill else () ),
-        )
-        for fam in TEMPLATE_FAMILIES
-    }
+    return FamilyInputs(lambda fam: (
+        render(fam), GUIDED_UNSUPPORTED,
+        {"verdict": "match", "note": dynamo_note} if fam in UNIFIED_FAMILIES else split,
+        *((fill(fam),) if fill else ()),
+    ))
 
 
 # Guided payloads, written once. `named` is what a NAMED choice emits (that
@@ -989,45 +1023,73 @@ _MIXED_CONTROL_STRINGS = {
 
 _MIXED_CONTROL_STRINGS["muse_spark"] = _MIXED_CONTROL_STRINGS["muse_glimmer"]
 
-EDGE = [
-    # Native DSML recovery counterparts to the Muse cases in PR #330.
-    ("dsml_unterminated_parameter_then_empty_call",
-     "DeepSeek V4/V4.1: an unterminated parameter precedes a complete parameterless invoke. Drop the malformed invoke and emit the later call.",
-     ["P2"],
-     [{"kind": "tool_call", "name": "f", "arguments": {}}],
-     {"starting_state": "None", "tool_output_mode": "Native", "named_tool": None},
-     OnlyFamilies({
-         family: (
-             f'<｜DSML｜{calls}><｜DSML｜{gap}invoke name="get_weather">'
-             f'<｜DSML｜{gap}parameter name="city" string="true">bad</｜DSML｜{gap}invoke>'
-             f'<｜DSML｜{gap}invoke name="f"></｜DSML｜{gap}invoke></｜DSML｜{calls}>',
-             M, M,
-         )
-         for family, gap, calls in (
-             ("deepseek_v4", "", "tool_calls"),
-             ("deepseek_v41", " ", " calls"),
-         )
-     })),
+OPEN_PARAMETER_BOUNDARY_FAMILIES = frozenset({
+    "deepseek_v4", "deepseek_v41", "muse_glimmer", "muse_spark",
+    "qwen3", "nemotron_v3", "kimi_k3", "minimax_m3",
+})
+OPEN_PARAMETER_BOUNDARY_SCENARIOS = (
+    "invoke_close_inside_open_parameter_then_call",
+    "invoke_close_inside_open_parameter_then_empty_call",
+)
 
-    ("dsml_unterminated_parameter_then_call",
-     "DeepSeek V4/V4.1: an unterminated parameter precedes a complete invoke with its own parameter. Drop the malformed invoke and preserve the later call's name and arguments.",
-     ["P2", "I7"],
-     [{"kind": "tool_call", "name": "get_weather", "arguments": {"city": "Paris"}}],
-     {"starting_state": "None", "tool_output_mode": "Native", "named_tool": None},
-     OnlyFamilies({
-         family: (
-             f'<｜DSML｜{calls}><｜DSML｜{gap}invoke name="f">'
-             f'<｜DSML｜{gap}parameter name="x" string="true">bad</｜DSML｜{gap}invoke>'
-             f'<｜DSML｜{gap}invoke name="get_weather">'
-             f'<｜DSML｜{gap}parameter name="city" string="true">Paris</｜DSML｜{gap}parameter>'
-             f'</｜DSML｜{gap}invoke></｜DSML｜{calls}>',
-             M, M,
-         )
-         for family, gap, calls in (
-             ("deepseek_v4", "", "tool_calls"),
-             ("deepseek_v41", " ", " calls"),
-         )
-     })),
+
+@cache
+def _open_parameter_boundary(family, empty):
+    if family in {"deepseek_v4", "deepseek_v41"}:
+        gap, calls = (" ", " calls") if family == "deepseek_v41" else ("", "tool_calls")
+        first_name, key = ("get_weather", "city") if empty else ("f", "x")
+        following = (f'<｜DSML｜{gap}invoke name="f"></｜DSML｜{gap}invoke>' if empty else
+                     f'<｜DSML｜{gap}invoke name="get_weather"><｜DSML｜{gap}parameter name="city" string="true">Paris</｜DSML｜{gap}parameter></｜DSML｜{gap}invoke>')
+        wire = (f'<｜DSML｜{calls}><｜DSML｜{gap}invoke name="{first_name}">'
+                f'<｜DSML｜{gap}parameter name="{key}" string="true">bad</｜DSML｜{gap}invoke>'
+                + following + f'</｜DSML｜{calls}>')
+        expected = [{"kind": "tool_call", "name": "f", "arguments": {}}] if empty else [
+            {"kind": "tool_call", "name": "get_weather", "arguments": {"city": "Paris"}}]
+        policy = "Discard the malformed invocation at an invoke closer followed by optional whitespace and another same-dialect invocation opener. This recovery precedence applies inside raw string parameters; isolated invoke closers and outer-block-looking text remain data."
+    elif family in MUSE_FAMILIES:
+        first_name, key = ("get_weather", "city") if empty else ("f", "x")
+        following = ('<atem:invoke name="f"></atem:invoke>' if empty else
+                     '<atem:invoke name="get_weather"><atem:parameter name="city">Paris</atem:parameter></atem:invoke>')
+        wire = ('<|start|>assistant to=tools<|message|><atem:function_calls>'
+                f'<atem:invoke name="{first_name}"><atem:parameter name="{key}">bad</atem:invoke>'
+                + following + '</atem:function_calls><|eot|>')
+        expected = [] if empty else [{"kind": "tool_call", "name": "f", "arguments": {
+            "x": 'bad</atem:invoke><atem:invoke name="get_weather"><atem:parameter name="city">Paris'}}]
+        policy = "ATEM parameters own invocation-shaped bytes through their parameter closer; discard the ambiguous invocation at EOF when no closer exists."
+        if empty:
+            policy += " The turn emits nothing."
+    else:
+        grammar = "qwen3" if family == "nemotron_v3" else family
+        first = r_tool_arguments(grammar, "get_weather", {"city": "bad"}, 0)
+        following = r_tool_arguments(grammar, "f", {}, 1) if empty else r_tool_arguments(grammar, "get_weather", {"city": "Paris"}, 1)
+        closer = {"qwen3": "</parameter>", "kimi_k3": k3_close("argument"), "minimax_m3": "]<]minimax[>[</city>"}[grammar]
+        if grammar == "qwen3":
+            first, following = first.replace("\n", ""), following.replace("\n", "")
+        prefix = first.replace(closer, "", 1)
+        wire = prefix + following
+        if grammar == "kimi_k3":
+            expected = [{"kind": "tool_call", "name": "f", "arguments": {}}] if empty else [
+                {"kind": "tool_call", "name": "get_weather", "arguments": {"city": "Paris"}}]
+            policy = "The typed argument is incomplete at its call boundary; discard that call and recover the later complete typed call."
+        elif empty:
+            expected = [{"kind": "tool_call", "name": "get_weather", "arguments": {"city": "bad"} if grammar == "qwen3" else {}},
+                        {"kind": "tool_call", "name": "f", "arguments": {}}]
+            policy = ("Qwen's published EOF recovery closes the value at its function fence and retains both calls." if grammar == "qwen3" else
+                      "Closed M3 invocations survive; a named parameter without its matching closing tag supplies no value. Retain both invocation names.")
+        else:
+            value = "bad" + prefix.partition("bad")[2] + following.partition(closer)[0]
+            expected = [{"kind": "tool_call", "name": "get_weather", "arguments": {"city": value}}]
+            policy = "The later matching parameter closer completes the original raw value; intervening invocation and block markers are literal data."
+    description = ("Native mode, default initialization: an invocation-closing marker occurs while a parameter remains open, followed by "
+                   + ("a complete parameterless invocation. " if empty else "a complete invocation with a parameter. ")
+                   + "Replay the authored chunks, then finish. Family oracle: " + policy
+                   + " Related: missing_inner_closers_then_valid_call tests an outer-block closer; invoke_close_inside_open_parameter_then_"
+                   + ("call" if empty else "empty_call") + " tests the other following-call shape.")
+    return wire, expected, description
+
+
+EDGE = [
+
 
     ("commentary_then_tool",
      "Muse Spark only: the reserved `commentary` recipient is visible intermediate text, then a native ATEM tool channel follows. It must not be interpreted as a tool named commentary or dropped as an unknown recipient.",
@@ -1077,33 +1139,7 @@ EDGE = [
      {"starting_state":"None","tool_output_mode":"Native","named_tool":None},
      OnlyFamilies({family: ('<|start|>assistant to=f<|message|><atem:invoke name="f"><atem:parameter name="x">done</atem:parameter><atem:parameter name="y">broken</atem:invoke><atem:invoke name="get_weather"><atem:parameter name="city">Paris</atem:parameter></atem:invoke><|eot|>', V_MUSE, M) for family in MUSE_FAMILIES})),
 
-    # ATEM parameters own nested invocation syntax. Without a closer, discard
-    # the ambiguous invocation; a later closer completes the outer value rather
-    # than proving a new executable call (PR #450 review).
-    ("muse_unterminated_parameter_then_empty_call",
-     "Muse: an unclosed parameter contains parameterless invocation-shaped text. At EOF discard the ambiguous outer invocation instead of guessing an executable nested call. This turn emits nothing.",
-     ["P2"],
-     [],
-     {"starting_state": "None", "tool_output_mode": "Native", "named_tool": None},
-     OnlyFamilies({"muse_glimmer": (
-         '<|start|>assistant to=tools<|message|><atem:function_calls>'
-         '<atem:invoke name="get_weather"><atem:parameter name="city">bad</atem:invoke>'
-         '<atem:invoke name="f"></atem:invoke></atem:function_calls><|eot|>',
-         V_MUSE, M,
-     )})),
 
-    ("muse_unterminated_parameter_then_call",
-     "Muse: a parameter owns invocation-shaped text until its closer. Preserve the complete outer argument instead of treating the embedded declared tool as a new call.",
-     ["P2", "I7"],
-     [{"kind": "tool_call", "name": "f", "arguments": {"x": 'bad</atem:invoke><atem:invoke name="get_weather"><atem:parameter name="city">Paris'}}],
-     {"starting_state": "None", "tool_output_mode": "Native", "named_tool": None},
-     OnlyFamilies({"muse_glimmer": (
-         '<|start|>assistant to=tools<|message|><atem:function_calls>'
-         '<atem:invoke name="f"><atem:parameter name="x">bad</atem:invoke>'
-         '<atem:invoke name="get_weather"><atem:parameter name="city">Paris</atem:parameter>'
-         '</atem:invoke></atem:function_calls><|eot|>',
-         V_MUSE, M,
-     )})),
     ("gpt_oss_channel_header_variants",
      "A `redacted` channel stays withheld in reasoning, while a commentary tool recipient and final channel keep their event order.",
      ["I1", "I2", "I6"],
@@ -1671,9 +1707,9 @@ EDGE = [
      {"starting_state": "None", "tool_output_mode": "GuidedJson", "named_tool": None},
      guided_surroundings(
          lambda fam: json.dumps(
-             [{"name": "log", "arguments": {"note": control_tokens(fam)[1]}}], ensure_ascii=False),
+             [{"name": "log", "arguments": {"note": argument_control_marker(fam)}}], ensure_ascii=False),
          "a marker inside a started payload stays argument data",
-         lambda fam: control_tokens(fam)[1])),
+         lambda fam: argument_control_marker(fam))),
 
     ("guided_json_tool_open_before_payload",
      "A native tool OPENER precedes the constrained payload. Guided decoding delivers the call as JSON, so leading markup is stray: it must be stripped, not carried into the payload buffer where it breaks the parse and costs the call.",
@@ -1939,7 +1975,7 @@ EDGE = [
 
 
     ("prefilled_response_reasoning_markers_literal",
-     "A prefilled-Response case where starting_state=Response is observable. Response says the prompt already opened visible content, so this stream has no reasoning channel at all and `<think>`/`</think>` are ordinary characters the model happened to write — they must reach the user as text, markers and all. Marker-free prefilled-Response variants parse identically under starting_state=None and are deliberately omitted. This one does not.",
+     "A prefilled-Response case where starting_state=Response is observable. The prompt already opened visible content, so this stream has no reasoning channel. Literal marker-pair text stays visible; mode-owned structural controls, including Kimi K3 XTML, are stripped instead of opening a reasoning span. Marker-free prefilled-Response variants parse identically under starting_state=None and are deliberately omitted. This one does not.",
      ["P5"],
      # The literal text is the family's OWN reasoning markers, so the golden is
      # filled per family (below) rather than hardcoding one grammar's.
@@ -1977,7 +2013,7 @@ EDGE = [
         "kimi_k3": (k3_channel("think", "literal") + " then a call"
                     + r_tool("kimi_k3", "get_weather", "city", "Paris", 0),
                     M, M,
-                    k3_channel("think", "literal") + " then a call"),
+                    "literal then a call"),
         "mistral_4": ("[THINK]literal[/THINK] then a call" + r_tool("mistral_4", "get_weather", "city", "Paris", 0),
                     M,
                     {"verdict": "match", "note": "reasoning disabled, so the markers stay literal text"},
@@ -2334,12 +2370,16 @@ def _guided_response_markup(fam, recipient, after_payload=False):
     `to=…<|message|>` is the control marker that can be quoted for muse. Fixed
     marker-pair grammars cannot quote an opener without a response-state contract, so
     their family-equivalent input is their own reasoning envelope while Response is
-    prefilled. Return the expected visible text separately because muse strips its
-    special-token framing while the marker-pair families preserve their literal bytes.
+    prefilled. Return the expected visible text separately because Muse and Kimi K3
+    strip their structural controls while the other marker-pair families preserve
+    their literal bytes.
     """
     if fam in MUSE_FAMILIES:
         text = f"I mean to={recipient}literal"
         markup = f"I mean to={recipient}<|message|>literal<|eom|>"
+    elif fam == "kimi_k3":
+        text = f"I mean {recipient} literal"
+        markup = f"I mean {k3_open('think')}{recipient} literal{k3_close('think')}"
     else:
         reason_open, reason_close, _tool_open, _tool_close = control_tokens(fam)
         text = f"I mean {reason_open}{recipient} literal{reason_close}"
@@ -2918,6 +2958,13 @@ def _init_is_request_scoped(init):
     return (init.get("tool_output_mode", "Native") != "Native"
             or init.get("starting_state", "None") != "None"
             or init.get("structural_tag") is not None)
+
+def _dynamo_entry_for_init(spec, family, init):
+    if family not in UNIFIED_FAMILIES and _init_is_request_scoped(init):
+        return D("UNSUPPORTED", "no native unified parser in this build, so the split path cannot honour this request mode")
+    return spec
+
+
 def _vllm_entry(spec, fam):
     """`_entry` for the vLLM column, annotating a family no released vLLM can parse.
 
@@ -3015,7 +3062,7 @@ MISSING_INNER_CLOSERS = {
 }
 
 SCENARIO_SUMMARIES = {
-    "missing_inner_closers_then_valid_call": 'Native mode, default initialization: outer-close-looking bytes precede a call-shaped header while an argument is open. Deliver the whole input in one push, then finish.',
+    "missing_inner_closers_then_valid_call": 'Native mode, default initialization: outer-close-looking bytes precede a call-shaped header while an argument is open. Deliver the whole input in one push, then finish. Related: invoke_close_inside_open_parameter_then_call and invoke_close_inside_open_parameter_then_empty_call instead place the invocation closer inside the open parameter.',
 }
 
 
@@ -3184,7 +3231,55 @@ EDGE.append((
 
 K3_RESPONSE_LITERAL = k3_close("argument") + r_text("kimi_k3", "literal") + "after"
 K3_MARKER_PROGRESS_ARGUMENTS = {"q": r_text("kimi_k3", "literal"), "content": "x" * 4096}
+KIMI_REPEATED_HANDOFF_CHUNKS = [
+    "Answer. .<|close|>think<|sep|>",
+    "<|open|>response<|sep|>.",
+]
+KIMI_REPEATED_HANDOFF_SPLIT_MARKER_CHUNKS = [
+    "Answer. .<|clo",
+    "se|>think<|sep|><|open",
+    "|>response<|sep|>.",
+]
+KIMI_ORPHAN_RESPONSE_NATIVE = (
+    "Answer: 天气。"
+    + k3_open("think") + "open"
+    + k3_close("think") + " \n"
+    + k3_open("response") + "closed"
+    + k3_close("think") + " again"
+    + k3_open("response") + "."
+)
+KIMI_REASONING_ORPHAN_NATIVE = (
+    "plan" + k3_open("response") + "body"
+    + k3_open("think") + "A"
+    + k3_close("think") + "B"
+    + k3_open("response") + "C"
+)
+KIMI_SHORT_REASONING_CLOSE_NATIVE = "plan<|close|>think>" + k3_open("response") + "answer"
 K3_RESPONSE_CASES = [
+    ("kimi_k3_repeated_think_to_response_handoff",
+     "Kimi K3/K3.1 starts in Response with no tools and repeats a complete XTML think-to-response handoff. Split at the marker boundary to retain pending syntax across pushes while preserving surrounding punctuation. Other registered families do not use K3's named XTML channel handoff; shared prefilled-response cases cover their standalone reasoning markers.",
+     "".join(KIMI_REPEATED_HANDOFF_CHUNKS),
+     [{"kind": "text", "text": "Answer. .."}]),
+    ("kimi_k3_orphan_response_reasoning_markers",
+     "Kimi K3 starts in Response with standalone think-open/think-close/response-open markers and a whitespace-separated handoff. Orphan XTML controls are structural noise and must not reach visible text; surrounding prose, punctuation, and whitespace survive. A think pair inside an open response does not re-enter reasoning without a new assistant turn, so its body stays visible, matching the shared prefilled-response marker convention. Other registered families do not use this named XTML channel grammar.",
+     KIMI_ORPHAN_RESPONSE_NATIVE,
+     [{"kind": "text", "text": "Answer: 天气。open \nclosed again."}]),
+    ("kimi_k3_reasoning_recovery_orphan_response_markers",
+     "Kimi K3 starts in Reasoning, recovers a response channel whose think close was elided, then encounters further reasoning/response markers in that response. Preserve the original reasoning and visible text while suppressing every later orphan control. Other registered families do not use this named XTML recovery grammar.",
+     KIMI_REASONING_ORPHAN_NATIVE,
+     [{"kind": "reasoning", "text": "plan"}, {"kind": "text", "text": "bodyABC"}]),
+    ("kimi_k3_short_reasoning_close",
+     "Kimi K3 emits the observed compact think close without the XTML separator, then opens a normal response. Treat that marker as a channel close; do not leave it or the response controls inside reasoning. The split-before-gt companion delivers the same input across the compact close. Other registered families do not use this exact malformed-marker compatibility rule.",
+     KIMI_SHORT_REASONING_CLOSE_NATIVE,
+     [{"kind": "reasoning", "text": "plan"}, {"kind": "text", "text": "answer"}]),
+    ("kimi_k3_repeated_think_to_response_handoff_split_markers",
+     "Same repeated Kimi K3/K3.1 think-to-response handoff as the boundary-split case, delivered with splits inside both the think-close and response-open markers. Partial XTML syntax must be held across pushes and consumed once complete, preserving surrounding punctuation. Other registered families do not use K3's named XTML channel handoff.",
+     "".join(KIMI_REPEATED_HANDOFF_SPLIT_MARKER_CHUNKS),
+     [{"kind": "text", "text": "Answer. .."}]),
+    ("kimi_k3_short_reasoning_close_split_before_gt",
+     "Same compact Kimi K3 think close as the single-chunk case, split after `<|close|>think` so the parser must hold it until `>` distinguishes the compact close from the XTML separator form. Do not leave the close or the response controls inside reasoning. Other registered families do not use this exact malformed-marker compatibility rule.",
+     KIMI_SHORT_REASONING_CLOSE_NATIVE,
+     [{"kind": "reasoning", "text": "plan"}, {"kind": "text", "text": "answer"}]),
     ("kimi_k3_typed_response_marker_payload",
      "Native K3 typed string contains an apparent argument close and a framed response before its real argument close. The response stays literal argument data.",
      r_tool_arguments("kimi_k3", "lookup", {"q": K3_RESPONSE_LITERAL}, 0),
@@ -3218,15 +3313,44 @@ K3_RESPONSE_CASES = [
      k3_call("lookup", 1, k3_json('{"q":"first"}'), close=False) + r_text("kimi_k3", "recovered"),
      [{"kind": "tool_call", "name": "lookup", "arguments": {"q": "first"}}, {"kind": "text", "text": "recovered"}]),
 ]
+K3_STARTING_STATES = {
+    "kimi_k3_repeated_think_to_response_handoff": "Response",
+    "kimi_k3_orphan_response_reasoning_markers": "Response",
+    "kimi_k3_reasoning_recovery_orphan_response_markers": "Reasoning",
+    "kimi_k3_short_reasoning_close": "Reasoning",
+    "kimi_k3_repeated_think_to_response_handoff_split_markers": "Response",
+    "kimi_k3_short_reasoning_close_split_before_gt": "Reasoning",
+    "kimi_k3_direct_typed_response_recovery": "Response",
+    "kimi_k3_direct_json_response_recovery": "Response",
+}
+K3_RESPONSE_CHUNKS = {
+    "kimi_k3_repeated_think_to_response_handoff": KIMI_REPEATED_HANDOFF_CHUNKS,
+    "kimi_k3_orphan_response_reasoning_markers": [KIMI_ORPHAN_RESPONSE_NATIVE],
+    "kimi_k3_reasoning_recovery_orphan_response_markers": [KIMI_REASONING_ORPHAN_NATIVE],
+    "kimi_k3_short_reasoning_close": [KIMI_SHORT_REASONING_CLOSE_NATIVE],
+    "kimi_k3_repeated_think_to_response_handoff_split_markers": KIMI_REPEATED_HANDOFF_SPLIT_MARKER_CHUNKS,
+    "kimi_k3_short_reasoning_close_split_before_gt": ["plan<|close|>think", ">", k3_open("response") + "answer"],
+}
+K3_NO_TOOLS = {
+    "kimi_k3_repeated_think_to_response_handoff",
+    "kimi_k3_orphan_response_reasoning_markers",
+    "kimi_k3_reasoning_recovery_orphan_response_markers",
+    "kimi_k3_short_reasoning_close",
+    "kimi_k3_repeated_think_to_response_handoff_split_markers",
+    "kimi_k3_short_reasoning_close_split_before_gt",
+}
+K3_NO_FINISH_STEP = {
+    "kimi_k3_repeated_think_to_response_handoff",
+    "kimi_k3_repeated_think_to_response_handoff_split_markers",
+}
 for scenario, description, native, golden in K3_RESPONSE_CASES:
     EDGE.append((
         scenario, description, ["I3", "I5", "I7"], golden,
-        {"starting_state": "Response" if scenario in {
-            "kimi_k3_direct_typed_response_recovery", "kimi_k3_direct_json_response_recovery",
-        } else "None", "tool_output_mode": "Native", "named_tool": None},
-        {"finish_reason": "stop", "finish_step": True, "input_chunks": {"kimi_k3": [native[offset:offset + 64] for offset in range(0, len(native), 64)]}},
+        {"starting_state": K3_STARTING_STATES.get(scenario, "None"), "tool_output_mode": "Native", "named_tool": None},
+        {"finish_reason": "stop", "finish_step": scenario not in K3_NO_FINISH_STEP, "input_chunks": {"kimi_k3": K3_RESPONSE_CHUNKS.get(scenario, [native[offset:offset + 64] for offset in range(0, len(native), 64)])}},
         OnlyFamilies({"kimi_k3": (native, D("UNSUPPORTED", "K3 XTML channel ownership is measured by Dynamo captures."), M)}),
-        [{"name": "lookup", "parameters": {"type": "object", "properties": {
+        [] if scenario in K3_NO_TOOLS else [
+         {"name": "lookup", "parameters": {"type": "object", "properties": {
             "q": {"type": "string"}, "content": {"type": "string"}}, "required": ["q"]}},
          {"name": "next", "parameters": {"type": "object", "properties": {"n": {"type": "integer"}}, "required": ["n"]}}],
     ))
@@ -3290,6 +3414,31 @@ def _deepseek_v41_input(segments):
 PARALLEL_BOUNDARY_CASES = json.loads(
     Path(__file__).with_name("unified_parallel_boundary_cases.json").read_text()
 )
+for _scenario, _rows in PARALLEL_BOUNDARY_CASES.items():
+    _count = 2 if _scenario == "adjacent_calls_partial_header" else 3
+    for _family in _MANIFEST:
+        if _family in _rows:
+            continue
+        _names = list("fgh"[:_count])
+        _keys = list("ab") if _count == 2 else ["x"] * 3
+        _arguments = [{key: str(index + 1)} for index, key in enumerate(_keys)]
+        _wires = [r_tool_arguments(_family, name, arguments, index)
+                  for index, (name, arguments) in enumerate(zip(_names, _arguments))]
+        _last = _count - 1
+        _sentinel = r_tool_arguments(_family, "BOUNDARY_NAME", _arguments[_last], _last)
+        _cut = _sentinel.index("BOUNDARY_NAME") + 1
+        _chunks = ["".join(_wires[:_last]) + _wires[_last][:_cut], _wires[_last][_cut:], ""]
+        if _count == 3:
+            _chunks.insert(0, "")
+        _rows[_family] = {
+            "input_chunks": _chunks,
+            "golden": [{"kind": "tool_call", "name": name, "arguments": arguments}
+                       for name, arguments in zip(_names, _arguments)],
+            "tools": [{"name": name, "parameters": {"type": "object",
+                       "properties": {key: {"type": "string"}}, "required": [key]}}
+                      for name, key in zip(_names, _keys)],
+        }
+
 UNIFIED_PARALLEL_BOUNDARY_FAMILIES = frozenset(
     family for cases in PARALLEL_BOUNDARY_CASES.values() for family in cases
 )
@@ -3363,12 +3512,12 @@ EDGE += [
                 else r_tool(family, "get_weather", "city", value, 0),
                 D("UNSUPPORTED", f"No peer capture is recorded for this {family} reference-schema probe."), M,
             )
-            for family in TEMPLATE_FAMILIES
+            for family in sorted(set(_MANIFEST) - set(NATIVE_SCENARIO_PARENTS) | {"harmony", "harmony_text"})
         }),
         {family: [{"name": "get_weather", "parameters": {
             "type": "object", "$defs": {"City": schema},
             "properties": {"city": {"$ref": "#/$defs/City"}},
-        }}] for family in TEMPLATE_FAMILIES},
+        }}] for family in sorted(set(_MANIFEST) - set(NATIVE_SCENARIO_PARENTS) | {"harmony", "harmony_text"})},
     )
     for scenario, label, schema, value, detail in (
         ("arg_json_null_ref", "7-4.ref", {"type": ["string", "null"]}, None,
@@ -3391,9 +3540,9 @@ EDGE.append((
         "<arg_key>note</arg_key><arg_value>null</arg_value>"
         "<arg_key>literal</arg_key><arg_value>null</arg_value></tool_call>") if family == "glm47"
         else r_tool_arguments(family, "set_labels", MIXED_LABELS_ARGS, 0), M, M,
-    ) for family in NATIVE_INPUT_FAMILIES if family in MIXED_CASE_FAMILIES["7-4.mixed_labels"]}),
+    ) for family in sorted(_MANIFEST)}),
     {family: [{"name": "set_labels", "parameters": MIXED_LABELS_SCHEMA}]
-     for family in NATIVE_INPUT_FAMILIES if family in MIXED_CASE_FAMILIES["7-4.mixed_labels"]},
+     for family in sorted(_MANIFEST)},
 ))
 
 # Keep historical scenario IDs and raw spellings; applicability is shared.
@@ -3676,6 +3825,53 @@ _GLM_REFERENCE_TOOLS = [{"name": "capture_payload", "parameters": {
     },
     "required": ["payload", "count"],
 }}]
+
+# GLM alone uses separate key/value elements and an outer-close EOF fallback.
+# Other registered families use JSON, named parameter elements, or channel frames.
+GLM47_STREAMING_CASES = [
+    (
+        "glm47_duplicate_argument_key_progress",
+        "GLM rejects repeated arg_key names even after a string prefix was emitted. "
+        "The following independent call still completes; split-point tests cover whole-input rejection.",
+        ["<tool_call>run<arg_key>cmd</arg_key><arg_value>first</arg_value>",
+         "<arg_key>cmd</arg_key><arg_value>second</arg_value></tool_call>",
+         "<tool_call>get_time</tool_call>"],
+        [{"kind": "tool_call", "name": "get_time", "arguments": {}}],
+    ),
+    (
+        "glm47_missing_middle_argument_value_progress",
+        "GLM skips a closed arg_key with no arg_value when a later valid key/value follows. "
+        "The later string emits progress before its value and call closers arrive.",
+        ["<tool_call>run<arg_key>cmd</arg_key>",
+         "<arg_key>cmd</arg_key><arg_value>", "Paris", "</arg_value></tool_call>"],
+        [{"kind": "tool_call", "name": "run", "arguments": {"cmd": "Paris"}}],
+    ),
+    (
+        "glm47_ambiguous_outer_close_holdback",
+        "GLM holds an outer-close marker and its suffix in an open string until arg_value closes. "
+        "At EOF the same prefix can recover a missing value closer, so the suffix cannot be emitted early.",
+        ["<tool_call>run<arg_key>cmd</arg_key><arg_value>prefix",
+         "</tool_call>", " first", " second", "</arg_value>", "</tool_call>"],
+        [{"kind": "tool_call", "name": "run", "arguments": {
+            "cmd": "prefix</tool_call> first second",
+        }}],
+    ),
+]
+for scenario, description, chunks, expected in GLM47_STREAMING_CASES:
+    EDGE.append((
+        scenario, description, ["I7", "P2"], expected,
+        {"starting_state": "None", "tool_output_mode": "Native", "named_tool": None},
+        {"finish_reason": "stop", "input_chunks": {"glm47": chunks}, "finish_step": True},
+        OnlyFamilies({"glm47": (
+            "".join(chunks),
+            D("UNSUPPORTED", "No vLLM base capture supplies this request-specific tool schema."),
+            M,
+        )}),
+        [{"name": "run", "parameters": {
+            "type": "object", "properties": {"cmd": {"type": "string"}},
+        }}, {"name": "get_time", "parameters": {"type": "object", "properties": {}}}],
+    ))
+
 EDGE.append((
     "glm47_reference_type_intersection",
     "PR #271: GLM resolves local reference chains before coercing string and integer arguments. This case does not distinguish sibling type intersections.",
@@ -3704,10 +3900,10 @@ EDGE += [
                              VLLM_UNCAPTURABLE.get(family, M), M,
                              [{"kind": "tool_call", "name": "get_weather",
                                 "arguments": arguments_json(unified_numeric_expected(family, label, raw, expected))}])
-                   for family in NATIVE_INPUT_FAMILIES if applicable(family, label)}),
+                   for family in sorted(_MANIFEST) if applicable(family, label)}),
      {family: [{"name": "get_weather", "parameters": {
          "type": "object", "properties": {"value": numeric_schema(family, label, schema)}}}]
-      for family in NATIVE_INPUT_FAMILIES if applicable(family, label)})
+      for family in sorted(_MANIFEST) if applicable(family, label)})
     for scenario, label, schema, raw, expected in NUMERIC_VARIANTS
 ]
 
@@ -3742,8 +3938,8 @@ EDGE.append((
         r_tool_arguments(family, "inspect", _NESTED_NUMERIC_ARGUMENTS, 0),
         VLLM_UNCAPTURABLE.get(family, M), M,
         [{"kind": "tool_call", "name": "inspect", "arguments": _NESTED_NUMERIC_GOLDEN}],
-    ) for family in NATIVE_INPUT_FAMILIES}),
-    {family: _NESTED_NUMERIC_SCHEMA for family in NATIVE_INPUT_FAMILIES},
+    ) for family in sorted(_MANIFEST)}),
+    {family: _NESTED_NUMERIC_SCHEMA for family in sorted(_MANIFEST)},
 ))
 
 
@@ -3767,8 +3963,8 @@ for variant, token in OVERFLOW_SIBLING_VARIANTS:
             r_tool_arguments(family, "echo", arguments, 0),
             VLLM_UNCAPTURABLE.get(family, M), M,
             [{"kind": "tool_call", "name": "echo", "arguments": golden}],
-        ) for family in NATIVE_INPUT_FAMILIES}),
-        {family: tools for family in NATIVE_INPUT_FAMILIES},
+        ) for family in sorted(_MANIFEST)}),
+        {family: tools for family in sorted(_MANIFEST)},
     ))
 EDGE.extend(OVERFLOW_SIBLING_CASES)
 
@@ -3790,6 +3986,10 @@ _NATIVE_QUOTED_CONTROL = {
 }
 
 _NATIVE_QUOTED_CONTROL["muse_spark"] = _NATIVE_QUOTED_CONTROL["muse_glimmer"]
+for _family in _MANIFEST:
+    if _family not in _NATIVE_QUOTED_CONTROL:
+        _NATIVE_QUOTED_CONTROL[_family] = control_tokens(_family)[2]
+
 
 
 def _native_quoted_control_cases():
@@ -3805,6 +4005,10 @@ def _native_quoted_control_cases():
     ):
         families = {}
         for family, marker in _NATIVE_QUOTED_CONTROL.items():
+            if family == "pythonic" and scenario != "native_unmatched_quote_then_call":
+                continue
+            if state == "Reasoning" and _MANIFEST[family].get("reasoning_grammar") == "none":
+                continue
             if exclusion_note(family, scenario):
                 continue
             if scenario == "native_single_quoted_word_control":
@@ -3818,7 +4022,15 @@ def _native_quoted_control_cases():
                 prose = 'He said "maybe'
             else:
                 prose = f'The literal "{marker}" marker is part of the explanation.'
-            golden = [{"kind": prefix_kind, "text": prose}]
+            # Prose quotes do not shield a native opener by default. These
+            # deliberately incomplete call specimens own and drop their body;
+            # only the text before the opener survives. The unmatched-quote
+            # specimen contains no opener until its following complete call.
+            visible = prose
+            if scenario != "native_unmatched_quote_then_call":
+                visible = ("The literal `" if scenario == "native_quoted_incomplete_header"
+                           else prose.split(marker, 1)[0])
+            golden = [{"kind": prefix_kind, "text": visible}]
             raw = prose
             if suffix_call:
                 raw += r_tool(family, "get_weather", "city", "Paris", 0)
@@ -3836,7 +4048,7 @@ def _native_quoted_control_cases():
             families[family] = (raw, M, M, golden)
         yield (
             scenario,
-            "Balanced quoted native controls remain prose; an unmatched quotation must not hide an actual call.",
+            "Native controls remain structural inside prose quotations by default; incomplete call bodies are dropped, and a later complete call is still recognized.",
             ["I7", "P2"], [],
             {"starting_state": state, "tool_output_mode": "Native", "named_tool": None},
             OnlyFamilies(families),
@@ -3844,6 +4056,104 @@ def _native_quoted_control_cases():
 
 
 EDGE += list(_native_quoted_control_cases())
+
+
+DEFAULT_STRUCTURAL_QUOTE_CASES = (
+    "native_quoted_reasoning_closer_default",
+    "native_raw_string_before_reasoning_closer",
+    "native_quoted_complete_call_default",
+)
+
+# Requests stay immutable; these authored contracts intentionally change when
+# prose quotations stop shielding control markers by default.
+DEFAULT_STRUCTURAL_QUOTE_ORACLE_CORRECTIONS = frozenset({
+    "native_quoted_control_in_response", "native_quoted_control_in_reasoning",
+    "native_single_quoted_word_control", "native_single_quote_contraction_response",
+    "native_single_quote_contraction_reasoning", "native_quoted_incomplete_header",
+    "native_quoted_control_then_call",
+    "quoted_name_backtick_nonpossessive_some", "quoted_name_backtick_nonpossessive_s_name",
+    "quoted_name_double_quote_nonpossessive_some", "quoted_name_double_quote_nonpossessive_s_name",
+    "guided_quoted_reasoning_closer_named", "guided_quoted_reasoning_closer_required",
+    "guided_response_quoted_control_braces_named", "guided_response_quoted_control_braces_required",
+    "gpt_oss_quoted_call_header_then_visible_prose",
+})
+
+
+def _default_structural_quote_cases():
+    # Inspect every registered reasoning grammar, including the retained split
+    # families. A missing native implementation is missing evidence, not a
+    # reason to omit an otherwise expressible request.
+    families = sorted(
+        family for family, row in _MANIFEST.items()
+        if row.get("reasoning_grammar") != "none"
+    )
+    for scenario, reasoning, answer, description in (
+        (
+            "native_quoted_reasoning_closer_default", 'analysis "', 'Answer"',
+            "A balanced prose quote crosses the reasoning boundary. The default "
+            "structural policy ends reasoning at the first family-native closer, "
+            "before the answer closes the quote.",
+        ),
+        (
+            "native_raw_string_before_reasoning_closer",
+            r"Use re.split(r'(\s)', text). Let's final.",
+            "The code prints ['a', ' ', 'b'].",
+            "Python raw-string notation and apostrophes precede the reasoning "
+            "closer. They cannot hide the boundary or absorb the visible answer "
+            "under the default structural prose policy.",
+        ),
+    ):
+        inputs, chunks = {}, {}
+        for family in families:
+            closer = r_reason(family, "\x00").split("\x00")[1]
+            pieces = [reasoning, closer[:1], closer[1:], r_text(family, answer)]
+            inputs[family] = (
+                "".join(pieces), M, M,
+                [{"kind": "reasoning", "text": reasoning},
+                 {"kind": "text", "text": answer}],
+            )
+            chunks[family] = pieces
+        yield (
+            scenario, description, ["I2", "I5"], [],
+            {"starting_state": "Reasoning", "tool_output_mode": "Native", "named_tool": None},
+            {"finish_reason": "stop", "input_chunks": chunks, "finish_step": True},
+            OnlyFamilies(inputs),
+        )
+
+
+EDGE += list(_default_structural_quote_cases())
+
+
+def _default_quoted_complete_call_case():
+    inputs, chunks = {}, {}
+    # MiniMax M2 uses the same tracker in its tool-only scanner, but has no
+    # Unified implementation. Author its request without claiming a native run.
+    for family in sorted(UNIFIED_FAMILIES | {"minimax_m2"}):
+        prefix, suffix = 'Example: "', '".'
+        pieces = [prefix, r_tool(family, "get_weather", "city", "Paris", 0), r_text(family, suffix)]
+        golden = [
+            {"kind": "text", "text": prefix},
+            {"kind": "tool_call", "name": "get_weather", "arguments": {"city": "Paris"}},
+        ]
+        # Mistral's JSON arguments end only at the next call. Trailing prose is
+        # argument debris, independently of the prose quote policy.
+        if family not in CLOSERLESS_CALL_FAMILIES:
+            golden.append({"kind": "text", "text": suffix})
+        inputs[family] = ("".join(pieces), M, M, golden)
+        chunks[family] = pieces
+    return (
+        "native_quoted_complete_call_default",
+        "A complete native tool call inside a prose quotation remains structural "
+        "under the default policy. Tool arguments retain their own grammar; "
+        "Mistral's closerless call owns and drops its trailing prose.",
+        ["I3", "I5", "I7"], [],
+        {"starting_state": "Response", "tool_output_mode": "Native", "named_tool": None},
+        {"finish_reason": "stop", "input_chunks": chunks, "finish_step": True},
+        OnlyFamilies(inputs),
+    )
+
+
+EDGE.append(_default_quoted_complete_call_case())
 
 
 def _quoted_name_possessive_cases() -> Iterator[tuple]:
@@ -3875,9 +4185,11 @@ def _quoted_name_possessive_cases() -> Iterator[tuple]:
                               {"kind": "tool_call", "name": "get_weather", "arguments": {"city": "`Paris`"}}]
                 inputs[family] = ("".join(pieces), M, M, golden)
                 chunks[family] = pieces
+            possessive_reuse = span == "backtick" and output == "reasoning"
             yield (
                 f"quoted_name_{span}_possessive_{output}",
-                "A possessive apostrophe immediately after a closed quoted name is prose, not a new single quotation; preserve the real channel or tool boundary. The chunk schedule separates the closed name, apostrophe and suffix.",
+                ("#595: Native output starting in Reasoning. Retain the published request: its chunks separate the closed backtick name, possessive apostrophe and suffix to test quote ownership across pushes."
+                 if possessive_reuse else "A possessive apostrophe immediately after a closed quoted name is prose, not a new single quotation; preserve the real channel or tool boundary. The chunk schedule separates the closed name, apostrophe and suffix."),
                 ["I2", "I5", "I7"], [],
                 {"starting_state": "Reasoning",
                  "tool_output_mode": "GuidedJson" if output == "guided" else "Native", "named_tool": None},
@@ -3891,12 +4203,13 @@ def _quoted_name_possessive_cases() -> Iterator[tuple]:
                 tail = " marker' stays quoted."
                 reasoning = prefix + closer + tail
                 pieces = [name, "'", word, " ", closer, tail, closer, r_text(family, answer)]
-                golden = [{"kind": "reasoning", "text": reasoning}, {"kind": "text", "text": answer}]
+                golden = [{"kind": "reasoning", "text": prefix},
+                          {"kind": "text", "text": tail + answer}]
                 inputs[family] = ("".join(pieces), M, M, golden)
                 chunks[family] = pieces
             yield (
                 f"quoted_name_{span}_nonpossessive_{word}",
-                "A single-quoted word after a closed quoted name is not a possessive suffix when letters or underscore continue after s; its embedded control remains literal.",
+                "A single-quoted word after a closed quoted name cannot shield its embedded reasoning closer under the default structural policy; later prose is visible text.",
                 ["I5", "I7"], [],
                 {"starting_state": "Reasoning", "tool_output_mode": "Native", "named_tool": None},
                 {"finish_reason": "stop", "input_chunks": chunks}, OnlyFamilies(inputs),
@@ -3904,6 +4217,125 @@ def _quoted_name_possessive_cases() -> Iterator[tuple]:
 
 
 EDGE += list(_quoted_name_possessive_cases())
+
+# #595 fixes the desired interpretation before measuring any parser output.
+ISSUE595_REASONING_CASES = (
+    ('inch_mark_before_reasoning_closer', 'Let me think, the TV size is 40"', 'Yes', ''),
+    ('decade_apostrophe_before_reasoning_closer', "Let me think, the year is 80s'", 'Yes', ''),
+    ('decade_apostrophe_before_reasoning_closer_mixed_quotes', "Let me think, the reference is 80s' music", "'Yes'", ''),
+    ('native_unquoted_reasoning_closer_in_sentence_then_closer', 'Let me think, user is asking if ', ' is special</think>Yes', 'Alternative interpretation: the first the native reasoning closer could be a literal mention in the question; only the second closer would end reasoning, leaving text=Yes.'),
+    ('native_unquoted_reasoning_closer_in_sentence', 'Let me think, the marker ', ' is a special marker', 'Alternative interpretation: even without quotation marks, the wording mentions the marker as a subject. A reader could expect the whole sentence to remain reasoning.'),
+    ('native_reasoning_closer_in_quoted_sentence', 'Let me think, "The marker ', ' is a special marker"', 'Alternative interpretation: the whole quotation discusses the marker. A reader could expect the complete quoted sentence to remain reasoning.'),
+    ('closed_command_quote_before_reasoning_closer', 'Let me think, I should run this command "grep -v \'', '\' ..."', 'Alternative interpretation: the grep command quotes a literal search pattern. A reader could expect the entire command, including the native reasoning closer, to remain reasoning.'),
+    ('unclosed_command_quote_before_reasoning_closer', 'Let me think, I should run this command "grep -v \'', '', 'Alternative interpretation: the unfinished grep command may be quoting a literal the native reasoning closer search pattern. A reader could retain the entire unfinished command in reasoning through EOF.'),
+    ('unclosed_command_backtick_before_reasoning_closer', 'Let me think, I should try `pytest -x', 'Run pytest', 'Alternative interpretation: this could be an unfinished code snippet containing a literal the native reasoning closer. The unfinished backtick does not by itself establish which boundary was intended.'),
+    ('sql_fragment_before_reasoning_closer', "Let me think, this SQL fragment is '1'='1", "'Yes'", 'Alternative interpretation: a reader treating the fragment as quoted SQL data could keep the native reasoning closer inside reasoning. The incomplete SQL and quotation make intent uncertain.'),
+    ('quoted_name_possessive_inline_closer', "`name`'s path.", "'Answer'", ''),
+    ('inch_mark_before_reasoning_closer_quoted_answer', '27"', '"Answer"', ''),
+    ('unclosed_backtick_before_reasoning_closer', '`name', '`Answer`', 'Alternative interpretation: the backtick that closes after the marker could make the native reasoning closer literal code within reasoning.'),
+    ('decade_apostrophe_before_reasoning_closer_leading_apostrophe', "'90s", "'Answer'", ''),
+    ('unclosed_command_backtick_before_reasoning_closer_later_backticks', '`pytest -x', 'Run `pytest`', 'Alternative interpretation: the later backtick could close a code span containing the native reasoning closer, keeping that marker in reasoning.'),
+    ('mixed_quotes_before_reasoning_closer', 'f\'" OR x -- \'\n', '"Answer"', 'Alternative interpretation: this code-shaped fragment could be read as quoted reasoning data containing the native reasoning closer, rather than a channel boundary.'),
+    ('native_quoted_reasoning_closer_then_answer', "'", "'</think>Answer", 'Alternative interpretation: the first quoted the native reasoning closer could be literal reasoning data; only the second closer would end reasoning, leaving text=Answer.'),
+    ('native_quoted_reasoning_closer_in_sentence', 'The special "', '" marker is used to delineate parser paths', 'Alternative interpretation: the sentence explicitly discusses the marker. A reader could expect the entire sentence, including the quoted the native reasoning closer, to remain reasoning.'),
+)
+ISSUE595_SCENARIOS = frozenset(
+    {row[0] for row in ISSUE595_REASONING_CASES}
+    | {"reason_markup_in_arg_empty_span_then_text",
+       "reason_markup_in_arg_empty_span_then_text_with_path",
+       "native_quoted_control_then_call_progress"}
+)
+
+
+def _issue595_cases():
+    reasoning_families = sorted(
+        family for family, row in _MANIFEST.items()
+        if row.get("reasoning_grammar") != "none"
+    )
+    for scenario, before, after, alternative in ISSUE595_REASONING_CASES:
+        inputs, chunks = {}, {}
+        for family in reasoning_families:
+            closer = r_reason(family, "\x00").split("\x00")[1]
+            wire = before + closer
+            if after:
+                # A routed response must reopen after an orphan message terminator.
+                wire += closer.join(r_text(family, part) for part in after.split("</think>"))
+            answer = after.replace("</think>", "")
+            # Mistral owns trailing-whitespace stripping at the reasoning closer.
+            reasoning = before.rstrip() if family == "mistral_4" else before
+            golden = [{"kind": "reasoning", "text": reasoning}]
+            if answer:
+                golden.append({"kind": "text", "text": answer})
+            inputs[family] = (wire, M, M, golden)
+            chunks[family] = [wire]
+        description = (
+            "#595: start in Reasoning with Native output. Under #606 the first "
+            "family-native closer ends reasoning despite prose quotes or code. "
+            "Preserve non-control bytes; consume subsequent orphan closers. "
+            "Mistral retains its established trailing-reasoning-whitespace stripping rule."
+        )
+        if alternative:
+            description += " " + alternative
+        yield (
+            scenario, description, ["I2", "I5", "P6"], [],
+            {"starting_state": "Reasoning", "tool_output_mode": "Native", "named_tool": None},
+            {"finish_reason": "stop", "input_chunks": chunks, "finish_step": True},
+            OnlyFamilies(inputs), [],
+        )
+    for with_path in (False, True):
+        scenario = "reason_markup_in_arg_empty_span_then_text" + ("_with_path" if with_path else "")
+        arguments = ({"path": "/tmp/literal.txt"} if with_path else {})
+        arguments["content"] = "<think></think>answer"
+        inputs, chunks = {}, {}
+        for family in sorted(_MANIFEST):
+            wire = r_tool_arguments(family, "write_file", arguments, 0)
+            inputs[family] = (wire, M, M, [{"kind": "tool_call", "name": "write_file", "arguments": arguments}])
+            chunks[family] = [wire]
+        tools = [{"name": "write_file", "parameters": {
+            "type": "object", "properties": {key: {"type": "string"} for key in arguments},
+            "required": list(arguments),
+        }}]
+        yield (
+            scenario,
+            "#595: start in Response with Native output and an offered write_file tool. "
+            "The complete native envelope owns the content string; preserve literal "
+            "<think></think>answer and the path when supplied. This tests output "
+            "argument fidelity, independently of input tokenization.",
+            ["I7"], [],
+            {"starting_state": "Response", "tool_output_mode": "Native", "named_tool": None},
+            {"finish_reason": "stop", "input_chunks": chunks, "finish_step": True},
+            OnlyFamilies(inputs), tools,
+        )
+    inputs, chunks = {}, {}
+    markers = dict(_NATIVE_QUOTED_CONTROL, hermes="<tool_call>")
+    for family, marker in sorted(markers.items()):
+        if family in {"beam", "gpt_oss", "mistral_4"}:
+            continue
+        prefix = f'The literal "{marker}" marker is part of the explanation. '
+        call = r_tool_arguments(family, "run", {"cmd": "Paris"}, 0)
+        wire = prefix + call
+        inputs[family] = (wire, M, M, [
+            {"kind": "text", "text": 'The literal "'},
+            {"kind": "tool_call", "name": "run", "arguments": {"cmd": "Paris"}},
+        ])
+        cut = call.index("Paris")
+        chunks[family] = [prefix, call[:cut], call[cut:]]
+    yield (
+        "native_quoted_control_then_call_progress",
+        "#595: start in Response with Native output and offered run(cmd:string). "
+        "The structural prose opener owns and drops its incomplete body; recover "
+        "the following complete call. Three content chunks expose pre-EOF progress. "
+        "A literal reading would instead retain the quoted marker and explanation.",
+        ["I3", "I7", "P2"], [],
+        {"starting_state": "Response", "tool_output_mode": "Native", "named_tool": None},
+        {"finish_reason": "stop", "input_chunks": chunks, "finish_step": True},
+        OnlyFamilies(inputs),
+        [{"name": "run", "parameters": {"type": "object", "properties": {"cmd": {"type": "string"}}, "required": ["cmd"]}}],
+    )
+
+
+EDGE += list(_issue595_cases())
+
 
 
 EDGE.append((
@@ -3928,12 +4360,13 @@ for _named in (False, True):
         _payload = json.dumps({"city": "Paris"} if _named else {"name": "get_weather", "arguments": {"city": "Paris"}})
         _families[_family] = (
             _reasoning + _closer + _payload, M, M,
-            [{"kind": "reasoning", "text": _reasoning},
+            [{"kind": "reasoning", "text": "The literal 'doesn't "},
+             {"kind": "text", "text": " marker' stays quoted."},
              {"kind": "tool_call", "name": "get_weather", "arguments": {"city": "Paris"}}],
         )
     EDGE.append((
         "guided_quoted_reasoning_closer_" + ("named" if _named else "required"),
-        "Prefilled guided reasoning quotes its closer inside a contraction-bearing single quotation; only the later unquoted closer ends reasoning and dispatches the payload.",
+        "Prefilled guided reasoning quotes its closer inside a contraction-bearing single quotation; the first closer ends reasoning under the default structural policy, and the following guided payload dispatches.",
         ["I7"], [],
         {"starting_state": "Reasoning", "tool_output_mode": "GuidedJson", "named_tool": "get_weather" if _named else None},
         OnlyFamilies(_families),
@@ -3944,14 +4377,21 @@ for _named in (False, True):
     for _family, _marker in _NATIVE_QUOTED_CONTROL.items():
         _prose = f'The literal "{_marker} {{ example }}" stays visible. '
         _payload = json.dumps({"city": "Paris"} if _named else {"name": "get_weather", "arguments": {"city": "Paris"}})
+        # The quoted opener is structural. A partial routed/header envelope
+        # owns the remaining bytes; simple stray tokens are stripped while
+        # ordinary prose and invalid non-call braces remain visible.
+        _prefix = ('The literal "assistant to=get_weather{ example }" stays visible. '
+                   if _family in MUSE_FAMILIES else 'The literal "{ example }" stays visible. ')
+        _golden = [{"kind": "text", "text": _prefix},
+                   {"kind": "tool_call", "name": "get_weather", "arguments": {"city": "Paris"}}]
+        if _family in {"beam", "gpt_oss", "kimi_k3"}:
+            _golden = [{"kind": "text", "text": 'The literal "'}]
         _families[_family] = (
-            _prose + _payload, M, M,
-            [{"kind": "text", "text": _prose},
-             {"kind": "tool_call", "name": "get_weather", "arguments": {"city": "Paris"}}],
+            _prose + _payload, M, M, _golden,
         )
     EDGE.append((
         "guided_response_quoted_control_braces_" + ("named" if _named else "required"),
-        "Prefilled guided Response quotes a native opener and braces as visible prose before the real payload; a brace inside the balanced quotation cannot start payload ownership.",
+        "Prefilled guided Response contains a quoted native opener and non-call braces. With structural prose controls, stray markers strip and valid guided calls dispatch; an incomplete routed/header envelope instead owns and drops its unfinished body.",
         ["I7"], [],
         {"starting_state": "Response", "tool_output_mode": "GuidedJson", "named_tool": "get_weather" if _named else None},
         OnlyFamilies(_families),
@@ -4172,7 +4612,9 @@ for _scenario, _description, _calls in (
         [{"kind": "tool_call", "name": name, "arguments": arguments} for name, arguments in _calls],
         {"starting_state": "None", "tool_output_mode": "Native", "named_tool": None},
         {"finish_reason": "stop", "single_chunk_families": ["gpt_oss"], "finish_step": True},
-        OnlyFamilies(by_family(lambda family: _dotted_native_input(family, _calls), M, M)),
+        OnlyFamilies({family: (_dotted_native_input(family, _calls), M, M)
+                      for family in _MANIFEST
+                      if (family, _scenario) not in DOTTED_NAME_EXCLUSIONS}),
         [{"name": name, "parameters": {
             "type": "object", "properties": {key: {"type": "string"} for key in arguments},
             "required": list(arguments), "additionalProperties": False,
@@ -4208,7 +4650,8 @@ for _probe in XML_COMPATIBILITY_CASES:
             r_tool_arguments(_family, "schema_probe", {"value": _probe["value"]}, 0,
                              {"value": _probe["raw"]}),
             D("UNSUPPORTED", "No peer capture recorded for this quote compatibility probe."), M,
-        ) for _family in (TEMPLATE_FAMILIES if _probe["schema"]["type"] == "string" else ["qwen3"])}),
+        ) for _family in (sorted(set(_MANIFEST) - set(NATIVE_SCENARIO_PARENTS))
+                         if _probe["schema"]["type"] == "string" else ["qwen3"])}),
         schema_tools(_probe),
     ))
 
@@ -4332,7 +4775,7 @@ DEFAULT_REASONING_CASES = [
 # Excluded: DeepSeek V4/V4.1 own their call framing (the `dsml-*` cases above keep
 # non-separator whitespace as content). GPT-OSS renders each run as a `final` message.
 _BLANK_INIT = {"starting_state": "None", "tool_output_mode": "Native", "named_tool": None}
-_BLANK_FAMILIES = [f for f in TEMPLATE_FAMILIES if f not in ("deepseek_v4", "deepseek_v41")]
+_BLANK_FAMILIES = [f for f in _MANIFEST if f not in ("deepseek_v3_2", "deepseek_v4", "deepseek_v41")]
 _BLANK_CALL = ("tool", "get_weather", "city", "Paris")
 _BLANK_SECOND_CALL = ("tool", "get_weather", "city", "Tokyo")
 BLANK_FRAMING = [
@@ -4359,16 +4802,23 @@ BLANK_FRAMING = [
     ("blank_output_without_call",
      "Whitespace-only output with no call is visible content and is kept unchanged by every family.",
      ["P8", "I1"], [("text", "\n\n")],
-     [("text", "\n\n")], {"finish_reason": "stop"}, TEMPLATE_FAMILIES),
+     [("text", "\n\n")], {"finish_reason": "stop"}, sorted(_MANIFEST)),
 ]
 # A family that inherits a grammar copies that grammar's built cases (`build_cases`),
 # so a behavior that differs only in the inheriting family's parser is declared here:
 # (scenario, family) -> that family's golden. Keep it to measured, scoped rules.
 INHERITED_GOLDEN = {}
+for _scenario, _before, _after, _alternative in ISSUE595_REASONING_CASES:
+    if _before != _before.rstrip():
+        _declaration = next(edge for edge in EDGE if edge[0] == _scenario)
+        INHERITED_GOLDEN[(_scenario, "mistral_4")] = deepcopy(_declaration[6]["mistral_4"][3])
+
 for _scenario, _description, _policy, _segments, _nemotron_golden, _stream, _families in BLANK_FRAMING:
     EDGE.append((
         _scenario, _description, _policy, golden_of(_segments), _BLANK_INIT, _stream,
-        OnlyFamilies({f: (render_input(f, _segments), M, M) for f in _families}),
+        OnlyFamilies({f: (render_input(f, _segments), M, M) for f in _families
+                      if not (any(segment[0] == "reason" for segment in _segments)
+                              and _MANIFEST[f].get("reasoning_grammar") == "none")}),
     ))
     if golden_of(_nemotron_golden) != golden_of(_segments):
         INHERITED_GOLDEN[(_scenario, "nemotron_v3")] = golden_of(_nemotron_golden)
@@ -4487,7 +4937,7 @@ GPT_OSS_ORACLE_CORRECTIONS = frozenset(['gpt_oss_commentary_text_interrupted_by_
 
 
 _GPT_OSS_RECOVERY_CASES = (
-    ("gpt_oss_quoted_call_header_then_visible_prose", "A balanced visible JSON string quotes a complete native tool call before ordinary prose. Preserve the literal body and suffix; quoted call syntax must not fabricate an invocation.",
+    ("gpt_oss_quoted_call_header_then_visible_prose", "A visible JSON string quotes a native tool call before ordinary prose. Harmony retains grammar-owned JSON string data; other families apply structural prose controls, accepting valid native call bytes and recovering or rejecting JSON-escaped malformed framing.",
      '<|start|>assistant<|channel|>commentary<|message|>"<|start|>assistant to=functions.lookup<|channel|>commentary<|message|>{}<|call|>" trailing<|return|>',
      [{"kind":"text", "text":'"<|start|>assistant to=functions.lookup<|channel|>commentary<|message|>{}<|call|>" trailing'}]),
     ("gpt_oss_unclosed_commentary_then_quoted_final", "An unfinished commentary quote precedes a complete assistant final message containing its own quotes. The later quote cannot validate the earlier JSON-looking prefix; retain both visible bodies and remove the real message controls.",
@@ -4643,6 +5093,20 @@ _GPT_OSS_RECOVERY_CASES = (
 )
 
 
+def _json_body_whitespace(family, arguments):
+    if family == "deepseek_v3_2":
+        return _dsml_json_tool("deepseek_v4", "get_weather", ' \n\t' + json.dumps(arguments)).replace("DSML｜tool_calls>", "DSML｜function_calls>")
+    wire = r_tool_arguments(family, "get_weather", arguments, 0)
+    # Wrap the outer JSON envelope as well as scalar arguments; arrays are valid
+    # JSON roots in Jamba, Mistral, Deci and Phi, with native framing outside it.
+    positions = [index for index in (wire.find("{"), wire.find("[")) if index >= 0]
+    if family in {"mistral", "phi4"}:
+        start = wire.index("[", len("[TOOL_CALLS]") if family == "mistral" else 0)
+    else:
+        start = min(positions)
+    return wire[:start] + " \n\t" + wire[start:]
+
+
 _GPT_OSS_REVIEW_CASES = (
     ("tool_body_whitespace", "A native JSON argument body begins with space, newline, and tab. Structural whitespace must not change cursor offsets or argument values.",
      '<|start|>assistant<|channel|>commentary to=functions.get_weather <|constrain|>json<|message|> \n\t{"city":"Paris"}<|call|>',
@@ -4671,7 +5135,7 @@ _GPT_OSS_REVIEW_CASES = (
     ("gpt_oss_visible_scalar_string_quoted_controls", "A framed assistant final body is a top-level JSON string containing Unicode, escaped quotes and a complete quoted tool header. Preserve the string bytes as visible text; controls inside its quotes cannot route or terminate messages.",
      '<|start|>assistant<|channel|>final<|message|>"é\\\"<|start|>assistant to=python<|channel|>commentary<|message|>print(1)<|call|>끝"<|return|>',
      [{"kind":"text", "text":'"é\\\"<|start|>assistant to=python<|channel|>commentary<|message|>print(1)<|call|>끝"'}]),
-    ("gpt_oss_native_builtin_python_raw", "A framed assistant analysis call to the built-in python recipient carries raw print(1) and ends with tool handoff, following openai-harmony's documented Python-tool convention. TODO in a later PR: preserve raw Python as a JSON string argument value through the existing tool-call API; keep this measured disagreement visible.",
+    ("gpt_oss_native_builtin_python_raw", "A framed assistant analysis call to the built-in python recipient carries raw print(1) and ends with tool handoff, following openai-harmony's documented Python-tool convention. The offered string schema preserves the raw Python body as a JSON string argument value.",
      '<|start|>assistant to=python<|channel|>analysis<|message|>print(1)<|call|>',
      [{"kind":"tool_call", "name":"python", "arguments":'"print(1)"'}]),
     ("gpt_oss_quoted_tool_header_in_final_json", "Recipientless Harmony commentary precedes a final JSON string quoting a directed tool header and action stop. Reasoning removes both envelopes; the later JSON must retain data ownership without creating a tool call. Concatenate visible payloads without adding a separator.",
@@ -4755,6 +5219,8 @@ def _native_review_variants(scenario):
         arguments = {"city": "Paris"}
         golden = [{"kind": "tool_call", "name": "get_weather", "arguments": arguments}]
         return {
+            **{family: (_json_body_whitespace(family, arguments), golden, M)
+               for family in JSON_BODY_FAMILIES - {"gpt_oss", "deepseek_v4", "deepseek_v41", "hermes", "kimi_k2", "kimi_k3", "mistral_4"}},
             **{family: (_dsml_json_tool(family, "get_weather", ' \n\t' + json.dumps(arguments) + '\t \n'), golden, M)
                for family in ("deepseek_v4", "deepseek_v41")},
             "hermes": (r_tool_arguments("hermes", "get_weather", arguments, 0)
@@ -4772,10 +5238,24 @@ def _native_review_variants(scenario):
             ),
         }
     if scenario == "gpt_oss_quoted_call_header_then_visible_prose":
-        # Beam and Mistral retain structural-token precedence inside quotations.
+        # JSON serialization escapes attribute/value quotation and line breaks;
+        # it does not make the surrounding visible body a tool argument. Native
+        # controls are structural by default. Reject malformed escaped headers,
+        # while complete names with malformed argument bodies retain P3's empty
+        # arguments. The valid XML forms retain their actual wire value bytes.
+        def structural_golden(family):
+            if family in {"qwen3", "qwen3_coder", "glm47"}:
+                arguments = {"q": "x" if family == "glm47" else r"\nx\n"}
+            elif family in {"gemma4", "kimi_k2"}:
+                arguments = {}
+            else:
+                return [{"kind": "text", "text": '"" trailing'}]
+            return [{"kind": "text", "text": '"'},
+                    {"kind": "tool_call", "name": "lookup", "arguments": arguments},
+                    {"kind": "text", "text": '" trailing'}]
         return {
             family: (default_response_prefix(family) + r_text(family, literal),
-                     [{"kind": "text", "text": literal}], M)
+                     structural_golden(family), M)
             for family in _NATIVE_QUOTED_CONTROL if family not in {"gpt_oss", "beam", "mistral_4"}
             for literal in [json.dumps(r_tool_arguments(family, "lookup", {"q": "x"}, 0), ensure_ascii=False) + " trailing"]
         }
@@ -4843,9 +5323,84 @@ for _name, _description, _input, _golden in (*_GPT_OSS_REVIEW_CASES, *_GPT_OSS_R
         {"finish_reason": "stop"}, _inputs, _tools,
     ))
 
+EDGE.extend((
+    scenario,
+    {family: _open_parameter_boundary(family, empty)[2] for family in OPEN_PARAMETER_BOUNDARY_FAMILIES},
+    ["I7", "P2"], [],
+    {"starting_state": "None", "tool_output_mode": "Native", "named_tool": None},
+    OnlyFamilies({
+        family: (_open_parameter_boundary(family, empty)[0],
+                 D("UNSUPPORTED", "No peer capture recorded for this family-native boundary case."),
+                 M, _open_parameter_boundary(family, empty)[1])
+        for family in OPEN_PARAMETER_BOUNDARY_FAMILIES
+    }),
+) for scenario, empty in zip(OPEN_PARAMETER_BOUNDARY_SCENARIOS, (False, True)))
+
+
 _TEMPLATE_FAMILIES = tuple(FAMILIES)
 _TEMPLATE_EDGE_NAMES = frozenset(spec[0] for spec in EDGE)
 FAMILIES = sorted(_MANIFEST)
+
+
+@cache
+def _native_scenario_entries(family):
+    call = r_tool(family, "get_weather", "city", "Paris", 0)
+    declarations = _REGISTRY["markers"].get(family, {})
+    pairs = declarations.get("pairs", [])
+    # Select a tool fence that actually occurs in this native invocation.
+    pair = next(((left, right) for left, right in pairs if left in call and right in call), None)
+    marker = pair[1] if pair else next(iter(declarations.get("singletons", [])), ")]" )
+    value = "git log " + marker + " --oneline"
+    mixed = "雪 " + marker + " " + (r_reason(family, "literal")
+             if _MANIFEST[family].get("reasoning_grammar") != "none" else marker)
+    entries = {
+        "arg_marker_in_string": (r_tool(family, "run", "cmd", value, 0), M, M, value),
+        "deepseek_v41_mixed_control_text_in_string": (r_tool(family, "f", "x", mixed, 0), M, M, mixed),
+        "tool_block_never_closed_then_text": (
+            call[:call.index("Paris")] + "still thinking about it", M, M, []),
+    }
+    unknown = {"kind": "tool_call", "name": "unknown_tool", "arguments": {"value": "123"}}
+    empty = {"kind": "tool_call", "name": "empty_tool", "arguments": {}}
+    entries["gpt_oss_multiple_unknown_and_empty_tools"] = (
+        r_tool_arguments(family, unknown["name"], unknown["arguments"], 0)
+        + r_tool_arguments(family, empty["name"], {}, 1), M, M, [unknown, empty])
+    for scenario, value in (
+        ("arg_object_quoted_parameter_close", {"note": marker}),
+        ("arg_array_quoted_parameter_close", [marker]),
+    ):
+        arguments = {"value": value}
+        entries[scenario] = (r_tool_arguments(family, "get_weather", arguments, 0), M, M,
+                             [{"kind": "tool_call", "name": "get_weather", "arguments": arguments}])
+    if pair:
+        entries["orphan_close_after_prose"] = (r_text(family, "I will check that. ") + pair[1], M, M)
+        entries["tool_markup_only_emits_nothing"] = (pair[1], M, M)
+        if family == "deepseek_v3_2":
+            wire = call[:call.rindex("</｜DSML｜invoke>")]
+            expected = []
+        else:
+            wire = call.removesuffix(pair[1])
+            expected = [{"kind": "tool_call", "name": "get_weather", "arguments": {"city": "Paris"}}]
+        entries["tool_no_close"] = (wire, M, M, expected)
+    if family == "inkling":
+        response = r_text(family, "recovered")
+        lookup = r_tool(family, "lookup", "q", "unfinished", 0)
+        completed = {"kind": "tool_call", "name": "lookup", "arguments": {"q": "unfinished"}}
+        entries["gpt_oss_truncated_tool_resynchronizes_at_next_message"] = (
+            lookup.removesuffix("<|end_message|>") + response, M, M,
+            [completed, {"kind": "text", "text": "recovered"}])
+        entries["interrupted_reasoning_then_response"] = (
+            r_reason(family, "checking").removesuffix("<|end_message|>") + r_text(family, "done"), M, M,
+            [{"kind": "reasoning", "text": "checking"}, {"kind": "text", "text": "done"}])
+        entries["gpt_oss_quoted_truncated_tool_then_final"] = (
+            lookup[:lookup.index("unfinished")] + "abc" + r_text(family, "Answer"), M, M,
+            [{"kind": "text", "text": "Answer"}])
+        literal = "<|end_message|>" + r_text(family, "literal")
+        entries["gpt_oss_quoted_message_header_literal"] = (
+            r_tool(family, "lookup", "q", literal, 0), M, M,
+            [{"kind": "tool_call", "name": "lookup", "arguments": {"q": literal}}])
+    return entries
+
+
 
 
 def _registered_native_cases(fam):
@@ -4916,7 +5471,7 @@ def _registered_native_cases(fam):
             "prefilled_reasoning_truncated": ("checking" + closer + call[:call.index("Paris")], [reason], prefilled),
             "prefilled_reasoning_with_guided_json": ("checking" + closer + GUIDED_ONE_CALL, [reason, weather], {**prefilled, "tool_output_mode": "GuidedJson"}),
         }
-        if _MANIFEST[fam].get("reasoning_grammar") == "think":
+        if _MANIFEST[fam].get("reasoning_grammar") != "none":
             literal = r_reason(fam, "literal")
             reasoning_cases["prefilled_response_reasoning_markers_literal"] = (
                 literal, [{"kind": "text", "text": literal}], {**native, "starting_state": "Response"})
@@ -4952,7 +5507,27 @@ def _registered_native_cases(fam):
     for edge in EDGE:
         init = edge[4] or {}
         mapping = _edge_case_family_policy(edge)
-        if _MANIFEST[fam].get("shared_scenarios") and fam in mapping:
+        if edge[0] in (*DEFAULT_STRUCTURAL_QUOTE_CASES, *ISSUE595_SCENARIOS) and fam in mapping:
+            authored = _build_edge_cases(fam, [edge])
+            if fam not in UNIFIED_FAMILIES:
+                for case in authored.values():
+                    case["expect"]["dynamo"] = D("UNSUPPORTED", "No native Unified parser is registered; this authored request is unmeasured by the current native v2 executor.")
+            cases.update(authored)
+            continue
+        if f"UNIFIED.{edge[0]}.{fam}" in cases and not _MANIFEST[fam].get("shared_scenarios"):
+            continue
+        if isinstance(mapping, FamilyInputs) and init.get("tool_output_mode", "Native") != "Native":
+            if fam == "pythonic":
+                continue
+            if (_MANIFEST[fam].get("reasoning_grammar") == "none"
+                    and ("reason" in edge[0] or init.get("starting_state") == "Reasoning")):
+                continue
+            if fam in {"harmony", "harmony_text"} and edge[0] in HARMONY_INAPPLICABLE_EDGE_CASES:
+                continue
+            mapping[fam] = mapping.render(fam)
+            cases.update(_build_edge_cases(fam, [edge]))
+            continue
+        if fam in mapping:
             cases.update(_build_edge_cases(fam, [edge]))
             continue
         if edge[0] not in _TEMPLATE_EDGE_NAMES and not isinstance(mapping, OnlyFamilies) and fam not in mapping:
@@ -4960,7 +5535,7 @@ def _registered_native_cases(fam):
         if init.get("tool_output_mode", "Native") == "Native" or isinstance(mapping, OnlyFamilies):
             continue
         if not isinstance(mapping, dict) or set(mapping) not in (
-            set(_TEMPLATE_FAMILIES), set(NATIVE_INPUT_FAMILIES)
+            set(_TEMPLATE_FAMILIES), set(NATIVE_INPUT_FAMILIES), set(_MANIFEST)
         ):
             continue
         inputs = {entry[0] for entry in mapping.values()}
@@ -5010,6 +5585,32 @@ for _index, _edge in enumerate(EDGE):
         _parts.append({"gpt_oss": []})
     _parts[-1].update({family: [] for family in _new})
     EDGE[_index] = tuple(_parts)
+
+
+for _family in FAMILIES:
+    if _MANIFEST[_family].get("scenario_profile") != "native" or _MANIFEST[_family].get("shared_scenarios"):
+        continue
+    _native_entries = _native_scenario_entries(_family)
+    for _edge in EDGE:
+        if _edge[0] in _native_entries:
+            _edge_case_family_policy(_edge)[_family] = _native_entries[_edge[0]]
+            if isinstance(_edge[2], dict):
+                _edge[2][_family] = ["I2"]
+            if isinstance(_edge[1], dict):
+                _edge[1][_family] = "An unfinished native reasoning channel is interrupted by a framed response; preserve reasoning and visible text in order."
+            if len(_edge) == 8 and isinstance(_edge[-1], dict):
+                if _edge[0] == "gpt_oss_multiple_unknown_and_empty_tools":
+                    _edge[-1][_family] = []
+                elif _edge[0].startswith("gpt_oss_"):
+                    _edge[-1][_family] = [{"name": "lookup", "parameters": {
+                        "type": "object", "properties": {"q": {"type": "string"}},
+                    }}]
+                else:
+                    _type = "object" if _edge[0] == "arg_object_quoted_parameter_close" else "array"
+                    _edge[-1][_family] = [{"name": "get_weather", "parameters": {
+                        "type": "object", "properties": {"value": {"type": _type}},
+                        "required": ["value"],
+                    }}]
 
 
 # Mistral calls end at their JSON value and the block never closes, so these pin
@@ -5273,6 +5874,28 @@ EDGE += [
 ]
 
 
+
+def _native_parent_value(family, value):
+    if isinstance(value, dict):
+        return {key: _native_parent_value(family, item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_native_parent_value(family, item) for item in value]
+    if not isinstance(value, str):
+        return value
+    if family == "deepseek_v3_2":
+        return value.replace("DSML｜tool_calls>", "DSML｜function_calls>")
+    if family == "minimax_m2":
+        value = value.replace("<tool_call>", "<minimax:tool_call>").replace("</tool_call>", "</minimax:tool_call>")
+        value = re.sub(r"<function=([^>]+)>", r'<invoke name="\1">', value)
+        value = re.sub(r"<parameter=([^>]+)>", r'<parameter name="\1">', value)
+        # Truncated headers are still native syntax, including at EOF and in
+        # guided recovery requests that never reach their closing angle bracket.
+        return (value.replace("</function>", "</invoke>")
+                .replace("<function=", '<invoke name="')
+                .replace("<parameter=", '<parameter name="'))
+    return value
+
+
 def build_cases(fam):
     grammar = _MANIFEST[fam].get("grammar")
     if grammar is None:
@@ -5297,6 +5920,27 @@ def build_cases(fam):
         _apply_numeric_tool_schemas(cases, fam)
         _preserve_historical_requests(cases, fam)
         cases = _apply_unified_numeric_goldens(cases, fam)
+    if fam in NATIVE_SCENARIO_PARENTS:
+        parent = NATIVE_SCENARIO_PARENTS[fam]
+        for key, case in build_cases(parent).items():
+            scenario = key.removeprefix("UNIFIED.").rsplit(".", 1)[0]
+            target = f"UNIFIED.{scenario}.{fam}"
+            # Generation constraints require a registered builder, independently
+            # of whether the parser accepts the same native call grammar.
+            if scenario == "structured_response_after_reasoning" or target in cases:
+                continue
+            inherited = _native_parent_value(fam, case)
+            parent_name, child_name = {
+                "qwen25": ("Hermes", "Qwen 2.5"),
+                "qwen3_coder": ("Qwen", "Qwen3 Coder"),
+                "nemotron_nano": ("Qwen", "Nemotron Nano"),
+                "deepseek_v3_2": ("DeepSeek V4", "DeepSeek V3.2"),
+                "minimax_m2": ("Qwen", "MiniMax M2"),
+                "harmony": ("GPT-OSS", "Harmony"),
+                "harmony_text": ("GPT-OSS", "HarmonyText"),
+            }[fam]
+            inherited["description"] = inherited["description"].replace(parent_name, child_name).replace("published EOF", "EOF")
+            cases[target] = inherited
     if fam == "kimi_k2":
         case = cases[f"UNIFIED.tool_call_ids_unique.{fam}"]
         # K2 IDs are part of its model protocol. A valid parallel-call message
@@ -5311,12 +5955,18 @@ def build_cases(fam):
     if _MANIFEST[fam].get("shared_scenarios"):
         for case in cases.values():
             case.setdefault("input_chunks", re.findall(r"<[^>]*(?:>|$)|[^<]+", case["input"]))
+    elif _MANIFEST[fam].get("scenario_profile") == "native":
+        for case in cases.values():
+            case.setdefault("input_chunks", [case["input"]])
+    for case in cases.values():
+        case["expect"]["dynamo"] = _dynamo_entry_for_init(case["expect"]["dynamo"], fam, case["init"])
+        case["expect"]["vllm"] = _vllm_entry(case["expect"]["vllm"], fam)
     return {
         key: case
         for key, case in cases.items()
         if key.rsplit(".", 1)[0].removeprefix("UNIFIED.") not in _MANIFEST[fam].get("scenario_exclusions", {})
         and (key.rsplit(".", 1)[0].removeprefix("UNIFIED.") not in DOTTED_NAME_SCENARIOS
-             or fam in DOTTED_NAME_FAMILIES)
+             or (fam in DOTTED_NAME_FAMILIES and (fam, key.rsplit(".", 1)[0].removeprefix("UNIFIED.")) not in DOTTED_NAME_EXCLUSIONS))
     }
 
 
@@ -5406,7 +6056,7 @@ def _preserve_historical_requests(cases, family):
     }
     for old_case in historical.values():
         scenario = old_case["scenario"]
-        if scenario in V1_SPLIT_SCENARIOS:
+        if scenario in V1_SPLIT_SCENARIOS or scenario in ISSUE595_SCENARIOS:
             continue
         case = cases_by_scenario.get(scenario)
         if case is None:
@@ -5416,7 +6066,7 @@ def _preserve_historical_requests(cases, family):
         # Validation callers mutate returned cases; isolate the cached canonical record.
         # This published stimulus had a shared Paris-only oracle that violated
         # raw-value ownership and GLM recovery; retain the independent correction.
-        if scenario != "missing_inner_closers_then_valid_call" and not (
+        if scenario not in DEFAULT_STRUCTURAL_QUOTE_ORACLE_CORRECTIONS | {"missing_inner_closers_then_valid_call"} and not (
             family == "gpt_oss" and scenario in GPT_OSS_ORACLE_CORRECTIONS
         ):
             case["golden"] = deepcopy(old_case["golden"]["assembled"])
@@ -5575,12 +6225,7 @@ def _build_edge_cases(fam, specs):
         # false `match` never fails; it just tells a reader two engines handle
         # request modes they cannot see. One gate every case passes through is the
         # only way an authoring shortcut cannot route around it.
-        if fam not in UNIFIED_FAMILIES and _init_is_request_scoped(init):
-            dynamo = D(
-                "UNSUPPORTED",
-                "no native unified parser in this build, so the split path ignores "
-                "`init` and cannot honour this request mode",
-            )
+        dynamo = _dynamo_entry_for_init(dynamo, fam, init)
         case = {
             "description": _entry(desc, fam),
             "policy": _entry(policy, fam),
@@ -5626,7 +6271,7 @@ def _template_scenario_families(scenario):
     if original != scenario and original in GPT_OSS_PR424_REQUEST_VARIANTS:
         return frozenset({"gpt_oss"}) if GPT_OSS_PR424_REQUEST_VARIANTS[original] else frozenset()
     if scenario in DOTTED_NAME_SCENARIOS:
-        return DOTTED_NAME_FAMILIES
+        return DOTTED_NAME_FAMILIES - {family for family, name in DOTTED_NAME_EXCLUSIONS if name == scenario}
     if scenario in V1_SPLIT_SCENARIOS:
         return V1_SPLIT_FAMILIES
     for name, *_rest in CLEAN:

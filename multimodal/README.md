@@ -16,6 +16,8 @@ against the mirrored HF processor.
 | `parallel` | **on**  | links rayon; kernels still run inline until `execution::init_pool` arms the crate-owned pool |
 | `fetch`    | off     | `fetch::MediaFetcher`, a protected http(s)/data: fetcher for untrusted URLs (SSRF policy, redirect revalidation, byte caps); links reqwest and tokio. The trusted-source `fetch_bytes*` helpers in the same module are still stubs |
 | `video-decode` | off | `video_decode`: MP4 / WebM / Matroska demuxing and decoding to RGB frames, through NVDEC or (VP8 / VP9) libvpx, both loaded at runtime; links `matroska-demuxer`. 64-bit Linux only |
+| `audio` | off | experimental, model-independent PCM validation/import, mono conversion, explicit Rubato FFT resampling, length planning and configurable CPU log-mel features |
+| `audio-decode` | off | includes `audio`; in-memory WAV/FLAC/MP3/Ogg-Vorbis decoding through Symphonia; preserves source rate and mono/stereo channels |
 
 **The boundary.** The crate carries what HF ships, plus what a router and an
 engine must compute *identically* or routing keys and token accounting
@@ -38,11 +40,11 @@ image sources, caps ───────────────►│  fetch::
       ├─ supplied mm_hashes ───────►│  use unchanged
       ├─ bytes, no supplied hash ──►│  content_hash_bytes
       └─ bytes ────────────────────►│  family.decode_image
-        └─ decoded media ──────────►│  family.process_item      (per item; the engine drives
-                                    │                            the loop, optionally fanning
-                                    │                            out on `execution`)
-                                    │     │ ProcessedItem
-tokenize (if text) ─ ids, items ───►│  family.layout ─► token_layout::apply_layout
+tokenize (if text) ─ ids            │
+        └─ ids, decoded media ─────►│  family.process_items     (per request; its default maps
+                                    │                            family.process_item per item)
+                                    │     │ ProcessedItems
+        └─ ids, items ─────────────►│  family.layout ─► token_layout::apply_layout
                                     │     │ expanded input_ids + per-item offsets
                                     │     │ + feature ranges (scatter targets)
         └─ offsets, items ─────────►│  family.positions          (optional, e.g. M-RoPE)
@@ -78,6 +80,7 @@ prompt length (token costs)         │
 | `video_decode` *(feature)* | `Video` (open once: `info`, `decode`, `decode_sampled`) and the one-shot `probe`, `decode_frames`, `decode_sampled`: MP4 / WebM / Matroska to the RGB frames a caller names, through NVDEC or libvpx, each frame resized by a `Fit` as it is decoded (§2.4) |
 | `video` | per-request video inputs: `VideoOptions` (`fps`, `max_frames`, `num_frames`) → `resolve_num_frames`; `VideoPixelBudget` |
 | `frames` | `VideoFrames`, what a decoder hands over (RGB + timestamps), and `encode_jpeg_frames` for a backend that takes images but not video |
+| `audio/` *(feature)* | transport-independent PCM, bounded waveform/feature planning, configurable CPU kernels |
 | `token_layout` | validating placeholder expansion of the *already tokenized* prompt |
 | `execution` | the crate's only parallelism seam: inline by default, a runtime-armed crate-owned rayon pool otherwise |
 
@@ -98,6 +101,8 @@ pub trait MmFamilyProcessor: Send + Sync {
     fn capabilities(&self) -> Capabilities; // query with supports(Modality)
     fn num_media_tokens(&self, media: &MediaMetadata) -> Result<usize>;
     fn process_item(&self, media: &DecodedMedia) -> Result<ProcessedItem>;
+    fn process_items(&self, input_ids: &[i32], media: &[DecodedMedia])
+        -> Result<Vec<ProcessedItem>>;                            // maps process_item by default
     fn layout(&self, input_ids: &[i32], items: &[ProcessedItem]) -> Result<TokenLayout>;
     fn positions(&self, input_len: usize, offsets: &[(u32, u32)], items: &[ProcessedItem])
         -> Result<PositionOutput>;                                // Rope1D default
@@ -133,7 +138,13 @@ pub fn spec_from_model_dir(dir: &Path) -> Result<ProcessorSpec>;
 
 `spec_from_model_dir` reads `preprocessor_config.json`, or the nested
 transformers v5 `processor_config.json` when a checkpoint ships only that
-file (GLM-5.3-Flash).
+file (GLM-5.3-Flash). For GLM-5.3-Flash it gives the metadata-only
+`ProcessorSpec::Glm5Next`; `registry::glm5_next_pixel_spec(config_json,
+processor_config_json)` gives the image and video pixel spec from the same
+files (§6). For Qwen, `spec_from_hf_configs` resolves images
+only. A Mistral Large 4 directory resolves from
+`params.json` and `processor_config.json` to the HF `PixtralProcessor`
+pipeline; a mistral-common engine such as vLLM counts differently (§9).
 
 ### 2.1 A router (e.g. dynamo) — accounting and routing, no pixel work
 
@@ -145,9 +156,11 @@ file (GLM-5.3-Flash).
 | per trusted media part | `fetch::fetch_bytes` *(feature `fetch`, stub)* | trusted media source → raw bytes once implemented; currently returns `MmError::Unsupported` |
 | per decoded image | `content_hash_canonical_image` | shape + dtype + RGB bytes → Dynamo-compatible identity |
 | per image part | `image::decode::dimensions` | bytes → `MediaMetadata::Image` dimensions — header probe, no pixel decode |
-| per media part | `MmFamilyProcessor::num_media_tokens` | typed lightweight metadata → the item's expanded token count |
+| per media part | `MmFamilyProcessor::num_media_tokens` | typed lightweight metadata → the item's expanded token count: every id the item puts in the prompt, literal ids included (Kimi-K3 prints a size header around its pad run) |
 
-Token counts give the expanded prompt length for routing; hashes drive
+Token counts give the expanded prompt length for routing (a family that
+sizes media by the whole request needs `layout_from_metadata` for the exact
+length, §8); hashes drive
 prefix-cache-affinity routing and travel downstream as `mm_hashes`. The engine
 uses supplied hashes unchanged, whether Dynamo derived them from canonical
 decoded media or a passthrough URL.
@@ -158,8 +171,9 @@ decoded media or a passthrough URL.
 | --- | --- | --- |
 | boot, per worker pool | `registry::build_processor` | spec pre-resolved by the engine's gate or config dir → `Box<dyn MmFamilyProcessor>` |
 | per image without a supplied hash | `content_hash_bytes` | encoded bytes → SGLang's fallback `u64` identity |
-| per image | `MmFamilyProcessor::decode_image` | bytes + `DecodeLimits` → `DecodedMedia::Image` (8-bit only, header-checked caps, family-specific EXIF and alpha policy) |
+| per image | `MmFamilyProcessor::decode_image` | bytes + `DecodeLimits` → `DecodedMedia::Image`, or `DecodedMedia::ImageRgba` for a family that composites alpha after its resize (8-bit only, header-checked caps, family-specific EXIF and alpha policy) |
 | per image | `MmFamilyProcessor::process_item` | `DecodedMedia` → `ProcessedItem` (preserves modality, feature-token count, tensors, and optional geometry) |
+| per request, in place of the per-image call | `MmFamilyProcessor::process_items` | unexpanded input_ids + every `DecodedMedia` of the request → `ProcessedItem`s. The same result for most families; a family that sizes media by the whole request needs it and refuses `process_item` (§8) |
 | per request | `MmFamilyProcessor::layout` | input_ids + processed items → `TokenLayout` (a description, not yet applied) |
 | per request | `token_layout::apply_layout` | ids + `TokenLayout` + per-item feature-token counts → expanded ids, per-item offsets, and feature ranges (where feature embeddings go); validates the layout (source covered exactly once, each item placed once and in prompt order, feature ranges match the produced embeddings) |
 | per request, if needed | `MmFamilyProcessor::positions` | expanded length + offsets + processed items → `PositionOutput` (e.g. M-RoPE) |
@@ -179,7 +193,8 @@ crate:
 
 ```rust
 // sketch
-let mut items: Vec<ProcessedItem> = Vec::with_capacity(images.len());
+let input_ids: Vec<i32> = match request_ids { Some(ids) => ids, None => tokenizer.encode(&text)? };
+let mut media: Vec<DecodedMedia> = Vec::with_capacity(images.len());
 let mut hashes: Vec<u64> = Vec::with_capacity(images.len());
 for (bytes, supplied_hash) in images {                  // fetched + capped by the engine
     let hash = match supplied_hash {
@@ -187,10 +202,10 @@ for (bytes, supplied_hash) in images {                  // fetched + capped by t
         None => content_hash_bytes(&bytes),
     };
     hashes.push(hash);
-    let media = family.decode_image(&bytes, &limits)?;
-    items.push(family.process_item(&media)?);
+    media.push(family.decode_image(&bytes, &limits)?);
 }
-let input_ids: Vec<i32> = match request_ids { Some(ids) => ids, None => tokenizer.encode(&text)? };
+// The default maps `process_item`; a family that sizes media by the whole request overrides it.
+let items: Vec<ProcessedItem> = family.process_items(&input_ids, &media)?;
 let layout: TokenLayout = family.layout(&input_ids, &items)?;
 let feature_token_counts: Vec<usize> =
     items.iter().map(|item| item.feature_token_count).collect();
@@ -239,14 +254,17 @@ The engine scatters the ViT's 12 output embeddings into positions `2..14`
 
 | when | API | in → out |
 | --- | --- | --- |
-| boot, per model | `serde_json::from_str::<Qwen3VlVideo>` | `video_preprocessor_config.json` → the Qwen3-VL / Cosmos3 sizing rule |
+| boot, per model | `registry::spec_from_model_dir` (Qwen3-VL, Qwen3.5, `qwen4_exp`), or `serde_json::from_str::<Qwen3VlVideo>` | model dir → `QwenVlSpec.video`, or `None` when the video config cannot be honored (`capabilities()` then reports no video); `video_preprocessor_config.json` → the Qwen3-VL / Cosmos3 sizing rule |
 | boot | `VideoDecodeLimits::default()` | operator caps: 8192² frames, 512 MiB output, 512 MiB WebM / Matroska file |
-| per video | `video_decode::Video::open` | `&bytes` or any `ByteSource` (a file, a ranged download) + limits → the demuxed video; `info()` gives `VideoInfo` (codec, size, duration, fps, frame count) without decoding |
+| per video | `video_decode::Video::open` | `&bytes` or any `ByteSource` (a file, a ranged download) + limits → the demuxed video; `info()` gives `VideoInfo` (codec, size, duration, fps, torchcodec's `average_fps`, frame count) without decoding |
 | per video | `video::resolve_num_frames` | request `VideoOptions` (`fps` / `max_frames` / `num_frames`) + duration + frame count → frames to keep |
-| per video | `Video::decode` | indices (display order, non-decreasing) + `Option<&dyn Fit>` + limits → `VideoFrames` |
+| per video | `Video::decode` (`decode_with` takes an `RgbConversion`) | indices (display order, non-decreasing) + `Option<&dyn Fit>` + limits → `VideoFrames` |
 | per video, no rule | `Video::decode_sampled` | `num_frames` + limits → evenly spaced frames at source size (`sample_indices` gives the same indices for `decode`) |
 | one-shot | `video_decode::probe`, `decode_frames`, `decode_sampled` (+ `_from`) | the same on bytes or a `ByteSource`, each reading the container itself |
 | image-only backends | `frames::encode_jpeg_frames` | `VideoFrames` + JPEG quality → one JPEG per frame with its timestamp |
+| per video, Qwen3-VL, Qwen3.5, `qwen4_exp` | `process_item(DecodedMedia::Video)`, `layout_with_text`, `positions_with_features` | sampled frames, their source indices and fps, and a `TextEncoder` → features, grid, expanded prompt and M-RoPE; needs a `QwenVlSpec.video` |
+| per video, GLM-5.3-Flash | `video::sample::glm_frame_indices`, then `process_items` (several videos split the budget), `layout_with_text`, `positions_with_features` | source frame count and `VideoInfo::average_fps` → the frames to decode; those frames → features, grid, expanded prompt and M-RoPE; needs a `Glm5NextSpec.video` (§6) |
+| per video, Nemotron 3.5 Super VL | `rewrite_prompt`, `process_items`, `layout_with_text`; `NemotronVlProcessor::video_layout` from metadata | sampled frames, their source indices and fps, and a `TextEncoder` that can decode → features and expanded prompt (§8); needs a `NemotronVlSpec.video` |
 
 `fit` is optional: `None` keeps the selected frames at the source size;
 `FrameResize` is a fixed size, `models::qwen_vl::Qwen3VlVideoFit` the
@@ -263,6 +281,16 @@ the decode. NVDEC needs the driver's `libnvcuvid.so.1`: in a container,
 `NVIDIA_DRIVER_CAPABILITIES` must include `video` (the NVIDIA Container
 Toolkit's default, for an image that does not set it, is `compute,utility`),
 e.g. `-e NVIDIA_DRIVER_CAPABILITIES=compute,utility,video`.
+
+A successful decode keeps its NVDEC decoder on that GPU for the next video
+with the same codec, size and number of decode surfaces, because destroying a
+decoder can take 200 ms. At most 8 decoders stay idle, and the oldest goes
+first. Their NV12 decode surfaces stay under 1 GiB; the driver allocates more
+than the surfaces (two idle 8192x4320 HEVC decoders hold 1.1 GiB on an RTX
+6000 Ada). When the driver cannot create a new decoder, the idle decoders are
+destroyed and the creation is tried once more. No timer frees idle decoders:
+one holds its GPU 0 memory until a newer one pushes it out of the list, a new
+decoder cannot be created, or the process exits.
 
 ```rust
 use dynamo_multimodal::models::qwen_vl::{Qwen3VlVideo, Qwen3VlVideoFit};
@@ -281,17 +309,96 @@ let frames = video.decode(&indices, Some(&fit), &limits)?;
 // frames.frame(i) is Some(RGB) at frames.width() x frames.height(); frames.timestamps()[i] its time
 ```
 
+### 2.5 Generic audio building blocks (experimental)
+
+The audio primitives run synchronously on the caller's thread. The experimental
+Qwen3-ASR family below composes them with model-specific prompt geometry.
+
+1. **Ingress:** `audio::decode::decode(bytes, limits)` (feature `audio-decode`)
+   yields owned `DecodedMedia::Audio { samples, sample_rate, channels }`.
+   Samples are interleaved f32, frame/channel order, at the source rate.
+   WAV written to a pipe with unknown lengths is decoded through EOF, with
+   complete PCM frames required. WAV with a declared frame count must match it.
+   MP3 decoding honors gapless metadata when present. Without it, the frame
+   count comes from decoded packets and can include encoder delay and padding.
+   `audio::from_f32le(bytes, rate, channels, frames, max_frames)` instead
+   copies and validates decoded PCM from any transport, without a decoder.
+   Both accept mono/stereo only; surround downmix requires an explicit future
+   channel-layout policy. NaN/Inf, incomplete frames, empty input and caps fail
+   with typed errors. Finite PCM is not clipped to [-1, 1].
+2. **Waveform policy:** `waveform::plan` and `waveform::prepare` share integer
+   length arithmetic. Preparation averages stereo channels in f64, optionally
+   resamples, truncates to `max_samples`, then zero-pads to `pad_to_samples`.
+   `ResamplePolicy::Reject` refuses rate mismatch; `RubatoFft` explicitly picks
+   that CPU backend. Resampling removes filter latency and returns exactly
+   `ceil(source_frames * target_rate/source_rate)` samples. Limits apply to
+   intermediate lengths as well as the final waveform. Rates above 384 kHz
+   are currently unsupported.
+3. **Feature geometry:** `LogMelConfig::plan(samples, valid_samples, limits)`
+   returns exactly the dimensions used by `LogMelExtractor::extract` and rejects
+   the same invalid configurations. For repeated planning, resolve and call
+   `LogMelConfig::validate` once. The resulting `ValidatedLogMelConfig` can plan
+   without PCM or an FFT, and the engine can build an extractor from it.
+   The caller selects rate, FFT/hop/mel counts, Slaney/HTK scale, area normalization,
+   periodic/symmetric Hann or rectangular window, centered reflect/zero or
+   uncentered framing, FFT output precision, final-frame dropping, log10 floor,
+   dynamic range and affine output transform. Input length is never implicitly
+   padded or truncated by feature extraction.
+4. **Output:** `LogMelFeatures.data` is contiguous f32 `[mel, frame]`, with no
+   batch dimension. `FeaturePlan::frame_anchor_mask` marks anchors `i*hop`
+   before `valid_samples`. It is not a model convolution/encoder mask. A model
+   adapter owns feature-token counts, chunking, special tokens, prompt layout
+   and conversion to named model tensors. Mel frames are not LLM tokens.
+
+`WaveformConfig` and `LogMelConfig` reject unknown JSON keys. These are kernel
+policies supplied by a consumer or a future family resolver, not a second
+checkpoint resolver alongside #607's planned API. There is no universal
+feature-extractor default: callers supply the numerical policy explicitly.
+
+**Reference status.** `tests/audio_reference.rs` checks complete tensors and
+frame masks against committed NumPy CPU captures from transformers 5.12.1 /
+NumPy 1.26.4 for four configurations (8/16/22.05/24 kHz, 32/48/80/128 mel bins).
+Those fixtures use exact f32-bit assertions. They qualify only those captures,
+not a model family or a PyTorch/librosa/soxr backend. Rubato FFT resampling and
+Symphonia lossy decoding have distinct numerical contracts; neither silently
+claims parity with the Python loader. The existing bit-exact image-family bar
+and conservative registry are unchanged. Model-level reference qualification
+and engine end-to-end validation remain separate follow-ups.
+
+For integration without a GPU/model, the example accepts encoded audio or
+explicit f32le PCM, applies both stages and writes features plus JSON metadata:
+
+```sh
+cargo run -p dynamo-multimodal --features audio-decode --example audio_preprocess \
+    -- INPUT CONFIG.json OUTPUT.f32le
+```
+
+`CONFIG.json` contains `input` (`{"kind":"encoded"}` or
+`{"kind":"f32le","sample_rate":22050,"channels":2,"sample_frames":4096}`),
+`waveform` (a `WaveformConfig`) and `features` (a `LogMelConfig`). All file IO
+belongs to this example; the library operates on caller-provided buffers.
+`tests/fixtures/audio` contains reproducible synthetic inputs and reference
+capture scripts. PCM imported from a future SHM snapshot enters at stage 1
+and bypasses container decoding; mapping validation and read receipts stay
+with the host. No SHM transport changes are part of this crate.
+
 ## 3. Python-parity map
 
 Each item reproduces a specific Python behavior, most of them **bit-exactly**:
 
 | this crate | on-par Python API | parity |
 | --- | --- | --- |
-| `registry::spec_from_hf_configs` / `spec_from_model_dir` | `AutoProcessor.from_pretrained` (config parsing + processor selection) | selection semantics; unknown knobs → `Err`, never approximation |
+| `registry::spec_from_hf_configs` / `spec_from_model_dir` | `AutoProcessor.from_pretrained` (config parsing + processor selection) | selection semantics; unknown knobs → `Err`, never approximation. For Qwen3-VL, Qwen3.5 and `qwen4_exp`, only `spec_from_model_dir` reads the video processor config, in transformers v5's order: the `video_processor` entry of `processor_config.json`, then `video_preprocessor_config.json` (HF's last fallback, the image `preprocessor_config.json`, is not read). A video config it cannot honor leaves `video` off (`capabilities()` reports no video) instead of failing the image spec |
 | `registry::processor_from_spec` | building the processor from already-resolved kwargs | selection semantics |
-| `MmFamilyProcessor::num_media_tokens` | `_get_num_multimodal_tokens(…)` | exact token counts from typed image/video/audio metadata, no pixel or feature-extraction work |
+| `MmFamilyProcessor::num_media_tokens` | `_get_num_multimodal_tokens(…)` | exact token counts from typed image/video/audio metadata, no pixel or feature-extraction work; for a family that sizes media by the whole request, the span of the item alone (§8) |
 | `image::resize::resize_rgb(Pil(_))` | `PIL.Image.resize` (LANCZOS/BICUBIC, u8) | **bitwise** (PIL's i32 fixed-point kernels, and Pillow 12.3's pass order: images taller than 100× their width shrink vertically first) |
-| `image::resize::resize_rgb(AtenU8)` | `torchvision resize(antialias=True)` on uint8 | **bitwise** (ATen's per-axis i16 weight precision) |
+| `image::resize::resize_rgb(AtenU8)` | `torchvision resize(BICUBIC, antialias=True)` on uint8 | **bitwise** (ATen's per-axis i16 weight precision) |
+| `image::resize::resize_rgb(AtenF32Bilinear)` | torchvision v1 `transforms.functional.resize(BILINEAR)` on a uint8 tensor (f32 antialias, then round); torchvision v2 runs it only under x86 DEFAULT dispatch, because v2 keeps uint8 on AVX2, AVX-512 and aarch64 | **bitwise** against torch's x86 DEFAULT CPU dispatch (`ATEN_CPU_CAPABILITY=default`, no FMA) for outputs at least 2 pixels wide and downscales below 1,000,000x; builds that fuse multiply-adds (x86 AVX2, and ARM even under DEFAULT) can differ by one; `AtenF32BilinearAvx2` mirrors x86 AVX2 and AVX-512 |
+| `image::resize::resize_rgb(AtenF32BilinearAvx2)` | the same torchvision v1 `transforms.functional.resize(BILINEAR)` on a uint8 tensor, under torch's x86 AVX2 or AVX-512 CPU dispatch | **bitwise** against torch 2.14.1's AVX2 and AVX-512 CPU dispatch for outputs at least 2 pixels wide and downscales below 1,000,000x (a 43-size sweep of upscales and integer and non-integer downscales); torch's DEFAULT dispatch can differ by one |
+| `QwenVlProcessor::process_item(Video)` | `Qwen3VLVideoProcessor` with `do_sample_frames=False` (resize, or none with `pre_resized` as `do_resize=False`, normalize, last frame repeated to a whole temporal patch, patchify) | **bitwise** (transformers 5.19.0 goldens in `tests/fixtures/qwen3_vl_video`; the Qwen3.5-0.8B and Qwen3.8-Flash-Next cases take their spec from `spec_from_model_dir`) |
+| `QwenVlProcessor::layout_with_text` / `positions_with_features` | `Qwen3VLProcessor.__call__` (`replace_video_token`, `_calculate_timestamps`) and `get_rope_index` of `Qwen3VLModel`, `Qwen3_5Model` and `Qwen4ExpModel` (one rule) | **bitwise** ids and positions when a special token precedes each video placeholder, as in Qwen's chat template (transformers 5.19.0 goldens with the model's tokenizer) |
+| `video_decode::Video::decode_with(.., RgbConversion::Swscale)` | torchcodec 0.17.0 `VideoDecoder` on an x86-64 CPU (FFmpeg 6.1 swscale) | **bitwise** on the BT.601 and BT.709 VP9 fixtures (`swscale_conversion_matches_torchcodec`); frames of odd height are refused |
+| `video_decode::VideoInfo::average_fps` | torchcodec's `metadata.average_fps` | WebM / Matroska from the packet scan; MP4 gives `fps` (the gaps are in its rustdoc) |
 | normalize LUT (family-internal) | slow path `rescale→normalize` vs fast path `_fuse_mean_std_and_rescale_factor` | **bitwise** — the roundings differ on 128 of 256 u8 inputs; the spec selects which to mirror |
 | `image::decode::decode_rgb` | `PIL.Image.open(...).convert("RGB")` | same accepted formats; >8-bit samples rejected rather than silently diverging (PIL clips, Rust would rescale) |
 | `image::decode::dimensions` | lazy `PIL.Image.open(...).size` | header-only probe |
@@ -304,7 +411,18 @@ Each item reproduces a specific Python behavior, most of them **bit-exactly**:
 | `models::qwen_vl::QwenVlProcessor::process_item` | HF `Qwen2VLImageProcessor(Fast)` / `Qwen2VLImageProcessorPil` `__call__` → `pixel_values`, `image_grid_thw` | **bitwise** |
 | `models::qwen_vl::smart_resize` | HF/SGLang `smart_resize` (incl. Python banker's rounding) | exact, including thin-image clamping |
 | `models::glm5_next::plan_image_grid` | `Glm5NextImageProcessor` `smart_resize` + `_preprocess` grid (transformers v5.19.0) | exact canvas, patch grid, and merged token count from dimensions alone |
+| `video::sample::glm_frame_indices`, `models::glm5_next::plan_video_grid`, `Glm5NextImageProcessor` video | SGLang's GLM processor (`glm_sample_frame_indices`, the canvas pre-resize, then `Glm5NextVideoProcessor` and `Glm5NextProcessor`) | **bitwise** sampled frames, grids, `pixel_values_videos`, ids, feature spans and M-RoPE (SGLang 25c1c439 goldens in `tests/fixtures/glm5_next_video`, which also record where HF differs) |
+| `image::resize::resize_rgb(AtenF32Bicubic)` | torchvision v1 `transforms.functional.resize(BICUBIC, antialias=True)` on a uint8 tensor (f32, then clamp and round) | **bitwise** against torch 2.14.1's AVX2 and AVX-512 CPU dispatch for outputs at least 2 pixels wide (a 45-size sweep of upscales and integer and non-integer downscales); torch's DEFAULT dispatch can differ by one |
+| `models::nemotron_vl::NemotronVlProcessor` with `sizing = sglang` | SGLang `NanoNemotronVLImageProcessor.process_mm_data_async` → `[1, 3, H, W]` bfloat16 features, expanded ids, item offsets (`feature_ranges`) | **bitwise** for a prompt given as token ids, including the request budget |
+| `models::nemotron_vl::NemotronVlProcessor` with `sizing = hf` | the checkpoint's `image_processing_nemotron_h_omni.py` `_preprocess` sizes and `num_tokens` | exact tile sizes and token counts; no pixel path |
+| `NemotronVlProcessor` video with `sizing = sglang` | SGLang `NanoNemotronVLImageProcessor.process_mm_data_async` with `video_data`, on the frames it sampled → `[frames, 3, H, W]` bfloat16, expanded ids, item offsets | **bitwise**, including the processor's EVS split of the `<image>` counts, which the engine changes after pruning (§8; SGLang 25c1c439 goldens in `tests/fixtures/nemotron_vl_video`) |
+| `NemotronVlProcessor` video with `sizing = hf` | the checkpoint's `processing_nemotron_h_omni.py` with `videos=` and `video_metadata` | exact frame size, token counts and expanded ids; no pixel path |
 | `models::qwen_vl::mrope_image_only` | `get_rope_index` (in transformers' Qwen model code; image-only branch, identical across Qwen generations) | exact, optional model-input preparation beyond strict `AutoProcessor` parity |
+| `image::resize::resize_rgba` | `PIL.Image.resize` on an RGBA or LA image (BICUBIC, u8) | **bitwise** against Pillow 12.3 (Pillow resizes premultiplied `RGBa` and divides back with truncation) |
+| `models::kimi_k3::KimiK3Processor::decode_image` | `PIL.Image.open(...)` and `load()`, then `convert("RGBA")` when the mode has alpha or a `transparency` entry and is not RGB, else `convert("RGB")` | no EXIF transpose. JPEG: same pixels (libjpeg-turbo on both sides). PNG, BMP, WebP, GIF: no known difference on the forms the gate accepts; the 8 forms known to differ are an error, and an unknown one would decode with other pixels (§7) |
+| `models::kimi_k3::KimiK3Processor::process_item` | the Kimi-K3 checkpoint's `KimiK3VisionProcessor.preprocess` (SGLang's CPU path) → `pixel_values`, `grid_thws` | **bitwise** against Pillow 12.3 from the decoded pixels on (resize, composite, pad, normalize, patchify); the decode has the scope of the row above |
+| `models::pixtral::PixtralProcessor::process_item` | HF `PixtralProcessor` with `PixtralImageProcessor` / `PixtralImageProcessorPil` (transformers v5.19.0), on the CPU → `pixel_values`, `image_sizes` | **bitwise**, one item per image at its own size |
+| `models::pixtral::PixtralProcessor::grid` / `layout` | HF `get_resize_output_image_size` and `replace_image_token`; SGLang's one offset run per grid row | exact sizes, ids, and per-row feature ranges |
 
 For workers that transpose EXIF, pair `dimensions_exif_transposed` for token
 accounting with `decode_rgb_exif_transposed` for pixels. Raw APIs remain
@@ -326,15 +444,24 @@ Three layers, all pinned to bitwise-equality:
    thread-count guard proving the crate owns no threads while the pool is
    unarmed (the default).
 2. **Crate-local golden replay** — this repo's CI has no Python/HF, so
-   committed fixtures drive the §2.2 composition (`build_processor` →
-   `decode_image` → `process_item` → `layout` → `apply_layout` → `positions`)
-   and compare **every output field bitwise**, plus the resampler stage on
-   its own (`resized_<i>.u8`) so a failure names the stage: both resamplers,
-   both smart_resize branches, multi-image, and a tall image that crosses
-   Pillow's pass-order rule. `tests/fixtures/qwen_vl/generate.py`
-   regenerates them from the HF processor and `get_rope_index`, cross-checks
-   that the resized buffer reproduces `pixel_values`, and records the
-   transformers/torch/torchvision/Pillow versions in each `case.json`.
+   committed tables drive the §2.2 composition (`build_processor` →
+   `decode_image` → `process_items` → `layout` → `apply_layout` → `positions`)
+   and compare **every output field bitwise**: `tests/mm_parity.rs` replays
+   one table per model from `tests/fixtures/mm_parity/`. For Qwen-VL, the
+   table covers both resamplers, both smart_resize branches, multi-image, and
+   a tall image that crosses Pillow's pass-order rule, and
+   `tests/qwen_vl_golden.rs` checks the resampler stage on its own so a
+   failure names the stage. `tests/fixtures/mm_parity/generate.py`
+   regenerates each table: the checkpoint's own HF processor writes
+   `expected`, SGLang, vLLM and llm-multimodal each get a cell against it,
+   and the crate must equal the table's target column.
+   `tests/fixtures/mm_parity/PARITY.md` shows every column side by side. To
+   add a family, follow `.agents/skills/mm-preprocessor-generator/SKILL.md`.
+   The decode stage has its own table: `tests/fixtures/mm_parity/decode.json`
+   gives Pillow's output for each image of the shared corpus
+   (`tests/fixtures/mm_parity/images/`) through each decode entry point, and
+   marks each form where the crate refuses or decodes other pixels. See
+   `tests/fixtures/mm_parity/README.md`.
 3. **Consumer parity (SGLang CI)** — per-step and end-to-end pytest suites
    compare the Rust path against the live HF/Python processors field-by-field
    with `.tobytes()` equality, plus a GPU e2e test and an MMMU accuracy gate
@@ -391,7 +518,7 @@ python3 multimodal/tests/fixtures/deepseek_v41/generate.py --check
 The stdlib-only generator executes the pinned source's pure geometry
 functions. Fixture settings are mathematical test inputs, not model defaults.
 
-## 6. GLM-5.3-Flash images
+## 6. GLM-5.3-Flash images and video
 
 
 `Glm5NextImageProcessor` adds the full image pipeline on top of the shared
@@ -409,17 +536,17 @@ The default trait method preserves Qwen's plain RGB conversion. GLM uses
 onto an edge-contrasting background, matching SGLang's `smart_to_rgb` for PNG,
 WebP, GIF, and alpha-bitmask BMP. GLM then resizes the content without
 unnecessary upscaling, zero-pads to the planned canvas, normalizes and
-patchifies, expands placeholders, and emits image-only M-RoPE positions.
-Video and samples deeper than 8 bits remain unsupported.
+patchifies, expands placeholders, and emits M-RoPE positions.
+Samples deeper than 8 bits remain unsupported.
 
 The metadata-only `Glm5NextSpec` API and `spec_from_hf_configs` keep their
 planning contract. Python-free consumers can combine that planning spec
 with explicitly resolved normalization and resampling in `Glm5NextImageSpec`.
 
-The `glm5_next_pixels` test replays the 26 Python CPU cases captured in
+The `mm_parity` test replays the 26 Python CPU cases captured in
 [SGLang PR #46563](https://github.com/sgl-project/sglang/pull/46563), including
 both resamplers, multiple images, token overrides, EXIF, and alpha formats.
-See `tests/fixtures/glm5_next/pixels/README.md` for provenance and regeneration.
+See `tests/fixtures/mm_parity/README.md` for provenance and regeneration.
 
 
 `models::glm5_next::plan_image_grid(width, height, &spec)` returns the padded
@@ -450,16 +577,67 @@ accepts either the flat image-processor object or the nested
 `processor_class`). Knobs that only shape pixel values are ignored; `do_resize`
 must stay on, crop/pad must stay off, unknown knobs are refused, and processor
 `patch_size` / `merge_size` / `temporal_patch_size` must agree with
-`vision_config`.
+`vision_config`. A `video_processor` block that the pipeline can honor fills
+`Glm5NextSpec.video`; any other block leaves it `None` and never fails the
+resolve.
+
+`registry::glm5_next_pixel_spec(config_json, processor_config_json)` gives the
+pixel spec (`Glm5NextImageSpec`, images and video) from the same files, for
+`ProcessorSpec::Glm5NextImage`. It is stricter than the planner: `image_mean`
+and `image_std` are required, `do_rescale` (1/255), `do_normalize` and
+`do_convert_rgb` must stay on with bicubic `resample`, and a
+`video_processor` block it cannot honor (another processor type, a nonzero
+`max_duration`, an unknown knob) is an `Err`.
 
 The chat template renders each image as
 `<|begin_of_image|><|image|><|end_of_image|>`; `layout_from_metadata` expands
 only `<|image|>` (`layout_by_placeholder`), so the delimiters stay text and
-`feature_ranges` covers exactly the repeated image ids. GLM expands **video**
-frames with the same image token, which this planner does not reproduce:
-video metadata is `Unsupported`, and a prompt containing the declared
-`video_token_id` is refused rather than mis-attributed. `process_item` and
-processed-item `layout` also return `Unsupported`.
+`feature_ranges` covers exactly the repeated image ids. The metadata-only
+planner does not lay out video: a video's tokens include its timestamp text,
+so video metadata is `Unsupported` and a prompt containing the declared
+`video_token_id` is refused. `process_item` and processed-item `layout` also
+return `Unsupported`.
+
+**Video.** `Glm5NextImageProcessor` takes video when `Glm5NextSpec.video` holds
+the `video_processor` knobs (`fps`, `max_frames`, the six geometry knobs with
+a budget for the whole clip, `image_mean`, `image_std`) and the
+`<|begin_of_image|>` / `<|end_of_image|>` ids. It mirrors SGLang's GLM
+processor, the engine that consumes it:
+
+- `video::sample::glm_frame_indices(total_frames, fps, spec.fps, max_frames)`
+  gives the source frames to decode: one per `1 / spec.fps` seconds of source
+  time, refilled by `np.linspace`, deduplicated, and the last repeated to an
+  even count. SGLang takes `total_frames` and `fps` from torchcodec, so with
+  this crate's decoder pass `VideoInfo::frame_count` and
+  `VideoInfo::average_fps` (not `VideoInfo::fps`), and give
+  `DecodedMedia::Video` the same `fps`.
+- `plan_video_grid` gives one canvas for all frames from `smart_resize` with
+  the frame count; each frame is stretched to it with torchvision v1's float
+  bicubic (`Resample::AtenF32Bicubic`), normalized, and patchified two frames
+  per temporal group into `pixel_values_videos` and `video_grid_thw`. It
+  refuses a clip when HF's video processor, which SGLang runs on the resized
+  frames, plans a different canvas from them.
+  `process_items` gives each of a request's videos `max_image_tokens / count`;
+  `process_item` refuses a video, because its size depends on the request.
+  A cache of processed video items must therefore key on that count too.
+  SGLang's per-request `fps`, `max_frames`, `max_tokens_per_frame` and
+  `max_image_tokens` are not inputs here: the spec values apply, so a host
+  refuses a request that sets them.
+- `layout_with_text` replaces `<|video|>` with, per group,
+  `<|begin_of_image|>`, `<|image|>` × `grid_h * grid_w / merge²`,
+  `<|end_of_image|>` and the host-encoded `"{t:.1f} seconds"`, where `t` is
+  the time of the group's first frame. Video frames take the image token.
+- `positions_with_features` gives `get_rope_index_glm4v`'s positions. The
+  checkpoint's `config.json` has no `mrope_section`, so the model reads 1-D
+  positions for images and video alike.
+
+HF's `Glm5NextProcessor` letterboxes each frame (aspect kept, zero padding)
+with another resize kernel, so its pixels differ from SGLang's on every
+resized clip; it also keeps no frame of a clip shorter than
+0.5 s and gives every video the whole budget. Sampling, grids and ids agree
+otherwise. `tests/glm5_next_video_golden.rs` gates on SGLang and records the
+HF fields that differ per case; regenerate its fixtures with
+`tests/fixtures/glm5_next_video/generate.py <checkpoint dir>`.
 
 Regenerate/check the Python-derived fixtures with:
 
@@ -475,11 +653,345 @@ cross-checks the planned grid against the installed HF processor's
 `image_grid_thw`. Fixture settings beyond the first group are mathematical
 test inputs, not model defaults.
 
-## 7. Roadmap
+## 7. Kimi-K3 images
+
+`KimiK3Processor` (`ProcessorSpec::KimiK3`, `{"family": "kimi_k3", ...}`) is
+the image pipeline of Kimi-K3 and Kimi-K3.1. It mirrors the checkpoint's own
+processor (`kimi_k3_vision_processing.py`, `media_utils.py` of
+`moonshotai/Kimi-K3@f831ab66` and `moonshotai/Kimi-K3.1-Pro@d9e99b07`) on
+Pillow 12.3, which SGLang runs on its CPU path. From the decoded pixels on,
+the output is bit-exact. The decode is bit-exact for JPEG, and has no known
+difference for PNG, BMP, WebP and GIF on the forms it accepts; see "What
+each claim rests on" below. Pillow before 12.2 gives other pixels for an
+image taller than 100 times its width. `spec_from_hf_configs` selects the
+family for `model_type` `kimi_k3` and `kimi_k31`, from the shipped
+`preprocessor_config.json` or from the files that `save_pretrained` writes
+(checked on transformers 5.19.0).
+
+Call `family.decode_image(bytes, &limits)` before `family.process_item`: it
+keeps alpha (`DecodedMedia::ImageRgba`), applies no EXIF transpose, and holds
+the input checks below. The output is `[grid_h * grid_w, 3, 14, 14]` patches
+with `image_grid_thw`; positions are 1-D.
+
+The expansion prints the source size as text:
+`<|media_begin|>image {W}x{H}<|media_content|>`, the pad run, `<|media_end|>`.
+The crate has no tokenizer, so the spec carries the ids of that text in
+`size_tokens`. `spec_from_hf_configs` leaves it empty: pixels and
+`KimiK3Processor::plan` work, and `layout`, `layout_from_metadata` and
+`num_media_tokens` return `Unsupported`. The consumer builds the table with
+the model's tokenizer, passes it as JSON, and must hold the table's rule
+itself (see the `SizeTokens` doc); the crate checks only the table's shape.
+
+Three counts for one image (300x200: 96, 88, 88):
+
+- `num_media_tokens`: the whole expansion, header and end token included.
+- The `Feature` parts of `layout_from_metadata`: the pad run, which takes the
+  embeddings. Pass these counts to `apply_layout`. With decoded pixels this
+  is `ProcessedItem::feature_token_count`.
+- `feature_ranges`: the position of the pad run, which SGLang calls the item
+  offset. `offsets` also cover the header and the end token.
+
+These return an error, never an approximation:
+
+- Spec: a non-null `fixed_output_tokens`, a `transparent_bg_fill_stage` that
+  is absent or not `after_resize`, a background pattern other than
+  `chessboard`, a chessboard field left to the checkpoint's default. From the
+  HF files the error is `Unsupported`.
+- Input, `Unsupported` from the decode gate. The gate reads the format and a
+  few header fields. It refuses a palette, 1-bit, L with tRNS or CMYK source,
+  or a GIF, that needs a resize (Pillow resizes these in the native mode),
+  and any format other than JPEG, PNG, GIF, WebP and BMP. It also refuses
+  the 8 forms whose decode is known to differ from Pillow:
+  1. a BMP that is not uncompressed 24-bit or 32-bit, or has a pixel offset
+     of 0;
+  2. animated WebP;
+  3. a lossy WebP where a segment's filter level is outside 0..63 and a
+     loop-filter delta then moves it (libwebp clamps after the deltas);
+  4. tRNS on 2-bit or 4-bit grayscale, and a 1-bit tRNS sample above 1;
+  5. a palette PNG whose tRNS bytes are `FF* 00 FF* 0A` (Pillow reads them as
+     one transparent entry);
+  6. a PNG with a text chunk named `interlace` before IDAT (Pillow reads the
+     keyword back as its deinterlace switch);
+  7. a GIF whose first frame has a gray-ramp local color table beside a global
+     table that is not a gray ramp (Pillow paints with the global table);
+  8. a GIF with more than one Graphic Control Extension before its first
+     image (Pillow keeps a transparent index that a later extension clears).
+- Input, `InvalidInput` from a decoder. Every other file goes to the crate's
+  shared decoders, which refuse what they cannot read: samples deeper than 8
+  bits, an OS/2 v2 BMP, a 32-bit BITFIELDS BMP with all-zero masks, a
+  lossless grayscale JPEG, and a JPEG that makes libjpeg warn. Pillow decodes
+  each of these.
+- Size: more than 2^53 patch cells, where f64 no longer plans exactly, and a
+  feature buffer that does not fit `usize`.
+
+What each claim rests on:
+
+- After the decode: the resize, composite, pad, normalize, patchify and
+  layout are bit-exact against the checkpoint's processor. The fixtures pin
+  this.
+- JPEG decode: bit-exact. The crate and Pillow both decode with
+  libjpeg-turbo.
+- PNG, BMP, WebP and GIF decode: no known difference on the forms the gate
+  accepts. The crate decodes these with Rust crates (`png`, `image`,
+  `image-webp`, `gif`) that are second implementations of the libraries
+  Pillow uses. The gate refuses each of the 8 forms known to differ, and a
+  fixture pins each refusal. Review sweeps, which are not in this repo,
+  found no other: 2,050 generated files in the last round, and 194 + 2,461
+  generated files and 3,137 files from a development host before it. A form
+  that is not known would decode with other pixels and no error.
+- In each difference found so far, the decoded size was right. So the grid,
+  the token counts and the prompt span were right, and only pixel values
+  differed.
+
+Not covered: a file that breaks its format's rules, or that carries a field
+an encoder should not write. It can decode with other pixels than Pillow's
+and no error. Known forms: a WebP whose VP8X alpha flag does not match its
+data; a WebP whose VP8L `alpha_is_used` bit, which the specification calls a
+hint, does not match its pixels; a PNG whose tRNS chunk is after IDAT,
+before PLTE, longer than PLTE, repeated, or has a non-zero high byte. The
+other direction is open too: the crate decodes some files that Pillow or
+the checkpoint rejects, such as a 32-bit BMP with masks outside Pillow's
+list or a PNG text chunk with the keyword `transparency`. The reference
+gives no pixels for them.
+
+SGLang's GPU path, the default for Kimi-K3 on a CUDA host, is a different
+implementation (float bicubic, straight alpha, a one-step f32 normalize) and
+is not mirrored here.
+
+`tests/mm_parity.rs` replays `tests/fixtures/mm_parity/kimi-k3.json`. Its
+target is SGLang's Python CPU path, which gives the same values as the
+checkpoint's own processor. The decode forms at the shipped limits are rows
+of `decode.json`. The `kimi_k3_golden` test checks what the table cannot
+hold: the prompt expansion from sizes alone, two drawn images (7300x64 and
+9000x4000) at the checkpoint's limits, the configs of both checkpoints, and
+a size sweep of the plan and the prompt span. `kimi_k3/generate.py` runs the
+table's cases and the two drawn images again on Kimi-K3.1-Pro and stops
+unless each value is the same. Regenerate or check with:
+
+```sh
+CUDA_VISIBLE_DEVICES="" python multimodal/tests/fixtures/mm_parity/generate.py \
+    --family kimi_k3 [--check] --model-dir <moonshotai/Kimi-K3 dir> \
+    --vllm-python <python> --llm-mm-harness <binary>
+CUDA_VISIBLE_DEVICES="" python multimodal/tests/fixtures/kimi_k3/generate.py \
+    [--check] <moonshotai/Kimi-K3 dir> <moonshotai/Kimi-K3.1-Pro dir>
+```
+
+## 8. Nemotron 3.5 Super VL images and videos
+
+`models::nemotron_vl` serves `model_type = "nemotron_h_omni"`
+(NVIDIA-Nemotron-3.5-Super-VL-120B-A12B, BF16 and NVFP4). Each image becomes
+one dynamic-resolution tile. Its `<image>` placeholder expands to `<img>`,
+one `<image>` per feature token, and `</img>`.
+
+SGLang's Python processor and the checkpoint's HF remote-code processor do
+not agree for this model. They use different size formulas and different
+resize kernels: a 1280x720 image gives 880 tokens in SGLang and 920 in HF.
+The spec field `sizing` names the reference to mirror:
+
+| `sizing` | reference | parity |
+| --- | --- | --- |
+| `sglang` | SGLang `NanoNemotronVLImageProcessor` on a prompt of token ids | **bitwise**, full pixel path: SGLang's size math and request budget, PIL bicubic on u8, the per-channel normalize table, planar `[1, 3, H, W]` bfloat16 (`TensorData::Bf16`), 1-D positions |
+| `hf` | `image_processing_nemotron_h_omni.py` in the checkpoint | exact tile sizes and token counts. `process_items` returns `Unsupported`, because the float32 antialias bicubic kernel is not mirrored. vLLM uses the same size formula but adds a text-aware request budget that this mode does not apply, so counts differ from a vLLM worker when text plus images exceed the context: for 3 x 1920x1080 at context 4096 with 10 text tokens, vLLM 0.28 gives 1344 tokens each (Dynamo's router pins it) and `hf` 2040 |
+
+`spec_from_model_dir` resolves the spec of the HF processor: `sizing = hf`,
+and `max_model_len` from the image-processor knobs. As transformers 5.19.0
+does, it takes them from the `image_processor` object of
+`processor_config.json` when that file has one, else from
+`preprocessor_config.json`. It also reads `tokenizer.json`, because the
+`<img>` and `</img>` ids are in no config file. `spec_from_hf_configs`
+returns `Unsupported` for this model type. A consumer that routes to SGLang
+sets two public fields before `build_processor`:
+`sizing = NemotronVlSizing::Sglang`, and `max_model_len` = SGLang's
+`--context-length`, or 8192 when the flag is not set (0 is refused). SGLang
+reads the geometry from `config.json`, so resolution refuses a checkpoint
+where `config.json` or a flat `preprocessor_config.json` disagrees with the
+knobs that HF loads.
+
+The tile size depends on the whole request. With `sglang` sizing, the images
+share `max_model_len` minus the text tokens; each id that is not `<image>` is
+a text token. SGLang shrinks the images for at most 10 rounds and then serves
+the last sizes. A tile can thus end below `min_num_patches`, and the prompt
+can stay longer than the context. With `hf` sizing, the patch budget of each
+image depends on the number of images in the call. As a result:
+
+- An engine calls `process_items(input_ids, media)` with the ids of the
+  request; a placeholder count that differs from the image count is
+  `InvalidInput`. `process_item` returns `Unsupported`: one image alone has
+  no request to size it by.
+- With videos, the host first calls `rewrite_prompt(input_ids, modalities,
+  text)` and expands the ids it returns. The chat template writes
+  `video_context_token` (`<video>`) as text, not as one token. The family
+  replaces the first one per video with `<image>` and encodes the text
+  between, as SGLang's text path does. `text` must implement `decode`.
+- A router calls `layout_from_metadata`, which is exact for the request. The
+  `Feature` part of each segment holds the feature count of that item, and
+  `apply_layout` takes those counts. `NemotronVlProcessor::plan_images` gives
+  the same counts and the tile sizes, also with no pixel work.
+- `num_media_tokens` is `Unsupported` with `sglang` sizing, because the
+  request decides each image's span. With `hf` sizing it is the feature tokens
+  plus the two markers (922 for 1280x720).
+- `apply_layout` returns `offsets` that span `<img>` to `</img>`. The item
+  offsets of SGLang are the `<image>` run, which is `feature_ranges`.
+
+Limits. Audio and SGLang's InternVL tile path (`min_num_patches = 0`)
+are `Unsupported`, and `downsample_factor` must be 2. `sglang` sizing mirrors
+SGLang's processor for a prompt of token ids. That processor also takes the
+prompt as text, which SGLang's Python chat serving sends for this model, and
+it then counts the text tokens on the prompt with `<image>` removed. The two
+counts can differ (31 ids and 30 text tokens for one two-image chat prompt),
+and when the budget binds the tiles differ too: at `--context-length 2078`
+with 2 x 1024x1024, ids give 961 tokens each and text gives 1024 each. With `hf` sizing, an
+image too thin for a tile is `InvalidInput`: there the HF processor raises
+`ZeroDivisionError` or asks torch for an empty resize. SGLang turns off
+Pillow's decompression-bomb limit for this model. The crate applies the
+`DecodeLimits` of the driver, but its PNG, WebP and BMP decoder refuses a
+decoded buffer above 512 MiB (178,956,970 RGB pixels); JPEG has no such limit.
+GIF has no allocation budget of its own: only the `DecodeLimits` of the driver
+bound the canvas that a GIF header asks for.
+
+Videos. `NemotronVlSpec.video` turns them on; `spec_from_model_dir` resolves
+it from the HF processor files, plus SGLang's `image_size` and
+`video_pruning_rate` from `config.json`, read as SGLang reads them. A video
+knob that is malformed or out of range (`video_pruning_rate` outside [0, 1),
+groups of 1 frame), or a `vision_config.video_temporal_patch_size` that
+is missing (SGLang then groups 1 frame) or differs from HF's, leaves `video`
+unset; images still resolve. The host samples the frames (the
+model card: 2 fps, up to 256 frames; SGLang: 2 fps, up to 128) and passes
+their source indices and the source fps. For `sizing = sglang`, pass the fps
+that SGLang reads, torchcodec's `average_fps`
+(`video_decode::VideoInfo::average_fps`): a small difference can change
+`int(1000 / fps)` and so every timestamp. In the prompt ids, a video's
+placeholder is `<image>`, one id per video, in place of the template's
+`<video>` text, for which the tokenizer has no token. A request holds images
+or videos, not both. With `sizing = hf` it holds at most one video, because
+the HF processor expands only the first `<video>`. With `sizing = sglang`
+and `target_num_patches` above 0, its videos must share one frame size,
+because SGLang sizes every video by the first one. Each group of `temporal_patch_size` frames expands to a
+label such as `Frame 1 sampled at 0.00 seconds and frame 2 sampled at 0.63
+seconds: `, then `<img>`, the `<image>` run and `</img>`; groups are joined
+by a newline, and an odd last group has one frame. A timestamp is
+`index * int(1000 / fps) / 1000`. With fps 0, HF writes `Frame 1 and frame 2`
+and SGLang writes 0.00. The host's `TextEncoder` encodes each label with the
+newline before it. The ids equal the references' when newlines surround the
+placeholder, as the chat template writes them.
+
+The two references differ for videos too:
+
+| | SGLang 25c1c439 | HF remote code |
+| --- | --- | --- |
+| frame size | `video_target_num_patches` from `config.json`'s `vision_config`, which this checkpoint lacks, so one square `image_size` (224) tile per frame | `video_target_num_patches` 1024 with the aspect ratio kept: 672x384 for 16:9 |
+| `<image>` per group | 49, then EVS keeps `max(49, int(49 * groups * (1 - 0.7)))` in all, the remainder in the last group: 24 and 25 for 4 frames | 252 for 16:9, no pruning in the prompt |
+| pixels | PIL bicubic, bfloat16, mirrored bitwise | torch antialias bicubic in float32, not mirrored |
+
+With `sizing = sglang`, set `video.target_num_patches` to the value SGLang
+resolves (0 for these checkpoints). `process_items` returns
+`[frames, 3, H, W]` bfloat16 per video, with `Geometry::FrameGroups`.
+With EVS (`pruning_rate` above 0), the `<image>` count of each group is
+SGLang's provisional split of the kept total, and the expanded ids equal
+its processor's. Its engine then prunes the features and moves the
+`<image>` runs between groups (`redistribute_pruned_frames_placeholders`).
+For that step it needs the expanded ids and, for each video, the number of
+groups and the frame height and width in feature tokens
+(`H / patch_size / 2`, `W / patch_size / 2`).
+`NemotronVlProcessor::video_layout` gives the same layout from the frame
+size, indices and fps alone, for both sizings, and `plan_video` gives the
+frame size and the count of each group. `num_media_tokens` and
+`layout_from_metadata` return `Unsupported` for a video, because its labels
+need the tokenizer. With `sizing = hf`, `process_items` stays
+`Unsupported`.
+
+`tests/nemotron_vl_video_golden.rs` replays
+`tests/fixtures/nemotron_vl_video`, which `generate.py` there records from
+SGLang's processor on the CPU and from the HF remote code, for noise clips
+of 4 aspect ratios, an odd frame count, one frame, no fps, SGLang with
+`video_target_num_patches` 1024, SGLang without EVS, and two videos in one
+SGLang request (two frame sizes; one size with `video_target_num_patches`
+1024).
+
+`tests/fixtures/mm_parity/families/nemotron_vl.py` records both references
+from the config, processor and tokenizer files of the checkpoint, with the
+library versions. It runs SGLang's processor on CPU, and the HF remote-code
+processor. It needs no GPU:
+
+```sh
+python multimodal/tests/fixtures/mm_parity/generate.py --family nemotron_vl --model-dir <checkpoint dir> \
+    --vllm-python <python> --llm-mm-harness <binary> [--check]
+```
+
+`mm_parity` replays the cases of `tests/fixtures/mm_parity/nemotron-3.5-super-vl.json`
+against SGLang: the image format sweep of §6, an image already on its tile, a
+tall image, request budgets, and rejections. `nemotron_vl_planning` covers spec
+resolution, SGLang's requests from sizes alone (sizes below the minimum,
+identity, rounding ties, thin images, request budgets), the HF requests and
+digested random sweeps for both references, from
+`tests/fixtures/nemotron_vl/sizes.json`.
+
+## 9. Mistral Large 4 (Pixtral) images
+
+`models::pixtral::PixtralProcessor` (`ProcessorSpec::Pixtral`, JSON
+`"family": "pixtral"`) mirrors transformers' `PixtralProcessor` and
+`PixtralImageProcessor` (v5.19.0) on the CPU. An engine runs this pipeline
+when it serves the checkpoint with the HF tokenizer (`tokenizer.json` and
+`chat_template.jinja`), which is SGLang's default mode.
+
+- **Size.** `ratio = max(height, width) / longest_edge`. Above 1, both sides
+  are divided by the ratio and floored. Each side then rounds up to a
+  multiple of `patch_size * spatial_merge_size` (28 pixels), so a small image
+  stretches. `grid(width, height)` returns `(rows, cols)`. An image whose
+  short side floors to 0 pixels (3080x1) is `InvalidInput`: HF raises there.
+- **Pixels.** `decode_image` is the trait default (PIL `convert("RGB")`).
+  `process_item` resizes with the spec's resampler (`aten_u8`, the default,
+  or `pil`), normalizes with the rounding of that backend, and returns planar
+  `[1, 3, H, W]` f32 plus the model kwarg `image_sizes` (`[1, 2]` i64). Each
+  item keeps its own size, which equals its crop of HF's padded batch.
+- **Prompt.** The chat template writes one `[IMG]` per image. The layout
+  replaces it with `rows` rows of `cols` `[IMG]`; `[IMG_BREAK]` closes each
+  row and `[IMG_END]` the last. Only the `[IMG]` positions take embeddings:
+  `feature_ranges` holds one range per row and `offsets` the whole span.
+- **Counts.** `num_media_tokens` is the prompt span, `rows * (cols + 1)`
+  (HF's `_get_num_multimodal_tokens`, which misreads an image 1 or 3 pixels
+  high; this crate follows the processor call). `apply_layout` takes the
+  number of embeddings, `rows * cols`, not the span: in an engine
+  `ProcessedItem::feature_token_count`, in a router the sum of the item's
+  `Feature` parts from `layout_from_metadata` (doctest on `PixtralProcessor`).
+
+`spec_from_model_dir` takes this path for a directory without `config.json`
+(the NVFP4 repo) or with one that says `mistral_large4`. The token ids and
+the geometry come from `params.json` (`vision_encoder`); mean, std and the
+knobs come from the nested `processor_config.json`. A pinned knob with
+another value, or an unknown knob, is refused. The resolved resampler is
+`aten_u8`; select `pil` in the spec JSON. `spec_from_hf_configs` refuses
+`mistral_large4`: its two files lack the `[IMG_BREAK]` and `[IMG_END]` ids.
+
+Not implemented:
+
+- mistral-common's grid rule (round, not floor) and its pixel pipeline. vLLM
+  counts and preprocesses with mistral-common; SGLang counts with its grid
+  rule under `--tokenizer-mode mistral`. The two rules give different grids
+  for some oversized images (1600x408: 14 rows here, 15 there), so a router
+  in front of such an engine must not use this family.
+- GPU resize. An engine that resizes on the GPU gets the same sizes and ids
+  as the CPU path that this crate mirrors, but not the same pixel values.
+- Samples deeper than 8 bits (PIL clips them) and a prompt with fewer `[IMG]`
+  than images: both are `InvalidInput`.
+- EXIF orientation. transformers' `load_image` applies it; this decode does
+  not, as SGLang's Pixtral path does not.
+
+The `mm_parity` test replays the 41 cases of
+`tests/fixtures/mm_parity/mistral-large-4.json` (decode forms, sizes that
+upscale or fit into the longest edge on both backends, multi-image prompts
+and refusals); its README has the regeneration commands.
+`tests/pixtral_planning.rs` checks the resolver, the 140-size sizing sweep
+and the refusals against `tests/fixtures/pixtral/geometry.json`, which
+`tests/fixtures/mm_parity/generate.py --family pixtral` writes beside the
+table from the HF processor.
+
+## 10. Roadmap
 
 The crate implements and golden-tests the image pipeline end to end
-for `models::qwen_vl`. For video it decodes to frames and has the request
-arithmetic; no family turns the frames into tensors yet:
+for `models::qwen_vl`, `models::glm5_next` and `models::pixtral`. For video
+it decodes to frames and has the request arithmetic; no family turns the
+frames into tensors yet:
 
 - `video_decode` (feature `video-decode`, §2.4): MP4 / WebM / Matroska
   demuxing; H.264, HEVC, VP9 and AV1 through NVDEC, VP8 and VP9 on the CPU
@@ -502,23 +1014,45 @@ What remains:
    `MmError::Unsupported`.
 2. **Video families** — temporal patchify, timestamp layouts and video
    M-RoPE on decoded frames (`models::qwen_vl` first).
-3. **Family coverage** — GLM-5.3-Flash has image preprocessing and metadata-only planning
-   (§6); its video expansion, then Kimi, are next after
-   `models::qwen_vl`.
+3. **Family coverage** — GLM-5.3-Flash has image and video preprocessing and
+   metadata-only image planning (§6), Kimi-K3 has image preprocessing (§7),
+   and Mistral Large 4 has image preprocessing (§9).
 
 ### Video and audio: planned layout
+
+#### Experimental Qwen3-ASR profile
+
+With the `audio` feature, select `qwen3_asr` using a typed `Qwen3AsrSpec`
+or the existing JSON spec with `audio_token_id`, `audio_start_id` and
+`audio_end_id` taken from the checkpoint. The explicit profile accepts mono
+16 kHz PCM up to 30 seconds and emits Whisper features and the named
+`feature_attention_mask`. Consumers that require PCM16 WAV can use
+`audio::decode::decode_wav_pcm16` with `audio-decode` before processing.
+
+The profile rejects clips longer than 30 seconds. For accepted clips, it pads
+to 30 seconds and counts `ceil(samples / 160)` valid frames, following SGLang's
+Python processor. Hugging Face `AutoProcessor` with `padding=True` can count
+`floor(samples / 160)` frames for a single clip. For example, 160,096 samples
+give 131 audio tokens with this profile and 130 with that AutoProcessor path.
+
+As in [#607](https://github.com/ai-dynamo/frontend-crates/issues/607), metadata
+planning and decoded media processing share the token count and prompt layout.
+`num_media_tokens` and `layout_from_metadata` need the sample count, rate and
+prompt IDs. The engine supplies decoded PCM to compute features and positions.
+The family is experimental and requires explicit selection. Automatic checkpoint
+resolution remains reserved for profiles that meet the bit-exact reference bar.
 
 ```
 src/
   image/                 as today
   video.rs               as today: request options, frame count, pixel budgets
   video/
-    sample.rs            further sampling policies (Qwen smart_nframes, GLM fps
-                         windows) — pure index/timestamp math, no decoders
+    sample.rs            sampling policies (GLM fps windows today, Qwen
+                         smart_nframes next) — pure index math, no decoders
   audio/                 (feature `audio`)
-    decode.rs            container decode + resample to mono f32 (symphonia)
-    features.rs          STFT + log-mel filterbank (rustfft), the HF
-                         feature-extractor equivalent
+    decode.rs            implemented: bounded source-rate PCM decode (symphonia)
+    waveform.rs          implemented: mono/rate/length policy and planning
+    features.rs          implemented: configurable STFT + log-mel (rustfft)
   models/
     qwen_vl/             grows into a directory when its video path lands
       mod.rs             image path + spec + registry glue

@@ -216,14 +216,57 @@ def _assert_dsml_recovery_input(family, scenario, case):
 
 
 @pytest.mark.parametrize("scenario", [
-    "dsml_unterminated_parameter_then_empty_call",
-    "dsml_unterminated_parameter_then_call",
+    "invoke_close_inside_open_parameter_then_empty_call",
+    "invoke_close_inside_open_parameter_then_call",
 ])
 def test_dsml_recovery_cases_keep_a_complete_trailing_invoke(scenario):
-    assert set(G.scenario_families(scenario)) == {"deepseek_v4", "deepseek_v41"}
-    for family in G.scenario_families(scenario):
+    assert set(G.scenario_families(scenario)) == set(G.OPEN_PARAMETER_BOUNDARY_FAMILIES) | {"deepseek_v3_2", "minimax_m2", "nemotron_nano", "qwen3_coder"}
+    for family in ["deepseek_v4", "deepseek_v41"]:
         case = build_cases(family)[f"UNIFIED.{scenario}.{family}"]
         _assert_dsml_recovery_input(family, scenario, case)
+
+
+def test_native_header_prefixes_and_translated_schedules_keep_their_grammar():
+    for family in FAMILIES:
+        if G._MANIFEST[family].get("scenario_profile") != "native":
+            continue
+        opener = control_tokens(family)[2]
+        wire = G.r_tool(family, "NAMEX", "KEYX", "VALX", 0)
+        if G._MANIFEST[family].get("reasoning_grammar") == "harmony":
+            assert opener == control_tokens(family)[3] == "<|call|>"
+        else:
+            assert wire.startswith(opener), family
+        for case in build_cases(family).values():
+            if "input_chunks" in case:
+                assert "".join(case["input_chunks"]) == case["input"], family
+    assert invoke_header_prefix("inkling") == '{"name":"'
+    for case in build_cases("minimax_m2").values():
+        assert "<function=" not in case["input"]
+        assert "<parameter=" not in case["input"]
+
+
+
+def test_guided_marker_argument_contains_a_nonempty_native_control():
+    for family in FAMILIES:
+        case = build_cases(family).get(f"UNIFIED.guided_json_marker_inside_argument.{family}")
+        if case is None:
+            continue
+        marker = case["golden"][0]["arguments"]["note"]
+        assert marker and marker in control_tokens(family), family
+        assert json.loads(case["input"].removeprefix(G.default_response_prefix(family)))[0]["arguments"]["note"] == marker
+
+
+def test_three_call_boundary_holds_the_middle_call_before_the_partial_third_header():
+    original = json.loads((SRC / "unified_parallel_boundary_cases.json").read_text())["three_calls_partial_header"]
+    for family in set(FAMILIES) - set(original):
+        case = G.PARALLEL_BOUNDARY_CASES["three_calls_partial_header"][family]
+        first = G.r_tool(family, "f", "x", "1", 0)
+        middle = G.r_tool(family, "g", "x", "2", 1)
+        last = G.r_tool(family, "h", "x", "3", 2)
+        held = next(chunk for chunk in case["input_chunks"] if chunk)
+        assert held.startswith(first + middle), family
+        assert not held.endswith(last), family
+        assert "".join(case["input_chunks"]) == first + middle + last
 
 
 def test_request_scoped_cases_never_claim_vllm_match() -> None:
@@ -590,9 +633,8 @@ def test_deepseek_v41_empty_calls_envelope_keeps_4b():
 def test_gpt_oss_response_applicability_is_not_derived_from_the_denylist() -> None:
     scenarios = {
         "native_unmatched_quote_then_call",
+        "native_quoted_complete_call_default",
         "guided_json_orphan_tool_close_before_payload",
-        "guided_response_quoted_control_braces_required",
-        "guided_response_quoted_control_braces_named",
         "guided_json_native_parameter_object_before_payload",
         "guided_json_native_parameter_array_before_payload",
         "guided_json_native_parameter_string_before_payload",
@@ -607,6 +649,9 @@ def test_gpt_oss_response_applicability_is_not_derived_from_the_denylist() -> No
 
 def test_response_state_uses_only_control_marker_contracts() -> None:
     response_scenarios = {
+        "reason_markup_in_arg_empty_span_then_text",
+        "reason_markup_in_arg_empty_span_then_text_with_path",
+        "native_quoted_control_then_call_progress",
         "prefilled_response_reasoning_markers_literal",
         "guided_json_quoted_bare_header_in_answer",
         "guided_json_quoted_bare_header_after_payload",
@@ -616,6 +661,7 @@ def test_response_state_uses_only_control_marker_contracts() -> None:
         "native_quoted_incomplete_header",
         "native_quoted_control_then_call",
         "native_unmatched_quote_then_call",
+        "native_quoted_complete_call_default",
         "guided_response_quoted_control_braces_named",
         "guided_response_quoted_control_braces_required",
         "guided_json_native_parameter_object_before_payload",
@@ -643,7 +689,13 @@ def test_response_state_uses_only_control_marker_contracts() -> None:
                 "guided_json_native_parameter_array_before_payload",
             })
         if family == "kimi_k3":
-            extra.update({"kimi_k3_direct_typed_response_recovery", "kimi_k3_direct_json_response_recovery"})
+            extra.update({
+                "kimi_k3_direct_typed_response_recovery",
+                "kimi_k3_direct_json_response_recovery",
+                "kimi_k3_repeated_think_to_response_handoff",
+                "kimi_k3_repeated_think_to_response_handoff_split_markers",
+                "kimi_k3_orphan_response_reasoning_markers",
+            })
         if family == "deepseek_v4":
             extra.add("guided_response_rejected_header_quote_ownership")
         if family == "deepseek_v41":
@@ -675,6 +727,7 @@ def test_response_state_uses_only_control_marker_contracts() -> None:
             "native_quoted_incomplete_header",
             "native_quoted_control_then_call",
             "native_unmatched_quote_then_call",
+            "native_quoted_complete_call_default",
             "guided_response_quoted_control_braces_named",
             "guided_response_quoted_control_braces_required",
         }
@@ -687,8 +740,18 @@ def test_response_state_uses_only_control_marker_contracts() -> None:
                 }[scenario]
             elif family == "gpt_oss" and scenario == "prefilled_response_reasoning_markers_literal":
                 marker = "<think>"
+            elif scenario in {
+                "reason_markup_in_arg_empty_span_then_text",
+                "reason_markup_in_arg_empty_span_then_text_with_path",
+            }:
+                marker = "<think></think>answer"
+            elif scenario == "native_quoted_control_then_call_progress":
+                marker = G._NATIVE_QUOTED_CONTROL.get(family, "<tool_call>")
             elif scenario in native_scenarios:
                 marker = G._NATIVE_QUOTED_CONTROL.get(G.unified_grammar_family(family), control_tokens(family)[2])
+            elif scenario in {"kimi_k3_repeated_think_to_response_handoff",
+                              "kimi_k3_repeated_think_to_response_handoff_split_markers"}:
+                marker = G.k3_close("think")
             elif scenario in {"kimi_k3_direct_typed_response_recovery", "kimi_k3_direct_json_response_recovery"}:
                 marker = '<|open|>call tool="lookup"'
             elif scenario == "guided_response_rejected_header_quote_ownership":
@@ -766,13 +829,13 @@ def test_scenario_families_matches_declared_scope():
     scoped = {
         "structured_response_after_reasoning": set(MODEL_CONTRACTS["nativeReviewFamilies"]["structured"]),
         **{scenario: set(MODEL_CONTRACTS["nativeReviewFamilies"]["dotted"]) for scenario in G.DOTTED_NAME_SCENARIOS},
-        "guided_json_quoted_bare_header_in_answer": set(G.GUIDED_FAMILIES),
+        "guided_json_quoted_bare_header_in_answer": set(G.GUIDED_FAMILIES) | set(G.NATIVE_SCENARIO_PARENTS),
         "guided_json_quoted_bare_tool_header_in_answer": {"muse_glimmer", "muse_spark"},
         "gemma4_guided_json_visible_call_prose_before_reasoning": {"gemma4"},
         "gemma4_guided_json_malformed_call_prefix_before_reasoning": {"gemma4"},
-        "arg_json_null_ref": set(NATIVE_FAMILIES) - {"gpt_oss"},
-        "arg_string_null_ref": set(NATIVE_FAMILIES) - {"gpt_oss"},
-        "arg_null_mixed_labels": set(NATIVE_FAMILIES),
+        "arg_json_null_ref": set(FAMILIES) - {"gpt_oss"},
+        "arg_string_null_ref": set(FAMILIES) - {"gpt_oss"},
+        "arg_null_mixed_labels": set(FAMILIES),
         "glm_ref_object": set(FAMILIES),
         "glm_ref_encoded_targets": set(FAMILIES),
         "glm_ref_json_looking_strings": set(FAMILIES),
@@ -782,8 +845,18 @@ def test_scenario_families_matches_declared_scope():
         assert G.scenario_families(scenario) == families
     assert G.scenario_families("arg_string_null") == set(FAMILIES)
     assert G.scenario_families("arg_json_null") == set(FAMILIES)
-    assert G.scenario_families("deepseek_v41_mixed_control_text_in_string") == set(NATIVE_FAMILIES)
+    assert G.scenario_families("deepseek_v41_mixed_control_text_in_string") == set(FAMILIES)
     assert G.scenario_families("tool_only") == set(FAMILIES)
+
+
+def test_default_quote_cases_emit_every_declared_registered_family():
+    for scenario in G.DEFAULT_STRUCTURAL_QUOTE_CASES:
+        for family in G.scenario_families(scenario):
+            case = build_cases(family)[f"UNIFIED.{scenario}.{family}"]
+            assert case["init"]["tool_output_mode"] == "Native"
+            if family not in G.UNIFIED_FAMILIES:
+                assert case["expect"]["dynamo"]["verdict"] == "diverge"
+                assert case["expect"]["dynamo"]["class"] == "UNSUPPORTED"
 
 
 def test_only_families_rejects_an_empty_or_unknown_scope():
@@ -1025,9 +1098,9 @@ def test_inherited_family_preserves_published_chunk_schedules(family):
 # --- counts live where they can be checked, not in registry prose ---------------
 
 def test_unified_case_counts_match_the_generator(authored_unified_store):
-    """Every active authored request has one generator owner; v1 has its own generator."""
-    assert set(authored_unified_store.families) == set(NATIVE_FAMILIES)
-    for family in NATIVE_FAMILIES:
+    """Native and legacy historical families retain their authored generator owner."""
+    assert set(authored_unified_store.families) == set(FAMILIES)
+    for family in FAMILIES:
         expected = {case["scenario"] for case in authored_unified_store.families[family].cases.values()
                     if case["lifecycle"] == "active" and case["scenario"] not in V1_SPLIT_SCENARIOS}
         actual = {_scenario_of(case_id, family) for case_id in build_cases(family)}
@@ -1039,7 +1112,7 @@ def test_deferred_case_ids_are_not_in_the_active_taxonomy():
         f"31-{number}" for number in range(31, 41)
     }
     mistral_scenarios = {entry[0] for entry in EDGE if entry[0].startswith("mistral_")}
-    assert len(UNIFIED_TAX) == 278 + len(G.K3_RESPONSE_CASES) + len(CONFORMANCE_CASES) + len(PARALLEL_BOUNDARY_CASES) + len(V1_SPLIT_SCENARIOS) + len(G.DOTTED_NAME_SCENARIOS) + len(NUMERIC_VARIANTS) + len(OVERFLOW_SIBLING_VARIANTS) + 9 + len(GPT_OSS_RECOVERY_ORACLES) + len(mistral_scenarios)
+    assert len(UNIFIED_TAX) == 274 + len(G.OPEN_PARAMETER_BOUNDARY_SCENARIOS) + len(G.K3_RESPONSE_CASES) + len(CONFORMANCE_CASES) + len(PARALLEL_BOUNDARY_CASES) + len(V1_SPLIT_SCENARIOS) + len(G.DOTTED_NAME_SCENARIOS) + len(NUMERIC_VARIANTS) + len(OVERFLOW_SIBLING_VARIANTS) + 9 + len(GPT_OSS_RECOVERY_ORACLES) + len(mistral_scenarios) + len(G.DEFAULT_STRUCTURAL_QUOTE_CASES) + len(G.ISSUE595_SCENARIOS) + len(G.GLM47_STREAMING_CASES)
     assert not {f"UNIFIED.{case_id}" for case_id in deferred} & {
         numbered_id(scenario) for scenario in UNIFIED_TAX
     }
@@ -1076,7 +1149,14 @@ def test_kimi_k3_corpus_uses_xtml_not_kimi_k2_wire_syntax():
     cases = build_cases("kimi_k3")
     assert cases
     for case_id, case in cases.items():
-        leaked = [marker for marker in forbidden if marker in case["input"]]
+        wire = case["input"]
+        if _scenario_of(case_id, "kimi_k3") in {
+            "reason_markup_in_arg_empty_span_then_text",
+            "reason_markup_in_arg_empty_span_then_text_with_path",
+        }:
+            assert case["golden"][0]["arguments"]["content"] == "<think></think>answer"
+            wire = wire.replace("<think></think>answer", "")
+        leaked = [marker for marker in forbidden if marker in wire]
         assert not leaked, f"{case_id} copied Kimi K2 wire syntax: {leaked}"
 
 
@@ -1230,7 +1310,7 @@ def test_every_case_triple_is_identical_at_every_layer(tmp_path, authored_unifie
     checked = 0
     store = authored_unified_store
     materialized = _materialized_unified_root(tmp_path, store)
-    for fam in NATIVE_FAMILIES:
+    for fam in FAMILIES:
         spec = _emitted_spec(fam)
         scenarios = _taxonomy_scenarios(fam, store)
         packed_in = _packed_layer(materialized, "inputs", fam, {"input": "input", "init": "init"}, scenarios)
@@ -1255,7 +1335,7 @@ def test_every_case_triple_is_identical_at_every_layer(tmp_path, authored_unifie
                         f"  {layer}: {got[field]!r}"
                     )
             checked += 1
-    assert checked == sum(len(build_cases(f)) for f in NATIVE_FAMILIES), (
+    assert checked == sum(len(build_cases(f)) for f in FAMILIES), (
         "the gate must cover every generated case with a retained authored family"
     )
 
@@ -1367,7 +1447,7 @@ def _family_value(scenario, family):
     if scenario == "gpt_oss_quoted_call_header_then_visible_prose":
         if family == "gpt_oss":
             return GPT_OSS_RECOVERY_ORACLES[scenario][1][0]["text"]
-        return json.dumps(G.r_tool_arguments(family, "lookup", {"q": "x"}, 0), ensure_ascii=False) + " trailing"
+        return None
     if scenario == "guided_json_noncall_before_native_array_before_payload":
         return "{}" + _family_value("guided_json_native_parameter_array_before_payload", family)
     reason_open, reason_close, _, _ = control_tokens(family)
@@ -1392,19 +1472,19 @@ def _family_value(scenario, family):
         "native_quoted_control_in_reasoning",
         "native_quoted_control_then_call",
     }:
-        return f'The literal "{marker}" marker is part of the explanation.'
+        return 'The literal "'
     if scenario == "native_single_quoted_word_control":
-        return f"The literal 'example {marker} marker' is part of the explanation."
+        return "The literal 'example "
     if scenario in {
         "native_single_quote_contraction_response",
         "native_single_quote_contraction_reasoning",
     }:
-        return f"The literal 'doesn't {marker} marker' stays quoted."
+        return "The literal 'doesn't "
     if scenario in {
         "guided_quoted_reasoning_closer_named",
         "guided_quoted_reasoning_closer_required",
     }:
-        return f"The literal 'doesn't {reason_close} marker' stays quoted."
+        return "The literal 'doesn't "
     if scenario in {
         "quoted_name_backtick_nonpossessive_some",
         "quoted_name_backtick_nonpossessive_s_name",
@@ -1413,15 +1493,18 @@ def _family_value(scenario, family):
     }:
         quote = "`" if scenario.startswith("quoted_name_backtick_") else '"'
         word = "some" if scenario.endswith("_some") else "s_name"
-        return f"{quote}load_config{quote}'{word} {reason_close} marker' stays quoted."
+        return f"{quote}load_config{quote}'{word} "
     if scenario in {
         "guided_response_quoted_control_braces_named",
         "guided_response_quoted_control_braces_required",
     }:
-        return f'The literal "{marker} {{ example }}" stays visible. '
+        if family in {"beam", "gpt_oss", "kimi_k3"}:
+            return 'The literal "'
+        return ('The literal "assistant to=get_weather{ example }" stays visible. '
+                if family in {"muse_glimmer", "muse_spark"}
+                else 'The literal "{ example }" stays visible. ')
     if scenario == "native_quoted_incomplete_header":
-        header = G.r_tool(family, "get_weather", "city", "Paris", 0).split("Paris", 1)[0]
-        return f"The literal `{header}` header is part of the explanation."
+        return "The literal `"
     if scenario == "deepseek_v41_mixed_control_text_in_string":
         if family == "gpt_oss":
             implicit = reason_open.removeprefix("<|start|>assistant")
@@ -1478,6 +1561,8 @@ def _family_value(scenario, family):
         recipient = quoted[scenario]
         if family == "gpt_oss":
             reason_open = reason_open.removeprefix("<|start|>assistant")
+        if family == "kimi_k3":
+            return f"I mean {recipient} literal"
         return (f"I mean to={recipient}literal" if family in {"muse_glimmer", "muse_spark"}
                 else f"I mean {reason_open}{recipient} literal{reason_close}")
     if scenario == "guided_json_narrated_invoke_in_reasoning":
@@ -1492,14 +1577,16 @@ def _family_value(scenario, family):
         "guided_json_native_parameter_array_before_payload",
         "guided_json_native_parameter_string_before_payload",
     }:
-        if scenario.startswith("guided_json_native_parameter_") and family not in {"qwen3", "muse_glimmer", "muse_spark"}:
+        if scenario.startswith("guided_json_native_parameter_") and family not in {"qwen3", "muse_glimmer", "muse_spark", "kimi_k3"}:
             return f"I mean {reason_open}self literal{reason_close}"
         suffix = " then a call" if scenario == "prefilled_response_reasoning_markers_literal" else ""
         if family == "gpt_oss" and scenario == "prefilled_response_reasoning_markers_literal":
             return "<think>literal</think> then a call"
-        if family == "beam" and scenario == "prefilled_response_reasoning_markers_literal":
-            # Beam's framing is special tokens: under Response the framed analysis
-            # message is consumed as control and its body is visible text.
+        if family == "kimi_k3" and scenario.startswith("guided_json_native_parameter_"):
+            return "I mean self literal"
+        if family in {"beam", "kimi_k3"} and scenario == "prefilled_response_reasoning_markers_literal":
+            # Both parsers consume native analysis controls under Response and
+            # retain their body as visible text.
             return "literal then a call"
         return ("to=selfliteral" if family in {"muse_glimmer", "muse_spark"}
                 else f"{reason_open}literal{reason_close}") + suffix
@@ -1720,11 +1807,16 @@ def _native_input_calls(family, raw, tools=(), *, exact_numbers=False):
             name = header[1]
             at = cursor + header.end()
             arguments = {}
+            duplicate_key = False
             while raw.startswith("<arg_key>", at):
                 key_end = raw.find("</arg_key>", at)
                 assert key_end >= 0, (family, "unterminated argument key", raw)
                 key = raw[at + len("<arg_key>"):key_end]
                 value_start = key_end + len("</arg_key>")
+                if raw.startswith("<arg_key>", value_start):
+                    # A missing middle value does not consume the next pair.
+                    at = value_start
+                    continue
                 assert raw.startswith("<arg_value>", value_start), (
                     family, "missing argument value", raw,
                 )
@@ -1732,9 +1824,11 @@ def _native_input_calls(family, raw, tools=(), *, exact_numbers=False):
                 value_end = raw.find("</arg_value>", value_start)
                 if value_end < 0:
                     break
+                duplicate_key |= key in arguments
                 arguments[key] = raw[value_start:value_end]
                 at = value_end + len("</arg_value>")
-            calls.append({"kind": "tool_call", "name": name, "arguments": arguments})
+            if not duplicate_key:
+                calls.append({"kind": "tool_call", "name": name, "arguments": arguments})
             outer_end = raw.find("</tool_call>", at)
             if outer_end < 0:
                 return calls
@@ -2439,7 +2533,28 @@ def test_harmony_recovery_oracles_reject_changed_input_or_output(scenario):
             _assert_input_carries_events("gpt_oss", scenario, changed)
 
 
+def _assert_structural_quoted_json_call(family: str, case: dict) -> None:
+    literal = json.dumps(G.r_tool_arguments(family, "lookup", {"q": "x"}, 0), ensure_ascii=False) + " trailing"
+    assert case["input"] == G.default_response_prefix(family) + G.r_text(family, literal)
+    family = G.unified_grammar_family(family)
+    # Serialized newlines are the two literal bytes backslash+n. Attribute and
+    # JSON-string escapes instead make the native payload malformed.
+    if family in {"qwen3", "qwen3_coder", "glm47"}:
+        arguments = {"q": "x" if family == "glm47" else r"\nx\n"}
+    elif family in {"gemma4", "kimi_k2"}:
+        arguments = {}
+    else:
+        assert case["golden"] == [{"kind": "text", "text": '"" trailing'}]
+        return
+    assert case["golden"] == [
+        {"kind": "text", "text": '"'},
+        {"kind": "tool_call", "name": "lookup", "arguments": arguments},
+        {"kind": "text", "text": '" trailing'},
+    ]
+
+
 def _assert_input_carries_events(family: str, scenario: str, case: dict) -> None:
+    request_family = family
     default_reasoning = bool(G.default_response_prefix(family))
     family = G.unified_grammar_family(family)
     if family == "gpt_oss" and scenario in GPT_OSS_RECOVERY_ORACLES:
@@ -2449,6 +2564,24 @@ def _assert_input_carries_events(family: str, scenario: str, case: dict) -> None
         assert case["init"] == {"starting_state": "None", "tool_output_mode": "Native", "named_tool": None}, "Harmony recovery mode"
         assert case["finish_reason"] == "stop", "Harmony recovery finish"
         return
+    if scenario == "gpt_oss_quoted_call_header_then_visible_prose":
+        _assert_structural_quoted_json_call(request_family, case)
+        return
+    if scenario in {"guided_response_quoted_control_braces_named", "guided_response_quoted_control_braces_required"}:
+        marker = G._NATIVE_QUOTED_CONTROL[family]
+        named = scenario.endswith("_named")
+        payload = json.dumps({"city": "Paris"} if named else {"name": "get_weather", "arguments": {"city": "Paris"}})
+        assert case["input"] == f'The literal "{marker} {{ example }}" stays visible. ' + payload
+        assert case["init"] == {"starting_state": "Response", "tool_output_mode": "GuidedJson", "named_tool": "get_weather" if named else None}
+        prefix = ('The literal "assistant to=get_weather{ example }" stays visible. '
+                  if family in {"muse_glimmer", "muse_spark"}
+                  else 'The literal "{ example }" stays visible. ')
+        expected = [{"kind": "text", "text": prefix},
+                    {"kind": "tool_call", "name": "get_weather", "arguments": {"city": "Paris"}}]
+        if family in {"beam", "gpt_oss", "kimi_k3"}:
+            expected = [{"kind": "text", "text": 'The literal "'}]
+        assert case["golden"] == expected
+        return
     if scenario == "malformed_json_then_two_valid_calls":
         _assert_malformed_recovery(family, case)
         return
@@ -2457,8 +2590,8 @@ def _assert_input_carries_events(family: str, scenario: str, case: dict) -> None
         return
     if scenario.startswith("kimi_native_"):
         _assert_kimi_native_golden(scenario, case)
-    if scenario in {"dsml_unterminated_parameter_then_call", "dsml_unterminated_parameter_then_empty_call"}:
-        _assert_dsml_recovery_input(family, scenario, case)
+    if scenario in G.OPEN_PARAMETER_BOUNDARY_SCENARIOS:
+        _assert_open_parameter_boundary(family, scenario, case)
         return
     raw = case["input"]
     tools = [event for event in case["golden"] if event["kind"] == "tool_call"]
@@ -2541,8 +2674,9 @@ def _assert_input_carries_events(family: str, scenario: str, case: dict) -> None
             if text in raw:
                 continue
             controls_removed = raw
-            for marker in control_tokens(family):
-                controls_removed = controls_removed.replace(marker, "")
+            for marker in (*control_tokens(family), *G.r_text(family, "\x00").split("\x00")):
+                if marker:
+                    controls_removed = controls_removed.replace(marker, "")
             if text in controls_removed:
                 continue
             # Coalescing can remove intervening control/native spans, but it may
@@ -2594,6 +2728,10 @@ def _assert_input_carries_events(family: str, scenario: str, case: dict) -> None
             "kimi_k3_elided_think_close_to_response",
             "gpt_oss_interrupted_reasoning_then_response",
             "interrupted_reasoning_then_response",
+            # Validated by native_short_reasoning_markers_do_not_leak: this scenario
+            # intentionally closes with the compact compatibility spelling instead.
+            "kimi_k3_short_reasoning_close",
+            "kimi_k3_short_reasoning_close_split_before_gt",
         }
         if scenario.removesuffix("_pr424") not in unclosed:
             assert control_tokens(family)[1] in raw, (family, scenario, "missing reasoning closer")
@@ -2646,7 +2784,8 @@ def _assert_cross_family_contract(corpus):
                 assert init == {"starting_state": "Reasoning", "tool_output_mode": "Native", "named_tool": None}
                 assert not case["input"].startswith("<think>"), (family, scenario, "prefilled opener must be absent")
                 init["starting_state"] = "None"
-            events = (_assert_malformed_recovery(family, case) if scenario == "malformed_json_then_two_valid_calls"
+            events = (_assert_open_parameter_boundary(family, scenario, case) if scenario in G.OPEN_PARAMETER_BOUNDARY_SCENARIOS
+                      else _assert_malformed_recovery(family, case) if scenario == "malformed_json_then_two_valid_calls"
                       else _assert_missing_inner_closers(family, case)
                       if scenario == "missing_inner_closers_then_valid_call"
                       else _logical_events(scenario, family, case["golden"]))
@@ -2671,6 +2810,27 @@ def _assert_cross_family_contract(corpus):
                 events = following
             if scenario == "gpt_oss_quoted_truncated_tool_then_final":
                 assert events == [{"kind": "text", "text": "Answer"}], (family, scenario, "missing recovered answer")
+            if scenario == "gpt_oss_quoted_call_header_then_visible_prose":
+                # Exact per-family grammar results are checked above. Harmony
+                # owns its JSON string; other families either accept the native
+                # wire call or reject its JSON-escaped framing/arguments.
+                events = None
+            if scenario in {"guided_response_quoted_control_braces_named", "guided_response_quoted_control_braces_required"}:
+                expected = [{"kind": "text", "text": "FAMILY_MARKER_VALUE"}]
+                if family not in {"beam", "gpt_oss", "kimi_k3"}:
+                    expected.append({"kind": "tool_call", "name": "get_weather", "arguments": {"city": "Paris"}})
+                assert events == expected
+                # A partial header owns the remainder; a stripped stray token
+                # permits the later bare JSON payload. Compare other request
+                # metadata only after this exact family-specific assertion.
+                events = None
+            if scenario == "native_quoted_complete_call_default":
+                expected = [{"kind": "text", "text": 'Example: "'},
+                            {"kind": "tool_call", "name": "get_weather", "arguments": {"city": "Paris"}}]
+                if family != "mistral_4":
+                    expected.append({"kind": "text", "text": '".'})
+                assert events == expected
+                events = expected[:2]
             if scenario == "structured_response_after_reasoning":
                 # Compare the schema and invalid payloads after checking each
                 # native envelope; Harmony generates headers, others prefill.
@@ -3081,6 +3241,73 @@ def test_kimi_display_sections_match_their_applicable_family():
             assert taxonomy.display_tax(scenario)[0] in {"kimi", "kimi_k2"}, scenario
 
 
+def test_open_parameter_boundary_uses_shared_display_and_historical_aliases():
+    labels = taxonomy.display_case_labels(UNIFIED_TAX)
+    for scenario in G.OPEN_PARAMETER_BOUNDARY_SCENARIOS:
+        assert taxonomy.display_section(scenario)[0] == "unified_g5"
+        assert labels[scenario]["label"] == "5-" + scenario
+        assert labels[scenario]["compact_prefix"] == "5"
+        suffix = scenario.removeprefix("invoke_close_inside_open_parameter_then_")
+        for family_prefix in ["dsml", "muse"]:
+            for old in [family_prefix + "_unterminated_parameter_then_" + suffix,
+                        ("5-dsml_unterminated_parameter_then_" if family_prefix == "dsml" else "muse-unterminated_parameter_then_") + suffix]:
+                assert historical_case_label(old) == case_label(scenario)
+
+
+def _assert_open_parameter_boundary(family, scenario, case):
+    assert family in G.OPEN_PARAMETER_BOUNDARY_FAMILIES
+    assert case["init"] == {"starting_state": "None", "tool_output_mode": "Native", "named_tool": None}
+    empty = scenario.endswith("empty_call")
+    if family in {"deepseek_v4", "deepseek_v41"}:
+        _assert_dsml_recovery_input(family, scenario, case)
+        return
+    if family in {"muse_glimmer", "muse_spark"}:
+        parameter, closer, invocation_end = '<atem:parameter name="', '</atem:parameter>', '</atem:invoke>'
+        tool, key = ("get_weather", "city") if empty else ("f", "x")
+    elif family in {"qwen3", "nemotron_v3"}:
+        parameter, closer, invocation_end = '<parameter=', '</parameter>', '</function>'
+        tool, key = "get_weather", "city"
+    elif family == "minimax_m3":
+        parameter, closer, invocation_end = ']<]minimax[>[<city>', ']<]minimax[>[</city>', ']<]minimax[>[</invoke>'
+        tool, key = "get_weather", "city"
+    else:
+        parameter, closer, invocation_end = '<|open|>argument ', '<|close|>argument<|sep|>', '<|close|>call<|sep|>'
+        tool, key = "get_weather", "city"
+    raw = case["input"]
+    start = raw.index(parameter)
+    value_at = raw.index("bad", start)
+    invocation_at = raw.index(invocation_end, value_at)
+    parameter_at = raw.find(closer, value_at)
+    assert parameter_at < 0 or invocation_at < parameter_at, "the first parameter must remain open at the invocation fence"
+    if family == "kimi_k3":
+        expected = [{"kind": "tool_call", "name": "f", "arguments": {}}] if empty else [
+            {"kind": "tool_call", "name": "get_weather", "arguments": {"city": "Paris"}}]
+    elif empty:
+        assert parameter_at < 0
+        expected = [] if family in {"muse_glimmer", "muse_spark"} else [
+            {"kind": "tool_call", "name": tool, "arguments": {"city": "bad"} if family in {"qwen3", "nemotron_v3"} else {}},
+            {"kind": "tool_call", "name": "f", "arguments": {}}]
+    else:
+        assert parameter_at > invocation_at
+        value = raw[value_at:parameter_at]
+        assert "Paris" in value
+        expected = [{"kind": "tool_call", "name": tool, "arguments": {key: value}}]
+    assert case["golden"] == expected
+
+
+@pytest.mark.parametrize("family", sorted(G.OPEN_PARAMETER_BOUNDARY_FAMILIES))
+@pytest.mark.parametrize("scenario", G.OPEN_PARAMETER_BOUNDARY_SCENARIOS)
+def test_open_parameter_boundary_input_and_family_oracle(family, scenario):
+    case = build_cases(family)[f"UNIFIED.{scenario}.{family}"]
+    _assert_open_parameter_boundary(family, scenario, case)
+    changed = deepcopy(case)
+    changed["golden"] = [{"kind": "text", "text": "invented"}]
+    with pytest.raises(AssertionError):
+        _assert_open_parameter_boundary(family, scenario, changed)
+    assert "missing_inner_closers_then_valid_call" in case["description"]
+    assert "Family oracle:" in case["description"]
+
+
 def test_display_ranks_follow_descriptions_without_changing_capture_ids():
     scenarios = list(UNIFIED_TAX)
     identities = {scenario: numbered_id(scenario) for scenario in scenarios}
@@ -3128,8 +3355,8 @@ def test_gpt_oss_variants_use_shared_parents_or_explicit_header_grammar(scenario
 
 @pytest.mark.parametrize(("scenario", "parent", "families"), [
     ("tool_body_whitespace", "tool_only", set(MODEL_CONTRACTS["nativeReviewFamilies"]["whitespace"])),
-    ("gpt_oss_quoted_truncated_tool_then_final", "tool_no_close", {"gpt_oss", "muse_glimmer", "muse_spark", "kimi_k3"}),
-    ("gpt_oss_quoted_message_header_literal", "arg_marker_in_string", {"gpt_oss", "muse_glimmer", "muse_spark", "kimi_k3", "mistral_4"}),
+    ("gpt_oss_quoted_truncated_tool_then_final", "tool_no_close", {"gpt_oss", "harmony", "harmony_text", "inkling", "muse_glimmer", "muse_spark", "kimi_k3"}),
+    ("gpt_oss_quoted_message_header_literal", "arg_marker_in_string", {"gpt_oss", "harmony", "harmony_text", "inkling", "muse_glimmer", "muse_spark", "kimi_k3", "mistral_4"}),
 ])
 def test_retained_harmony_review_ids_cover_native_shared_variants(scenario, parent, families):
     assert G.scenario_families(scenario) == families
@@ -3138,13 +3365,19 @@ def test_retained_harmony_review_ids_cover_native_shared_variants(scenario, pare
     assert scenario not in GPT_OSS_STANDALONE_HEADER_SCENARIOS
     for family in families - {"gpt_oss"}:
         case = build_cases(family)[f"UNIFIED.{scenario}.{family}"]
-        assert "Harmony" not in case["description"]
+        if family not in {"harmony", "harmony_text"}:
+            assert "Harmony" not in case["description"]
         assert case["init"] == {"starting_state": "None", "tool_output_mode": "Native", "named_tool": None}
         if parent == "tool_no_close":
             assert case["golden"] == [{"kind": "text", "text": "Answer"}]
             if family in {"muse_glimmer", "muse_spark"}:
                 assert '<atem:parameter name="q">abc<|eom|>' in case["input"]
                 assert "</atem:parameter>" not in case["input"]
+            elif family == "inkling":
+                assert '<|content_invoke_tool_json|>{"name":"lookup","args":{"q":"abc' in case["input"]
+                assert '<|message_model|><|content_text|>Answer<|end_message|>' in case["input"]
+            elif family in {"harmony", "harmony_text"}:
+                assert case["golden"] == build_cases("gpt_oss")[f"UNIFIED.{scenario}.gpt_oss"]["golden"]
             else:
                 assert '{"q":"abc<|close|>json<|sep|>' in case["input"]
                 assert '<|open|>response<|sep|>Answer<|close|>response<|sep|>' in case["input"]
@@ -3152,33 +3385,34 @@ def test_retained_harmony_review_ids_cover_native_shared_variants(scenario, pare
         else:
             event = case["golden"][0]
             assert event["name"] == ("get_weather" if parent == "tool_only" else "lookup")
-            assert matches_schema(event["arguments"], case["tools"][0]["parameters"])
+            if case["tools"]:
+                assert matches_schema(event["arguments"], case["tools"][0]["parameters"])
+            else:
+                assert family in {"harmony", "harmony_text"}
+                assert build_cases("gpt_oss")[f"UNIFIED.{scenario}.gpt_oss"]["tools"] == []
             if parent == "tool_only":
-                assert ' \n\t{"' in case["input"]
+                assert re.search(r" \n\t(?=[{\[])", case["input"])
                 assert event["arguments"] == {"city": "Paris"}
             else:
                 payload = event["arguments"]["q"]
-                assert payload in case["input"]
+                assert payload in case["input"] or json.dumps(payload, ensure_ascii=False)[1:-1] in case["input"]
                 assert "literal" in payload
                 assert ("assistant to=user<|message|>" if family in {"muse_glimmer", "muse_spark"}
                         else "[TOOL_CALLS]" if family == "mistral_4"
-                        else '<|open|>response<|sep|>') in payload
+                        else '<|message_model|><|content_text|>' if family == "inkling"
+                    else '<|start|>assistant' if family in {"harmony", "harmony_text"}
+                    else '<|open|>response<|sep|>') in payload
 
 
-def test_quoted_json_root_with_prose_reuses_native_literal_coverage():
+def test_quoted_json_root_with_prose_uses_default_structural_coverage():
     scenario = "gpt_oss_quoted_call_header_then_visible_prose"
-    families = set(NATIVE_FAMILIES) - {"beam", "mistral_4"}
+    families = set(FAMILIES) - {"beam", "mistral_4"}
     assert G.scenario_families(scenario) == families
     assert taxonomy.case_fold(scenario)[0] == "native_quoted_control_in_response"
     assert taxonomy.display_tax(scenario)[0] == 8
     for family in families - {"gpt_oss"}:
         case = build_cases(family)[f"UNIFIED.{scenario}.{family}"]
-        assert len(case["golden"]) == 1 and case["golden"][0]["kind"] == "text"
-        literal = case["golden"][0]["text"]
-        assert literal.endswith(" trailing")
-        quoted = json.loads(literal.removesuffix(" trailing"))
-        assert "lookup" in quoted and "x" in quoted
-        assert case["input"] == G.default_response_prefix(family) + G.r_text(family, literal)
+        _assert_structural_quoted_json_call(family, case)
         _assert_input_carries_events(family, scenario, case)
 
 
@@ -3209,7 +3443,7 @@ def test_single_call_variants_keep_the_shared_weather_example():
     assert ' \n\t{"city":"Paris"}' in source[2]
     for family, (raw, golden, _) in G._native_review_variants("tool_body_whitespace").items():
         assert golden == expected, family
-        assert ' \n\t{"' in raw, family
+        assert re.search(r" \n\t(?=[{\[])", raw), family
     for family in G.UNIFIED_FAMILIES:
         cases = build_cases(family)
         assert cases[f"UNIFIED.tool_only.{family}"]["golden"] == expected, family
@@ -3217,7 +3451,7 @@ def test_single_call_variants_keep_the_shared_weather_example():
         if variant is None:
             continue
         assert variant["golden"] == expected, family
-        assert ' \n\t{"' in variant["input"], family
+        assert re.search(r" \n\t(?=[{\[])", variant["input"]), family
         assert taxonomy.case_fold("tool_body_whitespace")[0] == "tool_only"
 
 
@@ -3307,3 +3541,36 @@ def test_tool_call_ids_unique_uses_identical_calls_for_every_native_family():
         elif family == "kimi_k3":
             assert case["input"].count('index="1"') == 2
             assert 'index="2"' not in case["input"]
+
+
+def test_issue595_split_inventory_matches_authored_scenarios():
+    scenarios = G.ISSUE595_SCENARIOS | {"quoted_name_backtick_possessive_reasoning"}
+    for family in NATIVE_FAMILIES:
+        selected = {
+            case_id.removeprefix("UNIFIED.").removesuffix(f".{family}")
+            for case_id, case in build_cases(family).items()
+            if case["description"].startswith("#595:")
+        }
+        assert selected == {
+            scenario for scenario in scenarios if family in G.scenario_families(scenario)
+        }, family
+
+
+def test_issue595_ordinary_requests_use_whole_input_and_progress_uses_semantic_chunks():
+    for family in NATIVE_FAMILIES:
+        cases = build_cases(family)
+        for scenario in G.ISSUE595_SCENARIOS:
+            if family not in G.scenario_families(scenario):
+                continue
+            case = cases[f"UNIFIED.{scenario}.{family}"]
+            assert case["init"]["tool_output_mode"] == "Native"
+            assert "".join(case["input_chunks"]) == case["input"]
+            assert case["finish_step"] is True
+            if scenario == "native_quoted_control_then_call_progress":
+                assert len(case["input_chunks"]) == 3
+                assert "Paris" not in case["input_chunks"][1]
+                assert "Paris" in case["input_chunks"][2]
+            else:
+                assert case["input_chunks"] == [case["input"]]
+            if case["init"]["starting_state"] == "Reasoning":
+                assert case["tools"] == []

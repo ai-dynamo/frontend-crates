@@ -70,6 +70,7 @@ IMPL_SPECS: tuple[ImplSpec, ...] = (
     ImplSpec("vllm_rust", None, "vllm", "rust", "vLLM Rust", "R", "r", ("stream",)),
     ImplSpec("vllm_python", "vllm", "vllm", "python", "vLLM Python", "V", "p", ("batch", "stream")),
     ImplSpec("sglang_python", "sglang", "sglang", "python", "SGLang Python", "S", "r", ("batch", "stream")),
+    ImplSpec("dynamo_sglang_python", None, "dynamo_sglang", "python", "Dynamo SGLang processor", "D", "p", ("stream",)),
 )
 
 
@@ -132,11 +133,25 @@ def _unified_pipelines(implementation: str) -> dict[str, tuple[str, str]]:
 
 VLLM_UNIFIED_PIPELINES = _unified_pipelines("vllm_python")
 SGLANG_UNIFIED_PIPELINES = _unified_pipelines("sglang_python")
+# Dynamo's SGLang chat processor constructs SGLang's detectors under the same names.
+DYNAMO_SGLANG_UNIFIED_PIPELINES = SGLANG_UNIFIED_PIPELINES
 DYNAMO_UNIFIED_PIPELINES = _unified_pipelines("dynamo_v1")
 DYNAMO_JAIL_UNIFIED_PIPELINES = {**DYNAMO_UNIFIED_PIPELINES, **_unified_pipelines("dynamo_v1_jail")}
 VLLM_TOKENIZER_MARKERS = {family: row["vllm_tokenizer_markers"]
                           for family, row in _REGISTRY["unified"].items()
                           if "vllm_tokenizer_markers" in row}
+
+def vllm_unified_pipelines(version: str):
+    if version.startswith("0.34."):
+        return {**VLLM_UNIFIED_PIPELINES, **_unified_pipelines("vllm_python_034"),
+                "deepseek_v41": ("deepseek_v41", "deepseek_v41")}
+    return VLLM_UNIFIED_PIPELINES
+
+
+def vllm_tokenizer_markers(family: str):
+    row = _REGISTRY["unified"][family]
+    return row.get("vllm_034_tokenizer_markers", ()) if "vllm_tokenizer_markers" not in row else row["vllm_tokenizer_markers"]
+
 
 def batch_capture_label(implementation: str, version: str) -> str:
     source = next(spec for spec in IMPL_SPECS if spec.key == BATCH_SOURCE_IMPL[implementation])

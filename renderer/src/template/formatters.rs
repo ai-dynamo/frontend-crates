@@ -3,14 +3,15 @@
 
 use std::sync::Arc;
 
+use super::effort::EffortTemplate;
 use super::minimax_m2::{adapt_minimax_m2_thinking_template_source, is_minimax_m2_template_source};
 use super::tokcfg::{
     ChatTemplate, fromjson, python_formatter, python_methods, python_string, python_trim,
     raise_exception, strftime_now, tojson,
 };
 use super::{
-    ChatTemplateContentFormat, ContextMixins, HfTokenizerConfigJsonFormatter, JinjaEnvironment,
-    SystemNormalization,
+    ChatTemplateContentFormat, ContextMixins, DeveloperFallback, HfTokenizerConfigJsonFormatter,
+    JinjaEnvironment, SystemNormalization,
 };
 use either::Either;
 use minijinja::{Environment, Value, context};
@@ -47,6 +48,17 @@ fn probe_template_raises(
     tools: &Option<serde_json::Value>,
     tok: &ProbeTokens,
 ) -> bool {
+    render_template_probe(env, template_name, messages, tools, tok)
+        .is_some_and(|result| result.is_err())
+}
+
+fn render_template_probe(
+    env: &Environment,
+    template_name: &str,
+    messages: serde_json::Value,
+    tools: &Option<serde_json::Value>,
+    tok: &ProbeTokens,
+) -> Option<Result<String, minijinja::Error>> {
     let ctx = context! {
         messages => messages,
         add_generation_prompt => false,
@@ -55,10 +67,9 @@ fn probe_template_raises(
         eos_token => tok.eos,
         unk_token => tok.unk,
     };
-    match env.get_template(template_name) {
-        Ok(t) => t.render(&ctx).is_err(),
-        Err(_) => false,
-    }
+    env.get_template(template_name)
+        .ok()
+        .map(|template| template.render(&ctx))
 }
 
 /// Detects which message shapes agent clients send that this template rejects,
@@ -105,8 +116,67 @@ fn detect_system_normalization(
         tok,
     );
     SystemNormalization {
+        fallback_developer: DeveloperFallback::Preserve,
+        fallback_developer_in_history: DeveloperFallback::Preserve,
         demote_nonleading_system: nonleading_system || mid_after_assistant,
         coalesce_consecutive_users: consecutive_users,
+    }
+}
+
+/// Probe the representation actually used for rendering. An array-only
+/// template rejecting strings is not evidence that it rejects a message role.
+fn detect_developer_fallback(
+    env: &Environment,
+    template_name: &str,
+    tools: &Option<serde_json::Value>,
+    tok: &ProbeTokens,
+    requires_content_arrays: bool,
+    native_text_array_roles: &[&str],
+    in_history: bool,
+) -> DeveloperFallback {
+    // Digits survive common case and escaping filters.
+    const PROBE: &str = "57296048310762";
+    let message = |role: &str, text: &str| {
+        let content = if requires_content_arrays || native_text_array_roles.contains(&role) {
+            json!([{"type": "text", "text": text}])
+        } else {
+            json!(text)
+        };
+        json!({"role": role, "content": content})
+    };
+    let render = |messages| render_template_probe(env, template_name, messages, tools, tok);
+    let Some(Ok(system)) = render(json!([message("system", PROBE), message("user", "user")]))
+    else {
+        return DeveloperFallback::Preserve;
+    };
+    let developer_messages = if in_history {
+        json!([
+            message("user", "first"),
+            message("assistant", "reply"),
+            message("developer", PROBE),
+            message("user", "second")
+        ])
+    } else {
+        json!([message("developer", PROBE), message("user", "user")])
+    };
+    match render(developer_messages) {
+        Some(Err(_)) => DeveloperFallback::Consolidate,
+        Some(Ok(developer)) if system.contains(PROBE) && !developer.contains(PROBE) => {
+            // Keep the original position when the template actually renders a late system turn.
+            let late_system = render(json!([
+                message("system", "instructions"),
+                message("user", "first"),
+                message("assistant", "reply"),
+                message("system", PROBE),
+                message("user", "second")
+            ]));
+            if late_system.is_some_and(|result| result.is_ok_and(|text| text.contains(PROBE))) {
+                DeveloperFallback::RewriteInPlace
+            } else {
+                DeveloperFallback::Consolidate
+            }
+        }
+        _ => DeveloperFallback::Preserve,
     }
 }
 
@@ -378,11 +448,22 @@ fn detect_passthrough_template(env: &Environment) -> bool {
 /// map iteration behavior without colliding with schema keys.
 /// Only executable tags are normalized; comments, raw blocks, and quoted strings
 /// can contain tag-shaped text that must remain literal.
-fn normalize_jinja_syntax(template: &str) -> String {
+fn normalize_jinja_syntax(template: &str) -> (String, Option<EffortTemplate>) {
+    let profile = EffortTemplate::detect(template);
+    let mut adapted_effort = None;
     let mut out = String::with_capacity(template.len());
     let mut i = 0;
 
     while i < template.len() {
+        if let Some(effort) = profile
+            && template[i..].starts_with('{')
+            && let Some((len, tag)) = effort.guarded_tag(&template[i..])
+        {
+            adapted_effort = Some(effort);
+            out.push_str(&tag);
+            i += len;
+            continue;
+        }
         if template[i..].starts_with("{#") {
             let Some(end) = find_tag_end(template, i + 2, "#}") else {
                 out.push_str(&template[i..]);
@@ -426,7 +507,7 @@ fn normalize_jinja_syntax(template: &str) -> String {
         }
     }
 
-    out
+    (out, adapted_effort)
 }
 
 fn normalize_jinja_block(inner: &str) -> String {
@@ -599,16 +680,22 @@ fn adapt_gemma4_reasoning_template_source(source: &str) -> String {
         .replace(OLD_TOOL_LOOP_END, NEW_TOOL_LOOP_END)
 }
 
-pub(super) fn normalize_chat_template_source(source: &str) -> String {
-    let source = normalize_jinja_syntax(source);
+fn normalize_chat_template(source: &str) -> (String, Option<EffortTemplate>) {
+    let (source, effort) = normalize_jinja_syntax(source);
 
-    if is_gemma4_reasoning_field_template_source(&source) {
+    let source = if is_gemma4_reasoning_field_template_source(&source) {
         adapt_gemma4_reasoning_template_source(&source)
     } else if is_minimax_m2_template_source(&source) {
         adapt_minimax_m2_thinking_template_source(&source)
     } else {
         source
-    }
+    };
+    (source, effort)
+}
+
+#[cfg(test)]
+pub(super) fn normalize_chat_template_source(source: &str) -> String {
+    normalize_chat_template(source).0
 }
 
 /// Find a capability marker in executable Jinja, excluding prose, comments,
@@ -732,6 +819,8 @@ impl HfTokenizerConfigJsonFormatter {
         env.add_function("strftime_now", strftime_now);
 
         let mut supports_add_generation_prompt = None;
+        let mut default_effort_template = None;
+        let mut tool_use_effort_template = None;
 
         match &chat_template.0 {
             Either::Left(x) => {
@@ -742,13 +831,22 @@ impl HfTokenizerConfigJsonFormatter {
                     supports_add_generation_prompt = Some(true);
                 }
                 // Remove known non-standard tags before validation (they don't affect output)
-                let template_cleaned = normalize_chat_template_source(x);
+                let (template_cleaned, effort) = normalize_chat_template(x);
+                default_effort_template = effort;
+                tool_use_effort_template = effort;
                 env.add_template_owned("default", template_cleaned.clone())?;
                 env.add_template_owned("tool_use", template_cleaned)?;
             }
             Either::Right(map) => {
                 for t in map {
-                    for (k, v) in t.iter() {
+                    // Hugging Face saves named templates as
+                    // `{"name": "default", "template": "..."}`; a
+                    // `{"default": "..."}` entry also names its template.
+                    let named: Vec<(&String, &String)> = match (t.get("name"), t.get("template")) {
+                        (Some(name), Some(template)) if t.len() == 2 => vec![(name, template)],
+                        _ => t.iter().collect(),
+                    };
+                    for (k, v) in named {
                         if v.contains("add_generation_prompt") {
                             match supports_add_generation_prompt {
                                 Some(true) | None => {
@@ -767,7 +865,12 @@ impl HfTokenizerConfigJsonFormatter {
                             supports_add_generation_prompt = Some(false);
                         }
                         // Remove known non-standard tags before validation (they don't affect output)
-                        let template_cleaned = normalize_chat_template_source(v);
+                        let (template_cleaned, effort) = normalize_chat_template(v);
+                        match k.as_str() {
+                            "default" => default_effort_template = effort,
+                            "tool_use" => tool_use_effort_template = effort,
+                            _ => (),
+                        }
                         env.add_template_owned(k.to_string(), template_cleaned)?;
                     }
                 }
@@ -793,7 +896,7 @@ impl HfTokenizerConfigJsonFormatter {
 
         // Detect if a given template natively handles reasoning_content (e.g.
         // Nemotron, Qwen3, or a Gemma4 tool template adapted by
-        // `normalize_chat_template_source`). If so, we must NOT inject <think>
+        // `normalize_chat_template`). If so, we must NOT inject <think>
         // blocks for that template — it renders reasoning itself. Per-template
         // (default vs tool_use) because HF configs can register different sources
         // for each: Gemma4 adapts only its `tool_use` template to read
@@ -836,10 +939,62 @@ impl HfTokenizerConfigJsonFormatter {
                 &tool_use_probe_tools,
                 &probe_tokens,
             );
-        let default_system_normalization =
+        let default_native_text_array_roles = detect_native_text_array_roles(
+            &env,
+            "default",
+            &default_probe_tools,
+            &probe_tokens,
+            default_template_handles_tool_calls_arguments_string,
+        );
+        let tool_use_native_text_array_roles = detect_native_text_array_roles(
+            &env,
+            "tool_use",
+            &tool_use_probe_tools,
+            &probe_tokens,
+            tool_use_template_handles_tool_calls_arguments_string,
+        );
+        let mut default_system_normalization =
             detect_system_normalization(&env, "default", &default_probe_tools, &probe_tokens);
-        let tool_use_system_normalization =
+        let mut tool_use_system_normalization =
             detect_system_normalization(&env, "tool_use", &tool_use_probe_tools, &probe_tokens);
+        default_system_normalization.fallback_developer = detect_developer_fallback(
+            &env,
+            "default",
+            &default_probe_tools,
+            &probe_tokens,
+            requires_content_arrays,
+            &default_native_text_array_roles,
+            false,
+        );
+        default_system_normalization.fallback_developer_in_history = detect_developer_fallback(
+            &env,
+            "default",
+            &default_probe_tools,
+            &probe_tokens,
+            requires_content_arrays,
+            &default_native_text_array_roles,
+            true,
+        );
+        tool_use_system_normalization.fallback_developer = detect_developer_fallback(
+            &env,
+            "tool_use",
+            &tool_use_probe_tools,
+            &probe_tokens,
+            requires_content_arrays,
+            &tool_use_native_text_array_roles,
+            false,
+        );
+        tool_use_system_normalization.fallback_developer_in_history = detect_developer_fallback(
+            &env,
+            "tool_use",
+            &tool_use_probe_tools,
+            &probe_tokens,
+            requires_content_arrays,
+            &tool_use_native_text_array_roles,
+            true,
+        );
+        default_system_normalization.keep_rewritten_developers_as_system();
+        tool_use_system_normalization.keep_rewritten_developers_as_system();
         let default_template_requires_reasoning_string = default_template_handles_reasoning
             && detect_reasoning_string_requirement(
                 &env,
@@ -856,20 +1011,6 @@ impl HfTokenizerConfigJsonFormatter {
                 &probe_tokens,
                 tool_use_template_handles_tool_calls_arguments_string,
             );
-        let default_native_text_array_roles = detect_native_text_array_roles(
-            &env,
-            "default",
-            &default_probe_tools,
-            &probe_tokens,
-            default_template_handles_tool_calls_arguments_string,
-        );
-        let tool_use_native_text_array_roles = detect_native_text_array_roles(
-            &env,
-            "tool_use",
-            &tool_use_probe_tools,
-            &probe_tokens,
-            tool_use_template_handles_tool_calls_arguments_string,
-        );
 
         // Detect each variant once so rendering can safely fall back to flat tools.
         let handles_native_tools = |name| {
@@ -883,6 +1024,8 @@ impl HfTokenizerConfigJsonFormatter {
         let control_markers = super::oai::ControlMarkers::from_config(&config);
 
         Ok(HfTokenizerConfigJsonFormatter {
+            default_effort_template,
+            tool_use_effort_template,
             env,
             config,
             control_markers,
@@ -1093,7 +1236,7 @@ mod tests {
     #[test]
     fn test_normalize_dict_method_calls_rewrites_items_method() {
         let template = "{% for k, v in tool.parameters.properties.items() %}{{ k }}{% endfor %}";
-        let result = normalize_jinja_syntax(template);
+        let (result, _) = normalize_jinja_syntax(template);
         assert_eq!(
             result,
             "{% for k, v in tool.parameters.properties|items %}{{ k }}{% endfor %}"
@@ -1103,14 +1246,14 @@ mod tests {
     #[test]
     fn test_normalize_dict_method_calls_rewrites_expression_items_method() {
         let template = "{{ tool.parameters.properties.items() }}";
-        let result = normalize_jinja_syntax(template);
+        let (result, _) = normalize_jinja_syntax(template);
         assert_eq!(result, "{{ tool.parameters.properties|items }}");
     }
 
     #[test]
     fn test_normalize_dict_method_calls_preserves_literal_text() {
         let template = "Do not rewrite literal .items() text.";
-        let result = normalize_jinja_syntax(template);
+        let (result, _) = normalize_jinja_syntax(template);
         assert_eq!(result, template);
     }
 
@@ -1122,13 +1265,13 @@ mod tests {
             "{{ '.items()' }}",
             "{{ \".items()\" }}",
         );
-        let result = normalize_jinja_syntax(template);
+        let (result, _) = normalize_jinja_syntax(template);
         assert_eq!(result, template);
     }
 
     #[test]
     fn test_normalize_dict_method_calls_avoids_schema_items_collision() {
-        let template = normalize_jinja_syntax(
+        let (template, _) = normalize_jinja_syntax(
             "{% for param_name, param_spec in tool.parameters.properties.items() %}{{ param_name }}={{ param_spec.type }};{% endfor %}",
         );
 
