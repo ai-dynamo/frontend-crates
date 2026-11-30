@@ -138,8 +138,7 @@ pub fn spec_from_model_dir(dir: &Path) -> Result<ProcessorSpec>;
 // The resize kernel of the HF image processor class that a host loaded:
 pub fn image_processor_resampler(name: &str) -> Option<Resampler>;
 
-// One way in for a host that holds only the model directory:
-pub fn resolve_model_dir(dir: &Path) -> Result<ResolvedModel>;  // spec + HostFacts
+pub fn resolve_model_dir(dir: &Path) -> Result<ResolvedModel>;
 ```
 
 `spec_from_model_dir` reads `preprocessor_config.json`, or the nested

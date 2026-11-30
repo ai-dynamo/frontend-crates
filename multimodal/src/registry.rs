@@ -1464,7 +1464,6 @@ fn resolve_muse_spark(config: &Value, tokenizer_json: &str) -> Result<MuseSparkS
     })
 }
 
-/// `preprocessor_config.json`, or `processor_config.json` when the first is absent.
 fn read_processor_config(dir: &std::path::Path) -> Result<String> {
     match std::fs::read_to_string(dir.join("preprocessor_config.json")) {
         Ok(json) => Ok(json),

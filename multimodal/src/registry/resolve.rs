@@ -13,14 +13,14 @@ use super::{
     ProcessorSpec, glm5_next_pixel_spec, read_optional_json, read_processor_config,
     spec_from_hf_configs, spec_from_model_dir,
 };
-use crate::Result;
 use crate::models::glm5_next::Glm5NextImageSpec;
+use crate::models::nemotron_vl::NemotronVlSizing;
+use crate::models::qwen_vl::Resampler;
+use crate::{MmError, Result};
 
-/// The result of [`resolve_model_dir`].
 #[derive(Clone, Debug)]
 #[non_exhaustive]
 pub struct ResolvedModel {
-    /// The spec for [`super::build_processor`].
     pub spec: ProcessorSpec,
     pub host: HostFacts,
 }
@@ -32,6 +32,9 @@ pub struct HostFacts {
     pub positions: PositionKind,
     pub token_ids: MediaTokenIds,
     pub resize: ResizeOwner,
+    /// False for a spec that only counts tokens and lays out the prompt:
+    /// its processor makes no pixel tensors.
+    pub pixels: bool,
     /// The `config.json` keys that the spec and these facts come from. A host
     /// that changes one of them after it loads the model cannot use the spec.
     pub config_keys: &'static [&'static str],
@@ -53,11 +56,13 @@ pub enum PositionKind {
 pub struct MediaTokenIds {
     /// The id at each image feature position.
     pub image: i32,
-    /// The id at each video feature position, when the model declares one.
+    /// The id at each video feature position, when the processor takes video.
     /// A family that expands a video into image tokens gives `image`.
     pub video: Option<i32>,
-    /// The ids that open and close each image span, when the family has them.
+    /// The id right before each image's feature tokens, when the checkpoint
+    /// files name one.
     pub image_start: Option<i32>,
+    /// The id right after them, under the same condition.
     pub image_end: Option<i32>,
 }
 
@@ -67,10 +72,23 @@ pub struct MediaTokenIds {
 pub enum ResizeOwner {
     /// The HF image processor class. The spec has the kernel that the
     /// resolver picks from the checkpoint files; a host that loads another
-    /// class of the family sets that class's kernel.
+    /// class calls [`ResolvedModel::set_resampler`].
     ImageProcessor,
-    /// The family's own code, whatever image processor class the host loads.
+    /// The family's own code, whatever class the host loads. A spec without
+    /// pixels has no kernel.
     Family,
+}
+
+impl ResolvedModel {
+    /// Sets the kernel of the image processor class that the host loaded.
+    /// `Err` when the resize belongs to [`ResizeOwner::Family`].
+    pub fn set_resampler(&mut self, resample: Resampler) -> Result<()> {
+        let kernel = resampler(&mut self.spec).ok_or_else(|| {
+            MmError::unsupported("the family's own code selects the resize kernel")
+        })?;
+        *kernel = resample;
+        Ok(())
+    }
 }
 
 /// Model types whose processor is code, not a processor file. A directory of
@@ -78,10 +96,11 @@ pub enum ResizeOwner {
 const CONFIG_ONLY_MODEL_TYPES: &[&str] = &["deepseek_v4", "deepseek_v41"];
 
 /// The spec of [`spec_from_model_dir`] and the [`HostFacts`] of its family,
-/// from one call. Two families differ from that function: a `glm5_next`
-/// directory gives the pixel spec of [`glm5_next_pixel_spec`], which an engine
-/// needs, and a DeepSeek-V4 or V4.1 directory without a processor file
-/// resolves from `config.json`.
+/// from one call. It succeeds wherever that function does, and differs from it
+/// in two places. A `glm5_next` directory gives the pixel spec of
+/// [`glm5_next_pixel_spec`] when its files allow one. A DeepSeek-V4 or V4.1
+/// directory without a processor file resolves from `config.json`.
+/// A Kimi-K3 spec still needs `size_tokens` from the host's tokenizer.
 pub fn resolve_model_dir(dir: &Path) -> Result<ResolvedModel> {
     let config = read_optional_json(dir, "config.json")?.unwrap_or(Value::Null);
     let config_only = (config["model_type"].as_str())
@@ -93,60 +112,92 @@ pub fn resolve_model_dir(dir: &Path) -> Result<ResolvedModel> {
     } else {
         spec_from_model_dir(dir)?
     };
-    let spec = match spec {
-        ProcessorSpec::Glm5Next(_) => ProcessorSpec::Glm5NextImage(glm5_next_pixel_spec(
-            &config.to_string(),
-            &read_processor_config(dir)?,
-        )?),
+    let mut spec = match spec {
+        ProcessorSpec::Glm5Next(planner) => {
+            glm5_next_pixel_spec(&config.to_string(), &read_processor_config(dir)?).map_or(
+                ProcessorSpec::Glm5Next(planner),
+                ProcessorSpec::Glm5NextImage,
+            )
+        }
         spec => spec,
     };
-    let host = host_facts(&spec, &config)?;
+    let resize = match resampler(&mut spec) {
+        Some(_) => ResizeOwner::ImageProcessor,
+        None => ResizeOwner::Family,
+    };
+    let host = host_facts(&spec, &config, resize)?;
     Ok(ResolvedModel { spec, host })
 }
 
+/// The kernel of a spec whose HF image processor class selects it.
+fn resampler(spec: &mut ProcessorSpec) -> Option<&mut Resampler> {
+    match spec {
+        ProcessorSpec::QwenVl(spec) => Some(&mut spec.resample),
+        ProcessorSpec::Glm5NextImage(spec) => Some(&mut spec.resample),
+        ProcessorSpec::Pixtral(spec) => Some(&mut spec.resample),
+        ProcessorSpec::Glm5Next(_)
+        | ProcessorSpec::KimiK3(_)
+        | ProcessorSpec::NemotronVl(_)
+        | ProcessorSpec::DeepseekV41(_)
+        | ProcessorSpec::MuseSpark(_) => None,
+        #[cfg(feature = "audio")]
+        ProcessorSpec::Qwen3Asr(_) => None,
+    }
+}
+
 /// One arm per family. A new [`ProcessorSpec`] variant does not compile until
-/// it declares its facts here.
-fn host_facts(spec: &ProcessorSpec, config: &Value) -> Result<HostFacts> {
+/// it declares its facts here and in [`resampler`].
+fn host_facts(spec: &ProcessorSpec, config: &Value, resize: ResizeOwner) -> Result<HostFacts> {
     use PositionKind::{MRope, Rope1D};
-    use ResizeOwner::{Family, ImageProcessor};
-    let id = |key: &str| (config[key].as_i64()).and_then(|id| i32::try_from(id).ok());
+    let id = |key: &str| match &config[key] {
+        Value::Null => Ok(None),
+        value => (value.as_i64())
+            .and_then(|id| i32::try_from(id).ok())
+            .filter(|id| *id >= 0)
+            .map(Some)
+            .ok_or_else(|| {
+                MmError::invalid_input(format!("config.json {key} must be a nonnegative i32"))
+            }),
+    };
     let ids = |image: i32| MediaTokenIds {
         image,
         video: None,
         image_start: None,
         image_end: None,
     };
-    let (positions, resize, config_keys, token_ids) = match spec {
+    let (positions, pixels, config_keys, token_ids) = match spec {
         ProcessorSpec::QwenVl(spec) => (
             MRope,
-            ImageProcessor,
+            true,
             QWEN_VL_KEYS,
             MediaTokenIds {
-                video: id("video_token_id"),
-                image_start: id("vision_start_token_id"),
-                image_end: id("vision_end_token_id"),
+                video: spec.video.as_ref().map(|video| video.video_token_id),
+                image_start: id("vision_start_token_id")?,
+                image_end: id("vision_end_token_id")?,
                 ..ids(spec.image_token_id)
             },
         ),
-        ProcessorSpec::Glm5Next(planner)
-        | ProcessorSpec::Glm5NextImage(Glm5NextImageSpec { planner, .. }) => (
+        ProcessorSpec::Glm5Next(planner) => {
+            (Rope1D, false, GLM5_NEXT_KEYS, ids(planner.image_token_id))
+        }
+        ProcessorSpec::Glm5NextImage(Glm5NextImageSpec { planner, .. }) => (
             MRope,
-            ImageProcessor,
+            true,
             GLM5_NEXT_KEYS,
             MediaTokenIds {
-                video: Some(planner.image_token_id),
-                image_start: id("image_start_token_id"),
-                image_end: id("image_end_token_id"),
+                video: planner.video.as_ref().map(|_| planner.image_token_id),
+                image_start: id("image_start_token_id")?,
+                image_end: id("image_end_token_id")?,
                 ..ids(planner.image_token_id)
             },
         ),
-        ProcessorSpec::KimiK3(spec) => (Rope1D, Family, KIMI_K3_KEYS, ids(spec.image_token_id)),
+        ProcessorSpec::KimiK3(spec) => (Rope1D, true, KIMI_K3_KEYS, ids(spec.image_token_id)),
         ProcessorSpec::NemotronVl(spec) => (
             Rope1D,
-            Family,
+            matches!(spec.sizing, NemotronVlSizing::Sglang),
             NEMOTRON_VL_KEYS,
             MediaTokenIds {
-                video: Some(spec.image_token_id),
+                video: spec.video.as_ref().map(|_| spec.image_token_id),
                 image_start: Some(spec.image_start_token_id),
                 image_end: Some(spec.image_end_token_id),
                 ..ids(spec.image_token_id)
@@ -154,16 +205,19 @@ fn host_facts(spec: &ProcessorSpec, config: &Value) -> Result<HostFacts> {
         ),
         ProcessorSpec::Pixtral(spec) => (
             Rope1D,
-            ImageProcessor,
+            true,
             PIXTRAL_KEYS,
-            ids(spec.image_token_id),
+            MediaTokenIds {
+                image_end: Some(spec.image_end_token_id),
+                ..ids(spec.image_token_id)
+            },
         ),
         ProcessorSpec::DeepseekV41(spec) => {
-            (Rope1D, Family, DEEPSEEK_V41_KEYS, ids(spec.image_token_id))
+            (Rope1D, true, DEEPSEEK_V41_KEYS, ids(spec.image_token_id))
         }
         ProcessorSpec::MuseSpark(spec) => (
             Rope1D,
-            Family,
+            true,
             MUSE_SPARK_KEYS,
             MediaTokenIds {
                 image_start: Some(spec.image_start_token_id),
@@ -173,7 +227,7 @@ fn host_facts(spec: &ProcessorSpec, config: &Value) -> Result<HostFacts> {
         ),
         #[cfg(feature = "audio")]
         ProcessorSpec::Qwen3Asr(_) => {
-            return Err(crate::MmError::unsupported(
+            return Err(MmError::unsupported(
                 "qwen3_asr does not resolve from a model directory",
             ));
         }
@@ -182,6 +236,7 @@ fn host_facts(spec: &ProcessorSpec, config: &Value) -> Result<HostFacts> {
         positions,
         token_ids,
         resize,
+        pixels,
         config_keys,
     })
 }
