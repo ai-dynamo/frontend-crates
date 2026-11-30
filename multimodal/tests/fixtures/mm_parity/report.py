@@ -7,7 +7,7 @@
 
 Each difference from the baseline needs one sentence in notes/, and each
 sentence needs a difference. `--check` writes nothing and exits 1 when a page
-differs.
+differs. It needs Python 3.11 or later, for `tomllib`.
 """
 
 import argparse

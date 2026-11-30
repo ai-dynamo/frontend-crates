@@ -191,10 +191,11 @@ reason names the checkpoint `<model_dir>` and holds no object address
 ## The report
 
 `report.py` writes `PARITY.md` and one page per table in `parity/`. It runs
-no framework. The index has one row per model: the number of known gaps of the
-crate, and the fields where each column, the crate included, differs from HF. A
-model page gives the counts, one row per difference with its sentence, the
-crate's known gaps, and the case-by-case table.
+no framework, and it needs Python 3.11 or later (`tomllib`). The index has one
+row per model: the number of known gaps of the crate, and the fields where each
+column, the crate included, differs from HF. A model page gives the counts, one
+row per difference with its sentence, the crate's known gaps, and the
+case-by-case table.
 
 The sentences are in `notes/<model>.toml`, one file per table. People write
 them; no script does. A file has one section per column, the crate included,
