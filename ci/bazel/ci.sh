@@ -58,6 +58,7 @@ run_tests() {
             --keep_going 2>&1 | tee "$log" || status=$?
     if ! git diff --quiet -- MODULE.bazel.lock; then
         local warning="WARNING: committed MODULE.bazel.lock is stale; regenerate it with bazelisk build //... --lockfile_mode=update, then commit the updated lockfile."
+        echo "::warning file=MODULE.bazel.lock::MODULE.bazel.lock is stale; run bazelisk build //... --lockfile_mode=update and commit it"
         printf '%s\n' "$warning" | tee -a "$log"
         printf '%s\n' "$warning" >> "$GITHUB_STEP_SUMMARY"
     fi
