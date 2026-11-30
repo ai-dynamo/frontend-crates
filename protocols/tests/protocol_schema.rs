@@ -153,14 +153,26 @@ fn chat_input_schema_accepts_allowed_tools_with_supported_modes_and_function_ref
             mode != "none"
         );
     }
-    let input = json!({
-        "model":"test","messages":[],
-        "tool_choice":{"type":"allowed_tools","allowed_tools":{
-            "mode":"auto","tools":[{"type":"custom","custom":{"name":"run_python"}}]
-        }}
-    });
-    assert!(!schema.is_valid(&input));
-    assert!(serde_json::from_value::<CreateChatCompletionInput>(input).is_err());
+    for (selection, valid) in [
+        (json!({"mode":"auto","tools":[]}), true),
+        (json!({"tools":[]}), false),
+        (json!({"mode":"auto"}), false),
+        (
+            json!({"mode":"auto","tools":[{"type":"custom","custom":{"name":"run_python"}}]}),
+            false,
+        ),
+        (json!({"mode":"auto","tools":[{"type":"other"}]}), false),
+    ] {
+        let input = json!({
+            "model":"test","messages":[],
+            "tool_choice":{"type":"allowed_tools","allowed_tools":selection}
+        });
+        assert_eq!(schema.is_valid(&input), valid, "{input}");
+        assert_eq!(
+            serde_json::from_value::<CreateChatCompletionInput>(input).is_ok(),
+            valid
+        );
+    }
 }
 
 #[test]

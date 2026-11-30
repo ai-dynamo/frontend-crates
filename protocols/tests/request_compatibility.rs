@@ -64,7 +64,48 @@ fn chat_input_preserves_standard_choices_when_converted_to_a_request() {
             serde_json::to_value(&input).unwrap(),
             serde_json::to_value(&standard).unwrap(),
         );
+        let constructed = CreateChatCompletionInput::from(standard.clone());
+        assert_eq!(
+            serde_json::to_string(&constructed).unwrap(),
+            serde_json::to_string(&input).unwrap()
+        );
+        assert_eq!(constructed.into_parts(), (standard.clone(), None));
         assert_eq!(input.into_parts(), (standard, None));
+    }
+}
+
+#[test]
+fn chat_input_reports_invalid_allowed_tools_fields() {
+    for (choice, expected) in [
+        (
+            json!({"type":"allowed_tools"}),
+            "missing field `allowed_tools`",
+        ),
+        (
+            json!({"type":"allowed_tools","allowed_tools":{"tools":[]}}),
+            "missing field `mode`",
+        ),
+        (
+            json!({"type":"allowed_tools","allowed_tools":{"mode":"auto"}}),
+            "missing field `tools`",
+        ),
+        (
+            json!({"type":"allowed_tools","allowed_tools":{"mode":"none","tools":[]}}),
+            "expected `auto` or `required`",
+        ),
+        (
+            json!({"type":"allowed_tools","allowed_tools":{"mode":"auto","tools":[{"type":"custom"}]}}),
+            "unknown variant `custom`, expected `function`",
+        ),
+        (
+            json!({"type":"allowed_tools","allowed_tools":{"mode":"auto","tools":[{"type":"other"}]}}),
+            "unknown variant `other`, expected `function`",
+        ),
+        (json!({"type":"other"}), "unknown variant `other`"),
+    ] {
+        let payload = json!({"model":"test","messages":[],"tool_choice":choice});
+        let error = serde_json::from_value::<CreateChatCompletionInput>(payload).unwrap_err();
+        assert!(error.to_string().contains(expected), "{choice}: {error}");
     }
 }
 
