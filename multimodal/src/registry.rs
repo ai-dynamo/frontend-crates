@@ -33,7 +33,8 @@ pub enum ProcessorSpec {
     QwenVl(QwenVlSpec),
     #[cfg(feature = "audio")]
     Qwen3Asr(Qwen3AsrSpec),
-    /// Metadata-only image accounting and layout; pixel processing is unsupported.
+    /// DeepSeek-V4.1 images: metadata-only accounting and layout, and the
+    /// pixel path of SGLang's processor.
     DeepseekV41(DeepseekV41Spec),
     /// Metadata-only GLM-5.3-Flash image accounting and layout; pixel
     /// processing and video layout are unsupported.
@@ -170,13 +171,13 @@ fn resolve_deepseek_v41(config: &Value, pre: &Value) -> Result<DeepseekV41Spec> 
     let knobs = pre
         .as_object()
         .ok_or_else(|| MmError::invalid_input("preprocessor_config.json is not an object"))?;
-    // This planner mirrors the checkpoint-config-driven SGLang processor, not
+    // This family mirrors the checkpoint-config-driven SGLang processor, not
     // a pixel pipeline selected by preprocessor_config.json. Refuse overrides
     // rather than silently applying unrelated resize/crop arithmetic.
     for (name, value) in knobs {
         if name != "processor_class" && !value.is_null() {
             return Err(MmError::unsupported(format!(
-                "deepseek_v41 metadata planner cannot honor preprocessor knob {name}"
+                "deepseek_v41 cannot honor preprocessor knob {name}"
             )));
         }
     }

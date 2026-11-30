@@ -2,8 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use dynamo_multimodal::MmError;
-use dynamo_multimodal::models::deepseek_v41::{DeepseekV41Processor, DeepseekV41Spec};
-use dynamo_multimodal::processor::{DecodedMedia, MediaMetadata};
+use dynamo_multimodal::models::deepseek_v41::{
+    DeepseekV41GeometrySpec, DeepseekV41Processor, DeepseekV41Spec,
+};
+use dynamo_multimodal::processor::{DecodedMedia, MediaMetadata, MmFamilyProcessor, TensorData};
 use dynamo_multimodal::registry::{
     ProcessorSpec, build_processor, processor_from_spec, spec_from_hf_configs,
 };
@@ -82,7 +84,50 @@ fn layouts_include_boundaries_and_keep_adjacent_items_distinct() {
 }
 
 #[test]
-fn serialized_spec_keeps_pixel_execution_and_other_modalities_unsupported() {
+fn pixel_items_carry_the_grid_as_scalar_kwargs() {
+    let processor = build_processor(ProcessorSpec::DeepseekV41(spec(&config()))).unwrap();
+    let image = DecodedMedia::Image {
+        rgb: vec![200; 84 * 126 * 3],
+        height: 126,
+        width: 84,
+    };
+    let item = processor.process_item(&image).unwrap();
+    assert_eq!(item.feature.shape, [54, 3, 14, 14]);
+    assert_eq!(item.feature_token_count, 11);
+    for ((name, tensor), expected) in item.aux.iter().zip([("n_vit_h", 9), ("n_vit_w", 6)]) {
+        assert_eq!(name, expected.0);
+        assert!(tensor.shape.is_empty(), "the model reads {name} as an int");
+        assert!(matches!(&tensor.data, TensorData::I64(v) if v[..] == [expected.1]));
+    }
+}
+
+#[test]
+fn refuses_a_spec_whose_canvas_no_buffer_holds() {
+    let processor = DeepseekV41Processor::new(DeepseekV41Spec {
+        image_token_id: 100,
+        geometry: DeepseekV41GeometrySpec {
+            vision_patch_size: 1 << 31,
+            vision_downsample_ratio: 1,
+            vision_min_pixels: 0,
+            vision_max_n_token: 4,
+            vision_max_wh_ratio: None,
+        },
+    })
+    .unwrap();
+    // A 2^31-square canvas for a 1x1 image: refused before the resize allocates it.
+    let image = DecodedMedia::Image {
+        rgb: vec![0; 3],
+        height: 1,
+        width: 1,
+    };
+    assert!(matches!(
+        processor.process_item(&image),
+        Err(MmError::LimitExceeded { .. })
+    ));
+}
+
+#[test]
+fn serialized_spec_refuses_bad_buffers_and_other_modalities() {
     let mut json = config();
     json["family"] = "deepseek_v41".into();
     let processor = processor_from_spec(&json.to_string()).unwrap();
@@ -93,10 +138,46 @@ fn serialized_spec_keeps_pixel_execution_and_other_modalities_unsupported() {
     };
     assert!(matches!(
         processor.process_item(&image),
-        Err(MmError::Unsupported { .. })
+        Err(MmError::InvalidInput { .. })
     ));
     assert!(matches!(
         processor.layout(&[100], &[]),
+        Err(MmError::InvalidInput { .. })
+    ));
+    // The checkpoint's `load_image` raises Pillow's "height and width must be
+    // > 0" for both: the padded resize rounds the short side to 0.
+    for (width, height) in [(100_000, 1), (1, 100_000)] {
+        let image = DecodedMedia::Image {
+            rgb: vec![0; width * height * 3],
+            height,
+            width,
+        };
+        assert!(matches!(
+            processor.process_item(&image),
+            Err(MmError::InvalidInput { .. })
+        ));
+        let media = MediaMetadata::Image {
+            width: width as u32,
+            height: height as u32,
+        };
+        assert!(matches!(
+            processor.num_media_tokens(&media),
+            Err(MmError::InvalidInput { .. })
+        ));
+        assert!(matches!(
+            processor.layout_from_metadata(&[100], &[media]),
+            Err(MmError::InvalidInput { .. })
+        ));
+    }
+    let video = DecodedMedia::Video {
+        rgb: vec![0; 3],
+        height: 1,
+        width: 1,
+        frame_indices: vec![0],
+        fps: 1.0,
+    };
+    assert!(matches!(
+        processor.process_item(&video),
         Err(MmError::Unsupported { .. })
     ));
     let audio = MediaMetadata::Audio {
