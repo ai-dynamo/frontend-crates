@@ -41,11 +41,6 @@ const END_OF_MSG_TOKEN: &str = "<|end_of_msg|>";
 /// `image_prompts` is the model author's hook for exactly this choice, and
 /// `<|kimi_image_placeholder|>` is only its `None` fallback.
 const MEDIA_PAD: &str = "<|media_pad|>";
-/// Kimi K3.1 image placeholder expected by TRT-LLM OpenEngine
-/// (`KIMI_K31_PLACEHOLDER_METADATA`) and HF `KimiK3Processor.update_raw_text`.
-/// Emitted as a standalone segment per image so segmented tokenizers encode
-/// each placeholder without BPE merging across neighbouring text.
-const K31_IMAGE_PLACEHOLDER: &str = "<|kimi_image_placeholder|>";
 const VALID_THINKING_EFFORTS: &[&str] = &["low", "medium", "high", "max"];
 
 #[derive(Debug, Clone, Copy)]
@@ -58,7 +53,6 @@ enum KimiVersion {
 pub struct KimiK3Formatter {
     exclude_tools_when_tool_choice_none: bool,
     version: KimiVersion,
-    image_placeholder: &'static str,
 }
 
 impl KimiK3Formatter {
@@ -66,25 +60,15 @@ impl KimiK3Formatter {
         Self {
             exclude_tools_when_tool_choice_none,
             version: KimiVersion::K3,
-            image_placeholder: MEDIA_PAD,
         }
     }
 
-    /// K3.1 shares the K3 encoding and thinking-effort values, and emits
-    /// `<|kimi_image_placeholder|>` per image for TRT-LLM OpenEngine parity.
+    /// K3.1 shares the K3 encoding and thinking-effort values.
     pub fn new_k31(exclude_tools_when_tool_choice_none: bool) -> Self {
         Self {
             version: KimiVersion::K31,
-            image_placeholder: K31_IMAGE_PLACEHOLDER,
             ..Self::new(exclude_tools_when_tool_choice_none)
         }
-    }
-
-    /// Override image placeholder to `<|kimi_image_placeholder|>` for K3.1
-    /// deployments whose legacy worker metadata still advertises `model_type="kimi_k3"`.
-    pub(crate) fn with_k31_image_placeholder(mut self) -> Self {
-        self.image_placeholder = K31_IMAGE_PLACEHOLDER;
-        self
     }
 
     fn build_prompt(&self, req: &dyn OAIChatLikeRequest) -> Result<RenderedPrompt> {
@@ -155,7 +139,6 @@ impl KimiK3Formatter {
             req.should_add_generation_prompt(),
             thinking,
             thinking_effort,
-            self.image_placeholder,
         )
     }
 }
@@ -490,7 +473,6 @@ fn value_as_body_text(value: &Value) -> Result<String> {
 fn render_content_segments(
     segments: &mut Vec<RenderedSegment>,
     content: Option<&Value>,
-    image_placeholder: &str,
 ) -> Result<()> {
     let Some(content) = content else {
         return Ok(());
@@ -501,7 +483,7 @@ fn render_content_segments(
         Value::Array(parts) => {
             for part in parts {
                 match part.get("type").and_then(Value::as_str) {
-                    Some("image" | "image_url") => control(segments, image_placeholder),
+                    Some("image" | "image_url") => control(segments, MEDIA_PAD),
                     _ => {
                         if let Some(part_text) = part.get("text") {
                             text(segments, value_as_body_text(part_text)?);
@@ -519,7 +501,6 @@ fn render_role_message(
     segments: &mut Vec<RenderedSegment>,
     message: &Value,
     role: &str,
-    image_placeholder: &str,
 ) -> Result<()> {
     let mut attrs = vec![("role".to_string(), role.to_string())];
     if let Some(name) = message
@@ -530,7 +511,7 @@ fn render_role_message(
         attrs.push(("name".to_string(), name.to_string()));
     }
     open_tag(segments, "message", attrs);
-    render_content_segments(segments, message.get("content"), image_placeholder)?;
+    render_content_segments(segments, message.get("content"))?;
     close_tag(segments, "message");
     end_of_msg(segments);
     Ok(())
@@ -703,7 +684,6 @@ fn render_partial_assistant_segments(
     segments: &mut Vec<RenderedSegment>,
     message: &Value,
     thinking: bool,
-    image_placeholder: &str,
 ) -> Result<()> {
     if message
         .get("tool_calls")
@@ -717,7 +697,7 @@ fn render_partial_assistant_segments(
     open_tag(segments, "message", assistant_message_attrs(message));
     render_think_channel(segments, message, thinking)?;
     open_tag(segments, "response", []);
-    render_content_segments(segments, message.get("content"), image_placeholder)?;
+    render_content_segments(segments, message.get("content"))?;
     Ok(())
 }
 
@@ -725,12 +705,11 @@ fn render_assistant_segments(
     segments: &mut Vec<RenderedSegment>,
     message: &Value,
     thinking: bool,
-    image_placeholder: &str,
 ) -> Result<()> {
     render_think_channel(segments, message, thinking)?;
 
     open_tag(segments, "response", []);
-    render_content_segments(segments, message.get("content"), image_placeholder)?;
+    render_content_segments(segments, message.get("content"))?;
     close_tag(segments, "response");
 
     let Some(tool_calls) = message.get("tool_calls").and_then(Value::as_array) else {
@@ -873,7 +852,6 @@ fn build_chat_segments(
     add_generation_prompt: bool,
     thinking: bool,
     thinking_effort: Option<&str>,
-    image_placeholder: &str,
 ) -> Result<RenderedPrompt> {
     let mut segments = Vec::new();
     let mut pending_segments = 0usize;
@@ -960,7 +938,7 @@ fn build_chat_segments(
                         .get("content")
                         .is_some_and(|content| !content.is_null())
                 {
-                    render_role_message(&mut segments, message, "system", image_placeholder)?;
+                    render_role_message(&mut segments, message, "system")?;
                 }
             }
             "system" | "developer"
@@ -975,13 +953,13 @@ fn build_chat_segments(
             }
             "user" | "system" | "developer" => {
                 let rendered_role = if role == "developer" { "system" } else { role };
-                render_role_message(&mut segments, message, rendered_role, image_placeholder)?;
+                render_role_message(&mut segments, message, rendered_role)?;
             }
             "assistant" => {
                 previous_tool_calls = message.get("tool_calls");
                 tool_index = 0;
                 open_tag(&mut segments, "message", assistant_message_attrs(message));
-                render_assistant_segments(&mut segments, message, thinking, image_placeholder)?;
+                render_assistant_segments(&mut segments, message, thinking)?;
                 close_tag(&mut segments, "message");
                 end_of_msg(&mut segments);
             }
@@ -1010,7 +988,7 @@ fn build_chat_segments(
                         ("index".to_string(), tool_index.to_string()),
                     ],
                 );
-                render_content_segments(&mut segments, message.get("content"), image_placeholder)?;
+                render_content_segments(&mut segments, message.get("content"))?;
                 close_tag(&mut segments, "message");
                 end_of_msg(&mut segments);
             }
@@ -1082,7 +1060,7 @@ fn build_chat_segments(
     // the model continues from its prefix, so the generic prompt is skipped
     // regardless of `add_generation_prompt`.
     let generation_state = if let Some(partial) = partial_tail {
-        render_partial_assistant_segments(&mut segments, partial, thinking, image_placeholder)?;
+        render_partial_assistant_segments(&mut segments, partial, thinking)?;
         GenerationState::Response
     } else if add_generation_prompt {
         open_tag(
@@ -1217,75 +1195,6 @@ mod tests {
             !segments
                 .iter()
                 .any(|segment| segment.text.contains("kimi_image_placeholder")),
-        );
-    }
-
-    #[test]
-    fn k31_renders_one_kimi_image_placeholder_per_image() {
-        let segments = image_segments(&KimiK3Formatter::new_k31(true), &image_request());
-
-        let matches: Vec<_> = segments
-            .iter()
-            .filter(|segment| segment.text == K31_IMAGE_PLACEHOLDER)
-            .collect();
-        assert_eq!(matches.len(), 1, "exactly one K3.1 placeholder per image");
-        assert!(matches[0].allow_special);
-        assert!(
-            !segments.iter().any(|segment| segment.text == MEDIA_PAD),
-            "K3.1 should emit <|kimi_image_placeholder|> instead of <|media_pad|>",
-        );
-    }
-
-    #[test]
-    fn k31_display_name_with_legacy_kimi_k3_model_type_emits_k31_image_placeholder() {
-        let crate::PromptFormatter::OAI(formatter) = crate::template::kimi_k3_formatter_for(
-            &Some("kimi_k3".to_string()),
-            "moonshotai/kimi-k3.1-pro",
-            true,
-        )
-        .unwrap();
-        let prompt = formatter.render_prompt(&image_request()).unwrap();
-        let segments = prompt.segments().expect("K3 renders segmented prompts");
-        assert_eq!(
-            segments
-                .iter()
-                .filter(|segment| segment.text == K31_IMAGE_PLACEHOLDER && segment.allow_special)
-                .count(),
-            1
-        );
-        assert!(!segments.iter().any(|segment| segment.text == MEDIA_PAD));
-    }
-
-    #[test]
-    fn k31_consecutive_images_stay_separate_segments() {
-        let mut request = Request::new(json!([{
-            "role": "user",
-            "content": [
-                {"type": "text", "text": "Order:"},
-                {"type": "image_url", "image_url": {"url": "http://example.com/1.png"}},
-                {"type": "image_url", "image_url": {"url": "http://example.com/2.png"}},
-                {"type": "image_url", "image_url": {"url": "http://example.com/3.png"}},
-                {"type": "image_url", "image_url": {"url": "http://example.com/4.png"}},
-                {"type": "image_url", "image_url": {"url": "http://example.com/5.png"}}
-            ]
-        }]));
-        request
-            .args
-            .insert("thinking".to_string(), Value::Bool(false));
-
-        let segments = image_segments(&KimiK3Formatter::new_k31(true), &request);
-
-        assert_eq!(
-            segments
-                .iter()
-                .filter(|segment| segment.text == K31_IMAGE_PLACEHOLDER && segment.allow_special)
-                .count(),
-            5
-        );
-        assert!(
-            segments
-                .iter()
-                .any(|segment| segment.text == "Order:" && !segment.allow_special)
         );
     }
 
