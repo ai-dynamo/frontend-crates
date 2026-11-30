@@ -28,10 +28,6 @@ NATIVE_MODE = (
     "resize; Pillow resizes it in its native mode"
 )
 CRATE = {
-    "gray16_40x30.png": {
-        "rust_error": "InvalidInput",
-        "known_gap": "Dynamo rejects 16-bit samples, which PIL's convert('RGB') clips",
-    },
     "truncated_96x80.png": {"rust_error": "InvalidInput"},
     "odd side limit": {"rust_error": "InvalidInput"},
     "two placeholders one image": {"rust_error": "InvalidInput"},

@@ -27,10 +27,6 @@ ID_MAP = {}
 FIELDS = ("offsets", "n_vit_h", "n_vit_w", "feature_shapes", "feature_dtypes", "feature_sha256")
 FIELDS += ("mrope_sha256", "mrope_delta")
 CRATE = {
-    "gray16_40x30.png": {
-        "rust_error": "InvalidInput",
-        "known_gap": "Dynamo rejects 16-bit samples, which PIL's convert('RGB') clips",
-    },
     "truncated_96x80.png": {"rust_error": "InvalidInput"},
     "two placeholders one image": {"rust_error": "InvalidInput"},
 }

@@ -57,7 +57,7 @@ A cell is one of:
 - `{"rgb_sha256" | "rgba_sha256", "width", "height"}`: Pillow's output. The
   crate must give the same pixels, channels and size. A `decode_native` cell
   also holds `mode`, the mode of `Image.open`. The crate's `exact_resize` must
-  be false for `P`, `1`, `CMYK` and an `L` with a `transparency` entry, else true.
+  be false for `P`, `1`, `I;16`, `CMYK` and an `L` with a `transparency` entry, else true.
 - `{"rejected": "<MmError kind>", "pillow_error"}`: both sides refuse. The
   crate must refuse with this kind.
 - `{"rejected": "<MmError kind>", "known_gap"}`: Pillow decodes and the crate
