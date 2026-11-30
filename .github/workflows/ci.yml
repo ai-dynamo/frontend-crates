@@ -226,7 +226,7 @@ jobs:
     if: ${{ needs.prepare.outputs.conformance != 'false' }}
     runs-on: ubuntu-24.04
     # Temporary: raised from 20 until the upcoming build speedups land.
-    timeout-minutes: 30
+    timeout-minutes: 45
     permissions:
       contents: read
       actions: read
@@ -275,7 +275,7 @@ jobs:
       contents: read
       actions: read
     # Temporary: raised from 20 until the upcoming build speedups land.
-    timeout-minutes: 30
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
