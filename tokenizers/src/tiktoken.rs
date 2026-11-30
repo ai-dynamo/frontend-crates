@@ -143,8 +143,10 @@ const MAX_ENCODE_CHARS: usize = 400_000;
 const MAX_RUN_CHARS: usize = 25_000;
 
 /// Python's `str.isspace`: Unicode `White_Space` plus the ASCII information separators
-/// U+001C..U+001F, which Rust's [`char::is_whitespace`] does not include.
-fn is_python_space(c: char) -> bool {
+/// U+001C..U+001F, which Rust's [`char::is_whitespace`] does not include. It contains
+/// `char::is_whitespace` (the regex `\s`), so a character that is not a Python space is not
+/// `\s` either.
+pub(crate) fn is_python_space(c: char) -> bool {
     c.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&c)
 }
 

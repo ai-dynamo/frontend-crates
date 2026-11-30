@@ -46,6 +46,8 @@
 //! check the result against a full encode on random text built from the classes above and
 //! on synthetic growing-message prompts with the real Kimi K3.1 tokenizer.
 
+use crate::tiktoken::is_python_space;
+
 /// Bytes after a chunk's start at which the search for its end begins.
 pub(crate) const CHUNK_TARGET_BYTES: usize = 8 * 1024;
 
@@ -77,12 +79,6 @@ impl OrdinaryChunking {
             OrdinaryChunking::KimiReference => [1, (CHUNK_TARGET_BYTES >> 10) as u8],
         }
     }
-}
-
-/// Python's `str.isspace`: Unicode `White_Space` plus U+001C..U+001F. It contains Rust's
-/// [`char::is_whitespace`] (the regex `\s`), so "not this" is also "not `\s`".
-fn is_python_space(c: char) -> bool {
-    c.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&c)
 }
 
 /// Position of the reference cut scanner (`for_each_reference_piece` in `tiktoken.rs`)
@@ -211,7 +207,6 @@ mod tests {
 
     #[test]
     fn cut_state_resumes_across_chunks() {
-        // Scanning in two parts with the state carried over cuts where one scan does.
         let text = "a".repeat(30_000) + &" ".repeat(26_000) + &"b c".repeat(140_000);
         let cuts = |parts: &[&str]| -> Vec<usize> {
             let mut state = ReferenceCutState::default();
@@ -265,7 +260,6 @@ mod tests {
             let end = next_chunk_end(&text, from);
             assert!(end > from);
             if end < text.len() {
-                // A longer text has the same end; a text cut just after it, too.
                 assert_eq!(next_chunk_end(&text[..end + 1], from), end);
                 assert_eq!(next_chunk_end(&(text.clone() + "tail"), from), end);
             }

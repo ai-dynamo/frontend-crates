@@ -1407,7 +1407,6 @@ mod tests {
                 assert_eq!(actual.token_ids(), expected.token_ids());
             }
         }
-        // Whole-segment entries only: one per distinct segment.
         assert_eq!(cached.cache_stats().entries, 2);
     }
 
