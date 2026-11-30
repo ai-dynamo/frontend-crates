@@ -54,8 +54,11 @@ fn the_checkpoint_resolves_to_what_sglang_runs() {
     )
     .unwrap();
     let spec = spec_from_model_dir(&dir).map(inkling);
+    std::fs::remove_file(dir.join("processor_config.json")).unwrap();
+    let config_only = spec_from_model_dir(&dir).map(inkling);
     std::fs::remove_dir_all(&dir).unwrap();
     assert_eq!(spec.unwrap(), table_spec());
+    assert_eq!(config_only.unwrap(), table_spec());
 }
 
 /// SGLang's defaults: `InklingVisionConfig`'s patch size of 16, and the

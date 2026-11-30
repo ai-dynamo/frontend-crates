@@ -808,6 +808,11 @@ pub fn spec_from_model_dir(dir: &std::path::Path) -> Result<ProcessorSpec> {
     if let Some(config) = (parsed.as_ref()).filter(|config| config["model_type"] == "muse_spark") {
         return resolve_muse_spark(config, &read("tokenizer.json")?).map(ProcessorSpec::MuseSpark);
     }
+    if let Some(config) =
+        (parsed.as_ref()).filter(|config| config["model_type"] == "inkling_mm_model")
+    {
+        return resolve_inkling(config).map(ProcessorSpec::Inkling);
+    }
     let config = read("config.json")?;
     let pre = match std::fs::read_to_string(dir.join("preprocessor_config.json")) {
         Ok(json) => json,
