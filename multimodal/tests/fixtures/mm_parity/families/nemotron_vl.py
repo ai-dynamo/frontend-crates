@@ -20,7 +20,7 @@ import transformers
 from PIL import Image
 from transformers.image_utils import load_image
 
-from frameworks import sha256, spans
+from frameworks import pillow_jpeg_decoder, sha256, spans
 from frameworks import sglang as sglang_framework
 
 FILE = "nemotron-3.5-super-vl.json"
@@ -250,13 +250,21 @@ def run_sglang(request, args):
             cases[case["name"]] = {"rejects": f"{type(error).__name__}: {error}"}
             continue
         cases[case["name"]] = {"output": paths[context_length].record(output)}
+    decoder = None
     for path in paths.values():
+        decoder = sglang_framework.jpeg_decoder(path.processor)
         path.close()
     source = (
         "NanoNemotronVLImageProcessor.process_mm_data_async(image bytes, token ids) on the CPU, "
         "PIL decode, ServerArgs(context_length=the case's max_model_len)"
     )
-    return {"version": sglang_framework.version(), "source": source, "omits": [], "cases": cases}
+    return {
+        "version": sglang_framework.version(),
+        "source": source,
+        "omits": [],
+        "jpeg_decoder": decoder,
+        "cases": cases,
+    }
 
 
 class HfPath:
@@ -384,6 +392,7 @@ def run_hf(request, args):
         "processor": type(path.hf_processor).__name__,
         "backend": path.processor.backend,
         "omits": [],
+        "jpeg_decoder": pillow_jpeg_decoder(),
         "cases": cases,
     }
 

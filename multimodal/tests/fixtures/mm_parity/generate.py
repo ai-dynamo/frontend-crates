@@ -111,6 +111,8 @@ def record(args, family, committed):
         if name in responses:
             response = responses[name]
             columns[name] = {key: response[key] for key in ("version", "source", "omits")}
+            if "jpeg_decoder" in response:
+                columns[name]["jpeg_decoder"] = response["jpeg_decoder"]
             # A worker gives the versions of its own environment.
             columns[name]["versions"] = response.get("versions", environment)
         elif name in committed["frameworks"]:

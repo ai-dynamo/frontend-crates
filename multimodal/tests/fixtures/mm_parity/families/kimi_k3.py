@@ -14,7 +14,7 @@ from types import SimpleNamespace
 import numpy as np
 import transformers
 
-from frameworks import reason, sha256, spans
+from frameworks import pillow_jpeg_decoder, reason, sha256, spans
 from frameworks import sglang as sglang_framework
 from frameworks import vllm as vllm_framework
 
@@ -261,6 +261,7 @@ class HfPath:
             "backend": type(self.processor.image_processor).__name__,
             "decode": self.DECODE,
             "omits": [],
+            "jpeg_decoder": pillow_jpeg_decoder(),
             "cases": cases,
         }
 

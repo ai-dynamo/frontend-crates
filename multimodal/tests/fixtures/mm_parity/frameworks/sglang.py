@@ -11,7 +11,7 @@ from types import SimpleNamespace
 
 import transformers
 
-from frameworks import reason, sha256
+from frameworks import pillow_jpeg_decoder, reason, sha256
 
 SOURCE = "process_mm_data_async(image bytes, token ids) on the CPU, PIL decode"
 
@@ -123,6 +123,15 @@ class SglangPath:
         return item.image_grid_thw.flatten().tolist()
 
 
+def jpeg_decoder(processor):
+    """The JPEG decoder of SGLang's `load_image` for `processor` on this machine."""
+    from sglang.srt.multimodal.media_io import is_jpeg_with_cuda
+
+    # SGLang tests a JPEG by its start and end markers only.
+    on_gpu = is_jpeg_with_cuda(b"\xff\xd8\xff\xd9", processor.gpu_image_decode)
+    return "nvjpeg" if on_gpu else pillow_jpeg_decoder()
+
+
 def version():
     import sglang
 
@@ -157,7 +166,15 @@ def run(request, args, path=SglangPath):
             cases[case["name"]] = {"rejects": reason(error)}
             continue
         cases[case["name"]] = {"output": paths[key].record(output)}
+    decoder = None
     for opened in paths.values():
         if not isinstance(opened, dict):
+            decoder = jpeg_decoder(opened.processor)
             opened.close()
-    return {"version": version(), "source": SOURCE, "omits": [], "cases": cases}
+    return {
+        "version": version(),
+        "source": SOURCE,
+        "omits": [],
+        "jpeg_decoder": decoder,
+        "cases": cases,
+    }

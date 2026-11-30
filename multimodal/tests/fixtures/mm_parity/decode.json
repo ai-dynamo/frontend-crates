@@ -1,5 +1,6 @@
 {
   "pillow": "12.3.0",
+  "jpeg_decoder": "libjpeg-turbo",
   "versions": {"numpy": "2.3.5", "sglang": "0.5.24.dev1101+ga2ffd2146"},
   "columns": {"decode_rgb": "Image.open(f).convert(\"RGB\")", "decode_rgb_exif_transposed": "ImageOps.exif_transpose(Image.open(f)).convert(\"RGB\")", "decode_rgb_smart": "sglang.srt.multimodal.media_io.smart_to_rgb(Image.open(f))", "decode_native": "Image.open(f).convert(\"RGBA\" if alpha else \"RGB\"), alpha: mode is not RGB and has an alpha band or a transparency entry"},
   "images": {

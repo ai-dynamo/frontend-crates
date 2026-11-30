@@ -49,7 +49,8 @@ frame level plus the map's deltas (55 + [0, 12, -12, -63] for `below0`,
 ## The decode table
 
 `decode.json` has one row per corpus image and one column per decode entry
-point of the crate. `corpus.py` records each column from Pillow 12.3.0:
+point of the crate. `corpus.py` records each column from Pillow 12.3.0, and
+that Pillow's JPEG library in `jpeg_decoder`:
 
 | column | Pillow's output |
 | --- | --- |
@@ -116,12 +117,19 @@ comparison:
 - `target` (table): the column whose output the crate must equal, `hf` or a
   framework. `target_reason` says why, when it is not `hf`.
 - `frameworks` (table): per column, `version`, `source` (the code path run),
-  `omits` (fields the framework does not compute) and `versions` (the
-  libraries of the environment the column ran in).
+  `omits` (fields the framework does not compute), `jpeg_decoder` (the JPEG
+  library of a column that decodes with Pillow) and `versions` (the libraries
+  of the environment the column ran in).
 - `versions.pillow` of the target column: the Pillow release whose output the
   crate must equal. The crate follows only the releases in
   `image::PILLOW_VERSIONS`, and `tests/mm_parity.rs` fails on a table whose
   target ran another release. For `decode.json`, the test reads its `pillow`.
+- `jpeg_decoder` of the target column: the JPEG decoder whose output the
+  crate must equal. The crate follows only `image::JPEG_DECODER`
+  (libjpeg-turbo), and `tests/mm_parity.rs` fails on a table whose target
+  names another decoder or none. An SGLang column takes it from SGLang's own
+  decode switch: `nvjpeg` when the GPU decodes JPEG, else Pillow's library. For `decode.json`, the test reads its
+  `jpeg_decoder`.
 - `frameworks` (case): one cell per column but `hf`:
   - `{"=": true}`: equal to the baseline on every recorded field;
   - `{"differs": [fields], <field>: <value>, ...}`: the framework's values of
@@ -191,12 +199,14 @@ image-processor overrides, and a framework without a way to apply them gives
 `--context-length`) when the case sets one; `text` is the prompt that the ids
 encode, special tokens included, for a tokenizer whose decode does not give
 back the ids (Llama's sentencepiece adds spaces around special tokens). Response (on stdout): `{version,
-source, omits, versions?, cases: {name: {"output": {...}} | {"rejects": ...} |
-{"n/a": ...}}}`. A worker must give `versions`, the libraries of its own
-environment; the driver records its own for a column that runs in its
-process. `output` holds `input_ids` (expanded, not hashed), `offsets` or
-`item_offsets`, `image_grid_thw` or `image_sizes`, `feature_shapes`,
-`feature_dtypes`, `feature_sha256`, `mrope_sha256` and `mrope_delta`. The
+source, omits, jpeg_decoder?, versions?, cases: {name: {"output": {...}} |
+{"rejects": ...} | {"n/a": ...}}}`. A worker must give `versions`, the
+libraries of its own environment; the driver records its own for a column that
+runs in its process. A column that decodes with Pillow gives `jpeg_decoder`,
+the JPEG library of that Pillow (`frameworks.pillow_jpeg_decoder`). `output`
+holds `input_ids` (expanded, not hashed), `offsets` or `item_offsets`,
+`image_grid_thw` or `image_sizes`, `feature_shapes`, `feature_dtypes`,
+`feature_sha256`, `mrope_sha256` and `mrope_delta`. The
 driver maps the ids back and hashes them, and keeps the fields in the family's
 `FIELDS` (by default `offsets`, `image_grid_thw`, the features and M-RoPE). A
 reason names the checkpoint `<model_dir>` and holds no object address
