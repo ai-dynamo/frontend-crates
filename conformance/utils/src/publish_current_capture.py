@@ -245,7 +245,7 @@ def refresh_unpublished_latest(root: Path, loose: Path, provenance: dict) -> lis
                     document["records"][case_id] = preserved
                     continue
                 metadata = preserved["value"]["document"].setdefault("record_metadata", {})
-                if active is not None and not unified_history.typed_equal(active["result"], measured):
+                if active is not None:
                     archive = metadata.setdefault("verified_recaptures", [])
                     if not any(unified_history.typed_equal(active, item) for item in archive):
                         archive.append(active)
@@ -294,7 +294,7 @@ def publish_loose(root: Path, history: Path, loose: Path) -> list[dict]:
         updated = unified_history._update_from_loose(store, loose, complete_snapshot=False)
         if updated is None:
             return []
-        for path, document in unified_history._store_documents(store).items():
+        for path, document in unified_history._store_documents(store, complete_snapshots=True).items():
             identity = unified_history.source_identity(path.relative_to(view).as_posix())
             if identity["kind"] != "history":
                 continue

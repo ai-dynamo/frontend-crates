@@ -206,6 +206,12 @@ UNIFIED_TAX = {
     "kimi_k3_typed_response_argument_literal": ("kimi", "25"),
     "kimi_k3_direct_typed_response_recovery": ("kimi", "26"),
     "kimi_k3_direct_json_response_recovery": ("kimi", "27"),
+    "kimi_k3_repeated_think_to_response_handoff": ("kimi", "28"),
+    "kimi_k3_orphan_response_reasoning_markers": ("kimi", "29"),
+    "kimi_k3_reasoning_recovery_orphan_response_markers": ("kimi", "30"),
+    "kimi_k3_short_reasoning_close": ("kimi", "31"),
+    "kimi_k3_repeated_think_to_response_handoff_split_markers": ("kimi", "32"),
+    "kimi_k3_short_reasoning_close_split_before_gt": ("kimi", "33"),
     **{scenario: ("mistral", str(index)) for index, scenario in enumerate([
         "mistral_text_after_call_dropped", "mistral_reasoning_after_call_dropped",
         "mistral_call_inside_reasoning_ends_thought", "mistral_brace_fallback_calls",
@@ -298,6 +304,9 @@ UNIFIED_TAX = {
     "gemma4_guided_json_visible_call_prose_before_reasoning": ("gemma", "1"),
     "gemma4_guided_json_malformed_call_prefix_before_reasoning": ("gemma", "2"),
     "glm47_parameterless_call_shape_inside_argument": ("glm5", "1"),
+    "glm47_duplicate_argument_key_progress": ("glm5", "3"),
+    "glm47_missing_middle_argument_value_progress": ("glm5", "4"),
+    "glm47_ambiguous_outer_close_holdback": ("glm5", "5"),
 
     'guided_json_noncall_before_native_array_before_payload': (35, "8"),
     'guided_json_native_parameter_string_before_payload': (35, "9"),
