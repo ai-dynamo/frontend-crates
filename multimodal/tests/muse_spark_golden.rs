@@ -194,6 +194,16 @@ fn checkpoint_resolves_to_the_recorded_spec() {
         ("no-file", |c| c["processor_config"] = Value::Null),
         // SGLang takes <|patch|> from the tokenizer, not this id.
         ("config-id", |c| c["config"]["image_token_id"] = json!(1)),
+        // `MuseSparkVisionConfig` fills an omitted cell with 14 and 2.
+        ("no-merge-size", |c| {
+            (c["config"]["vision_config"].as_object_mut().unwrap()).remove("merge_size");
+        }),
+        ("no-patch-size", |c| {
+            (c["config"]["vision_config"].as_object_mut().unwrap()).remove("patch_size");
+        }),
+        ("no-vision-config", |c| {
+            c["config"].as_object_mut().unwrap().remove("vision_config");
+        }),
     ] {
         let Ok(ProcessorSpec::MuseSpark(spec)) = resolve(name, edit) else {
             panic!("{name}: expected a Muse Spark spec");
@@ -202,27 +212,12 @@ fn checkpoint_resolves_to_the_recorded_spec() {
     }
 }
 
-/// SGLang cannot serve the checkpoint without these either.
+/// SGLang cannot serve the checkpoint without them either.
 #[test]
-fn checkpoint_without_its_ids_or_cell_is_refused() {
-    for (name, edit) in [
-        (
-            "token",
-            (|c: &mut Value| {
-                (c["added_tokens"].as_array_mut().unwrap())
-                    .retain(|token| token["content"] != "<|image_start|>")
-            }) as fn(&mut Value),
-        ),
-        ("cell", |c| {
-            c["config"]["vision_config"]
-                .as_object_mut()
-                .unwrap()
-                .remove("merge_size");
-        }),
-    ] {
-        assert!(
-            matches!(resolve(name, edit), Err(MmError::InvalidInput { .. })),
-            "{name}"
-        );
-    }
+fn checkpoint_without_its_ids_is_refused() {
+    let resolved = resolve("token", |c| {
+        (c["added_tokens"].as_array_mut().unwrap())
+            .retain(|token| token["content"] != "<|image_start|>")
+    });
+    assert!(matches!(resolved, Err(MmError::InvalidInput { .. })));
 }

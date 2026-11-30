@@ -1275,10 +1275,20 @@ fn resolve_muse_spark(config: &Value, tokenizer_json: &str) -> Result<MuseSparkS
     struct Tokenizer {
         added_tokens: Vec<AddedToken>,
     }
+    /// `MuseSparkVisionConfig`'s defaults fill an omitted value.
     #[derive(serde::Deserialize)]
+    #[serde(default)]
     struct Vision {
         patch_size: u32,
         merge_size: u32,
+    }
+    impl Default for Vision {
+        fn default() -> Self {
+            Self {
+                patch_size: 14,
+                merge_size: 2,
+            }
+        }
     }
 
     let tokenizer: Tokenizer = serde_json::from_str(tokenizer_json)
@@ -1291,13 +1301,14 @@ fn resolve_muse_spark(config: &Value, tokenizer_json: &str) -> Result<MuseSparkS
                 MmError::invalid_input(format!("muse_spark: tokenizer.json lacks {content}"))
             })
     };
-    let vision: Vision =
-        serde_json::from_value(config["vision_config"].clone()).map_err(|error| {
+    let vision = serde_json::from_value::<Option<Vision>>(config["vision_config"].clone())
+        .map_err(|error| {
             MmError::invalid_input_with_source(
-                "muse_spark: config.json vision_config needs patch_size and merge_size",
+                "muse_spark: config.json vision_config has an invalid patch_size or merge_size",
                 error,
             )
-        })?;
+        })?
+        .unwrap_or_default();
     Ok(MuseSparkSpec {
         image_token_id: token("<|patch|>")?,
         image_start_token_id: token("<|image_start|>")?,
