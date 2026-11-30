@@ -96,8 +96,8 @@ impl ResolvedModel {
 const CONFIG_ONLY_MODEL_TYPES: &[&str] = &["deepseek_v4", "deepseek_v41"];
 
 /// The spec of [`spec_from_model_dir`] and the [`HostFacts`] of its family,
-/// from one call. It succeeds wherever that function does, and differs from it
-/// in two places. A `glm5_next` directory gives the pixel spec of
+/// from one call. It succeeds wherever that function does, unless `config.json`
+/// holds a malformed media token id, and differs from it in two places. A `glm5_next` directory gives the pixel spec of
 /// [`glm5_next_pixel_spec`] when its files allow one. A DeepSeek-V4 or V4.1
 /// directory without a processor file resolves from `config.json`.
 /// A Kimi-K3 spec still needs `size_tokens` from the host's tokenizer.
@@ -177,9 +177,16 @@ fn host_facts(spec: &ProcessorSpec, config: &Value, resize: ResizeOwner) -> Resu
                 ..ids(spec.image_token_id)
             },
         ),
-        ProcessorSpec::Glm5Next(planner) => {
-            (Rope1D, false, GLM5_NEXT_KEYS, ids(planner.image_token_id))
-        }
+        ProcessorSpec::Glm5Next(planner) => (
+            Rope1D,
+            false,
+            GLM5_NEXT_KEYS,
+            MediaTokenIds {
+                image_start: id("image_start_token_id")?,
+                image_end: id("image_end_token_id")?,
+                ..ids(planner.image_token_id)
+            },
+        ),
         ProcessorSpec::Glm5NextImage(Glm5NextImageSpec { planner, .. }) => (
             MRope,
             true,

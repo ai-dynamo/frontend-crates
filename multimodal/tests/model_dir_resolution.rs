@@ -455,8 +455,16 @@ fn glm5_next_without_pixel_knobs_keeps_the_count_only_spec() {
         format!("{:?}", resolved.spec),
         format!("{:?}", spec_from_model_dir(&dir.0).unwrap())
     );
-    assert!(!resolved.host.pixels);
-    assert!(!makes_pixels(resolved.spec, resolved.host.token_ids.image));
+    let host = &resolved.host;
+    assert_eq!(
+        (host.positions, host.pixels, ids(host.token_ids)),
+        (
+            PositionKind::Rope1D,
+            false,
+            (154854, None, Some(154830), Some(154831))
+        )
+    );
+    assert!(!makes_pixels(resolved.spec, host.token_ids.image));
 }
 
 #[test]
