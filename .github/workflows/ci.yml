@@ -228,7 +228,8 @@ jobs:
     needs: prepare
     if: ${{ needs.prepare.outputs.conformance != 'false' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    # Temporary: raised from 20 until the upcoming build speedups land.
+    timeout-minutes: 30
     env:
       CONFORMANCE_SELECTION_DIR: /tmp/conformance-selection
     steps:
@@ -269,7 +270,8 @@ jobs:
     permissions:
       contents: read
       actions: read
-    timeout-minutes: 20
+    # Temporary: raised from 20 until the upcoming build speedups land.
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
