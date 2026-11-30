@@ -282,6 +282,9 @@ struct HfTokenizerConfigJsonFormatter {
     /// [`ChatTemplate::with_request_control_tokens_as_text`] turns that off
     /// for a template without Harmony framing.
     control_markers: oai::ControlMarkers,
+    /// Marker rules for explicit reasoning in a template that skips inline
+    /// `<think>` parsing. All other template-readable markers stay visible.
+    explicit_reasoning_control_markers: Option<oai::ControlMarkers>,
     mixins: Arc<ContextMixins>,
     supports_add_generation_prompt: bool,
     /// How message content is shaped for the template. `Auto` uses
@@ -320,6 +323,10 @@ struct HfTokenizerConfigJsonFormatter {
     default_template_requires_reasoning_string: bool,
     /// See `default_template_requires_reasoning_string` for rationale.
     tool_use_template_requires_reasoning_string: bool,
+    /// Whether each variant keeps inline `<think>` spellings in content when
+    /// `reasoning_content` supplies the reasoning separately.
+    default_preserves_think_literals_with_reasoning: bool,
+    tool_use_preserves_think_literals_with_reasoning: bool,
     /// Per-family placeholder template for image content parts when flattening
     /// mixed text+image content arrays into a single string (`preserve_arrays`
     /// = false path). `{n}` in the template is substituted with the 1-based
