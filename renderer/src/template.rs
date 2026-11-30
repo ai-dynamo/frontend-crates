@@ -67,23 +67,27 @@ pub fn kimi_k3_formatter_for(
         return None;
     }
 
+    let display_is_k31 = [
+        "kimi-k3.1",
+        "kimi_k3.1",
+        "kimik3.1",
+        "kimi-k31",
+        "kimi_k31",
+        "kimik31",
+    ]
+    .iter()
+    .any(|needle| display_name_lower.contains(needle));
     // Configuration is authoritative; only infer the version from the display
     // name when the model card does not provide a model type.
     let is_k31 = match model_type_lower.as_deref() {
         Some(model_type) => model_type == "kimi_k31",
-        None => [
-            "kimi-k3.1",
-            "kimi_k3.1",
-            "kimik3.1",
-            "kimi-k31",
-            "kimi_k31",
-            "kimik31",
-        ]
-        .iter()
-        .any(|needle| display_name_lower.contains(needle)),
+        None => display_is_k31,
     };
     let formatter = if is_k31 {
         super::kimi_k3::KimiK3Formatter::new_k31(exclude_tools_when_tool_choice_none)
+    } else if display_is_k31 {
+        super::kimi_k3::KimiK3Formatter::new(exclude_tools_when_tool_choice_none)
+            .with_k31_image_placeholder()
     } else {
         super::kimi_k3::KimiK3Formatter::new(exclude_tools_when_tool_choice_none)
     };
