@@ -124,7 +124,6 @@ pub fn processor_from_spec(json: &str) -> Result<Box<dyn crate::processor::MmFam
 /// host loaded (in Python, `type(image_processor).__name__`), or `None` for a
 /// class that this crate does not mirror.
 pub fn image_processor_resampler(name: &str) -> Option<Resampler> {
-    // One arm per class, so that a new class is a one-line change.
     match name {
         "Glm5NextImageProcessor" => Some(Resampler::AtenU8),
         "Glm5NextImageProcessorPil" => Some(Resampler::Pil),
