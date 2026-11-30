@@ -1,8 +1,9 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-// A Muse prose quotation cannot span a message boundary (`<|eom|>` or `<|eot|>`
-// followed by `<|start|>`). Prose quotes are inert by default, so each test re-runs
+// A Muse prose quotation that crosses a message boundary (`<|eom|>` or `<|eot|>`
+// followed by `<|start|>`) cannot close inside a later message; it may still hold
+// whole quoted messages literal. Prose quotes are inert by default, so each test re-runs
 // itself with `DYNAMO_PARSERS_DISABLE_QUOTE_AWARE_PARSING=0`, the compatibility
 // mode where an open quote holds control markers literal.
 
@@ -152,20 +153,45 @@ fn an_unmatched_quote_does_not_span_a_glimmer_message_boundary() {
 }
 
 #[test]
-fn a_quoted_terminator_before_a_header_reads_the_same_at_every_split() {
+fn a_quoted_transcript_spanning_a_boundary_stays_in_reasoning() {
     if !quote_policy::quote_aware_process(
-        "a_quoted_terminator_before_a_header_reads_the_same_at_every_split",
+        "a_quoted_transcript_spanning_a_boundary_stays_in_reasoning",
     ) {
         return;
     }
-    // Missing-`<|eom|>` recovery with a quoted `<|eom|>`: the first terminator whose
-    // next control marker is `<|start|>` is the boundary, whether or not that header
-    // has arrived when the quote's closing character does. The quote opened before
-    // that `<|eom|>` is unmatched there; the debris between the terminator and the
-    // header stays visible.
+    // A balanced quotation may hold whole messages literal: this one crosses
+    // `<|eom|><|start|>` but closes after its own `<|eom|>`, so the quoted call stays
+    // in the thought and no backtick leaks into the answer.
+    let example = format!(
+        "For example `<|eom|>{}`",
+        tool_channel("get_weather", "city", "Paris")
+    );
+    let input = format!(
+        "<|start|>assistant to=self<|message|>{example}<|eom|>\
+         <|start|>assistant to=user<|message|>Done.<|eot|>"
+    );
+    for family in ["muse_spark", "muse_spark_open", "muse_glimmer"] {
+        assert_every_chunking(family, &input, &[reasoning(&example), text("Done.")]);
+    }
+}
+
+#[test]
+fn a_quoted_terminator_before_a_header_stays_literal_at_every_split() {
+    if !quote_policy::quote_aware_process(
+        "a_quoted_terminator_before_a_header_stays_literal_at_every_split",
+    ) {
+        return;
+    }
+    // Missing-`<|eom|>` recovery with a quoted `<|eom|>`: the quote closes before any
+    // `<|start|>`, so it crosses no message boundary and keeps its `<|eom|>` literal,
+    // whether or not the header has arrived when the closing character does.
     let input = "<|start|>assistant to=self<|message|>I said \"<|eom|>\" now\
                  <|start|>assistant to=user<|message|>Hi<|eot|>";
     for family in ["muse_spark", "muse_glimmer"] {
-        assert_every_chunking(family, input, &[reasoning("I said \""), text("\" nowHi")]);
+        assert_every_chunking(
+            family,
+            input,
+            &[reasoning("I said \"<|eom|>\" now"), text("Hi")],
+        );
     }
 }
