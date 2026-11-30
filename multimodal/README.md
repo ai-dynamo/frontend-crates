@@ -477,7 +477,9 @@ the same resolved `DeepseekV41GeometrySpec` on the frontend and encoder.
 
 The planner mirrors [pinned SGLang](https://github.com/sgl-project/sglang/blob/ffac53d779c08dcdab2d07e5e2a41dba83f0e65c/python/sglang/srt/multimodal/deepseek_v41_image_processing.py).
 Invalid inputs/settings and unrepresentable `u32` output dimensions return
-errors.
+errors. `plan_image_grid` does not check the padded resize.
+`DeepseekV41Processor::plan_image` and `num_media_tokens` also refuse an
+image whose short side rounds to 0 in that resize, as the pixel path does.
 
 The registry exposes DSV4.1 planning and preprocessing:
 `ProcessorSpec::DeepseekV41` / `{"family": "deepseek_v41", ...}` accept
