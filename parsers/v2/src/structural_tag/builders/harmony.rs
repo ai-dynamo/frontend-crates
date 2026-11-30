@@ -12,6 +12,10 @@ use crate::structural_tag::wire::{
 
 pub(crate) static HARMONY: StructuralTagBuilder = StructuralTagBuilder::new(&HarmonyGrammar);
 
+// A per-gap cap prevents whitespace from consuming the generation budget while
+// allowing ordinary pretty-printed JSON.
+const MAX_JSON_WHITESPACE: usize = 16;
+
 struct HarmonyGrammar;
 
 impl HarmonyGrammar {
@@ -22,9 +26,7 @@ impl HarmonyGrammar {
                 json_schema: schema.clone(),
                 style: JsonSchemaStyle::Json,
                 any_order: false,
-                // Unbounded whitespace lets a flat schema run to max_tokens. The cap
-                // is per gap: 16 admits a newline plus 2-space indent to depth 7.
-                max_whitespace_cnt: Some(16),
+                max_whitespace_cnt: Some(MAX_JSON_WHITESPACE),
             })),
             // The engine consumes the turn stop after the JSON grammar completes.
             end: String::new(),
@@ -131,6 +133,7 @@ static FORMAT: TemplatedToolCallFormat = TemplatedToolCallFormat {
     first_tool_call_prefix: "",
     tool_call_separator: "<|start|>assistant",
     arguments_style: JsonSchemaStyle::Json,
+    max_argument_whitespace: Some(MAX_JSON_WHITESPACE),
     reasoning_begin: Some("<|channel|>analysis<|message|>"),
     reasoning_end: Some("<|end|>"),
     reasoning_suffix: "<|start|>assistant",
