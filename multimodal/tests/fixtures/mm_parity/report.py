@@ -54,8 +54,8 @@ A framework cell lists the fields where the framework differs from HF. The model
 page gives the reason for each. `same`: no difference. `known gaps`: the crate
 also differs from HF in some of its known gaps. `n/a`: the framework cannot run
 some cases. `cannot run`: the framework runs no case. Crate gaps: the
-cases where the crate does not give its expected values yet; the model page says
-why.
+cases where the crate does not yet give the result of the framework that its
+model page names; the page says why.
 """
 LEGEND = """\
 Fields: `ids` the expanded prompt, `offsets` the feature spans, `grid` the
@@ -255,8 +255,8 @@ def page(table, stem, notes, problems):
     lines += [
         "",
         (
-            f"The crate gives its expected values in {matched} of {len(cases)} cases"
-            f"{known if gaps else ''}."
+            f"The crate gives the same result as {name(target)} in {matched} of {len(cases)} "
+            f"cases{known if gaps else ''}."
         ),
         "",
         "## Why each framework differs from HF",

@@ -21,5 +21,5 @@ A framework cell lists the fields where the framework differs from HF. The model
 page gives the reason for each. `same`: no difference. `known gaps`: the crate
 also differs from HF in some of its known gaps. `n/a`: the framework cannot run
 some cases. `cannot run`: the framework runs no case. Crate gaps: the
-cases where the crate does not give its expected values yet; the model page says
-why.
+cases where the crate does not yet give the result of the framework that its
+model page names; the page says why.

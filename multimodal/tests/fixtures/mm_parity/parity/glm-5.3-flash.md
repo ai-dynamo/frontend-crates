@@ -11,7 +11,7 @@
 | vLLM | 19 | 7 | 0 |
 | llm-multimodal | 0 | 26 | 0 |
 
-The crate gives its expected values in 25 of 26 cases; 1 case is a known gap.
+The crate gives the same result as SGLang in 25 of 26 cases; 1 case is a known gap.
 
 ## Why each framework differs from HF
 

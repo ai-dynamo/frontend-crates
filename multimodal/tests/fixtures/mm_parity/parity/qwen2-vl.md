@@ -11,7 +11,7 @@
 | vLLM | 5 | 0 | 0 |
 | llm-multimodal | 0 | 5 | 0 |
 
-The crate gives its expected values in 5 of 5 cases.
+The crate gives the same result as HF in 5 of 5 cases.
 
 ## Why each framework differs from HF
 

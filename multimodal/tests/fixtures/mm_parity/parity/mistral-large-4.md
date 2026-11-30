@@ -11,7 +11,7 @@
 | vLLM | 32 | 9 | 0 |
 | llm-multimodal | 0 | 0 | 41 |
 
-The crate gives its expected values in 37 of 41 cases; 4 cases are known gaps.
+The crate gives the same result as HF in 37 of 41 cases; 4 cases are known gaps.
 
 ## Why each framework differs from HF
 
