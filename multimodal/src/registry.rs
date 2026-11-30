@@ -1274,6 +1274,11 @@ fn resolve_muse_spark(config: &Value, tokenizer_json: &str) -> Result<MuseSparkS
     #[derive(serde::Deserialize)]
     struct Tokenizer {
         added_tokens: Vec<AddedToken>,
+        model: Option<Model>,
+    }
+    #[derive(serde::Deserialize)]
+    struct Model {
+        vocab: Value,
     }
     /// `MuseSparkVisionConfig`'s defaults fill an omitted value.
     #[derive(serde::Deserialize)]
@@ -1297,6 +1302,11 @@ fn resolve_muse_spark(config: &Value, tokenizer_json: &str) -> Result<MuseSparkS
         (tokenizer.added_tokens.iter())
             .find(|token| token.content == content)
             .map(|token| token.id)
+            // `convert_tokens_to_ids` then reads the base vocabulary.
+            .or_else(|| {
+                let vocab = &tokenizer.model.as_ref()?.vocab;
+                i32::try_from(vocab.get(content)?.as_i64()?).ok()
+            })
             .ok_or_else(|| {
                 MmError::invalid_input(format!("muse_spark: tokenizer.json lacks {content}"))
             })
