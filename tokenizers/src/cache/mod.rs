@@ -1277,7 +1277,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let inner = kimi_pattern_tokenizer(dir.path());
         for seed in 1..=6u64 {
-            let mut rng = Rng(seed * 0x9E37_79B9_7F4A_7C15);
+            let mut rng = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15));
             let (cached, events) = collect_token_usage(
                 CachedTokenizer::new(inner.clone(), vec!["<|ctl|>".into()], 1 << 28).unwrap(),
             );

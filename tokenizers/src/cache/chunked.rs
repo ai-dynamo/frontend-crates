@@ -208,26 +208,33 @@ mod tests {
     #[test]
     fn cut_state_resumes_across_chunks() {
         let text = "a".repeat(30_000) + &" ".repeat(26_000) + &"b c".repeat(140_000);
-        let cuts = |parts: &[&str]| -> Vec<usize> {
+        // Start offsets of the slices `split` yields, with one state threaded through `parts`.
+        let slice_starts = |parts: &[&str]| -> Vec<usize> {
             let mut state = ReferenceCutState::default();
-            let mut out = Vec::new();
+            let mut starts = Vec::new();
+            let mut rebuilt = String::new();
             let mut offset = 0;
             for part in parts {
-                for (index, c) in part.char_indices() {
-                    if state.step(c) {
-                        out.push(offset + index);
-                    }
-                }
+                state.split(part, |slice| {
+                    starts.push(offset + (slice.as_ptr() as usize - part.as_ptr() as usize));
+                    rebuilt.push_str(slice);
+                });
                 offset += part.len();
             }
-            out
+            assert_eq!(rebuilt, text);
+            starts
         };
-        let whole = cuts(&[&text]);
-        assert!(whole.len() >= 3, "the text must exercise both cut kinds");
+        let whole = slice_starts(&[&text]);
+        assert!(whole.len() >= 4, "the text must exercise both cut kinds");
         for split in [1, 7_000, 25_000, 25_001, 30_000, 55_999, 300_000, 430_000] {
+            let mut expected = whole.clone();
+            if !expected.contains(&split) {
+                expected.push(split);
+                expected.sort_unstable();
+            }
             assert_eq!(
-                cuts(&[&text[..split], &text[split..]]),
-                whole,
+                slice_starts(&[&text[..split], &text[split..]]),
+                expected,
                 "split {split}"
             );
         }
