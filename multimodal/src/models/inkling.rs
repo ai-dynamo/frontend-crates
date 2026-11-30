@@ -188,13 +188,6 @@ impl MmFamilyProcessor for InklingProcessor {
             ));
         }
         let (sw, sh) = self.scaled_size(w, h)?;
-        let resized;
-        let pixels = if (sw, sh) != (w, h) {
-            resized = resize_lanczos_rgb(rgb, h, w, sh, sw);
-            &resized
-        } else {
-            rgb.as_slice()
-        };
         let (patch, frame) = (self.patch, self.frame);
         let (rows, cols) = self.grid(sw, sh);
         let row_len = (cols.checked_mul(TIME * frame))
@@ -206,6 +199,15 @@ impl MmFamilyProcessor for InklingProcessor {
             .try_reserve_exact(len)
             .map_err(|_| MmError::limit_exceeded("inkling: feature allocation failed"))?;
         feature.resize(len, 0u16);
+        // After the reservation: the feature outsizes every resize buffer, and
+        // an uncapped `rescale_image_frac` can plan a size that no buffer holds.
+        let resized;
+        let pixels = if (sw, sh) != (w, h) {
+            resized = resize_lanczos_rgb(rgb, h, w, sh, sw);
+            &resized
+        } else {
+            rgb.as_slice()
+        };
         execution::for_chunks_mut(&mut feature, row_len, |row, out| {
             for (col, slot) in out.chunks_exact_mut(TIME * frame).enumerate() {
                 let (first, rest) = slot.split_at_mut(frame);
@@ -323,5 +325,22 @@ mod tests {
                 Err(MmError::InvalidInput { .. })
             ));
         }
+    }
+
+    #[test]
+    fn refuses_a_scale_that_no_buffer_holds() {
+        let mut spec = spec();
+        spec.rescale_image_frac = Some(1e30);
+        spec.rescale_image_max_upscaled_long_edge = None;
+        let family = InklingProcessor::new(spec).unwrap();
+        let media = DecodedMedia::Image {
+            rgb: vec![0; 3],
+            height: 1,
+            width: 1,
+        };
+        assert!(matches!(
+            family.process_item(&media),
+            Err(MmError::LimitExceeded { .. })
+        ));
     }
 }
