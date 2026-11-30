@@ -122,13 +122,12 @@ pub fn processor_from_spec(json: &str) -> Result<Box<dyn crate::processor::MmFam
 
 /// The resize kernel of HF image processor class `name`, the class that a
 /// host loaded (in Python, `type(image_processor).__name__`), or `None` for a
-/// class that this crate does not mirror.
+/// class whose kernel is not a [`Resampler`].
 pub fn image_processor_resampler(name: &str) -> Option<Resampler> {
     match name {
         "Glm5NextImageProcessor" => Some(Resampler::AtenU8),
         "Glm5NextImageProcessorPil" => Some(Resampler::Pil),
         "KimiK3VisionProcessor" => Some(Resampler::Pil),
-        "NemotronH_Omni_Reasoning_V3ImageProcessor" => Some(Resampler::Pil),
         "PixtralImageProcessor" => Some(Resampler::AtenU8),
         "PixtralImageProcessorFast" => Some(Resampler::AtenU8),
         "PixtralImageProcessorPil" => Some(Resampler::Pil),
@@ -1485,7 +1484,7 @@ mod tests {
             ("Glm5NextImageProcessor", Some(AtenU8)),
             ("Glm5NextImageProcessorPil", Some(Pil)),
             ("KimiK3VisionProcessor", Some(Pil)),
-            ("NemotronH_Omni_Reasoning_V3ImageProcessor", Some(Pil)),
+            ("NemotronH_Omni_Reasoning_V3ImageProcessor", None),
             ("PixtralImageProcessor", Some(AtenU8)),
             ("PixtralImageProcessorFast", Some(AtenU8)),
             ("PixtralImageProcessorPil", Some(Pil)),
