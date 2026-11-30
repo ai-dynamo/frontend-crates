@@ -34,6 +34,12 @@ def versions():
     }
 
 
+def pillow_jpeg_decoder():
+    from PIL import features
+
+    return "libjpeg-turbo" if features.check_feature("libjpeg_turbo") else "libjpeg"
+
+
 def worker(command, request):
     """Run a worker in another environment: the request on stdin, the response on
     stdout. A message names the checkpoint `<model_dir>`, not its host path."""

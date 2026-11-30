@@ -36,6 +36,8 @@ import sglang
 from PIL import Image, ImageOps, PngImagePlugin
 from sglang.srt.multimodal.media_io import smart_to_rgb
 
+from frameworks import pillow_jpeg_decoder
+
 HERE = Path(__file__).resolve().parent
 IMAGES = HERE / "images"
 
@@ -713,6 +715,7 @@ def main():
     assert not extra, f"images not in the corpus: {sorted(extra)}"
     table = {
         "pillow": PIL.__version__,
+        "jpeg_decoder": pillow_jpeg_decoder(),
         "versions": {"numpy": np.__version__, "sglang": sglang.__version__},
         "columns": {
             "decode_rgb": 'Image.open(f).convert("RGB")',

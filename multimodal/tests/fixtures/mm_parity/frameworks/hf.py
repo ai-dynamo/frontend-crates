@@ -10,7 +10,7 @@ import transformers
 from PIL import Image
 from transformers.image_utils import load_image
 
-from frameworks import reason, sha256, spans
+from frameworks import pillow_jpeg_decoder, reason, sha256, spans
 
 SOURCE = (
     "AutoProcessor(text, images=load_image(bytes)), and Qwen2-VL's get_rope_index "
@@ -130,5 +130,6 @@ def run(request, args):
         "processor": type(default).__name__,
         "backend": default.image_processor.backend,
         "omits": [],
+        "jpeg_decoder": pillow_jpeg_decoder(),
         "cases": cases,
     }

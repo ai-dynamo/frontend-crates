@@ -25,6 +25,17 @@ pub fn mirrors_pillow(version: &str) -> bool {
     }
 }
 
+/// The JPEG decoder whose pixels the crate reproduces: libjpeg-turbo with its
+/// default accurate IDCT and fancy upsampling, as Pillow calls it. A GPU decoder,
+/// such as nvJPEG, gives other pixels.
+pub const JPEG_DECODER: &str = "libjpeg-turbo";
+
+/// Whether the crate reproduces the JPEG decoder named `name`, such as a parity
+/// table's `jpeg_decoder`.
+pub fn mirrors_jpeg_decoder(name: &str) -> bool {
+    name == JPEG_DECODER
+}
+
 #[cfg(test)]
 mod tests {
     use super::mirrors_pillow;

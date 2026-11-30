@@ -161,8 +161,20 @@ class VllmPath:
         return output
 
 
+def pillow_jpeg_decoder():
+    """`frameworks.pillow_jpeg_decoder()`, for this environment."""
+    from PIL import features
+
+    return "libjpeg-turbo" if features.check_feature("libjpeg_turbo") else "libjpeg"
+
+
 def respond(request):
-    response = {"version": None, "source": SOURCE, "omits": []}
+    response = {
+        "version": None,
+        "source": SOURCE,
+        "omits": [],
+        "jpeg_decoder": pillow_jpeg_decoder(),
+    }
     try:
         response["version"] = importlib.metadata.version("vllm")
         # One processor per engine context length (`--max-model-len`) the cases name.
