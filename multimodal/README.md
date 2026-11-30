@@ -1020,9 +1020,10 @@ no image processor file for Muse, so neither does the resolver.
 `spec_from_hf_configs` refuses `muse_spark`: the two files lack the
 `<|image_start|>` and `<|image_end|>` ids.
 
+Video and audio are `Unsupported`, though SGLang serves both.
+
 Not implemented, each an `InvalidInput` where SGLang serves the request:
 
-- Video and audio.
 - A prompt that already holds an expanded `<|image_start|>` span. SGLang
   keeps the span.
 - SGLang's text placeholder `<image>` in a raw prompt. SGLang expands it;
