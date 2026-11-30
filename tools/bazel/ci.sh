@@ -63,10 +63,12 @@ plan() {
     install_bazelisk
 
     # Main writes one immutable entry per commit; PRs restore main entries only.
-    local inputs prefix fallback_prefix scope bazel_version save
+    local inputs legacy_inputs legacy_prefix prefix fallback_prefix scope bazel_version save
     bazel_version=$(cat .bazelversion)
     inputs=$(sha256sum MODULE.bazel.lock | cut -c1-16)
+    legacy_inputs=$(cat .bazelversion MODULE.bazel.lock | sha256sum | cut -c1-16)
     prefix="bazel-${CACHE_VERSION}-${RUNNER_OS}-${bazel_version}-${inputs}-"
+    legacy_prefix="bazel-${CACHE_VERSION}-${RUNNER_OS}-${legacy_inputs}-"
     fallback_prefix="bazel-${CACHE_VERSION}-${RUNNER_OS}-${bazel_version}-"
     scope=$GITHUB_SHA
     save=false
@@ -79,7 +81,7 @@ plan() {
         echo "save=$save"
         echo "key=${prefix}${scope}"
         echo "restore-prefix<<PREFIXES"
-        printf '%s\n%s\n' "$prefix" "$fallback_prefix"
+        printf '%s\n%s\n%s\n' "$prefix" "$legacy_prefix" "$fallback_prefix"
         echo "PREFIXES"
         echo "paths<<PATHS"
         echo "$CACHE_ROOT/actions"
