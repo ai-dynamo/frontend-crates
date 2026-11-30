@@ -1473,6 +1473,7 @@ pub(crate) struct KimiK3Native {
     tools_return_mode: Option<Mode>,
     next_tool_index: usize,
     call_ids: Vec<String>,
+    warned_trailing_after_done: bool,
 }
 
 impl KimiK3Native {
@@ -1488,6 +1489,7 @@ impl KimiK3Native {
             tools_return_mode: None,
             next_tool_index: 0,
             call_ids: Vec::new(),
+            warned_trailing_after_done: false,
         }
     }
 
@@ -1552,6 +1554,14 @@ impl KimiK3Native {
                 Mode::Tools => self.drain_tools(flush, output),
                 Mode::Call => self.drain_call(flush, output),
                 Mode::Done => {
+                    if !self.warned_trailing_after_done && !self.buffer.trim().is_empty() {
+                        self.warned_trailing_after_done = true;
+                        tracing::warn!(
+                            why = "kimi_k3_trailing_after_message_end",
+                            dropped_bytes = self.buffer.len(),
+                            "discarding Kimi K3 output after message end"
+                        );
+                    }
                     self.buffer.clear();
                     false
                 }
@@ -2110,6 +2120,7 @@ impl KimiK3Native {
         self.tools_return_mode = None;
         self.next_tool_index = 0;
         self.call_ids.clear();
+        self.warned_trailing_after_done = false;
     }
 }
 
@@ -5370,5 +5381,59 @@ mod tests {
         };
         assert_eq!(call.tool_index, 0);
         assert_uuid_id(parser.tool_call_id(0));
+    }
+
+    #[test]
+    fn done_mode_discards_trailing_output_and_warns_once_on_non_whitespace() {
+        let whitespace_only = format!(
+            "{}ok{}{}\n \t ",
+            RESPONSE_OPEN.canonical, RESPONSE_CLOSE.canonical, MESSAGE_CLOSE.canonical
+        );
+        let mut parser = KimiK3Native::new();
+        let mut output = UnifiedParserOutput::default();
+        parser.push_native(&whitespace_only, &mut output).unwrap();
+        parser.finish_native(&mut output).unwrap();
+        assert_eq!(
+            assemble(&output.events),
+            vec![UnifiedEvent::Text { text: "ok".into() }]
+        );
+        assert!(
+            !parser.warned_trailing_after_done,
+            "whitespace-only trailing bytes after message end should not warn"
+        );
+
+        let mut parser = KimiK3Native::new();
+        let mut output = UnifiedParserOutput::default();
+        let head = format!(
+            "{}ok{}{}",
+            RESPONSE_OPEN.canonical, RESPONSE_CLOSE.canonical, MESSAGE_CLOSE.canonical
+        );
+        parser.push_native(&head, &mut output).unwrap();
+        assert_eq!(parser.mode, Mode::Done);
+        assert!(!parser.warned_trailing_after_done);
+
+        parser.push_native("  \n\t", &mut output).unwrap();
+        assert!(!parser.warned_trailing_after_done);
+
+        parser
+            .push_native("trailing payload after message close", &mut output)
+            .unwrap();
+        assert!(parser.warned_trailing_after_done);
+        assert!(parser.buffer.is_empty());
+
+        parser
+            .push_native("more trailing payload", &mut output)
+            .unwrap();
+        assert!(parser.warned_trailing_after_done);
+        assert!(parser.buffer.is_empty());
+
+        parser.finish_native(&mut output).unwrap();
+        assert_eq!(
+            assemble(&output.events),
+            vec![UnifiedEvent::Text { text: "ok".into() }]
+        );
+
+        assert_eq!(parser.reset_native(), "");
+        assert!(!parser.warned_trailing_after_done);
     }
 }
