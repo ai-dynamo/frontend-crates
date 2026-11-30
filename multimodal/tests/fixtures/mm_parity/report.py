@@ -51,8 +51,9 @@ included, and one for each known gap of the crate.
 """
 INDEX_LEGEND = """
 A framework cell lists the fields where the framework differs from HF. The model
-page gives the reason for each. `same`: no difference. `n/a`: the framework
-cannot run some cases. `cannot run`: the framework runs no case. Crate gaps: the
+page gives the reason for each. `same`: no difference. `known gaps`: the crate
+also differs from HF in some of its known gaps. `n/a`: the framework cannot run
+some cases. `cannot run`: the framework runs no case. Crate gaps: the
 cases where the crate does not give its expected values yet; the model page says
 why.
 """
@@ -299,6 +300,8 @@ def page(table, stem, notes, problems):
     cells = {}
     for column in found:
         diffs = [label for c, group, *_ in rows if c == column for label in group]
+        if column == CRATE and any(labels(c, c["frameworks"][column]) for c in gaps):
+            diffs.append("known gaps")
         runs = any(labels(c, c["frameworks"][column]) != ["n/a"] for c in cases)
         cells[column] = ", ".join(diffs) or "same" if runs else "cannot run"
     index = [f"[{title}](parity/{stem}.md)", str(len(cases)), str(len(gaps))]
