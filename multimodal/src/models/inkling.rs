@@ -128,15 +128,21 @@ impl InklingProcessor {
     }
 
     /// The `(width, height)` SGLang resizes a decoded image to.
-    fn scaled_size(&self, width: usize, height: usize) -> (usize, usize) {
-        scaled_dims(
+    fn scaled_size(&self, width: usize, height: usize) -> Result<(usize, usize)> {
+        // PIL never decodes an image with a side of 0 pixels.
+        if width == 0 || height == 0 {
+            return Err(MmError::invalid_input(
+                "inkling: image has a side of 0 pixels",
+            ));
+        }
+        Ok(scaled_dims(
             width,
             height,
             self.spec.rescale_image_frac,
             self.spec
                 .rescale_image_max_upscaled_long_edge
                 .map(i64::from),
-        )
+        ))
     }
 
     /// `(rows, cols)` of patches of an image of the scaled size.
@@ -148,7 +154,7 @@ impl InklingProcessor {
         let MediaMetadata::Image { width, height } = *media else {
             return Err(MmError::unsupported("inkling supports only images"));
         };
-        let (width, height) = self.scaled_size(width as usize, height as usize);
+        let (width, height) = self.scaled_size(width as usize, height as usize)?;
         let (rows, cols) = self.grid(width, height);
         rows.checked_mul(cols)
             .ok_or_else(|| MmError::limit_exceeded("inkling: patch count exceeds usize"))
@@ -176,17 +182,12 @@ impl MmFamilyProcessor for InklingProcessor {
             return Err(MmError::unsupported("inkling: expects an RGB image"));
         };
         let (h, w) = (*height, *width);
-        if h == 0 || w == 0 {
-            return Err(MmError::invalid_input(
-                "inkling: image has a side of 0 pixels",
-            ));
-        }
         if h.checked_mul(w).and_then(|n| n.checked_mul(3)) != Some(rgb.len()) {
             return Err(MmError::invalid_input(
                 "inkling: rgb length does not match height * width * 3",
             ));
         }
-        let (sw, sh) = self.scaled_size(w, h);
+        let (sw, sh) = self.scaled_size(w, h)?;
         let resized;
         let pixels = if (sw, sh) != (w, h) {
             resized = resize_lanczos_rgb(rgb, h, w, sh, sw);
@@ -303,7 +304,7 @@ mod tests {
     #[test]
     fn refuses_an_empty_image() {
         let family = InklingProcessor::new(spec()).unwrap();
-        for (height, width) in [(0, 1), (1, 0)] {
+        for (height, width) in [(0, 1), (1, 0), (0, 100), (40, 0)] {
             let media = DecodedMedia::Image {
                 rgb: Vec::new(),
                 height,
@@ -311,6 +312,14 @@ mod tests {
             };
             assert!(matches!(
                 family.process_item(&media),
+                Err(MmError::InvalidInput { .. })
+            ));
+            let media = MediaMetadata::Image {
+                width: width as u32,
+                height: height as u32,
+            };
+            assert!(matches!(
+                family.num_media_tokens(&media),
                 Err(MmError::InvalidInput { .. })
             ));
         }
