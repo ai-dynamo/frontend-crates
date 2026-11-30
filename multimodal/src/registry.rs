@@ -122,7 +122,9 @@ pub fn processor_from_spec(json: &str) -> Result<Box<dyn crate::processor::MmFam
 
 /// The resize kernel of HF image processor class `name`, the class that a
 /// host loaded (in Python, `type(image_processor).__name__`), or `None` for a
-/// class whose kernel is not a [`Resampler`].
+/// class whose kernel is not a [`Resampler`]. Names follow Transformers 5.4 and
+/// later. Before 5.4, an unsuffixed name such as `Qwen2VLImageProcessor` is
+/// the Pillow class, so this gives the wrong kernel for it.
 pub fn image_processor_resampler(name: &str) -> Option<Resampler> {
     match name {
         "Glm5NextImageProcessor" => Some(Resampler::AtenU8),

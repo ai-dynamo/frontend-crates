@@ -152,6 +152,7 @@ pipeline; a mistral-common engine such as vLLM counts differently (§9).
 A host that loads another image processor class than a default host, for
 example SGLang under `--image-processor-backend pil`, sets `resample` from
 `registry::image_processor_resampler` with the name of the loaded class.
+The class names are those of Transformers 5.4 and later.
 
 ### 2.1 A router (e.g. dynamo) — accounting and routing, no pixel work
 
