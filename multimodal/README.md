@@ -148,6 +148,7 @@ files (§6). For Qwen, `spec_from_hf_configs` resolves images
 only. A Mistral Large 4 directory resolves from
 `params.json` and `processor_config.json` to the HF `PixtralProcessor`
 pipeline; a mistral-common engine such as vLLM counts differently (§9).
+An Inkling directory needs only `config.json` (§10).
 
 A host that loads another image processor class than a default host, for
 example SGLang under `--image-processor-backend pil`, sets `resample` from
