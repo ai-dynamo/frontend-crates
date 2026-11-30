@@ -41,7 +41,7 @@ const END_OF_MSG_TOKEN: &str = "<|end_of_msg|>";
 /// `image_prompts` is the model author's hook for exactly this choice, and
 /// `<|kimi_image_placeholder|>` is only its `None` fallback.
 const MEDIA_PAD: &str = "<|media_pad|>";
-const VALID_THINKING_EFFORTS: &[&str] = &["low", "medium", "high", "max"];
+const VALID_THINKING_EFFORTS: &[&str] = &["low", "high", "max"];
 
 #[derive(Debug, Clone, Copy)]
 enum KimiVersion {
@@ -1405,11 +1405,6 @@ mod tests {
                     Reasoning,
                 ),
                 (
-                    json!({(emit_default): false, "reasoning_effort": "medium"}),
-                    Some("medium"),
-                    Reasoning,
-                ),
-                (
                     json!({(emit_default): false, "thinking_effort": "low"}),
                     Some("low"),
                     Reasoning,
@@ -1453,40 +1448,41 @@ mod tests {
         let mut request = Request::new(json!([{"role": "user", "content": "Hello"}]));
         request.args.insert(
             "thinking_effort".to_string(),
-            Value::String("minimal".to_string()),
+            Value::String("medium".to_string()),
         );
 
         let error = fmt().render(&request).unwrap_err();
         assert!(matches!(
             error.downcast_ref::<PromptRenderError>(),
             Some(PromptRenderError::InvalidRequest(message))
-                if message.contains("thinking_effort=\"minimal\"")
-                    && message.contains("supported values are low, medium, high, max")
+                if message.contains("thinking_effort=\"medium\"")
         ));
     }
 
     #[test]
-    fn k3_and_k31_accept_medium_effort() {
-        // Reference: encoding_k3.py at checkpoint revision 6d0a0202.
-        for model_type in ["kimi_k3", "kimi_k31"] {
-            let crate::PromptFormatter::OAI(formatter) = crate::template::kimi_k3_formatter_for(
-                &Some(model_type.to_string()),
-                "served-name",
-                true,
-            )
-            .unwrap();
-            for key in ["thinking_effort", "reasoning_effort"] {
-                let mut request = Request::new(json!([{"role": "user", "content": "Hello"}]));
-                request.args.insert(key.to_string(), json!("medium"));
-                let rendered = formatter.render(&request).unwrap();
-                assert!(
-                    rendered.contains("thinking_effort=medium`"),
-                    "{model_type} {key}: {rendered}"
-                );
-                let prompt = formatter.render_prompt(&request).unwrap();
-                assert_eq!(prompt.as_str(), rendered, "{model_type} {key}");
-                assert_eq!(prompt.generation_state(), GenerationState::Reasoning);
-            }
+    fn k31_rejects_medium_effort_like_current_checkpoint() {
+        let crate::PromptFormatter::OAI(formatter) = crate::template::kimi_k3_formatter_for(
+            &Some("kimi_k31".to_string()),
+            "served-name",
+            true,
+        )
+        .unwrap();
+        // Reference: encoding_k3.py at checkpoint revision d9e99b07.
+        for key in ["thinking_effort", "reasoning_effort"] {
+            let mut request = Request::new(json!([{"role": "user", "content": "Hello"}]));
+            request.args.insert(key.to_string(), json!("medium"));
+            let error = formatter.render(&request).unwrap_err();
+            let message = invalid_request_message(&error);
+            assert!(
+                message.contains("thinking_effort=\"medium\""),
+                "{key}: {message}"
+            );
+            assert!(
+                message.contains("supported values are low, high, max"),
+                "{message}"
+            );
+            let prompt_error = formatter.render_prompt(&request).err().unwrap();
+            assert_eq!(invalid_request_message(&prompt_error), message, "{key}");
         }
     }
 
@@ -1510,7 +1506,7 @@ mod tests {
             let mut request = Request::new(json!([{"role": "user", "content": "Hello"}]));
             request
                 .args
-                .insert("thinking_effort".to_string(), json!("minimal"));
+                .insert("thinking_effort".to_string(), json!("medium"));
             let error = formatter.render(&request).unwrap_err();
             let message = invalid_request_message(&error);
             assert!(
@@ -1529,7 +1525,7 @@ mod tests {
         )
         .unwrap();
         for key in ["thinking_effort", "reasoning_effort"] {
-            for effort in ["low", "medium", "high", "max"] {
+            for effort in ["low", "high", "max"] {
                 let mut request = Request::new(json!([{"role": "user", "content": "Hello"}]));
                 request.args.insert(key.to_string(), json!(effort));
                 assert_eq!(
@@ -1544,7 +1540,7 @@ mod tests {
             assert!(message.contains("Kimi K3.1"), "{message}");
             assert!(message.contains("invalid"), "{message}");
             assert!(
-                message.contains("supported values are low, medium, high, max"),
+                message.contains("supported values are low, high, max"),
                 "{message}"
             );
         }
