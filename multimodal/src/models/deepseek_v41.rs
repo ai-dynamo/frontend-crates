@@ -151,15 +151,21 @@ impl MmFamilyProcessor for DeepseekV41Processor {
             .try_reserve_exact(len)
             .map_err(|_| MmError::limit_exceeded("deepseek_v41: feature allocation failed"))?;
         feature.resize(len, 0);
-        let resized = resize::resize_rgb(
-            rgb,
-            height,
-            width,
-            at.height,
-            at.width,
-            Resample::Pil(Filter::Bicubic),
-        );
-        self.patchify(&resized, &at, plan.vit_width, &mut feature);
+        let resized;
+        let pixels = if (at.height, at.width) == (height, width) {
+            rgb.as_slice()
+        } else {
+            resized = resize::resize_rgb(
+                rgb,
+                height,
+                width,
+                at.height,
+                at.width,
+                Resample::Pil(Filter::Bicubic),
+            );
+            &resized
+        };
+        self.patchify(pixels, &at, plan.vit_width, &mut feature);
         let scalar = |value: u32| Tensor {
             shape: vec![],
             data: TensorData::I64(vec![i64::from(value)]),
