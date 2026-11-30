@@ -96,14 +96,30 @@ def workspace_crate(
             for source in native.glob([path + "/src/bin/*.rs"], allow_empty = True)
         }
         for binary, source in (discovered | {name: path + "/" + file for name, file in binaries.items()}).items():
+            binary_deps = [":" + name] + normal
+            binary_test_name = binary + "_unit_test"
             rust_binary(
                 name = binary,
                 crate_root = source,
                 srcs = [source],
                 edition = "2024",
-                deps = [":" + name] + normal,
+                deps = binary_deps,
                 proc_macro_deps = macros,
                 aliases = crate_aliases(),
+                rustc_env = environment,
+                rustc_env_files = env_files,
+            )
+            rust_test(
+                name = binary_test_name,
+                crate_name = binary.replace("-", "_"),
+                crate_root = source,
+                srcs = [source],
+                edition = "2024",
+                deps = binary_deps + test_deps,
+                proc_macro_deps = macros + test_macros,
+                aliases = test_aliases,
+                compile_data = manifests + fixtures + support + compile_data,
+                data = fixtures,
                 rustc_env = environment,
                 rustc_env_files = env_files,
             )
