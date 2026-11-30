@@ -117,7 +117,7 @@ def workspace_crate(
                 edition = "2024",
                 deps = binary_deps + test_deps,
                 proc_macro_deps = macros + test_macros,
-                aliases = test_aliases,
+                aliases = crate_aliases() | test_aliases,
                 compile_data = manifests + fixtures + support + compile_data,
                 data = fixtures,
                 rustc_env = environment,
