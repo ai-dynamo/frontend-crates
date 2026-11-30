@@ -5406,94 +5406,163 @@ mod tests {
 
     #[test]
     fn done_mode_discards_trailing_output_and_warns_once_on_non_whitespace() {
-        let whitespace_only = format!(
-            "{}ok{}{}\n \t ",
-            RESPONSE_OPEN.canonical, RESPONSE_CLOSE.canonical, MESSAGE_CLOSE.canonical
-        );
-        let mut parser = KimiK3Native::new();
-        let mut output = UnifiedParserOutput::default();
-        parser.push_native(&whitespace_only, &mut output).unwrap();
-        parser.finish_native(&mut output).unwrap();
-        assert_eq!(
-            assemble(&output.events),
-            vec![UnifiedEvent::Text { text: "ok".into() }]
-        );
-        assert!(
-            !parser.warned_trailing_after_done,
-            "whitespace-only trailing bytes after message end should not warn"
-        );
+        use std::sync::{
+            Arc, Once,
+            atomic::{AtomicUsize, Ordering},
+        };
+        use tracing::field::{Field, Visit};
+        use tracing_subscriber::layer::SubscriberExt;
 
-        // Normal `<|end_of_msg|>` EOS after `<|close|>message<|sep|>` (whole or split) must not warn.
-        let eom_whole = format!(
-            "{}ok{}{}{}",
-            RESPONSE_OPEN.canonical, RESPONSE_CLOSE.canonical, MESSAGE_CLOSE.canonical, END_OF_MSG
-        );
-        let mut parser = KimiK3Native::new();
-        let mut output = UnifiedParserOutput::default();
-        parser.push_native(&eom_whole, &mut output).unwrap();
-        parser.finish_native(&mut output).unwrap();
-        assert_eq!(
-            assemble(&output.events),
-            vec![UnifiedEvent::Text { text: "ok".into() }]
-        );
-        assert!(
-            !parser.warned_trailing_after_done,
-            "benign trailing <|end_of_msg|> after message close should not warn"
-        );
+        struct TrailingWarningVisitor {
+            matched: bool,
+        }
+        impl Visit for TrailingWarningVisitor {
+            fn record_str(&mut self, field: &Field, value: &str) {
+                if field.name() == "why" && value == "kimi_k3_trailing_after_message_end" {
+                    self.matched = true;
+                }
+            }
+            fn record_debug(&mut self, field: &Field, value: &dyn std::fmt::Debug) {
+                if field.name() == "why"
+                    && format!("{value:?}").trim_matches('"')
+                        == "kimi_k3_trailing_after_message_end"
+                {
+                    self.matched = true;
+                }
+            }
+        }
 
-        let mut parser = KimiK3Native::new();
-        let mut output = UnifiedParserOutput::default();
-        let head_only = format!(
-            "{}ok{}{}",
-            RESPONSE_OPEN.canonical, RESPONSE_CLOSE.canonical, MESSAGE_CLOSE.canonical
-        );
-        parser.push_native(&head_only, &mut output).unwrap();
-        parser.push_native(" <|end_of_", &mut output).unwrap();
-        parser
-            .push_native(
-                "msg|>
+        struct CountTrailingWarnings(Arc<AtomicUsize>);
+        impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for CountTrailingWarnings {
+            fn on_event(
+                &self,
+                event: &tracing::Event<'_>,
+                _ctx: tracing_subscriber::layer::Context<'_, S>,
+            ) {
+                if *event.metadata().level() == tracing::Level::WARN {
+                    let mut visitor = TrailingWarningVisitor { matched: false };
+                    event.record(&mut visitor);
+                    if visitor.matched {
+                        self.0.fetch_add(1, Ordering::SeqCst);
+                    }
+                }
+            }
+        }
+
+        static GLOBAL_SUB: Once = Once::new();
+        GLOBAL_SUB.call_once(|| {
+            let _ = tracing::subscriber::set_global_default(
+                tracing_subscriber::fmt()
+                    .with_writer(std::io::sink)
+                    .with_max_level(tracing::Level::WARN)
+                    .finish(),
+            );
+            tracing::callsite::rebuild_interest_cache();
+        });
+
+        let warnings = Arc::new(AtomicUsize::new(0));
+        let sub = tracing_subscriber::registry().with(CountTrailingWarnings(warnings.clone()));
+
+        tracing::subscriber::with_default(sub, || {
+            let whitespace_only = format!(
+                "{}ok{}{}\n \t ",
+                RESPONSE_OPEN.canonical, RESPONSE_CLOSE.canonical, MESSAGE_CLOSE.canonical
+            );
+            let mut parser = KimiK3Native::new();
+            let mut output = UnifiedParserOutput::default();
+            parser.push_native(&whitespace_only, &mut output).unwrap();
+            parser.finish_native(&mut output).unwrap();
+            assert_eq!(
+                assemble(&output.events),
+                vec![UnifiedEvent::Text { text: "ok".into() }]
+            );
+            assert!(
+                !parser.warned_trailing_after_done,
+                "whitespace-only trailing bytes after message end should not warn"
+            );
+            assert_eq!(warnings.load(Ordering::SeqCst), 0);
+
+            // Normal `<|end_of_msg|>` EOS after `<|close|>message<|sep|>` (whole or split) must not warn.
+            let eom_whole = format!(
+                "{}ok{}{}{}",
+                RESPONSE_OPEN.canonical,
+                RESPONSE_CLOSE.canonical,
+                MESSAGE_CLOSE.canonical,
+                END_OF_MSG
+            );
+            let mut parser = KimiK3Native::new();
+            let mut output = UnifiedParserOutput::default();
+            parser.push_native(&eom_whole, &mut output).unwrap();
+            parser.finish_native(&mut output).unwrap();
+            assert_eq!(
+                assemble(&output.events),
+                vec![UnifiedEvent::Text { text: "ok".into() }]
+            );
+            assert!(
+                !parser.warned_trailing_after_done,
+                "benign trailing <|end_of_msg|> after message close should not warn"
+            );
+            assert_eq!(warnings.load(Ordering::SeqCst), 0);
+
+            let mut parser = KimiK3Native::new();
+            let mut output = UnifiedParserOutput::default();
+            let head_only = format!(
+                "{}ok{}{}",
+                RESPONSE_OPEN.canonical, RESPONSE_CLOSE.canonical, MESSAGE_CLOSE.canonical
+            );
+            parser.push_native(&head_only, &mut output).unwrap();
+            parser.push_native(" <|end_of_", &mut output).unwrap();
+            parser
+                .push_native(
+                    "msg|>
 ",
-                &mut output,
-            )
-            .unwrap();
-        parser.finish_native(&mut output).unwrap();
-        assert!(
-            !parser.warned_trailing_after_done,
-            "split trailing <|end_of_msg|> after message close should not warn"
-        );
+                    &mut output,
+                )
+                .unwrap();
+            parser.finish_native(&mut output).unwrap();
+            assert!(
+                !parser.warned_trailing_after_done,
+                "split trailing <|end_of_msg|> after message close should not warn"
+            );
+            assert_eq!(warnings.load(Ordering::SeqCst), 0);
 
-        let mut parser = KimiK3Native::new();
-        let mut output = UnifiedParserOutput::default();
-        let head = format!(
-            "{}ok{}{}",
-            RESPONSE_OPEN.canonical, RESPONSE_CLOSE.canonical, MESSAGE_CLOSE.canonical
-        );
-        parser.push_native(&head, &mut output).unwrap();
-        assert_eq!(parser.mode, Mode::Done);
-        assert!(!parser.warned_trailing_after_done);
+            let mut parser = KimiK3Native::new();
+            let mut output = UnifiedParserOutput::default();
+            let head = format!(
+                "{}ok{}{}",
+                RESPONSE_OPEN.canonical, RESPONSE_CLOSE.canonical, MESSAGE_CLOSE.canonical
+            );
+            parser.push_native(&head, &mut output).unwrap();
+            assert_eq!(parser.mode, Mode::Done);
+            assert!(!parser.warned_trailing_after_done);
 
-        parser.push_native("  \n\t", &mut output).unwrap();
-        assert!(!parser.warned_trailing_after_done);
+            parser.push_native("  \n\t", &mut output).unwrap();
+            assert!(!parser.warned_trailing_after_done);
+            assert_eq!(warnings.load(Ordering::SeqCst), 0);
 
-        parser
-            .push_native("trailing payload after message close", &mut output)
-            .unwrap();
-        assert!(parser.warned_trailing_after_done);
-        assert!(parser.buffer.is_empty());
+            parser
+                .push_native("trailing payload after message close", &mut output)
+                .unwrap();
+            assert!(parser.warned_trailing_after_done);
+            assert!(parser.buffer.is_empty());
+            assert_eq!(warnings.load(Ordering::SeqCst), 1);
 
-        parser
-            .push_native("more trailing payload", &mut output)
-            .unwrap();
-        assert!(parser.warned_trailing_after_done);
-        assert!(parser.buffer.is_empty());
+            parser
+                .push_native("more trailing payload", &mut output)
+                .unwrap();
+            assert!(parser.warned_trailing_after_done);
+            assert!(parser.buffer.is_empty());
+            assert_eq!(warnings.load(Ordering::SeqCst), 1);
 
-        parser.finish_native(&mut output).unwrap();
-        assert_eq!(
-            assemble(&output.events),
-            vec![UnifiedEvent::Text { text: "ok".into() }]
-        );
+            parser.finish_native(&mut output).unwrap();
+            assert_eq!(
+                assemble(&output.events),
+                vec![UnifiedEvent::Text { text: "ok".into() }]
+            );
+            assert_eq!(warnings.load(Ordering::SeqCst), 1);
 
-        assert_eq!(parser.reset_native(), "");
-        assert!(!parser.warned_trailing_after_done);
+            assert_eq!(parser.reset_native(), "");
+            assert!(!parser.warned_trailing_after_done);
+        });
     }
 }
