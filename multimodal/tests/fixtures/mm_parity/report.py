@@ -261,14 +261,16 @@ def page(table, stem, notes, problems):
         "",
         "## Why each framework differs from HF",
         "",
-        "| framework | difference | cases | why |",
-        "| --- | --- | --- | --- |",
     ]
     rows = explain(table, notes, found, source, problems)
-    for column, group, hits, total, sentence in rows:
-        where = f"all {total}" if hits == total else f"{hits} of {total}"
-        lines.append(f"| {name(column)} | {', '.join(group)} | {where} | {sentence} |")
-    lines += ["", LEGEND]
+    if rows:
+        lines += ["| framework | difference | cases | why |", "| --- | --- | --- | --- |"]
+        for column, group, hits, total, sentence in rows:
+            where = f"all {total}" if hits == total else f"{hits} of {total}"
+            lines.append(f"| {name(column)} | {', '.join(group)} | {where} | {sentence} |")
+        lines += ["", LEGEND]
+    else:
+        lines += [f"No framework differs from HF{' outside the known gaps of the crate' if gaps else ''}.", ""]
     if gaps:
         lines += ["## Known gaps of the crate", "", "| cases | why |", "| --- | --- |"]
         reasons = {}

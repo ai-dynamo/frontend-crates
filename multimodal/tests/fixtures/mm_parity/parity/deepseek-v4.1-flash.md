@@ -13,16 +13,7 @@ The crate gives the same result as HF in 31 of 32 cases; 1 case is a known gap.
 
 ## Why each framework differs from HF
 
-| framework | difference | cases | why |
-| --- | --- | --- | --- |
-
-Fields: `ids` the expanded prompt, `offsets` the feature spans, `grid` the
-patch grid, `shapes` and `features` the pixel values, `mrope` the M-RoPE
-positions and delta. `omits`: the framework does not give the field.
-`rejects`: the framework refuses an input that HF accepts. `accepts`: the
-framework accepts an input that HF refuses. `n/a`: the framework cannot run the
-case. Cases: the cases with the difference, of those where it can occur (the
-framework runs the case, and HF or the framework gives a value for the field).
+No framework differs from HF outside the known gaps of the crate.
 
 ## Known gaps of the crate
 
