@@ -101,7 +101,7 @@ jobs:
         run: ci/bazel/ci.sh test
 
       - name: Save Bazel caches
-        if: ${{ always() && steps.plan.outputs.save == 'true' && steps.cache.outputs.cache-hit != 'true' }}
+        if: ${{ !cancelled() && steps.plan.outputs.save == 'true' && steps.cache.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
         with:
           path: ${{ steps.plan.outputs.paths }}
@@ -143,6 +143,7 @@ jobs:
             target/debug/build
             target/debug/deps
           key: ${{ runner.os }}-workspace-v3-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: ${{ runner.os }}-workspace-v3-
 
       - name: Rust checks
         id: rust
