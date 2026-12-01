@@ -55,6 +55,8 @@ pub async fn handler(
                 text: echo_text.clone(),
                 finish_reason: Some(CompletionFinishReason::Stop),
                 logprobs: None,
+                token_ids: None,
+                prompt_token_ids: None,
             }],
             usage: Some({
                 let prompt_tokens = state.count_tokens(&text);
@@ -92,6 +94,8 @@ fn make_stream(
                     text: word.to_string(),
                     finish_reason: None,
                     logprobs: None,
+                    token_ids: None,
+                    prompt_token_ids: None,
                 }],
                 usage: None,
                 system_fingerprint: None,
@@ -111,6 +115,8 @@ fn make_stream(
                 text: String::new(),
                 finish_reason: Some(CompletionFinishReason::Stop),
                 logprobs: None,
+                token_ids: None,
+                prompt_token_ids: None,
             }],
             usage: None,
             system_fingerprint: None,

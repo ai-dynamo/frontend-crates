@@ -116,6 +116,7 @@ pub async fn handler(
                 },
                 finish_reason: finish,
                 logprobs: None,
+                token_ids: None,
             }],
             usage: Some({
                 let echo_text = format!("[echo] {text}");
@@ -215,6 +216,7 @@ fn make_stream_chunk(
             },
             finish_reason,
             logprobs: None,
+            token_ids: None,
         }],
         usage,
         system_fingerprint: None,
@@ -246,6 +248,7 @@ fn make_stream_chunk_with_tool_call(
             },
             finish_reason,
             logprobs: None,
+            token_ids: None,
         }],
         usage: None,
         system_fingerprint: None,
