@@ -15,6 +15,7 @@
 //! README section 11 compares it with transformers' `InklingImageProcessor`.
 
 use crate::image::resize::{resize_lanczos_rgb, scaled_dims};
+use crate::models::qwen_vl::bf16_bits;
 use crate::processor::{
     DecodedMedia, MediaMetadata, MmFamilyProcessor, ProcessedItem, Tensor, TensorData, TokenLayout,
 };
@@ -253,12 +254,6 @@ impl MmFamilyProcessor for InklingProcessor {
         let counts: Vec<usize> = items.iter().map(|item| item.feature_token_count).collect();
         layout_by_placeholder(input_ids, self.spec.image_token_id, &counts)
     }
-}
-
-/// `torch.Tensor.to(torch.bfloat16)` on a non-NaN f32: round to nearest even.
-fn bf16_bits(value: f32) -> u16 {
-    let bits = value.to_bits();
-    ((bits + 0x7FFF + ((bits >> 16) & 1)) >> 16) as u16
 }
 
 #[cfg(test)]
