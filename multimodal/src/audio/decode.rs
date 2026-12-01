@@ -193,7 +193,11 @@ fn decode_inner(data: &[u8], limits: &DecodeLimits, wav_pcm16: bool) -> Result<D
     }
     let (sample_rate, channels) =
         spec.ok_or_else(|| MmError::invalid_input("audio: no decoded samples"))?;
-    super::validate_pcm(&samples, sample_rate, channels)?;
+    // PCM16 decoding converts integers to finite f32. Every packet above
+    // already passed rate/channel checks and yielded complete interleaved frames.
+    if !wav_pcm16 || samples.is_empty() {
+        super::validate_pcm(&samples, sample_rate, channels)?;
+    }
     if declared_frames.is_some_and(|n| n != (samples.len() / usize::from(channels)) as u64) {
         return Err(MmError::invalid_input(
             "audio: decoded length does not match container frame count",
@@ -338,6 +342,10 @@ mod tests {
             Err(MmError::LimitExceeded { .. })
         ));
         assert!(decode(&data[..data.len() - 2], &DecodeLimits::default()).is_err());
+        let mut overstated = data.clone();
+        overstated[40..44].copy_from_slice(&4_000_000u32.to_le_bytes());
+        assert!(decode_wav_pcm16(&overstated, &DecodeLimits::default()).is_err());
+        assert!(decode_wav_pcm16(&wav(&[], 1, 1, 16), &DecodeLimits::default()).is_err());
         assert!(decode(b"not audio", &DecodeLimits::default()).is_err());
         assert!(decode(&[], &DecodeLimits::default()).is_err());
         let nan = wav(&f32::NAN.to_le_bytes(), 1, 3, 32);

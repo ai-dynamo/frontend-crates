@@ -368,10 +368,16 @@ impl LogMelExtractor {
             CenterPadding::None => 0,
             _ => cfg.n_fft / 2,
         };
+        // Reflecting at N - 1 first touches real PCM again at
+        // 2 * (N - 1) - (mono.len() - 1). Other centering never mirrors it.
+        let silence_end = match cfg.center {
+            CenterPadding::Reflect => 2 * padded_samples as i128 - mono.len() as i128 - 1,
+            _ => i128::MAX,
+        };
         for frame in 0..plan.num_frames {
             let start = (frame * cfg.hop_length) as i128 - left as i128;
             let end = start + cfg.n_fft as i128;
-            if start >= mono.len() as i128 && end <= padded_samples as i128 {
+            if start >= mono.len() as i128 && end <= silence_end {
                 // Every bin of a window wholly inside right padding is at the log floor.
                 continue;
             }
@@ -502,7 +508,7 @@ mod tests {
                     ..config()
                 })
                 .unwrap();
-                for valid in [1, 31, 32, 33, 127, 128, 129, 255, 256] {
+                for valid in [1, 31, 32, 33, 127, 128, 129, 222, 223, 224, 225, 255, 256] {
                     let pcm: Vec<_> = (0..valid)
                         .map(|i| ((i as f32 + 1.0) * 0.15).cos())
                         .collect();
