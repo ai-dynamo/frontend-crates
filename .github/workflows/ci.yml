@@ -28,7 +28,8 @@ jobs:
     timeout-minutes: 5
     outputs:
       validation_matrix: ${{ steps.validation.outputs.matrix }}
-      conformance: ${{ steps.scope.outputs.scope != 'multimodal' }}
+      conformance: ${{ steps.scope.outputs.conformance }}
+      rust: ${{ steps.scope.outputs.rust }}
     steps:
       - name: Checkout
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
@@ -40,9 +41,9 @@ jobs:
         run: |
           matrix=$(python3 conformance/utils/src/ci_plan.py --matrix)
           printf 'matrix=%s\n' "$matrix" >> "$GITHUB_OUTPUT"
-      - name: Select CI scope
+      - name: Select CI scopes
         id: scope
-        run: printf 'scope=%s\n' "$(ci/scope.sh)" >> "$GITHUB_OUTPUT"
+        run: ci/bazel/ci.sh scope
 
   structural-tag-compat:
     needs: prepare
@@ -99,6 +100,8 @@ jobs:
           key: ${{ steps.cache.outputs.cache-primary-key }}
 
   rust:
+    needs: prepare
+    if: ${{ needs.prepare.outputs.rust != 'false' }}
     runs-on:
       group: Fastchecker
     timeout-minutes: 60
