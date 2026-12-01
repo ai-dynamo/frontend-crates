@@ -555,6 +555,7 @@ mod tests {
                 },
                 finish_reason: None,
                 logprobs: None,
+                token_ids: None,
             };
 
             let response = dynamo_protocols::types::CreateChatCompletionStreamResponse {
@@ -606,6 +607,7 @@ mod tests {
                 },
                 finish_reason: Some(FinishReason::Stop),
                 logprobs: None,
+                token_ids: None,
             };
 
             let response = dynamo_protocols::types::CreateChatCompletionStreamResponse {
@@ -649,6 +651,7 @@ mod tests {
                 },
                 finish_reason: None,
                 logprobs: None,
+                token_ids: None,
             };
 
             let response = dynamo_protocols::types::CreateChatCompletionStreamResponse {
@@ -691,6 +694,7 @@ mod tests {
                         },
                         finish_reason: None,
                         logprobs: None,
+                        token_ids: None,
                     }
                 })
                 .collect();
@@ -735,6 +739,7 @@ mod tests {
                         },
                         finish_reason: Some(FinishReason::Stop),
                         logprobs: None,
+                        token_ids: None,
                     }
                 })
                 .collect();
@@ -4424,6 +4429,7 @@ mod parallel_jail_tests {
                     },
                     finish_reason: None,
                     logprobs: None,
+                    token_ids: None,
                 }
             })
             .collect();

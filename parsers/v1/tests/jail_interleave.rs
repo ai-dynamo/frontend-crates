@@ -108,6 +108,7 @@ fn single_choice_chunk(
         },
         finish_reason,
         logprobs: None,
+        token_ids: None,
     };
     Annotated {
         data: Some(CreateChatCompletionStreamResponse {
@@ -233,6 +234,7 @@ fn packed_chunk(
             },
             finish_reason: *finish,
             logprobs: None,
+            token_ids: None,
         })
         .collect();
     Annotated {
