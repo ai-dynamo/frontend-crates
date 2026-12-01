@@ -19,6 +19,21 @@ CACHE_VERSION=v2
 TEST_BUDGET=40m
 CACHE_ROOT="$HOME/.cache/frontend-crates-bazel"
 
+is_main_push() {
+    [[ "${GITHUB_EVENT_NAME:-}" == push && "${GITHUB_REF:-}" == refs/heads/main ]]
+}
+
+prune_unused_cache_entries() {
+    local cutoff_file=$1 cache_area
+    # Bazel 9.3.2 refreshes mtime on AC and CAS hits, so keep entries used by this main run.
+    for cache_area in "$CACHE_ROOT/actions/ac" "$CACHE_ROOT/actions/cas"; do
+        if [[ -d "$cache_area" ]]; then
+            find "$cache_area" -type f -not -newer "$cutoff_file" -delete
+        fi
+    done
+    rm -f "$cutoff_file"
+}
+
 plan() {
     local bin="$RUNNER_TEMP/bin"
     mkdir -p "$bin"
@@ -34,7 +49,7 @@ plan() {
     prefix="bazel-${CACHE_VERSION}-${RUNNER_OS}-${inputs}-"
     scope=$GITHUB_SHA
     save=false
-    if [[ "${GITHUB_EVENT_NAME:-}" == push && "$GITHUB_REF" == refs/heads/main ]]; then
+    if is_main_push; then
         save=true
     fi
     # Unpacked repositories are about 2.3 GB and recreate in under a minute, so
@@ -51,13 +66,19 @@ plan() {
 }
 
 run_tests() {
-    local log="$RUNNER_TEMP/bazel.log" status=0
+    local log="$RUNNER_TEMP/bazel.log" status=0 cache_cutoff=""
+    if is_main_push; then
+        cache_cutoff=$(mktemp "$RUNNER_TEMP/bazel-cache-cutoff.XXXXXX")
+    fi
     timeout --signal=INT --kill-after=2m "$TEST_BUDGET" \
         bazel --nohome_rc --nosystem_rc test //... \
             --disk_cache="$CACHE_ROOT/actions" \
             --repository_cache="$CACHE_ROOT/repository" \
             --lockfile_mode=update \
             --keep_going 2>&1 | tee "$log" || status=$?
+    if [[ -n "$cache_cutoff" ]]; then
+        prune_unused_cache_entries "$cache_cutoff"
+    fi
     if ! git diff --quiet -- MODULE.bazel.lock; then
         local warning="WARNING: committed MODULE.bazel.lock is stale; regenerate it with bazelisk build //... --lockfile_mode=update, then commit the updated lockfile."
         echo "::warning file=MODULE.bazel.lock::MODULE.bazel.lock is stale; run bazelisk build //... --lockfile_mode=update and commit it"
