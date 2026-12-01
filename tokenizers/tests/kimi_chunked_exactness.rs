@@ -178,7 +178,6 @@ fn growing_message_prompts_match_full_encode() {
     let mut rng = Rng(77);
     let mut lengths = Vec::new();
     for session in 0..4 {
-        // Session lengths from 10K up to 600K tokens, growing a few blocks per turn.
         let mut hash_ids: Vec<u64> = Vec::new();
         let mut input_length = 10_000 + session * 3_000;
         let limit = [120_000, 250_000, 450_000, 600_000][session];
