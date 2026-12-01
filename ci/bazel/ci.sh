@@ -6,6 +6,7 @@
 # actions/cache, so tool versions, cache keys, and Bazel flags change here.
 #
 #   ci/bazel/ci.sh plan   install Bazelisk; emit cache key, restore prefix, and paths
+#   ci/bazel/ci.sh scope  select CI scopes for pull-request mirror pushes
 #   ci/bazel/ci.sh test   run every Bazel test and summarize action reuse
 set -euo pipefail
 
@@ -65,6 +66,19 @@ plan() {
     } >> "$GITHUB_OUTPUT"
 }
 
+scope() {
+    local conformance=true files
+    if [[ "${GITHUB_REF_NAME:-}" == pull-request/* ]] &&
+        files=$(git diff --no-renames --name-only "$(git merge-base origin/main HEAD)" HEAD) &&
+        [[ -n "$files" ]] && ! grep -qv '^multimodal/' <<< "$files"; then
+        conformance=false
+    fi
+    {
+        printf 'conformance=%s\n' "$conformance"
+        printf 'rust=true\n'
+    } >> "$GITHUB_OUTPUT"
+}
+
 run_tests() {
     local log="$RUNNER_TEMP/bazel.log" status=0 cache_cutoff=""
     if is_main_push; then
@@ -96,6 +110,7 @@ run_tests() {
 
 case "${1:-}" in
     plan) plan ;;
+    scope) scope ;;
     test) run_tests ;;
-    *) echo "usage: $0 plan|test" >&2; exit 2 ;;
+    *) echo "usage: $0 plan|scope|test" >&2; exit 2 ;;
 esac
