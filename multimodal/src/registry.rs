@@ -1286,6 +1286,10 @@ fn resolve_nemotron_vl_video(
 /// `PreprocessConfig` bounds and normalization. It reads no image processor
 /// file, so neither does this.
 fn resolve_muse_spark(config: &Value, tokenizer_json: &str) -> Result<MuseSparkSpec> {
+    use serde::de::{Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
+
+    /// In `MuseSparkSpec` field order.
+    const MARKERS: [&str; 3] = ["<|patch|>", "<|image_start|>", "<|image_end|>"];
     #[derive(serde::Deserialize)]
     struct AddedToken {
         id: i32,
@@ -1299,7 +1303,68 @@ fn resolve_muse_spark(config: &Value, tokenizer_json: &str) -> Result<MuseSparkS
     }
     #[derive(serde::Deserialize)]
     struct Model {
-        vocab: Value,
+        vocab: VocabIds,
+    }
+    /// The `MARKERS` ids in `model.vocab`, read without keeping the other
+    /// entries. A Unigram vocabulary lists each piece at its id.
+    struct VocabIds([Option<i32>; 3]);
+    impl<'de> serde::Deserialize<'de> for VocabIds {
+        fn deserialize<D: Deserializer<'de>>(
+            deserializer: D,
+        ) -> std::result::Result<Self, D::Error> {
+            deserializer.deserialize_any(VocabIds([None; 3]))
+        }
+    }
+    impl<'de> Visitor<'de> for VocabIds {
+        type Value = Self;
+        fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+            f.write_str("a vocab map or list")
+        }
+        fn visit_map<A: MapAccess<'de>>(
+            mut self,
+            mut vocab: A,
+        ) -> std::result::Result<Self, A::Error> {
+            while let Some(Marker(marker)) = vocab.next_key()? {
+                match marker {
+                    Some(index) => self.0[index] = Some(vocab.next_value()?),
+                    None => {
+                        vocab.next_value::<IgnoredAny>()?;
+                    }
+                }
+            }
+            Ok(self)
+        }
+        fn visit_seq<A: SeqAccess<'de>>(
+            mut self,
+            mut vocab: A,
+        ) -> std::result::Result<Self, A::Error> {
+            let mut id = 0;
+            while let Some((Marker(marker), IgnoredAny)) = vocab.next_element()? {
+                if let Some(index) = marker {
+                    self.0[index] = Some(id);
+                }
+                id += 1;
+            }
+            Ok(self)
+        }
+    }
+    /// A vocab token's index in `MARKERS`.
+    struct Marker(Option<usize>);
+    impl<'de> serde::Deserialize<'de> for Marker {
+        fn deserialize<D: Deserializer<'de>>(
+            deserializer: D,
+        ) -> std::result::Result<Self, D::Error> {
+            deserializer.deserialize_str(Marker(None))
+        }
+    }
+    impl Visitor<'_> for Marker {
+        type Value = Self;
+        fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+            f.write_str("a token")
+        }
+        fn visit_str<E: serde::de::Error>(self, token: &str) -> std::result::Result<Self, E> {
+            Ok(Marker(MARKERS.iter().position(|marker| *marker == token)))
+        }
     }
     /// `MuseSparkVisionConfig`'s defaults fill an omitted value.
     #[derive(serde::Deserialize)]
@@ -1319,20 +1384,13 @@ fn resolve_muse_spark(config: &Value, tokenizer_json: &str) -> Result<MuseSparkS
 
     let tokenizer: Tokenizer = serde_json::from_str(tokenizer_json)
         .map_err(|error| MmError::invalid_input_with_source("invalid tokenizer.json", error))?;
-    let token = |content: &str| {
+    let token = |index: usize| {
+        let content = MARKERS[index];
         (tokenizer.added_tokens.iter())
             .find(|token| token.content == content)
             .map(|token| token.id)
             // `convert_tokens_to_ids` then reads the base vocabulary.
-            .or_else(|| {
-                let vocab = &tokenizer.model.as_ref()?.vocab;
-                let id = match vocab.as_array() {
-                    // A Unigram vocabulary lists each piece at its id.
-                    Some(pieces) => pieces.iter().rposition(|piece| piece[0] == content)?,
-                    None => usize::try_from(vocab.get(content)?.as_u64()?).ok()?,
-                };
-                i32::try_from(id).ok()
-            })
+            .or_else(|| tokenizer.model.as_ref()?.vocab.0[index])
             .ok_or_else(|| {
                 MmError::invalid_input(format!("muse_spark: tokenizer.json lacks {content}"))
             })
@@ -1346,9 +1404,9 @@ fn resolve_muse_spark(config: &Value, tokenizer_json: &str) -> Result<MuseSparkS
         })?
         .unwrap_or_default();
     Ok(MuseSparkSpec {
-        image_token_id: token("<|patch|>")?,
-        image_start_token_id: token("<|image_start|>")?,
-        image_end_token_id: token("<|image_end|>")?,
+        image_token_id: token(0)?,
+        image_start_token_id: token(1)?,
+        image_end_token_id: token(2)?,
         patch_size: vision.patch_size,
         merge_size: vision.merge_size,
         min_image_tokens: 1,
