@@ -501,45 +501,41 @@ def test_ci_accounting_rejects_lost_tests_and_incomplete_qualification(fault):
     baseline = [{"selected": ["fixture", "browser", *qualification]}]
     assignments = [{"selected": ["fixture"]}, {"selected": ["browser"]}]
     assignments.extend({"selected": qualification} for _ in range(sum(item["lane"] == "qualification" for item in ci_plan.plan())))
+    junit_assignments = []
+    for document in assignments:
+        cases = "".join(
+            f'<testcase><properties><property name="nodeid" value="{node}" /></properties></testcase>'
+            for node in document["selected"]
+        )
+        junit_assignments.append({**document, "junit_xml": f"<testsuite>{cases}</testsuite>"})
     if fault == "missing":
         assignments.pop(0)
+        junit_assignments.pop(0)
     elif fault == "duplicate":
         assignments.append({"selected": ["browser"]})
+        junit_assignments.append({"selected": ["browser"],
+                                  "junit_xml": '<testsuite><testcase><properties><property name="nodeid" value="browser" /></properties></testcase></testsuite>'})
     elif fault == "missing-shard":
         assignments.pop()
+        junit_assignments.pop()
     elif fault == "extra":
         assignments.append({"selected": ["uncollected"]})
+        junit_assignments.append({"selected": ["uncollected"],
+                                  "junit_xml": '<testsuite><testcase><properties><property name="nodeid" value="uncollected" /></properties></testcase></testsuite>'})
     if fault:
         with pytest.raises(ValueError, match="CI selection mismatch"):
             verify_ci_selection.verify(baseline, assignments)
+        with pytest.raises(ValueError, match="CI selection mismatch"):
+            verify_ci_selection.verify(baseline, junit_assignments)
     else:
         assert verify_ci_selection.verify(baseline, assignments)["unique_tests"] == 2 + len(qualification)
-
-
-def test_ci_accounting_uses_junit_cases_and_rejects_missing_or_duplicate_cases():
-    baseline = [{"selected": ["fixture", "browser"]}]
-
-    def assignment(nodes):
-        cases = "".join(
-            f'<testcase><properties><property name="nodeid" value="{node}" /></properties></testcase>'
-            for node in nodes
-        )
-        return {"selected": list(nodes), "junit_xml": f'<testsuite>{cases}</testsuite>'}
-
-    good = [assignment(["fixture"]), assignment(["browser"])]
-    assert verify_ci_selection.verify(baseline, good)["passed_tests"] == 2
-    bad_assignments = ([assignment(["fixture"])], [*good, assignment(["browser"])])
-    for bad in bad_assignments:
-        with pytest.raises(ValueError, match="CI selection mismatch"):
-            verify_ci_selection.verify(baseline, bad)
-
-
-def test_ci_accounting_junit_rejects_failed_testcase():
-    assignment = {"selected": ["fixture"], "junit_xml":
+        shards = sum(item["lane"] == "qualification" for item in ci_plan.plan())
+        assert verify_ci_selection.verify(baseline, junit_assignments)["passed_tests"] == 2 + shards * len(qualification)
+        failed = {"selected": ["fixture"], "junit_xml":
                   '<testsuite><testcase><properties><property name="nodeid" value="fixture" /></properties>'
                   '<failure message="failed" /></testcase></testsuite>'}
-    with pytest.raises(ValueError, match="did not succeed"):
-        verify_ci_selection.assignment_nodes(assignment)
+        with pytest.raises(ValueError, match="did not succeed"):
+            verify_ci_selection.assignment_nodes(failed)
 
 
 def test_publication_gate_rejects_missing_skipped_failed_or_unrequired_jobs():
