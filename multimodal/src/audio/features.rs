@@ -350,7 +350,11 @@ impl LogMelExtractor {
         padded_samples: usize,
         limits: &FeatureLimits,
     ) -> Result<LogMelFeatures> {
-        debug_assert!(padded_samples >= mono.len());
+        if padded_samples < mono.len() {
+            return Err(MmError::invalid_input(
+                "audio: padded length is shorter than the PCM",
+            ));
+        }
         let plan = self.validated.plan(padded_samples, valid_samples, limits)?;
         let cfg = self.config();
         if sample_rate != cfg.sample_rate {
@@ -547,6 +551,16 @@ mod tests {
             17
         );
         assert!(cfg.plan(1024, 1025, &FeatureLimits::default()).is_err());
+    }
+
+    #[test]
+    fn virtual_right_padding_rejects_pcm_longer_than_padded_length() {
+        let extractor = LogMelExtractor::new(config()).unwrap();
+        let limits = FeatureLimits::default();
+        assert!(matches!(
+            extractor.extract_with_right_padding(&[0.; 400], 16000, 320, 320, &limits),
+            Err(MmError::InvalidInput { .. })
+        ));
     }
 
     #[test]
