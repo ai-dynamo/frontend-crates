@@ -72,6 +72,39 @@ fn render_template_probe(
         .map(|template| template.render(&ctx))
 }
 
+/// Look for templates that read inline `<think>` blocks as a fallback for
+/// absent reasoning, including templates that treat an empty string as explicit.
+fn preserves_think_literals_with_reasoning(
+    env: &Environment,
+    template_name: &str,
+    tools: &Option<serde_json::Value>,
+    tok: &ProbeTokens,
+) -> bool {
+    const CONTENT: &str = "dynamo_prefix<think>dynamo_inline</think>dynamo_answer";
+    let render = |reasoning: Option<&str>| {
+        let mut assistant = json!({"role": "assistant", "content": CONTENT});
+        if let Some(reasoning) = reasoning {
+            assistant["reasoning_content"] = json!(reasoning);
+        }
+        let messages = json!([
+            {"role": "user", "content": "u"},
+            assistant,
+            {"role": "user", "content": "v"}
+        ]);
+        render_template_probe(env, template_name, messages, tools, tok)?.ok()
+    };
+    let keeps_content = |reasoning: &str| {
+        let expected = format!("<think>{reasoning}</think>{CONTENT}");
+        render(Some(reasoning)).is_some_and(|prompt| prompt.contains(&expected))
+    };
+    keeps_content("dynamo_separate")
+        && keeps_content("")
+        && render(None).is_some_and(|prompt| {
+            prompt.contains("<think>dynamo_inline</think>dynamo_answer")
+                && !prompt.contains(CONTENT)
+        })
+}
+
 /// Detects which message shapes agent clients send that this template rejects,
 /// so `render` applies only the rewrites this template needs.
 ///
@@ -1021,7 +1054,24 @@ impl HfTokenizerConfigJsonFormatter {
         let default_template_handles_native_tools = handles_native_tools("default");
         let tool_use_template_handles_native_tools = handles_native_tools("tool_use");
 
+        let default_preserves_think_literals_with_reasoning = default_template_handles_reasoning
+            && preserves_think_literals_with_reasoning(
+                &env,
+                "default",
+                &default_probe_tools,
+                &probe_tokens,
+            );
+        let tool_use_preserves_think_literals_with_reasoning = tool_use_template_handles_reasoning
+            && preserves_think_literals_with_reasoning(
+                &env,
+                "tool_use",
+                &tool_use_probe_tools,
+                &probe_tokens,
+            );
         let control_markers = super::oai::ControlMarkers::from_config(&config);
+        let explicit_reasoning_control_markers = (default_preserves_think_literals_with_reasoning
+            || tool_use_preserves_think_literals_with_reasoning)
+            .then(|| control_markers.with_literal_think_markers());
 
         Ok(HfTokenizerConfigJsonFormatter {
             default_effort_template,
@@ -1029,6 +1079,7 @@ impl HfTokenizerConfigJsonFormatter {
             env,
             config,
             control_markers,
+            explicit_reasoning_control_markers,
             mixins: Arc::new(mixins),
             supports_add_generation_prompt: supports_add_generation_prompt.unwrap_or(false),
             content_format: ChatTemplateContentFormat::Auto,
@@ -1042,6 +1093,8 @@ impl HfTokenizerConfigJsonFormatter {
             tool_use_template_handles_reasoning,
             default_template_requires_reasoning_string,
             tool_use_template_requires_reasoning_string,
+            default_preserves_think_literals_with_reasoning,
+            tool_use_preserves_think_literals_with_reasoning,
             image_placeholder_template,
             default_template_handles_tool_calls_arguments_string,
             tool_use_template_handles_tool_calls_arguments_string,

@@ -11,6 +11,7 @@ included, and one for each known gap of the crate.
 
 | model | cases | crate gaps | dynamo-multimodal | SGLang | vLLM | llm-multimodal |
 | --- | ---: | ---: | --- | --- | --- | --- |
+| [DeepSeek-V4.1-Flash](parity/deepseek-v4.1-flash.md) | 32 | 1 | known gaps | same | - | - |
 | [GLM-5.3-Flash](parity/glm-5.3-flash.md) | 26 | 1 | mrope, features, known gaps | mrope, features | features | features, omits mrope, grid, rejects |
 | [Kimi-K3](parity/kimi-k3.md) | 65 | 9 | known gaps | same | features, n/a, accepts | cannot run |
 | [Mistral-Large-4-1T-A52B](parity/mistral-large-4.md) | 41 | 4 | known gaps | cannot run | features, rejects | cannot run |

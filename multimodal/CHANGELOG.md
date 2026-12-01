@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+## [0.2.23](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-multimodal-v0.2.22...dynamo-multimodal-v0.2.23) - 2026-12-01
+
+### Features
+
+- *(multimodal)* Add DeepSeek-V4.1 image preprocessing ([#679](https://github.com/ai-dynamo/frontend-crates/pull/679))
+
 ## [0.2.22](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-multimodal-v0.2.21...dynamo-multimodal-v0.2.22) - 2026-11-24
 
 ### Features

@@ -33,7 +33,8 @@ pub enum ProcessorSpec {
     QwenVl(QwenVlSpec),
     #[cfg(feature = "audio")]
     Qwen3Asr(Qwen3AsrSpec),
-    /// Metadata-only image accounting and layout; pixel processing is unsupported.
+    /// DeepSeek-V4.1 images: metadata-only accounting and layout, and the
+    /// pixel path of SGLang's processor.
     DeepseekV41(DeepseekV41Spec),
     /// Metadata-only GLM-5.3-Flash image accounting and layout; pixel
     /// processing and video layout are unsupported.
@@ -120,6 +121,39 @@ pub fn processor_from_spec(json: &str) -> Result<Box<dyn crate::processor::MmFam
     build_processor(spec)
 }
 
+/// The resize kernel of HF image processor class `name`, the class that a
+/// host loaded (in Python, `type(image_processor).__name__`), or `None` for a
+/// class that this crate does not map to a [`Resampler`]. Names follow
+/// Transformers 5.4 and later. Before 5.4, an unsuffixed name such as `Qwen2VLImageProcessor` is
+/// the Pillow class, so this gives the wrong kernel for it.
+pub fn image_processor_resampler(name: &str) -> Option<Resampler> {
+    match name {
+        "Glm5NextImageProcessor" => Some(Resampler::AtenU8),
+        "Glm5NextImageProcessorPil" => Some(Resampler::Pil),
+        "KimiK3VisionProcessor" => Some(Resampler::Pil),
+        "PixtralImageProcessor" => Some(Resampler::AtenU8),
+        "PixtralImageProcessorFast" => Some(Resampler::AtenU8),
+        "PixtralImageProcessorPil" => Some(Resampler::Pil),
+        "Qwen2VLImageProcessor" => Some(Resampler::AtenU8),
+        "Qwen2VLImageProcessorFast" => Some(Resampler::AtenU8),
+        "Qwen2VLImageProcessorPil" => Some(Resampler::Pil),
+        _ => None,
+    }
+}
+
+/// The kernel of the class that a default host loads for the declared
+/// `image_processor_type`. With torchvision installed, Transformers 5 loads the
+/// torchvision class for each declared variant; only `backend` loads another.
+fn default_resampler(knobs: &Map<String, Value>) -> Resampler {
+    let declared = (knobs.get("image_processor_type"))
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let loaded = (declared.strip_suffix("Pil"))
+        .or_else(|| declared.strip_suffix("Fast"))
+        .unwrap_or(declared);
+    image_processor_resampler(loaded).unwrap_or_default()
+}
+
 /// Resolve a [`ProcessorSpec`] from the HF config files — the
 /// `AutoProcessor.from_pretrained` equivalent, resolved once per model at
 /// boot. `config.json` selects the family (`model_type`) and carries the
@@ -170,13 +204,13 @@ fn resolve_deepseek_v41(config: &Value, pre: &Value) -> Result<DeepseekV41Spec> 
     let knobs = pre
         .as_object()
         .ok_or_else(|| MmError::invalid_input("preprocessor_config.json is not an object"))?;
-    // This planner mirrors the checkpoint-config-driven SGLang processor, not
+    // This family mirrors the checkpoint-config-driven SGLang processor, not
     // a pixel pipeline selected by preprocessor_config.json. Refuse overrides
     // rather than silently applying unrelated resize/crop arithmetic.
     for (name, value) in knobs {
         if name != "processor_class" && !value.is_null() {
             return Err(MmError::unsupported(format!(
-                "deepseek_v41 metadata planner cannot honor preprocessor knob {name}"
+                "deepseek_v41 cannot honor preprocessor knob {name}"
             )));
         }
     }
@@ -291,16 +325,6 @@ const GLM5_NEXT_VIDEO_INERT: &[&str] = &[
     "max_image_size",
     "return_metadata",
 ];
-
-/// The resampler of each GLM-5.3-Flash image processor; the two share
-/// `smart_resize`.
-fn glm5_next_resampler(processor_type: &Value) -> Option<Resampler> {
-    match processor_type.as_str()? {
-        "Glm5NextImageProcessor" => Some(Resampler::AtenU8),
-        "Glm5NextImageProcessorPil" => Some(Resampler::Pil),
-        _ => None,
-    }
-}
 
 fn glm5_next_mean_std(knobs: &serde_json::Map<String, Value>) -> Result<([f32; 3], [f32; 3])> {
     let read = |name: &str| {
@@ -556,9 +580,7 @@ pub fn glm5_next_pixel_spec(
         planner,
         image_mean,
         image_std,
-        resample: (knobs.get("image_processor_type"))
-            .and_then(glm5_next_resampler)
-            .unwrap_or(Resampler::AtenU8),
+        resample: default_resampler(knobs),
     };
     Glm5NextImageProcessor::new(spec.clone())?;
     Ok(spec)
@@ -904,9 +926,7 @@ fn resolve_qwen_vl(config: &Value, pre: &Value) -> Result<QwenVlSpec> {
         max_pixels: pixels("max_pixels", "longest_edge")?,
         image_mean: rgb_knob("preprocessor", knobs, "image_mean")?,
         image_std: rgb_knob("preprocessor", knobs, "image_std")?,
-        // Both HF processor names run torchvision's uint8 path on a default
-        // server; `Resampler::Pil` stays reachable through the spec JSON.
-        resample: Resampler::AtenU8,
+        resample: default_resampler(knobs),
         video: None,
     })
 }
@@ -1458,6 +1478,26 @@ mod tests {
         assert_eq!(spec.image_mean, [0.48145466, 0.4578275, 0.40821073]);
         assert_eq!(spec.resample, Resampler::AtenU8);
         assert!(build_processor(ProcessorSpec::QwenVl(spec)).is_ok());
+    }
+
+    #[test]
+    fn image_processor_classes_map_to_their_kernels() {
+        use Resampler::{AtenU8, Pil};
+        for (class, kernel) in [
+            ("Glm5NextImageProcessor", Some(AtenU8)),
+            ("Glm5NextImageProcessorPil", Some(Pil)),
+            ("KimiK3VisionProcessor", Some(Pil)),
+            ("NemotronH_Omni_Reasoning_V3ImageProcessor", None),
+            ("PixtralImageProcessor", Some(AtenU8)),
+            ("PixtralImageProcessorFast", Some(AtenU8)),
+            ("PixtralImageProcessorPil", Some(Pil)),
+            ("Qwen2VLImageProcessor", Some(AtenU8)),
+            ("Qwen2VLImageProcessorFast", Some(AtenU8)),
+            ("Qwen2VLImageProcessorPil", Some(Pil)),
+            ("SiglipImageProcessor", None),
+        ] {
+            assert_eq!(image_processor_resampler(class), kernel, "{class}");
+        }
     }
 
     #[test]

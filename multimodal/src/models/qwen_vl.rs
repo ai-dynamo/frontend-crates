@@ -122,6 +122,12 @@ pub(crate) fn normalize_lut(resample: Resampler, mean: f32, std: f32) -> [f32; 2
     }
 }
 
+/// `torch.Tensor.to(torch.bfloat16)` on a non-NaN f32: round to nearest even.
+pub(crate) fn bf16_bits(value: f32) -> u16 {
+    let bits = value.to_bits();
+    ((bits + 0x7FFF + ((bits >> 16) & 1)) >> 16) as u16
+}
+
 impl QwenVlProcessor {
     pub fn new(spec: QwenVlSpec) -> Result<Self> {
         if spec.patch_size == 0 || spec.merge_size == 0 || spec.temporal_patch_size == 0 {
@@ -934,6 +940,28 @@ mod tests {
             (0, 1, [2, 2, 2], 2),
         ] {
             assert!(mrope_image_only(3, &[MropeItem { start, end, grid }], merge).is_err());
+        }
+    }
+
+    #[test]
+    fn bf16_rounds_to_nearest_even() {
+        for (f32_bits, expected) in [
+            (0x3F80_8000, 0x3F80),
+            (0x3F81_8000, 0x3F82),
+            (0x3F80_8001, 0x3F81),
+            (0x3F80_7FFF, 0x3F80),
+            (0xBF80_8000, 0xBF80),
+            (0xBF81_8000, 0xBF82),
+            (0x0000_0000, 0x0000),
+            (0x8000_0000, 0x8000),
+            (0x3EAA_AAAB, 0x3EAB),
+            (0x7F7F_FFFF, 0x7F80),
+        ] {
+            assert_eq!(
+                bf16_bits(f32::from_bits(f32_bits)),
+                expected,
+                "{f32_bits:#x}"
+            );
         }
     }
 }

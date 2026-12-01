@@ -134,6 +134,9 @@ pub fn processor_from_spec(json: &str)     -> Result<Box<dyn MmFamilyProcessor>>
 pub fn spec_from_hf_configs(config_json: &str, preprocessor_config_json: &str)
     -> Result<ProcessorSpec>;
 pub fn spec_from_model_dir(dir: &Path) -> Result<ProcessorSpec>;
+
+// The resize kernel of the HF image processor class that a host loaded:
+pub fn image_processor_resampler(name: &str) -> Option<Resampler>;
 ```
 
 `spec_from_model_dir` reads `preprocessor_config.json`, or the nested
@@ -145,6 +148,11 @@ files (§6). For Qwen, `spec_from_hf_configs` resolves images
 only. A Mistral Large 4 directory resolves from
 `params.json` and `processor_config.json` to the HF `PixtralProcessor`
 pipeline; a mistral-common engine such as vLLM counts differently (§9).
+
+A host that loads another image processor class than a default host, for
+example SGLang under `--image-processor-backend pil`, sets `resample` from
+`registry::image_processor_resampler` with the name of the loaded class.
+The class names are those of Transformers 5.4 and later.
 
 ### 2.1 A router (e.g. dynamo) — accounting and routing, no pixel work
 
@@ -469,18 +477,20 @@ Three layers, all pinned to bitwise-equality:
    (a systematic skew reads as fluent text; only the benchmark catches it
    end-to-end).
 
-## 5. DSV4.1 geometry planning
+## 5. DSV4.1 image planning and preprocessing
 
 `models::deepseek_v41::plan_image_grid(width, height, &spec)` returns resized
 dimensions, ViT/LLM grids, and the full `llm_height * (llm_width + 1) + 2`
 placeholder span, including row separators and boundary positions. Supply
 the same resolved `DeepseekV41GeometrySpec` on the frontend and encoder.
 
-The pixel-free planner mirrors [pinned SGLang](https://github.com/sgl-project/sglang/blob/ffac53d779c08dcdab2d07e5e2a41dba83f0e65c/python/sglang/srt/multimodal/deepseek_v41_image_processing.py).
+The planner mirrors [pinned SGLang](https://github.com/sgl-project/sglang/blob/ffac53d779c08dcdab2d07e5e2a41dba83f0e65c/python/sglang/srt/multimodal/deepseek_v41_image_processing.py).
 Invalid inputs/settings and unrepresentable `u32` output dimensions return
-errors.
+errors. `plan_image_grid` does not check the padded resize.
+`DeepseekV41Processor::plan_image` and `num_media_tokens` also refuse an
+image whose short side rounds to 0 in that resize, as the pixel path does.
 
-The registry also exposes **metadata-only** DSV4.1 planning:
+The registry exposes DSV4.1 planning and preprocessing:
 `ProcessorSpec::DeepseekV41` / `{"family": "deepseek_v41", ...}` accept
 `image_token_id` and the geometry fields above. `spec_from_hf_configs` selects
 this family for `deepseek_v4` and `deepseek_v41`; it accepts flat `vision_*`
@@ -505,9 +515,10 @@ Adjacent images retain distinct item offsets even when their repeated ids
 form one contiguous run. Consumers must pass those offsets to workers rather
 than rediscovering items by scanning token ids.
 
-`process_item` and processed-item `layout` explicitly return `Unsupported`.
-Full pixel processing and frontend/worker integration remain separate work;
-this registration does not make a DSV4.1 image encoding pipeline available.
+`process_item` follows the pinned source's `patchify_image`: bfloat16 patches
+`[n_vit_h * n_vit_w, 3, patch, patch]`, with `n_vit_h` and `n_vit_w` as scalar
+i64 aux tensors (SGLang's model kwargs). `tests/fixtures/mm_parity/deepseek-v4.1-flash.json`
+gates it bit for bit against the checkpoint's own `inference/image_processor.py`.
 
 Regenerate/check the Python-derived fixtures with:
 
@@ -1015,7 +1026,8 @@ What remains:
 2. **Video families** — temporal patchify, timestamp layouts and video
    M-RoPE on decoded frames (`models::qwen_vl` first).
 3. **Family coverage** — GLM-5.3-Flash has image and video preprocessing and
-   metadata-only image planning (§6), Kimi-K3 has image preprocessing (§7),
+   metadata-only image planning (§6), DeepSeek-V4.1 has image preprocessing
+   (§5), Kimi-K3 has image preprocessing (§7),
    and Mistral Large 4 has image preprocessing (§9).
 
 ### Video and audio: planned layout

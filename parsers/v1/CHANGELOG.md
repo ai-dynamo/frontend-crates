@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [11.0.16](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-parsers-v11.0.15...dynamo-parsers-v11.0.16) - 2026-11-30
+
+### Bug fixes
+
+- *(parsers)* Relax JSON format requirements in Inkling parser (DIS-3424) ([#616](https://github.com/ai-dynamo/frontend-crates/pull/616))
+
 ## [11.0.15](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-parsers-v11.0.14...dynamo-parsers-v11.0.15) - 2026-11-24
 
 ### Bug fixes
