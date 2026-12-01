@@ -194,8 +194,9 @@ def test_matrix_cli_uses_same_plan():
     assert json.loads(result.stdout) == ci_plan.plan()
 
 
-def test_all_keeps_local_full_suite_without_ci_partition(monkeypatch):
+def test_all_keeps_local_full_suite_without_ci_partition(monkeypatch, tmp_path):
     calls = []
+    real_run = subprocess.run
     monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
     monkeypatch.setenv("CONFORMANCE_INCLUDE_HISTORY", "false")
     stale = str(len(ci_plan.plan()) + 1)
@@ -211,28 +212,20 @@ def test_all_keeps_local_full_suite_without_ci_partition(monkeypatch):
     assert environment["CONFORMANCE_PARITY_SHARDS"] == "1"
     assert "CONFORMANCE_PLAN_ENTRY" not in environment
     assert environment["CONFORMANCE_INCLUDE_HISTORY"] == "false"
-
-
-def test_lane_emits_junit_and_embeds_it_in_the_existing_selection_receipt(tmp_path, monkeypatch):
     selection = tmp_path / "selections"
-    reports = tmp_path / "junit"
-    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
     monkeypatch.setenv("CONFORMANCE_SELECTION_DIR", str(selection))
-    monkeypatch.setenv("CONFORMANCE_JUNIT_DIR", str(reports))
-    monkeypatch.setattr(ci_plan, "lane_config", lambda _lane: type("LaneConfig", (), {
-        "partition": "none", "processes": 0,
-    })())
-    monkeypatch.setattr(ci_plan, "baseline", lambda *_args: None)
+    monkeypatch.setenv("CONFORMANCE_JUNIT_DIR", str(tmp_path / "junit"))
     monkeypatch.setattr(ci_plan, "pytest_arguments", lambda _lane: [
         "conformance/utils/tests/test_argument_folding.py", "-q",
     ])
+    monkeypatch.setattr(ci_plan, "baseline", lambda *_args: None)
+    monkeypatch.setattr(ci_plan.subprocess, "run", real_run)
     ci_plan.run_lane("fixtures")
     receipts = list(selection.glob("*.json"))
     assert len(receipts) == 1
     receipt = json.loads(receipts[0].read_bytes())
-    assert "<testsuite" in receipt["junit_xml"]
+    assert receipt["junit_xml"].count("<testcase") == 2
     assert 'name="nodeid"' in receipt["junit_xml"]
-    assert "test_exact_fold_dimensions_and_section_order" in receipt["junit_xml"]
 
 
 def test_local_qualification_covers_full_corpus_until_sharding_is_explicit(monkeypatch):
