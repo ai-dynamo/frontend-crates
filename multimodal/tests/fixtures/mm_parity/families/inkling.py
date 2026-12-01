@@ -119,8 +119,9 @@ def spec_shared(model_dir):
 
 
 def files(model_dir):
-    """`config.json`, cut to the fields the crate's spec resolver reads. The
-    resolver ignores the processor file, which only has to exist."""
+    """`config.json`, cut to the fields the crate's spec resolver reads; the
+    resolver reads no other file. The empty `processor_config.json` is synthetic:
+    it stands in for the second argument of `spec_from_hf_configs`."""
     config = json.loads((model_dir / "config.json").read_text())
     keys = ("model_type", "vision_config", "image_token_id")
     cut = {key: config[key] for key in keys if key in config}
