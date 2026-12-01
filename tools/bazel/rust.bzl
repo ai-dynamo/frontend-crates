@@ -16,6 +16,7 @@ def workspace_crate(
         unit_size = "medium",
         suffix = "",
         crate_features = [],
+        test_sizes = {},
         tests = None,
         unit_test = True,
         doc_test = True,
@@ -137,6 +138,7 @@ def workspace_crate(
         children = test_binaries.get(test, [])
         rust_test(
             name = name + "_" + test,
+            size = test_sizes.get(test, "medium"),
             crate_name = test,
             crate_root = source,
             srcs = [source] + native.glob([path + "/tests/common/**/*.rs", path + "/tests/support/**/*.rs"], allow_empty = True),
