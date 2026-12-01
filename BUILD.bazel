@@ -198,6 +198,22 @@ filegroup(
     srcs = glob(["**/Cargo.toml", "**/*.rs"], exclude = ["target/**"]) + ["Cargo.lock"],
 )
 
+# Cargo metadata needs package roots and auto-discovered target files to exist,
+# but cargo-deny does not read module source. Keep nested module edits out of
+# this target; cargo-machete still receives every source file to check usage.
+filegroup(
+    name = "cargo_manifests",
+    srcs = glob([
+        "**/Cargo.toml",
+        "**/src/lib.rs",
+        "**/src/main.rs",
+        "**/src/bin/**/*.rs",
+        "**/tests/*.rs",
+        "**/examples/*.rs",
+        "**/benches/*.rs",
+    ], allow_empty = True) + ["Cargo.lock", "deny.toml"],
+)
+
 sh_test(
     name = "cargo_machete",
     srcs = ["//ci/bazel:tool_test.sh"],
@@ -210,7 +226,7 @@ sh_test(
     name = "cargo_deny",
     srcs = ["//ci/bazel:tool_test.sh"],
     args = ["$(rootpath @cargo_deny//:cargo-deny)", "--all-features", "check", "bans", "licenses"],
-    data = ["deny.toml", "@cargo_deny//:cargo-deny", ":cargo_workspace", "//ci/bazel:cargo", "//ci/bazel:rustc"],
+    data = ["@cargo_deny//:cargo-deny", ":cargo_manifests", "//ci/bazel:cargo", "//ci/bazel:rustc"],
     env = {"CARGO": "$(rootpath //ci/bazel:cargo)", "RUSTC": "$(rootpath //ci/bazel:rustc)"},
     tags = ["requires-network"],
 )
