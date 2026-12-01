@@ -4,7 +4,8 @@
 // A Muse prose quotation that crosses a message boundary (`<|eom|>` or `<|eot|>`
 // followed by `<|start|>`) and closes after a later header is unmatched at the
 // boundary when its closing character opens a quotation that the later message closes
-// under the prose quote rules (escapes, apostrophes, one quote kind at a time).
+// under the prose quote rules (escapes, apostrophes, one quote kind at a time), and the
+// literal reading fails; markers inside a quotation are quoted text in both readings.
 // Otherwise it stays literal, as on main: a quoted transcript or excerpt, one followed by
 // another balanced quotation or an escaped delimiter, or a quoted header inside one
 // message. Prose quotes are inert by default, so each test re-runs
@@ -90,7 +91,7 @@ fn a_thought_ending_inside_an_open_quote_still_closes_at_eom() {
     }
     // An unmatched quote before `<|eom|>` must not hold it literal and pull the
     // following messages into the thought.
-    for quote in ['`', '"', '\''] {
+    for quote in ['`', '"'] {
         let input = format!(
             "<|start|>assistant to=self<|message|>x {quote}<|eom|>\
              <|start|>assistant to=commentary<|message|>a {quote}b{quote}<|eom|>\
@@ -269,18 +270,26 @@ fn a_quoted_excerpt_followed_by_another_quotation_stays_in_reasoning() {
 }
 
 #[test]
-fn an_apostrophe_after_an_unmatched_quote_does_not_hide_the_boundary() {
-    if !quote_policy::quote_aware_process(
-        "an_apostrophe_after_an_unmatched_quote_does_not_hide_the_boundary",
-    ) {
+fn a_single_quote_that_both_readings_accept_stays_literal() {
+    if !quote_policy::quote_aware_process("a_single_quote_that_both_readings_accept_stays_literal")
+    {
         return;
     }
-    // The apostrophe of `it's` is not a quote, so the later message still closes the
-    // quote that the thought left open.
+    // After `a '`, the text `b'` reads as a closing quote if `a '` opened one, and as an
+    // apostrophe if it did not, so both readings are plausible and the quotation stays
+    // literal, as on main.
     let input = "<|start|>assistant to=self<|message|>x '<|eom|>\
-                 <|start|>assistant to=user<|message|>a 'b' it's done<|eot|>";
+                 <|start|>assistant to=commentary<|message|>a 'b'<|eom|>\
+                 <|start|>assistant to=user<|message|>Done.<|eot|>";
     for family in ["muse_spark", "muse_glimmer"] {
-        assert_every_chunking(family, input, &[reasoning("x '"), text("a 'b' it's done")]);
+        assert_every_chunking(
+            family,
+            input,
+            &[
+                reasoning("x '<|eom|><|start|>assistant to=commentary<|message|>a 'b'"),
+                text("Done."),
+            ],
+        );
     }
 }
 
@@ -326,5 +335,30 @@ fn mixed_quote_kinds_after_the_close_follow_the_prose_rules() {
             input,
             &[reasoning("x `"), text("a `b` and \"c`d\"")],
         );
+    }
+}
+
+#[test]
+fn a_marker_inside_a_second_balanced_quotation_stays_in_reasoning() {
+    if !quote_policy::quote_aware_process(
+        "a_marker_inside_a_second_balanced_quotation_stays_in_reasoning",
+    ) {
+        return;
+    }
+    // Review P1 follow-up: the second quotation holds `<|eom|>`. Read either way, every
+    // quotation closes before the thought's own `<|eom|>`, so both readings are
+    // plausible and the excerpt stays quoted.
+    let call = tool_channel("get_weather", "city", "Paris");
+    let thought = format!(
+        "Example `<|eom|>{}` and `a literal <|eom|> marker`",
+        call.strip_suffix("<|eom|>")
+            .expect("tool channel terminator")
+    );
+    let input = format!(
+        "<|start|>assistant to=self<|message|>{thought}<|eom|>\
+         <|start|>assistant to=user<|message|>Done.<|eot|>"
+    );
+    for family in ["muse_spark", "muse_spark_open", "muse_glimmer"] {
+        assert_every_chunking(family, &input, &[reasoning(&thought), text("Done.")]);
     }
 }

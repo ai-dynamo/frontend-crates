@@ -35,8 +35,8 @@ use crate::tool_calling::arguments::{
     ParsedObject, ParsedValue, parsed_json_literal, parsed_json_prefix_end,
 };
 use crate::tool_calling::scan::{
-    InvokeEmitter, ProseControl, ProseControlState, ProseGrammarSpan, marker_prefix_suffix_len,
-    prose_quotation_opened_by_closes, push_run, reorder_arguments,
+    InvokeEmitter, ProseControl, ProseControlState, ProseGrammarSpan, ProseQuoteReading,
+    marker_prefix_suffix_len, push_run, read_prose_quotation, reorder_arguments,
 };
 use crate::tool_calling::traits::{Tool, ToolCallDelta, ToolParseResult, ToolParser};
 use crate::tool_calling::v1core::ToolDefinition;
@@ -84,22 +84,39 @@ fn quote_closes_in_a_later_message(quoted: &str) -> bool {
 }
 
 /// For a quotation that `quote_closes_in_a_later_message`, whether its closing
-/// character instead opens a quotation of the later message. Read as unmatched, the
-/// first quote ends at the boundary, and `after` (the text past the closing `quote`, up
-/// to the next control marker) is the rest of the later message, with a quotation that
-/// the closing character opened. That reading holds when the prose quote rules close
-/// this quotation in `after` and leave none open
-/// (`x `<|eom|><|start|>…<|message|>a `b`<|eom|>`). Otherwise, as after a quoted
-/// excerpt, before another balanced quotation, or before an escaped delimiter, the
-/// quotation stays literal as on main. `None` until a control marker arrives; at the
-/// end of the stream, the text to the end decides.
+/// character instead opens a quotation of the later message, so that the first quote
+/// was unmatched at the boundary. `after` is the text past the closing `quote`. Both
+/// readings are checked with the prose quote rules, and markers inside a quotation are
+/// quoted text:
+/// - unmatched: from a quotation that the closing character opens, `after` must reach a
+///   control marker outside every quotation, with every quotation closed;
+/// - literal, as on main: from no open quotation, `after` must do the same, and no
+///   quotation in it may itself close after a later header.
+///
+/// The quote is unmatched only when the first reading holds and the second fails
+/// (`x `<|eom|><|start|>…<|message|>a `b`<|eom|>`). Where both remain plausible, such
+/// as a quoted excerpt followed by another balanced quotation, the quotation stays
+/// literal, so recovery cannot introduce a tool call. `None` until both are decided.
 fn closing_quote_opens_a_later_quotation(after: &str, quote: char, flush: bool) -> Option<bool> {
-    let end = match MARKERS.iter().filter_map(|m| after.find(m)).min() {
-        Some(end) => end,
-        None if flush => after.len(),
-        None => return None,
+    let read = |open| {
+        read_prose_quotation(
+            after,
+            open,
+            &MARKERS,
+            flush,
+            quote_closes_in_a_later_message,
+        )
     };
-    Some(prose_quotation_opened_by_closes(quote, &after[..end]))
+    match read(Some(quote)) {
+        ProseQuoteReading::Unbalanced => return Some(false),
+        ProseQuoteReading::Pending => return None,
+        ProseQuoteReading::Balanced => {}
+    }
+    match read(None) {
+        ProseQuoteReading::Unbalanced => Some(true),
+        ProseQuoteReading::Balanced => Some(false),
+        ProseQuoteReading::Pending => None,
+    }
 }
 
 /// The ATEM tool BLOCK pair, which wraps a tool channel's invokes.

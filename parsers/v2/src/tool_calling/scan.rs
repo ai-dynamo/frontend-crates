@@ -1694,18 +1694,70 @@ impl ProseQuoteState {
     }
 }
 
-/// Whether `text`, read with the prose quote rules (escapes, apostrophes, one quote
-/// kind open at a time) from a quotation that `quote` has just opened, ends with no
-/// quotation open: the opened quotation closes in `text`, and so does every later one.
-pub(crate) fn prose_quotation_opened_by_closes(quote: char, text: &str) -> bool {
+/// How prose reads under the prose quote rules (escapes, apostrophes, one quote kind
+/// open at a time) up to its first control marker outside a quotation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ProseQuoteReading {
+    /// A control marker outside every quotation ends the text, and every quotation
+    /// before it closed within the rules.
+    Balanced,
+    /// A quotation is still open at the end of the stream, or one closed in a way that
+    /// `rejects` refuses (its text through the closing character).
+    Unbalanced,
+    /// Neither is known until more text arrives.
+    Pending,
+}
+
+/// Read `text` with the prose quote rules, from a quotation that `open` has just opened
+/// (or from none), up to the first of `markers` outside a quotation. A marker inside a
+/// quotation is quoted text.
+pub(crate) fn read_prose_quotation(
+    text: &str,
+    open: Option<char>,
+    markers: &[&str],
+    flush: bool,
+    rejects: impl Fn(&str) -> bool,
+) -> ProseQuoteReading {
     let mut state = ProseQuoteState {
-        quote: Some(quote),
-        previous: Some(quote),
+        quote: open,
+        previous: open,
         ..ProseQuoteState::default()
     };
-    state.consume(text);
+    let mut quoted_from = open.map(|_| 0);
+    let mut characters = text.char_indices().peekable();
+    while let Some((at, character)) = characters.next() {
+        if state.quote.is_none() {
+            let rest = &text[at..];
+            if markers.iter().any(|marker| rest.starts_with(marker)) {
+                return ProseQuoteReading::Balanced;
+            }
+            if !flush && markers.iter().any(|marker| marker.starts_with(rest)) {
+                return ProseQuoteReading::Pending;
+            }
+        }
+        let before = state.quote;
+        state.advance(character, characters.peek().map(|&(_, next)| next));
+        match (before, state.quote) {
+            (None, Some(_)) => quoted_from = Some(at),
+            (Some(_), None) => {
+                if let Some(from) = quoted_from.take()
+                    && rejects(&text[from..at + character.len_utf8()])
+                {
+                    return ProseQuoteReading::Unbalanced;
+                }
+            }
+            _ => {}
+        }
+    }
+    if !flush {
+        return ProseQuoteReading::Pending;
+    }
     state.resolve_apostrophe(None);
-    state.quote.is_none()
+    if state.quote.is_none() {
+        ProseQuoteReading::Balanced
+    } else {
+        ProseQuoteReading::Unbalanced
+    }
 }
 
 #[derive(Clone)]
