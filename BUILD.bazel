@@ -160,6 +160,7 @@ workspace_crate(
     crate_name = "dynamo_conformance_fixtures_v2",
     dev_deps = [":parsers_v1", ":parsers_v2", ":protocols", ":renderer"],
     tests = _CONFORMANCE_TESTS,
+    test_sizes = {"unified_parity": "large"},
     # include_str! embeds conformance files at compile time.
     test_compile_data = {test: [":conformance_files"] for test in _CONFORMANCE_TESTS},
     test_data = [":conformance_files", ":unified_golden", "//ci/bazel:test_python"],
