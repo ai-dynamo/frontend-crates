@@ -13,6 +13,54 @@ prompt, `offsets` the feature spans, `grid` the patch grid, `shapes` and
 `features` the pixel values, `mrope` the M-RoPE positions and delta,
 `accepts` a case the baseline refuses.
 
+## deepseek-ai/DeepSeek-V4.1-Flash
+
+Revision `314113f8a7dadb388215396ba5fbee2c610a04d6`. Baseline: `inference/image_processor.py prepare_vl_inputs`, transformers none: the checkpoint's own code at the table's revision, `PIL` backend, `Image.open(bytes).convert('RGB') in the reference's load_image`. Target: `hf`.
+
+| framework | version | libraries | source | omits |
+| --- | --- | --- | --- | --- |
+| `hf` | none: the checkpoint's own code at the table's revision | transformers 5.19.0, torch 2.14.1+cu130, torchvision 0.29.2+cu132, pillow 12.3.0, numpy 2.3.5 | prepare_vl_inputs(prompt ids, [image bytes], args from inference/config.json with the case's vision overrides) on the CPU | - |
+| `sglang` | 0.5.24.dev732+g5629a8f60 (a8f2d96a8f) | transformers 5.19.0, torch 2.14.1+cu130, torchvision 0.29.2+cu132, pillow 12.3.0, numpy 2.3.5 | DeepseekV41ImageProcessor.process_mm_data_async(image bytes, token ids) on the CPU, PIL decode, --image-processor-backend pil, the case's vision overrides on hf_config | - |
+| `dynamo-multimodal` | 0.2.22 | - | tests/mm_parity.rs through the public API | - |
+
+- `sglang`: 30 of 32 cases equal to HF (0 differ, 0 equal but omit fields, 2 reject, 0 n/a).
+- `dynamo-multimodal`: 29 of 32 cases equal to HF (0 differ, 0 equal but omit fields, 3 reject, 0 n/a); 31 equal to the target `hf`, 1 known gap.
+
+| case | sglang | dynamo-multimodal |
+| --- | --- | --- |
+| rgb_96x80.png | = | = |
+| rgb_333x251.jpg | = | = |
+| rgb_444_120x90.jpg | = | = |
+| progressive_200x150.jpg | = | = |
+| cmyk_80x64.jpg | = | = |
+| exif_orientation6_64x48.jpg | = | = |
+| gray_64x64.png | = | = |
+| rgba_80x60.png | = | = |
+| palette_transparency_70x50.png | = | = |
+| gray16_40x30.png | = | gap |
+| animated_48x40.gif | = | = |
+| lossy_90x70.webp | = | = |
+| lossless_alpha_60x40.webp | = | = |
+| transparent_56x56.gif | = | = |
+| rgba_raw_exif6_56x48.png | = | = |
+| rgb_50x40.bmp | = | = |
+| rgba_bitfields_56x56.bmp | = | = |
+| truncated_96x80.png | rejects | rejects |
+| one_1x1.png | = | = |
+| large_800x600.jpg | = | = |
+| rgb_2048x1536.png | = | = |
+| thin_3080x1.png | = | = |
+| wide_300x24.png | = | = |
+| tall_10x1100.png | = | = |
+| rgb_56x56.png no minimum | = | = |
+| wide_300x24.png width cap | = | = |
+| rgb_333x251.jpg width cap | = | = |
+| large_800x600.jpg budget 64 | = | = |
+| tall_10x1100.png budget 64 | = | = |
+| thin_3080x1.png budget 64 | = | = |
+| two images | = | = |
+| two placeholders one image | rejects | rejects |
+
 ## zai-org/GLM-5.3-Flash
 
 Revision `46a050bec13002ad29ee795c16e61cf4fa3c4a9c`. Baseline: `Glm5NextProcessor`, transformers 5.19.0, `torchvision` backend, `transformers.image_utils.load_image`. Target: `sglang`: SGLang puts alpha over a gray or white chosen from the edges (HF's load_image drops it). Its processor also gives M-RoPE positions by GLM-4V's rule; the model reads 1-D positions, so these have no effect.

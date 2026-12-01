@@ -375,6 +375,13 @@ fn the_checkpoint_resolves_to_the_planner_with_its_video_part() {
     assert_eq!(pixels.image_mean, [0.48145466, 0.4578275, 0.40821073]);
     let family = build_processor(ProcessorSpec::Glm5NextImage(pixels)).unwrap();
     assert!(family.capabilities().supports(Modality::Video));
+
+    // Transformers 5.19 loads `Glm5NextImageProcessor` for a checkpoint that
+    // declares the PIL class, unless the host passes `backend="pil"`.
+    let mut pil: serde_json::Value = serde_json::from_str(GLM53_PROCESSOR_CONFIG).unwrap();
+    pil["image_processor"]["image_processor_type"] = "Glm5NextImageProcessorPil".into();
+    let pixels = glm5_next_pixel_spec(GLM53_CONFIG, &pil.to_string()).unwrap();
+    assert_eq!(pixels.resample, Resampler::AtenU8);
 }
 
 #[test]
