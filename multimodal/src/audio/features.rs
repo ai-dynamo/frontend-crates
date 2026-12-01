@@ -8,7 +8,7 @@
 //! Floating-point output is experimental, not qualified bit-exact to HF/torch.
 
 use crate::{MmError, Result};
-use rustfft::{Fft, FftPlanner, num_complex::Complex};
+use realfft::{RealFftPlanner, RealToComplex};
 use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug, serde::Deserialize)]
@@ -132,7 +132,7 @@ pub struct LogMelFeatures {
 /// is local to an invocation; the extractor reads no environment or files.
 pub struct LogMelExtractor {
     validated: ValidatedLogMelConfig,
-    fft: Arc<dyn Fft<f64>>,
+    fft: Arc<dyn RealToComplex<f64>>,
     window: Vec<f64>,
 }
 
@@ -308,7 +308,7 @@ impl LogMelExtractor {
     /// Build the FFT and window once from a previously validated policy.
     pub fn from_validated(validated: ValidatedLogMelConfig) -> Self {
         let config = &validated.config;
-        let fft = FftPlanner::<f64>::new().plan_fft_forward(config.n_fft);
+        let fft = RealFftPlanner::<f64>::new().plan_fft_forward(config.n_fft);
         let denominator = match config.window {
             WindowFunction::HannSymmetric => config.n_fft - 1,
             _ => config.n_fft,
@@ -337,7 +337,21 @@ impl LogMelExtractor {
         valid_samples: usize,
         limits: &FeatureLimits,
     ) -> Result<LogMelFeatures> {
-        let plan = self.validated.plan(mono.len(), valid_samples, limits)?;
+        self.extract_with_right_padding(mono, sample_rate, valid_samples, mono.len(), limits)
+    }
+
+    /// Treat samples between the PCM slice and `padded_samples` as zeros. STFT
+    /// centering still reflects at the boundary of the padded waveform.
+    pub(crate) fn extract_with_right_padding(
+        &self,
+        mono: &[f32],
+        sample_rate: u32,
+        valid_samples: usize,
+        padded_samples: usize,
+        limits: &FeatureLimits,
+    ) -> Result<LogMelFeatures> {
+        debug_assert!(padded_samples >= mono.len());
+        let plan = self.validated.plan(padded_samples, valid_samples, limits)?;
         let cfg = self.config();
         if sample_rate != cfg.sample_rate {
             return Err(MmError::invalid_input(
@@ -345,41 +359,61 @@ impl LogMelExtractor {
             ));
         }
         super::validate_pcm(mono, sample_rate, 1)?;
-        let mut buffer = vec![Complex::default(); cfg.n_fft];
-        let mut scratch = vec![Complex::default(); self.fft.get_inplace_scratch_len()];
-        let mut power = vec![0.0; cfg.n_fft / 2 + 1];
-        let mut features = vec![0.0f32; cfg.n_mels * plan.num_frames];
+        let mut buffer = self.fft.make_input_vec();
+        let mut spectrum = self.fft.make_output_vec();
+        let mut scratch = self.fft.make_scratch_vec();
+        let mut power = vec![0.0; spectrum.len()];
+        let mut features = vec![cfg.log_floor.log10() as f32; cfg.n_mels * plan.num_frames];
         let left = match cfg.center {
             CenterPadding::None => 0,
             _ => cfg.n_fft / 2,
         };
         for frame in 0..plan.num_frames {
-            for (i, (sample, &window)) in buffer.iter_mut().zip(&self.window).enumerate() {
-                let index = (frame * cfg.hop_length + i) as i128 - left as i128;
-                let value = if index >= 0 && index < mono.len() as i128 {
-                    mono[index as usize]
-                } else {
-                    match cfg.center {
-                        CenterPadding::Reflect if mono.len() > 1 => {
-                            let period = 2 * (mono.len() as i128 - 1);
-                            let folded = index.rem_euclid(period);
-                            mono[folded.min(period - folded) as usize]
-                        }
-                        CenterPadding::Reflect => mono[0],
-                        _ => 0.0,
-                    }
-                };
-                *sample = Complex::new(f64::from(value) * window, 0.0);
+            let start = (frame * cfg.hop_length) as i128 - left as i128;
+            let end = start + cfg.n_fft as i128;
+            if start >= mono.len() as i128 && end <= padded_samples as i128 {
+                // Every bin of a window wholly inside right padding is at the log floor.
+                continue;
             }
-            self.fft.process_with_scratch(&mut buffer, &mut scratch);
-            for (dst, value) in power.iter_mut().zip(&buffer) {
+            if start >= 0 && end <= mono.len() as i128 {
+                for ((dst, &value), &window) in buffer
+                    .iter_mut()
+                    .zip(&mono[start as usize..end as usize])
+                    .zip(&self.window)
+                {
+                    *dst = f64::from(value) * window;
+                }
+            } else {
+                for (i, (dst, &window)) in buffer.iter_mut().zip(&self.window).enumerate() {
+                    let index = start + i as i128;
+                    let index = if index >= 0 && index < padded_samples as i128 {
+                        Some(index as usize)
+                    } else {
+                        match cfg.center {
+                            CenterPadding::Reflect if padded_samples > 1 => {
+                                let period = 2 * (padded_samples as i128 - 1);
+                                let folded = index.rem_euclid(period);
+                                Some(folded.min(period - folded) as usize)
+                            }
+                            CenterPadding::Reflect => Some(0),
+                            _ => None,
+                        }
+                    };
+                    let value = index.and_then(|i| mono.get(i)).copied().unwrap_or(0.0);
+                    *dst = f64::from(value) * window;
+                }
+            }
+            self.fft
+                .process_with_scratch(&mut buffer, &mut spectrum, &mut scratch)
+                .map_err(|e| MmError::internal_with_source("audio: real FFT failed", e))?;
+            for (dst, value) in power.iter_mut().zip(&spectrum) {
                 let (re, im) = match cfg.fft_output {
                     FftOutputPrecision::F32 => {
                         (f64::from(value.re as f32), f64::from(value.im as f32))
                     }
                     FftOutputPrecision::F64 => (value.re, value.im),
                 };
-                *dst = re.hypot(im).powi(2);
+                *dst = re * re + im * im;
             }
             for (mel, weights) in self.validated.filters.iter().enumerate() {
                 let energy: f64 = weights
@@ -449,6 +483,41 @@ mod tests {
             [1, 1, 1, 0, 0, 0, 0, 0, 0, 0]
         );
         assert!(output.data.iter().all(|&v| v == -1.5));
+    }
+
+    #[test]
+    fn virtual_right_padding_matches_explicit_pcm_at_centering_boundaries() {
+        for center in [
+            CenterPadding::None,
+            CenterPadding::Zero,
+            CenterPadding::Reflect,
+        ] {
+            for n_fft in [63, 64] {
+                let extractor = LogMelExtractor::new(LogMelConfig {
+                    n_fft,
+                    n_mels: 5,
+                    hop_length: 16,
+                    center,
+                    drop_last_frame: false,
+                    ..config()
+                })
+                .unwrap();
+                for valid in [1, 31, 32, 33, 127, 128, 129, 255, 256] {
+                    let pcm: Vec<_> = (0..valid)
+                        .map(|i| ((i as f32 + 1.0) * 0.15).cos())
+                        .collect();
+                    let mut padded = pcm.clone();
+                    padded.resize(256, 0.0);
+                    let limits = FeatureLimits::default();
+                    let explicit = extractor.extract(&padded, 16000, valid, &limits).unwrap();
+                    let virtual_pad = extractor
+                        .extract_with_right_padding(&pcm, 16000, valid, padded.len(), &limits)
+                        .unwrap();
+                    assert_eq!(explicit.plan, virtual_pad.plan);
+                    assert_eq!(explicit.data, virtual_pad.data);
+                }
+            }
+        }
     }
 
     #[test]

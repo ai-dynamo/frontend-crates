@@ -142,17 +142,18 @@ impl MmFamilyProcessor for Qwen3AsrProcessor {
                 "qwen3_asr: expected mono 16 kHz PCM",
             ));
         };
-        let waveform = waveform::prepare(samples, SAMPLE_RATE, 1, &WAVEFORM, &WAVEFORM_LIMITS)?;
-        let features = self.extractor.extract(
-            &waveform.samples,
+        let plan = waveform::plan(samples.len(), SAMPLE_RATE, &WAVEFORM, &WAVEFORM_LIMITS)?;
+        let features = self.extractor.extract_with_right_padding(
+            samples,
             SAMPLE_RATE,
-            waveform.plan.valid_samples,
+            plan.valid_samples,
+            plan.output_samples,
             &FEATURE_LIMITS,
         )?;
         let frames = features.plan.num_frames;
         Ok(ProcessedItem {
             modality: Modality::Audio,
-            feature_token_count: encoder_tokens(waveform.plan.valid_samples),
+            feature_token_count: encoder_tokens(plan.valid_samples),
             feature: Tensor {
                 shape: vec![1, MELS, frames],
                 data: TensorData::F32(features.data),

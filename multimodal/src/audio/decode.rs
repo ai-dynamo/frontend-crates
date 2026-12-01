@@ -177,8 +177,16 @@ fn decode_inner(data: &[u8], limits: &DecodeLimits, wav_pcm16: bool) -> Result<D
             ));
         }
         let start = samples.len();
+        let additional = if start == 0 {
+            // A container can overstate its duration. Cap the initial reservation
+            // at one f32 per encoded byte, then grow with actual decoded packets.
+            let declared = declared_frames.map_or(0, |n| (n as usize).saturating_mul(channels));
+            total.max(declared.min(data.len()))
+        } else {
+            total - start
+        };
         samples
-            .try_reserve(total - start)
+            .try_reserve(additional)
             .map_err(|e| MmError::internal_with_source("audio: cannot allocate PCM", e))?;
         samples.resize(total, 0.0);
         decoded.copy_to_slice_interleaved(&mut samples[start..]);
