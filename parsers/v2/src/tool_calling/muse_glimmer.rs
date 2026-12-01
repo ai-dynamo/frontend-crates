@@ -66,12 +66,10 @@ const PROSE_HOLDBACK_MARKERS: [&str; 6] =
     [START, MESSAGE, EOM, EOT, INVOKE_OPEN_PREFIX, INVOKE_CLOSE];
 
 /// Whether a balanced prose quotation, `quoted` (the text through its closing
-/// character), closes inside a message body it entered across a message boundary.
-/// A quotation may hold whole messages literal, such as a quoted transcript that
-/// ends after its own `<|eom|>`, but once it crosses a boundary (`<|eom|>` or
-/// `<|eot|>` whose next control marker is `<|start|>`) it cannot close after a
-/// later header or inside the body that header opened: that quote was unmatched
-/// at the boundary, and the closing character belongs to the next message.
+/// character), crossed a message boundary (`<|eom|>` or `<|eot|>` whose next control
+/// marker is `<|start|>`) and closes after a later header, that is after a `<|start|>`
+/// or `<|message|>` as its last control marker. A quotation that ends after its own
+/// terminator, such as a quoted transcript of whole messages, is not one.
 fn quote_closes_in_a_later_message(quoted: &str) -> bool {
     let mut crossed = false;
     let mut last = None;
@@ -83,6 +81,24 @@ fn quote_closes_in_a_later_message(quoted: &str) -> bool {
         last = Some(marker);
     }
     crossed && last.is_some_and(|l| l == START || l == MESSAGE)
+}
+
+/// For a quotation that `quote_closes_in_a_later_message`, whether its closing
+/// character instead opens a quotation of the later message: `after` (the text past
+/// the closing `quote`) holds the same quote character before any control marker.
+/// Then the first quote was unmatched at the boundary, and the later message is read
+/// as a message. Otherwise a control marker comes first, as after a quoted header
+/// excerpt (`"<|start|>assistant to=user<|message|>" between turns.<|eom|>`), and the
+/// quotation stays literal as on main. `None` until either has arrived; at the end of
+/// the stream the quotation stays literal.
+fn closing_quote_opens_a_later_quotation(after: &str, quote: char, flush: bool) -> Option<bool> {
+    let marker = MARKERS.iter().filter_map(|m| after.find(m)).min();
+    match (after.find(quote), marker) {
+        (Some(quote), Some(marker)) => Some(quote < marker),
+        (Some(_), None) => Some(true),
+        (None, Some(_)) => Some(false),
+        (None, None) => flush.then_some(false),
+    }
 }
 
 /// The ATEM tool BLOCK pair, which wraps a tool channel's invokes.
@@ -1085,6 +1101,10 @@ pub(crate) struct MuseChannelScanner {
     /// closer yet. This distinguishes a quoted complete invoke from an orphan
     /// closer without making ATEM markup structural outside tool channels.
     prose_invoke_depth: usize,
+    /// Length of a buffered prose quotation that crossed a message boundary and
+    /// closed after a later header, held until the text after its closing character
+    /// decides it (`closing_quote_opens_a_later_quotation`).
+    held_quote_close: Option<usize>,
     /// Any byte has been fed. `initialize_request` is a BEFORE-parsing hook, so it
     /// must reject a late call rather than silently reinterpret a live stream.
     started: bool,
@@ -1129,6 +1149,7 @@ fn channel_scanner(tools: &[Tool], commentary_is_content: bool) -> MuseChannelSc
         reasoning_join_armed: false,
         reasoning_body_emitted: false,
         prose_invoke_depth: 0,
+        held_quote_close: None,
         started: false,
         next_index: 0,
         commentary_is_content,
@@ -1355,44 +1376,65 @@ impl MuseChannelScanner {
     fn drain(&mut self, flush: bool, out: &mut Vec<UnifiedParserEvent>) -> anyhow::Result<()> {
         loop {
             if self.state != State::InToolChannel && self.prose_invoke_depth == 0 {
-                let control = self.prose.classify(
-                    &self.buffer,
-                    PROSE_HOLDBACK_MARKERS,
-                    flush,
-                    |text, at, flush| {
-                        let suffix = &text[at..];
-                        if !flush && INVOKE_OPEN_PREFIX.starts_with(suffix) {
-                            return ProseGrammarSpan::Pending;
-                        }
-                        if !suffix.starts_with(INVOKE_OPEN_PREFIX) {
-                            return ProseGrammarSpan::NotOwned;
-                        }
-                        if !flush {
-                            return ProseGrammarSpan::Pending;
-                        }
-                        let Some(open) = invoke_open_re()
-                            .find(suffix)
-                            .filter(|open| open.start() == 0)
-                        else {
-                            return ProseGrammarSpan::Pending;
-                        };
-                        outside_parameter(&suffix[open.end()..], INVOKE_CLOSE, flush, &[], None)
-                            .map(|close| {
-                                ProseGrammarSpan::Owned(open.end() + close + INVOKE_CLOSE.len())
-                            })
-                            .unwrap_or(ProseGrammarSpan::Pending)
-                    },
-                );
+                let control = if let Some(length) = self.held_quote_close.take() {
+                    ProseControl::Literal(length)
+                } else {
+                    self.prose.classify(
+                        &self.buffer,
+                        PROSE_HOLDBACK_MARKERS,
+                        flush,
+                        |text, at, flush| {
+                            let suffix = &text[at..];
+                            if !flush && INVOKE_OPEN_PREFIX.starts_with(suffix) {
+                                return ProseGrammarSpan::Pending;
+                            }
+                            if !suffix.starts_with(INVOKE_OPEN_PREFIX) {
+                                return ProseGrammarSpan::NotOwned;
+                            }
+                            if !flush {
+                                return ProseGrammarSpan::Pending;
+                            }
+                            let Some(open) = invoke_open_re()
+                                .find(suffix)
+                                .filter(|open| open.start() == 0)
+                            else {
+                                return ProseGrammarSpan::Pending;
+                            };
+                            outside_parameter(&suffix[open.end()..], INVOKE_CLOSE, flush, &[], None)
+                                .map(|close| {
+                                    ProseGrammarSpan::Owned(open.end() + close + INVOKE_CLOSE.len())
+                                })
+                                .unwrap_or(ProseGrammarSpan::Pending)
+                        },
+                    )
+                };
                 let (length, waiting, unmatched) = match control {
                     ProseControl::Literal(length)
                         if quote_closes_in_a_later_message(&self.buffer[..length]) =>
                     {
-                        let at = PROSE_HOLDBACK_MARKERS
-                            .iter()
-                            .filter_map(|marker| self.buffer[..length].find(marker))
-                            .min()
-                            .unwrap_or(0);
-                        (at, false, true)
+                        let quote = self.buffer[..length]
+                            .chars()
+                            .next_back()
+                            .expect("closing quote");
+                        match closing_quote_opens_a_later_quotation(
+                            &self.buffer[length..],
+                            quote,
+                            flush,
+                        ) {
+                            Some(true) => {
+                                let at = PROSE_HOLDBACK_MARKERS
+                                    .iter()
+                                    .filter_map(|marker| self.buffer[..length].find(marker))
+                                    .min()
+                                    .unwrap_or(0);
+                                (at, false, true)
+                            }
+                            Some(false) => (length, false, false),
+                            None => {
+                                self.held_quote_close = Some(length);
+                                (0, true, false)
+                            }
+                        }
                     }
                     ProseControl::Literal(length) => (length, false, false),
                     ProseControl::Pending(at) => (at, true, false),
@@ -1631,6 +1673,7 @@ impl MuseChannelScanner {
     /// first call under an index the abandoned one already dispatched.
     fn take_stream_state(&mut self) -> (String, State) {
         self.prose.clear();
+        self.held_quote_close = None;
         self.allow_bare_header = true;
         self.last_body_char = None;
         self.pending_reasoning_join = false;

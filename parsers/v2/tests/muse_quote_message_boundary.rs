@@ -2,8 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // A Muse prose quotation that crosses a message boundary (`<|eom|>` or `<|eot|>`
-// followed by `<|start|>`) cannot close inside a later message; it may still hold
-// whole quoted messages literal. Prose quotes are inert by default, so each test re-runs
+// followed by `<|start|>`) and closes after a later header is unmatched at the
+// boundary when its closing character opens a quotation that the later message closes.
+// Otherwise it stays literal, as on main: a quoted transcript or excerpt, or a quoted
+// header inside one message. Prose quotes are inert by default, so each test re-runs
 // itself with `DYNAMO_PARSERS_DISABLE_QUOTE_AWARE_PARSING=0`, the compatibility
 // mode where an open quote holds control markers literal.
 
@@ -193,5 +195,48 @@ fn a_quoted_terminator_before_a_header_stays_literal_at_every_split() {
             input,
             &[reasoning("I said \"<|eom|>\" now"), text("Hi")],
         );
+    }
+}
+
+#[test]
+fn a_quoted_transcript_excerpt_ending_on_a_header_stays_in_reasoning() {
+    if !quote_policy::quote_aware_process(
+        "a_quoted_transcript_excerpt_ending_on_a_header_stays_in_reasoning",
+    ) {
+        return;
+    }
+    // Review P1 follow-up: the excerpt closes inside the quoted call's body, but a
+    // control marker (the thought's own `<|eom|>`) follows the closing backtick, so
+    // the quotation is balanced and no call is emitted.
+    let call = tool_channel("get_weather", "city", "Paris");
+    let example = format!(
+        "Example `<|eom|>{}`",
+        call.strip_suffix("<|eom|>").expect("tool channel terminator")
+    );
+    let input = format!(
+        "<|start|>assistant to=self<|message|>{example}<|eom|>\
+         <|start|>assistant to=user<|message|>Done.<|eot|>"
+    );
+    for family in ["muse_spark", "muse_spark_open", "muse_glimmer"] {
+        assert_every_chunking(family, &input, &[reasoning(&example), text("Done.")]);
+    }
+}
+
+#[test]
+fn a_quoted_header_inside_one_message_stays_in_reasoning() {
+    if !quote_policy::quote_aware_process("a_quoted_header_inside_one_message_stays_in_reasoning")
+    {
+        return;
+    }
+    // Up to its closing character this has the shape of an unmatched quote, but the
+    // text after it reaches `<|eom|>` without another `"`, so the quotation is balanced
+    // and the quoted framing stays in the thought.
+    let thought = "The framing is \"<|eom|><|start|>assistant to=user<|message|>\" between turns.";
+    let input = format!(
+        "<|start|>assistant to=self<|message|>{thought}<|eom|>\
+         <|start|>assistant to=user<|message|>Hi<|eot|>"
+    );
+    for family in ["muse_spark", "muse_spark_open", "muse_glimmer"] {
+        assert_every_chunking(family, &input, &[reasoning(thought), text("Hi")]);
     }
 }
