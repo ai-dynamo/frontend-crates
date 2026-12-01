@@ -64,6 +64,45 @@ fn check(checkpoint_scale: bool) {
     assert!(failures.is_empty(), "\n{}", failures.join("\n"));
 }
 
+/// Raw patches hold the reference's bytes before `media_utils.normalize`:
+/// normalizing them as it does gives each case's `feature_sha256`.
+#[test]
+fn raw_pixels_normalize_to_the_reference_features() {
+    let cases = fixture("family.json")["cases"].as_array().unwrap().clone();
+    let mut checked = 0;
+    for case in &cases {
+        let expected = &case["expected"]["feature_sha256"];
+        if case["checkpoint_scale"].as_bool().unwrap_or(false) || !expected.is_array() {
+            continue;
+        }
+        let mut spec = with_size_tokens(&case["spec"]);
+        spec["raw_pixels"] = json!(true);
+        let family = processor_from_spec(&spec.to_string()).unwrap();
+        let channel = |key: &str, c: usize| spec[key][c].as_f64().unwrap();
+        for (i, recipe) in case["draw"].as_array().into_iter().flatten().enumerate() {
+            let item = family.process_item(&draw(recipe)).unwrap();
+            let TensorData::U8(raw) = &item.feature.data else {
+                panic!("{}: expected a U8 feature", case["name"]);
+            };
+            let plane = item.feature.shape[2] * item.feature.shape[3];
+            let normalized = raw.iter().enumerate().map(|(k, &v)| {
+                let c = k / plane % 3;
+                let x = (f64::from(v) / 255.0) as f32;
+                let x = (f64::from(x) - channel("image_mean", c)) as f32;
+                (f64::from(x) * (1.0 / channel("image_std", c))) as f32
+            });
+            assert_eq!(
+                common::sha256_le(normalized.map(f32::to_le_bytes)),
+                expected[i].as_str().unwrap(),
+                "{}: feature[{i}]",
+                case["name"]
+            );
+            checked += 1;
+        }
+    }
+    assert!(checked > 0);
+}
+
 /// The fields `generate.py` records, computed from the Rust output.
 fn replay(case: &Value) -> dynamo_multimodal::Result<Value> {
     let family = processor_from_spec(&with_size_tokens(&case["spec"]).to_string())?;
