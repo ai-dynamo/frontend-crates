@@ -41,24 +41,27 @@ pub(super) fn decode(
     reserve(len as u64)?;
     // Uninitialized: zeroing a reused heap block costs about 5% of the decode.
     let mut pixels = Vec::with_capacity(len);
-    let into = if rgba {
-        ffi::WebPDecodeRGBAInto
+    let mut config = ffi::WebPDecoderConfig::new()
+        .map_err(|()| MmError::internal("webp: decoder config init failed"))?;
+    config.output.colorspace = if rgba {
+        ffi::WEBP_CSP_MODE::MODE_RGBA
     } else {
-        ffi::WebPDecodeRGBInto
+        ffi::WEBP_CSP_MODE::MODE_RGB
+    };
+    config.output.is_external_memory = 1;
+    config.output.u.RGBA = ffi::WebPRGBABuffer {
+        rgba: pixels.as_mut_ptr(),
+        stride: stride as i32,
+        size: len,
     };
     // SAFETY: `pixels` has room for `height` rows of `stride` bytes; libwebp
     // writes inside it and keeps no pointer after the call.
-    let written = unsafe {
-        into(
-            frame.as_ptr(),
-            frame.len(),
-            pixels.as_mut_ptr(),
-            len,
-            stride as i32,
-        )
-    };
-    if written.is_null() {
-        return Err(MmError::invalid_input("webp decode failed"));
+    match unsafe { ffi::WebPDecode(frame.as_ptr(), frame.len(), &mut config) } {
+        ffi::VP8StatusCode::VP8_STATUS_OK => {}
+        ffi::VP8StatusCode::VP8_STATUS_OUT_OF_MEMORY => {
+            return Err(MmError::internal("webp decode: out of memory"));
+        }
+        _ => return Err(MmError::invalid_input("webp decode failed")),
     }
     // SAFETY: a successful decode writes every row, and the rows are contiguous.
     unsafe { pixels.set_len(len) };
