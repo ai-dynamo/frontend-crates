@@ -1345,9 +1345,17 @@ def test_reset_discards_popup_pin_during_retained_selection_load(published_viewe
 def test_historical_yaml_view_and_blob_download_preserve_source_bytes(historical_published_viewer, historical_unified_sources):
     store, resources = historical_unified_sources
     resource = next(row for row in resources if row.get("kind") == "history")
-    member = resource["path"]
-    if not member.startswith("conformance/"):
-        member = "conformance/fixtures-unified-v2/" + member
+    members = [
+        row["path"]
+        for row in runtime_catalog(historical_published_viewer)["sources"]["original_unified"]
+        if row.get("kind") == "history"
+        and row.get("family") == resource["family"]
+        and row.get("implementation") == resource["implementation"]
+        and row.get("version") == resource["version"]
+        and row["path"].startswith("conformance/history-datasets/")
+    ]
+    assert len(members) == 1
+    member = members[0]
     _assert_original_yaml_download(historical_published_viewer, member, retained_source_bytes(store, resource))
 
 
