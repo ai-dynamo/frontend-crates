@@ -222,10 +222,25 @@ fn checkpoint_without_its_ids_is_refused() {
     assert!(matches!(resolved, Err(MmError::InvalidInput { .. })));
 }
 
+/// The three image ids that `tokenizer` resolves to.
+fn ids_from_tokenizer(name: &str, tokenizer: Value) -> (i32, i32, i32) {
+    let dir = checkpoint_dir(name, |_| {});
+    std::fs::write(dir.join("tokenizer.json"), tokenizer.to_string()).unwrap();
+    let resolved = spec_from_model_dir(&dir);
+    std::fs::remove_dir_all(&dir).unwrap();
+    let Ok(ProcessorSpec::MuseSpark(spec)) = resolved else {
+        panic!("{name}: expected a Muse Spark spec");
+    };
+    (
+        spec.image_token_id,
+        spec.image_start_token_id,
+        spec.image_end_token_id,
+    )
+}
+
 /// `convert_tokens_to_ids` also reads the base vocabulary.
 #[test]
 fn ids_resolve_from_the_base_vocabulary() {
-    let dir = checkpoint_dir("vocab", |_| {});
     let tokenizer = json!({
         "added_tokens": [],
         "model": {
@@ -234,16 +249,37 @@ fn ids_resolve_from_the_base_vocabulary() {
             "unk_token": "<unk>"
         }
     });
-    std::fs::write(dir.join("tokenizer.json"), tokenizer.to_string()).unwrap();
-    let resolved = spec_from_model_dir(&dir);
-    std::fs::remove_dir_all(&dir).unwrap();
-    let Ok(ProcessorSpec::MuseSpark(spec)) = resolved else {
-        panic!("expected a Muse Spark spec");
-    };
-    let ids = (
-        spec.image_token_id,
-        spec.image_start_token_id,
-        spec.image_end_token_id,
-    );
-    assert_eq!(ids, (1, 2, 3));
+    assert_eq!(ids_from_tokenizer("vocab", tokenizer), (1, 2, 3));
+}
+
+/// `added_tokens` is optional in `tokenizer.json`.
+#[test]
+fn ids_resolve_without_added_tokens() {
+    let tokenizer = json!({
+        "model": {
+            "type": "WordLevel",
+            "vocab": {"<unk>": 0, "<|patch|>": 1, "<|image_start|>": 2, "<|image_end|>": 3},
+            "unk_token": "<unk>"
+        }
+    });
+    assert_eq!(ids_from_tokenizer("no-added", tokenizer), (1, 2, 3));
+}
+
+/// A Unigram vocabulary is a list, and a piece's id is its index.
+#[test]
+fn ids_resolve_from_a_unigram_vocabulary() {
+    let tokenizer = json!({
+        "added_tokens": [],
+        "model": {
+            "type": "Unigram",
+            "unk_id": 0,
+            "vocab": [
+                ["<unk>", 0.0],
+                ["<|patch|>", -1.0],
+                ["<|image_start|>", -2.0],
+                ["<|image_end|>", -3.0]
+            ]
+        }
+    });
+    assert_eq!(ids_from_tokenizer("unigram", tokenizer), (1, 2, 3));
 }

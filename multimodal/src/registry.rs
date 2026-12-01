@@ -1293,6 +1293,7 @@ fn resolve_muse_spark(config: &Value, tokenizer_json: &str) -> Result<MuseSparkS
     }
     #[derive(serde::Deserialize)]
     struct Tokenizer {
+        #[serde(default)]
         added_tokens: Vec<AddedToken>,
         model: Option<Model>,
     }
@@ -1325,7 +1326,12 @@ fn resolve_muse_spark(config: &Value, tokenizer_json: &str) -> Result<MuseSparkS
             // `convert_tokens_to_ids` then reads the base vocabulary.
             .or_else(|| {
                 let vocab = &tokenizer.model.as_ref()?.vocab;
-                i32::try_from(vocab.get(content)?.as_i64()?).ok()
+                let id = match vocab.as_array() {
+                    // A Unigram vocabulary lists each piece at its id.
+                    Some(pieces) => pieces.iter().rposition(|piece| piece[0] == content)?,
+                    None => usize::try_from(vocab.get(content)?.as_u64()?).ok()?,
+                };
+                i32::try_from(id).ok()
             })
             .ok_or_else(|| {
                 MmError::invalid_input(format!("muse_spark: tokenizer.json lacks {content}"))
