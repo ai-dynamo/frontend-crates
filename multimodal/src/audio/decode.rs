@@ -342,9 +342,16 @@ mod tests {
             Err(MmError::LimitExceeded { .. })
         ));
         assert!(decode(&data[..data.len() - 2], &DecodeLimits::default()).is_err());
-        let mut overstated = data.clone();
-        overstated[40..44].copy_from_slice(&4_000_000u32.to_le_bytes());
-        assert!(decode_wav_pcm16(&overstated, &DecodeLimits::default()).is_err());
+        // Keep both header sizes consistent so the decoder reads packets before
+        // it encounters the truncated payload.
+        let mut overstated = wav(&[0; 16_384], 1, 1, 16);
+        let declared_bytes = 4_000_000_u32;
+        overstated[4..8].copy_from_slice(&(36 + declared_bytes).to_le_bytes());
+        overstated[40..44].copy_from_slice(&declared_bytes.to_le_bytes());
+        assert!(matches!(
+            decode_wav_pcm16(&overstated, &DecodeLimits::default()),
+            Err(MmError::InvalidInput { message, .. }) if message == "audio: invalid packet"
+        ));
         assert!(decode_wav_pcm16(&wav(&[], 1, 1, 16), &DecodeLimits::default()).is_err());
         assert!(decode(b"not audio", &DecodeLimits::default()).is_err());
         assert!(decode(&[], &DecodeLimits::default()).is_err());

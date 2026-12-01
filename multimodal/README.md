@@ -1064,7 +1064,7 @@ src/
   audio/                 (feature `audio`)
     decode.rs            implemented: bounded source-rate PCM decode (symphonia)
     waveform.rs          implemented: mono/rate/length policy and planning
-    features.rs          implemented: configurable STFT + log-mel (rustfft)
+    features.rs          implemented: configurable STFT + log-mel (realfft)
   models/
     qwen_vl/             grows into a directory when its video path lands
       mod.rs             image path + spec + registry glue

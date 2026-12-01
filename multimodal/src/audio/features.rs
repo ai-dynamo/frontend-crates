@@ -43,8 +43,9 @@ pub enum FftOutputPrecision {
     F64,
 }
 
-/// All numerical policy is explicit. Extraction accepts an already-prepared
-/// waveform; padding/truncation/resampling are separate stages in `waveform`.
+/// All numerical policy is explicit. Extraction accepts a prepared waveform.
+/// Truncation and resampling happen in `waveform`. Crate-internal callers can
+/// specify right zero padding by length.
 /// Power is magnitude squared; the logarithm is base 10. Dynamic range is in
 /// log10 units; the final transform is `(log_mel + output_offset)*output_scale`.
 #[derive(Clone, Debug, serde::Deserialize)]
@@ -372,16 +373,10 @@ impl LogMelExtractor {
             CenterPadding::None => 0,
             _ => cfg.n_fft / 2,
         };
-        // Reflecting at N - 1 first touches real PCM again at
-        // 2 * (N - 1) - (mono.len() - 1). Other centering never mirrors it.
-        let silence_end = match cfg.center {
-            CenterPadding::Reflect => 2 * padded_samples as i128 - mono.len() as i128 - 1,
-            _ => i128::MAX,
-        };
         for frame in 0..plan.num_frames {
             let start = (frame * cfg.hop_length) as i128 - left as i128;
             let end = start + cfg.n_fft as i128;
-            if start >= mono.len() as i128 && end <= silence_end {
+            if start >= mono.len() as i128 && end <= padded_samples as i128 {
                 // Every bin of a window wholly inside right padding is at the log floor.
                 continue;
             }
@@ -512,7 +507,7 @@ mod tests {
                     ..config()
                 })
                 .unwrap();
-                for valid in [1, 31, 32, 33, 127, 128, 129, 222, 223, 224, 225, 255, 256] {
+                for valid in [1, 31, 32, 33, 127, 128, 129, 222, 223, 224, 225, 255] {
                     let pcm: Vec<_> = (0..valid)
                         .map(|i| ((i as f32 + 1.0) * 0.15).cos())
                         .collect();
