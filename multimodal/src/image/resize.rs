@@ -537,9 +537,13 @@ fn vertical_row_fma(row: &mut [f32], src: &[f32], w: usize, taps: &(usize, Vec<f
     vertical_row(row, src, w, taps, true);
 }
 
-/// PIL `Image.resize(..., LANCZOS)` of a flat HWC RGB buffer; `LimitExceeded`
-/// when a buffer of the resize cannot be allocated.
-pub fn resize_lanczos_rgb(
+pub fn resize_lanczos_rgb(src: &[u8], h: usize, w: usize, out_h: usize, out_w: usize) -> Vec<u8> {
+    resize_rgb(src, h, w, out_h, out_w, Resample::Pil(Filter::Lanczos))
+}
+
+/// [`resize_lanczos_rgb`], or `LimitExceeded` when a buffer of the resize cannot
+/// be allocated.
+pub(crate) fn try_resize_lanczos_rgb(
     src: &[u8],
     h: usize,
     w: usize,
@@ -732,7 +736,7 @@ mod tests {
             assert_eq!(out, expected, "{resample:?} to {out_h}x{out_w}");
         }
         assert_eq!(
-            resize_lanczos_rgb(&SRC, H, W, OH, OW).unwrap(),
+            resize_lanczos_rgb(&SRC, H, W, OH, OW),
             PIL_LANCZOS,
             "lanczos convenience wrapper"
         );

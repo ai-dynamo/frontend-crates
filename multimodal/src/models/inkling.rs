@@ -14,7 +14,7 @@
 //! token per patch.
 //! README section 11 compares it with transformers' `InklingImageProcessor`.
 
-use crate::image::resize::{resize_lanczos_rgb, scaled_dims};
+use crate::image::resize::{scaled_dims, try_resize_lanczos_rgb};
 use crate::models::qwen_vl::bf16_bits;
 use crate::processor::{
     DecodedMedia, MediaMetadata, MmFamilyProcessor, ProcessedItem, Tensor, TensorData, TokenLayout,
@@ -202,7 +202,7 @@ impl MmFamilyProcessor for InklingProcessor {
         feature.resize(len, 0u16);
         let resized;
         let pixels = if (sw, sh) != (w, h) {
-            resized = resize_lanczos_rgb(rgb, h, w, sh, sw)?;
+            resized = try_resize_lanczos_rgb(rgb, h, w, sh, sw)?;
             &resized
         } else {
             rgb.as_slice()
