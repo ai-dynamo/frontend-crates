@@ -134,6 +134,9 @@ pub fn processor_from_spec(json: &str)     -> Result<Box<dyn MmFamilyProcessor>>
 pub fn spec_from_hf_configs(config_json: &str, preprocessor_config_json: &str)
     -> Result<ProcessorSpec>;
 pub fn spec_from_model_dir(dir: &Path) -> Result<ProcessorSpec>;
+
+// The resize kernel of the HF image processor class that a host loaded:
+pub fn image_processor_resampler(name: &str) -> Option<Resampler>;
 ```
 
 `spec_from_model_dir` reads `preprocessor_config.json`, or the nested
@@ -145,6 +148,11 @@ files (§6). For Qwen, `spec_from_hf_configs` resolves images
 only. A Mistral Large 4 directory resolves from
 `params.json` and `processor_config.json` to the HF `PixtralProcessor`
 pipeline; a mistral-common engine such as vLLM counts differently (§9).
+
+A host that loads another image processor class than a default host, for
+example SGLang under `--image-processor-backend pil`, sets `resample` from
+`registry::image_processor_resampler` with the name of the loaded class.
+The class names are those of Transformers 5.4 and later.
 
 ### 2.1 A router (e.g. dynamo) — accounting and routing, no pixel work
 
