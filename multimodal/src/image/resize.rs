@@ -6,7 +6,7 @@
 //! selects is part of its spec — they quantize or round differently, so their
 //! outputs are NOT interchangeable at the byte level.
 
-use crate::execution;
+use crate::{MmError, Result, execution};
 
 /// PIL's `PRECISION_BITS` for 8-bit images: weights quantized to i32.
 const PIL_PRECISION_BITS: u32 = 32 - 8 - 2;
@@ -142,7 +142,18 @@ struct Coeffs {
     prec: u32,
 }
 
-fn precompute_coeffs(in_size: usize, out_size: usize, resample: FixedPoint) -> Coeffs {
+/// `len` copies of `value`; `LimitExceeded` when `len` overflowed or the
+/// allocation fails.
+fn try_filled<T: Clone>(len: Option<usize>, value: T) -> Result<Vec<T>> {
+    let exceeded = || MmError::limit_exceeded("resize: buffer allocation failed");
+    let len = len.ok_or_else(exceeded)?;
+    let mut out = Vec::new();
+    out.try_reserve_exact(len).map_err(|_| exceeded())?;
+    out.resize(len, value);
+    Ok(out)
+}
+
+fn precompute_coeffs(in_size: usize, out_size: usize, resample: FixedPoint) -> Result<Coeffs> {
     let filter = resample.filter();
     let scale = in_size as f64 / out_size as f64;
     let filterscale = if scale < 1.0 { 1.0 } else { scale };
@@ -150,8 +161,8 @@ fn precompute_coeffs(in_size: usize, out_size: usize, resample: FixedPoint) -> C
     let ksize = support.ceil() as usize * 2 + 1;
     let ss = 1.0 / filterscale;
 
-    let mut kkf = vec![0.0f64; out_size * ksize];
-    let mut bounds = vec![(0usize, 0usize); out_size];
+    let mut kkf = try_filled(out_size.checked_mul(ksize), 0.0f64)?;
+    let mut bounds = try_filled(Some(out_size), (0usize, 0usize))?;
     for xx in 0..out_size {
         let center = (xx as f64 + 0.5) * scale;
         let mut xmin = (center - support + 0.5) as i32;
@@ -180,22 +191,20 @@ fn precompute_coeffs(in_size: usize, out_size: usize, resample: FixedPoint) -> C
 
     let prec = resample.precision(&kkf);
     let factor = (1i64 << prec) as f64;
-    let kk = kkf
-        .iter()
-        .map(|&v| {
-            if v < 0.0 {
-                (-0.5 + v * factor) as i32
-            } else {
-                (0.5 + v * factor) as i32
-            }
-        })
-        .collect();
-    Coeffs {
+    let mut kk = try_filled(Some(kkf.len()), 0i32)?;
+    for (k, &v) in kk.iter_mut().zip(&kkf) {
+        *k = if v < 0.0 {
+            (-0.5 + v * factor) as i32
+        } else {
+            (0.5 + v * factor) as i32
+        };
+    }
+    Ok(Coeffs {
         bounds,
         kk,
         ksize,
         prec,
-    }
+    })
 }
 
 #[inline]
@@ -215,8 +224,8 @@ fn resample_horizontal<const C: usize>(
     w: usize,
     out_w: usize,
     c: &Coeffs,
-) -> Vec<u8> {
-    let mut out = vec![0u8; h * out_w * C];
+) -> Result<Vec<u8>> {
+    let mut out = try_filled(h.checked_mul(out_w).and_then(|n| n.checked_mul(C)), 0u8)?;
     execution::for_chunks_mut(&mut out, out_w * C, |y, row| {
         let src_row = &src[y * w * C..(y + 1) * w * C];
         for xx in 0..out_w {
@@ -234,11 +243,16 @@ fn resample_horizontal<const C: usize>(
             }
         }
     });
-    out
+    Ok(out)
 }
 
-fn resample_vertical<const C: usize>(src: &[u8], w: usize, out_h: usize, c: &Coeffs) -> Vec<u8> {
-    let mut out = vec![0u8; out_h * w * C];
+fn resample_vertical<const C: usize>(
+    src: &[u8],
+    w: usize,
+    out_h: usize,
+    c: &Coeffs,
+) -> Result<Vec<u8>> {
+    let mut out = try_filled(out_h.checked_mul(w).and_then(|n| n.checked_mul(C)), 0u8)?;
     execution::for_chunks_mut(&mut out, w * C, |yy, row| {
         let (ymin, count) = c.bounds[yy];
         let k = &c.kk[yy * c.ksize..yy * c.ksize + count];
@@ -255,7 +269,7 @@ fn resample_vertical<const C: usize>(src: &[u8], w: usize, out_h: usize, c: &Coe
             }
         }
     });
-    out
+    Ok(out)
 }
 
 /// Separable resize of a flat HWC RGB buffer, bit-exact against `resample`.
@@ -282,6 +296,7 @@ pub fn resize_rgb(
             }
         };
         resize_passes::<3>(src, h, w, out_h, out_w, fixed)
+            .expect("the resize buffers fit in memory")
     })
 }
 
@@ -304,7 +319,8 @@ pub fn resize_rgba(src: &[u8], h: usize, w: usize, out_h: usize, out_w: usize) -
             }
         });
         let bicubic = FixedPoint::Pil(Filter::Bicubic);
-        let mut out = resize_passes::<4>(&premultiplied, h, w, out_h, out_w, bicubic);
+        let mut out = resize_passes::<4>(&premultiplied, h, w, out_h, out_w, bicubic)
+            .expect("the resize buffers fit in memory");
         execution::for_chunks_mut(&mut out, out_w * 4, |_, row| {
             for px in row.chunks_exact_mut(4) {
                 let alpha = u32::from(px[3]);
@@ -326,20 +342,24 @@ fn resize_passes<const C: usize>(
     out_h: usize,
     out_w: usize,
     fixed: FixedPoint,
-) -> Vec<u8> {
+) -> Result<Vec<u8>> {
     let coeffs = |in_size, out_size| precompute_coeffs(in_size, out_size, fixed);
     match (out_w != w, out_h != h) {
         (true, true) if fixed.vertical_first(h, w, out_h) => {
-            let tmp = resample_vertical::<C>(src, w, out_h, &coeffs(h, out_h));
-            resample_horizontal::<C>(&tmp, out_h, w, out_w, &coeffs(w, out_w))
+            let tmp = resample_vertical::<C>(src, w, out_h, &coeffs(h, out_h)?)?;
+            resample_horizontal::<C>(&tmp, out_h, w, out_w, &coeffs(w, out_w)?)
         }
         (true, true) => {
-            let tmp = resample_horizontal::<C>(src, h, w, out_w, &coeffs(w, out_w));
-            resample_vertical::<C>(&tmp, out_w, out_h, &coeffs(h, out_h))
+            let tmp = resample_horizontal::<C>(src, h, w, out_w, &coeffs(w, out_w)?)?;
+            resample_vertical::<C>(&tmp, out_w, out_h, &coeffs(h, out_h)?)
         }
-        (true, false) => resample_horizontal::<C>(src, h, w, out_w, &coeffs(w, out_w)),
-        (false, true) => resample_vertical::<C>(src, w, out_h, &coeffs(h, out_h)),
-        (false, false) => src.to_vec(),
+        (true, false) => resample_horizontal::<C>(src, h, w, out_w, &coeffs(w, out_w)?),
+        (false, true) => resample_vertical::<C>(src, w, out_h, &coeffs(h, out_h)?),
+        (false, false) => {
+            let mut out = try_filled(Some(src.len()), 0)?;
+            out.copy_from_slice(src);
+            Ok(out)
+        }
     }
 }
 
@@ -517,8 +537,17 @@ fn vertical_row_fma(row: &mut [f32], src: &[f32], w: usize, taps: &(usize, Vec<f
     vertical_row(row, src, w, taps, true);
 }
 
-pub fn resize_lanczos_rgb(src: &[u8], h: usize, w: usize, out_h: usize, out_w: usize) -> Vec<u8> {
-    resize_rgb(src, h, w, out_h, out_w, Resample::Pil(Filter::Lanczos))
+/// PIL `Image.resize(..., LANCZOS)` of a flat HWC RGB buffer; `LimitExceeded`
+/// when a buffer of the resize cannot be allocated.
+pub fn resize_lanczos_rgb(
+    src: &[u8],
+    h: usize,
+    w: usize,
+    out_h: usize,
+    out_w: usize,
+) -> Result<Vec<u8>> {
+    let lanczos = FixedPoint::Pil(Filter::Lanczos);
+    execution::in_pool(move || resize_passes::<3>(src, h, w, out_h, out_w, lanczos))
 }
 
 /// Long-edge rescale targeting `frac` of the long edge, optionally capped;
@@ -703,7 +732,7 @@ mod tests {
             assert_eq!(out, expected, "{resample:?} to {out_h}x{out_w}");
         }
         assert_eq!(
-            resize_lanczos_rgb(&SRC, H, W, OH, OW),
+            resize_lanczos_rgb(&SRC, H, W, OH, OW).unwrap(),
             PIL_LANCZOS,
             "lanczos convenience wrapper"
         );

@@ -200,11 +200,9 @@ impl MmFamilyProcessor for InklingProcessor {
             .try_reserve_exact(len)
             .map_err(|_| MmError::limit_exceeded("inkling: feature allocation failed"))?;
         feature.resize(len, 0u16);
-        // After the reservation: an uncapped `rescale_image_frac` can plan a size that
-        // no buffer holds. An upscale's resize buffers stay below the feature size.
         let resized;
         let pixels = if (sw, sh) != (w, h) {
-            resized = resize_lanczos_rgb(rgb, h, w, sh, sw);
+            resized = resize_lanczos_rgb(rgb, h, w, sh, sw)?;
             &resized
         } else {
             rgb.as_slice()
