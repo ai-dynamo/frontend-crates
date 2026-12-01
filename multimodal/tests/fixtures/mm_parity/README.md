@@ -4,16 +4,19 @@ Each `<model>.json` records, for a set of cases, what the checkpoint's own
 Hugging Face processor returns (the baseline) and how each other framework
 compares with it. `tests/mm_parity.rs` replays every table through the
 public API (`processor_from_spec`, `decode_image`, `process_items`, `layout`,
-`apply_layout`, `positions`) and compares the crate with the table's target,
-bit for bit. `generate.py` is the one driver that writes the tables; it reads
-images only by name from `images/`. `report.py` renders `PARITY.md`, the
-side-by-side view of every table.
+`apply_layout`, `positions`) and compares the crate, bit for bit, with the
+output of the column that the table's `target` key names. `generate.py` is the
+one driver that writes the tables; it reads images only by name from
+`images/`. `report.py` writes `PARITY.md`, an index with one row per model,
+and one page per model in `parity/`, which gives one sentence from `notes/`
+for each difference (see "The report").
 
-| Table | Baseline | Target | Provenance |
+| Table | Baseline | `target` | Provenance |
 |---|---|---|---|
-| `glm-5.3-flash.json` | `Glm5NextProcessor` of `zai-org/GLM-5.3-Flash` | `sglang` | The target values of every case are byte-identical to `rust/sglang-processor/tests/fixtures/mm_parity/glm-5.3-flash.json` of SGLang PR #46563 at `916577f5`. `generate.py` reproduces them at SGLang `a2ffd21469`. |
+| `glm-5.3-flash.json` | `Glm5NextProcessor` of `zai-org/GLM-5.3-Flash` | `sglang` | SGLang's values of every case are byte-identical to `rust/sglang-processor/tests/fixtures/mm_parity/glm-5.3-flash.json` of SGLang PR #46563 at `916577f5`. `generate.py` reproduces them at SGLang `a2ffd21469`. |
 | `kimi-k3.json` | `KimiK3Processor` (remote code) of `moonshotai/Kimi-K3`, with each case's `media_proc_cfg` overrides | `sglang` | Each value is byte-identical to the former `tests/fixtures/kimi_k3/cases.json`, but for the cases of `transparent_56x56.gif`, `rgba_bitfields_56x56.bmp` and `truncated_96x80.png`, which are other files than the former ones. Kimi-K3.1-Pro gives the same cases; `../kimi_k3/generate.py` checks it. |
-| `nemotron-3.5-super-vl.json` | `NemotronH_Omni_Reasoning_V3Processor`, the remote code of `nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-BF16` (`trust_remote_code`), with the image processor's `max_model_len` set to the case's `context_length` | `sglang` | The target values of the 26 cases on the former inputs of `tests/fixtures/nemotron_vl/` (SGLang `a2ffd21469`) are byte-identical to that fixture. The other 7 cases use corpus images in place of generated ones, so their values are regenerated. `families/nemotron_vl.py` also writes `tests/fixtures/nemotron_vl/sizes.json`, the sizes-only SGLang requests and sweeps of `tests/nemotron_vl_planning.rs`. |
+| `deepseek-v4.1-flash.json` | `prepare_vl_inputs` of `inference/image_processor.py` in `deepseek-ai/DeepSeek-V4.1-Flash`, the checkpoint's own code (transformers has no class for it), with each case's `vision_*` overrides | `hf` | Regenerated on corpus images. SGLang's `DeepseekV41ImageProcessor` (PIL backend) gives the same values on every case that both accept. |
+| `nemotron-3.5-super-vl.json` | `NemotronH_Omni_Reasoning_V3Processor`, the remote code of `nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-BF16` (`trust_remote_code`), with the image processor's `max_model_len` set to the case's `context_length` | `sglang` | SGLang's values of the 26 cases on the former inputs of `tests/fixtures/nemotron_vl/` (SGLang `a2ffd21469`) are byte-identical to that fixture. The other 7 cases use corpus images in place of generated ones, so their values are regenerated. `families/nemotron_vl.py` also writes `tests/fixtures/nemotron_vl/sizes.json`, the sizes-only SGLang requests and sweeps of `tests/nemotron_vl_planning.rs`. |
 | `qwen2-vl.json` | `Qwen2VLProcessor` of `Qwen/Qwen2-VL-2B-Instruct`, with each case's pixel bounds and its ids mapped (`ID_MAP`) | `hf` | Each digest is the SHA-256 of the former `tests/fixtures/qwen_vl/` golden file (transformers 5.12.1). `aten_upscale` uses `rgb_40x40.png` from `aten_multi`, so its pixel values are regenerated. |
 | `mistral-large-4.json` | `PixtralProcessor` of `mistralai/Mistral-Large-4-1T-A52B`, both image backends | `hf` | Regenerated on corpus images from the former `tests/fixtures/pixtral/` cases (transformers 5.19.0). The HF adapter gives that fixture's values on its own inputs, except the EXIF image: `load_image` applies the orientation, which the former loader did not. The `vllm` column runs vLLM's HF `PixtralProcessor` path; vLLM's mistral-common mode, which gives other grids for some sizes, is not in the table. |
 
@@ -98,14 +101,14 @@ the fields that `expected` holds. `spec_shared` holds the spec fields of every
 case, such as a token table; the replay merges it into each case's `spec`.
 
 Unlike SGLang's tables, `expected` holds the HF baseline, not the gate: the
-crate is gated on the `target` column. These keys add the framework
+crate must equal the column that `target` names. These keys add the framework
 comparison:
 
 - `baseline` (table): the HF processor class, its default backend and the
   decode. `expected` and `error` are the baseline's. `pillow` and `versions`
   are the libraries of the driver's environment, where `hf` runs.
-- `target` (table): the column the crate must equal, `hf` or a framework.
-  `target_reason` says why, when the target is not `hf`.
+- `target` (table): the column whose output the crate must equal, `hf` or a
+  framework. `target_reason` says why, when it is not `hf`.
 - `frameworks` (table): per column, `version`, `source` (the code path run),
   `omits` (fields the framework does not compute) and `versions` (the
   libraries of the environment the column ran in).
@@ -127,14 +130,14 @@ that sizes images against the whole request.
 
 ## The cell contract
 
-- The crate's reference is the target: `expected` with the target cell's
-  `differs` values, or the target's `rejects` as the `error`. When the baseline
-  refuses and the target accepts, the target cell holds every field. For a
-  field that the target omits, the crate must give the baseline's value.
-- A case that the target refuses: the crate must refuse it with the `MmError`
-  kind in `rust_error`.
-- A case with `known_gap`: the crate and the target differ, for the reason
-  given. The case must keep failing, and the test fails when it starts to
+- The crate's reference is the output of the `target` column: `expected` with
+  that cell's `differs` values, or its `rejects` as the `error`. When the
+  baseline refuses and that column accepts, its cell holds every field. For a
+  field that the column omits, the crate must give the baseline's value.
+- A case that the `target` column refuses: the crate must refuse it with the
+  `MmError` kind in `rust_error`.
+- A case with `known_gap`: the crate and the `target` column differ, for the
+  reason given. The case must keep failing, and the test fails when it starts to
   match. With `rust_error`, the gap is a refusal of that kind, and the crate
   must keep that refusal.
 - The `dynamo-multimodal` cell must be what the crate gives against the
@@ -144,9 +147,9 @@ that sizes images against the whole request.
 `generate.py` takes `expected`, `error` and the framework cells from the
 frameworks only, and the `dynamo-multimodal` cells from the crate only. The
 family's `CRATE` table supplies `known_gap` and `rust_error` by case or image
-name. The driver stops when the target refuses a case that has no
-`rust_error`, and when a case that the target accepts has a `rust_error`
-without a `known_gap`.
+name. The driver stops when the `target` column refuses a case that has no
+`rust_error`, and when a case that the `target` column accepts has a
+`rust_error` without a `known_gap`.
 
 ## The framework columns
 
@@ -185,6 +188,45 @@ driver maps the ids back and hashes them, and keeps the fields in the family's
 `FIELDS` (by default `offsets`, `image_grid_thw`, the features and M-RoPE). A
 reason names the checkpoint `<model_dir>` and holds no object address
 (`frameworks.reason`), so that the table does not depend on the host.
+
+## The report
+
+`report.py` writes `PARITY.md` and one page per table in `parity/`. It runs
+no framework, and it needs Python 3.11 or later (`tomllib`). The index has one
+row per model: the number of known gaps of the crate, and the fields where each
+column, the crate included, differs from HF. A model page gives the counts, one
+row per difference with its sentence, the crate's known gaps, and the
+case-by-case table.
+
+The sentences are in `notes/<model>.toml`, one file per table. People write
+them; no script does. A file has one section per column, the crate included,
+with one key per difference and one plain sentence as its value. A key is the
+label that the page shows: a field (`ids`, `offsets`, `grid`, `shapes`,
+`features`, `mrope`), `omits <field>`, `rejects`, `accepts` or `n/a`. One key
+can name several labels that have one cause, for example
+`"shapes, ids, offsets"`. A known gap of the crate takes the `known_gap`
+sentence of the family's `CRATE` table.
+
+```toml
+["dynamo-multimodal"]
+mrope = "The crate gives ..."
+
+[vllm]
+features = "On an image with transparency, vLLM ..."
+
+["llm-multimodal"]
+"omits mrope" = "llm-multimodal has no position code."
+```
+
+In both modes, `report.py` stops when a difference has no sentence, when a
+sentence is empty or names no difference, when two keys name one difference,
+and when a table has no notes file. Each message names the file, the framework
+and the label. A difference that occurs in every case where it can occur shows
+once, in a note under the case-by-case table, not in each cell.
+
+To add a model, write its table with `generate.py`, write
+`notes/<model>.toml`, and run `report.py`. Each message names a sentence to
+write. Then run `report.py --check`.
 
 ## Regenerate
 

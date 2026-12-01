@@ -4,7 +4,6 @@
 import ast
 import copy
 import json
-import re
 from decimal import Decimal
 import sys
 import traceback
@@ -18,7 +17,8 @@ SRC = Path(__file__).resolve().parents[1] / "src"
 sys.path.insert(0, str(SRC))
 
 import gen_unified_golden as G
-from impls import VLLM_TOKENIZER_MARKERS
+from impls import VLLM_TOKENIZER_MARKERS, vllm_tokenizer_markers
+from vllm_capture_tokenizer import capture_tokenizer
 from unified_tools import openai_tools, unified_tools
 from schema_cases import XML_COMPATIBILITY_CASES, schema_tools
 
@@ -95,7 +95,7 @@ def _assert_golden_schemas(cases, tools):
         if custom_probe is not None:
             # These exact native compatibility requests deliberately use an invalid
             # JSON Schema type. Preserve the strict schema oracle for every other case.
-            assert case_id.rsplit(".", 1)[1] in {"qwen3", "nemotron_v3"}
+            assert case_id.rsplit(".", 1)[1] in {"minimax_m2", "nemotron_nano", "nemotron_v3", "qwen3", "qwen3_coder"}
             assert case["tools"] == schema_tools(custom_probe)
             assert case["golden"] == [{"kind": "tool_call", "name": "schema_probe",
                                        "arguments": {"value": {"a": 1}}}]
@@ -107,7 +107,7 @@ def _assert_golden_schemas(cases, tools):
             if event["kind"] == "tool_call":
                 if not offered_tools:
                     # Native lexical probes deliberately exercise unoffered calls.
-                    assert case_id.endswith(".gpt_oss") or (
+                    assert case_id.rsplit(".", 1)[1] in {"gpt_oss", "harmony", "harmony_text"} or (
                         scenario in {
                             "gpt_oss_multiple_unknown_and_empty_tools",
                             "gpt_oss_control_marker_inside_argument_string",
@@ -129,7 +129,7 @@ def _assert_golden_schemas(cases, tools):
                     continue
                 if case_id.startswith("UNIFIED.malformed_json_then_two_valid_calls.") and event["name"] == "bad":
                     family = G.unified_grammar_family(case_id.rsplit(".", 1)[1])
-                    assert family in {"kimi_k2", "mistral_4", "qwen3", "glm47", "deepseek_v4", "muse_glimmer", "muse_spark", "gpt_oss", "beam", "minimax_m3", "hermes"}
+                    assert family in {"kimi_k2", "mistral_4", "qwen3", "glm47", "deepseek_v4", "muse_glimmer", "muse_spark", "gpt_oss", "beam", "minimax_m3", "hermes", "deepseek_v3_2", "minimax_m2", "nemotron_nano", "qwen3_coder"}
                     assert event["arguments"] == ({} if family in {"kimi_k2", "mistral_4"} else {"value": '{"x":"unfinished'})
                     continue
                 if case_id.startswith("UNIFIED.mistral_name_before_marker.") and event["name"] == "":
@@ -329,20 +329,28 @@ def test_vllm_request_preserves_family_reasoning_initialization(family, state):
 @pytest.mark.parametrize("family, marker", [
     ("minimax_m3", "<mm:think>"), ("qwen3", "<think>"),
     ("kimi_k3", "<|open|>think<|sep|>"), ("gemma4", "<|channel>"),
+    ("beam", None),
 ])
 def test_vllm_prefilled_reasoning_uses_family_marker(family, marker):
     # Existing corpus rows exercise this state; this pins the adapter's prompt-token projection.
     tree = ast.parse((SRC / "capture_vllm_unified.py").read_text())
-    functions = [node for node in tree.body if isinstance(node, (ast.FunctionDef, ast.ClassDef))
-                 and node.name in {"_prompt_token_ids", "StubTokenizer"}]
-    namespace = {"VLLM_TOKENIZER_MARKERS": VLLM_TOKENIZER_MARKERS, "re": re}
+    functions = [node for node in tree.body if isinstance(node, ast.FunctionDef)
+                 and node.name == "_prompt_token_ids"]
+    namespace = {"vllm_tokenizer_markers": vllm_tokenizer_markers, "capture_tokenizer": capture_tokenizer}
     exec(compile(ast.Module(body=functions, type_ignores=[]), "capture_vllm_unified.py", "exec"), namespace)
-    tokenizer = namespace["StubTokenizer"](family)
+    tokenizer = capture_tokenizer(family)
+    if family == "beam":
+        fields = tokenizer.response_template["fields"]
+        marker = "<|start|>assistant" + fields["thinking"]["open"]
     tokens = namespace["_prompt_token_ids"]({"init": {"starting_state": "Reasoning"}}, family)
     assert tokens == tokenizer.encode(marker, add_special_tokens=False)
     assert tokens
     for state in (None, "Response"):
-        assert namespace["_prompt_token_ids"]({"init": {"starting_state": state}}, family) is None
+        expected = None
+        if family == "beam":
+            prefix = "<|start|>assistant" + (fields["content"]["open"] if state == "Response" else "")
+            expected = tokenizer.encode(prefix)
+        assert namespace["_prompt_token_ids"]({"init": {"starting_state": state}}, family) == expected
 
 
 def test_vllm_request_rejection_is_recorded_without_aborting_later_cases():
