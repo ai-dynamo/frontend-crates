@@ -427,7 +427,7 @@ Each item reproduces a specific Python behavior, most of them **bit-exactly**:
 | `NemotronVlProcessor` video with `sizing = hf` | the checkpoint's `processing_nemotron_h_omni.py` with `videos=` and `video_metadata` | exact frame size, token counts and expanded ids; no pixel path |
 | `models::qwen_vl::mrope_image_only` | `get_rope_index` (in transformers' Qwen model code; image-only branch, identical across Qwen generations) | exact, optional model-input preparation beyond strict `AutoProcessor` parity |
 | `image::resize::resize_rgba` | `PIL.Image.resize` on an RGBA or LA image (BICUBIC, u8) | **bitwise** against Pillow 12.3 (Pillow resizes premultiplied `RGBa` and divides back with truncation) |
-| `models::kimi_k3::KimiK3Processor::decode_image` | `PIL.Image.open(...)` and `load()`, then `convert("RGBA")` when the mode has alpha or a `transparency` entry and is not RGB, else `convert("RGB")` | no EXIF transpose. JPEG: same pixels (libjpeg-turbo on both sides). PNG, BMP, WebP, GIF: no known difference on the forms the gate accepts; the 8 forms known to differ are an error, and an unknown one would decode with other pixels (§7) |
+| `models::kimi_k3::KimiK3Processor::decode_image` | `PIL.Image.open(...)` and `load()`, then `convert("RGBA")` when the mode has alpha or a `transparency` entry and is not RGB, else `convert("RGB")` | no EXIF transpose. JPEG and WebP: same pixels (libjpeg-turbo and libwebp on both sides). PNG, BMP, GIF: no known difference on the forms the gate accepts; the 6 forms known to differ are an error, and an unknown one would decode with other pixels (§7) |
 | `models::kimi_k3::KimiK3Processor::process_item` | the Kimi-K3 checkpoint's `KimiK3VisionProcessor.preprocess` (SGLang's CPU path) → `pixel_values`, `grid_thws` | **bitwise** against Pillow 12.3 from the decoded pixels on (resize, composite, pad, normalize, patchify); the decode has the scope of the row above |
 | `models::pixtral::PixtralProcessor::process_item` | HF `PixtralProcessor` with `PixtralImageProcessor` / `PixtralImageProcessorPil` (transformers v5.19.0), on the CPU → `pixel_values`, `image_sizes` | **bitwise**, one item per image at its own size |
 | `models::pixtral::PixtralProcessor::grid` / `layout` | HF `get_resize_output_image_size` and `replace_image_token`; SGLang's one offset run per grid row | exact sizes, ids, and per-row feature ranges |
@@ -714,27 +714,27 @@ These return an error, never an approximation:
   few header fields. It refuses a palette, 1-bit, L with tRNS or CMYK source,
   or a GIF, that needs a resize (Pillow resizes these in the native mode),
   and any format other than JPEG, PNG, GIF, WebP and BMP. It also refuses
-  the 8 forms whose decode is known to differ from Pillow:
+  the 6 forms whose decode is known to differ from Pillow:
   1. a BMP that is not uncompressed 24-bit or 32-bit, or has a pixel offset
      of 0;
-  2. animated WebP;
-  3. a lossy WebP where a segment's filter level is outside 0..63 and a
-     loop-filter delta then moves it (libwebp clamps after the deltas);
-  4. tRNS on 2-bit or 4-bit grayscale, and a 1-bit tRNS sample above 1;
-  5. a palette PNG whose tRNS bytes are `FF* 00 FF* 0A` (Pillow reads them as
+  2. tRNS on 2-bit or 4-bit grayscale, and a 1-bit tRNS sample above 1;
+  3. a palette PNG whose tRNS bytes are `FF* 00 FF* 0A` (Pillow reads them as
      one transparent entry);
-  6. a PNG with a text chunk named `interlace` before IDAT (Pillow reads the
+  4. a PNG with a text chunk named `interlace` before IDAT (Pillow reads the
      keyword back as its deinterlace switch);
-  7. a GIF whose first frame has a gray-ramp local color table beside a global
+  5. a GIF whose first frame has a gray-ramp local color table beside a global
      table that is not a gray ramp (Pillow paints with the global table);
-  8. a GIF with more than one Graphic Control Extension before its first
+  6. a GIF with more than one Graphic Control Extension before its first
      image (Pillow keeps a transparent index that a later extension clears).
 - Input, `InvalidInput` from a decoder. Every other file goes to the crate's
   shared decoders, which refuse what they cannot read: samples deeper than 8
   bits, an OS/2 v2 BMP, a 32-bit BITFIELDS BMP with all-zero masks, a
-  lossless grayscale JPEG, and a JPEG that makes libjpeg warn. Pillow decodes
-  each of these.
-- Size: more than 2^53 patch cells, where f64 no longer plans exactly, and a
+  lossless grayscale JPEG, a JPEG that makes libjpeg warn, and a WebP whose
+  VP8X flags announce an EXIF or XMP chunk that it lacks. Pillow decodes each
+  of these.
+- Size: `LimitExceeded` for a WebP whose decode needs more than 512 MiB, such
+  as an animated canvas over 44.7 M pixels (Pillow decodes up to 179 M).
+  More than 2^53 patch cells, where f64 no longer plans exactly, and a
   feature buffer that does not fit `usize`.
 
 What each claim rests on:
@@ -742,12 +742,13 @@ What each claim rests on:
 - After the decode: the resize, composite, pad, normalize, patchify and
   layout are bit-exact against the checkpoint's processor. The fixtures pin
   this.
-- JPEG decode: bit-exact. The crate and Pillow both decode with
-  libjpeg-turbo.
-- PNG, BMP, WebP and GIF decode: no known difference on the forms the gate
+- JPEG and WebP decode: bit-exact. The crate and Pillow both decode JPEG
+  with libjpeg-turbo, and WebP with libwebp 1.6.0: frame 1 as libwebp's
+  demuxer cuts it out, as Pillow's `WebPAnimDecoder` does.
+- PNG, BMP and GIF decode: no known difference on the forms the gate
   accepts. The crate decodes these with Rust crates (`png`, `image`,
-  `image-webp`, `gif`) that are second implementations of the libraries
-  Pillow uses. The gate refuses each of the 8 forms known to differ, and a
+  `gif`) that are second implementations of the libraries Pillow uses.
+  The gate refuses each of the 6 forms known to differ, and a
   fixture pins each refusal. Review sweeps, which are not in this repo,
   found no other: 2,050 generated files in the last round, and 194 + 2,461
   generated files and 3,137 files from a development host before it. A form
@@ -758,9 +759,7 @@ What each claim rests on:
 
 Not covered: a file that breaks its format's rules, or that carries a field
 an encoder should not write. It can decode with other pixels than Pillow's
-and no error. Known forms: a WebP whose VP8X alpha flag does not match its
-data; a WebP whose VP8L `alpha_is_used` bit, which the specification calls a
-hint, does not match its pixels; a PNG whose tRNS chunk is after IDAT,
+and no error. Known forms: a PNG whose tRNS chunk is after IDAT,
 before PLTE, longer than PLTE, repeated, or has a non-zero high byte. The
 other direction is open too: the crate decodes some files that Pillow or
 the checkpoint rejects, such as a 32-bit BMP with masks outside Pillow's

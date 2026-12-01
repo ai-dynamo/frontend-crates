@@ -46,6 +46,7 @@ blake3.workspace = true
 gif.workspace = true
 image.workspace = true
 ipnet = { workspace = true, optional = true }
+libwebp-sys.workspace = true
 matroska-demuxer = { workspace = true, optional = true }
 png.workspace = true
 rayon = { workspace = true, optional = true }
