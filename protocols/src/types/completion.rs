@@ -13,10 +13,62 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::OpenAIError;
 
-use super::{ChatCompletionStreamOptions, Prompt, Stop};
+use super::{
+    ChatCompletionStreamOptions, CompletionFinishReason, CompletionUsage, Logprobs, Prompt, Stop,
+};
 
-// Re-export response type from upstream (identical)
-pub use async_openai::types::completions::CreateCompletionResponse;
+/// Completion choice, carrying Dynamo's token-id extensions.
+///
+/// Owned rather than re-exported so `return_token_ids` and
+/// `return_prompt_token_ids` can place BOTH token-id fields on the choice.
+/// That is where vLLM puts them for `/v1/completions`, and it differs from
+/// chat, where `prompt_token_ids` sits at the response root instead. The
+/// asymmetry is deliberate: clients such as Speculators read
+/// `response.choices[0].prompt_token_ids`, so a uniform root placement would
+/// break them. Every other field matches upstream
+/// `async_openai::types::completions::Choice`.
+#[derive(Debug, Deserialize, Serialize, Clone, PartialEq)]
+pub struct Choice {
+    pub text: String,
+    pub index: u32,
+    /// Generated token ids, when the request set `return_token_ids`.
+    /// Streaming carries the per-chunk delta, never a running total.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub token_ids: Option<Vec<u32>>,
+    /// Prompt token ids, when the request set `return_prompt_token_ids`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompt_token_ids: Option<Vec<u32>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub logprobs: Option<Logprobs>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub finish_reason: Option<CompletionFinishReason>,
+}
+
+/// Completion response.
+///
+/// Owned only because `choices` must hold the extended [`Choice`] above.
+/// Field for field identical to upstream
+/// `async_openai::types::completions::CreateCompletionResponse`.
+#[derive(Debug, Deserialize, Clone, PartialEq, Serialize)]
+pub struct CreateCompletionResponse {
+    /// A unique identifier for the completion.
+    pub id: String,
+    pub choices: Vec<Choice>,
+    /// The Unix timestamp (in seconds) of when the completion was created.
+    pub created: u32,
+    /// The model used for completion.
+    pub model: String,
+    /// This fingerprint represents the backend configuration that the model
+    /// runs with.
+    ///
+    /// Can be used in conjunction with the `seed` request parameter to
+    /// understand when backend changes have been made that might impact
+    /// determinism.
+    pub system_fingerprint: Option<String>,
+    /// The object type, which is always "text_completion"
+    pub object: String,
+    pub usage: Option<CompletionUsage>,
+}
 
 /// Custom deserializer for the echo parameter that only accepts booleans.
 /// Rejects integers and strings with clear error messages.
@@ -309,12 +361,76 @@ mod tests {
             index: 0,
             logprobs: None,
             finish_reason: Some(CompletionFinishReason::Stop),
+            token_ids: None,
+            prompt_token_ids: None,
         };
 
         let value = serde_json::to_value(choice).expect("serialize choice");
 
         assert_eq!(value["finish_reason"], "stop");
         assert_eq!(value["text"], "hello");
+        for absent in ["token_ids", "prompt_token_ids"] {
+            assert!(
+                value.get(absent).is_none(),
+                "{absent} should be omitted when the request did not opt in"
+            );
+        }
+    }
+
+    /// Both token-id fields sit on the completion choice, which is where vLLM
+    /// puts them for `/v1/completions`; chat instead carries `prompt_token_ids`
+    /// at the response root.
+    #[test]
+    fn completion_choice_round_trips_token_ids() {
+        use crate::types::{Choice, CompletionFinishReason, CreateCompletionResponse};
+
+        let choice = Choice {
+            text: "hello".to_string(),
+            index: 0,
+            logprobs: None,
+            finish_reason: Some(CompletionFinishReason::Stop),
+            token_ids: Some(vec![4, 5, 6]),
+            prompt_token_ids: Some(vec![1, 2]),
+        };
+        let response = CreateCompletionResponse {
+            id: "cmpl_dummy".to_string(),
+            choices: vec![choice],
+            created: 0,
+            model: "dummy-model".to_string(),
+            system_fingerprint: None,
+            object: "text_completion".to_string(),
+            usage: None,
+        };
+
+        let value = serde_json::to_value(&response).expect("serialize response");
+        let serialized = &value["choices"][0];
+        assert_eq!(serialized["token_ids"], serde_json::json!([4, 5, 6]));
+        assert_eq!(serialized["prompt_token_ids"], serde_json::json!([1, 2]));
+        assert!(
+            value.get("prompt_token_ids").is_none(),
+            "completions keep prompt ids on the choice, never at the root"
+        );
+
+        let back: CreateCompletionResponse =
+            serde_json::from_value(value).expect("deserialize response");
+        assert_eq!(back.choices[0].token_ids, Some(vec![4, 5, 6]));
+        assert_eq!(back.choices[0].prompt_token_ids, Some(vec![1, 2]));
+    }
+
+    /// A payload written before these fields existed still deserializes.
+    #[test]
+    fn completion_choice_accepts_payload_without_token_ids() {
+        use crate::types::Choice;
+
+        let legacy = serde_json::json!({
+            "text": "hello",
+            "index": 0,
+            "finish_reason": "stop"
+        });
+
+        let choice: Choice = serde_json::from_value(legacy).expect("deserialize legacy choice");
+        assert!(choice.token_ids.is_none());
+        assert!(choice.prompt_token_ids.is_none());
     }
 
     #[test]
