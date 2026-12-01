@@ -10,6 +10,8 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import tempfile
+import uuid
 
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -242,7 +244,22 @@ def run_lane(lane, index=None, count=None, *, python=None):
         history = ["--include-history"] if environment.get("CONFORMANCE_INCLUDE_HISTORY") == "true" else []
         subprocess.run([python, str(ROOT / "conformance/utils/src/viewer_catalog.py"), "--check", *history],
                        cwd=ROOT, env=environment, check=True)
-    subprocess.run([python, "-m", "pytest", *arguments], cwd=ROOT, env=environment, check=True)
+    report_root = Path(environment.get("CONFORMANCE_JUNIT_DIR") or environment.get("RUNNER_TEMP") or tempfile.gettempdir())
+    report_root.mkdir(parents=True, exist_ok=True)
+    report_path = report_root / f"conformance-{lane}-{uuid.uuid4().hex}.xml"
+    command = [python, "-m", "pytest", *arguments, "--junitxml", str(report_path)]
+    result = subprocess.run(command, cwd=ROOT, env=environment, check=False)
+    selection_dir = environment.get("CONFORMANCE_SELECTION_DIR")
+    if selection_dir and report_path.is_file():
+        report = report_path.read_text(encoding="utf-8")
+        for receipt_path in Path(selection_dir).glob("*.json"):
+            receipt = json.loads(receipt_path.read_bytes())
+            if receipt.get("plan", {}).get("entry") == environment.get("CONFORMANCE_PLAN_ENTRY"):
+                receipt["junit_xml"] = report
+                receipt_path.write_text(json.dumps(receipt, sort_keys=True))
+                break
+    if result is not None and result.returncode:
+        raise subprocess.CalledProcessError(result.returncode, command)
 
 
 def main():

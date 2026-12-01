@@ -176,6 +176,11 @@ def pytest_addoption(parser):
     parser.addoption("--publication-url", help="verify the qualified artifact at its deployed HTTP URL")
 
 
+@pytest.hookimpl(tryfirst=True)
+def pytest_runtest_setup(item):
+    item.user_properties.append(("nodeid", item.nodeid))
+
+
 def needs_publication(item):
     # Closure names include indirect dependencies (e.g. a browser driver).
     return (bool({"published_viewer", "historical_published_viewer", "source_catalog", "native_publisher"}.intersection(item.fixturenames))

@@ -150,12 +150,35 @@ def test_all_keeps_local_full_suite_without_ci_partition(monkeypatch):
     monkeypatch.setenv("CONFORMANCE_PLAN_ENTRY", "stale")
     monkeypatch.setattr(ci_plan.subprocess, "run", lambda args, **kwargs: calls.append((args, kwargs)))
     ci_plan.run_lane("all")
-    assert calls[1][0][1:] == ["-m", "pytest", "conformance/utils/tests", "-q"]
+    assert calls[1][0][1:6] == ["-m", "pytest", "conformance/utils/tests", "-q", "--junitxml"]
+    assert calls[1][0][6].endswith(".xml")
     environment = calls[1][1]["env"]
     assert environment["CONFORMANCE_PARITY_SHARD"] == "0"
     assert environment["CONFORMANCE_PARITY_SHARDS"] == "1"
     assert "CONFORMANCE_PLAN_ENTRY" not in environment
     assert environment["CONFORMANCE_INCLUDE_HISTORY"] == "false"
+
+
+def test_lane_emits_junit_and_embeds_it_in_the_existing_selection_receipt(tmp_path, monkeypatch):
+    selection = tmp_path / "selections"
+    reports = tmp_path / "junit"
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    monkeypatch.setenv("CONFORMANCE_SELECTION_DIR", str(selection))
+    monkeypatch.setenv("CONFORMANCE_JUNIT_DIR", str(reports))
+    monkeypatch.setattr(ci_plan, "lane_config", lambda _lane: type("LaneConfig", (), {
+        "partition": "none", "processes": 0,
+    })())
+    monkeypatch.setattr(ci_plan, "baseline", lambda *_args: None)
+    monkeypatch.setattr(ci_plan, "pytest_arguments", lambda _lane: [
+        "conformance/utils/tests/test_argument_folding.py", "-q",
+    ])
+    ci_plan.run_lane("fixtures")
+    receipts = list(selection.glob("*.json"))
+    assert len(receipts) == 1
+    receipt = json.loads(receipts[0].read_bytes())
+    assert "<testsuite" in receipt["junit_xml"]
+    assert 'name="nodeid"' in receipt["junit_xml"]
+    assert "test_exact_fold_dimensions_and_section_order" in receipt["junit_xml"]
 
 
 def test_local_qualification_covers_full_corpus_until_sharding_is_explicit(monkeypatch):
