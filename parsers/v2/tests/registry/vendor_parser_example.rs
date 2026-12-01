@@ -205,7 +205,7 @@ fn vendor_can_shadow_a_builtin_family() {
 /// green. Compiling the extracted block is the real fix and is not done here.
 #[test]
 fn doc_trait_method_bodies_match_compiled_example() {
-    const DOC: &str = include_str!("../CUSTOM_PARSERS.md");
+    const DOC: &str = include_str!("../../CUSTOM_PARSERS.md");
     const SRC: &str = include_str!("vendor_parser_example.rs");
 
     /// First fenced ```rust block in the doc.
