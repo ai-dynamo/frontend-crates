@@ -29,6 +29,7 @@ jobs:
     outputs:
       validation_matrix: ${{ steps.validation.outputs.matrix }}
       conformance: ${{ steps.scope.outputs.conformance }}
+      rust: ${{ steps.scope.outputs.rust }}
     steps:
       - name: Checkout
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
@@ -40,18 +41,9 @@ jobs:
         run: |
           matrix=$(python3 conformance/utils/src/ci_plan.py --matrix)
           printf 'matrix=%s\n' "$matrix" >> "$GITHUB_OUTPUT"
-      # No conformance input or workspace crate reads multimodal/; the rust job tests it.
-      # A paths filter sees the mirror push diff, not the pull request diff, so diff from the merge base.
-      - name: Skip conformance for multimodal-only pull requests
+      - name: Select CI scopes
         id: scope
-        run: |
-          conformance=true
-          if [[ "$GITHUB_REF_NAME" == pull-request/* ]] &&
-            files=$(git diff --no-renames --name-only "$(git merge-base origin/main HEAD)" HEAD) &&
-            [[ -n "$files" ]] && ! grep -qv '^multimodal/' <<< "$files"; then
-            conformance=false
-          fi
-          printf 'conformance=%s\n' "$conformance" >> "$GITHUB_OUTPUT"
+        run: ci/bazel/ci.sh scope
 
   structural-tag-compat:
     needs: prepare
@@ -108,6 +100,8 @@ jobs:
           key: ${{ steps.cache.outputs.cache-primary-key }}
 
   rust:
+    needs: prepare
+    if: ${{ needs.prepare.outputs.rust != 'false' }}
     runs-on:
       group: Fastchecker
     timeout-minutes: 40
