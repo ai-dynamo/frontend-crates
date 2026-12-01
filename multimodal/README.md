@@ -155,9 +155,10 @@ example SGLang under `--image-processor-backend pil`, sets `resample` from
 The class names are those of Transformers 5.4 and later.
 
 A host whose engine normalizes on device, for example vLLM with
-`mm_device_do_normalize`, sets `raw_pixels` in the Qwen-VL spec. Then
-`process_item` returns the resized `u8` patches, the values HF returns with
-`do_rescale=False, do_normalize=False`.
+`mm_device_do_normalize`, sets `raw_pixels` in the Qwen-VL or Kimi-K3 spec.
+Then `process_item` returns the resized `u8` patches, the values HF returns with
+`do_rescale=False, do_normalize=False`. Kimi-K3's checkpoint processor has no
+such switch; its raw patches are its zero-padded bytes before `normalize`.
 
 ### 2.1 A router (e.g. dynamo) — accounting and routing, no pixel work
 

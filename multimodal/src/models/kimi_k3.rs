@@ -147,6 +147,11 @@ pub struct KimiK3Spec {
     /// expansion and its length are `Unsupported`.
     #[serde(default)]
     pub size_tokens: Option<SizeTokens>,
+    /// Emit the composited, resized and zero-padded `u8` patches with no
+    /// normalize. Set it only when the engine normalizes on device: any other
+    /// engine reads the `0..=255` values as normalized ones, with no error.
+    #[serde(default)]
+    pub raw_pixels: bool,
 }
 
 impl KimiK3Spec {
@@ -300,7 +305,12 @@ impl KimiK3Processor {
     }
 
     /// Zero-pad to the grid, normalize, and emit patches in row-major order.
-    fn patchify(&self, rgb: &[u8], nh: usize, nw: usize, gh: usize, gw: usize) -> Result<Vec<f32>> {
+    fn patchify<T: Copy + Default + Send>(
+        &self,
+        rgb: &[u8],
+        (nh, nw, gh, gw): (usize, usize, usize, usize),
+        value: impl Fn(usize, u8) -> T + Send + Sync,
+    ) -> Result<Vec<T>> {
         let ps = self.spec.patch_size as usize;
         let len = [gw, 3, ps, ps]
             .iter()
@@ -309,7 +319,7 @@ impl KimiK3Processor {
         let mut out = Vec::new();
         out.try_reserve_exact(len)
             .map_err(|_| MmError::limit_exceeded("kimi_k3: feature allocation failed"))?;
-        out.resize(len, 0f32);
+        out.resize(len, T::default());
         let elems = 3 * ps * ps;
         execution::for_chunks_mut(&mut out, gw * elems, |i, row| {
             for (j, patch) in row.chunks_exact_mut(elems).enumerate() {
@@ -323,7 +333,7 @@ impl KimiK3Processor {
                             } else {
                                 0
                             };
-                            plane[py * ps + px] = self.lut[c][usize::from(v)];
+                            plane[py * ps + px] = value(c, v);
                         }
                     }
                 }
@@ -449,7 +459,14 @@ impl MmFamilyProcessor for KimiK3Processor {
             feature_token_count: plan.num_tokens,
             feature: Tensor {
                 shape: vec![gh * gw, 3, ps, ps],
-                data: TensorData::F32(self.patchify(&rgb, nh, nw, gh, gw)?),
+                data: if self.spec.raw_pixels {
+                    TensorData::U8(self.patchify(&rgb, (nh, nw, gh, gw), |_, v| v)?)
+                } else {
+                    let lut = &self.lut;
+                    TensorData::F32(
+                        self.patchify(&rgb, (nh, nw, gh, gw), |c, v| lut[c][usize::from(v)])?,
+                    )
+                },
             },
             aux: vec![(
                 "image_grid_thw".to_string(),
@@ -501,6 +518,7 @@ mod tests {
             transparent_bg_fill_stage: FillStage::AfterResize,
             fixed_output_tokens: None,
             size_tokens: None,
+            raw_pixels: false,
         }
     }
 
@@ -761,6 +779,35 @@ mod tests {
         let mut fixed = shipped;
         fixed["fixed_output_tokens"] = 64.into();
         assert!(matches!(build(fixed), Err(MmError::Unsupported { .. })));
+    }
+
+    #[test]
+    fn raw_pixels_are_the_patches_before_normalize() {
+        // 50x30 is not a multiple of the patch size, so the zero pad runs too.
+        let rgb = (0..50 * 30 * 3).map(|i| (i * 37 % 251) as u8).collect();
+        let media = DecodedMedia::Image {
+            rgb,
+            height: 30,
+            width: 50,
+        };
+        let normalized = KimiK3Processor::new(spec(512)).unwrap();
+        let raw = KimiK3Processor::new(KimiK3Spec {
+            raw_pixels: true,
+            ..spec(512)
+        })
+        .unwrap();
+        let n = normalized.process_item(&media).unwrap();
+        let r = raw.process_item(&media).unwrap();
+        assert_eq!(n.feature.shape, r.feature.shape);
+        let (TensorData::F32(floats), TensorData::U8(bytes)) = (&n.feature.data, &r.feature.data)
+        else {
+            panic!("expected F32 and U8 features");
+        };
+        let plane = n.feature.shape[2] * n.feature.shape[3];
+        assert!(bytes.contains(&0));
+        for (i, (&f, &u)) in floats.iter().zip(bytes).enumerate() {
+            assert_eq!(f, normalized.lut[i / plane % 3][usize::from(u)]);
+        }
     }
 
     /// `patch_size` 2^31 passes the spec limits; its feature size does not fit.
