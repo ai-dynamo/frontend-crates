@@ -246,27 +246,29 @@ fn capture_producer_records_init_and_identity() {
             "input": "<|start|>assistant<|channel|>commentary to=functions.run <|constrain|>json<|message|>{\"cmd\": \"git log <|call|> --oneline\"}<|call|>"
         }}})).unwrap(),
     ).unwrap();
-    let result = std::process::Command::new(std::env::current_exe().unwrap())
-        .args([
-            "--exact",
-            "capture_this_build_against_the_current_corpus",
-            "--nocapture",
-        ])
-        .env("XVER_INPUTS", scratch.join("inputs"))
-        .env("XVER_OUT", &output)
-        .env("XVER_LABEL", "current")
-        .env(
-            "XVER_FAMILIES",
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("utils/src/parser_families.yaml"),
-        )
-        .output()
-        .unwrap();
-    assert!(
-        result.status.success(),
-        "{}\n{}",
-        String::from_utf8_lossy(&result.stdout),
-        String::from_utf8_lossy(&result.stderr)
-    );
+    for test_name in [
+        "capture_this_build_against_the_current_corpus::gemma4",
+        "capture_this_build_against_the_current_corpus::gpt_oss",
+        "capture_unregistered_input_directory",
+    ] {
+        let result = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", test_name, "--nocapture"])
+            .env("XVER_INPUTS", scratch.join("inputs"))
+            .env("XVER_OUT", &output)
+            .env("XVER_LABEL", "current")
+            .env(
+                "XVER_FAMILIES",
+                Path::new(env!("CARGO_MANIFEST_DIR")).join("utils/src/parser_families.yaml"),
+            )
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "{}\n{}",
+            String::from_utf8_lossy(&result.stdout),
+            String::from_utf8_lossy(&result.stderr)
+        );
+    }
     for key in ["guided", "reasoning", "native", "implicit_finish"] {
         let doc: Value = serde_yaml::from_str(
             &std::fs::read_to_string(output.join(format!("gemma4/{key}.yaml"))).unwrap(),
@@ -1018,7 +1020,7 @@ fn capture_rejects_missing_or_malformed_input_fields() {
         let output = std::process::Command::new(std::env::current_exe().unwrap())
             .args([
                 "--exact",
-                "capture_this_build_against_the_current_corpus",
+                "capture_this_build_against_the_current_corpus::gemma4",
                 "--nocapture",
             ])
             .env("XVER_INPUTS", root.join("inputs"))
@@ -1036,8 +1038,7 @@ fn capture_rejects_missing_or_malformed_input_fields() {
     }
 }
 
-#[test]
-fn capture_this_build_against_the_current_corpus() {
+fn capture_this_build_for_family(family_filter: &str) {
     let Ok(inputs_root) = std::env::var("XVER_INPUTS") else {
         return; // not a cross-version run
     };
@@ -1065,11 +1066,24 @@ fn capture_this_build_against_the_current_corpus() {
             );
         }
     }
-    for fam_dir in families {
-        let family = fam_dir.file_name().unwrap().to_string_lossy().to_string();
+    if !families
+        .iter()
+        .any(|path| path.file_name().is_some_and(|name| name == family_filter))
+    {
         if selected_families
             .as_ref()
-            .is_some_and(|selected| !selected.contains(&family))
+            .is_some_and(|selected| selected.contains(family_filter))
+        {
+            panic!("requested capture family has no input directory: {family_filter}");
+        }
+        return;
+    }
+    for fam_dir in families {
+        let family = fam_dir.file_name().unwrap().to_string_lossy().to_string();
+        if family != family_filter
+            || selected_families
+                .as_ref()
+                .is_some_and(|selected| !selected.contains(&family))
         {
             continue;
         }
@@ -1187,6 +1201,16 @@ fn capture_this_build_against_the_current_corpus() {
         provenance,
         "capture source changed during the run"
     );
+}
+
+crate::unified_family_tests!(
+    capture_this_build_against_the_current_corpus,
+    capture_this_build_for_family
+);
+
+#[test]
+fn capture_unregistered_input_directory() {
+    capture_this_build_for_family("not_a_parser");
 }
 
 #[test]
