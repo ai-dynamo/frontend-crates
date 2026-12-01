@@ -22,6 +22,8 @@ pub enum TensorData {
     I64(Vec<i64>),
     /// bfloat16 bit patterns.
     Bf16(Vec<u16>),
+    /// Unsigned 8-bit values.
+    U8(Vec<u8>),
 }
 
 pub struct Tensor {
