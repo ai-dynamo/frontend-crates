@@ -84,13 +84,17 @@ def test_core_runner_preserves_local_history_and_user_pytest_options(monkeypatch
     monkeypatch.setenv("CONFORMANCE_INCLUDE_HISTORY", str(history).lower())
     monkeypatch.setenv("PYTEST_ADDOPTS", "--maxfail=2")
     monkeypatch.setattr(ci_plan.subprocess, "run", lambda args, **kwargs: calls.append((args, kwargs)))
-    ci_plan.run_lane("core")
+    before = ci_plan.plan_digest()
+    ci_plan.run_lane("core", family="kimi_k2")
     assert calls[0][0][1:] == [str(ci_plan.ROOT / "conformance/utils/src/viewer_catalog.py"), "--check",
                                    *(["--include-history"] if history else [])]
     command, options = calls[1]
     assert command[1:3] == ["-m", "pytest"]
     assert options["env"]["PYTEST_ADDOPTS"] == "--maxfail=2"
     assert options["env"]["CONFORMANCE_INCLUDE_HISTORY"] == str(history).lower()
+    family_index = command.index("--family")
+    assert command[family_index:family_index + 2] == ["--family", "kimi_k2"]
+    assert ci_plan.plan_digest() == before
 
 
 def test_ci_runner_forces_history_and_clears_stale_resource_coordinates(monkeypatch):
