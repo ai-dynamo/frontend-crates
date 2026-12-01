@@ -10,6 +10,7 @@
 pub mod deepseek_v41;
 pub mod glm5_next;
 pub mod kimi_k3;
+pub mod muse_spark;
 pub mod nemotron_vl;
 pub mod pixtral;
 #[cfg(feature = "audio")]

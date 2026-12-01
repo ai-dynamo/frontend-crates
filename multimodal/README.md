@@ -431,6 +431,7 @@ Each item reproduces a specific Python behavior, most of them **bit-exactly**:
 | `models::kimi_k3::KimiK3Processor::process_item` | the Kimi-K3 checkpoint's `KimiK3VisionProcessor.preprocess` (SGLang's CPU path) → `pixel_values`, `grid_thws` | **bitwise** against Pillow 12.3 from the decoded pixels on (resize, composite, pad, normalize, patchify); the decode has the scope of the row above |
 | `models::pixtral::PixtralProcessor::process_item` | HF `PixtralProcessor` with `PixtralImageProcessor` / `PixtralImageProcessorPil` (transformers v5.19.0), on the CPU → `pixel_values`, `image_sizes` | **bitwise**, one item per image at its own size |
 | `models::pixtral::PixtralProcessor::grid` / `layout` | HF `get_resize_output_image_size` and `replace_image_token`; SGLang's one offset run per grid row | exact sizes, ids, and per-row feature ranges |
+| `models::muse_spark::MuseSparkProcessor` | SGLang `MuseSpark1xOmniMultimodalProcessor.process_mm_data_async` on the CPU (`find_resize_target`, Pillow Lanczos, the normalize table) → `[3, H, W]` f32 features, expanded ids, offsets | **bitwise** against Pillow 12.3, including CPython's tie order (`tests/fixtures/muse_spark`) |
 
 For workers that transpose EXIF, pair `dimensions_exif_transposed` for token
 accounting with `decode_rgb_exif_transposed` for pixels. Raw APIs remain
@@ -997,7 +998,70 @@ and the refusals against `tests/fixtures/pixtral/geometry.json`, which
 `tests/fixtures/mm_parity/generate.py --family pixtral` writes beside the
 table from the HF processor.
 
-## 10. Roadmap
+## 10. Muse Spark Omni images
+
+`models::muse_spark::MuseSparkProcessor` (`ProcessorSpec::MuseSpark`, JSON
+`"family": "muse_spark"`) mirrors SGLang's `MuseSpark1xOmniMultimodalProcessor`
+on the CPU. Transformers has no `MuseSparkProcessor`. Its
+`MuseGlimmerImageProcessor`, which the checkpoint names, sizes without the
+token minimum and with another fallback, so SGLang is the reference.
+
+- **Size.** One token per `patch_size * merge_size` (28) pixel cell. The
+  ideal grid is the image in cells, scaled at its aspect ratio into
+  `[min_image_tokens, max_image_tokens]`. Of its floor and ceiling grids
+  that fit the bounds, the least distorted wins; with none, the grid in the
+  bounds nearest to the ideal one (`find_resize_target`). Equally distorted
+  grids, such as `(n, n)` and `(n + 1, n + 1)` for a near-square image, are
+  decided by CPython's iteration order of the `set` that holds them, which
+  `grid` reproduces.
+- **Pixels.** `decode_image` is the trait default (PIL `convert("RGB")`, no
+  EXIF transpose, as SGLang's loader). `process_item` resizes with Pillow's
+  Lanczos (`image::resize`), normalizes `(v / 255 - mean) / std` in f32, and
+  returns planar `[3, H, W]` f32 with no model kwargs. Both SGLang image
+  backends resize with Lanczos.
+- **Prompt.** The chat template writes one `<|patch|>` per image. The layout
+  replaces it with `<|image_start|>`, one `<|patch|>` per cell, and
+  `<|image_end|>`; the `<|patch|>` run takes the embeddings. Positions are
+  1-D. `num_media_tokens` is the span, `rows * cols + 2`.
+
+`spec_from_model_dir` reads what SGLang reads: the ids from `tokenizer.json`
+and the cell from `config.json` `vision_config`. The bounds and
+normalization are SGLang's (1 to 4096 tokens, mean and std 0.5). SGLang reads
+no image processor file for Muse, so neither does the resolver.
+`spec_from_hf_configs` refuses `muse_spark`: the two files lack the
+`<|image_start|>` and `<|image_end|>` ids.
+
+Video and audio are `Unsupported`, though SGLang serves both.
+
+Not implemented, each an `InvalidInput` where SGLang serves the request:
+
+- A prompt that already holds an expanded `<|image_start|>` span. SGLang
+  keeps the span.
+- SGLang's text placeholder `<image>` in a raw prompt. SGLang expands it;
+  the chat template never writes it (it escapes `<image>` in user text).
+- Samples deeper than 8 bits. PIL clips them.
+
+SGLang's optional GPU resize gives other pixel values. Pillow 12.1 and 13
+order the two Lanczos passes differently from Pillow 12.2 and 12.3, which
+this crate mirrors, so pixels differ for some sizes. SGLang's default image
+backend resizes with its own Rust copy of Lanczos when that extension loads;
+like Pillow 12.1, it always runs the width pass first, so an image taller than
+100 times its width that shrinks gets other pixels.
+
+`tests/muse_spark_golden.rs` replays `tests/fixtures/muse_spark/cases.json`
+(16 requests: corpus images in each format, below the token minimum, above
+the cap, extreme aspect ratios, ties and two images; feature bytes, ids,
+offsets and counts) and `sizes.json` (2737 sizes, 24 through the
+fallback), which `tests/fixtures/muse_spark/generate.py` records from
+SGLang's CPU path with Pillow 12.3 (SGLang pins `pillow<13`; Pillow 13
+orders the two Lanczos passes differently):
+
+```sh
+CUDA_VISIBLE_DEVICES="" python multimodal/tests/fixtures/muse_spark/generate.py [--check] \
+    <amd/Muse-Spark-Open-816B-A42B-Quark-MXFP4 dir>
+```
+
+## 11. Roadmap
 
 The crate implements and golden-tests the image pipeline end to end
 for `models::qwen_vl`, `models::glm5_next` and `models::pixtral`. For video

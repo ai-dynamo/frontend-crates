@@ -12,6 +12,7 @@ use crate::models::glm5_next::{
     Glm5NextSpec, Glm5NextVideoSpec,
 };
 use crate::models::kimi_k3::{KimiK3Processor, KimiK3Spec};
+use crate::models::muse_spark::{MuseSparkProcessor, MuseSparkSpec};
 use crate::models::nemotron_vl::{
     NemotronVlProcessor, NemotronVlSizing, NemotronVlSpec, NemotronVlVideoSpec,
     default_video_placeholder,
@@ -49,6 +50,8 @@ pub enum ProcessorSpec {
     NemotronVl(NemotronVlSpec),
     /// HF `PixtralProcessor` image pipeline (Mistral Large 4).
     Pixtral(PixtralSpec),
+    /// Muse Spark Omni images as SGLang's processor runs them.
+    MuseSpark(MuseSparkSpec),
 }
 
 // serde's internally tagged enum buffer treats arbitrary-precision decimals
@@ -85,6 +88,7 @@ impl TryFrom<Value> for ProcessorSpec {
             }
             Some("nemotron_vl") => serde_json::from_value(value).map(Self::NemotronVl),
             Some("pixtral") => serde_json::from_value(value).map(Self::Pixtral),
+            Some("muse_spark") => serde_json::from_value(value).map(Self::MuseSpark),
             _ => Err(serde::de::Error::custom(
                 "unknown or missing processor family",
             )),
@@ -109,6 +113,7 @@ pub fn build_processor(
         ProcessorSpec::KimiK3(spec) => Ok(Box::new(KimiK3Processor::new(spec)?)),
         ProcessorSpec::NemotronVl(spec) => Ok(Box::new(NemotronVlProcessor::new(spec)?)),
         ProcessorSpec::Pixtral(spec) => Ok(Box::new(PixtralProcessor::new(spec)?)),
+        ProcessorSpec::MuseSpark(spec) => Ok(Box::new(MuseSparkProcessor::new(spec)?)),
     }
 }
 
@@ -188,6 +193,10 @@ pub fn spec_from_hf_configs(
         Some("kimi_k3" | "kimi_k31") => Ok(ProcessorSpec::KimiK3(resolve_kimi_k3(&config, &pre)?)),
         Some("nemotron_h_omni") => Err(MmError::unsupported(
             "nemotron_h_omni keeps its <img> and </img> ids in tokenizer.json; use spec_from_model_dir",
+        )),
+        Some("muse_spark") => Err(MmError::unsupported(
+            "muse_spark keeps its <|image_start|> and <|image_end|> ids in tokenizer.json; use \
+             spec_from_model_dir",
         )),
         Some("mistral_large4") => Err(MmError::unsupported(
             "mistral_large4: the [IMG_BREAK] and [IMG_END] ids are only in params.json; \
@@ -717,6 +726,8 @@ fn resolve_kimi_k3(config: &Value, pre: &Value) -> Result<KimiK3Spec> {
 /// checkpoint ships only the nested transformers v5 file (GLM-5.3-Flash).
 /// `nemotron_h_omni` also needs `tokenizer.json`, reads both processor files
 /// when both exist, and resolves to the HF processor's sizing.
+/// `muse_spark` reads only `config.json` and `tokenizer.json`, as SGLang's
+/// Muse processor does.
 /// A Qwen3-VL, Qwen3.5 or `qwen4_exp` directory also resolves
 /// [`QwenVlSpec::video`] from the `video_processor` entry of
 /// `processor_config.json` or, without one, `video_preprocessor_config.json`;
@@ -740,6 +751,9 @@ pub fn spec_from_model_dir(dir: &std::path::Path) -> Result<ProcessorSpec> {
         let pre = read_optional_json(dir, "processor_config.json")?
             .ok_or_else(|| MmError::invalid_input("cannot read processor_config.json"))?;
         return resolve_pixtral(&params, parsed.as_ref(), &pre).map(ProcessorSpec::Pixtral);
+    }
+    if let Some(config) = (parsed.as_ref()).filter(|config| config["model_type"] == "muse_spark") {
+        return resolve_muse_spark(config, &read("tokenizer.json")?).map(ProcessorSpec::MuseSpark);
     }
     let config = read("config.json")?;
     let pre = match std::fs::read_to_string(dir.join("preprocessor_config.json")) {
@@ -1265,6 +1279,141 @@ fn resolve_nemotron_vl_video(
         },
     })
     .filter(|video| video.validate().is_ok())
+}
+
+/// What SGLang's Muse processor reads for images: the ids from
+/// `tokenizer.json`, the cell from `config.json` `vision_config`, and its own
+/// `PreprocessConfig` bounds and normalization. It reads no image processor
+/// file, so neither does this.
+fn resolve_muse_spark(config: &Value, tokenizer_json: &str) -> Result<MuseSparkSpec> {
+    use serde::de::{Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
+
+    /// In `MuseSparkSpec` field order.
+    const MARKERS: [&str; 3] = ["<|patch|>", "<|image_start|>", "<|image_end|>"];
+    #[derive(serde::Deserialize)]
+    struct AddedToken {
+        id: i32,
+        content: String,
+    }
+    #[derive(serde::Deserialize)]
+    struct Tokenizer {
+        #[serde(default)]
+        added_tokens: Vec<AddedToken>,
+        model: Option<Model>,
+    }
+    #[derive(serde::Deserialize)]
+    struct Model {
+        vocab: VocabIds,
+    }
+    /// The `MARKERS` ids in `model.vocab`, read without keeping the other
+    /// entries. A Unigram vocabulary lists each piece at its id.
+    struct VocabIds([Option<i32>; 3]);
+    impl<'de> serde::Deserialize<'de> for VocabIds {
+        fn deserialize<D: Deserializer<'de>>(
+            deserializer: D,
+        ) -> std::result::Result<Self, D::Error> {
+            deserializer.deserialize_any(VocabIds([None; 3]))
+        }
+    }
+    impl<'de> Visitor<'de> for VocabIds {
+        type Value = Self;
+        fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+            f.write_str("a vocab map or list")
+        }
+        fn visit_map<A: MapAccess<'de>>(
+            mut self,
+            mut vocab: A,
+        ) -> std::result::Result<Self, A::Error> {
+            while let Some(Marker(marker)) = vocab.next_key()? {
+                match marker {
+                    Some(index) => self.0[index] = Some(vocab.next_value()?),
+                    None => {
+                        vocab.next_value::<IgnoredAny>()?;
+                    }
+                }
+            }
+            Ok(self)
+        }
+        fn visit_seq<A: SeqAccess<'de>>(
+            mut self,
+            mut vocab: A,
+        ) -> std::result::Result<Self, A::Error> {
+            let mut id = 0;
+            while let Some((Marker(marker), IgnoredAny)) = vocab.next_element()? {
+                if let Some(index) = marker {
+                    self.0[index] = Some(id);
+                }
+                id += 1;
+            }
+            Ok(self)
+        }
+    }
+    /// A vocab token's index in `MARKERS`.
+    struct Marker(Option<usize>);
+    impl<'de> serde::Deserialize<'de> for Marker {
+        fn deserialize<D: Deserializer<'de>>(
+            deserializer: D,
+        ) -> std::result::Result<Self, D::Error> {
+            deserializer.deserialize_str(Marker(None))
+        }
+    }
+    impl Visitor<'_> for Marker {
+        type Value = Self;
+        fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+            f.write_str("a token")
+        }
+        fn visit_str<E: serde::de::Error>(self, token: &str) -> std::result::Result<Self, E> {
+            Ok(Marker(MARKERS.iter().position(|marker| *marker == token)))
+        }
+    }
+    /// `MuseSparkVisionConfig`'s defaults fill an omitted value.
+    #[derive(serde::Deserialize)]
+    #[serde(default)]
+    struct Vision {
+        patch_size: u32,
+        merge_size: u32,
+    }
+    impl Default for Vision {
+        fn default() -> Self {
+            Self {
+                patch_size: 14,
+                merge_size: 2,
+            }
+        }
+    }
+
+    let tokenizer: Tokenizer = serde_json::from_str(tokenizer_json)
+        .map_err(|error| MmError::invalid_input_with_source("invalid tokenizer.json", error))?;
+    let token = |index: usize| {
+        let content = MARKERS[index];
+        (tokenizer.added_tokens.iter())
+            .find(|token| token.content == content)
+            .map(|token| token.id)
+            // `convert_tokens_to_ids` then reads the base vocabulary.
+            .or_else(|| tokenizer.model.as_ref()?.vocab.0[index])
+            .ok_or_else(|| {
+                MmError::invalid_input(format!("muse_spark: tokenizer.json lacks {content}"))
+            })
+    };
+    let vision = serde_json::from_value::<Option<Vision>>(config["vision_config"].clone())
+        .map_err(|error| {
+            MmError::invalid_input_with_source(
+                "muse_spark: config.json vision_config has an invalid patch_size or merge_size",
+                error,
+            )
+        })?
+        .unwrap_or_default();
+    Ok(MuseSparkSpec {
+        image_token_id: token(0)?,
+        image_start_token_id: token(1)?,
+        image_end_token_id: token(2)?,
+        patch_size: vision.patch_size,
+        merge_size: vision.merge_size,
+        min_image_tokens: 1,
+        max_image_tokens: 4096,
+        image_mean: [0.5; 3],
+        image_std: [0.5; 3],
+    })
 }
 
 fn read_optional_json(dir: &std::path::Path, name: &str) -> Result<Option<Value>> {
