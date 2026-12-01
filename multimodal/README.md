@@ -148,6 +148,7 @@ files (§6). For Qwen, `spec_from_hf_configs` resolves images
 only. A Mistral Large 4 directory resolves from
 `params.json` and `processor_config.json` to the HF `PixtralProcessor`
 pipeline; a mistral-common engine such as vLLM counts differently (§9).
+An Inkling directory needs only `config.json` (§11).
 
 A host that loads another image processor class than a default host, for
 example SGLang under `--image-processor-backend pil`, sets `resample` from
@@ -432,6 +433,7 @@ Each item reproduces a specific Python behavior, most of them **bit-exactly**:
 | `models::pixtral::PixtralProcessor::process_item` | HF `PixtralProcessor` with `PixtralImageProcessor` / `PixtralImageProcessorPil` (transformers v5.19.0), on the CPU → `pixel_values`, `image_sizes` | **bitwise**, one item per image at its own size |
 | `models::pixtral::PixtralProcessor::grid` / `layout` | HF `get_resize_output_image_size` and `replace_image_token`; SGLang's one offset run per grid row | exact sizes, ids, and per-row feature ranges |
 | `models::muse_spark::MuseSparkProcessor` | SGLang `MuseSpark1xOmniMultimodalProcessor.process_mm_data_async` on the CPU (`find_resize_target`, Pillow Lanczos, the normalize table) → `[3, H, W]` f32 features, expanded ids, offsets | **bitwise** against Pillow 12.3, including CPython's tie order (`tests/fixtures/muse_spark`) |
+| `models::inkling::InklingProcessor::process_item` | SGLang `InklingImageProcessor` (PIL decode, PIL Lanczos rescale, numba patchify) and its default sglang-mm kernel → `vision_patches_bthwc` | **bitwise** bfloat16, one item per image (§11) |
 
 For workers that transpose EXIF, pair `dimensions_exif_transposed` for token
 accounting with `decode_rgb_exif_transposed` for pixels. Raw APIs remain
@@ -1061,7 +1063,50 @@ CUDA_VISIBLE_DEVICES="" python multimodal/tests/fixtures/muse_spark/generate.py 
     <amd/Muse-Spark-Open-816B-A42B-Quark-MXFP4 dir>
 ```
 
-## 11. Roadmap
+## 11. Inkling images
+
+`models::inkling::InklingProcessor` (`ProcessorSpec::Inkling`, JSON
+`"family": "inkling"`) mirrors SGLang's `InklingImageProcessor`
+(`python/sglang/srt/multimodal/inkling/image_processing.py`) and its default
+sglang-mm kernel, which give the same values. It serves `inkling_mm_model`:
+Inkling and Inkling-Small. Inkling 2 has another processor, which this
+family does not mirror.
+
+- **Size.** The long edge grows by `rescale_image_frac` (2), to at most
+  `rescale_image_max_upscaled_long_edge` (2048) pixels. An image that is
+  already longer keeps its size. Each side rounds half up
+  (`image::resize::scaled_dims`), and PIL Lanczos resizes.
+- **Pixels.** `decode_image` is the trait default (PIL `convert("RGB")`, no
+  EXIF transpose). The image is cut into `patch_size` squares:
+  `ceil(h / patch_size)` rows and `w / patch_size + 1` columns, so the last
+  column always holds pad. Each value is `(x / 255 - mean) / std` in f32,
+  rounded to bfloat16; a pad position takes `x / 255 = -1 / 255`. The
+  feature is `[patches, 2, patch_size, patch_size, 3]` bfloat16, because
+  SGLang repeats each patch on a time axis of 2 for the model's hMLP.
+- **Prompt.** Each placeholder becomes a run of one placeholder per patch,
+  with no literal ids. Positions are 1-D.
+- **Spec.** SGLang's processor reads only `config.json`:
+  `vision_config.patch_size` (16 when absent, `InklingVisionConfig`'s
+  default) and `image_token_id` (-101 when absent, the placeholder of
+  SGLang's Inkling renderer). A `vision_config` without `decoder_dmodel`
+  takes no images, which is `Unsupported`. The rescale knobs, the mean and
+  the std are the defaults of SGLang's `InklingImageProcessor`; the
+  checkpoint's `processor_config.json` plays no part.
+
+transformers' `InklingImageProcessor` gives other values: its default does
+not rescale, the checkpoint's `resample: 3` selects bicubic for a rescale,
+`load_image` applies the EXIF orientation, and the output is float32. The
+parity target is therefore `sglang`.
+
+The `mm_parity` test replays the 27 cases of
+`tests/fixtures/mm_parity/inkling-small.json`: decode forms, sizes below, at
+and above the 2048-pixel cap, two images, and two refusals.
+`tests/inkling_planning.rs` checks the resolver against
+`tests/fixtures/inkling/checkpoint.json`, which
+`tests/fixtures/mm_parity/generate.py --family inkling` writes beside the
+table.
+
+## 12. Roadmap
 
 The crate implements and golden-tests the image pipeline end to end
 for `models::qwen_vl`, `models::glm5_next` and `models::pixtral`. For video
@@ -1091,8 +1136,8 @@ What remains:
    M-RoPE on decoded frames (`models::qwen_vl` first).
 3. **Family coverage** — GLM-5.3-Flash has image and video preprocessing and
    metadata-only image planning (§6), DeepSeek-V4.1 has image preprocessing
-   (§5), Kimi-K3 has image preprocessing (§7),
-   and Mistral Large 4 has image preprocessing (§9).
+   (§5), Kimi-K3 has image preprocessing (§7), Mistral Large 4 has image
+   preprocessing (§9), and Inkling has image preprocessing (§11).
 
 ### Video and audio: planned layout
 
