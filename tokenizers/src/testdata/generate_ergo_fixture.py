@@ -4,7 +4,7 @@
 """Regenerate the small synthetic SentencePiece fixture; no checkpoint required.
 
 Requires Python sentencepiece==0.2.0. Run from any directory. The fixture models
-the tokenizer mechanics only; its vocabulary and IDs are unrelated to BriskGlade.
+the tokenizer mechanics only; its vocabulary and IDs are synthetic.
 """
 
 from io import BytesIO

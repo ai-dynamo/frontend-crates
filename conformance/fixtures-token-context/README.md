@@ -4,7 +4,7 @@
 which accepts exact bytes released by the frontend's decoder and stop filter.
 Ordinary token IDs in these fixtures are opaque; ID 35791 is the actual `boxes`
 token, admitted as `b` after a stop inside that token. Framing IDs come from the
-BriskGlade checkpoint's validated SentencePiece CONTROL pieces. The fixture does
+Ergo checkpoint's validated SentencePiece CONTROL pieces. The fixture does
 not contain a tokenizer or model weights.
 
 The normal Unified report's text fixtures cannot express this interface: decoding
