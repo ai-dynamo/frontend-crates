@@ -450,6 +450,44 @@ pub fn fromjson(value: Value) -> Result<Value, Error> {
     Ok(crate::python::template_value(&parsed))
 }
 
+/// Python's `dict()`, which Jinja2 exposes as `dict`. minijinja's builtin only copies a
+/// mapping, so `dict(pairs)` failed with `invalid operation`; GigaChat4 indexes tool
+/// results by id with `dict(ids.pairs)`. A mapping, no argument, and keyword arguments
+/// go to the builtin; otherwise each item must hold exactly two values, as in Python.
+pub fn python_dict(value: Option<Value>, kwargs: Kwargs) -> Result<Value, Error> {
+    let value = match value {
+        Some(value) if matches!(value.kind(), ValueKind::Seq | ValueKind::Iterable) => {
+            let mut pairs = Vec::new();
+            for (idx, item) in value.try_iter()?.enumerate() {
+                let pair: Vec<Value> = item
+                    .try_iter()
+                    .map_err(|_| {
+                        Error::new(
+                            ErrorKind::InvalidOperation,
+                            format!(
+                                "cannot convert dictionary update sequence element #{idx} to a sequence"
+                            ),
+                        )
+                    })?
+                    .collect();
+                let [key, value]: [Value; 2] = pair.try_into().map_err(|pair: Vec<Value>| {
+                    Error::new(
+                        ErrorKind::InvalidOperation,
+                        format!(
+                            "dictionary update sequence element #{idx} has length {}; 2 is required",
+                            pair.len()
+                        ),
+                    )
+                })?;
+                pairs.push((key, value));
+            }
+            Some(Value::from_iter(pairs))
+        }
+        value => value,
+    };
+    minijinja::functions::dict(value, kwargs)
+}
+
 pub fn strftime_now(format_str: &str) -> Result<Value, Error> {
     let local: DateTime<Local> = Local::now();
     Ok(Value::from_safe_string(

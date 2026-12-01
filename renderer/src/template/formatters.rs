@@ -6,8 +6,8 @@ use std::sync::Arc;
 use super::effort::EffortTemplate;
 use super::minimax_m2::{adapt_minimax_m2_thinking_template_source, is_minimax_m2_template_source};
 use super::tokcfg::{
-    ChatTemplate, fromjson, python_formatter, python_methods, python_string, python_trim,
-    raise_exception, strftime_now, tojson,
+    ChatTemplate, fromjson, python_dict, python_formatter, python_methods, python_string,
+    python_trim, raise_exception, strftime_now, tojson,
 };
 use super::{
     ChatTemplateContentFormat, ContextMixins, DeveloperFallback, HfTokenizerConfigJsonFormatter,
@@ -847,6 +847,7 @@ impl HfTokenizerConfigJsonFormatter {
         // object need this; minijinja has no builtin. Both spellings are in the wild.
         env.add_filter("fromjson", fromjson);
         env.add_filter("from_json", fromjson);
+        env.add_function("dict", python_dict);
 
         env.add_function("raise_exception", raise_exception);
         env.add_function("strftime_now", strftime_now);
@@ -1416,6 +1417,55 @@ mod tests {
             "[answer][answer][answer \u{1f}][\u{1c} answer][answer][2][][]\
              [\u{1c} answer \u{1f}][2]"
         );
+    }
+
+    /// Jinja2's `dict` is Python's, which also builds a dict from key/value pairs.
+    /// GigaChat4 matches tool results to calls with `dict(ids.pairs)` (last case).
+    /// Expected strings are Jinja2 3.1 output for the same templates.
+    #[test]
+    fn test_dict_builds_from_pairs_like_python() {
+        let ctx = context! {
+            m => json!({"y": 2}),
+            replies => json!([{"tool_call_id": "c2", "content": "r2"}, {"tool_call_id": "c1", "content": "r1"}]),
+            calls => json!([{"id": "c1"}, {"id": "c2"}]),
+        };
+        for (template, expected) in [
+            (
+                "{% set d = dict([('a', 1), ['b', 2]]) %}{{ d.a }}{{ d['b'] }}",
+                "12",
+            ),
+            (
+                "{% for k, v in dict([('a', 1), ('b', 2), ('a', 3)], c=4).items() %}{{ k }}={{ v }};{% endfor %}",
+                "a=3;b=2;c=4;",
+            ),
+            (
+                "{{ none in dict([(none, 1)]) }}|{{ dict([]) | length }}|{{ dict() | length }}|\
+                 {{ dict(a=1).a }}|{{ dict(m, x=1).x }}{{ dict(m).y }}|{{ dict(['xy']).x }}",
+                "True|0|0|1|12|y",
+            ),
+            (
+                "{% set ids = namespace(pairs=[]) %}{% for r in replies %}\
+                 {% set ids.pairs = ids.pairs + [(r.get('tool_call_id'), r)] %}{% endfor %}\
+                 {% set by_id = dict(ids.pairs) %}{% for c in calls %}{{ by_id[c.id].content }};{% endfor %}",
+                "r1;r2;",
+            ),
+        ] {
+            assert_eq!(render_hf(template, ctx.clone()), expected, "{template}");
+        }
+        let chat_template: ChatTemplate =
+            serde_json::from_value(json!({ "chat_template": "" })).unwrap();
+        let formatter =
+            HfTokenizerConfigJsonFormatter::new(chat_template, ContextMixins::new(&[])).unwrap();
+        for (template, message) in [
+            ("{{ dict([1]) }}", "element #0 to a sequence"),
+            (
+                "{{ dict([('a', 1, 2)]) }}",
+                "element #0 has length 3; 2 is required",
+            ),
+        ] {
+            let err = formatter.env.render_str(template, context! {}).unwrap_err();
+            assert!(err.to_string().contains(message), "{template}: {err}");
+        }
     }
 
     #[test]
