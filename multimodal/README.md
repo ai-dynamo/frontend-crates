@@ -75,7 +75,7 @@ prompt length (token costs)         │
 | `processor` | the model-family seam: `MmFamilyProcessor` trait + data carriers |
 | `registry` | family selection from a typed/JSON spec, or resolved straight from the HF config files (the `AutoProcessor` entry) |
 | `models/` | one module per family — `models::qwen_vl` first |
-| `image/` | decode (8-bit only, PIL-matching), header-only dimension probe, bit-exact resize kernels, transforms |
+| `image/` | decode (8-bit samples and 16-bit PNG, PIL-matching), header-only dimension probe, bit-exact resize kernels, transforms |
 | `fetch` *(feature)* | `MediaFetcher`: protected fetcher for untrusted http(s)/data: URLs. Also a planned trusted-source helper (`fetch_bytes*`: data:/base64/file/http, `requests`-parity proxy semantics) that is still a stub returning `MmError::Unsupported` and is not for untrusted request URLs |
 | `video_decode` *(feature)* | `Video` (open once: `info`, `decode`, `decode_sampled`) and the one-shot `probe`, `decode_frames`, `decode_sampled`: MP4 / WebM / Matroska to the RGB frames a caller names, through NVDEC or libvpx, each frame resized by a `Fit` as it is decoded (§2.4) |
 | `video` | per-request video inputs: `VideoOptions` (`fps`, `max_frames`, `num_frames`) → `resolve_num_frames`; `VideoPixelBudget` |
@@ -179,7 +179,7 @@ decoded media or a passthrough URL.
 | --- | --- | --- |
 | boot, per worker pool | `registry::build_processor` | spec pre-resolved by the engine's gate or config dir → `Box<dyn MmFamilyProcessor>` |
 | per image without a supplied hash | `content_hash_bytes` | encoded bytes → SGLang's fallback `u64` identity |
-| per image | `MmFamilyProcessor::decode_image` | bytes + `DecodeLimits` → `DecodedMedia::Image`, or `DecodedMedia::ImageRgba` for a family that composites alpha after its resize (8-bit only, header-checked caps, family-specific EXIF and alpha policy) |
+| per image | `MmFamilyProcessor::decode_image` | bytes + `DecodeLimits` → `DecodedMedia::Image`, or `DecodedMedia::ImageRgba` for a family that composites alpha after its resize (8-bit samples and 16-bit PNG, header-checked caps, family-specific EXIF and alpha policy) |
 | per image | `MmFamilyProcessor::process_item` | `DecodedMedia` → `ProcessedItem` (preserves modality, feature-token count, tensors, and optional geometry) |
 | per request, in place of the per-image call | `MmFamilyProcessor::process_items` | unexpanded input_ids + every `DecodedMedia` of the request → `ProcessedItem`s. The same result for most families; a family that sizes media by the whole request needs it and refuses `process_item` (§8) |
 | per request | `MmFamilyProcessor::layout` | input_ids + processed items → `TokenLayout` (a description, not yet applied) |
@@ -408,7 +408,7 @@ Each item reproduces a specific Python behavior, most of them **bit-exactly**:
 | `video_decode::Video::decode_with(.., RgbConversion::Swscale)` | torchcodec 0.17.0 `VideoDecoder` on an x86-64 CPU (FFmpeg 6.1 swscale) | **bitwise** on the BT.601 and BT.709 VP9 fixtures (`swscale_conversion_matches_torchcodec`); frames of odd height are refused |
 | `video_decode::VideoInfo::average_fps` | torchcodec's `metadata.average_fps` | WebM / Matroska from the packet scan; MP4 gives `fps` (the gaps are in its rustdoc) |
 | normalize LUT (family-internal) | slow path `rescale→normalize` vs fast path `_fuse_mean_std_and_rescale_factor` | **bitwise** — the roundings differ on 128 of 256 u8 inputs; the spec selects which to mirror |
-| `image::decode::decode_rgb` | `PIL.Image.open(...).convert("RGB")` | same accepted formats; >8-bit samples rejected rather than silently diverging (PIL clips, Rust would rescale) |
+| `image::decode::decode_rgb` | `PIL.Image.open(...).convert("RGB")` | same accepted formats; a 16-bit PNG gives Pillow's pixels (gray clips at 255, other color types keep the high byte), and other samples deeper than 8 bits are rejected |
 | `image::decode::dimensions` | lazy `PIL.Image.open(...).size` | header-only probe |
 | `image::decode::decode_rgb_exif_transposed` | `PIL.ImageOps.exif_transpose(Image.open(...)).convert("RGB")` | opt-in EXIF orientation; caps checked against transposed dimensions before pixel decoding |
 | `image::decode::dimensions_exif_transposed` | EXIF-oriented `PIL.ImageOps.exif_transpose(Image.open(...)).size` | metadata-only oriented geometry for JPEG, PNG and WebP, without pixel decoding |
@@ -550,7 +550,8 @@ onto an edge-contrasting background, matching SGLang's `smart_to_rgb` for PNG,
 WebP, GIF, and alpha-bitmask BMP. GLM then resizes the content without
 unnecessary upscaling, zero-pads to the planned canvas, normalizes and
 patchifies, expands placeholders, and emits M-RoPE positions.
-Samples deeper than 8 bits remain unsupported.
+A 16-bit PNG decodes as Pillow converts it. Other samples deeper than 8 bits
+remain unsupported.
 
 The metadata-only `Glm5NextSpec` API and `spec_from_hf_configs` keep their
 planning contract. Python-free consumers can combine that planning spec
@@ -711,9 +712,10 @@ These return an error, never an approximation:
   `chessboard`, a chessboard field left to the checkpoint's default. From the
   HF files the error is `Unsupported`.
 - Input, `Unsupported` from the decode gate. The gate reads the format and a
-  few header fields. It refuses a palette, 1-bit, L with tRNS or CMYK source,
-  or a GIF, that needs a resize (Pillow resizes these in the native mode),
-  and any format other than JPEG, PNG, GIF, WebP and BMP. It also refuses
+  few header fields. It refuses a palette, 1-bit, L with tRNS, 16-bit gray or
+  CMYK source, or a GIF, that needs a resize (Pillow resizes these in the
+  native mode), and any format other than JPEG, PNG, GIF, WebP and BMP. It
+  also refuses
   the 8 forms whose decode is known to differ from Pillow:
   1. a BMP that is not uncompressed 24-bit or 32-bit, or has a pixel offset
      of 0;
@@ -730,10 +732,9 @@ These return an error, never an approximation:
   8. a GIF with more than one Graphic Control Extension before its first
      image (Pillow keeps a transparent index that a later extension clears).
 - Input, `InvalidInput` from a decoder. Every other file goes to the crate's
-  shared decoders, which refuse what they cannot read: samples deeper than 8
-  bits, an OS/2 v2 BMP, a 32-bit BITFIELDS BMP with all-zero masks, a
-  lossless grayscale JPEG, and a JPEG that makes libjpeg warn. Pillow decodes
-  each of these.
+  shared decoders, which refuse what they cannot read: an OS/2 v2 BMP, a
+  32-bit BITFIELDS BMP with all-zero masks, a lossless grayscale JPEG, and a
+  JPEG that makes libjpeg warn. Pillow decodes each of these.
 - Size: more than 2^53 patch cells, where f64 no longer plans exactly, and a
   feature buffer that does not fit `usize`.
 
@@ -984,8 +985,7 @@ Not implemented:
   in front of such an engine must not use this family.
 - GPU resize. An engine that resizes on the GPU gets the same sizes and ids
   as the CPU path that this crate mirrors, but not the same pixel values.
-- Samples deeper than 8 bits (PIL clips them) and a prompt with fewer `[IMG]`
-  than images: both are `InvalidInput`.
+- A prompt with fewer `[IMG]` than images is `InvalidInput`.
 - EXIF orientation. transformers' `load_image` applies it; this decode does
   not, as SGLang's Pixtral path does not.
 
@@ -1039,7 +1039,6 @@ Not implemented, each an `InvalidInput` where SGLang serves the request:
   keeps the span.
 - SGLang's text placeholder `<image>` in a raw prompt. SGLang expands it;
   the chat template never writes it (it escapes `<image>` in user text).
-- Samples deeper than 8 bits. PIL clips them.
 
 SGLang's optional GPU resize gives other pixel values. Pillow 12.1 and 13
 order the two Lanczos passes differently from Pillow 12.2 and 12.3, which

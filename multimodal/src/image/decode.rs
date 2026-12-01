@@ -595,7 +595,6 @@ mod tests {
         }
     }
 
-    /// A one-row 16-bit PNG of `samples`, with a tRNS chunk when `trns` is not empty.
     fn png16(color: png::ColorType, samples: &[u16], trns: &[u16]) -> Vec<u8> {
         let be =
             |values: &[u16]| -> Vec<u8> { values.iter().flat_map(|v| v.to_be_bytes()).collect() };
