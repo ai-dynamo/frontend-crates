@@ -370,7 +370,7 @@ jobs:
         run: |
           cargo test --locked -p dynamo-parsers-v2 --test minimax_structural_tag
           /tmp/minimax-xgrammar/bin/python parsers/v2/tests/check_minimax_xgrammar.py "$MINIMAX_GRAMMAR_CASES"
-          cargo test --locked -p dynamo-conformance-fixtures-v2 --test minimax_guided_json_fallback
+          cargo test --locked -p dynamo-conformance-fixtures-v2 --test guided_streaming_contract minimax_guided_json_fallback
 
   deploy-pages:
     name: Deploy conformance matrix to GitHub Pages
