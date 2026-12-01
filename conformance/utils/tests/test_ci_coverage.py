@@ -516,6 +516,32 @@ def test_ci_accounting_rejects_lost_tests_and_incomplete_qualification(fault):
         assert verify_ci_selection.verify(baseline, assignments)["unique_tests"] == 2 + len(qualification)
 
 
+def test_ci_accounting_uses_junit_cases_and_rejects_missing_or_duplicate_cases():
+    baseline = [{"selected": ["fixture", "browser"]}]
+
+    def assignment(nodes):
+        cases = "".join(
+            f'<testcase><properties><property name="nodeid" value="{node}" /></properties></testcase>'
+            for node in nodes
+        )
+        return {"selected": list(nodes), "junit_xml": f'<testsuite>{cases}</testsuite>'}
+
+    good = [assignment(["fixture"]), assignment(["browser"])]
+    assert verify_ci_selection.verify(baseline, good)["passed_tests"] == 2
+    bad_assignments = ([assignment(["fixture"])], [*good, assignment(["browser"])])
+    for bad in bad_assignments:
+        with pytest.raises(ValueError, match="CI selection mismatch"):
+            verify_ci_selection.verify(baseline, bad)
+
+
+def test_ci_accounting_junit_rejects_failed_testcase():
+    assignment = {"selected": ["fixture"], "junit_xml":
+                  '<testsuite><testcase><properties><property name="nodeid" value="fixture" /></properties>'
+                  '<failure message="failed" /></testcase></testsuite>'}
+    with pytest.raises(ValueError, match="did not succeed"):
+        verify_ci_selection.assignment_nodes(assignment)
+
+
 def test_publication_gate_rejects_missing_skipped_failed_or_unrequired_jobs():
     root = Path(__file__).resolve().parents[3]
     jobs = yaml.safe_load((root / ".github/workflows/ci.yml").read_text())["jobs"]
