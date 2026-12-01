@@ -19,7 +19,216 @@ pub mod unified_capture;
 use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicUsize, Ordering};
+
+#[macro_export]
+macro_rules! unified_family_tests {
+    ($tests:ident, $runner:ident) => {
+        mod $tests {
+            use super::$runner;
+
+            #[test]
+            fn beam() {
+                $runner("beam");
+            }
+            #[test]
+            fn deepseek_v3() {
+                $runner("deepseek_v3");
+            }
+            #[test]
+            fn deepseek_v3_1() {
+                $runner("deepseek_v3_1");
+            }
+            #[test]
+            fn deepseek_v3_2() {
+                $runner("deepseek_v3_2");
+            }
+            #[test]
+            fn deepseek_v4() {
+                $runner("deepseek_v4");
+            }
+            #[test]
+            fn deepseek_v41() {
+                $runner("deepseek_v41");
+            }
+            #[test]
+            fn gemma4() {
+                $runner("gemma4");
+            }
+            #[test]
+            fn glm47() {
+                $runner("glm47");
+            }
+            #[test]
+            fn gpt_oss() {
+                $runner("gpt_oss");
+            }
+            #[test]
+            fn harmony() {
+                $runner("harmony");
+            }
+            #[test]
+            fn harmony_text() {
+                $runner("harmony_text");
+            }
+            #[test]
+            fn hermes() {
+                $runner("hermes");
+            }
+            #[test]
+            fn inkling() {
+                $runner("inkling");
+            }
+            #[test]
+            fn jamba() {
+                $runner("jamba");
+            }
+            #[test]
+            fn kimi_k2() {
+                $runner("kimi_k2");
+            }
+            #[test]
+            fn kimi_k3() {
+                $runner("kimi_k3");
+            }
+            #[test]
+            fn llama3_json() {
+                $runner("llama3_json");
+            }
+            #[test]
+            fn minimax_m2() {
+                $runner("minimax_m2");
+            }
+            #[test]
+            fn minimax_m3() {
+                $runner("minimax_m3");
+            }
+            #[test]
+            fn mistral() {
+                $runner("mistral");
+            }
+            #[test]
+            fn mistral_4() {
+                $runner("mistral_4");
+            }
+            #[test]
+            fn muse_glimmer() {
+                $runner("muse_glimmer");
+            }
+            #[test]
+            fn muse_spark() {
+                $runner("muse_spark");
+            }
+            #[test]
+            fn nemotron_deci() {
+                $runner("nemotron_deci");
+            }
+            #[test]
+            fn nemotron_nano() {
+                $runner("nemotron_nano");
+            }
+            #[test]
+            fn nemotron_v3() {
+                $runner("nemotron_v3");
+            }
+            #[test]
+            fn phi4() {
+                $runner("phi4");
+            }
+            #[test]
+            fn pythonic() {
+                $runner("pythonic");
+            }
+            #[test]
+            fn qwen25() {
+                $runner("qwen25");
+            }
+            #[test]
+            fn qwen3() {
+                $runner("qwen3");
+            }
+            #[test]
+            fn qwen3_coder() {
+                $runner("qwen3_coder");
+            }
+        }
+    };
+}
+
+#[macro_export]
+macro_rules! native_family_tests {
+    ($tests:ident, $runner:ident) => {
+        mod $tests {
+            use super::$runner;
+
+            #[test]
+            fn beam() {
+                $runner("beam");
+            }
+            #[test]
+            fn deepseek_v4() {
+                $runner("deepseek_v4");
+            }
+            #[test]
+            fn deepseek_v41() {
+                $runner("deepseek_v41");
+            }
+            #[test]
+            fn gemma4() {
+                $runner("gemma4");
+            }
+            #[test]
+            fn glm47() {
+                $runner("glm47");
+            }
+            #[test]
+            fn gpt_oss() {
+                $runner("gpt_oss");
+            }
+            #[test]
+            fn hermes() {
+                $runner("hermes");
+            }
+            #[test]
+            fn kimi_k2() {
+                $runner("kimi_k2");
+            }
+            #[test]
+            fn kimi_k3() {
+                $runner("kimi_k3");
+            }
+            #[test]
+            fn minimax_m3() {
+                $runner("minimax_m3");
+            }
+            #[test]
+            fn mistral_4() {
+                $runner("mistral_4");
+            }
+            #[test]
+            fn muse_glimmer() {
+                $runner("muse_glimmer");
+            }
+            #[test]
+            fn muse_spark() {
+                $runner("muse_spark");
+            }
+            #[test]
+            fn nemotron_v3() {
+                $runner("nemotron_v3");
+            }
+            #[test]
+            fn qwen3() {
+                $runner("qwen3");
+            }
+            #[test]
+            fn qwen3_coder() {
+                $runner("qwen3_coder");
+            }
+        }
+    };
+}
 
 pub fn canonical_argument_json(raw: &str) -> String {
     match raw.as_bytes().first() {
@@ -544,6 +753,12 @@ pub fn ensure_unified_golden() -> PathBuf {
         );
     }
     isolated
+}
+
+/// Share one immutable generated golden snapshot across tests in this process.
+pub fn ensure_unified_golden_once() -> PathBuf {
+    static GOLDEN_DIR: OnceLock<PathBuf> = OnceLock::new();
+    GOLDEN_DIR.get_or_init(ensure_unified_golden).clone()
 }
 
 pub(crate) fn prepared_unified_golden(

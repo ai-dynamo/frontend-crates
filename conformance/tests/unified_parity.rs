@@ -104,7 +104,7 @@ struct GoldenCase {
 }
 
 fn load_native_golden() -> Vec<GoldenFile> {
-    let dir = common::ensure_unified_golden();
+    let dir = common::ensure_unified_golden_once();
     let mut files: Vec<GoldenFile> = Vec::new();
     for entry in std::fs::read_dir(&dir).unwrap_or_else(|e| panic!("read {}: {e}", dir.display())) {
         let path = entry.unwrap().path();
@@ -696,9 +696,11 @@ fn missing_inner_closers_obey_family_argument_ownership() {
 }
 
 /// Report assembled event disagreements without treating observations as the oracle.
-#[test]
-fn unified_parser_matches_the_golden_oracle() {
-    let files = load_native_golden();
+fn unified_parser_matches_the_golden_oracle_for_family(family: &str) {
+    let files: Vec<_> = load_native_golden()
+        .into_iter()
+        .filter(|file| file.family == family)
+        .collect();
     assert!(
         !files.is_empty(),
         "no golden family has a unified parser — the surface is unproven"
@@ -765,8 +767,17 @@ fn unified_parser_matches_the_golden_oracle() {
         "{gpt_oss_disagreements:?}"
     );
     capture::report_comparison("unified-golden", checked, &failures, false);
-    assert!(checked >= 30, "expected the qwen3 corpus, got {checked}");
+    let minimum = if family == "qwen3" { 30 } else { 1 };
+    assert!(
+        checked >= minimum,
+        "expected at least {minimum} cases for {family}, got {checked}"
+    );
 }
+
+crate::native_family_tests!(
+    unified_parser_matches_the_golden_oracle,
+    unified_parser_matches_the_golden_oracle_for_family
+);
 
 #[test]
 fn golden_only_change_warns_through_real_corpus_execution() {
@@ -807,7 +818,7 @@ fn golden_only_change_warns_through_real_corpus_execution() {
     let output = std::process::Command::new(std::env::current_exe().unwrap())
         .args([
             "--exact",
-            "unified_parser_matches_the_golden_oracle",
+            "unified_parser_matches_the_golden_oracle::deepseek_v41",
             "--nocapture",
         ])
         .env("FRONTEND_CRATES_ROOT", &root)
