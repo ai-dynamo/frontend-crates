@@ -24,7 +24,8 @@ def workspace_crate(
         test_env = {},
         test_data = [],
         compile_data = [],
-        binaries = {}):
+        binaries = {},
+        test_deps_exclude = {}):
     """Build one Cargo package at `path` as `//:<path with _><suffix>` plus its tests.
 
     Binaries and tests follow Cargo auto-discovery: `src/bin/*.rs` and `tests/*.rs`.
@@ -56,6 +57,15 @@ def workspace_crate(
     test_deps = dev_deps + crate_deps(normal_dev = True)
     test_macros = crate_deps(proc_macro_dev = True)
     test_aliases = crate_aliases(normal_dev = True, proc_macro_dev = True)
+
+    def deps_for_test(test):
+        excluded = test_deps_exclude.get(test, [])
+        return [dep for dep in test_deps if dep not in excluded]
+
+    def aliases_for_test(test):
+        excluded = test_deps_exclude.get(test, [])
+        return {alias: dep for alias, dep in test_aliases.items() if dep not in excluded}
+
     fixtures = native.glob([path + "/tests/fixtures/**", path + "/tests/data/**"], allow_empty = True)
     support = native.glob([path + "/tests/support/**", path + "/tests/common/**"], allow_empty = True)
 
@@ -83,9 +93,9 @@ def workspace_crate(
             crate = library,
             crate_features = crate_features,
             rustc_flags = rustc_flags,
-            deps = test_deps,
+            deps = deps_for_test("unit_test"),
             proc_macro_deps = test_macros,
-            aliases = test_aliases,
+            aliases = aliases_for_test("unit_test"),
             compile_data = manifests + fixtures + support + compile_data,
             data = fixtures,
             rustc_env = environment,
@@ -128,7 +138,7 @@ def workspace_crate(
         rust_doc_test(
             name = name + "_doc_test",
             crate = library,
-            deps = test_deps,
+            deps = deps_for_test("doc_test"),
             proc_macro_deps = test_macros,
         )
     for source in native.glob([path + "/tests/*.rs"], allow_empty = True):
@@ -144,9 +154,9 @@ def workspace_crate(
             srcs = [source] + native.glob([path + "/tests/common/**/*.rs", path + "/tests/support/**/*.rs"], allow_empty = True),
             edition = "2024",
             crate_features = crate_features,
-            deps = [library] + normal + test_deps,
+            deps = [library] + normal + deps_for_test(test),
             proc_macro_deps = macros + test_macros,
-            aliases = test_aliases,
+            aliases = aliases_for_test(test),
             compile_data = manifests + fixtures + support + test_compile_data.get(test, []),
             data = fixtures + test_data + [":" + child for child in children],
             args = test_args,

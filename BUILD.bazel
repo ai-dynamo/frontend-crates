@@ -113,8 +113,15 @@ workspace_crate(
     crate_name = "dynamo_renderer",
     deps = [":protocols", ":tokenizers"],
     dev_deps = [":parsers_v2"],
-    # tool_media_order scans the formatter sources to check each one is classified.
-    test_data = glob(["renderer/src/**/*.rs"]),
+    test_deps_exclude = {
+        "unit_test": [":parsers_v2"],
+        "doc_test": [":parsers_v2"],
+        "deepseek_reasoning_segments": [":parsers_v2"],
+        "deepseek_v41": [":parsers_v2"],
+        "deferred_tools": [":parsers_v2"],
+        "generation_tags": [":parsers_v2"],
+        "message_paths": [":parsers_v2"],
+    },
 )
 
 workspace_crate(
@@ -183,6 +190,10 @@ workspace_crate(
     dev_deps = [":parsers_v1", ":parsers_v2", ":protocols", ":renderer"],
     tests = _CONFORMANCE_TESTS,
     test_sizes = {"unified_parity": "large"},
+    test_deps_exclude = {"unit_test": [":parsers_v1"], "doc_test": [":parsers_v1"]} | {
+        test: [":parsers_v1"]
+        for test in _CONFORMANCE_TESTS
+    },
     # include_str! embeds conformance files at compile time.
     test_compile_data = {test: [":conformance_files"] for test in _CONFORMANCE_TESTS},
     test_data = [":conformance_files", ":unified_golden", "//tools/bazel:test_python"],
@@ -198,6 +209,7 @@ workspace_crate(
     tests = ["unified_parity"],
     unit_test = False,
     doc_test = False,
+    test_deps_exclude = {"unified_parity": [":parsers_v1"]},
     test_args = ["structural_response_case_checks_the_schema_before_parsing"],
     test_compile_data = {"unified_parity": [":conformance_files"]},
     test_data = [":conformance_files", ":unified_golden", "//tools/bazel:test_python"],
