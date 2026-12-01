@@ -36,7 +36,7 @@ use crate::tool_calling::arguments::{
 };
 use crate::tool_calling::scan::{
     InvokeEmitter, ProseControl, ProseControlState, ProseGrammarSpan, marker_prefix_suffix_len,
-    push_run, reorder_arguments,
+    prose_quotation_opened_by_closes, push_run, reorder_arguments,
 };
 use crate::tool_calling::traits::{Tool, ToolCallDelta, ToolParseResult, ToolParser};
 use crate::tool_calling::v1core::ToolDefinition;
@@ -84,40 +84,22 @@ fn quote_closes_in_a_later_message(quoted: &str) -> bool {
 }
 
 /// For a quotation that `quote_closes_in_a_later_message`, whether its closing
-/// character instead opens a quotation of the later message. Read as balanced, the
-/// quotation leaves `after` (the text past the closing `quote`, up to the next control
-/// marker) in the message that held its opening character; read as unmatched, `after`
-/// is the rest of the later message and the closing character opens a quotation there.
-/// An odd number of `quote` characters in `after` means that the closing character
-/// pairs inside the later message, so the first quote was unmatched at the boundary
-/// (`x `<|eom|><|start|>…<|message|>a `b`<|eom|>`). An even number, as after a quoted
-/// header excerpt or before another balanced quotation, keeps the quotation literal as
-/// on main. A `'` between two alphanumeric characters is an apostrophe and does not
-/// count. `None` until a control marker arrives; at the end of the stream, the text to
-/// the end decides.
+/// character instead opens a quotation of the later message. Read as unmatched, the
+/// first quote ends at the boundary, and `after` (the text past the closing `quote`, up
+/// to the next control marker) is the rest of the later message, with a quotation that
+/// the closing character opened. That reading holds when the prose quote rules close
+/// this quotation in `after` and leave none open
+/// (`x `<|eom|><|start|>…<|message|>a `b`<|eom|>`). Otherwise, as after a quoted
+/// excerpt, before another balanced quotation, or before an escaped delimiter, the
+/// quotation stays literal as on main. `None` until a control marker arrives; at the
+/// end of the stream, the text to the end decides.
 fn closing_quote_opens_a_later_quotation(after: &str, quote: char, flush: bool) -> Option<bool> {
     let end = match MARKERS.iter().filter_map(|m| after.find(m)).min() {
         Some(end) => end,
         None if flush => after.len(),
         None => return None,
     };
-    let rest = &after[..end];
-    let quotes = rest
-        .char_indices()
-        .filter(|&(at, character)| {
-            character == quote
-                && !(quote == '\''
-                    && rest[..at]
-                        .chars()
-                        .next_back()
-                        .is_some_and(char::is_alphanumeric)
-                    && rest[at + 1..]
-                        .chars()
-                        .next()
-                        .is_some_and(char::is_alphanumeric))
-        })
-        .count();
-    Some(quotes % 2 == 1)
+    Some(prose_quotation_opened_by_closes(quote, &after[..end]))
 }
 
 /// The ATEM tool BLOCK pair, which wraps a tool channel's invokes.

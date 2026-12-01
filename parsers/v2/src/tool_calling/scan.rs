@@ -1694,6 +1694,20 @@ impl ProseQuoteState {
     }
 }
 
+/// Whether `text`, read with the prose quote rules (escapes, apostrophes, one quote
+/// kind open at a time) from a quotation that `quote` has just opened, ends with no
+/// quotation open: the opened quotation closes in `text`, and so does every later one.
+pub(crate) fn prose_quotation_opened_by_closes(quote: char, text: &str) -> bool {
+    let mut state = ProseQuoteState {
+        quote: Some(quote),
+        previous: Some(quote),
+        ..ProseQuoteState::default()
+    };
+    state.consume(text);
+    state.resolve_apostrophe(None);
+    state.quote.is_none()
+}
+
 #[derive(Clone)]
 struct PendingProseControl {
     at: usize,

@@ -4,9 +4,10 @@
 // A Muse prose quotation that crosses a message boundary (`<|eom|>` or `<|eot|>`
 // followed by `<|start|>`) and closes after a later header is unmatched at the
 // boundary when its closing character opens a quotation that the later message closes
-// (an odd number of that quote character follows it before the next control marker).
+// under the prose quote rules (escapes, apostrophes, one quote kind at a time).
 // Otherwise it stays literal, as on main: a quoted transcript or excerpt, one followed by
-// another balanced quotation, or a quoted header inside one message. Prose quotes are inert by default, so each test re-runs
+// another balanced quotation or an escaped delimiter, or a quoted header inside one
+// message. Prose quotes are inert by default, so each test re-runs
 // itself with `DYNAMO_PARSERS_DISABLE_QUOTE_AWARE_PARSING=0`, the compatibility
 // mode where an open quote holds control markers literal.
 
@@ -280,5 +281,50 @@ fn an_apostrophe_after_an_unmatched_quote_does_not_hide_the_boundary() {
                  <|start|>assistant to=user<|message|>a 'b' it's done<|eot|>";
     for family in ["muse_spark", "muse_glimmer"] {
         assert_every_chunking(family, input, &[reasoning("x '"), text("a 'b' it's done")]);
+    }
+}
+
+#[test]
+fn a_quoted_excerpt_followed_by_an_escaped_delimiter_stays_in_reasoning() {
+    if !quote_policy::quote_aware_process(
+        "a_quoted_excerpt_followed_by_an_escaped_delimiter_stays_in_reasoning",
+    ) {
+        return;
+    }
+    // Review P1 follow-up: an escaped backtick after the excerpt is not a delimiter
+    // under the prose quote rules, so it cannot pair with the closing backtick, and the
+    // excerpt stays quoted.
+    let call = tool_channel("get_weather", "city", "Paris");
+    let thought = format!(
+        "Example `<|eom|>{}` and a literal \\`",
+        call.strip_suffix("<|eom|>")
+            .expect("tool channel terminator")
+    );
+    let input = format!(
+        "<|start|>assistant to=self<|message|>{thought}<|eom|>\
+         <|start|>assistant to=user<|message|>Done.<|eot|>"
+    );
+    for family in ["muse_spark", "muse_spark_open", "muse_glimmer"] {
+        assert_every_chunking(family, &input, &[reasoning(&thought), text("Done.")]);
+    }
+}
+
+#[test]
+fn mixed_quote_kinds_after_the_close_follow_the_prose_rules() {
+    if !quote_policy::quote_aware_process(
+        "mixed_quote_kinds_after_the_close_follow_the_prose_rules",
+    ) {
+        return;
+    }
+    // The later message closes the backtick, then holds a balanced double-quoted span:
+    // read with the prose rules it is balanced, so the first backtick was unmatched.
+    let input = "<|start|>assistant to=self<|message|>x `<|eom|>\
+                 <|start|>assistant to=user<|message|>a `b` and \"c`d\"<|eot|>";
+    for family in ["muse_spark", "muse_glimmer"] {
+        assert_every_chunking(
+            family,
+            input,
+            &[reasoning("x `"), text("a `b` and \"c`d\"")],
+        );
     }
 }
