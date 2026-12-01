@@ -38,8 +38,6 @@ FORMATS = [
     "gray_64x64.png",
     "lossy_90x70.webp",
 ]
-# The case's pixel bounds: a downscale into a small maximum, and an upscale to
-# a minimum above the image.
 BOUNDS = [
     ("tight bounds", "large_800x600.jpg", {"max_pixels": 50176}),
     ("upscale", "rgb_40x40.png", {"min_pixels": 12544}),
