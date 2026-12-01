@@ -98,7 +98,7 @@ def test_required_rust_job_publishes_executed_comparisons_even_after_failure():
     assert upload["with"]["if-no-files-found"] == "error"
     # These job IDs own executed receipts and grammar compatibility; changes to
     # their scripts must run both checks without path-based admission.
-    for name in ("rust", "bazel-rust"):
+    for name in ("rust", "structural-tag-compat", "bazel-rust"):
         assert "if" not in workflow["jobs"][name]
     assert not (root / ".github/workflows/capture-approval.yml").exists()
 

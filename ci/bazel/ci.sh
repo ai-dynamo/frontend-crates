@@ -28,17 +28,19 @@ plan() {
     chmod +x "$bin/bazel"
     echo "$bin" >> "$GITHUB_PATH"
 
-    # main refreshes its entry on every merge. A PR saves once on its first run
-    # and later pushes reuse it, so each PR holds one bounded entry.
-    local inputs prefix scope
+    # Main writes one immutable entry per commit; PRs restore main entries only.
+    local inputs prefix scope save
     inputs=$(cat .bazelversion MODULE.bazel.lock | sha256sum | cut -c1-16)
     prefix="bazel-${CACHE_VERSION}-${RUNNER_OS}-${inputs}-"
-    scope=$GITHUB_REF_NAME
-    [[ $GITHUB_REF_NAME == main ]] && scope=$GITHUB_SHA
+    scope=$GITHUB_SHA
+    save=false
+    if [[ "${GITHUB_EVENT_NAME:-}" == push && "$GITHUB_REF" == refs/heads/main ]]; then
+        save=true
+    fi
     # Unpacked repositories are about 2.3 GB and recreate in under a minute, so
     # only build results and downloaded archives are cached.
     {
-        echo "save=true"
+        echo "save=$save"
         echo "key=${prefix}${scope}"
         echo "restore-prefix=${prefix}"
         echo "paths<<PATHS"
