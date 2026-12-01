@@ -1,0 +1,43 @@
+{
+  "family": "ergo",
+  "protocol": {"interaction_open":7,"interaction_close":248,"reasoning_open":8,"reasoning_close":9,"tool_call_open":10,"tool_call_close":11,"eos":1},
+  "cases": [
+    {
+      "id": "ergo-token-control-vs-literal",
+      "parse_tools": true,
+      "pieces": [[1000,"<ctrl1> is literal. "],[8,null],[1001,"Let me think."],[9,null],[1002,"The answer is 42."],[248,null]],
+      "golden": [{"kind":"text","text":"<ctrl1> is literal. "},{"kind":"reasoning","text":"Let me think."},{"kind":"text","text":"The answer is 42."}]
+    },
+    {
+      "id": "ergo-token-stop-inside-token",
+      "parse_tools": true,
+      "pieces": [[35791,"b"]],
+      "golden": [{"kind":"text","text":"b"}]
+    },
+    {
+      "id": "ergo-token-complete-call",
+      "parse_tools": true,
+      "pieces": [[10,null],[1000,"{\"name\":\"get_weather\",\"arguments\":{\"location\":\"Paris\"}}"],[11,null],[248,null]],
+      "golden": [{"kind":"tool_call","name":"get_weather","arguments":{"location":"Paris"}}]
+    },
+    {
+      "id": "ergo-token-disabled-tools",
+      "parse_tools": false,
+      "pieces": [[10,null],[1000,"{\"name\":\"get_weather\",\"arguments\":{\"location\":\"Paris\"}}"],[11,null],[248,null]],
+      "golden": [{"kind":"text","text":"{\"name\":\"get_weather\",\"arguments\":{\"location\":\"Paris\"}}"}]
+    },
+    {
+      "id": "ergo-token-incomplete-call-eof",
+      "parse_tools": true,
+      "pieces": [[10,null],[1000,"{\"name\":\"get_weather\",\"arguments\":{"]],
+      "golden": [{"kind":"text","text":"{\"name\":\"get_weather\",\"arguments\":{"}]
+    },
+    {
+      "id": "ergo-token-literal-replacement-character",
+      "parse_tools": true,
+      "pieces": [[1000,"�"]],
+      "golden": [{"kind":"text","text":"�"}],
+      "events_before_finish": 1
+    }
+  ]
+}

@@ -38,6 +38,7 @@ pub use dynamo_tokenizers;
 
 pub mod beam;
 pub mod deepseek;
+pub mod ergo;
 pub mod inkling;
 pub mod kimi_k3;
 pub mod mistral;
@@ -345,6 +346,14 @@ pub trait OAIChatLikeRequest {
     }
 
     fn should_add_generation_prompt(&self) -> bool;
+
+    /// Whether the caller explicitly requested continuation of the final turn.
+    ///
+    /// This is distinct from suppressing a new generation prompt. Native
+    /// protocols can assign different semantics to those two operations.
+    fn continue_final_message(&self) -> bool {
+        false
+    }
 
     /// Optional additional args to merge into the chat template context
     fn chat_template_args(&self) -> Option<&HashMap<String, serde_json::Value>> {

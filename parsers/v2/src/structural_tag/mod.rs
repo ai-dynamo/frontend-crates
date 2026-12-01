@@ -15,6 +15,7 @@
 
 pub(crate) mod builders;
 mod context;
+pub mod ergo;
 mod policy;
 mod wire;
 

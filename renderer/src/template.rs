@@ -117,6 +117,9 @@ pub fn native_formatter_for(
     model_type_lower: &Option<String>,
     display_name_lower: &str,
 ) -> Option<PromptFormatter> {
+    if model_type_lower.as_deref() == Some("ergo") {
+        return Some(PromptFormatter::OAI(Arc::new(super::ergo::ErgoFormatter)));
+    }
     if model_type_lower.as_deref() == Some("inkling_mm_model") {
         tracing::info!(
             model_type = ?model_type_lower,
