@@ -53,8 +53,28 @@ jobs:
           fi
           printf 'conformance=%s\n' "$conformance" >> "$GITHUB_OUTPUT"
 
-  # Required: conformance-table needs it. The XGrammar 0.2.7 contracts run here.
-  # Tool versions, cache keys, and Bazel flags live in ci/bazel/ci.sh.
+  structural-tag-compat:
+    needs: prepare
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+      - name: Install Rust
+        run: rustup toolchain install
+      - name: Install lean XGrammar 0.2.7 compatibility verifier
+        run: |
+          python3 -m venv /tmp/structural-tag-compat
+          /tmp/structural-tag-compat/bin/pip install --no-deps -r conformance/utils/structural-tag-requirements.in
+          /tmp/structural-tag-compat/bin/pip install --no-deps xgrammar==0.2.7
+      - name: Execute structural-tag contracts
+        env:
+          CONFORMANCE_GRAMMAR_PYTHON: /tmp/structural-tag-compat/bin/python
+          CONFORMANCE_GRAMMAR_VERSION: "0.2.7"
+        run: cargo test --locked -p dynamo-parsers-v2 --test structural_tag_xgrammar -- --ignored --nocapture
+
+  # Required by conformance-table; Bazel validates XGrammar 0.2.8, and
+  # structural-tag-compat retains the XGrammar 0.2.7 compatibility contracts.
   bazel-rust:
     runs-on:
       group: Fastchecker
@@ -113,21 +133,16 @@ jobs:
         with:
           tool: cargo-deny@${{ env.CARGO_DENY_VERSION }},cargo-machete@${{ env.CARGO_MACHETE_VERSION }},cargo-nextest@${{ env.CARGO_NEXTEST_VERSION }}
 
-      - name: Cache workspace compilation
-        uses: actions/cache@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
+      - name: Restore workspace compilation cache
+        id: cargo-cache
+        uses: actions/cache/restore@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
         with:
           path: |
             ~/.cargo/registry
-            ~/.cargo/git
             target/debug/.fingerprint
             target/debug/build
             target/debug/deps
-            target/release/.fingerprint
-            target/release/build
-            target/release/deps
-          key: ${{ runner.os }}-workspace-v2-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-${{ github.sha }}
-          restore-keys: |
-            ${{ runner.os }}-workspace-v2-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-
+          key: ${{ runner.os }}-workspace-v3-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
 
       - name: Rust checks
         id: rust
@@ -143,6 +158,17 @@ jobs:
           if-no-files-found: error
       - name: Run parser arbitrary-precision feature mode
         run: cargo test --locked -p dynamo-parsers-v2 --features arbitrary-precision --lib --test harmony_continuation_allocations
+
+      - name: Save workspace compilation cache
+        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.cargo-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
+        with:
+          path: |
+            ~/.cargo/registry
+            target/debug/.fingerprint
+            target/debug/build
+            target/debug/deps
+          key: ${{ runner.os }}-workspace-v3-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
 
   # Validate the maintained conformance viewer and its source resources.
   # Python + PyYAML/Selenium — no engines (vLLM/SGLang conformance runs in
@@ -305,7 +331,7 @@ jobs:
 
 
   conformance-table:
-    needs: [prepare, rust, bazel-rust, pages-build, conformance-fixtures, conformance-check]
+    needs: [prepare, rust, structural-tag-compat, bazel-rust, pages-build, conformance-fixtures, conformance-check]
     if: ${{ always() && needs.prepare.outputs.conformance != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10

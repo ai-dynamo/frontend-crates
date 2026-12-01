@@ -18,7 +18,7 @@ workspace_crate(
     test_compile_data = {"glm47_schema_conformance": [":glm47_schema_matrix"]},
     # One libtest target holds about 1,100 cases; Cargo nextest schedules them
     # individually, so give the package more time than a leaf test.
-    unit_size = "large",
+    unit_size = "enormous",
 )
 
 workspace_crate(
