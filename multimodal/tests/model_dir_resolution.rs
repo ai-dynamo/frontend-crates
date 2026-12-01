@@ -345,7 +345,6 @@ fn positions_kind(spec: ProcessorSpec) -> PositionKind {
     }
 }
 
-/// Whether the spec's processor makes pixel tensors for one 64x64 image.
 fn makes_pixels(spec: ProcessorSpec, image_token_id: i32) -> bool {
     let image = DecodedMedia::Image {
         rgb: vec![128; 64 * 64 * 3],

@@ -366,6 +366,20 @@ fn glm5_next_mean_std(knobs: &serde_json::Map<String, Value>) -> Result<([f32; 3
     Ok((read("image_mean")?, read("image_std")?))
 }
 
+fn optional_token_id(config: &Value, key: &str) -> Result<Option<i32>> {
+    match config.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(value) => value
+            .as_i64()
+            .and_then(|id| i32::try_from(id).ok())
+            .filter(|id| *id >= 0)
+            .map(Some)
+            .ok_or_else(|| {
+                MmError::invalid_input(format!("config.json {key} must be a nonnegative i32"))
+            }),
+    }
+}
+
 fn resolve_glm5_next(config: &Value, pre: &Value) -> Result<Glm5NextSpec> {
     let top = pre
         .as_object()
@@ -441,24 +455,11 @@ fn resolve_glm5_next(config: &Value, pre: &Value) -> Result<Glm5NextSpec> {
             }
         }
     }
-    let token_id = |field: &str| -> Result<Option<i32>> {
-        match config.get(field) {
-            None | Some(Value::Null) => Ok(None),
-            Some(value) => value
-                .as_i64()
-                .and_then(|id| i32::try_from(id).ok())
-                .filter(|id| *id >= 0)
-                .map(Some)
-                .ok_or_else(|| {
-                    MmError::invalid_input(format!("config.json {field} must be a nonnegative i32"))
-                }),
-        }
-    };
-    let image_token_id = token_id("image_token_id")?
+    let image_token_id = optional_token_id(config, "image_token_id")?
         .ok_or_else(|| MmError::invalid_input("config.json is missing image_token_id"))?;
     let mut spec = Glm5NextSpec {
         image_token_id,
-        video_token_id: token_id("video_token_id")?,
+        video_token_id: optional_token_id(config, "video_token_id")?,
         geometry,
         video: None,
     };

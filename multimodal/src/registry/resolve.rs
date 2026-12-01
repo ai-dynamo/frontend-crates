@@ -10,8 +10,8 @@ use std::path::Path;
 use serde_json::Value;
 
 use super::{
-    ProcessorSpec, glm5_next_pixel_spec, read_optional_json, read_processor_config,
-    spec_from_hf_configs, spec_from_model_dir,
+    ProcessorSpec, glm5_next_pixel_spec, optional_token_id, read_optional_json,
+    read_processor_config, spec_from_hf_configs, spec_from_model_dir,
 };
 use crate::models::glm5_next::Glm5NextImageSpec;
 use crate::models::nemotron_vl::NemotronVlSizing;
@@ -149,16 +149,7 @@ fn resampler(spec: &mut ProcessorSpec) -> Option<&mut Resampler> {
 /// it declares its facts here and in [`resampler`].
 fn host_facts(spec: &ProcessorSpec, config: &Value, resize: ResizeOwner) -> Result<HostFacts> {
     use PositionKind::{MRope, Rope1D};
-    let id = |key: &str| match &config[key] {
-        Value::Null => Ok(None),
-        value => (value.as_i64())
-            .and_then(|id| i32::try_from(id).ok())
-            .filter(|id| *id >= 0)
-            .map(Some)
-            .ok_or_else(|| {
-                MmError::invalid_input(format!("config.json {key} must be a nonnegative i32"))
-            }),
-    };
+    let id = |key: &str| optional_token_id(config, key);
     let ids = |image: i32| MediaTokenIds {
         image,
         video: None,
