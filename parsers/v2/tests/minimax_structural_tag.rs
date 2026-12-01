@@ -161,11 +161,20 @@ fn minimax_grammars_and_native_parsers_agree() {
             let mut policy_ctx = context(&policy_tools);
             policy_ctx.schema_mode = mode;
             let enforced = strict == Some(true) || mode == StructuralTagSchemaMode::Strict;
+            if !enforced {
+                assert!(
+                    builder
+                        .build(&policy_ctx)
+                        .unwrap_err()
+                        .to_string()
+                        .contains("guided JSON")
+                );
+                continue;
+            }
             let wrong_type = block(family, "weather", "false", 1);
             cases.push(
                 json!({"family":family,"tag":builder.build(&policy_ctx).unwrap().unwrap(),
-                    "accepted": if enforced { vec![] } else { vec![wrong_type.clone()] },
-                    "rejected": if enforced { vec![wrong_type] } else { vec![] }}),
+                "accepted":[], "rejected":[wrong_type]}),
             );
         }
         let response_schema = json!({"type":"object","properties":{"ok":{"type":"boolean"}},"required":["ok"],"additionalProperties":false});
@@ -182,7 +191,95 @@ fn minimax_grammars_and_native_parsers_agree() {
             exclude_special_tokens:Some(false), ..Default::default()
         }).unwrap().unwrap(),"accepted":[block(family,"weather","2",1)],"rejected":[block(family,"missing","2",1)]}));
     }
+    // Exercise both builder paths and verify decoded arguments at every split.
+    for (schema, value, expected) in [
+        (
+            json!({"type":"string", "enum":["sunny", "rain"]}),
+            "sunny",
+            json!("sunny"),
+        ),
+        (json!({"$ref":"#/$defs/day"}), "2", json!(2)),
+        (json!({"$ref":"#/$defs/day~1value"}), "2", json!(2)),
+        (json!({"$ref":"#/$defs/day~0value"}), "2", json!(2)),
+    ] {
+        let tools = [Tool {
+            name: "weather".into(),
+            description: None,
+            strict: Some(true),
+            parameters: json!({"type":"object", "properties":{"days":schema},
+                "required":["days"], "additionalProperties":false,
+                "$defs":{"day":{"type":"integer"},"day/value":{"type":"integer"},"day~value":{"type":"integer"}}}),
+        }];
+        let sample = block("minimax_m2", "weather", value, 1);
+        for choice in [
+            StructuralTagToolChoice::Auto,
+            StructuralTagToolChoice::Named("weather"),
+        ] {
+            let mut ctx = context(&tools);
+            ctx.tool_choice = choice;
+            cases.push(json!({"family":"minimax_m2", "tag":structural_tag_builder_for_family("minimax_m2").unwrap().build(&ctx).unwrap().unwrap(),
+                "accepted":[sample], "rejected":[block("minimax_m2","weather","</invoke>",1), block("minimax_m2","weather","&amp;",1)]}));
+        }
+        assert_arguments_at_every_split(&tools, &sample, json!({"days":expected}));
+    }
     if let Some(path) = std::env::var_os("MINIMAX_GRAMMAR_CASES") {
         std::fs::write(path, serde_json::to_vec_pretty(&cases).unwrap()).unwrap();
+    }
+}
+
+fn assert_arguments_at_every_split(tools: &[Tool], sample: &str, expected: Value) {
+    for split in (0..=sample.len()).filter(|&split| sample.is_char_boundary(split)) {
+        let mut parser = create_tool_parser_for_family("minimax_m2", tools).unwrap();
+        let mut result = parser.push(&sample[..split]).unwrap();
+        result.append(parser.push(&sample[split..]).unwrap());
+        result.append(parser.finish().unwrap());
+        let result = result.coalesce_calls();
+        assert_eq!(result.normal_text, "", "split {split}");
+        assert_eq!(result.calls.len(), 1, "split {split}");
+        assert_eq!(result.calls[0].name.as_deref(), Some("weather"));
+        assert!(result.calls[0].complete);
+        assert_eq!(
+            serde_json::from_str::<Value>(&result.calls[0].arguments).unwrap(),
+            expected,
+            "split {split}"
+        );
+    }
+}
+
+#[test]
+fn unsafe_xml_strings_require_guided_json() {
+    let builder = structural_tag_builder_for_family("minimax_m2").unwrap();
+    for schema in [
+        json!({"type":"string"}),
+        json!({"const":"</invoke>"}),
+        json!({"const":"&amp;"}),
+        json!({"enum":["sunny", "&amp;"]}),
+        json!({"const":" leading or trailing "}),
+        json!({"type":"array","items":{"type":"string"}}),
+        json!({"anyOf":[{"type":"integer"},{"type":"string"}]}),
+        json!({"$ref":"#/$defs/unsafe"}),
+        json!(true),
+    ] {
+        let tools = [Tool {
+            name: "weather".into(),
+            description: None,
+            strict: Some(true),
+            parameters: json!({"type":"object","properties":{"days":schema},
+                "required":["days"],"additionalProperties":false,
+                "$defs":{"unsafe":{"const":"&amp;"}}}),
+        }];
+        for choice in [
+            StructuralTagToolChoice::Auto,
+            StructuralTagToolChoice::Required,
+            StructuralTagToolChoice::Named("weather"),
+        ] {
+            let mut ctx = context(&tools);
+            ctx.tool_choice = choice;
+            let error = builder.build(&ctx).unwrap_err();
+            assert!(
+                error.to_string().contains("requires guided JSON"),
+                "{error}"
+            );
+        }
     }
 }

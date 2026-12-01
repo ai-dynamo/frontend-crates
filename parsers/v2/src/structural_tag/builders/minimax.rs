@@ -5,31 +5,32 @@ use dynamo_structural_tag::{Tool, minimax_m2};
 use serde_json::Value;
 
 use super::{StructuralTagBuilder, ToolCallGrammar, triggered_calls_format};
-use crate::structural_tag::policy::{ResolvedToolCallingPolicy, uses_declared_tool_schema};
+use crate::structural_tag::policy::{ResolvedToolCallingPolicy, resolve_tool_schema};
 use crate::structural_tag::wire::{self, Format, TagFormat};
 
 pub(crate) static MINIMAX_M2: StructuralTagBuilder = StructuralTagBuilder::new(&MiniMaxM2);
 
 struct MiniMaxM2;
 
-fn block(policy: &ResolvedToolCallingPolicy<'_>, any_order: bool) -> TagFormat {
-    let relaxed = Value::Bool(true);
+fn block(policy: &ResolvedToolCallingPolicy<'_>, any_order: bool) -> anyhow::Result<TagFormat> {
+    let schemas: Vec<Value> = policy
+        .tools
+        .iter()
+        .map(|tool| resolve_tool_schema(tool, policy.schema_mode))
+        .collect();
     let tools: Vec<_> = policy
         .tools
         .iter()
-        .map(|tool| Tool {
+        .zip(&schemas)
+        .map(|(tool, parameters)| Tool {
             name: &tool.name,
-            parameters: if uses_declared_tool_schema(tool, policy.schema_mode) {
-                &tool.parameters
-            } else {
-                &relaxed
-            },
+            parameters,
         })
         .collect();
-    wire::import_tag(
-        minimax_m2::block(&tools, policy.stop_after_first()),
+    Ok(wire::import_tag(
+        minimax_m2::block(&tools, policy.stop_after_first())?,
         any_order,
-    )
+    ))
 }
 
 impl ToolCallGrammar for MiniMaxM2 {
@@ -55,7 +56,7 @@ impl ToolCallGrammar for MiniMaxM2 {
     ) -> anyhow::Result<Format> {
         Ok(triggered_calls_format(
             minimax_m2::BLOCK_BEGIN,
-            vec![block(policy, any_order)],
+            vec![block(policy, any_order)?],
             self.reasoning_begin(),
             self.reasoning_end(),
             &[
@@ -72,6 +73,6 @@ impl ToolCallGrammar for MiniMaxM2 {
         policy: &ResolvedToolCallingPolicy<'_>,
         any_order: bool,
     ) -> anyhow::Result<Format> {
-        Ok(Format::Tag(block(policy, any_order)))
+        Ok(Format::Tag(block(policy, any_order)?))
     }
 }
