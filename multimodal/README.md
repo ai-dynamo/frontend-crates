@@ -145,9 +145,11 @@ file (GLM-5.3-Flash). For GLM-5.3-Flash it gives the metadata-only
 `ProcessorSpec::Glm5Next`; `registry::glm5_next_pixel_spec(config_json,
 processor_config_json)` gives the image and video pixel spec from the same
 files (§6). For Qwen, `spec_from_hf_configs` resolves images
-only. A Mistral Large 4 directory resolves from
-`params.json` and `processor_config.json` to the HF `PixtralProcessor`
-pipeline; a mistral-common engine such as vLLM counts differently (§9).
+only. Qwen3-Omni (`qwen3_omni_moe`) resolves to the same `QwenVlSpec`, with
+the token ids of `thinker_config`. The resolver accepts the audio knobs of
+its `preprocessor_config.json` and ignores them. A Mistral Large 4 directory
+resolves from `params.json` and `processor_config.json` to the HF
+`PixtralProcessor` pipeline; a mistral-common engine such as vLLM counts differently (§9).
 An Inkling directory needs only `config.json` (§11).
 
 A host that loads another image processor class than a default host, for
@@ -430,6 +432,8 @@ Each item reproduces a specific Python behavior, most of them **bit-exactly**:
 | `image::resize::resize_rgba` | `PIL.Image.resize` on an RGBA or LA image (BICUBIC, u8) | **bitwise** against Pillow 12.3 (Pillow resizes premultiplied `RGBa` and divides back with truncation) |
 | `models::kimi_k3::KimiK3Processor::decode_image` | `PIL.Image.open(...)` and `load()`, then `convert("RGBA")` when the mode has alpha or a `transparency` entry and is not RGB, else `convert("RGB")` | no EXIF transpose. JPEG: same pixels (libjpeg-turbo on both sides). PNG, BMP, WebP, GIF: no known difference on the forms the gate accepts; the 8 forms known to differ are an error, and an unknown one would decode with other pixels (§7) |
 | `models::kimi_k3::KimiK3Processor::process_item` | the Kimi-K3 checkpoint's `KimiK3VisionProcessor.preprocess` (SGLang's CPU path) → `pixel_values`, `grid_thws` | **bitwise** against Pillow 12.3 from the decoded pixels on (resize, composite, pad, normalize, patchify); the decode has the scope of the row above |
+| `models::kimi_k25::KimiK25Processor::decode_image` | `PIL.Image.open(...).convert("RGB")` | the Kimi-K3 decode with its alpha dropped, so it has the scope of that row (§7.1) |
+| `models::kimi_k25::KimiK25Processor::process_item` | the Kimi-K2.5 checkpoint's `KimiK25VisionProcessor.preprocess` → `pixel_values`, `grid_thws` | **bitwise** against Pillow 12.3 from the decoded pixels on (resize, pad, normalize, patchify) |
 | `models::pixtral::PixtralProcessor::process_item` | HF `PixtralProcessor` with `PixtralImageProcessor` / `PixtralImageProcessorPil` (transformers v5.19.0), on the CPU → `pixel_values`, `image_sizes` | **bitwise**, one item per image at its own size |
 | `models::pixtral::PixtralProcessor::grid` / `layout` | HF `get_resize_output_image_size` and `replace_image_token`; SGLang's one offset run per grid row | exact sizes, ids, and per-row feature ranges |
 | `models::muse_spark::MuseSparkProcessor` | SGLang `MuseSpark1xOmniMultimodalProcessor.process_mm_data_async` on the CPU (`find_resize_target`, Pillow Lanczos, the normalize table) → `[3, H, W]` f32 features, expanded ids, offsets | **bitwise** against Pillow 12.3, including CPython's tie order (`tests/fixtures/muse_spark`) |
@@ -791,6 +795,34 @@ CUDA_VISIBLE_DEVICES="" python multimodal/tests/fixtures/kimi_k3/generate.py \
     [--check] <moonshotai/Kimi-K3 dir> <moonshotai/Kimi-K3.1-Pro dir>
 ```
 
+### 7.1 Kimi-K2.5 and K2.6
+
+`KimiK25Processor` (`ProcessorSpec::KimiK25`, `{"family": "kimi_k25", ...}`)
+is the image pipeline of Kimi-K2.5 and Kimi-K2.6, which ship byte-identical
+processor files. It mirrors `kimi_k25_vision_processing.py` and
+`media_utils.py` of `moonshotai/Kimi-K2.5@94b44e57` on Pillow 12.3.
+`spec_from_hf_configs` selects it for `model_type` `kimi_k25`. It shares
+the sizing, pad, normalize and patchify of Kimi-K3 (`models::moonvit`), with
+three differences:
+
+- The checkpoint converts to RGB before the resize, so there is no composite
+  and every mode resizes in RGB. `decode_image` is the Kimi-K3 decode with
+  its alpha dropped: it refuses the same 8 forms, and has the same scope.
+  Forms 4, 5 and 8 concern only alpha, which this checkpoint drops, so K2.5
+  refuses some images that it could serve.
+- The shipped `in_patch_limit` is 16384, not 65536.
+- The chat template writes the markers around one `<|media_pad|>`, and the
+  model repeats the pad, so the expansion is the pad run alone and needs no
+  token table. `num_media_tokens` is the pad count (300x200: 88).
+
+`tests/mm_parity.rs` replays `tests/fixtures/mm_parity/kimi-k2.5.json`
+(65 cases, target `hf`). Regenerate or check with:
+
+```sh
+CUDA_VISIBLE_DEVICES="" python multimodal/tests/fixtures/mm_parity/generate.py \
+    --family kimi_k25 [--check] --model-dir <moonshotai/Kimi-K2.5 dir> --frameworks hf
+```
+
 ## 8. Nemotron 3.5 Super VL images and videos
 
 `models::nemotron_vl` serves `model_type = "nemotron_h_omni"`
@@ -1135,8 +1167,10 @@ What remains:
    M-RoPE on decoded frames (`models::qwen_vl` first).
 3. **Family coverage** — GLM-5.3-Flash has image and video preprocessing and
    metadata-only image planning (§6), DeepSeek-V4.1 has image preprocessing
-   (§5), Kimi-K3 has image preprocessing (§7), Mistral Large 4 has image
-   preprocessing (§9), and Inkling has image preprocessing (§11).
+   (§5), Kimi-K3 and Kimi-K2.5 have image preprocessing (§7),
+   Mistral Large 4 has image preprocessing (§9), Inkling has image
+   preprocessing (§11), and Qwen3-Omni has image preprocessing through
+   `models::qwen_vl` (§2).
 
 ### Video and audio: planned layout
 

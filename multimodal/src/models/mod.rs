@@ -10,7 +10,9 @@
 pub mod deepseek_v41;
 pub mod glm5_next;
 pub mod inkling;
+pub mod kimi_k25;
 pub mod kimi_k3;
+pub mod moonvit;
 pub mod muse_spark;
 pub mod nemotron_vl;
 pub mod pixtral;
