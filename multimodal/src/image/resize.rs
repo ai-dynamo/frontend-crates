@@ -142,13 +142,17 @@ struct Coeffs {
     prec: u32,
 }
 
+fn allocation_failed() -> MmError {
+    MmError::limit_exceeded("resize: buffer allocation failed")
+}
+
 /// `len` copies of `value`; `LimitExceeded` when `len` overflowed or the
 /// allocation fails.
 fn try_filled<T: Clone>(len: Option<usize>, value: T) -> Result<Vec<T>> {
-    let exceeded = || MmError::limit_exceeded("resize: buffer allocation failed");
-    let len = len.ok_or_else(exceeded)?;
+    let len = len.ok_or_else(allocation_failed)?;
     let mut out = Vec::new();
-    out.try_reserve_exact(len).map_err(|_| exceeded())?;
+    out.try_reserve_exact(len)
+        .map_err(|_| allocation_failed())?;
     out.resize(len, value);
     Ok(out)
 }
@@ -356,8 +360,10 @@ fn resize_passes<const C: usize>(
         (true, false) => resample_horizontal::<C>(src, h, w, out_w, &coeffs(w, out_w)?),
         (false, true) => resample_vertical::<C>(src, w, out_h, &coeffs(h, out_h)?),
         (false, false) => {
-            let mut out = try_filled(Some(src.len()), 0)?;
-            out.copy_from_slice(src);
+            let mut out = Vec::new();
+            out.try_reserve_exact(src.len())
+                .map_err(|_| allocation_failed())?;
+            out.extend_from_slice(src);
             Ok(out)
         }
     }
