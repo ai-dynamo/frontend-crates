@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+## [0.2.25](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-multimodal-v0.2.24...dynamo-multimodal-v0.2.25) - 2026-12-01
+
+### Features
+
+- *(multimodal)* Explain each parity difference once, per model ([#683](https://github.com/ai-dynamo/frontend-crates/pull/683))
+- *(multimodal)* Add Muse Spark Omni image preprocessing ([#681](https://github.com/ai-dynamo/frontend-crates/pull/681))
+
 ## [0.2.24](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-multimodal-v0.2.23...dynamo-multimodal-v0.2.24) - 2026-12-01
 
 ### Features
