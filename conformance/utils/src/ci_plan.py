@@ -234,7 +234,7 @@ def baseline(python, environment):
                        env=baseline_environment, stdout=output, stderr=subprocess.STDOUT, check=True)
 
 
-def run_lane(lane, index=None, count=None, *, python=None):
+def run_lane(lane, index=None, count=None, *, python=None, family=None):
     environment = dict(os.environ)
     python = python or environment.get("CONFORMANCE_CI_PYTHON", sys.executable)
     config = None if lane == "all" else lane_config(lane)
@@ -242,6 +242,8 @@ def run_lane(lane, index=None, count=None, *, python=None):
     # pytest filtering. Only explicit coordinates opt into the distributed plan.
     local_unplanned = environment.get("GITHUB_ACTIONS") != "true" and index is None and count is None
     arguments = pytest_arguments(lane)
+    if family is not None:
+        arguments.extend(["--family", family])
     if lane == "all" or local_unplanned:
         environment = {key: value for key, value in environment.items()
                        if not key.startswith("CONFORMANCE_PLAN_") and key != "CONFORMANCE_CI_LANE"}
@@ -305,17 +307,18 @@ def main():
     parser.add_argument("--run", choices=[*(lane.name for lane in LANES), "fixtures", "all"])
     parser.add_argument("--index", type=int)
     parser.add_argument("--count", type=int)
+    parser.add_argument("--family", help="run only parametrized cases labeled for this parser family")
     args = parser.parse_args()
     if args.matrix:
-        if args.setup or args.run or args.index is not None or args.count is not None:
+        if args.setup or args.run or args.index is not None or args.count is not None or args.family is not None:
             parser.error("--matrix cannot be combined with execution options")
         print(json.dumps(plan()))
         return
-    if not args.setup and not args.run or not args.run and (args.index is not None or args.count is not None):
+    if not args.setup and not args.run or not args.run and (args.index is not None or args.count is not None or args.family is not None):
         parser.error("--setup or --run is required; coordinates require --run")
     python = setup() if args.setup else None
     if args.run:
-        run_lane(args.run, args.index, args.count, python=python)
+        run_lane(args.run, args.index, args.count, python=python, family=args.family)
 
 
 if __name__ == "__main__":
