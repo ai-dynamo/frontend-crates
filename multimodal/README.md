@@ -1170,7 +1170,7 @@ refused, because the model rejects that count.
   the one token that the `default` feature strategy drops. That is 576 at
   336x336, for every image size.
 
-The `mm_parity` test replays the 48 cases of
+The `mm_parity` test replays the 47 cases of
 `tests/fixtures/mm_parity/llava-1.5.json` (decode forms, sizes on both
 backends, two-image prompts, crop and size overrides, and refusals).
 

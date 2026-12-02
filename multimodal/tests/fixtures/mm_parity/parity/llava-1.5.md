@@ -2,13 +2,13 @@
 
 [All models](../PARITY.md). `report.py` writes this page from `llava-1.5.json` and `notes/llava-1.5.toml`. Do not edit it.
 
-`llava-hf/llava-1.5-7b-hf` at revision `b234b804b1`, 48 cases. Each framework runs each case from the image bytes. Its output is compared with the baseline (HF): `LlavaProcessor`, transformers 5.19.0, `torchvision` backend.
+`llava-hf/llava-1.5-7b-hf` at revision `b234b804b1`, 47 cases. Each framework runs each case from the image bytes. Its output is compared with the baseline (HF): `LlavaProcessor`, transformers 5.19.0, `torchvision` backend.
 
 | framework | same as HF | differs | cannot run |
 | --- | ---: | ---: | ---: |
-| dynamo-multimodal | 46 | 2 | 0 |
+| dynamo-multimodal | 46 | 1 | 0 |
 
-The crate gives the same result as HF in 46 of 48 cases; 2 cases are known gaps.
+The crate gives the same result as HF in 46 of 47 cases; 1 case is a known gap.
 
 ## Why each framework differs from HF
 
@@ -18,7 +18,7 @@ No framework differs from HF outside the known gaps of the crate.
 
 | cases | why |
 | --- | --- |
-| `thin_3080x1.png`, `thin_3080x1.png pil` | Dynamo refuses a resize to more than 178,956,970 pixels (336 x 1,034,880 here); transformers allocates it |
+| `thin_3080x1.png` | Dynamo refuses a resize to more than 178,956,970 pixels (336 x 1,034,880 here); transformers allocates it |
 
 <details><summary>Case by case</summary>
 
@@ -61,7 +61,6 @@ No framework differs from HF outside the known gaps of the crate.
 | aspect_201_4020x20.png pil | = |
 | tall_10x1100.png pil | = |
 | thin_640x3.png pil | = |
-| thin_3080x1.png pil | gap |
 | two images | = |
 | two images pil | = |
 | odd padding row | = |

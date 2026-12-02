@@ -38,7 +38,7 @@ FORMATS = [
     "gray_alpha_noise_84x60.png",
 ]
 # Both backends: upscales from one pixel and an odd size, a downscale, and long
-# sides stretched past 36,000 pixels, up to the one the crate refuses.
+# sides stretched past 36,000 pixels.
 SIZES = [
     "one_1x1.png",
     "rgb_3x5.png",
@@ -50,8 +50,9 @@ SIZES = [
     "aspect_201_4020x20.png",
     "tall_10x1100.png",
     "thin_640x3.png",
-    "thin_3080x1.png",
 ]
+# The crate refuses this resize before it resamples, so one backend covers it.
+OVER_LIMIT = "thin_3080x1.png"
 MULTI = ("two images", ["rgb_96x80.png", "tall_10x1100.png"])
 # Request overrides of the CLIP knobs: a 335-pixel short side that the crop pads
 # by one row, a crop that is not square, and a short side that needs no resize
@@ -67,7 +68,7 @@ KNOBS = [
 ]
 REJECTED = ["truncated_96x80.png", "garbage.bin"]
 CRATE = {
-    "thin_3080x1.png": {
+    OVER_LIMIT: {
         "known_gap": "Dynamo refuses a resize to more than 178,956,970 pixels "
         "(336 x 1,034,880 here); transformers allocates it",
         "rust_error": "LimitExceeded",
@@ -97,7 +98,7 @@ def cases(model_dir):
 
     for name in FORMATS:
         yield case(name, [name])
-    for name in SIZES:
+    for name in SIZES + [OVER_LIMIT]:
         if name not in FORMATS:
             yield case(name, [name])
     for name in SIZES:
