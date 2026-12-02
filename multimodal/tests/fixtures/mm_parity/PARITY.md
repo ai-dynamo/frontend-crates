@@ -16,6 +16,7 @@ included, and one for each known gap of the crate.
 | [Inkling-Small](parity/inkling-small.md) | 27 | 0 | features, shapes, ids, offsets | features, shapes, ids, offsets | - | - |
 | [Kimi-K2.5](parity/kimi-k2.5.md) | 64 | 0 | same | - | - | cannot run |
 | [Kimi-K3](parity/kimi-k3.md) | 66 | 9 | known gaps | same | features, n/a, accepts | cannot run |
+| [Llama-4-Scout-17B-16E-Instruct](parity/llama-4-scout.md) | 38 | 0 | same | - | - | - |
 | [llava-1.5-7b-hf](parity/llava-1.5.md) | 47 | 1 | known gaps | - | - | - |
 | [Mistral-Large-4-1T-A52B](parity/mistral-large-4.md) | 41 | 3 | known gaps | cannot run | features, rejects | cannot run |
 | [NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-BF16](parity/nemotron-3.5-super-vl.md) | 33 | 1 | features, shapes, ids, offsets, rejects | features, shapes, ids, offsets, accepts, rejects | features, shapes, ids, offsets, accepts, rejects | cannot run |

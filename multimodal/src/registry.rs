@@ -14,6 +14,7 @@ use crate::models::glm5_next::{
 use crate::models::inkling::{InklingProcessor, InklingSpec};
 use crate::models::kimi_k3::{KimiK3Processor, KimiK3Spec};
 use crate::models::kimi_k25::{KimiK25Processor, KimiK25Spec};
+use crate::models::llama4::{Llama4Processor, Llama4Spec};
 use crate::models::llava::{LlavaProcessor, LlavaSpec};
 use crate::models::muse_spark::{MuseSparkProcessor, MuseSparkSpec};
 use crate::models::nemotron_vl::{
@@ -61,6 +62,8 @@ pub enum ProcessorSpec {
     MuseSpark(MuseSparkSpec),
     /// LLaVA-1.5 images: HF `LlavaProcessor` with a CLIP image processor.
     Llava(LlavaSpec),
+    /// Llama 4 images: HF `Llama4Processor` (torchvision backend).
+    Llama4(Llama4Spec),
 }
 
 // serde's internally tagged enum buffer treats arbitrary-precision decimals
@@ -112,6 +115,7 @@ impl TryFrom<Value> for ProcessorSpec {
             Some("pixtral") => serde_json::from_value(value).map(Self::Pixtral),
             Some("muse_spark") => serde_json::from_value(value).map(Self::MuseSpark),
             Some("llava") => serde_json::from_value(value).map(Self::Llava),
+            Some("llama4") => serde_json::from_value(value).map(Self::Llama4),
             _ => Err(serde::de::Error::custom(
                 "unknown or missing processor family",
             )),
@@ -140,6 +144,7 @@ pub fn build_processor(
         ProcessorSpec::Pixtral(spec) => Ok(Box::new(PixtralProcessor::new(spec)?)),
         ProcessorSpec::MuseSpark(spec) => Ok(Box::new(MuseSparkProcessor::new(spec)?)),
         ProcessorSpec::Llava(spec) => Ok(Box::new(LlavaProcessor::new(spec)?)),
+        ProcessorSpec::Llama4(spec) => Ok(Box::new(Llama4Processor::new(spec)?)),
     }
 }
 
@@ -230,6 +235,9 @@ pub fn spec_from_hf_configs(
         Some("muse_spark") => Err(MmError::unsupported(
             "muse_spark keeps its <|image_start|> and <|image_end|> ids in tokenizer.json; use \
              spec_from_model_dir",
+        )),
+        Some("llama4") => Err(MmError::unsupported(
+            "llama4 keeps its image token ids in tokenizer.json; use spec_from_model_dir",
         )),
         Some("mistral_large4") => Err(MmError::unsupported(
             "mistral_large4: the [IMG_BREAK] and [IMG_END] ids are only in params.json; \
@@ -938,6 +946,26 @@ pub fn spec_from_model_dir(dir: &std::path::Path) -> Result<ProcessorSpec> {
             return resolve_llava(config, saved, None).map(ProcessorSpec::Llava);
         }
         return resolve_llava(config, &pre, processor.as_ref()).map(ProcessorSpec::Llava);
+    }
+    if let Some(config) = &parsed
+        && config["model_type"] == "llama4"
+    {
+        let parse = |name: &str, json: &str| {
+            serde_json::from_str::<Value>(json).map_err(|error| {
+                MmError::invalid_input_with_source(format!("invalid {name}"), error)
+            })
+        };
+        let pre = parse("preprocessor_config.json", &pre)?;
+        let tokenizer = parse("tokenizer.json", &read("tokenizer.json")?)?;
+        let processor = read_optional_json(dir, "processor_config.json")?;
+        // transformers v5 prefers the nested image processor to the flat file.
+        if let Some(saved) =
+            (processor.as_ref()).filter(|saved| saved.get("image_processor").is_some())
+        {
+            return resolve_llama4(config, saved, None, &tokenizer).map(ProcessorSpec::Llama4);
+        }
+        return resolve_llama4(config, &pre, processor.as_ref(), &tokenizer)
+            .map(ProcessorSpec::Llama4);
     }
     let mut spec = spec_from_hf_configs(&config, &pre)?;
     if let ProcessorSpec::QwenVl(qwen) = &mut spec
@@ -1847,6 +1875,147 @@ fn resolve_llava(config: &Value, pre: &Value, processor: Option<&Value>) -> Resu
     Ok(spec)
 }
 
+/// `preprocessor_config.json` knobs of `Llama4ImageProcessor` with one honored
+/// value; the others with a value are `size`, `max_patches`,
+/// `resize_to_max_canvas`, `image_mean` and `image_std`.
+const LLAMA4_PINNED: &[(&str, Predicate)] = &[
+    ("do_resize", |v| v.as_bool() == Some(true)),
+    ("do_rescale", |v| v.as_bool() == Some(true)),
+    ("do_normalize", |v| v.as_bool() == Some(true)),
+    ("do_convert_rgb", |v| {
+        v.is_null() || v.as_bool() == Some(true)
+    }),
+    ("resample", |v| v.as_i64() == Some(2)),
+    ("rescale_factor", |v| v.as_f64() == Some(1.0 / 255.0)),
+    ("data_format", |v| {
+        v.is_null() || v.as_str() == Some("channels_first")
+    }),
+    ("default_to_square", |v| v.is_null() || v.is_boolean()),
+    ("image_processor_type", |v| {
+        matches!(
+            v.as_str(),
+            Some("Llama4ImageProcessor" | "Llama4ImageProcessorFast")
+        )
+    }),
+    ("processor_class", |v| v.as_str() == Some("Llama4Processor")),
+];
+
+/// Llama 4 (`model_type: llama4`): the image token ids from `tokenizer.json`,
+/// the tile geometry from `config.json`'s `vision_config`, the knobs from
+/// `preprocessor_config.json`.
+fn resolve_llama4(
+    config: &Value,
+    pre: &Value,
+    processor: Option<&Value>,
+    tokenizer: &Value,
+) -> Result<Llama4Spec> {
+    let top = pre
+        .as_object()
+        .ok_or_else(|| MmError::invalid_input("llama4: the processor file is not an object"))?;
+    // A transformers v5 save nests the image processor in processor_config.json.
+    let (knobs, processor) = match top.get("image_processor") {
+        Some(nested) => (nested.as_object(), Some(pre)),
+        None => (Some(top), processor),
+    };
+    let knobs =
+        knobs.ok_or_else(|| MmError::invalid_input("llama4: image_processor is not an object"))?;
+    for (knob, value) in knobs {
+        let honored = match LLAMA4_PINNED.iter().find(|(name, _)| name == knob) {
+            Some((_, honored)) => honored(value),
+            None => {
+                matches!(
+                    knob.as_str(),
+                    "size" | "max_patches" | "resize_to_max_canvas" | "image_mean" | "image_std"
+                ) || value.is_null()
+            }
+        };
+        if !honored {
+            return Err(MmError::unsupported(format!(
+                "llama4: preprocessor knob {knob} = {value} cannot be honored"
+            )));
+        }
+    }
+    let id = |content: &str| {
+        (tokenizer["added_tokens"].as_array().into_iter().flatten())
+            .find(|token| token["content"] == content)
+            .and_then(|token| token["id"].as_i64())
+            .and_then(|id| i32::try_from(id).ok())
+            .ok_or_else(|| {
+                MmError::invalid_input(format!("llama4: tokenizer.json lacks {content}"))
+            })
+    };
+    let vision = &config["vision_config"];
+    let (patch, shuffle) = (
+        vision["patch_size"].as_u64(),
+        vision["pixel_shuffle_ratio"].as_f64(),
+    );
+    let size = knobs.get("size").and_then(Value::as_object);
+    let tile = (size.and_then(|size| size.get("height")))
+        .filter(|height| size.and_then(|size| size.get("width")) == Some(height))
+        .and_then(Value::as_u64);
+    let (Some(patch), Some(shuffle), Some(tile)) = (patch, shuffle, tile) else {
+        return Err(MmError::invalid_input(
+            "llama4: needs vision_config.patch_size and pixel_shuffle_ratio, and a square size",
+        ));
+    };
+    // `Llama4Processor` counts with its own patch size; the vision tower makes
+    // one count only, so a processor_config.json that disagrees is refused.
+    for (key, value) in processor.and_then(Value::as_object).into_iter().flatten() {
+        let honored = match key.as_str() {
+            "image_processor" => true,
+            "processor_class" => value == "Llama4Processor",
+            "patch_size" => value.as_u64() == Some(patch),
+            "image_token" | "fake_image_token" => value == "<|image|>",
+            "start_of_image_token" => value == "<|image_start|>",
+            "end_of_image_token" => value == "<|image_end|>",
+            "patch_token" => value == "<|patch|>",
+            "tile_x_separator_token" => value == "<|tile_x_separator|>",
+            "tile_y_separator_token" => value == "<|tile_y_separator|>",
+            "pixel_shuffle_ratio" => value.as_f64() == Some(shuffle),
+            _ => value.is_null(),
+        };
+        if !honored {
+            return Err(MmError::unsupported(format!(
+                "llama4: processor_config.json {key} = {value} cannot be honored"
+            )));
+        }
+    }
+    let downsample = (1.0 / (shuffle * shuffle)).round() as u64;
+    if patch == 0 || downsample == 0 || tile % patch != 0 {
+        return Err(MmError::invalid_input(
+            "llama4: the tile must be a whole number of patches",
+        ));
+    }
+    let spec = serde_json::from_value(json!({
+        "image_start_id": id("<|image_start|>")?,
+        "image_end_id": id("<|image_end|>")?,
+        "image_id": id("<|image|>")?,
+        "patch_id": id("<|patch|>")?,
+        "tile_x_separator_id": id("<|tile_x_separator|>")?,
+        "tile_y_separator_id": id("<|tile_y_separator|>")?,
+        "tile_size": tile,
+        "max_patches": knobs.get("max_patches").unwrap_or(&json!(16)),
+        "resize_to_max_canvas": knobs.get("resize_to_max_canvas").unwrap_or(&json!(false)),
+        "tokens_per_tile": (tile / patch).pow(2) / downsample,
+        // Llama4ImageProcessor's defaults.
+        "image_mean": knobs.get("image_mean").unwrap_or(&json!([0.5, 0.5, 0.5])),
+        "image_std": knobs.get("image_std").unwrap_or(&json!([0.5, 0.5, 0.5])),
+    }))
+    .map_err(|error| {
+        MmError::invalid_input_with_source(
+            "llama4: preprocessor_config.json lacks a valid field",
+            error,
+        )
+    })?;
+    if config["image_token_index"].as_i64() != Some(i64::from(id("<|patch|>")?)) {
+        return Err(MmError::invalid_input(
+            "llama4: config.json image_token_index must be the <|patch|> id",
+        ));
+    }
+    Llama4Processor::new(Llama4Spec::clone(&spec))?;
+    Ok(spec)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2710,5 +2879,63 @@ mod tests {
                 ..
             }))
         ));
+    }
+
+    #[test]
+    fn llama4_resolves_from_a_model_dir_with_its_tokenizer() {
+        // Trimmed from meta-llama/Llama-4-Scout-17B-16E-Instruct.
+        let config = r#"{"model_type": "llama4", "image_token_index": 200092,
+            "vision_config": {"patch_size": 14, "pixel_shuffle_ratio": 0.5}}"#;
+        let pre = r#"{"do_convert_rgb": true, "do_normalize": true, "do_rescale": true,
+            "do_resize": true, "image_mean": [0.5, 0.5, 0.5],
+            "image_processor_type": "Llama4ImageProcessorFast", "image_std": [0.5, 0.5, 0.5],
+            "max_patches": 16, "processor_class": "Llama4Processor", "resample": 2,
+            "rescale_factor": 0.00392156862745098, "resize_to_max_canvas": false,
+            "size": {"height": 336, "width": 336}}"#;
+        let tokenizer = r#"{"added_tokens": [{"id": 200080, "content": "<|image_start|>"}, {"id": 200081, "content": "<|image_end|>"}, {"id": 200084, "content": "<|tile_x_separator|>"}, {"id": 200085, "content": "<|tile_y_separator|>"}, {"id": 200090, "content": "<|image|>"}, {"id": 200092, "content": "<|patch|>"}]}"#;
+        assert!(matches!(
+            spec_from_hf_configs(config, pre),
+            Err(MmError::Unsupported { .. })
+        ));
+        let dir = std::env::temp_dir().join(format!("mm-registry-llama4-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("config.json"), config).unwrap();
+        std::fs::write(dir.join("tokenizer.json"), tokenizer).unwrap();
+        let resolve = |pre: &str| {
+            std::fs::write(dir.join("preprocessor_config.json"), pre).unwrap();
+            spec_from_model_dir(&dir)
+        };
+        let shipped = resolve(pre);
+        let bilinear = resolve(&pre.replace(r#""resample": 2"#, r#""resample": 3"#));
+        std::fs::write(
+            dir.join("processor_config.json"),
+            r#"{"fake_image_token": "<|image|>", "image_token": "<|image|>", "patch_size": 28,
+                "processor_class": "Llama4Processor"}"#,
+        )
+        .unwrap();
+        let disagrees = resolve(pre);
+        std::fs::remove_file(dir.join("preprocessor_config.json")).unwrap();
+        std::fs::write(
+            dir.join("processor_config.json"),
+            format!(r#"{{"image_processor": {pre}, "patch_size": 14, "processor_class": "Llama4Processor"}}"#),
+        )
+        .unwrap();
+        let saved = spec_from_model_dir(&dir);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(matches!(disagrees, Err(MmError::Unsupported { .. })));
+        assert!(matches!(&saved, Ok(ProcessorSpec::Llama4(spec)) if spec.tokens_per_tile == 144));
+        let Ok(ProcessorSpec::Llama4(spec)) = shipped else {
+            panic!("expected a Llama 4 spec");
+        };
+        assert_eq!(
+            (
+                spec.patch_id,
+                spec.image_id,
+                spec.tokens_per_tile,
+                spec.max_patches
+            ),
+            (200092, 200090, 144, 16)
+        );
+        assert!(matches!(bilinear, Err(MmError::Unsupported { .. })));
     }
 }
