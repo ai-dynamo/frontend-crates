@@ -18,6 +18,7 @@ included, and one for each known gap of the crate.
 | [llava-1.5-7b-hf](parity/llava-1.5.md) | 48 | 3 | known gaps | - | - | - |
 | [Mistral-Large-4-1T-A52B](parity/mistral-large-4.md) | 41 | 4 | known gaps | cannot run | features, rejects | cannot run |
 | [NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-BF16](parity/nemotron-3.5-super-vl.md) | 33 | 2 | features, shapes, ids, offsets, rejects, known gaps | features, shapes, ids, offsets, accepts, rejects | features, shapes, ids, offsets, accepts, rejects | cannot run |
+| [Phi-3.5-vision-instruct](parity/phi-3.5-vision.md) | 34 | 1 | known gaps | - | - | - |
 | [Qwen2-VL-2B-Instruct](parity/qwen2-vl.md) | 5 | 0 | same | same | same | omits mrope, features |
 
 A framework cell lists the fields where the framework differs from HF. The model
