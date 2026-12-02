@@ -20,10 +20,6 @@ TARGET = "hf"
 FIELDS = ("offsets", "grid_thws", "feature_shapes", "feature_sha256", "mrope_sha256", "mrope_delta")
 ID_MAP = {}
 CRATE = {
-    "gray16_40x30.png": {
-        "rust_error": "InvalidInput",
-        "known_gap": "Dynamo rejects 16-bit samples, which PIL's convert('RGB') clips",
-    },
     "truncated_96x80.png": {"rust_error": "InvalidInput"},
     "odd side limit": {"rust_error": "InvalidInput"},
 }

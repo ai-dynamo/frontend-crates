@@ -6,10 +6,10 @@
 
 | framework | same as HF | differs | cannot run |
 | --- | ---: | ---: | ---: |
-| dynamo-multimodal | 63 | 1 | 0 |
+| dynamo-multimodal | 64 | 0 | 0 |
 | llm-multimodal | 0 | 0 | 64 |
 
-The crate gives the same result as HF in 63 of 64 cases; 1 case is a known gap.
+The crate gives the same result as HF in 64 of 64 cases.
 
 ## Why each framework differs from HF
 
@@ -25,12 +25,6 @@ framework accepts an input that HF refuses. `n/a`: the framework cannot run the
 case. Cases: the cases with the difference, of those where it can occur (the
 framework runs the case, and HF or the framework gives a value for the field).
 
-## Known gaps of the crate
-
-| cases | why |
-| --- | --- |
-| `gray16_40x30.png` | Dynamo rejects 16-bit samples, which PIL's convert('RGB') clips |
-
 <details><summary>Case by case</summary>
 
 | case | dynamo-multimodal |
@@ -38,7 +32,7 @@ framework runs the case, and HF or the framework gives a value for the field).
 | rgb_96x80.png | = |
 | rgba_80x60.png | = |
 | palette_transparency_70x50.png | = |
-| gray16_40x30.png | gap |
+| gray16_40x30.png | = |
 | lossless_alpha_60x40.webp | = |
 | tiny_10x10.png | = |
 | aspect_201_4020x20.png | = |
@@ -111,6 +105,6 @@ A cell lists the differences that are not in its column's note. A blank cell has
 | --- | --- | --- | --- | --- |
 | HF | 5.19.0 | transformers 5.19.0, torch 2.14.1+cu130, torchvision 0.29.1+cu130, pillow 12.3.0, numpy 2.3.5 | KimiK25Processor(medias=[image bytes], text) with media_proc_cfg overrides, each <|media_pad|> expanded to media_tokens_calculator | - |
 | llm-multimodal | 1.15.0 | llm-multimodal 1.15.0, harness_sha256 b5ae4f91ba1c36009d85235f9cddd2d8f02eee00bd1a4be91c68675966925286 | llm-multimodal ModelRegistry (setup failed) | mrope_sha256, mrope_delta |
-| dynamo-multimodal | 0.2.25 | - | tests/mm_parity.rs through the public API | - |
+| dynamo-multimodal | 0.2.27 | - | tests/mm_parity.rs through the public API | - |
 
 </details>
