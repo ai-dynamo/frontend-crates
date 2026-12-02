@@ -475,6 +475,7 @@ Each item reproduces a specific Python behavior, most of them **bit-exactly**:
 | `models::llava::LlavaProcessor::process_item` / `layout` | HF `LlavaProcessor` with `CLIPImageProcessor` / `CLIPImageProcessorPil` (transformers v5.19.0), on the CPU → `pixel_values`, expanded ids | **bitwise**, one `[1, 3, H, W]` crop per image (§12) |
 | `models::llama4::Llama4Processor::process_item` / `layout` | HF `Llama4Processor` with `Llama4ImageProcessor` (transformers v5.19.0, torch 2.14.1) → bfloat16 `pixel_values`, expanded ids | **bitwise**, one `[tiles, 3, 336, 336]` item per image (§12) |
 | `models::phi3v::Phi3VProcessor::process_item` / `layout` | the remote-code `Phi3VProcessor` of Phi-3-Vision and Phi-3.5-Vision (transformers v5.19.0, torch 2.14.1) → `pixel_values`, `image_sizes`, expanded ids | **bitwise** against torch's AVX2 and AVX-512 CPU dispatch (§14) |
+| `models::llava_next::LlavaNextProcessor::process_item` / `num_media_tokens` | HF `LlavaNextProcessor` with `LlavaNextImageProcessor` / `LlavaNextImageProcessorPil` (transformers v5.19.0), on the CPU → `pixel_values`, `image_sizes`, expanded ids; `_get_num_multimodal_tokens` | **bitwise**, one `[1 + tiles, 3, H, W]` stack per image; counts from width and height alone (§15) |
 
 For workers that transpose EXIF, pair `dimensions_exif_transposed` for token
 accounting with `decode_rgb_exif_transposed` for pixels. Raw APIs remain
@@ -1328,8 +1329,8 @@ The `mm_parity` test replays the 47 cases of
 `tests/fixtures/mm_parity/llava-1.5.json` (decode forms, sizes on both
 backends, two-image prompts, crop and size overrides, and refusals).
 
-Not implemented: `LlavaImageProcessor` (pad to a square first), other
-vision towers, and LLaVA-NeXT's tiles.
+Not implemented: `LlavaImageProcessor` (pad to a square first) and other
+vision towers. LLaVA-NeXT's tiles are in §15.
 
 ## 13. Llama 4 images
 
@@ -1392,7 +1393,45 @@ Not implemented: a tag that repeats or comes out of order (`<|image_2|>`
 before `<|image_1|>`). The remote code accepts it, but a crate layout takes
 each item once, in prompt order, so it is `InvalidInput`.
 
-## 15. Roadmap
+## 15. LLaVA-NeXT images
+
+`models::llava_next::LlavaNextProcessor` (`ProcessorSpec::LlavaNext`, JSON
+`"family": "llava_next"`) mirrors transformers' `LlavaNextProcessor` with
+`LlavaNextImageProcessor` or `LlavaNextImageProcessorPil` (v5.19.0) on the
+CPU. `spec_from_hf_configs` and `spec_from_model_dir` resolve `model_type:
+llava_next` as they resolve `llava` (§12), and also read
+`image_grid_pinpoints`. The model cuts its features into tiles with the
+pinpoints of `config.json` and the tile of `vision_config.image_size`, so
+a checkpoint whose processor tiles otherwise is refused.
+
+- **Decode.** As in §12: `decode_rgb_exif_transposed` applies the EXIF
+  orientation, like transformers' `load_image`.
+- **Pixels.** `select_best_resolution` picks the pinpoint that keeps the
+  most pixels of the image, then wastes the fewest. The image resizes into
+  it with its aspect ratio kept, is centered in zeros (an odd pixel of
+  padding goes after the image), and is cut into row-major tiles. The whole
+  image, squashed to one tile, comes first. `models::clip::ClipPipeline`
+  normalizes each tile, so `pixel_values` is `[1 + tiles, 3, 336, 336]`
+  per image. `image_sizes` is the decoded `[height, width]`. HF pads a
+  batch with zero tiles; the model drops them.
+- **Prompt.** Each `<image>` expands to one copy of itself per feature:
+  the base tile (576 at 336x336 with the `default` strategy), the tile grid
+  without the rows or columns that hold only padding, and one newline per
+  grid row. The count needs only the width and height, so
+  `num_media_tokens` gives it from `MediaMetadata`: 2,340 for an 800x600
+  image. On 4,900 sizes from 1 to 32,768 pixels a side, it equals HF's
+  `_get_num_multimodal_tokens` (transformers 5.19.0).
+
+The `mm_parity` test replays the 50 cases of
+`tests/fixtures/mm_parity/llava-v1.6-mistral-7b.json` (decode forms, sizes
+that pick each pinpoint on both backends, two-image prompts, and refusals).
+`llava-hf/llava-v1.6-vicuna-7b-hf` resolves to the same spec, and
+`llava-hf/llava-v1.6-34b-hf` to the same spec with `image_token_id` 64000.
+
+Not implemented: a request override of the size or the pinpoints, which
+changes HF's tiles but not its count, and vision towers other than CLIP.
+
+## 16. Roadmap
 
 The crate implements and golden-tests the image pipeline end to end
 for `models::qwen_vl`, `models::glm5_next` and `models::pixtral`. For video
@@ -1426,8 +1465,9 @@ What remains:
    Mistral Large 4 has image preprocessing (§9), Inkling has image
    preprocessing (§11), Qwen3-Omni has image preprocessing through
    `models::qwen_vl` (§2), LLaVA-1.5 has image preprocessing (§12), Llama 4
-   has image preprocessing (§13), and Phi-3-Vision and Phi-3.5-Vision have
-   image preprocessing (§14).
+   has image preprocessing (§13), Phi-3-Vision and Phi-3.5-Vision have image
+   preprocessing (§14), and LLaVA-NeXT has image preprocessing and
+   metadata-only image counts (§15).
 
 ### Video and audio: planned layout
 

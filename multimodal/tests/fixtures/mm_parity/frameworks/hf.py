@@ -64,6 +64,8 @@ def process(processor, case, text, data):
 def record(processor, config, out):
     ids = out["input_ids"][0].tolist()
     pixel_values = out["pixel_values"].float().numpy()
+    if pixel_values.ndim == 5:
+        return tiled_batch(processor, ids, pixel_values, out["image_sizes"].tolist())
     if "image_sizes" in out:
         return padded_batch(processor, ids, pixel_values, out["image_sizes"].tolist())
     if "image_grid_thw" not in out:
@@ -96,6 +98,33 @@ def per_image(processor, ids, pixel_values):
     return {
         "input_ids": ids,
         "offsets": offsets,
+        "feature_shapes": [list(feature.shape) for feature in features],
+        "feature_sha256": [sha256(feature, "<f4") for feature in features],
+        "mrope_sha256": None,
+        "mrope_delta": None,
+    }
+
+
+def tiled_batch(processor, ids, pixel_values, sizes):
+    """A batch `[N, tiles, 3, H, W]` that `do_pad` pads with zero tiles
+    (LLaVA-NeXT): each image is its first tiles, as many as
+    `LlavaNextModel.get_image_features` keeps, and one run of image tokens."""
+    from transformers.models.llava_next.modeling_llava_next import image_size_to_num_patches
+
+    image_processor = processor.image_processor
+    tiles = [
+        image_size_to_num_patches(
+            size, image_processor.image_grid_pinpoints, image_processor.crop_size["height"]
+        )
+        for size in sizes
+    ]
+    features = [pixel_values[i, :n] for i, n in enumerate(tiles)]
+    offsets = spans(ids, processor.image_token_id)
+    assert len(offsets) == len(features), (offsets, pixel_values.shape)
+    return {
+        "input_ids": ids,
+        "offsets": offsets,
+        "image_sizes": sizes,
         "feature_shapes": [list(feature.shape) for feature in features],
         "feature_sha256": [sha256(feature, "<f4") for feature in features],
         "mrope_sha256": None,
