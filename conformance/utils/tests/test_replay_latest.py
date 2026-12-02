@@ -6,6 +6,7 @@ import hashlib
 import json
 from pathlib import Path
 import shutil
+import tomllib
 
 import pytest
 
@@ -36,6 +37,13 @@ def _execution(implementation="dynamo_v1"):
 
 def _compare(job, document, recorded, raw, implementation="dynamo_v1"):
     return replay_latest.compare_results(job, document, recorded, implementation, "11.0.13", raw)
+
+
+def test_latest_replay_lockfile_pins_the_checked_release():
+    lock = tomllib.loads(replay_latest.LATEST_V1_LOCKFILE.read_text())
+    package = next(row for row in lock["package"] if row["name"] == "dynamo-parsers")
+    assert replay_latest.PINNED_LATEST_V1 == "11.0.13"
+    assert package["version"] == replay_latest.PINNED_LATEST_V1
 
 
 def test_batch_and_jail_replay_accept_their_own_final_fields():

@@ -25,6 +25,8 @@ from viewer_codec import typed_equal
 
 
 ROOT = Path(__file__).resolve().parents[3]
+PINNED_LATEST_V1 = "11.0.13"
+LATEST_V1_LOCKFILE = Path(__file__).with_name("replay-latest.lock")
 
 
 def latest_records(root, family, implementation, *, catalog=None):
@@ -121,6 +123,8 @@ def replay(root, work):
     if len(versions) != 1:
         raise ValueError("Latest v1 modes must select one published release")
     version = versions.pop()
+    if version != PINNED_LATEST_V1:
+        raise ValueError(f"Latest v1 release {version} differs from the pinned replay {PINNED_LATEST_V1}")
     inventory = yaml.safe_load((root / "conformance/dynamo-capture-inventory.yaml").read_bytes())
     target = [row for row in inventory["targets"]
               if row["implementation"] == "dynamo_v1" and row["version"] == version]
@@ -132,7 +136,7 @@ def replay(root, work):
         outputs = batch.capture_jobs(
             version, jobs, work / implementation, work / "producers" / implementation,
             work / "target", jail_buffer=jail,
-            lockfile=work / "producers/dynamo_v1" / jobs[0].stem / "Cargo.lock" if jail else None,
+            lockfile=work / "producers/dynamo_v1" / jobs[0].stem / "Cargo.lock" if jail else LATEST_V1_LOCKFILE,
         )
         for job_path, output in zip(jobs, outputs, strict=True):
             job_bytes = job_path.read_bytes()
