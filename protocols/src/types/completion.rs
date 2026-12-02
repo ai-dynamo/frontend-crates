@@ -417,7 +417,6 @@ mod tests {
         assert_eq!(back.choices[0].prompt_token_ids, Some(vec![1, 2]));
     }
 
-    /// A payload written before these fields existed still deserializes.
     #[test]
     fn completion_choice_accepts_payload_without_token_ids() {
         use crate::types::Choice;
