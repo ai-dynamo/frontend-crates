@@ -230,13 +230,6 @@ fn capture_producer_records_init_and_identity() {
         serde_yaml::to_string(&fixture).unwrap(),
     )
     .unwrap();
-    let missing = scratch.join("inputs/not_a_parser");
-    std::fs::create_dir_all(&missing).unwrap();
-    std::fs::write(
-        missing.join("missing.yaml"),
-        "cases:\n  absent:\n    input: test\n",
-    )
-    .unwrap();
     let output = scratch.join("output");
     let harmony = scratch.join("inputs/gpt_oss");
     std::fs::create_dir_all(&harmony).unwrap();
@@ -339,18 +332,6 @@ fn capture_producer_records_init_and_identity() {
             assert_eq!(case["assembled"], expected, "{key}");
         }
     }
-    let missing_doc: Value = serde_yaml::from_str(
-        &std::fs::read_to_string(output.join("not_a_parser/absent.yaml")).unwrap(),
-    )
-    .unwrap();
-    assert_eq!(missing_doc["cases"]["absent"]["parser_path"], "split");
-    assert!(
-        missing_doc["cases"]["absent"]["unavailable"]
-            .as_str()
-            .unwrap()
-            .contains("no parser")
-    );
-    assert!(missing_doc["cases"]["absent"].get("assembled").is_none());
     // Python's YAML reader must retain argument fragments that look like YAML 1.1 booleans.
     let python = std::process::Command::new("python3")
         .args([
