@@ -511,9 +511,10 @@ fn nesting_limits_hold_on_a_small_stack() {
 
 // --- allocation bound -----------------------------------------------------------
 
-/// Every decoder may request at most this many bytes per byte of frame, plus
-/// [`ALLOCATION_SLACK`], however the frame is nested and wherever it is cut.
-const ALLOCATION_PER_BYTE: usize = 512;
+/// Every full decoder may request at most this many bytes per byte of frame,
+/// plus [`ALLOCATION_SLACK`], however the frame is nested and wherever it is
+/// cut. `peek` is held to the same and, separately, to a constant.
+const ALLOCATION_PER_BYTE: usize = 192;
 const ALLOCATION_SLACK: usize = 4096;
 
 type Decoder = (&'static str, fn(&[u8]) -> bool);
@@ -530,8 +531,14 @@ const DECODERS: [Decoder; 6] = [
 /// Asserts the bound for every decoder and returns the largest number of
 /// bytes any of them requested.
 fn assert_allocation_bounded(frame: &[u8], what: &str) -> usize {
+    allocation_bounded(frame, what).0
+}
+
+/// Asserts the bound for every decoder and returns the most bytes any of them
+/// requested in total and held at once.
+fn allocation_bounded(frame: &[u8], what: &str) -> (usize, usize) {
     let limit = ALLOCATION_PER_BYTE * frame.len() + ALLOCATION_SLACK;
-    let mut worst = 0;
+    let mut worst = (0, 0);
     for (name, decoder) in DECODERS {
         let (_, usage) = measure(|| decoder(frame));
         assert!(
@@ -541,7 +548,7 @@ fn assert_allocation_bounded(frame: &[u8], what: &str) -> usize {
             usage.peak,
             frame.len()
         );
-        worst = worst.max(usage.requested);
+        worst = (worst.0.max(usage.requested), worst.1.max(usage.peak));
     }
     worst
 }
@@ -559,7 +566,7 @@ fn nested_claims(key: &str, header: &[u8], levels: usize) -> Vec<u8> {
 #[test]
 fn nested_length_prefixes_do_not_multiply_allocation() {
     // Each level claims four billion elements and supplies one: the next level.
-    // Reserving per level against the same unread bytes used to cost 160 MB here.
+    // Reserving per level against the same unread bytes once cost 160 MB here.
     let mut frame = nested_claims("seed", &[0xdd, 0xff, 0xff, 0xff, 0xff], 947);
     frame.push(0x91);
     assert_eq!(frame.len(), 4742);
@@ -571,7 +578,7 @@ fn nested_length_prefixes_do_not_multiply_allocation() {
         usage.requested,
         usage.peak
     );
-    assert!(usage.requested < 128 * 1024, "{}", usage.requested);
+    assert_eq!(usage.requested, 0);
 
     for (name, header) in [
         ("array32", &[0xdd, 0xff, 0xff, 0xff, 0xff][..]),
@@ -610,6 +617,32 @@ fn allocation_is_bounded_by_frame_length() {
     maps.push(0xc0);
     assert!(Observation::decode(&maps).is_ok());
     assert_allocation_bounded(&maps, "deepest well-formed maps");
+    // The same with the shortest possible entries, in every pairing of key and value.
+    let mut dense = Vec::new();
+    for (name, level) in [
+        ("maps keyed by an integer", &[0x81, 0x01][..]),
+        ("maps keyed by nil", &[0x81, 0xc0]),
+        ("arrays holding a map", &[0x91, 0x81, 0x01]),
+        ("maps holding two entries", &[0x82, 0x01, 0x01, 0x02]),
+        (
+            "maps holding three entries",
+            &[0x83, 0x01, 0x01, 0x02, 0x02, 0x03],
+        ),
+        ("maps holding four entries", &[0x84, 1, 1, 2, 2, 3, 3, 4]),
+        (
+            "maps holding two entries with array keys",
+            &[0x82, 0x90, 0x01, 0x91, 0x01],
+        ),
+        ("arrays of two", &[0x92, 0x01]),
+    ] {
+        let mut frame = request_with("x", &[]);
+        for _ in 0..(deepest - 1) / 2 {
+            frame.extend_from_slice(level);
+        }
+        frame.push(0xc0);
+        assert!(Observation::decode(&frame).is_ok(), "{name}");
+        dense.push((name, frame));
+    }
 
     // The densest values: one byte per element, where a decoded element is largest
     // relative to its encoding.
@@ -632,8 +665,123 @@ fn allocation_is_bounded_by_frame_length() {
     assert_allocation_bounded(&request(false, 16, 16), "observation");
     assert_allocation_bounded(&request(true, 16, 16), "legacy observation");
 
-    // A sweep of random nestings, each also cut at a random point. Pieces are container
-    // headers with honest and inflated counts, scalars, and marker fields.
+    // Shapes that cost the most per byte, with what each one costs.
+    let mut complex = Vec::new();
+    put_array(&mut complex, false, "<c8", &[1], &[0u8; 8]);
+    // A marker followed by thousands of entries the reference never looks at.
+    let mut extras = request_with("x", &[0xde, 0x40, 0x04]);
+    put_bin(&mut extras, b"__ndarray__");
+    extras.push(0xc3);
+    put_bin(&mut extras, b"data");
+    put_bin(&mut extras, &[0u8; 4]);
+    put_bin(&mut extras, b"dtype");
+    put_str(&mut extras, "<f4");
+    put_bin(&mut extras, b"shape");
+    extras.extend_from_slice(&[0x91, 0x01]);
+    for index in 0..16_384u16 {
+        extras.push(0xcd);
+        extras.extend_from_slice(&index.to_be_bytes());
+        extras.extend_from_slice(&complex);
+    }
+    assert!(Observation::decode(&extras).is_ok());
+    // The same marker under enough maps that it is decoded before it is classified.
+    let mut buried = request_with("x", &[]);
+    for _ in 0..8 {
+        buried.extend_from_slice(&[0x81, 0xa1, b'k']);
+    }
+    buried.extend_from_slice(&extras[3..]);
+    assert!(Observation::decode(&buried).is_ok());
+    // Thousands of rejected markers, each under its own key and under one key.
+    let mut rejected = request_with("x", &[0xde, 0x40, 0x00]);
+    let mut overwritten = request_with("x", &[0xde, 0x40, 0x00]);
+    for index in 0..16_384u16 {
+        rejected.push(0xcd);
+        rejected.extend_from_slice(&index.to_be_bytes());
+        rejected.extend_from_slice(&complex);
+        overwritten.push(0x01);
+        overwritten.extend_from_slice(&complex);
+    }
+    assert!(Observation::decode(&rejected).is_err());
+    // Array keys: distinct, all equal, and equal in two encodings.
+    let mut distinct = request_with("x", &[0xdf, 0x00, 0x00, 0x40, 0x00]);
+    let mut equal = request_with("x", &[0xdf, 0x00, 0x00, 0x40, 0x00]);
+    let mut long_keys = request_with("x", &[0xde, 0x01, 0x00]);
+    for index in 0..16_384u16 {
+        distinct.extend_from_slice(&[0x91, 0xcd]);
+        distinct.extend_from_slice(&index.to_be_bytes());
+        distinct.push(0xc0);
+        equal.extend_from_slice(if index % 2 == 0 {
+            &[0x91, 0x01, 0xc0][..]
+        } else {
+            &[0xdc, 0x00, 0x01, 0xcc, 0x01, 0xc0]
+        });
+    }
+    for _ in 0..256 {
+        long_keys.extend_from_slice(&[0xdc, 0x04, 0x00]);
+        long_keys.resize(long_keys.len() + 1024, 0x01);
+        long_keys.push(0xc0);
+    }
+    assert!(Observation::decode(&distinct).is_ok());
+    assert!(Observation::decode(&equal).is_ok());
+    assert!(Observation::decode(&long_keys).is_ok());
+    // Wide arrays of the smallest maps.
+    let mut one_entry = request_with("x", &[0xdd, 0x00, 0x00, 0x40, 0x00]);
+    let mut two_entries = request_with("x", &[0xdd, 0x00, 0x00, 0x40, 0x00]);
+    for _ in 0..16_384 {
+        one_entry.extend_from_slice(&[0x81, 0x01, 0x01]);
+        two_entries.extend_from_slice(&[0x82, 0x01, 0x01, 0x02, 0x02]);
+    }
+    assert!(Observation::decode(&two_entries).is_ok());
+    for (name, frame) in [
+        ("array of one-entry maps", &one_entry),
+        ("array of two-entry maps", &two_entries),
+        ("array of one-byte integers", &wide),
+        ("map of distinct integer keys", &entries),
+        ("map of one repeated integer key", &duplicates),
+        ("marker with 16,384 extra entries", &extras),
+        ("the same marker under eight maps", &buried),
+        ("map of 16,384 rejected markers", &rejected),
+        ("map of 16,384 rejected markers under one key", &overwritten),
+        ("map of distinct array keys", &distinct),
+        ("map of equal array keys in two encodings", &equal),
+        ("map of 256 equal 1 KiB array keys", &long_keys),
+        ("deepest well-formed arrays", &arrays),
+        ("deepest well-formed maps", &maps),
+        (dense[0].0, &dense[0].1),
+        (dense[1].0, &dense[1].1),
+        (dense[2].0, &dense[2].1),
+        (dense[3].0, &dense[3].1),
+        (dense[4].0, &dense[4].1),
+        (dense[5].0, &dense[5].1),
+        (dense[6].0, &dense[6].1),
+        (dense[7].0, &dense[7].1),
+    ] {
+        let (requested, peak) = allocation_bounded(frame, name);
+        println!(
+            "decode allocation: {name}: {} byte frame, {:.1} bytes requested per byte, {:.1} held at once",
+            frame.len(),
+            requested as f64 / frame.len() as f64,
+            peak as f64 / frame.len() as f64
+        );
+    }
+
+    // A sweep of random nestings, each also cut at a random point.
+    let mut worst = (0usize, 0usize);
+    sweep(|frame, round| {
+        let requested = assert_allocation_bounded(frame, &format!("round {round}"));
+        if !frame.is_empty() && requested * worst.1.max(1) > worst.0 * frame.len() {
+            worst = (requested, frame.len());
+        }
+    });
+    println!(
+        "sweep: the most requested per byte was {} bytes for a {} byte frame",
+        worst.0, worst.1
+    );
+}
+
+/// Calls `visit` with 8,000 frames: random nestings of container headers with honest
+/// and inflated counts, scalars and marker fields, each whole and cut at a random point.
+fn sweep(mut visit: impl FnMut(&[u8], usize)) {
     let pieces: [&[u8]; 28] = [
         &[0x91],
         &[0x92],
@@ -671,7 +819,6 @@ fn allocation_is_bounded_by_frame_length() {
         state ^= state << 17;
         (state % bound as u64) as usize
     };
-    let mut worst = (0usize, 0usize);
     for round in 0..4000 {
         let mut frame = match next(4) {
             0 => Vec::new(),
@@ -686,16 +833,357 @@ fn allocation_is_bounded_by_frame_length() {
                 frame.extend_from_slice(piece);
             }
         }
-        for cut in [frame.len(), next(frame.len() + 1)] {
-            let requested = assert_allocation_bounded(&frame[..cut], &format!("round {round}"));
-            if cut > 0 && requested * worst.1.max(1) > worst.0 * cut {
-                worst = (requested, cut);
-            }
+        let cut = next(frame.len() + 1);
+        visit(&frame, round);
+        visit(&frame[..cut], round);
+    }
+}
+
+// --- peek allocation ------------------------------------------------------------
+
+/// The most `peek` may request from the allocator for any frame at all.
+const PEEK_ALLOCATION: usize = 8 * 1024;
+
+/// Runs `peek` and asserts its constant bound; returns the bytes requested.
+fn peek_allocation(frame: &[u8], what: &str) -> usize {
+    let (_, usage) = measure(|| RequestEnvelope::peek(frame).is_ok());
+    assert!(
+        usage.requested <= PEEK_ALLOCATION,
+        "{what}: peek requested {} bytes for a {} byte frame; the bound is {PEEK_ALLOCATION}",
+        usage.requested,
+        frame.len()
+    );
+    usage.requested
+}
+
+/// `{key: [1, 1, 1, ...]}` with `elements` one-byte integers.
+fn wide_array(key: &str, elements: u32) -> Vec<u8> {
+    let mut frame = request_with(key, &[0xdd]);
+    frame.extend_from_slice(&elements.to_be_bytes());
+    frame.resize(frame.len() + elements as usize, 0x01);
+    frame
+}
+
+/// `{key: {0: nil, 1: nil, ...}}` with `entries` entries.
+fn wide_map(key: &str, entries: u32) -> Vec<u8> {
+    let mut frame = request_with(key, &[0xdf]);
+    frame.extend_from_slice(&entries.to_be_bytes());
+    for index in 0..entries {
+        frame.push(0xce);
+        frame.extend_from_slice(&index.to_be_bytes());
+        frame.push(0xc0);
+    }
+    frame
+}
+
+#[test]
+fn peek_allocation_does_not_depend_on_the_frame() {
+    let mut report = Vec::new();
+    let mut note = |what: String, frame: &[u8]| {
+        let requested = peek_allocation(frame, &what);
+        report.push(format!(
+            "{what}: {} byte frame, {requested} bytes",
+            frame.len()
+        ));
+    };
+
+    // The nested truncated frame: every level claims four billion elements.
+    let mut claims = nested_claims("seed", &[0xdd, 0xff, 0xff, 0xff, 0xff], 947);
+    claims.push(0x91);
+    assert_eq!(
+        RequestEnvelope::peek(&claims),
+        Err(Error::Truncated { offset: 4742 })
+    );
+    note("nested truncated seed".to_owned(), &claims);
+
+    // Routing fields holding megabytes of one-byte elements, whole and cut short.
+    for key in ["seed", "session_id", "sampling_params", "endpoint"] {
+        let array = wide_array(key, 4 * 1024 * 1024);
+        note(format!("{key} = 4 MiB array"), &array);
+        note(
+            format!("{key} = 4 MiB array, truncated"),
+            &array[..array.len() / 2],
+        );
+        let map = wide_map(key, 700_000);
+        note(format!("{key} = 4 MiB map"), &map);
+        note(
+            format!("{key} = 4 MiB map, truncated"),
+            &map[..map.len() / 2],
+        );
+    }
+    // What those mean is unchanged: a list is no seed, a non-empty list is a session.
+    assert!(matches!(
+        RequestEnvelope::peek(&wide_array("seed", 1 << 20)),
+        Err(Error::InvalidField { field: "seed", .. })
+    ));
+    assert_eq!(
+        RequestEnvelope::peek(&wide_array("session_id", 1 << 20))
+            .unwrap()
+            .session_id,
+        Some(SessionId::Unrepresentable)
+    );
+    assert!(matches!(
+        RequestEnvelope::peek(&wide_array("sampling_params", 1 << 20)),
+        Err(Error::InvalidField {
+            field: "sampling_params",
+            ..
+        })
+    ));
+    assert_eq!(
+        RequestEnvelope::peek(&wide_map("sampling_params", 1 << 16)).map(|e| e.sampling_params),
+        Ok(Some(Default::default()))
+    );
+
+    // The largest results `peek` can return: a seed of Python's longest integer, and
+    // the longest session ids it renders.
+    let mut digits = vec![0xda, 0x10, 0xcd];
+    digits.extend_from_slice(&[b'-'; 1]);
+    digits.resize(3 + 4301, b'9');
+    let long_seed = request_with("seed", &digits);
+    let Ok(RequestEnvelope {
+        seed: Some(Seed::Big(seed)),
+        ..
+    }) = RequestEnvelope::peek(&long_seed)
+    else {
+        panic!("long seed");
+    };
+    assert_eq!(seed.len(), 4301);
+    note("seed of 4300 digits".to_owned(), &long_seed);
+    let mut padded = vec![0xdb, 0x00, 0x40, 0x00, 0x00];
+    padded.resize(5 + 4 * 1024 * 1024, b' ');
+    padded.extend_from_slice(b"7");
+    padded[1..5].copy_from_slice(&(4 * 1024 * 1024 + 1u32).to_be_bytes());
+    let padded = request_with("seed", &padded);
+    assert_eq!(
+        RequestEnvelope::peek(&padded).unwrap().seed,
+        Some(Seed::Int(7))
+    );
+    note("seed padded with 4 MiB of spaces".to_owned(), &padded);
+    let mut binary = vec![0xc5, 0x01, 0x00];
+    binary.resize(3 + 256, 0xff);
+    let binary = request_with("session_id", &binary);
+    assert!(matches!(
+        RequestEnvelope::peek(&binary).unwrap().session_id,
+        Some(SessionId::Text(text)) if text.len() == 4 * 256 + 3
+    ));
+    note("session_id of 256 bytes".to_owned(), &binary);
+    let mut long_binary = vec![0xc6, 0x00, 0x40, 0x00, 0x00];
+    long_binary.resize(5 + 4 * 1024 * 1024, 0xff);
+    let long_binary = request_with("session_id", &long_binary);
+    assert_eq!(
+        RequestEnvelope::peek(&long_binary).unwrap().session_id,
+        Some(SessionId::Unrepresentable)
+    );
+    note("session_id of 4 MiB of bytes".to_owned(), &long_binary);
+    for (name, characters) in [("256", 256usize), ("1 Mi", 1 << 20)] {
+        let mut scalar = Vec::new();
+        scalar.extend(map(4));
+        put_bin(&mut scalar, b"nd");
+        scalar.push(0xc2);
+        put_bin(&mut scalar, b"type");
+        put_str(&mut scalar, &format!("<U{characters}"));
+        put_bin(&mut scalar, b"kind");
+        put_bin(&mut scalar, b"U");
+        put_bin(&mut scalar, b"data");
+        put_bin(&mut scalar, &b"7\0\0\0".repeat(characters));
+        for key in ["session_id", "seed"] {
+            note(
+                format!("{key} = string scalar of {name} characters"),
+                &request_with(key, &scalar),
+            );
         }
     }
-    println!(
-        "sweep: the most requested per byte was {} bytes for a {} byte frame",
-        worst.0, worst.1
+
+    // A routing field holding thousands of NumPy markers: each is checked, none is built.
+    let mut array = Vec::new();
+    put_array(&mut array, false, "<f4", &[2, 2], &[0u8; 16]);
+    let mut legacy = Vec::new();
+    put_array(&mut legacy, true, "<f4", &[2, 2], &[0u8; 16]);
+    let mut scalar = map(3);
+    put_bin(&mut scalar, b"__npgeneric__");
+    scalar.push(0xc3);
+    put_bin(&mut scalar, b"dtype");
+    put_str(&mut scalar, "<U8");
+    put_bin(&mut scalar, b"data");
+    scalar.extend_from_slice(&[0x93, 0x01, 0x02, 0x03]);
+    for key in ["seed", "session_id", "sampling_params"] {
+        let mut frame = request_with(key, &[0xdc, 0x75, 0x30]);
+        for index in 0..10_000 {
+            frame.extend_from_slice([&array, &legacy, &scalar][index % 3]);
+        }
+        assert!(RequestEnvelope::decode(&frame).is_err() || key == "session_id");
+        note(format!("{key} = list of 30,000 markers"), &frame);
+        let mut bad = request_with(key, &[0xdc, 0x75, 0x30]);
+        let mut complex = Vec::new();
+        put_array(&mut complex, false, "<c8", &[1], &[0u8; 8]);
+        for _ in 0..30_000 {
+            bad.extend_from_slice(&complex);
+        }
+        note(format!("{key} = list of 30,000 rejected markers"), &bad);
+        let mut hidden = request_with(key, &[0xde, 0x75, 0x30]);
+        for index in 0..30_000u32 {
+            hidden.push(0xce);
+            hidden.extend_from_slice(&(index / 2).to_be_bytes());
+            hidden.extend_from_slice(if index % 2 == 0 { &complex } else { &array });
+        }
+        note(
+            format!("{key} = map of 15,000 rejected markers behind duplicate keys"),
+            &hidden,
+        );
+    }
+
+    // Every routing field at its most expensive at once.
+    let mut everything = map(4);
+    put_str(&mut everything, "seed");
+    everything.extend_from_slice(&digits);
+    put_str(&mut everything, "session_id");
+    everything.extend_from_slice(&[0xc5, 0x01, 0x00]);
+    everything.resize(everything.len() + 256, 0xff);
+    put_str(&mut everything, "sampling_params");
+    everything.extend(map(2));
+    put_str(&mut everything, "n");
+    let mut count = map(3);
+    put_bin(&mut count, b"__npgeneric__");
+    count.push(0xc3);
+    put_bin(&mut count, b"dtype");
+    put_str(&mut count, "<i8");
+    put_bin(&mut count, b"data");
+    count.push(0x03);
+    everything.extend_from_slice(&count);
+    put_str(&mut everything, "num_inference_steps");
+    everything.extend_from_slice(&nested(500));
+    put_str(&mut everything, "endpoint");
+    let mut dims = map(4);
+    put_bin(&mut dims, b"__ndarray__");
+    dims.push(0xc3);
+    put_bin(&mut dims, b"data");
+    put_bin(&mut dims, &[0u8; 4]);
+    put_bin(&mut dims, b"dtype");
+    put_str(&mut dims, "<f4");
+    put_bin(&mut dims, b"shape");
+    dims.extend_from_slice(&[0xdc, 0x00, 0x40]);
+    dims.resize(dims.len() + 64, 0x01);
+    everything.extend_from_slice(&dims);
+    let envelope = RequestEnvelope::peek(&everything).unwrap();
+    assert!(matches!(envelope.seed, Some(Seed::Big(_))));
+    assert!(matches!(envelope.session_id, Some(SessionId::Text(_))));
+    assert_eq!(envelope.sampling_params.as_ref().unwrap().n, Some(3));
+    assert_eq!(
+        envelope.sampling_params.unwrap().num_inference_steps,
+        Some(&nested(500)[..])
+    );
+    note("every routing field at its largest".to_owned(), &everything);
+
+    // Deep nesting inside a routing field, well formed and not.
+    for key in ["seed", "session_id", "sampling_params"] {
+        note(
+            format!("{key} nested as deep as the decoder follows"),
+            &request_with(key, &nested(UNPACK_FRAME_BUDGET - 2)),
+        );
+        let mut maps = request_with(key, &[]);
+        for _ in 0..900 {
+            maps.extend_from_slice(&[0x81, 0xa1, b'k']);
+        }
+        maps.push(0xc0);
+        note(format!("{key} = 900 nested maps"), &maps);
+    }
+
+    // The same random nestings the full decoders are swept with.
+    let mut worst = 0;
+    sweep(|frame, round| {
+        worst = worst.max(peek_allocation(frame, &format!("sweep round {round}")));
+    });
+    report.push(format!("random nesting sweep: at most {worst} bytes"));
+
+    // An ordinary observation costs nothing.
+    let observation = request(false, 540, 640);
+    assert_eq!(peek_allocation(&observation, "observation"), 0);
+    report.push(format!(
+        "ordinary observation: {} byte frame, 0 bytes",
+        observation.len()
+    ));
+    println!("peek allocation\n  {}", report.join("\n  "));
+}
+
+#[test]
+fn peek_steps_over_what_it_cannot_decide_cheaply() {
+    let mut complex = Vec::new();
+    put_array(&mut complex, false, "<c8", &[1], &[0u8; 8]);
+    let mut array = Vec::new();
+    put_array(&mut array, false, "<f4", &[1], &[0u8; 4]);
+
+    // A rejected marker inside a routing field is found, as the reference finds it.
+    let mut listed = vec![0x92, 0x01];
+    listed.extend_from_slice(&complex);
+    let frame = request_with("session_id", &listed);
+    assert_eq!(
+        RequestEnvelope::peek(&frame),
+        Err(Error::UnsupportedDtype("<c8".to_owned()))
+    );
+    assert_eq!(
+        RequestEnvelope::decode(&frame),
+        RequestEnvelope::peek(&frame)
+    );
+
+    // So is one hidden behind a later duplicate of its key, which a dict drops.
+    let mut hidden = map(2);
+    hidden.push(0x07);
+    hidden.extend_from_slice(&complex);
+    hidden.extend_from_slice(&[0xcc, 0x07]);
+    hidden.extend_from_slice(&array);
+    let frame = request_with("session_id", &hidden);
+    let peeked = RequestEnvelope::peek(&frame).unwrap();
+    assert_eq!(peeked.session_id, Some(SessionId::Unrepresentable));
+    assert_eq!(RequestEnvelope::decode(&frame), Ok(peeked));
+
+    // Nested more than 32 containers deep inside a routing field, a marker is stepped
+    // over like one under any other key: `peek` passes it and `decode` does not.
+    let mut deep = vec![0x91; 40];
+    deep.extend_from_slice(&complex);
+    let frame = request_with("session_id", &deep);
+    assert_eq!(
+        RequestEnvelope::peek(&frame).unwrap().session_id,
+        Some(SessionId::Unrepresentable)
+    );
+    assert_eq!(
+        RequestEnvelope::decode(&frame),
+        Err(Error::UnsupportedDtype("<c8".to_owned()))
+    );
+
+    // More than eight rejected markers each hidden behind a duplicate key: `peek` stops
+    // looking ahead and rejects a frame the reference, and `decode`, accept.
+    let mut many = map(15);
+    for index in 0..5u8 {
+        many.push(index);
+        many.extend_from_slice(&complex);
+    }
+    for index in 0..10u8 {
+        many.push(index % 5);
+        many.extend_from_slice(if index < 5 { &complex } else { &array });
+    }
+    let frame = request_with("session_id", &many);
+    assert!(RequestEnvelope::decode(&frame).is_ok());
+    assert_eq!(
+        RequestEnvelope::peek(&frame),
+        Err(Error::UnsupportedDtype("<c8".to_owned()))
+    );
+
+    // Client text in an error is cut short.
+    let name = "x".repeat(5000);
+    let mut long_dtype = Vec::new();
+    long_dtype.extend(map(4));
+    put_bin(&mut long_dtype, b"__ndarray__");
+    long_dtype.push(0xc3);
+    put_bin(&mut long_dtype, b"data");
+    put_bin(&mut long_dtype, &[]);
+    put_bin(&mut long_dtype, b"dtype");
+    long_dtype.extend_from_slice(&[0xda, 0x13, 0x88]);
+    long_dtype.extend_from_slice(name.as_bytes());
+    put_bin(&mut long_dtype, b"shape");
+    long_dtype.push(0x90);
+    assert_eq!(
+        Observation::decode(&request_with("x", &long_dtype)),
+        Err(Error::UnsupportedDtype("x".repeat(32)))
     );
 }
 

@@ -139,10 +139,19 @@ def make_oracle():
 
 
 def is_unicode_text(text: str) -> bool:
+    """Whether a Python string is text that UTF-8, and so JSON, can carry.
+
+    A NumPy string scalar can hold lone surrogates and code units above
+    U+10FFFF, which make a ``str`` that is not. Such a string cannot even be
+    iterated, so it is examined as UTF-32 code units.
+    """
     try:
-        text.encode("utf-8")
-    except UnicodeEncodeError:
+        units = text.encode("utf-32-le", "surrogatepass")
+    except Exception:  # noqa: BLE001
         return False
+    for (unit,) in struct.iter_unpack("<I", units):
+        if unit > 0x10FFFF or 0xD800 <= unit <= 0xDFFF:
+            return False
     return True
 
 
@@ -194,9 +203,7 @@ def observe(entry: dict[str, Any], run) -> dict[str, Any]:
         # str() of an object without a custom repr embeds its memory address.
         out["session_id_is_address"] = True
     elif not is_unicode_text(session_id):
-        # A NumPy string scalar can hold lone surrogates, which are not text
-        # that UTF-8 (or JSON) can carry.
-        out["session_id_has_lone_surrogates"] = True
+        out["session_id_is_not_unicode_text"] = True
     else:
         out["session_id"] = session_id
         out["session_id_after_prev"] = primed_session_id

@@ -59,15 +59,30 @@
 //!
 //! # Memory
 //!
-//! No decoder here reserves memory from a length prefix. Containers grow as
-//! their elements arrive, so what a frame can make a decoder allocate is
-//! bounded by the bytes it actually supplies, however it is nested and
-//! wherever it is cut off: at most 512 bytes requested from the allocator per
-//! byte of frame, plus 4 KiB. The factor is that large because the smallest
-//! MessagePack element is one byte and its decoded [`Value`] is 72, held in
-//! vectors that double. Strings, binaries and array data are borrowed and
-//! cost nothing. [`RequestEnvelope::peek`] allocates only for the routing
-//! values it decodes, which for an ordinary request is nothing.
+//! No decoder here reserves memory from a length prefix, copies a string, a
+//! binary or array data, or keeps client text of unbounded length.
+//!
+//! - [`RequestEnvelope::peek`] requests at most 8 KiB from the allocator for
+//!   any frame, well formed or not, and nothing for an ordinary request. It
+//!   walks a list or a map given as a routing field without storing it. What
+//!   it allocates is its result: a seed longer than 64 bits, or a session id
+//!   that has to be rendered.
+//! - The full decoders ([`RequestEnvelope::decode`], [`Observation::decode`],
+//!   [`PolicyServerConfig::decode`], [`ServerMessage::decode`],
+//!   [`Value::decode`]) build one [`Value`] per element, so their memory
+//!   follows the bytes a frame actually supplies, however it is nested and
+//!   wherever it is cut off: at most 192 bytes requested per byte of frame,
+//!   plus 4 KiB. The worst cases measured are nested two-entry maps (160
+//!   bytes per byte), a map of one-byte keys (117) and an array of one-byte
+//!   integers (64, half of that held at once); an ordinary observation
+//!   decodes in a few kilobytes. For comparison, the reference holds about
+//!   17 bytes per byte for that array, since CPython shares small integers,
+//!   and 130 to 160 for deeply nested containers.
+//!
+//! Text that has to be copied or rendered is bounded at 256 bytes or
+//! characters of input. Beyond that a NumPy string scalar stays borrowed as
+//! [`ScalarValue::WideStr`], and a session id that would be the `repr` of
+//! longer `bytes` is [`SessionId::Unrepresentable`].
 
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -78,11 +93,15 @@ use serde::{Deserialize, Serialize};
 mod msgpack;
 mod numpy;
 mod python;
+mod routing;
 
-pub use numpy::{ArrayLike, ByteOrder, DType, DTypeKind, NdArray, Scalar, ScalarValue, TimeUnit};
+pub use numpy::{
+    ArrayLike, ByteOrder, DType, DTypeKind, NdArray, Scalar, ScalarValue, TimeUnit, WideStr,
+};
 
 use msgpack::{Reader, Token};
-use numpy::Shallow;
+use numpy::{Shallow, TEXT_LIMIT};
+use routing::{Routed, Walker, scan_marker_fields};
 
 /// WebSocket path of the OpenPI robot-policy endpoint.
 pub const PATH: &str = "/v1/realtime/robot/openpi";
@@ -268,12 +287,14 @@ pub enum Value<'a> {
         /// Payload.
         data: &'a [u8],
     },
-    /// A NumPy array marker, either dialect.
-    NdArray(NdArray<'a>),
+    /// A NumPy array marker, either dialect. The NumPy variants are boxed
+    /// so that every other value, of which a frame can hold many, stays
+    /// small.
+    NdArray(Box<NdArray<'a>>),
     /// A NumPy scalar marker, either dialect.
-    Scalar(Scalar<'a>),
+    Scalar(Box<Scalar<'a>>),
     /// An openpi-client scalar marker whose data is a list.
-    ArrayLike(ArrayLike<'a>),
+    ArrayLike(Box<ArrayLike<'a>>),
 }
 
 impl<'a> Value<'a> {
@@ -304,9 +325,7 @@ impl<'a> Value<'a> {
     /// Decodes one frame holding exactly one value.
     pub fn decode(frame: &'a [u8]) -> Result<Self, Error> {
         check_len(frame)?;
-        let mut unpacker = Unpacker {
-            reader: Reader::new(frame),
-        };
+        let mut unpacker = Unpacker::new(frame);
         let value = unpacker.unpack(1, 0).map_err(Stop::into_error)?;
         unpacker.reader.finish()?;
         Ok(value)
@@ -416,6 +435,22 @@ fn marker_data(buf: &[u8], offset: usize) -> Result<&[u8], Error> {
 /// only when `nd`, `type`, `kind` and `data` are all present; then the
 /// openpi-client flags, which count when they are `true` or equal to 1.
 fn marker<'a>(buf: &'a [u8], fields: &MarkerFields) -> Option<Result<Value<'a>, Error>> {
+    convert_marker(buf, fields, true)
+}
+
+/// Whether a map is a NumPy marker and, if so, whether the reference accepts
+/// it. Decides exactly as [`marker`] does and allocates nothing.
+fn check_marker(buf: &[u8], fields: &MarkerFields) -> Option<Result<(), Error>> {
+    convert_marker(buf, fields, false).map(|result| result.map(|_| ()))
+}
+
+/// [`marker`], or with `build` off the same decision without the value: the
+/// result is then `nil` wherever a marker is valid.
+fn convert_marker<'a>(
+    buf: &'a [u8],
+    fields: &MarkerFields,
+    build: bool,
+) -> Option<Result<Value<'a>, Error>> {
     if let (Some(nd), Some(dtype), Some(kind), Some(data)) = (
         fields.get(FIELD_ND),
         fields.get(FIELD_TYPE),
@@ -442,13 +477,20 @@ fn marker<'a>(buf: &'a [u8], fields: &MarkerFields) -> Option<Result<Value<'a>, 
                 ));
             }
             if !shallow_truthy(&numpy::shallow(buf, nd)?) {
+                if !build {
+                    return numpy::scalar_check(dtype, data).map(|()| Value::Nil);
+                }
                 let value = numpy::scalar_from_bytes(dtype, data)?;
-                return Ok(Value::Scalar(Scalar { dtype, value }));
+                return Ok(Value::Scalar(Box::new(Scalar { dtype, value })));
             }
             let shape = fields
                 .get(FIELD_SHAPE)
                 .ok_or(Error::InvalidNdArray("ndarray marker has no shape"))?;
-            numpy::reshape(dtype, data, numpy::shallow(buf, shape)?).map(Value::NdArray)
+            let shape = numpy::shallow(buf, shape)?;
+            if !build {
+                return numpy::reshape_check(dtype, data, shape).map(|()| Value::Nil);
+            }
+            numpy::reshape(dtype, data, shape).map(|array| Value::NdArray(Box::new(array)))
         })());
     }
 
@@ -473,7 +515,11 @@ fn marker<'a>(buf: &'a [u8], fields: &MarkerFields) -> Option<Result<Value<'a>, 
             };
             let dtype = DType::parse(marker_text(buf, dtype)?)?;
             let data = marker_data(buf, data)?;
-            numpy::reshape(dtype, data, numpy::shallow(buf, shape)?).map(Value::NdArray)
+            let shape = numpy::shallow(buf, shape)?;
+            if !build {
+                return numpy::reshape_check(dtype, data, shape).map(|()| Value::Nil);
+            }
+            numpy::reshape(dtype, data, shape).map(|array| Value::NdArray(Box::new(array)))
         })());
     }
     if flagged(FIELD_NPGENERIC) {
@@ -485,7 +531,11 @@ fn marker<'a>(buf: &'a [u8], fields: &MarkerFields) -> Option<Result<Value<'a>, 
                 ));
             };
             let dtype = DType::parse(marker_text(buf, dtype)?)?;
-            numpy::construct(dtype, numpy::shallow(buf, data)?)
+            let data = numpy::shallow(buf, data)?;
+            if !build {
+                return numpy::construct_check(dtype, data).map(|()| Value::Nil);
+            }
+            numpy::construct(dtype, data)
         })());
     }
     None
@@ -667,22 +717,31 @@ impl<'a> OpenMap<'a> {
                 None => Ok(Value::Map(entries)),
             };
         }
-        // The last entry for each key is the one a dict keeps.
-        let mut last: HashMap<KeyId<'a>, usize> = HashMap::with_capacity(entries.len());
+        // Group entries by key, building each key's identity once, and note
+        // the last entry of each group: the one a dict keeps.
+        let mut groups: HashMap<KeyId<'a>, u32> = HashMap::with_capacity(entries.len());
+        let mut group_of: Vec<u32> = Vec::with_capacity(entries.len());
+        let mut last_of: Vec<u32> = Vec::with_capacity(entries.len());
         for (index, (key, _)) in entries.iter().enumerate() {
-            last.insert(key_id(key, index), index);
+            let next = last_of.len() as u32;
+            let group = *groups.entry(key_id(key, index)).or_insert(next);
+            if group == next {
+                last_of.push(index as u32);
+            } else {
+                last_of[group as usize] = index as u32;
+            }
+            group_of.push(group);
         }
-        let survives =
-            |index: usize, key: &Value<'a>| last.get(&key_id(key, index)) == Some(&index);
+        let survives = |index: usize| last_of[group_of[index] as usize] as usize == index;
         for (index, error) in failed {
-            if survives(index, &entries[index].0) {
+            if survives(index) {
                 return Err(error);
             }
         }
-        if last.len() < entries.len() {
+        if last_of.len() < entries.len() {
             let mut index = 0;
-            entries.retain(|(key, _)| {
-                let keep = survives(index, key);
+            entries.retain(|_| {
+                let keep = survives(index);
                 index += 1;
                 keep
             });
@@ -693,6 +752,11 @@ impl<'a> OpenMap<'a> {
 
 struct Unpacker<'a> {
     reader: Reader<'a>,
+    /// Bytes of maps that may still be pre-read to learn whether they are
+    /// NumPy markers before anything in them is decoded. Bounded so that the
+    /// pre-reads stay linear in the frame however maps are nested; once it
+    /// runs out, maps are decoded first and classified after.
+    prescan: usize,
 }
 
 /// A container whose children are still being decoded. The decoder keeps
@@ -716,6 +780,13 @@ enum Begun<'a> {
 }
 
 impl<'a> Unpacker<'a> {
+    fn new(frame: &'a [u8]) -> Self {
+        Self {
+            reader: Reader::new(frame),
+            prescan: 4 * frame.len(),
+        }
+    }
+
     /// Decodes one value. `depth` is the Python frame the reference would be
     /// in (1 for the top-level value); `nesting` counts open containers.
     ///
@@ -829,6 +900,20 @@ impl<'a> Unpacker<'a> {
                 if len == 0 {
                     Value::Map(Vec::new())
                 } else {
+                    // A NumPy marker is recognised from its keys alone, and
+                    // the reference never looks at the rest of it, so none of
+                    // it is decoded.
+                    if self.prescan > 0 {
+                        let header_end = self.reader.pos;
+                        self.reader.pos = start;
+                        let fields =
+                            scan_marker_fields(&mut self.reader, nesting).map_err(Stop::Fatal)?;
+                        self.prescan = self.prescan.saturating_sub(self.reader.pos - start);
+                        if let Some(result) = marker(self.reader.buf, &fields) {
+                            return Ok(Begun::Done(result));
+                        }
+                        self.reader.pos = header_end;
+                    }
                     let mut fields = MarkerFields::default();
                     let key = self.key(nesting + 1, &mut fields)?;
                     stack.push(Open::Map(Box::new(OpenMap {
@@ -917,6 +1002,7 @@ fn scalar_truthy(value: &ScalarValue<'_>) -> bool {
         ScalarValue::Float(value) => *value != 0.0,
         ScalarValue::Bytes(bytes) => !bytes.is_empty(),
         ScalarValue::Str(text) => !text.is_empty(),
+        ScalarValue::WideStr(text) => !text.is_empty(),
         ScalarValue::Timedelta(value) => *value != 0,
         ScalarValue::Opaque { truthy } => *truthy,
     }
@@ -961,9 +1047,14 @@ fn scalar_str<'a>(dtype: DType, value: ScalarValue<'a>) -> SessionId<'a> {
             // Extended precision prints from 64 significant bits.
             _ => return SessionId::Unrepresentable,
         },
-        ScalarValue::Bytes(bytes) => Cow::Owned(python::bytes_repr(&bytes)),
+        ScalarValue::Bytes(bytes) if bytes.len() <= TEXT_LIMIT => {
+            Cow::Owned(python::bytes_repr(&bytes))
+        }
         ScalarValue::Str(text) => text,
-        ScalarValue::Timedelta(_) | ScalarValue::Opaque { .. } => {
+        ScalarValue::Bytes(_)
+        | ScalarValue::WideStr(_)
+        | ScalarValue::Timedelta(_)
+        | ScalarValue::Opaque { .. } => {
             return SessionId::Unrepresentable;
         }
     };
@@ -978,7 +1069,9 @@ fn session_text<'a>(value: Value<'a>) -> Result<SessionId<'a>, Error> {
         Value::Int(value) => SessionId::Text(Cow::Owned(value.to_string())),
         Value::UInt(value) => SessionId::Text(Cow::Owned(value.to_string())),
         Value::Float(value) => SessionId::Text(Cow::Owned(python::float_str(value))),
-        Value::Bin(bytes) => SessionId::Text(Cow::Owned(python::bytes_repr(bytes))),
+        Value::Bin(bytes) if bytes.len() <= TEXT_LIMIT => {
+            SessionId::Text(Cow::Owned(python::bytes_repr(bytes)))
+        }
         Value::Scalar(scalar) => scalar_str(scalar.dtype, scalar.value),
         // `str()` of a zero-dimensional array prints its element; other
         // arrays go through NumPy's array formatter.
@@ -991,14 +1084,21 @@ fn session_text<'a>(value: Value<'a>) -> Result<SessionId<'a>, Error> {
     })
 }
 
-fn seed_from_big(value: python::BigInt) -> Seed {
-    match value.to_i64() {
-        Some(value) => Seed::Int(value),
-        None => Seed::Big(format!(
-            "{}{}",
-            if value.negative { "-" } else { "" },
-            value.digits
-        )),
+fn seed_from_int(value: python::Int) -> Seed {
+    match value {
+        python::Int::Small(value) => match i64::try_from(value) {
+            Ok(value) => Seed::Int(value),
+            Err(_) => Seed::Big(value.to_string()),
+        },
+        python::Int::Big {
+            negative,
+            mut digits,
+        } => {
+            if negative {
+                digits.insert(0, '-');
+            }
+            Seed::Big(digits)
+        }
     }
 }
 
@@ -1009,10 +1109,11 @@ fn seed_from(value: &Value<'_>) -> Result<Seed, Error> {
         return match scalar?.1 {
             ScalarValue::Bool(value) => Some(Seed::Int(value as i64)),
             ScalarValue::Int(value) => Some(Seed::Int(value)),
-            ScalarValue::UInt(value) => Some(seed_from_big(python::BigInt::from_u64(value))),
-            ScalarValue::Float(value) => python::int_from_float(value).map(seed_from_big),
-            ScalarValue::Bytes(bytes) => python::int_from_bytes(&bytes).map(seed_from_big),
-            ScalarValue::Str(text) => python::int_from_str(&text).map(seed_from_big),
+            ScalarValue::UInt(value) => Some(seed_from_int(python::Int::Small(value as i128))),
+            ScalarValue::Float(value) => python::int_from_float(value).map(seed_from_int),
+            ScalarValue::Bytes(bytes) => python::int_from_bytes(&bytes).map(seed_from_int),
+            ScalarValue::Str(text) => python::int_from_str(&text).map(seed_from_int),
+            ScalarValue::WideStr(text) => python::int_from_chars(text.chars()).map(seed_from_int),
             ScalarValue::Timedelta(i64::MIN) | ScalarValue::Opaque { .. } => None,
             ScalarValue::Timedelta(value) => Some(Seed::Int(value)),
         }
@@ -1021,10 +1122,10 @@ fn seed_from(value: &Value<'_>) -> Result<Seed, Error> {
     match value {
         Value::Bool(value) => Some(Seed::Int(*value as i64)),
         Value::Int(value) => Some(Seed::Int(*value)),
-        Value::UInt(value) => Some(seed_from_big(python::BigInt::from_u64(*value))),
-        Value::Float(value) => python::int_from_float(*value).map(seed_from_big),
-        Value::Str(text) => python::int_from_str(text).map(seed_from_big),
-        Value::Bin(bytes) => python::int_from_bytes(bytes).map(seed_from_big),
+        Value::UInt(value) => Some(seed_from_int(python::Int::Small(*value as i128))),
+        Value::Float(value) => python::int_from_float(*value).map(seed_from_int),
+        Value::Str(text) => python::int_from_str(text).map(seed_from_int),
+        Value::Bin(bytes) => python::int_from_bytes(bytes).map(seed_from_int),
         _ => None,
     }
     .ok_or_else(not_int)
@@ -1082,7 +1183,8 @@ pub enum SessionId<'a> {
     Text(Cow<'a, str>),
     /// The reference accepts the request, but its id is `str()` of a value
     /// whose text is not reproduced here: a list, map, extension, timestamp,
-    /// array, half or extended-precision float, datetime or timedelta.
+    /// array, extended-precision float, datetime or timedelta, or `bytes` or
+    /// a NumPy string scalar longer than 256 bytes or characters.
     Unrepresentable,
 }
 
@@ -1105,21 +1207,23 @@ impl fmt::Display for Seed {
 }
 
 /// The `sampling_params` map of an inference request.
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct SamplingParams<'a> {
     /// How many samples the policy returns; `None` means the default of 1.
     /// Whether values above 1 are served is up to the deployed policy.
     pub n: Option<u64>,
-    /// The `num_inference_steps` value when the key is present. The reference
-    /// passes it on unchecked, so it can be any value, including `nil`.
-    pub num_inference_steps: Option<Value<'a>>,
+    /// The `num_inference_steps` value when the key is present, as its
+    /// MessagePack encoding in the frame. The reference passes the value on
+    /// unchecked, so it can be anything, including `nil`; [`Value::decode`]
+    /// reads it.
+    pub num_inference_steps: Option<&'a [u8]>,
 }
 
 /// The routing fields of a request.
 ///
 /// For [`Endpoint::Reset`] the reference ignores every other key, so the
 /// remaining fields are `None` and are not validated.
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct RequestEnvelope<'a> {
     /// Requested operation.
     pub endpoint: Endpoint,
@@ -1132,18 +1236,18 @@ pub struct RequestEnvelope<'a> {
     pub sampling_params: Option<SamplingParams<'a>>,
 }
 
-/// Values of the routing keys as found in the frame; a later duplicate key
+/// What the routing keys hold, as found in the frame; a later duplicate key
 /// replaces an earlier one, as in a Python dict.
 #[derive(Default)]
 struct RoutingFields<'a> {
-    endpoint: Option<Result<Value<'a>, Error>>,
-    session_id: Option<Result<Value<'a>, Error>>,
-    seed: Option<Result<Value<'a>, Error>>,
-    sampling_params: Option<Result<Value<'a>, Error>>,
+    endpoint: Option<Result<Routed<'a>, Error>>,
+    session_id: Option<Result<Routed<'a>, Error>>,
+    seed: Option<Result<Routed<'a>, Error>>,
+    sampling_params: Option<Result<Routed<'a>, Error>>,
 }
 
 impl<'a> RoutingFields<'a> {
-    fn slot(&mut self, key: &[u8]) -> Option<&mut Option<Result<Value<'a>, Error>>> {
+    fn slot(&mut self, key: &[u8]) -> Option<&mut Option<Result<Routed<'a>, Error>>> {
         match key {
             b"endpoint" => Some(&mut self.endpoint),
             b"session_id" => Some(&mut self.session_id),
@@ -1154,14 +1258,15 @@ impl<'a> RoutingFields<'a> {
     }
 
     /// Applies the reference's request handling, in its order.
-    fn into_envelope(self) -> Result<RequestEnvelope<'a>, Error> {
+    fn into_envelope(self, walker: &Walker<'a>) -> Result<RequestEnvelope<'a>, Error> {
         // A value the NumPy pass rejects fails the whole payload first.
         let endpoint = self.endpoint.transpose()?;
         let session_id = self.session_id.transpose()?;
         let seed = self.seed.transpose()?;
         let sampling = self.sampling_params.transpose()?;
 
-        if let Some(endpoint) = &endpoint
+        // A list or a dict is never equal to "reset".
+        if let Some(Routed::Value(endpoint)) = &endpoint
             && is_reset(endpoint)?
         {
             return Ok(RequestEnvelope {
@@ -1170,31 +1275,38 @@ impl<'a> RoutingFields<'a> {
             });
         }
         let session_id = match session_id {
-            Some(value) if truthy("session_id", &value)? => Some(session_text(value)?),
-            _ => None,
-        };
-        let sampling_params = match sampling {
-            Some(value) if truthy("sampling_params", &value)? => {
-                let Value::Map(entries) = value else {
-                    return Err(invalid("sampling_params", "expected a map"));
-                };
-                let mut params = SamplingParams::default();
-                for (key, value) in entries {
-                    match key {
-                        Value::Str("n") => params.n = Some(sample_count(&value)?),
-                        Value::Str("num_inference_steps") => {
-                            params.num_inference_steps = Some(value);
-                        }
-                        _ => {}
-                    }
-                }
-                Some(params)
+            None => None,
+            Some(Routed::Value(value)) => match truthy("session_id", &value)? {
+                true => Some(session_text(value)?),
+                false => None,
+            },
+            // `str()` of a non-empty list or dict is its repr.
+            Some(Routed::List(len) | Routed::Dict { len, .. }) => {
+                (len > 0).then_some(SessionId::Unrepresentable)
             }
-            _ => None,
+        };
+        let not_a_map = invalid("sampling_params", "expected a map");
+        let sampling_params = match sampling {
+            None | Some(Routed::List(0) | Routed::Dict { len: 0, .. }) => None,
+            Some(Routed::Value(value)) => match truthy("sampling_params", &value)? {
+                true => return Err(not_a_map),
+                false => None,
+            },
+            Some(Routed::List(_)) => return Err(not_a_map),
+            Some(Routed::Dict { n, steps, .. }) => Some(SamplingParams {
+                n: match n {
+                    Some(offset) => Some(sample_count(
+                        &walker.scalar_at(offset, 2).unwrap_or(Value::Nil),
+                    )?),
+                    None => None,
+                },
+                num_inference_steps: steps.map(|(start, end)| &walker.reader.buf[start..end]),
+            }),
         };
         let seed = match seed {
-            None | Some(Value::Nil) => None,
-            Some(value) => Some(seed_from(&value)?),
+            None | Some(Routed::Value(Value::Nil)) => None,
+            Some(Routed::Value(value)) => Some(seed_from(&value)?),
+            Some(_) => return Err(invalid("seed", "int() does not accept this value")),
         };
         Ok(RequestEnvelope {
             endpoint: Endpoint::Infer,
@@ -1206,88 +1318,102 @@ impl<'a> RoutingFields<'a> {
 }
 
 impl<'a> RequestEnvelope<'a> {
-    /// Reads the routing fields of a request frame without decoding the
-    /// observation.
-    ///
-    /// The values of `endpoint`, `session_id`, `seed` and `sampling_params`
-    /// are decoded. Every other value is stepped over: nothing is copied and
-    /// no memory proportional to the payload is allocated. A request whose
-    /// `session_id` is a string, whose seed is an integer and which has no
-    /// `sampling_params` is peeked without any heap allocation.
+    /// Reads the routing fields of a request frame without decoding it.
     ///
     /// The frame is never modified or re-encoded; forward the original bytes.
+    ///
+    /// # Cost
+    ///
+    /// Time is linear in the frame, and for an ordinary observation it is the
+    /// time to step over a few dozen length prefixes. Memory does not depend
+    /// on the frame at all: for any input, well formed or not, this requests
+    /// at most 8 KiB from the allocator, and for a request whose `session_id`
+    /// is a string and whose seed is an integer it requests nothing.
+    ///
+    /// Only the four routing fields are looked at, and of those only what the
+    /// reference's request handling uses. A scalar or a NumPy marker is
+    /// converted. A list or a dict is walked and counted, never stored. What
+    /// is allocated is the result: a seed too long for 64 bits (at most 4300
+    /// digits, Python's limit), or a session id that has to be rendered (the
+    /// `repr` of at most 256 bytes, or a UTF-32 string scalar of at most 256
+    /// characters).
     ///
     /// # What this reproduces
     ///
     /// Everything the reference decides from the frame's MessagePack
     /// structure (size, truncation, string encoding, timestamps, hashable
     /// keys, nesting, trailing bytes, a map at the top level) and from the
-    /// four routing fields. It does **not** look at NumPy markers inside the
-    /// values it steps over, so two kinds of frame pass here that the
-    /// reference answers with `Invalid request payload`:
+    /// four routing fields. It does **not** look for NumPy markers in the
+    /// values it steps over, so these frames pass here that the reference
+    /// answers with `Invalid request payload`:
     ///
-    /// - a malformed or unsupported NumPy marker in another key (for example
-    ///   a complex dtype in an observation array);
-    /// - another value nested deeper than [`UNPACK_FRAME_BUDGET`] allows.
+    /// - a malformed or unsupported NumPy marker under another key (for
+    ///   example a complex dtype in an observation array), or one nested more
+    ///   than 32 containers deep inside a routing field;
+    /// - a value under another key nested deeper than
+    ///   [`UNPACK_FRAME_BUDGET`] allows.
     ///
-    /// [`RequestEnvelope::decode`] gives the reference's verdict for those
-    /// too.
+    /// One shape is rejected here that the reference accepts: a routing field
+    /// holding a map in which more than eight malformed markers are each
+    /// hidden behind a later duplicate of their key.
+    ///
+    /// [`RequestEnvelope::decode`] gives the reference's verdict for all of
+    /// these.
     pub fn peek(frame: &'a [u8]) -> Result<Self, Error> {
         check_len(frame)?;
-        let mut unpacker = Unpacker {
-            reader: Reader::new(frame),
-        };
-        let Token::Map(len) = unpacker.reader.token()? else {
+        Self::read(Walker::new(frame))
+    }
+
+    fn read(mut walker: Walker<'a>) -> Result<Self, Error> {
+        let frame = walker.reader.buf;
+        let Token::Map(len) = walker.reader.token()? else {
             return Err(Error::NotAMap);
         };
         let mut routing = RoutingFields::default();
         let mut fields = MarkerFields::default();
         for _ in 0..len {
-            let key_start = unpacker.reader.pos;
+            let key_start = walker.reader.pos;
             let mut slot = None;
-            match unpacker.reader.token()? {
+            match walker.reader.token()? {
                 Token::Str(key) => {
                     msgpack::validate_utf8(key, key_start)?;
-                    fields.record(key, false, unpacker.reader.pos);
+                    fields.record(key, false, walker.reader.pos);
                     slot = routing.slot(key);
                 }
-                Token::Bin(key) => fields.record(key, true, unpacker.reader.pos),
+                Token::Bin(key) => fields.record(key, true, walker.reader.pos),
                 Token::Ext(code, data) => msgpack::check_ext(code, data, true, key_start)?,
                 Token::Array(_) => {
-                    unpacker.reader.pos = key_start;
-                    unpacker.reader.skip(1, true)?;
+                    walker.reader.pos = key_start;
+                    walker.reader.skip(1, true)?;
                 }
                 Token::Map(_) => return Err(Error::UnhashableKey { offset: key_start }),
                 _ => {}
             }
             match slot {
-                Some(slot) => {
-                    *slot = Some(match unpacker.unpack(2, 1) {
-                        Ok(value) => Ok(value),
-                        Err(Stop::Deferred(error)) => Err(error),
-                        Err(Stop::Fatal(error)) => return Err(error),
-                    });
-                }
-                None => unpacker.reader.skip(1, false)?,
+                Some(slot) => *slot = Some(walker.routed(2, 1)?),
+                None => walker.reader.skip(1, false)?,
             }
         }
-        unpacker.reader.finish()?;
+        walker.reader.finish()?;
         // A top-level map that is itself a NumPy marker is not a request.
         if marker(frame, &fields).is_some() {
             return Err(Error::NotAMap);
         }
-        routing.into_envelope()
+        routing.into_envelope(&walker)
     }
 
     /// Decodes the whole frame and returns its routing fields: the
     /// reference's full verdict on a request.
     ///
     /// Unlike [`RequestEnvelope::peek`] this converts every NumPy marker in
-    /// the frame. Array data is still borrowed, so the cost is one small
-    /// allocation per container, not per byte; a 3 MB observation decodes
-    /// with under 20 KB of allocation.
+    /// the frame and follows values as deep as the reference does. Array data
+    /// is still borrowed, and a marker is recognised from its keys without
+    /// decoding its fields, so an ordinary 3 MB observation decodes with a
+    /// few kilobytes of allocation. See the module documentation for the
+    /// bound on any frame.
     pub fn decode(frame: &'a [u8]) -> Result<Self, Error> {
-        Observation::decode(frame)?.envelope()
+        Observation::decode(frame)?;
+        Self::read(Walker::accepted(frame))
     }
 
     /// The session this request belongs to, given the session the connection
@@ -1315,9 +1441,7 @@ fn lookup<'v, 'a>(entries: &'v [(Value<'a>, Value<'a>)], key: &str) -> Option<&'
 /// Decodes a frame whose top-level value must be a plain map.
 fn decode_map(frame: &[u8]) -> Result<Vec<(Value<'_>, Value<'_>)>, Error> {
     check_len(frame)?;
-    let mut unpacker = Unpacker {
-        reader: Reader::new(frame),
-    };
+    let mut unpacker = Unpacker::new(frame);
     if !matches!(unpacker.reader.token()?, Token::Map(_)) {
         return Err(Error::NotAMap);
     }
@@ -1364,17 +1488,6 @@ impl<'a> Observation<'a> {
     /// The `prompt` string.
     pub fn prompt(&self) -> Option<&'a str> {
         self.get("prompt").and_then(Value::as_str)
-    }
-
-    /// The routing fields, with the same rules as [`RequestEnvelope::peek`].
-    pub fn envelope(&self) -> Result<RequestEnvelope<'a>, Error> {
-        RoutingFields {
-            endpoint: self.get("endpoint").cloned().map(Ok),
-            session_id: self.get("session_id").cloned().map(Ok),
-            seed: self.get("seed").cloned().map(Ok),
-            sampling_params: self.get("sampling_params").cloned().map(Ok),
-        }
-        .into_envelope()
     }
 }
 
@@ -1500,7 +1613,7 @@ impl<'a> ServerMessage<'a> {
     /// connection with [`PolicyServerConfig::decode`] instead.
     pub fn decode(frame: &'a [u8]) -> Result<Self, Error> {
         let entries = match Value::decode(frame)? {
-            Value::NdArray(array) => return Ok(Self::Actions(Actions::Array(array))),
+            Value::NdArray(array) => return Ok(Self::Actions(Actions::Array(*array))),
             Value::Map(entries) => entries,
             _ => return Err(Error::UnexpectedMessage("not an array or a map")),
         };
@@ -1518,7 +1631,7 @@ impl<'a> ServerMessage<'a> {
         entries
             .into_iter()
             .map(|entry| match entry {
-                (Value::Str(name), Value::NdArray(array)) => Ok((name, array)),
+                (Value::Str(name), Value::NdArray(array)) => Ok((name, *array)),
                 _ => Err(Error::UnexpectedMessage(
                     "map is not an error, a reset status, or named arrays",
                 )),

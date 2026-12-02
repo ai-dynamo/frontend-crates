@@ -432,7 +432,14 @@ impl DType {
     /// Complex, object, void, structured and sub-array dtypes are errors, as
     /// they are in the reference.
     pub fn parse(text: &str) -> Result<Self, Error> {
-        let unsupported = || Error::UnsupportedDtype(text.to_owned());
+        // Only the start of the text is kept: it is client input of any length.
+        let unsupported = || {
+            let end = (0..=text.len().min(32))
+                .rev()
+                .find(|end| text.is_char_boundary(*end))
+                .unwrap_or(0);
+            Error::UnsupportedDtype(text[..end].to_owned())
+        };
         let (order, rest) = split_order(text);
         let (order, rest) = match rest.strip_prefix("()") {
             // NumPy's repeat-count grammar with an empty shape: the dtype itself.
@@ -575,6 +582,9 @@ pub enum ScalarValue<'a> {
     /// months, nanoseconds and finer, or no unit), as its count; `i64::MIN`
     /// is `NaT`.
     Timedelta(i64),
+    /// A `numpy.str_` longer than 256 characters, left in the frame as
+    /// UTF-32 so that its length costs no memory.
+    WideStr(WideStr<'a>),
     /// A scalar the reference accepts whose value is not materialized here
     /// (datetimes, timedeltas in weeks through microseconds, strings holding
     /// lone surrogates, byte and string scalars built from containers). Only
@@ -583,6 +593,73 @@ pub enum ScalarValue<'a> {
         /// Python truthiness of the value.
         truthy: bool,
     },
+}
+
+/// Longest text this module copies or renders, in bytes of input: a string
+/// scalar of more characters stays [`ScalarValue::WideStr`], and `bytes` of
+/// more are not turned into their `repr`.
+pub(super) const TEXT_LIMIT: usize = 256;
+
+/// The UTF-32 text of a fixed-width NumPy string element, borrowed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WideStr<'a> {
+    /// Code units, four bytes each, without the trailing NUL padding.
+    units: &'a [u8],
+    big_endian: bool,
+}
+
+impl<'a> WideStr<'a> {
+    /// Drops trailing NUL padding. NumPy refuses an element that is a
+    /// single code unit above U+10FFFF and, oddly, accepts such units in a
+    /// longer one, where they make a string that is not Unicode text.
+    fn new(element: &'a [u8], big_endian: bool) -> Result<Self, Error> {
+        let code = |unit: &[u8]| {
+            let unit = [unit[0], unit[1], unit[2], unit[3]];
+            if big_endian {
+                u32::from_be_bytes(unit)
+            } else {
+                u32::from_le_bytes(unit)
+            }
+        };
+        let used = element
+            .chunks_exact(4)
+            .rposition(|unit| code(unit) != 0)
+            .map_or(0, |last| last + 1);
+        if used == 1 && code(&element[..4]) > 0x10_ffff {
+            return Err(Error::InvalidNdArray(
+                "string element is one code point above U+10FFFF",
+            ));
+        }
+        Ok(Self {
+            units: &element[..4 * used],
+            big_endian,
+        })
+    }
+
+    /// Number of characters.
+    pub fn len(&self) -> usize {
+        self.units.len() / 4
+    }
+
+    /// Whether the string is empty.
+    pub fn is_empty(&self) -> bool {
+        self.units.is_empty()
+    }
+
+    /// The characters in order; `None` for a lone surrogate or a code unit
+    /// above U+10FFFF, which the reference's string can hold and Unicode text
+    /// cannot.
+    pub fn chars(&self) -> impl Iterator<Item = Option<char>> + Clone + 'a {
+        let big_endian = self.big_endian;
+        self.units.chunks_exact(4).map(move |unit| {
+            let unit = [unit[0], unit[1], unit[2], unit[3]];
+            char::from_u32(if big_endian {
+                u32::from_be_bytes(unit)
+            } else {
+                u32::from_le_bytes(unit)
+            })
+        })
+    }
 }
 
 /// A NumPy scalar, from either marker dialect.
@@ -697,38 +774,19 @@ pub(super) fn scalar_from_bytes<'a>(
             ScalarValue::Bytes(Cow::Borrowed(&element[..end]))
         }
         DTypeKind::Str => {
-            let mut text = String::with_capacity(element.len() / 4);
-            let mut surrogate = false;
-            let mut pending_nuls = 0;
-            for unit in element.chunks_exact(4) {
-                let unit = [unit[0], unit[1], unit[2], unit[3]];
-                let code = if big {
-                    u32::from_be_bytes(unit)
-                } else {
-                    u32::from_le_bytes(unit)
-                };
-                if code == 0 {
-                    pending_nuls += 1;
-                    continue;
-                }
-                // NULs count only when something follows them.
-                text.extend(std::iter::repeat_n('\0', pending_nuls));
-                pending_nuls = 0;
-                match char::from_u32(code) {
+            let wide = WideStr::new(element, big)?;
+            if wide.len() > TEXT_LIMIT {
+                return Ok(ScalarValue::WideStr(wide));
+            }
+            let mut text = String::with_capacity(4 * wide.len());
+            for unit in wide.chars() {
+                match unit {
                     Some(c) => text.push(c),
-                    None if code <= 0x10_ffff => surrogate = true,
-                    None => {
-                        return Err(Error::InvalidNdArray(
-                            "string element holds a code point above U+10FFFF",
-                        ));
-                    }
+                    // A lone surrogate: a Python string, not Unicode text.
+                    None => return Ok(ScalarValue::Opaque { truthy: true }),
                 }
             }
-            if surrogate {
-                ScalarValue::Opaque { truthy: true }
-            } else {
-                ScalarValue::Str(Cow::Owned(text))
-            }
+            ScalarValue::Str(Cow::Owned(text))
         }
     })
 }
@@ -762,66 +820,81 @@ fn dim_from_token(token: Token<'_>) -> Result<i64, Error> {
     }
 }
 
-/// Numeric identity of a dict key, for Python's `1 == 1.0 == True`.
-fn numeric_key(token: Token<'_>) -> Option<f64> {
-    match token {
-        Token::Bool(value) => Some(value as u8 as f64),
-        Token::Int(value) => Some(value as f64),
-        Token::UInt(value) => Some(value as f64),
-        Token::Float(value) => Some(value),
-        _ => None,
+/// NumPy's limit on the number of dimensions.
+const MAX_DIMS: usize = 64;
+
+/// The dimensions of a shape, held on the stack.
+struct Dims {
+    values: [i64; MAX_DIMS],
+    len: usize,
+}
+
+impl Dims {
+    fn new() -> Self {
+        Self {
+            values: [0; MAX_DIMS],
+            len: 0,
+        }
+    }
+
+    fn push(&mut self, dim: i64) -> Result<(), Error> {
+        if self.len == MAX_DIMS {
+            return Err(Error::InvalidNdArray("more than 64 dimensions"));
+        }
+        self.values[self.len] = dim;
+        self.len += 1;
+        Ok(())
+    }
+
+    fn as_slice(&self) -> &[i64] {
+        &self.values[..self.len]
     }
 }
 
 /// `tuple(shape)`: the items of a list, the bytes of a `bytes`, the
 /// characters of a `str`, or the keys of a dict.
-fn shape_dims(field: Shallow<'_>) -> Result<Vec<i64>, Error> {
+fn shape_dims(field: Shallow<'_>) -> Result<Dims, Error> {
     let not_iterable = Error::InvalidNdArray("shape is not a sequence of integers");
+    let mut dims = Dims::new();
     match field {
-        Shallow::Scalar(Token::Bin(bytes)) => Ok(bytes.iter().map(|b| *b as i64).collect()),
-        Shallow::Scalar(Token::Str([])) => Ok(Vec::new()),
-        Shallow::Scalar(_) => Err(not_iterable),
-        Shallow::Array(len, mut reader) => {
-            let mut dims = Vec::with_capacity((len as usize).min(64));
-            for _ in 0..len {
-                if dims.len() > 64 {
-                    return Err(Error::InvalidNdArray("more than 64 dimensions"));
-                }
-                dims.push(dim_from_token(reader.token()?)?);
+        Shallow::Scalar(Token::Bin(bytes)) => {
+            for byte in bytes {
+                dims.push(*byte as i64)?;
             }
-            Ok(dims)
+        }
+        Shallow::Scalar(Token::Str([])) => {}
+        Shallow::Scalar(_) => return Err(not_iterable),
+        Shallow::Array(len, mut reader) => {
+            for _ in 0..len {
+                dims.push(dim_from_token(reader.token()?)?)?;
+            }
         }
         Shallow::Map(len, mut reader) => {
-            // Dict keys, with later equal keys folded into the first.
-            let mut keys: Vec<Token<'_>> = Vec::new();
+            // Dict keys. A key equal to an earlier one (`1`, `1.0` and `True`
+            // are equal) folds into it; any key that is not an integer is not
+            // a dimension.
             for _ in 0..len {
                 let key = reader.token()?;
-                if matches!(key, Token::Array(_) | Token::Map(_)) {
-                    return Err(not_iterable);
-                }
                 reader.skip(0, false)?;
-                let duplicate = match numeric_key(key) {
-                    Some(number) => keys.iter().any(|seen| numeric_key(*seen) == Some(number)),
-                    None => false,
+                let folded = |seen: i64| match key {
+                    Token::Int(value) => value == seen,
+                    Token::Bool(value) => value as i64 == seen,
+                    Token::Float(value) => value == seen as f64 && value as i64 == seen,
+                    _ => false,
                 };
-                if !duplicate {
-                    if keys.len() > 64 {
-                        return Err(Error::InvalidNdArray("more than 64 dimensions"));
-                    }
-                    keys.push(key);
+                if dims.as_slice().iter().any(|seen| folded(*seen)) {
+                    continue;
                 }
+                dims.push(dim_from_token(key)?)?;
             }
-            keys.into_iter().map(dim_from_token).collect()
         }
     }
+    Ok(dims)
 }
 
-/// `numpy.frombuffer(data, dtype).reshape(shape)`.
-pub(super) fn reshape<'a>(
-    dtype: DType,
-    data: &'a [u8],
-    shape: Shallow<'_>,
-) -> Result<NdArray<'a>, Error> {
+/// Resolves `shape` against `data` as `numpy.frombuffer(data,
+/// dtype).reshape(shape)` does, without building the array.
+fn resolve_shape(dtype: DType, data: &[u8], shape: Shallow<'_>) -> Result<Dims, Error> {
     let mismatch = Error::InvalidNdArray("cannot reshape the data into the given shape");
     if dtype.item_size == 0 {
         return Err(Error::InvalidNdArray("itemsize cannot be zero"));
@@ -833,13 +906,10 @@ pub(super) fn reshape<'a>(
     }
     let size = (data.len() / dtype.item_size) as i64;
     let mut dims = shape_dims(shape)?;
-    if dims.len() > 64 {
-        return Err(Error::InvalidNdArray("more than 64 dimensions"));
-    }
     // One negative entry is inferred from the rest.
     let mut known: i64 = 1;
     let mut unknown = None;
-    for (index, dim) in dims.iter().enumerate() {
+    for (index, dim) in dims.as_slice().iter().enumerate() {
         if *dim < 0 {
             if unknown.replace(index).is_some() {
                 return Err(Error::InvalidNdArray("more than one unknown dimension"));
@@ -853,21 +923,48 @@ pub(super) fn reshape<'a>(
             if known == 0 || size % known != 0 {
                 return Err(mismatch);
             }
-            dims[index] = size / known;
+            dims.values[index] = size / known;
         }
         None if known != size => return Err(mismatch),
         None => {}
     }
     // NumPy bounds the byte size over the non-zero dimensions.
-    dims.iter()
+    dims.as_slice()
+        .iter()
         .filter(|dim| **dim != 0)
         .try_fold(dtype.item_size as i64, |acc, dim| acc.checked_mul(*dim))
         .ok_or(Error::InvalidNdArray("array is too big"))?;
+    Ok(dims)
+}
+
+/// `numpy.frombuffer(data, dtype).reshape(shape)`.
+pub(super) fn reshape<'a>(
+    dtype: DType,
+    data: &'a [u8],
+    shape: Shallow<'_>,
+) -> Result<NdArray<'a>, Error> {
+    let dims = resolve_shape(dtype, data, shape)?;
     Ok(NdArray {
         dtype,
-        shape: dims.into_iter().map(|dim| dim as usize).collect(),
+        shape: dims.as_slice().iter().map(|dim| *dim as usize).collect(),
         data,
     })
+}
+
+/// Whether [`reshape`] would succeed, without allocating.
+pub(super) fn reshape_check(dtype: DType, data: &[u8], shape: Shallow<'_>) -> Result<(), Error> {
+    resolve_shape(dtype, data, shape).map(|_| ())
+}
+
+/// Whether [`scalar_from_bytes`] would succeed, without allocating.
+pub(super) fn scalar_check(dtype: DType, data: &[u8]) -> Result<(), Error> {
+    let Some(element) = data.get(..dtype.item_size) else {
+        return Err(Error::InvalidNdArray("array has no first element"));
+    };
+    if dtype.kind == DTypeKind::Str {
+        WideStr::new(element, dtype.byte_order == ByteOrder::Big)?;
+    }
+    Ok(())
 }
 
 // ---------------------------------------------------------------------------
@@ -893,15 +990,6 @@ fn int_scalar<'a>(dtype: DType, value: i128) -> Option<ScalarValue<'a>> {
     })
 }
 
-fn big_to_i128(value: python::BigInt) -> Option<i128> {
-    let magnitude: i128 = value.digits.parse().ok()?;
-    Some(if value.negative {
-        -magnitude
-    } else {
-        magnitude
-    })
-}
-
 /// One leaf through the constructor of `dtype`'s scalar type. `None` means
 /// the constructor raises.
 fn construct_leaf<'a>(dtype: DType, token: Token<'a>) -> Option<ScalarValue<'a>> {
@@ -921,9 +1009,9 @@ fn construct_leaf<'a>(dtype: DType, token: Token<'a>) -> Option<ScalarValue<'a>>
                 Token::Bool(value) => value as i128,
                 Token::Int(value) => value as i128,
                 Token::UInt(value) => value as i128,
-                Token::Float(value) => big_to_i128(python::int_from_float(value)?)?,
-                Token::Str(bytes) => big_to_i128(python::int_from_str(text(bytes)?)?)?,
-                Token::Bin(bytes) => big_to_i128(python::int_from_bytes(bytes)?)?,
+                Token::Float(value) => python::int_from_float(value)?.to_i128()?,
+                Token::Str(bytes) => python::int_from_str(text(bytes)?)?.to_i128()?,
+                Token::Bin(bytes) => python::int_from_bytes(bytes)?.to_i128()?,
                 _ => return None,
             };
             int_scalar(dtype, value)
@@ -965,7 +1053,9 @@ fn construct_leaf<'a>(dtype: DType, token: Token<'a>) -> Option<ScalarValue<'a>>
             Token::Int(value) => ScalarValue::Str(Cow::Owned(value.to_string())),
             Token::UInt(value) => ScalarValue::Str(Cow::Owned(value.to_string())),
             Token::Float(value) => ScalarValue::Str(Cow::Owned(python::float_str(value))),
-            Token::Bin(bytes) => ScalarValue::Str(Cow::Owned(python::bytes_repr(bytes))),
+            Token::Bin(bytes) if bytes.len() <= TEXT_LIMIT => {
+                ScalarValue::Str(Cow::Owned(python::bytes_repr(bytes)))
+            }
             _ => ScalarValue::Opaque { truthy: true },
         }),
         DTypeKind::Timedelta => Some(ScalarValue::Timedelta(match token {
@@ -1065,8 +1155,8 @@ fn iso_datetime_ok(text: &[u8]) -> bool {
     let offset_ok = match offset {
         "" | "Z" => true,
         _ => {
-            let digits: String = offset[1..].chars().filter(|c| *c != ':').collect();
-            matches!(digits.len(), 2 | 4) && digits.bytes().all(|b| b.is_ascii_digit())
+            let digits = offset[1..].bytes().filter(|b| *b != b':');
+            matches!(digits.clone().count(), 2 | 4) && digits.clone().all(|b| b.is_ascii_digit())
         }
     };
     let (clock, fraction) = clock.split_once('.').unwrap_or((clock, "0"));
@@ -1083,97 +1173,143 @@ fn iso_datetime_ok(text: &[u8]) -> bool {
         && fraction.bytes().all(|b| b.is_ascii_digit())
 }
 
-/// Shape of a nested list as NumPy discovers it, and its single leaf when
-/// there is exactly one element. `None` means the nesting is ragged or deeper
-/// than NumPy's 64 dimensions.
-fn list_shape<'a>(
+/// What NumPy makes of a nested list given to a scalar constructor.
+struct ListScan<'a> {
     dtype: DType,
-    len: u32,
-    reader: &mut Reader<'a>,
-    depth: usize,
-    shape: &mut Vec<usize>,
-    leaves: &mut Vec<Option<ScalarValue<'a>>>,
-) -> Result<bool, Error> {
-    if depth >= 64 {
-        return Ok(false);
+    shape: [usize; MAX_DIMS],
+    dims: usize,
+    leaves: usize,
+    /// The first leaf, kept only when asked for.
+    first: Option<ScalarValue<'a>>,
+    keep: bool,
+}
+
+impl<'a> ListScan<'a> {
+    fn new(dtype: DType, keep: bool) -> Self {
+        Self {
+            dtype,
+            shape: [0; MAX_DIMS],
+            dims: 0,
+            leaves: 0,
+            first: None,
+            keep,
+        }
     }
-    match shape.get(depth) {
-        Some(expected) if *expected != len as usize => return Ok(false),
-        Some(_) => {}
-        None if shape.len() == depth => shape.push(len as usize),
-        None => return Ok(false),
-    }
-    for _ in 0..len {
-        let mut probe = reader.clone();
-        match probe.token()? {
-            Token::Array(inner) => {
-                // A list where a sibling level held leaves is ragged.
-                if !leaves.is_empty() && shape.len() == depth + 1 {
-                    return Ok(false);
-                }
-                *reader = probe;
-                if !list_shape(dtype, inner, reader, depth + 1, shape, leaves)? {
-                    return Ok(false);
-                }
+
+    /// Discovers the shape of the list of `len` items at `reader` and runs
+    /// every leaf through the scalar constructor. `false` means the nesting
+    /// is ragged or deeper than NumPy's 64 dimensions, or a leaf is refused.
+    fn scan(&mut self, len: u32, reader: &mut Reader<'a>, depth: usize) -> Result<bool, Error> {
+        if depth >= MAX_DIMS {
+            return Ok(false);
+        }
+        if depth < self.dims {
+            if self.shape[depth] != len as usize {
+                return Ok(false);
             }
-            token => {
-                if shape.len() != depth + 1 {
-                    return Ok(false);
-                }
-                let leaf = match token {
-                    Token::Map(_) => {
-                        reader.skip(0, false)?;
-                        construct_leaf(dtype, Token::Ext(0, &[]))
+        } else if depth == self.dims {
+            self.shape[depth] = len as usize;
+            self.dims += 1;
+        } else {
+            return Ok(false);
+        }
+        for _ in 0..len {
+            let mut probe = reader.clone();
+            match probe.token()? {
+                Token::Array(inner) => {
+                    // A list where a sibling level held leaves is ragged.
+                    if self.leaves > 0 && self.dims == depth + 1 {
+                        return Ok(false);
                     }
-                    token => {
-                        *reader = probe;
-                        construct_leaf(dtype, token)
+                    *reader = probe;
+                    if !self.scan(inner, reader, depth + 1)? {
+                        return Ok(false);
                     }
-                };
-                if leaf.is_none() {
-                    return Ok(false);
                 }
-                if leaves.len() < 2 {
-                    leaves.push(leaf);
+                token => {
+                    if self.dims != depth + 1 {
+                        return Ok(false);
+                    }
+                    let leaf = match token {
+                        Token::Map(_) => {
+                            reader.skip(0, false)?;
+                            construct_leaf(self.dtype, Token::Ext(0, &[]))
+                        }
+                        token => {
+                            *reader = probe;
+                            construct_leaf(self.dtype, token)
+                        }
+                    };
+                    let Some(leaf) = leaf else {
+                        return Ok(false);
+                    };
+                    if self.keep && self.leaves == 0 {
+                        self.first = Some(leaf);
+                    }
+                    self.leaves += 1;
                 }
             }
         }
+        Ok(true)
     }
-    Ok(true)
+
+    fn shape(&self) -> &[usize] {
+        &self.shape[..self.dims]
+    }
 }
+
+const REJECTED: Error = Error::InvalidNdArray("scalar data does not fit its dtype");
 
 /// `dtype.type(data)` for an openpi-client scalar marker.
 pub(super) fn construct<'a>(dtype: DType, data: Shallow<'a>) -> Result<Value<'a>, Error> {
-    let rejected = Error::InvalidNdArray("scalar data does not fit its dtype");
-    let scalar = |value| Value::Scalar(Scalar { dtype, value });
+    let scalar = |value| Value::Scalar(Box::new(Scalar { dtype, value }));
     match data {
-        Shallow::Scalar(token) => construct_leaf(dtype, token).map(scalar).ok_or(rejected),
+        Shallow::Scalar(token) => construct_leaf(dtype, token).map(scalar).ok_or(REJECTED),
         // `str_` takes `str()` of anything; the others index a dict or fail.
         Shallow::Map(len, _) => match dtype.kind {
             DTypeKind::Bool => Ok(scalar(ScalarValue::Bool(len > 0))),
             DTypeKind::Bytes => Ok(scalar(ScalarValue::Opaque { truthy: len > 0 })),
             DTypeKind::Str => Ok(scalar(ScalarValue::Opaque { truthy: true })),
-            _ => Err(rejected),
+            _ => Err(REJECTED),
         },
         Shallow::Array(len, mut reader) => match dtype.kind {
             DTypeKind::Str => Ok(scalar(ScalarValue::Opaque { truthy: true })),
-            DTypeKind::Datetime | DTypeKind::Timedelta => Err(rejected),
+            DTypeKind::Datetime | DTypeKind::Timedelta => Err(REJECTED),
             _ => {
-                let mut shape = Vec::new();
-                let mut leaves = Vec::new();
-                if !list_shape(dtype, len, &mut reader, 0, &mut shape, &mut leaves)? {
-                    return Err(rejected);
+                let mut list = ListScan::new(dtype, true);
+                if !list.scan(len, &mut reader, 0)? {
+                    return Err(REJECTED);
                 }
-                let single = match shape.iter().product::<usize>() {
-                    1 => leaves.pop().flatten(),
+                let single = match list.shape().iter().product::<usize>() {
+                    1 => list.first.take(),
                     _ => None,
                 };
-                Ok(Value::ArrayLike(ArrayLike {
+                Ok(Value::ArrayLike(Box::new(ArrayLike {
                     dtype,
-                    shape,
+                    shape: list.shape().to_vec(),
                     single,
-                }))
+                })))
             }
         },
     }
+}
+
+/// Whether [`construct`] would succeed, without allocating.
+pub(super) fn construct_check(dtype: DType, data: Shallow<'_>) -> Result<(), Error> {
+    let accepted = match data {
+        // `str_` takes `str()` of any scalar.
+        Shallow::Scalar(token) => {
+            dtype.kind == DTypeKind::Str || construct_leaf(dtype, token).is_some()
+        }
+        Shallow::Map(..) => matches!(
+            dtype.kind,
+            DTypeKind::Bool | DTypeKind::Bytes | DTypeKind::Str
+        ),
+        Shallow::Array(len, mut reader) => match dtype.kind {
+            DTypeKind::Str => true,
+            DTypeKind::Datetime | DTypeKind::Timedelta => false,
+            _ => ListScan::new(dtype, false).scan(len, &mut reader, 0)?,
+        },
+    };
+    if accepted { Ok(()) } else { Err(REJECTED) }
 }

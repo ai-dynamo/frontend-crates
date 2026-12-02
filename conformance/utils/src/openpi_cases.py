@@ -586,6 +586,15 @@ def build_session_id() -> None:
     ]
     for name, value in extra:
         case(f"session_id/{name}", field("session_id", value))
+    # Ids that have to be rendered are rendered up to 256 bytes or characters
+    # of input; a plain string of any length is used as it is.
+    for size in (255, 256, 257, 2000):
+        case(f"session_id/bin_{size}_bytes", field("session_id", b(bytes([0xFF]) * size)))
+        case(f"session_id/legscalar_bytes_{size}", field("session_id", leg_scalar(f"S{size}", b"x" * size)))
+        case(f"session_id/legscalar_str_{size}", field("session_id", leg_scalar(f"<U{size}", utf32("x" * size))))
+        case(f"session_id/gen_str_from_bin_{size}", field("session_id", gen(s("U"), b(b"x" * size))))
+        case(f"session_id/gen_bytes_{size}", field("session_id", gen(s("S"), b(b"x" * size))))
+        case(f"session_id/str_{size}", field("session_id", s("x" * size)))
     case("session_id/falsy_then_seed_error", m((s("session_id"), i(0)), (s("seed"), s("bad"))))
     case("session_id/ambiguous_beats_bad_seed", m((s("session_id"), arr("<i8", (2,), bytes(16))), (s("seed"), s("bad"))))
 
@@ -629,6 +638,44 @@ def build_seed() -> None:
               1.7976931348623157e308, 5e-324, 4.9, 123456789.99, 2.0**70 + 2.0**18, -(2.0**100), 2.0**1023]
     for index, value in enumerate(floats):
         case(f"seed/float_{index:02d}", field("seed", f64(value)), note=repr(value))
+    # Long text: whitespace and zeros are free, and a string scalar too long
+    # to copy is still an integer if it reads as one.
+    case("seed/str_padded_5000", field("seed", s(" " * 2500 + "42" + "\n" * 2500)))
+    case("seed/str_zeros_4000_then_digits", field("seed", s("0" * 4000 + "123")))
+    case("seed/legscalar_str_wide_digits", field("seed", leg_scalar("<U300", utf32("7" * 300))))
+    case("seed/legscalar_str_wide_padded", field("seed", leg_scalar("<U600", utf32(" " * 300 + "-15" + " " * 297))))
+    case("seed/legscalar_str_wide_not_int", field("seed", leg_scalar("<U300", utf32("7" * 299 + "x"))))
+    case("seed/legscalar_str_wide_surrogate", field("seed", leg_scalar("<U300", utf32("7" * 299) + struct.pack("<I", 0xD800))))
+    case("seed/legscalar_str_wide_bad_codepoint", field("seed", leg_scalar("<U300", utf32("7" * 299) + struct.pack("<I", 0x110000))))
+    case("seed/nd_one_str_wide_digits", field("seed", arr("<U300", (1,), utf32("9" * 300))))
+    out_of_range = struct.pack("<I", 0x110000)
+    for name, data in [("two_units", utf32("7") + out_of_range), ("padded", out_of_range + bytes(4)),
+                       ("twice", out_of_range * 2), ("first_of_two", out_of_range + utf32("7"))]:
+        for key in ("seed", "session_id", "endpoint"):
+            case(f"{key}/legscalar_str_out_of_range_{name}", field(key, leg_scalar("<U2", data)))
+    # Float text of any length reads as Python's float() reads it; `int()` of
+    # the result shows every digit of the double it became.
+    long_floats = [
+        "1" + "_0" * 149 + "." + "0_0" * 700 + "1",
+        "0." + "0" * 1500 + "1" + "2" * 1500 + "e1520",
+        "1" + "0" * 2000 + "e-1985",
+        "9007199254740993" + "0" * 1200 + "e-1200",
+        "9007199254740992." + "5" + "0" * 1200,
+        "9007199254740992." + "5" + "0" * 1200 + "1",
+        "9007199254740993." + "5" + "0" * 1200,
+        "4.9" + "9" * 1100,
+        "\u0661" * 30 + "." + "\u0665" * 1100,
+        " " * 2000 + "1_0e1_0" + " " * 2000,
+        "1" * 400,
+        "1e" + "0" * 1500 + "5",
+        "1_", "1e", "1e_5", "1_e5", "._5", "1._5", "1.5_", "e5", ".", "+.5e+2", "- 1", "1 .5", "infinity_", "in f",
+        "INFINITY", "-Inf", "NaN", "nan ", " +nan", "1.e2", "0e0", "-0.0", "00_1.5", "1__0", "\u00a01.5\u2003", "1.5\x00",
+    ]
+    for index, text in enumerate(long_floats):
+        case(f"seed/genfloat_{index:02d}", field("seed", gen(s("<f8"), s(text))), note=ascii(text)[:60])
+        case(f"seed/genfloat32_{index:02d}", field("seed", gen(s("<f4"), s(text))), note=ascii(text)[:60])
+    for index, data in enumerate([b"1_0.5", b" 2.5e3 ", b"1" * 1500 + b"e-1490", b"1_" * 600 + b"1e-1190", b"\xd9\xa1", b"1.5\x00", b"inf"]):
+        case(f"seed/genfloat_bytes_{index:02d}", field("seed", gen(s("<f8"), b(data))), note=repr(data)[:60])
     case("seed/float32_big", field("seed", f32(3.4028234663852886e38)))
     case("seed/float32_frac", field("seed", f32(7.75)))
     case("seed/legscalar_f16_max", field("seed", leg_scalar("<f2", struct.pack("<e", 65504.0))))

@@ -153,8 +153,9 @@ impl<'a> Reader<'a> {
     ///
     /// `nesting` is the number of containers already open around the value;
     /// `hashable` says the value sits in a map-key position. Nothing is
-    /// copied. The container stack lives inline for the first
-    /// [`INLINE_FRAMES`] levels and on the heap beyond that.
+    /// copied and nothing is allocated: the open containers are tracked in a
+    /// small array on the stack, or in a larger one for a value nested more
+    /// than [`INLINE_FRAMES`] deep.
     pub(super) fn skip(&mut self, nesting: usize, hashable: bool) -> Result<(), Error> {
         // Most values are scalars; settle those before setting up a stack.
         let start = self.pos;
@@ -170,54 +171,88 @@ impl<'a> Reader<'a> {
             Token::Array(_) | Token::Map(_) => self.pos = start,
             _ => return Ok(()),
         }
-        let mut stack = SkipStack::new();
+        let mut frames = [Frame::default(); INLINE_FRAMES];
+        if self.skip_nested(&mut frames, nesting, hashable)? {
+            return Ok(());
+        }
+        self.pos = start;
+        self.skip_deep(nesting, hashable)
+    }
+
+    /// [`Reader::skip`] for a value nested deeper than the inline frames
+    /// hold. Kept out of line so that its array is only set up when needed.
+    #[inline(never)]
+    fn skip_deep(&mut self, nesting: usize, hashable: bool) -> Result<(), Error> {
+        let mut frames = [Frame::default(); MAX_NESTING];
+        // Nesting past `MAX_NESTING` is an error before the frames run out.
+        self.skip_nested(&mut frames, nesting, hashable).map(|_| ())
+    }
+
+    /// Walks one value with `frames` as the stack of open containers.
+    /// Returns `false` if the value nests deeper than `frames` can hold.
+    fn skip_nested(
+        &mut self,
+        frames: &mut [Frame],
+        nesting: usize,
+        hashable: bool,
+    ) -> Result<bool, Error> {
+        let mut open = 0usize;
         let mut hashable = hashable;
         loop {
             let offset = self.pos;
-            match self.token()? {
-                Token::Str(bytes) => validate_utf8(bytes, offset)?,
-                Token::Ext(code, data) => check_ext(code, data, hashable, offset)?,
-                Token::Map(len) => {
-                    if hashable {
-                        return Err(Error::UnhashableKey { offset });
-                    }
-                    check_nesting(nesting + stack.len() + 1)?;
-                    if len > 0 {
-                        stack.push(Frame {
-                            remaining: 2 * len as u64,
-                            map: true,
-                            hashable: false,
-                        });
-                    }
+            let opened = match self.token()? {
+                Token::Str(bytes) => {
+                    validate_utf8(bytes, offset)?;
+                    None
                 }
-                Token::Array(len) => {
-                    check_nesting(nesting + stack.len() + 1)?;
-                    if len > 0 {
-                        stack.push(Frame {
-                            remaining: len as u64,
-                            map: false,
-                            hashable,
-                        });
-                    }
+                Token::Ext(code, data) => {
+                    check_ext(code, data, hashable, offset)?;
+                    None
                 }
-                _ => {}
+                Token::Map(_) if hashable => return Err(Error::UnhashableKey { offset }),
+                Token::Map(len) => Some(Frame {
+                    remaining: len,
+                    map: true,
+                    value_next: false,
+                    hashable: false,
+                }),
+                Token::Array(len) => Some(Frame {
+                    remaining: len,
+                    map: false,
+                    value_next: false,
+                    hashable,
+                }),
+                _ => None,
+            };
+            if let Some(frame) = opened {
+                check_nesting(nesting + open + 1)?;
+                if frame.remaining > 0 {
+                    if open == frames.len() {
+                        return Ok(false);
+                    }
+                    frames[open] = frame;
+                    open += 1;
+                }
             }
             // Move to the next pending item, closing finished containers.
             loop {
-                let Some(frame) = stack.last_mut() else {
-                    return Ok(());
-                };
+                if open == 0 {
+                    return Ok(true);
+                }
+                let frame = &mut frames[open - 1];
+                if frame.map && frame.value_next {
+                    frame.value_next = false;
+                    hashable = false;
+                    break;
+                }
                 if frame.remaining == 0 {
-                    stack.pop();
+                    open -= 1;
                     continue;
                 }
-                // In a map, an even count of remaining items means a key is next.
-                hashable = if frame.map {
-                    frame.remaining % 2 == 0
-                } else {
-                    frame.hashable
-                };
                 frame.remaining -= 1;
+                frame.value_next = frame.map;
+                // A map key, and everything inside an array key, must be hashable.
+                hashable = frame.map || frame.hashable;
                 break;
             }
         }
@@ -345,58 +380,18 @@ pub(super) fn timestamp_micros(data: &[u8]) -> Option<i128> {
     Some(seconds as i128 * 1_000_000 + (nanos as i128 + 500) / 1000)
 }
 
-/// Container frames kept inline before [`Reader::skip`] spills to the heap.
+/// Container frames [`Reader::skip`] keeps ready before it needs its larger array.
 pub(super) const INLINE_FRAMES: usize = 16;
 
+/// An open container: items left for an array, entries left for a map.
 #[derive(Clone, Copy, Default)]
 struct Frame {
-    remaining: u64,
+    remaining: u32,
     map: bool,
+    /// In a map, the value of the current entry is still to come.
+    value_next: bool,
+    /// For an array: it sits in a key, so its items must be hashable.
     hashable: bool,
-}
-
-struct SkipStack {
-    inline: [Frame; INLINE_FRAMES],
-    len: usize,
-    spill: Vec<Frame>,
-}
-
-impl SkipStack {
-    fn new() -> Self {
-        Self {
-            inline: [Frame::default(); INLINE_FRAMES],
-            len: 0,
-            spill: Vec::new(),
-        }
-    }
-
-    fn len(&self) -> usize {
-        self.len
-    }
-
-    fn push(&mut self, frame: Frame) {
-        if self.len < INLINE_FRAMES {
-            self.inline[self.len] = frame;
-        } else {
-            self.spill.push(frame);
-        }
-        self.len += 1;
-    }
-
-    fn pop(&mut self) {
-        if self.len > INLINE_FRAMES {
-            self.spill.pop();
-        }
-        self.len -= 1;
-    }
-
-    fn last_mut(&mut self) -> Option<&mut Frame> {
-        match self.len {
-            0 => None,
-            len if len <= INLINE_FRAMES => Some(&mut self.inline[len - 1]),
-            _ => self.spill.last_mut(),
-        }
-    }
 }
 
 // ---------------------------------------------------------------------------

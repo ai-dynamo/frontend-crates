@@ -13,6 +13,9 @@ classes:
     values that text comes from a CPython or NumPy formatter that the Rust decoder does not
     reproduce: the repr of a list or dict, NumPy's array printer, datetime and timedelta
     printing, the repr of a zero-dimensional bytes array, and extended-precision floats.
+    It also covers ids the Rust decoder could render and chooses not to, to keep what one
+    frame can make it allocate small: the repr of more than 256 bytes, and a NumPy string
+    scalar of more than 256 characters.
     The Rust decoder accepts the request too, with the same seed and sampling parameters,
     and reports the id as `SessionId::Unrepresentable` so a caller can tell it has no
     text to route on. Ids that are strings, integers, booleans, floats, bytes, and
@@ -92,3 +95,13 @@ cases:
   "session_id/array_strs": {class: session_id_text, rust: "infer, session_id unrepresentable"}
   "session_id/map_two": {class: session_id_text, rust: "infer, session_id unrepresentable"}
   "session_id/array_timestamp": {class: session_id_text, rust: "infer, session_id unrepresentable"}
+  "session_id/bin_257_bytes": {class: session_id_text, rust: "infer, session_id unrepresentable"}
+  "session_id/legscalar_bytes_257": {class: session_id_text, rust: "infer, session_id unrepresentable"}
+  "session_id/legscalar_str_257": {class: session_id_text, rust: "infer, session_id unrepresentable"}
+  "session_id/gen_str_from_bin_257": {class: session_id_text, rust: "infer, session_id unrepresentable"}
+  "session_id/gen_bytes_257": {class: session_id_text, rust: "infer, session_id unrepresentable"}
+  "session_id/bin_2000_bytes": {class: session_id_text, rust: "infer, session_id unrepresentable"}
+  "session_id/legscalar_bytes_2000": {class: session_id_text, rust: "infer, session_id unrepresentable"}
+  "session_id/legscalar_str_2000": {class: session_id_text, rust: "infer, session_id unrepresentable"}
+  "session_id/gen_str_from_bin_2000": {class: session_id_text, rust: "infer, session_id unrepresentable"}
+  "session_id/gen_bytes_2000": {class: session_id_text, rust: "infer, session_id unrepresentable"}

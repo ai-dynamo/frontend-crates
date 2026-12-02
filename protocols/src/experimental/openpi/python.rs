@@ -33,201 +33,345 @@ fn is_ascii_space(byte: u8) -> bool {
     matches!(byte, b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c)
 }
 
-/// What CPython does to a `str` before parsing a number out of it: decimal
-/// digits of any script become ASCII digits and Unicode whitespace becomes a
-/// space. Any other non-ASCII character makes the parse fail.
-fn ascii_number_text(text: &str) -> Option<Vec<u8>> {
-    text.chars()
-        .map(|c| {
-            if c.is_ascii() {
-                Some(c as u8)
-            } else if let Some(digit) = decimal_digit(c) {
-                Some(digit)
-            } else if c.is_whitespace() {
-                Some(b' ')
-            } else {
-                None
-            }
-        })
-        .collect()
+/// What CPython does to each character of a `str` before parsing a number
+/// out of it: decimal digits of any script become ASCII digits and Unicode
+/// whitespace becomes a space. Any other non-ASCII character, and anything
+/// that is not a character at all, makes the parse fail (`None`).
+fn number_byte(unit: Option<char>) -> Option<u8> {
+    let c = unit?;
+    if c.is_ascii() {
+        Some(c as u8)
+    } else if let Some(digit) = decimal_digit(c) {
+        Some(digit)
+    } else if c.is_whitespace() {
+        Some(b' ')
+    } else {
+        None
+    }
 }
 
-fn trim_ascii_space(mut text: &[u8]) -> &[u8] {
-    while let [first, rest @ ..] = text {
-        if !is_ascii_space(*first) {
-            break;
-        }
-        text = rest;
-    }
-    while let [rest @ .., last] = text {
-        if !is_ascii_space(*last) {
-            break;
-        }
-        text = rest;
-    }
-    text
-}
-
-/// An arbitrary-precision integer as Python prints it.
+/// An integer of any size, as `int()` returns it.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct BigInt {
-    pub(super) negative: bool,
-    /// Decimal digits without leading zeros; `"0"` for zero.
-    pub(super) digits: String,
+pub(super) enum Int {
+    Small(i128),
+    /// More than 38 digits: decimal digits without leading zeros.
+    Big {
+        negative: bool,
+        digits: String,
+    },
 }
 
-impl BigInt {
-    fn from_digits(negative: bool, digits: &[u8]) -> Self {
-        let first = digits.iter().position(|d| *d != b'0');
-        let digits = match first {
-            Some(first) => String::from_utf8_lossy(&digits[first..]).into_owned(),
-            None => "0".to_owned(),
-        };
-        Self {
-            negative: negative && digits != "0",
-            digits,
-        }
-    }
-
-    pub(super) fn from_i64(value: i64) -> Self {
-        Self {
-            negative: value < 0,
-            digits: value.unsigned_abs().to_string(),
-        }
-    }
-
-    pub(super) fn from_u64(value: u64) -> Self {
-        Self {
-            negative: false,
-            digits: value.to_string(),
-        }
-    }
-
-    pub(super) fn to_i64(&self) -> Option<i64> {
-        let magnitude: u64 = self.digits.parse().ok()?;
-        if self.negative {
-            0i64.checked_sub_unsigned(magnitude)
-        } else {
-            i64::try_from(magnitude).ok()
+impl Int {
+    pub(super) fn to_i128(&self) -> Option<i128> {
+        match self {
+            Int::Small(value) => Some(*value),
+            Int::Big { .. } => None,
         }
     }
 }
 
-/// `int(text)` for the ASCII form of a number: optional sign, then digits
-/// with single underscores between them, and at most 4300 digits.
-fn int_from_ascii(text: &[u8]) -> Option<BigInt> {
-    let text = trim_ascii_space(text);
-    let (negative, body) = match text {
-        [b'-', rest @ ..] => (true, rest),
-        [b'+', rest @ ..] => (false, rest),
-        _ => (false, text),
+/// Outcome of one pass over integer text.
+struct IntScan {
+    negative: bool,
+    /// Digits after leading zeros.
+    significant: usize,
+    /// The value, exact while `significant` is at most 38.
+    value: u128,
+}
+
+/// Parses `[space] [sign] digits [space]`, with single underscores allowed
+/// between digits and at most 4300 digits, writing the significant digits to
+/// `sink` when one is given. Works on a stream, so a long run of whitespace
+/// or zeros costs no memory.
+fn scan_int(
+    units: impl Iterator<Item = Option<u8>>,
+    mut sink: Option<&mut String>,
+) -> Option<IntScan> {
+    enum State {
+        Leading,
+        Sign,
+        Digit,
+        Underscore,
+        Trailing,
+    }
+    let mut state = State::Leading;
+    let mut scan = IntScan {
+        negative: false,
+        significant: 0,
+        value: 0,
     };
-    let mut digits = Vec::with_capacity(body.len());
-    let mut previous_was_digit = false;
-    for byte in body {
-        match byte {
-            b'0'..=b'9' => {
-                digits.push(*byte);
-                previous_was_digit = true;
+    let mut digits = 0usize;
+    for unit in units {
+        let byte = unit?;
+        state = match (state, byte) {
+            (State::Leading, byte) if is_ascii_space(byte) => State::Leading,
+            (State::Leading, b'-') => {
+                scan.negative = true;
+                State::Sign
             }
-            b'_' if previous_was_digit => previous_was_digit = false,
+            (State::Leading, b'+') => State::Sign,
+            (State::Leading | State::Sign | State::Digit | State::Underscore, b'0'..=b'9') => {
+                digits += 1;
+                if digits > MAX_INT_DIGITS {
+                    return None;
+                }
+                if scan.significant > 0 || byte != b'0' {
+                    scan.significant += 1;
+                    if scan.significant <= 38 {
+                        scan.value = scan.value * 10 + (byte - b'0') as u128;
+                    }
+                    if let Some(sink) = sink.as_deref_mut() {
+                        sink.push(byte as char);
+                    }
+                }
+                State::Digit
+            }
+            (State::Digit, b'_') => State::Underscore,
+            (State::Digit | State::Trailing, byte) if is_ascii_space(byte) => State::Trailing,
             _ => return None,
-        }
+        };
     }
-    if !previous_was_digit || digits.len() > MAX_INT_DIGITS {
-        return None;
+    matches!(state, State::Digit | State::Trailing).then_some(scan)
+}
+
+fn int_from_units(units: impl Iterator<Item = Option<u8>> + Clone) -> Option<Int> {
+    let scan = scan_int(units.clone(), None)?;
+    if scan.significant <= 38 {
+        let magnitude = scan.value as i128;
+        return Some(Int::Small(if scan.negative {
+            -magnitude
+        } else {
+            magnitude
+        }));
     }
-    Some(BigInt::from_digits(negative, &digits))
+    // Rare: an integer too long for 128 bits. The second pass copies exactly
+    // its significant digits, of which there are at most 4300.
+    // One spare byte, so a caller can put a sign in front without regrowing.
+    let mut digits = String::with_capacity(scan.significant + 1);
+    scan_int(units, Some(&mut digits))?;
+    Some(Int::Big {
+        negative: scan.negative,
+        digits,
+    })
+}
+
+/// `int(text)` for text given one character at a time; `None` items are code
+/// units that are not characters.
+pub(super) fn int_from_chars(chars: impl Iterator<Item = Option<char>> + Clone) -> Option<Int> {
+    int_from_units(chars.map(number_byte))
 }
 
 /// `int(str)`.
-pub(super) fn int_from_str(text: &str) -> Option<BigInt> {
-    int_from_ascii(&ascii_number_text(text)?)
+pub(super) fn int_from_str(text: &str) -> Option<Int> {
+    int_from_chars(text.chars().map(Some))
 }
 
 /// `int(bytes)`: ASCII only.
-pub(super) fn int_from_bytes(text: &[u8]) -> Option<BigInt> {
-    if !text.is_ascii() {
-        return None;
-    }
-    int_from_ascii(text)
+pub(super) fn int_from_bytes(text: &[u8]) -> Option<Int> {
+    int_from_units(text.iter().map(|byte| byte.is_ascii().then_some(*byte)))
 }
 
 /// `int(float)`: truncation toward zero, exact at any magnitude.
-pub(super) fn int_from_float(value: f64) -> Option<BigInt> {
+pub(super) fn int_from_float(value: f64) -> Option<Int> {
     if !value.is_finite() {
         return None;
     }
     let truncated = value.trunc();
-    if truncated.abs() < 9.0e15 {
-        return Some(BigInt::from_i64(truncated as i64));
+    if truncated.abs() < 1e38 {
+        return Some(Int::Small(truncated as i128));
     }
     // mantissa * 2^exponent, with the exponent positive at this magnitude.
     let bits = truncated.to_bits();
     let exponent = ((bits >> 52) & 0x7ff) as i32 - 1075;
     let mantissa = (bits & ((1u64 << 52) - 1)) | (1u64 << 52);
-    // Little-endian base-1e9 limbs.
-    let mut limbs = vec![
-        (mantissa % 1_000_000_000) as u32,
-        (mantissa / 1_000_000_000) as u32,
-    ];
+    // Little-endian base-1e9 limbs; a double has at most 309 digits.
+    let mut limbs = [0u32; 36];
+    limbs[0] = (mantissa % 1_000_000_000) as u32;
+    limbs[1] = (mantissa / 1_000_000_000) as u32;
+    let mut used = 2;
     for _ in 0..exponent {
         let mut carry = 0u32;
-        for limb in &mut limbs {
+        for limb in &mut limbs[..used] {
             let doubled = *limb * 2 + carry;
             *limb = doubled % 1_000_000_000;
             carry = doubled / 1_000_000_000;
         }
         if carry > 0 {
-            limbs.push(carry);
+            limbs[used] = carry;
+            used += 1;
         }
     }
-    while limbs.len() > 1 && limbs.last() == Some(&0) {
-        limbs.pop();
+    while used > 1 && limbs[used - 1] == 0 {
+        used -= 1;
     }
-    let mut digits = limbs.last().map(u32::to_string).unwrap_or_default();
-    for limb in limbs.iter().rev().skip(1) {
+    let mut digits = String::with_capacity(9 * used);
+    digits.push_str(&limbs[used - 1].to_string());
+    for limb in limbs[..used - 1].iter().rev() {
         digits.push_str(&format!("{limb:09}"));
     }
-    Some(BigInt {
+    Some(Int::Big {
         negative: value < 0.0,
         digits,
     })
 }
 
-/// `float(text)` on the ASCII form: underscores only between digits, then a
-/// decimal literal, `inf`, `infinity` or `nan`.
-fn float_from_ascii(text: &[u8]) -> Option<f64> {
-    let text = trim_ascii_space(text);
-    let mut cleaned = String::with_capacity(text.len());
-    for (index, byte) in text.iter().enumerate() {
-        match byte {
-            b'_' => {
-                let digit_before = index > 0 && text[index - 1].is_ascii_digit();
-                let digit_after = text.get(index + 1).is_some_and(u8::is_ascii_digit);
-                if !digit_before || !digit_after {
-                    return None;
-                }
+/// Most significant digits a decimal literal needs for correct rounding to a
+/// double, with room to spare; digits beyond them only matter as "non-zero".
+const FLOAT_DIGITS: usize = 800;
+
+/// `float(text)` for normalised text: optional sign, then `inf`, `infinity`,
+/// `nan`, or a decimal literal with single underscores allowed between
+/// digits. Works on a stream and keeps at most [`FLOAT_DIGITS`] digits, so
+/// the length of the text costs no memory.
+fn float_from_units(units: impl Iterator<Item = Option<u8>>) -> Option<f64> {
+    #[derive(PartialEq)]
+    enum Prev {
+        Start,
+        Digit,
+        Underscore,
+        Dot,
+        Exponent,
+        ExponentSign,
+    }
+    let mut prev = Prev::Start;
+    let mut trailing = false;
+    let mut negative = false;
+    let mut signed = false;
+    // Special words.
+    let mut word = [0u8; 8];
+    let mut word_len = 0usize;
+    // Decimal literal: digits, and the power of ten that scales them.
+    let mut digits = [0u8; FLOAT_DIGITS];
+    let mut kept = 0usize;
+    let mut scale: i64 = 0;
+    let mut sticky = false;
+    let mut mantissa_digit = false;
+    let mut fraction = false;
+    let mut exponent = false;
+    let mut exponent_digit = false;
+    let mut exponent_negative = false;
+    let mut exponent_value: i64 = 0;
+    for unit in units {
+        let byte = unit?;
+        if is_ascii_space(byte) {
+            // Space before anything is skipped; after that, only space may follow.
+            trailing = prev != Prev::Start || signed || word_len > 0;
+            continue;
+        }
+        if trailing {
+            return None;
+        }
+        if word_len > 0 || (prev == Prev::Start && byte.is_ascii_alphabetic()) {
+            if !byte.is_ascii_alphabetic() || word_len == word.len() {
+                return None;
             }
-            b'0'..=b'9' | b'+' | b'-' | b'.' => cleaned.push(*byte as char),
-            byte if byte.is_ascii_alphabetic() => cleaned.push(*byte as char),
+            word[word_len] = byte.to_ascii_lowercase();
+            word_len += 1;
+            continue;
+        }
+        match byte {
+            b'+' | b'-' if prev == Prev::Start && !signed => {
+                signed = true;
+                negative = byte == b'-';
+            }
+            b'+' | b'-' if prev == Prev::Exponent => {
+                exponent_negative = byte == b'-';
+                prev = Prev::ExponentSign;
+            }
+            b'0'..=b'9' => {
+                let digit = byte - b'0';
+                if exponent {
+                    exponent_digit = true;
+                    exponent_value = (exponent_value * 10 + digit as i64).min(1_000_000_000);
+                } else {
+                    mantissa_digit = true;
+                    if kept == 0 && digit == 0 {
+                        scale -= fraction as i64;
+                    } else if kept < FLOAT_DIGITS {
+                        digits[kept] = byte;
+                        kept += 1;
+                        scale -= fraction as i64;
+                    } else {
+                        sticky |= digit != 0;
+                        scale += !fraction as i64;
+                    }
+                }
+                prev = Prev::Digit;
+            }
+            b'_' if prev == Prev::Digit => prev = Prev::Underscore,
+            b'.' if !fraction && !exponent && prev != Prev::Underscore => {
+                fraction = true;
+                prev = Prev::Dot;
+            }
+            b'e' | b'E' if mantissa_digit && !exponent && prev != Prev::Underscore => {
+                exponent = true;
+                prev = Prev::Exponent;
+            }
             _ => return None,
         }
     }
-    cleaned.parse().ok()
+    let sign = if negative { -1.0 } else { 1.0 };
+    if word_len > 0 {
+        return match &word[..word_len] {
+            b"inf" | b"infinity" => Some(sign * f64::INFINITY),
+            b"nan" => Some(f64::NAN),
+            _ => None,
+        };
+    }
+    if !mantissa_digit || prev == Prev::Underscore || (exponent && !exponent_digit) {
+        return None;
+    }
+    if kept == 0 {
+        return Some(sign * 0.0);
+    }
+    // Rebuild a short literal with the same value: the kept digits, a final
+    // 1 standing in for any non-zero digits dropped, and one exponent.
+    let mut literal = [0u8; FLOAT_DIGITS + 32];
+    literal[..kept].copy_from_slice(&digits[..kept]);
+    let mut len = kept;
+    if sticky {
+        literal[len] = b'1';
+        len += 1;
+        scale -= 1;
+    }
+    scale += if exponent_negative {
+        -exponent_value
+    } else {
+        exponent_value
+    };
+    literal[len] = b'e';
+    len += 1;
+    if scale < 0 {
+        literal[len] = b'-';
+        len += 1;
+    }
+    let mut magnitude = scale.unsigned_abs();
+    let mut reversed = [0u8; 20];
+    let mut count = 0;
+    loop {
+        reversed[count] = b'0' + (magnitude % 10) as u8;
+        count += 1;
+        magnitude /= 10;
+        if magnitude == 0 {
+            break;
+        }
+    }
+    for index in (0..count).rev() {
+        literal[len] = reversed[index];
+        len += 1;
+    }
+    let value: f64 = std::str::from_utf8(&literal[..len]).ok()?.parse().ok()?;
+    Some(sign * value)
 }
 
 /// `float(str)`.
 pub(super) fn float_from_str(text: &str) -> Option<f64> {
-    float_from_ascii(&ascii_number_text(text)?)
+    float_from_units(text.chars().map(|c| number_byte(Some(c))))
 }
 
-/// `float(bytes)`.
+/// `float(bytes)`: ASCII only.
 pub(super) fn float_from_bytes(text: &[u8]) -> Option<f64> {
-    if !text.is_ascii() {
-        return None;
-    }
-    float_from_ascii(text)
+    float_from_units(text.iter().map(|byte| byte.is_ascii().then_some(*byte)))
 }
 
 /// The C `strtold` grammar NumPy uses for `longdouble` from text: no
@@ -387,7 +531,8 @@ pub(super) fn bytes_repr(data: &[u8]) -> String {
     } else {
         '\''
     };
-    let mut out = String::with_capacity(data.len() + 3);
+    // Room for the worst case, every byte as `\xNN`, so the text never regrows.
+    let mut out = String::with_capacity(4 * data.len() + 3);
     out.push('b');
     out.push(quote);
     for byte in data {

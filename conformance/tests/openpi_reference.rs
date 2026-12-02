@@ -178,8 +178,8 @@ fn observe(result: &Result<RequestEnvelope<'_>, Error>) -> Json {
         "seed": envelope.seed.as_ref().map(ToString::to_string),
         "n": sampling.and_then(|params| params.n).unwrap_or(1),
         "num_inference_steps": sampling
-            .and_then(|params| params.num_inference_steps.as_ref())
-            .map(describe_steps),
+            .and_then(|params| params.num_inference_steps)
+            .map(|encoded| describe_steps(&Value::decode(encoded).expect("steps value"))),
     });
     match (
         envelope.resolve_session_id(None),
@@ -203,9 +203,10 @@ fn expected(record: &Json) -> Json {
     }
     // `str()` of an object with no repr of its own embeds a memory address, so the
     // reference's session id is not a stable value. Unrepresentable is the agreement.
-    // A session id holding lone surrogates is not text Rust (or JSON) can carry either.
+    // Nor is a session id holding lone surrogates or code units above U+10FFFF text that
+    // Rust, or JSON, can carry.
     let address = fields.remove("session_id_is_address").is_some();
-    if fields.remove("session_id_has_lone_surrogates").is_some() || address {
+    if fields.remove("session_id_is_not_unicode_text").is_some() || address {
         fields.insert("session_id_unrepresentable".to_owned(), json!(true));
     }
     out
