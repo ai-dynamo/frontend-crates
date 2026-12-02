@@ -49,7 +49,8 @@ pub enum ProcessorSpec {
     /// Kimi-K3 and K3.1 images. The prompt expansion and its length need
     /// `size_tokens`, which the consumer fills from the model's tokenizer.
     KimiK3(KimiK3Spec),
-    /// Nemotron 3.5 Super VL images and videos; `sizing` names the mirrored reference.
+    /// Nemotron 3.5 Super VL images and videos, and Nemotron 3 Nano Omni images;
+    /// `sizing` names the mirrored reference.
     NemotronVl(NemotronVlSpec),
     /// HF `PixtralProcessor` image pipeline (Mistral Large 4).
     Pixtral(PixtralSpec),
@@ -203,9 +204,9 @@ pub fn spec_from_hf_configs(
         Some("glm5_next") => Ok(ProcessorSpec::Glm5Next(resolve_glm5_next(&config, &pre)?)),
         Some("inkling_mm_model") => Ok(ProcessorSpec::Inkling(resolve_inkling(&config)?)),
         Some("kimi_k3" | "kimi_k31") => Ok(ProcessorSpec::KimiK3(resolve_kimi_k3(&config, &pre)?)),
-        Some("nemotron_h_omni") => Err(MmError::unsupported(
-            "nemotron_h_omni keeps its <img> and </img> ids in tokenizer.json; use spec_from_model_dir",
-        )),
+        Some(model_type @ ("nemotron_h_omni" | NANO_OMNI)) => Err(MmError::unsupported(format!(
+            "{model_type} keeps its <img> and </img> ids in tokenizer.json; use spec_from_model_dir"
+        ))),
         Some("muse_spark") => Err(MmError::unsupported(
             "muse_spark keeps its <|image_start|> and <|image_end|> ids in tokenizer.json; use \
              spec_from_model_dir",
@@ -779,6 +780,8 @@ fn resolve_kimi_k3(config: &Value, pre: &Value) -> Result<KimiK3Spec> {
 /// checkpoint ships only the nested transformers v5 file (GLM-5.3-Flash).
 /// `nemotron_h_omni` also needs `tokenizer.json`, reads both processor files
 /// when both exist, and resolves to the HF processor's sizing.
+/// `NemotronH_Nano_Omni_Reasoning_V3` also needs `tokenizer.json`, and
+/// resolves to vLLM's sizing at vLLM's default `--max-model-len`.
 /// `muse_spark` reads only `config.json` and `tokenizer.json`, as SGLang's
 /// Muse processor does.
 /// A Qwen3-VL, Qwen3.5 or `qwen4_exp` directory also resolves
@@ -832,6 +835,12 @@ pub fn spec_from_model_dir(dir: &std::path::Path) -> Result<ProcessorSpec> {
             ));
         }
     };
+    if let Ok(config) = serde_json::from_str::<Value>(&config)
+        && config["model_type"] == NANO_OMNI
+    {
+        return resolve_nemotron_nano_omni(&config, &pre, &read("tokenizer.json")?)
+            .map(ProcessorSpec::NemotronVl);
+    }
     if let Ok(config) = serde_json::from_str::<Value>(&config)
         && config["model_type"] == "nemotron_h_omni"
     {
@@ -1124,6 +1133,91 @@ const NEMOTRON_VL_INERT: &[&str] = &["auto_map", "processor_class"];
 /// Video knobs [`resolve_nemotron_vl_video`] reads.
 const NEMOTRON_VL_VIDEO: &[&str] = &["video_target_num_patches", "video_maintain_aspect_ratio"];
 
+#[derive(serde::Deserialize)]
+struct AddedToken {
+    id: i32,
+    content: String,
+}
+
+/// The parts of a Nemotron `tokenizer.json` that resolution reads.
+#[derive(serde::Deserialize)]
+struct NemotronTokenizer {
+    added_tokens: Vec<AddedToken>,
+    #[serde(default)]
+    model: Value,
+}
+
+impl NemotronTokenizer {
+    fn parse(json: &str) -> Result<Self> {
+        serde_json::from_str(json)
+            .map_err(|error| MmError::invalid_input_with_source("invalid tokenizer.json", error))
+    }
+
+    /// The `<image>`, `<img>` and `</img>` ids, which `config.json` must not contradict.
+    fn image_ids(&self, model_type: &str, config: &Value) -> Result<[i32; 3]> {
+        let token_id = |content: &str| {
+            (self.added_tokens.iter())
+                .find(|token| token.content == content)
+                .map(|token| token.id)
+                .ok_or_else(|| {
+                    MmError::invalid_input(format!("tokenizer.json has no added token {content}"))
+                })
+        };
+        for (key, content) in [
+            ("img_context_token", "<image>"),
+            ("img_start_token", "<img>"),
+            ("img_end_token", "</img>"),
+        ] {
+            if config.get(key).is_some_and(|declared| declared != content) {
+                return Err(MmError::unsupported(format!(
+                    "{model_type}: config.json {key} = {} is not {content}",
+                    config[key]
+                )));
+            }
+        }
+        let image_token_id = token_id("<image>")?;
+        if (config.get("img_context_token_id"))
+            .is_some_and(|declared| !declared.is_null() && *declared != image_token_id)
+        {
+            return Err(MmError::invalid_input(format!(
+                "{model_type}: config.json img_context_token_id = {} but tokenizer.json maps \
+                 <image> to {image_token_id}",
+                config["img_context_token_id"]
+            )));
+        }
+        Ok([image_token_id, token_id("<img>")?, token_id("</img>")?])
+    }
+}
+
+/// Refuses a knob outside `known`, and a pinned knob with another value.
+fn check_nemotron_knobs(
+    model_type: &str,
+    knobs: &Map<String, Value>,
+    known: &[&str],
+    pinned: &[(&str, Predicate)],
+) -> Result<()> {
+    for (knob, value) in knobs {
+        if known.contains(&knob.as_str()) {
+            continue;
+        }
+        match pinned.iter().find(|(name, _)| name == knob) {
+            Some((_, honored)) if honored(value) => {}
+            Some(_) => {
+                return Err(MmError::unsupported(format!(
+                    "{model_type} preprocessor knob {knob} = {value} cannot be honored"
+                )));
+            }
+            None if value.is_null() => {}
+            None => {
+                return Err(MmError::unsupported(format!(
+                    "unrecognized {model_type} preprocessor knob {knob}"
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// The spec of the checkpoint's HF processor. SGLang reads the same geometry
 /// from `config.json`, so the files must agree.
 fn resolve_nemotron_vl(
@@ -1142,17 +1236,6 @@ fn resolve_nemotron_vl(
         norm_mean: [f32; 3],
         norm_std: [f32; 3],
     }
-    #[derive(serde::Deserialize)]
-    struct AddedToken {
-        id: i32,
-        content: String,
-    }
-    #[derive(serde::Deserialize)]
-    struct Tokenizer {
-        added_tokens: Vec<AddedToken>,
-        #[serde(default)]
-        model: Value,
-    }
 
     let parse = |name: &str, json: &str| {
         serde_json::from_str::<Value>(json)
@@ -1162,8 +1245,7 @@ fn resolve_nemotron_vl(
     let nested = processor_config_json
         .map(|json| parse("processor_config.json", json))
         .transpose()?;
-    let tokenizer: Tokenizer = serde_json::from_str(tokenizer_json)
-        .map_err(|error| MmError::invalid_input_with_source("invalid tokenizer.json", error))?;
+    let tokenizer = NemotronTokenizer::parse(tokenizer_json)?;
 
     // transformers loads the `image_processor` object of processor_config.json when
     // there is one. With no flat file, `flat` is that document.
@@ -1189,29 +1271,8 @@ fn resolve_nemotron_vl(
     let knobs = pre
         .as_object()
         .ok_or_else(|| MmError::invalid_input("preprocessor_config.json is not an object"))?;
-    for (knob, value) in knobs {
-        let knob = knob.as_str();
-        if [NEMOTRON_VL_CONSUMED, NEMOTRON_VL_INERT, NEMOTRON_VL_VIDEO]
-            .iter()
-            .any(|knobs| knobs.contains(&knob))
-        {
-            continue;
-        }
-        match NEMOTRON_VL_PINNED.iter().find(|(name, _)| *name == knob) {
-            Some((_, honored)) if honored(value) => {}
-            Some(_) => {
-                return Err(MmError::unsupported(format!(
-                    "nemotron_h_omni preprocessor knob {knob} = {value} cannot be honored"
-                )));
-            }
-            None if value.is_null() => {}
-            None => {
-                return Err(MmError::unsupported(format!(
-                    "unrecognized nemotron_h_omni preprocessor knob {knob}"
-                )));
-            }
-        }
-    }
+    let known = [NEMOTRON_VL_CONSUMED, NEMOTRON_VL_INERT, NEMOTRON_VL_VIDEO].concat();
+    check_nemotron_knobs("nemotron_h_omni", knobs, &known, NEMOTRON_VL_PINNED)?;
     let knobs: Knobs = serde_json::from_value(pre.clone()).map_err(|error| {
         MmError::invalid_input_with_source("invalid nemotron_h_omni image processor knobs", error)
     })?;
@@ -1239,40 +1300,12 @@ fn resolve_nemotron_vl(
         }
     }
 
-    let token_id = |content: &str| {
-        (tokenizer.added_tokens.iter())
-            .find(|token| token.content == content)
-            .map(|token| token.id)
-            .ok_or_else(|| {
-                MmError::invalid_input(format!("tokenizer.json has no added token {content}"))
-            })
-    };
-    for (key, content) in [
-        ("img_context_token", "<image>"),
-        ("img_start_token", "<img>"),
-        ("img_end_token", "</img>"),
-    ] {
-        if config.get(key).is_some_and(|declared| declared != content) {
-            return Err(MmError::unsupported(format!(
-                "nemotron_h_omni: config.json {key} = {} is not {content}",
-                config[key]
-            )));
-        }
-    }
-    let image_token_id = token_id("<image>")?;
-    if (config.get("img_context_token_id"))
-        .is_some_and(|declared| !declared.is_null() && *declared != image_token_id)
-    {
-        return Err(MmError::invalid_input(format!(
-            "nemotron_h_omni: config.json img_context_token_id = {} but tokenizer.json maps \
-             <image> to {image_token_id}",
-            config["img_context_token_id"]
-        )));
-    }
+    let [image_token_id, image_start_token_id, image_end_token_id] =
+        tokenizer.image_ids("nemotron_h_omni", config)?;
     Ok(NemotronVlSpec {
         image_token_id,
-        image_start_token_id: token_id("<img>")?,
-        image_end_token_id: token_id("</img>")?,
+        image_start_token_id,
+        image_end_token_id,
         patch_size: knobs.patch_size,
         downsample_factor: 2,
         min_num_patches: knobs.min_num_patches,
@@ -1292,6 +1325,120 @@ fn resolve_nemotron_vl(
                 || (vocab.as_array())
                     .is_some_and(|pieces| pieces.iter().any(|piece| piece[0] == text)))
         }),
+    })
+}
+
+/// `model_type` of Nemotron 3 Nano Omni.
+const NANO_OMNI: &str = "NemotronH_Nano_Omni_Reasoning_V3";
+
+/// Knobs vLLM's tiler never reads: names, the InternVL tile path of the FP8
+/// and NVFP4 processor, the fixed budget of the BF16 one, and video.
+const NANO_OMNI_INERT: &[&str] = &[
+    "auto_map",
+    "processor_class",
+    "image_size",
+    "max_num_tiles",
+    "use_thumbnail",
+    "max_model_len",
+    "video_target_num_patches",
+    "video_maintain_aspect_ratio",
+];
+
+const NANO_OMNI_PINNED: &[(&str, Predicate)] = &[("image_processor_type", |v| {
+    v.as_str() == Some("NemotronH_Nano_Omni_Reasoning_V3ImageProcessor")
+})];
+
+/// The spec of vLLM's tiler: the geometry from `config.json`, which vLLM
+/// reads, and vLLM's default `--max-model-len`. vLLM never reads the processor
+/// file, so it only has to agree with `config.json`.
+fn resolve_nemotron_nano_omni(
+    config: &Value,
+    preprocessor_config_json: &str,
+    tokenizer_json: &str,
+) -> Result<NemotronVlSpec> {
+    #[derive(serde::Deserialize)]
+    struct Geometry {
+        patch_size: u32,
+        downsample_ratio: f64,
+        min_num_patches: u32,
+        max_num_patches: u32,
+        norm_mean: [f32; 3],
+        norm_std: [f32; 3],
+    }
+
+    let pre: Value = serde_json::from_str(preprocessor_config_json).map_err(|error| {
+        MmError::invalid_input_with_source("invalid preprocessor_config.json", error)
+    })?;
+    let knobs = pre
+        .as_object()
+        .ok_or_else(|| MmError::invalid_input("preprocessor_config.json is not an object"))?;
+    // `BaseNanoNemotronVLProcessor.__init__`.
+    let args = &config["vision_config"]["args"];
+    let geometry: Map<String, Value> = [
+        ("patch_size", &config["patch_size"]),
+        ("downsample_ratio", &config["downsample_ratio"]),
+        ("min_num_patches", &args["min_num_patches"]),
+        ("max_num_patches", &args["max_num_patches"]),
+        ("norm_mean", &config["norm_mean"]),
+        ("norm_std", &config["norm_std"]),
+    ]
+    .into_iter()
+    .map(|(knob, value)| (knob.to_owned(), value.clone()))
+    .collect();
+    let known: Vec<&str> = (geometry.keys().map(String::as_str))
+        .chain(NANO_OMNI_INERT.iter().copied())
+        .collect();
+    check_nemotron_knobs(NANO_OMNI, knobs, &known, NANO_OMNI_PINNED)?;
+    if args.get("min_num_patches").is_none() {
+        return Err(MmError::unsupported(format!(
+            "{NANO_OMNI}: without vision_config.args.min_num_patches vLLM takes the InternVL \
+             tile path, which is not implemented"
+        )));
+    }
+    for (knob, value) in &geometry {
+        if knobs.get(knob).is_some_and(|declared| declared != value) {
+            return Err(MmError::invalid_input(format!(
+                "{NANO_OMNI}: {knob} is {value} in config.json and {} in \
+                 preprocessor_config.json",
+                knobs[knob]
+            )));
+        }
+    }
+    let geometry: Geometry = serde_json::from_value(Value::Object(geometry)).map_err(|error| {
+        MmError::invalid_input_with_source(
+            format!("invalid {NANO_OMNI} config.json geometry"),
+            error,
+        )
+    })?;
+    if geometry.downsample_ratio != 0.5 {
+        return Err(MmError::unsupported(format!(
+            "{NANO_OMNI} downsample_ratio = {} cannot be honored",
+            geometry.downsample_ratio
+        )));
+    }
+    // vLLM derives its default `--max-model-len` from this key alone for these checkpoints.
+    let max_model_len = (config["llm_config"]["max_position_embeddings"].as_u64())
+        .and_then(|len| u32::try_from(len).ok())
+        .ok_or_else(|| {
+            MmError::invalid_input(format!(
+                "{NANO_OMNI}: config.json llm_config.max_position_embeddings is not a u32"
+            ))
+        })?;
+    let [image_token_id, image_start_token_id, image_end_token_id] =
+        NemotronTokenizer::parse(tokenizer_json)?.image_ids(NANO_OMNI, config)?;
+    Ok(NemotronVlSpec {
+        image_token_id,
+        image_start_token_id,
+        image_end_token_id,
+        patch_size: geometry.patch_size,
+        downsample_factor: 2,
+        min_num_patches: geometry.min_num_patches,
+        max_num_patches: geometry.max_num_patches,
+        max_model_len,
+        image_mean: geometry.norm_mean,
+        image_std: geometry.norm_std,
+        sizing: NemotronVlSizing::Vllm,
+        video: None,
     })
 }
 
