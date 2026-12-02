@@ -184,6 +184,7 @@ def record(args, family, committed):
         },
         "target": family.TARGET,
         **({"target_reason": family.TARGET_REASON} if hasattr(family, "TARGET_REASON") else {}),
+        **({"replay": family.REPLAY} if hasattr(family, "REPLAY") else {}),
         "frameworks": columns,
         "cases": rows,
     }
@@ -217,7 +218,9 @@ def dump(table):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    parser.add_argument("--family", required=True, help="a module in families/")
+    parser.add_argument(
+        "--family", required=True, help="a module in families/, or <module>:<table name>"
+    )
     parser.add_argument(
         "--model-dir", type=Path, help="the checkpoint's config, processor and tokenizer"
     )
@@ -233,7 +236,11 @@ def main():
     parser.add_argument("--check", action="store_true", help="compare, do not write")
     args = parser.parse_args()
 
-    family = importlib.import_module(f"families.{args.family}")
+    # `<module>:<name>` selects another table of the module, such as `nemotron_vl:nano_omni`.
+    module, _, table = args.family.partition(":")
+    family = importlib.import_module(f"families.{module}")
+    if table:
+        family = getattr(family, table)
     out = HERE / family.FILE
     committed = json.loads(out.read_text()) if out.exists() else None
     if args.crate:
