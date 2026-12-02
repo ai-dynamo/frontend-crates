@@ -738,7 +738,8 @@ fn resolve_kimi(
         let other = keys.iter().find(|(name, value)| {
             !value.is_null()
                 && match name.as_str() {
-                    "auto_map" | "num_frames_per_chunk" => false,
+                    "auto_map" => false,
+                    "num_frames_per_chunk" => family != "kimi_k25",
                     "image_processor_type" => value.as_str() != Some(&image_class),
                     "processor_class" => value.as_str() != Some(&processor_class),
                     name => name != body,
@@ -2302,6 +2303,13 @@ mod tests {
 
         let refused =
             |from: &str, to: &str| kimi_spec(KIMI_K3_CONFIG, &changed(from, to)).err().unwrap();
+        // Only K2.5's save_pretrained writes num_frames_per_chunk.
+        let error = refused(r#""auto_map""#, r#""num_frames_per_chunk": 4, "auto_map""#);
+        assert!(
+            matches!(&error, MmError::Unsupported { message, .. }
+                if message == "kimi_k3 processor config key num_frames_per_chunk cannot be honored"),
+            "{error:?}"
+        );
         // Values the checkpoint runs and the pipeline does not mirror, and
         // knobs the resolver does not know.
         for (from, to) in [
