@@ -250,7 +250,6 @@ impl Scale {
         }
     }
 
-    /// `math.floor(size * scale)`.
     fn floor_mul(self, size: usize) -> usize {
         match self {
             Scale::F32(scale) => (size as f32 * scale).floor() as usize,
