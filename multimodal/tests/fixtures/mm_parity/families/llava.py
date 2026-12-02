@@ -65,7 +65,6 @@ KNOBS = [
         {"size": {"shortest_edge": 200}, "crop_size": {"height": 200, "width": 200}},
     ),
 ]
-# A truncated file and bytes that are no image.
 REJECTED = ["truncated_96x80.png", "garbage.bin"]
 CRATE = {
     "thin_3080x1.png": {
