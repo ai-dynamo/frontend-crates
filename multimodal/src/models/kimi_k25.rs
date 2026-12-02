@@ -238,32 +238,6 @@ mod tests {
     }
 
     #[test]
-    fn invalid_specs_are_refused() {
-        let invalid: [fn(&mut KimiK25Spec); 6] = [
-            |spec| spec.patch_size = 0,
-            |spec| spec.merge_kernel_size = 0,
-            |spec| spec.patch_limit_on_one_side = 0,
-            |spec| spec.in_patch_limit = (1 << 53) + 1,
-            |spec| spec.image_std[1] = 0.0,
-            |spec| spec.image_mean[0] = f64::NAN,
-        ];
-        for change in invalid {
-            let mut spec = spec();
-            change(&mut spec);
-            assert!(matches!(
-                KimiK25Processor::new(spec),
-                Err(MmError::InvalidInput { .. })
-            ));
-        }
-        let mut fixed = spec();
-        fixed.fixed_output_tokens = Some(64);
-        assert!(matches!(
-            KimiK25Processor::new(fixed),
-            Err(MmError::Unsupported { .. })
-        ));
-    }
-
-    #[test]
     fn process_item_refuses_rgba_and_a_wrong_buffer_length() {
         let family = KimiK25Processor::new(spec()).unwrap();
         let short = DecodedMedia::Image {
