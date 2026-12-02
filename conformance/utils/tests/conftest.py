@@ -189,8 +189,8 @@ def needs_publication(item):
 
 @pytest.hookimpl(hookwrapper=True)
 def pytest_collection_modifyitems(config, items):
-    # xdist can append a scheduling group to nodeid during collection.
-    original_ids = {item: item.nodeid for item in items}
+    # xdist can change nodeid and therefore the pytest item's hash during collection.
+    original_ids = {id(item): item.nodeid for item in items}
     yield
     scope = config.getoption("--conformance-scope")
     group = config.getoption("--conformance-group")
@@ -201,7 +201,7 @@ def pytest_collection_modifyitems(config, items):
     lane_name = os.environ.get("CONFORMANCE_CI_LANE")
     lane = ci_plan.lane_config(lane_name) if lane_name else None
     by_id = defaultdict(deque)
-    eligible_ids = [original_ids[item] for item in eligible]
+    eligible_ids = [original_ids[id(item)] for item in eligible]
     for node, item in zip(eligible_ids, eligible):
         by_id[node].append(item)
     selected_ids = eligible_ids
