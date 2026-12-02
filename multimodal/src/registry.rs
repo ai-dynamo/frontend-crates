@@ -13,6 +13,7 @@ use crate::models::glm5_next::{
 };
 use crate::models::inkling::{InklingProcessor, InklingSpec};
 use crate::models::kimi_k3::{KimiK3Processor, KimiK3Spec};
+use crate::models::kimi_k25::{KimiK25Processor, KimiK25Spec};
 use crate::models::muse_spark::{MuseSparkProcessor, MuseSparkSpec};
 use crate::models::nemotron_vl::{
     NemotronVlProcessor, NemotronVlSizing, NemotronVlSpec, NemotronVlVideoSpec,
@@ -49,6 +50,8 @@ pub enum ProcessorSpec {
     /// Kimi-K3 and K3.1 images. The prompt expansion and its length need
     /// `size_tokens`, which the consumer fills from the model's tokenizer.
     KimiK3(KimiK3Spec),
+    /// Kimi-K2.5 and K2.6 images: the pad run alone, no size header.
+    KimiK25(KimiK25Spec),
     /// Nemotron 3.5 Super VL images and videos; `sizing` names the mirrored reference.
     NemotronVl(NemotronVlSpec),
     /// HF `PixtralProcessor` image pipeline (Mistral Large 4).
@@ -96,6 +99,12 @@ impl TryFrom<Value> for ProcessorSpec {
                 }
                 serde_json::from_value(value).map(Self::KimiK3)
             }
+            Some("kimi_k25") => {
+                if let Some(spec) = value.as_object_mut() {
+                    spec.remove("family");
+                }
+                serde_json::from_value(value).map(Self::KimiK25)
+            }
             Some("nemotron_vl") => serde_json::from_value(value).map(Self::NemotronVl),
             Some("pixtral") => serde_json::from_value(value).map(Self::Pixtral),
             Some("muse_spark") => serde_json::from_value(value).map(Self::MuseSpark),
@@ -122,6 +131,7 @@ pub fn build_processor(
         ProcessorSpec::Glm5NextImage(spec) => Ok(Box::new(Glm5NextImageProcessor::new(spec)?)),
         ProcessorSpec::Inkling(spec) => Ok(Box::new(InklingProcessor::new(spec)?)),
         ProcessorSpec::KimiK3(spec) => Ok(Box::new(KimiK3Processor::new(spec)?)),
+        ProcessorSpec::KimiK25(spec) => Ok(Box::new(KimiK25Processor::new(spec)?)),
         ProcessorSpec::NemotronVl(spec) => Ok(Box::new(NemotronVlProcessor::new(spec)?)),
         ProcessorSpec::Pixtral(spec) => Ok(Box::new(PixtralProcessor::new(spec)?)),
         ProcessorSpec::MuseSpark(spec) => Ok(Box::new(MuseSparkProcessor::new(spec)?)),
@@ -197,12 +207,14 @@ pub fn spec_from_hf_configs(
         {
             Ok(ProcessorSpec::QwenVl(resolve_qwen_vl(&config, &pre)?))
         }
+        Some("qwen3_omni_moe") => Ok(ProcessorSpec::QwenVl(resolve_qwen3_omni(&config, &pre)?)),
         Some("deepseek_v4" | "deepseek_v41") => Ok(ProcessorSpec::DeepseekV41(
             resolve_deepseek_v41(&config, &pre)?,
         )),
         Some("glm5_next") => Ok(ProcessorSpec::Glm5Next(resolve_glm5_next(&config, &pre)?)),
         Some("inkling_mm_model") => Ok(ProcessorSpec::Inkling(resolve_inkling(&config)?)),
         Some("kimi_k3" | "kimi_k31") => Ok(ProcessorSpec::KimiK3(resolve_kimi_k3(&config, &pre)?)),
+        Some("kimi_k25") => Ok(ProcessorSpec::KimiK25(resolve_kimi_k25(&config, &pre)?)),
         Some("nemotron_h_omni") => Err(MmError::unsupported(
             "nemotron_h_omni keeps its <img> and </img> ids in tokenizer.json; use spec_from_model_dir",
         )),
@@ -648,26 +660,35 @@ fn resolve_inkling(config: &Value) -> Result<InklingSpec> {
     Ok(spec)
 }
 
-/// `media_proc_cfg` knobs [`KimiK3Spec`] reads. The spec refuses the values
-/// the pipeline does not mirror.
-const KIMI_K3_CONSUMED: &[&str] = &[
+/// `media_proc_cfg` knobs both Kimi image specs read. Each spec refuses
+/// the values its pipeline does not mirror.
+const KIMI_CONSUMED: &[&str] = &[
     "patch_size",
     "merge_kernel_size",
     "in_patch_limit",
     "patch_limit_on_one_side",
     "image_mean",
     "image_std",
-    "transparent_bg_config",
-    "transparent_bg_fill_stage",
     "fixed_output_tokens",
 ];
 
 /// Knobs whose other values the checkpoint runs and the pipeline does not
-/// mirror: a fixed token count, the composite before the resize (also when
-/// the stage is absent), a plain background or none, a chessboard field left
-/// to the checkpoint's default, another config class.
-const KIMI_K3_PINNED: &[(&str, Predicate)] = &[
+/// mirror: a fixed token count, another config class.
+const KIMI_PINNED: &[(&str, Predicate)] = &[
     ("fixed_output_tokens", Value::is_null),
+    ("config_type", |v| {
+        v.is_null()
+            || v.as_str() == Some("media_proc.processors.moonvit.MoonViTMediaProcessorConfig")
+    }),
+];
+
+/// The Kimi-K3 composite knobs [`KimiK3Spec`] also reads.
+const KIMI_K3_BACKGROUND: &[&str] = &["transparent_bg_config", "transparent_bg_fill_stage"];
+
+/// Kimi-K3 composite values the pipeline does not mirror: the composite
+/// before the resize (also when the stage is absent), a plain background or
+/// none, a chessboard field left to the checkpoint's default.
+const KIMI_K3_PINNED: &[(&str, Predicate)] = &[
     ("transparent_bg_fill_stage", |v| {
         v.as_str() == Some("after_resize")
     }),
@@ -682,14 +703,10 @@ const KIMI_K3_PINNED: &[(&str, Predicate)] = &[
             .iter()
             .all(|field| !v[format!("chessboard_{field}")].is_null())
     }),
-    ("config_type", |v| {
-        v.is_null()
-            || v.as_str() == Some("media_proc.processors.moonvit.MoonViTMediaProcessorConfig")
-    }),
 ];
 
 /// Video knobs the image processor never reads.
-const KIMI_K3_VIDEO: &[&str] = &[
+const KIMI_VIDEO: &[&str] = &[
     "in_patch_limit_each_frame",
     "in_patch_limit_video",
     "sample_fps",
@@ -698,23 +715,39 @@ const KIMI_K3_VIDEO: &[&str] = &[
     "timestamp_mode",
 ];
 
-fn resolve_kimi_k3(config: &Value, pre: &Value) -> Result<KimiK3Spec> {
-    let not_object = || MmError::invalid_input("kimi_k3 processor config is not an object");
+/// The spec JSON of a Kimi checkpoint whose processor files name
+/// `{class}VisionProcessor` and `{class}Processor` in module `{family}_*`:
+/// the consumed `media_proc_cfg` knobs plus the pad token id.
+fn resolve_kimi(
+    config: &Value,
+    pre: &Value,
+    family: &str,
+    class: &str,
+    consumed: &[&str],
+    pinned: &[(&str, Predicate)],
+) -> Result<Value> {
+    let not_object =
+        || MmError::invalid_input(format!("{family} processor config is not an object"));
+    let (image_class, processor_class) = (
+        format!("{class}VisionProcessor"),
+        format!("{class}Processor"),
+    );
     // Beside `body`, only the keys `save_pretrained` writes, with this
-    // checkpoint's values.
+    // checkpoint's values; K2.5 recomputes its video-only num_frames_per_chunk.
     let only = |keys: &serde_json::Map<String, Value>, body: &str| {
         let other = keys.iter().find(|(name, value)| {
             !value.is_null()
                 && match name.as_str() {
                     "auto_map" => false,
-                    "image_processor_type" => *value != "KimiK3VisionProcessor",
-                    "processor_class" => *value != "KimiK3Processor",
+                    "num_frames_per_chunk" => family != "kimi_k25",
+                    "image_processor_type" => value.as_str() != Some(&image_class),
+                    "processor_class" => value.as_str() != Some(&processor_class),
                     name => name != body,
                 }
         });
         other.map_or(Ok(()), |(name, _)| {
             Err(MmError::unsupported(format!(
-                "kimi_k3 processor config key {name} cannot be honored"
+                "{family} processor config key {name} cannot be honored"
             )))
         })
     };
@@ -728,38 +761,40 @@ fn resolve_kimi_k3(config: &Value, pre: &Value) -> Result<KimiK3Spec> {
     only(top, "media_proc_cfg")?;
     let image_processor = &top.get("auto_map").unwrap_or(&Value::Null)["AutoImageProcessor"];
     if !image_processor.is_null()
-        && image_processor.as_str() != Some("kimi_k3_vision_processing.KimiK3VisionProcessor")
+        && image_processor.as_str() != Some(&format!("{family}_vision_processing.{image_class}"))
     {
         return Err(MmError::unsupported(format!(
-            "kimi_k3 image processor {image_processor} cannot be honored"
+            "{family} image processor {image_processor} cannot be honored"
         )));
     }
     let knobs = top
         .get("media_proc_cfg")
         .and_then(Value::as_object)
-        .ok_or_else(|| MmError::invalid_input("kimi_k3 media_proc_cfg must be an object"))?;
-    for (name, honored) in KIMI_K3_PINNED {
+        .ok_or_else(|| {
+            MmError::invalid_input(format!("{family} media_proc_cfg must be an object"))
+        })?;
+    for (name, honored) in KIMI_PINNED.iter().chain(pinned) {
         let value = knobs.get(*name).unwrap_or(&Value::Null);
         if !honored(value) {
             return Err(MmError::unsupported(format!(
-                "kimi_k3 preprocessor knob {name} = {value} cannot be honored"
+                "{family} preprocessor knob {name} = {value} cannot be honored"
             )));
         }
     }
     // The checkpoint reads this key with no default.
     if !knobs.contains_key("fixed_output_tokens") {
-        return Err(MmError::invalid_input(
-            "kimi_k3 media_proc_cfg is missing fixed_output_tokens",
-        ));
+        return Err(MmError::invalid_input(format!(
+            "{family} media_proc_cfg is missing fixed_output_tokens"
+        )));
     }
     let mut spec = serde_json::Map::new();
     for (name, value) in knobs {
         let name = name.as_str();
-        if KIMI_K3_CONSUMED.contains(&name) {
+        if KIMI_CONSUMED.contains(&name) || consumed.contains(&name) {
             spec.insert(name.to_string(), value.clone());
-        } else if !(KIMI_K3_VIDEO.contains(&name) || value.is_null() || name == "config_type") {
+        } else if !(KIMI_VIDEO.contains(&name) || value.is_null() || name == "config_type") {
             return Err(MmError::unsupported(format!(
-                "unrecognized kimi_k3 preprocessor knob {name}"
+                "unrecognized {family} preprocessor knob {name}"
             )));
         }
     }
@@ -767,8 +802,29 @@ fn resolve_kimi_k3(config: &Value, pre: &Value) -> Result<KimiK3Spec> {
         "image_token_id".to_string(),
         config["media_placeholder_token_id"].clone(),
     );
-    let spec: KimiK3Spec = serde_json::from_value(Value::Object(spec)).map_err(|error| {
+    Ok(Value::Object(spec))
+}
+
+fn resolve_kimi_k3(config: &Value, pre: &Value) -> Result<KimiK3Spec> {
+    let spec = resolve_kimi(
+        config,
+        pre,
+        "kimi_k3",
+        "KimiK3",
+        KIMI_K3_BACKGROUND,
+        KIMI_K3_PINNED,
+    )?;
+    let spec: KimiK3Spec = serde_json::from_value(spec).map_err(|error| {
         MmError::invalid_input_with_source("invalid kimi_k3 media_proc_cfg", error)
+    })?;
+    spec.validate()?;
+    Ok(spec)
+}
+
+fn resolve_kimi_k25(config: &Value, pre: &Value) -> Result<KimiK25Spec> {
+    let spec = resolve_kimi(config, pre, "kimi_k25", "KimiK25", &[], &[])?;
+    let spec: KimiK25Spec = serde_json::from_value(spec).map_err(|error| {
+        MmError::invalid_input_with_source("invalid kimi_k25 media_proc_cfg", error)
     })?;
     spec.validate()?;
     Ok(spec)
@@ -815,7 +871,7 @@ pub fn spec_from_model_dir(dir: &std::path::Path) -> Result<ProcessorSpec> {
         return resolve_inkling(config).map(ProcessorSpec::Inkling);
     }
     let config = read("config.json")?;
-    let pre = match std::fs::read_to_string(dir.join("preprocessor_config.json")) {
+    let mut pre = match std::fs::read_to_string(dir.join("preprocessor_config.json")) {
         Ok(json) => json,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             std::fs::read_to_string(dir.join("processor_config.json")).map_err(|error| {
@@ -832,6 +888,14 @@ pub fn spec_from_model_dir(dir: &std::path::Path) -> Result<ProcessorSpec> {
             ));
         }
     };
+    // transformers v5's order: the nested image entry, then the flat file.
+    if (parsed.as_ref()).is_some_and(|config| config["model_type"] == "qwen3_omni_moe")
+        && let Some(image) = read_optional_json(dir, "processor_config.json")?
+            .and_then(|mut nested| nested.get_mut("image_processor").map(Value::take))
+            .filter(|image| !image.is_null())
+    {
+        pre = image.to_string();
+    }
     if let Ok(config) = serde_json::from_str::<Value>(&config)
         && config["model_type"] == "nemotron_h_omni"
     {
@@ -1002,6 +1066,34 @@ fn resolve_qwen_vl(config: &Value, pre: &Value) -> Result<QwenVlSpec> {
         resample: default_resampler(knobs),
         video: None,
     })
+}
+
+/// The `WhisperFeatureExtractor` knobs that Qwen3-Omni's
+/// `preprocessor_config.json` holds beside the image ones.
+const QWEN3_OMNI_AUDIO_KNOBS: &[&str] = &[
+    "chunk_length",
+    "dither",
+    "feature_extractor_type",
+    "feature_size",
+    "hop_length",
+    "n_fft",
+    "n_samples",
+    "nb_max_frames",
+    "padding_side",
+    "padding_value",
+    "return_attention_mask",
+    "sampling_rate",
+];
+
+/// The image half of `Qwen3OmniMoeProcessor`: Qwen2-VL's image processor,
+/// with the token ids of `thinker_config`.
+fn resolve_qwen3_omni(config: &Value, pre: &Value) -> Result<QwenVlSpec> {
+    let mut knobs = pre
+        .as_object()
+        .ok_or_else(|| MmError::invalid_input("preprocessor_config.json is not an object"))?
+        .clone();
+    knobs.retain(|knob, _| !QWEN3_OMNI_AUDIO_KNOBS.contains(&knob.as_str()));
+    resolve_qwen_vl(&config["thinker_config"], &Value::Object(knobs))
 }
 
 fn rgb_knob(file: &str, knobs: &Map<String, Value>, knob: &str) -> Result<[f32; 3]> {
@@ -1724,6 +1816,101 @@ mod tests {
         assert!(qwen_spec(&moe, QWEN35_PREPROCESSOR).is_ok());
     }
 
+    // Trimmed from Qwen/Qwen3-Omni-30B-A3B-Instruct; its preprocessor file as shipped.
+    const QWEN3_OMNI_CONFIG: &str = r#"{
+        "architectures": ["Qwen3OmniMoeForConditionalGeneration"],
+        "model_type": "qwen3_omni_moe",
+        "thinker_config": {
+            "audio_token_id": 151675, "image_token_id": 151655,
+            "model_type": "qwen3_omni_moe_thinker", "video_token_id": 151656,
+            "vision_config": {"patch_size": 16, "spatial_merge_size": 2}
+        }
+    }"#;
+    const QWEN3_OMNI_PREPROCESSOR: &str = r#"{
+        "dither": 0.0, "feature_extractor_type": "WhisperFeatureExtractor",
+        "feature_size": 128, "hop_length": 160,
+        "image_mean": [0.5, 0.5, 0.5],
+        "image_processor_type": "Qwen2VLImageProcessor",
+        "image_std": [0.5, 0.5, 0.5],
+        "max_pixels": 12845056, "merge_size": 2, "min_pixels": 3136,
+        "n_fft": 400, "n_samples": 4800000, "nb_max_frames": 30000,
+        "padding_side": "right", "padding_value": 0.0, "patch_size": 16,
+        "processor_class": "Qwen3OmniMoeProcessor",
+        "return_attention_mask": true, "sampling_rate": 16000,
+        "temporal_patch_size": 2
+    }"#;
+
+    #[test]
+    fn qwen3_omni_resolves_its_image_processor() {
+        let expected: QwenVlSpec = serde_json::from_str(
+            r#"{
+                "image_token_id": 151655, "patch_size": 16, "merge_size": 2,
+                "temporal_patch_size": 2, "min_pixels": 3136, "max_pixels": 12845056,
+                "image_mean": [0.5, 0.5, 0.5], "image_std": [0.5, 0.5, 0.5],
+                "resample": "aten_u8"
+            }"#,
+        )
+        .unwrap();
+        let spec = qwen_spec(QWEN3_OMNI_CONFIG, QWEN3_OMNI_PREPROCESSOR).unwrap();
+        assert_eq!(format!("{spec:?}"), format!("{expected:?}"));
+        assert!(build_processor(ProcessorSpec::QwenVl(spec)).is_ok());
+
+        let dir = std::env::temp_dir().join(format!("mm-registry-omni-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("config.json"), QWEN3_OMNI_CONFIG).unwrap();
+        std::fs::write(
+            dir.join("preprocessor_config.json"),
+            QWEN3_OMNI_PREPROCESSOR,
+        )
+        .unwrap();
+        let ProcessorSpec::QwenVl(spec) = spec_from_model_dir(&dir).unwrap() else {
+            panic!("expected Qwen spec");
+        };
+        // A transformers v5 save nests the image knobs; they win over the flat file.
+        let saved = QWEN3_OMNI_PREPROCESSOR.replace("12845056", "50176");
+        let nested = format!(r#"{{"feature_extractor": {{}}, "image_processor": {saved}}}"#);
+        std::fs::write(dir.join("processor_config.json"), nested).unwrap();
+        let max_pixels = || match spec_from_model_dir(&dir) {
+            Ok(ProcessorSpec::QwenVl(spec)) => spec.max_pixels,
+            other => panic!("expected Qwen spec, got {other:?}"),
+        };
+        assert_eq!(max_pixels(), 50176);
+        std::fs::remove_file(dir.join("preprocessor_config.json")).unwrap();
+        assert_eq!(max_pixels(), 50176);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(format!("{spec:?}"), format!("{expected:?}"));
+
+        let resaved = QWEN3_OMNI_PREPROCESSOR.replacen('{', r#"{"chunk_length": 30,"#, 1);
+        let spec = qwen_spec(QWEN3_OMNI_CONFIG, &resaved).unwrap();
+        assert_eq!(format!("{spec:?}"), format!("{expected:?}"));
+        let unknown = QWEN3_OMNI_PREPROCESSOR.replacen('{', r#"{"image_seq_length": 64,"#, 1);
+        assert!(matches!(
+            qwen_spec(QWEN3_OMNI_CONFIG, &unknown),
+            Err(MmError::Unsupported { .. })
+        ));
+        let flat = QWEN3_OMNI_CONFIG.replace(r#""thinker_config": {"#, r#""thinker": {"#);
+        assert!(matches!(
+            qwen_spec(&flat, QWEN3_OMNI_PREPROCESSOR),
+            Err(MmError::InvalidInput { .. })
+        ));
+    }
+
+    /// The audio knobs are inert only beside Qwen3-Omni's audio feature extractor.
+    #[test]
+    fn audio_knobs_are_refused_for_other_qwen_models() {
+        for knob in QWEN3_OMNI_AUDIO_KNOBS {
+            let mut pre: Value = serde_json::from_str(QWEN25_PREPROCESSOR).unwrap();
+            pre[*knob] = 1.into();
+            assert!(
+                matches!(
+                    qwen_spec(QWEN25_CONFIG, &pre.to_string()),
+                    Err(MmError::Unsupported { .. })
+                ),
+                "{knob} should refuse resolution"
+            );
+        }
+    }
+
     /// `size` is type-checked even when the top-level pixel bounds make it
     /// redundant, as HF does.
     #[test]
@@ -2116,6 +2303,13 @@ mod tests {
 
         let refused =
             |from: &str, to: &str| kimi_spec(KIMI_K3_CONFIG, &changed(from, to)).err().unwrap();
+        // Only K2.5's save_pretrained writes num_frames_per_chunk.
+        let error = refused(r#""auto_map""#, r#""num_frames_per_chunk": 4, "auto_map""#);
+        assert!(
+            matches!(&error, MmError::Unsupported { message, .. }
+                if message == "kimi_k3 processor config key num_frames_per_chunk cannot be honored"),
+            "{error:?}"
+        );
         // Values the checkpoint runs and the pipeline does not mirror, and
         // knobs the resolver does not know.
         for (from, to) in [
@@ -2167,6 +2361,86 @@ mod tests {
         assert!(matches!(
             kimi_spec(&config, KIMI_K3_PREPROCESSOR),
             Err(MmError::InvalidInput { .. })
+        ));
+    }
+
+    // Trimmed from moonshotai/Kimi-K2.5; the preprocessor config is complete.
+    const KIMI_K25_CONFIG: &str = r#"{
+        "architectures": ["KimiK25ForConditionalGeneration"],
+        "model_type": "kimi_k25", "media_placeholder_token_id": 163605,
+        "vision_config": {"patch_size": 14, "merge_kernel_size": [2, 2]}
+    }"#;
+    const KIMI_K25_PREPROCESSOR: &str = r#"{
+        "auto_map": {
+            "AutoProcessor": "kimi_k25_processor.KimiK25Processor",
+            "AutoImageProcessor": "kimi_k25_vision_processing.KimiK25VisionProcessor"
+        },
+        "media_proc_cfg": {
+            "in_patch_limit": 16384, "patch_size": 14,
+            "image_mean": [0.5, 0.5, 0.5], "image_std": [0.5, 0.5, 0.5],
+            "merge_kernel_size": 2, "fixed_output_tokens": null,
+            "patch_limit_on_one_side": 512, "in_patch_limit_each_frame": 4096,
+            "in_patch_limit_video": null, "sample_fps": 2.0,
+            "max_num_frames_each_video": null, "temporal_merge_kernel_size": 4,
+            "timestamp_mode": "hh:mm:ss.fff",
+            "config_type": "media_proc.processors.moonvit.MoonViTMediaProcessorConfig"
+        }
+    }"#;
+
+    #[test]
+    fn kimi_k25_resolves_the_shipped_config_and_refuses_other_values() {
+        let resolve = |config: &str, pre: &str| match spec_from_hf_configs(config, pre) {
+            Ok(ProcessorSpec::KimiK25(spec)) => Ok(spec),
+            Ok(other) => panic!("expected Kimi-K2.5 spec, got {other:?}"),
+            Err(error) => Err(error),
+        };
+        let spec = resolve(KIMI_K25_CONFIG, KIMI_K25_PREPROCESSOR).unwrap();
+        assert_eq!(
+            format!("{spec:?}"),
+            "KimiK25Spec { image_token_id: 163605, patch_size: 14, merge_kernel_size: 2, \
+             in_patch_limit: 16384, patch_limit_on_one_side: 512, image_mean: [0.5, 0.5, 0.5], \
+             image_std: [0.5, 0.5, 0.5], fixed_output_tokens: None }"
+        );
+        // save_pretrained nests the file and adds the video-only num_frames_per_chunk.
+        let saved = KIMI_K25_PREPROCESSOR.replacen('{', r#"{"num_frames_per_chunk": 4,"#, 1);
+        let saved =
+            format!(r#"{{"image_processor": {saved}, "processor_class": "KimiK25Processor"}}"#);
+        assert_eq!(
+            format!("{:?}", resolve(KIMI_K25_CONFIG, &saved).unwrap()),
+            format!("{spec:?}")
+        );
+        assert!(build_processor(ProcessorSpec::KimiK25(spec)).is_ok());
+
+        let changed = |from: &str, to: &str| {
+            let pre = KIMI_K25_PREPROCESSOR.replace(from, to);
+            assert_ne!(pre, KIMI_K25_PREPROCESSOR, "{from}");
+            resolve(KIMI_K25_CONFIG, &pre).err().unwrap()
+        };
+        // K2.5 drops alpha: a K3 composite knob is not a K2.5 knob.
+        for (from, to) in [
+            (
+                r#""fixed_output_tokens": null"#,
+                r#""fixed_output_tokens": 64"#,
+            ),
+            (
+                r#""timestamp_mode""#,
+                r#""transparent_bg_fill_stage": "after_resize", "timestamp_mode""#,
+            ),
+            ("vision_processing.KimiK25", "vision_processing.KimiK3"),
+            ("moonvit.MoonViT", "other.Other"),
+            (
+                r#""auto_map""#,
+                r#""image_processor_type": "KimiK3VisionProcessor", "auto_map""#,
+            ),
+        ] {
+            assert!(
+                matches!(changed(from, to), MmError::Unsupported { .. }),
+                "{to:?} should refuse resolution"
+            );
+        }
+        assert!(matches!(
+            changed(r#""fixed_output_tokens": null,"#, ""),
+            MmError::InvalidInput { .. }
         ));
     }
 }
