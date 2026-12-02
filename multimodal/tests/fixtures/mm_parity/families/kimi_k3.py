@@ -24,8 +24,8 @@ FILE = "kimi-k3.json"
 TARGET = "sglang"
 ID_MAP = {}
 NATIVE_MODE = (
-    "Dynamo refuses a palette, 1-bit, L with tRNS or CMYK source that needs a "
-    "resize; Pillow resizes it in its native mode"
+    "Dynamo refuses a palette, 1-bit, L with tRNS, 16-bit gray or CMYK source "
+    "that needs a resize; Pillow resizes it in its native mode"
 )
 CRATE = {
     "truncated_96x80.png": {"rust_error": "InvalidInput"},
@@ -44,6 +44,7 @@ CRATE = {
             "transparent_56x56.gif",
         ]
     },
+    "gray16_40x30.png one patch": {"rust_error": "Unsupported", "known_gap": NATIVE_MODE},
 }
 
 # At the shipped limits: the alpha forms, which the composite changes, the
@@ -165,6 +166,7 @@ def cases(model_dir):
         yield case(name, [name])
     for name in SMALL:
         yield case(f"{name} small", [name], {"in_patch_limit": 4})
+    yield case("gray16_40x30.png one patch", ["gray16_40x30.png"], {"in_patch_limit": 1})
     yield case("gray_alpha_noise_84x60.png medium", ["gray_alpha_noise_84x60.png"], MEDIUM)
     yield case("side cap", ["wide_300x24.png"], {"patch_limit_on_one_side": 8})
     yield case("tall", ["tall_2x1000.png"], {"patch_limit_on_one_side": 16})
