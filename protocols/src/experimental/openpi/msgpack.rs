@@ -298,7 +298,24 @@ pub(super) fn check_ext(code: i8, data: &[u8], hashable: bool, offset: usize) ->
             Ok(())
         };
     }
-    let (seconds, nanos) = match data.len() {
+    let Some((seconds, nanos)) = timestamp_parts(data) else {
+        return Err(Error::InvalidTimestamp { offset });
+    };
+    // Years 1 through 9999, the range of Python's `datetime`, whose
+    // microsecond resolution rounds the last half microsecond up a second.
+    const LAST_SECOND: i64 = 253_402_300_799;
+    if nanos > 999_999_999
+        || !(-62_135_596_800..=LAST_SECOND).contains(&seconds)
+        || (seconds == LAST_SECOND && nanos >= 999_999_500)
+    {
+        return Err(Error::InvalidTimestamp { offset });
+    }
+    Ok(())
+}
+
+/// Seconds and nanoseconds of a timestamp extension payload, by its length.
+pub(super) fn timestamp_parts(data: &[u8]) -> Option<(i64, u32)> {
+    Some(match data.len() {
         4 => (
             u32::from_be_bytes([data[0], data[1], data[2], data[3]]) as i64,
             0,
@@ -317,18 +334,15 @@ pub(super) fn check_ext(code: i8, data: &[u8], hashable: bool, offset: usize) ->
                 u32::from_be_bytes([data[0], data[1], data[2], data[3]]),
             )
         }
-        _ => return Err(Error::InvalidTimestamp { offset }),
-    };
-    // Years 1 through 9999, the range of Python's `datetime`, whose
-    // microsecond resolution rounds the last half microsecond up a second.
-    const LAST_SECOND: i64 = 253_402_300_799;
-    if nanos > 999_999_999
-        || !(-62_135_596_800..=LAST_SECOND).contains(&seconds)
-        || (seconds == LAST_SECOND && nanos >= 999_999_500)
-    {
-        return Err(Error::InvalidTimestamp { offset });
-    }
-    Ok(())
+        _ => return None,
+    })
+}
+
+/// A timestamp as the `datetime` the reference holds: microseconds since the
+/// epoch, with nanoseconds rounded half up.
+pub(super) fn timestamp_micros(data: &[u8]) -> Option<i128> {
+    let (seconds, nanos) = timestamp_parts(data)?;
+    Some(seconds as i128 * 1_000_000 + (nanos as i128 + 500) / 1000)
 }
 
 /// Container frames kept inline before [`Reader::skip`] spills to the heap.

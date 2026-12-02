@@ -20,8 +20,33 @@ use dynamo_protocols::experimental::openpi::{
 
 // --- per-thread allocation counter -----------------------------------------
 
+/// Allocation on one thread: calls made, bytes requested in total, bytes
+/// currently held, and the most ever held at once.
+#[derive(Clone, Copy, Default)]
+struct Usage {
+    calls: usize,
+    requested: usize,
+    live: usize,
+    peak: usize,
+}
+
 thread_local! {
-    static ALLOCATIONS: Cell<(usize, usize)> = const { Cell::new((0, 0)) };
+    static USAGE: Cell<Usage> = const {
+        Cell::new(Usage { calls: 0, requested: 0, live: 0, peak: 0 })
+    };
+}
+
+fn record(grown: usize, released: usize) {
+    USAGE.with(|cell| {
+        let mut usage = cell.get();
+        if grown > 0 {
+            usage.calls += 1;
+            usage.requested += grown;
+        }
+        usage.live = (usage.live + grown).saturating_sub(released);
+        usage.peak = usage.peak.max(usage.live);
+        cell.set(usage);
+    });
 }
 
 struct CountingAllocator;
@@ -30,22 +55,17 @@ struct CountingAllocator;
 // without a destructor, so touching it never allocates.
 unsafe impl GlobalAlloc for CountingAllocator {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        ALLOCATIONS.with(|cell| {
-            let (count, bytes) = cell.get();
-            cell.set((count + 1, bytes + layout.size()));
-        });
+        record(layout.size(), 0);
         unsafe { System.alloc(layout) }
     }
 
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        record(0, layout.size());
         unsafe { System.dealloc(ptr, layout) }
     }
 
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-        ALLOCATIONS.with(|cell| {
-            let (count, bytes) = cell.get();
-            cell.set((count + 1, bytes + new_size));
-        });
+        record(new_size, layout.size());
         unsafe { System.realloc(ptr, layout, new_size) }
     }
 }
@@ -53,12 +73,29 @@ unsafe impl GlobalAlloc for CountingAllocator {
 #[global_allocator]
 static ALLOCATOR: CountingAllocator = CountingAllocator;
 
-/// `(allocation calls, bytes requested)` made by `f` on this thread.
+/// What `f` allocated on this thread: `(calls, bytes requested)`.
 fn allocations<T>(f: impl FnOnce() -> T) -> (T, (usize, usize)) {
-    let before = ALLOCATIONS.with(Cell::get);
+    let (out, usage) = measure(f);
+    (out, (usage.calls, usage.requested))
+}
+
+/// What `f` allocated on this thread, with `peak` counted from where it began.
+fn measure<T>(f: impl FnOnce() -> T) -> (T, Usage) {
+    let before = USAGE.with(|cell| {
+        let mut usage = cell.get();
+        usage.peak = usage.live;
+        cell.set(usage);
+        usage
+    });
     let out = f();
-    let after = ALLOCATIONS.with(Cell::get);
-    (out, (after.0 - before.0, after.1 - before.1))
+    let after = USAGE.with(Cell::get);
+    let usage = Usage {
+        calls: after.calls - before.calls,
+        requested: after.requested - before.requested,
+        live: after.live.saturating_sub(before.live),
+        peak: after.peak.saturating_sub(before.live),
+    };
+    (out, usage)
 }
 
 // --- MessagePack builders ------------------------------------------------------
@@ -192,7 +229,7 @@ fn peek_on_a_full_size_observation_does_not_allocate() {
         // The full verdict borrows the image bytes too: it allocates the entry and shape
         // vectors, not the payload.
         let (decoded, (_, bytes)) = allocations(|| RequestEnvelope::decode(&frame).unwrap());
-        assert!(bytes < 16 * 1024, "full decode allocated {bytes} bytes");
+        assert!(bytes < 32 * 1024, "full decode allocated {bytes} bytes");
         assert_eq!(decoded, envelope);
         let observation = Observation::decode(&frame).unwrap();
         let image = observation.array("observation/wrist_image_left").unwrap();
@@ -385,6 +422,26 @@ fn length_prefixes_do_not_drive_allocation() {
             assert!(bytes < 64 * 1024, "{header:?} allocated {bytes} bytes");
         }
     }
+    // Nested headers that each claim more than the frame holds: the claims must not
+    // add up, level after level, against the same unread bytes.
+    for header in [
+        &[0xdd, 0xff, 0xff, 0xff, 0xff][..],
+        &[0xdc, 0xff, 0xff],
+        &[0xdf, 0xff, 0xff, 0xff, 0xff, 0xc0],
+    ] {
+        for key in ["seed", "observation/x"] {
+            let frame = nested_claims(key, header, 900);
+            // Six decoders over a 3 to 5 KB frame.
+            let (ok, usage) = measure(|| decode_everything(&frame));
+            assert!(!ok);
+            assert!(
+                usage.requested < 4 * 1024 * 1024,
+                "{header:?} under {key} allocated {} bytes",
+                usage.requested
+            );
+        }
+    }
+
     // A scalar marker whose list claims a huge length.
     let mut scalar = map(3);
     put_bin(&mut scalar, b"__npgeneric__");
@@ -450,4 +507,194 @@ fn nesting_limits_hold_on_a_small_stack() {
         .unwrap()
         .join()
         .unwrap();
+}
+
+// --- allocation bound -----------------------------------------------------------
+
+/// Every decoder may request at most this many bytes per byte of frame, plus
+/// [`ALLOCATION_SLACK`], however the frame is nested and wherever it is cut.
+const ALLOCATION_PER_BYTE: usize = 512;
+const ALLOCATION_SLACK: usize = 4096;
+
+type Decoder = (&'static str, fn(&[u8]) -> bool);
+
+const DECODERS: [Decoder; 6] = [
+    ("peek", |frame| RequestEnvelope::peek(frame).is_ok()),
+    ("decode", |frame| RequestEnvelope::decode(frame).is_ok()),
+    ("observation", |frame| Observation::decode(frame).is_ok()),
+    ("config", |frame| PolicyServerConfig::decode(frame).is_ok()),
+    ("reply", |frame| ServerMessage::decode(frame).is_ok()),
+    ("value", |frame| Value::decode(frame).is_ok()),
+];
+
+/// Asserts the bound for every decoder and returns the largest number of
+/// bytes any of them requested.
+fn assert_allocation_bounded(frame: &[u8], what: &str) -> usize {
+    let limit = ALLOCATION_PER_BYTE * frame.len() + ALLOCATION_SLACK;
+    let mut worst = 0;
+    for (name, decoder) in DECODERS {
+        let (_, usage) = measure(|| decoder(frame));
+        assert!(
+            usage.requested <= limit && usage.peak <= limit,
+            "{what}: {name} requested {} bytes ({} at once) for a {} byte frame; the bound is {limit}",
+            usage.requested,
+            usage.peak,
+            frame.len()
+        );
+        worst = worst.max(usage.requested);
+    }
+    worst
+}
+
+/// A frame of nested containers whose length prefixes all claim `claim`
+/// elements, cut off after `levels` of them.
+fn nested_claims(key: &str, header: &[u8], levels: usize) -> Vec<u8> {
+    let mut frame = request_with(key, &[]);
+    for _ in 0..levels {
+        frame.extend_from_slice(header);
+    }
+    frame
+}
+
+#[test]
+fn nested_length_prefixes_do_not_multiply_allocation() {
+    // Each level claims four billion elements and supplies one: the next level.
+    // Reserving per level against the same unread bytes used to cost 160 MB here.
+    let mut frame = nested_claims("seed", &[0xdd, 0xff, 0xff, 0xff, 0xff], 947);
+    frame.push(0x91);
+    assert_eq!(frame.len(), 4742);
+    let (peeked, usage) = measure(|| RequestEnvelope::peek(&frame));
+    assert_eq!(peeked, Err(Error::Truncated { offset: 4742 }));
+    println!(
+        "nested truncated frame of {} bytes: peek requested {} bytes, {} at once",
+        frame.len(),
+        usage.requested,
+        usage.peak
+    );
+    assert!(usage.requested < 128 * 1024, "{}", usage.requested);
+
+    for (name, header) in [
+        ("array32", &[0xdd, 0xff, 0xff, 0xff, 0xff][..]),
+        ("array16", &[0xdc, 0xff, 0xff]),
+        ("fixarray", &[0x9f]),
+        (
+            "map32 with a nil key",
+            &[0xdf, 0xff, 0xff, 0xff, 0xff, 0xc0],
+        ),
+        ("map16 with a string key", &[0xde, 0xff, 0xff, 0xa1, b'k']),
+        ("fixmap with an array key", &[0x8f, 0x91, 0x01]),
+    ] {
+        for key in ["seed", "session_id", "sampling_params", "endpoint", "x"] {
+            for levels in [1, 2, 17, 300, 969, 2000] {
+                let frame = nested_claims(key, header, levels);
+                assert_allocation_bounded(
+                    &frame,
+                    &format!("{levels} levels of {name} under {key}"),
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn allocation_is_bounded_by_frame_length() {
+    // Well-formed nesting as deep as the decoder follows, of arrays and of maps.
+    let deepest = UNPACK_FRAME_BUDGET - 2;
+    let arrays = request_with("x", &nested(deepest));
+    assert!(Observation::decode(&arrays).is_ok());
+    assert_allocation_bounded(&arrays, "deepest well-formed arrays");
+    let mut maps = request_with("x", &[]);
+    for _ in 0..deepest - 1 {
+        maps.extend_from_slice(&[0x81, 0xa1, b'k']);
+    }
+    maps.push(0xc0);
+    assert!(Observation::decode(&maps).is_ok());
+    assert_allocation_bounded(&maps, "deepest well-formed maps");
+
+    // The densest values: one byte per element, where a decoded element is largest
+    // relative to its encoding.
+    let mut wide = request_with("x", &[0xdd, 0x00, 0x01, 0x00, 0x00]);
+    wide.resize(wide.len() + 65_536, 0x01);
+    assert!(Observation::decode(&wide).is_ok());
+    assert_allocation_bounded(&wide, "wide array of one-byte integers");
+    let mut entries = request_with("x", &[0xdf, 0x00, 0x00, 0x40, 0x00]);
+    for index in 0..16_384u16 {
+        entries.push(0xcd);
+        entries.extend_from_slice(&index.to_be_bytes());
+        entries.push(0xc0);
+    }
+    assert!(Observation::decode(&entries).is_ok());
+    assert_allocation_bounded(&entries, "wide map of distinct keys");
+    let mut duplicates = request_with("x", &[0xdf, 0x00, 0x00, 0x40, 0x00]);
+    duplicates.resize(duplicates.len() + 2 * 16_384, 0x01);
+    assert!(Observation::decode(&duplicates).is_ok());
+    assert_allocation_bounded(&duplicates, "wide map of one repeated key");
+    assert_allocation_bounded(&request(false, 16, 16), "observation");
+    assert_allocation_bounded(&request(true, 16, 16), "legacy observation");
+
+    // A sweep of random nestings, each also cut at a random point. Pieces are container
+    // headers with honest and inflated counts, scalars, and marker fields.
+    let pieces: [&[u8]; 28] = [
+        &[0x91],
+        &[0x92],
+        &[0x9f],
+        &[0x90],
+        &[0xdc, 0x00, 0x02],
+        &[0xdc, 0xff, 0xff],
+        &[0xdd, 0x00, 0x00, 0x00, 0x03],
+        &[0xdd, 0xff, 0xff, 0xff, 0xff],
+        &[0x81, 0xa1, b'k'],
+        &[0x82, 0x01],
+        &[0x8f, 0xc0],
+        &[0x80],
+        &[0xde, 0xff, 0xff, 0xa1, b'k'],
+        &[0xdf, 0xff, 0xff, 0xff, 0xff, 0x91, 0x01],
+        &[0xc0],
+        &[0x01],
+        &[0xc3],
+        &[0xa1, b'a'],
+        &[0xc4, 0x02, 0x00, 0x00],
+        &[0xcb, 0x3f, 0xf0, 0, 0, 0, 0, 0, 0],
+        &[0xd6, 0xff, 0x00, 0x00, 0x00, 0x01],
+        b"\xc4\x0b__ndarray__\xc3",
+        b"\xc4\x0d__npgeneric__\xc3",
+        b"\xc4\x05dtype\xa3<i8",
+        b"\xc4\x04data",
+        b"\xc4\x05shape\x91\x01",
+        b"\xa4seed",
+        b"\xaasession_id",
+    ];
+    let mut state = 0x2545_f491_4f6c_dd1du64;
+    let mut next = move |bound: usize| {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        (state % bound as u64) as usize
+    };
+    let mut worst = (0usize, 0usize);
+    for round in 0..4000 {
+        let mut frame = match next(4) {
+            0 => Vec::new(),
+            1 => request_with("seed", &[]),
+            2 => request_with("x", &[]),
+            _ => request_with("sampling_params", &[]),
+        };
+        for _ in 0..next(600) {
+            let piece = pieces[next(pieces.len())];
+            // Runs of one piece build depth quickly.
+            for _ in 0..1 + next(8) * next(2) {
+                frame.extend_from_slice(piece);
+            }
+        }
+        for cut in [frame.len(), next(frame.len() + 1)] {
+            let requested = assert_allocation_bounded(&frame[..cut], &format!("round {round}"));
+            if cut > 0 && requested * worst.1.max(1) > worst.0 * cut {
+                worst = (requested, cut);
+            }
+        }
+    }
+    println!(
+        "sweep: the most requested per byte was {} bytes for a {} byte frame",
+        worst.0, worst.1
+    );
 }

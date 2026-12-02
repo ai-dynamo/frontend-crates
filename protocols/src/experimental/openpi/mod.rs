@@ -56,6 +56,18 @@
 //! Two limits of the reference come from its interpreter, not its code, and
 //! are fixed here at the values measured on a running server:
 //! [`MAX_NESTING`] and [`UNPACK_FRAME_BUDGET`].
+//!
+//! # Memory
+//!
+//! No decoder here reserves memory from a length prefix. Containers grow as
+//! their elements arrive, so what a frame can make a decoder allocate is
+//! bounded by the bytes it actually supplies, however it is nested and
+//! wherever it is cut off: at most 512 bytes requested from the allocator per
+//! byte of frame, plus 4 KiB. The factor is that large because the smallest
+//! MessagePack element is one byte and its decoded [`Value`] is 72, held in
+//! vectors that double. Strings, binaries and array data are borrowed and
+//! cost nothing. [`RequestEnvelope::peek`] allocates only for the routing
+//! values it decodes, which for an ordinary request is nothing.
 
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -242,7 +254,9 @@ pub enum Value<'a> {
     /// An array.
     Array(Vec<Value<'a>>),
     /// A map that is not a NumPy marker. Keys that Python treats as equal are
-    /// folded: the first position is kept, with the last value.
+    /// folded as building a dict folds them, keeping the last entry: `1`,
+    /// `1.0` and `true` are one key, as are two encodings of the same tuple
+    /// or of the same instant.
     Map(Vec<(Value<'a>, Value<'a>)>),
     /// An array used as a map key, which the reference decodes to a tuple.
     /// Its encoded bytes are validated and kept undecoded.
@@ -477,7 +491,7 @@ fn marker<'a>(buf: &'a [u8], fields: &MarkerFields) -> Option<Result<Value<'a>, 
     None
 }
 
-/// Identity of a dict key under Python equality.
+/// Identity of a dict key under Python equality and hashing.
 #[derive(PartialEq, Eq, Hash)]
 enum KeyId<'a> {
     Nil,
@@ -489,8 +503,79 @@ enum KeyId<'a> {
     Unique(usize),
     Str(&'a str),
     Bin(&'a [u8]),
-    /// Tuples and timestamps, compared by their encoded bytes.
-    Raw(i8, &'a [u8]),
+    /// A `datetime`, in microseconds since the epoch.
+    Timestamp(i128),
+    /// A tuple, as the canonical form of its elements.
+    Tuple(Vec<u8>),
+}
+
+/// The integer a number is equal to, if it is integral.
+fn integral(value: f64) -> Option<i128> {
+    (value.fract() == 0.0 && value.abs() < 1e38).then_some(value as i128)
+}
+
+/// Writes the elements of an array key in a form that is the same for any
+/// two encodings Python compares equal: integers by value whatever their
+/// width or type, strings and binaries by content, timestamps by instant,
+/// nested tuples element by element. Returns `false` for a tuple holding a
+/// NaN, which is equal to no other tuple.
+///
+/// The key has already been validated, so it holds only hashable values.
+fn canonical_tuple(raw: &[u8], out: &mut Vec<u8>) -> bool {
+    let mut reader = Reader::new(raw);
+    let integer = |out: &mut Vec<u8>, value: i128| {
+        // Shortest two's-complement form, so small numbers stay small.
+        let bytes = value.to_be_bytes();
+        let fill = if value < 0 { 0xff } else { 0x00 };
+        let skip = bytes
+            .iter()
+            .zip(bytes.iter().skip(1))
+            .take_while(|(byte, next)| **byte == fill && (**next & 0x80 != 0) == (value < 0))
+            .count();
+        out.push(b'I');
+        out.push((bytes.len() - skip) as u8);
+        out.extend_from_slice(&bytes[skip..]);
+    };
+    while reader.pos < raw.len() {
+        let Ok(token) = reader.token() else {
+            return false;
+        };
+        match token {
+            Token::Nil => out.push(b'N'),
+            Token::Bool(value) => integer(out, value as i128),
+            Token::Int(value) => integer(out, value as i128),
+            Token::UInt(value) => integer(out, value as i128),
+            Token::Float(value) if value.is_nan() => return false,
+            Token::Float(value) => match integral(value) {
+                Some(value) => integer(out, value),
+                None => {
+                    out.push(b'F');
+                    out.extend_from_slice(&value.to_bits().to_be_bytes());
+                }
+            },
+            Token::Str(bytes) | Token::Bin(bytes) => {
+                out.push(if matches!(token, Token::Str(_)) {
+                    b'S'
+                } else {
+                    b'B'
+                });
+                out.extend_from_slice(&(bytes.len() as u32).to_be_bytes());
+                out.extend_from_slice(bytes);
+            }
+            Token::Array(len) => {
+                out.push(b'A');
+                out.extend_from_slice(&len.to_be_bytes());
+            }
+            Token::Ext(_, data) => {
+                out.push(b'T');
+                let micros = msgpack::timestamp_micros(data).unwrap_or_default();
+                out.extend_from_slice(&micros.to_be_bytes());
+            }
+            // A map cannot be part of a key.
+            Token::Map(_) => return false,
+        }
+    }
+    true
 }
 
 fn key_id<'a>(key: &Value<'a>, index: usize) -> KeyId<'a> {
@@ -500,38 +585,110 @@ fn key_id<'a>(key: &Value<'a>, index: usize) -> KeyId<'a> {
         Value::Int(value) => KeyId::Integer(*value as i128),
         Value::UInt(value) => KeyId::Integer(*value as i128),
         Value::Float(value) if value.is_nan() => KeyId::Unique(index),
-        Value::Float(value) if value.fract() == 0.0 && value.abs() < 1e38 => {
-            KeyId::Integer(*value as i128)
-        }
-        Value::Float(value) => KeyId::Float(value.to_bits()),
+        Value::Float(value) => match integral(*value) {
+            Some(value) => KeyId::Integer(value),
+            None => KeyId::Float(value.to_bits()),
+        },
         Value::Str(text) => KeyId::Str(text),
         Value::Bin(bytes) => KeyId::Bin(bytes),
-        Value::Tuple(raw) => KeyId::Raw(0, raw),
-        Value::Ext { code, data } => KeyId::Raw(*code, data),
+        Value::Tuple(raw) => {
+            let mut canonical = Vec::with_capacity(raw.len());
+            if canonical_tuple(raw, &mut canonical) {
+                KeyId::Tuple(canonical)
+            } else {
+                KeyId::Unique(index)
+            }
+        }
+        // The only extension that can be a key is a timestamp.
+        Value::Ext { data, .. } => match msgpack::timestamp_micros(data) {
+            Some(micros) => KeyId::Timestamp(micros),
+            None => KeyId::Unique(index),
+        },
         // Not produced in key position.
         _ => KeyId::Unique(index),
     }
 }
 
-type Entry<'a> = (Value<'a>, Result<Value<'a>, Error>);
-
-/// Folds entries whose keys Python treats as equal, as building a dict does.
-fn fold_duplicates<'a>(entries: Vec<Entry<'a>>) -> Vec<Entry<'a>> {
-    if entries.len() < 2 {
-        return entries;
+/// Appends to a vector that grows only as elements arrive.
+///
+/// A length prefix says how many elements a container claims to hold, not how
+/// many the frame goes on to supply, so nothing is reserved from it. Capacity
+/// starts at one element and doubles, which keeps the memory held by a
+/// container within twice what its decoded elements need.
+fn push_bounded<T>(items: &mut Vec<T>, item: T) {
+    if items.len() == items.capacity() {
+        items.reserve_exact(items.len().max(1));
     }
-    let mut seen: HashMap<KeyId<'a>, usize> = HashMap::with_capacity(entries.len());
-    let mut out: Vec<Entry<'a>> = Vec::with_capacity(entries.len());
-    for (index, (key, value)) in entries.into_iter().enumerate() {
-        match seen.get(&key_id(&key, index)) {
-            Some(position) => out[*position].1 = value,
-            None => {
-                seen.insert(key_id(&key, index), out.len());
-                out.push((key, value));
+    items.push(item);
+}
+
+/// A map whose entries are still being decoded.
+struct OpenMap<'a> {
+    remaining: u32,
+    fields: MarkerFields,
+    entries: Vec<(Value<'a>, Value<'a>)>,
+    /// Entries whose value the NumPy pass would raise on, by index. Their
+    /// slot in `entries` holds `nil`.
+    failed: Vec<(usize, Error)>,
+    /// The key whose value is being decoded.
+    key: Value<'a>,
+}
+
+impl<'a> OpenMap<'a> {
+    fn push(&mut self, value: Result<Value<'a>, Error>) {
+        let key = std::mem::replace(&mut self.key, Value::Nil);
+        let value = match value {
+            Ok(value) => value,
+            Err(error) => {
+                push_bounded(&mut self.failed, (self.entries.len(), error));
+                Value::Nil
+            }
+        };
+        push_bounded(&mut self.entries, (key, value));
+    }
+
+    /// Closes the map: a NumPy marker converts, anything else becomes a plain
+    /// map with the keys Python treats as equal folded, as building a dict
+    /// does.
+    fn finish(self, buf: &'a [u8]) -> Result<Value<'a>, Error> {
+        // The reference does not look inside a marker map, so nothing its
+        // other entries hold can fail the request.
+        if let Some(result) = marker(buf, &self.fields) {
+            return result;
+        }
+        let Self {
+            mut entries,
+            failed,
+            ..
+        } = self;
+        if entries.len() < 2 {
+            return match failed.into_iter().next() {
+                Some((_, error)) => Err(error),
+                None => Ok(Value::Map(entries)),
+            };
+        }
+        // The last entry for each key is the one a dict keeps.
+        let mut last: HashMap<KeyId<'a>, usize> = HashMap::with_capacity(entries.len());
+        for (index, (key, _)) in entries.iter().enumerate() {
+            last.insert(key_id(key, index), index);
+        }
+        let survives =
+            |index: usize, key: &Value<'a>| last.get(&key_id(key, index)) == Some(&index);
+        for (index, error) in failed {
+            if survives(index, &entries[index].0) {
+                return Err(error);
             }
         }
+        if last.len() < entries.len() {
+            let mut index = 0;
+            entries.retain(|(key, _)| {
+                let keep = survives(index, key);
+                index += 1;
+                keep
+            });
+        }
+        Ok(Value::Map(entries))
     }
-    out
 }
 
 struct Unpacker<'a> {
@@ -546,13 +703,8 @@ enum Open<'a> {
         remaining: u32,
         items: Vec<Value<'a>>,
     },
-    Map {
-        remaining: u32,
-        fields: MarkerFields,
-        entries: Vec<Entry<'a>>,
-        /// The key whose value is being decoded.
-        key: Value<'a>,
-    },
+    /// Boxed so that a level of nesting costs little until it is a map.
+    Map(Box<OpenMap<'a>>),
 }
 
 /// What reading the start of a value produced.
@@ -586,11 +738,11 @@ impl<'a> Unpacker<'a> {
                         *remaining -= 1;
                         match result {
                             Ok(item) if *remaining > 0 => {
-                                items.push(item);
+                                push_bounded(items, item);
                                 break;
                             }
                             Ok(item) => {
-                                items.push(item);
+                                push_bounded(items, item);
                                 let Some(Open::Array { items, .. }) = stack.pop() else {
                                     unreachable!("the open container is an array");
                                 };
@@ -608,25 +760,17 @@ impl<'a> Unpacker<'a> {
                             }
                         }
                     }
-                    Some(Open::Map {
-                        remaining,
-                        fields,
-                        entries,
-                        key,
-                    }) => {
-                        *remaining -= 1;
-                        entries.push((std::mem::replace(key, Value::Nil), result));
-                        if *remaining > 0 {
-                            *key = self.key(nesting + level, fields)?;
+                    Some(Open::Map(map)) => {
+                        map.remaining -= 1;
+                        map.push(result);
+                        if map.remaining > 0 {
+                            map.key = self.key(nesting + level, &mut map.fields)?;
                             break;
                         }
-                        let Some(Open::Map {
-                            fields, entries, ..
-                        }) = stack.pop()
-                        else {
+                        let Some(Open::Map(map)) = stack.pop() else {
                             unreachable!("the open container is a map");
                         };
-                        result = finish_map(self.reader.buf, &fields, entries);
+                        result = map.finish(self.reader.buf);
                     }
                 }
             }
@@ -669,10 +813,9 @@ impl<'a> Unpacker<'a> {
                 if len == 0 {
                     Value::Array(Vec::new())
                 } else {
-                    let capacity = (len as usize).min(self.reader.buf.len() - self.reader.pos);
                     stack.push(Open::Array {
                         remaining: len,
-                        items: Vec::with_capacity(capacity),
+                        items: Vec::new(),
                     });
                     return Ok(Begun::Opened);
                 }
@@ -688,14 +831,13 @@ impl<'a> Unpacker<'a> {
                 } else {
                     let mut fields = MarkerFields::default();
                     let key = self.key(nesting + 1, &mut fields)?;
-                    let capacity =
-                        (len as usize).min((self.reader.buf.len() - self.reader.pos) / 2);
-                    stack.push(Open::Map {
+                    stack.push(Open::Map(Box::new(OpenMap {
                         remaining: len,
                         fields,
-                        entries: Vec::with_capacity(capacity),
+                        entries: Vec::new(),
+                        failed: Vec::new(),
                         key,
-                    });
+                    })));
                     return Ok(Begun::Opened);
                 }
             }
@@ -734,24 +876,6 @@ impl<'a> Unpacker<'a> {
             Token::Map(_) => return Err(Stop::Fatal(Error::UnhashableKey { offset: start })),
         })
     }
-}
-
-/// Closes a map: a NumPy marker converts, anything else becomes a plain map.
-fn finish_map<'a>(
-    buf: &'a [u8],
-    fields: &MarkerFields,
-    entries: Vec<Entry<'a>>,
-) -> Result<Value<'a>, Error> {
-    // The reference does not look inside a marker map, so nothing its other
-    // entries hold can fail the request.
-    if let Some(result) = marker(buf, fields) {
-        return result;
-    }
-    let mut map = Vec::with_capacity(entries.len());
-    for (key, value) in fold_duplicates(entries) {
-        map.push((key, value?));
-    }
-    Ok(Value::Map(map))
 }
 
 // ---------------------------------------------------------------------------
@@ -1161,7 +1285,7 @@ impl<'a> RequestEnvelope<'a> {
     /// Unlike [`RequestEnvelope::peek`] this converts every NumPy marker in
     /// the frame. Array data is still borrowed, so the cost is one small
     /// allocation per container, not per byte; a 3 MB observation decodes
-    /// with a few kilobytes of allocation.
+    /// with under 20 KB of allocation.
     pub fn decode(frame: &'a [u8]) -> Result<Self, Error> {
         Observation::decode(frame)?.envelope()
     }
