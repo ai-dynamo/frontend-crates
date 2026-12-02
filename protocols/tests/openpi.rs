@@ -698,3 +698,64 @@ fn allocation_is_bounded_by_frame_length() {
         worst.0, worst.1
     );
 }
+
+// --- dtype text -----------------------------------------------------------------
+
+#[test]
+fn datetime_dtypes_round_trip_with_unit_and_multiple() {
+    // What NumPy 2.3 prints for `numpy.dtype(text).str`.
+    for (text, printed) in [
+        ("<M8[ns]", "<M8[ns]"),
+        ("<m8[2D]", "<m8[2D]"),
+        (">M8[s]", ">M8[s]"),
+        ("M8", "<M8"),
+        ("m8", "<m8"),
+        ("M8[generic]", "<M8"),
+        ("datetime64[ms]", "<M8[ms]"),
+        ("timedelta64", "<m8"),
+        ("M8[10s]", "<M8[10s]"),
+        ("M8[1s]", "<M8[s]"),
+        ("M8[\u{3bc}s]", "<M8[us]"),
+        ("M8[D/3]", "<M8[8h]"),
+        ("M8[2s/4]", "<M8[500ms]"),
+        ("M8[Y/5]", "<M8[73D]"),
+        ("M8[W/2]", "<M8[84h]"),
+        ("M8[3s/2]", "<M8[1500ms]"),
+        ("M8[fs/1000]", "<M8[as]"),
+        ("()M8[s]", "<M8[s]"),
+        ("<f4", "<f4"),
+        ("|u1", "|u1"),
+        ("S16", "|S16"),
+        ("<U8", "<U8"),
+    ] {
+        let dtype = DType::parse(text).unwrap();
+        assert_eq!(dtype.to_string(), printed, "{text}");
+        // The printed form parses back to the same dtype.
+        assert_eq!(DType::parse(printed).unwrap(), dtype, "{text}");
+    }
+
+    // Through an encoded array and back, for the two dtypes NumPy must not lose.
+    for text in ["<M8[ns]", "<m8[2D]"] {
+        let dtype = DType::parse(text).unwrap();
+        let data = 1_700_000_000_000_000_000i64.to_le_bytes();
+        let array = NdArray::new(dtype, vec![1], &data).unwrap();
+        let message = ServerMessage::Actions(Actions::Array(array));
+        let encoded = message.encode().unwrap();
+        let mut marker = vec![0xc4, 0x05];
+        marker.extend_from_slice(b"dtype");
+        marker.push(0xa0 | text.len() as u8);
+        marker.extend_from_slice(text.as_bytes());
+        assert!(
+            encoded.windows(marker.len()).any(|window| window == marker),
+            "{text} is not in the encoded array"
+        );
+        let ServerMessage::Actions(Actions::Array(decoded)) =
+            ServerMessage::decode(&encoded).unwrap()
+        else {
+            panic!("not an array");
+        };
+        assert_eq!(decoded.dtype, dtype);
+        assert_eq!(decoded.dtype.to_string(), text);
+        assert_eq!(decoded.data, data);
+    }
+}

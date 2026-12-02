@@ -104,6 +104,27 @@ impl TimeUnit {
         TimeUnit::Attosecond,
     ];
 
+    /// The unit as NumPy spells it inside the brackets of a dtype string;
+    /// empty for the generic unit, which has no brackets.
+    pub fn symbol(self) -> &'static str {
+        match self {
+            TimeUnit::Year => "Y",
+            TimeUnit::Month => "M",
+            TimeUnit::Week => "W",
+            TimeUnit::Day => "D",
+            TimeUnit::Hour => "h",
+            TimeUnit::Minute => "m",
+            TimeUnit::Second => "s",
+            TimeUnit::Millisecond => "ms",
+            TimeUnit::Microsecond => "us",
+            TimeUnit::Nanosecond => "ns",
+            TimeUnit::Picosecond => "ps",
+            TimeUnit::Femtosecond => "fs",
+            TimeUnit::Attosecond => "as",
+            TimeUnit::Generic => "",
+        }
+    }
+
     /// Whether a `timedelta64` of this unit converts to a Python `int`.
     /// Weeks through microseconds become `datetime.timedelta` instead, which
     /// `int()` and NumPy's integer check both refuse.
@@ -136,8 +157,10 @@ pub struct DType {
     /// Byte order of each element (of each code unit for [`DTypeKind::Str`]).
     pub byte_order: ByteOrder,
     /// Unit of a datetime or timedelta dtype; `None` for every other kind.
-    /// Unit multiples (`10s`) are validated and not kept.
     pub time_unit: Option<TimeUnit>,
+    /// How many of `time_unit` one step of a datetime or timedelta dtype is:
+    /// 2 for `m8[2D]`, 8 for `M8[D/3]` (hours). 1 for every other dtype.
+    pub time_multiple: i32,
 }
 
 /// Largest element size NumPy allows: `INT_MAX` bytes.
@@ -213,16 +236,16 @@ const DATETIME_UNITS: [&str; 13] = [
     "Y", "M", "W", "D", "h", "m", "s", "ms", "us", "ns", "ps", "fs", "as",
 ];
 
-/// Parses the `[...]` metadata of a datetime dtype string into its unit.
-fn datetime_metadata(meta: &str) -> Option<TimeUnit> {
+/// Parses the `[...]` metadata of a datetime dtype string into its unit and
+/// multiple, folding a divisor into a multiple of a finer unit as NumPy does.
+fn datetime_metadata(meta: &str) -> Option<(TimeUnit, i32)> {
     let inner = meta.strip_prefix('[')?;
     let (multiple, rest) = match strtol(inner) {
         // `(int)` conversion of the parsed long, then a range check.
-        Some((value, rest)) if (0..=i32::MAX as i64).contains(&value) => (value, rest),
+        Some((value, rest)) if (0..=i32::MAX as i64).contains(&value) => (value as i32, rest),
         Some(_) => return None,
         None => (1, inner),
     };
-    let _ = multiple;
     let end = rest.find(['/', ']']).unwrap_or(rest.len());
     let unit = &rest[..end];
     let unit_index = match unit {
@@ -235,7 +258,8 @@ fn datetime_metadata(meta: &str) -> Option<TimeUnit> {
     };
     let rest = &rest[end..];
     if rest == "]" {
-        return Some(unit_index.map_or(TimeUnit::Generic, |index| TimeUnit::ORDERED[index]));
+        let unit = unit_index.map_or(TimeUnit::Generic, |index| TimeUnit::ORDERED[index]);
+        return Some((unit, multiple));
     }
     let Some((divisor, "]")) = strtol(rest.strip_prefix('/')?) else {
         return None;
@@ -269,13 +293,18 @@ fn datetime_metadata(meta: &str) -> Option<TimeUnit> {
         5 => [6, 7, 7],
         index => [index + 1, index + 2, index + 2],
     };
-    multiples
+    let found = multiples
         .iter()
-        .position(|multiple| multiple % divisor as i64 == 0)
-        .map(|found| TimeUnit::ORDERED[finer[found]])
+        .position(|per_unit| per_unit % divisor as i64 == 0)?;
+    // NumPy keeps the multiple in a C int, so the product wraps as it does there.
+    let per_part = (multiples[found] / divisor as i64) as i32;
+    Some((
+        TimeUnit::ORDERED[finer[found]],
+        multiple.wrapping_mul(per_part),
+    ))
 }
 
-fn datetime_dtype(text: &str) -> Option<Option<(DTypeKind, TimeUnit)>> {
+fn datetime_dtype(text: &str) -> Option<Option<(DTypeKind, TimeUnit, i32)>> {
     let (kind, meta) = if let Some(meta) = text.strip_prefix("M8") {
         (DTypeKind::Datetime, meta)
     } else if let Some(meta) = text.strip_prefix("m8") {
@@ -288,9 +317,9 @@ fn datetime_dtype(text: &str) -> Option<Option<(DTypeKind, TimeUnit)>> {
         return None;
     };
     Some(if meta.is_empty() {
-        Some((kind, TimeUnit::Generic))
+        Some((kind, TimeUnit::Generic, 1))
     } else {
-        datetime_metadata(meta).map(|unit| (kind, unit))
+        datetime_metadata(meta).map(|(unit, multiple)| (kind, unit, multiple))
     })
 }
 
@@ -303,15 +332,16 @@ fn split_order(text: &str) -> (Option<ByteOrder>, &str) {
     }
 }
 
-/// `(kind, item_size, unit)` for a dtype string without its byte-order prefix.
-fn base_dtype(text: &str) -> Option<(DTypeKind, usize, Option<TimeUnit>)> {
+/// Kind, item size, and for datetimes the unit and multiple, of a dtype
+/// string without its byte-order prefix.
+fn base_dtype(text: &str) -> Option<(DTypeKind, usize, Option<TimeUnit>, i32)> {
     if let Some(result) = datetime_dtype(text) {
-        return result.map(|(kind, unit)| (kind, 8, Some(unit)));
+        return result.map(|(kind, unit, multiple)| (kind, 8, Some(unit), multiple));
     }
     plain_dtype(text).map(|(kind, size)| {
         let unit =
             matches!(kind, DTypeKind::Datetime | DTypeKind::Timedelta).then_some(TimeUnit::Generic);
-        (kind, size, unit)
+        (kind, size, unit, 1)
     })
 }
 
@@ -386,6 +416,7 @@ impl DType {
         item_size: 4,
         byte_order: ByteOrder::Little,
         time_unit: None,
+        time_multiple: 1,
     };
 
     /// Parses a dtype string as `numpy.dtype(text)` does, for the dtypes the
@@ -414,11 +445,13 @@ impl DType {
             }
             None => (order, rest),
         };
-        let (kind, item_size, time_unit) = base_dtype(rest).ok_or_else(unsupported)?;
+        let (kind, item_size, time_unit, time_multiple) =
+            base_dtype(rest).ok_or_else(unsupported)?;
         Ok(DType {
             kind,
             item_size,
             time_unit,
+            time_multiple,
             byte_order: match item_size {
                 0 | 1 => ByteOrder::NATIVE,
                 _ => order.unwrap_or(ByteOrder::NATIVE),
@@ -437,8 +470,9 @@ impl DType {
 }
 
 impl fmt::Display for DType {
-    /// NumPy's `dtype.str` form: `<f4`, `|u1`, `|S16`, `<U8`. Datetime units
-    /// are not kept, so datetimes print without them.
+    /// NumPy's `dtype.str` form: `<f4`, `|u1`, `|S16`, `<U8`, `<M8[ns]`,
+    /// `<m8[2D]`. A datetime prints the unit it was normalised to, so
+    /// `M8[D/3]` prints as `<M8[8h]`, and the generic unit prints no brackets.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let order = match (self.unit_size(), self.byte_order) {
             (1, _) => '|',
@@ -452,7 +486,12 @@ impl fmt::Display for DType {
             DTypeKind::Timedelta => ('m', 8),
             kind => (kind.as_char(), self.item_size),
         };
-        write!(f, "{order}{code}{size}")
+        write!(f, "{order}{code}{size}")?;
+        match self.time_unit {
+            None | Some(TimeUnit::Generic) => Ok(()),
+            Some(unit) if self.time_multiple == 1 => write!(f, "[{}]", unit.symbol()),
+            Some(unit) => write!(f, "[{}{}]", self.time_multiple, unit.symbol()),
+        }
     }
 }
 
