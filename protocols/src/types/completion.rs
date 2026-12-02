@@ -19,15 +19,17 @@ use super::{
 
 /// Completion choice, carrying Dynamo's token-id extensions.
 ///
-/// Owned rather than re-exported so `return_token_ids` and
-/// `return_prompt_token_ids` can place BOTH token-id fields on the choice.
-/// That is where vLLM puts them for `/v1/completions`, and it differs from
-/// chat, where `prompt_token_ids` sits at the response root instead. The
-/// asymmetry is deliberate: clients such as Speculators read
-/// `response.choices[0].prompt_token_ids`, so a uniform root placement would
-/// break them. Every other field matches upstream
-/// `async_openai::types::completions::Choice`.
+/// Owned rather than re-exported so the single `return_token_ids` request
+/// flag can place BOTH token-id fields on the choice. That is where vLLM puts
+/// them for `/v1/completions`, and it differs from chat, where
+/// `prompt_token_ids` sits at the response root instead. The asymmetry is
+/// deliberate: clients such as Speculators set only `return_token_ids` and
+/// read `response.choices[0].prompt_token_ids`, so a uniform root placement
+/// would break them. Every other field matches upstream
+/// `async_openai::types::chat::Choice`.
 #[derive(Debug, Deserialize, Serialize, Clone, PartialEq)]
+#[cfg_attr(feature = "protocol-schema", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "protocol-schema", schema(as = dynamo_protocols::completion::Choice))]
 pub struct Choice {
     pub text: String,
     pub index: u32,
@@ -35,12 +37,15 @@ pub struct Choice {
     /// Streaming carries the per-chunk delta, never a running total.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub token_ids: Option<Vec<u32>>,
-    /// Prompt token ids, when the request set `return_prompt_token_ids`.
+    /// Prompt token ids, returned under that same flag: vLLM has no separate
+    /// request flag for them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prompt_token_ids: Option<Vec<u32>>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "protocol-schema", schema(value_type = Option<crate::schema::Logprobs>))]
     pub logprobs: Option<Logprobs>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "protocol-schema", schema(value_type = Option<crate::schema::CompletionFinishReason>))]
     pub finish_reason: Option<CompletionFinishReason>,
 }
 
@@ -50,6 +55,8 @@ pub struct Choice {
 /// Field for field identical to upstream
 /// `async_openai::types::completions::CreateCompletionResponse`.
 #[derive(Debug, Deserialize, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "protocol-schema", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "protocol-schema", schema(as = dynamo_protocols::completion::CreateCompletionResponse))]
 pub struct CreateCompletionResponse {
     /// A unique identifier for the completion.
     pub id: String,
@@ -67,6 +74,7 @@ pub struct CreateCompletionResponse {
     pub system_fingerprint: Option<String>,
     /// The object type, which is always "text_completion"
     pub object: String,
+    #[cfg_attr(feature = "protocol-schema", schema(value_type = Option<crate::schema::CompletionUsage>))]
     pub usage: Option<CompletionUsage>,
 }
 
