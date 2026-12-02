@@ -84,7 +84,7 @@ impl ResolvedModel {
     /// `Err` when the resize belongs to [`ResizeOwner::Family`].
     pub fn set_resampler(&mut self, resample: Resampler) -> Result<()> {
         let kernel = resampler(&mut self.spec).ok_or_else(|| {
-            MmError::unsupported("the family's own code selects the resize kernel")
+            MmError::unsupported("the spec has no resize kernel for the host to set")
         })?;
         *kernel = resample;
         Ok(())
@@ -97,10 +97,14 @@ const CONFIG_ONLY_MODEL_TYPES: &[&str] = &["deepseek_v4", "deepseek_v41"];
 
 /// The spec of [`spec_from_model_dir`] and the [`HostFacts`] of its family,
 /// from one call. It succeeds wherever that function does, unless `config.json`
-/// holds a malformed media token id, and differs from it in two places. A `glm5_next` directory gives the pixel spec of
-/// [`glm5_next_pixel_spec`] when its files allow one. A DeepSeek-V4 or V4.1
-/// directory without a processor file resolves from `config.json`.
-/// A Kimi-K3 spec still needs `size_tokens` from the host's tokenizer.
+/// holds a malformed media token id, and differs from it in two places. A
+/// `glm5_next` directory gives the pixel spec of [`glm5_next_pixel_spec`] when
+/// its files allow one. A DeepSeek-V4 or V4.1 directory without a processor
+/// file resolves from `config.json`.
+/// A Kimi-K3 spec still needs `size_tokens` from the host's tokenizer. A
+/// Nemotron spec has HF sizing and no pixels; a host that sets `sizing` and
+/// `max_model_len` for SGLang gets pixels, which `HostFacts::pixels` does not
+/// report.
 pub fn resolve_model_dir(dir: &Path) -> Result<ResolvedModel> {
     let config = read_optional_json(dir, "config.json")?.unwrap_or(Value::Null);
     let config_only = (config["model_type"].as_str())
