@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Serve one native publication shared by browser workers."""
 import fcntl
+from collections import defaultdict, deque
 import json
 import os
 import shutil
@@ -26,6 +27,7 @@ from verify_publication_transport import materialize_embedded, publication_metad
 import unified_history  # noqa: E402
 import unified_archives
 import capture_sources
+import ci_plan
 
 
 @pytest.fixture(scope="session")
@@ -172,7 +174,7 @@ def pytest_addoption(parser):
     parser.addoption("--include-history", action="store_true", default=os.environ.get("CONFORMANCE_INCLUDE_HISTORY") == "true",
                      help="qualify bundled sparse historical data explicitly")
     parser.addoption("--conformance-scope", choices=("fixtures", "publication"))
-    parser.addoption("--conformance-group", help="disjoint sorted test assignment I/N, zero-based")
+    parser.addoption("--conformance-group", help="disjoint test assignment I/N, zero-based")
     parser.addoption("--publication-url", help="verify the qualified artifact at its deployed HTTP URL")
 
 
@@ -187,6 +189,8 @@ def needs_publication(item):
 
 @pytest.hookimpl(hookwrapper=True)
 def pytest_collection_modifyitems(config, items):
+    # xdist can append a scheduling group to nodeid during collection.
+    original_ids = {item: item.nodeid for item in items}
     yield
     scope = config.getoption("--conformance-scope")
     group = config.getoption("--conformance-group")
@@ -194,13 +198,21 @@ def pytest_collection_modifyitems(config, items):
     eligible = [item for item in items
                 if (include_history or not {"history_source", "historical_unified_sources", "historical_published_viewer"}.intersection(item.fixturenames))
                 and (not scope or needs_publication(item) == (scope == "publication"))]
-    selected = eligible
+    lane_name = os.environ.get("CONFORMANCE_CI_LANE")
+    lane = ci_plan.lane_config(lane_name) if lane_name else None
+    by_id = defaultdict(deque)
+    eligible_ids = [original_ids[item] for item in eligible]
+    for node, item in zip(eligible_ids, eligible):
+        by_id[node].append(item)
+    selected_ids = eligible_ids
     if group:
         index, count = map(int, group.split("/"))
         if not 0 <= index < count:
             raise pytest.UsageError("invalid conformance group")
-        selected = [item for ordinal, item in enumerate(sorted(eligible, key=lambda item: item.nodeid))
-                    if ordinal % count == index]
+        selected_ids = ci_plan.select_test_group(eligible_ids, index, count, lane)
+    elif scope == "fixtures":
+        selected_ids = ci_plan.duration_order(eligible_ids, ci_plan.FIXTURES)
+    selected = [by_id[node].popleft() for node in selected_ids]
     chosen = set(selected)
     config.hook.pytest_deselected(items=[item for item in items if item not in chosen])
     items[:] = selected
@@ -218,8 +230,8 @@ def pytest_collection_modifyitems(config, items):
                     "resource_shard": {"index": int(os.environ.get("CONFORMANCE_PARITY_SHARD", "0")),
                                        "count": int(os.environ.get("CONFORMANCE_PARITY_SHARDS", "1"))},
                     "include_history": include_history, "coverage": os.environ.get("CONFORMANCE_COVERAGE", "exhaustive"),
-                    "eligible": sorted(item.nodeid for item in eligible),
-                    "selected": sorted(item.nodeid for item in selected)}
+                    "eligible": sorted(eligible_ids),
+                    "selected": sorted(selected_ids)}
         (destination / f"{uuid.uuid4().hex}.json").write_text(json.dumps(document, sort_keys=True))
     reporter = config.pluginmanager.get_plugin("terminalreporter")
     if reporter:

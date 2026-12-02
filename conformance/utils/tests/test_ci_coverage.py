@@ -548,8 +548,8 @@ def _plan_receipts():
     for item in entries:
         eligible = inventory[item["lane"]]
         group = ci_plan.test_group(item)
-        selected = [node for index, node in enumerate(sorted(eligible))
-                    if not group or index % item["count"] == item["index"]]
+        selected = (ci_plan.select_test_group(eligible, item["index"], item["count"], ci_plan.lane_config(item["lane"]))
+                    if group else sorted(eligible))
         assignments.append({**mode, "eligible": eligible, "selected": selected, "group": group,
                             "resource_shard": ci_plan.resource_shard(item),
                             "plan": {"id": ci_plan.plan_digest(), "entry": item["id"], "lane": item["lane"],
@@ -572,6 +572,13 @@ def test_source_owned_group_counts_change_execution_and_accounting_without_workf
     result = verify_ci_selection.verify(baseline, assignments, require_history=True, revision=revision)
     assert result["unique_tests"] == len(baseline[0]["selected"])
     assert workflow.read_bytes() == before_workflow
+    if partition == "tests":
+        nodes = [f"{ci_plan.TESTS}/test_sample.py::test_{index}" for index in range(4)]
+        weighted = replace(lane, default_seconds=2, test_seconds={
+            "test_sample.py::test_0": 12, "test_sample.py::test_2": 8})
+        assert ci_plan.select_test_group(reversed(nodes), 0, 2, weighted) == [nodes[0]]
+        assert ci_plan.select_test_group(nodes, 1, 2, weighted) == [nodes[2], nodes[1], nodes[3]]
+        assert ci_plan.select_test_group(nodes, 0, 2) == [nodes[0], nodes[2]]
 
 
 @pytest.mark.parametrize("fault", [None, "latest", "missing-mode", "reduced", "filtered-baseline", "scoped-baseline", "grouped-baseline"])

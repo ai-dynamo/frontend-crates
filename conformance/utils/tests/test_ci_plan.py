@@ -51,6 +51,9 @@ def test_plan_identity_includes_commands_and_worker_policy(monkeypatch):
     monkeypatch.setattr(ci_plan, "LANES", tuple(replace(lane, processes=lane.processes + 1)
                                              for lane in ci_plan.LANES))
     assert ci_plan.plan_digest() != after
+    after = ci_plan.plan_digest()
+    monkeypatch.setattr(ci_plan, "FIXTURES", replace(ci_plan.FIXTURES, test_seconds={"test_example.py::test_a": 7}))
+    assert ci_plan.plan_digest() != after
 
 
 @pytest.mark.parametrize("coordinate", ["negative", "outside", "wrong-count", "unknown"])
@@ -187,41 +190,51 @@ def test_local_qualification_covers_full_corpus_until_sharding_is_explicit(monke
         assert 0 < len(selected(environment)) < len(resources)
 
 
-@pytest.mark.parametrize("lane", [lane for lane in ci_plan.LANES if lane.partition != "none"], ids=lambda lane: lane.name)
-def test_local_partitioned_lanes_run_fully_unless_coordinates_are_explicit(monkeypatch, lane):
+PARTITIONED_LANES = [
+    pytest.param(("qualification",), id="qualification"),
+    pytest.param(("browser",), id="browser"),
+    pytest.param(("viewer", "native-browser"), id="viewer"),
+]
+
+
+@pytest.mark.parametrize("lanes", PARTITIONED_LANES)
+def test_local_partitioned_lanes_run_fully_unless_coordinates_are_explicit(monkeypatch, lanes):
     calls = []
     monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
     monkeypatch.delenv("CONFORMANCE_PARITY_SHARD", raising=False)
     monkeypatch.delenv("CONFORMANCE_PARITY_SHARDS", raising=False)
-    # Keep an operator-supplied subset option without adding a competing group.
-    options = f"--conformance-group=0/{lane.count}" if lane.partition == "tests" else "--maxfail=2"
-    monkeypatch.setenv("PYTEST_ADDOPTS", options)
     monkeypatch.setattr(ci_plan.subprocess, "run", lambda args, **kwargs: calls.append((args, kwargs["env"])))
-    ci_plan.run_lane(lane.name)
-    command, environment = calls[-1]
-    assert not any(argument.startswith("--conformance-group") for argument in command)
-    assert environment["PYTEST_ADDOPTS"] == options
-    assert environment["CONFORMANCE_PARITY_SHARD"] == "0"
-    assert environment["CONFORMANCE_PARITY_SHARDS"] == "1"
-    assert not any(name.startswith("CONFORMANCE_PLAN_") for name in environment)
-    assert "CONFORMANCE_CI_LANE" not in environment
-    ci_plan.run_lane(lane.name, lane.count - 1, lane.count)
-    command, environment = calls[-1]
-    assert environment["CONFORMANCE_PLAN_ENTRY"] == ci_plan.entry(lane.name, lane.count - 1, lane.count)["id"]
-    if lane.partition == "tests":
-        assert f"--conformance-group={lane.count - 1}/{lane.count}" in command
-    else:
-        assert environment["CONFORMANCE_PARITY_SHARD"] == str(lane.count - 1)
-        assert environment["CONFORMANCE_PARITY_SHARDS"] == str(lane.count)
+    for name in lanes:
+        lane = ci_plan.lane_config(name)
+        # Keep an operator-supplied subset option without adding a competing group.
+        options = f"--conformance-group=0/{lane.count}" if lane.partition == "tests" else "--maxfail=2"
+        monkeypatch.setenv("PYTEST_ADDOPTS", options)
+        ci_plan.run_lane(lane.name)
+        command, environment = calls[-1]
+        assert not any(argument.startswith("--conformance-group") for argument in command)
+        assert environment["PYTEST_ADDOPTS"] == options
+        assert environment["CONFORMANCE_PARITY_SHARD"] == "0"
+        assert environment["CONFORMANCE_PARITY_SHARDS"] == "1"
+        assert not any(name.startswith("CONFORMANCE_PLAN_") for name in environment)
+        assert "CONFORMANCE_CI_LANE" not in environment
+        ci_plan.run_lane(lane.name, lane.count - 1, lane.count)
+        command, environment = calls[-1]
+        assert environment["CONFORMANCE_PLAN_ENTRY"] == ci_plan.entry(lane.name, lane.count - 1, lane.count)["id"]
+        if lane.partition == "tests":
+            assert f"--conformance-group={lane.count - 1}/{lane.count}" in command
+        else:
+            assert environment["CONFORMANCE_PARITY_SHARD"] == str(lane.count - 1)
+            assert environment["CONFORMANCE_PARITY_SHARDS"] == str(lane.count)
 
 
-@pytest.mark.parametrize("lane", [lane for lane in ci_plan.LANES if lane.count > 1], ids=lambda lane: lane.name)
-def test_multiworker_ci_requires_explicit_coordinates(monkeypatch, lane):
+@pytest.mark.parametrize("lanes", PARTITIONED_LANES)
+def test_multiworker_ci_requires_explicit_coordinates(monkeypatch, lanes):
     monkeypatch.setenv("GITHUB_ACTIONS", "true")
     monkeypatch.delenv("CONFORMANCE_PARITY_SHARD", raising=False)
     monkeypatch.delenv("CONFORMANCE_PARITY_SHARDS", raising=False)
-    with pytest.raises(ValueError, match="require explicit coordinates"):
-        ci_plan.run_lane(lane.name)
+    for name in lanes:
+        with pytest.raises(ValueError, match="require explicit coordinates"):
+            ci_plan.run_lane(name)
 
 
 def test_local_resource_environment_preserves_unplanned_sharding(monkeypatch):
@@ -337,7 +350,12 @@ def test_lane_file_preserves_all_worker_defaults():
     lanes, fixtures = ci_plan.load_lanes()
     assert lanes == ci_plan.LANES
     assert fixtures == ci_plan.FIXTURES
-    assert len(ci_plan.plan()) == 16
+    assert len(ci_plan.plan()) == 21
+    assert (ci_plan.lane_config("viewer").count, ci_plan.lane_config("native-browser").count) == (6, 3)
+    for name in ("viewer", "native-browser", "browser", "first-matrix", "fixtures"):
+        lane = ci_plan.lane_config(name)
+        assert lane.processes == (4 if name == "fixtures" else 2)
+        assert lane.distribution == "loadgroup"
 
 
 def test_comparison_browser_module_uses_sharded_viewer_lane():

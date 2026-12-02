@@ -78,8 +78,9 @@ def verify_plan(baseline, assignments, *, revision=None):
             raise ValueError("publication test group differs from its planned coordinate")
         selected = sorted(eligible)
         if group:
-            selected = [node for ordinal, node in enumerate(selected) if ordinal % item["count"] == item["index"]]
-        if sorted(document["selected"]) != selected:
+            selected = ci_plan.select_test_group(eligible, item["index"], item["count"],
+                                                 ci_plan.lane_config(item["lane"]))
+        if sorted(document["selected"]) != sorted(selected):
             raise ValueError("publication receipt does not contain its complete test assignment")
         if item["lane"] == "qualification" and set(selected) != qualification:
             raise ValueError("publication resource shard is missing qualification tests")
