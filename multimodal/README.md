@@ -134,6 +134,9 @@ pub fn processor_from_spec(json: &str)     -> Result<Box<dyn MmFamilyProcessor>>
 pub fn spec_from_hf_configs(config_json: &str, preprocessor_config_json: &str)
     -> Result<ProcessorSpec>;
 pub fn spec_from_model_dir(dir: &Path) -> Result<ProcessorSpec>;
+
+// The resize kernel of the HF image processor class that a host loaded:
+pub fn image_processor_resampler(name: &str) -> Option<Resampler>;
 ```
 
 `spec_from_model_dir` reads `preprocessor_config.json`, or the nested
@@ -145,6 +148,12 @@ files (§6). For Qwen, `spec_from_hf_configs` resolves images
 only. A Mistral Large 4 directory resolves from
 `params.json` and `processor_config.json` to the HF `PixtralProcessor`
 pipeline; a mistral-common engine such as vLLM counts differently (§9).
+An Inkling directory needs only `config.json` (§11).
+
+A host that loads another image processor class than a default host, for
+example SGLang under `--image-processor-backend pil`, sets `resample` from
+`registry::image_processor_resampler` with the name of the loaded class.
+The class names are those of Transformers 5.4 and later.
 
 ### 2.1 A router (e.g. dynamo) — accounting and routing, no pixel work
 
@@ -423,6 +432,8 @@ Each item reproduces a specific Python behavior, most of them **bit-exactly**:
 | `models::kimi_k3::KimiK3Processor::process_item` | the Kimi-K3 checkpoint's `KimiK3VisionProcessor.preprocess` (SGLang's CPU path) → `pixel_values`, `grid_thws` | **bitwise** against Pillow 12.3 from the decoded pixels on (resize, composite, pad, normalize, patchify); the decode has the scope of the row above |
 | `models::pixtral::PixtralProcessor::process_item` | HF `PixtralProcessor` with `PixtralImageProcessor` / `PixtralImageProcessorPil` (transformers v5.19.0), on the CPU → `pixel_values`, `image_sizes` | **bitwise**, one item per image at its own size |
 | `models::pixtral::PixtralProcessor::grid` / `layout` | HF `get_resize_output_image_size` and `replace_image_token`; SGLang's one offset run per grid row | exact sizes, ids, and per-row feature ranges |
+| `models::muse_spark::MuseSparkProcessor` | SGLang `MuseSpark1xOmniMultimodalProcessor.process_mm_data_async` on the CPU (`find_resize_target`, Pillow Lanczos, the normalize table) → `[3, H, W]` f32 features, expanded ids, offsets | **bitwise** against Pillow 12.3, including CPython's tie order (`tests/fixtures/muse_spark`) |
+| `models::inkling::InklingProcessor::process_item` | SGLang `InklingImageProcessor` (PIL decode, PIL Lanczos rescale, numba patchify) and its default sglang-mm kernel → `vision_patches_bthwc` | **bitwise** bfloat16, one item per image (§11) |
 
 For workers that transpose EXIF, pair `dimensions_exif_transposed` for token
 accounting with `decode_rgb_exif_transposed` for pixels. Raw APIs remain
@@ -454,8 +465,9 @@ Three layers, all pinned to bitwise-equality:
    failure names the stage. `tests/fixtures/mm_parity/generate.py`
    regenerates each table: the checkpoint's own HF processor writes
    `expected`, SGLang, vLLM and llm-multimodal each get a cell against it,
-   and the crate must equal the table's target column.
-   `tests/fixtures/mm_parity/PARITY.md` shows every column side by side. To
+   and the crate must equal the output of the column that the table's
+   `target` key names. `tests/fixtures/mm_parity/PARITY.md` links one page per
+   model, which explains each difference in one sentence. To
    add a family, follow `.agents/skills/mm-preprocessor-generator/SKILL.md`.
    The decode stage has its own table: `tests/fixtures/mm_parity/decode.json`
    gives Pillow's output for each image of the shared corpus
@@ -468,18 +480,20 @@ Three layers, all pinned to bitwise-equality:
    (a systematic skew reads as fluent text; only the benchmark catches it
    end-to-end).
 
-## 5. DSV4.1 geometry planning
+## 5. DSV4.1 image planning and preprocessing
 
 `models::deepseek_v41::plan_image_grid(width, height, &spec)` returns resized
 dimensions, ViT/LLM grids, and the full `llm_height * (llm_width + 1) + 2`
 placeholder span, including row separators and boundary positions. Supply
 the same resolved `DeepseekV41GeometrySpec` on the frontend and encoder.
 
-The pixel-free planner mirrors [pinned SGLang](https://github.com/sgl-project/sglang/blob/ffac53d779c08dcdab2d07e5e2a41dba83f0e65c/python/sglang/srt/multimodal/deepseek_v41_image_processing.py).
+The planner mirrors [pinned SGLang](https://github.com/sgl-project/sglang/blob/ffac53d779c08dcdab2d07e5e2a41dba83f0e65c/python/sglang/srt/multimodal/deepseek_v41_image_processing.py).
 Invalid inputs/settings and unrepresentable `u32` output dimensions return
-errors.
+errors. `plan_image_grid` does not check the padded resize.
+`DeepseekV41Processor::plan_image` and `num_media_tokens` also refuse an
+image whose short side rounds to 0 in that resize, as the pixel path does.
 
-The registry also exposes **metadata-only** DSV4.1 planning:
+The registry exposes DSV4.1 planning and preprocessing:
 `ProcessorSpec::DeepseekV41` / `{"family": "deepseek_v41", ...}` accept
 `image_token_id` and the geometry fields above. `spec_from_hf_configs` selects
 this family for `deepseek_v4` and `deepseek_v41`; it accepts flat `vision_*`
@@ -504,9 +518,10 @@ Adjacent images retain distinct item offsets even when their repeated ids
 form one contiguous run. Consumers must pass those offsets to workers rather
 than rediscovering items by scanning token ids.
 
-`process_item` and processed-item `layout` explicitly return `Unsupported`.
-Full pixel processing and frontend/worker integration remain separate work;
-this registration does not make a DSV4.1 image encoding pipeline available.
+`process_item` follows the pinned source's `patchify_image`: bfloat16 patches
+`[n_vit_h * n_vit_w, 3, patch, patch]`, with `n_vit_h` and `n_vit_w` as scalar
+i64 aux tensors (SGLang's model kwargs). `tests/fixtures/mm_parity/deepseek-v4.1-flash.json`
+gates it bit for bit against the checkpoint's own `inference/image_processor.py`.
 
 Regenerate/check the Python-derived fixtures with:
 
@@ -758,10 +773,9 @@ SGLang's GPU path, the default for Kimi-K3 on a CUDA host, is a different
 implementation (float bicubic, straight alpha, a one-step f32 normalize) and
 is not mirrored here.
 
-`tests/mm_parity.rs` replays `tests/fixtures/mm_parity/kimi-k3.json`. Its
-target is SGLang's Python CPU path, which gives the same values as the
-checkpoint's own processor. The decode forms at the shipped limits are rows
-of `decode.json`. The `kimi_k3_golden` test checks what the table cannot
+`tests/mm_parity.rs` replays `tests/fixtures/mm_parity/kimi-k3.json`, whose
+expected values equal the checkpoint's own processor on every case. The decode
+forms at the shipped limits are rows of `decode.json`. The `kimi_k3_golden` test checks what the table cannot
 hold: the prompt expansion from sizes alone, two drawn images (7300x64 and
 9000x4000) at the checkpoint's limits, the configs of both checkpoints, and
 a size sweep of the plan and the prompt span. `kimi_k3/generate.py` runs the
@@ -986,7 +1000,113 @@ and the refusals against `tests/fixtures/pixtral/geometry.json`, which
 `tests/fixtures/mm_parity/generate.py --family pixtral` writes beside the
 table from the HF processor.
 
-## 10. Roadmap
+## 10. Muse Spark Omni images
+
+`models::muse_spark::MuseSparkProcessor` (`ProcessorSpec::MuseSpark`, JSON
+`"family": "muse_spark"`) mirrors SGLang's `MuseSpark1xOmniMultimodalProcessor`
+on the CPU. Transformers has no `MuseSparkProcessor`. Its
+`MuseGlimmerImageProcessor`, which the checkpoint names, sizes without the
+token minimum and with another fallback, so SGLang is the reference.
+
+- **Size.** One token per `patch_size * merge_size` (28) pixel cell. The
+  ideal grid is the image in cells, scaled at its aspect ratio into
+  `[min_image_tokens, max_image_tokens]`. Of its floor and ceiling grids
+  that fit the bounds, the least distorted wins; with none, the grid in the
+  bounds nearest to the ideal one (`find_resize_target`). Equally distorted
+  grids, such as `(n, n)` and `(n + 1, n + 1)` for a near-square image, are
+  decided by CPython's iteration order of the `set` that holds them, which
+  `grid` reproduces.
+- **Pixels.** `decode_image` is the trait default (PIL `convert("RGB")`, no
+  EXIF transpose, as SGLang's loader). `process_item` resizes with Pillow's
+  Lanczos (`image::resize`), normalizes `(v / 255 - mean) / std` in f32, and
+  returns planar `[3, H, W]` f32 with no model kwargs. Both SGLang image
+  backends resize with Lanczos.
+- **Prompt.** The chat template writes one `<|patch|>` per image. The layout
+  replaces it with `<|image_start|>`, one `<|patch|>` per cell, and
+  `<|image_end|>`; the `<|patch|>` run takes the embeddings. Positions are
+  1-D. `num_media_tokens` is the span, `rows * cols + 2`.
+
+`spec_from_model_dir` reads what SGLang reads: the ids from `tokenizer.json`
+and the cell from `config.json` `vision_config`. The bounds and
+normalization are SGLang's (1 to 4096 tokens, mean and std 0.5). SGLang reads
+no image processor file for Muse, so neither does the resolver.
+`spec_from_hf_configs` refuses `muse_spark`: the two files lack the
+`<|image_start|>` and `<|image_end|>` ids.
+
+Video and audio are `Unsupported`, though SGLang serves both.
+
+Not implemented, each an `InvalidInput` where SGLang serves the request:
+
+- A prompt that already holds an expanded `<|image_start|>` span. SGLang
+  keeps the span.
+- SGLang's text placeholder `<image>` in a raw prompt. SGLang expands it;
+  the chat template never writes it (it escapes `<image>` in user text).
+- Samples deeper than 8 bits. PIL clips them.
+
+SGLang's optional GPU resize gives other pixel values. Pillow 12.1 and 13
+order the two Lanczos passes differently from Pillow 12.2 and 12.3, which
+this crate mirrors, so pixels differ for some sizes. SGLang's default image
+backend resizes with its own Rust copy of Lanczos when that extension loads;
+like Pillow 12.1, it always runs the width pass first, so an image taller than
+100 times its width that shrinks gets other pixels.
+
+`tests/muse_spark_golden.rs` replays `tests/fixtures/muse_spark/cases.json`
+(16 requests: corpus images in each format, below the token minimum, above
+the cap, extreme aspect ratios, ties and two images; feature bytes, ids,
+offsets and counts) and `sizes.json` (2737 sizes, 24 through the
+fallback), which `tests/fixtures/muse_spark/generate.py` records from
+SGLang's CPU path with Pillow 12.3 (SGLang pins `pillow<13`; Pillow 13
+orders the two Lanczos passes differently):
+
+```sh
+CUDA_VISIBLE_DEVICES="" python multimodal/tests/fixtures/muse_spark/generate.py [--check] \
+    <amd/Muse-Spark-Open-816B-A42B-Quark-MXFP4 dir>
+```
+
+## 11. Inkling images
+
+`models::inkling::InklingProcessor` (`ProcessorSpec::Inkling`, JSON
+`"family": "inkling"`) mirrors SGLang's `InklingImageProcessor`
+(`python/sglang/srt/multimodal/inkling/image_processing.py`) and its default
+sglang-mm kernel, which give the same values. It serves `inkling_mm_model`:
+Inkling and Inkling-Small. Inkling 2 has another processor, which this
+family does not mirror.
+
+- **Size.** The long edge grows by `rescale_image_frac` (2), to at most
+  `rescale_image_max_upscaled_long_edge` (2048) pixels. An image that is
+  already longer keeps its size. Each side rounds half up
+  (`image::resize::scaled_dims`), and PIL Lanczos resizes.
+- **Pixels.** `decode_image` is the trait default (PIL `convert("RGB")`, no
+  EXIF transpose). The image is cut into `patch_size` squares:
+  `ceil(h / patch_size)` rows and `w / patch_size + 1` columns, so the last
+  column always holds pad. Each value is `(x / 255 - mean) / std` in f32,
+  rounded to bfloat16; a pad position takes `x / 255 = -1 / 255`. The
+  feature is `[patches, 2, patch_size, patch_size, 3]` bfloat16, because
+  SGLang repeats each patch on a time axis of 2 for the model's hMLP.
+- **Prompt.** Each placeholder becomes a run of one placeholder per patch,
+  with no literal ids. Positions are 1-D.
+- **Spec.** SGLang's processor reads only `config.json`:
+  `vision_config.patch_size` (16 when absent, `InklingVisionConfig`'s
+  default) and `image_token_id` (-101 when absent, the placeholder of
+  SGLang's Inkling renderer). A `vision_config` without `decoder_dmodel`
+  takes no images, which is `Unsupported`. The rescale knobs, the mean and
+  the std are the defaults of SGLang's `InklingImageProcessor`; the
+  checkpoint's `processor_config.json` plays no part.
+
+transformers' `InklingImageProcessor` gives other values: its default does
+not rescale, the checkpoint's `resample: 3` selects bicubic for a rescale,
+`load_image` applies the EXIF orientation, and the output is float32. The
+parity target is therefore `sglang`.
+
+The `mm_parity` test replays the 27 cases of
+`tests/fixtures/mm_parity/inkling-small.json`: decode forms, sizes below, at
+and above the 2048-pixel cap, two images, and two refusals.
+`tests/inkling_planning.rs` checks the resolver against
+`tests/fixtures/inkling/checkpoint.json`, which
+`tests/fixtures/mm_parity/generate.py --family inkling` writes beside the
+table.
+
+## 12. Roadmap
 
 The crate implements and golden-tests the image pipeline end to end
 for `models::qwen_vl`, `models::glm5_next` and `models::pixtral`. For video
@@ -1015,8 +1135,9 @@ What remains:
 2. **Video families** — temporal patchify, timestamp layouts and video
    M-RoPE on decoded frames (`models::qwen_vl` first).
 3. **Family coverage** — GLM-5.3-Flash has image and video preprocessing and
-   metadata-only image planning (§6), Kimi-K3 has image preprocessing (§7),
-   and Mistral Large 4 has image preprocessing (§9).
+   metadata-only image planning (§6), DeepSeek-V4.1 has image preprocessing
+   (§5), Kimi-K3 has image preprocessing (§7), Mistral Large 4 has image
+   preprocessing (§9), and Inkling has image preprocessing (§11).
 
 ### Video and audio: planned layout
 

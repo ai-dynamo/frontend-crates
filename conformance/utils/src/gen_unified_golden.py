@@ -95,10 +95,8 @@ JSON_BODY_FAMILIES = frozenset({
 })
 _REGISTRY_UNIFIED_FAMILIES = {row.get("registry", family) for family, row in _MANIFEST.items()}
 MUSE_FAMILIES = {"muse_glimmer", "muse_spark"}
-# The v1 archive has native family captures for every registered parser family
-# except the Muse families, which were introduced only in the v2 parser registry. Keep
-# those captures alongside native Unified-v2 histories so the viewer can compare
-# the generations on the same family-specific stimulus.
+# Use the parser registry for split comparisons against Unified requests. Muse
+# families were introduced in v2 and have no v1 split implementation.
 V1_SPLIT_FAMILIES = frozenset(
     set(yaml.safe_load(markers.parser_families_path().read_text())["families"])
     - MUSE_FAMILIES

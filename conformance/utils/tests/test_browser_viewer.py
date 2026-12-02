@@ -12,6 +12,7 @@ import sys
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qsl, urlencode, urlsplit
+from fixture_test_support import retained_source_bytes
 from fixture_test_support import historical_source_bytes, assert_viewer_data_matches_history, identity_for_key
 from verify_publication_transport import publication_metadata, runtime_catalog
 
@@ -1119,6 +1120,37 @@ def test_historical_legacy_slug_is_resolved_before_latest_controls_normalize(his
         server.server_close()
 
 
+def test_mixed_case_v1_jail_permalink_preserves_comparison(published_viewer):
+    catalog = _published_catalog(published_viewer)
+    jail_families = {capture["family"] for capture in catalog["capture_generation"]["current"]
+                     if capture["implementation"] == "dynamo_v1_jail"}
+    assert {"hermes", "jamba", "llama3_json", "mistral", "phi4", "pythonic", "qwen25"} <= jail_families
+    server, _requests = _server(root=published_viewer)
+    driver = _driver()
+    try:
+        query = "slots_tab-unified=sglang_python%400.5.23%2CDynamo_v1_jail%40Latest%2Cnone&focus_tab-unified=difference"
+        driver.get(f"http://127.0.0.1:{server.server_port}/?{query}")
+        for visit in range(2):
+            settle(driver, "tab-unified", history_ready=True)
+            selection, families = driver.execute_script("""
+                const panel = document.getElementById('tab-unified');
+                return [window.__conformanceController.selection(panel).selected,
+                        window.__conformanceModel.rows.map(row => row.family)];
+            """)
+            assert selection == ["sglang_python@0.5.23", "dynamo_v1_jail@Latest"]
+            assert jail_families <= set(families)
+            difference = driver.find_element("css selector", "[data-focus='difference'][aria-pressed='true']")
+            assert difference.is_displayed()
+            slots = dict(parse_qsl(urlsplit(driver.current_url).query))["slots_tab-unified"]
+            assert slots == "sglang_python@0.5.23,dynamo_v1_jail@Latest,none"
+            if visit == 0:
+                driver.refresh()
+    finally:
+        driver.quit()
+        server.shutdown()
+        server.server_close()
+
+
 @pytest.mark.parametrize("stale_failure", [False, True])
 def test_stale_selection_completion_keeps_latest_loading_notice(published_viewer, stale_failure):
     server, _requests = _server(root=published_viewer)
@@ -1310,9 +1342,21 @@ def test_reset_discards_popup_pin_during_retained_selection_load(published_viewe
         server.shutdown()
 
 
-def test_original_archive_view_and_blob_download_preserve_source_bytes(historical_published_viewer, history_source):
-    member = 'toolcalling/fixtures-stream-v1/inputs/deepseek_v4/TOOLCALLING.streamv1.1.yaml'
-    _assert_original_yaml_download(historical_published_viewer, member, historical_source_bytes(history_source, member))
+def test_historical_yaml_view_and_blob_download_preserve_source_bytes(historical_published_viewer, historical_unified_sources):
+    store, resources = historical_unified_sources
+    resource = next(row for row in resources if row.get("kind") == "history")
+    members = [
+        row["path"]
+        for row in runtime_catalog(historical_published_viewer)["sources"]["original_unified"]
+        if row.get("kind") == "history"
+        and row.get("family") == resource["family"]
+        and row.get("implementation") == resource["implementation"]
+        and row.get("version") == resource["version"]
+        and row["path"].startswith("conformance/history-datasets/")
+    ]
+    assert len(members) == 1
+    member = members[0]
+    _assert_original_yaml_download(historical_published_viewer, member, retained_source_bytes(store, resource))
 
 
 def test_original_yaml_view_and_blob_download_preserve_source_bytes(published_viewer):

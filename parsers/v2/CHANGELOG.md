@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.10.14](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-parsers-v2-v0.10.13...dynamo-parsers-v2-v0.10.14) - 2026-12-02
+
+### Bug fixes
+
+- *(parsers)* Preserve MiniMax M2 literal tool arguments (DIS-3435) ([#328](https://github.com/ai-dynamo/frontend-crates/pull/328))
+
+### Chore
+
+- *(conformance)* [P3] remove obsolete v1 fixture corpus (DIS-3310) ([#522](https://github.com/ai-dynamo/frontend-crates/pull/522))
+
 ## [0.10.13](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-parsers-v2-v0.10.12...dynamo-parsers-v2-v0.10.13) - 2026-11-30
 
 ### Bug fixes
