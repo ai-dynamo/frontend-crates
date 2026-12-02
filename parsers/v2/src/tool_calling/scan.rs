@@ -1604,7 +1604,7 @@ fn quote_aware_parsing() -> bool {
     })
 }
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Debug, Default)]
 enum PossessiveSuffix {
     #[default]
     None,
@@ -1612,7 +1612,7 @@ enum PossessiveSuffix {
     S,
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone, Debug, Default)]
 struct ProseQuoteState {
     quote: Option<char>,
     escaped: bool,
@@ -1708,55 +1708,160 @@ pub(crate) enum ProseQuoteReading {
     Pending,
 }
 
-/// Read `text` with the prose quote rules, from a quotation that `open` has just opened
-/// (or from none), up to the first of `markers` outside a quotation. A marker inside a
-/// quotation is quoted text.
-pub(crate) fn read_prose_quotation(
-    text: &str,
-    open: Option<char>,
-    markers: &[&str],
-    flush: bool,
-    rejects: impl Fn(&str) -> bool,
-) -> ProseQuoteReading {
-    let mut state = ProseQuoteState {
-        quote: open,
-        previous: open,
-        ..ProseQuoteState::default()
-    };
-    let mut quoted_from = open.map(|_| 0);
-    let mut characters = text.char_indices().peekable();
-    while let Some((at, character)) = characters.next() {
-        if state.quote.is_none() {
-            let rest = &text[at..];
-            if markers.iter().any(|marker| rest.starts_with(marker)) {
-                return ProseQuoteReading::Balanced;
-            }
-            if !flush && markers.iter().any(|marker| marker.starts_with(rest)) {
-                return ProseQuoteReading::Pending;
-            }
+/// A resumable reading of a growing prose text under the prose quote rules, from a
+/// quotation that `open` has just opened (or from none), up to the first of `markers`
+/// outside a quotation. A marker inside a quotation is quoted text.
+///
+/// The reading is initialized once with its quote state, the offset the current
+/// quotation started at and no verdict. Each `resume` continues from the first byte not
+/// yet processed, so a text that grows by a chunk at a time costs the sum of the
+/// chunks, not the sum of every prefix. `text` must only grow between calls. After
+/// each call the result equals what one pass over the whole current text gives, so a
+/// partial marker, or the last character while the next one is unknown, is kept for the
+/// next call. A completed verdict is kept and returned by every later call.
+#[derive(Clone, Debug)]
+pub(crate) struct ProseQuoteCursor {
+    state: ProseQuoteState,
+    /// Where the open quotation started in `text`.
+    quoted_from: Option<usize>,
+    /// First byte of `text` not processed yet.
+    at: usize,
+    verdict: Option<ProseQuoteReading>,
+}
+
+impl ProseQuoteCursor {
+    pub(crate) fn new(open: Option<char>) -> Self {
+        Self {
+            state: ProseQuoteState {
+                quote: open,
+                previous: open,
+                ..ProseQuoteState::default()
+            },
+            quoted_from: open.map(|_| 0),
+            at: 0,
+            verdict: None,
         }
+    }
+
+    /// Advance over `character` at `at`: whether a quotation it closed is one that
+    /// `rejects` refuses.
+    fn step(
+        state: &mut ProseQuoteState,
+        quoted_from: &mut Option<usize>,
+        text: &str,
+        at: usize,
+        character: char,
+        next: Option<char>,
+        rejects: &impl Fn(&str) -> bool,
+    ) -> bool {
+        #[cfg(test)]
+        quote_cursor_visits::count(character.len_utf8());
         let before = state.quote;
-        state.advance(character, characters.peek().map(|&(_, next)| next));
+        state.advance(character, next);
         match (before, state.quote) {
-            (None, Some(_)) => quoted_from = Some(at),
+            (None, Some(_)) => *quoted_from = Some(at),
             (Some(_), None) => {
                 if let Some(from) = quoted_from.take()
                     && rejects(&text[from..at + character.len_utf8()])
                 {
-                    return ProseQuoteReading::Unbalanced;
+                    return true;
                 }
             }
             _ => {}
         }
+        false
     }
-    if !flush {
-        return ProseQuoteReading::Pending;
+
+    pub(crate) fn resume(
+        &mut self,
+        text: &str,
+        markers: &[&str],
+        flush: bool,
+        rejects: impl Fn(&str) -> bool,
+    ) -> ProseQuoteReading {
+        if let Some(verdict) = self.verdict {
+            return verdict;
+        }
+        let verdict = loop {
+            let rest = &text[self.at..];
+            let Some(character) = rest.chars().next() else {
+                break None;
+            };
+            if self.state.quote.is_none() {
+                if markers.iter().any(|marker| rest.starts_with(marker)) {
+                    break Some(ProseQuoteReading::Balanced);
+                }
+                if !flush && markers.iter().any(|marker| marker.starts_with(rest)) {
+                    return ProseQuoteReading::Pending;
+                }
+            }
+            let next = rest[character.len_utf8()..].chars().next();
+            if !flush && next.is_none() {
+                // The next character decides how this one reads, so it is advanced
+                // only on a copy: a closing quote here already decides the reading.
+                let mut state = self.state.clone();
+                let mut quoted_from = self.quoted_from;
+                if Self::step(
+                    &mut state,
+                    &mut quoted_from,
+                    text,
+                    self.at,
+                    character,
+                    None,
+                    &rejects,
+                ) {
+                    break Some(ProseQuoteReading::Unbalanced);
+                }
+                return ProseQuoteReading::Pending;
+            }
+            if Self::step(
+                &mut self.state,
+                &mut self.quoted_from,
+                text,
+                self.at,
+                character,
+                next,
+                &rejects,
+            ) {
+                break Some(ProseQuoteReading::Unbalanced);
+            }
+            self.at += character.len_utf8();
+        };
+        let verdict = verdict.unwrap_or_else(|| {
+            if !flush {
+                return ProseQuoteReading::Pending;
+            }
+            self.state.resolve_apostrophe(None);
+            if self.state.quote.is_none() {
+                ProseQuoteReading::Balanced
+            } else {
+                ProseQuoteReading::Unbalanced
+            }
+        });
+        if verdict != ProseQuoteReading::Pending {
+            self.verdict = Some(verdict);
+        }
+        verdict
     }
-    state.resolve_apostrophe(None);
-    if state.quote.is_none() {
-        ProseQuoteReading::Balanced
-    } else {
-        ProseQuoteReading::Unbalanced
+}
+
+/// Test-only count of the bytes the prose quote cursors examine, per thread.
+#[cfg(test)]
+pub(crate) mod quote_cursor_visits {
+    std::thread_local! {
+        static VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
+    pub(crate) fn count(bytes: usize) {
+        VISITS.with(|visits| visits.set(visits.get() + bytes));
+    }
+
+    pub(crate) fn reset() {
+        VISITS.with(|visits| visits.set(0));
+    }
+
+    pub(crate) fn total() -> usize {
+        VISITS.with(std::cell::Cell::get)
     }
 }
 
@@ -4391,6 +4496,164 @@ mod tests {
             }),
             ProseControl::Ordinary
         ));
+    }
+
+    /// The reading that `ProseQuoteCursor` replaced, which restarts from byte zero on
+    /// every call. It is the reference the cursor must match after every chunk.
+    /// Read `text` with the prose quote rules, from a quotation that `open` has just opened
+    /// (or from none), up to the first of `markers` outside a quotation. A marker inside a
+    /// quotation is quoted text.
+    fn read_prose_quotation_in_one_pass(
+        text: &str,
+        open: Option<char>,
+        markers: &[&str],
+        flush: bool,
+        rejects: impl Fn(&str) -> bool,
+    ) -> ProseQuoteReading {
+        let mut state = ProseQuoteState {
+            quote: open,
+            previous: open,
+            ..ProseQuoteState::default()
+        };
+        let mut quoted_from = open.map(|_| 0);
+        let mut characters = text.char_indices().peekable();
+        while let Some((at, character)) = characters.next() {
+            if state.quote.is_none() {
+                let rest = &text[at..];
+                if markers.iter().any(|marker| rest.starts_with(marker)) {
+                    return ProseQuoteReading::Balanced;
+                }
+                if !flush && markers.iter().any(|marker| marker.starts_with(rest)) {
+                    return ProseQuoteReading::Pending;
+                }
+            }
+            let before = state.quote;
+            state.advance(character, characters.peek().map(|&(_, next)| next));
+            match (before, state.quote) {
+                (None, Some(_)) => quoted_from = Some(at),
+                (Some(_), None) => {
+                    if let Some(from) = quoted_from.take()
+                        && rejects(&text[from..at + character.len_utf8()])
+                    {
+                        return ProseQuoteReading::Unbalanced;
+                    }
+                }
+                _ => {}
+            }
+        }
+        if !flush {
+            return ProseQuoteReading::Pending;
+        }
+        state.resolve_apostrophe(None);
+        if state.quote.is_none() {
+            ProseQuoteReading::Balanced
+        } else {
+            ProseQuoteReading::Unbalanced
+        }
+    }
+
+    #[test]
+    fn a_resumed_quote_reading_matches_one_pass_after_every_chunk() {
+        if !quote_policy::quote_aware_process(
+            "tool_calling::scan::tests::a_resumed_quote_reading_matches_one_pass_after_every_chunk",
+        ) {
+            return;
+        }
+        const MARKERS: [&str; 3] = ["<|a|>", "<|bc|>", "<|d|>"];
+        const PIECES: [&str; 14] = [
+            "`", "\"", "'", "\\", "a", "s", "S", " ", "_", "\u{e9}", "<|a|>", "<|bc|>", "<|", "<",
+        ];
+        let rejecting_marker_bc = |quoted: &str| quoted.contains("<|bc|>");
+        let accept_all = |_: &str| false;
+        let mut texts: Vec<String> = Vec::new();
+        // Every sequence of up to four pieces, then a long pseudo-random tail.
+        let mut sequences = vec![String::new()];
+        for _ in 0..4 {
+            sequences = sequences
+                .iter()
+                .flat_map(|prefix| PIECES.iter().map(move |piece| format!("{prefix}{piece}")))
+                .collect();
+            texts.extend(sequences.iter().cloned());
+        }
+        let mut seed = 0x2545_f491_4f6c_dd1d_u64;
+        for _ in 0..6000 {
+            let mut text = String::new();
+            for _ in 0..(seed % 13 + 4) {
+                seed = seed
+                    .wrapping_mul(6364136223846793005)
+                    .wrapping_add(1442695040888963407);
+                text.push_str(PIECES[(seed >> 33) as usize % PIECES.len()]);
+            }
+            texts.push(text);
+        }
+        for text in &texts {
+            let boundaries: Vec<usize> = (0..=text.len())
+                .filter(|at| text.is_char_boundary(*at))
+                .collect();
+            for open in [None, Some('`'), Some('\''), Some('"')] {
+                for (name, rejects) in [
+                    ("accept_all", &accept_all as &dyn Fn(&str) -> bool),
+                    ("rejecting_marker_bc", &rejecting_marker_bc),
+                ] {
+                    for step in [1, 2, 3, 7] {
+                        let mut cursor = ProseQuoteCursor::new(open);
+                        let mut previous = ProseQuoteReading::Pending;
+                        for &end in boundaries.iter().skip(1).step_by(step).chain([&text.len()]) {
+                            let prefix = &text[..end];
+                            let resumed = cursor.resume(prefix, &MARKERS, false, rejects);
+                            let whole = read_prose_quotation_in_one_pass(
+                                prefix, open, &MARKERS, false, rejects,
+                            );
+                            assert_eq!(
+                                resumed, whole,
+                                "{text:?} open={open:?} {name} step={step} prefix={prefix:?}"
+                            );
+                            // A decided reading never changes with more text.
+                            assert!(
+                                previous == ProseQuoteReading::Pending || previous == resumed,
+                                "{text:?} open={open:?} {name} step={step}"
+                            );
+                            previous = resumed;
+                        }
+                        assert_eq!(
+                            cursor.resume(text, &MARKERS, true, rejects),
+                            read_prose_quotation_in_one_pass(text, open, &MARKERS, true, rejects),
+                            "{text:?} open={open:?} {name} step={step} at flush"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_resumed_quote_reading_examines_each_byte_once_per_chunk_stream() {
+        if !quote_policy::quote_aware_process(
+            "tool_calling::scan::tests::a_resumed_quote_reading_examines_each_byte_once_per_chunk_stream",
+        ) {
+            return;
+        }
+        // The text stays inside a quotation, so no marker or closing quote ends the
+        // reading while it grows.
+        let text = "lorem ipsum ".repeat(4096);
+        for chunk in [1, 8, 64] {
+            quote_cursor_visits::reset();
+            let mut cursor = ProseQuoteCursor::new(Some('`'));
+            for end in (chunk..=text.len()).step_by(chunk) {
+                assert_eq!(
+                    cursor.resume(&text[..end], &["<|eom|>"], false, |_| false),
+                    ProseQuoteReading::Pending
+                );
+            }
+            let pushes = text.len().div_ceil(chunk);
+            // One visit per byte, plus the last character each push reads ahead of.
+            assert!(
+                quote_cursor_visits::total() <= text.len() + pushes,
+                "chunk {chunk}: {} visits for {} bytes",
+                quote_cursor_visits::total(),
+                text.len()
+            );
+        }
     }
 
     #[test]

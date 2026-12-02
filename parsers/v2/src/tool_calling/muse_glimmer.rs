@@ -35,8 +35,8 @@ use crate::tool_calling::arguments::{
     ParsedObject, ParsedValue, parsed_json_literal, parsed_json_prefix_end,
 };
 use crate::tool_calling::scan::{
-    InvokeEmitter, ProseControl, ProseControlState, ProseGrammarSpan, ProseQuoteReading,
-    marker_prefix_suffix_len, push_run, read_prose_quotation, reorder_arguments,
+    InvokeEmitter, ProseControl, ProseControlState, ProseGrammarSpan, ProseQuoteCursor,
+    ProseQuoteReading, marker_prefix_suffix_len, push_run, reorder_arguments,
 };
 use crate::tool_calling::traits::{Tool, ToolCallDelta, ToolParseResult, ToolParser};
 use crate::tool_calling::v1core::ToolDefinition;
@@ -98,27 +98,45 @@ fn quote_closes_in_a_later_message(quoted: &str) -> bool {
 /// (`x `<|eom|><|start|>…<|message|>a `b`<|eom|>`). Where both remain plausible, such
 /// as a quoted excerpt followed by another balanced quotation, the quotation stays
 /// literal, so recovery cannot introduce a tool call. `None` until both are decided.
-fn closing_quote_opens_a_later_quotation(after: &str, quote: char, flush: bool) -> Option<bool> {
-    let read = |open| {
-        read_prose_quotation(
-            after,
-            open,
-            &MARKERS,
-            flush,
-            quote_closes_in_a_later_message,
-        )
-    };
-    match read(Some(quote)) {
-        ProseQuoteReading::Unbalanced => return Some(false),
-        ProseQuoteReading::Pending => return None,
-        ProseQuoteReading::Balanced => {}
+///
+/// `after` grows by a chunk at a time while the verdict is pending. This holds the
+/// closing offset and one resumable cursor per reading, each initialized once and
+/// resumed at the first unprocessed byte of the text that has arrived since, so the
+/// lookahead costs the length of `after`, not its length for every chunk. A completed
+/// reading keeps its verdict.
+#[derive(Debug)]
+struct PendingQuoteLookahead {
+    /// Length of the buffered quotation, through its closing character.
+    close: usize,
+    unmatched: ProseQuoteCursor,
+    literal: ProseQuoteCursor,
+}
+
+impl PendingQuoteLookahead {
+    fn new(close: usize, quote: char) -> Self {
+        Self {
+            close,
+            unmatched: ProseQuoteCursor::new(Some(quote)),
+            literal: ProseQuoteCursor::new(None),
+        }
     }
-    // The literal reading fails only when a quotation is left open. A quotation that
-    // frames a whole header can itself be literal, so its shape is no evidence.
-    match read_prose_quotation(after, None, &MARKERS, flush, |_| false) {
-        ProseQuoteReading::Unbalanced => Some(true),
-        ProseQuoteReading::Balanced => Some(false),
-        ProseQuoteReading::Pending => None,
+
+    fn resume(&mut self, after: &str, flush: bool) -> Option<bool> {
+        match self
+            .unmatched
+            .resume(after, &MARKERS, flush, quote_closes_in_a_later_message)
+        {
+            ProseQuoteReading::Unbalanced => return Some(false),
+            ProseQuoteReading::Pending => return None,
+            ProseQuoteReading::Balanced => {}
+        }
+        // The literal reading fails only when a quotation is left open. A quotation that
+        // frames a whole header can itself be literal, so its shape is no evidence.
+        match self.literal.resume(after, &MARKERS, flush, |_| false) {
+            ProseQuoteReading::Unbalanced => Some(true),
+            ProseQuoteReading::Balanced => Some(false),
+            ProseQuoteReading::Pending => None,
+        }
     }
 }
 
@@ -1122,10 +1140,10 @@ pub(crate) struct MuseChannelScanner {
     /// closer yet. This distinguishes a quoted complete invoke from an orphan
     /// closer without making ATEM markup structural outside tool channels.
     prose_invoke_depth: usize,
-    /// Length of a buffered prose quotation that crossed a message boundary and
-    /// closed after a later header, held until the text after its closing character
-    /// decides it (`closing_quote_opens_a_later_quotation`).
-    held_quote_close: Option<usize>,
+    /// A buffered prose quotation that crossed a message boundary and closed after a
+    /// later header, held until the text after its closing character decides it
+    /// (`PendingQuoteLookahead`). Cleared when the buffer is consumed or reset.
+    held_quote: Option<PendingQuoteLookahead>,
     /// Any byte has been fed. `initialize_request` is a BEFORE-parsing hook, so it
     /// must reject a late call rather than silently reinterpret a live stream.
     started: bool,
@@ -1170,7 +1188,7 @@ fn channel_scanner(tools: &[Tool], commentary_is_content: bool) -> MuseChannelSc
         reasoning_join_armed: false,
         reasoning_body_emitted: false,
         prose_invoke_depth: 0,
-        held_quote_close: None,
+        held_quote: None,
         started: false,
         next_index: 0,
         commentary_is_content,
@@ -1397,8 +1415,9 @@ impl MuseChannelScanner {
     fn drain(&mut self, flush: bool, out: &mut Vec<UnifiedParserEvent>) -> anyhow::Result<()> {
         loop {
             if self.state != State::InToolChannel && self.prose_invoke_depth == 0 {
-                let control = if let Some(length) = self.held_quote_close.take() {
-                    ProseControl::Literal(length)
+                let mut held = self.held_quote.take();
+                let control = if let Some(held) = &held {
+                    ProseControl::Literal(held.close)
                 } else {
                     self.prose.classify(
                         &self.buffer,
@@ -1431,17 +1450,17 @@ impl MuseChannelScanner {
                 };
                 let (length, waiting, unmatched) = match control {
                     ProseControl::Literal(length)
-                        if quote_closes_in_a_later_message(&self.buffer[..length]) =>
+                        if held.is_some()
+                            || quote_closes_in_a_later_message(&self.buffer[..length]) =>
                     {
-                        let quote = self.buffer[..length]
-                            .chars()
-                            .next_back()
-                            .expect("closing quote");
-                        match closing_quote_opens_a_later_quotation(
-                            &self.buffer[length..],
-                            quote,
-                            flush,
-                        ) {
+                        let mut lookahead = held.take().unwrap_or_else(|| {
+                            let quote = self.buffer[..length]
+                                .chars()
+                                .next_back()
+                                .expect("closing quote");
+                            PendingQuoteLookahead::new(length, quote)
+                        });
+                        match lookahead.resume(&self.buffer[length..], flush) {
                             Some(true) => {
                                 let at = PROSE_HOLDBACK_MARKERS
                                     .iter()
@@ -1452,7 +1471,7 @@ impl MuseChannelScanner {
                             }
                             Some(false) => (length, false, false),
                             None => {
-                                self.held_quote_close = Some(length);
+                                self.held_quote = Some(lookahead);
                                 (0, true, false)
                             }
                         }
@@ -1694,7 +1713,7 @@ impl MuseChannelScanner {
     /// first call under an index the abandoned one already dispatched.
     fn take_stream_state(&mut self) -> (String, State) {
         self.prose.clear();
-        self.held_quote_close = None;
+        self.held_quote = None;
         self.allow_bare_header = true;
         self.last_body_char = None;
         self.pending_reasoning_join = false;
@@ -2576,6 +2595,111 @@ mod strip_splice_tests {
                         "for {core:?}"
                     );
                 }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod quote_lookahead_tests {
+    use super::*;
+    use crate::tool_calling::scan::quote_cursor_visits;
+
+    mod quote_policy {
+        include!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/support/quote_policy.rs"
+        ));
+    }
+
+    /// A reasoning message that ends in an open quotation, then a message whose first
+    /// backtick closes it after a header, then `tail`.
+    fn crossing_quote(pad: usize, tail: &str) -> String {
+        format!(
+            "<|start|>assistant to=self<|message|>{}x `<|eom|><|start|>assistant to=user<|message|>a `{tail}",
+            " ".repeat(pad)
+        )
+    }
+
+    fn parse(input: &str, chunk: usize) -> (ToolParseResult, usize) {
+        let mut parser = MuseGlimmerToolStreamParser::new(&[]);
+        let mut output = ToolParseResult::default();
+        quote_cursor_visits::reset();
+        for piece in input.as_bytes().chunks(chunk) {
+            output.append(parser.push(std::str::from_utf8(piece).unwrap()).unwrap());
+        }
+        let visited_while_pushing = quote_cursor_visits::total();
+        output.append(parser.finish().unwrap());
+        (output, visited_while_pushing)
+    }
+
+    /// The suffix shapes after the closing backtick that keep the lookahead pending for
+    /// the whole suffix: the literal reading opens a quotation that never closes, the
+    /// unmatched reading does, and the unmatched reading reads balanced quotations.
+    fn shapes(size: usize) -> [(&'static str, String); 3] {
+        [
+            (
+                "literal reading left open",
+                format!(" b `<|eom|>{}", "lorem ipsum ".repeat(size / 12)),
+            ),
+            (
+                "unmatched reading left open",
+                "lorem ipsum ".repeat(size / 12),
+            ),
+            ("unmatched reading balanced", "b `c` d ".repeat(size / 8)),
+        ]
+    }
+
+    #[test]
+    fn a_pending_boundary_quote_examines_a_long_suffix_once() {
+        if !quote_policy::quote_aware_process(
+            "tool_calling::muse_glimmer::quote_lookahead_tests::a_pending_boundary_quote_examines_a_long_suffix_once",
+        ) {
+            return;
+        }
+        const CHUNK: usize = 8;
+        const SIZE: usize = 16 * 1024;
+        for index in 0..3 {
+            let mut visited = Vec::new();
+            for size in [SIZE, 2 * SIZE, 4 * SIZE] {
+                let (name, tail) = shapes(size).into_iter().nth(index).unwrap();
+                // Which chunk boundaries the stream has before the quotation closes
+                // changes when the verdict first reaches the lookahead; take the
+                // alignment where it does so while the suffix is still arriving.
+                let (input, measured) = (0..CHUNK)
+                    .map(|pad| {
+                        let input = crossing_quote(pad, &tail);
+                        let measured = parse(&input, CHUNK);
+                        (input, measured)
+                    })
+                    .find(|(_, (_, while_pushing))| *while_pushing >= tail.len() / 2)
+                    .unwrap_or_else(|| panic!("{name}: no alignment reached the lookahead"));
+                // The same output as the whole stream in one push.
+                let (whole, _) = parse(&input, input.len());
+                let (chunked, while_pushing) = measured;
+                assert_eq!(chunked.normal_text, whole.normal_text, "{name} {size}");
+                assert_eq!(chunked.calls, whole.calls, "{name} {size}");
+                // One visit per byte, plus the last character each push reads ahead of.
+                assert!(
+                    while_pushing <= tail.len() + input.len() / CHUNK + 64,
+                    "{name} {size}: {while_pushing} visits for a {}-byte suffix",
+                    tail.len()
+                );
+                println!(
+                    "{name}: {}-byte suffix, {while_pushing} visits while pushing",
+                    tail.len()
+                );
+                visited.push((tail.len(), while_pushing));
+            }
+            for pair in visited.windows(2) {
+                let ratio = pair[1].1 as f64 / pair[0].1 as f64;
+                assert!(
+                    (1.8..=2.3).contains(&ratio),
+                    "doubling a {}-byte suffix took {} then {} visits ({ratio:.2}x)",
+                    pair[0].0,
+                    pair[0].1,
+                    pair[1].1
+                );
             }
         }
     }
