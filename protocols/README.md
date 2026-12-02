@@ -202,3 +202,21 @@ With `protocol-schema`, user and tool Custom variants use a schema-only
 `CustomContentPart` containing `type`, `kind`, and `fields`. This keeps the enum's
 discriminator valid under the closed schema; runtime parsing still uses
 `CustomModalityPart`.
+
+## Experimental OpenPI robot-policy protocol
+
+The `experimental-openpi` feature is disabled by default. It adds `dynamo_protocols::experimental::openpi`: typed decoding of the OpenPI robot-policy WebSocket protocol that vLLM-Omni serves at `WS /v1/realtime/robot/openpi`. It adds no dependencies; default builds are unchanged.
+
+**Everything under `dynamo_protocols::experimental` is exempt from this crate's stability guarantees.** Its API and wire behavior may change or be removed in any release, including patch releases.
+
+Frames are binary MessagePack. NumPy arrays travel as marker maps in the openpi-client dialect (`__ndarray__` / `__npgeneric__`) or the legacy vLLM dialect (`nd` / `type` / `kind` / `shape` / `data`); both decode to the same `NdArray`, whose element bytes borrow from the frame.
+
+The decoder is built to make the same decision as vLLM-Omni 0.34.0 about every request frame: ignore it, answer `Invalid request payload` or `Internal inference error`, reset, or serve it, and in that case with the same endpoint, session id, seed and sampling parameters. `Error::rejection()` says which of those a failure is. That means following the reference where it is lenient: a `seed` may be anything Python's `int()` takes, a `session_id` anything `str()` takes, a dtype anything `numpy.dtype()` takes. `conformance/fixtures-openpi/` holds the frames this is checked against and the short list of known differences.
+
+- `RequestEnvelope::peek(frame)` looks only at `endpoint`, `session_id`, `seed` and `sampling_params`, and steps over every other value. A server can route a multi-megabyte request and forward the original bytes untouched. It requests nothing from the allocator for an ordinary request and at most 8 KiB for any frame at all, however large, nested or malformed: a list or map given as a routing field is walked, not stored. It reproduces the reference's verdict except for a malformed NumPy marker, or nesting past the reference's recursion budget, inside a value it steps over.
+- `RequestEnvelope::decode(frame)` gives the full verdict by converting every marker in the frame. Array data is still borrowed and a marker's fields are not decoded: a 3 MB observation decodes with a few kilobytes of allocation, and no frame can make it request more than 192 bytes per byte it supplies.
+- `Observation::decode`, `PolicyServerConfig::decode` and `ServerMessage::decode` decode whole request, handshake and reply frames.
+- `ServerMessage::encode` writes reply frames. Its output is compared byte for byte with frames captured from a vLLM-Omni server for error replies, the reset reply, and a single action array; named action maps have no captured reference.
+- `TextError` is the JSON text frame a server without a robot policy sends before closing.
+
+What the deployed policy does with an accepted request (reject `n > 1`, require a prompt) is not modelled. This crate does not open sockets, track sessions, or run policies.

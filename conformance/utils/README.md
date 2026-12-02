@@ -55,6 +55,10 @@ Unified capture entrypoints are `src/capture_dynamo_versions.py`, `src/capture_p
 
 Historical interpretation remains independent of publication. The migration owner retains distinct source-layout and snapshot conversions. Unified history resolution preserves sparse history, provenance, and exact source downloads. The retained Unified split scenarios keep their original IDs and frozen observations; the old archive-import writer is retired.
 
+## OpenPI wire corpus
+
+`src/openpi_cases.py` authors the request frames of `conformance/fixtures-openpi/inputs.jsonl` (standard library only; `--check` fails when the file is stale). `src/capture_openpi_vllm_omni.py` records what a vLLM-Omni release does with each frame into `vllm_omni.jsonl`, and with `--live WS_URL` also replays the safe subset against a running server and rewrites `server-frames.jsonl`. Run the capture with the interpreter of the environment that has that release; it needs no GPU. See [`../fixtures-openpi/README.md`](../fixtures-openpi/README.md).
+
 ## Source ownership and caching
 
 Seven runtime owners cover application startup, exact values, data transport/cache, model/comparison, resources/request binding, presentation, and the worker. The DOM controller, detail renderer, and syntax colorizer stay separate in `src/assets/`. Three development-only modules provide checkout startup, YAML parsing, and its worker. `build.mjs` and `qualification.js` own build and Node qualification.
