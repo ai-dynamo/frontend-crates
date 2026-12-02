@@ -2,20 +2,20 @@
 
 [All models](../PARITY.md). `report.py` writes this page from `qwen3-omni.json` and `notes/qwen3-omni.toml`. Do not edit it.
 
-`Qwen/Qwen3-Omni-30B-A3B-Instruct` at revision `26291f7938`, 13 cases. Each framework runs each case from the image bytes. Its output is compared with the baseline (HF): `Qwen3OmniMoeProcessor`, transformers 5.19.0, `torchvision` backend.
+`Qwen/Qwen3-Omni-30B-A3B-Instruct` at revision `26291f7938`, 15 cases. Each framework runs each case from the image bytes. Its output is compared with the baseline (HF): `Qwen3OmniMoeProcessor`, transformers 5.19.0, `torchvision` backend.
 
 | framework | same as HF | differs | cannot run |
 | --- | ---: | ---: | ---: |
-| dynamo-multimodal | 12 | 1 | 0 |
-| llm-multimodal | 0 | 0 | 13 |
+| dynamo-multimodal | 12 | 3 | 0 |
+| llm-multimodal | 0 | 0 | 15 |
 
-The crate gives the same result as HF in 12 of 13 cases; 1 case is a known gap.
+The crate gives the same result as HF in 12 of 15 cases; 3 cases are known gaps.
 
 ## Why each framework differs from HF
 
 | framework | difference | cases | why |
 | --- | --- | --- | --- |
-| llm-multimodal | n/a | all 13 | The llm-multimodal harness reads `tokenizer.json`, which the Qwen3-Omni checkpoint does not have, so no case runs. |
+| llm-multimodal | n/a | all 15 | The llm-multimodal harness reads `tokenizer.json`, which the Qwen3-Omni checkpoint does not have, so no case runs. |
 
 Fields: `ids` the expanded prompt, `offsets` the feature spans, `grid` the
 patch grid, `shapes` and `features` the pixel values, `mrope` the M-RoPE
@@ -30,6 +30,8 @@ framework runs the case, and HF or the framework gives a value for the field).
 | cases | why |
 | --- | --- |
 | `exif_orientation6_64x48.jpg` | Dynamo's Qwen-VL decode is decode_rgb, which keeps the stored orientation, as SGLang does; transformers' load_image and vLLM apply the EXIF orientation |
+| `bmp16_565_50x40.bmp` | Dynamo's decode rounds the 5-bit and 6-bit fields; Pillow truncates them |
+| `animated_lossless_blend_48x40.webp` | Dynamo's decode blends a first frame that asks for it; libwebp does not |
 
 <details><summary>Case by case</summary>
 
@@ -45,6 +47,8 @@ framework runs the case, and HF or the framework gives a value for the field).
 | wide_300x24.png | = |
 | gray_64x64.png | = |
 | lossy_90x70.webp | = |
+| bmp16_565_50x40.bmp | gap |
+| animated_lossless_blend_48x40.webp | gap |
 | tight bounds | = |
 | upscale | = |
 | two images | = |
@@ -60,6 +64,6 @@ A cell lists the differences that are not in its column's note. A blank cell has
 | --- | --- | --- | --- | --- |
 | HF | 5.19.0 | transformers 5.19.0, torch 2.14.1+cu130, torchvision 0.29.1+cu130, pillow 12.3.0, numpy 2.3.5 | AutoProcessor(text, images=load_image(bytes)), and the get_rope_index of Qwen3OmniMoeThinkerForConditionalGeneration on the meta device | - |
 | llm-multimodal | 1.15.0 | llm-multimodal 1.15.0, harness_sha256 b5ae4f91ba1c36009d85235f9cddd2d8f02eee00bd1a4be91c68675966925286 | llm-multimodal ModelRegistry (setup failed) | mrope_sha256, mrope_delta |
-| dynamo-multimodal | 0.2.24 | - | tests/mm_parity.rs through the public API | - |
+| dynamo-multimodal | 0.2.25 | - | tests/mm_parity.rs through the public API | - |
 
 </details>

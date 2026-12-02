@@ -23,7 +23,13 @@ CRATE = {
     "exif_orientation6_64x48.jpg": {
         "known_gap": "Dynamo's Qwen-VL decode is decode_rgb, which keeps the stored orientation, "
         "as SGLang does; transformers' load_image and vLLM apply the EXIF orientation"
-    }
+    },
+    "bmp16_565_50x40.bmp": {
+        "known_gap": "Dynamo's decode rounds the 5-bit and 6-bit fields; Pillow truncates them"
+    },
+    "animated_lossless_blend_48x40.webp": {
+        "known_gap": "Dynamo's decode blends a first frame that asks for it; libwebp does not"
+    },
 }
 
 FORMATS = [
@@ -37,6 +43,8 @@ FORMATS = [
     "wide_300x24.png",
     "gray_64x64.png",
     "lossy_90x70.webp",
+    "bmp16_565_50x40.bmp",
+    "animated_lossless_blend_48x40.webp",
 ]
 BOUNDS = [
     ("tight bounds", "large_800x600.jpg", {"max_pixels": 50176}),
