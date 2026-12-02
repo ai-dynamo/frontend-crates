@@ -40,7 +40,7 @@ pub(super) fn decode(
     let len = stride * height;
     reserve(len as u64)?;
     // Uninitialized: zeroing a reused heap block costs about 5% of the decode.
-    let mut pixels = Vec::with_capacity(len);
+    let mut pixels = pixel_buffer(len)?;
     let mut config = ffi::WebPDecoderConfig::new()
         .map_err(|()| MmError::internal("webp: decoder config init failed"))?;
     config.output.colorspace = if rgba {
@@ -112,15 +112,21 @@ fn first_frame(data: &[u8], height: usize, width: usize, rgba: bool) -> Result<V
     }
     // SAFETY: the canvas is `width` x `height` RGBA, the size `decode` checked.
     let canvas = unsafe { std::slice::from_raw_parts(canvas, canvas_len) };
-    Ok(if rgba {
-        canvas.to_vec()
+    let mut pixels = pixel_buffer(if rgba { canvas_len } else { height * width * 3 })?;
+    if rgba {
+        pixels.extend_from_slice(canvas);
     } else {
-        canvas
-            .chunks_exact(4)
-            .flat_map(|pixel| &pixel[..3])
-            .copied()
-            .collect()
-    })
+        pixels.extend(canvas.chunks_exact(4).flat_map(|pixel| &pixel[..3]));
+    }
+    Ok(pixels)
+}
+
+fn pixel_buffer(len: usize) -> Result<Vec<u8>> {
+    let mut pixels = Vec::new();
+    pixels.try_reserve_exact(len).map_err(|error| {
+        MmError::internal_with_source("webp: cannot allocate the pixel buffer", error)
+    })?;
+    Ok(pixels)
 }
 
 /// Frame 1 as `WebPDemux` cuts it out of `data`, and its `(height, width)`.
@@ -197,5 +203,12 @@ mod tests {
     fn vendored_libwebp_is_pillows_version() {
         // SAFETY: the call takes no arguments.
         assert_eq!(unsafe { libwebp_sys::WebPGetDecoderVersion() }, 0x01_06_00);
+    }
+
+    #[test]
+    fn a_pixel_buffer_that_cannot_be_allocated_is_an_error() {
+        let error = super::pixel_buffer(usize::MAX).unwrap_err();
+        assert!(matches!(error, crate::MmError::Internal { .. }));
+        assert_eq!(error.to_string(), "webp: cannot allocate the pixel buffer");
     }
 }
