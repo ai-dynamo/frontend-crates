@@ -13,6 +13,9 @@ mod common;
 use std::path::PathBuf;
 
 use dynamo_multimodal::image::decode::DecodeLimits;
+use dynamo_multimodal::image::{
+    JPEG_DECODER, PILLOW_VERSIONS, mirrors_jpeg_decoder, mirrors_pillow,
+};
 use dynamo_multimodal::processor::{
     DecodedMedia, MediaMetadata, PositionOutput, ProcessedItem, TensorData,
 };
@@ -36,6 +39,47 @@ fn tables_match_their_reference() {
             std::fs::write(dir.join(path.file_name().unwrap()), column.to_string()).unwrap();
         }
     }
+    assert!(failures.is_empty(), "\n{}", failures.join("\n"));
+}
+
+#[test]
+fn tables_name_a_mirrored_pillow() {
+    let mut paths = tables();
+    paths.push(common::mm_parity().join("decode.json"));
+    let failures: Vec<String> = paths
+        .iter()
+        .filter_map(|path| {
+            let table = common::read_json(path);
+            // `decode.json` holds Pillow's own output, so it has no target column.
+            let pillow = match table["target"].as_str() {
+                Some(target) => &table["frameworks"][target]["versions"]["pillow"],
+                None => &table["pillow"],
+            };
+            let name = path.file_name().unwrap().to_string_lossy();
+            (!pillow.as_str().is_some_and(mirrors_pillow))
+                .then(|| format!("{name}: pillow {pillow} is outside {PILLOW_VERSIONS:?}"))
+        })
+        .collect();
+    assert!(failures.is_empty(), "\n{}", failures.join("\n"));
+}
+
+#[test]
+fn tables_name_a_mirrored_jpeg_decoder() {
+    let mut paths = tables();
+    paths.push(common::mm_parity().join("decode.json"));
+    let failures: Vec<String> = paths
+        .iter()
+        .filter_map(|path| {
+            let table = common::read_json(path);
+            let decoder = match table["target"].as_str() {
+                Some(target) => &table["frameworks"][target]["jpeg_decoder"],
+                None => &table["jpeg_decoder"],
+            };
+            let name = path.file_name().unwrap().to_string_lossy();
+            (!decoder.as_str().is_some_and(mirrors_jpeg_decoder))
+                .then(|| format!("{name}: jpeg_decoder {decoder} is not {JPEG_DECODER:?}"))
+        })
+        .collect();
     assert!(failures.is_empty(), "\n{}", failures.join("\n"));
 }
 
