@@ -436,10 +436,11 @@ fn parse_tool_call_block(
                 let parsed_value =
                     convert_param_value(param_value, param_name, &param_config, function_name);
                 // Keep the existing schema/null coercion, but string results
-                // retain the model's exact bytes rather than XML decoding.
+                // are not XML-decoded. Trimming matches MiniMax's documented
+                // reference parser (`docs/tool_calling_guide.md`).
                 let parsed_value =
                     if minimax && matches!(parsed_value, ParsedValue::Json(Value::String(_))) {
-                        Value::String(param_value.to_string()).into()
+                        Value::String(param_value.trim().to_string()).into()
                     } else {
                         parsed_value
                     };

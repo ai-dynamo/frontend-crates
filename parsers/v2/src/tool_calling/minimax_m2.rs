@@ -263,7 +263,7 @@ mod tests {
                         merged.calls[0].arguments,
                         format!(
                             "{{\"location\":{},\"later\":\"ok\"}}",
-                            serde_json::to_string(value).unwrap()
+                            serde_json::to_string(value.trim()).unwrap()
                         ),
                         "split {split}, input {input}"
                     );

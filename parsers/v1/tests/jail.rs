@@ -973,7 +973,10 @@ mod tests {
                     assert_eq!(function.name.as_deref(), Some("echo"));
                     let arguments: serde_json::Value =
                         serde_json::from_str(function.arguments.as_deref().unwrap()).unwrap();
-                    assert_eq!(arguments, serde_json::json!({"text": value, "later": "ok"}));
+                    assert_eq!(
+                        arguments,
+                        serde_json::json!({"text": value.trim(), "later": "ok"})
+                    );
                 }
                 assert_eq!(
                     test_utils::reconstruct_content(&results),

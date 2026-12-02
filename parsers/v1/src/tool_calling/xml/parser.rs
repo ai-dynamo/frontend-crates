@@ -491,10 +491,11 @@ fn parse_tool_call_block(
                 let parsed_value =
                     convert_param_value(param_value, param_name, &param_config, function_name);
                 // Keep the existing schema/null coercion, but string results
-                // retain the model's exact bytes rather than XML decoding.
+                // are not XML-decoded. Trimming matches MiniMax's documented
+                // reference parser (`docs/tool_calling_guide.md`).
                 let parsed_value =
                     if minimax && matches!(parsed_value, ParsedValue::Json(Value::String(_))) {
-                        Value::String(param_value.to_string()).into()
+                        Value::String(param_value.trim().to_string()).into()
                     } else {
                         parsed_value
                     };
@@ -1654,7 +1655,10 @@ mod tests {
             let (calls, _) = try_tool_call_parse_xml(&input, &config, None).unwrap();
             assert_eq!(calls.len(), 1, "{input}");
             let arguments: Value = serde_json::from_str(&calls[0].function.arguments).unwrap();
-            assert_eq!(arguments, serde_json::json!({"x": value, "later": "ok"}));
+            assert_eq!(
+                arguments,
+                serde_json::json!({"x": value.trim(), "later": "ok"})
+            );
             assert_eq!(
                 find_tool_call_end_position_xml(&format!("{input} tail"), &config),
                 input.len()

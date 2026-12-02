@@ -29,7 +29,7 @@ fn public_parser_preserves_literal_parameters_at_every_utf8_split() {
             assert_eq!(output.calls[0].name.as_deref(), Some("echo"));
             assert_eq!(
                 serde_json::from_str::<serde_json::Value>(&output.calls[0].arguments).unwrap(),
-                serde_json::json!({"text": value}),
+                serde_json::json!({"text": value.trim()}),
                 "split {split}"
             );
         }
