@@ -21,6 +21,8 @@ for each difference (see "The report").
 | `nemotron-3.5-super-vl.json` | `NemotronH_Omni_Reasoning_V3Processor`, the remote code of `nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-BF16` (`trust_remote_code`), with the image processor's `max_model_len` set to the case's `context_length` | `sglang` | SGLang's values of the 26 cases on the former inputs of `tests/fixtures/nemotron_vl/` (SGLang `a2ffd21469`) are byte-identical to that fixture. The other 7 cases use corpus images in place of generated ones, so their values are regenerated. `families/nemotron_vl.py` also writes `tests/fixtures/nemotron_vl/sizes.json`, the sizes-only SGLang requests and sweeps of `tests/nemotron_vl_planning.rs`. |
 | `qwen2-vl.json` | `Qwen2VLProcessor` of `Qwen/Qwen2-VL-2B-Instruct`, with each case's pixel bounds and its ids mapped (`ID_MAP`) | `hf` | Each digest is the SHA-256 of the former `tests/fixtures/qwen_vl/` golden file (transformers 5.12.1). `aten_upscale` uses `rgb_40x40.png` from `aten_multi`, so its pixel values are regenerated. |
 | `qwen3-omni.json` | `Qwen3OmniMoeProcessor` of `Qwen/Qwen3-Omni-30B-A3B-Instruct`, images only, with each case's pixel bounds | `hf` | Regenerated on corpus images at revision `26291f79` (transformers 5.19.0, Pillow 12.3.0, `torchvision` backend). The M-RoPE values come from the thinker's `get_rope_index` on the meta device. The table has only the `hf` column. |
+| `llava-1.5.json` | `LlavaProcessor` of `llava-hf/llava-1.5-7b-hf`, both image backends | `hf` | Generated on corpus images (transformers 5.19.0). `llava-hf/llava-1.5-13b-hf@5dda2880` ships the same `preprocessor_config.json`, `processor_config.json` and tokenizer files (equal SHA-256), so the table holds for it. |
+| `llava-v1.6-mistral-7b.json` | `LlavaNextProcessor` of `llava-hf/llava-v1.6-mistral-7b-hf`, both image backends | `hf` | Generated on corpus images (transformers 5.19.0). `llava-hf/llava-v1.6-vicuna-7b-hf@c916e6cd` ships the same `preprocessor_config.json` and `processor_config.json` (equal SHA-256) and the same `config.json` knobs, so it resolves to the same spec; its tokenizer is another one, so the ids do not hold for it. `llava-hf/llava-v1.6-34b-hf@84e4488f` resolves to the same spec with `image_token_id` 64000. |
 | `mistral-large-4.json` | `PixtralProcessor` of `mistralai/Mistral-Large-4-1T-A52B`, both image backends | `hf` | Regenerated on corpus images from the former `tests/fixtures/pixtral/` cases (transformers 5.19.0). The HF adapter gives that fixture's values on its own inputs, except the EXIF image: `load_image` applies the orientation, which the former loader did not. The `vllm` column runs vLLM's HF `PixtralProcessor` path; vLLM's mistral-common mode, which gives other grids for some sizes, is not in the table. |
 
 ## The image corpus
@@ -167,20 +169,23 @@ environment or in the module's own conversion, stops the run.
 
 | Column | What runs |
 |---|---|
-| `hf` | `frameworks/hf.py`: `AutoProcessor` on the token ids decoded to text, images from `load_image`, M-RoPE from Qwen2-VL's `get_rope_index` when `config.json` has an `mrope_section`, else `null` (1-D positions). The module stops on an M-RoPE checkpoint that is not Qwen2-VL. A batch padded to `[N, 3, H, W]` gives each image its crop of `image_sizes`, and the image end token closes its rows. |
+| `hf` | `frameworks/hf.py`: `AutoProcessor` on the token ids decoded to text (or on the request's `text`, with no special tokens added), images from `load_image`, M-RoPE from Qwen2-VL's `get_rope_index` when `config.json` has an `mrope_section`, else `null` (1-D positions). The module stops on an M-RoPE checkpoint that is not Qwen2-VL. A batch padded to `[N, 3, H, W]` gives each image its crop of `image_sizes`, and the image end token closes its rows. A batch `[N, 3, H, W]` without sizes or grids gives each image its `[1, 3, H, W]` slice. |
 | `sglang` | `frameworks/sglang.py`: SGLang's `process_mm_data_async` on the CPU with PIL decode, the case's backend and `--mm-process-config` image overrides. `n/a` when SGLang's config loader (`get_config`) refuses the checkpoint. A family adapter passes its subclass of `SglangPath` to `run`. |
 | `vllm` | `frameworks/vllm.py` runs itself as a worker under `--vllm-python`: `MediaConnector.fetch_image` on the bytes, then `MULTIMODAL_REGISTRY.create_processor(...).apply` on the token prompt with per-request `mm_processor_kwargs` (`use_fast=False` selects `pil`), then the model class's `get_mrope_input_positions`, or `null` when `ModelConfig.uses_mrope` is false. By default vLLM sends `uint8` patches and normalizes in the ViT (`x * w + b`), which gives other `float32` values; the worker sets `mm_device_do_normalize=False` and `dtype="float32"` to compare the processor's values. It trusts remote code, makes one processor per `max_model_len`, gives an item of a batched field its batch axis, and turns each placeholder id into the ids of `image_placeholder` when the config names one (Kimi-K3). |
 | `llm-multimodal` | `frameworks/llm_multimodal.py` runs the harness binary of `llm-mm-harness/` (see below) on the published crate `llm-multimodal = "=1.15.0"`: its model registry picks the spec from the checkpoint, `MediaConnector` decodes the bytes, the spec's vision processor gives the pixel values and grid, and the spec's prompt replacements expand the ids. The crate has no position code, so the column omits `mrope`. |
 | `dynamo-multimodal` | `tests/mm_parity.rs` with `MM_PARITY_RECORD_CRATE=<dir>`: the crate's cell for each case, which `generate.py --crate` copies into the table. |
 
 Request (on stdin for a worker): `{family, model_dir, images_dir, cases:
-[{name, images, input_ids, backend, image_kwargs, max_model_len?}]}`. The ids
+[{name, images, input_ids, backend, image_kwargs, max_model_len?, text?}]}`.
+The ids
 are in the checkpoint's id space (the family's `ID_MAP`); `backend` is
 `torchvision` or `pil`, and a framework that cannot select it runs the backend
 it serves, which its `source` names; `image_kwargs` are the case's
 image-processor overrides, and a framework without a way to apply them gives
 `n/a`; `max_model_len` is the engine's context length (`--max-model-len`,
-`--context-length`) when the case sets one. Response (on stdout): `{version,
+`--context-length`) when the case sets one; `text` is the prompt that the ids
+encode, special tokens included, for a tokenizer whose decode does not give
+back the ids (Llama's sentencepiece adds spaces around special tokens). Response (on stdout): `{version,
 source, omits, versions?, cases: {name: {"output": {...}} | {"rejects": ...} |
 {"n/a": ...}}}`. A worker must give `versions`, the libraries of its own
 environment; the driver records its own for a column that runs in its
