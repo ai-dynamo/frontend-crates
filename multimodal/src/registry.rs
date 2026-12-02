@@ -733,12 +733,12 @@ fn resolve_kimi(
         format!("{class}Processor"),
     );
     // Beside `body`, only the keys `save_pretrained` writes, with this
-    // checkpoint's values.
+    // checkpoint's values; K2.5 recomputes its video-only num_frames_per_chunk.
     let only = |keys: &serde_json::Map<String, Value>, body: &str| {
         let other = keys.iter().find(|(name, value)| {
             !value.is_null()
                 && match name.as_str() {
-                    "auto_map" => false,
+                    "auto_map" | "num_frames_per_chunk" => false,
                     "image_processor_type" => value.as_str() != Some(&image_class),
                     "processor_class" => value.as_str() != Some(&processor_class),
                     name => name != body,
@@ -2392,6 +2392,14 @@ mod tests {
             "KimiK25Spec { image_token_id: 163605, patch_size: 14, merge_kernel_size: 2, \
              in_patch_limit: 16384, patch_limit_on_one_side: 512, image_mean: [0.5, 0.5, 0.5], \
              image_std: [0.5, 0.5, 0.5], fixed_output_tokens: None }"
+        );
+        // save_pretrained nests the file and adds the video-only num_frames_per_chunk.
+        let saved = KIMI_K25_PREPROCESSOR.replacen('{', r#"{"num_frames_per_chunk": 4,"#, 1);
+        let saved =
+            format!(r#"{{"image_processor": {saved}, "processor_class": "KimiK25Processor"}}"#);
+        assert_eq!(
+            format!("{:?}", resolve(KIMI_K25_CONFIG, &saved).unwrap()),
+            format!("{spec:?}")
         );
         assert!(build_processor(ProcessorSpec::KimiK25(spec)).is_ok());
 
