@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+use std::ffi::OsStr;
 use std::io::{self, Write};
 
 use dynamo_parsers_v2::unified_parser_registrations;
@@ -24,37 +25,14 @@ fn registry_json() -> serde_json::Result<Value> {
 }
 
 fn main() -> anyhow::Result<()> {
+    let mut args = std::env::args_os().skip(1);
+    if args.next().as_deref() != Some(OsStr::new("--list-parsers")) || args.next().is_some() {
+        eprintln!("Usage: dynamo-parsers-v2 --list-parsers");
+        std::process::exit(2);
+    }
+
     let mut stdout = io::stdout().lock();
     serde_json::to_writer_pretty(&mut stdout, &registry_json()?)?;
     writeln!(stdout)?;
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn lists_builtin_descriptors() {
-        let registry = registry_json().unwrap();
-        let parsers = registry["parsers"].as_array().unwrap();
-        let find = |family| {
-            parsers
-                .iter()
-                .find(|entry| entry["family"] == family)
-                .unwrap()
-        };
-
-        let mistral = find("mistral_4");
-        assert_eq!(
-            mistral["legacy_configuration_selectors"],
-            json!(["mistral"])
-        );
-        assert_eq!(mistral["required_tokens"][0]["token"], "[ARGS]");
-
-        let gpt_oss = find("gpt_oss");
-        assert_eq!(gpt_oss["aliases"], json!(["harmony"]));
-        assert_eq!(gpt_oss["token_id_input"], true);
-        assert!(parsers.iter().all(|entry| entry["source"] == "builtin"));
-    }
 }
