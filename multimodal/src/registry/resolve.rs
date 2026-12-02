@@ -139,7 +139,8 @@ fn resampler(spec: &mut ProcessorSpec) -> Option<&mut Resampler> {
         | ProcessorSpec::KimiK3(_)
         | ProcessorSpec::NemotronVl(_)
         | ProcessorSpec::DeepseekV41(_)
-        | ProcessorSpec::MuseSpark(_) => None,
+        | ProcessorSpec::MuseSpark(_)
+        | ProcessorSpec::Inkling(_) => None,
         #[cfg(feature = "audio")]
         ProcessorSpec::Qwen3Asr(_) => None,
     }
@@ -223,6 +224,7 @@ fn host_facts(spec: &ProcessorSpec, config: &Value, resize: ResizeOwner) -> Resu
                 ..ids(spec.image_token_id)
             },
         ),
+        ProcessorSpec::Inkling(spec) => (Rope1D, true, INKLING_KEYS, ids(spec.image_token_id)),
         #[cfg(feature = "audio")]
         ProcessorSpec::Qwen3Asr(_) => {
             return Err(MmError::unsupported(
@@ -296,3 +298,5 @@ const DEEPSEEK_V41_KEYS: &[&str] = &[
 
 /// `tokenizer.json` holds the token ids.
 const MUSE_SPARK_KEYS: &[&str] = &["model_type", "vision_config"];
+
+const INKLING_KEYS: &[&str] = &["model_type", "image_token_id", "vision_config"];

@@ -309,6 +309,21 @@ fn muse_spark() -> Family {
     }
 }
 
+fn inkling() -> Family {
+    let checkpoint = fixture("inkling/checkpoint.json");
+    Family {
+        name: "inkling_mm_model",
+        files: ["config.json", "processor_config.json"]
+            .map(|name| (name, checkpoint[name].clone()))
+            .into(),
+        positions: PositionKind::Rope1D,
+        resize: ResizeOwner::Family,
+        pixels: true,
+        // SGLang's placeholder when config.json names no image_token_id.
+        token_ids: (-101, None, None, None),
+    }
+}
+
 /// The checkpoint ships no processor file: its processor is code.
 fn deepseek_v41_config() -> Value {
     json!({
@@ -321,7 +336,7 @@ fn deepseek_v41_config() -> Value {
     })
 }
 
-fn model_dir_families() -> [Family; 7] {
+fn model_dir_families() -> [Family; 8] {
     [
         qwen25_vl(),
         qwen3_vl(),
@@ -330,6 +345,7 @@ fn model_dir_families() -> [Family; 7] {
         nemotron_vl(),
         pixtral(),
         muse_spark(),
+        inkling(),
     ]
 }
 
