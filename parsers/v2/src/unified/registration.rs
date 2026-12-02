@@ -113,6 +113,9 @@ pub struct UnifiedParserDescriptor {
     pub batch_markers: Option<(&'static str, &'static str)>,
     pub marker_free_batch_response: bool,
     pub native_call_owns_following_markers: bool,
+    /// End of a complete native call starting at byte zero, for raw batch inference.
+    #[serde(skip)]
+    pub batch_native_call_end: Option<fn(&str) -> Option<usize>>,
     pub implicit_stream_reasoning: bool,
     pub prompt_style: super::prefill::PromptStyle,
     pub prompt_closure: super::prefill::PromptClosure,
@@ -211,6 +214,7 @@ impl UnifiedParserDescriptor {
             batch_markers: None,
             marker_free_batch_response: false,
             native_call_owns_following_markers: false,
+            batch_native_call_end: None,
             implicit_stream_reasoning: false,
             prompt_style: super::prefill::PromptStyle::NoPrefill,
             prompt_closure: super::prefill::PromptClosure::Unspecified,
@@ -310,6 +314,37 @@ impl UnifiedParserDescriptor {
                     .batch_markers
                     .or(self.reasoning_markers)
                     .expect("marker-pair descriptor");
+                if let Some(call_end) = self.batch_native_call_end {
+                    let mut saw_call = false;
+                    let marker = super::prefill::first_unquoted_position_skipping(
+                        content,
+                        |offset| {
+                            let tail = &content[offset..];
+                            if self
+                                .native_call_markers()
+                                .any(|marker| tail.starts_with(marker))
+                            {
+                                saw_call = true;
+                                Some(call_end(tail).map_or(content.len(), |end| offset + end))
+                            } else {
+                                None
+                            }
+                        },
+                        |offset| {
+                            let tail = &content[offset..];
+                            tail.starts_with(opener) || tail.starts_with(closer)
+                        },
+                    );
+                    return match marker {
+                        Some(offset) if content[offset..].starts_with(closer) => {
+                            UnifiedParserStartingState::Reasoning
+                        }
+                        None if !saw_call && self.marker_free_batch_response => {
+                            UnifiedParserStartingState::Response
+                        }
+                        _ => UnifiedParserStartingState::None,
+                    };
+                }
                 let open = position(content, opener);
                 let close = position(content, closer);
                 if self.native_call_owns_following_markers

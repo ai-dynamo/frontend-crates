@@ -37,6 +37,30 @@ const BLOCK_END: &str = "]<]minimax[>[</tool_call>";
 pub(super) const FUNCTION_START: &str = "]<]minimax[>[<invoke";
 const FUNCTION_END: &str = "]<]minimax[>[</invoke>";
 
+pub(super) fn batch_native_call_end(input: &str) -> Option<usize> {
+    fn invoke_end(input: &str) -> Option<usize> {
+        input.starts_with(FUNCTION_START).then_some(())?;
+        // Batch inference has no tool schema. Require a confirmed boundary;
+        // the streaming parser's EOF recovery is not evidence of a full call.
+        M3InvokeBoundary {
+            require_balanced_tags: true,
+            ..Default::default()
+        }
+        .end_append(input, "", false, 0)
+    }
+
+    let Some(mut tail) = input.strip_prefix(BLOCK_START) else {
+        return invoke_end(input);
+    };
+    loop {
+        tail = tail.trim_start();
+        if tail.starts_with(BLOCK_END) {
+            return Some(input.len() - tail.len() + BLOCK_END.len());
+        }
+        tail = &tail[invoke_end(tail)?..];
+    }
+}
+
 fn spec(tools: Arc<[ToolDefinition]>) -> WrappedBlockSpec {
     WrappedBlockSpec {
         family: "minimax_m3",
@@ -73,6 +97,7 @@ fn spec(tools: Arc<[ToolDefinition]>) -> WrappedBlockSpec {
 #[derive(Default)]
 struct M3InvokeBoundary {
     tools: Arc<[ToolDefinition]>,
+    require_balanced_tags: bool,
     name: Option<String>,
     cursor: usize,
     tag_scanned: usize,
@@ -225,8 +250,17 @@ impl InvokeBoundary for M3InvokeBoundary {
                 self.name = parse_invoke_name(attributes);
             } else if let Some(name) = tag.strip_prefix('/') {
                 if self.path.is_empty() && name == "invoke" {
+                    if self.require_balanced_tags && self.name.as_deref().is_none_or(str::is_empty)
+                    {
+                        return None;
+                    }
                     self.completed_end = Some(self.cursor);
                     return self.completed_end;
+                }
+                // Without the schema, a mismatched closer may be literal
+                // data in the current parameter. It cannot confirm an end.
+                if self.require_balanced_tags && self.path.last().is_none_or(|part| part != name) {
+                    return None;
                 }
                 if let Some(at) = self.path.iter().rposition(|part| part == name) {
                     self.path.truncate(at);

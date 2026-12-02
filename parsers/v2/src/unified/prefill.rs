@@ -213,6 +213,14 @@ fn first_unquoted_position(
     content: &str,
     mut matches_at: impl FnMut(usize) -> bool,
 ) -> Option<usize> {
+    first_unquoted_position_skipping(content, |_| None, &mut matches_at)
+}
+
+pub(super) fn first_unquoted_position_skipping(
+    content: &str,
+    mut skip_end_at: impl FnMut(usize) -> Option<usize>,
+    mut matches_at: impl FnMut(usize) -> bool,
+) -> Option<usize> {
     let chars: Vec<(usize, char)> = content.char_indices().collect();
     // Whether an unescaped `"`, `'`, or `` ` `` appears anywhere at or after each
     // position, precomputed once in O(n) so the scan below doesn't rescan the
@@ -222,7 +230,11 @@ fn first_unquoted_position(
 
     let mut quote = None;
     let mut escaped = false;
+    let mut skip_until = 0;
     for (position, &(offset, character)) in chars.iter().enumerate() {
+        if offset < skip_until {
+            continue;
+        }
         if let Some(active_quote) = quote {
             if escaped {
                 escaped = false;
@@ -253,7 +265,9 @@ fn first_unquoted_position(
             quote = Some(character);
             continue;
         }
-        if matches_at(offset) {
+        if let Some(end) = skip_end_at(offset) {
+            skip_until = end;
+        } else if matches_at(offset) {
             return Some(offset);
         }
     }

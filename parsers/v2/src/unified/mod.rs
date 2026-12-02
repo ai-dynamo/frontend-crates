@@ -6852,6 +6852,7 @@ unified_registry! {
         d.native_tool_call_marker = Some(minimax_m3::BLOCK_START);
         d.native_bare_invoke_marker = Some(minimax_m3::FUNCTION_START);
         d.native_call_owns_following_markers = true;
+        d.batch_native_call_end = Some(minimax_m3::batch_native_call_end);
         d.structural_tag_builder = Some(&crate::structural_tag::builders::MINIMAX_M3);
     }),
     "muse_glimmer" | "muse" => (muse_glimmer::muse_glimmer_unified, |d| {
