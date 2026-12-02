@@ -134,22 +134,34 @@ pub fn processor_from_spec(json: &str)     -> Result<Box<dyn MmFamilyProcessor>>
 pub fn spec_from_hf_configs(config_json: &str, preprocessor_config_json: &str)
     -> Result<ProcessorSpec>;
 pub fn spec_from_model_dir(dir: &Path) -> Result<ProcessorSpec>;
+pub fn processor_sources(dir: &Path) -> Result<ProcessorSources>;
 
 // The resize kernel of the HF image processor class that a host loaded:
 pub fn image_processor_resampler(name: &str) -> Option<Resampler>;
 ```
 
-`spec_from_model_dir` reads `preprocessor_config.json`, or the nested
-transformers v5 `processor_config.json` when a checkpoint ships only that
-file (GLM-5.3-Flash). For GLM-5.3-Flash it gives the metadata-only
-`ProcessorSpec::Glm5Next`; `registry::glm5_next_pixel_spec(config_json,
-processor_config_json)` gives the image and video pixel spec from the same
-files (§6). For Qwen, `spec_from_hf_configs` resolves images
-only. Qwen3-Omni (`qwen3_omni_moe`) resolves to the same `QwenVlSpec`, with
-the token ids of `thinker_config`. The resolver accepts the audio knobs of
-its `preprocessor_config.json` and ignores them. A Mistral Large 4 directory
-resolves from `params.json` and `processor_config.json` to the HF
-`PixtralProcessor` pipeline; a mistral-common engine such as vLLM counts differently (§9).
+`spec_from_model_dir` reads each part of the processor from the first file
+that holds it, in the order transformers v5 loads them, and so vLLM and
+SGLang (`processor_sources`):
+
+- image settings: the `image_processor` entry of `processor_config.json`,
+  else `preprocessor_config.json`;
+- video settings: the `video_processor` entry, else
+  `video_preprocessor_config.json`, else `preprocessor_config.json`;
+- the processor's own settings: the top level of `processor_config.json`.
+
+A null entry counts as missing, and keys never merge across files.
+`spec_from_hf_configs` takes one file: the nested `processor_config.json`
+when it has an `image_processor` or `video_processor` entry, else the flat
+`preprocessor_config.json`, which then gives the image settings only. For
+GLM-5.3-Flash it gives the metadata-only `ProcessorSpec::Glm5Next`;
+`registry::glm5_next_pixel_spec(config_json, processor_config_json)` gives
+the image and video pixel spec from the same file (§6). A Mistral Large 4
+directory resolves from `params.json` and the processor files to the HF
+`PixtralProcessor` pipeline; a mistral-common engine such as vLLM counts
+differently (§9). Qwen3-Omni (`qwen3_omni_moe`) resolves to the same
+`QwenVlSpec`, with the token ids of `thinker_config`. The resolver accepts the
+audio knobs of its `preprocessor_config.json` and ignores them.
 An Inkling directory needs only `config.json` (§11).
 
 A host that loads another image processor class than a default host, for
@@ -399,7 +411,7 @@ Each item reproduces a specific Python behavior, most of them **bit-exactly**:
 
 | this crate | on-par Python API | parity |
 | --- | --- | --- |
-| `registry::spec_from_hf_configs` / `spec_from_model_dir` | `AutoProcessor.from_pretrained` (config parsing + processor selection) | selection semantics; unknown knobs → `Err`, never approximation. For Qwen3-VL, Qwen3.5, `qwen4_exp` and `qwen4_moe`, only `spec_from_model_dir` reads the video processor config, in transformers v5's order: the `video_processor` entry of `processor_config.json`, then `video_preprocessor_config.json` (HF's last fallback, the image `preprocessor_config.json`, is not read). A video config it cannot honor leaves `video` off (`capabilities()` reports no video) instead of failing the image spec |
+| `registry::spec_from_hf_configs` / `spec_from_model_dir` | `AutoProcessor.from_pretrained` (config parsing + processor selection) | selection semantics; unknown knobs → `Err`, never approximation. Both read the processor files in transformers v5's order (§2). For Qwen3-VL, Qwen3.5, `qwen4_exp` and `qwen4_moe` they also resolve the video processor config. A video config the crate cannot honor leaves `video` off (`capabilities()` reports no video) instead of failing the image spec |
 | `registry::processor_from_spec` | building the processor from already-resolved kwargs | selection semantics |
 | `MmFamilyProcessor::num_media_tokens` | `_get_num_multimodal_tokens(…)` | exact token counts from typed image/video/audio metadata, no pixel or feature-extraction work; for a family that sizes media by the whole request, the span of the item alone (§8) |
 | `image::resize::resize_rgb(Pil(_))` | `PIL.Image.resize` (LANCZOS/BICUBIC, u8) | **bitwise** (PIL's i32 fixed-point kernels, and Pillow 12.3's pass order: images taller than 100× their width shrink vertically first) |
@@ -853,8 +865,7 @@ sets two public fields before `build_processor`:
 `sizing = NemotronVlSizing::Sglang`, and `max_model_len` = SGLang's
 `--context-length`, or 8192 when the flag is not set (0 is refused). SGLang
 reads the geometry from `config.json`, so resolution refuses a checkpoint
-where `config.json` or a flat `preprocessor_config.json` disagrees with the
-knobs that HF loads.
+where `config.json` disagrees with the knobs that HF loads.
 
 The tile size depends on the whole request. With `sglang` sizing, the images
 share `max_model_len` minus the text tokens; each id that is not `<image>` is
