@@ -380,6 +380,7 @@ impl LogMelExtractor {
         let floor = cfg.log_floor.log10() as f32;
         let mut features = vec![floor; cfg.n_mels * plan.num_frames];
         let mut max = f32::NEG_INFINITY;
+        let mut skipped = 0..0;
         let left = match cfg.center {
             CenterPadding::None => 0,
             _ => cfg.n_fft / 2,
@@ -390,6 +391,10 @@ impl LogMelExtractor {
             if start >= mono.len() as i128 && end <= padded_samples as i128 {
                 // Every bin of a window wholly inside right padding is at the log floor.
                 max = max.max(floor);
+                if skipped.is_empty() {
+                    skipped = frame..frame;
+                }
+                skipped.end = frame + 1;
                 continue;
             }
             if start >= 0 && end <= mono.len() as i128 {
@@ -445,10 +450,20 @@ impl LogMelExtractor {
         let lower = cfg
             .dynamic_range
             .map_or(f32::NEG_INFINITY, |range| max - range);
-        let mut finite = true;
-        for feature in &mut features {
-            *feature = (feature.max(lower) + cfg.output_offset) * cfg.output_scale;
-            finite &= feature.is_finite();
+        let transform = |value: f32| (value.max(lower) + cfg.output_offset) * cfg.output_scale;
+        let padding = transform(floor);
+        let mut finite = skipped.is_empty() || padding.is_finite();
+        // Skipped frames form one contiguous run; each mel row holds it at one constant.
+        for row in features.chunks_exact_mut(plan.num_frames) {
+            let (head, rest) = row.split_at_mut(skipped.start);
+            let (run, tail) = rest.split_at_mut(skipped.len());
+            run.fill(padding);
+            for part in [head, tail] {
+                for feature in part {
+                    *feature = transform(*feature);
+                    finite &= feature.is_finite();
+                }
+            }
         }
         if !finite {
             return Err(MmError::invalid_input("audio: non-finite log-mel output"));
