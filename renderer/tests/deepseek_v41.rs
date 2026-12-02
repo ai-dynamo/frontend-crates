@@ -158,7 +158,6 @@ fn control_token_spellings_in_request_text_stay_ordinary() {
         .map(|segment| segment.text.as_str())
         .collect();
     assert_eq!(ordinary.matches(spelled).count(), 7);
-    // A request that spells no control token has the same control segments.
     assert_eq!(controls(&segments_for("hi")), controls(&segments));
 }
 

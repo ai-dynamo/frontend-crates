@@ -182,8 +182,6 @@ pub(crate) fn render_tools(prompt: &mut PromptBuilder, template: &str, tools: &[
     prompt.push_str(rest);
 }
 
-/// Write `before` and then the DSML marker of a tag the renderer writes, as a
-/// control token.
 pub(crate) fn push_dsml(prompt: &mut PromptBuilder, before: &str) {
     prompt.push_str(before);
     prompt.control(tokens::DSML_TOKEN);

@@ -751,7 +751,6 @@ mod tests {
             .map(|segment| segment.text.as_str())
             .collect();
         assert_eq!(ordinary.matches(spelled).count(), 8);
-        // A request that spells no special token has the same control segments.
         assert_eq!(controls(&segments_for("hi")), controls(&segments));
     }
 
