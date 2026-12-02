@@ -90,8 +90,9 @@ fn quote_closes_in_a_later_message(quoted: &str) -> bool {
 /// quoted text:
 /// - unmatched: from a quotation that the closing character opens, `after` must reach a
 ///   control marker outside every quotation, with every quotation closed;
-/// - literal, as on main: from no open quotation, `after` must do the same, and no
-///   quotation in it may itself close after a later header.
+/// - literal, as on main: from no open quotation, `after` must do the same. It fails
+///   only when a quotation is left open: a quotation that frames a whole header
+///   (`` `<|eom|><|start|>…<|message|>example` ``) can itself be literal.
 ///
 /// The quote is unmatched only when the first reading holds and the second fails
 /// (`x `<|eom|><|start|>…<|message|>a `b`<|eom|>`). Where both remain plausible, such
@@ -112,7 +113,9 @@ fn closing_quote_opens_a_later_quotation(after: &str, quote: char, flush: bool) 
         ProseQuoteReading::Pending => return None,
         ProseQuoteReading::Balanced => {}
     }
-    match read(None) {
+    // The literal reading fails only when a quotation is left open. A quotation that
+    // frames a whole header can itself be literal, so its shape is no evidence.
+    match read_prose_quotation(after, None, &MARKERS, flush, |_| false) {
         ProseQuoteReading::Unbalanced => Some(true),
         ProseQuoteReading::Balanced => Some(false),
         ProseQuoteReading::Pending => None,

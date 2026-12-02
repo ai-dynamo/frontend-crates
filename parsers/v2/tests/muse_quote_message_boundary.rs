@@ -339,6 +339,30 @@ fn mixed_quote_kinds_after_the_close_follow_the_prose_rules() {
 }
 
 #[test]
+fn a_framed_header_inside_a_second_balanced_quotation_stays_in_reasoning() {
+    if !quote_policy::quote_aware_process(
+        "a_framed_header_inside_a_second_balanced_quotation_stays_in_reasoning",
+    ) {
+        return;
+    }
+    // Review follow-up: the second quotation frames a whole header. It closes before the
+    // thought's own `<|eom|>`, so the literal reading holds and the excerpt stays quoted.
+    let call = tool_channel("get_weather", "city", "Paris");
+    let thought = format!(
+        "Example `<|eom|>{}` and `<|eom|><|start|>assistant to=user<|message|>example`",
+        call.strip_suffix("<|eom|>")
+            .expect("tool channel terminator")
+    );
+    let input = format!(
+        "<|start|>assistant to=self<|message|>{thought}<|eom|>\
+         <|start|>assistant to=user<|message|>Done.<|eot|>"
+    );
+    for family in ["muse_spark", "muse_spark_open", "muse_glimmer"] {
+        assert_every_chunking(family, &input, &[reasoning(&thought), text("Done.")]);
+    }
+}
+
+#[test]
 fn a_marker_inside_a_second_balanced_quotation_stays_in_reasoning() {
     if !quote_policy::quote_aware_process(
         "a_marker_inside_a_second_balanced_quotation_stays_in_reasoning",
