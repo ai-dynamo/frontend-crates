@@ -7,11 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [11.0.14] - Unreleased
+## [11.0.16](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-parsers-v11.0.15...dynamo-parsers-v11.0.16) - 2026-11-30
 
 ### Bug fixes
 
-- Preserve MiniMax M2 literal whitespace, XML entities, and delimiter-like text in tool arguments while keeping the legacy jail scan scoped and incremental.
+- *(parsers)* Relax JSON format requirements in Inkling parser (DIS-3424) ([#616](https://github.com/ai-dynamo/frontend-crates/pull/616))
+
+## [11.0.15](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-parsers-v11.0.14...dynamo-parsers-v11.0.15) - 2026-11-24
+
+### Bug fixes
+
+- *(parsers)* Keep negative number arguments in the pythonic tool parser (DIS-3425) ([#610](https://github.com/ai-dynamo/frontend-crates/pull/610))
+
+## [11.0.14](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-parsers-v11.0.13...dynamo-parsers-v11.0.14) - 2026-11-22
+
+### Bug fixes
+
+- *(gemma4)* Preserve Unicode keys in tool-call arguments (DIS-3405) ([#611](https://github.com/ai-dynamo/frontend-crates/pull/611))
+
+### Chore
+
+- *(parsers)* Remove code that only tests reach (DIS-3421) ([#623](https://github.com/ai-dynamo/frontend-crates/pull/623))
 
 ## [11.0.13] - Unreleased
 

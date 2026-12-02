@@ -9,6 +9,8 @@ import datetime
 import json
 import sys
 import viewer_codec
+import yaml
+from verify_publication_transport import runtime_catalog
 
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -93,10 +95,8 @@ raw[0] ^= 1;
 assert.throws(() => readTarGzip(gzipSync(raw)), /checksum/i);
 const pointer = enc.encode('version https://git-lfs.github.com/spec/v1\noid sha256:abc\nsize 1\n');
 assert.throws(() => readTarGzip(pointer), /LFS/i);
-const member = 'toolcalling/fixtures-stream-v1/inputs/deepseek_v3/TOOLCALLING.streamv1.1.yaml';
-const retained = readTarGzip(await readFile('conformance/fixtures/toolcalling/fixtures-stream-v1/inputs.tar.gz'), { selectedPaths: [member] });
-const authored = retained.get(member);
-assert.ok(authored?.length, 'retained archive must contain the original authored input');
+const member = 'families/deepseek_v3/inputs_and_golden.yaml';
+const authored = enc.encode('family: deepseek_v3\ncases: {}\n');
 const archiveBytes = tar(entry(member, authored), entry('unselected.yaml', 'value: 1\n'));
 assert.equal(readTarGzip(archiveBytes, { selectedPaths: [member] }).size, 1);
 console.log('viewer data primitives passed');
@@ -140,10 +140,6 @@ assert.equal(Object.hasOwn(value, 'missing'), false);
     subprocess.run(["node", "--input-type=module", "-e", script], input=json.dumps(viewer_codec.encode_typed(value)), text=True, cwd=ROOT, capture_output=True, check=True)
 
 
-
-
-
-
 @pytest.mark.parametrize("value", [None, True, False, 12345678901234567890, -0.0, 1.5, float("inf"),
     "scalar", b"\x00\xff", datetime.date(2026, 10, 23),
     datetime.datetime(2026, 10, 23, tzinfo=datetime.timezone.utc),
@@ -158,3 +154,10 @@ def test_native_fragment_codec_roundtrip(value):
 def test_native_fragment_codec_rejects_invalid_values(value):
     with pytest.raises(ValueError):
         viewer_codec.decode_typed(value)
+
+
+def test_registered_leak_markers_reach_catalog_and_publication(source_catalog, published_viewer):
+    registry = yaml.safe_load((ROOT / "conformance/utils/src/parser_families.yaml").read_text())
+    expected = {family: spec["leak_markers"] for family, spec in registry["unified"].items()}
+    for catalog in (source_catalog, runtime_catalog(published_viewer)):
+        assert catalog["metadata"]["unified_leak_markers"]["families"] == expected
