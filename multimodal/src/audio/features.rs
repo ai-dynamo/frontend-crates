@@ -368,7 +368,9 @@ impl LogMelExtractor {
         let mut spectrum = self.fft.make_output_vec();
         let mut scratch = self.fft.make_scratch_vec();
         let mut power = vec![0.0; spectrum.len()];
-        let mut features = vec![cfg.log_floor.log10() as f32; cfg.n_mels * plan.num_frames];
+        let floor = cfg.log_floor.log10() as f32;
+        let mut features = vec![floor; cfg.n_mels * plan.num_frames];
+        let mut max = f32::NEG_INFINITY;
         let left = match cfg.center {
             CenterPadding::None => 0,
             _ => cfg.n_fft / 2,
@@ -378,6 +380,7 @@ impl LogMelExtractor {
             let end = start + cfg.n_fft as i128;
             if start >= mono.len() as i128 && end <= padded_samples as i128 {
                 // Every bin of a window wholly inside right padding is at the log floor.
+                max = max.max(floor);
                 continue;
             }
             if start >= 0 && end <= mono.len() as i128 {
@@ -425,17 +428,20 @@ impl LogMelExtractor {
                     .iter()
                     .map(|&(bin, weight)| power[bin] * weight)
                     .sum();
-                features[mel * plan.num_frames + frame] = energy.max(cfg.log_floor).log10() as f32;
+                let value = energy.max(cfg.log_floor).log10() as f32;
+                max = max.max(value);
+                features[mel * plan.num_frames + frame] = value;
             }
         }
-        let max = features.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+        let lower = cfg
+            .dynamic_range
+            .map_or(f32::NEG_INFINITY, |range| max - range);
+        let mut finite = true;
         for feature in &mut features {
-            if let Some(range) = cfg.dynamic_range {
-                *feature = feature.max(max - range);
-            }
-            *feature = (*feature + cfg.output_offset) * cfg.output_scale;
+            *feature = (feature.max(lower) + cfg.output_offset) * cfg.output_scale;
+            finite &= feature.is_finite();
         }
-        if features.iter().any(|v| !v.is_finite()) {
+        if !finite {
             return Err(MmError::invalid_input("audio: non-finite log-mel output"));
         }
         Ok(LogMelFeatures {
