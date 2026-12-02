@@ -6,20 +6,14 @@
 
 | framework | same as HF | differs | cannot run |
 | --- | ---: | ---: | ---: |
-| dynamo-multimodal | 31 | 1 | 0 |
+| dynamo-multimodal | 32 | 0 | 0 |
 | SGLang | 32 | 0 | 0 |
 
-The crate gives the same result as HF in 31 of 32 cases; 1 case is a known gap.
+The crate gives the same result as HF in 32 of 32 cases.
 
 ## Why each framework differs from HF
 
-No framework differs from HF outside the known gaps of the crate.
-
-## Known gaps of the crate
-
-| cases | why |
-| --- | --- |
-| `gray16_40x30.png` | Dynamo rejects 16-bit samples, which PIL's convert('RGB') clips |
+No framework differs from HF.
 
 <details><summary>Case by case</summary>
 
@@ -34,7 +28,7 @@ No framework differs from HF outside the known gaps of the crate.
 | gray_64x64.png | = | = |
 | rgba_80x60.png | = | = |
 | palette_transparency_70x50.png | = | = |
-| gray16_40x30.png | gap | = |
+| gray16_40x30.png | = | = |
 | animated_48x40.gif | = | = |
 | lossy_90x70.webp | = | = |
 | lossless_alpha_60x40.webp | = | = |
@@ -68,6 +62,6 @@ A cell lists the differences that are not in its column's note. A blank cell has
 | --- | --- | --- | --- | --- |
 | HF | none: the checkpoint's own code at the table's revision | transformers 5.19.0, torch 2.14.1+cu130, torchvision 0.29.2+cu132, pillow 12.3.0, numpy 2.3.5 | prepare_vl_inputs(prompt ids, [image bytes], args from inference/config.json with the case's vision overrides) on the CPU | - |
 | SGLang | 0.5.24.dev732+g5629a8f60 (a8f2d96a8f) | transformers 5.19.0, torch 2.14.1+cu130, torchvision 0.29.2+cu132, pillow 12.3.0, numpy 2.3.5 | DeepseekV41ImageProcessor.process_mm_data_async(image bytes, token ids) on the CPU, PIL decode, --image-processor-backend pil, the case's vision overrides on hf_config | - |
-| dynamo-multimodal | 0.2.22 | - | tests/mm_parity.rs through the public API | - |
+| dynamo-multimodal | 0.2.25 | - | tests/mm_parity.rs through the public API | - |
 
 </details>

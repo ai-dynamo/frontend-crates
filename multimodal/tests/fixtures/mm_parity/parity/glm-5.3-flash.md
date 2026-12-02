@@ -11,14 +11,14 @@
 | vLLM | 19 | 7 | 0 |
 | llm-multimodal | 0 | 26 | 0 |
 
-The crate gives the same result as SGLang in 25 of 26 cases; 1 case is a known gap.
+The crate gives the same result as SGLang in 26 of 26 cases.
 
 ## Why each framework differs from HF
 
 | framework | difference | cases | why |
 | --- | --- | --- | --- |
-| dynamo-multimodal | mrope | all 25 | The crate gives M-RoPE positions by GLM-4V's rule, but the model reads 1-D positions, so these positions have no effect. |
-| dynamo-multimodal | features | 7 of 25 | On an image with transparency, the crate puts the image over dark gray, light gray or white, chosen from the edge pixels, where HF's `load_image` drops alpha. |
+| dynamo-multimodal | mrope | all 26 | The crate gives M-RoPE positions by GLM-4V's rule, but the model reads 1-D positions, so these positions have no effect. |
+| dynamo-multimodal | features | 7 of 26 | On an image with transparency, the crate puts the image over dark gray, light gray or white, chosen from the edge pixels, where HF's `load_image` drops alpha. |
 | SGLang | mrope | all 26 | SGLang gives M-RoPE positions by GLM-4V's rule, but the model reads 1-D positions, so these positions have no effect. |
 | SGLang | features | 7 of 26 | On an image with transparency, SGLang puts the image over dark gray, light gray or white, chosen from the edge pixels, where HF's `load_image` drops alpha. |
 | vLLM | features | 7 of 26 | On an image with transparency, vLLM puts the image over white when it decodes, where HF's `load_image` drops alpha. |
@@ -35,12 +35,6 @@ framework accepts an input that HF refuses. `n/a`: the framework cannot run the
 case. Cases: the cases with the difference, of those where it can occur (the
 framework runs the case, and HF or the framework gives a value for the field).
 
-## Known gaps of the crate
-
-| cases | why |
-| --- | --- |
-| `gray16_40x30.png` | Dynamo rejects 16-bit samples, which PIL's convert('RGB') clips |
-
 <details><summary>Case by case</summary>
 
 | case | dynamo-multimodal ¹ | SGLang ² | vLLM | llm-multimodal ³ |
@@ -54,7 +48,7 @@ framework runs the case, and HF or the framework gives a value for the field).
 | gray_64x64.png |  |  | = | features |
 | rgba_80x60.png | features | features | features | features |
 | palette_transparency_70x50.png | features | features | features |  |
-| gray16_40x30.png | gap |  | = | features |
+| gray16_40x30.png |  |  | = | features |
 | animated_48x40.gif |  |  | = | features |
 | lossy_90x70.webp |  |  | = | features |
 | lossless_alpha_60x40.webp | features | features | features | features |
@@ -87,6 +81,6 @@ A cell lists the differences that are not in its column's note. A blank cell has
 | SGLang | 0.5.24.dev1101+ga2ffd2146 (a2ffd21469) | transformers 5.19.0, torch 2.14.1+cu130, torchvision 0.29.2+cu132, pillow 12.3.0, numpy 2.3.5 | process_mm_data_async(image bytes, token ids) on the CPU, PIL decode | - |
 | vLLM | 0.34.0rc1.dev156+g4e3463c87 | transformers 5.22.2, torch 2.14.0+cu130, torchvision 0.29.0+cu130, pillow 13.0.0, numpy 2.3.5 | vLLM MediaConnector.fetch_image (ImageMediaIO) on base64 data URLs, then MULTIMODAL_REGISTRY.create_processor(ModelConfig(dtype=float32, mm_device_do_normalize=False)).apply on the token prompt with per-request mm_processor_kwargs (pil backend: use_fast=False), then the model class's get_mrope_input_positions | - |
 | llm-multimodal | 1.15.0 | llm-multimodal 1.15.0, harness_sha256 b5ae4f91ba1c36009d85235f9cddd2d8f02eee00bd1a4be91c68675966925286 | ModelRegistry::lookup -> glm53_flash.vision_processor(image processor config + image_kwargs) -> MediaConnector::fetch_image(InlineBytes, KeepAlpha) -> ImageFrame::image -> preprocess -> prompt_replacements_for + placeholder splice; glm53_flash uses resize_bicubic_pil_rgb for every backend; JPEG via image crate (no libturbojpeg.so.0), WebP via libwebp 1.3.2 | mrope_sha256, mrope_delta |
-| dynamo-multimodal | 0.2.12 | - | tests/mm_parity.rs through the public API | - |
+| dynamo-multimodal | 0.2.22 | - | tests/mm_parity.rs through the public API | - |
 
 </details>

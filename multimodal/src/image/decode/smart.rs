@@ -39,7 +39,7 @@ pub fn decode_rgb_smart(
     limits.check(h, w)?;
     // Retain alpha from this one pixel decode; do not decode again to recover
     // it after RGB conversion. A BMP has alpha only with an alpha bitmask.
-    let mut image = super::decode_8bit(ImageReader::with_format(Cursor::new(data), format))?;
+    let mut image = super::decode_8bit(data, ImageReader::with_format(Cursor::new(data), format))?;
     image.apply_orientation(orientation);
     let rgb = if image.color().has_alpha() {
         composite(image.into_rgba8().as_raw(), h, w)
