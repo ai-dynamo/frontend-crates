@@ -1,15 +1,15 @@
-capture_selection: {"family":"kimi_k3","implementation":"dynamo_v2","lineage":[{"family":"kimi_k3","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/kimi_k3/dynamo_v2-0.10.11.yaml","version":"0.10.11"},{"family":"kimi_k3","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/kimi_k3/dynamo_v2-0.10.12.yaml","version":"0.10.12"},{"family":"kimi_k3","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/kimi_k3/dynamo_v2-0.10.13.yaml","version":"0.10.13"},{"family":"kimi_k3","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/kimi_k3/dynamo_v2-0.10.14.yaml","version":"0.10.14"},{"family":"kimi_k3","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/kimi_k3/dynamo_v2-0.10.7.yaml","version":"0.10.7"},{"family":"kimi_k3","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/kimi_k3/dynamo_v2-0.10.9.yaml","version":"0.10.9"}],"mode":"unified","payload_sha256":"c52d4406072545bbb93e26cf66689eaf748976f8049086c2331b9b045b77afd5","source":"conformance/fixtures-unified-v2/families/kimi_k3/dynamo_v2-0.10.14.yaml","surface":"unified","version":"0.10.14"}
+capture_selection: {"family":"kimi_k3","implementation":"dynamo_v2","lineage":[{"family":"kimi_k3","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/kimi_k3/dynamo_v2-0.10.11.yaml","version":"0.10.11"},{"family":"kimi_k3","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/kimi_k3/dynamo_v2-0.10.12.yaml","version":"0.10.12"},{"family":"kimi_k3","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/kimi_k3/dynamo_v2-0.10.13.yaml","version":"0.10.13"},{"family":"kimi_k3","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/kimi_k3/dynamo_v2-0.10.14.yaml","version":"0.10.14"},{"family":"kimi_k3","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/kimi_k3/dynamo_v2-0.10.15.yaml","version":"0.10.15"},{"family":"kimi_k3","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/kimi_k3/dynamo_v2-0.10.7.yaml","version":"0.10.7"},{"family":"kimi_k3","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/kimi_k3/dynamo_v2-0.10.9.yaml","version":"0.10.9"}],"mode":"unified","payload_sha256":"49e5f498ff29f038034a7a836184ab0ae9a835911df5d08977f0e99ff958e684","source":"conformance/fixtures-unified-v2/families/kimi_k3/dynamo_v2-0.10.15.yaml","surface":"unified","version":"0.10.15"}
 document:
   mode: unified
 schema_version: 3
 provenance:
   status: captured
-  origin: origin_032e0fe447eddfce
+  origin: origin_b8c573b98a6a168e
 origins:
-  origin_032e0fe447eddfce:
-    crate_version: 0.10.14
-    source_sha256: ae8a358d4b8e33a0277312652a87b187ece285346cdbaa110cddadf6ca777ba9
-    git_commit: 34d6222261e2a3cb2693b95789353ef8f45a8ddd
+  origin_b8c573b98a6a168e:
+    crate_version: 0.10.15
+    source_sha256: a8553d9519b31877d8ef2ef659bd4326536d39454e4166abf2f2b4f9dff4e396
+    git_commit: 8d20c5d378c56fed4181ba1db3cc86a3e1efd82d
   origin_883f78c28b7d2088:
     crate_version: 0.10.7
     source_sha256: f619b8a811eb503baaf21c349ce337090f35340f22cc0e05a776dff1402e533f
@@ -48,7 +48,7 @@ contexts:
     mode: unified
     record_metadata:
       parser_path: unified
-  context_f5880c5689ca7af9:
+  context_6425f5593a04e952:
     mode: unified
     record_metadata:
       parser_path: unified
@@ -179,12 +179,12 @@ contexts:
             - delta_text: '[{"name": "get_weather", "arguments": {"city": "Paris"}}]'
             - delta_text: ‹finish›
         provenance:
-          crate_version: 0.10.14
-          source_sha256: ae8a358d4b8e33a0277312652a87b187ece285346cdbaa110cddadf6ca777ba9
-          git_commit: 34d6222261e2a3cb2693b95789353ef8f45a8ddd
+          crate_version: 0.10.15
+          source_sha256: a8553d9519b31877d8ef2ef659bd4326536d39454e4166abf2f2b4f9dff4e396
+          git_commit: 8d20c5d378c56fed4181ba1db3cc86a3e1efd82d
           implementation: dynamo_v2
-          version: 0.10.14
-          adapter_sha256: 7590736f62684c273f10c4f47e065178134b4d2fafdfb6584b670f0819f22c82
+          version: 0.10.15
+          adapter_sha256: 2de64c1bfaa0a8aa86a1fc2a01c6b752a489f9383ae4e2c26b12ea9721bf9920
           job_sha256: 48c813da187ec054acde3e848166656d74bb774f78b26255ffade6384bcdf527
         resolution: fresh_execution
       verified_recaptures:
@@ -228,7 +228,17 @@ contexts:
           adapter_sha256: 7590736f62684c273f10c4f47e065178134b4d2fafdfb6584b670f0819f22c82
           job_sha256: 48c813da187ec054acde3e848166656d74bb774f78b26255ffade6384bcdf527
         resolution: fresh_execution
-  context_8ef47609e7822172:
+      - result_ref: 9d51c762a1703d320918d3d5e68a875f36a7c6498b4a51b7b15d90639a6bea30
+        provenance:
+          crate_version: 0.10.14
+          source_sha256: ae8a358d4b8e33a0277312652a87b187ece285346cdbaa110cddadf6ca777ba9
+          git_commit: 34d6222261e2a3cb2693b95789353ef8f45a8ddd
+          implementation: dynamo_v2
+          version: 0.10.14
+          adapter_sha256: 7590736f62684c273f10c4f47e065178134b4d2fafdfb6584b670f0819f22c82
+          job_sha256: 48c813da187ec054acde3e848166656d74bb774f78b26255ffade6384bcdf527
+        resolution: fresh_execution
+  context_30104983d4bd7580:
     mode: unified
     record_metadata:
       parser_path: unified
@@ -359,12 +369,12 @@ contexts:
             - delta_text: '[{"name": "get_weather", "arguments": {"city": "Paris"}}]'
             - delta_text: ‹finish›
         provenance:
-          crate_version: 0.10.14
-          source_sha256: ae8a358d4b8e33a0277312652a87b187ece285346cdbaa110cddadf6ca777ba9
-          git_commit: 34d6222261e2a3cb2693b95789353ef8f45a8ddd
+          crate_version: 0.10.15
+          source_sha256: a8553d9519b31877d8ef2ef659bd4326536d39454e4166abf2f2b4f9dff4e396
+          git_commit: 8d20c5d378c56fed4181ba1db3cc86a3e1efd82d
           implementation: dynamo_v2
-          version: 0.10.14
-          adapter_sha256: 7590736f62684c273f10c4f47e065178134b4d2fafdfb6584b670f0819f22c82
+          version: 0.10.15
+          adapter_sha256: 2de64c1bfaa0a8aa86a1fc2a01c6b752a489f9383ae4e2c26b12ea9721bf9920
           job_sha256: 73f783a5773fa2ad1f0677da1f8b6167753cd491243ea833637dec2a949a7fe9
         resolution: fresh_execution
       verified_recaptures:
@@ -408,7 +418,17 @@ contexts:
           adapter_sha256: 7590736f62684c273f10c4f47e065178134b4d2fafdfb6584b670f0819f22c82
           job_sha256: 73f783a5773fa2ad1f0677da1f8b6167753cd491243ea833637dec2a949a7fe9
         resolution: fresh_execution
-  context_f98a584875f4c12b:
+      - result_ref: ae4382c43f2672f501387399f1e1cd17ee323ea622f997cd1db0c4dc32c46a24
+        provenance:
+          crate_version: 0.10.14
+          source_sha256: ae8a358d4b8e33a0277312652a87b187ece285346cdbaa110cddadf6ca777ba9
+          git_commit: 34d6222261e2a3cb2693b95789353ef8f45a8ddd
+          implementation: dynamo_v2
+          version: 0.10.14
+          adapter_sha256: 7590736f62684c273f10c4f47e065178134b4d2fafdfb6584b670f0819f22c82
+          job_sha256: 73f783a5773fa2ad1f0677da1f8b6167753cd491243ea833637dec2a949a7fe9
+        resolution: fresh_execution
+  context_510b41eba6df921a:
     mode: unified
     record_metadata:
       parser_path: unified
@@ -539,12 +559,12 @@ contexts:
             - delta_text: '[{"name": "get_weather", "arguments": {"city": "Paris"}}]'
             - delta_text: ‹finish›
         provenance:
-          crate_version: 0.10.14
-          source_sha256: ae8a358d4b8e33a0277312652a87b187ece285346cdbaa110cddadf6ca777ba9
-          git_commit: 34d6222261e2a3cb2693b95789353ef8f45a8ddd
+          crate_version: 0.10.15
+          source_sha256: a8553d9519b31877d8ef2ef659bd4326536d39454e4166abf2f2b4f9dff4e396
+          git_commit: 8d20c5d378c56fed4181ba1db3cc86a3e1efd82d
           implementation: dynamo_v2
-          version: 0.10.14
-          adapter_sha256: 7590736f62684c273f10c4f47e065178134b4d2fafdfb6584b670f0819f22c82
+          version: 0.10.15
+          adapter_sha256: 2de64c1bfaa0a8aa86a1fc2a01c6b752a489f9383ae4e2c26b12ea9721bf9920
           job_sha256: 72cbf4c6d6993445a8087b9e6288e5b241403034f4d20db0b294665db864e950
         resolution: fresh_execution
       verified_recaptures:
@@ -588,7 +608,17 @@ contexts:
           adapter_sha256: 7590736f62684c273f10c4f47e065178134b4d2fafdfb6584b670f0819f22c82
           job_sha256: 72cbf4c6d6993445a8087b9e6288e5b241403034f4d20db0b294665db864e950
         resolution: fresh_execution
-  context_5d5851d4a4f8eedd:
+      - result_ref: 934a09dc780ad62aa77fd4d3697f79afeea28c3c3e8a6b9028e46ead2810a9b3
+        provenance:
+          crate_version: 0.10.14
+          source_sha256: ae8a358d4b8e33a0277312652a87b187ece285346cdbaa110cddadf6ca777ba9
+          git_commit: 34d6222261e2a3cb2693b95789353ef8f45a8ddd
+          implementation: dynamo_v2
+          version: 0.10.14
+          adapter_sha256: 7590736f62684c273f10c4f47e065178134b4d2fafdfb6584b670f0819f22c82
+          job_sha256: 72cbf4c6d6993445a8087b9e6288e5b241403034f4d20db0b294665db864e950
+        resolution: fresh_execution
+  context_b4443081ef46c12c:
     mode: unified
     record_metadata:
       parser_path: unified
@@ -719,12 +749,12 @@ contexts:
             - delta_text: '[{"name": "get_weather", "arguments": {"city": "Paris"}}]'
             - delta_text: ‹finish›
         provenance:
-          crate_version: 0.10.14
-          source_sha256: ae8a358d4b8e33a0277312652a87b187ece285346cdbaa110cddadf6ca777ba9
-          git_commit: 34d6222261e2a3cb2693b95789353ef8f45a8ddd
+          crate_version: 0.10.15
+          source_sha256: a8553d9519b31877d8ef2ef659bd4326536d39454e4166abf2f2b4f9dff4e396
+          git_commit: 8d20c5d378c56fed4181ba1db3cc86a3e1efd82d
           implementation: dynamo_v2
-          version: 0.10.14
-          adapter_sha256: 7590736f62684c273f10c4f47e065178134b4d2fafdfb6584b670f0819f22c82
+          version: 0.10.15
+          adapter_sha256: 2de64c1bfaa0a8aa86a1fc2a01c6b752a489f9383ae4e2c26b12ea9721bf9920
           job_sha256: 8a492d3150748c5778937ffb8362acabb340c902648138add9e0725e9825071b
         resolution: fresh_execution
       verified_recaptures:
@@ -768,7 +798,17 @@ contexts:
           adapter_sha256: 7590736f62684c273f10c4f47e065178134b4d2fafdfb6584b670f0819f22c82
           job_sha256: 8a492d3150748c5778937ffb8362acabb340c902648138add9e0725e9825071b
         resolution: fresh_execution
-  context_490919ddbe1e4a28:
+      - result_ref: 826d7dd27f603493816ca4a96035441e86684a978ed2a1e8eb1829afe4986c4c
+        provenance:
+          crate_version: 0.10.14
+          source_sha256: ae8a358d4b8e33a0277312652a87b187ece285346cdbaa110cddadf6ca777ba9
+          git_commit: 34d6222261e2a3cb2693b95789353ef8f45a8ddd
+          implementation: dynamo_v2
+          version: 0.10.14
+          adapter_sha256: 7590736f62684c273f10c4f47e065178134b4d2fafdfb6584b670f0819f22c82
+          job_sha256: 8a492d3150748c5778937ffb8362acabb340c902648138add9e0725e9825071b
+        resolution: fresh_execution
+  context_be10993763ce23c8:
     mode: unified
     record_metadata:
       parser_path: unified
@@ -859,12 +899,12 @@ contexts:
             - delta_text: <|sep|>
             - delta_text: ‹finish›
         provenance:
-          crate_version: 0.10.14
-          source_sha256: ae8a358d4b8e33a0277312652a87b187ece285346cdbaa110cddadf6ca777ba9
-          git_commit: 34d6222261e2a3cb2693b95789353ef8f45a8ddd
+          crate_version: 0.10.15
+          source_sha256: a8553d9519b31877d8ef2ef659bd4326536d39454e4166abf2f2b4f9dff4e396
+          git_commit: 8d20c5d378c56fed4181ba1db3cc86a3e1efd82d
           implementation: dynamo_v2
-          version: 0.10.14
-          adapter_sha256: 7590736f62684c273f10c4f47e065178134b4d2fafdfb6584b670f0819f22c82
+          version: 0.10.15
+          adapter_sha256: 2de64c1bfaa0a8aa86a1fc2a01c6b752a489f9383ae4e2c26b12ea9721bf9920
           job_sha256: dd6eee27dc548ae63d0fd91db7dbb2ea0b48c5c9759713a42d0c61463dda8857
         resolution: fresh_execution
       verified_recaptures:
@@ -908,7 +948,17 @@ contexts:
           adapter_sha256: 7590736f62684c273f10c4f47e065178134b4d2fafdfb6584b670f0819f22c82
           job_sha256: dd6eee27dc548ae63d0fd91db7dbb2ea0b48c5c9759713a42d0c61463dda8857
         resolution: fresh_execution
-  context_fd0aa794fb1fa261:
+      - result_ref: 14824c62fea33b90f515a2a95ea33d80d38cd09cac2186832e4e88cc079142c0
+        provenance:
+          crate_version: 0.10.14
+          source_sha256: ae8a358d4b8e33a0277312652a87b187ece285346cdbaa110cddadf6ca777ba9
+          git_commit: 34d6222261e2a3cb2693b95789353ef8f45a8ddd
+          implementation: dynamo_v2
+          version: 0.10.14
+          adapter_sha256: 7590736f62684c273f10c4f47e065178134b4d2fafdfb6584b670f0819f22c82
+          job_sha256: dd6eee27dc548ae63d0fd91db7dbb2ea0b48c5c9759713a42d0c61463dda8857
+        resolution: fresh_execution
+  context_07ce95ce6df082ba:
     mode: unified
     record_metadata:
       parser_path: unified
@@ -1001,12 +1051,12 @@ contexts:
             - delta_text: '[{"name": "get_weather", "arguments": {"city": "Paris"}}]'
             - delta_text: ‹finish›
         provenance:
-          crate_version: 0.10.14
-          source_sha256: ae8a358d4b8e33a0277312652a87b187ece285346cdbaa110cddadf6ca777ba9
-          git_commit: 34d6222261e2a3cb2693b95789353ef8f45a8ddd
+          crate_version: 0.10.15
+          source_sha256: a8553d9519b31877d8ef2ef659bd4326536d39454e4166abf2f2b4f9dff4e396
+          git_commit: 8d20c5d378c56fed4181ba1db3cc86a3e1efd82d
           implementation: dynamo_v2
-          version: 0.10.14
-          adapter_sha256: 7590736f62684c273f10c4f47e065178134b4d2fafdfb6584b670f0819f22c82
+          version: 0.10.15
+          adapter_sha256: 2de64c1bfaa0a8aa86a1fc2a01c6b752a489f9383ae4e2c26b12ea9721bf9920
           job_sha256: 8dac712e3548e66ff1c4d62cd104393d9950a7c7139062d9c9153a84cc89350c
         resolution: fresh_execution
       verified_recaptures:
@@ -1050,7 +1100,17 @@ contexts:
           adapter_sha256: 7590736f62684c273f10c4f47e065178134b4d2fafdfb6584b670f0819f22c82
           job_sha256: 8dac712e3548e66ff1c4d62cd104393d9950a7c7139062d9c9153a84cc89350c
         resolution: fresh_execution
-  context_1501193a765cc4c8:
+      - result_ref: 0709fb1fdbabf2cac76c17ac60e138bfa6c1d05afa24df9ede2ad8ffdf3d6e5d
+        provenance:
+          crate_version: 0.10.14
+          source_sha256: ae8a358d4b8e33a0277312652a87b187ece285346cdbaa110cddadf6ca777ba9
+          git_commit: 34d6222261e2a3cb2693b95789353ef8f45a8ddd
+          implementation: dynamo_v2
+          version: 0.10.14
+          adapter_sha256: 7590736f62684c273f10c4f47e065178134b4d2fafdfb6584b670f0819f22c82
+          job_sha256: 8dac712e3548e66ff1c4d62cd104393d9950a7c7139062d9c9153a84cc89350c
+        resolution: fresh_execution
+  context_1cdf414103acdbef:
     mode: unified
     record_metadata:
       parser_path: unified
@@ -1187,12 +1247,12 @@ contexts:
             - delta_text: <|sep|>
             - delta_text: ‹finish›
         provenance:
-          crate_version: 0.10.14
-          source_sha256: ae8a358d4b8e33a0277312652a87b187ece285346cdbaa110cddadf6ca777ba9
-          git_commit: 34d6222261e2a3cb2693b95789353ef8f45a8ddd
+          crate_version: 0.10.15
+          source_sha256: a8553d9519b31877d8ef2ef659bd4326536d39454e4166abf2f2b4f9dff4e396
+          git_commit: 8d20c5d378c56fed4181ba1db3cc86a3e1efd82d
           implementation: dynamo_v2
-          version: 0.10.14
-          adapter_sha256: 7590736f62684c273f10c4f47e065178134b4d2fafdfb6584b670f0819f22c82
+          version: 0.10.15
+          adapter_sha256: 2de64c1bfaa0a8aa86a1fc2a01c6b752a489f9383ae4e2c26b12ea9721bf9920
           job_sha256: 48e313542088d0da56cfaa0d0ae8c886637efb948e44d1bfc4fcbf71372bf9d8
         resolution: fresh_execution
       verified_recaptures:
@@ -1534,8 +1594,18 @@ contexts:
           adapter_sha256: 7590736f62684c273f10c4f47e065178134b4d2fafdfb6584b670f0819f22c82
           job_sha256: 48e313542088d0da56cfaa0d0ae8c886637efb948e44d1bfc4fcbf71372bf9d8
         resolution: fresh_execution
+      - result_ref: 1ecef15100b8a846d9d16dba0754d544b87b488b95250e51d965cd406fd01ba3
+        provenance:
+          crate_version: 0.10.14
+          source_sha256: ae8a358d4b8e33a0277312652a87b187ece285346cdbaa110cddadf6ca777ba9
+          git_commit: 34d6222261e2a3cb2693b95789353ef8f45a8ddd
+          implementation: dynamo_v2
+          version: 0.10.14
+          adapter_sha256: 7590736f62684c273f10c4f47e065178134b4d2fafdfb6584b670f0819f22c82
+          job_sha256: 48e313542088d0da56cfaa0d0ae8c886637efb948e44d1bfc4fcbf71372bf9d8
+        resolution: fresh_execution
 record_defaults:
-  member: conformance/fixtures-unified-v2/families/kimi_k3/dynamo_v2-0.10.14.yaml
+  member: conformance/fixtures-unified-v2/families/kimi_k3/dynamo_v2-0.10.15.yaml
   producer: producer_446828e67b23fad3
   context: context_cdf0b3c0134ec96f
 records:
@@ -4791,7 +4861,7 @@ records:
       - expected: []
   guided_json_native_parameter_array_before_payload:
     case_key: UNIFIED.35-guided_json_native_parameter_array_before_payload
-    context: context_f5880c5689ca7af9
+    context: context_6425f5593a04e952
     request: 8263013ea57a5c983d9bfd6c517a1add00e4fa23fd7223e10fdf0caeb89b49c5
     output:
       assembled:
@@ -4840,7 +4910,7 @@ records:
       - expected: []
   guided_json_native_parameter_object_before_payload:
     case_key: UNIFIED.35-guided_json_native_parameter_object_before_payload
-    context: context_8ef47609e7822172
+    context: context_30104983d4bd7580
     request: f3bb49635572c920f9af31549c8f4d15df7a6d655a5cf126aa7da7ce6868d8e8
     output:
       assembled:
@@ -4889,7 +4959,7 @@ records:
       - expected: []
   guided_json_native_parameter_string_before_payload:
     case_key: UNIFIED.35-guided_json_native_parameter_string_before_payload
-    context: context_f98a584875f4c12b
+    context: context_510b41eba6df921a
     request: e513c26acea175e94fd4bd63b01aac260d806333af45083dbdc0ce8dd30d1701
     output:
       assembled:
@@ -4938,7 +5008,7 @@ records:
       - expected: []
   guided_json_noncall_before_native_array_before_payload:
     case_key: UNIFIED.35-guided_json_noncall_before_native_array_before_payload
-    context: context_5d5851d4a4f8eedd
+    context: context_b4443081ef46c12c
     request: be4587b15ac19751e91139eed3ad246755738c24be5cdee3cbd615868cba0f40
     output:
       assembled:
@@ -5066,7 +5136,7 @@ records:
       - expected: []
   guided_json_quoted_bare_header_after_payload:
     case_key: UNIFIED.35-guided_json_quoted_bare_header_after_payload
-    context: context_490919ddbe1e4a28
+    context: context_be10993763ce23c8
     request: b3779350a9396c14fd363281cd473ae34e0532f2a07fb2f94acb6690e5323f99
     output:
       assembled:
@@ -5095,7 +5165,7 @@ records:
           text: <|open|>think<|sep|>self literal<|close|>think<|sep|>
   guided_json_quoted_bare_header_in_answer:
     case_key: UNIFIED.35-guided_json_quoted_bare_header_in_answer
-    context: context_fd0aa794fb1fa261
+    context: context_07ce95ce6df082ba
     request: 3fa5bb1012df542fb709afc5e8a4b84be69584b9c2fafc6b87b85f982b5abea3
     output:
       assembled:
@@ -16803,7 +16873,7 @@ records:
       - expected: []
   prefilled_response_reasoning_markers_literal:
     case_key: UNIFIED.50-prefilled_response_reasoning_markers_literal
-    context: context_1501193a765cc4c8
+    context: context_1cdf414103acdbef
     request: ad73c06ef05bfabd5e7d23fe2bcca277b804f0b4f4e8200409fb70eb7f7f8ebe
     output:
       assembled:

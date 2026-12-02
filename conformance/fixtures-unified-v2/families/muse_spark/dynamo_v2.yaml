@@ -1,15 +1,15 @@
-capture_selection: {"family":"muse_spark","implementation":"dynamo_v2","lineage":[{"family":"muse_spark","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/muse_spark/dynamo_v2-0.10.11.yaml","version":"0.10.11"},{"family":"muse_spark","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/muse_spark/dynamo_v2-0.10.12.yaml","version":"0.10.12"},{"family":"muse_spark","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/muse_spark/dynamo_v2-0.10.13.yaml","version":"0.10.13"},{"family":"muse_spark","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/muse_spark/dynamo_v2-0.10.14.yaml","version":"0.10.14"},{"family":"muse_spark","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/muse_spark/dynamo_v2-0.10.7.yaml","version":"0.10.7"},{"family":"muse_spark","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/muse_spark/dynamo_v2-0.10.9.yaml","version":"0.10.9"}],"mode":"unified","payload_sha256":"be413eac019547b9161c1974b4f87367cabdeff1d5dc3e1ca85330fa83c16e29","source":"conformance/fixtures-unified-v2/families/muse_spark/dynamo_v2-0.10.14.yaml","surface":"unified","version":"0.10.14"}
+capture_selection: {"family":"muse_spark","implementation":"dynamo_v2","lineage":[{"family":"muse_spark","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/muse_spark/dynamo_v2-0.10.11.yaml","version":"0.10.11"},{"family":"muse_spark","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/muse_spark/dynamo_v2-0.10.12.yaml","version":"0.10.12"},{"family":"muse_spark","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/muse_spark/dynamo_v2-0.10.13.yaml","version":"0.10.13"},{"family":"muse_spark","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/muse_spark/dynamo_v2-0.10.14.yaml","version":"0.10.14"},{"family":"muse_spark","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/muse_spark/dynamo_v2-0.10.15.yaml","version":"0.10.15"},{"family":"muse_spark","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/muse_spark/dynamo_v2-0.10.7.yaml","version":"0.10.7"},{"family":"muse_spark","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/muse_spark/dynamo_v2-0.10.9.yaml","version":"0.10.9"}],"mode":"unified","payload_sha256":"c71b059b9defce92f91727ffeb9e6303d57e64a926b42157d2c8c866ca7d5403","source":"conformance/fixtures-unified-v2/families/muse_spark/dynamo_v2-0.10.15.yaml","surface":"unified","version":"0.10.15"}
 document:
   mode: unified
 schema_version: 3
 provenance:
   status: captured
-  origin: origin_032e0fe447eddfce
+  origin: origin_b8c573b98a6a168e
 origins:
-  origin_032e0fe447eddfce:
-    crate_version: 0.10.14
-    source_sha256: ae8a358d4b8e33a0277312652a87b187ece285346cdbaa110cddadf6ca777ba9
-    git_commit: 34d6222261e2a3cb2693b95789353ef8f45a8ddd
+  origin_b8c573b98a6a168e:
+    crate_version: 0.10.15
+    source_sha256: a8553d9519b31877d8ef2ef659bd4326536d39454e4166abf2f2b4f9dff4e396
+    git_commit: 8d20c5d378c56fed4181ba1db3cc86a3e1efd82d
   origin_883f78c28b7d2088:
     crate_version: 0.10.7
     source_sha256: f619b8a811eb503baaf21c349ce337090f35340f22cc0e05a776dff1402e533f
@@ -25,7 +25,7 @@ contexts:
     record_metadata:
       parser_path: unified
 record_defaults:
-  member: conformance/fixtures-unified-v2/families/muse_spark/dynamo_v2-0.10.14.yaml
+  member: conformance/fixtures-unified-v2/families/muse_spark/dynamo_v2-0.10.15.yaml
   producer: producer_446828e67b23fad3
   context: context_cdf0b3c0134ec96f
 records:
