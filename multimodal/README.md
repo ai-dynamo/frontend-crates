@@ -807,7 +807,9 @@ three differences:
 
 - The checkpoint converts to RGB before the resize, so there is no composite
   and every mode resizes in RGB. `decode_image` is the Kimi-K3 decode with
-  its alpha dropped: it refuses the same 8 forms, and has the same scope.
+  its alpha dropped: it refuses the same 8 forms. Kimi-K3 also refuses a
+  source that Pillow resizes in its native mode; K2.5 accepts it, because
+  the checkpoint converts it to RGB first.
   Forms 4, 5 and 8 concern only alpha, which this checkpoint drops, so K2.5
   refuses some images that it could serve.
 - The shipped `in_patch_limit` is 16384, not 65536.
