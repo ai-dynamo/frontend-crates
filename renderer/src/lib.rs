@@ -14,8 +14,10 @@
 //! ([`ChatTemplate`]).
 //!
 //! This crate is a *bridge* between OpenAI request types ([`dynamo_protocols`])
-//! and prompt rendering. Most formatters return text; segment-sensitive native
-//! formats can preserve tokenizer policy through [`RenderedPrompt`].
+//! and prompt rendering. Most formatters return text; segment-sensitive
+//! formats (native ones, and chat templates unless
+//! [`ChatTemplate::with_request_control_tokens_as_text`] turns it off)
+//! preserve tokenizer policy through [`RenderedPrompt`].
 
 // TODO:
 // 1. Query if `add_generation_prompt` is present in the prompt template
@@ -34,15 +36,17 @@ use std::sync::Arc;
 /// `dynamo_renderer::dynamo_tokenizers::*` without adding a second dependency.
 pub use dynamo_tokenizers;
 
+pub mod beam;
 pub mod deepseek;
 pub mod inkling;
 pub mod kimi_k3;
+pub mod mistral;
 mod python;
 mod template;
 
 pub use template::{
-    ChatTemplate, ChatTemplateValue, ContextMixins, deepseek_formatter_for, kimi_k3_formatter_for,
-    may_be_fix_tool_schema, native_formatter_for,
+    ChatTemplate, ChatTemplateContentFormat, ChatTemplateValue, ContextMixins, MediaPlaceholders,
+    deepseek_formatter_for, kimi_k3_formatter_for, may_be_fix_tool_schema, native_formatter_for,
 };
 
 /// Selects which context-mixin behaviors a template renders with.
@@ -74,6 +78,17 @@ pub fn thinking_bool_from_args(args: Option<&HashMap<String, serde_json::Value>>
         }
     }
     None
+}
+
+fn emit_default_thinking_effort(args: Option<&HashMap<String, serde_json::Value>>) -> Result<bool> {
+    match args.and_then(|args| args.get("emit_default_thinking_effort")) {
+        Some(serde_json::Value::Bool(emit)) => Ok(*emit),
+        None | Some(serde_json::Value::Null) => Ok(true),
+        Some(_) => Err(PromptRenderError::invalid_request(
+            "emit_default_thinking_effort must be a boolean",
+        )
+        .into()),
+    }
 }
 
 #[derive(Debug)]
@@ -114,6 +129,25 @@ impl RenderedSegment {
     }
 }
 
+/// The continuation point established by a prompt renderer.
+///
+/// This describes emitted structure, not the request's thinking preference.
+/// Consumers should resolve it once for parser and constraint initialization.
+/// It does not specify who owns the reasoning boundary or a parser's policy.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum GenerationState {
+    /// No claim about the continuation point, including arbitrary templates.
+    #[default]
+    Unknown,
+    /// An assistant prefix is open but no content channel has been selected.
+    Unopened,
+    /// Generation continues inside reasoning.
+    Reasoning,
+    /// Generation continues inside the response channel.
+    Response,
+}
+
 /// A rendered prompt plus its optional tokenization boundaries.
 ///
 /// The prompt owns its segment text while `dynamo-tokenizers` borrows that text
@@ -123,6 +157,7 @@ impl RenderedSegment {
 pub struct RenderedPrompt {
     text: String,
     segments: Option<Vec<RenderedSegment>>,
+    generation_state: GenerationState,
     /// Number of trailing segments that form the assistant generation stub.
     ///
     /// Some reference APIs (Moonshot's Kimi K3) render a channel-opening stub
@@ -139,6 +174,7 @@ impl RenderedPrompt {
         Self {
             text,
             segments: None,
+            generation_state: GenerationState::Unknown,
             pending_segments: 0,
         }
     }
@@ -167,8 +203,22 @@ impl RenderedPrompt {
         Self {
             text,
             segments: Some(segments),
+            generation_state: GenerationState::Unknown,
             pending_segments,
         }
+    }
+
+    /// Attach the continuation point established by this prompt's encoder.
+    ///
+    /// Any later transformation of the prompt must preserve this fact or reset
+    /// it to `Unknown`. Do not infer it from untrusted message text.
+    pub fn with_generation_state(mut self, state: GenerationState) -> Self {
+        self.generation_state = state;
+        self
+    }
+
+    pub fn generation_state(&self) -> GenerationState {
+        self.generation_state
     }
 
     pub fn as_str(&self) -> &str {
@@ -211,6 +261,7 @@ impl RenderedPrompt {
         )
     }
 
+    /// Discard tokenization boundaries, pending segments, and generation-state metadata.
     pub fn into_text(self) -> String {
         self.text
     }
@@ -251,6 +302,12 @@ impl std::error::Error for PromptRenderError {}
 pub trait OAIChatLikeRequest {
     fn model(&self) -> String;
     fn messages(&self) -> Value;
+    /// Preserve Responses replay metadata that typed Chat messages cannot express.
+    /// Typed messages remain available for media collection.
+    fn template_messages_json_override(&self) -> Option<serde_json::Value> {
+        None
+    }
+
     /// Optional fast path for rendering without calling [`Self::messages`].
     ///
     /// Returning `Some` requires the same serialized messages, including all
@@ -260,6 +317,18 @@ pub trait OAIChatLikeRequest {
         None
     }
     fn tools(&self) -> Option<Value> {
+        None
+    }
+    /// Tools exactly as the client sent them, before the schema backfill that
+    /// [`Self::tools`] may apply for Jinja templates. Native renderers that
+    /// reproduce a reference encoder use this; `None` when the request type
+    /// does not keep them apart.
+    fn raw_tools(&self) -> Option<Value> {
+        None
+    }
+    /// Namespace/deferred tool definitions retained by a Responses adapter.
+    /// The formatter uses these only when its selected template supports them.
+    fn template_tools(&self) -> Option<Value> {
         None
     }
     fn tool_choice(&self) -> Option<Value> {
@@ -304,16 +373,25 @@ pub trait OAIChatLikeRequest {
 /// Native renderers and normalization work on JSON, so avoid a MiniJinja
 /// round trip when the request exposes its typed messages.
 pub(crate) fn messages_to_json(req: &dyn OAIChatLikeRequest) -> Result<serde_json::Value> {
+    // Apply replay metadata before the typed fast path can discard it.
+    if let Some(messages) = req.template_messages_json_override() {
+        return Ok(messages);
+    }
     if let Some(messages) = req.typed_messages() {
-        serde_json::to_value(messages)
+        // Custom API calls must become function calls even on this fast path.
+        dynamo_protocols::types::chat_messages_for_function_template(messages)
     } else {
-        serde_json::to_value(req.messages())
+        crate::python::template_json(req.messages())
     }
     .context("Failed to convert messages to JSON")
 }
 
 pub trait OAIPromptFormatter: Send + Sync + 'static {
     fn supports_add_generation_prompt(&self) -> bool;
+    /// Older/native formatters keep flattened tools unless they opt into this shape.
+    fn supports_native_tools(&self, _request: &dyn OAIChatLikeRequest) -> bool {
+        false
+    }
     fn render(&self, req: &dyn OAIChatLikeRequest) -> Result<String>;
 
     /// Source message indices in rendered media order; `None` preserves arrival order.
@@ -325,6 +403,14 @@ pub trait OAIPromptFormatter: Send + Sync + 'static {
 
     fn render_prompt(&self, req: &dyn OAIChatLikeRequest) -> Result<RenderedPrompt> {
         self.render(req).map(RenderedPrompt::text)
+    }
+
+    /// Whether this formatter leaves a final assistant turn open by itself
+    /// when [`OAIChatLikeRequest::should_add_generation_prompt`] is false.
+    /// Callers must then skip their marker-and-truncate emulation of
+    /// `continue_final_message`.
+    fn renders_continuation_natively(&self) -> bool {
+        false
     }
 }
 
@@ -523,3 +609,5 @@ mod rendered_prompt_tests {
         RenderedPrompt::segmented_with_pending(vec![RenderedSegment::new("a", false)], 2);
     }
 }
+
+pub mod response_tools;

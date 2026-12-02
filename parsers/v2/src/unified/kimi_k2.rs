@@ -169,13 +169,9 @@ mod tests {
             let mut parser = kimi_k2_unified(&tools());
             let mut emitted = parser.push(&input[..split]).unwrap();
             emitted.extend(parser.push(&input[split..]).unwrap());
-            let calls: Vec<_> = emitted
-                .iter()
-                .filter_map(|event| match event {
-                    UnifiedParserEvent::ToolCall(call) => Some(call),
-                    _ => None,
-                })
-                .collect();
+            let merged =
+                crate::tool_calling::traits::ToolParseResult::from_deltas(emitted).coalesce_calls();
+            let calls = &merged.calls;
             assert_eq!(
                 calls.len(),
                 1,
@@ -610,7 +606,7 @@ mod tests {
                         let calls: Vec<_> = events
                             .iter()
                             .filter_map(|event| match event {
-                                UnifiedParserEvent::ToolCall(call) => Some(call),
+                                UnifiedParserEvent::ToolCall(call) if call.complete => Some(call),
                                 _ => None,
                             })
                             .collect();
@@ -667,6 +663,30 @@ mod tests {
                 "valid whitespace-delimited call changed at split byte {i}: {got:?}"
             );
         }
+    }
+
+    #[test]
+    fn dropping_an_invoke_that_crosses_the_section_end_records_incompletion() {
+        use crate::unified::NativeToolCompletion;
+
+        let mut parser = kimi_k2_unified(&tools());
+        let input = concat!(
+            "<|tool_calls_section_begin|><|tool_call_begin|>functions.get_weather:0",
+            "<|tool_call_argument_begin|>{\"city\":\"Paris\"}",
+            "<|tool_calls_section_end|><|tool_call_end|>Done."
+        );
+        let mut deltas = parser.push(input).unwrap();
+        deltas.extend(parser.finish().unwrap().events);
+        assert_eq!(
+            assemble(&deltas),
+            vec![UnifiedEvent::Text {
+                text: "Done.".into()
+            }]
+        );
+        assert_eq!(
+            parser.native_tool_completion(),
+            Some(NativeToolCompletion::IncompleteCall)
+        );
     }
 
     /// A first invoke that never closes (`call_end` missing) before a

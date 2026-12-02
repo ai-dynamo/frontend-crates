@@ -12,11 +12,16 @@ use uuid::Uuid;
 
 use super::super::ToolDefinition;
 use super::super::config::XmlParserConfig;
-use super::glm47_parser::{has_unsupported_schema_ref_scope, resolve_local_schema_ref};
-use super::parsed_value::{
-    ParsedValue, coerce_integer_literal, is_integer_literal, raw_number_literal,
-};
 use super::response::{CalledFunction, ToolCallResponse, ToolCallType};
+#[cfg(test)]
+use crate::tool_calling::arguments::schema::types::exact_schema_types;
+use crate::tool_calling::arguments::schema::types::{
+    LiteralTypes, SchemaType, categorize_type, collect_allowed_types, value_category,
+};
+use crate::tool_calling::arguments::{
+    ParsedValue, coerce_integral_number, normalize_decimal_spelling, parsed_json_literal,
+    raw_number_literal,
+};
 
 /// Build a `<start>name>(body)<end>` regex pattern. When `strict` is false,
 /// missing `<end>` falls back to end-of-block so truncated input still parses
@@ -29,6 +34,60 @@ fn build_block_pattern(start: &str, end: &str, strict: bool) -> String {
         format!(r"(?s){}([^>]+)>(.*?){}", start, end)
     } else {
         format!(r"(?s){}([^>]+)>(.*?)(?:{}|$)", start, end)
+    }
+}
+
+/// Locate a MiniMax delimiter outside parameter payloads. Parameter values are
+/// literal text up to `</parameter>`, including XML-looking invoke/wrapper tags.
+pub(crate) fn minimax_delimiter(text: &str, delimiter: &str) -> Option<usize> {
+    let mut cursor = 0;
+    loop {
+        let rest = &text[cursor..];
+        let end = rest.find(delimiter)?;
+        let Some(parameter) = rest.find("<parameter name=") else {
+            return Some(cursor + end);
+        };
+        if end < parameter {
+            return Some(cursor + end);
+        }
+        let value = parameter + rest[parameter..].find('>')? + 1;
+        cursor += value + rest[value..].find("</parameter>")? + "</parameter>".len();
+    }
+}
+
+/// Wrapper classification starts outside an invoke; prose parameters cannot own a wrapper.
+pub(crate) fn minimax_wrapper_start(text: &str) -> Option<usize> {
+    let mut cursor = 0;
+    let mut in_invoke = false;
+    while cursor < text.len() {
+        let tail = &text[cursor..];
+        if tail.starts_with("<minimax:tool_call>") {
+            return Some(cursor);
+        }
+        if in_invoke && tail.starts_with("<parameter name=") {
+            let value = tail.find('>')? + 1;
+            cursor += value + tail[value..].find("</parameter>")? + "</parameter>".len();
+            continue;
+        }
+        if tail.starts_with("<invoke name=") {
+            in_invoke = true;
+        }
+        if tail.starts_with("</invoke>") {
+            in_invoke = false;
+        }
+        cursor += tail.chars().next()?.len_utf8();
+    }
+    None
+}
+
+fn xml_delimiter(text: &str, delimiter: &str, config: &XmlParserConfig) -> Option<usize> {
+    if config.tool_call_start_token == "<minimax:tool_call>" {
+        if delimiter == config.tool_call_start_token {
+            return minimax_wrapper_start(text);
+        }
+        minimax_delimiter(text, delimiter)
+    } else {
+        text.find(delimiter)
     }
 }
 
@@ -124,7 +183,7 @@ fn extract_tool_calls(
 
     while cursor < text.len() {
         // Find next tool call start.
-        if let Some(start_pos) = text[cursor..].find(start_token.as_str()) {
+        if let Some(start_pos) = xml_delimiter(&text[cursor..], start_token, config) {
             let abs_start = cursor + start_pos;
             let gap = &text[cursor..abs_start];
             if let Some((prefix, mut recovered_calls)) =
@@ -143,7 +202,7 @@ fn extract_tool_calls(
             // itself is skipped when the cursor advances past `abs_end`.
 
             // Find the corresponding end token.
-            if let Some(end_pos) = text[abs_start..].find(end_token.as_str()) {
+            if let Some(end_pos) = xml_delimiter(&text[abs_start..], end_token, config) {
                 let abs_end = abs_start + end_pos + end_token.len();
                 let block = &text[abs_start..abs_end];
 
@@ -305,11 +364,37 @@ fn parse_tool_call_block(
 
     let mut results = Vec::new();
 
-    // Find all function blocks.
-    for func_cap in function_regex.captures_iter(block) {
-        let function_name_raw = func_cap.get(1).map(|m| m.as_str().trim()).unwrap_or("");
+    // MiniMax parameter payloads may contain function delimiters as literal
+    // text. Other XML dialects retain their existing recovery grammar.
+    let minimax = config.tool_call_start_token == "<minimax:tool_call>";
+    let mut functions = Vec::new();
+    if minimax {
+        let mut cursor = 0;
+        while let Some(start) = block[cursor..].find(config.function_start_token.as_str()) {
+            let header = cursor + start + config.function_start_token.len();
+            let Some(header_end) = block[header..].find('>') else {
+                break;
+            };
+            let body = header + header_end + 1;
+            let Some(end) = minimax_delimiter(&block[body..], &config.function_end_token) else {
+                break;
+            };
+            functions.push((&block[header..body - 1], &block[body..body + end], true));
+            cursor = body + end + config.function_end_token.len();
+        }
+    } else {
+        for capture in function_regex.captures_iter(block) {
+            functions.push((
+                capture.get(1).map(|m| m.as_str()).unwrap_or(""),
+                capture.get(2).map(|m| m.as_str()).unwrap_or(""),
+                capture
+                    .get(0)
+                    .is_some_and(|m| m.as_str().contains(config.function_end_token.as_str())),
+            ));
+        }
+    }
+    for (function_name_raw, function_body, function_terminated) in functions {
         let function_name = strip_quotes(function_name_raw);
-        let function_body = func_cap.get(2).map(|m| m.as_str()).unwrap_or("");
 
         if function_name.is_empty() {
             continue;
@@ -325,9 +410,6 @@ fn parse_tool_call_block(
         // argument. A value bounded by *any* close marker — `</parameter>`,
         // `</function>` (function terminated), or `</tool_call>` — is complete and
         // still recovered.
-        let function_terminated = func_cap
-            .get(0)
-            .is_some_and(|m| m.as_str().contains(config.function_end_token.as_str()));
         if !function_terminated
             && let Some(open_idx) = function_body.rfind(config.parameter_start_token.as_str())
         {
@@ -353,6 +435,15 @@ fn parse_tool_call_block(
             if !param_name.is_empty() {
                 let parsed_value =
                     convert_param_value(param_value, param_name, &param_config, function_name);
+                // Keep the existing schema/null coercion, but string results
+                // are not XML-decoded. Trimming matches MiniMax's documented
+                // reference parser (`docs/tool_calling_guide.md`).
+                let parsed_value =
+                    if minimax && matches!(parsed_value, ParsedValue::Json(Value::String(_))) {
+                        Value::String(param_value.trim().to_string()).into()
+                    } else {
+                        parsed_value
+                    };
                 parameters.insert(param_name.to_string(), parsed_value);
             }
         }
@@ -466,6 +557,7 @@ fn get_arguments_config(
 struct SchemaCoercion {
     direct_type: Option<String>,
     allowed_types: HashSet<SchemaType>,
+    has_type_constraints: bool,
 }
 
 impl SchemaCoercion {
@@ -474,9 +566,12 @@ impl SchemaCoercion {
             .get("type")
             .and_then(Value::as_str)
             .map(str::to_lowercase);
+        let (allowed_types, has_type_constraints) =
+            collect_allowed_types(root, schema, LiteralTypes::DeclaredFirst, remaining);
         Self {
             direct_type,
-            allowed_types: collect_allowed_types(root, schema, remaining),
+            allowed_types,
+            has_type_constraints,
         }
     }
 
@@ -613,8 +708,23 @@ fn convert_prepared_param_value(
         .and_then(|schema| schema.direct_type.clone())
         .filter(|name| {
             categorize_type(name).is_some_and(|category| {
-                param_schema.is_some_and(|schema| schema.allowed_types.contains(&category))
+                param_schema.is_some_and(|schema| {
+                    schema.allowed_types.contains(&category)
+                        // `Number` without `Integer` admits only non-integral
+                        // numbers; the direct `number` branch would coerce `42`.
+                        && (category != SchemaType::Number
+                            || schema.allowed_types.contains(&SchemaType::Integer))
+                })
             })
+        })
+        // Keep explicit custom types on the legacy literal-eval path when
+        // there are no recognized constraints to resolve instead.
+        .or_else(|| {
+            param_schema
+                .filter(|schema| !schema.has_type_constraints)
+                .and_then(|schema| schema.direct_type.as_ref())
+                .filter(|name| categorize_type(name).is_none())
+                .cloned()
         })
         // References and allOf can leave a single effective boolean type without
         // a direct local `type`. Preserve the legacy malformed-boolean fallback
@@ -664,11 +774,8 @@ fn convert_prepared_param_value(
             || t.starts_with("short")
             || t.starts_with("unsigned") =>
         {
-            // Preserve large integers as JSON numbers. `coerce_integer_literal`
-            // parses to i64 when it fits and falls back to a raw numeric literal
-            // (via `serde_json::value::RawValue`) for values outside i64 range,
-            // so a 21-digit argument stays a JSON number instead of a string.
-            match coerce_integer_literal(param_value.trim()) {
+            // Preserve integral decimal and exponent tokens without expanding large exponents.
+            match coerce_integral_number(param_value.trim()) {
                 Some(coerced) => coerced,
                 None => {
                     tracing::warn!(
@@ -714,6 +821,15 @@ fn convert_prepared_param_value(
             || t.starts_with("dict")
             || t.starts_with("list") =>
         {
+            let expected = if t == "object" || t.starts_with("dict") {
+                SchemaType::Object
+            } else {
+                SchemaType::Array
+            };
+            if let Some(value) = raw_json_container(&param_value, Some(expected)) {
+                return value;
+            }
+
             // Try JSON parsing first (standard JSON with double quotes).
             if let Ok(json_val) = serde_json::from_str::<Value>(&param_value) {
                 return json_val.into();
@@ -728,7 +844,7 @@ fn convert_prepared_param_value(
 
             // Try `ast.literal_eval` equivalent (handles Python-style single quotes, etc.).
             if let Ok(json_val) = try_literal_eval(&param_value) {
-                return json_val.into();
+                return json_val;
             }
 
             tracing::warn!(
@@ -743,9 +859,12 @@ fn convert_prepared_param_value(
         // Unknown/custom types: Attempt best-effort parsing via `literal_eval`.
         // This allows for flexible type names while still trying to parse structured data
         _ => {
+            if let Some(value) = raw_json_container(&param_value, None) {
+                return value;
+            }
             // Unknown type, try `literal_eval`.
             if let Ok(json_val) = try_literal_eval(&param_value) {
-                return json_val.into();
+                return json_val;
             }
 
             tracing::warn!(
@@ -759,206 +878,86 @@ fn convert_prepared_param_value(
     }
 }
 
-/// Coarse JSON-schema type category, used to resolve union (`anyOf`/`oneOf`/
-/// `type: [..]`/`nullable`) schemas to the set of types they actually allow.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-enum SchemaType {
-    String,
-    Integer,
-    Number,
-    Boolean,
-    Object,
-    Array,
-    Null,
+/// Whether numeric text denotes an integral value (`42`, `21.0`, `1e3`), which
+/// a schema that admits only non-integral numbers must not coerce.
+fn is_integral_number_text(value: &str) -> bool {
+    integral_number_text(value) == Some(true)
 }
 
-/// Map a schema type name (including the aliases `convert_param_value`
-/// recognizes) to its category. Unknown names return `None`.
-fn categorize_type(name: &str) -> Option<SchemaType> {
-    let t = name.to_lowercase();
-    let t = t.as_str();
-    if matches!(t, "string" | "str" | "text" | "varchar" | "char" | "enum") {
-        Some(SchemaType::String)
-    } else if matches!(t, "boolean" | "bool" | "binary") {
-        Some(SchemaType::Boolean)
-    } else if matches!(t, "null" | "none") {
-        Some(SchemaType::Null)
-    } else if t.starts_with("int")
-        || t.starts_with("uint")
-        || t.starts_with("long")
-        || t.starts_with("short")
-        || t.starts_with("unsigned")
+/// Whether the text is shaped like a decimal number literal at all.
+fn is_number_text(value: &str) -> bool {
+    integral_number_text(value).is_some()
+}
+
+/// Decide integrality on the literal text, never through `f64`: `Some(true)`
+/// when every digit right of the (exponent-shifted) decimal point is zero,
+/// `Some(false)` for a non-integral number, `None` when the text is not a
+/// decimal literal (`[+-]digits[.digits][e[+-]digits]`). `1.0000000000000001`
+/// and `9007199254740992.5` are non-integral even though they round to whole
+/// `f64`s; `1e-400` is non-integral even though it underflows to `0.0`.
+fn integral_number_text(value: &str) -> Option<bool> {
+    let unsigned = value.strip_prefix(['+', '-']).unwrap_or(value);
+    let (mantissa, exponent) = match unsigned.split_once(['e', 'E']) {
+        Some((mantissa, exponent)) => {
+            let digits = exponent.strip_prefix(['+', '-']).unwrap_or(exponent);
+            if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+                return None;
+            }
+            // An exponent too large to parse saturates: it only moves the point
+            // further in the same direction.
+            let magnitude = digits.parse::<i64>().unwrap_or(i64::MAX);
+            (
+                mantissa,
+                if exponent.starts_with('-') {
+                    -magnitude
+                } else {
+                    magnitude
+                },
+            )
+        }
+        None => (unsigned, 0),
+    };
+    let (whole, fraction) = mantissa.split_once('.').unwrap_or((mantissa, ""));
+    if (whole.is_empty() && fraction.is_empty())
+        || !whole
+            .bytes()
+            .chain(fraction.bytes())
+            .all(|byte| byte.is_ascii_digit())
     {
-        Some(SchemaType::Integer)
-    } else if t.starts_with("num") || t.starts_with("float") {
-        Some(SchemaType::Number)
-    } else if t == "object" || t.starts_with("dict") {
-        Some(SchemaType::Object)
-    } else if t == "array" || t == "arr" || t.starts_with("list") {
-        Some(SchemaType::Array)
-    } else {
-        None
-    }
-}
-
-/// Collect the set of types a (possibly union) schema allows, walking
-/// `type`, `const`/`enum`, `anyOf`/`oneOf` branches, and OpenAPI `nullable`.
-fn collect_allowed_types(
-    root: &Value,
-    schema: &Value,
-    remaining: &mut usize,
-) -> HashSet<SchemaType> {
-    let mut active_refs = HashSet::new();
-    collect_type_constraints(
-        root,
-        schema,
-        0,
-        remaining,
-        &mut active_refs,
-        false,
-        !has_unsupported_schema_ref_scope(root),
-    )
-    .unwrap_or_default()
-}
-
-// None is an absent type constraint, not an empty intersection.
-fn collect_type_constraints(
-    root: &Value,
-    schema: &Value,
-    depth: usize,
-    remaining: &mut usize,
-    active_refs: &mut HashSet<String>,
-    inherited_nullable: bool,
-    refs_allowed: bool,
-) -> Option<HashSet<SchemaType>> {
-    *remaining = remaining.checked_sub(1)?;
-    if depth >= 16 || !schema.is_object() {
         return None;
     }
-    let refs_allowed = refs_allowed && !has_unsupported_schema_ref_scope(schema);
-    let mut out = HashSet::new();
-    if let Some(ty) = schema.get("type") {
-        if let Some(name) = ty.as_str() {
-            if let Some(cat) = categorize_type(name) {
-                out.insert(cat);
-            }
-        } else if let Some(arr) = ty.as_array() {
-            for item in arr.iter().filter_map(Value::as_str) {
-                if let Some(cat) = categorize_type(item) {
-                    out.insert(cat);
-                }
-            }
-        }
-    }
-    if out.contains(&SchemaType::Number) {
-        out.insert(SchemaType::Integer);
-    }
-    let nullable = schema.get("nullable").and_then(Value::as_bool) == Some(true);
-    // On a $ref sibling, nullable extends the target's type alternatives; it is
-    // not a separate `null` constraint to intersect with the referenced type.
-    if (inherited_nullable && !out.is_empty())
-        || (nullable && (schema.get("$ref").is_none() || schema.get("type").is_some()))
-    {
-        out.insert(SchemaType::Null);
-    }
-    let mut constraints = Vec::new();
-    if !out.is_empty() {
-        constraints.push(out);
-    }
-    if let Some(value) = schema.get("const") {
-        constraints.push(literal_type_constraints(value));
-    }
-    if let Some(values) = schema.get("enum").and_then(Value::as_array) {
-        constraints.push(values.iter().flat_map(literal_type_constraints).collect());
-    }
-    if refs_allowed
-        && let Some(reference) = schema.get("$ref").and_then(Value::as_str)
-        && active_refs.insert(reference.to_string())
-    {
-        if let Some(target) = resolve_local_schema_ref(reference, root)
-            && let Some(target_types) = collect_type_constraints(
-                root,
-                target,
-                depth + 1,
-                remaining,
-                active_refs,
-                inherited_nullable || nullable,
-                refs_allowed,
-            )
-        {
-            constraints.push(target_types);
-        }
-        active_refs.remove(reference);
-    }
-    for key in ["anyOf", "oneOf"] {
-        if let Some(options) = schema.get(key).and_then(Value::as_array) {
-            let branches = options.iter().map(|option| {
-                collect_type_constraints(
-                    root,
-                    option,
-                    depth + 1,
-                    remaining,
-                    active_refs,
-                    inherited_nullable,
-                    refs_allowed,
-                )
-            });
-            if let Some(alternatives) = branches.collect::<Option<Vec<_>>>() {
-                constraints.push(alternatives.into_iter().flatten().collect());
-            }
-        }
-    }
-    if let Some(branches) = schema.get("allOf").and_then(Value::as_array) {
-        constraints.extend(branches.iter().filter_map(|branch| {
-            collect_type_constraints(
-                root,
-                branch,
-                depth + 1,
-                remaining,
-                active_refs,
-                inherited_nullable,
-                refs_allowed,
-            )
-        }));
-    }
-    constraints.into_iter().reduce(|mut left, right| {
-        left.retain(|ty| right.contains(ty));
-        left
-    })
+    // Digits at or beyond the shifted point must all be zero.
+    let digits = format!("{whole}{fraction}");
+    let point = i64::try_from(whole.len()).ok()?.saturating_add(exponent);
+    let fractional_from = usize::try_from(point.max(0)).unwrap_or(usize::MAX);
+    Some(
+        digits
+            .bytes()
+            .skip(fractional_from.min(digits.len()))
+            .all(|byte| byte == b'0'),
+    )
 }
 
-// A float-backed schema literal has already passed through f64: an integral-looking
-// value may have originated as a large fraction. Retain the number alternative.
-// Explicit integer types still intersect this set and exclude fractional arguments.
-fn literal_type_constraints(value: &Value) -> HashSet<SchemaType> {
-    match value_category(value) {
-        SchemaType::Number => HashSet::from([SchemaType::Integer, SchemaType::Number]),
-        category => HashSet::from([category]),
-    }
-}
-
-/// The storage category, without inferring mathematical integrality from f64.
-fn value_category(v: &Value) -> SchemaType {
-    match v {
-        Value::String(_) => SchemaType::String,
-        Value::Bool(_) => SchemaType::Boolean,
-        Value::Number(n) => {
-            if n.is_i64() || n.is_u64() {
+fn value_matches(v: &ParsedValue, allowed: &HashSet<SchemaType>) -> bool {
+    let cat = match v {
+        ParsedValue::Json(value) => value_category(value),
+        ParsedValue::RawNumber(raw) => {
+            if coerce_integral_number(raw.get()).is_some() {
                 SchemaType::Integer
             } else {
                 SchemaType::Number
             }
         }
-        Value::Object(_) => SchemaType::Object,
-        Value::Array(_) => SchemaType::Array,
-        Value::Null => SchemaType::Null,
-    }
-}
-
-fn value_matches(v: &Value, allowed: &HashSet<SchemaType>) -> bool {
-    let cat = value_category(v);
-    // An integer literal also satisfies a `number` constraint.
-    allowed.contains(&cat) || (cat == SchemaType::Integer && allowed.contains(&SchemaType::Number))
+        ParsedValue::RawJson(raw) => match raw.get().as_bytes().first() {
+            Some(b'{') => SchemaType::Object,
+            Some(b'[') => SchemaType::Array,
+            _ => return false,
+        },
+        ParsedValue::Array(_) => SchemaType::Array,
+        ParsedValue::Object(_) => SchemaType::Object,
+    };
+    // `Number` alone means a non-integral number; an integral value needs `Integer`.
+    allowed.contains(&cat)
 }
 
 fn coerce_number_value(value: &str) -> Option<ParsedValue> {
@@ -970,57 +969,9 @@ fn coerce_number_value(value: &str) -> Option<ParsedValue> {
     {
         return Some(number);
     }
-    // Preserve the historical acceptance of non-JSON spellings such as +1 or .5.
-    value
-        .parse::<f64>()
-        .ok()
-        .and_then(serde_json::Number::from_f64)
-        .map(|number| Value::Number(number).into())
-}
-
-// JSON Schema integers include decimal/exponent spellings with no fractional part.
-// Work on digits so large integers and near-integers are never rounded through f64.
-fn coerce_integral_number(value: &str) -> Option<ParsedValue> {
-    if is_integer_literal(value) {
-        return coerce_integer_literal(value);
-    }
-    let raw = raw_number_literal(value)?;
-    let unsigned = value.strip_prefix('-').unwrap_or(value);
-    let (mantissa, exponent) = match unsigned.split_once(['e', 'E']) {
-        Some((mantissa, exponent)) => (mantissa, exponent.parse::<i64>().ok()?),
-        None => (unsigned, 0),
-    };
-    let (whole, fraction) = mantissa.split_once('.').unwrap_or((mantissa, ""));
-    if whole.is_empty()
-        || !whole
-            .bytes()
-            .chain(fraction.bytes())
-            .all(|b| b.is_ascii_digit())
-    {
-        return None;
-    }
-    let digits = format!("{whole}{fraction}");
-    let significant = digits.trim_start_matches('0').trim_end_matches('0');
-    if significant.is_empty() {
-        return Some(Value::Number(0.into()).into());
-    }
-    let trailing = digits.len() - digits.trim_end_matches('0').len();
-    let zeros = exponent
-        .checked_sub(i64::try_from(fraction.len()).ok()?)?
-        .checked_add(i64::try_from(trailing).ok()?)?;
-    if zeros < 0 {
-        return None;
-    }
-    // Keep very large numbers in their original exact JSON spelling rather than
-    // allocating an exponent-sized string. Twenty digits cover i64/u64 values.
-    if zeros > 20 || significant.len() > 20 - zeros as usize {
-        return Some(raw);
-    }
-    let sign = if value.starts_with('-') { "-" } else { "" };
-    coerce_integer_literal(&format!(
-        "{sign}{significant}{}",
-        "0".repeat(zeros as usize)
-    ))
+    // Preserve accepted Python-like spellings by normalizing digits, never by
+    // converting through f64.
+    normalize_decimal_spelling(value)
 }
 
 /// Coerce a raw XML value to one of the types a union schema allows. Tries
@@ -1031,15 +982,18 @@ fn coerce_integral_number(value: &str) -> Option<ParsedValue> {
 fn coerce_union_value(value: &str, allowed: &HashSet<SchemaType>) -> ParsedValue {
     // `null` is already handled by the caller before schema lookup.
     if allowed.contains(&SchemaType::Object) || allowed.contains(&SchemaType::Array) {
-        if let Ok(json_val) = serde_json::from_str::<Value>(value)
-            && value_matches(&json_val, allowed)
+        if let Some(value) = raw_json_container(value, None)
+            && value_matches_category(&value, allowed)
         {
-            return json_val.into();
+            return value;
         }
-        if let Ok(json_val) = try_literal_eval(value)
+        // Number-shaped text is decided by the exact numeric branches below,
+        // never by a storage category.
+        if !is_number_text(value.trim())
+            && let Ok(json_val) = try_literal_eval(value)
             && value_matches(&json_val, allowed)
         {
-            return json_val.into();
+            return json_val;
         }
     }
 
@@ -1050,6 +1004,7 @@ fn coerce_union_value(value: &str, allowed: &HashSet<SchemaType>) -> ParsedValue
     }
 
     if allowed.contains(&SchemaType::Number)
+        && (allowed.contains(&SchemaType::Integer) || !is_integral_number_text(value.trim()))
         && let Some(number) = coerce_number_value(value.trim())
     {
         return number;
@@ -1065,11 +1020,37 @@ fn coerce_union_value(value: &str, allowed: &HashSet<SchemaType>) -> ParsedValue
     Value::String(value.to_string()).into()
 }
 
+fn raw_json_container(value: &str, expected: Option<SchemaType>) -> Option<ParsedValue> {
+    let trimmed = value.trim();
+    let category = match trimmed.as_bytes().first()? {
+        b'{' => SchemaType::Object,
+        b'[' => SchemaType::Array,
+        _ => return None,
+    };
+    if expected.is_some_and(|expected| expected != category) {
+        return None;
+    }
+    parsed_json_literal(trimmed)
+}
+
+fn value_matches_category(value: &ParsedValue, allowed: &HashSet<SchemaType>) -> bool {
+    match value {
+        ParsedValue::RawJson(raw) => match raw.get().as_bytes().first() {
+            Some(b'{') => allowed.contains(&SchemaType::Object),
+            Some(b'[') => allowed.contains(&SchemaType::Array),
+            _ => false,
+        },
+        ParsedValue::Object(_) => allowed.contains(&SchemaType::Object),
+        ParsedValue::Array(_) => allowed.contains(&SchemaType::Array),
+        _ => false,
+    }
+}
+
 /// Try to parse a value similar to Python's ast.literal_eval.
 /// This is a simplified version that handles common cases.
-fn try_literal_eval(s: &str) -> Result<Value, ()> {
+fn try_literal_eval(s: &str) -> Result<ParsedValue, ()> {
     // First try standard JSON
-    if let Ok(val) = serde_json::from_str::<Value>(s) {
+    if let Some(val) = parsed_json_literal(s) {
         return Ok(val);
     }
 
@@ -1079,7 +1060,7 @@ fn try_literal_eval(s: &str) -> Result<Value, ()> {
     // must NOT become `{"message": "true story"}`).
     let normalized = normalize_python_literal(s);
 
-    serde_json::from_str::<Value>(&normalized).map_err(|_| ())
+    parsed_json_literal(&normalized).ok_or(())
 }
 
 /// Convert a Python-style literal into a JSON-ish string: swap single-quote
@@ -1149,39 +1130,6 @@ fn normalize_python_literal(s: &str) -> String {
         flush_ident(&mut ident, &mut out);
     }
     out
-}
-
-/// Safely parse a value - tries JSON, then falls back to string.
-/// Mimics SGLang's `_safe_val` function in spirit.
-/// NOTE: This function is deprecated and kept for reference. Use convert_param_value instead.
-#[allow(dead_code)]
-fn safe_parse_value(raw: &str) -> serde_json::Value {
-    // HTML unescape
-    let unescaped = html_unescape(raw.trim());
-
-    if let Ok(value) = serde_json::from_str::<serde_json::Value>(&unescaped) {
-        return value;
-    }
-
-    if let Ok(num) = unescaped.parse::<i64>() {
-        return serde_json::Value::Number(num.into());
-    }
-
-    if let Ok(num) = unescaped.parse::<f64>()
-        && let Some(num_val) = serde_json::Number::from_f64(num)
-    {
-        return serde_json::Value::Number(num_val);
-    }
-
-    match unescaped.to_lowercase().as_str() {
-        "true" => return serde_json::Value::Bool(true),
-        "false" => return serde_json::Value::Bool(false),
-        "null" | "none" => return serde_json::Value::Null,
-        _ => {}
-    }
-
-    // Default to string, stripping newlines from start and end.
-    serde_json::Value::String(unescaped.trim_matches('\n').to_string())
 }
 
 /// Simple HTML unescape for common entities.
@@ -1260,6 +1208,29 @@ mod coderabbit_fix_tests {
         assert_eq!(ser(&pv), r#"{"message":"True story"}"#);
         // The previously-wrong "true story" must NOT appear.
         assert!(!ser(&pv).contains("true story"));
+    }
+
+    #[test]
+    fn python_literal_rejects_excessive_nesting() {
+        for (open, close) in [("[", "]"), ("{'item':", "}"), ("[{'item':", "}]")] {
+            let input = format!("{}None{}", open.repeat(3000), close.repeat(3000));
+            assert!(try_literal_eval(&input).is_err());
+        }
+    }
+
+    #[test]
+    fn python_literal_nested_numbers_preserve_exact_tokens() {
+        let cfg = one_param("x", json!({"type": "object"}));
+        let pv = convert_param_value(
+            "{'amount':9007199254740992.5,'tiny':1e-400,'values':[9007199254740992.5,1e-400]}",
+            "x",
+            &cfg,
+            "f",
+        );
+        assert_eq!(
+            ser(&pv),
+            r#"{"amount":9007199254740992.5,"tiny":1e-400,"values":[9007199254740992.5,1e-400]}"#
+        );
     }
 
     // Finding 3: union schemas coerce only to an allowed alternative.
@@ -1416,5 +1387,435 @@ mod integral_number_tests {
         for raw in ["42.0000000000000001", "1e-400", "true", "\"42\""] {
             assert!(coerce_integral_number(raw).is_none(), "{raw}");
         }
+    }
+}
+
+#[cfg(test)]
+mod schema_composition_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn one_param(name: &str, schema: Value) -> HashMap<String, SchemaCoercion> {
+        let mut m = HashMap::new();
+        m.insert(name.to_string(), SchemaCoercion::local(&schema));
+        m
+    }
+
+    fn document_config(parameters: Value) -> HashMap<String, SchemaCoercion> {
+        let tool = ToolDefinition {
+            name: "f".into(),
+            parameters: Some(parameters),
+        };
+        get_arguments_config("f", Some(&[tool]))
+    }
+
+    #[test]
+    fn declared_types_override_only_contradicting_enum_types() {
+        for schema in [
+            json!({"type":"integer","enum":["auto"]}),
+            json!({"$ref":"#/$defs/count"}),
+            json!({"allOf":[{"$ref":"#/$defs/count"}]}),
+            json!({"anyOf":[{"$ref":"#/$defs/count"},{"type":"null"}]}),
+        ] {
+            let config = document_config(
+                json!({"type":"object", "$defs":{"count":{"type":"integer","enum":["auto"]}}, "properties":{"x":schema}}),
+            );
+            assert_eq!(
+                serde_json::to_string(&convert_param_value("5", "x", &config, "f")).unwrap(),
+                "5"
+            );
+        }
+        for (schema, raw, expected) in [
+            (
+                json!({"type":"array","enum":["temperature"],"items":{"type":"string"}}),
+                "[\"temperature\",\"humidity\"]",
+                "[\"temperature\",\"humidity\"]",
+            ),
+            (json!({"type":"string","enum":["5"]}), "5", "\"5\""),
+            (
+                json!({"type":["string","null"],"enum":["5",null]}),
+                "5",
+                "\"5\"",
+            ),
+            (json!({"type":"integer","enum":[5]}), "5", "5"),
+        ] {
+            assert_eq!(
+                serde_json::to_string(&convert_param_value(raw, "x", &one_param("x", schema), "f"))
+                    .unwrap(),
+                expected
+            );
+        }
+    }
+
+    fn ser(pv: &ParsedValue) -> String {
+        serde_json::to_string(pv).unwrap()
+    }
+
+    #[test]
+    fn ref_to_object_definition_parses_json_object() {
+        let cfg = document_config(json!({
+            "type": "object",
+            "$defs": {"Category": {"type": "object", "properties": {
+                "label": {"type": "string"}, "children": {"type": "array"}}}},
+            "properties": {"category": {"$ref": "#/$defs/Category"}}
+        }));
+        assert_eq!(
+            ser(&convert_param_value(
+                r#"{"label": "Garden Tools", "children": []}"#,
+                "category",
+                &cfg,
+                "f"
+            )),
+            r#"{"label":"Garden Tools","children":[]}"#
+        );
+    }
+
+    #[test]
+    fn ref_to_string_definition_keeps_numeric_text() {
+        let cfg = document_config(json!({
+            "type": "object",
+            "$defs": {"Code": {"type": "string"}},
+            "properties": {"code": {"$ref": "#/$defs/Code"}}
+        }));
+        assert_eq!(
+            ser(&convert_param_value("123", "code", &cfg, "f")),
+            "\"123\""
+        );
+    }
+
+    #[test]
+    fn ref_through_definitions_section_coerces_integer() {
+        let cfg = document_config(json!({
+            "type": "object",
+            "definitions": {"Count": {"type": "integer"}},
+            "properties": {"count": {"$ref": "#/definitions/Count"}}
+        }));
+        assert_eq!(ser(&convert_param_value("7", "count", &cfg, "f")), "7");
+    }
+
+    #[test]
+    fn not_string_coerces_numeric_text() {
+        let cfg = one_param("count", json!({"not": {"type": "string"}}));
+        assert_eq!(
+            ser(&convert_param_value("-2500", "count", &cfg, "f")),
+            "-2500"
+        );
+        assert_eq!(
+            ser(&convert_param_value("hello", "count", &cfg, "f")),
+            "\"hello\""
+        );
+    }
+
+    #[test]
+    fn not_integer_keeps_integral_text_as_string() {
+        let cfg = one_param("x", json!({"not": {"type": "integer"}}));
+        assert_eq!(ser(&convert_param_value("42", "x", &cfg, "f")), "\"42\"");
+    }
+
+    #[test]
+    fn integer_condition_keeps_the_fractional_else_branch() {
+        let cfg = one_param(
+            "amount",
+            json!({"type": "number", "if": {"type": "integer"}, "then": {"minimum": 1}, "else": {"type": "number"}}),
+        );
+        assert_eq!(
+            ser(&convert_param_value("21.5", "amount", &cfg, "f")),
+            "21.5"
+        );
+        assert_eq!(ser(&convert_param_value("3", "amount", &cfg, "f")), "3");
+        // Excluding integers keeps non-integral numbers and rejects integral text.
+        let cfg = one_param("x", json!({"type": "number", "not": {"type": "integer"}}));
+        assert_eq!(ser(&convert_param_value("2.5", "x", &cfg, "f")), "2.5");
+        assert_eq!(ser(&convert_param_value("42", "x", &cfg, "f")), "\"42\"");
+        assert_eq!(
+            ser(&convert_param_value("21.0", "x", &cfg, "f")),
+            "\"21.0\""
+        );
+    }
+
+    #[test]
+    fn overlapping_one_of_is_not_an_exact_type_set() {
+        let overlapping = json!({"oneOf": [{"type": "integer"}, {"type": "number"}]});
+        let cfg = one_param("x", json!({"type": "integer", "not": overlapping}));
+        assert_eq!(ser(&convert_param_value("42", "x", &cfg, "f")), "42");
+        let cfg = one_param(
+            "x",
+            json!({"if": overlapping, "then": {"type": "string"}, "else": {"type": "integer"}}),
+        );
+        assert_eq!(ser(&convert_param_value("42", "x", &cfg, "f")), "42");
+        assert_eq!(ser(&convert_param_value("abc", "x", &cfg, "f")), "\"abc\"");
+        // Disjoint alternatives stay exact and are complemented.
+        let cfg = one_param(
+            "x",
+            json!({"not": {"oneOf": [{"type": "string"}, {"type": "boolean"}]}}),
+        );
+        assert_eq!(ser(&convert_param_value("42", "x", &cfg, "f")), "42");
+    }
+
+    #[test]
+    fn integrality_is_decided_on_the_literal_text() {
+        // `then: string` leaves only non-integral numbers in the else branch.
+        let cfg = one_param(
+            "x",
+            json!({"type": "number", "if": {"type": "integer"}, "then": {"type": "string"}, "else": {"type": "number"}}),
+        );
+        for literal in ["1.0000000000000001", "9007199254740992.5", "1e-400", "2.5"] {
+            assert_eq!(
+                ser(&convert_param_value(literal, "x", &cfg, "f")),
+                literal,
+                "{literal}"
+            );
+        }
+        for literal in ["42", "42.0", "1e3"] {
+            assert_eq!(
+                ser(&convert_param_value(literal, "x", &cfg, "f")),
+                format!("\"{literal}\""),
+                "{literal}"
+            );
+        }
+        // The literal-eval admission under `not integer` uses the same decision.
+        let cfg = one_param("x", json!({"not": {"type": "integer"}}));
+        assert_eq!(
+            ser(&convert_param_value("42.0", "x", &cfg, "f")),
+            "\"42.0\""
+        );
+        assert_eq!(ser(&convert_param_value("1e3", "x", &cfg, "f")), "\"1e3\"");
+        assert_eq!(ser(&convert_param_value("2.5", "x", &cfg, "f")), "2.5");
+        assert_eq!(
+            ser(&convert_param_value("1e-400", "x", &cfg, "f")),
+            "1e-400"
+        );
+    }
+
+    #[test]
+    fn integral_decimal_and_exponent_spellings_stay_numbers() {
+        // Union alternatives without `number`: the integer alternative admits
+        // every whole-number spelling, normalized to the integer (v1 and v2 agree).
+        let expected = [
+            ("42.0", "42"),
+            ("1e3", "1000"),
+            ("1.5e1", "15"),
+            ("-0.0", "0"),
+            ("9007199254740993.0", "9007199254740993"),
+        ];
+        for schema in [
+            json!({"anyOf": [{"type": "integer"}, {"type": "null"}]}),
+            json!({"oneOf": [{"type": "integer"}, {"type": "null"}]}),
+            json!({"type": "integer"}),
+            json!({"type": "number"}),
+        ] {
+            let cfg = one_param("x", schema.clone());
+            for (literal, number) in expected {
+                assert_eq!(
+                    ser(&convert_param_value(literal, "x", &cfg, "f")),
+                    number,
+                    "{literal} under {schema}"
+                );
+            }
+            assert_eq!(ser(&convert_param_value("abc", "x", &cfg, "f")), "\"abc\"");
+        }
+        // Only an explicit integer exclusion keeps whole-number spellings as text.
+        let cfg = one_param("x", json!({"not": {"type": "integer"}}));
+        assert_eq!(
+            ser(&convert_param_value("42.0", "x", &cfg, "f")),
+            "\"42.0\""
+        );
+    }
+
+    #[test]
+    fn quoted_text_is_not_a_number_under_numeric_unions() {
+        // A JSON-quoted literal is text: it must keep its quotes wherever the
+        // schema admits no string (v1 and v2 agree), and parse as the JSON
+        // string only where a string alternative exists.
+        for schema in [
+            json!({"not": {"type": "string"}}),
+            json!({"$ref": "#/$defs/Number"}),
+            json!({"anyOf": [{"type": "integer"}, {"type": "null"}]}),
+            json!({"type": "number"}),
+        ] {
+            let cfg = document_config(json!({
+                "type": "object",
+                "$defs": {"Number": {"type": "number"}},
+                "properties": {"x": schema}
+            }));
+            assert_eq!(
+                ser(&convert_param_value("\"42\"", "x", &cfg, "f")),
+                "\"\\\"42\\\"\"",
+                "{schema}"
+            );
+        }
+        let cfg = one_param(
+            "x",
+            json!({"anyOf": [{"type": "string"}, {"type": "object"}]}),
+        );
+        assert_eq!(
+            ser(&convert_param_value("\"42\"", "x", &cfg, "f")),
+            "\"42\""
+        );
+    }
+
+    #[test]
+    fn integral_number_text_shapes() {
+        assert_eq!(integral_number_text("42"), Some(true));
+        assert_eq!(integral_number_text("-42.000"), Some(true));
+        assert_eq!(integral_number_text("1e3"), Some(true));
+        assert_eq!(integral_number_text("1.5e1"), Some(true));
+        assert_eq!(integral_number_text("0.0e-5"), Some(true));
+        assert_eq!(integral_number_text("1e99999999999999999999"), Some(true));
+        assert_eq!(integral_number_text("1.5"), Some(false));
+        assert_eq!(integral_number_text("1.0000000000000001"), Some(false));
+        assert_eq!(integral_number_text("9007199254740992.5"), Some(false));
+        assert_eq!(integral_number_text("1e-400"), Some(false));
+        assert_eq!(integral_number_text("15e-1"), Some(false));
+        assert_eq!(integral_number_text("abc"), None);
+        assert_eq!(integral_number_text("1e"), None);
+        assert_eq!(integral_number_text("."), None);
+        assert_eq!(integral_number_text(""), None);
+    }
+
+    /// Six levels of `$defs`, eight references per level, acyclic: the naive
+    /// expansion is 8^6 visits. Memoized references make the walk linear in the
+    /// number of definitions, and the visit budget bounds it regardless.
+    fn repeated_reference_dag() -> Value {
+        let mut defs = serde_json::Map::new();
+        for level in 0..6 {
+            for index in 0..8 {
+                let name = format!("l{level}_{index}");
+                let node = if level == 5 {
+                    json!({"type": "integer"})
+                } else {
+                    let refs: Vec<Value> = (0..8)
+                        .map(|next| json!({"$ref": format!("#/$defs/l{}_{next}", level + 1)}))
+                        .collect();
+                    json!({"allOf": refs})
+                };
+                defs.insert(name, node);
+            }
+        }
+        json!({
+            "type": "object",
+            "$defs": Value::Object(defs),
+            "properties": {"x": {"type": "integer", "not": {"$ref": "#/$defs/l0_0"}}}
+        })
+    }
+
+    #[test]
+    fn exact_walk_memoizes_references_and_respects_the_budget() {
+        let root = repeated_reference_dag();
+        let negated = json!({"$ref": "#/$defs/l0_0"});
+        let mut remaining = 4096usize;
+        let types = exact_schema_types(
+            &root,
+            &negated,
+            0,
+            &mut remaining,
+            &mut HashSet::new(),
+            &mut HashMap::new(),
+            true,
+        );
+        assert_eq!(types, Some(HashSet::from([SchemaType::Integer])));
+        // 48 definitions plus their 8 reference wrappers each: far below 8^6.
+        assert!(4096 - remaining <= 512, "visits: {}", 4096 - remaining);
+
+        let mut remaining = 32usize;
+        let exhausted = exact_schema_types(
+            &root,
+            &negated,
+            0,
+            &mut remaining,
+            &mut HashSet::new(),
+            &mut HashMap::new(),
+            true,
+        );
+        assert_eq!(exhausted, None, "an exhausted budget is no constraint");
+
+        // End to end, the negation still resolves and `42` is excluded as an integer.
+        let cfg = document_config(root);
+        assert_eq!(ser(&convert_param_value("42", "x", &cfg, "f")), "\"42\"");
+        assert_eq!(ser(&convert_param_value("2.5", "x", &cfg, "f")), "\"2.5\"");
+    }
+
+    #[test]
+    fn not_with_a_value_constraint_keeps_the_outer_type() {
+        let cfg = one_param("x", json!({"type": "integer", "not": {"const": 0}}));
+        assert_eq!(ser(&convert_param_value("42", "x", &cfg, "f")), "42");
+        let cfg = one_param("x", json!({"not": {"const": 0}}));
+        assert_eq!(ser(&convert_param_value("42", "x", &cfg, "f")), "\"42\"");
+        let cfg = one_param(
+            "x",
+            json!({"type": "integer", "not": {"type": "integer", "minimum": 100}}),
+        );
+        assert_eq!(ser(&convert_param_value("42", "x", &cfg, "f")), "42");
+    }
+
+    #[test]
+    fn if_with_a_value_condition_unions_the_branch_types() {
+        let cfg = one_param(
+            "x",
+            json!({"if": {"const": 0}, "then": {"type": "string"}, "else": {"type": "integer"}}),
+        );
+        assert_eq!(ser(&convert_param_value("42", "x", &cfg, "f")), "42");
+        assert_eq!(ser(&convert_param_value("abc", "x", &cfg, "f")), "\"abc\"");
+        let cfg = one_param(
+            "x",
+            json!({"if": {"type": "integer", "minimum": 0}, "then": {"type": "integer"}, "else": {"type": "string"}}),
+        );
+        assert_eq!(ser(&convert_param_value("-5", "x", &cfg, "f")), "-5");
+    }
+
+    #[test]
+    fn not_without_a_type_adds_no_constraint() {
+        let cfg = one_param("x", json!({"type": "integer", "not": {"minimum": 100}}));
+        assert_eq!(ser(&convert_param_value("42", "x", &cfg, "f")), "42");
+    }
+
+    #[test]
+    fn if_then_else_number_branches_coerce_number() {
+        let cfg = one_param(
+            "amount",
+            json!({"if": {"minimum": 0}, "then": {"type": "number", "minimum": 0}, "else": {"type": "number"}}),
+        );
+        assert_eq!(
+            ser(&convert_param_value("21.5", "amount", &cfg, "f")),
+            "21.5"
+        );
+    }
+
+    #[test]
+    fn if_integer_then_constraint_else_string_coerces_integer() {
+        let cfg = one_param(
+            "x",
+            json!({"if": {"type": "integer"}, "then": {"minimum": 1}, "else": {"type": "string"}}),
+        );
+        assert_eq!(ser(&convert_param_value("37", "x", &cfg, "f")), "37");
+        assert_eq!(ser(&convert_param_value("abc", "x", &cfg, "f")), "\"abc\"");
+    }
+
+    #[test]
+    fn if_with_only_then_leaves_the_value_unconstrained() {
+        let cfg = one_param(
+            "x",
+            json!({"if": {"type": "integer"}, "then": {"minimum": 1}}),
+        );
+        assert_eq!(ser(&convert_param_value("37", "x", &cfg, "f")), "\"37\"");
+    }
+
+    #[test]
+    fn type_array_integer_or_null_coerces_both() {
+        let cfg = one_param("x", json!({"type": ["integer", "null"]}));
+        assert_eq!(ser(&convert_param_value("37", "x", &cfg, "f")), "37");
+        assert_eq!(ser(&convert_param_value("null", "x", &cfg, "f")), "null");
+    }
+
+    #[test]
+    fn all_of_boolean_coerces_bool() {
+        let cfg = one_param(
+            "flag",
+            json!({"allOf": [{"type": "boolean"}, {"description": "x"}]}),
+        );
+        assert_eq!(
+            ser(&convert_param_value("false", "flag", &cfg, "f")),
+            "false"
+        );
     }
 }

@@ -21,178 +21,33 @@ projected to an ordered event list; streaming `parse_delta` gives the real
 per-chunk deltas. No GPU / model needed — the parser only lexes text, so a stub
 tokenizer with deterministic marker IDs is enough.
 """
+import importlib.metadata
 import json
-import re
 import sys
 import traceback
 
 import vllm
 import yaml
 
-from capture_stimulus import capture_input, unavailable_result, validate_family_scoped_cases
+from capture_stimulus import batch_final_events, capture_input, unavailable_result, validate_family_scoped_cases
 from unified_tools import openai_tools
 
-from vllm.entrypoints.openai.chat_completion.protocol import ChatCompletionRequest
-from vllm.parser.parser_manager import ParserManager
+from peer_modules import AdapterContractError, resolve_peer_module, vllm_parser_factory, vllm_stream_is_legacy, parser_error_detail
+from peer_modules import capture_parser
+from vllm_capture_tokenizer import capture_tokenizer
+
+ChatCompletionRequest = resolve_peer_module("vllm", "protocol").ChatCompletionRequest
+_PARSER_FACTORY = vllm_parser_factory()
 
 # family -> (reasoning_parser_name, tool_parser_name) for the released Python
 # parser registrations used by the Unified corpus. DeepSeek V4.1 shares the
 # `deepseek_v4` registration in vLLM 0.27.1.
-FAMILY_PARSERS = {
-    "deepseek_v4": ("deepseek_v4", "deepseek_v4"),
-    "deepseek_v41": ("deepseek_v4", "deepseek_v4"),
-    "gemma4": ("gemma4", "gemma4"),
-    "kimi_k3": ("kimi_k3", "kimi_k3"),
-    "qwen3": ("qwen3", "qwen3_coder"),
-    "glm47": ("glm47", "glm47"),
-    "kimi_k2": ("kimi_k2", "kimi_k2"),
-}
+from impls import vllm_tokenizer_markers, vllm_unified_pipelines
 
+FAMILY_PARSERS = vllm_unified_pipelines(importlib.metadata.version("vllm"))
 TOOLS = openai_tools()
 FINISH_SENTINEL = "‹finish›"
 
-
-_PARSER_MARKERS = {
-    "deepseek_v4": (
-        "<think>",
-        "</think>",
-        "<｜DSML｜tool_calls>",
-        "</｜DSML｜tool_calls>",
-        "<｜DSML｜invoke>",
-        "</｜DSML｜invoke>",
-        "</｜DSML｜parameter>",
-    ),
-    "deepseek_v41": (
-        "<think>",
-        "</think>",
-        "<｜DSML｜tool_calls>",
-        "</｜DSML｜tool_calls>",
-        "<｜DSML｜invoke>",
-        "</｜DSML｜invoke>",
-        "</｜DSML｜parameter>",
-    ),
-    "gemma4": (
-        "<|channel>",
-        "<channel|>",
-        "<|tool_call>",
-        "<tool_call|>",
-        "<|turn>",
-        "<|tool_response>",
-    ),
-    "glm47": (
-        "<think>",
-        "</think>",
-        "<tool_call>",
-        "</tool_call>",
-        "<arg_key>",
-        "</arg_key>",
-        "<arg_value>",
-        "</arg_value>",
-    ),
-    "kimi_k2": (
-        "<think>",
-        "</think>",
-        "<|tool_calls_section_begin|>",
-        "<|tool_calls_section_end|>",
-        "<|tool_call_begin|>",
-        "<|tool_call_end|>",
-        "<|tool_call_argument_begin|>",
-    ),
-    "kimi_k3": (
-        "<|open|>think<|sep|>",
-        "<|close|>think<|sep|>",
-        "<|open|>response<|sep|>",
-        "<|close|>response<|sep|>",
-        "<|close|>message<|sep|>",
-    ),
-    "qwen3": (
-        "<think>",
-        "</think>",
-        "<tool_call>",
-        "</tool_call>",
-        "<function=",
-        "</function>",
-        "<parameter=",
-        "</parameter>",
-    ),
-}
-
-
-class StubTokenizer:
-    """Deterministic marker tokenizer for parser-only capture.
-
-    The parser APIs inspect token IDs when deciding whether a prompt ended inside
-    reasoning. An empty vocabulary makes that state impossible to exercise, so
-    this tokenizer exposes the exact marker strings used by each parser family
-    with stable synthetic IDs. It still returns no IDs for ordinary model text.
-    """
-    all_special_tokens = []
-    is_fast = True
-
-    def __init__(self, family):
-        markers = _PARSER_MARKERS[family]
-        self._vocab = {marker: 256 + index for index, marker in enumerate(markers)}
-        self._encoded = {
-            marker: [token_id] for marker, token_id in self._vocab.items()
-        }
-        if family == "kimi_k3":
-            self._encoded["<|open|>think<|sep|>"] = [256, 259, 258]
-            self._encoded["<|close|>think<|sep|>"] = [257, 259, 258]
-            self._encoded["<|open|>response<|sep|>"] = [256, 260, 258]
-            self._encoded["<|close|>response<|sep|>"] = [257, 260, 258]
-            self._encoded["<|close|>message<|sep|>"] = [257, 261, 258]
-        self._patterns = []
-        for marker, ids in self._encoded.items():
-            pattern = re.escape(marker)
-            if family == "kimi_k3":
-                # vLLM's XTML decoder may insert spaces between marker tokens.
-                pattern = pattern.replace("think", r"\s*think\s*")
-                pattern = pattern.replace("response", r"\s*response\s*")
-                pattern = pattern.replace("message", r"\s*message\s*")
-            self._patterns.append((re.compile(pattern), ids))
-
-    def get_vocab(self):
-        return self._vocab
-
-    def convert_tokens_to_ids(self, t):
-        return self._vocab.get(t)
-
-    def get_added_vocab(self):
-        return self._vocab
-
-    def encode(self, t, add_special_tokens=False):
-        return list(self._encoded.get(t, []))
-
-    def generated_ids(self, previous_text, current_text):
-        """Expose completed control markers at their authored chunk positions.
-
-        DelegatingParser uses IDs to leave reasoning even when its detector
-        extracts text correctly. A split marker must not transition early.
-        Ordinary text gets an opaque ID: its vocabulary is irrelevant here.
-        """
-        completed = sorted(
-            (match.start(), match.end(), ids)
-            for pattern, ids in self._patterns
-            for match in pattern.finditer(current_text)
-            if match.end() > len(previous_text)
-        )
-        tokens = []
-        cursor = len(previous_text)
-        for start, end, ids in completed:
-            if start > cursor:
-                tokens.append(0)
-            tokens.extend(ids)
-            cursor = end
-        if cursor < len(current_text):
-            tokens.append(0)
-        return tokens
-
-    def decode(self, ids, **k):
-        return ""
-
-    @property
-    def vocab_size(self):
-        return 0
 
 
 def _fn(tc):
@@ -210,17 +65,11 @@ def _tool_args_json(args):
 
 def _assembled_events(reasoning, content, tool_calls):
     """Project vLLM's (reasoning, content, tool_calls) final message to events."""
-    events = []
-    if reasoning:
-        events.append({"kind": "reasoning", "text": reasoning})
-    if content:
-        events.append({"kind": "text", "text": content})
+    calls = []
     for tc in tool_calls or []:
         fn = _fn(tc)
-        events.append({"kind": "tool_call",
-                       "name": getattr(fn, "name", None) or "",
-                       "arguments": _tool_args_json(getattr(fn, "arguments", None))})
-    return events
+        calls.append({"name": fn.name or "", "arguments": _tool_args_json(fn.arguments)})
+    return batch_final_events({"reasoning_text": reasoning or "", "normal_text": content or "", "calls": calls})
 
 
 def _delta_events(dm):
@@ -228,6 +77,8 @@ def _delta_events(dm):
     out = []
     if dm is None:
         return out
+    if not any(hasattr(dm, field) for field in ("content", "reasoning", "reasoning_content", "tool_calls")):
+        raise AdapterContractError("Published delta API returned an unexpected shape")
     # vLLM 0.27 renamed DeltaMessage.reasoning_content to reasoning.  Keep the
     # compatibility fallback because the capture matrix includes older releases,
     # but prefer the current field so prefilled reasoning is not silently dropped.
@@ -271,10 +122,15 @@ def _request(case):
         "thinking": thinking_enabled,
         "enable_thinking": thinking_enabled,
     }
+    if case.get("family") == "minimax_m3":
+        # MiniMax initializes prefilled reasoning from this template switch, not prompt IDs.
+        chat_template_kwargs["thinking_mode"] = "enabled" if init.get("starting_state") == "Reasoning" else "adaptive"
     tools = openai_tools(case.get("tools"))
+    if not tools and mode != "GuidedJson":
+        tool_choice = "none"
     return ChatCompletionRequest(
         messages=[{"role": "user", "content": "x"}],
-        tools=tools,
+        tools=tools or None,
         tool_choice=tool_choice,
         chat_template_kwargs=chat_template_kwargs or None,
     )
@@ -282,14 +138,26 @@ def _request(case):
 
 def _prompt_token_ids(case, family):
     init = case.get("init") or {}
+    if family == "beam":
+        prefix = "<|start|>assistant"
+        channel = {"Reasoning": "analysis", "Response": "final"}.get(init.get("starting_state"))
+        if channel:
+            prefix += f"<|channel|>{channel}<|message|>"
+        return capture_tokenizer(family).encode(prefix)
     if init.get("starting_state") != "Reasoning":
         return None
-    markers = _PARSER_MARKERS[family]
-    tokenizer = StubTokenizer(family)
+    markers = vllm_tokenizer_markers(family)
+    tokenizer = capture_tokenizer(family)
     if family == "kimi_k3":
         marker = "<|open|>think<|sep|>"
+    elif family == "mistral_4":
+        marker = "[THINK]"
+    elif family in {"muse_glimmer", "muse_spark"}:
+        return tokenizer.encode("<|start|>assistant to=self<|message|>")
     elif family == "gemma4":
         marker = "<|channel>"
+    elif family == "minimax_m3":
+        marker = "<mm:think>"
     else:
         marker = "<think>"
     if marker not in markers:
@@ -332,7 +200,6 @@ def _assembled_from_chunks(chunks):
 
 
 def _capture_cases(cases):
-    mgr = ParserManager()
     results = {}
     for case in cases:
         fam = case["family"]
@@ -340,9 +207,13 @@ def _capture_cases(cases):
             continue
         rn, tn = FAMILY_PARSERS[fam]
         try:
-            cls = mgr.get_parser(tool_parser_name=tn, reasoning_parser_name=rn,
-                                 enable_auto_tools=True, model_name=fam)
-        except (KeyError, TypeError):
+            options = {"is_harmony": True} if fam == "gpt_oss" else {}
+            cls = _PARSER_FACTORY(tool_parser_name=tn, reasoning_parser_name=rn,
+                                 enable_auto_tools=True, model_name=fam, **options)
+        except (KeyError, TypeError) as error:
+            # Published managers can wrap a lazy dependency failure as a
+            # registration error; it still blocks execution of the release.
+            parser_error_detail(error)
             results[case["id"]] = unavailable_result(
                 "vllm_parser_not_registered",
                 f"vLLM {rn} parser is not registered for {fam}",
@@ -356,26 +227,34 @@ def _capture_cases(cases):
                 observation=True,
             )
             continue
-        req = _request(case)
-        parser_kwargs = {
-            "tools": openai_tools(case.get("tools")),
-            "chat_template_kwargs": req.chat_template_kwargs,
-        }
+        if not hasattr(cls, "parse") and (case.get("init") or {}).get("tool_output_mode", "Native") == "GuidedJson":
+            results[case["id"]] = unavailable_result("unsupported_request_mode",
+                "Published manager exposes only native extraction; structured serving uses a separate controller path",
+                observation=True)
+            continue
         per_chunk = []
         try:
-            parser = cls(StubTokenizer(fam), **parser_kwargs)
+            req = _request(case)
+            parser_kwargs = {
+                "tools": openai_tools(case.get("tools")),
+                "chat_template_kwargs": req.chat_template_kwargs,
+            }
+            full_tokenizer = capture_tokenizer(fam)
+            parser = capture_parser(cls, full_tokenizer, **parser_kwargs)
+            full_tokenizer.bind_input(case["input"], marker_at_start=parser.token_engine)
 
             # Streaming is the only vLLM API that accepts prompt token IDs. A
             # prefilled reasoning row therefore gets its assembled projection
             # from the initialized stream rather than from parse(), which has no
             # prompt-state argument.
-            p = cls(StubTokenizer(fam), **parser_kwargs)
+            tokenizer = capture_tokenizer(fam)
+            p = capture_parser(cls, tokenizer, **parser_kwargs)
+            tokenizer.bind_input(case["input"], marker_at_start=p.token_engine)
             if hasattr(p, "initialize_streaming"):
                 p.initialize_streaming()
             chunks = case.get("chunks", [])
             per_chunk = []
             prompt_ids = _prompt_token_ids(case, fam)
-            tokenizer = StubTokenizer(fam)
             previous_text = ""
             for i, ch in enumerate(chunks):
                 current_text = previous_text + ch
@@ -391,23 +270,26 @@ def _capture_cases(cases):
             if case["terminal_step"]:
                 per_chunk.append(_delta_events(p.parse_delta("", [], req, None, finished=True)))
 
-            if (case.get("init") or {}).get("starting_state") == "Reasoning":
+            if (case.get("init") or {}).get("starting_state") == "Reasoning" or (
+                fam == "beam" and (case.get("init") or {}).get("starting_state") == "Response"
+            ):
                 assembled = _assembled_from_chunks(per_chunk)
             else:
                 # Batch: the real final-message fields, projected to an ordered
                 # list. Response-prefilled rows are represented by request kwargs.
-                reasoning, content, tool_calls = parser.parse(case["input"], req, True, None)
+                reasoning, content, tool_calls = parser.parse(case["input"], req, True)
                 assembled = _assembled_events(reasoning, content, tool_calls)
             results[case["id"]] = {"assembled": assembled, "chunks": per_chunk}
         except Exception as exc:  # per-case parser supervisor; retain concrete failure evidence
+            detail = parser_error_detail(exc)
             results[case["id"]] = {
-                "error": f"{type(exc).__name__}: {exc}",
+                "error": detail,
                 "error_traceback": traceback.format_exc(),
                 "partial_chunks": per_chunk,
                 "capture_observation": {
                     "error": {
                         "code": "vllm_parser_error",
-                        "detail": f"{type(exc).__name__}: {exc}",
+                        "detail": detail,
                     }
                 },
             }
@@ -428,6 +310,24 @@ def main():
         return unavailable_result(code, detail, capture=request_binding(case))
 
     for case in job.get("cases", []):
+        if case["family"] == "gpt_oss" and (case.get("init") or {}) != {
+            "starting_state": "None", "tool_output_mode": "Native", "named_tool": None
+        }:
+            results[case["id"]] = unavailable_for(case, "unsupported_request_mode",
+                "The Harmony capture uses the released token pipeline with default prompt and native tool encoding")
+            continue
+        if case["family"] == "hermes" and (case.get("init") or {}).get("starting_state") == "Reasoning":
+            results[case["id"]] = unavailable_for(case, "unsupported_request_mode",
+                "vLLM's Hermes tool parser has no native reasoning initialization")
+            continue
+        if (case.get("init") or {}).get("structural_tag") is not None:
+            results[case["id"]] = unavailable_for(case, "unsupported_request_mode",
+                "Parser-only capture does not execute structural-tag generation constraints")
+            continue
+        if case.get("finish_reason", "stop") not in {"stop", "length"}:
+            results[case["id"]] = unavailable_for(case, "peer_termination_unsupported",
+                "Published parser capture supports serving stop/length termination only")
+            continue
         if case["family"] not in FAMILY_PARSERS:
             results[case["id"]] = unavailable_result(
                 "vllm_parser_not_registered",
@@ -435,6 +335,10 @@ def main():
                 capture=request_binding(case),
                 observation=True,
             )
+            continue
+        if vllm_stream_is_legacy() and (case.get("init") != {"starting_state": "None", "tool_output_mode": "Native", "named_tool": None}
+                                      or case.get("finish_reason", "stop") not in {"stop", "length"}):
+            results[case["id"]] = unavailable_for(case, "unsupported_request_mode", "Published legacy serving composition supports native/default initialization and stop/length termination")
             continue
         chunks = case.get("chunks") or []
         terminal_step = bool(

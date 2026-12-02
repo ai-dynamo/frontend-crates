@@ -6,4 +6,15 @@
 # fails CI. Entries that stop diverging fail as stale and must be removed.
 # Schema: family -> case ID -> check -> note and exact observed output.
 
-{}
+beam: {}
+gpt_oss: {}
+kimi_k3: {}
+muse_glimmer: {}
+gemma4: {}
+deepseek_v41: {}
+glm47: {}
+deepseek_v4: {}
+kimi_k2: {}
+nemotron_v3: {}
+qwen3: {}
+minimax_m3: {}

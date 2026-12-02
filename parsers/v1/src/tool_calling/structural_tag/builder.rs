@@ -3,6 +3,7 @@
 
 //! Public structural tag builder API used by the Dynamo preprocessor.
 
+use dynamo_structural_tag::schema::canonicalize_local_refs;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -13,6 +14,7 @@ use super::format::{
     AnyTextFormat, AnyTokensFormat, Format, SequenceFormat, StructuralTag, TagFormat,
 };
 use super::glm47;
+use super::inkling;
 use super::kimi_k2;
 use super::kimi_k3;
 use super::triggered_tags::{self, TriggeredTagsConfig};
@@ -94,8 +96,20 @@ pub(crate) fn uses_declared_tool_schema(tool: &ToolDefinition, strict_schema: bo
     strict_schema || tool.strict != Some(false)
 }
 
-/// Resolve one tool's argument schema using Dynamo's generic schema policy.
-pub(crate) fn resolve_tool_schema(tool: &ToolDefinition, strict_schema: bool) -> Value {
+/// One tool's argument schema exactly as declared (or `true` when the policy
+/// leaves it unconstrained), for builders that resolve `$ref`s themselves.
+///
+/// Who needs which spelling:
+/// - JSON-forwarding builders hand the schema to the backend verbatim and take
+///   [`resolve_tool_schema`]: `TriggeredTags`, `DsmlToolCalls`, `KimiK2`, `Inkling`.
+/// - Self-resolving builders decode `$ref`s (percent + JSON Pointer) while
+///   validating or inlining and must see the schema as written, taking this
+///   function and canonicalizing only what they forward afterwards: `Glm47`
+///   (`glm_schema` inlines annotation-only refs), `KimiK3` (types XTML
+///   arguments from resolved refs).
+/// - Qwen XML also uses this original spelling for empty-call eligibility;
+///   its actual argument grammar continues to use [`resolve_tool_schema`].
+pub(crate) fn declared_tool_schema(tool: &ToolDefinition, strict_schema: bool) -> Value {
     // xgrammar uses `true` for syntactically valid but schema-unconstrained JSON.
     let default_schema = json!(true);
 
@@ -104,6 +118,18 @@ pub(crate) fn resolve_tool_schema(tool: &ToolDefinition, strict_schema: bool) ->
     } else {
         default_schema
     }
+}
+
+/// Resolve one tool's argument schema using Dynamo's generic schema policy.
+///
+/// A declared schema is handed to the grammar backend with its local `$ref`
+/// targets in the literal spelling the backend resolves
+/// ([`canonicalize_local_refs`]); an escaped target such as
+/// `#/$defs/registry~1Model~0v1%20name` otherwise fails to compile and the
+/// request is rejected (ai-dynamo/dynamo#17661). See [`declared_tool_schema`]
+/// for the builders that must not take this spelling.
+pub(crate) fn resolve_tool_schema(tool: &ToolDefinition, strict_schema: bool) -> Value {
+    canonicalize_local_refs(declared_tool_schema(tool, strict_schema))
 }
 
 /// Builder for model-family-specific tool-call structural tags.
@@ -123,6 +149,9 @@ pub enum StructuralTagBuilder {
     /// K2-Thinking is not supported because its chat template leaves the
     /// opening `<think>` for the model to generate.
     KimiK2,
+
+    /// Inkling's JSON tool envelope with flexible whitespace.
+    Inkling,
 
     /// Kimi K3's native XTML response/tools channel format.
     KimiK3,
@@ -148,6 +177,7 @@ impl StructuralTagBuilder {
             Self::TriggeredTags(config) => triggered_tags::build_triggered_tags(config, ctx)?,
             Self::DsmlToolCalls(config) => dsml::build_dsml_tool_calls(config, ctx)?,
             Self::KimiK2 => kimi_k2::build_kimi_k2(ctx)?,
+            Self::Inkling => inkling::build_inkling(ctx)?,
             Self::KimiK3 => kimi_k3::build_kimi_k3(ctx)?,
             // Built as JSON so the public format types stay unchanged.
             Self::Glm47 => return glm47::build_glm47(ctx),
@@ -221,6 +251,7 @@ impl StructuralTagBuilder {
             Self::TriggeredTags(config) => &config.tool_call_ban_tokens,
             Self::DsmlToolCalls(config) => &config.tool_call_ban_tokens,
             Self::KimiK2 => &[],
+            Self::Inkling => inkling::BAN_TOKENS.as_slice(),
             Self::KimiK3 => &[],
             Self::Glm47 => glm47::BAN_TOKENS.as_slice(),
         }
@@ -233,6 +264,7 @@ impl StructuralTagBuilder {
             // K2.5/K2.6 `kimi_k25` reasoning terminator. Original K2-Thinking
             // generates the opening `<think>` itself and needs a separate path.
             Self::KimiK2 => Some("</think>"),
+            Self::Inkling => Some("<|end_message|>"),
             Self::KimiK3 => Some("<|close|>think<|sep|>"),
             Self::Glm47 => Some("</think>"),
         }

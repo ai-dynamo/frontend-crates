@@ -36,10 +36,16 @@ use aho_corasick::AhoCorasick;
 use moka::sync::Cache;
 use rustc_hash::FxHasher;
 
-use crate::{TokenIdType, traits::Encoder};
+use crate::{
+    TokenIdType,
+    traits::{Encoder, PrefixSplitRules},
+};
 
 /// Hash type for cache keys
 type Blake3Hash = [u8; 32];
+
+/// First byte hashed for a segment key (see [`L1Cache::segment_key`]).
+const SEGMENT_KEY_TAG: u8 = 0xFF;
 
 /// Keys are blake3 digests (already uniformly distributed), so a fast non-DoS-resistant
 /// hasher suffices — no need for the default SipHash.
@@ -158,12 +164,32 @@ fn hash_prefixes<'a>(
 /// is safe only when registered special-token occurrences cannot overlap; construction
 /// screens out other sets with [`first_unsafe_overlap`]. A boundary at the end of the input
 /// is omitted because there is no suffix to encode.
-fn boundaries_with(text: &str, matcher: &AhoCorasick) -> Vec<usize> {
-    let mut boundaries: Vec<usize> = matcher
-        .find_overlapping_iter(text)
-        .map(|m| m.end())
-        .filter(|&end| end < text.len())
-        .collect();
+///
+/// `rules` keep that invariant for tokenizers whose specials are not plain literals:
+/// - an `rstrip` token's boundary moves past the whitespace it consumes, and is skipped if
+///   that whitespace runs into the next special token;
+/// - with a first-word marker, a boundary is kept only before a space, the marker, or the
+///   next special token, so the suffix never gains a marker the full input lacks.
+fn boundaries_with(text: &str, matcher: &AhoCorasick, rules: &PrefixSplitRules) -> Vec<usize> {
+    let mut boundaries = Vec::new();
+    let mut matches = matcher.find_overlapping_iter(text).peekable();
+    while let Some(m) = matches.next() {
+        let next_start = matches.peek().map_or(text.len(), |next| next.start());
+        let mut end = m.end();
+        if rules.rstrip.iter().any(|token| *token == text[m.range()]) {
+            let rest = &text[end..];
+            end += rest.len() - rest.trim_start().len();
+            if end > next_start {
+                continue;
+            }
+        }
+        let suffix_ok = rules
+            .first_word_marker
+            .is_none_or(|marker| end == next_start || text[end..].starts_with([' ', marker]));
+        if end < text.len() && suffix_ok {
+            boundaries.push(end);
+        }
+    }
     boundaries.sort_unstable();
     boundaries.dedup();
     boundaries
@@ -221,7 +247,7 @@ fn find_special_token_boundaries(text: &str, special_tokens: &[&str]) -> Vec<usi
     }
     let matcher = AhoCorasick::new(special_tokens)
         .expect("special tokens form a valid Aho-Corasick automaton");
-    boundaries_with(text, &matcher)
+    boundaries_with(text, &matcher, &PrefixSplitRules::default())
 }
 
 /// Optional per-event observer. `on_hit` runs after each cache hit, `on_miss`
@@ -240,6 +266,8 @@ pub struct L1Cache {
     /// Aho-Corasick automaton over the special tokens, built once at construction (`None`
     /// when there are no special tokens). Lets boundary detection be a single pass.
     matcher: Option<AhoCorasick>,
+    /// Set by [`super::CachedTokenizer`] from its inner tokenizer; empty otherwise.
+    pub(super) split_rules: PrefixSplitRules,
     hits: AtomicU64,
     misses: AtomicU64,
     on_hit: Option<CacheEventFn>,
@@ -276,6 +304,7 @@ impl L1Cache {
             namespace: namespace.to_vec(),
             namespace_hash: *namespace_hasher(namespace).finalize().as_bytes(),
             matcher,
+            split_rules: PrefixSplitRules::default(),
             hits: AtomicU64::new(0),
             misses: AtomicU64::new(0),
             on_hit: None,
@@ -293,7 +322,7 @@ impl L1Cache {
         *hasher.finalize().as_bytes()
     }
 
-    fn insert(&self, hash: Blake3Hash, tokens: Arc<[TokenIdType]>) {
+    pub(super) fn insert(&self, hash: Blake3Hash, tokens: Arc<[TokenIdType]>) {
         self.cache.cache.insert(
             hash,
             CachedPrefix {
@@ -301,6 +330,36 @@ impl L1Cache {
                 tokens,
             },
         );
+    }
+
+    /// Key of one renderer segment's tokens.
+    ///
+    /// Prefix keys hash UTF-8 text, which never contains the byte `0xFF`; starting the
+    /// segment key with it keeps the two key spaces disjoint within a namespace.
+    pub(super) fn segment_key(&self, text: &str, allow_special: bool) -> Blake3Hash {
+        let mut hasher = self.hasher();
+        hasher.update(&[SEGMENT_KEY_TAG, allow_special as u8]);
+        hasher.update(text.as_bytes());
+        *hasher.finalize().as_bytes()
+    }
+
+    pub(super) fn get(&self, key: &Blake3Hash) -> Option<Arc<[TokenIdType]>> {
+        self.cache.cache.get(key).map(|entry| entry.tokens)
+    }
+
+    /// Count one lookup in the hit / miss counters and notify the observers.
+    pub(super) fn record_lookup(&self, hit: bool) {
+        if hit {
+            self.hits.fetch_add(1, Ordering::Relaxed);
+            if let Some(cb) = &self.on_hit {
+                cb();
+            }
+        } else {
+            self.misses.fetch_add(1, Ordering::Relaxed);
+            if let Some(cb) = &self.on_miss {
+                cb();
+            }
+        }
     }
 
     /// Install hit/miss callbacks. Replaces any previously-set observers.
@@ -314,7 +373,7 @@ impl L1Cache {
     /// token. Empty when the cache has no special tokens.
     fn boundaries(&self, text: &str) -> Vec<usize> {
         match &self.matcher {
-            Some(matcher) => boundaries_with(text, matcher),
+            Some(matcher) => boundaries_with(text, matcher, &self.split_rules),
             None => Vec::new(),
         }
     }
@@ -337,13 +396,17 @@ impl L1Cache {
     /// Look up the longest cached prefix, retaining hashes for extension or population.
     /// The returned offsets and digests must be used with this same input.
     pub(super) fn lookup_prefix(&self, input: &str) -> PrefixLookup {
+        let lookup = self.find_prefix(input);
+        self.record_lookup(matches!(lookup, PrefixLookup::Hit(_)));
+        lookup
+    }
+
+    /// [`Self::lookup_prefix`] without counting the lookup, for a caller that counts
+    /// several as one.
+    pub(super) fn find_prefix(&self, input: &str) -> PrefixLookup {
         let boundaries = self.boundaries(input);
 
         if boundaries.is_empty() {
-            self.misses.fetch_add(1, Ordering::Relaxed);
-            if let Some(cb) = &self.on_miss {
-                cb();
-            }
             return PrefixLookup::Miss(Vec::new());
         }
 
@@ -351,10 +414,6 @@ impl L1Cache {
 
         for &(boundary_pos, hash_bytes) in prefix_hashes.iter().rev() {
             if let Some(entry) = self.cache.cache.get(&hash_bytes) {
-                self.hits.fetch_add(1, Ordering::Relaxed);
-                if let Some(cb) = &self.on_hit {
-                    cb();
-                }
                 // Share cached tokens to avoid copying the prefix during lookup.
                 let &(deepest_boundary, deepest_hash) =
                     prefix_hashes.last().expect("prefix hashes is non-empty");
@@ -367,10 +426,6 @@ impl L1Cache {
             }
         }
 
-        self.misses.fetch_add(1, Ordering::Relaxed);
-        if let Some(cb) = &self.on_miss {
-            cb();
-        }
         PrefixLookup::Miss(prefix_hashes)
     }
 

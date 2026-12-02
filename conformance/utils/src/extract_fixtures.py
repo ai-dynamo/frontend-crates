@@ -2,11 +2,11 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 """
-Extract conformance fixtures from the in-repo LFS shard store into the local cache.
+Materialize local latest captures or verified bundled history.
 
-Archived v1 fixtures live at conformance/fixtures/. Unified fixtures live as YAML
-under conformance/fixtures-unified-v2/. The manifest pins both sources. Extraction
-materializes them into one compatibility tree without network access.
+Default extraction uses authored inputs and generic current YAML only. Historical
+extraction uses --include-history, verifies baseline and added evidence, and uses
+retained format readers without network access.
 
 Cache location (fixed, same contract as the old HF downloader):
   ${XDG_CACHE_HOME:-~/.cache}/dynamo/conformance-fixtures/
@@ -32,9 +32,9 @@ import hashlib
 import json
 import os
 import secrets
+import capture_sources
 import shutil
 import sys
-import tarfile
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -63,15 +63,7 @@ MANIFEST_PATH = ROOT / "conformance" / "fixtures-manifest.json"
 FIXTURES_DIR = ROOT / "conformance" / "fixtures"
 HISTORY_DIR = ROOT / "conformance" / "fixtures-unified-v2"
 
-LFS_POINTER_PREFIX = b"version https://git-lfs.github.com/spec/v1"
 
-
-def sha256_file(path):
-    h = hashlib.sha256()
-    with open(path, "rb") as f:
-        for chunk in iter(lambda: f.read(65536), b""):
-            h.update(chunk)
-    return h.hexdigest()
 
 
 def get_cache_root():
@@ -101,15 +93,14 @@ def shard_hash_map(shards):
 
 
 def fixtures_identity(shards, inactive=()):
-    """Hash active shard bytes and canonical inactive dispositions into one identity.
+    """Hash fixture inputs and the current derived release into one identity.
 
     NOT the same thing as `snapshot`/`pin`: `pin` is a human-readable stamp
     that can stay fixed while the shards under it are re-pinned in place
-    (it happened once, to fixtures-batch-on-stream-v1 -- see the comment in
-    `main()`). Naming the cache directory by `pin` alone let two DIFFERENT
+    after a re-pin. Naming the cache directory by `pin` alone let two DIFFERENT
     shard-hash sets collide on one path; whichever extraction ran second
     called `shutil.rmtree()` on the directory a concurrent reader (a test in
-    another git worktree, or `_common.sh`, which has no lock at all) could
+    another git worktree) could
     still be reading through the `toolcalling`/`reasoning`/`unified`
     symlinks -- a real, reproduced `ENOENT` race. Keying the directory name
     by this identity instead means two different shard sets simply never
@@ -119,6 +110,8 @@ def fixtures_identity(shards, inactive=()):
     identity = {"shards": pinned, "inactive_shards": fixture_disposition.canonical_inactive_shards(inactive)}
     # A renamed materialized format must not reuse a snapshot with the old marker.
     identity["unified_history_format"] = unified_history.MATERIALIZED_FORMAT
+    # A release bump needs a new derived view even when fixture bytes are unchanged.
+    identity["dynamo_v2_version"] = dynamo_version.dynamo_v2_label(ROOT)
     return hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()[:16]
 
 
@@ -145,9 +138,9 @@ def resolve_current_generation(cache_root, pin, fid, pinned_shards, inactive=())
     `main()`). A caller that reconstructs the bare `{pin}-{fid}` path
     directly instead of calling this function is blind to every refresh: it
     treats the abandoned original generation as the cache hit forever,
-    silently undoing what `--full-refresh` was run to fix. `main()`'s
-    cache-hit check and `package_fixtures.py`'s `_extracted_snapshot_dir()`
-    both route through this one function for exactly that reason.
+    silently undoing what `--full-refresh` was run to fix. Cache-hit and
+    post-publication selection both use this function so a refresh cannot
+    restore an older generation.
 
     Returns `(path, generation)` for the highest-generation directory whose
     recorded state still matches `pinned_shards` and `inactive`, or `(None, -1)` if none
@@ -290,45 +283,17 @@ def list_cached_snapshots(cache_root):
 
 
 def shard_file(shard):
-    """Resolve a manifest shard entry to its checked-out file, failing actionably.
-
-    A git-lfs pointer file (checkout without `git lfs pull`) is the common
-    failure: the file exists but holds ~130 bytes of pointer text, not the
-    tarball.
-    """
-    if shard.get("format") == "unified-history":
-        path = HISTORY_DIR
-        if not path.is_dir():
-            sys.exit(f"Unified history missing: {path}")
-        actual, size = unified_history.store_digest(path)
-        if actual != shard["sha256"] or size != shard["size"]:
-            sys.exit(
-                f"Unified history differs from the manifest pin: expected "
-                f"{shard['sha256'][:12]}…/{shard['size']} B, got "
-                f"{actual[:12]}…/{size} B\nRun package_fixtures.py to refresh the pin."
-            )
-        return path
-    path = FIXTURES_DIR / shard["path"]
-    if not path.exists():
+    if shard.get("format") != "unified-history":
+        raise ValueError("only Unified history can be materialized")
+    path = HISTORY_DIR
+    if not path.is_dir():
+        sys.exit(f"Unified history missing: {path}")
+    actual, size = unified_history.store_digest(path)
+    if actual != shard["sha256"] or size != shard["size"]:
         sys.exit(
-            f"Shard missing: {path}\n"
-            "The fixture store is part of the git checkout. If this is a fresh\n"
-            "clone, ensure git-lfs is installed and run: git lfs pull"
-        )
-    with open(path, "rb") as f:
-        head = f.read(len(LFS_POINTER_PREFIX))
-    if head == LFS_POINTER_PREFIX:
-        sys.exit(
-            f"{path} is a git-lfs pointer, not the shard itself.\n"
-            "Install git-lfs and fetch the objects: git lfs install && git lfs pull"
-        )
-    actual = sha256_file(path)
-    if actual != shard["sha256"]:
-        sys.exit(
-            f"SHA256 mismatch for {shard['path']}: expected {shard['sha256'][:12]}…, "
-            f"got {actual[:12]}…\n"
-            "The checked-out shard does not match the manifest pin. Re-run\n"
-            "package_fixtures.py (which rewrites both together) or restore the file."
+            f"Unified history differs from the manifest pin: expected "
+            f"{shard['sha256'][:12]}…/{shard['size']} B, got "
+            f"{actual[:12]}…/{size} B\nRun package_fixtures.py to refresh the pin."
         )
     return path
 
@@ -356,36 +321,19 @@ def update_symlinks(cache_root, snap_dir, verbose=False):
             print(f"  [symlink] {link} -> {target}", file=sys.stderr)
 
 
-def extract_tarball(tarball_path, dest_dir, verbose=False):
-    dest_dir.mkdir(parents=True, exist_ok=True)
+
+
+def materialize_shard(shard, source, dest_dir, *, derived_release_versions=None, verbose=False):
+    if shard.get("format") != "unified-history":
+        raise ValueError("only Unified history can be materialized")
     if verbose:
-        print(f"  [extract] {tarball_path.name} -> {dest_dir}", file=sys.stderr)
-    with tarfile.open(str(tarball_path), "r:gz") as tf:
-        # filter="data" (PEP 706) rejects absolute paths, "..", links pointing
-        # outside the destination, and device entries — shard tarballs come
-        # from PR-controlled files, so never trust member paths.
-        tf.extractall(str(dest_dir), filter="data")
-
-
-def materialize_shard(
-    shard,
-    source,
-    dest_dir,
-    *,
-    derived_release_versions=None,
-    verbose=False,
-):
-    if shard.get("format") == "unified-history":
-        if verbose:
-            print(f"  [materialize] {source.name} -> {dest_dir / 'unified'}", file=sys.stderr)
-        unified_history.materialize_store(
-            source,
-            dest_dir / "unified",
-            derived_release_versions=derived_release_versions,
-            current_capture_id=f"dynamo_v2-{dynamo_version.dynamo_v2_label(ROOT)}",
-        )
-    else:
-        extract_tarball(source, dest_dir, verbose=verbose)
+        print(f"  [materialize] {source.name} -> {dest_dir / 'unified'}", file=sys.stderr)
+    unified_history.materialize_store(
+        source,
+        dest_dir / "unified",
+        derived_release_versions=derived_release_versions,
+        current_capture_id=f"dynamo_v2-{dynamo_version.dynamo_v2_label(ROOT)}",
+    )
 
 
 def show_info(manifest, cache_root):
@@ -427,7 +375,45 @@ def show_info(manifest, cache_root):
         print(f"\nNo cached snapshots in {cache_root}")
 
 
-def _extract(args):
+def current_materialization_identity():
+    paths = set((ROOT / "conformance/inputs").rglob("*.yaml"))
+    paths.update((ROOT / capture_sources.STORE / "families").glob("*/inputs_and_golden.yaml"))
+    # Reader changes must invalidate fixtures just as authored changes do.
+    paths.update((ROOT / "conformance/utils/src").glob("*.py"))
+    return [capture_sources.identity(path.relative_to(ROOT).as_posix(),
+                                     capture_sources.read(ROOT, path.relative_to(ROOT).as_posix()))
+            for path in sorted(paths)]
+
+
+def _extract(args, *, current=True):
+    if current and capture_sources.is_current(ROOT):
+        document = capture_sources.current(ROOT)
+        authored = current_materialization_identity()
+        fid = capture_sources.digest(capture_sources.encoded({"current": document, "authored": authored, "format": 2}))
+        cache_root = get_cache_root()
+        destination = cache_root / f"current-{fid}"
+        if args.info or args.dry_run:
+            print(destination)
+            return
+        with cache_publish_lock(cache_root):
+            selected, _generation = resolve_current_generation(cache_root, "current", fid, {})
+            if selected is None or args.full_refresh:
+                temporary = cache_root / f".current-{fid}-{secrets.token_hex(8)}"
+                temporary.mkdir()
+                unified_history.materialize_store(HISTORY_DIR, temporary / "unified")
+                if capture_sources.current(ROOT) != document:
+                    raise ValueError("current captures changed during extraction")
+                if current_materialization_identity() != authored:
+                    raise ValueError("authored inputs or readers changed during extraction")
+                write_state(temporary, "current", [])
+                if selected is not None:
+                    publish_refresh_generation(temporary, cache_root, "current", fid, {})
+                else:
+                    temporary.rename(destination)
+                selected, _generation = resolve_current_generation(cache_root, "current", fid, {})
+            destination = selected
+        print(destination)
+        return
     if not MANIFEST_PATH.exists():
         sys.exit(
             f"Manifest not found: {MANIFEST_PATH}\n"
@@ -481,11 +467,7 @@ def _extract(args):
     # changing, not writes deep inside an already-created subtree, so a
     # genuinely still-running long build (or one with a large gap between
     # its last top-level entry and its last file write) could be swept by a
-    # CONCURRENT process's own sweep step. `extract_tarball`'s unconditional
-    # `mkdir(parents=True, exist_ok=True)` means the victim wouldn't even
-    # notice -- it would silently recreate the directory, keep writing, and
-    # ultimately publish a `.fixtures-state.json` claiming completeness over
-    # data that was actually wiped mid-build. A leftover `.tmp.*` dir is
+    # CONCURRENT process's own sweep step. A leftover `.tmp.*` dir is
     # never referenced by any symlink and can never be mistaken for a valid
     # cache (see `list_cached_snapshots`'s state-file check), so leaving
     # orphans in place is purely a disk-hygiene cost, not a correctness one
@@ -502,13 +484,8 @@ def _extract(args):
     if tmp_dir.exists():
         shutil.rmtree(str(tmp_dir))
     print(f"Extracting {len(shards)} shard(s) into {tmp_dir}", file=sys.stderr)
-    crates = manifest.get("crates", {})
-    dynamo_v2_version = crates.get("dynamo-parsers-v2") if isinstance(crates, dict) else None
-    derived_release_versions = (
-        {"dynamo_v2": dynamo_v2_version}
-        if isinstance(dynamo_v2_version, str)
-        else None
-    )
+    # Automatic releases can advance Cargo.toml without repackaging the fixtures.
+    derived_release_versions = {"dynamo_v2": dynamo_version.dynamo_v2_label(ROOT)}
     for s in shards:
         materialize_shard(
             s,
@@ -538,17 +515,39 @@ def extract_snapshot(args):
         _extract(args)
 
 
+def extract_history(args, source):
+    global MANIFEST_PATH, FIXTURES_DIR, HISTORY_DIR
+    source = Path(source).resolve()
+    with capture_sources.history_view(ROOT, source) as source:
+        original = MANIFEST_PATH, FIXTURES_DIR, HISTORY_DIR
+        try:
+            MANIFEST_PATH = source / "conformance/fixtures-manifest.json"
+            FIXTURES_DIR = source / "conformance/fixtures"
+            HISTORY_DIR = source / capture_sources.STORE
+            _extract(args, current=False)
+        finally:
+            MANIFEST_PATH, FIXTURES_DIR, HISTORY_DIR = original
+
+
 def main():
     ap = argparse.ArgumentParser(
-        description="Extract conformance fixtures from the in-repo LFS shard store"
+        description="Materialize Unified conformance YAML"
     )
     ap.add_argument("--full-refresh", action="store_true", help="Ignore existing cache, re-extract all")
     ap.add_argument("--dry-run", action="store_true", help="Show plan without extracting")
     ap.add_argument("--info", action="store_true", help="Show manifest info and cache state, then exit")
+    ap.add_argument("--include-history", action="store_true")
+    ap.add_argument("--history-source", type=Path)
     ap.add_argument("-v", "--verbose", action="store_true", help="Print per-shard details")
     args = ap.parse_args()
 
-    extract_snapshot(args)
+    if args.history_source is not None and not args.include_history:
+        ap.error("--history-source requires --include-history")
+    if args.include_history:
+        args.history_source = args.history_source or capture_sources.default_history(ROOT)
+        extract_history(args, args.history_source)
+    else:
+        extract_snapshot(args)
 
 
 if __name__ == "__main__":

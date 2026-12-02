@@ -27,10 +27,11 @@
 //! Decoding runs in NVIDIA's driver when it can: `libcuda.so.1` and
 //! `libnvcuvid.so.1` are loaded at runtime (see `nvdec`) and GPU 0 is used.
 //! When NVDEC cannot decode a VP8 or VP9 stream (no driver, a GPU without the
-//! codec, or VP8, which NVDEC is not used for), it is decoded on the calling
-//! thread by libvpx, also loaded at runtime (see `vpx`). Nothing is linked at
-//! build time and no decoder ships in this crate. Without a decoder for the
-//! stream, decoding returns [`MmError::Unsupported`].
+//! codec, or VP8, which NVDEC is not used for), it is decoded by libvpx, also
+//! loaded at runtime (see `vpx`): on the calling thread, or with the crate's
+//! pool armed (`execution::init_pool`), one key-frame segment per pool thread.
+//! Nothing is linked at build time and no decoder ships in this crate. Without
+//! a decoder for the stream, decoding returns [`MmError::Unsupported`].
 //!
 //! 64-bit Linux only: the driver and libvpx structures are transcribed for
 //! the 64-bit (LP64) layout, and their layout checks fail the build on 32-bit
@@ -56,18 +57,23 @@
 //! decoded). Only the sampled frames are copied off the GPU and converted.
 //!
 //! Memory: MP4 is read through the [`ByteSource`] as it is decoded, one packet
-//! at a time, so only its index (sample tables) is held. WebM and Matroska
-//! packets are read into memory while the file is demuxed, so those hold the
-//! whole video next to the source. A VP8 or VP9 clip is also read once in full
-//! before decoding, to find which packets display a frame and what colour VP9
-//! declares.
+//! at a time, so only its index (sample tables) is held; a libvpx decode on
+//! an armed pool reads the packets of the segments in flight ahead, as many
+//! segments as fit the room `max_output_bytes` leaves. When fewer than two
+//! segments fit, it decodes one packet at a time. WebM
+//! and Matroska packets are read into memory while the file is demuxed, so
+//! those hold the whole video next to the source. A VP8 or VP9 clip is also
+//! read once in full before decoding, to find which packets display a frame
+//! and what colour VP9 declares.
 
 // Decoding is Linux-only; elsewhere the decode path is compiled out.
 #![cfg_attr(not(target_os = "linux"), allow(dead_code))]
 
+use crate::execution;
 use crate::frames::{VideoFrames, VideoTiming};
 use crate::image::resize::{Resample, resize_rgb};
 use crate::{MmError, Result};
+use std::sync::mpsc;
 
 mod matroska;
 mod mp4;
@@ -123,6 +129,15 @@ pub struct VideoInfo {
     pub duration: f64,
     /// Frames per second, from the frame count and duration.
     pub fps: f64,
+    /// torchcodec's `average_fps`: packets over the span from the earliest
+    /// packet time to the latest packet end, in the container's time units.
+    /// MP4 reports [`Self::fps`], which differs from torchcodec for variable
+    /// frame rates, edit-list delays, and B-frames under 1000 ticks per second.
+    /// For Matroska, FFmpeg's duration for a block with none (when the track
+    /// has no DefaultDuration), lacing, `FrameRate` and `TrackTimestampScale`
+    /// are not reproduced, and packets that span no time give [`Self::fps`],
+    /// not the header rate.
+    pub average_fps: f64,
     /// Frames in the first video track the container marks for display.
     pub frame_count: u64,
 }
@@ -144,7 +159,12 @@ pub struct VideoDecodeLimits {
     /// and the demuxer's index tables (read from at most 1 MiB of the file)
     /// come on top.
     /// MP4 is not bound by it (it keeps its sample tables and reads packets
-    /// as they are decoded); `probe` applies the default.
+    /// as they are decoded); `probe` applies the default. Its peak memory
+    /// grows with the sample count, not the file size: measured at about 70
+    /// bytes per sample while probing and 85 during a CPU decode (NVDEC not
+    /// measured), so a file of one-byte samples takes about 70 times its
+    /// size; at the cap of 2^23 samples, about 590 MB to probe and 710 MB to
+    /// decode on the CPU. This is outside `max_output_bytes`.
     pub max_input_bytes: usize,
 }
 
@@ -250,6 +270,8 @@ struct Track<'a> {
     packets: Vec<Packet>,
     /// What a VP9 track's keyframes declare, found while demuxing.
     vp9_colour: Vp9Colour,
+    /// [`VideoInfo::average_fps`], when the container's packet times give it.
+    average_fps: Option<f64>,
     source: &'a dyn ByteSource,
 }
 
@@ -270,13 +292,15 @@ impl Track<'_> {
 
     fn info(&self) -> VideoInfo {
         let frame_count = self.packets.iter().filter(|p| p.shown).count() as u64;
+        let fps = frame_count as f64 / self.duration;
         VideoInfo {
             codec: self.codec,
             width: self.width,
             height: self.height,
             start_time: self.start_time,
             duration: self.duration,
-            fps: frame_count as f64 / self.duration,
+            fps,
+            average_fps: self.average_fps.unwrap_or(fps),
             frame_count,
         }
     }
@@ -330,8 +354,19 @@ impl<'a> Video<'a> {
         fit: Option<&dyn Fit>,
         limits: &VideoDecodeLimits,
     ) -> Result<VideoFrames> {
+        self.decode_with(indices, fit, limits, RgbConversion::Float)
+    }
+
+    /// [`Self::decode`] with the YUV to RGB `conversion`.
+    pub fn decode_with(
+        &self,
+        indices: &[u64],
+        fit: Option<&dyn Fit>,
+        limits: &VideoDecodeLimits,
+        conversion: RgbConversion,
+    ) -> Result<VideoFrames> {
         check_indices(indices)?;
-        decode_indices(&self.track, indices, fit, limits, decode_track)
+        decode_indices(&self.track, indices, fit, limits, conversion, decode_track)
     }
 
     /// [`decode_sampled`] of this video.
@@ -343,6 +378,20 @@ impl<'a> Video<'a> {
         check_count(num_frames)?;
         decode_count(&self.track, num_frames, limits, decode_track)
     }
+}
+
+/// How decoded YUV becomes RGB.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum RgbConversion {
+    /// The BT.601 / BT.709 equations in f32, chroma by nearest neighbour.
+    Float,
+    /// FFmpeg 6.1 swscale's x86 SIMD converter (`yuv420_rgb24_ssse3`), as
+    /// torchcodec 0.17's CPU decoder returns frames on x86-64 for widths that
+    /// are multiples of 32: 16-bit fixed point, chroma by nearest neighbour.
+    /// Swscale converts frames of odd height with its generic scaler instead,
+    /// which is not reproduced: those are refused.
+    Swscale,
 }
 
 /// Decode `bytes` and keep the shown frames at `indices` (counted from 0 in
@@ -412,12 +461,23 @@ type Backend = fn(&Track<'_>, &mut Sampler<'_>) -> Result<()>;
 /// [`MmError::Unsupported`] moves to the CPU.
 #[cfg(target_os = "linux")]
 fn decode_track(track: &Track<'_>, sampler: &mut Sampler<'_>) -> Result<()> {
-    match nvdec::decode(track, sampler) {
+    gpu_then_cpu(track, sampler, nvdec::decode, vpx::decode)
+}
+
+/// `gpu`, and `cpu` for VP8 and VP9 only when `gpu` returns `Unsupported`.
+#[cfg(target_os = "linux")]
+fn gpu_then_cpu(
+    track: &Track<'_>,
+    sampler: &mut Sampler<'_>,
+    gpu: Backend,
+    cpu: Backend,
+) -> Result<()> {
+    match gpu(track, sampler) {
         Err(MmError::Unsupported { message, .. })
             if matches!(track.codec, VideoCodec::Vp8 | VideoCodec::Vp9) =>
         {
             sampler.restart();
-            vpx::decode(track, sampler).map_err(|e| match e {
+            cpu(track, sampler).map_err(|e| match e {
                 MmError::Unsupported { message: cpu, .. } => {
                     MmError::unsupported(format!("{message}; {cpu}"))
                 }
@@ -469,7 +529,7 @@ fn decode_count(
     backend: Backend,
 ) -> Result<VideoFrames> {
     let targets = sample_indices(track.info().frame_count, num_frames)?;
-    decode_demuxed(track, &targets, None, limits, backend)
+    decode_demuxed(track, &targets, None, limits, RgbConversion::Float, backend)
 }
 
 fn decode_frames_with(
@@ -482,7 +542,7 @@ fn decode_frames_with(
     // Checked before the container is read: a bad list is a cheap error.
     check_indices(indices)?;
     let track = demux_with(source, limits.max_input_bytes)?;
-    decode_indices(&track, indices, fit, limits, backend)
+    decode_indices(&track, indices, fit, limits, RgbConversion::Float, backend)
 }
 
 /// What a list of frame indices must satisfy before any video is known.
@@ -512,6 +572,7 @@ fn decode_indices(
     indices: &[u64],
     fit: Option<&dyn Fit>,
     limits: &VideoDecodeLimits,
+    conversion: RgbConversion,
     backend: Backend,
 ) -> Result<VideoFrames> {
     let frame_count = track.info().frame_count;
@@ -522,7 +583,7 @@ fn decode_indices(
             "frame index {last} is past the last frame of a video with {frame_count}"
         )));
     }
-    decode_demuxed(track, indices, fit, limits, backend)
+    decode_demuxed(track, indices, fit, limits, conversion, backend)
 }
 
 /// Decode `track` and keep the shown frames at `targets`, resized if asked.
@@ -531,12 +592,19 @@ fn decode_demuxed(
     targets: &[u64],
     fit: Option<&dyn Fit>,
     limits: &VideoDecodeLimits,
+    conversion: RgbConversion,
     backend: Backend,
 ) -> Result<VideoFrames> {
     // Refused once here rather than by each decoder in turn.
     track.vp9_colour.get()?;
     let info = track.info();
     check_size(info.width, info.height, limits)?;
+    if conversion == RgbConversion::Swscale && info.height % 2 == 1 {
+        return Err(MmError::unsupported(format!(
+            "swscale converts {}x{} frames (odd height) with its generic scaler, which is not reproduced",
+            info.width, info.height
+        )));
+    }
     // The size of every returned frame, asked of `fit` once the source size
     // is known and checked like the source.
     let resize = match fit {
@@ -572,6 +640,9 @@ fn decode_demuxed(
         .filter(|n| *n <= limits.max_output_bytes)
         .ok_or_else(too_big)?;
 
+    let room =
+        limits.max_output_bytes - out_width as usize * out_height as usize * 3 * targets.len();
+
     let mut sampler = Sampler {
         targets,
         next: 0,
@@ -579,12 +650,20 @@ fn decode_demuxed(
         height: info.height,
         limits: *limits,
         resize,
+        conversion,
         // Grow frame by frame: nothing large is reserved before decoding.
         rgb: Vec::new(),
         full: Vec::new(),
         timestamps: Vec::with_capacity(targets.len()),
+        room,
+        batch: pool_batch(execution::threads(), room, info.width, info.height),
+        sent: Vec::new(),
+        appended: 0,
+        in_flight: 0,
+        results: std::sync::mpsc::channel(),
     };
     backend(track, &mut sampler)?;
+    sampler.flush();
     if let Some(missing) = sampler.targets.get(sampler.next) {
         return Err(MmError::invalid_input(format!(
             "frame {missing} of the {} the video declares did not decode",
@@ -653,11 +732,28 @@ struct Sampler<'t> {
     limits: VideoDecodeLimits,
     /// The size every kept frame is resized to, if any.
     resize: Option<FrameResize>,
+    conversion: RgbConversion,
     rgb: Vec<u8>,
     /// One frame at the source size, when frames are resized.
     full: Vec<u8>,
     timestamps: Vec<f64>,
+    /// Bytes the output limit leaves for frames held between decode and
+    /// `rgb`.
+    room: usize,
+    /// Kept frames converted on the CPU pool at a time, while decoding goes
+    /// on; 1 converts each frame on the caller as it arrives. It is 1 on a
+    /// pool thread, so a caller never waits on the pool from inside it.
+    batch: usize,
+    /// Each kept frame sent to the pool: its repeat count, and its RGB once back.
+    sent: Vec<(usize, Option<Vec<u8>>)>,
+    /// The frames of `sent` already in `rgb`.
+    appended: usize,
+    in_flight: usize,
+    results: (mpsc::Sender<Converted>, mpsc::Receiver<Converted>),
 }
+
+/// A frame converted on the pool: its index in `Sampler::sent` and its RGB.
+type Converted = (usize, std::thread::Result<Vec<u8>>);
 
 impl Sampler<'_> {
     fn done(&self) -> bool {
@@ -666,9 +762,12 @@ impl Sampler<'_> {
 
     /// Forget every frame, for a decode that starts over.
     fn restart(&mut self) {
+        self.flush();
         self.next = 0;
         self.rgb.clear();
         self.timestamps.clear();
+        self.sent.clear();
+        self.appended = 0;
     }
 
     /// Whether shown frame `index` is the next sampled one.
@@ -688,33 +787,188 @@ impl Sampler<'_> {
         if !self.wants(index) {
             return Ok(());
         }
-        let start = self.rgb.len();
-        match self.resize {
-            None => picture.to_rgb(&mut self.rgb),
-            Some(r) => {
-                self.full.clear();
-                picture.to_rgb(&mut self.full);
-                let resized = resize_rgb(
-                    &self.full,
-                    self.height as usize,
-                    self.width as usize,
-                    r.height as usize,
-                    r.width as usize,
-                    r.filter,
-                );
-                self.rgb.extend_from_slice(&resized);
+        let copies = self.take(pts, index);
+        if self.batch == 1 {
+            let start = self.rgb.len();
+            convert_frame(
+                picture,
+                self.resize,
+                self.conversion,
+                &mut self.full,
+                &mut self.rgb,
+            );
+            let end = self.rgb.len();
+            for _ in 1..copies {
+                self.rgb.extend_from_within(start..end);
             }
-        }
-        let end = self.rgb.len();
-        self.timestamps.push(pts);
-        self.next += 1;
-        while self.targets.get(self.next) == Some(&index) {
-            self.rgb.extend_from_within(start..end);
-            self.timestamps.push(pts);
-            self.next += 1;
+        } else {
+            let slot = self.sent.len();
+            self.sent.push((copies, None));
+            let (picture, resize, conversion) =
+                (QueuedPicture::new(picture), self.resize, self.conversion);
+            let done = self.results.0.clone();
+            execution::spawn(move || {
+                let rgb = std::panic::catch_unwind(move || {
+                    let mut rgb = Vec::new();
+                    convert_frame(
+                        &picture.view(),
+                        resize,
+                        conversion,
+                        &mut Vec::new(),
+                        &mut rgb,
+                    );
+                    rgb
+                });
+                let _ = done.send((slot, rgb));
+            });
+            self.in_flight += 1;
+            if self.in_flight == self.batch {
+                self.receive();
+            }
         }
         Ok(())
     }
+
+    /// Take shown frame `index`, already converted to `rgb`, if it is the
+    /// next sampled one.
+    fn push_rgb(&mut self, rgb: &[u8], pts: f64, index: u64) {
+        for _ in 0..self.take(pts, index) {
+            self.rgb.extend_from_slice(rgb);
+        }
+    }
+
+    /// The times shown frame `index` is sampled from here on, with their
+    /// timestamps recorded: 0 when it is not the next sampled one.
+    fn take(&mut self, pts: f64, index: u64) -> usize {
+        let mut copies = 0;
+        while self.targets.get(self.next) == Some(&index) {
+            self.timestamps.push(pts);
+            self.next += 1;
+            copies += 1;
+        }
+        copies
+    }
+
+    fn flush(&mut self) {
+        while self.in_flight > 0 {
+            self.receive();
+        }
+    }
+
+    /// Wait for one converted frame, then append the frames now back in order.
+    fn receive(&mut self) {
+        let Ok((slot, rgb)) = self.results.1.recv() else {
+            unreachable!("the sampler holds a sender");
+        };
+        self.in_flight -= 1;
+        self.sent[slot].1 = Some(rgb.unwrap_or_else(|panic| std::panic::resume_unwind(panic)));
+        while let Some((copies, Some(rgb))) = self.sent.get_mut(self.appended) {
+            for _ in 0..*copies {
+                self.rgb.extend_from_slice(rgb);
+            }
+            *rgb = Vec::new();
+            self.appended += 1;
+        }
+    }
+}
+
+/// Append `picture` as RGB, resized if asked; `full` holds the source-size
+/// frame meanwhile.
+fn convert_frame(
+    picture: &Nv12<'_>,
+    resize: Option<FrameResize>,
+    conversion: RgbConversion,
+    full: &mut Vec<u8>,
+    out: &mut Vec<u8>,
+) {
+    match resize {
+        None => picture.to_rgb(out, conversion),
+        Some(r) => {
+            full.clear();
+            picture.to_rgb(full, conversion);
+            out.extend_from_slice(&resize_rgb(
+                full,
+                picture.height as usize,
+                picture.width as usize,
+                r.height as usize,
+                r.width as usize,
+                r.filter,
+            ));
+        }
+    }
+}
+
+/// A kept [`Nv12`] picture copied out of the decoder, for a later conversion.
+struct QueuedPicture {
+    width: u32,
+    height: u32,
+    y: Vec<u8>,
+    uv: Vec<u8>,
+    y_stride: usize,
+    uv_stride: usize,
+    matrix: Matrix,
+    full_range: bool,
+}
+
+impl QueuedPicture {
+    /// The length and count of the luma rows, then of the chroma rows, that
+    /// `new` keeps of a `width` x `height` picture: the visible rows, without
+    /// the decoder's row padding.
+    fn rows(width: u32, height: u32) -> [(usize, usize); 2] {
+        let (width, height) = (width as usize, height as usize);
+        [
+            (width, height),
+            (width.next_multiple_of(2), height.div_ceil(2)),
+        ]
+    }
+
+    fn new(picture: &Nv12<'_>) -> Self {
+        let [luma, chroma] = Self::rows(picture.width, picture.height);
+        let keep = |plane: &[u8], stride: usize, (len, count): (usize, usize)| {
+            let mut out = Vec::with_capacity(len * count);
+            for row in 0..count {
+                out.extend_from_slice(&plane[row * stride..][..len]);
+            }
+            out
+        };
+        Self {
+            width: picture.width,
+            height: picture.height,
+            y: keep(picture.y, picture.y_stride, luma),
+            uv: keep(picture.uv, picture.uv_stride, chroma),
+            y_stride: luma.0,
+            uv_stride: chroma.0,
+            matrix: picture.matrix,
+            full_range: picture.full_range,
+        }
+    }
+
+    fn view(&self) -> Nv12<'_> {
+        Nv12 {
+            width: self.width,
+            height: self.height,
+            y: &self.y,
+            uv: &self.uv,
+            y_stride: self.y_stride,
+            uv_stride: self.uv_stride,
+            matrix: self.matrix,
+            full_range: self.full_range,
+        }
+    }
+}
+
+/// Kept frames converted on the pool at a time: at most one per thread, as
+/// many as `room` holds with each frame's queued picture and source-size RGB,
+/// and at least 1, which converts on the caller.
+fn pool_batch(threads: usize, room: usize, width: u32, height: u32) -> usize {
+    let queued = QueuedPicture::rows(width, height)
+        .iter()
+        .map(|&(len, count)| len * count)
+        .fold(
+            (width as usize * height as usize).saturating_mul(3),
+            usize::saturating_add,
+        );
+    threads.min(room / queued).max(1)
 }
 
 // ---------------------------------------------------------------------------
@@ -824,6 +1078,7 @@ fn demux_mp4(source: &dyn ByteSource) -> Result<Track<'_>> {
         inband_parameter_sets: video.inband_parameter_sets,
         packets,
         vp9_colour,
+        average_fps: None,
         source,
     })
 }
@@ -854,7 +1109,7 @@ fn demux_matroska(source: &dyn ByteSource, max_input_bytes: usize) -> Result<Tra
     }
     // What the demuxer would loop on, panic on or index without bound, while
     // opening the file or reading its frames.
-    matroska::check(source)?;
+    let durations = matroska::check(source)?;
     let mut file = MatroskaFile::open(reader).map_err(invalid)?;
     let entry = file
         .tracks()
@@ -884,7 +1139,8 @@ fn demux_matroska(source: &dyn ByteSource, max_input_bytes: usize) -> Result<Tra
     let config = entry.codec_private().map(<[u8]>::to_vec);
     // Timestamps and block durations are in units of `timestamp_scale`
     // nanoseconds; DefaultDuration is in nanoseconds.
-    let scale = file.info().timestamp_scale().get() as f64 / 1e9;
+    let timestamp_scale = file.info().timestamp_scale().get();
+    let scale = timestamp_scale as f64 / 1e9;
     let default_duration = entry.default_duration().map(|ns| ns.get() as f64 / 1e9);
     let declared = file.info().duration().map(|d| d * scale);
 
@@ -899,11 +1155,29 @@ fn demux_matroska(source: &dyn ByteSource, max_input_bytes: usize) -> Result<Tra
     // either (kept explicit here, with the packet count under the MP4 sample
     // cap); the file itself is under `max_input_bytes`, checked above.
     let mut held: u64 = 0;
+    // FFmpeg's matroskadec: a block without a nonzero duration lasts
+    // DefaultDuration, truncated to whole timestamp units.
+    let default_units = entry
+        .default_duration()
+        .map_or(0, |ns| ns.get() / timestamp_scale);
+    let (mut first_ts, mut end_ts) = (u64::MAX, 0);
     let mut frame = Frame::default();
+    let mut frames = 0;
     while file.next_frame(&mut frame).map_err(invalid)? {
+        // Taken, as the demuxer refuses a BlockDuration while the frame holds
+        // one. It drops one that comes before its Block: the walk has those.
+        let demuxed = frame.duration.take();
+        let key = (frame.track, frame.timestamp, frames);
+        frames += 1;
         if frame.track != number {
             continue;
         }
+        let duration = demuxed.or_else(|| durations.get(&key).copied());
+        let end = frame
+            .timestamp
+            .saturating_add(duration.filter(|&d| d != 0).unwrap_or(default_units));
+        first_ts = first_ts.min(frame.timestamp);
+        end_ts = end_ts.max(end);
         held += frame.data.len() as u64;
         if packets.len() >= MAX_PACKETS || held > source.len() {
             return Err(MmError::invalid_input(
@@ -921,8 +1195,7 @@ fn demux_matroska(source: &dyn ByteSource, max_input_bytes: usize) -> Result<Tra
             frame.is_keyframe == Some(true),
         );
         if packet.shown {
-            let end = frame
-                .duration
+            let end = duration
                 .map(|d| pts + d as f64 * scale)
                 .or_else(|| default_duration.map(|d| pts + d));
             if let Some(end) = end {
@@ -954,6 +1227,7 @@ fn demux_matroska(source: &dyn ByteSource, max_input_bytes: usize) -> Result<Tra
         last,
         shown.len(),
     );
+    let average_fps = packet_rate(packets.len(), first_ts, end_ts, timestamp_scale);
     Ok(Track {
         codec,
         width,
@@ -964,8 +1238,24 @@ fn demux_matroska(source: &dyn ByteSource, max_input_bytes: usize) -> Result<Tra
         inband_parameter_sets: matches!(codec, VideoCodec::H264 | VideoCodec::Hevc),
         packets,
         vp9_colour,
+        average_fps,
         source,
     })
+}
+
+/// torchcodec's `average_fps` after its scan: `count` packets over
+/// `[first, end)` in units of `timestamp_scale` ns, each in f64 seconds.
+fn packet_rate(count: usize, first: u64, end: u64, timestamp_scale: u64) -> Option<f64> {
+    // torchcodec's `units * num / den` in FFmpeg's time base, `timestamp_scale`
+    // / 1e9 in lowest terms: exact where `units * timestamp_scale` is not.
+    let (mut gcd, mut rest) = (timestamp_scale, 1_000_000_000);
+    while rest != 0 {
+        (gcd, rest) = (rest, gcd % rest);
+    }
+    let (num, den) = (timestamp_scale / gcd, 1_000_000_000 / gcd);
+    let seconds = |units: u64| units as f64 * num as f64 / den as f64;
+    let span = seconds(end) - seconds(first);
+    (span > 0.0).then(|| count as f64 / span)
 }
 
 /// A Matroska clip's duration from the segment duration or the latest frame
@@ -1010,34 +1300,75 @@ struct Nv12<'a> {
 impl Nv12<'_> {
     /// Append `height * width * 3` RGB bytes. Chroma is sampled by nearest
     /// neighbour (each 2x2 block shares one chroma sample).
-    fn to_rgb(&self, out: &mut Vec<u8>) {
-        // (Kr, Kb) per ITU-R BT.601 / BT.709.
-        let (kr, kb) = match self.matrix {
-            Matrix::Bt601 => (0.299_f32, 0.114_f32),
-            Matrix::Bt709 => (0.2126_f32, 0.0722_f32),
-        };
-        let kg = 1.0 - kr - kb;
-        let (y_scale, y_off, c_scale) = if self.full_range {
-            (1.0_f32, 0.0_f32, 1.0_f32)
-        } else {
-            (255.0 / 219.0, 16.0, 255.0 / 224.0)
-        };
-        let clamp = |v: f32| v.round().clamp(0.0, 255.0) as u8;
-        out.reserve(self.width as usize * self.height as usize * 3);
-        for row in 0..self.height as usize {
-            let y_row = &self.y[row * self.y_stride..];
-            let uv_row = &self.uv[(row / 2) * self.uv_stride..];
-            for (col, &luma) in y_row[..self.width as usize].iter().enumerate() {
-                let c = (col / 2) * 2;
-                let y = (f32::from(luma) - y_off) * y_scale;
-                let u = (f32::from(uv_row[c]) - 128.0) * c_scale;
-                let v = (f32::from(uv_row[c + 1]) - 128.0) * c_scale;
-                let r = y + 2.0 * (1.0 - kr) * v;
-                let b = y + 2.0 * (1.0 - kb) * u;
-                let g = y - (2.0 * kb * (1.0 - kb) * u + 2.0 * kr * (1.0 - kr) * v) / kg;
-                out.extend_from_slice(&[clamp(r), clamp(g), clamp(b)]);
+    fn to_rgb(&self, out: &mut Vec<u8>, conversion: RgbConversion) {
+        match conversion {
+            RgbConversion::Float => self.convert(out, float_pixel(self.matrix, self.full_range)),
+            RgbConversion::Swscale => {
+                self.convert(out, swscale_pixel(self.matrix, self.full_range))
             }
         }
+    }
+
+    fn convert(&self, out: &mut Vec<u8>, pixel: impl Fn(u8, u8, u8) -> [u8; 3] + Sync) {
+        let width = self.width as usize;
+        let start = out.len();
+        out.resize(start + width * self.height as usize * 3, 0);
+        execution::for_chunks_mut(&mut out[start..], width * 3, |row, rgb| {
+            let y_row = &self.y[row * self.y_stride..][..width];
+            let uv_row = &self.uv[(row / 2) * self.uv_stride..];
+            for (col, (&luma, px)) in y_row.iter().zip(rgb.chunks_exact_mut(3)).enumerate() {
+                let c = (col / 2) * 2;
+                px.copy_from_slice(&pixel(luma, uv_row[c], uv_row[c + 1]));
+            }
+        });
+    }
+}
+
+fn float_pixel(matrix: Matrix, full_range: bool) -> impl Fn(u8, u8, u8) -> [u8; 3] + Sync {
+    // (Kr, Kb) per ITU-R BT.601 / BT.709.
+    let (kr, kb) = match matrix {
+        Matrix::Bt601 => (0.299_f32, 0.114_f32),
+        Matrix::Bt709 => (0.2126_f32, 0.0722_f32),
+    };
+    let kg = 1.0 - kr - kb;
+    let (y_scale, y_off, c_scale) = if full_range {
+        (1.0_f32, 0.0_f32, 1.0_f32)
+    } else {
+        (255.0 / 219.0, 16.0, 255.0 / 224.0)
+    };
+    let clamp = |v: f32| v.round().clamp(0.0, 255.0) as u8;
+    move |luma, cb, cr| {
+        let y = (f32::from(luma) - y_off) * y_scale;
+        let u = (f32::from(cb) - 128.0) * c_scale;
+        let v = (f32::from(cr) - 128.0) * c_scale;
+        let r = y + 2.0 * (1.0 - kr) * v;
+        let b = y + 2.0 * (1.0 - kb) * u;
+        let g = y - (2.0 * kb * (1.0 - kb) * u + 2.0 * kr * (1.0 - kr) * v) / kg;
+        [clamp(r), clamp(g), clamp(b)]
+    }
+}
+
+/// `yuv420_rgb24_ssse3` (FFmpeg 6.1 `libswscale/x86/yuv_2_rgb.asm`): each
+/// product keeps its high 16 bits (`pmulhw`) before the sums.
+fn swscale_pixel(matrix: Matrix, full_range: bool) -> impl Fn(u8, u8, u8) -> [u8; 3] + Sync {
+    // FFmpeg 6.1 `ff_yuv2rgb_c_init_tables` at default brightness, contrast
+    // and saturation, read from its tables.
+    let [yc, yo, vr, ub, vg, ug] = match (matrix, full_range) {
+        (Matrix::Bt601, false) => [9539, 128, 13075, 16525, -6660, -3209],
+        (Matrix::Bt709, false) => [9539, 128, 14686, 17305, -4366, -1747],
+        (Matrix::Bt601, true) => [8192, 0, 11485, 14516, -5850, -2819],
+        (Matrix::Bt709, true) => [8192, 0, 12901, 15201, -3835, -1534],
+    };
+    let clamp = |v: i32| v.clamp(0, 255) as u8;
+    move |luma, cb, cr| {
+        let y = ((8 * i32::from(luma) - yo) * yc) >> 16;
+        let u = 8 * i32::from(cb) - 1024;
+        let v = 8 * i32::from(cr) - 1024;
+        [
+            clamp(y + ((v * vr) >> 16)),
+            clamp(y + ((u * ug) >> 16) + ((v * vg) >> 16)),
+            clamp(y + ((u * ub) >> 16)),
+        ]
     }
 }
 
@@ -1618,6 +1949,24 @@ mod tests {
         assert!((info.fps - 10.0).abs() < 0.5, "{}", info.fps);
     }
 
+    /// Ten frames from 0 s to the latest frame end (see generate.py).
+    #[test]
+    fn matroska_block_durations_count_in_either_order() {
+        let cases = [
+            ("vp9_duration_after.webm", 1.4),
+            ("vp9_duration_switch.webm", 1.4),
+            ("vp9_duration_same_time.webm", 1.3),
+        ];
+        for (name, end) in cases {
+            let info = probe(&fixture(name)).unwrap();
+            assert_eq!(
+                (info.average_fps, info.duration),
+                (10.0 / end, end),
+                "{name}"
+            );
+        }
+    }
+
     #[test]
     fn a_truncated_file_is_an_error_not_a_short_result() {
         // Losing media data fails in the container, before any decoder runs.
@@ -1735,7 +2084,7 @@ mod tests {
             matrix,
             full_range,
         }
-        .to_rgb(&mut out);
+        .to_rgb(&mut out, RgbConversion::Float);
         out
     }
 
@@ -1761,6 +2110,18 @@ mod tests {
         );
     }
 
+    /// torchcodec's `average_fps` in 1 ms units: a WebM clip of 30 frames at
+    /// 24 fps that ends at 1208 + 41 ms, and one 41 ms frame past 2^53 ns,
+    /// where only the 1/1000 s time base keeps the seconds exact.
+    #[test]
+    fn packet_rate_matches_torchcodec() {
+        let ms = |count, first, end| packet_rate(count, first, end, 1_000_000);
+        assert_eq!(ms(30, 0, 1249), Some(24.019_215_372_297_836));
+        let late = 1_700_000_000_001;
+        assert_eq!(ms(1, late, late + 41), Some(24.390_167_881_046_946));
+        assert_eq!(ms(20, 0, 0), None);
+    }
+
     #[test]
     fn nv12_reads_interleaved_chroma_per_2x2_block() {
         // 4x2 picture: the left 2x2 block is red, the right one blue; a row
@@ -1778,7 +2139,7 @@ mod tests {
             matrix: Matrix::Bt601,
             full_range: false,
         }
-        .to_rgb(&mut out);
+        .to_rgb(&mut out, RgbConversion::Float);
         for row in 0..2 {
             for col in 0..4 {
                 let px = &out[(row * 4 + col) * 3..][..3];
@@ -1789,6 +2150,140 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_queued_picture_keeps_only_the_visible_rows() {
+        // 5x3 with row strides of 8, each plane ending at its last visible
+        // byte as libvpx's do; the padding bytes are 0xFF. The odd column
+        // still needs a U/V pair, so a chroma row is 6 bytes.
+        let y: Vec<u8> = (0..21)
+            .map(|i| if i % 8 < 5 { 16 + i } else { 0xFF })
+            .collect();
+        let uv: Vec<u8> = (0..14)
+            .map(|i| if i % 8 < 6 { 100 + i } else { 0xFF })
+            .collect();
+        let padded = Nv12 {
+            width: 5,
+            height: 3,
+            y: &y,
+            uv: &uv,
+            y_stride: 8,
+            uv_stride: 8,
+            matrix: Matrix::Bt601,
+            full_range: false,
+        };
+        let queued = QueuedPicture::new(&padded);
+        assert_eq!(
+            queued.y,
+            [16, 17, 18, 19, 20, 24, 25, 26, 27, 28, 32, 33, 34, 35, 36]
+        );
+        assert_eq!(
+            queued.uv,
+            [100, 101, 102, 103, 104, 105, 108, 109, 110, 111, 112, 113]
+        );
+        let (mut want, mut got) = (Vec::new(), Vec::new());
+        padded.to_rgb(&mut want, RgbConversion::Float);
+        queued.view().to_rgb(&mut got, RgbConversion::Float);
+        assert_eq!(got, want);
+    }
+
+    #[test]
+    fn the_pool_batch_fits_the_room_and_is_at_least_one() {
+        // A 5x3 frame queues 15 + 12 NV12 bytes and 45 RGB bytes: 72.
+        assert_eq!(pool_batch(8, 0, 5, 3), 1);
+        assert_eq!(pool_batch(8, 143, 5, 3), 1);
+        assert_eq!(pool_batch(8, 144, 5, 3), 2);
+        assert_eq!(pool_batch(8, 1 << 20, 5, 3), 8);
+        assert_eq!(pool_batch(1, 1 << 20, 5, 3), 1);
+    }
+
+    /// A 2x2 full-range grey picture: `level` in every RGB byte.
+    fn grey(level: &[u8; 4]) -> Nv12<'_> {
+        Nv12 {
+            width: 2,
+            height: 2,
+            y: level,
+            uv: &[128, 128],
+            y_stride: 2,
+            uv_stride: 2,
+            matrix: Matrix::Bt601,
+            full_range: true,
+        }
+    }
+
+    fn grey_sampler(targets: &[u64], batch: usize) -> Sampler<'_> {
+        Sampler {
+            targets,
+            next: 0,
+            width: 2,
+            height: 2,
+            limits: VideoDecodeLimits::default(),
+            resize: None,
+            conversion: RgbConversion::Float,
+            rgb: Vec::new(),
+            full: Vec::new(),
+            timestamps: Vec::new(),
+            room: 0,
+            batch,
+            sent: Vec::new(),
+            appended: 0,
+            in_flight: 0,
+            results: mpsc::channel(),
+        }
+    }
+
+    #[test]
+    fn a_full_batch_waits_for_one_frame_and_a_batch_of_one_sends_none() {
+        let targets = [0, 1];
+        let mut two = grey_sampler(&targets, 2);
+        two.push(&grey(&[10; 4]), 0.0, 0).unwrap();
+        assert_eq!(two.in_flight, 1);
+        two.push(&grey(&[20; 4]), 0.0, 1).unwrap();
+        assert_eq!((two.in_flight, two.appended), (1, 1));
+        let mut one = grey_sampler(&targets, 1);
+        one.push(&grey(&[10; 4]), 0.0, 0).unwrap();
+        assert!(one.sent.is_empty());
+    }
+
+    #[test]
+    fn pool_conversions_append_in_the_order_sent() {
+        let targets = [0, 0, 1, 2];
+        // Unarmed, each conversion is back at once. Hand them back last
+        // first, as when the first frame converts slowest.
+        let mut sampler = grey_sampler(&targets, 4);
+        for (index, level) in [(0, 10), (1, 20), (2, 30)] {
+            sampler.push(&grey(&[level; 4]), 0.0, index).unwrap();
+        }
+        let back: Vec<Converted> = (0..3).map(|_| sampler.results.1.recv().unwrap()).collect();
+        for converted in back.into_iter().rev() {
+            sampler.results.0.send(converted).unwrap();
+        }
+        sampler.receive();
+        sampler.receive();
+        assert!(sampler.rgb.is_empty());
+        sampler.receive();
+        assert_eq!(sampler.rgb, [&[10; 24][..], &[20; 12], &[30; 12]].concat());
+    }
+
+    #[test]
+    fn a_pool_conversion_panic_reaches_the_caller_before_earlier_frames() {
+        let mut sampler = grey_sampler(&[0, 1], 4);
+        for index in 0..2 {
+            sampler.push(&grey(&[10; 4]), 0.0, index).unwrap();
+        }
+        for _ in 0..2 {
+            let _ = sampler.results.1.recv().unwrap();
+        }
+        // Frame 0 is still out when the conversion of frame 1 panics.
+        sampler
+            .results
+            .0
+            .send((1, Err(Box::new("conversion failed"))))
+            .unwrap();
+        let panic =
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| sampler.flush())).unwrap_err();
+        assert_eq!(panic.downcast_ref::<&str>(), Some(&"conversion failed"));
     }
 
     #[test]
@@ -2412,6 +2907,102 @@ mod tests {
         assert_alt_refs_in_step(auto);
     }
 
+    // -- the move to the CPU: stub backends, no GPU or libvpx needed ---------
+
+    #[cfg(target_os = "linux")]
+    mod fallback {
+        use super::*;
+        use std::cell::Cell;
+
+        thread_local! {
+            /// Runs of the stub GPU and CPU backends on this test's thread.
+            static RUNS: Cell<(u32, u32)> = const { Cell::new((0, 0)) };
+        }
+
+        fn gpu_ran() {
+            RUNS.with(|r| r.set((r.get().0 + 1, r.get().1)));
+        }
+        fn decoded(_: &Track<'_>, _: &mut Sampler<'_>) -> Result<()> {
+            gpu_ran();
+            Ok(())
+        }
+        fn no_gpu(_: &Track<'_>, _: &mut Sampler<'_>) -> Result<()> {
+            gpu_ran();
+            Err(MmError::unsupported("no NVDEC"))
+        }
+        fn broken(_: &Track<'_>, _: &mut Sampler<'_>) -> Result<()> {
+            gpu_ran();
+            Err(MmError::invalid_input("broken bitstream"))
+        }
+        fn failed(_: &Track<'_>, _: &mut Sampler<'_>) -> Result<()> {
+            gpu_ran();
+            Err(MmError::internal("cuvidCreateDecoder failed"))
+        }
+        fn too_big(_: &Track<'_>, _: &mut Sampler<'_>) -> Result<()> {
+            gpu_ran();
+            Err(MmError::limit_exceeded("frame too large"))
+        }
+        fn cpu(_: &Track<'_>, _: &mut Sampler<'_>) -> Result<()> {
+            RUNS.with(|r| r.set((r.get().0, r.get().1 + 1)));
+            Err(MmError::internal("the CPU ran"))
+        }
+        fn on_decoded(t: &Track<'_>, s: &mut Sampler<'_>) -> Result<()> {
+            gpu_then_cpu(t, s, decoded, cpu)
+        }
+        fn on_no_gpu(t: &Track<'_>, s: &mut Sampler<'_>) -> Result<()> {
+            gpu_then_cpu(t, s, no_gpu, cpu)
+        }
+        fn on_broken(t: &Track<'_>, s: &mut Sampler<'_>) -> Result<()> {
+            gpu_then_cpu(t, s, broken, cpu)
+        }
+        fn on_failed(t: &Track<'_>, s: &mut Sampler<'_>) -> Result<()> {
+            gpu_then_cpu(t, s, failed, cpu)
+        }
+        fn on_too_big(t: &Track<'_>, s: &mut Sampler<'_>) -> Result<()> {
+            gpu_then_cpu(t, s, too_big, cpu)
+        }
+
+        /// Decode frame 0 of `name` through `backend`: the GPU and CPU runs,
+        /// and the error's text.
+        fn decode(backend: Backend, name: &str) -> (u32, u32, String) {
+            RUNS.with(|r| r.set((0, 0)));
+            let bytes = fixture(name);
+            let limits = VideoDecodeLimits::default();
+            let r = decode_frames_with(&bytes.as_slice(), &[0], None, &limits, backend);
+            let (gpu, cpu) = RUNS.with(Cell::get);
+            (gpu, cpu, r.err().map(|e| e.to_string()).unwrap_or_default())
+        }
+
+        #[test]
+        fn only_unsupported_vp8_and_vp9_move_to_the_cpu() {
+            for name in ["vp8.webm", "vp9.webm", "vp9.mp4"] {
+                let (gpu, cpu, err) = decode(on_no_gpu, name);
+                assert_eq!((gpu, cpu), (1, 1), "{name}");
+                assert!(err.contains("the CPU ran"), "{name}: {err}");
+                for (backend, text) in [
+                    (on_broken as Backend, "broken bitstream"),
+                    (on_failed, "cuvidCreateDecoder failed"),
+                    (on_too_big, "frame too large"),
+                ] {
+                    let (gpu, cpu, err) = decode(backend, name);
+                    assert_eq!((gpu, cpu), (1, 0), "{name}");
+                    assert!(err.contains(text), "{name}: {err}");
+                }
+            }
+            for name in ["vp9.webm", "h264.mp4"] {
+                // The stub keeps no frame, so the decode still fails, but
+                // never on the CPU.
+                let (gpu, cpu, err) = decode(on_decoded, name);
+                assert_eq!((gpu, cpu), (1, 0), "{name}: {err}");
+            }
+            for name in ["h264.mp4", "hevc.mp4", "av1.mp4"] {
+                let (gpu, cpu, err) = decode(on_no_gpu, name);
+                assert_eq!((gpu, cpu), (1, 0), "{name}");
+                assert!(err.contains("no NVDEC"), "{name}: {err}");
+            }
+        }
+    }
+
     // -- libvpx: needs libvpx installed (libvpx9 or the like) ----------------
 
     #[cfg(target_os = "linux")]
@@ -2438,6 +3029,41 @@ mod tests {
             assert_bt709(cpu, &["vp9_709.webm"]);
             assert_odd_size_matches_the_reference(cpu);
             assert_player_times(cpu);
+        }
+
+        /// Every frame as torchcodec 0.17.0 decodes it on the CPU (FFmpeg
+        /// 6.1.1 of Ubuntu 24.04, x86-64), as `content_hash_bytes`.
+        #[test]
+        fn swscale_conversion_matches_torchcodec() {
+            let cases = [
+                ("vp9.webm", 7_761_341_221_841_292_035),
+                ("vp9_709.webm", 14_041_672_472_163_398_729),
+            ];
+            let limits = VideoDecodeLimits::default();
+            for (name, hash) in cases {
+                let bytes = fixture(name);
+                let source = bytes.as_slice();
+                let track = demux(&source).unwrap();
+                let all: Vec<u64> = (0..track.info().frame_count).collect();
+                let frames = decode_demuxed(
+                    &track,
+                    &all,
+                    None,
+                    &limits,
+                    RgbConversion::Swscale,
+                    vpx::decode,
+                )
+                .unwrap();
+                assert_eq!(crate::content_hash_bytes(frames.rgb()), hash, "{name}");
+            }
+            let bytes = fixture("vp9_odd.webm");
+            let odd = Video::open(&bytes.as_slice(), &limits)
+                .unwrap()
+                .decode_with(&[0], None, &limits, RgbConversion::Swscale);
+            assert!(
+                matches!(odd, Err(MmError::Unsupported { .. })),
+                "odd height"
+            );
         }
 
         #[test]
@@ -2789,9 +3415,16 @@ mod tests {
                         height: info.height,
                         limits: VideoDecodeLimits::default(),
                         resize: None,
+                        conversion: RgbConversion::Float,
                         rgb: Vec::new(),
                         full: Vec::new(),
                         timestamps: Vec::new(),
+                        room: 0,
+                        batch: 1,
+                        sent: Vec::new(),
+                        appended: 0,
+                        in_flight: 0,
+                        results: std::sync::mpsc::channel(),
                     };
                     let _ = vpx::decode(&track, &mut sampler);
                 }
@@ -2926,6 +3559,9 @@ mod tests {
         #[test]
         #[ignore = "needs an NVIDIA GPU and driver (NVDEC)"]
         fn nvdec_frames_are_the_same_with_seeking() {
+            let _gop_clips = nvdec::GOP_CLIPS
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             for name in [
                 "gop_h264.mp4",
                 "gop_frag.mp4",
@@ -2962,8 +3598,18 @@ mod tests {
                 .filter(|&i| full.packets[i].sync)
                 .nth(3)
                 .unwrap();
+            let decode = |track: &Track<'_>, targets: &[u64]| {
+                decode_demuxed(
+                    track,
+                    targets,
+                    None,
+                    &limits,
+                    RgbConversion::Float,
+                    nvdec::decode,
+                )
+            };
             let all: Vec<u64> = (0..full.info().frame_count).collect();
-            let whole = decode_demuxed(&full, &all, None, &limits, nvdec::decode).unwrap();
+            let whole = decode(&full, &all).unwrap();
             let originals = seek::Order::new(&full).shown[cra..].to_vec();
             for hidden in [false, true] {
                 let mut track = demux(&slice).unwrap();
@@ -2979,7 +3625,7 @@ mod tests {
                         let packet = (0..track.packets.len())
                             .find(|&i| order.shown[i] == Some(k))
                             .unwrap();
-                        let r = decode_demuxed(&track, &[k], None, &limits, nvdec::decode);
+                        let r = decode(&track, &[k]);
                         if packet == 1 || packet == 2 {
                             assert!(r.is_err(), "RASL picture {k} decoded");
                             continue;
@@ -2995,6 +3641,111 @@ mod tests {
                     seek::DISABLED.set(false);
                 }
             }
+        }
+
+        /// [`vpx::decode`] split at every key frame, one decoder per part. The
+        /// parts run inline: the pool is armed only in `tests/armed_pool.rs`.
+        fn vpx_in_parts(track: &Track<'_>, sampler: &mut Sampler<'_>) -> Result<()> {
+            let colour = match track.codec {
+                VideoCodec::Vp9 => track.vp9_colour.get()?.unwrap_or((Matrix::Bt601, false)),
+                _ => (Matrix::Bt601, false),
+            };
+            let order = seek::Order::new(track);
+            let runs = seek::plan(track, &order, sampler.targets)?;
+            let parts = seek::split_at_keys(track, &runs);
+            vpx::decode_parts(track, sampler, &order, &parts, colour)
+        }
+
+        #[test]
+        fn cpu_frames_are_the_same_decoded_in_parts() {
+            let limits = VideoDecodeLimits::default();
+            for name in [
+                "gop_vp8.webm",
+                "gop_vp9.webm",
+                "gop_vp9.mp4",
+                "vp9_altref.webm",
+                "vp9_invisible.webm",
+            ] {
+                let bytes = fixture(name);
+                let track = demux(&bytes).unwrap();
+                let whole = [seek::Run {
+                    start: 0,
+                    end: track.packets.len(),
+                    parameter_sets: Vec::new(),
+                }];
+                let parts = seek::split_at_keys(&track, &whole);
+                assert!(
+                    !name.starts_with("gop_") || parts.len() > 1,
+                    "{name}: {parts:?}"
+                );
+                let n = track.info().frame_count;
+                for set in [
+                    (0..n).collect(),
+                    sample_indices(n, 4).unwrap(),
+                    vec![0, n - 1],
+                    vec![n / 2, n / 2, n - 1],
+                ] {
+                    let decode = |backend: Backend| {
+                        decode_frames_with(&bytes.as_slice(), &set, None, &limits, backend)
+                            .unwrap_or_else(|e| panic!("{name} {set:?}: {e}"))
+                    };
+                    let (serial, in_parts) = (decode(vpx::decode), decode(vpx_in_parts));
+                    for k in 0..set.len() {
+                        assert!(
+                            in_parts.frame(k) == serial.frame(k),
+                            "{name}: frame {k} of {set:?} differs"
+                        );
+                    }
+                    assert_eq!(in_parts.timestamps(), serial.timestamps(), "{name} {set:?}");
+                }
+            }
+        }
+
+        /// Parts decode the packets the serial decode does: every packet of a
+        /// run up to the last sampled frame, and none after it.
+        #[test]
+        fn parts_decode_the_packets_the_serial_decode_does() {
+            let original = fixture("gop_vp8.webm");
+            let track = demux(&original).unwrap();
+            let at = |index: usize| {
+                let Payload::Owned(data) = &track.packets[index].payload else {
+                    unreachable!("Matroska packets are read")
+                };
+                original
+                    .windows(data.len())
+                    .position(|w| w == &data[..])
+                    .unwrap()
+            };
+            let last_key = track.packets.iter().rposition(|p| p.sync).unwrap();
+            let decode = |bytes: &[u8], indices: &[u64], seek: bool, backend: Backend| {
+                seek::DISABLED.set(!seek);
+                let frames = decode_frames_with(
+                    &bytes,
+                    indices,
+                    None,
+                    &VideoDecodeLimits::default(),
+                    backend,
+                );
+                seek::DISABLED.set(false);
+                frames
+            };
+            // The last key frame declares one more column than the container:
+            // past the last sampled frame, so neither decode reads it.
+            let mut wide = original.clone();
+            wide[at(last_key) + 6] += 1;
+            let serial = decode(&wide, &[1], false, vpx::decode).unwrap();
+            let in_parts = decode(&wide, &[1], false, vpx_in_parts).unwrap();
+            assert!(in_parts.frame(0) == serial.frame(0));
+            // Packet 1 claims to be a key frame and has no key frame header:
+            // inside the run to frame 8, so both decodes fail on it.
+            let mut broken = original.clone();
+            broken[at(1)] &= !1;
+            let serial = decode(&broken, &[0, 8], true, vpx::decode).map(drop);
+            let in_parts = decode(&broken, &[0, 8], true, vpx_in_parts).map(drop);
+            assert_eq!(
+                in_parts.unwrap_err().to_string(),
+                serial.unwrap_err().to_string()
+            );
         }
 
         #[test]

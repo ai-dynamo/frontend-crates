@@ -13,7 +13,7 @@
 //! The streaming concerns (buffering, chunk-split marker safety, normal_text
 //! suppression, orphan-close stripping, EOF-truncation drop) live in the shared
 //! [`WrappedBlockScanner`], not here. Gemma 4 supplies only what its markers
-//! cannot express, through [`InvokeScan`]: `<tool_call|>` and `call:` both occur
+//! cannot express, through [`InvokeBoundary`]: `<tool_call|>` and `call:` both occur
 //! legitimately INSIDE a `<|"|>`-delimited string value, so where an invoke ends
 //! and whether a `call:` opens one are answered by the v1 balanced,
 //! string-aware scan rather than by `find`. One scanner, one boundary
@@ -41,7 +41,7 @@ use crate::tool_calling::scan::{
 };
 use crate::tool_calling::v1core::ToolDefinition;
 use crate::tool_calling::v1core::gemma4::{
-    has_recoverable_tool_call_boundaries_gemma4, is_call_prefix_boundary,
+    argument_key_end, has_recoverable_tool_call_boundaries_gemma4, is_call_prefix_boundary,
     parse_one_tool_call_gemma4,
 };
 
@@ -255,6 +255,24 @@ impl InvokeBoundary for Gemma4InvokeBoundary {
 
     fn opens(&self, text: &str, at: usize) -> bool {
         opens_bare_call(text, at, &self.opener_header)
+    }
+
+    fn guided_native_body_start(&self, text: &str, at: usize) -> Option<usize> {
+        if !self.opens(text, at) {
+            return None;
+        }
+        let body = at
+            + text[at..]
+                .find('{')
+                .expect("recognized Gemma call has a body");
+        // An extra body opener before guided JSON is a recoverable wrapper;
+        // only a native parameter key transfers ownership of nested values.
+        let body_text = text[body + 1..].trim_start();
+        let key_end = argument_key_end(body_text)?;
+        if body_text[..key_end].contains(['{', '[', '"']) {
+            return None;
+        }
+        Some(body)
     }
 
     fn accepts_buffer_start(&self, previous: Option<char>) -> bool {
@@ -513,10 +531,10 @@ impl Gemma4InvokeBoundary {
         };
         match *context {
             Context::ObjectKey => {
-                if is_call_name_char(ch) {
-                    *context = Context::ObjectKeyName;
-                } else if ch == '}' {
+                if ch == '}' {
                     self.resync_candidate_context.pop();
+                } else if !ch.is_whitespace() && ch != ':' {
+                    *context = Context::ObjectKeyName;
                 }
             }
             Context::ObjectKeyName => {
@@ -603,6 +621,7 @@ pub(crate) fn gemma4_scanner(tools: &[Tool]) -> WrappedBlockScanner<Gemma4Invoke
             drop_invoke_crossing_block_end: false,
             invoke_boundary_factory: Some(InvokeBoundaryFactory::custom(gemma4_invoke_boundary)),
             preserve_special_tokens: true,
+            narrated_invoke_header_end: None,
         },
         Gemma4InvokeEmitter {
             tools: tools.iter().map(ToolDefinition::from).collect(),
@@ -919,8 +938,8 @@ fn partial_bare_opener_suffix_len(
 /// `call:NAME{ key:value, key2:value2, ... }`. Walks the body once, tracking
 /// brace/bracket depth and `<|"|>` string state so only depth-1 keys (the ones
 /// immediately after the opening `{`) are collected; nested-object/array keys are
-/// skipped. A key is the run of `[\w\-.]` characters that precedes a `:` at the
-/// top level.
+/// skipped. Keys follow the native argument-key grammar and precede a `:` at
+/// the top level.
 fn source_key_order(block: &str) -> Vec<String> {
     // Locate the call body: after `call:NAME` to the matching outer `{`.
     let Some(prefix_at) = block.find(CALL_PREFIX) else {
@@ -940,6 +959,19 @@ fn source_key_order(block: &str) -> Vec<String> {
     let mut expect_key = true; // at the start, and right after a top-level `,`
 
     while i < bytes.len() {
+        if depth == 0 && expect_key && !in_string {
+            let ch = body[i..].chars().next().expect("nonempty UTF-8 suffix");
+            if ch.is_whitespace() {
+                i += ch.len_utf8();
+                continue;
+            }
+            expect_key = false;
+            if let Some(end) = argument_key_end(&body[i..]) {
+                names.push(body[i..i + end].trim().to_owned());
+                i += end + 1;
+                continue;
+            }
+        }
         // `<|"|>` toggles string state; skip its bytes wholesale so structural
         // chars inside a string value are ignored. `<|"|>` is ASCII and `i` is
         // always on a char boundary here (the in-string/fallback arms advance by
@@ -971,22 +1003,6 @@ fn source_key_order(block: &str) -> Vec<String> {
                 expect_key = true;
                 i += 1;
             }
-            _ if depth == 0 && expect_key && is_key_byte(b) => {
-                let start = i;
-                while i < bytes.len() && is_key_byte(bytes[i]) {
-                    i += 1;
-                }
-                let name = body[start..i].to_string();
-                // Only treat it as a key if a `:` follows (after optional spaces).
-                let mut j = i;
-                while j < bytes.len() && bytes[j].is_ascii_whitespace() {
-                    j += 1;
-                }
-                if j < bytes.len() && bytes[j] == b':' {
-                    names.push(name);
-                }
-                expect_key = false;
-            }
             _ => {
                 // Advance by a full UTF-8 char so a non-ASCII byte never lands
                 // `i` mid-code-point (keeps the `<|"|>` slice check boundary-safe).
@@ -995,10 +1011,6 @@ fn source_key_order(block: &str) -> Vec<String> {
         }
     }
     names
-}
-
-fn is_key_byte(b: u8) -> bool {
-    is_call_name_char(char::from(b))
 }
 
 /// Byte width of a UTF-8 code point from its leading byte.
@@ -1543,6 +1555,26 @@ mod tests {
         );
         assert_eq!(out.normal_text, "I will call: you tomorrow about the trip.");
         assert!(out.calls.is_empty());
+    }
+
+    #[test]
+    fn block_noise_retains_the_call_identifier_boundary_at_every_split() {
+        for (prefix, expected_calls) in [("x", 0), ("prefix", 0), (" ", 1), ("\n", 1)] {
+            let input = format!(
+                "<|tool_call>{prefix}call:get_weather{{location:<|\"|>NYC<|\"|>}}<tool_call|>"
+            );
+            let expected = parse_chunks(&weather_tools(), &[&input]).coalesce_calls();
+            assert_eq!(expected.calls.len(), expected_calls, "{prefix:?}");
+            for split in 0..=input.len() {
+                let actual = parse_chunks(&weather_tools(), &[&input[..split], &input[split..]])
+                    .coalesce_calls();
+                assert_eq!(
+                    actual.normal_text, expected.normal_text,
+                    "{prefix:?}/{split}"
+                );
+                assert_eq!(actual.calls, expected.calls, "{prefix:?}/{split}");
+            }
+        }
     }
 
     #[test]

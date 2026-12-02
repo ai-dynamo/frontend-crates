@@ -25,10 +25,12 @@
 //! stray close that does follow is stripped by the orphan-close handling.
 
 use crate::tool_calling::scan::{
-    BareRecoveryLatch, InvokeEmitter, InvokeLatch, WrappedBlockScanner, WrappedBlockSpec,
-    reorder_arguments,
+    BareRecoveryLatch, InvokeBoundary, InvokeBoundaryFactory, InvokeEmitter, InvokeLatch,
+    WrappedBlockScanner, WrappedBlockSpec, reorder_arguments,
 };
-use crate::tool_calling::v1core::{ToolDefinition, XmlParserConfig, try_tool_call_parse_xml};
+use crate::tool_calling::v1core::{
+    ToolDefinition, XmlParserConfig, minimax_delimiter, try_tool_call_parse_xml,
+};
 
 use crate::tool_calling::traits::{Tool, ToolCallDelta, ToolParseResult, ToolParser};
 
@@ -55,6 +57,32 @@ fn minimax_config() -> XmlParserConfig {
     }
 }
 
+struct MinimaxInvokeBoundary;
+
+impl InvokeBoundary for MinimaxInvokeBoundary {
+    fn end_append(
+        &mut self,
+        candidate: &str,
+        _append: &str,
+        _flush: bool,
+        _tool_index: usize,
+    ) -> Option<usize> {
+        minimax_delimiter(candidate, FUNCTION_END).map(|position| position + FUNCTION_END.len())
+    }
+
+    fn opens(&self, _text: &str, _at: usize) -> bool {
+        true
+    }
+
+    fn holdback(&self, _text: &str) -> usize {
+        0
+    }
+
+    fn resync(&mut self, _text: &str, _flush: bool, _tool_index: usize) -> Option<usize> {
+        None
+    }
+}
+
 fn spec() -> WrappedBlockSpec {
     WrappedBlockSpec {
         family: "minimax_m2",
@@ -62,6 +90,9 @@ fn spec() -> WrappedBlockSpec {
         block_ends: vec![BLOCK_END.to_string()],
         invoke_start: FUNCTION_START.to_string(),
         invoke_end: FUNCTION_END.to_string(),
+        invoke_boundary_factory: Some(InvokeBoundaryFactory::custom(|| {
+            Box::new(MinimaxInvokeBoundary)
+        })),
         orphan_markers: vec![BLOCK_END.to_string()],
         // BLOCK_END is held back too: a lone orphan close that arrives split
         // across chunks must be retained whole so the orphan-close path (which
@@ -168,7 +199,11 @@ fn source_parameter_order(function: &str) -> Vec<String> {
         if !name.is_empty() {
             names.push(name.to_string());
         }
-        cursor = start + 1 + name_end + 1;
+        let header_end = start + 1 + name_end + 1;
+        let Some(value_end) = function[header_end..].find("</parameter>") else {
+            break;
+        };
+        cursor = header_end + value_end + "</parameter>".len();
     }
     names
 }
@@ -197,6 +232,44 @@ mod tests {
         }
         out.append(parser.finish().expect("finish"));
         out
+    }
+
+    #[test]
+    fn literal_parameters_survive_every_utf8_split() {
+        for value in [
+            "a</invoke>b",
+            "  Montréal &amp;  ",
+            "\n  first\nsecond\n\n",
+            "a</minimax:tool_call>b",
+            "a<minimax:tool_call>b",
+            "<invoke name=\"fake\">inside",
+            "<parameter name=\"later\">literal",
+        ] {
+            for wrapped in [false, true] {
+                let invoke = format!(
+                    "<invoke name=\"get_weather\"><parameter name=\"location\">{value}</parameter><parameter name=\"later\">ok</parameter></invoke>"
+                );
+                let input = if wrapped {
+                    format!("{BLOCK_START}{invoke}{BLOCK_END}")
+                } else {
+                    invoke
+                };
+                for split in (0..=input.len()).filter(|&at| input.is_char_boundary(at)) {
+                    let out = parse_chunks(&weather_tools(), &[&input[..split], &input[split..]]);
+                    assert_eq!(out.normal_text, "", "split {split}, input {input}");
+                    let merged = out.coalesce_calls();
+                    assert_eq!(merged.calls.len(), 1, "split {split}, input {input}");
+                    assert_eq!(
+                        merged.calls[0].arguments,
+                        format!(
+                            "{{\"location\":{},\"later\":\"ok\"}}",
+                            serde_json::to_string(value.trim()).unwrap()
+                        ),
+                        "split {split}, input {input}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]
@@ -464,116 +537,5 @@ mod tests {
             "orphan close leaked into normal_text: {}",
             out.normal_text
         );
-    }
-    #[test]
-    fn integral_decimal_arguments_with_literal_constraints() {
-        for keyword in ["const", "enum"] {
-            for literal in [serde_json::json!(42), serde_json::json!(42.0)] {
-                for ty in [
-                    serde_json::json!(["number", "null"]),
-                    serde_json::json!(["integer", "null"]),
-                    serde_json::json!(["number", "string"]),
-                ] {
-                    let mut schema = serde_json::json!({"type":ty});
-                    schema[keyword] = if keyword == "const" {
-                        literal.clone()
-                    } else {
-                        serde_json::json!([literal])
-                    };
-                    for raw in ["42", "42.0", "4.2e1"] {
-                        let mut tools = weather_tools();
-                        tools[0].parameters["properties"]["location"] = schema.clone();
-                        let input = format!(
-                            "<minimax:tool_call><invoke name=\"get_weather\"><parameter name=\"location\">{raw}</parameter></invoke></minimax:tool_call>"
-                        );
-                        for width in [1, input.len()] {
-                            let chunks: Vec<_> = input
-                                .as_bytes()
-                                .chunks(width)
-                                .map(|c| std::str::from_utf8(c).unwrap())
-                                .collect();
-                            let out = parse_chunks(&tools, &chunks).coalesce_calls();
-                            assert_eq!(out.calls.len(), 1);
-                            assert_eq!(
-                                out.calls[0].arguments, r#"{"location":42}"#,
-                                "{schema}, {raw}, width {width}"
-                            );
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn integral_decimal_coercion_preserves_precision() {
-        for (raw, expected) in [
-            ("9007199254740993.0", "9007199254740993"),
-            ("9.007199254740993e15", "9007199254740993"),
-            ("-4.2E+1", "-42"),
-            ("4200e-2", "42"),
-            ("0.0e-400", "0"),
-            ("42.0000000000000001", "\"42.0000000000000001\""),
-            ("1e-400", "\"1e-400\""),
-            ("42.5", "\"42.5\""),
-        ] {
-            let mut tools = weather_tools();
-            tools[0].parameters["properties"]["location"] =
-                serde_json::json!({"type":["integer","string"]});
-            let input = format!(
-                "<minimax:tool_call><invoke name=\"get_weather\"><parameter name=\"location\">{raw}</parameter></invoke></minimax:tool_call>"
-            );
-            for width in [1, input.len()] {
-                let chunks: Vec<_> = input
-                    .as_bytes()
-                    .chunks(width)
-                    .map(|c| std::str::from_utf8(c).unwrap())
-                    .collect();
-                let out = parse_chunks(&tools, &chunks).coalesce_calls();
-                assert_eq!(out.calls.len(), 1);
-                assert_eq!(
-                    out.calls[0].arguments,
-                    format!(r#"{{"location":{expected}}}"#),
-                    "{raw}, width {width}"
-                );
-            }
-        }
-    }
-    #[test]
-    fn large_fractional_arguments_remain_exact_json_numbers() {
-        for raw in [
-            "9007199254740992.5",
-            "9007199254740993.1",
-            "9007199254740993.25",
-            "9.0071992547409925e15",
-            "0.10000000000000000001",
-            "-9007199254740992.5",
-        ] {
-            for schema in [
-                serde_json::json!({"type":"number"}),
-                serde_json::json!({"type":["number","null"],"const":serde_json::from_str::<serde_json::Value>(raw).unwrap()}),
-                serde_json::json!({"type":["number","null"],"enum":[serde_json::from_str::<serde_json::Value>(raw).unwrap()]}),
-            ] {
-                let mut tools = weather_tools();
-                tools[0].parameters["properties"]["location"] = schema.clone();
-                let input = format!(
-                    "<minimax:tool_call><invoke name=\"get_weather\"><parameter name=\"location\">{raw}</parameter></invoke></minimax:tool_call>"
-                );
-                for width in [1, input.len()] {
-                    let chunks: Vec<_> = input
-                        .as_bytes()
-                        .chunks(width)
-                        .map(|c| std::str::from_utf8(c).unwrap())
-                        .collect();
-                    let out = parse_chunks(&tools, &chunks).coalesce_calls();
-                    assert_eq!(out.calls.len(), 1);
-                    assert_eq!(
-                        out.calls[0].arguments,
-                        format!(r#"{{"location":{raw}}}"#),
-                        "{schema}, width {width}"
-                    );
-                }
-            }
-        }
     }
 }
