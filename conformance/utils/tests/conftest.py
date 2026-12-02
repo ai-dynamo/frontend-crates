@@ -256,7 +256,7 @@ def pytest_collection_modifyitems(config, items):
                     "resource_shard": {"index": int(os.environ.get("CONFORMANCE_PARITY_SHARD", "0")),
                                        "count": int(os.environ.get("CONFORMANCE_PARITY_SHARDS", "1"))},
                     "include_history": include_history, "coverage": os.environ.get("CONFORMANCE_COVERAGE", "exhaustive"),
-                    "family": family,
+                    **({"family": family} if family is not None else {}),
                     "eligible": sorted(item.nodeid for item in eligible),
                     "selected": sorted(item.nodeid for item in selected)}
         (destination / f"{uuid.uuid4().hex}.json").write_text(json.dumps(document, sort_keys=True))

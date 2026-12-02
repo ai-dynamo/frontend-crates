@@ -157,7 +157,7 @@ def git_facts(repo_root: Path) -> dict:
     }
 
 
-def read_git_facts(path: Path, repo_root: Path) -> dict:
+def read_git_facts(path: Path, repo_root: Path) -> dict | None:
     facts = json.loads(path.read_bytes())
     expected = {
         "repo_root", "crate_version", "source_sha256", "git_commit", "git_head_tree",
@@ -167,7 +167,7 @@ def read_git_facts(path: Path, repo_root: Path) -> dict:
         raise ValueError("Git facts file has an invalid schema")
     repo_root = repo_root.resolve()
     if facts["repo_root"] != str(repo_root):
-        raise ValueError(f"Git facts belong to {facts['repo_root']}, not {repo_root}")
+        return None
     version = crate_version(repo_root / "parsers/v2/Cargo.toml")
     if facts["crate_version"] != version or facts["release_tag"] != f"dynamo-parsers-v2-v{version}":
         raise ValueError("Git facts do not match the current parser version")

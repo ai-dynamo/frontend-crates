@@ -1087,7 +1087,7 @@ fn render_unified_conformance_html() {
     // and asserted elsewhere via the rendered legend), so this only needs to
     // pin Dynamo's own invariant.
     assert!(total >= 14, "expected the seed corpus");
-    capture::report_comparison("render-golden", total, &golden_differences, false);
+    capture::report_comparison("render-golden", None, total, &golden_differences, false);
 }
 
 /// One committed `dynamo_v2-<ver>/<family>/<key>.yaml` capture.
@@ -1149,7 +1149,7 @@ struct InputCase {
 fn committed_dynamo_capture_matches_live_for_family(family: &str) {
     let root = common::ensure_unified_fixtures().join("unified");
     let (checked, stale) = compare_committed_dynamo_capture_for_family(&root, Some(family));
-    capture::report_comparison("recorded-capture", checked, &stale, true);
+    capture::report_comparison("recorded-capture", Some(family), checked, &stale, true);
     assert_dynamo_capture_matches(checked, &stale);
 }
 

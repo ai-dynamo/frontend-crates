@@ -101,7 +101,7 @@ def compare_results(job, document, recorded, implementation, version, job_bytes)
     return dict(counts)
 
 
-def replay(root, work):
+def replay(root, work, *, pin_test_release=False):
     store = root / capture_sources.STORE / "families"
     families = sorted(path.parent.name for path in store.glob("*/inputs_and_golden.yaml"))
     registered = set(yaml.safe_load(parser_families_path().read_bytes())["unified"])
@@ -123,7 +123,7 @@ def replay(root, work):
     if len(versions) != 1:
         raise ValueError("Latest v1 modes must select one published release")
     version = versions.pop()
-    if version != PINNED_LATEST_V1:
+    if pin_test_release and version != PINNED_LATEST_V1:
         raise ValueError(f"Latest v1 release {version} differs from the pinned replay {PINNED_LATEST_V1}")
     inventory = yaml.safe_load((root / "conformance/dynamo-capture-inventory.yaml").read_bytes())
     target = [row for row in inventory["targets"]
@@ -136,7 +136,8 @@ def replay(root, work):
         outputs = batch.capture_jobs(
             version, jobs, work / implementation, work / "producers" / implementation,
             work / "target", jail_buffer=jail,
-            lockfile=work / "producers/dynamo_v1" / jobs[0].stem / "Cargo.lock" if jail else LATEST_V1_LOCKFILE,
+            lockfile=(work / "producers/dynamo_v1" / jobs[0].stem / "Cargo.lock" if jail else
+                      LATEST_V1_LOCKFILE if pin_test_release else None),
         )
         for job_path, output in zip(jobs, outputs, strict=True):
             job_bytes = job_path.read_bytes()

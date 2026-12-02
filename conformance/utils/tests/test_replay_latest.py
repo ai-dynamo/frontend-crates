@@ -148,6 +148,6 @@ def test_latest_reader_rejects_tampered_expected_identity(tmp_path, mutation):
 
 def test_latest_v1_replay_matches_committed_yaml(tmp_path):
     root = Path(__file__).resolve().parents[3]
-    result = replay_latest.replay(root, tmp_path / "latest-v1-replay")
+    result = replay_latest.replay(root, tmp_path / "latest-v1-replay", pin_test_release=True)
     assert len(result) == 62
     assert all(sum(counts.values()) > 0 for counts in result.values())
