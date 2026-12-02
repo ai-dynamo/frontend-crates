@@ -211,6 +211,7 @@ def pytest_collection_modifyitems(config, items):
             raise pytest.UsageError("invalid conformance group")
         selected_ids = ci_plan.select_test_group(eligible_ids, index, count, lane)
     elif scope == "fixtures":
+        # Preserve pytest's collection order for equal weights. Shard assignment ties by test ID.
         selected_ids = ci_plan.duration_order(eligible_ids, ci_plan.FIXTURES)
     selected = [by_id[node].popleft() for node in selected_ids]
     chosen = set(selected)

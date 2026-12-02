@@ -541,6 +541,8 @@ def _plan_receipts():
     inventory = {item["lane"]: ([*ci_plan.qualification_nodes()] if item["lane"] == "qualification"
                                  else [f"{item['lane']}::test_{index}" for index in range(5)])
                  for item in entries}
+    for name, nodes in inventory.items():
+        nodes.extend(f"{ci_plan.TESTS}/{key}" for key in ci_plan.lane_config(name).test_seconds)
     mode = {"include_history": True, "coverage": "exhaustive", "revision": revision}
     whole = sorted({node for nodes in inventory.values() for node in nodes})
     baseline = [{**mode, "scope": None, "group": None, "eligible": whole, "selected": whole}]
@@ -579,6 +581,17 @@ def test_source_owned_group_counts_change_execution_and_accounting_without_workf
         assert ci_plan.select_test_group(reversed(nodes), 0, 2, weighted) == [nodes[0]]
         assert ci_plan.select_test_group(nodes, 1, 2, weighted) == [nodes[2], nodes[1], nodes[3]]
         assert ci_plan.select_test_group(nodes, 0, 2) == [nodes[0], nodes[2]]
+        viewer = ci_plan.lane_config("viewer")
+        stale_key = "viewer::test_0[stale-parameter]"
+        monkeypatch.setattr(ci_plan, "LANES", tuple(
+            replace(item, test_seconds={**item.test_seconds, stale_key: 1}) if item is viewer else item
+            for item in ci_plan.LANES
+        ))
+        digest = ci_plan.plan_digest()
+        for document in assignments:
+            document["plan"]["id"] = digest
+        with pytest.raises(ValueError, match=r"viewer.*stale-parameter"):
+            verify_ci_selection.verify(baseline, assignments, require_history=True, revision=revision)
 
 
 @pytest.mark.parametrize("fault", [None, "latest", "missing-mode", "reduced", "filtered-baseline", "scoped-baseline", "grouped-baseline"])

@@ -114,9 +114,13 @@ def test_group(item):
     return f"{item['index']}/{item['count']}" if lane_config(item["lane"]).partition == "tests" else None
 
 
+def timing_key(node):
+    return node.removeprefix(TESTS + "/")
+
+
 def _test_seconds(node, lane):
     # Initial weights came from CI run 46567442894. Unmeasured or new tests use the lane default.
-    return lane.test_seconds.get(node.removeprefix(TESTS + "/"), lane.default_seconds)
+    return lane.test_seconds.get(timing_key(node), lane.default_seconds)
 
 
 def duration_order(nodes, lane):
@@ -146,7 +150,8 @@ def pytest_arguments(lane):
     if lane in {"fixtures", "core"}:
         return [TESTS, "-q", "--conformance-scope", "fixtures" if lane == "fixtures" else "publication",
                 *[f"--ignore={TESTS}/{name}" for modules in BROWSER_MODULES.values() for name in modules],
-                *[f"--deselect={node}" for node in QUALIFICATION_NODES]]
+                *[f"--deselect={node}" for node in QUALIFICATION_NODES],
+                *(["--durations=25", "-vv"] if lane_config(lane).processes else [])]
     if lane == "qualification":
         return [*QUALIFICATION_NODES, "-vv", "-rP", "--durations=25"]
     if lane == "native-browser":
@@ -265,8 +270,6 @@ def run_lane(lane, index=None, count=None, *, python=None):
         arguments.extend([f"--numprocesses={config.processes}", f"--dist={config.distribution}"])
         if config.partition != "resources":
             arguments.append("--no-loadscope-reorder")
-        if lane in {"fixtures", "core"}:
-            arguments.extend(["--durations=25", "-vv"])
     if lane == "fixtures":
         baseline(python, environment)
     if environment.get("GITHUB_ACTIONS") == "true":

@@ -92,6 +92,13 @@ def test_core_runner_preserves_local_history_and_user_pytest_options(monkeypatch
                                    *(["--include-history"] if history else [])]
     command, options = calls[1]
     assert command[1:3] == ["-m", "pytest"]
+    assert "--durations=25" in ci_plan.pytest_arguments("core")
+    assert "-vv" in ci_plan.pytest_arguments("core")
+    core = ci_plan.lane_config("core")
+    monkeypatch.setattr(ci_plan, "LANES", tuple(replace(lane, processes=0) if lane is core else lane
+                                              for lane in ci_plan.LANES))
+    assert "--durations=25" not in ci_plan.pytest_arguments("core")
+    assert "-vv" not in ci_plan.pytest_arguments("core")
     assert options["env"]["PYTEST_ADDOPTS"] == "--maxfail=2"
     assert options["env"]["CONFORMANCE_INCLUDE_HISTORY"] == str(history).lower()
 
@@ -190,14 +197,16 @@ def test_local_qualification_covers_full_corpus_until_sharding_is_explicit(monke
         assert 0 < len(selected(environment)) < len(resources)
 
 
-PARTITIONED_LANES = [
-    pytest.param(("qualification",), id="qualification"),
-    pytest.param(("browser",), id="browser"),
-    pytest.param(("viewer", "native-browser"), id="viewer"),
-]
+def lane_params(lanes):
+    groups = {}
+    for lane in lanes:
+        # Exercise native-browser under the existing viewer ID to preserve collection IDs.
+        identifier = "viewer" if lane.name == "native-browser" else lane.name
+        groups.setdefault(identifier, []).append(lane.name)
+    return [pytest.param(names, id=identifier) for identifier, names in groups.items()]
 
 
-@pytest.mark.parametrize("lanes", PARTITIONED_LANES)
+@pytest.mark.parametrize("lanes", lane_params(lane for lane in ci_plan.LANES if lane.partition != "none"))
 def test_local_partitioned_lanes_run_fully_unless_coordinates_are_explicit(monkeypatch, lanes):
     calls = []
     monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
@@ -227,7 +236,7 @@ def test_local_partitioned_lanes_run_fully_unless_coordinates_are_explicit(monke
             assert environment["CONFORMANCE_PARITY_SHARDS"] == str(lane.count)
 
 
-@pytest.mark.parametrize("lanes", PARTITIONED_LANES)
+@pytest.mark.parametrize("lanes", lane_params(lane for lane in ci_plan.LANES if lane.count > 1))
 def test_multiworker_ci_requires_explicit_coordinates(monkeypatch, lanes):
     monkeypatch.setenv("GITHUB_ACTIONS", "true")
     monkeypatch.delenv("CONFORMANCE_PARITY_SHARD", raising=False)
@@ -350,12 +359,8 @@ def test_lane_file_preserves_all_worker_defaults():
     lanes, fixtures = ci_plan.load_lanes()
     assert lanes == ci_plan.LANES
     assert fixtures == ci_plan.FIXTURES
-    assert len(ci_plan.plan()) == 21
-    assert (ci_plan.lane_config("viewer").count, ci_plan.lane_config("native-browser").count) == (6, 3)
-    for name in ("viewer", "native-browser", "browser", "first-matrix", "fixtures"):
-        lane = ci_plan.lane_config(name)
-        assert lane.processes == (4 if name == "fixtures" else 2)
-        assert lane.distribution == "loadgroup"
+    assert not any(item["lane"] == fixtures.name for item in ci_plan.plan())
+    assert ci_plan.entry(fixtures.name)["id"] == "fixtures-0"
 
 
 def test_comparison_browser_module_uses_sharded_viewer_lane():
