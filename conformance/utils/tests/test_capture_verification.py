@@ -56,6 +56,27 @@ def test_required_rust_job_publishes_executed_comparisons_even_after_failure():
     assert not (root / ".github/workflows/capture-approval.yml").exists()
 
 
+def test_family_capture_receipts_all_reach_ci_summary(tmp_path, monkeypatch):
+    monkeypatch.delenv("CONFORMANCE_CANDIDATE_TREE", raising=False)
+    monkeypatch.delenv("GITHUB_SHA", raising=False)
+    for suite, blocking in report_capture_verification.SUITES.items():
+        families = ("deepseek_v4", "gemma4") if suite != "render-golden" else (None,)
+        for family in families:
+            document = {"schema": 1, "suite": suite, "family": family, "checked": 3,
+                        "blocking": blocking, "differences": []}
+            suffix = f".{family}" if family else ""
+            (tmp_path / f"{suite}{suffix}.json").write_text(json.dumps(document))
+    summary = tmp_path / "summary"
+    result = subprocess.run([sys.executable, str(report_capture_verification.__file__), "--directory", str(tmp_path),
+                             "--summary", str(summary)], capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+    text = summary.read_text()
+    assert "unified-golden / deepseek_v4" in text
+    assert "unified-golden / gemma4" in text
+    assert "recorded-capture / deepseek_v4" in text
+    assert "recorded-capture / gemma4" in text
+
+
 @pytest.mark.parametrize("fault,code,started", [
     ("success", 0, True), ("before-tests", 23, False), ("oracle-setup", 23, False), ("during-tests", 23, True),
     ("after-tests", 23, True), ("during-tests-missing", 23, True),

@@ -1038,6 +1038,36 @@ fn capture_rejects_missing_or_malformed_input_fields() {
     }
 }
 
+#[test]
+fn capture_rejects_unlisted_input_family_directories() {
+    let root = std::env::temp_dir().join(format!(
+        "dynamo-capture-unlisted-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos(),
+    ));
+    std::fs::create_dir_all(root.join("inputs/gemma4")).unwrap();
+    std::fs::create_dir_all(root.join("inputs/not_a_parser_family")).unwrap();
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "capture_this_build_against_the_current_corpus::gemma4",
+            "--nocapture",
+        ])
+        .env("XVER_INPUTS", root.join("inputs"))
+        .env("XVER_OUT", root.join("output"))
+        .env("XVER_LABEL", "current")
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("unlisted cross-version input family")
+    );
+    assert!(!root.join("output").exists());
+}
+
 fn capture_this_build_for_family(family_filter: &str) {
     let Ok(inputs_root) = std::env::var("XVER_INPUTS") else {
         return; // not a cross-version run
@@ -1053,6 +1083,18 @@ fn capture_this_build_for_family(family_filter: &str) {
         .filter(|p| p.is_dir())
         .collect();
     families.sort();
+
+    let registered = common::unified_families();
+    for directory in &families {
+        let name = directory
+            .file_name()
+            .expect("family directory name")
+            .to_string_lossy();
+        assert!(
+            registered.contains_key(name.as_ref()),
+            "unlisted cross-version input family: {name}"
+        );
+    }
 
     let mut total = 0usize;
     let selected_families = common::capture_families();

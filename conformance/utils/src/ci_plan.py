@@ -195,7 +195,7 @@ def lane_environment(item, environment):
     return environment
 
 
-def setup():
+def setup(*, export_git_facts=False):
     # RUNNER_TEMP is private to the GitHub job; use one environment across its
     # steps so publication, gate, and lane bootstraps cannot drift.
     runtime = Path(os.environ["RUNNER_TEMP"])
@@ -204,12 +204,14 @@ def setup():
     python = str(binary / "python3")
     subprocess.run([python, "-m", "pip", "install", "--quiet", "-r",
                     str(ROOT / "conformance/utils/ci-requirements.in")], check=True)
-    facts_path = runtime / "conformance-git-facts.json"
-    facts_path.write_text(json.dumps(dynamo_version.git_facts(ROOT), sort_keys=True) + "\n")
     # GitHub command files affect later steps; same-process shell and Node
     # children must resolve the same Python environment immediately.
     os.environ["CONFORMANCE_CI_PYTHON"] = python
-    os.environ[dynamo_version.GIT_FACTS_ENV] = str(facts_path)
+    facts_path = None
+    if export_git_facts:
+        facts_path = runtime / "conformance-git-facts.json"
+        facts_path.write_text(json.dumps(dynamo_version.git_facts(ROOT), sort_keys=True) + "\n")
+        os.environ[dynamo_version.GIT_FACTS_ENV] = str(facts_path)
     if os.environ.get("PATH", "").split(os.pathsep, 1)[0] != str(binary):
         os.environ["PATH"] = str(binary) + os.pathsep + os.environ.get("PATH", "")
     if os.environ.get("GITHUB_PATH"):
@@ -218,7 +220,8 @@ def setup():
     if os.environ.get("GITHUB_ENV"):
         with Path(os.environ["GITHUB_ENV"]).open("a") as output:
             output.write(f"CONFORMANCE_CI_PYTHON={python}\n")
-            output.write(f"{dynamo_version.GIT_FACTS_ENV}={facts_path}\n")
+            if facts_path:
+                output.write(f"{dynamo_version.GIT_FACTS_ENV}={facts_path}\n")
     return python
 
 
@@ -289,17 +292,19 @@ def run_lane(lane, index=None, count=None, *, python=None, family=None, junit_xm
         history = ["--include-history"] if environment.get("CONFORMANCE_INCLUDE_HISTORY") == "true" else []
         subprocess.run([python, str(ROOT / "conformance/utils/src/viewer_catalog.py"), "--check", *history],
                        cwd=ROOT, env=environment, check=True)
-    if junit_xml is None:
+    if junit_xml is None and environment.get("CONFORMANCE_JUNIT_FALLBACK") == "true":
         report_root = Path(environment.get("CONFORMANCE_JUNIT_DIR") or environment.get("RUNNER_TEMP") or tempfile.gettempdir())
         report_root.mkdir(parents=True, exist_ok=True)
         report_path = report_root / f"conformance-{lane}-{uuid.uuid4().hex}.xml"
-    else:
+    elif junit_xml is not None:
         report_path = Path(junit_xml).resolve()
         report_path.parent.mkdir(parents=True, exist_ok=True)
-    command = [python, "-m", "pytest", *arguments, "--junitxml", str(report_path)]
+    command = [python, "-m", "pytest", *arguments]
+    if junit_xml is not None or environment.get("CONFORMANCE_JUNIT_FALLBACK") == "true":
+        command.extend(["--junitxml", str(report_path)])
     result = subprocess.run(command, cwd=ROOT, env=environment, check=False)
     selection_dir = environment.get("CONFORMANCE_SELECTION_DIR")
-    if selection_dir and report_path.is_file():
+    if selection_dir and (junit_xml is not None or environment.get("CONFORMANCE_JUNIT_FALLBACK") == "true") and report_path.is_file():
         report = report_path.read_text(encoding="utf-8")
         for receipt_path in Path(selection_dir).glob("*.json"):
             receipt = json.loads(receipt_path.read_bytes())
@@ -321,14 +326,15 @@ def main():
     parser.add_argument("--family", help="run only parametrized cases labeled for this parser family")
     parser.add_argument("--junit-xml", type=Path, help="write the lane report to this exact path")
     parser.add_argument("--git-facts", type=Path, help="write the current checkout Git facts to this exact path")
+    parser.add_argument("--export-git-facts", action="store_true", help="export Git facts during setup")
     args = parser.parse_args()
     if args.matrix:
-        if args.setup or args.run or args.index is not None or args.count is not None or args.family is not None or args.junit_xml is not None or args.git_facts is not None:
+        if args.setup or args.run or args.index is not None or args.count is not None or args.family is not None or args.junit_xml is not None or args.git_facts is not None or args.export_git_facts:
             parser.error("--matrix cannot be combined with execution options")
         print(json.dumps(plan()))
         return
     if args.git_facts is not None:
-        if args.setup or args.run or args.index is not None or args.count is not None or args.family is not None or args.junit_xml is not None:
+        if args.setup or args.run or args.index is not None or args.count is not None or args.family is not None or args.junit_xml is not None or args.export_git_facts:
             parser.error("--git-facts cannot be combined with execution options")
         args.git_facts.parent.mkdir(parents=True, exist_ok=True)
         args.git_facts.write_text(json.dumps(dynamo_version.git_facts(ROOT), sort_keys=True) + "\n")
@@ -337,7 +343,9 @@ def main():
         parser.error("--junit-xml requires --run")
     if not args.setup and not args.run or not args.run and (args.index is not None or args.count is not None or args.family is not None or args.junit_xml is not None):
         parser.error("--setup or --run is required; coordinates require --run")
-    python = setup() if args.setup else None
+    if args.export_git_facts and not args.setup:
+        parser.error("--export-git-facts requires --setup")
+    python = setup(export_git_facts=args.export_git_facts or os.environ.get("CONFORMANCE_EXPORT_GIT_FACTS") == "true") if args.setup else None
     if args.run:
         run_lane(args.run, args.index, args.count, python=python, family=args.family, junit_xml=args.junit_xml)
 

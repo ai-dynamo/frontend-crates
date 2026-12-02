@@ -766,7 +766,7 @@ fn unified_parser_matches_the_golden_oracle_for_family(family: &str) {
         gpt_oss_disagreements.is_empty(),
         "{gpt_oss_disagreements:?}"
     );
-    capture::report_comparison("unified-golden", checked, &failures, false);
+    capture::report_comparison("unified-golden", Some(family), checked, &failures, false);
     let minimum = if family == "qwen3" { 30 } else { 1 };
     assert!(
         checked >= minimum,
@@ -778,6 +778,52 @@ crate::native_family_tests!(
     unified_parser_matches_the_golden_oracle,
     unified_parser_matches_the_golden_oracle_for_family
 );
+
+#[test]
+fn family_test_macros_match_the_parser_family_registry() {
+    fn macro_names(source: &str, name: &str, next: &str) -> std::collections::BTreeSet<String> {
+        let section = source
+            .split(&format!("macro_rules! {name}"))
+            .nth(1)
+            .unwrap();
+        section
+            .split(next)
+            .next()
+            .unwrap()
+            .lines()
+            .filter_map(|line| {
+                let line = line.trim();
+                line.strip_prefix("fn ")?
+                    .split('(')
+                    .next()
+                    .map(str::to_owned)
+            })
+            .collect()
+    }
+
+    let source = include_str!("common/mod.rs");
+    let unified = common::unified_families();
+    let expected_unified = unified
+        .keys()
+        .cloned()
+        .collect::<std::collections::BTreeSet<_>>();
+    let expected_native = unified
+        .iter()
+        .filter_map(|(name, family)| family.native.then_some(name.clone()))
+        .collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(
+        macro_names(source, "unified_family_tests", "#[macro_export]"),
+        expected_unified
+    );
+    assert_eq!(
+        macro_names(
+            source,
+            "native_family_tests",
+            "pub fn canonical_argument_json"
+        ),
+        expected_native
+    );
+}
 
 #[test]
 fn golden_only_change_warns_through_real_corpus_execution() {
@@ -830,9 +876,10 @@ fn golden_only_change_warns_through_real_corpus_execution() {
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    let report: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(reports.join("unified-golden.json")).unwrap())
-            .unwrap();
+    let report: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(reports.join("unified-golden.deepseek_v41.json")).unwrap(),
+    )
+    .unwrap();
     assert!(report["checked"].as_u64().unwrap() > 0);
     assert_eq!(report["blocking"], false);
     assert!(
