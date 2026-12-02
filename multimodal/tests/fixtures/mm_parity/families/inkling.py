@@ -63,9 +63,6 @@ SIZES = [
 ]
 REFUSED = {"rust_error": "InvalidInput"}
 CRATE = {
-    "gray16_40x30.png": {
-        "known_gap": "Dynamo rejects 16-bit samples, which PIL's convert('RGB') clips"
-    },
     "truncated_96x80.png": REFUSED,
     "two placeholders, one image": REFUSED,
 }

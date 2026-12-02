@@ -39,40 +39,81 @@ impl DecodeLimits {
 /// anything the header says is over `limits`.
 ///
 /// JPEG goes through libjpeg-turbo, Pillow's own backend, with its default
-/// accurate IDCT and fancy upsampling. Samples deeper than 8 bits are
-/// rejected: PIL clips to 255 where a u8 conversion would rescale, so
-/// refusing is the only bit-exact answer.
+/// accurate IDCT and fancy upsampling. A 16-bit PNG gives the pixels of
+/// Pillow's `convert("RGB")`: gray clips at 255 and the other color types keep
+/// the high byte. Other samples deeper than 8 bits are refused.
 pub fn decode_rgb(data: &[u8], limits: &DecodeLimits) -> Result<(Vec<u8>, usize, usize)> {
     let (h, w) = dimensions(data)?;
     limits.check(h, w)?;
     let rgb = match format(data)? {
         ImageFormat::Jpeg => decode_jpeg(data)?,
         ImageFormat::Gif => GifImage::new(data)?.decode_rgb()?,
-        fmt => decode_8bit(image::ImageReader::with_format(
-            std::io::Cursor::new(data),
-            fmt,
-        ))?
+        fmt => decode_8bit(
+            data,
+            image::ImageReader::with_format(std::io::Cursor::new(data), fmt),
+        )?
         .into_rgb8()
         .into_raw(),
     };
     Ok((rgb, h, w))
 }
 
-fn decode_8bit(reader: image::ImageReader<std::io::Cursor<&[u8]>>) -> Result<image::DynamicImage> {
+/// `reader` reads `data`, which a 16-bit PNG reads again for its header.
+fn decode_8bit(
+    data: &[u8],
+    reader: image::ImageReader<std::io::Cursor<&[u8]>>,
+) -> Result<image::DynamicImage> {
     use image::ColorType;
+    let format = reader.format();
     // `decode` reserves the output buffer against the reader's allocation
     // budget; calling `DynamicImage::from_decoder` directly skips that guard.
     let image = reader.decode().map_err(invalid("image decode failed"))?;
-    if !matches!(
-        image.color(),
-        ColorType::L8 | ColorType::La8 | ColorType::Rgb8 | ColorType::Rgba8
-    ) {
-        return Err(MmError::invalid_input(format!(
-            "image decode: unsupported color {:?}",
-            image.color()
-        )));
+    match image.color() {
+        ColorType::L8 | ColorType::La8 | ColorType::Rgb8 | ColorType::Rgba8 => Ok(image),
+        ColorType::L16 | ColorType::La16 | ColorType::Rgb16 | ColorType::Rgba16
+            if format == Some(ImageFormat::Png) =>
+        {
+            png16_to_8(data, &image)
+        }
+        color => Err(MmError::invalid_input(format!(
+            "image decode: unsupported color {color:?}"
+        ))),
     }
-    Ok(image)
+}
+
+/// Pillow opens 16-bit gray as mode `I;16` and the other 16-bit PNG color
+/// types as 8-bit RGB or RGBA.
+fn png16_to_8(data: &[u8], image: &image::DynamicImage) -> Result<image::DynamicImage> {
+    use image::{ColorType, DynamicImage, ImageBuffer};
+    let mut decoder = png::Decoder::new(std::io::Cursor::new(data));
+    decoder.set_ignore_iccp_chunk(true);
+    let reader = decoder.read_info().map_err(invalid("png probe failed"))?;
+    let info = reader.info();
+    let narrow: fn(u16) -> u8 = match info.color_type {
+        png::ColorType::Grayscale => |v| v.min(255) as u8,
+        _ => |v| (v >> 8) as u8,
+    };
+    let samples = image
+        .as_flat_samples_u16()
+        .map_or(&[][..], |flat| flat.samples);
+    let mut pixels: Vec<u8> = samples.iter().map(|&v| narrow(v)).collect();
+    // `image` turns tRNS into alpha by the 16-bit sample; Pillow compares the
+    // low byte of each tRNS sample with the 8-bit pixel.
+    if let Some(trns) = info.trns.as_deref() {
+        let colors = info.color_type.samples();
+        let key: Vec<u8> = trns.chunks_exact(2).take(colors).map(|s| s[1]).collect();
+        for pixel in pixels.chunks_exact_mut(colors + 1) {
+            pixel[colors] = if pixel[..colors] == key[..] { 0 } else { 255 };
+        }
+    }
+    let (w, h) = (image.width(), image.height());
+    let narrowed = match image.color() {
+        ColorType::L16 => ImageBuffer::from_raw(w, h, pixels).map(DynamicImage::ImageLuma8),
+        ColorType::La16 => ImageBuffer::from_raw(w, h, pixels).map(DynamicImage::ImageLumaA8),
+        ColorType::Rgb16 => ImageBuffer::from_raw(w, h, pixels).map(DynamicImage::ImageRgb8),
+        _ => ImageBuffer::from_raw(w, h, pixels).map(DynamicImage::ImageRgba8),
+    };
+    narrowed.ok_or_else(|| MmError::internal("png: 16-bit samples disagree with the image size"))
 }
 
 /// Like [`decode_rgb`], but apply the EXIF orientation used by
@@ -436,7 +477,11 @@ mod tests {
             let mut limits = image::Limits::default();
             limits.max_alloc = Some(budget);
             reader.limits(limits);
-            assert_eq!(decode_8bit(reader).is_ok(), budget == 12, "budget {budget}");
+            assert_eq!(
+                decode_8bit(&bytes, reader).is_ok(),
+                budget == 12,
+                "budget {budget}"
+            );
         }
     }
 
@@ -550,18 +595,98 @@ mod tests {
         }
     }
 
-    /// Samples deeper than 8 bits stay rejected (PIL clips; we refuse).
+    fn png16(color: png::ColorType, samples: &[u16], trns: &[u16]) -> Vec<u8> {
+        let be =
+            |values: &[u16]| -> Vec<u8> { values.iter().flat_map(|v| v.to_be_bytes()).collect() };
+        let mut png = Vec::new();
+        let width = samples.len() / color.samples();
+        let mut encoder = png::Encoder::new(&mut png, width as u32, 1);
+        encoder.set_color(color);
+        encoder.set_depth(png::BitDepth::Sixteen);
+        if !trns.is_empty() {
+            encoder.set_trns(be(trns));
+        }
+        let mut writer = encoder.write_header().unwrap();
+        writer.write_image_data(&be(samples)).unwrap();
+        writer.finish().unwrap();
+        png
+    }
+
+    // The expected bytes below are Pillow 12.3's for the same files.
+    fn rgb(png: &[u8]) -> Vec<u8> {
+        decode_rgb(png, &DecodeLimits::default()).unwrap().0
+    }
+
+    fn rgba(png: &[u8]) -> Vec<u8> {
+        let image = decode_native(png, &DecodeLimits::default()).unwrap();
+        assert!(image.alpha);
+        image.pixels
+    }
+
     #[test]
-    fn deep_png_rejected() {
-        let img = image::DynamicImage::ImageRgb16(image::ImageBuffer::from_pixel(
-            2,
-            2,
-            image::Rgb([65535u16, 0, 0]),
-        ));
-        let err = decode_rgb(&encode(&img, ImageFormat::Png), &DecodeLimits::default())
-            .err()
-            .unwrap();
-        assert!(err.to_string().contains("unsupported color"), "{err}");
+    fn png16_gray_clips_at_255() {
+        let png = png16(
+            png::ColorType::Grayscale,
+            &[0, 0x80, 0xff, 0x100, 0xff00, 0xffff],
+            &[],
+        );
+        assert_eq!(
+            rgb(&png),
+            [0, 128, 255, 255, 255, 255].map(|v| [v; 3]).concat()
+        );
+        assert!(
+            !decode_native(&png, &DecodeLimits::default())
+                .unwrap()
+                .exact_resize
+        );
+    }
+
+    #[test]
+    fn png16_gray_alpha_keeps_the_high_byte() {
+        let png = png16(
+            png::ColorType::GrayscaleAlpha,
+            &[0x12ff, 0x80ff, 0xff, 0xffff, 0xff00, 0],
+            &[],
+        );
+        assert_eq!(rgb(&png), [0x12, 0, 0xff].map(|v| [v; 3]).concat());
+        assert_eq!(
+            rgba(&png),
+            [0x12, 0x12, 0x12, 0x80, 0, 0, 0, 0xff, 0xff, 0xff, 0xff, 0]
+        );
+    }
+
+    #[test]
+    fn png16_rgb_keeps_the_high_byte() {
+        let png = png16(
+            png::ColorType::Rgb,
+            &[0x1234, 0xff, 0xff00, 0x100, 0x80ff, 0xffff],
+            &[],
+        );
+        assert_eq!(rgb(&png), [0x12, 0, 0xff, 1, 0x80, 0xff]);
+    }
+
+    #[test]
+    fn png16_rgba_keeps_the_high_byte() {
+        let samples = [0x1234, 0xff, 0xff00, 0x80ff, 0x100, 0x80ff, 0xffff, 0xff];
+        let png = png16(png::ColorType::Rgba, &samples, &[]);
+        assert_eq!(rgb(&png), [0x12, 0, 0xff, 1, 0x80, 0xff]);
+        assert_eq!(rgba(&png), [0x12, 0, 0xff, 0x80, 1, 0x80, 0xff, 0]);
+    }
+
+    /// Pillow compares the low byte of each tRNS sample with the 8-bit pixel.
+    #[test]
+    fn png16_trns_matches_the_8bit_pixel() {
+        let gray = png16(png::ColorType::Grayscale, &[44, 300, 0x2c2c], &[300]);
+        assert_eq!(rgb(&gray), [44, 255, 255].map(|v| [v; 3]).concat());
+        assert_eq!(
+            rgba(&gray),
+            [44, 44, 44, 0, 255, 255, 255, 255, 255, 255, 255, 255]
+        );
+        let samples = [0x1200, 0x3400, 0x5600, 0x12, 0x34, 0x56];
+        let color = png16(png::ColorType::Rgb, &samples, &[0x12, 0x34, 0x56]);
+        assert_eq!(rgb(&color), [0x12, 0x34, 0x56, 0, 0, 0]);
+        let (smart, _, _) = decode_rgb_smart(&color, &DecodeLimits::default()).unwrap();
+        assert_eq!(smart, [240, 240, 240, 0, 0, 0]);
     }
 
     #[test]

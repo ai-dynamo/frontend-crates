@@ -9,14 +9,14 @@
 | dynamo-multimodal | 2 | 25 | 0 |
 | SGLang | 2 | 25 | 0 |
 
-The crate gives the same result as SGLang in 26 of 27 cases; 1 case is a known gap.
+The crate gives the same result as SGLang in 27 of 27 cases.
 
 ## Why each framework differs from HF
 
 | framework | difference | cases | why |
 | --- | --- | --- | --- |
-| dynamo-multimodal | features | all 24 | The crate gives SGLang's bfloat16 patches of the image that PIL's Lanczos scaled, where HF gives float32 patches of the decoded image. |
-| dynamo-multimodal | shapes, ids, offsets | 19 of 24 | The crate scales the long edge by 2, up to 2048 pixels, and keeps the stored EXIF orientation, as SGLang does, so the image gets another number of patches; HF's default keeps the decoded size and applies the orientation. |
+| dynamo-multimodal | features | all 25 | The crate gives SGLang's bfloat16 patches of the image that PIL's Lanczos scaled, where HF gives float32 patches of the decoded image. |
+| dynamo-multimodal | shapes, ids, offsets | 20 of 25 | The crate scales the long edge by 2, up to 2048 pixels, and keeps the stored EXIF orientation, as SGLang does, so the image gets another number of patches; HF's default keeps the decoded size and applies the orientation. |
 | SGLang | features | all 25 | SGLang gives bfloat16 patches of the image that PIL's Lanczos scaled, where HF gives float32 patches of the decoded image. |
 | SGLang | shapes, ids, offsets | 20 of 25 | SGLang scales the long edge by 2, up to 2048 pixels, and keeps the stored EXIF orientation, so the image gets another number of patches; HF's default keeps the decoded size and applies the orientation. |
 
@@ -27,12 +27,6 @@ positions and delta. `omits`: the framework does not give the field.
 framework accepts an input that HF refuses. `n/a`: the framework cannot run the
 case. Cases: the cases with the difference, of those where it can occur (the
 framework runs the case, and HF or the framework gives a value for the field).
-
-## Known gaps of the crate
-
-| cases | why |
-| --- | --- |
-| `gray16_40x30.png` | Dynamo rejects 16-bit samples, which PIL's convert('RGB') clips |
 
 <details><summary>Case by case</summary>
 
@@ -47,7 +41,7 @@ framework runs the case, and HF or the framework gives a value for the field).
 | gray_64x64.png | shapes, ids, offsets | shapes, ids, offsets |
 | rgba_80x60.png | shapes, ids, offsets | shapes, ids, offsets |
 | palette_transparency_70x50.png | shapes, ids, offsets | shapes, ids, offsets |
-| gray16_40x30.png | gap | shapes, ids, offsets |
+| gray16_40x30.png | shapes, ids, offsets | shapes, ids, offsets |
 | animated_48x40.gif | shapes, ids, offsets | shapes, ids, offsets |
 | lossy_90x70.webp | shapes, ids, offsets | shapes, ids, offsets |
 | lossless_alpha_60x40.webp | shapes, ids, offsets | shapes, ids, offsets |
@@ -78,6 +72,6 @@ A cell lists the differences that are not in its column's note. A blank cell has
 | --- | --- | --- | --- | --- |
 | HF | 5.19.0 | transformers 5.19.0, torch 2.14.1+cu130, torchvision 0.29.2+cu132, pillow 12.3.0, numpy 2.3.5 | AutoProcessor(text, images=load_image(bytes)) | - |
 | SGLang | 0.5.24.dev2541+ga8f2d96a8 (a8f2d96a8f) | transformers 5.19.0, torch 2.14.1+cu130, torchvision 0.29.2+cu132, pillow 12.3.0, numpy 2.3.5 | process_mm_data_async(image bytes, token ids) on the CPU, PIL decode | - |
-| dynamo-multimodal | 0.2.22 | - | tests/mm_parity.rs through the public API | - |
+| dynamo-multimodal | 0.2.26 | - | tests/mm_parity.rs through the public API | - |
 
 </details>
