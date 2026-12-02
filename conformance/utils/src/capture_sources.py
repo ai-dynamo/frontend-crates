@@ -386,33 +386,48 @@ def logical_unified_inventory(root: Path) -> list[dict]:
     return [resources[name] for name in sorted(resources)]
 
 
+def unified_history_manifest(data: bytes) -> dict:
+    # The source pin still covers the original manifest. The staged view
+    # contains only the corpus understood by the current publisher.
+    manifest = json.loads(data)
+    manifest["shards"] = [row for row in manifest["shards"] if row.get("format") == "unified-history"]
+    if "inactive_shards" in manifest:
+        manifest["inactive_shards"] = []
+    manifest.pop("historical_catalog_sha256", None)
+    return manifest
+
+
 def stage_history(root: Path, destination: Path, history: Path, *, separate: bool = True) -> dict:
     evidence = verify(history, history_pin(root, history))
+    manifest_name = "conformance/fixtures-manifest.json"
+    admitted = {row["path"]: row for row in evidence["files"]}
+    manifest = unified_history_manifest(checked_bytes(history, admitted[manifest_name], label="history"))
     if evidence["schema"] == 2:
         # Latest complete snapshots and historical sparse overlays have separate
         # conversion owners; neither may become a parent of the other.
         prefix = "conformance/history-datasets/retained" if separate else ""
         for row in evidence["files"]:
             name = row["path"]
+            if name == manifest_name:
+                continue
             target = destination / (prefix if name.startswith(STORE + "/") else "") / name
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(checked_bytes(history, row, label="retained history"))
         if separate:
             (destination / DATASETS).write_bytes(encoded([{"id": "retained", "root": prefix}]))
         (destination / "conformance/history-source-identity.json").write_bytes(encoded(evidence))
-        return json.loads(read(history, "conformance/fixtures-manifest.json"))
-    admitted = {row["path"]: row for row in evidence["files"]}
+        (destination / manifest_name).write_bytes(encoded(manifest))
+        return manifest
 
     def admitted_bytes(name):
         return checked_bytes(history, admitted[name], label="history")
 
     # Copy only admitted members so transient unindexed files cannot enter the view.
     for row in evidence["files"]:
-        if row["path"].startswith((STORE + "/", "conformance/fixtures/", "conformance/history-datasets/")) or row["path"] == DATASETS:
+        if row["path"].startswith((STORE + "/", "conformance/history-datasets/")) or row["path"] == DATASETS:
             target = destination / relative(row["path"])
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(admitted_bytes(row["path"]))
-    manifest = json.loads(admitted_bytes("conformance/fixtures-manifest.json"))
     descriptors = [json.loads(admitted_bytes(row["path"])) for row in evidence["files"]
                    if row["path"].startswith("additions/") and row["path"].endswith(".json")]
     if any(descriptor["selection"]["mode"] != "unified" for descriptor in descriptors):

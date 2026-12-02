@@ -330,6 +330,30 @@ def test_retained_history_is_staged_separately_and_rechecked(tmp_path):
         sources.verify(root, pin)
 
 
+@pytest.mark.parametrize("pinned", [False, True])
+def test_retained_history_stages_only_unified_manifest_entries(tmp_path, pinned):
+    root = retained_root(tmp_path)
+    manifest_path = root / "conformance/fixtures-manifest.json"
+    unified = {"path": "unified-history", "format": "unified-history", "sha256": "old", "size": 1}
+    retired = {"path": "toolcalling/retired.tar.gz", "format": "tar.gz"}
+    original = sources.encoded({"shards": [unified, retired], "inactive_shards": [retired],
+                                "historical_catalog_sha256": "legacy"})
+    manifest_path.write_bytes(original)
+    if pinned:
+        evidence = sources.inventory(root)
+        evidence["source_revision"] = "old-history"
+        (root / sources.INVENTORY).write_bytes(sources.encoded(evidence))
+    destination = tmp_path / "prepared"
+    destination.mkdir()
+    manifest = sources.stage_history(root, destination, root)
+    assert [shard["format"] for shard in manifest["shards"]] == ["unified-history"]
+    assert not manifest.get("inactive_shards")
+    assert "historical_catalog_sha256" not in manifest
+    assert json.loads((destination / "conformance/fixtures-manifest.json").read_bytes()) == manifest
+    assert manifest_path.read_bytes() == original
+    assert sources.verify(root, sources.history_pin(root))["schema"] == (1 if pinned else 2)
+
+
 def test_retained_archival_fails_before_mutation(tmp_path, monkeypatch):
     root = retained_root(tmp_path)
     monkeypatch.setattr(publish_current_capture, "atomic_write", lambda *_args, **_kwargs: pytest.fail("unexpected archival write"))

@@ -3,6 +3,7 @@
 """Marker registration, leak recognition, and rendered token contracts."""
 import os
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -32,6 +33,16 @@ def test_marker_lint_checks_registered_families() -> None:
     assert report.failures == []
     cfc.check_markers(report, registry, "unregistered")
     assert any("no `markers:` entry" in failure for failure in report.failures)
+
+
+def test_marker_lint_accepts_unified_family_aliases() -> None:
+    result = subprocess.run(
+        [sys.executable, str(SRC / "check_family_coverage.py"),
+         "--family", "gpt_oss", "--family", "qwen3", "--family", "nemotron_v3"],
+        capture_output=True, text=True, check=False,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "0 failure(s) across 3 families" in result.stdout
 
 
 def test_markers_declared_for_every_family() -> None:

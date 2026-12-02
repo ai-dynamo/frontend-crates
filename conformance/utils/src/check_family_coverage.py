@@ -71,16 +71,16 @@ def main() -> int:
     if not args.family and not args.all:
         parser.error("pass --family <family> or --all")
     registry = yaml.safe_load(args.registry.read_text())
-    registered = set(registry["families"]) | {
-        row.get("registry", family) for family, row in registry["unified"].items()
-    }
+    aliases = {family: row.get("registry", family) for family, row in registry["unified"].items()}
+    registered = set(registry["families"]) | set(aliases.values())
     families = sorted(registered if args.all else set(args.family))
     report = Report()
     for family in families:
-        if family not in registered:
+        canonical = family if family in registered else aliases.get(family, family)
+        if canonical not in registered:
             report.fail(f"{family}: family is not registered")
         else:
-            check_markers(report, registry, family)
+            check_markers(report, registry, canonical)
     for failure in report.failures:
         print(f"FAIL  {failure}")
     print(f"marker lint: {len(report.failures)} failure(s) across {len(families)} families")
