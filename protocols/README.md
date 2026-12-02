@@ -202,3 +202,18 @@ With `protocol-schema`, user and tool Custom variants use a schema-only
 `CustomContentPart` containing `type`, `kind`, and `fields`. This keeps the enum's
 discriminator valid under the closed schema; runtime parsing still uses
 `CustomModalityPart`.
+
+## Experimental OpenPI robot-policy protocol
+
+The `experimental-openpi` feature is disabled by default. It adds `dynamo_protocols::experimental::openpi`: typed decoding of the OpenPI robot-policy WebSocket protocol that vLLM-Omni serves at `WS /v1/realtime/robot/openpi`, and the only MessagePack dependency of this crate (`rmp`). Default builds are unchanged.
+
+**Everything under `dynamo_protocols::experimental` is exempt from this crate's stability guarantees.** Its API and wire behavior may change or be removed in any release, including patch releases.
+
+Frames are binary MessagePack. NumPy arrays travel as marker maps in the openpi-client dialect (`__ndarray__` / `__npgeneric__`) or the legacy vLLM dialect (`nd` / `type` / `kind` / `shape` / `data`); both decode to the same `NdArray`, whose element bytes borrow from the frame.
+
+- `RequestEnvelope::peek(frame)` reads only `endpoint`, `session_id`, `seed` and `sampling_params`, and steps over every other value by its length prefix. It does not copy or allocate for observation arrays, so a server can route a multi-megabyte request and forward the original bytes untouched.
+- `Observation::decode`, `PolicyServerConfig::decode` and `ServerMessage::decode` decode whole request, handshake and reply frames.
+- `ServerMessage::encode` writes reply frames. Tests compare its output byte for byte with frames captured from a vLLM-Omni server for error replies, the reset reply, and a single action array; named action maps have no captured reference.
+- `TextError` is the JSON text frame a server without a robot policy sends before closing.
+
+The module docs list where decoding is stricter than the Python reference. This crate does not open sockets, track sessions, or run policies.

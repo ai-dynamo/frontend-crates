@@ -28,6 +28,7 @@ Default to upstream. Own a type only when at least one of these is true:
 - `src/types/completion.rs` — Legacy completions. Mostly upstream.
 - `src/types/anthropic.rs` — Anthropic Messages API. Fully owned (no upstream equivalent in `async-openai`).
 - `src/types/embeddings`, `src/types/images` — full upstream re-export (no inference-serving extensions).
+- `src/experimental/` — protocols exempt from stability guarantees, each behind its own off-by-default `experimental-*` feature. `openpi.rs` is the OpenPI robot-policy WebSocket protocol (MessagePack, `experimental-openpi`); the vLLM-Omni Python server is its source of truth, and `tests/fixtures/openpi/` holds frames captured from it.
 
 ## Re-export conventions
 
