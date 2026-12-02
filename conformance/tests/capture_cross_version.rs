@@ -242,7 +242,6 @@ fn capture_producer_records_init_and_identity() {
     for test_name in [
         "capture_this_build_against_the_current_corpus::gemma4",
         "capture_this_build_against_the_current_corpus::gpt_oss",
-        "capture_unregistered_input_directory",
     ] {
         let result = std::process::Command::new(std::env::current_exe().unwrap())
             .args(["--exact", test_name, "--nocapture"])
@@ -1233,7 +1232,47 @@ crate::unified_family_tests!(
 
 #[test]
 fn capture_unregistered_input_directory() {
-    capture_this_build_for_family("not_a_parser");
+    if std::env::var_os("XVER_EXPECT_UNREGISTERED").is_some() {
+        capture_this_build_for_family("not_a_parser");
+        panic!("unregistered input family was accepted");
+    }
+
+    let scratch = std::env::temp_dir().join(format!(
+        "dynamo-unregistered-input-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let inputs = scratch.join("inputs/not_a_parser");
+    std::fs::create_dir_all(&inputs).unwrap();
+    let result = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "capture_unregistered_input_directory",
+            "--nocapture",
+        ])
+        .env("XVER_INPUTS", scratch.join("inputs"))
+        .env("XVER_OUT", scratch.join("output"))
+        .env("XVER_LABEL", "current")
+        .env("XVER_EXPECT_UNREGISTERED", "1")
+        .env(
+            "XVER_FAMILIES",
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("utils/src/parser_families.yaml"),
+        )
+        .output()
+        .unwrap();
+    assert!(
+        !result.status.success(),
+        "unregistered input family was accepted"
+    );
+    assert!(
+        String::from_utf8_lossy(&result.stderr)
+            .contains("unlisted cross-version input family: not_a_parser"),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
 }
 
 #[test]
