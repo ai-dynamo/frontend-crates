@@ -1255,7 +1255,7 @@ fn deserialize_chat_stream<'de, D>(deserializer: D) -> Result<Option<bool>, D::E
 where
     D: serde::Deserializer<'de>,
 {
-    // Keep the native Option<bool> representation for binary protocols.
+    // Non-self-describing formats such as bincode require the typed bool decoder.
     if !deserializer.is_human_readable() {
         return Option::<bool>::deserialize(deserializer);
     }
@@ -1720,6 +1720,23 @@ mod tests {
                 serde_json::to_value(request).unwrap()["stream"],
                 json!(expected)
             );
+        }
+    }
+
+    #[test]
+    fn chat_stream_accepts_null_and_false_in_flattened_request() {
+        use serde_json::json;
+
+        #[derive(Deserialize)]
+        struct Request {
+            #[serde(flatten)]
+            inner: CreateChatCompletionRequest,
+        }
+
+        for (stream, expected) in [(json!(null), None), (json!("false"), Some(false))] {
+            let payload = json!({"model": "m", "messages": [], "stream": stream});
+            let request: Request = serde_json::from_value(payload).unwrap();
+            assert_eq!(request.inner.stream, expected);
         }
     }
 
