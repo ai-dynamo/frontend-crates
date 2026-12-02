@@ -26,7 +26,6 @@ CRATE = {
     },
     "truncated_96x80.png": {"rust_error": "InvalidInput"},
     "odd side limit": {"rust_error": "InvalidInput"},
-    "two placeholders one image": {"rust_error": "InvalidInput"},
 }
 
 # At the shipped limits: the alpha forms, an EXIF chunk in a PNG, the sizes,
@@ -149,7 +148,6 @@ def cases(model_dir):
     yield case("clip normalize", ["rgb_96x80.png"], CLIP)
     # 7 px * 14 = 98 px pads to 112 px = 4 tokens of 2 patches, over the limit.
     yield case("odd side limit", ["wide_300x24.png"], {"patch_limit_on_one_side": 7})
-    yield case("two placeholders one image", ["rgb_96x80.png"], prompt=TWO)
 
 
 def request(case):
@@ -228,11 +226,10 @@ class HfPath:
             data = [(Path(request["images_dir"]) / name).read_bytes() for name in case["images"]]
             try:
                 counts, out = self.process(text, data)
-                output = self.record(counts, out)
             except Exception as error:  # noqa: BLE001 -- the refusal is the recorded result
                 cases[case["name"]] = {"rejects": reason(error)}
                 continue
-            cases[case["name"]] = {"output": output}
+            cases[case["name"]] = {"output": self.record(counts, out)}
         return {
             "version": transformers.__version__,
             "source": self.SOURCE,

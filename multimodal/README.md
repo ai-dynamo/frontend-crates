@@ -816,7 +816,7 @@ three differences:
   token table. `num_media_tokens` is the pad count (300x200: 88).
 
 `tests/mm_parity.rs` replays `tests/fixtures/mm_parity/kimi-k2.5.json`
-(65 cases, target `hf`). Regenerate or check with:
+(64 cases, target `hf`). Regenerate or check with:
 
 ```sh
 CUDA_VISIBLE_DEVICES="" python multimodal/tests/fixtures/mm_parity/generate.py \

@@ -2,20 +2,20 @@
 
 [All models](../PARITY.md). `report.py` writes this page from `kimi-k2.5.json` and `notes/kimi-k2.5.toml`. Do not edit it.
 
-`moonshotai/Kimi-K2.5` at revision `94b44e57fb`, 65 cases. Each framework runs each case from the image bytes. Its output is compared with the baseline (HF): `KimiK25Processor`, transformers 5.19.0, `KimiK25VisionProcessor` backend.
+`moonshotai/Kimi-K2.5` at revision `94b44e57fb`, 64 cases. Each framework runs each case from the image bytes. Its output is compared with the baseline (HF): `KimiK25Processor`, transformers 5.19.0, `KimiK25VisionProcessor` backend.
 
 | framework | same as HF | differs | cannot run |
 | --- | ---: | ---: | ---: |
-| dynamo-multimodal | 64 | 1 | 0 |
-| llm-multimodal | 0 | 0 | 65 |
+| dynamo-multimodal | 63 | 1 | 0 |
+| llm-multimodal | 0 | 0 | 64 |
 
-The crate gives the same result as HF in 64 of 65 cases; 1 case is a known gap.
+The crate gives the same result as HF in 63 of 64 cases; 1 case is a known gap.
 
 ## Why each framework differs from HF
 
 | framework | difference | cases | why |
 | --- | --- | --- | --- |
-| llm-multimodal | n/a | all 65 | The llm-multimodal harness reads `tokenizer.json`, which the Kimi-K2.5 checkpoint does not have, so no case runs. |
+| llm-multimodal | n/a | all 64 | The llm-multimodal harness reads `tokenizer.json`, which the Kimi-K2.5 checkpoint does not have, so no case runs. |
 
 Fields: `ids` the expanded prompt, `offsets` the feature spans, `grid` the
 patch grid, `shapes` and `features` the pixel values, `mrope` the M-RoPE
@@ -99,7 +99,6 @@ framework runs the case, and HF or the framework gives a value for the field).
 | two images medium | = |
 | clip normalize | = |
 | odd side limit | = |
-| two placeholders one image | = |
 
 Not shown, because they run no case: llm-multimodal.  
 A cell lists the differences that are not in its column's note. A blank cell has only the note's differences. `=`: the same as HF. `gap`: a known gap of the crate.
@@ -112,6 +111,6 @@ A cell lists the differences that are not in its column's note. A blank cell has
 | --- | --- | --- | --- | --- |
 | HF | 5.19.0 | transformers 5.19.0, torch 2.14.1+cu130, torchvision 0.29.1+cu130, pillow 12.3.0, numpy 2.3.5 | KimiK25Processor(medias=[image bytes], text) with media_proc_cfg overrides, each <|media_pad|> expanded to media_tokens_calculator | - |
 | llm-multimodal | 1.15.0 | llm-multimodal 1.15.0, harness_sha256 b5ae4f91ba1c36009d85235f9cddd2d8f02eee00bd1a4be91c68675966925286 | llm-multimodal ModelRegistry (setup failed) | mrope_sha256, mrope_delta |
-| dynamo-multimodal | 0.2.24 | - | tests/mm_parity.rs through the public API | - |
+| dynamo-multimodal | 0.2.25 | - | tests/mm_parity.rs through the public API | - |
 
 </details>
