@@ -19,7 +19,7 @@ use crate::{MmError, Result, execution};
 /// A bound on the resized image, which is far larger than the file for a thin
 /// image (1x3080 resizes to 336x1,034,880). It equals the largest image that
 /// Pillow decodes (`2 * Image.MAX_IMAGE_PIXELS`).
-const MAX_RESIZED_PIXELS: usize = 178_956_970;
+pub(crate) const MAX_RESIZED_PIXELS: usize = 178_956_970;
 
 pub struct ClipPipeline {
     shortest_edge: usize,

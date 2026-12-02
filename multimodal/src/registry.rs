@@ -15,6 +15,7 @@ use crate::models::inkling::{InklingProcessor, InklingSpec};
 use crate::models::kimi_k3::{KimiK3Processor, KimiK3Spec};
 use crate::models::kimi_k25::{KimiK25Processor, KimiK25Spec};
 use crate::models::llava::{LlavaProcessor, LlavaSpec};
+use crate::models::llava_next::{LlavaNextProcessor, LlavaNextSpec};
 use crate::models::muse_spark::{MuseSparkProcessor, MuseSparkSpec};
 use crate::models::nemotron_vl::{
     NemotronVlProcessor, NemotronVlSizing, NemotronVlSpec, NemotronVlVideoSpec,
@@ -61,6 +62,8 @@ pub enum ProcessorSpec {
     MuseSpark(MuseSparkSpec),
     /// LLaVA-1.5 images: HF `LlavaProcessor` with a CLIP image processor.
     Llava(LlavaSpec),
+    /// LLaVA-NeXT images: HF `LlavaNextProcessor`, CLIP tiles on a pinpoint grid.
+    LlavaNext(LlavaNextSpec),
 }
 
 // serde's internally tagged enum buffer treats arbitrary-precision decimals
@@ -112,6 +115,7 @@ impl TryFrom<Value> for ProcessorSpec {
             Some("pixtral") => serde_json::from_value(value).map(Self::Pixtral),
             Some("muse_spark") => serde_json::from_value(value).map(Self::MuseSpark),
             Some("llava") => serde_json::from_value(value).map(Self::Llava),
+            Some("llava_next") => serde_json::from_value(value).map(Self::LlavaNext),
             _ => Err(serde::de::Error::custom(
                 "unknown or missing processor family",
             )),
@@ -140,6 +144,7 @@ pub fn build_processor(
         ProcessorSpec::Pixtral(spec) => Ok(Box::new(PixtralProcessor::new(spec)?)),
         ProcessorSpec::MuseSpark(spec) => Ok(Box::new(MuseSparkProcessor::new(spec)?)),
         ProcessorSpec::Llava(spec) => Ok(Box::new(LlavaProcessor::new(spec)?)),
+        ProcessorSpec::LlavaNext(spec) => Ok(Box::new(LlavaNextProcessor::new(spec)?)),
     }
 }
 
@@ -165,6 +170,9 @@ pub fn image_processor_resampler(name: &str) -> Option<Resampler> {
         "Glm5NextImageProcessor" => Some(Resampler::AtenU8),
         "Glm5NextImageProcessorPil" => Some(Resampler::Pil),
         "KimiK3VisionProcessor" => Some(Resampler::Pil),
+        "LlavaNextImageProcessor" => Some(Resampler::AtenU8),
+        "LlavaNextImageProcessorFast" => Some(Resampler::AtenU8),
+        "LlavaNextImageProcessorPil" => Some(Resampler::Pil),
         "PixtralImageProcessor" => Some(Resampler::AtenU8),
         "PixtralImageProcessorFast" => Some(Resampler::AtenU8),
         "PixtralImageProcessorPil" => Some(Resampler::Pil),
@@ -224,6 +232,9 @@ pub fn spec_from_hf_configs(
         Some("kimi_k3" | "kimi_k31") => Ok(ProcessorSpec::KimiK3(resolve_kimi_k3(&config, &pre)?)),
         Some("kimi_k25") => Ok(ProcessorSpec::KimiK25(resolve_kimi_k25(&config, &pre)?)),
         Some("llava") => Ok(ProcessorSpec::Llava(resolve_llava(&config, &pre, None)?)),
+        Some("llava_next") => Ok(ProcessorSpec::LlavaNext(resolve_llava_next(
+            &config, &pre, None,
+        )?)),
         Some("nemotron_h_omni") => Err(MmError::unsupported(
             "nemotron_h_omni keeps its <img> and </img> ids in tokenizer.json; use spec_from_model_dir",
         )),
@@ -851,8 +862,8 @@ fn resolve_kimi_k25(config: &Value, pre: &Value) -> Result<KimiK25Spec> {
 /// `processor_config.json` or, without one, `video_preprocessor_config.json`;
 /// a video config the crate cannot honor leaves it `None`.
 /// An `inkling_mm_model` directory needs only `config.json`.
-/// A `llava` directory also reads `processor_config.json`, whose fields set the
-/// placeholder count.
+/// A `llava` or `llava_next` directory also reads `processor_config.json`,
+/// whose fields set the placeholder count.
 /// A directory without `config.json`, or with one that says `mistral_large4`,
 /// resolves from `params.json` (`vision_encoder`) and `processor_config.json`
 /// when it holds them. That spec mirrors the HF `PixtralProcessor`, not an
@@ -925,19 +936,23 @@ pub fn spec_from_model_dir(dir: &std::path::Path) -> Result<ProcessorSpec> {
             .map(ProcessorSpec::NemotronVl);
     }
     if let Some(config) = &parsed
-        && config["model_type"] == "llava"
+        && matches!(config["model_type"].as_str(), Some("llava" | "llava_next"))
     {
         let pre: Value = serde_json::from_str(&pre).map_err(|error| {
             MmError::invalid_input_with_source("invalid preprocessor_config.json", error)
         })?;
         let processor = read_optional_json(dir, "processor_config.json")?;
         // transformers v5 prefers the nested image processor to the flat file.
-        if let Some(saved) =
-            (processor.as_ref()).filter(|saved| saved.get("image_processor").is_some())
-        {
-            return resolve_llava(config, saved, None).map(ProcessorSpec::Llava);
-        }
-        return resolve_llava(config, &pre, processor.as_ref()).map(ProcessorSpec::Llava);
+        let (pre, processor) =
+            match (processor.as_ref()).filter(|saved| saved.get("image_processor").is_some()) {
+                Some(saved) => (saved, None),
+                None => (&pre, processor.as_ref()),
+            };
+        return if config["model_type"] == "llava" {
+            resolve_llava(config, pre, processor).map(ProcessorSpec::Llava)
+        } else {
+            resolve_llava_next(config, pre, processor).map(ProcessorSpec::LlavaNext)
+        };
     }
     let mut spec = spec_from_hf_configs(&config, &pre)?;
     if let ProcessorSpec::QwenVl(qwen) = &mut spec
@@ -1732,9 +1747,9 @@ fn resolve_pixtral(params: &Value, config: Option<&Value>, pre: &Value) -> Resul
     Ok(spec)
 }
 
-/// `preprocessor_config.json` knobs that [`resolve_llava`] honors with one
-/// value: every CLIP stage on, PIL's BICUBIC (3), 1/255, and a CLIP class. A
-/// missing knob takes the CLIP class default, which is the honored value.
+/// `preprocessor_config.json` knobs that the LLaVA resolvers honor with one
+/// value: every CLIP stage on, PIL's BICUBIC (3) and 1/255. A missing knob
+/// takes the class default, which is the honored value.
 const LLAVA_PINNED: &[(&str, Predicate)] = &[
     ("do_resize", |v| v.as_bool() == Some(true)),
     ("do_center_crop", |v| v.as_bool() == Some(true)),
@@ -1745,52 +1760,83 @@ const LLAVA_PINNED: &[(&str, Predicate)] = &[
     }),
     ("resample", |v| v.as_i64() == Some(3)),
     ("rescale_factor", |v| v.as_f64() == Some(1.0 / 255.0)),
-    ("image_processor_type", |v| {
-        matches!(
-            v.as_str(),
-            Some("CLIPImageProcessor" | "CLIPImageProcessorFast" | "CLIPImageProcessorPil")
-        )
-    }),
-    ("processor_class", |v| v.as_str() == Some("LlavaProcessor")),
 ];
 
-/// LLaVA-1.5 (`model_type: llava`) with a CLIP vision tower. `pre` is
-/// `preprocessor_config.json`, or the transformers v5 `processor_config.json`
-/// that nests it as `image_processor`. The placeholder count comes from the
-/// model, as vLLM counts it: the tower's patch size, its CLS and the model's
-/// strategy. `LlavaProcessor` counts with `processor_config.json` instead, so
-/// a value there that disagrees is refused: the model rejects that count.
-fn resolve_llava(config: &Value, pre: &Value, processor: Option<&Value>) -> Result<LlavaSpec> {
-    let top = pre
-        .as_object()
-        .ok_or_else(|| MmError::invalid_input("llava: the processor file is not an object"))?;
+/// The classes of one LLaVA family, and the image processor knobs it adds to
+/// CLIP's.
+struct LlavaClasses {
+    model_type: &'static str,
+    processor: &'static str,
+    /// Also honored with the suffix `Fast` or `Pil`.
+    image_processor: &'static str,
+    knobs: &'static [(&'static str, Predicate)],
+}
+
+const LLAVA: LlavaClasses = LlavaClasses {
+    model_type: "llava",
+    processor: "LlavaProcessor",
+    image_processor: "CLIPImageProcessor",
+    knobs: &[],
+};
+
+/// `do_pad` pads only the batch, on the tile axis.
+const LLAVA_NEXT: LlavaClasses = LlavaClasses {
+    model_type: "llava_next",
+    processor: "LlavaNextProcessor",
+    image_processor: "LlavaNextImageProcessor",
+    knobs: &[
+        ("do_pad", Value::is_boolean),
+        ("aspect_ratio_setting", |v| v.as_str() == Some("anyres")),
+        ("image_grid_pinpoints", Value::is_array),
+    ],
+};
+
+/// The LLaVA fields of a checkpoint with a CLIP vision tower, and its image
+/// processor knobs. `pre` is `preprocessor_config.json`, or the transformers
+/// v5 `processor_config.json` that nests it as `image_processor`. The
+/// placeholder count comes from the model, as vLLM counts it: the tower's
+/// patch size, its CLS and the model's strategy. The HF processor counts with
+/// `processor_config.json` instead, so a value there that disagrees is
+/// refused: the model rejects that count.
+fn resolve_llava_fields<'a>(
+    classes: &LlavaClasses,
+    config: &Value,
+    pre: &'a Value,
+    processor: Option<&'a Value>,
+) -> Result<(LlavaSpec, &'a Map<String, Value>)> {
+    let family = classes.model_type;
+    let top = pre.as_object().ok_or_else(|| {
+        MmError::invalid_input(format!("{family}: the processor file is not an object"))
+    })?;
     let (knobs, processor) = match top.get("image_processor") {
         Some(nested) => (nested.as_object(), Some(pre)),
         None => (Some(top), processor),
     };
-    let knobs =
-        knobs.ok_or_else(|| MmError::invalid_input("llava: image_processor is not an object"))?;
+    let knobs = knobs.ok_or_else(|| {
+        MmError::invalid_input(format!("{family}: image_processor is not an object"))
+    })?;
     for (knob, value) in knobs {
-        let honored = match LLAVA_PINNED.iter().find(|(name, _)| name == knob) {
-            Some((_, honored)) => honored(value),
-            None => {
-                matches!(
-                    knob.as_str(),
-                    "size" | "crop_size" | "image_mean" | "image_std"
-                ) || value.is_null()
-            }
+        let pinned = (LLAVA_PINNED.iter().chain(classes.knobs)).find(|(name, _)| name == knob);
+        let honored = match (pinned, knob.as_str()) {
+            (Some((_, honored)), _) => honored(value),
+            (None, "image_processor_type") => (value.as_str())
+                .and_then(|name| name.strip_prefix(classes.image_processor))
+                .is_some_and(|suffix| matches!(suffix, "" | "Fast" | "Pil")),
+            (None, "processor_class") => value.as_str() == Some(classes.processor),
+            (None, "size" | "crop_size" | "image_mean" | "image_std") => true,
+            (None, _) => value.is_null(),
         };
         if !honored {
             return Err(MmError::unsupported(format!(
-                "llava: preprocessor knob {knob} = {value} cannot be honored"
+                "{family}: preprocessor knob {knob} = {value} cannot be honored"
             )));
         }
     }
     let vision = &config["vision_config"];
     if vision["model_type"] != "clip_vision_model" {
-        return Err(MmError::unsupported(
-            "llava: only a clip_vision_model vision tower is supported",
-        ));
+        return Err(MmError::unsupported(format!(
+            "{family}: only a clip_vision_model vision tower is supported"
+        )));
     }
     let counting = json!({
         "patch_size": vision["patch_size"],
@@ -1802,14 +1848,14 @@ fn resolve_llava(config: &Value, pre: &Value, processor: Option<&Value>) -> Resu
     for (key, value) in fields.flatten().into_iter().flatten() {
         let honored = match key.as_str() {
             "image_processor" => true,
-            "processor_class" => value == "LlavaProcessor",
+            "processor_class" => value.as_str() == Some(classes.processor),
             "image_token" => value == "<image>",
             key if counting.get(key).is_some() => *value == counting[key],
             _ => value.is_null(),
         };
         if !honored {
             return Err(MmError::unsupported(format!(
-                "llava: processor_config.json {key} = {value} cannot be honored"
+                "{family}: processor_config.json {key} = {value} cannot be honored"
             )));
         }
     }
@@ -1821,10 +1867,12 @@ fn resolve_llava(config: &Value, pre: &Value, processor: Option<&Value>) -> Resu
     let shortest_edge = (knobs.get("size").and_then(Value::as_object))
         .filter(|size| size.len() == 1)
         .and_then(|size| size.get("shortest_edge"))
-        .ok_or_else(|| MmError::unsupported("llava: size must be {shortest_edge}"))?;
+        .ok_or_else(|| MmError::unsupported(format!("{family}: size must be {{shortest_edge}}")))?;
     let crop = (knobs.get("crop_size").and_then(Value::as_object))
         .filter(|crop| crop.len() == 2)
-        .ok_or_else(|| MmError::unsupported("llava: crop_size must be {height, width}"))?;
+        .ok_or_else(|| {
+            MmError::unsupported(format!("{family}: crop_size must be {{height, width}}"))
+        })?;
     let fields = json!({
         "image_token_id": config.get("image_token_index").or_else(|| config.get("image_token_id")),
         "patch_size": counting["patch_size"],
@@ -1837,13 +1885,64 @@ fn resolve_llava(config: &Value, pre: &Value, processor: Option<&Value>) -> Resu
     });
     let mut spec: LlavaSpec = serde_json::from_value(fields).map_err(|error| {
         MmError::invalid_input_with_source(
-            "llava: config.json (image_token_index, vision_config.patch_size) or the image \
-             processor (size, crop_size, image_mean, image_std) lacks a valid field",
+            format!(
+                "{family}: config.json (image_token_index, vision_config.patch_size) or the image \
+                 processor (size, crop_size, image_mean, image_std) lacks a valid field"
+            ),
             error,
         )
     })?;
     spec.resample = default_resampler(knobs);
+    Ok((spec, knobs))
+}
+
+fn resolve_llava(config: &Value, pre: &Value, processor: Option<&Value>) -> Result<LlavaSpec> {
+    let (spec, _) = resolve_llava_fields(&LLAVA, config, pre, processor)?;
     LlavaProcessor::new(spec.clone())?;
+    Ok(spec)
+}
+
+/// LLaVA-NeXT (`model_type: llava_next`): the fields of [`resolve_llava_fields`]
+/// and the image processor's grid pinpoints. The model unpads the tiles with
+/// its own pinpoints and tile (`vision_config.image_size`), so both must be the
+/// processor's.
+fn resolve_llava_next(
+    config: &Value,
+    pre: &Value,
+    processor: Option<&Value>,
+) -> Result<LlavaNextSpec> {
+    let (llava, knobs) = resolve_llava_fields(&LLAVA_NEXT, config, pre, processor)?;
+    let pinpoints = knobs.get("image_grid_pinpoints");
+    if pinpoints.is_none() || config.get("image_grid_pinpoints") != pinpoints {
+        return Err(MmError::unsupported(
+            "llava_next: config.json and the image processor must give the same image_grid_pinpoints",
+        ));
+    }
+    if config["vision_config"]["image_size"] != llava.shortest_edge {
+        return Err(MmError::unsupported(
+            "llava_next: vision_config.image_size must equal size.shortest_edge",
+        ));
+    }
+    let image_grid_pinpoints = serde_json::from_value(pinpoints.cloned().unwrap_or_default())
+        .map_err(|error| {
+            MmError::invalid_input_with_source(
+                "llava_next: image_grid_pinpoints must be [height, width] pairs",
+                error,
+            )
+        })?;
+    let spec = LlavaNextSpec {
+        image_token_id: llava.image_token_id,
+        patch_size: llava.patch_size,
+        num_additional_image_tokens: llava.num_additional_image_tokens,
+        vision_feature_select_strategy: llava.vision_feature_select_strategy,
+        shortest_edge: llava.shortest_edge,
+        crop_size: llava.crop_size,
+        image_grid_pinpoints,
+        image_mean: llava.image_mean,
+        image_std: llava.image_std,
+        resample: llava.resample,
+    };
+    LlavaNextProcessor::new(spec.clone())?;
     Ok(spec)
 }
 
@@ -2710,5 +2809,130 @@ mod tests {
                 ..
             }))
         ));
+    }
+
+    // Trimmed from llava-hf/llava-v1.6-mistral-7b-hf.
+    const LLAVA_NEXT_CONFIG: &str = r#"{
+        "image_grid_pinpoints": [[336, 672], [672, 336], [672, 672], [1008, 336], [336, 1008]],
+        "image_token_index": 32000, "model_type": "llava_next",
+        "vision_config": {"image_size": 336, "model_type": "clip_vision_model", "patch_size": 14},
+        "vision_feature_layer": -2, "vision_feature_select_strategy": "default"
+    }"#;
+    const LLAVA_NEXT_PREPROCESSOR: &str = r#"{
+        "aspect_ratio_setting": "anyres", "crop_size": {"height": 336, "width": 336},
+        "do_center_crop": true, "do_convert_rgb": true, "do_normalize": true,
+        "do_pad": true, "do_rescale": true, "do_resize": true,
+        "image_grid_pinpoints": [[336, 672], [672, 336], [672, 672], [1008, 336], [336, 1008]],
+        "image_mean": [0.48145466, 0.4578275, 0.40821073],
+        "image_processor_type": "LlavaNextImageProcessor",
+        "image_std": [0.26862954, 0.26130258, 0.27577711],
+        "processor_class": "LlavaNextProcessor", "resample": 3,
+        "rescale_factor": 0.00392156862745098, "size": {"shortest_edge": 336}
+    }"#;
+
+    #[test]
+    fn llava_next_resolves_the_pinpoints_and_refuses_a_model_that_tiles_otherwise() {
+        let spec = LlavaNextSpec {
+            image_token_id: 32000,
+            patch_size: 14,
+            num_additional_image_tokens: 1,
+            vision_feature_select_strategy: crate::models::llava::FeatureSelect::Default,
+            shortest_edge: 336,
+            crop_size: [336, 336],
+            image_grid_pinpoints: vec![
+                [336, 672],
+                [672, 336],
+                [672, 672],
+                [1008, 336],
+                [336, 1008],
+            ],
+            image_mean: [0.481_454_66, 0.457_827_5, 0.408_210_73],
+            image_std: [0.268_629_54, 0.261_302_6, 0.275_777_1],
+            resample: Resampler::AtenU8,
+        };
+        let resolved = |config: &str, pre: &str| match spec_from_hf_configs(config, pre) {
+            Ok(ProcessorSpec::LlavaNext(spec)) => Ok(spec),
+            Ok(_) => panic!("expected a LLaVA-NeXT spec"),
+            Err(error) => Err(error),
+        };
+        assert_eq!(
+            resolved(LLAVA_NEXT_CONFIG, LLAVA_NEXT_PREPROCESSOR).unwrap(),
+            spec
+        );
+        // llava-hf/llava-v1.6-34b-hf: another image id, and do_pad left at its default.
+        let yi = LLAVA_NEXT_CONFIG.replace("32000", "64000");
+        let no_pad = LLAVA_NEXT_PREPROCESSOR.replace(r#""do_pad": true, "#, "");
+        assert_eq!(
+            resolved(&yi, &no_pad).unwrap(),
+            LlavaNextSpec {
+                image_token_id: 64000,
+                ..spec.clone()
+            }
+        );
+        let pil = LLAVA_NEXT_PREPROCESSOR.replace(
+            r#""LlavaNextImageProcessor""#,
+            r#""LlavaNextImageProcessorPil""#,
+        );
+        assert_eq!(resolved(LLAVA_NEXT_CONFIG, &pil).unwrap(), spec);
+        for (from, to) in [
+            (r#""anyres""#, r#""pad""#),
+            (r#""LlavaNextImageProcessor""#, r#""CLIPImageProcessor""#),
+            (r#""LlavaNextProcessor""#, r#""LlavaProcessor""#),
+            (r#""do_center_crop": true"#, r#""do_center_crop": false"#),
+            (r#"[1008, 336], [336, 1008]]"#, r#"[1008, 336]]"#),
+        ] {
+            let pre = LLAVA_NEXT_PREPROCESSOR.replace(from, to);
+            assert_ne!(pre, LLAVA_NEXT_PREPROCESSOR);
+            assert!(
+                matches!(
+                    resolved(LLAVA_NEXT_CONFIG, &pre),
+                    Err(MmError::Unsupported { .. })
+                ),
+                "{to:?} should refuse resolution"
+            );
+        }
+        for (from, to) in [
+            (r#""image_size": 336"#, r#""image_size": 224"#),
+            (r#"[1008, 336], [336, 1008]]"#, r#"[1008, 336]]"#),
+        ] {
+            let config = LLAVA_NEXT_CONFIG.replace(from, to);
+            assert_ne!(config, LLAVA_NEXT_CONFIG);
+            assert!(matches!(
+                resolved(&config, LLAVA_NEXT_PREPROCESSOR),
+                Err(MmError::Unsupported { .. })
+            ));
+        }
+        // Both files agree on a pinpoint that is not whole tiles.
+        let odd = |json: &str| json.replace("[336, 1008]]", "[336, 1000]]");
+        assert!(matches!(
+            resolved(&odd(LLAVA_NEXT_CONFIG), &odd(LLAVA_NEXT_PREPROCESSOR)),
+            Err(MmError::InvalidInput { .. })
+        ));
+
+        // A directory: the flat processor_config.json of the checkpoint must
+        // agree with the model's count.
+        let dir =
+            std::env::temp_dir().join(format!("mm-registry-llava-next-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("config.json"), LLAVA_NEXT_CONFIG).unwrap();
+        std::fs::write(
+            dir.join("preprocessor_config.json"),
+            LLAVA_NEXT_PREPROCESSOR,
+        )
+        .unwrap();
+        let processor = r#"{"image_token": "<image>", "num_additional_image_tokens": 1,
+            "patch_size": 14, "processor_class": "LlavaNextProcessor",
+            "vision_feature_select_strategy": "default"}"#;
+        std::fs::write(dir.join("processor_config.json"), processor).unwrap();
+        let agrees = spec_from_model_dir(&dir);
+        std::fs::write(
+            dir.join("processor_config.json"),
+            processor.replace("LlavaNextProcessor", "LlavaProcessor"),
+        )
+        .unwrap();
+        let other_class = spec_from_model_dir(&dir);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(matches!(agrees, Ok(ProcessorSpec::LlavaNext(resolved)) if resolved == spec));
+        assert!(matches!(other_class, Err(MmError::Unsupported { .. })));
     }
 }
