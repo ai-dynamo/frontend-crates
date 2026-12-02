@@ -52,7 +52,8 @@ gif = "0.14"
 hf-hub = { version = "1.0", default-features = false, features = ["rustls-tls"] }
 indexmap = { version = "2", features = ["serde"] }
 # The image formats the Python (PIL) path commonly accepts. JPEG goes through
-# libjpeg-turbo (Pillow's own backend) so decoded pixels match it byte for byte.
+# libjpeg-turbo and WebP pixels through libwebp (Pillow's own backends) so
+# decoded pixels match it byte for byte.
 image = { version = "0.25", default-features = false, features = [
     "png",
     "webp",
@@ -60,6 +61,8 @@ image = { version = "0.25", default-features = false, features = [
     "bmp",
 ] }
 ipnet = "2"
+# Vendors libwebp 1.6.0, the version of the Pillow 12 wheels, built with cc.
+libwebp-sys = { version = "0.14.5", default-features = false }
 matroska-demuxer = "0.8"
 memchr = "2"
 minijinja = { version = "2.24.0" }

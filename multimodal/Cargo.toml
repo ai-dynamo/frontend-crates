@@ -46,6 +46,9 @@ blake3.workspace = true
 gif.workspace = true
 image.workspace = true
 ipnet = { workspace = true, optional = true }
+# `std` defines WEBP_USE_THREAD, which locks libwebp's one-time DSP setup when
+# threads decode at once.
+libwebp-sys = { workspace = true, features = ["std", "parallel"] }
 matroska-demuxer = { workspace = true, optional = true }
 png.workspace = true
 rayon = { workspace = true, optional = true }
