@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """Nemotron 3.5 Super VL (`nemotron_vl`): one case per decode form, an image
 already on its tile, a tall image, request budgets, prompts the processor
-refuses, and no image. `files` writes the family's own sizes table."""
+refuses, and no image. `files` writes the family's own sizes table.
+`nano_omni` is the table of Nemotron 3 Nano Omni, which vLLM serves."""
 
 import asyncio
 import functools
@@ -666,3 +667,304 @@ def files(model_dir):
     }
     sizes = record_sizes(model_dir, size_cases[0]["spec"])
     return {SIZES: dump({**header, **sizes, "sglang_cases": size_cases})}
+
+
+# Nemotron 3 Nano Omni (`NemotronH_Nano_Omni_Reasoning_V3`): images as vLLM sizes them.
+# `generate.py --family nemotron_vl:nano_omni` records its table and sizes file.
+NANO_OMNI_SIZES = "../nemotron_vl/nano_omni_sizes.json"
+NANO_OMNI_CONTEXT = 16384
+# vLLM 0.34.0 sizes each request's images from `compute_params` alone; its HF processor
+# call sees dummy text ("<image>" per image), so the text length it counts is 0
+# (processors/nano_nemotron_vl.py `_preprocess_image`, models/nano_nemotron_vl.py
+# `get_dummy_text`).
+VLLM_TEXT_TOKENS = 0
+
+
+def nano_omni_spec(model_dir, max_model_len):
+    """The crate spec of what vLLM reads: config.json and the tokenizer's ids."""
+    import tokenizers
+
+    config = json.loads((Path(model_dir) / "config.json").read_text())
+    tokenizer = tokenizers.Tokenizer.from_file(str(Path(model_dir) / "tokenizer.json"))
+    args = config["vision_config"]["args"]
+    assert config["downsample_ratio"] == 0.5
+    return {
+        "family": "nemotron_vl",
+        "sizing": "vllm",
+        "image_token_id": tokenizer.token_to_id("<image>"),
+        "image_start_token_id": tokenizer.token_to_id("<img>"),
+        "image_end_token_id": tokenizer.token_to_id("</img>"),
+        "patch_size": config["patch_size"],
+        "downsample_factor": 2,
+        "min_num_patches": args["min_num_patches"],
+        "max_num_patches": args["max_num_patches"],
+        "max_model_len": max_model_len,
+        "image_mean": config["norm_mean"],
+        "image_std": config["norm_std"],
+    }
+
+
+def nano_omni_cases(model_dir):
+    """Each case runs at a `--max-model-len`; HF's image processor gets the same value."""
+    specs = {}
+
+    def case(name, images, input_ids, context_length=NANO_OMNI_CONTEXT):
+        if context_length not in specs:
+            specs[context_length] = nano_omni_spec(model_dir, context_length)
+        return {
+            "name": name,
+            "images": images,
+            "context_length": context_length,
+            "spec": specs[context_length],
+            "input_ids": input_ids,
+        }
+
+    for name in FORMATS:
+        yield case(name, [name], [IMAGE, *DESCRIBE])
+    yield case("on_tile_512x512.png", ["on_tile_512x512.png"], [IMAGE, *DESCRIBE])
+    yield case("tall_10x1100.png", ["tall_10x1100.png"], [IMAGE, *DESCRIBE])
+    yield case("rgb_2048x1536.png", ["rgb_2048x1536.png"], [IMAGE, *DESCRIBE])
+    yield case("lone image ctx 256", ["large_800x600.jpg"], [IMAGE], 256)
+    # The three images need 4084 patches of 4080: vLLM shrinks them, HF does not.
+    yield case(
+        "text between images ctx 1024",
+        ["large_800x600.jpg", "rgb_333x251.jpg", "rgb_300x200.png"],
+        [1, IMAGE, 5847, IMAGE, 13089, IMAGE] + [TEXT] * 94,
+        1024,
+    )
+    yield case(
+        "text longer than context",
+        ["large_800x600.jpg", "rgb_333x251.jpg"],
+        [IMAGE, IMAGE] + [TEXT] * 300,
+        256,
+    )
+    # The context holds less than `min_num_patches` per image, so the budget is that
+    # floor, and vLLM does not upscale a small image whose limit is the floor.
+    yield case(
+        "minimum per image",
+        [
+            "rgb_96x80.png",
+            "rgb_333x251.jpg",
+            "large_800x600.jpg",
+            "rgb_300x200.png",
+            "tiny_10x10.png",
+        ],
+        [1] + [IMAGE] * 5,
+        1024,
+    )
+    yield case(
+        "two large images ctx 4096",
+        ["rgb_2048x1536.png", "large_800x600.jpg"],
+        [IMAGE, *DESCRIBE, IMAGE],
+        4096,
+    )
+    yield case("no image", [], DESCRIBE)
+    yield case("reject two placeholders one image", ["rgb_96x80.png"], [IMAGE, IMAGE])
+    yield case("reject no placeholder one image", ["rgb_96x80.png"], DESCRIBE)
+    yield case("reject one placeholder no image", [], [IMAGE, *DESCRIBE])
+    yield case("reject corrupt bytes", ["corrupt.png"], [IMAGE, *DESCRIBE])
+
+
+# vLLM keeps a placeholder without an image as text, where the crate refuses it.
+PLACEHOLDER_AS_TEXT = {
+    "known_gap": "vLLM keeps an <image> placeholder that has no image as text; the crate "
+    "refuses a prompt whose placeholder count differs from its image count",
+    **REFUSED,
+}
+NANO_OMNI_CRATE = {
+    "gray16_40x30.png": CRATE["gray16_40x30.png"],
+    "huge_palette_14000x13000.png": REFUSED,
+    "reject two placeholders one image": PLACEHOLDER_AS_TEXT,
+    "reject no placeholder one image": REFUSED,
+    "reject one placeholder no image": PLACEHOLDER_AS_TEXT,
+    "reject corrupt bytes": REFUSED,
+}
+
+# vLLM's own tiler on sizes alone, recorded by `run_nano_omni_vllm` for `nano_omni_files`.
+VLLM_SIZES = {}
+VLLM_REQUESTS = [
+    # (sizes, max_model_len); None keeps vLLM's default. Dynamo's in-tree counter pins
+    # the 8 lone images and 3x1920x1080 at 4096, with 0 text tokens and with 10
+    # (which is max_model_len 4086 here).
+    ([(224, 224)], None),
+    ([(64, 32)], None),
+    ([(512, 512)], None),
+    ([(1000, 500)], None),
+    ([(500, 1000)], None),
+    ([(1024, 1024)], None),
+    ([(1536, 1536)], None),
+    ([(1920, 1080)], None),
+    ([(1920, 1080)] * 3, 4096),
+    ([(1920, 1080)] * 3, 4086),
+    ([(1280, 720)], None),
+    ([(4000, 3000)], None),
+    ([(1, 1)], None),
+    ([(3000, 200), (200, 3000), (10000, 1)], None),
+    ([(1920, 1080)] * 3, 1000),
+    ([(1920, 1080)] * 5, 1000),
+    ([(640, 480), (1920, 1080)], 260),
+    ([(1920, 1080)], 4),
+    ([(1000000, 1)], None),
+    ([(100000, 2)], 260),
+    # Two pixels high: no size fits 1024 patches, and vLLM raises after 10 rounds.
+    ([(10000, 10)], 260),
+    ([(1920, 1080)] * 40, 16384),
+]
+
+
+def vllm_sizes(request):
+    """Run under vLLM's interpreter: `compute_params` of the tiler that vLLM's
+    processor builds for the checkpoint, on images that have a size and no pixels."""
+    import importlib.metadata
+
+    from vllm.config import ModelConfig
+    from vllm.multimodal import MULTIMODAL_REGISTRY
+
+    config = ModelConfig(model=request["model_dir"], trust_remote_code=True)
+    processor = MULTIMODAL_REGISTRY.create_processor(config)
+    tiler = processor.info.get_hf_processor().dynamic_tiler
+    default = tiler._max_model_len
+
+    def blank(size):
+        image = Image.Image()
+        image._size = tuple(size)
+        return image
+
+    def plans(sizes, max_model_len):
+        """[width, height, tokens] per image, or None where vLLM raises or
+        would resize to an empty tile."""
+        tiler._max_model_len = max_model_len or default
+        try:
+            params = tiler.compute_params(
+                [blank(size) for size in sizes], tiler.max_num_tokens_available(VLLM_TEXT_TOKENS)
+            )
+        except (ValueError, ZeroDivisionError):
+            return None
+        finally:
+            tiler._max_model_len = default
+        patch = tiler._patch_size
+        if any(0 in param.patch_size for param in params):
+            return None
+        return [
+            [w * patch, h * patch, param.num_embeddings]
+            for param in params
+            for w, h in [param.patch_size]
+        ]
+
+    spec = {
+        "patch_size": tiler._patch_size,
+        "downsample_factor": tiler._downsample_ratio,
+        "min_num_patches": tiler._min_num_patches,
+        "max_num_patches": tiler._max_num_patches,
+        "max_model_len": default,
+    }
+    requests = []
+    for sizes, max_model_len in VLLM_REQUESTS:
+        found = plans(sizes, max_model_len)
+        requests.append(
+            {
+                "sizes": sizes,
+                "max_model_len": max_model_len or default,
+                **({"plans": found} if found else {"error": True}),
+            }
+        )
+
+    def request_line(head, sizes, found):
+        if found is None:
+            return f"{head} | error"
+        return head + " | " + " | ".join(map(line, sizes, found))
+
+    sweeps = {
+        "single_image_sweep": {"count": 20000, "max_long_side": 4096, "max_short_side": 4096},
+        "thin_image_sweep": {"count": 4000, "max_long_side": 300000, "max_short_side": 48},
+    }
+    for seed, sweep in enumerate(sweeps.values(), start=1):
+        rng = Lcg(seed)
+        lines = []
+        for _ in range(sweep["count"]):
+            size = (1 + rng.below(sweep["max_long_side"]), 1 + rng.below(sweep["max_short_side"]))
+            if rng.below(2):
+                size = size[::-1]
+            found = plans([size], None)
+            lines.append(line(size, found and found[0]))
+        sweep.update(seed=seed, vllm_sha256=digest(lines))
+    rng = Lcg(3)
+    sweep = {"count": 4000, "max_side": 4096, "max_images": 12, "seed": 3}
+    contexts = [4, 260, 1024, 2048, 4096, 8192, 16384, default]
+    lines = []
+    for _ in range(sweep["count"]):
+        sizes = [
+            (1 + rng.below(sweep["max_side"]), 1 + rng.below(sweep["max_side"]))
+            for _ in range(1 + rng.below(sweep["max_images"]))
+        ]
+        max_model_len = contexts[rng.below(len(contexts))]
+        lines.append(request_line(str(max_model_len), sizes, plans(sizes, max_model_len)))
+    sweep.update(contexts=contexts, vllm_sha256=digest(lines))
+    return {
+        "vllm": importlib.metadata.version("vllm"),
+        "tiler": spec,
+        "vllm_requests": requests,
+        **sweeps,
+        "request_sweep": sweep,
+        "versions": {"vllm": importlib.metadata.version("vllm")},
+    }
+
+
+def vllm_sizes_main():
+    """The worker's entry point: the request on stdin, the response alone on stdout."""
+    import os
+    import sys
+
+    request = json.load(sys.stdin)
+    os.environ["CUDA_VISIBLE_DEVICES"] = ""
+    # vLLM logs to stdout.
+    stdout = os.fdopen(os.dup(1), "w")
+    os.dup2(2, 1)
+    json.dump(vllm_sizes(request), stdout)
+    stdout.write("\n")
+    stdout.close()
+
+
+def run_nano_omni_vllm(request, args):
+    """The `vllm` column, then vLLM's tiler on sizes alone in the same environment."""
+    from frameworks import vllm as vllm_framework
+    from frameworks import worker
+
+    here = Path(__file__).resolve().parents[1]
+    boot = f"import sys; sys.path.insert(0, {str(here)!r}); import families.nemotron_vl as f; f.vllm_sizes_main()"
+    VLLM_SIZES[request["model_dir"]] = worker(
+        [args.vllm_python, "-I", "-c", boot], {"model_dir": request["model_dir"]}
+    )
+    return vllm_framework.run(request, args)
+
+
+def nano_omni_files(model_dir):
+    """`nano_omni_sizes.json` for tests/nemotron_vl_planning.rs: vLLM's tiler on sizes."""
+    sizes = VLLM_SIZES.get(str(model_dir))
+    assert sizes, "the sizes come from vLLM: run the vllm column (--frameworks vllm)"
+    header = {
+        "model": "nvidia/Nemotron-3-Nano-Omni-30B-A3B-Reasoning-BF16",
+        "vllm": sizes.pop("vllm"),
+    }
+    sizes.pop("versions")
+    spec = nano_omni_spec(model_dir, sizes["tiler"]["max_model_len"])
+    tiler = sizes.pop("tiler")
+    assert {key: spec[key] for key in tiler} == tiler, (spec, tiler)
+    return {NANO_OMNI_SIZES: dump({**header, "vllm_spec": spec, **sizes})}
+
+
+nano_omni = SimpleNamespace(
+    FILE="nemotron-3-nano-omni.json",
+    TARGET="vllm",
+    TARGET_REASON="Dynamo serves this model on vLLM, which shrinks the images of a request "
+    "until they fit the context; the HF remote code sizes each image alone.",
+    ID_MAP=ID_MAP,
+    # The crate plans sizes and token counts only, with no pixel path for vLLM's sizing.
+    FIELDS=("offsets",),
+    REPLAY="metadata",
+    CRATE=NANO_OMNI_CRATE,
+    cases=nano_omni_cases,
+    request=request,
+    ADAPTERS={"hf": run_hf, "vllm": run_nano_omni_vllm},
+    files=nano_omni_files,
+)

@@ -223,10 +223,6 @@ fn replay(fixture: &Value, case: &Value) -> dynamo_multimodal::Result<Value> {
             family.decode_image(&bytes, &DecodeLimits::default())
         })
         .collect::<dynamo_multimodal::Result<Vec<_>>>()?;
-    let items = family.process_items(&input_ids, &media)?;
-    let layout = family.layout(&input_ids, &items)?;
-    let features: Vec<usize> = items.iter().map(|item| item.feature_token_count).collect();
-    let expanded = token_layout::apply_layout(&input_ids, &layout, &features, usize::MAX)?;
     let metadata: Vec<MediaMetadata> = (media.iter())
         .map(|media| {
             let (DecodedMedia::Image { height, width, .. }
@@ -240,6 +236,20 @@ fn replay(fixture: &Value, case: &Value) -> dynamo_multimodal::Result<Value> {
             }
         })
         .collect();
+    // `replay: metadata`: a sizing without a pixel path plans from image sizes alone.
+    if fixture["replay"] == "metadata" {
+        let layout = family.layout_from_metadata(&input_ids, &metadata)?;
+        let features: Vec<usize> = (common::layout_counts(&layout).into_iter())
+            .map(|(features, _)| features)
+            .collect();
+        let expanded = token_layout::apply_layout(&input_ids, &layout, &features, usize::MAX)?;
+        let positions = family.positions(expanded.input_ids.len(), &expanded.offsets, &[])?;
+        return Ok(summary(&expanded, &[], &positions));
+    }
+    let items = family.process_items(&input_ids, &media)?;
+    let layout = family.layout(&input_ids, &items)?;
+    let features: Vec<usize> = items.iter().map(|item| item.feature_token_count).collect();
+    let expanded = token_layout::apply_layout(&input_ids, &layout, &features, usize::MAX)?;
     // A router counts an item's whole span from its metadata alone. A family that
     // sizes media against the whole request refuses that and plans the request.
     let mut whole_request = false;
