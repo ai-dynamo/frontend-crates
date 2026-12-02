@@ -4,6 +4,7 @@
 from copy import deepcopy
 import hashlib
 import json
+import os
 from pathlib import Path
 import shutil
 import tomllib
@@ -13,6 +14,7 @@ import pytest
 from capture_stimulus import batch_final_events
 import replay_latest
 import capture_sources
+from ci_plan import REPLAY_SKIP_REASON
 import normalized_yaml
 import unified_history
 import yaml
@@ -147,6 +149,8 @@ def test_latest_reader_rejects_tampered_expected_identity(tmp_path, mutation):
 
 
 def test_latest_v1_replay_matches_committed_yaml(tmp_path):
+    if reason := os.environ.get(REPLAY_SKIP_REASON):
+        pytest.skip(reason)
     root = Path(__file__).resolve().parents[3]
     result = replay_latest.replay(root, tmp_path / "latest-v1-replay", pin_test_release=True)
     assert len(result) == 62

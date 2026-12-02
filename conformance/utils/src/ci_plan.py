@@ -11,6 +11,8 @@ import re
 import subprocess
 import sys
 import tempfile
+from urllib.parse import urlencode
+from urllib.request import urlopen
 import uuid
 
 import dynamo_version
@@ -18,6 +20,18 @@ import dynamo_version
 
 ROOT = Path(__file__).resolve().parents[3]
 TESTS = "conformance/utils/tests"
+
+REPLAY_SKIP_REASON = "CONFORMANCE_V1_REPLAY_SKIP_REASON"
+REPLAY_REPOSITORY = "ai-dynamo/frontend-crates"
+REPLAY_WORKFLOW = ".github/workflows/ci.yml"
+REPLAY_INPUTS = (
+    "conformance/utils/src",  # Includes the release lockfile, registry and both Rust probes.
+    f"{TESTS}/test_replay_latest.py", f"{TESTS}/conftest.py", f"{TESTS}/fixture_test_support.py",
+    "conformance/utils/ci-requirements.in", "conformance/utils/publication-requirements.in",
+    "conformance/dynamo-capture-inventory.yaml",
+    "conformance/fixtures-unified-v2/families", "conformance/captures",
+    REPLAY_WORKFLOW, ".gitattributes", ".cargo", "rust-toolchain", "rust-toolchain.toml",
+)
 
 # These are the full test identities whose resource corpus is partitioned across
 # qualification runners. Other tests execute once, rather than once per shard.
@@ -177,7 +191,8 @@ def pytest_arguments(lane):
 def plan_digest():
     lanes = (*LANES, FIXTURES)
     policy = {"lanes": [asdict(lane) for lane in lanes],
-              "pytest": {lane.name: pytest_arguments(lane.name) for lane in lanes}}
+              "pytest": {lane.name: pytest_arguments(lane.name) for lane in lanes},
+              "latest_v1_replay_inputs": REPLAY_INPUTS}
     return hashlib.sha256(json.dumps(policy, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
@@ -244,8 +259,73 @@ def baseline(python, environment):
                        env=baseline_environment, stdout=output, stderr=subprocess.STDOUT, check=True)
 
 
+def _replay_actions(path):
+    # The fixtures job has contents:read. These run and job records are public.
+    with urlopen(f"https://api.github.com/repos/{REPLAY_REPOSITORY}/actions/{path}", timeout=5) as response:
+        return json.load(response)
+
+
+def _checked_replay_inputs(git, branch, tip):
+    query = urlencode({"branch": branch, "event": "push", "status": "completed", "per_page": 3})
+    for run in _replay_actions(f"workflows/ci.yml/runs?{query}")["workflow_runs"]:
+        base = run["head_sha"]
+        if (run["path"] != REPLAY_WORKFLOW or run["event"] != "push" or run["head_branch"] != branch
+                or run["head_repository"]["full_name"] != REPLAY_REPOSITORY or run["status"] != "completed"
+                or re.fullmatch(r"[0-9a-f]{40}", base) is None):
+            continue
+        if git("merge-base", "--is-ancestor", base, tip, check=False).returncode != 0:
+            continue
+        diff = git("diff", "--quiet", "--no-ext-diff", "--no-textconv", "--no-renames", base, "--",
+                   *REPLAY_INPUTS, check=False)
+        if diff.returncode == 1:
+            continue
+        diff.check_returncode()
+
+        # A successful workflow can skip the fixtures job on some mirror pushes.
+        run_id, attempt = run["id"], run["run_attempt"]
+        if type(run_id) is not int or type(attempt) is not int:
+            continue
+        jobs = _replay_actions(f"runs/{run_id}/attempts/{attempt}/jobs?per_page=100")["jobs"]
+        fixtures = [job for job in jobs if job["name"] == "conformance-fixtures"]
+        if len(fixtures) == 1:
+            job = fixtures[0]
+            if (job["head_sha"] == base and job["run_id"] == run_id and job["run_attempt"] == attempt
+                    and job["status"] == "completed" and job["conclusion"] == "success"):
+                return f"Latest v1 replay inputs unchanged from successful conformance-fixtures run {run_id}, attempt {attempt} ({base})"
+    return None
+
+
+def replay_skip_reason(environment):
+    if environment.get("GITHUB_ACTIONS") != "true" or environment.get("GITHUB_REPOSITORY") != REPLAY_REPOSITORY:
+        return None
+    ref = environment.get("GITHUB_REF", "")
+    mirror = re.fullmatch(r"refs/heads/(pull-request/[0-9]+)", ref)
+    event = environment.get("GITHUB_EVENT_NAME")
+    if not (event == "push" and ref == "refs/heads/main"
+            or mirror and event in {"push", "workflow_dispatch"}):
+        return None
+
+    def git(*args, check=True):
+        return subprocess.run(["git", *args], cwd=ROOT, env=dynamo_version.git_subprocess_env(),
+                              capture_output=True, text=True, check=check)
+
+    try:
+        head = git("rev-parse", "HEAD").stdout.strip()
+        if head != environment.get("GITHUB_SHA"):
+            return None
+        if not mirror:
+            return _checked_replay_inputs(git, "main", head)
+        main = git("rev-parse", "--verify", "refs/remotes/origin/main^{commit}").stdout.strip()
+        return _checked_replay_inputs(git, "main", main) or _checked_replay_inputs(git, mirror[1], head)
+    except (OSError, ValueError, KeyError, TypeError, subprocess.CalledProcessError) as error:
+        print(f"Latest v1 replay will run because prior CI validation could not be checked: {error}", file=sys.stderr)
+        return None
+
+
 def run_lane(lane, index=None, count=None, *, python=None, family=None, junit_xml=None):
     environment = dict(os.environ)
+    environment.pop(REPLAY_SKIP_REASON, None)
+    junit_fallback = environment.get("CONFORMANCE_JUNIT_FALLBACK") == "true"
     python = python or environment.get("CONFORMANCE_CI_PYTHON", sys.executable)
     config = None if lane == "all" else lane_config(lane)
     # Local commands historically run the whole lane, with optional user-supplied
@@ -286,13 +366,19 @@ def run_lane(lane, index=None, count=None, *, python=None, family=None, junit_xm
             arguments.append("--no-loadscope-reorder")
     if lane == "fixtures":
         baseline(python, environment)
+        skip_reason = replay_skip_reason(environment)
+        if skip_reason:
+            environment[REPLAY_SKIP_REASON] = skip_reason
+            # The receipt must distinguish an intentional pytest skip from a pass.
+            junit_fallback = True
+            arguments.append("-rs")
     if environment.get("GITHUB_ACTIONS") == "true":
         environment.update({"CONFORMANCE_INCLUDE_HISTORY": "true", "CONFORMANCE_COVERAGE": "exhaustive"})
     if lane in {"all", "core"}:
         history = ["--include-history"] if environment.get("CONFORMANCE_INCLUDE_HISTORY") == "true" else []
         subprocess.run([python, str(ROOT / "conformance/utils/src/viewer_catalog.py"), "--check", *history],
                        cwd=ROOT, env=environment, check=True)
-    if junit_xml is None and environment.get("CONFORMANCE_JUNIT_FALLBACK") == "true":
+    if junit_xml is None and junit_fallback:
         report_root = Path(environment.get("CONFORMANCE_JUNIT_DIR") or environment.get("RUNNER_TEMP") or tempfile.gettempdir())
         report_root.mkdir(parents=True, exist_ok=True)
         report_path = report_root / f"conformance-{lane}-{uuid.uuid4().hex}.xml"
@@ -300,11 +386,12 @@ def run_lane(lane, index=None, count=None, *, python=None, family=None, junit_xm
         report_path = Path(junit_xml).resolve()
         report_path.parent.mkdir(parents=True, exist_ok=True)
     command = [python, "-m", "pytest", *arguments]
-    if junit_xml is not None or environment.get("CONFORMANCE_JUNIT_FALLBACK") == "true":
+    include_junit = junit_xml is not None or junit_fallback
+    if include_junit:
         command.extend(["--junitxml", str(report_path)])
     result = subprocess.run(command, cwd=ROOT, env=environment, check=False)
     selection_dir = environment.get("CONFORMANCE_SELECTION_DIR")
-    if selection_dir and (junit_xml is not None or environment.get("CONFORMANCE_JUNIT_FALLBACK") == "true") and report_path.is_file():
+    if selection_dir and include_junit and report_path.is_file():
         report = report_path.read_text(encoding="utf-8")
         for receipt_path in Path(selection_dir).glob("*.json"):
             receipt = json.loads(receipt_path.read_bytes())

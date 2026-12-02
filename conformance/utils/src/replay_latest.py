@@ -108,6 +108,10 @@ def replay(root, work, *, pin_test_release=False):
     if set(families) != registered:
         raise ValueError("Latest authored families differ from the registered corpus")
     work.mkdir(parents=True, exist_ok=False)
+    if pin_test_release:
+        # The probes execute in child directories and inherit this Cargo profile.
+        (work / ".cargo").mkdir()
+        (work / ".cargo/config.toml").write_text("[profile.dev]\ndebug = 0\n")
     catalog = capture_sources.current(root)
     jobs, recorded, versions = [], {}, set()
     for family in families:

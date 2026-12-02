@@ -6,12 +6,14 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
 import ci_coverage
 import ci_plan
 import refresh_ci_timings
+import verify_ci_selection
 
 
 @pytest.mark.parametrize("filtered", [False, True])
@@ -54,8 +56,6 @@ def test_timing_refresh_requires_the_full_lane(tmp_path, monkeypatch, capsys, fi
     else:
         refresh_ci_timings.main()
         assert json.loads(capsys.readouterr().out) == {"test_sample.py::test_fast": 1, "test_sample.py::test_slow": 30}
-
-
 def test_matrix_changes_group_count_without_workflow_changes(monkeypatch):
     before = ci_plan.plan()
     original = next(lane for lane in ci_plan.LANES if lane.name == "viewer")
@@ -176,6 +176,7 @@ def test_ci_runner_forces_history_and_clears_stale_resource_coordinates(monkeypa
 
 def test_fixture_baseline_is_unfiltered_and_has_no_worker_identity(tmp_path, monkeypatch):
     calls = []
+    monkeypatch.delenv("GITHUB_REF", raising=False)
     monkeypatch.setenv("GITHUB_ACTIONS", "true")
     monkeypatch.setenv("RUNNER_TEMP", str(tmp_path))
     monkeypatch.delenv("CONFORMANCE_BASELINE_DIR", raising=False)
@@ -191,6 +192,96 @@ def test_fixture_baseline_is_unfiltered_and_has_no_worker_identity(tmp_path, mon
     assert baseline_environment["CONFORMANCE_SELECTION_DIR"] == str(tmp_path / "baseline-selection")
     assert baseline_environment["CONFORMANCE_INCLUDE_HISTORY"] == "true"
     assert calls[1][1]["env"]["CONFORMANCE_PLAN_ENTRY"] == ci_plan.entry("fixtures", 0, 1)["id"]
+
+
+@pytest.mark.parametrize("case,expected_branch", [
+    ("main_passed", "main"), ("mirror_passed", "pull-request/123"), ("main_dispatch", None),
+    ("mirror_dispatch", "pull-request/123"), ("changed", None), ("unrelated_history", None),
+    ("failed", None), ("skipped", None), ("wrong_attempt", None), ("stale_checkout", None),
+    ("network_error", None), ("local", None),
+])
+def test_replay_skips_only_for_inputs_from_a_successful_fixture_job(monkeypatch, case, expected_branch):
+    head, main, upstream_run, mirror_run = [character * 40 for character in "abcd"]
+    is_main = case.startswith("main")
+    environment = {"GITHUB_ACTIONS": "false" if case == "local" else "true",
+                   "GITHUB_REPOSITORY": "ai-dynamo/frontend-crates",
+                   "GITHUB_EVENT_NAME": "workflow_dispatch" if case.endswith("dispatch") else "push",
+                   "GITHUB_REF": f"refs/heads/{'main' if is_main else 'pull-request/123'}",
+                   "GITHUB_SHA": main if case == "stale_checkout" else head}
+    api_calls = []
+
+    def git(command, **kwargs):
+        args = command[1:]
+        if args == ["rev-parse", "HEAD"]:
+            return subprocess.CompletedProcess(command, 0, f"{head}\n")
+        if args == ["rev-parse", "--verify", "refs/remotes/origin/main^{commit}"]:
+            assert not is_main
+            return subprocess.CompletedProcess(command, 0, f"{main}\n")
+        if args[:2] == ["merge-base", "--is-ancestor"]:
+            base, tip = args[2:]
+            assert tip == (main if base == upstream_run and not is_main else head)
+            return subprocess.CompletedProcess(command, int(case == "unrelated_history"))
+        assert args[:5] == ["diff", "--quiet", "--no-ext-diff", "--no-textconv", "--no-renames"]
+        base = args[5]
+        assert args[6:] == ["--", *ci_plan.REPLAY_INPUTS]
+        assert kwargs["check"] is False
+        changed = case == "changed" or (base == upstream_run and case in {"mirror_passed", "mirror_dispatch"})
+        return subprocess.CompletedProcess(command, int(changed))
+
+    def actions(path):
+        api_calls.append(path)
+        if case == "network_error":
+            raise OSError("unreachable")
+        if path.startswith("workflows/"):
+            branch, = parse_qs(urlsplit(path).query)["branch"]
+            is_upstream = branch == "main"
+            return {"workflow_runs": [{
+                "path": ".github/workflows/ci.yml", "event": "push", "head_branch": branch,
+                "head_repository": {"full_name": "ai-dynamo/frontend-crates"}, "status": "completed",
+                "head_sha": upstream_run if is_upstream else mirror_run,
+                "id": 1 if is_upstream else 2, "run_attempt": 3,
+            }]}
+        run_id = int(path.split("/")[1])
+        assert path == f"runs/{run_id}/attempts/3/jobs?per_page=100"
+        return {"jobs": [{
+            "name": "conformance-fixtures", "head_sha": upstream_run if run_id == 1 else mirror_run,
+            "run_id": run_id, "run_attempt": 2 if case == "wrong_attempt" else 3, "status": "completed",
+            "conclusion": {"failed": "failure", "skipped": "skipped"}.get(case, "success"),
+        }]}
+
+    monkeypatch.setattr(ci_plan.subprocess, "run", git)
+    monkeypatch.setattr(ci_plan, "_replay_actions", actions)
+    reason = ci_plan.replay_skip_reason(environment)
+    if expected_branch:
+        run_id, revision = (1, upstream_run) if expected_branch == "main" else (2, mirror_run)
+        assert reason == f"Latest v1 replay inputs unchanged from successful conformance-fixtures run {run_id}, attempt 3 ({revision})"
+    else:
+        assert reason is None
+    if case in {"main_dispatch", "local", "stale_checkout"}:
+        assert api_calls == []
+    if case in {"changed", "unrelated_history"}:
+        assert all(path.startswith("workflows/") for path in api_calls)
+
+
+def test_fixtures_receipt_counts_unchanged_replay_as_a_skip(tmp_path, monkeypatch):
+    node = f"{ci_plan.TESTS}/test_replay_latest.py::test_latest_v1_replay_matches_committed_yaml"
+    nested_runner = f"{ci_plan.TESTS}/test_ci_plan.py::test_all_keeps_local_full_suite_without_ci_partition"
+    reason = f"Latest v1 replay inputs unchanged since {'a' * 40}"
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    monkeypatch.setenv("RUNNER_TEMP", str(tmp_path))
+    monkeypatch.setenv("CONFORMANCE_SELECTION_DIR", str(tmp_path / "selections"))
+    monkeypatch.delenv("PYTEST_ADDOPTS", raising=False)
+    monkeypatch.setattr(ci_plan, "pytest_arguments", lambda _lane: [node, nested_runner])
+    monkeypatch.setattr(ci_plan, "baseline", lambda *_args: None)
+    monkeypatch.setattr(ci_plan, "replay_skip_reason", lambda _env: reason)
+
+    ci_plan.run_lane("fixtures", python=sys.executable)
+
+    receipt, = verify_ci_selection.read_assignments(tmp_path / "selections")
+    assert receipt["selected"] == sorted([node, nested_runner])
+    assert sorted(verify_ci_selection.assignment_nodes(receipt)) == receipt["selected"]
+    assert receipt["junit_passed"] == 1
+    assert reason in receipt["junit_xml"]
 
 
 def test_matrix_cli_uses_same_plan():
