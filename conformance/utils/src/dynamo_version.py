@@ -23,6 +23,7 @@ from pathlib import Path
 from capture_versions import DYNAMO_VERSION_RE
 
 ENV_OVERRIDE = "CONFORMANCE_DYNAMO_V2_LABEL"
+GIT_FACTS_ENV = "CONFORMANCE_GIT_FACTS"
 CRATE_SOURCE_PATHS = (
     "parsers/v1/src", "parsers/v1/Cargo.toml", "parsers/v1/build.rs",
     "parsers/v2/src", "parsers/v2/Cargo.toml", "parsers/v2/build.rs",
@@ -133,29 +134,86 @@ def source_fingerprint(repo_root: Path, revision: str | None = None, *, source_p
     return digest.hexdigest()
 
 
-def dynamo_v2_provenance(repo_root: Path, override: str | None = None, *, release_refs: str | None = None) -> dict:
-    """Deprecated producer protocol retained until the Rust harnesses migrate."""
+def git_facts(repo_root: Path) -> dict:
+    """Capture the Git-derived identity once for conformance readers."""
     repo_root = repo_root.resolve()
     actual_root = Path(os.fsdecode(_git(repo_root, "rev-parse", "--show-toplevel")).strip())
     if actual_root != repo_root:
         raise ValueError(f"expected repository root {actual_root}, got {repo_root}")
     version = crate_version(repo_root / "parsers/v2/Cargo.toml")
+    tag = f"dynamo-parsers-v2-v{version}"
+    ref = f"refs/tags/{tag}"
+    tags = _git(repo_root, "tag", "--list", tag).decode().splitlines()
+    release_commit = _git(repo_root, "rev-parse", f"{ref}^{{commit}}").decode().strip() if tag in tags else None
+    return {
+        "repo_root": str(repo_root),
+        "crate_version": version,
+        "source_sha256": source_fingerprint(repo_root),
+        "git_commit": _git(repo_root, "rev-parse", "HEAD").decode().strip(),
+        "git_head_tree": _git(repo_root, "rev-parse", "HEAD^{tree}").decode().strip(),
+        "release_tag": tag,
+        "release_commit": release_commit,
+        "release_source_sha256": source_fingerprint(repo_root, release_commit) if release_commit else None,
+    }
+
+
+def read_git_facts(path: Path, repo_root: Path) -> dict:
+    facts = json.loads(path.read_bytes())
+    expected = {
+        "repo_root", "crate_version", "source_sha256", "git_commit", "git_head_tree",
+        "release_tag", "release_commit", "release_source_sha256",
+    }
+    if not isinstance(facts, dict) or set(facts) != expected:
+        raise ValueError("Git facts file has an invalid schema")
+    repo_root = repo_root.resolve()
+    if facts["repo_root"] != str(repo_root):
+        raise ValueError(f"Git facts belong to {facts['repo_root']}, not {repo_root}")
+    version = crate_version(repo_root / "parsers/v2/Cargo.toml")
+    if facts["crate_version"] != version or facts["release_tag"] != f"dynamo-parsers-v2-v{version}":
+        raise ValueError("Git facts do not match the current parser version")
+    if any(re.fullmatch(r"[0-9a-f]{64}", facts[key]) is None for key in ("source_sha256",)):
+        raise ValueError("Git facts contain an invalid source digest")
+    if any(re.fullmatch(r"[0-9a-f]{40}", facts[key]) is None for key in ("git_commit", "git_head_tree")):
+        raise ValueError("Git facts contain an invalid commit or tree")
+    if facts["release_commit"] is None:
+        if facts["release_source_sha256"] is not None:
+            raise ValueError("Git facts contain release source data without a release commit")
+    elif (re.fullmatch(r"[0-9a-f]{40}", facts["release_commit"]) is None
+          or re.fullmatch(r"[0-9a-f]{64}", facts["release_source_sha256"] or "") is None):
+        raise ValueError("Git facts contain invalid release identity data")
+    return facts
+
+
+def dynamo_v2_provenance(repo_root: Path, override: str | None = None, *, release_refs: str | None = None) -> dict:
+    """Deprecated producer protocol retained until the Rust harnesses migrate."""
+    repo_root = repo_root.resolve()
+    facts_path = os.environ.get(GIT_FACTS_ENV)
+    facts = read_git_facts(Path(facts_path), repo_root) if facts_path and release_refs is None else None
+    if facts is None:
+        actual_root = Path(os.fsdecode(_git(repo_root, "rev-parse", "--show-toplevel")).strip())
+        if actual_root != repo_root:
+            raise ValueError(f"expected repository root {actual_root}, got {repo_root}")
+    version = crate_version(repo_root / "parsers/v2/Cargo.toml")
     supplied = override if override is not None else os.environ.get(ENV_OVERRIDE)
     if supplied is not None and not supplied.strip():
         raise ValueError("empty Dynamo v2 capture label")
     requested = None if supplied is None else supplied.strip()
-    fingerprint = source_fingerprint(repo_root)
+    fingerprint = facts["source_sha256"] if facts is not None else source_fingerprint(repo_root)
     qualified = f"{version}+source.{fingerprint}"
     tag = f"dynamo-parsers-v2-v{version}"
     ref = f"refs/tags/{tag}"
     frozen = dict(line.split() for line in release_refs.splitlines()) if release_refs is not None else None
-    tags = [name.removeprefix("refs/tags/") for name in frozen] if frozen is not None else _git(repo_root, "tag", "--list", tag).decode().splitlines()
-    release_commit = None
-    released = False
-    if tag in tags:
-        release_ref = frozen[ref] if frozen is not None else ref
-        release_commit = _git(repo_root, "rev-parse", f"{release_ref}^{{commit}}").decode().strip()
-        released = source_fingerprint(repo_root, release_commit) == fingerprint
+    if facts is not None:
+        release_commit = facts["release_commit"]
+        released = release_commit is not None and facts["release_source_sha256"] == fingerprint
+    else:
+        tags = [name.removeprefix("refs/tags/") for name in frozen] if frozen is not None else _git(repo_root, "tag", "--list", tag).decode().splitlines()
+        release_commit = None
+        released = False
+        if tag in tags:
+            release_ref = frozen[ref] if frozen is not None else ref
+            release_commit = _git(repo_root, "rev-parse", f"{release_ref}^{{commit}}").decode().strip()
+            released = source_fingerprint(repo_root, release_commit) == fingerprint
     if requested is None:
         requested = version if released else "current"
     if requested == version:
@@ -176,8 +234,8 @@ def dynamo_v2_provenance(repo_root: Path, override: str | None = None, *, releas
         "source_sha256": fingerprint,
         "source_id": f"sha256:{fingerprint}",
         "source_paths": list(SOURCE_PATHS),
-        "git_commit": _git(repo_root, "rev-parse", "HEAD").decode().strip(),
-        "git_head_tree": _git(repo_root, "rev-parse", "HEAD^{tree}").decode().strip(),
+        "git_commit": facts["git_commit"] if facts is not None else _git(repo_root, "rev-parse", "HEAD").decode().strip(),
+        "git_head_tree": facts["git_head_tree"] if facts is not None else _git(repo_root, "rev-parse", "HEAD^{tree}").decode().strip(),
         "release_tag": tag if kind == "release" else None,
         "release_commit": release_commit if kind == "release" else None,
     }

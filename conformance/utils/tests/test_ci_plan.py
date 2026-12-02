@@ -144,6 +144,49 @@ def test_matrix_cli_uses_same_plan():
     assert json.loads(result.stdout) == ci_plan.plan()
 
 
+def test_setup_exports_one_git_facts_file_to_later_steps(monkeypatch, tmp_path):
+    runner = tmp_path / "runner"
+    runner.mkdir()
+    command_path = tmp_path / "github-path"
+    command_env = tmp_path / "github-env"
+    command_path.touch()
+    command_env.touch()
+    monkeypatch.setenv("RUNNER_TEMP", str(runner))
+    monkeypatch.setenv("GITHUB_PATH", str(command_path))
+    monkeypatch.setenv("GITHUB_ENV", str(command_env))
+    monkeypatch.setenv("CONFORMANCE_CI_PYTHON", "previous-python")
+    monkeypatch.setattr(ci_plan.dynamo_version, "git_facts", lambda _root: {"git_commit": "abc"})
+    monkeypatch.setattr(ci_plan.subprocess, "run", lambda *_args, **_kwargs: None)
+
+    ci_plan.setup()
+
+    facts = runner / "conformance-git-facts.json"
+    assert json.loads(facts.read_text()) == {"git_commit": "abc"}
+    assert f"{ci_plan.dynamo_version.GIT_FACTS_ENV}={facts}" in command_env.read_text().splitlines()
+    assert os.environ[ci_plan.dynamo_version.GIT_FACTS_ENV] == str(facts)
+
+
+def test_junit_xml_cli_passes_the_exact_path(monkeypatch, tmp_path):
+    path = tmp_path / "reports" / "suite.xml"
+    calls = []
+    monkeypatch.setattr(sys, "argv", [ci_plan.__file__, "--run", "all", "--junit-xml", str(path)])
+    monkeypatch.setattr(ci_plan, "run_lane", lambda *args, **kwargs: calls.append((args, kwargs)))
+    ci_plan.main()
+    assert calls == [(('all', None, None), {"python": None, "family": None, "junit_xml": path})]
+
+
+def test_git_facts_cli_output_is_reused_without_git(monkeypatch, tmp_path):
+    path = tmp_path / "facts" / "git.json"
+    subprocess.run([sys.executable, ci_plan.__file__, "--git-facts", str(path)], check=True)
+    facts = json.loads(path.read_bytes())
+    assert facts["repo_root"] == str(ci_plan.ROOT.resolve())
+    monkeypatch.setenv(ci_plan.dynamo_version.GIT_FACTS_ENV, str(path))
+    monkeypatch.setattr(ci_plan.dynamo_version, "_git", lambda *_args: pytest.fail("Git facts reader invoked Git"))
+    provenance = ci_plan.dynamo_version.dynamo_v2_provenance(ci_plan.ROOT)
+    assert provenance["git_commit"] == facts["git_commit"]
+    assert provenance["git_head_tree"] == facts["git_head_tree"]
+
+
 def test_all_keeps_local_full_suite_without_ci_partition(monkeypatch, tmp_path):
     calls = []
     real_run = subprocess.run
@@ -162,6 +205,9 @@ def test_all_keeps_local_full_suite_without_ci_partition(monkeypatch, tmp_path):
     assert environment["CONFORMANCE_PARITY_SHARDS"] == "1"
     assert "CONFORMANCE_PLAN_ENTRY" not in environment
     assert environment["CONFORMANCE_INCLUDE_HISTORY"] == "false"
+    explicit_report = tmp_path / "reports" / "lane.xml"
+    ci_plan.run_lane("all", junit_xml=explicit_report)
+    assert calls[-1][0][-1] == str(explicit_report.resolve())
     selection = tmp_path / "selections"
     monkeypatch.setenv("CONFORMANCE_SELECTION_DIR", str(selection))
     monkeypatch.setenv("CONFORMANCE_JUNIT_DIR", str(tmp_path / "junit"))
@@ -170,7 +216,9 @@ def test_all_keeps_local_full_suite_without_ci_partition(monkeypatch, tmp_path):
     ])
     monkeypatch.setattr(ci_plan, "baseline", lambda *_args: None)
     monkeypatch.setattr(ci_plan.subprocess, "run", real_run)
-    ci_plan.run_lane("fixtures")
+    explicit_report = tmp_path / "reports" / "fixtures.xml"
+    ci_plan.run_lane("fixtures", junit_xml=explicit_report)
+    assert explicit_report.is_file()
     receipts = list(selection.glob("*.json"))
     assert len(receipts) == 1
     receipt = json.loads(receipts[0].read_bytes())
@@ -268,6 +316,7 @@ def test_setup_exposes_virtualenv_to_same_process_children(tmp_path, monkeypatch
     monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
     monkeypatch.setenv("PATH", os.environ["PATH"])
     monkeypatch.setenv("CONFORMANCE_CI_PYTHON", "previous-python")
+    monkeypatch.setattr(ci_plan.dynamo_version, "git_facts", lambda _root: {"git_commit": "abc"})
     monkeypatch.setattr(ci_plan.subprocess, "run", lambda args, **kwargs: calls.append((args, kwargs)))
     monkeypatch.setattr(sys, "argv", [ci_plan.__file__, "--setup", "--run", "core"])
     ci_plan.main()
@@ -278,7 +327,10 @@ def test_setup_exposes_virtualenv_to_same_process_children(tmp_path, monkeypatch
         assert options["env"]["PATH"].split(os.pathsep)[0] == str(binary)
         assert options["env"]["CONFORMANCE_CI_PYTHON"] == python
     assert (tmp_path / "github-path").read_text().splitlines()[-1] == str(binary)
-    assert (tmp_path / "github-env").read_text().splitlines()[-1] == f"CONFORMANCE_CI_PYTHON={python}"
+    assert (tmp_path / "github-env").read_text().splitlines() == [
+        f"CONFORMANCE_CI_PYTHON={python}",
+        f"{ci_plan.dynamo_version.GIT_FACTS_ENV}={tmp_path / 'conformance-git-facts.json'}",
+    ]
 
 
 @pytest.mark.parametrize("case", ["shard-only", "count-only", "custom", "negative-index", "outside", "zero-count", "negative-count"])

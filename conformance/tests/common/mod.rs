@@ -738,7 +738,7 @@ pub fn ensure_unified_golden() -> PathBuf {
             "/tmp/dynamo-unified-golden.lock",
             "sh",
             "-c",
-            "python3 \"$GOLDEN_SCRIPT\" && rm -rf \"$GOLDEN_DEST\" && cp -a \"$GOLDEN_SOURCE\" \"$GOLDEN_DEST\"",
+            "python3 \"$GOLDEN_SCRIPT\" --output \"$GOLDEN_SOURCE\" && rm -rf \"$GOLDEN_DEST\" && cp -a \"$GOLDEN_SOURCE\" \"$GOLDEN_DEST\"",
         ])
         .env("GOLDEN_SCRIPT", &script)
         .env("GOLDEN_SOURCE", &generated)
@@ -936,7 +936,8 @@ mod capture_selector_tests {
         command
             .arg("--repo-root")
             .arg(repo)
-            .env_remove("CONFORMANCE_DYNAMO_V2_LABEL");
+            .env_remove("CONFORMANCE_DYNAMO_V2_LABEL")
+            .env_remove("CONFORMANCE_GIT_FACTS");
         command
     }
 

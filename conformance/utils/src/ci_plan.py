@@ -13,6 +13,8 @@ import sys
 import tempfile
 import uuid
 
+import dynamo_version
+
 
 ROOT = Path(__file__).resolve().parents[3]
 TESTS = "conformance/utils/tests"
@@ -166,16 +168,21 @@ def setup():
     python = str(binary / "python3")
     subprocess.run([python, "-m", "pip", "install", "--quiet", "-r",
                     str(ROOT / "conformance/utils/ci-requirements.in")], check=True)
+    facts_path = runtime / "conformance-git-facts.json"
+    facts_path.write_text(json.dumps(dynamo_version.git_facts(ROOT), sort_keys=True) + "\n")
     # GitHub command files affect later steps; same-process shell and Node
     # children must resolve the same Python environment immediately.
     os.environ["CONFORMANCE_CI_PYTHON"] = python
+    os.environ[dynamo_version.GIT_FACTS_ENV] = str(facts_path)
     if os.environ.get("PATH", "").split(os.pathsep, 1)[0] != str(binary):
         os.environ["PATH"] = str(binary) + os.pathsep + os.environ.get("PATH", "")
-    for variable, value in (("GITHUB_PATH", str(binary)),
-                            ("GITHUB_ENV", f"CONFORMANCE_CI_PYTHON={python}")):
-        if os.environ.get(variable):
-            with Path(os.environ[variable]).open("a") as output:
-                output.write(value + "\n")
+    if os.environ.get("GITHUB_PATH"):
+        with Path(os.environ["GITHUB_PATH"]).open("a") as output:
+            output.write(str(binary) + "\n")
+    if os.environ.get("GITHUB_ENV"):
+        with Path(os.environ["GITHUB_ENV"]).open("a") as output:
+            output.write(f"CONFORMANCE_CI_PYTHON={python}\n")
+            output.write(f"{dynamo_version.GIT_FACTS_ENV}={facts_path}\n")
     return python
 
 
@@ -198,7 +205,7 @@ def baseline(python, environment):
                        env=baseline_environment, stdout=output, stderr=subprocess.STDOUT, check=True)
 
 
-def run_lane(lane, index=None, count=None, *, python=None, family=None):
+def run_lane(lane, index=None, count=None, *, python=None, family=None, junit_xml=None):
     environment = dict(os.environ)
     python = python or environment.get("CONFORMANCE_CI_PYTHON", sys.executable)
     config = None if lane == "all" else lane_config(lane)
@@ -246,9 +253,13 @@ def run_lane(lane, index=None, count=None, *, python=None, family=None):
         history = ["--include-history"] if environment.get("CONFORMANCE_INCLUDE_HISTORY") == "true" else []
         subprocess.run([python, str(ROOT / "conformance/utils/src/viewer_catalog.py"), "--check", *history],
                        cwd=ROOT, env=environment, check=True)
-    report_root = Path(environment.get("CONFORMANCE_JUNIT_DIR") or environment.get("RUNNER_TEMP") or tempfile.gettempdir())
-    report_root.mkdir(parents=True, exist_ok=True)
-    report_path = report_root / f"conformance-{lane}-{uuid.uuid4().hex}.xml"
+    if junit_xml is None:
+        report_root = Path(environment.get("CONFORMANCE_JUNIT_DIR") or environment.get("RUNNER_TEMP") or tempfile.gettempdir())
+        report_root.mkdir(parents=True, exist_ok=True)
+        report_path = report_root / f"conformance-{lane}-{uuid.uuid4().hex}.xml"
+    else:
+        report_path = Path(junit_xml).resolve()
+        report_path.parent.mkdir(parents=True, exist_ok=True)
     command = [python, "-m", "pytest", *arguments, "--junitxml", str(report_path)]
     result = subprocess.run(command, cwd=ROOT, env=environment, check=False)
     selection_dir = environment.get("CONFORMANCE_SELECTION_DIR")
@@ -272,17 +283,27 @@ def main():
     parser.add_argument("--index", type=int)
     parser.add_argument("--count", type=int)
     parser.add_argument("--family", help="run only parametrized cases labeled for this parser family")
+    parser.add_argument("--junit-xml", type=Path, help="write the lane report to this exact path")
+    parser.add_argument("--git-facts", type=Path, help="write the current checkout Git facts to this exact path")
     args = parser.parse_args()
     if args.matrix:
-        if args.setup or args.run or args.index is not None or args.count is not None or args.family is not None:
+        if args.setup or args.run or args.index is not None or args.count is not None or args.family is not None or args.junit_xml is not None or args.git_facts is not None:
             parser.error("--matrix cannot be combined with execution options")
         print(json.dumps(plan()))
         return
-    if not args.setup and not args.run or not args.run and (args.index is not None or args.count is not None or args.family is not None):
+    if args.git_facts is not None:
+        if args.setup or args.run or args.index is not None or args.count is not None or args.family is not None or args.junit_xml is not None:
+            parser.error("--git-facts cannot be combined with execution options")
+        args.git_facts.parent.mkdir(parents=True, exist_ok=True)
+        args.git_facts.write_text(json.dumps(dynamo_version.git_facts(ROOT), sort_keys=True) + "\n")
+        return
+    if args.setup and not args.run and args.junit_xml is not None:
+        parser.error("--junit-xml requires --run")
+    if not args.setup and not args.run or not args.run and (args.index is not None or args.count is not None or args.family is not None or args.junit_xml is not None):
         parser.error("--setup or --run is required; coordinates require --run")
     python = setup() if args.setup else None
     if args.run:
-        run_lane(args.run, args.index, args.count, python=python, family=args.family)
+        run_lane(args.run, args.index, args.count, python=python, family=args.family, junit_xml=args.junit_xml)
 
 
 if __name__ == "__main__":
