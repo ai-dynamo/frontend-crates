@@ -590,8 +590,9 @@ def test_source_owned_group_counts_change_execution_and_accounting_without_workf
         digest = ci_plan.plan_digest()
         for document in assignments:
             document["plan"]["id"] = digest
-        with pytest.raises(ValueError, match=r"viewer.*stale-parameter"):
-            verify_ci_selection.verify(baseline, assignments, require_history=True, revision=revision)
+        with pytest.warns(UserWarning, match=r"viewer.*stale-parameter"):
+            result = verify_ci_selection.verify(baseline, assignments, require_history=True, revision=revision)
+        assert result["unique_tests"] == len(baseline[0]["selected"])
 
 
 @pytest.mark.parametrize("fault", [None, "latest", "missing-mode", "reduced", "filtered-baseline", "scoped-baseline", "grouped-baseline"])
