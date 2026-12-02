@@ -205,15 +205,18 @@ discriminator valid under the closed schema; runtime parsing still uses
 
 ## Experimental OpenPI robot-policy protocol
 
-The `experimental-openpi` feature is disabled by default. It adds `dynamo_protocols::experimental::openpi`: typed decoding of the OpenPI robot-policy WebSocket protocol that vLLM-Omni serves at `WS /v1/realtime/robot/openpi`, and the only MessagePack dependency of this crate (`rmp`). Default builds are unchanged.
+The `experimental-openpi` feature is disabled by default. It adds `dynamo_protocols::experimental::openpi`: typed decoding of the OpenPI robot-policy WebSocket protocol that vLLM-Omni serves at `WS /v1/realtime/robot/openpi`. It adds no dependencies; default builds are unchanged.
 
 **Everything under `dynamo_protocols::experimental` is exempt from this crate's stability guarantees.** Its API and wire behavior may change or be removed in any release, including patch releases.
 
 Frames are binary MessagePack. NumPy arrays travel as marker maps in the openpi-client dialect (`__ndarray__` / `__npgeneric__`) or the legacy vLLM dialect (`nd` / `type` / `kind` / `shape` / `data`); both decode to the same `NdArray`, whose element bytes borrow from the frame.
 
-- `RequestEnvelope::peek(frame)` reads only `endpoint`, `session_id`, `seed` and `sampling_params`, and steps over every other value by its length prefix. It does not copy or allocate for observation arrays, so a server can route a multi-megabyte request and forward the original bytes untouched.
+The decoder is built to make the same decision as vLLM-Omni 0.34.0 about every request frame: ignore it, answer `Invalid request payload` or `Internal inference error`, reset, or serve it, and in that case with the same endpoint, session id, seed and sampling parameters. `Error::rejection()` says which of those a failure is. That means following the reference where it is lenient: a `seed` may be anything Python's `int()` takes, a `session_id` anything `str()` takes, a dtype anything `numpy.dtype()` takes. `conformance/fixtures-openpi/` holds the frames this is checked against and the short list of known differences.
+
+- `RequestEnvelope::peek(frame)` decodes only `endpoint`, `session_id`, `seed` and `sampling_params`, and steps over every other value. It does not copy or allocate for observation arrays, so a server can route a multi-megabyte request and forward the original bytes untouched. It reproduces the reference's verdict except for a malformed NumPy marker, or nesting past the reference's recursion budget, inside a value it steps over.
+- `RequestEnvelope::decode(frame)` gives the full verdict by converting every marker in the frame. Array data is still borrowed: a 3 MB observation decodes with a few kilobytes of allocation.
 - `Observation::decode`, `PolicyServerConfig::decode` and `ServerMessage::decode` decode whole request, handshake and reply frames.
-- `ServerMessage::encode` writes reply frames. Tests compare its output byte for byte with frames captured from a vLLM-Omni server for error replies, the reset reply, and a single action array; named action maps have no captured reference.
+- `ServerMessage::encode` writes reply frames. Its output is compared byte for byte with frames captured from a vLLM-Omni server for error replies, the reset reply, and a single action array; named action maps have no captured reference.
 - `TextError` is the JSON text frame a server without a robot policy sends before closing.
 
-The module docs list where decoding is stricter than the Python reference. This crate does not open sockets, track sessions, or run policies.
+What the deployed policy does with an accepted request (reject `n > 1`, require a prompt) is not modelled. This crate does not open sockets, track sessions, or run policies.
