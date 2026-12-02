@@ -337,7 +337,8 @@ impl MmFamilyProcessor for KimiK3Processor {
                 Resample::Pil(Filter::Bicubic),
             )),
         };
-        self.navit.item(&rgb, &plan, width, height)
+        self.navit
+            .item(&rgb, &plan, width, height, "image_grid_thw")
     }
 
     fn layout(&self, input_ids: &[i32], items: &[ProcessedItem]) -> Result<TokenLayout> {

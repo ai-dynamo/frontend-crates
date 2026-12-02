@@ -16,6 +16,8 @@ from frameworks import reason, sha256, spans
 
 FILE = "kimi-k2.5.json"
 TARGET = "hf"
+# The checkpoint and vLLM name the grid `grid_thws`.
+FIELDS = ("offsets", "grid_thws", "feature_shapes", "feature_sha256", "mrope_sha256", "mrope_delta")
 ID_MAP = {}
 CRATE = {
     "gray16_40x30.png": {
@@ -209,7 +211,7 @@ class HfPath:
         return {
             "input_ids": ids,
             "offsets": spans(ids, self.pad),
-            "image_grid_thw": grids,
+            "grid_thws": grids,
             "feature_shapes": [list(feature.shape) for feature in features],
             "feature_sha256": [sha256(feature, "<f4") for feature in features],
             "mrope_sha256": None,

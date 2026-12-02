@@ -143,13 +143,15 @@ impl Navit {
     }
 
     /// Zero-pad `rgb`, which has the plan's size, to the grid, normalize, and
-    /// emit patches in row-major order with the image's grid and source size.
+    /// emit patches in row-major order with the image's grid, named
+    /// `grid_name`, and source size.
     pub(crate) fn item(
         &self,
         rgb: &[u8],
         plan: &NavitPlan,
         width: u32,
         height: u32,
+        grid_name: &str,
     ) -> Result<ProcessedItem> {
         let ps = self.patch_size as usize;
         let (nh, nw) = (plan.new_height as usize, plan.new_width as usize);
@@ -164,7 +166,7 @@ impl Navit {
                 data: TensorData::F32(self.patchify(rgb, nh, nw, gh, gw)?),
             },
             aux: vec![(
-                "image_grid_thw".to_string(),
+                grid_name.to_string(),
                 Tensor {
                     shape: vec![3],
                     data: TensorData::I64(grid.iter().map(|&g| i64::from(g)).collect()),

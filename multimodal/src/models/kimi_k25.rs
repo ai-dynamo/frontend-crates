@@ -135,10 +135,10 @@ impl MmFamilyProcessor for KimiK25Processor {
         let plan = self.plan(width, height)?;
         let (nh, nw) = (plan.new_height as usize, plan.new_width as usize);
         if (nh, nw) == (h, w) {
-            return self.navit.item(rgb, &plan, width, height);
+            return self.navit.item(rgb, &plan, width, height, "grid_thws");
         }
         let resized = resize::resize_rgb(rgb, h, w, nh, nw, Resample::Pil(Filter::Bicubic));
-        self.navit.item(&resized, &plan, width, height)
+        self.navit.item(&resized, &plan, width, height, "grid_thws")
     }
 
     fn layout(&self, input_ids: &[i32], items: &[ProcessedItem]) -> Result<TokenLayout> {
