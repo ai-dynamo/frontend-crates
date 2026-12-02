@@ -392,6 +392,82 @@ def build_keys() -> None:
     case("keys/duplicate_bad_marker_then_good", m((s("x"), nd(dtype=s("<c8"))), (s("x"), i(1))))
     case("keys/duplicate_good_then_bad_marker", m((s("x"), i(1)), (s("x"), nd(dtype=s("<c8")))))
     case("keys/int_and_true_collide", m((i(1), s("a")), (TRUE, s("b"))))
+    # Two keys Python treats as equal fold into one entry holding the later
+    # value, so the malformed marker under the first key is never looked at.
+    # Keys that only look alike stay apart, and the marker fails the request.
+    bad = nd(dtype=s("<c8"))
+    ts32 = timestamp(1_700_000_000)
+    ts64 = lambda nanos: b"\xd7\xff" + struct.pack(">Q", (nanos << 34) | 1_700_000_000)
+    ts96 = lambda nanos: b"\xc7\x0c\xff" + struct.pack(">Iq", nanos, 1_700_000_000)
+    one_wide = b"\xcc\x01"
+    pairs = [
+        ("tuple_fixarray_vs_array16", a(i(1)), b"\xdc\x00\x01" + i(1)),
+        ("tuple_fixint_vs_uint8", a(i(1)), a(one_wide)),
+        ("tuple_fixint_vs_int64", a(i(1)), a(b"\xd3" + struct.pack(">q", 1))),
+        ("tuple_array32_and_uint64", a(i(1)), b"\xdd\x00\x00\x00\x01\xcf" + struct.pack(">Q", 1)),
+        ("tuple_int_vs_float", a(i(1)), a(f64(1.0))),
+        ("tuple_int_vs_float32", a(i(1)), a(f32(1.0))),
+        ("tuple_int_vs_true", a(i(1)), a(TRUE)),
+        ("tuple_zero_vs_false", a(i(0)), a(FALSE)),
+        ("tuple_zero_vs_negative_zero", a(i(0)), a(f64(-0.0))),
+        ("tuple_float32_vs_float64", a(f32(1.5)), a(f64(1.5))),
+        ("tuple_float32_vs_float64_inexact", a(f32(0.1)), a(f64(0.1))),
+        ("tuple_nan_vs_nan", a(f64(math.nan)), a(f64(math.nan))),
+        ("tuple_inf_vs_inf", a(f64(math.inf)), a(f32(math.inf))),
+        ("tuple_big_int_vs_float", a(i(2**63)), a(f64(2.0**63))),
+        ("tuple_big_int_vs_inexact_float", a(i(2**63 + 1)), a(f64(2.0**63))),
+        ("tuple_neg_int_vs_float", a(i(-5)), a(f64(-5.0))),
+        ("tuple_str_vs_bin", a(s("a")), a(b(b"a"))),
+        ("tuple_str_vs_str8", a(s("a")), a(b"\xd9\x01a")),
+        ("tuple_bin8_vs_bin16", a(b(b"a")), a(b"\xc5\x00\x01a")),
+        ("tuple_nil_vs_false", a(NIL), a(FALSE)),
+        ("tuple_nil_vs_nil", a(NIL), a(NIL)),
+        ("tuple_empty_vs_empty16", a(), b"\xdc\x00\x00"),
+        ("tuple_empty_vs_nil", a(), NIL),
+        ("tuple_one_vs_scalar_one", a(i(1)), i(1)),
+        ("tuple_nested", a(a(i(1)), s("x")), a(b"\xdc\x00\x01" + one_wide, b"\xd9\x01x")),
+        ("tuple_nested_vs_flat", a(a(i(1))), a(i(1))),
+        ("tuple_nested_float_vs_int", a(a(a(f64(2.0)))), a(a(a(i(2))))),
+        ("tuple_order_matters", a(i(1), i(2)), a(i(2), i(1))),
+        ("tuple_prefix", a(i(1)), a(i(1), i(1))),
+        ("tuple_nested_nan", a(a(f64(math.nan))), a(a(f64(math.nan)))),
+        ("tuple_timestamp32_vs_64", a(ts32), a(ts64(0))),
+        ("tuple_timestamp32_vs_96", a(ts32), a(ts96(0))),
+        ("tuple_timestamp_sub_microsecond", a(ts32), a(ts64(499))),
+        ("tuple_timestamp_half_microsecond", a(ts32), a(ts64(500))),
+        ("tuple_timestamp_one_microsecond", a(ts32), a(ts64(1000))),
+        ("tuple_timestamp_vs_int", a(ts32), a(i(1_700_000_000))),
+        ("timestamp32_vs_64", ts32, ts64(0)),
+        ("timestamp32_vs_96", ts32, ts96(0)),
+        ("timestamp64_vs_96_nanos", ts64(5000), ts96(5000)),
+        ("timestamp_sub_microsecond", ts32, ts96(499)),
+        ("timestamp_half_microsecond", ts32, ts96(500)),
+        ("timestamp_999_nanos", ts32, ts64(999)),
+        ("timestamp_1499_vs_1000_nanos", ts64(1000), ts64(1499)),
+        ("timestamp_1500_vs_1000_nanos", ts64(1000), ts64(1500)),
+        ("timestamp_1500_vs_2000_nanos", ts64(2000), ts64(1500)),
+        ("timestamp_2500_vs_2000_nanos", ts64(2000), ts64(2500)),
+        ("timestamp_2500_vs_3000_nanos", ts64(3000), ts64(2500)),
+        ("timestamp_one_microsecond", ts32, ts64(1000)),
+        ("timestamp_next_second", timestamp(1_700_000_001), ts64(999_999_999)),
+        ("int_vs_uint8", i(1), one_wide),
+        ("int_vs_float", i(1), f64(1.0)),
+        ("float_vs_float32", f64(1.5), f32(1.5)),
+        ("nan_vs_nan", f64(math.nan), f64(math.nan)),
+        ("zero_vs_false", i(0), FALSE),
+        ("str_vs_bin", s("a"), b(b"a")),
+        ("str_vs_str16", s("a"), b"\xda\x00\x01a"),
+        ("bin_vs_bin32", b(b"a"), b"\xc6\x00\x00\x00\x01a"),
+        ("nil_vs_nil", NIL, NIL),
+        ("big_int_vs_float", i(2**63), f64(2.0**63)),
+        ("u64_max_vs_float", i(2**64 - 1), f64(2.0**64)),
+    ]
+    for name, first, second in pairs:
+        case(f"keys/equal_{name}", m((first, bad), (second, i(1))))
+        case(f"keys/equal_{name}_nested", field("x", m((first, bad), (second, i(1)))))
+    case("keys/equal_three_encodings", m((a(i(1)), bad), (a(one_wide), bad), (a(f64(1.0)), i(1))))
+    case("keys/equal_last_is_bad", m((a(i(1)), i(1)), (a(one_wide), bad)))
+    case("keys/equal_tuple_in_marker_is_ignored", field("x", nd(extra=((a(i(1)), bad), (a(one_wide), bad)))))
     case("keys/many", m(*[(s(f"k{n}"), i(n)) for n in range(40)]))
     case("keys/endpoint_prefix_is_not_endpoint", m((raw_str(b"endpoint".ljust(40, b"x")), s("reset"))))
     case("keys/endpoint_noncanonical_str8", m((b"\xd9\x08endpoint", s("reset"))))
@@ -429,6 +505,8 @@ def build_msgpack() -> None:
             ("timestamp96_year_10000", b"\xc7\x0c\xff" + struct.pack(">Iq", 0, 253402300800)),
             ("timestamp96_year_9999", b"\xc7\x0c\xff" + struct.pack(">Iq", 0, 253402300799)),
             ("timestamp96_year_9999_nanos", b"\xc7\x0c\xff" + struct.pack(">Iq", 999_999_999, 253402300799)),
+            ("timestamp96_year_9999_nanos_499", b"\xc7\x0c\xff" + struct.pack(">Iq", 999_999_499, 253402300799)),
+            ("timestamp96_year_9999_nanos_500", b"\xc7\x0c\xff" + struct.pack(">Iq", 999_999_500, 253402300799)),
             ("timestamp96_year_1", b"\xc7\x0c\xff" + struct.pack(">Iq", 0, -62135596800)),
             ("timestamp96_year_0", b"\xc7\x0c\xff" + struct.pack(">Iq", 0, -62135596801)),
             ("timestamp96_year_0_nanos", b"\xc7\x0c\xff" + struct.pack(">Iq", 999_999_999, -62135596801)),
