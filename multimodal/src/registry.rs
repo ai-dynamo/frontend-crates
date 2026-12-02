@@ -13,11 +13,13 @@ use crate::models::glm5_next::{
 };
 use crate::models::inkling::{InklingProcessor, InklingSpec};
 use crate::models::kimi_k3::{KimiK3Processor, KimiK3Spec};
+use crate::models::llava::{LlavaProcessor, LlavaSpec};
 use crate::models::muse_spark::{MuseSparkProcessor, MuseSparkSpec};
 use crate::models::nemotron_vl::{
     NemotronVlProcessor, NemotronVlSizing, NemotronVlSpec, NemotronVlVideoSpec,
     default_video_placeholder,
 };
+use crate::models::phi3v::{Phi3VProcessor, Phi3VSpec};
 use crate::models::pixtral::{PixtralProcessor, PixtralSpec};
 use crate::models::qwen_vl::{QwenVlSpec, QwenVlVideoSpec, Resampler};
 #[cfg(feature = "audio")]
@@ -55,6 +57,10 @@ pub enum ProcessorSpec {
     Pixtral(PixtralSpec),
     /// Muse Spark Omni images as SGLang's processor runs them.
     MuseSpark(MuseSparkSpec),
+    /// LLaVA-1.5 images: HF `LlavaProcessor` with a CLIP image processor.
+    Llava(LlavaSpec),
+    /// Phi-3-Vision and Phi-3.5-Vision images: the remote-code `Phi3VProcessor`.
+    Phi3V(Phi3VSpec),
 }
 
 // serde's internally tagged enum buffer treats arbitrary-precision decimals
@@ -99,6 +105,8 @@ impl TryFrom<Value> for ProcessorSpec {
             Some("nemotron_vl") => serde_json::from_value(value).map(Self::NemotronVl),
             Some("pixtral") => serde_json::from_value(value).map(Self::Pixtral),
             Some("muse_spark") => serde_json::from_value(value).map(Self::MuseSpark),
+            Some("llava") => serde_json::from_value(value).map(Self::Llava),
+            Some("phi3_v") => serde_json::from_value(value).map(Self::Phi3V),
             _ => Err(serde::de::Error::custom(
                 "unknown or missing processor family",
             )),
@@ -125,6 +133,8 @@ pub fn build_processor(
         ProcessorSpec::NemotronVl(spec) => Ok(Box::new(NemotronVlProcessor::new(spec)?)),
         ProcessorSpec::Pixtral(spec) => Ok(Box::new(PixtralProcessor::new(spec)?)),
         ProcessorSpec::MuseSpark(spec) => Ok(Box::new(MuseSparkProcessor::new(spec)?)),
+        ProcessorSpec::Llava(spec) => Ok(Box::new(LlavaProcessor::new(spec)?)),
+        ProcessorSpec::Phi3V(spec) => Ok(Box::new(Phi3VProcessor::new(spec)?)),
     }
 }
 
@@ -144,6 +154,9 @@ pub fn processor_from_spec(json: &str) -> Result<Box<dyn crate::processor::MmFam
 /// the Pillow class, so this gives the wrong kernel for it.
 pub fn image_processor_resampler(name: &str) -> Option<Resampler> {
     match name {
+        "CLIPImageProcessor" => Some(Resampler::AtenU8),
+        "CLIPImageProcessorFast" => Some(Resampler::AtenU8),
+        "CLIPImageProcessorPil" => Some(Resampler::Pil),
         "Glm5NextImageProcessor" => Some(Resampler::AtenU8),
         "Glm5NextImageProcessorPil" => Some(Resampler::Pil),
         "KimiK3VisionProcessor" => Some(Resampler::Pil),
@@ -203,6 +216,10 @@ pub fn spec_from_hf_configs(
         Some("glm5_next") => Ok(ProcessorSpec::Glm5Next(resolve_glm5_next(&config, &pre)?)),
         Some("inkling_mm_model") => Ok(ProcessorSpec::Inkling(resolve_inkling(&config)?)),
         Some("kimi_k3" | "kimi_k31") => Ok(ProcessorSpec::KimiK3(resolve_kimi_k3(&config, &pre)?)),
+        Some("llava") => Ok(ProcessorSpec::Llava(resolve_llava(&config, &pre, None)?)),
+        Some("phi3_v") => Err(MmError::unsupported(
+            "phi3_v keeps its <|image|> id in tokenizer.json; use spec_from_model_dir",
+        )),
         Some("nemotron_h_omni") => Err(MmError::unsupported(
             "nemotron_h_omni keeps its <img> and </img> ids in tokenizer.json; use spec_from_model_dir",
         )),
@@ -786,6 +803,9 @@ fn resolve_kimi_k3(config: &Value, pre: &Value) -> Result<KimiK3Spec> {
 /// `processor_config.json` or, without one, `video_preprocessor_config.json`;
 /// a video config the crate cannot honor leaves it `None`.
 /// An `inkling_mm_model` directory needs only `config.json`.
+/// A `llava` directory also reads `processor_config.json`, whose fields set the
+/// placeholder count.
+/// A `phi3_v` directory also reads the `<|image|>` id from `tokenizer.json`.
 /// A directory without `config.json`, or with one that says `mistral_large4`,
 /// resolves from `params.json` (`vision_encoder`) and `processor_config.json`
 /// when it holds them. That spec mirrors the HF `PixtralProcessor`, not an
@@ -848,6 +868,31 @@ pub fn spec_from_model_dir(dir: &std::path::Path) -> Result<ProcessorSpec> {
         let tokenizer = read("tokenizer.json")?;
         return resolve_nemotron_vl(&config, &pre, nested.as_deref(), &tokenizer)
             .map(ProcessorSpec::NemotronVl);
+    }
+    if let Some(config) = &parsed
+        && config["model_type"] == "llava"
+    {
+        let pre: Value = serde_json::from_str(&pre).map_err(|error| {
+            MmError::invalid_input_with_source("invalid preprocessor_config.json", error)
+        })?;
+        let processor = read_optional_json(dir, "processor_config.json")?;
+        // transformers v5 prefers the nested image processor to the flat file.
+        if let Some(saved) =
+            (processor.as_ref()).filter(|saved| saved.get("image_processor").is_some())
+        {
+            return resolve_llava(config, saved, None).map(ProcessorSpec::Llava);
+        }
+        return resolve_llava(config, &pre, processor.as_ref()).map(ProcessorSpec::Llava);
+    }
+    if (parsed.as_ref()).is_some_and(|config| config["model_type"] == "phi3_v") {
+        let parse = |name: &str, json: &str| {
+            serde_json::from_str::<Value>(json).map_err(|error| {
+                MmError::invalid_input_with_source(format!("invalid {name}"), error)
+            })
+        };
+        let pre = parse("preprocessor_config.json", &pre)?;
+        let tokenizer = parse("tokenizer.json", &read("tokenizer.json")?)?;
+        return resolve_phi3_v(&pre, &tokenizer).map(ProcessorSpec::Phi3V);
     }
     let mut spec = spec_from_hf_configs(&config, &pre)?;
     if let ProcessorSpec::QwenVl(qwen) = &mut spec
@@ -1614,6 +1659,169 @@ fn resolve_pixtral(params: &Value, config: Option<&Value>, pre: &Value) -> Resul
     Ok(spec)
 }
 
+/// `preprocessor_config.json` knobs that [`resolve_llava`] honors with one
+/// value: every CLIP stage on, PIL's BICUBIC (3), 1/255, and a CLIP class. A
+/// missing knob takes the CLIP class default, which is the honored value.
+const LLAVA_PINNED: &[(&str, Predicate)] = &[
+    ("do_resize", |v| v.as_bool() == Some(true)),
+    ("do_center_crop", |v| v.as_bool() == Some(true)),
+    ("do_rescale", |v| v.as_bool() == Some(true)),
+    ("do_normalize", |v| v.as_bool() == Some(true)),
+    ("do_convert_rgb", |v| {
+        v.is_null() || v.as_bool() == Some(true)
+    }),
+    ("resample", |v| v.as_i64() == Some(3)),
+    ("rescale_factor", |v| v.as_f64() == Some(1.0 / 255.0)),
+    ("image_processor_type", |v| {
+        matches!(
+            v.as_str(),
+            Some("CLIPImageProcessor" | "CLIPImageProcessorFast" | "CLIPImageProcessorPil")
+        )
+    }),
+    ("processor_class", |v| v.as_str() == Some("LlavaProcessor")),
+];
+
+/// The `preprocessor_config.json` of Phi-3-Vision and Phi-3.5-Vision. The
+/// remote code hard-codes 144 features per tile, so `num_img_tokens` must say 144.
+fn resolve_phi3_v(pre: &Value, tokenizer: &Value) -> Result<Phi3VSpec> {
+    let knobs = pre
+        .as_object()
+        .ok_or_else(|| MmError::invalid_input("preprocessor_config.json is not an object"))?;
+    for (knob, value) in knobs {
+        let honored = match knob.as_str() {
+            "num_crops" | "image_mean" | "image_std" | "auto_map" => true,
+            "image_processor_type" => value == "Phi3VImageProcessor",
+            "processor_class" => value == "Phi3VProcessor",
+            "num_img_tokens" => value == 144,
+            // The remote code converts to RGB whatever the flag says.
+            "do_convert_rgb" => value.is_null() || value.is_boolean(),
+            _ => value.is_null(),
+        };
+        if !honored {
+            return Err(MmError::unsupported(format!(
+                "phi3_v: preprocessor knob {knob} = {value} cannot be honored"
+            )));
+        }
+    }
+    // The remote class falls back to 1 crop and the CLIP mean and std, parsed
+    // as the file's numbers are.
+    let clip_default = |name: &str, values: &str| {
+        (knobs.get(name).filter(|value| !value.is_null()).cloned())
+            .unwrap_or_else(|| serde_json::from_str(values).unwrap_or_default())
+    };
+    let image_token_id = (tokenizer["added_tokens"].as_array().into_iter().flatten())
+        .find(|token| token["content"] == "<|image|>")
+        .and_then(|token| token["id"].as_i64())
+        .ok_or_else(|| MmError::invalid_input("phi3_v: tokenizer.json lacks <|image|>"))?;
+    let spec: Phi3VSpec = serde_json::from_value(json!({
+        "image_token_id": image_token_id,
+        "num_crops": knobs.get("num_crops").unwrap_or(&json!(1)),
+        "image_mean": clip_default("image_mean", "[0.48145466, 0.4578275, 0.40821073]"),
+        "image_std": clip_default("image_std", "[0.26862954, 0.26130258, 0.27577711]"),
+    }))
+    .map_err(|error| {
+        MmError::invalid_input_with_source(
+            "phi3_v: preprocessor_config.json needs a valid num_crops, image_mean and image_std",
+            error,
+        )
+    })?;
+    Phi3VProcessor::new(spec.clone())?;
+    Ok(spec)
+}
+
+/// LLaVA-1.5 (`model_type: llava`) with a CLIP vision tower. `pre` is
+/// `preprocessor_config.json`, or the transformers v5 `processor_config.json`
+/// that nests it as `image_processor`. The placeholder count comes from the
+/// model, as vLLM counts it: the tower's patch size, its CLS and the model's
+/// strategy. `LlavaProcessor` counts with `processor_config.json` instead, so
+/// a value there that disagrees is refused: the model rejects that count.
+fn resolve_llava(config: &Value, pre: &Value, processor: Option<&Value>) -> Result<LlavaSpec> {
+    let top = pre
+        .as_object()
+        .ok_or_else(|| MmError::invalid_input("llava: the processor file is not an object"))?;
+    let (knobs, processor) = match top.get("image_processor") {
+        Some(nested) => (nested.as_object(), Some(pre)),
+        None => (Some(top), processor),
+    };
+    let knobs =
+        knobs.ok_or_else(|| MmError::invalid_input("llava: image_processor is not an object"))?;
+    for (knob, value) in knobs {
+        let honored = match LLAVA_PINNED.iter().find(|(name, _)| name == knob) {
+            Some((_, honored)) => honored(value),
+            None => {
+                matches!(
+                    knob.as_str(),
+                    "size" | "crop_size" | "image_mean" | "image_std"
+                ) || value.is_null()
+            }
+        };
+        if !honored {
+            return Err(MmError::unsupported(format!(
+                "llava: preprocessor knob {knob} = {value} cannot be honored"
+            )));
+        }
+    }
+    let vision = &config["vision_config"];
+    if vision["model_type"] != "clip_vision_model" {
+        return Err(MmError::unsupported(
+            "llava: only a clip_vision_model vision tower is supported",
+        ));
+    }
+    let counting = json!({
+        "patch_size": vision["patch_size"],
+        "vision_feature_select_strategy": (config.get("vision_feature_select_strategy"))
+            .unwrap_or(&json!("default")),
+        "num_additional_image_tokens": 1,
+    });
+    let fields = processor.map(|processor| processor.as_object());
+    for (key, value) in fields.flatten().into_iter().flatten() {
+        let honored = match key.as_str() {
+            "image_processor" => true,
+            "processor_class" => value == "LlavaProcessor",
+            "image_token" => value == "<image>",
+            key if counting.get(key).is_some() => *value == counting[key],
+            _ => value.is_null(),
+        };
+        if !honored {
+            return Err(MmError::unsupported(format!(
+                "llava: processor_config.json {key} = {value} cannot be honored"
+            )));
+        }
+    }
+    // CLIPImageProcessor's mean and std, parsed as the file's numbers are.
+    let clip_default = |name: &str, values: &str| {
+        (knobs.get(name).cloned())
+            .unwrap_or_else(|| serde_json::from_str(values).unwrap_or_default())
+    };
+    let shortest_edge = (knobs.get("size").and_then(Value::as_object))
+        .filter(|size| size.len() == 1)
+        .and_then(|size| size.get("shortest_edge"))
+        .ok_or_else(|| MmError::unsupported("llava: size must be {shortest_edge}"))?;
+    let crop = (knobs.get("crop_size").and_then(Value::as_object))
+        .filter(|crop| crop.len() == 2)
+        .ok_or_else(|| MmError::unsupported("llava: crop_size must be {height, width}"))?;
+    let fields = json!({
+        "image_token_id": config.get("image_token_index").or_else(|| config.get("image_token_id")),
+        "patch_size": counting["patch_size"],
+        "vision_feature_select_strategy": counting["vision_feature_select_strategy"],
+        "num_additional_image_tokens": counting["num_additional_image_tokens"],
+        "shortest_edge": shortest_edge,
+        "crop_size": [crop.get("height"), crop.get("width")],
+        "image_mean": clip_default("image_mean", "[0.48145466, 0.4578275, 0.40821073]"),
+        "image_std": clip_default("image_std", "[0.26862954, 0.26130258, 0.27577711]"),
+    });
+    let mut spec: LlavaSpec = serde_json::from_value(fields).map_err(|error| {
+        MmError::invalid_input_with_source(
+            "llava: config.json (image_token_index, vision_config.patch_size) or the image \
+             processor (size, crop_size, image_mean, image_std) lacks a valid field",
+            error,
+        )
+    })?;
+    spec.resample = default_resampler(knobs);
+    LlavaProcessor::new(spec.clone())?;
+    Ok(spec)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2168,5 +2376,208 @@ mod tests {
             kimi_spec(&config, KIMI_K3_PREPROCESSOR),
             Err(MmError::InvalidInput { .. })
         ));
+    }
+
+    // Trimmed from llava-hf/llava-1.5-7b-hf.
+    const LLAVA_CONFIG: &str = r#"{
+        "image_token_index": 32000, "model_type": "llava",
+        "vision_config": {"image_size": 336, "model_type": "clip_vision_model", "patch_size": 14},
+        "vision_feature_layer": -2, "vision_feature_select_strategy": "default"
+    }"#;
+    const LLAVA_PREPROCESSOR: &str = r#"{
+        "crop_size": {"height": 336, "width": 336},
+        "do_center_crop": true, "do_convert_rgb": true, "do_normalize": true,
+        "do_rescale": true, "do_resize": true,
+        "image_mean": [0.48145466, 0.4578275, 0.40821073],
+        "image_processor_type": "CLIPImageProcessor",
+        "image_std": [0.26862954, 0.26130258, 0.27577711],
+        "processor_class": "LlavaProcessor", "resample": 3,
+        "rescale_factor": 0.00392156862745098, "size": {"shortest_edge": 336}
+    }"#;
+
+    #[test]
+    fn llava_resolves_the_clip_pipeline_and_refuses_other_stages() {
+        let spec = LlavaSpec {
+            image_token_id: 32000,
+            patch_size: 14,
+            num_additional_image_tokens: 1,
+            vision_feature_select_strategy: crate::models::llava::FeatureSelect::Default,
+            shortest_edge: 336,
+            crop_size: [336, 336],
+            image_mean: [0.481_454_66, 0.457_827_5, 0.408_210_73],
+            image_std: [0.268_629_54, 0.261_302_6, 0.275_777_1],
+            resample: Resampler::AtenU8,
+        };
+        let resolved = |config: &str, pre: &str| match spec_from_hf_configs(config, pre) {
+            Ok(ProcessorSpec::Llava(spec)) => Ok(spec),
+            Ok(_) => panic!("expected a LLaVA spec"),
+            Err(error) => Err(error),
+        };
+        assert_eq!(resolved(LLAVA_CONFIG, LLAVA_PREPROCESSOR).unwrap(), spec);
+        // Without the type, transformers loads LlavaImageProcessor: the same
+        // pixels. Without mean or std, the CLIP class defaults hold.
+        for knob in [
+            r#""image_processor_type": "CLIPImageProcessor","#,
+            r#""image_mean": [0.48145466, 0.4578275, 0.40821073],"#,
+        ] {
+            let pre = LLAVA_PREPROCESSOR.replace(knob, "");
+            assert_ne!(pre, LLAVA_PREPROCESSOR);
+            assert_eq!(resolved(LLAVA_CONFIG, &pre).unwrap(), spec);
+        }
+        for (from, to) in [
+            (r#""do_center_crop": true"#, r#""do_center_crop": false"#),
+            (r#""resample": 3"#, r#""resample": 2"#),
+            (r#""CLIPImageProcessor""#, r#""LlavaImageProcessor""#),
+            (
+                r#""do_resize": true"#,
+                r#""do_resize": true, "do_pad": true"#,
+            ),
+            (r#""shortest_edge": 336"#, r#""height": 336, "width": 336"#),
+        ] {
+            let pre = LLAVA_PREPROCESSOR.replace(from, to);
+            assert!(
+                matches!(
+                    resolved(LLAVA_CONFIG, &pre),
+                    Err(MmError::Unsupported { .. })
+                ),
+                "{to:?} should refuse resolution"
+            );
+        }
+        let siglip = LLAVA_CONFIG.replace("clip_vision_model", "siglip_vision_model");
+        assert!(matches!(
+            resolved(&siglip, LLAVA_PREPROCESSOR),
+            Err(MmError::Unsupported { .. })
+        ));
+        let no_patch = LLAVA_CONFIG.replace(r#", "patch_size": 14"#, "");
+        assert!(matches!(
+            resolved(&no_patch, LLAVA_PREPROCESSOR),
+            Err(MmError::InvalidInput { .. })
+        ));
+
+        // A transformers v5 save nests the image processor. Its counting fields
+        // must agree with the model's.
+        let saved = format!(
+            r#"{{"image_processor": {LLAVA_PREPROCESSOR}, "image_token": "<image>",
+                "num_additional_image_tokens": 1, "patch_size": 14,
+                "processor_class": "LlavaProcessor", "vision_feature_select_strategy": "default"}}"#
+        );
+        assert_eq!(resolved(LLAVA_CONFIG, &saved).unwrap(), spec);
+        for (from, to) in [
+            (r#""patch_size": 14,"#, r#""patch_size": 16,"#),
+            (r#""image_token": "<image>""#, r#""image_token": "<img>""#),
+            (
+                r#""num_additional_image_tokens": 1,"#,
+                r#""num_additional_image_tokens": 0,"#,
+            ),
+        ] {
+            assert!(matches!(
+                resolved(LLAVA_CONFIG, &saved.replace(from, to)),
+                Err(MmError::Unsupported { .. })
+            ));
+        }
+
+        // A directory: processor_config.json is checked, and a nested image
+        // processor wins over preprocessor_config.json, as in transformers v5.
+        let dir = std::env::temp_dir().join(format!("mm-registry-llava-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("config.json"), LLAVA_CONFIG).unwrap();
+        std::fs::write(dir.join("preprocessor_config.json"), LLAVA_PREPROCESSOR).unwrap();
+        std::fs::write(
+            dir.join("processor_config.json"),
+            r#"{"num_additional_image_tokens": 0, "patch_size": 14}"#,
+        )
+        .unwrap();
+        let disagrees = spec_from_model_dir(&dir);
+        std::fs::write(
+            dir.join("processor_config.json"),
+            saved.replace("336", "224"),
+        )
+        .unwrap();
+        let nested_first = spec_from_model_dir(&dir);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(matches!(disagrees, Err(MmError::Unsupported { .. })));
+        assert!(matches!(
+            nested_first,
+            Ok(ProcessorSpec::Llava(LlavaSpec {
+                crop_size: [224, 224],
+                ..
+            }))
+        ));
+    }
+
+    // microsoft/Phi-3.5-vision-instruct's preprocessor_config.json.
+    const PHI35_PREPROCESSOR: &str = r#"{
+        "auto_map": {"AutoImageProcessor": "processing_phi3_v.Phi3VImageProcessor",
+                     "AutoProcessor": "processing_phi3_v.Phi3VProcessor"},
+        "do_convert_rgb": true,
+        "image_mean": [0.48145466, 0.4578275, 0.40821073],
+        "image_processor_type": "Phi3VImageProcessor",
+        "image_std": [0.26862954, 0.26130258, 0.27577711],
+        "num_crops": 4, "num_img_tokens": 144, "processor_class": "Phi3VProcessor"
+    }"#;
+
+    #[test]
+    fn phi3_v_resolves_its_crop_budget_and_refuses_other_knobs() {
+        let config = r#"{"model_type": "phi3_v"}"#;
+        assert!(matches!(
+            spec_from_hf_configs(config, PHI35_PREPROCESSOR),
+            Err(MmError::Unsupported { .. })
+        ));
+        let dir = std::env::temp_dir().join(format!("mm-registry-phi3-v-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("config.json"), config).unwrap();
+        // Trimmed from the checkpoint's tokenizer.json.
+        std::fs::write(
+            dir.join("tokenizer.json"),
+            r#"{"added_tokens": [{"id": 32010, "content": "<|user|>"}, {"id": 32044, "content": "<|image|>"}]}"#,
+        )
+        .unwrap();
+        let resolve = |pre: &str| {
+            std::fs::write(dir.join("preprocessor_config.json"), pre).unwrap();
+            spec_from_model_dir(&dir)
+        };
+        assert!(matches!(
+            resolve(PHI35_PREPROCESSOR),
+            Ok(ProcessorSpec::Phi3V(Phi3VSpec {
+                image_token_id: 32044,
+                num_crops: 4,
+                ..
+            }))
+        ));
+        for (from, to) in [
+            (r#""num_img_tokens": 144"#, r#""num_img_tokens": 169"#),
+            (r#""Phi3VImageProcessor","#, r#""CLIPImageProcessor","#),
+            (r#""num_crops": 4,"#, r#""num_crops": 4, "do_pad": true,"#),
+        ] {
+            assert!(matches!(
+                resolve(&PHI35_PREPROCESSOR.replace(from, to)),
+                Err(MmError::Unsupported { .. })
+            ));
+        }
+        // The remote class defaults to 1 crop and converts to RGB anyway.
+        let defaults = PHI35_PREPROCESSOR
+            .replace(r#""num_crops": 4,"#, "")
+            .replace(r#""do_convert_rgb": true"#, r#""do_convert_rgb": false"#);
+        assert!(matches!(
+            resolve(&defaults),
+            Ok(ProcessorSpec::Phi3V(Phi3VSpec { num_crops: 1, .. }))
+        ));
+        assert!(matches!(
+            resolve(&PHI35_PREPROCESSOR.replace(r#""num_crops": 4"#, r#""num_crops": 0"#)),
+            Err(MmError::InvalidInput { .. })
+        ));
+        let no_mean =
+            PHI35_PREPROCESSOR.replace(r#""image_mean": [0.48145466, 0.4578275, 0.40821073],"#, "");
+        assert!(matches!(
+            resolve(&no_mean),
+            Ok(ProcessorSpec::Phi3V(Phi3VSpec { image_mean, .. }))
+                if image_mean == [0.481_454_66, 0.457_827_5, 0.408_210_73]
+        ));
+        std::fs::write(dir.join("tokenizer.json"), r#"{"added_tokens": []}"#).unwrap();
+        assert!(matches!(
+            resolve(PHI35_PREPROCESSOR),
+            Err(MmError::InvalidInput { .. })
+        ));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

@@ -19,6 +19,8 @@ pub enum Filter {
     Lanczos,
     /// support 2.0, a = -0.5 — PIL `BICUBIC`.
     Bicubic,
+    /// support 1.0, a triangle — PIL `BILINEAR`.
+    Bilinear,
 }
 
 /// A resampler reproduced bit-exactly.
@@ -96,6 +98,7 @@ impl Filter {
         match self {
             Filter::Lanczos => 3.0,
             Filter::Bicubic => 2.0,
+            Filter::Bilinear => 1.0,
         }
     }
 
@@ -103,6 +106,7 @@ impl Filter {
         match self {
             Filter::Lanczos => lanczos(x),
             Filter::Bicubic => bicubic(x),
+            Filter::Bilinear => (1.0 - x.abs()).max(0.0),
         }
     }
 }
