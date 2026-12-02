@@ -17,12 +17,9 @@
 
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
-use std::fmt;
 
 use anyhow::{Context, Result};
-use serde::de::{MapAccess, Visitor};
 use serde::{Deserialize, Serialize as _};
-use serde_json::value::RawValue;
 use serde_json::{Map, Value};
 
 use crate::python::PyJsonFormatter;
@@ -953,102 +950,9 @@ fn encoded_arguments(arguments: &str) -> String {
     }
 }
 
-/// Borrow JSON values before numeric conversion: Python preserves unbounded
-/// integers, while decimal/exponent forms still use its ordinary float formatting.
+/// Python-compatible JSON preserving arbitrary integer arguments.
 fn normalized_argument_json(arguments: &str) -> serde_json::Result<String> {
-    let value: &RawValue = serde_json::from_str(arguments)?;
-    let mut out = String::with_capacity(arguments.len());
-    write_argument_json(value, &mut out, 128)?;
-    Ok(out)
-}
-
-fn write_argument_json(
-    value: &RawValue,
-    out: &mut String,
-    remaining_depth: usize,
-) -> serde_json::Result<()> {
-    let raw = value.get();
-    // RawValue can borrow arbitrarily nested input; retain serde_json::Value's
-    // default depth bound before recursively formatting it.
-    if remaining_depth <= 1 && raw.starts_with(['{', '[']) {
-        return Err(<serde_json::Error as serde::de::Error>::custom(
-            "recursion limit exceeded",
-        ));
-    }
-    match raw.as_bytes()[0] {
-        b'{' => {
-            let object: ArgumentObject<'_> = serde_json::from_str(raw)?;
-            out.push('{');
-            for (index, (key, value)) in object.0.into_iter().enumerate() {
-                if index > 0 {
-                    out.push_str(", ");
-                }
-                out.push_str(&python_json(&Value::String(key)));
-                out.push_str(": ");
-                write_argument_json(value, out, remaining_depth - 1)?;
-            }
-            out.push('}');
-        }
-        b'[' => {
-            let values: Vec<&RawValue> = serde_json::from_str(raw)?;
-            out.push('[');
-            for (index, value) in values.into_iter().enumerate() {
-                if index > 0 {
-                    out.push_str(", ");
-                }
-                write_argument_json(value, out, remaining_depth - 1)?;
-            }
-            out.push(']');
-        }
-        b'-' | b'0'..=b'9' if !raw.contains(['.', 'e', 'E']) => {
-            out.push_str(if raw == "-0" { "0" } else { raw });
-        }
-        b'-' | b'0'..=b'9' => {
-            let number: f64 = serde_json::from_str(raw)?;
-            out.push_str(&python_json(&Value::from(number)));
-        }
-        _ => out.push_str(&python_json(&serde_json::from_str(raw)?)),
-    }
-    Ok(())
-}
-
-/// A Python dict keeps a duplicate key's first position and last value.
-struct ArgumentObject<'a>(Vec<(String, &'a RawValue)>);
-
-impl<'de> Deserialize<'de> for ArgumentObject<'de> {
-    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
-    where
-        D: serde::Deserializer<'de>,
-    {
-        struct ObjectVisitor;
-
-        impl<'de> Visitor<'de> for ObjectVisitor {
-            type Value = ArgumentObject<'de>;
-
-            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-                formatter.write_str("a JSON object")
-            }
-
-            fn visit_map<M>(self, mut map: M) -> std::result::Result<Self::Value, M::Error>
-            where
-                M: MapAccess<'de>,
-            {
-                let mut fields: Vec<(String, &'de RawValue)> = Vec::new();
-                let mut positions: HashMap<String, usize> = HashMap::new();
-                while let Some((key, value)) = map.next_entry::<String, &'de RawValue>()? {
-                    if let Some(&index) = positions.get(&key) {
-                        fields[index].1 = value;
-                    } else {
-                        positions.insert(key.clone(), fields.len());
-                        fields.push((key, value));
-                    }
-                }
-                Ok(ArgumentObject(fields))
-            }
-        }
-
-        deserializer.deserialize_map(ObjectVisitor)
-    }
+    crate::python::normalized_json(arguments, ", ", ": ")
 }
 
 /// `json.dumps` of the tools as mistral-common's `Tool.model_dump` (without

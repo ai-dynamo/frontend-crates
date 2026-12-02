@@ -4,7 +4,12 @@
 //! Python value spellings. Reference encoders and HF chat templates render through
 //! Python, so the prompt text they produce uses Python's `json.dumps` and `str`.
 
-use std::io;
+use std::collections::HashMap;
+use std::{fmt, io};
+
+use serde::Deserialize;
+use serde::de::{MapAccess, Visitor};
+use serde_json::value::RawValue;
 
 use serde_json::ser::Formatter;
 
@@ -286,6 +291,113 @@ impl Formatter for PyJsonFormatter<'_> {
     }
 }
 
+/// Borrow JSON values before numeric conversion: Python preserves unbounded
+/// integers, while decimal/exponent forms still use its ordinary float formatting.
+pub(crate) fn normalized_json(
+    arguments: &str,
+    item_sep: &str,
+    key_sep: &str,
+) -> serde_json::Result<String> {
+    let value: &RawValue = serde_json::from_str(arguments)?;
+    let mut out = String::with_capacity(arguments.len());
+    write_argument_json(value, &mut out, item_sep, key_sep, 128)?;
+    Ok(out)
+}
+
+fn write_argument_json(
+    value: &RawValue,
+    out: &mut String,
+    item_sep: &str,
+    key_sep: &str,
+    remaining_depth: usize,
+) -> serde_json::Result<()> {
+    let raw = value.get();
+    // RawValue can borrow arbitrarily nested input; retain serde_json::Value's
+    // default depth bound before recursively formatting it.
+    if remaining_depth <= 1 && raw.starts_with(['{', '[']) {
+        return Err(<serde_json::Error as serde::de::Error>::custom(
+            "recursion limit exceeded",
+        ));
+    }
+    match raw.as_bytes()[0] {
+        b'{' => {
+            let object: ArgumentObject<'_> = serde_json::from_str(raw)?;
+            out.push('{');
+            for (index, (key, value)) in object.0.into_iter().enumerate() {
+                if index > 0 {
+                    out.push_str(item_sep);
+                }
+                out.push_str(&serde_json::to_string(&key)?);
+                out.push_str(key_sep);
+                write_argument_json(value, out, item_sep, key_sep, remaining_depth - 1)?;
+            }
+            out.push('}');
+        }
+        b'[' => {
+            let values: Vec<&RawValue> = serde_json::from_str(raw)?;
+            out.push('[');
+            for (index, value) in values.into_iter().enumerate() {
+                if index > 0 {
+                    out.push_str(item_sep);
+                }
+                write_argument_json(value, out, item_sep, key_sep, remaining_depth - 1)?;
+            }
+            out.push(']');
+        }
+        b'-' | b'0'..=b'9' if !raw.contains(['.', 'e', 'E']) => {
+            out.push_str(if raw == "-0" { "0" } else { raw });
+        }
+        b'-' | b'0'..=b'9' => {
+            let number: f64 = serde_json::from_str(raw)?;
+            out.push_str(&python_float_repr(number));
+        }
+        _ => {
+            let value: serde_json::Value = serde_json::from_str(raw)?;
+            out.push_str(&serde_json::to_string(&value)?);
+        }
+    }
+    Ok(())
+}
+
+/// A Python dict keeps a duplicate key's first position and last value.
+struct ArgumentObject<'a>(Vec<(String, &'a RawValue)>);
+
+impl<'de> Deserialize<'de> for ArgumentObject<'de> {
+    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        struct ObjectVisitor;
+
+        impl<'de> Visitor<'de> for ObjectVisitor {
+            type Value = ArgumentObject<'de>;
+
+            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                formatter.write_str("a JSON object")
+            }
+
+            fn visit_map<M>(self, mut map: M) -> std::result::Result<Self::Value, M::Error>
+            where
+                M: MapAccess<'de>,
+            {
+                let mut fields: Vec<(String, &'de RawValue)> = Vec::new();
+                let mut positions: HashMap<String, usize> = HashMap::new();
+                while let Some((key, value)) = map.next_entry::<String, &'de RawValue>()? {
+                    if let Some(&index) = positions.get(&key) {
+                        fields[index].1 = value;
+                    } else {
+                        positions.insert(key.clone(), fields.len());
+                        fields.push((key, value));
+                    }
+                }
+                Ok(ArgumentObject(fields))
+            }
+        }
+
+        deserializer.deserialize_map(ObjectVisitor)
+    }
+}
+
 /// Python's `str.isspace` for one character: Rust's `char::is_whitespace` plus
 /// U+001C..U+001F, which Python also counts as whitespace.
 pub(crate) fn is_python_space(c: char) -> bool {
@@ -349,6 +461,27 @@ pub(crate) fn python_splitlines(s: &str, keepends: bool) -> Vec<&str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn renderer_dependency_preserves_tagged_numeric_json() {
+        // The renderer is linked into the shared runtime. Enabling a global
+        // serde_json feature here must not turn buffered numeric fields into
+        // private Number maps while Serde resolves an internally tagged enum.
+        #[derive(Debug, serde::Deserialize, PartialEq)]
+        #[serde(tag = "type")]
+        enum Entry {
+            Normal { t: f64, input_length: u64 },
+        }
+        let entry: Entry =
+            serde_json::from_str(r#"{"type":"Normal","t":0.5,"input_length":4}"#).unwrap();
+        assert_eq!(
+            entry,
+            Entry::Normal {
+                t: 0.5,
+                input_length: 4
+            }
+        );
+    }
 
     #[test]
     fn template_boundaries_keep_numbers_numeric() {

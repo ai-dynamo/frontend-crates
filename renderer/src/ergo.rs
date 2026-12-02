@@ -110,7 +110,7 @@ impl ErgoFormatter {
                 {
                     for call in calls {
                         output.control(CALL_OPEN);
-                        output.text(python_json(&tool_call_payload(call)?, false)?);
+                        output.text(tool_call_payload(call)?);
                         output.control(CALL_CLOSE);
                     }
                 }
@@ -364,7 +364,7 @@ fn tool_definition(tool: &Value) -> Result<Value> {
     ]))
 }
 
-fn tool_call_payload(call: &Value) -> Result<Value> {
+fn tool_call_payload(call: &Value) -> Result<String> {
     let function = call
         .get("function")
         .and_then(Value::as_object)
@@ -375,20 +375,36 @@ fn tool_call_payload(call: &Value) -> Result<Value> {
         .ok_or_else(|| invalid("Ergo assistant tool call requires a string name"))?;
     let arguments = function.get("arguments").filter(|value| !is_falsey(value));
     let arguments = match arguments {
-        None => Value::Object(Map::new()),
-        Some(Value::String(arguments)) => serde_json::from_str(arguments).map_err(|error| {
-            invalid(format!(
-                "Ergo assistant tool arguments must be JSON: {error}"
-            ))
-        })?,
-        Some(arguments) => arguments.clone(),
+        None => "{}".to_owned(),
+        Some(Value::String(arguments)) => {
+            // Keep JSON argument text raw until formatting. Parsing it into a
+            // Value first would round Python's unbounded integers through f64.
+            let value: &serde_json::value::RawValue =
+                serde_json::from_str(arguments).map_err(|error| {
+                    invalid(format!(
+                        "Ergo assistant tool arguments must be JSON: {error}"
+                    ))
+                })?;
+            if !value.get().starts_with('{') {
+                return Err(invalid(
+                    "Ergo assistant tool call arguments must be a JSON object",
+                ));
+            }
+            crate::python::normalized_json(value.get(), ",", ":").map_err(|error| {
+                invalid(format!(
+                    "Ergo assistant tool arguments must be JSON: {error}"
+                ))
+            })?
+        }
+        Some(arguments @ Value::Object(_)) => python_json(arguments, false)?,
+        Some(_) => {
+            return Err(invalid(
+                "Ergo assistant tool call arguments must be a JSON object",
+            ));
+        }
     };
-    if !arguments.is_object() {
-        return Err(invalid(
-            "Ergo assistant tool call arguments must be a JSON object",
-        ));
-    }
-    Ok(object([("name", name.into()), ("arguments", arguments)]))
+    let name = python_json(&Value::String(name.to_owned()), false)?;
+    Ok(format!("{{\"name\":{name},\"arguments\":{arguments}}}"))
 }
 
 fn object<const N: usize>(entries: [(&str, Value); N]) -> Value {
@@ -451,6 +467,38 @@ mod tests {
             python_json(&value, true).unwrap(),
             "{\n  \"unicode\": \"Zürich 🌧\",\n  \"values\": [\n    1e-06,\n    -0.0,\n    9007199254740993\n  ],\n  \"empty\": {}\n}"
         );
+    }
+
+    #[test]
+    fn ergo_tool_history_keeps_unbounded_integers_and_python_float_semantics() {
+        let arguments = concat!(
+            r#"{"n":18446744073709551617,"nested":[-9223372036854775809,"#,
+            r#"0.1000000000000000055511151231257827,-0,-0.0,1E2],"#,
+            r#""duplicate":1,"last":"é","duplicate":18446744073709551618}"#,
+        );
+        // CPython json.loads followed by json.dumps(separators=(",", ":"),
+        // ensure_ascii=False): integer lexemes remain exact, floats round as
+        // Python floats, and duplicate keys keep first position / last value.
+        let expected = concat!(
+            r#"{"name":"f","arguments":{"n":18446744073709551617,"nested":["#,
+            r#"-9223372036854775809,0.1,0,-0.0,100.0],"duplicate":18446744073709551618,"last":"é"}}"#,
+        );
+        let rendered = prompt(json!({"messages":[
+            {"role":"user","content":"go"},
+            {"role":"assistant","tool_calls":[{"type":"function","function":{
+                "name":"f","arguments":arguments
+            }}]},
+            {"role":"tool","content":"done"}
+        ]}));
+        let segments = rendered.segments().unwrap();
+        let call = segments
+            .windows(3)
+            .find(|segments| segments[0].text == CALL_OPEN)
+            .unwrap();
+        assert!(call[0].allow_special);
+        assert!(!call[1].allow_special);
+        assert_eq!(call[1].text, expected);
+        assert_eq!(call[2].text, CALL_CLOSE);
     }
 
     struct Request {
