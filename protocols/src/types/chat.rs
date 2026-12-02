@@ -2395,8 +2395,6 @@ mod tests {
         );
     }
 
-    /// `token_ids` survives a serialize/deserialize round trip, and a payload
-    /// written before the field existed still deserializes with it unset.
     #[test]
     fn chat_choice_round_trips_token_ids() {
         let mut choice = ChatChoice {
