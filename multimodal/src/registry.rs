@@ -870,7 +870,7 @@ pub fn spec_from_model_dir(dir: &std::path::Path) -> Result<ProcessorSpec> {
         return resolve_inkling(config).map(ProcessorSpec::Inkling);
     }
     let config = read("config.json")?;
-    let pre = match std::fs::read_to_string(dir.join("preprocessor_config.json")) {
+    let mut pre = match std::fs::read_to_string(dir.join("preprocessor_config.json")) {
         Ok(json) => json,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             std::fs::read_to_string(dir.join("processor_config.json")).map_err(|error| {
@@ -887,6 +887,14 @@ pub fn spec_from_model_dir(dir: &std::path::Path) -> Result<ProcessorSpec> {
             ));
         }
     };
+    // transformers v5's order: the nested image entry, then the flat file.
+    if (parsed.as_ref()).is_some_and(|config| config["model_type"] == "qwen3_omni_moe")
+        && let Some(image) = read_optional_json(dir, "processor_config.json")?
+            .and_then(|mut nested| nested.get_mut("image_processor").map(Value::take))
+            .filter(|image| !image.is_null())
+    {
+        pre = image.to_string();
+    }
     if let Ok(config) = serde_json::from_str::<Value>(&config)
         && config["model_type"] == "nemotron_h_omni"
     {
@@ -1857,6 +1865,17 @@ mod tests {
         let ProcessorSpec::QwenVl(spec) = spec_from_model_dir(&dir).unwrap() else {
             panic!("expected Qwen spec");
         };
+        // A transformers v5 save nests the image knobs; they win over the flat file.
+        let saved = QWEN3_OMNI_PREPROCESSOR.replace("12845056", "50176");
+        let nested = format!(r#"{{"feature_extractor": {{}}, "image_processor": {saved}}}"#);
+        std::fs::write(dir.join("processor_config.json"), nested).unwrap();
+        let max_pixels = || match spec_from_model_dir(&dir) {
+            Ok(ProcessorSpec::QwenVl(spec)) => spec.max_pixels,
+            other => panic!("expected Qwen spec, got {other:?}"),
+        };
+        assert_eq!(max_pixels(), 50176);
+        std::fs::remove_file(dir.join("preprocessor_config.json")).unwrap();
+        assert_eq!(max_pixels(), 50176);
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(format!("{spec:?}"), format!("{expected:?}"));
 
