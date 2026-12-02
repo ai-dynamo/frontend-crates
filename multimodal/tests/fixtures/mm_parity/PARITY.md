@@ -11,11 +11,12 @@ included, and one for each known gap of the crate.
 
 | model | cases | crate gaps | dynamo-multimodal | SGLang | vLLM | llm-multimodal |
 | --- | ---: | ---: | --- | --- | --- | --- |
-| [DeepSeek-V4.1-Flash](parity/deepseek-v4.1-flash.md) | 32 | 1 | known gaps | same | - | - |
-| [GLM-5.3-Flash](parity/glm-5.3-flash.md) | 26 | 1 | mrope, features, known gaps | mrope, features | features | features, omits mrope, grid, rejects |
-| [Kimi-K3](parity/kimi-k3.md) | 65 | 9 | known gaps | same | features, n/a, accepts | cannot run |
-| [Mistral-Large-4-1T-A52B](parity/mistral-large-4.md) | 41 | 4 | known gaps | cannot run | features, rejects | cannot run |
-| [NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-BF16](parity/nemotron-3.5-super-vl.md) | 33 | 2 | features, shapes, ids, offsets, rejects, known gaps | features, shapes, ids, offsets, accepts, rejects | features, shapes, ids, offsets, accepts, rejects | cannot run |
+| [DeepSeek-V4.1-Flash](parity/deepseek-v4.1-flash.md) | 32 | 0 | same | same | - | - |
+| [GLM-5.3-Flash](parity/glm-5.3-flash.md) | 26 | 0 | mrope, features | mrope, features | features | features, omits mrope, grid, rejects |
+| [Inkling-Small](parity/inkling-small.md) | 27 | 0 | features, shapes, ids, offsets | features, shapes, ids, offsets | - | - |
+| [Kimi-K3](parity/kimi-k3.md) | 66 | 9 | known gaps | same | features, n/a, accepts | cannot run |
+| [Mistral-Large-4-1T-A52B](parity/mistral-large-4.md) | 41 | 3 | known gaps | cannot run | features, rejects | cannot run |
+| [NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-BF16](parity/nemotron-3.5-super-vl.md) | 33 | 1 | features, shapes, ids, offsets, rejects | features, shapes, ids, offsets, accepts, rejects | features, shapes, ids, offsets, accepts, rejects | cannot run |
 | [Qwen2-VL-2B-Instruct](parity/qwen2-vl.md) | 5 | 0 | same | same | same | omits mrope, features |
 
 A framework cell lists the fields where the framework differs from HF. The model

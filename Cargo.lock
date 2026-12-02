@@ -1198,7 +1198,7 @@ dependencies = [
 
 [[package]]
 name = "dynamo-multimodal"
-version = "0.2.25"
+version = "0.2.27"
 dependencies = [
  "base64 0.22.1",
  "blake3",
@@ -1209,9 +1209,9 @@ dependencies = [
  "matroska-demuxer",
  "png",
  "rayon",
+ "realfft",
  "reqwest 0.12.28",
  "rubato",
- "rustfft",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -1224,7 +1224,7 @@ dependencies = [
 
 [[package]]
 name = "dynamo-parsers"
-version = "11.0.16"
+version = "11.0.17"
 dependencies = [
  "aho-corasick",
  "anyhow",
@@ -1248,7 +1248,7 @@ dependencies = [
 
 [[package]]
 name = "dynamo-parsers-v2"
-version = "0.10.13"
+version = "0.10.14"
 dependencies = [
  "anyhow",
  "dynamo-structural-tag",

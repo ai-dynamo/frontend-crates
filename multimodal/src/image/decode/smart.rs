@@ -42,7 +42,7 @@ pub fn decode_rgb_smart(
     let mut image = if format == ImageFormat::WebP {
         super::webp::decode(data, stored_h, stored_w, true)?
     } else {
-        super::decode_8bit(ImageReader::with_format(Cursor::new(data), format))?
+        super::decode_8bit(data, ImageReader::with_format(Cursor::new(data), format))?
     };
     image.apply_orientation(orientation);
     let rgb = if image.color().has_alpha() {

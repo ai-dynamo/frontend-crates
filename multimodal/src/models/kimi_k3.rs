@@ -361,8 +361,8 @@ impl MmFamilyProcessor for KimiK3Processor {
             let plan = self.plan(side(width)?, side(height)?)?;
             if (plan.new_width, plan.new_height) != (width as u64, height as u64) {
                 return Err(MmError::unsupported(
-                    "kimi_k3: a palette, 1-bit, L with tRNS or CMYK source that needs a resize \
-                     is not mirrored",
+                    "kimi_k3: a palette, 1-bit, L with tRNS, 16-bit gray or CMYK source that \
+                     needs a resize is not mirrored",
                 ));
             }
         }

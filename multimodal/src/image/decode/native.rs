@@ -18,7 +18,7 @@ pub(crate) struct NativeImage {
     pub(crate) height: usize,
     pub(crate) width: usize,
     /// PIL resizes this source as RGB(A) or L(A), which `pixels` reproduce.
-    /// False for palette, 1-bit, L with tRNS and CMYK sources.
+    /// False for palette, 1-bit, L with tRNS, 16-bit gray and CMYK sources.
     pub(crate) exact_resize: bool,
 }
 
@@ -96,7 +96,10 @@ pub(crate) fn decode_native(data: &[u8], limits: &DecodeLimits) -> Result<Native
             let image = if fmt == ImageFormat::WebP {
                 webp::decode(data, height, width, true)?
             } else {
-                decode_8bit(image::ImageReader::with_format(Cursor::new(data), fmt))?
+                decode_8bit(
+                    data,
+                    image::ImageReader::with_format(Cursor::new(data), fmt),
+                )?
             };
             let (alpha, exact_resize) = png.unwrap_or_else(|| (image.color().has_alpha(), true));
             let pixels = if alpha {
@@ -146,7 +149,7 @@ fn png_mode(data: &[u8]) -> Result<(bool, bool)> {
         // and 4 bits, and reads a 1-bit sample above 1 as white.
         (ColorType::Grayscale, depth)
             if info.trns.as_deref().is_some_and(|sample| match depth {
-                BitDepth::Eight => false,
+                BitDepth::Eight | BitDepth::Sixteen => false,
                 BitDepth::One => sample != [0] && sample != [1],
                 _ => true,
             }) =>
@@ -156,7 +159,8 @@ fn png_mode(data: &[u8]) -> Result<(bool, bool)> {
             ));
         }
         (ColorType::Grayscale, BitDepth::Eight) => (trns, !trns),
-        (ColorType::Grayscale, BitDepth::One) => (trns, false),
+        // Pillow resizes these in mode `1` or `I;16`, before it converts them.
+        (ColorType::Grayscale, BitDepth::One | BitDepth::Sixteen) => (trns, false),
         (ColorType::Grayscale, _) => (false, true),
     })
 }

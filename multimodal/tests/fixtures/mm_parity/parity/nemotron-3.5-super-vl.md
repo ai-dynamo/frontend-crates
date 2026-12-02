@@ -11,15 +11,15 @@
 | vLLM | 3 | 30 | 0 |
 | llm-multimodal | 0 | 0 | 33 |
 
-The crate gives the same result as SGLang in 31 of 33 cases; 2 cases are known gaps.
+The crate gives the same result as SGLang in 32 of 33 cases; 1 case is a known gap.
 
 ## Why each framework differs from HF
 
 | framework | difference | cases | why |
 | --- | --- | --- | --- |
-| dynamo-multimodal | features | all 26 | In the `sizing = sglang` mode that this table checks, the crate resizes 8-bit pixels with PIL's bicubic and gives bfloat16, where HF resizes in float32 with torch's antialiased bicubic. |
-| dynamo-multimodal | shapes, ids, offsets | 15 of 27 | In that mode, the crate sizes all images together against the context less the text, where HF sizes each image alone; the `sizing = hf` mode gives HF's sizes and token counts. |
-| dynamo-multimodal | rejects | 2 of 29 | The crate refuses a prompt whose `<image>` count differs from the image count, which HF's processor does not check. |
+| dynamo-multimodal | features | all 27 | In the `sizing = sglang` mode that this table checks, the crate resizes 8-bit pixels with PIL's bicubic and gives bfloat16, where HF resizes in float32 with torch's antialiased bicubic. |
+| dynamo-multimodal | shapes, ids, offsets | 16 of 28 | In that mode, the crate sizes all images together against the context less the text, where HF sizes each image alone; the `sizing = hf` mode gives HF's sizes and token counts. |
+| dynamo-multimodal | rejects | 2 of 30 | The crate refuses a prompt whose `<image>` count differs from the image count, which HF's processor does not check. |
 | SGLang | features | all 27 | SGLang resizes 8-bit pixels with PIL's bicubic and sends bfloat16, where HF resizes in float32 with torch's antialiased bicubic and keeps float32. |
 | SGLang | shapes, ids, offsets | 16 of 28 | SGLang picks the tile sizes by its own formula and sizes all images together against the context less the text, where HF sizes each image alone. |
 | SGLang | accepts | 1 of 3 | SGLang turns off Pillow's decompression-bomb limit, so it accepts a 182-megapixel image that HF refuses. |
@@ -43,7 +43,6 @@ framework runs the case, and HF or the framework gives a value for the field).
 
 | cases | why |
 | --- | --- |
-| `gray16_40x30.png` | Dynamo rejects 16-bit samples, which PIL's convert('RGB') clips |
 | `huge_palette_14000x13000.png` | the crate's PNG, WebP and BMP decoder refuses a decoded buffer above 512 MiB; SGLang turns PIL's decompression-bomb check off |
 
 <details><summary>Case by case</summary>
@@ -59,7 +58,7 @@ framework runs the case, and HF or the framework gives a value for the field).
 | gray_64x64.png |  |  |  |
 | rgba_80x60.png | shapes, ids, offsets | shapes, ids, offsets |  |
 | palette_transparency_70x50.png | shapes, ids, offsets | shapes, ids, offsets |  |
-| gray16_40x30.png | gap | shapes, ids, offsets |  |
+| gray16_40x30.png | shapes, ids, offsets | shapes, ids, offsets |  |
 | animated_48x40.gif | shapes, ids, offsets | shapes, ids, offsets |  |
 | lossy_90x70.webp | shapes, ids, offsets | shapes, ids, offsets |  |
 | lossless_alpha_60x40.webp | shapes, ids, offsets | shapes, ids, offsets |  |
@@ -100,6 +99,6 @@ A cell lists the differences that are not in its column's note. A blank cell has
 | SGLang | 0.5.24.dev1101+ga2ffd2146 (a2ffd21469) | transformers 5.19.0, torch 2.14.1+cu130, torchvision 0.29.2+cu132, pillow 12.3.0, numpy 2.3.5 | NanoNemotronVLImageProcessor.process_mm_data_async(image bytes, token ids) on the CPU, PIL decode, ServerArgs(context_length=the case's max_model_len) | - |
 | vLLM | 0.34.0rc1.dev156+g4e3463c87 | transformers 5.22.2, torch 2.14.0+cu130, torchvision 0.29.0+cu130, pillow 13.0.0, numpy 2.3.5 | vLLM MediaConnector.fetch_image (ImageMediaIO) on base64 data URLs, then MULTIMODAL_REGISTRY.create_processor(ModelConfig(dtype=float32, mm_device_do_normalize=False)).apply on the token prompt with per-request mm_processor_kwargs (pil backend: use_fast=False), then the model class's get_mrope_input_positions | - |
 | llm-multimodal | 1.15.0 | llm-multimodal 1.15.0, harness_sha256 b5ae4f91ba1c36009d85235f9cddd2d8f02eee00bd1a4be91c68675966925286 | llm-multimodal ModelRegistry (setup failed) | mrope_sha256, mrope_delta |
-| dynamo-multimodal | 0.2.12 | - | tests/mm_parity.rs through the public API | - |
+| dynamo-multimodal | 0.2.22 | - | tests/mm_parity.rs through the public API | - |
 
 </details>
