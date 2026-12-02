@@ -13,7 +13,8 @@ use utoipa::{OpenApi, ToSchema};
     CreateChatCompletionRequest,
     CreateCompletionRequest,
     CreateChatCompletionResponse,
-    CreateChatCompletionStreamResponse
+    CreateChatCompletionStreamResponse,
+    CreateCompletionResponse
 )))]
 struct Contract;
 
@@ -50,6 +51,28 @@ fn request_roots_are_distinct_from_upstream_and_have_real_fields() {
     let completion = &schemas[CreateCompletionRequest::name().as_ref()];
     assert!(completion["properties"].get("prompt_embeds").is_some());
     assert!(completion["properties"].get("prompt").is_some());
+}
+
+#[test]
+fn completion_response_schema_exposes_both_token_id_fields() {
+    let doc = document();
+    let schemas = &doc["components"]["schemas"];
+    assert_eq!(
+        CreateCompletionResponse::name(),
+        "dynamo_protocols.completion.CreateCompletionResponse"
+    );
+    // The owned Choice is reachable through `choices`, so the token-id fields
+    // reach the generated document rather than stopping at an import slot.
+    let choice = &schemas[Choice::name().as_ref()];
+    assert!(choice["properties"].get("token_ids").is_some());
+    assert!(choice["properties"].get("prompt_token_ids").is_some());
+    canonical::<CreateCompletionResponse>(json!({
+        "id": "cmpl-1",
+        "object": "text_completion",
+        "created": 0,
+        "model": "test",
+        "choices": [{"text": "hi", "index": 0, "token_ids": [1, 2], "prompt_token_ids": [3]}],
+    }));
 }
 
 #[test]
