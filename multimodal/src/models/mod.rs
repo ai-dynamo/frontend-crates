@@ -18,6 +18,7 @@ pub mod llava;
 pub mod moonvit;
 pub mod muse_spark;
 pub mod nemotron_vl;
+pub mod phi3v;
 pub mod pixtral;
 #[cfg(feature = "audio")]
 pub mod qwen3_asr;

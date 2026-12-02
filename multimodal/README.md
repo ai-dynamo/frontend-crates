@@ -473,6 +473,7 @@ Each item reproduces a specific Python behavior, most of them **bit-exactly**:
 | `models::inkling::InklingProcessor::process_item` | SGLang `InklingImageProcessor` (PIL decode, PIL Lanczos rescale, numba patchify) and its default sglang-mm kernel → `vision_patches_bthwc` | **bitwise** bfloat16, one item per image (§11) |
 | `models::llava::LlavaProcessor::process_item` / `layout` | HF `LlavaProcessor` with `CLIPImageProcessor` / `CLIPImageProcessorPil` (transformers v5.19.0), on the CPU → `pixel_values`, expanded ids | **bitwise**, one `[1, 3, H, W]` crop per image (§12) |
 | `models::llama4::Llama4Processor::process_item` / `layout` | HF `Llama4Processor` with `Llama4ImageProcessor` (transformers v5.19.0, torch 2.14.1) → bfloat16 `pixel_values`, expanded ids | **bitwise**, one `[tiles, 3, 336, 336]` item per image (§12) |
+| `models::phi3v::Phi3VProcessor::process_item` / `layout` | the remote-code `Phi3VProcessor` of Phi-3-Vision and Phi-3.5-Vision (transformers v5.19.0, torch 2.14.1) → `pixel_values`, `image_sizes`, expanded ids | **bitwise** against torch's AVX2 and AVX-512 CPU dispatch (§14) |
 
 For workers that transpose EXIF, pair `dimensions_exif_transposed` for token
 accounting with `decode_rgb_exif_transposed` for pixels. Raw APIs remain
@@ -1237,7 +1238,39 @@ it, because its two files lack those ids.
 The `mm_parity` test replays the 38 cases of
 `tests/fixtures/mm_parity/llama-4-scout.json`.
 
-## 14. Roadmap
+## 14. Phi-3-Vision and Phi-3.5-Vision images
+
+`models::phi3v::Phi3VProcessor` (`ProcessorSpec::Phi3V`, JSON
+`"family": "phi3_v"`) mirrors the checkpoints' remote-code `Phi3VProcessor`.
+`spec_from_model_dir` resolves `model_type: phi3_v` from
+`preprocessor_config.json` (`num_crops`: 4 for Phi-3.5-Vision, 16 for
+Phi-3-Vision) and from `tokenizer.json`, which gives `image_token_id`, the id
+of `<|image|>` (32044 in both checkpoints).
+
+- **HD transform.** A tall image is transposed. The width becomes the most
+  whole 336-pixel tiles that keep the tile count within `num_crops`; the
+  height keeps the aspect ratio (truncated). PIL's bilinear filter resizes,
+  and white rows pad the height to whole tiles. The image is then transposed
+  back. A side that resizes to 0 pixels (3080x1) is `InvalidInput`, as in
+  the pixel paths of HF and vLLM. `num_media_tokens` also refuses such a size,
+  but HF's `calc_num_image_tokens_from_image_size` counts it.
+- **Pixels.** The CLIP mean and std normalize the image with `ToTensor`'s
+  rounding. The first crop is a 336x336 global view from torch's f32 bicubic
+  interpolate (A = -0.75), summed as torch's AVX2 and AVX-512 dispatch sums
+  it; the DEFAULT dispatch can move a value by one ulp. The tiles follow in
+  row order, and zero crops fill `[num_crops + 1, 3, 336, 336]`.
+- **Prompt.** The prompt tags image `k` as the id `-k`, in order. Each tag
+  expands to `(tiles + 1) * 144 + 1 + (tile rows + 1) * 12` copies of itself.
+  vLLM writes `image_token_id` at these positions instead of `-k`.
+
+The `mm_parity` test replays the 34 cases of
+`tests/fixtures/mm_parity/phi-3.5-vision.json`.
+
+Not implemented: a tag that repeats or comes out of order (`<|image_2|>`
+before `<|image_1|>`). The remote code accepts it, but a crate layout takes
+each item once, in prompt order, so it is `InvalidInput`.
+
+## 15. Roadmap
 
 The crate implements and golden-tests the image pipeline end to end
 for `models::qwen_vl`, `models::glm5_next` and `models::pixtral`. For video
@@ -1270,8 +1303,9 @@ What remains:
    (§5), Kimi-K3 and Kimi-K2.5 have image preprocessing (§7),
    Mistral Large 4 has image preprocessing (§9), Inkling has image
    preprocessing (§11), Qwen3-Omni has image preprocessing through
-   `models::qwen_vl` (§2), LLaVA-1.5 has image preprocessing (§12), and
-   Llama 4 has image preprocessing (§13).
+   `models::qwen_vl` (§2), LLaVA-1.5 has image preprocessing (§12), Llama 4
+   has image preprocessing (§13), and Phi-3-Vision and Phi-3.5-Vision have
+   image preprocessing (§14).
 
 ### Video and audio: planned layout
 
