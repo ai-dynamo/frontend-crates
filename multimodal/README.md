@@ -438,6 +438,7 @@ Each item reproduces a specific Python behavior, most of them **bit-exactly**:
 | `models::pixtral::PixtralProcessor::grid` / `layout` | HF `get_resize_output_image_size` and `replace_image_token`; SGLang's one offset run per grid row | exact sizes, ids, and per-row feature ranges |
 | `models::muse_spark::MuseSparkProcessor` | SGLang `MuseSpark1xOmniMultimodalProcessor.process_mm_data_async` on the CPU (`find_resize_target`, Pillow Lanczos, the normalize table) → `[3, H, W]` f32 features, expanded ids, offsets | **bitwise** against Pillow 12.3, including CPython's tie order (`tests/fixtures/muse_spark`) |
 | `models::inkling::InklingProcessor::process_item` | SGLang `InklingImageProcessor` (PIL decode, PIL Lanczos rescale, numba patchify) and its default sglang-mm kernel → `vision_patches_bthwc` | **bitwise** bfloat16, one item per image (§11) |
+| `models::llava::LlavaProcessor::process_item` / `layout` | HF `LlavaProcessor` with `CLIPImageProcessor` / `CLIPImageProcessorPil` (transformers v5.19.0), on the CPU → `pixel_values`, expanded ids | **bitwise**, one `[1, 3, H, W]` crop per image (§12) |
 
 For workers that transpose EXIF, pair `dimensions_exif_transposed` for token
 accounting with `decode_rgb_exif_transposed` for pixels. Raw APIs remain
@@ -1139,7 +1140,44 @@ and above the 2048-pixel cap, two images, and two refusals.
 `tests/fixtures/mm_parity/generate.py --family inkling` writes beside the
 table.
 
-## 12. Roadmap
+## 12. LLaVA-1.5 images
+
+`models::llava::LlavaProcessor` (`ProcessorSpec::Llava`, JSON
+`"family": "llava"`) mirrors transformers' `LlavaProcessor` with
+`CLIPImageProcessor` or `CLIPImageProcessorPil` (v5.19.0) on the CPU.
+`spec_from_hf_configs` and `spec_from_model_dir` resolve `model_type:
+llava` with a `clip_vision_model` tower from `config.json` and the image
+processor file (`preprocessor_config.json`, or the nested transformers v5
+`processor_config.json`). The placeholder count comes from the model, as
+vLLM counts it. A `processor_config.json` count field that disagrees is
+refused, because the model rejects that count.
+
+- **Decode.** `decode_image` is `decode_rgb_exif_transposed`: like
+  transformers' `load_image`, it applies the EXIF orientation. An engine
+  that decodes without it gets other pixels for a rotated photo, with the
+  same placeholder count.
+- **Pixels.** `models::clip::ClipPipeline` holds the CLIP steps, for any
+  family whose processor runs them on an image or on a tile: resize the
+  short side to `shortest_edge` (the long side truncates), center crop to
+  `crop_size`, then normalize to planar f32 with the rounding of the spec's
+  resampler (`aten_u8`, the default, or `pil`). Zeros pad a resized side
+  shorter than the crop. The backends put an odd padding pixel on opposite
+  ends: torchvision after the image, the NumPy path before it. A resize to
+  more than 178,956,970 pixels is `LimitExceeded`: a 3080x1 image resizes
+  to 336x1,034,880. The bound equals the largest image that Pillow decodes.
+- **Prompt.** Each `<image>` expands to one copy of itself per feature:
+  `(crop_h / patch) * (crop_w / patch) + num_additional_image_tokens`, minus
+  the one token that the `default` feature strategy drops. That is 576 at
+  336x336, for every image size.
+
+The `mm_parity` test replays the 47 cases of
+`tests/fixtures/mm_parity/llava-1.5.json` (decode forms, sizes on both
+backends, two-image prompts, crop and size overrides, and refusals).
+
+Not implemented: `LlavaImageProcessor` (pad to a square first), other
+vision towers, and LLaVA-NeXT's tiles.
+
+## 13. Roadmap
 
 The crate implements and golden-tests the image pipeline end to end
 for `models::qwen_vl`, `models::glm5_next` and `models::pixtral`. For video
@@ -1171,8 +1209,8 @@ What remains:
    metadata-only image planning (§6), DeepSeek-V4.1 has image preprocessing
    (§5), Kimi-K3 and Kimi-K2.5 have image preprocessing (§7),
    Mistral Large 4 has image preprocessing (§9), Inkling has image
-   preprocessing (§11), and Qwen3-Omni has image preprocessing through
-   `models::qwen_vl` (§2).
+   preprocessing (§11), Qwen3-Omni has image preprocessing through
+   `models::qwen_vl` (§2), and LLaVA-1.5 has image preprocessing (§12).
 
 ### Video and audio: planned layout
 
