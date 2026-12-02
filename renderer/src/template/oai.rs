@@ -902,6 +902,7 @@ impl HfTokenizerConfigJsonFormatter {
             template_handles_tool_calls_args_string,
             template_handles_reasoning,
             template_requires_reasoning_string,
+            template_preserves_think_literals_with_reasoning,
             system_normalization,
             native_text_array_roles,
         ) = if has_tools {
@@ -911,6 +912,7 @@ impl HfTokenizerConfigJsonFormatter {
                 self.tool_use_template_handles_tool_calls_arguments_string,
                 self.tool_use_template_handles_reasoning,
                 self.tool_use_template_requires_reasoning_string,
+                self.tool_use_preserves_think_literals_with_reasoning,
                 self.tool_use_system_normalization,
                 &self.tool_use_native_text_array_roles,
             )
@@ -921,6 +923,7 @@ impl HfTokenizerConfigJsonFormatter {
                 self.default_template_handles_tool_calls_arguments_string,
                 self.default_template_handles_reasoning,
                 self.default_template_requires_reasoning_string,
+                self.default_preserves_think_literals_with_reasoning,
                 self.default_system_normalization,
                 &self.default_native_text_array_roles,
             )
@@ -963,6 +966,24 @@ impl HfTokenizerConfigJsonFormatter {
             .as_ref()
             .map(crate::python::template_json)
             .transpose()?;
+        let explicit_reasoning_markers = self
+            .explicit_reasoning_control_markers
+            .as_ref()
+            .filter(|_| template_preserves_think_literals_with_reasoning);
+        let message_policy = |message: &serde_json::Value| {
+            let is_assistant =
+                message.get("role").and_then(serde_json::Value::as_str) == Some("assistant");
+            let markers = explicit_reasoning_markers
+                .filter(|_| {
+                    is_assistant
+                        && message.get("reasoning_content").is_some_and(|reasoning| {
+                            reasoning.is_string()
+                                || (template_requires_reasoning_string && reasoning.is_array())
+                        })
+                })
+                .unwrap_or(&self.control_markers);
+            (markers, is_assistant)
+        };
         let mut placeholder = String::new();
         // Most requests spell no marker: one read-only scan settles that, and
         // they skip the placeholder search and the shield.
@@ -974,9 +995,10 @@ impl HfTokenizerConfigJsonFormatter {
                 .any(|message| {
                     // The assistant policy only skips spellings, so a message
                     // that spells none under the other policy needs no role.
-                    json_spells_marker(message, &self.control_markers, false)
-                        && (!is_assistant_message(message)
-                            || json_spells_marker(message, &self.control_markers, true))
+                    json_spells_marker(message, &self.control_markers, false) && {
+                        let (markers, is_assistant) = message_policy(message);
+                        !is_assistant || json_spells_marker(message, markers, true)
+                    }
                 })
                 || [&tool_json, &response_format]
                     .into_iter()
@@ -997,12 +1019,16 @@ impl HfTokenizerConfigJsonFormatter {
                 json_core_follows(value, &mut follows);
             }
             placeholder = format!("__{PLACEHOLDER_CORE}{}_", free_core_suffix(&follows));
-            shield_message_literals(
-                &mut messages_for_template,
-                &self.control_markers,
-                &placeholder,
-                &mut literals,
-            );
+            for message in messages_for_template.as_array_mut().into_iter().flatten() {
+                let (markers, is_assistant) = message_policy(message);
+                shield_control_literals(
+                    message,
+                    markers,
+                    is_assistant,
+                    &placeholder,
+                    &mut literals,
+                );
+            }
             if let Some(value) = &mut tool_json {
                 shield_control_literals(
                     value,
@@ -1276,6 +1302,16 @@ impl ControlMarkers {
         }
     }
 
+    pub(super) fn with_literal_think_markers(&self) -> Self {
+        let mut markers = self.clone();
+        for (spelling, read) in &mut markers.spellings {
+            if matches!(spelling.as_str(), "<think>" | "</think>") {
+                *read = false;
+            }
+        }
+        markers
+    }
+
     /// The byte range of the first marker spelling at or after byte `from`.
     /// In assistant history (`is_assistant`), spellings the template reads are skipped.
     /// Declared spellings win over the `<|…|>` shape. `unshaped` starts at 0
@@ -1547,28 +1583,6 @@ fn json_spells_marker(
                 || json_spells_marker(value, markers, is_assistant)
         }),
         _ => false,
-    }
-}
-
-fn is_assistant_message(message: &serde_json::Value) -> bool {
-    message.get("role").and_then(|role| role.as_str()) == Some("assistant")
-}
-
-/// Shield every message with the policy for its role: assistant history keeps
-/// the markers the template reads out of prior answers; every other role is
-/// request text through and through.
-fn shield_message_literals(
-    messages: &mut serde_json::Value,
-    markers: &ControlMarkers,
-    prefix: &str,
-    literals: &mut ControlLiterals,
-) {
-    let Some(list) = messages.as_array_mut() else {
-        return;
-    };
-    for message in list {
-        let is_assistant = is_assistant_message(message);
-        shield_control_literals(message, markers, is_assistant, prefix, literals);
     }
 }
 
@@ -1966,6 +1980,24 @@ mod tests {
         "{%- endfor -%}"
     );
 
+    const SEPARATE_REASONING_TMPL: &str = concat!(
+        "{%- for m in messages -%}",
+        "<|im_start|>{{ m.role }}\n",
+        "{% set content = m.content %}",
+        "{% if m.role == 'assistant' %}",
+        "{% if '<|im_end|>' in content %}{% set content = content.split('<|im_end|>')[-1] %}{% endif %}",
+        "{% if m.reasoning_content is string %}",
+        "{% set reasoning = m.reasoning_content %}",
+        "{% elif '</think>' in content %}",
+        "{% set reasoning = content.split('</think>')[0].split('<think>')[-1] %}",
+        "{% set content = content.split('</think>')[-1] %}",
+        "{% endif %}",
+        "{% if reasoning is defined %}<think>{{ reasoning }}</think>{% endif %}",
+        "{% endif %}",
+        "{{ content }}<|im_end|>\n",
+        "{%- endfor -%}"
+    );
+
     /// A ChatML config that declares its markers the way Qwen3 does: turn
     /// markers `special: true`, think markers `special: false`; plus `<td>`, a
     /// `special: false` vocabulary entry no template writes, like Gemma 3's.
@@ -2051,6 +2083,87 @@ mod tests {
     }
 
     #[test]
+    fn separate_reasoning_shields_think_tags_in_assistant_content() {
+        let formatter = chatml_formatter_for(SEPARATE_REASONING_TMPL);
+        let literal_tags = ["<think>", "</think>"];
+        for (reasoning, expected, ordinary) in [
+            (
+                Some(json!("plan")),
+                "<think>plan</think>A<think>B</think>C",
+                &literal_tags[..],
+            ),
+            (
+                Some(json!("")),
+                "<think></think>A<think>B</think>C",
+                &literal_tags[..],
+            ),
+            (
+                Some(json!(["plan"])),
+                "<think>plan</think>A<think>B</think>C",
+                &literal_tags[..],
+            ),
+            (
+                Some(json!([])),
+                "<think></think>A<think>B</think>C",
+                &literal_tags[..],
+            ),
+            (None, "<think>B</think>C", &[][..]),
+            (Some(serde_json::Value::Null), "<think>B</think>C", &[][..]),
+        ] {
+            let mut assistant = json!({"role": "assistant", "content": "A<think>B</think>C"});
+            if let Some(reasoning) = reasoning {
+                assistant["reasoning_content"] = reasoning;
+            }
+            let request: NvCreateChatCompletionRequest = serde_json::from_value(json!({
+                "model": "test", "messages": [
+                    {"role": "user", "content": "before"},
+                    assistant,
+                    {"role": "user", "content": "after"},
+                ]
+            }))
+            .unwrap();
+            let prompt = formatter.render_prompt(&request).unwrap();
+            assert!(prompt.as_str().contains(expected), "{}", prompt.as_str());
+            assert_eq!(ordinary_segments(&prompt), ordinary);
+        }
+    }
+
+    #[test]
+    fn assistant_history_uses_the_selected_templates_reasoning_policy() {
+        let mut config = chatml_config(SEPARATE_REASONING_TMPL);
+        config.chat_template = Some(
+            serde_json::from_value(json!([
+                {"name": "default", "template": SEPARATE_REASONING_TMPL},
+                {"name": "tool_use", "template": CHATML_THINK_TMPL},
+            ]))
+            .unwrap(),
+        );
+        let formatter = SysFormatter::new(config, SysMixins::new(&[])).unwrap();
+        let mut wire = json!({
+            "model": "test", "messages": [
+                {"role": "user", "content": "before"},
+                {"role": "assistant", "content": "discard<|im_end|>A<think>B</think>C", "reasoning_content": "plan"},
+                {"role": "user", "content": "after"},
+            ]
+        });
+        let request: NvCreateChatCompletionRequest = serde_json::from_value(wire.clone()).unwrap();
+        let prompt = formatter.render_prompt(&request).unwrap();
+        assert!(
+            prompt
+                .as_str()
+                .contains("<think>plan</think>A<think>B</think>C")
+        );
+        assert!(!prompt.as_str().contains("discard"));
+        assert_eq!(ordinary_segments(&prompt), ["<think>", "</think>"]);
+
+        wire["tools"] = json!([{"type": "function", "function": {"name": "probe"}}]);
+        let request: NvCreateChatCompletionRequest = serde_json::from_value(wire).unwrap();
+        let prompt = formatter.render_prompt(&request).unwrap();
+        assert!(prompt.as_str().contains("<think>plan</think>C<|im_end|>"));
+        assert!(ordinary_segments(&prompt).is_empty());
+    }
+
+    #[test]
     fn assistant_history_keeps_special_markers_the_template_reads() {
         // Gemma 4's shape: the template strips prior thinking by splitting
         // assistant content on its `special: true` channel markers, so they
@@ -2059,6 +2172,7 @@ mod tests {
             "chat_template": concat!(
                 "{%- for m in messages -%}<|turn>{{ m.role }}\n",
                 "{% if m.role == 'assistant' %}",
+                "{% if m.reasoning_content and loop.last %}<|channel>thought\n{{ m.reasoning_content }}<channel|>{% endif %}",
                 "{% for part in m.content.split('<channel|>') %}",
                 "{% if '<|channel>' in part %}{{ part.split('<|channel>')[0] }}{% else %}{{ part }}{% endif %}",
                 "{% endfor %}",
@@ -2074,20 +2188,29 @@ mod tests {
         }))
         .unwrap();
         let formatter = SysFormatter::new(ct, SysMixins::new(&[])).unwrap();
-        let request: NvCreateChatCompletionRequest = serde_json::from_value(json!({
-            "model": "test", "messages": [
-                {"role": "user", "content": "why <|channel>?"},
-                {"role": "assistant", "content": "<|channel>thought\nprivate plan<channel|>answer <turn|>"}
-            ]
-        }))
-        .unwrap();
-        let prompt = formatter.render_prompt(&request).unwrap();
-        assert_eq!(prompt.as_str(), formatter.render(&request).unwrap());
-        assert_eq!(
-            prompt.as_str(),
-            "<|turn>user\nwhy <|channel>?<turn|><|turn>assistant\nanswer <turn|><turn|>"
-        );
-        assert_eq!(ordinary_segments(&prompt), ["<|channel>", "<turn|>"]);
+        for reasoning in [None, Some("separate plan")] {
+            let mut assistant = json!({
+                "role": "assistant", "content": "<|channel>thought\nprivate plan<channel|>answer <turn|>"
+            });
+            if let Some(reasoning) = reasoning {
+                assistant["reasoning_content"] = json!(reasoning);
+            }
+            let request: NvCreateChatCompletionRequest = serde_json::from_value(json!({
+                "model": "test", "messages": [
+                    {"role": "user", "content": "why <|channel>?"},
+                    assistant,
+                    {"role": "user", "content": "after"},
+                ]
+            }))
+            .unwrap();
+            let prompt = formatter.render_prompt(&request).unwrap();
+            assert_eq!(prompt.as_str(), formatter.render(&request).unwrap());
+            assert_eq!(
+                prompt.as_str(),
+                "<|turn>user\nwhy <|channel>?<turn|><|turn>assistant\nanswer <turn|><turn|><|turn>user\nafter<turn|>"
+            );
+            assert_eq!(ordinary_segments(&prompt), ["<|channel>", "<turn|>"]);
+        }
     }
 
     #[test]

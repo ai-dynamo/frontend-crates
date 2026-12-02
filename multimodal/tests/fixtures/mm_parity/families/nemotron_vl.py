@@ -66,10 +66,6 @@ FORMATS = [
 ]
 REFUSED = {"rust_error": "InvalidInput"}
 CRATE = {
-    "gray16_40x30.png": {
-        "known_gap": "Dynamo rejects 16-bit samples, which PIL's convert('RGB') clips",
-        **REFUSED,
-    },
     "huge_palette_14000x13000.png": {
         "known_gap": "the crate's PNG, WebP and BMP decoder refuses a decoded buffer above "
         "512 MiB; SGLang turns PIL's decompression-bomb check off",

@@ -133,25 +133,52 @@ def huge_palette_png():
     return encode(image, "PNG", bits=1)
 
 
+def png_chunk(tag, data):
+    crc = zlib.crc32(tag + data) & 0xFFFFFFFF
+    return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", crc)
+
+
 def gray_png(width, height, depth, seed, trns=None):
     """A grayscale PNG below 8 bits, which Pillow cannot write with a tRNS chunk."""
-
-    def chunk(tag, data):
-        crc = zlib.crc32(tag + data) & 0xFFFFFFFF
-        return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", crc)
-
     samples = np.random.default_rng(seed).integers(0, 1 << depth, (height, width))
     bits = np.unpackbits(samples.astype(np.uint8)[..., None], axis=-1)[..., -depth:]
     rows = np.packbits(bits.reshape(height, -1), axis=-1)
     raw = b"".join(b"\x00" + row.tobytes() for row in rows)
     header = struct.pack(">IIBBBBB", width, height, depth, 0, 0, 0, 0)
-    extra = b"" if trns is None else chunk(b"tRNS", struct.pack(">H", trns))
+    extra = b"" if trns is None else png_chunk(b"tRNS", struct.pack(">H", trns))
     return (
         b"\x89PNG\r\n\x1a\n"
-        + chunk(b"IHDR", header)
+        + png_chunk(b"IHDR", header)
         + extra
-        + chunk(b"IDAT", zlib.compress(raw))
-        + chunk(b"IEND", b"")
+        + png_chunk(b"IDAT", zlib.compress(raw))
+        + png_chunk(b"IEND", b"")
+    )
+
+
+def png16(width, height, color_type, seed, trns=None):
+    """A 16-bit PNG of any color type; Pillow writes 16 bits only for gray. Each
+    sample is noise shifted right by 0 to 8 bits, so both of its bytes vary. With
+    `trns`, pixel (0, 0) narrows to the low bytes of `trns`, which Pillow
+    makes transparent, and pixel (0, 1) is `trns`, which a 16-bit match would
+    make transparent."""
+    bands = {0: 1, 2: 3, 4: 2, 6: 4}[color_type]
+    rng = np.random.default_rng(seed)
+    shape = (height, width, bands)
+    samples = rng.integers(0, 1 << 16, shape) >> rng.integers(0, 9, shape)
+    extra = b""
+    if trns is not None:
+        low = [value & 0xFF for value in trns]
+        samples[0, 0] = low if color_type == 0 else [value << 8 for value in low]
+        samples[0, 1] = trns
+        extra = png_chunk(b"tRNS", struct.pack(f">{len(trns)}H", *trns))
+    raw = b"".join(b"\x00" + row.astype(">u2").tobytes() for row in samples)
+    header = struct.pack(">IIBBBBB", width, height, 16, color_type, 0, 0, 0)
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + png_chunk(b"IHDR", header)
+        + extra
+        + png_chunk(b"IDAT", zlib.compress(raw))
+        + png_chunk(b"IEND", b"")
     )
 
 
@@ -360,6 +387,11 @@ CORPUS = {
     "gray16_40x30.png": lambda: encode(
         Image.fromarray((gradient(40, 30, 11)[..., 0].astype(np.uint16) * 257)), "PNG"
     ),
+    "gray16_trns_40x30.png": lambda: png16(40, 30, 0, 61, trns=(0x0A4D,)),
+    "la16_40x30.png": lambda: png16(40, 30, 4, 62),
+    "rgb48_40x30.png": lambda: png16(40, 30, 2, 63),
+    "rgb48_trns_40x30.png": lambda: png16(40, 30, 2, 64, trns=(0x1234, 0xABCD, 0x0F80)),
+    "rgba64_40x30.png": lambda: png16(40, 30, 6, 65),
     "animated_48x40.gif": animated_gif,
     "lossy_90x70.webp": lambda: encode(
         Image.fromarray(gradient(90, 70, 12)), "WEBP", quality=80
@@ -501,9 +533,6 @@ def gate(reason):
 
 
 KNOWN_GAPS = {
-    "gray16_40x30.png": [
-        (ALL_COLUMNS, "InvalidInput", "Dynamo rejects 16-bit samples, which PIL's convert('RGB') clips")
-    ],
     "rgb_32x24.tiff": [
         (RGB_COLUMNS, "InvalidInput", "Dynamo decodes JPEG, PNG, GIF, WebP and BMP only, and TIFF when "
          "another crate in the build turns on the image crate's tiff feature"),

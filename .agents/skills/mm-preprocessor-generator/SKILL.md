@@ -22,10 +22,10 @@ decodes with `decode_rgb` keeps the stored orientation, so declare its EXIF
 cases as known gaps.
 
 The target is the column that the crate must equal. Use `hf`. Use the serving
-engine's column (for example `sglang`) only when that engine serves other
-values for the model, and give the reason in `TARGET_REASON`, which
-`PARITY.md` shows. GLM-5.3-Flash is the example: SGLang puts alpha over a
-background chosen from the image edges, and HF drops alpha.
+engine's column only when that engine serves other values for the model, and
+explain each difference of the crate from HF in `notes/<model>.toml`.
+GLM-5.3-Flash is the example: the crate puts alpha over a background chosen
+from the image edges, and HF drops alpha.
 
 Pause for human review of the case list and the target before you implement.
 
@@ -37,7 +37,6 @@ settings that change the output, such as `max_model_len` (vLLM
 `--max-model-len`, SGLang `--context-length`); an adapter applies them for its
 column. Add these only when the family needs them:
 
-- `TARGET_REASON`: why the target is not `hf`.
 - `FIELDS`: the recorded fields, when they are not the default (for example
   `item_offsets`, `image_sizes` or `feature_dtypes`).
 - `spec_shared(model_dir)`: spec fields of every case, such as a token table.
@@ -93,17 +92,17 @@ bits). Check values that `ProcessedItem` does not carry in `tests/<family>_*.rs`
    padded to `[N, 3, H, W]`, each item's feature is its `[1, 3, h, w]` crop,
    with `image_sizes` and `item_offsets` in `FIELDS`.
 2. `generate.py --family <family> --crate`, after the crate passes.
-3. `report.py`, then `report.py --check` and both `generate.py` commands
-   with `--check`.
+3. Write `notes/<model>.toml` (README.md, "The report"), then run `report.py`,
+   then `report.py --check` and both `generate.py` commands with `--check`.
 4. `cargo test -p dynamo-multimodal --test mm_parity`. The replay reads the
    new table without a Rust change.
 5. Add the table's row to the table at the top of README.md.
 
 Declare `known_gap` and `rust_error` in `CRATE` (README.md, "The cell
-contract"); never hand-edit `expected`, a framework cell or `PARITY.md`.
+contract"); never hand-edit `expected`, a framework cell, `PARITY.md` or a page in
+`parity/`.
 
 ## 5. The PR description
 
-Show the family's summary lines from `PARITY.md` (one per framework, "x of y
-cases equal to HF"), the target and its reason, each known gap, and each
-difference between frameworks that the tables found.
+Show the model's page in `parity/`: the counts, each difference from HF with
+its sentence, the crate's included, and each known gap.

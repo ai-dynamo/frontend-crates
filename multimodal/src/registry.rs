@@ -11,7 +11,9 @@ use crate::models::glm5_next::{
     Glm5NextGeometrySpec, Glm5NextImageProcessor, Glm5NextImageSpec, Glm5NextProcessor,
     Glm5NextSpec, Glm5NextVideoSpec,
 };
+use crate::models::inkling::{InklingProcessor, InklingSpec};
 use crate::models::kimi_k3::{KimiK3Processor, KimiK3Spec};
+use crate::models::muse_spark::{MuseSparkProcessor, MuseSparkSpec};
 use crate::models::nemotron_vl::{
     NemotronVlProcessor, NemotronVlSizing, NemotronVlSpec, NemotronVlVideoSpec,
     default_video_placeholder,
@@ -33,7 +35,8 @@ pub enum ProcessorSpec {
     QwenVl(QwenVlSpec),
     #[cfg(feature = "audio")]
     Qwen3Asr(Qwen3AsrSpec),
-    /// Metadata-only image accounting and layout; pixel processing is unsupported.
+    /// DeepSeek-V4.1 images: metadata-only accounting and layout, and the
+    /// pixel path of SGLang's processor.
     DeepseekV41(DeepseekV41Spec),
     /// Metadata-only GLM-5.3-Flash image accounting and layout; pixel
     /// processing and video layout are unsupported.
@@ -41,6 +44,8 @@ pub enum ProcessorSpec {
     /// Full GLM image and video pipeline, selected by `glm5_next` specs with
     /// pixel knobs; [`glm5_next_pixel_spec`] resolves it from a checkpoint.
     Glm5NextImage(Glm5NextImageSpec),
+    /// Inkling and Inkling-Small images as SGLang's `InklingImageProcessor` gives them.
+    Inkling(InklingSpec),
     /// Kimi-K3 and K3.1 images. The prompt expansion and its length need
     /// `size_tokens`, which the consumer fills from the model's tokenizer.
     KimiK3(KimiK3Spec),
@@ -48,6 +53,8 @@ pub enum ProcessorSpec {
     NemotronVl(NemotronVlSpec),
     /// HF `PixtralProcessor` image pipeline (Mistral Large 4).
     Pixtral(PixtralSpec),
+    /// Muse Spark Omni images as SGLang's processor runs them.
+    MuseSpark(MuseSparkSpec),
 }
 
 // serde's internally tagged enum buffer treats arbitrary-precision decimals
@@ -75,6 +82,13 @@ impl TryFrom<Value> for ProcessorSpec {
                 serde_json::from_value(value).map(Self::Glm5NextImage)
             }
             Some("glm5_next") => serde_json::from_value(value).map(Self::Glm5Next),
+            Some("inkling") => {
+                // `InklingSpec` refuses unknown keys, the tag included.
+                if let Some(spec) = value.as_object_mut() {
+                    spec.remove("family");
+                }
+                serde_json::from_value(value).map(Self::Inkling)
+            }
             Some("kimi_k3") => {
                 // `KimiK3Spec` refuses unknown keys, the tag included.
                 if let Some(spec) = value.as_object_mut() {
@@ -84,6 +98,7 @@ impl TryFrom<Value> for ProcessorSpec {
             }
             Some("nemotron_vl") => serde_json::from_value(value).map(Self::NemotronVl),
             Some("pixtral") => serde_json::from_value(value).map(Self::Pixtral),
+            Some("muse_spark") => serde_json::from_value(value).map(Self::MuseSpark),
             _ => Err(serde::de::Error::custom(
                 "unknown or missing processor family",
             )),
@@ -105,9 +120,11 @@ pub fn build_processor(
         ProcessorSpec::DeepseekV41(spec) => Ok(Box::new(DeepseekV41Processor::new(spec)?)),
         ProcessorSpec::Glm5Next(spec) => Ok(Box::new(Glm5NextProcessor::new(spec)?)),
         ProcessorSpec::Glm5NextImage(spec) => Ok(Box::new(Glm5NextImageProcessor::new(spec)?)),
+        ProcessorSpec::Inkling(spec) => Ok(Box::new(InklingProcessor::new(spec)?)),
         ProcessorSpec::KimiK3(spec) => Ok(Box::new(KimiK3Processor::new(spec)?)),
         ProcessorSpec::NemotronVl(spec) => Ok(Box::new(NemotronVlProcessor::new(spec)?)),
         ProcessorSpec::Pixtral(spec) => Ok(Box::new(PixtralProcessor::new(spec)?)),
+        ProcessorSpec::MuseSpark(spec) => Ok(Box::new(MuseSparkProcessor::new(spec)?)),
     }
 }
 
@@ -118,6 +135,39 @@ pub fn processor_from_spec(json: &str) -> Result<Box<dyn crate::processor::MmFam
     let spec: ProcessorSpec = serde_json::from_str(json)
         .map_err(|error| MmError::invalid_input_with_source("invalid mm spec", error))?;
     build_processor(spec)
+}
+
+/// The resize kernel of HF image processor class `name`, the class that a
+/// host loaded (in Python, `type(image_processor).__name__`), or `None` for a
+/// class that this crate does not map to a [`Resampler`]. Names follow
+/// Transformers 5.4 and later. Before 5.4, an unsuffixed name such as `Qwen2VLImageProcessor` is
+/// the Pillow class, so this gives the wrong kernel for it.
+pub fn image_processor_resampler(name: &str) -> Option<Resampler> {
+    match name {
+        "Glm5NextImageProcessor" => Some(Resampler::AtenU8),
+        "Glm5NextImageProcessorPil" => Some(Resampler::Pil),
+        "KimiK3VisionProcessor" => Some(Resampler::Pil),
+        "PixtralImageProcessor" => Some(Resampler::AtenU8),
+        "PixtralImageProcessorFast" => Some(Resampler::AtenU8),
+        "PixtralImageProcessorPil" => Some(Resampler::Pil),
+        "Qwen2VLImageProcessor" => Some(Resampler::AtenU8),
+        "Qwen2VLImageProcessorFast" => Some(Resampler::AtenU8),
+        "Qwen2VLImageProcessorPil" => Some(Resampler::Pil),
+        _ => None,
+    }
+}
+
+/// The kernel of the class that a default host loads for the declared
+/// `image_processor_type`. With torchvision installed, Transformers 5 loads the
+/// torchvision class for each declared variant; only `backend` loads another.
+fn default_resampler(knobs: &Map<String, Value>) -> Resampler {
+    let declared = (knobs.get("image_processor_type"))
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let loaded = (declared.strip_suffix("Pil"))
+        .or_else(|| declared.strip_suffix("Fast"))
+        .unwrap_or(declared);
+    image_processor_resampler(loaded).unwrap_or_default()
 }
 
 /// Resolve a [`ProcessorSpec`] from the HF config files — the
@@ -151,9 +201,14 @@ pub fn spec_from_hf_configs(
             resolve_deepseek_v41(&config, &pre)?,
         )),
         Some("glm5_next") => Ok(ProcessorSpec::Glm5Next(resolve_glm5_next(&config, &pre)?)),
+        Some("inkling_mm_model") => Ok(ProcessorSpec::Inkling(resolve_inkling(&config)?)),
         Some("kimi_k3" | "kimi_k31") => Ok(ProcessorSpec::KimiK3(resolve_kimi_k3(&config, &pre)?)),
         Some("nemotron_h_omni") => Err(MmError::unsupported(
             "nemotron_h_omni keeps its <img> and </img> ids in tokenizer.json; use spec_from_model_dir",
+        )),
+        Some("muse_spark") => Err(MmError::unsupported(
+            "muse_spark keeps its <|image_start|> and <|image_end|> ids in tokenizer.json; use \
+             spec_from_model_dir",
         )),
         Some("mistral_large4") => Err(MmError::unsupported(
             "mistral_large4: the [IMG_BREAK] and [IMG_END] ids are only in params.json; \
@@ -170,13 +225,13 @@ fn resolve_deepseek_v41(config: &Value, pre: &Value) -> Result<DeepseekV41Spec> 
     let knobs = pre
         .as_object()
         .ok_or_else(|| MmError::invalid_input("preprocessor_config.json is not an object"))?;
-    // This planner mirrors the checkpoint-config-driven SGLang processor, not
+    // This family mirrors the checkpoint-config-driven SGLang processor, not
     // a pixel pipeline selected by preprocessor_config.json. Refuse overrides
     // rather than silently applying unrelated resize/crop arithmetic.
     for (name, value) in knobs {
         if name != "processor_class" && !value.is_null() {
             return Err(MmError::unsupported(format!(
-                "deepseek_v41 metadata planner cannot honor preprocessor knob {name}"
+                "deepseek_v41 cannot honor preprocessor knob {name}"
             )));
         }
     }
@@ -291,16 +346,6 @@ const GLM5_NEXT_VIDEO_INERT: &[&str] = &[
     "max_image_size",
     "return_metadata",
 ];
-
-/// The resampler of each GLM-5.3-Flash image processor; the two share
-/// `smart_resize`.
-fn glm5_next_resampler(processor_type: &Value) -> Option<Resampler> {
-    match processor_type.as_str()? {
-        "Glm5NextImageProcessor" => Some(Resampler::AtenU8),
-        "Glm5NextImageProcessorPil" => Some(Resampler::Pil),
-        _ => None,
-    }
-}
 
 fn glm5_next_mean_std(knobs: &serde_json::Map<String, Value>) -> Result<([f32; 3], [f32; 3])> {
     let read = |name: &str| {
@@ -556,11 +601,50 @@ pub fn glm5_next_pixel_spec(
         planner,
         image_mean,
         image_std,
-        resample: (knobs.get("image_processor_type"))
-            .and_then(glm5_next_resampler)
-            .unwrap_or(Resampler::AtenU8),
+        resample: default_resampler(knobs),
     };
     Glm5NextImageProcessor::new(spec.clone())?;
+    Ok(spec)
+}
+
+/// SGLang's `InklingMultimodalProcessor` reads only `config.json`; the other
+/// values are the defaults of its `InklingImageProcessor`, so the
+/// checkpoint's processor file plays no part.
+fn resolve_inkling(config: &Value) -> Result<InklingSpec> {
+    let vision = &config["vision_config"];
+    if vision["decoder_dmodel"].is_null() {
+        return Err(MmError::unsupported(
+            "inkling_mm_model: vision_config.decoder_dmodel is unset, so the checkpoint takes no images",
+        ));
+    }
+    // `InklingVisionConfig`'s default when config.json has no patch size.
+    let patch_size = match vision.get("patch_size") {
+        None => 16,
+        Some(value) => (value.as_u64())
+            .and_then(|n| u32::try_from(n).ok())
+            .ok_or_else(|| {
+                MmError::invalid_input("inkling_mm_model: vision_config.patch_size is not a u32")
+            })?,
+    };
+    // SGLang's `IMAGE_TOKEN_ID`, the renderer's placeholder.
+    let image_token_id = match &config["image_token_id"] {
+        Value::Null => -101,
+        value => (value.as_i64())
+            .and_then(|n| i32::try_from(n).ok())
+            .ok_or_else(|| {
+                MmError::invalid_input("inkling_mm_model: image_token_id is not an i32")
+            })?,
+    };
+    let spec = InklingSpec {
+        image_token_id,
+        patch_size,
+        rescale_image_frac: Some(2.0),
+        rescale_image_max_upscaled_long_edge: Some(2048),
+        // OpenAI CLIP's, which SGLang names `IMAGE_MEAN` and `IMAGE_STD`.
+        image_mean: [0.481_454_66, 0.457_827_5, 0.408_210_73],
+        image_std: [0.268_629_54, 0.261_302_6, 0.275_777_1],
+    };
+    InklingProcessor::new(spec.clone())?;
     Ok(spec)
 }
 
@@ -695,10 +779,13 @@ fn resolve_kimi_k3(config: &Value, pre: &Value) -> Result<KimiK3Spec> {
 /// checkpoint ships only the nested transformers v5 file (GLM-5.3-Flash).
 /// `nemotron_h_omni` also needs `tokenizer.json`, reads both processor files
 /// when both exist, and resolves to the HF processor's sizing.
+/// `muse_spark` reads only `config.json` and `tokenizer.json`, as SGLang's
+/// Muse processor does.
 /// A Qwen3-VL, Qwen3.5 or `qwen4_exp` directory also resolves
 /// [`QwenVlSpec::video`] from the `video_processor` entry of
 /// `processor_config.json` or, without one, `video_preprocessor_config.json`;
 /// a video config the crate cannot honor leaves it `None`.
+/// An `inkling_mm_model` directory needs only `config.json`.
 /// A directory without `config.json`, or with one that says `mistral_large4`,
 /// resolves from `params.json` (`vision_encoder`) and `processor_config.json`
 /// when it holds them. That spec mirrors the HF `PixtralProcessor`, not an
@@ -718,6 +805,14 @@ pub fn spec_from_model_dir(dir: &std::path::Path) -> Result<ProcessorSpec> {
         let pre = read_optional_json(dir, "processor_config.json")?
             .ok_or_else(|| MmError::invalid_input("cannot read processor_config.json"))?;
         return resolve_pixtral(&params, parsed.as_ref(), &pre).map(ProcessorSpec::Pixtral);
+    }
+    if let Some(config) = (parsed.as_ref()).filter(|config| config["model_type"] == "muse_spark") {
+        return resolve_muse_spark(config, &read("tokenizer.json")?).map(ProcessorSpec::MuseSpark);
+    }
+    if let Some(config) =
+        (parsed.as_ref()).filter(|config| config["model_type"] == "inkling_mm_model")
+    {
+        return resolve_inkling(config).map(ProcessorSpec::Inkling);
     }
     let config = read("config.json")?;
     let pre = match std::fs::read_to_string(dir.join("preprocessor_config.json")) {
@@ -904,9 +999,7 @@ fn resolve_qwen_vl(config: &Value, pre: &Value) -> Result<QwenVlSpec> {
         max_pixels: pixels("max_pixels", "longest_edge")?,
         image_mean: rgb_knob("preprocessor", knobs, "image_mean")?,
         image_std: rgb_knob("preprocessor", knobs, "image_std")?,
-        // Both HF processor names run torchvision's uint8 path on a default
-        // server; `Resampler::Pil` stays reachable through the spec JSON.
-        resample: Resampler::AtenU8,
+        resample: default_resampler(knobs),
         video: None,
     })
 }
@@ -1247,6 +1340,141 @@ fn resolve_nemotron_vl_video(
     .filter(|video| video.validate().is_ok())
 }
 
+/// What SGLang's Muse processor reads for images: the ids from
+/// `tokenizer.json`, the cell from `config.json` `vision_config`, and its own
+/// `PreprocessConfig` bounds and normalization. It reads no image processor
+/// file, so neither does this.
+fn resolve_muse_spark(config: &Value, tokenizer_json: &str) -> Result<MuseSparkSpec> {
+    use serde::de::{Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
+
+    /// In `MuseSparkSpec` field order.
+    const MARKERS: [&str; 3] = ["<|patch|>", "<|image_start|>", "<|image_end|>"];
+    #[derive(serde::Deserialize)]
+    struct AddedToken {
+        id: i32,
+        content: String,
+    }
+    #[derive(serde::Deserialize)]
+    struct Tokenizer {
+        #[serde(default)]
+        added_tokens: Vec<AddedToken>,
+        model: Option<Model>,
+    }
+    #[derive(serde::Deserialize)]
+    struct Model {
+        vocab: VocabIds,
+    }
+    /// The `MARKERS` ids in `model.vocab`, read without keeping the other
+    /// entries. A Unigram vocabulary lists each piece at its id.
+    struct VocabIds([Option<i32>; 3]);
+    impl<'de> serde::Deserialize<'de> for VocabIds {
+        fn deserialize<D: Deserializer<'de>>(
+            deserializer: D,
+        ) -> std::result::Result<Self, D::Error> {
+            deserializer.deserialize_any(VocabIds([None; 3]))
+        }
+    }
+    impl<'de> Visitor<'de> for VocabIds {
+        type Value = Self;
+        fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+            f.write_str("a vocab map or list")
+        }
+        fn visit_map<A: MapAccess<'de>>(
+            mut self,
+            mut vocab: A,
+        ) -> std::result::Result<Self, A::Error> {
+            while let Some(Marker(marker)) = vocab.next_key()? {
+                match marker {
+                    Some(index) => self.0[index] = Some(vocab.next_value()?),
+                    None => {
+                        vocab.next_value::<IgnoredAny>()?;
+                    }
+                }
+            }
+            Ok(self)
+        }
+        fn visit_seq<A: SeqAccess<'de>>(
+            mut self,
+            mut vocab: A,
+        ) -> std::result::Result<Self, A::Error> {
+            let mut id = 0;
+            while let Some((Marker(marker), IgnoredAny)) = vocab.next_element()? {
+                if let Some(index) = marker {
+                    self.0[index] = Some(id);
+                }
+                id += 1;
+            }
+            Ok(self)
+        }
+    }
+    /// A vocab token's index in `MARKERS`.
+    struct Marker(Option<usize>);
+    impl<'de> serde::Deserialize<'de> for Marker {
+        fn deserialize<D: Deserializer<'de>>(
+            deserializer: D,
+        ) -> std::result::Result<Self, D::Error> {
+            deserializer.deserialize_str(Marker(None))
+        }
+    }
+    impl Visitor<'_> for Marker {
+        type Value = Self;
+        fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+            f.write_str("a token")
+        }
+        fn visit_str<E: serde::de::Error>(self, token: &str) -> std::result::Result<Self, E> {
+            Ok(Marker(MARKERS.iter().position(|marker| *marker == token)))
+        }
+    }
+    /// `MuseSparkVisionConfig`'s defaults fill an omitted value.
+    #[derive(serde::Deserialize)]
+    #[serde(default)]
+    struct Vision {
+        patch_size: u32,
+        merge_size: u32,
+    }
+    impl Default for Vision {
+        fn default() -> Self {
+            Self {
+                patch_size: 14,
+                merge_size: 2,
+            }
+        }
+    }
+
+    let tokenizer: Tokenizer = serde_json::from_str(tokenizer_json)
+        .map_err(|error| MmError::invalid_input_with_source("invalid tokenizer.json", error))?;
+    let token = |index: usize| {
+        let content = MARKERS[index];
+        (tokenizer.added_tokens.iter())
+            .find(|token| token.content == content)
+            .map(|token| token.id)
+            // `convert_tokens_to_ids` then reads the base vocabulary.
+            .or_else(|| tokenizer.model.as_ref()?.vocab.0[index])
+            .ok_or_else(|| {
+                MmError::invalid_input(format!("muse_spark: tokenizer.json lacks {content}"))
+            })
+    };
+    let vision = serde_json::from_value::<Option<Vision>>(config["vision_config"].clone())
+        .map_err(|error| {
+            MmError::invalid_input_with_source(
+                "muse_spark: config.json vision_config has an invalid patch_size or merge_size",
+                error,
+            )
+        })?
+        .unwrap_or_default();
+    Ok(MuseSparkSpec {
+        image_token_id: token(0)?,
+        image_start_token_id: token(1)?,
+        image_end_token_id: token(2)?,
+        patch_size: vision.patch_size,
+        merge_size: vision.merge_size,
+        min_image_tokens: 1,
+        max_image_tokens: 4096,
+        image_mean: [0.5; 3],
+        image_std: [0.5; 3],
+    })
+}
+
 fn read_optional_json(dir: &std::path::Path, name: &str) -> Result<Option<Value>> {
     match std::fs::read_to_string(dir.join(name)) {
         Ok(json) => serde_json::from_str(&json)
@@ -1458,6 +1686,26 @@ mod tests {
         assert_eq!(spec.image_mean, [0.48145466, 0.4578275, 0.40821073]);
         assert_eq!(spec.resample, Resampler::AtenU8);
         assert!(build_processor(ProcessorSpec::QwenVl(spec)).is_ok());
+    }
+
+    #[test]
+    fn image_processor_classes_map_to_their_kernels() {
+        use Resampler::{AtenU8, Pil};
+        for (class, kernel) in [
+            ("Glm5NextImageProcessor", Some(AtenU8)),
+            ("Glm5NextImageProcessorPil", Some(Pil)),
+            ("KimiK3VisionProcessor", Some(Pil)),
+            ("NemotronH_Omni_Reasoning_V3ImageProcessor", None),
+            ("PixtralImageProcessor", Some(AtenU8)),
+            ("PixtralImageProcessorFast", Some(AtenU8)),
+            ("PixtralImageProcessorPil", Some(Pil)),
+            ("Qwen2VLImageProcessor", Some(AtenU8)),
+            ("Qwen2VLImageProcessorFast", Some(AtenU8)),
+            ("Qwen2VLImageProcessorPil", Some(Pil)),
+            ("SiglipImageProcessor", None),
+        ] {
+            assert_eq!(image_processor_resampler(class), kernel, "{class}");
+        }
     }
 
     #[test]
