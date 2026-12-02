@@ -439,6 +439,7 @@ Each item reproduces a specific Python behavior, most of them **bit-exactly**:
 | `models::muse_spark::MuseSparkProcessor` | SGLang `MuseSpark1xOmniMultimodalProcessor.process_mm_data_async` on the CPU (`find_resize_target`, Pillow Lanczos, the normalize table) → `[3, H, W]` f32 features, expanded ids, offsets | **bitwise** against Pillow 12.3, including CPython's tie order (`tests/fixtures/muse_spark`) |
 | `models::inkling::InklingProcessor::process_item` | SGLang `InklingImageProcessor` (PIL decode, PIL Lanczos rescale, numba patchify) and its default sglang-mm kernel → `vision_patches_bthwc` | **bitwise** bfloat16, one item per image (§11) |
 | `models::llava::LlavaProcessor::process_item` / `layout` | HF `LlavaProcessor` with `CLIPImageProcessor` / `CLIPImageProcessorPil` (transformers v5.19.0), on the CPU → `pixel_values`, expanded ids | **bitwise**, one `[1, 3, H, W]` crop per image (§12) |
+| `models::llama4::Llama4Processor::process_item` / `layout` | HF `Llama4Processor` with `Llama4ImageProcessor` (transformers v5.19.0, torch 2.14.1) → bfloat16 `pixel_values`, expanded ids | **bitwise**, one `[tiles, 3, 336, 336]` item per image (§12) |
 
 For workers that transpose EXIF, pair `dimensions_exif_transposed` for token
 accounting with `decode_rgb_exif_transposed` for pixels. Raw APIs remain
@@ -1177,7 +1178,35 @@ backends, two-image prompts, crop and size overrides, and refusals).
 Not implemented: `LlavaImageProcessor` (pad to a square first), other
 vision towers, and LLaVA-NeXT's tiles.
 
-## 13. Roadmap
+## 13. Llama 4 images
+
+`models::llama4::Llama4Processor` (`ProcessorSpec::Llama4`, JSON
+`"family": "llama4"`) mirrors transformers' `Llama4Processor` and its only
+image processor, `Llama4ImageProcessor` (torchvision). `spec_from_model_dir`
+resolves `model_type: llama4` from `config.json`, `preprocessor_config.json`
+and the image token ids in `tokenizer.json`; `spec_from_hf_configs` refuses
+it, because its two files lack those ids.
+
+- **Canvas.** The canvas is the grid of at most `max_patches` 336-pixel
+  tiles whose limiting scale is the smallest upscale, else the largest
+  downscale (the largest upscale with `resize_to_max_canvas`); the smaller
+  area breaks a tie. Without `resize_to_max_canvas` the image grows only to
+  one tile side. The fit computes in f32 where transformers holds a tensor
+  bound and in f64 where it holds a Python int, as transformers does.
+- **Pixels.** ATen's uint8 antialias bilinear (`Resample::AtenU8Bilinear`)
+  resizes into the canvas, and zeros pad it right and bottom. The rescale
+  and the normalize round to bfloat16 at each step. Tiles follow in row
+  order; with more than one tile, the whole image resized to 336x336 is the
+  last tile.
+- **Prompt.** Each `<|image|>` expands to `<|image_start|>`, then per tile
+  row the tiles' runs of 144 `<|patch|>` between `<|tile_x_separator|>`,
+  closed by `<|tile_y_separator|>`, then `<|image|>`, the global tile's run
+  and `<|image_end|>`. Only `<|patch|>` positions take features.
+
+The `mm_parity` test replays the 38 cases of
+`tests/fixtures/mm_parity/llama-4-scout.json`.
+
+## 14. Roadmap
 
 The crate implements and golden-tests the image pipeline end to end
 for `models::qwen_vl`, `models::glm5_next` and `models::pixtral`. For video
@@ -1210,7 +1239,8 @@ What remains:
    (§5), Kimi-K3 and Kimi-K2.5 have image preprocessing (§7),
    Mistral Large 4 has image preprocessing (§9), Inkling has image
    preprocessing (§11), Qwen3-Omni has image preprocessing through
-   `models::qwen_vl` (§2), and LLaVA-1.5 has image preprocessing (§12).
+   `models::qwen_vl` (§2), LLaVA-1.5 has image preprocessing (§12), and
+   Llama 4 has image preprocessing (§13).
 
 ### Video and audio: planned layout
 

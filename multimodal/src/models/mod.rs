@@ -13,6 +13,7 @@ pub mod glm5_next;
 pub mod inkling;
 pub mod kimi_k25;
 pub mod kimi_k3;
+pub mod llama4;
 pub mod llava;
 pub mod moonvit;
 pub mod muse_spark;
