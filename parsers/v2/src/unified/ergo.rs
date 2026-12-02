@@ -206,6 +206,16 @@ impl ErgoParser {
         self.next_tool_index > 0
     }
 
+    /// Whether an actual tool-call CONTROL token opened a frame that has not
+    /// closed. Ordinary JSON text and literal CONTROL spellings do not qualify.
+    ///
+    /// Frontends may use this provenance when projecting an interrupted call.
+    /// It does not change the native `finish()` policy, which emits the pending
+    /// payload as text, or treat calls as tools when tool parsing is disabled.
+    pub fn has_unterminated_tool_call(&self) -> bool {
+        self.parse_tool_calls && self.mode == Mode::Call && !self.ended
+    }
+
     pub fn ended(&self) -> bool {
         self.ended
     }
@@ -509,6 +519,51 @@ mod tests {
                 "chunk size {size}"
             );
         }
+    }
+
+    #[test]
+    fn unfinished_tool_call_state_requires_an_open_control_frame() {
+        let payload = r#"{"name":"f","arguments":{"value":"cut"#;
+        for parse_tools in [false, true] {
+            for closed in [false, true] {
+                let mut parser = parser(parse_tools);
+                let mut output = UnifiedParserOutput::default();
+                parser.parse_token_ids_into(&[10], &mut output).unwrap();
+                parser
+                    .parse_token_ids_into(&encode(payload), &mut output)
+                    .unwrap();
+                assert_eq!(parser.has_unterminated_tool_call(), parse_tools);
+                if closed {
+                    parser.parse_token_ids_into(&[11], &mut output).unwrap();
+                    assert!(!parser.has_unterminated_tool_call());
+                }
+                output.append(&mut parser.finish().unwrap());
+                assert!(!parser.has_unterminated_tool_call());
+                // Inspecting provenance leaves the native EOF fallback intact.
+                assert_eq!(
+                    output.assembled(),
+                    vec![UnifiedEvent::Text {
+                        text: payload.into()
+                    }]
+                );
+            }
+        }
+        for text in [payload.to_owned(), format!("<ctrl3>{payload}")] {
+            let mut parser = parser(true);
+            let mut output = UnifiedParserOutput::default();
+            parser
+                .parse_token_ids_into(&encode(&text), &mut output)
+                .unwrap();
+            assert!(!parser.has_unterminated_tool_call());
+            output.append(&mut parser.finish().unwrap());
+            assert_eq!(output.assembled(), vec![UnifiedEvent::Text { text }]);
+        }
+        let mut parser = parser(true);
+        let mut output = UnifiedParserOutput::default();
+        parser.parse_token_ids_into(&[10], &mut output).unwrap();
+        assert!(parser.has_unterminated_tool_call());
+        parser.reset();
+        assert!(!parser.has_unterminated_tool_call());
     }
 
     #[test]

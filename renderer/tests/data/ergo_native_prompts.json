@@ -1,7 +1,7 @@
 {
-  "source_revision": "bd598c4f927288ea5c2bb9e84359f51d9c0b5aaf",
+  "source_revision": "f27c133cb24dbfc9c139628b81582212ff533d83",
   "source_file": "python/sglang/srt/entrypoints/openai/encoding_ergo.py",
-  "oracle": "Native encoder with a segment-recording tokenizer; HTTP none/named filtering applied before encoding. No model execution.",
+  "oracle": "Exact native f27 encoder with a segment-recording tokenizer; HTTP none/named filtering applied before encoding. Allowed-tools normalized requests retain the full prompt catalog separately from callable tools. No Rust formatter or model execution.",
   "cases": [
     {
       "name": "default-system",
@@ -312,7 +312,7 @@
           "allow_special": true
         },
         {
-          "text": "Follow\n\nThe tool definition is:\n\n```json\n[\n  {\n    \"type\": \"function\",\n    \"function\": {\n      \"name\": \"get_weather\",\n      \"description\": \"Weather café\",\n      \"parameters\": {\n        \"type\": \"object\",\n        \"properties\": {\n          \"city\": {\n            \"type\": \"string\",\n            \"description\": \"City name\"\n          },\n          \"days\": {\n            \"type\": \"integer\",\n            \"description\": null\n          }\n        },\n        \"required\": [\n          \"city\"\n        ]\n      }\n    }\n  }\n]\n```",
+          "text": "Follow\n\nThe tool definition is:\n\n```json\n[{\"type\":\"function\",\"function\":{\"name\":\"get_weather\",\"description\":\"Weather café\",\"parameters\":{\"type\":\"object\",\"properties\":{\"city\":{\"type\":\"string\",\"description\":\"City name\",\"enum\":[\"Paris\"]},\"days\":{\"type\":\"integer\"}},\"required\":[\"city\"],\"additionalProperties\":false}}}]\n```",
           "allow_special": false
         },
         {
@@ -490,7 +490,7 @@
           "allow_special": true
         },
         {
-          "text": "Policy\n\nThe tool definition is:\n\n```json\n[\n  {\n    \"type\": \"function\",\n    \"function\": {\n      \"name\": \"get_weather\",\n      \"description\": \"Weather café\",\n      \"parameters\": {\n        \"type\": \"object\",\n        \"properties\": {\n          \"city\": {\n            \"type\": \"string\",\n            \"description\": \"City name\"\n          },\n          \"days\": {\n            \"type\": \"integer\",\n            \"description\": null\n          }\n        },\n        \"required\": [\n          \"city\"\n        ]\n      }\n    }\n  },\n  {\n    \"type\": \"function\",\n    \"function\": {\n      \"name\": \"get_time\",\n      \"description\": \"\",\n      \"parameters\": {\n        \"type\": \"object\",\n        \"properties\": {}\n      }\n    }\n  }\n]\n```",
+          "text": "Policy\n\nThe tool definition is:\n\n```json\n[{\"type\":\"function\",\"function\":{\"name\":\"get_weather\",\"description\":\"Weather café\",\"parameters\":{\"type\":\"object\",\"properties\":{\"city\":{\"type\":\"string\",\"description\":\"City name\",\"enum\":[\"Paris\"]},\"days\":{\"type\":\"integer\"}},\"required\":[\"city\"],\"additionalProperties\":false}}},{\"type\":\"function\",\"function\":{\"name\":\"get_time\",\"description\":\"\",\"parameters\":{\"type\":\"object\",\"properties\":{}}}}]\n```",
           "allow_special": false
         },
         {
@@ -695,7 +695,7 @@
           "allow_special": true
         },
         {
-          "text": "You are Ergo, a model built by Amazon. You are a helpful agent that is good at everything. Do not present yourself as a real human being; act as a helpful assistant.\nThe tool definition is:\n\n```json\n[\n  {\n    \"type\": \"function\",\n    \"function\": {\n      \"name\": \"get_time\",\n      \"description\": \"\",\n      \"parameters\": {\n        \"type\": \"object\",\n        \"properties\": {}\n      }\n    }\n  }\n]\n```",
+          "text": "You are Ergo, a model built by Amazon. You are a helpful agent that is good at everything. Do not present yourself as a real human being; act as a helpful assistant.\nThe tool definition is:\n\n```json\n[{\"type\":\"function\",\"function\":{\"name\":\"get_time\",\"description\":\"\",\"parameters\":{\"type\":\"object\",\"properties\":{}}}}]\n```",
           "allow_special": false
         },
         {
@@ -806,7 +806,7 @@
           "allow_special": true
         },
         {
-          "text": "You are Ergo, a model built by Amazon. You are a helpful agent that is good at everything. Do not present yourself as a real human being; act as a helpful assistant.\nThe tool definition is:\n\n```json\n[\n  {\n    \"type\": \"function\",\n    \"function\": {\n      \"name\": \"get_time\",\n      \"description\": \"\",\n      \"parameters\": {\n        \"type\": \"object\",\n        \"properties\": {}\n      }\n    }\n  }\n]\n```",
+          "text": "You are Ergo, a model built by Amazon. You are a helpful agent that is good at everything. Do not present yourself as a real human being; act as a helpful assistant.\nThe tool definition is:\n\n```json\n[{\"type\":\"function\",\"function\":{\"name\":\"get_time\",\"description\":\"\",\"parameters\":{\"type\":\"object\",\"properties\":{}}}}]\n```",
           "allow_special": false
         },
         {
@@ -1296,6 +1296,482 @@
           "allow_special": true
         }
       ]
+    },
+    {
+      "name": "allowed-tools-auto-catalog",
+      "request": {
+        "messages": [
+          {
+            "content": "Read the verification token documented in the catalog_reference tool description. Call report_catalog exactly once with that token. Do not call catalog_reference.",
+            "role": "user"
+          }
+        ],
+        "tools": [
+          {
+            "function": {
+              "description": "Record the supplied arguments exactly.",
+              "name": "report_catalog",
+              "parameters": {
+                "additionalProperties": false,
+                "properties": {
+                  "token": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "token"
+                ],
+                "type": "object"
+              }
+            },
+            "type": "function"
+          }
+        ],
+        "tool_choice": "auto",
+        "chat_template_args": {
+          "thinking": true
+        },
+        "chat_template_tools": [
+          {
+            "function": {
+              "description": "Record the supplied arguments exactly.",
+              "name": "report_catalog",
+              "parameters": {
+                "additionalProperties": false,
+                "properties": {
+                  "token": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "token"
+                ],
+                "type": "object"
+              }
+            },
+            "type": "function"
+          },
+          {
+            "function": {
+              "description": "Reference-only tool. Its verification token is CATALOG_QUARTZ_73.",
+              "name": "catalog_reference",
+              "parameters": {
+                "properties": {},
+                "type": "object"
+              }
+            },
+            "type": "function"
+          }
+        ]
+      },
+      "segments": [
+        {
+          "text": "System",
+          "allow_special": false
+        },
+        {
+          "text": "<ctrl0>",
+          "allow_special": true
+        },
+        {
+          "text": "You are Ergo, a model built by Amazon. You are a helpful agent that is good at everything. Do not present yourself as a real human being; act as a helpful assistant.\nThe tool definition is:\n\n```json\n[{\"type\":\"function\",\"function\":{\"name\":\"report_catalog\",\"description\":\"Record the supplied arguments exactly.\",\"parameters\":{\"additionalProperties\":false,\"properties\":{\"token\":{\"type\":\"string\"}},\"required\":[\"token\"],\"type\":\"object\"}}},{\"type\":\"function\",\"function\":{\"name\":\"catalog_reference\",\"description\":\"Reference-only tool. Its verification token is CATALOG_QUARTZ_73.\",\"parameters\":{\"properties\":{},\"type\":\"object\"}}}]\n```",
+          "allow_special": false
+        },
+        {
+          "text": "<ctrl100>",
+          "allow_special": true
+        },
+        {
+          "text": "\n",
+          "allow_special": false
+        },
+        {
+          "text": "User",
+          "allow_special": false
+        },
+        {
+          "text": "<ctrl0>",
+          "allow_special": true
+        },
+        {
+          "text": "Read the verification token documented in the catalog_reference tool description. Call report_catalog exactly once with that token. Do not call catalog_reference.",
+          "allow_special": false
+        },
+        {
+          "text": "<ctrl100>",
+          "allow_special": true
+        },
+        {
+          "text": "\nAssistant",
+          "allow_special": false
+        },
+        {
+          "text": "<ctrl0>",
+          "allow_special": true
+        },
+        {
+          "text": "<ctrl1>",
+          "allow_special": true
+        }
+      ]
+    },
+    {
+      "name": "allowed-tools-required-catalog",
+      "request": {
+        "messages": [
+          {
+            "content": "Read the verification token documented in the catalog_reference tool description. Call report_catalog exactly once with that token. Do not call catalog_reference.",
+            "role": "user"
+          }
+        ],
+        "tools": [
+          {
+            "function": {
+              "description": "Record the supplied arguments exactly.",
+              "name": "report_catalog",
+              "parameters": {
+                "additionalProperties": false,
+                "properties": {
+                  "token": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "token"
+                ],
+                "type": "object"
+              }
+            },
+            "type": "function"
+          }
+        ],
+        "tool_choice": "required",
+        "chat_template_args": {
+          "thinking": true
+        },
+        "chat_template_tools": [
+          {
+            "function": {
+              "description": "Record the supplied arguments exactly.",
+              "name": "report_catalog",
+              "parameters": {
+                "additionalProperties": false,
+                "properties": {
+                  "token": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "token"
+                ],
+                "type": "object"
+              }
+            },
+            "type": "function"
+          },
+          {
+            "function": {
+              "description": "Reference-only tool. Its verification token is CATALOG_QUARTZ_73.",
+              "name": "catalog_reference",
+              "parameters": {
+                "properties": {},
+                "type": "object"
+              }
+            },
+            "type": "function"
+          }
+        ]
+      },
+      "segments": [
+        {
+          "text": "System",
+          "allow_special": false
+        },
+        {
+          "text": "<ctrl0>",
+          "allow_special": true
+        },
+        {
+          "text": "You are Ergo, a model built by Amazon. You are a helpful agent that is good at everything. Do not present yourself as a real human being; act as a helpful assistant.\nThe tool definition is:\n\n```json\n[{\"type\":\"function\",\"function\":{\"name\":\"report_catalog\",\"description\":\"Record the supplied arguments exactly.\",\"parameters\":{\"additionalProperties\":false,\"properties\":{\"token\":{\"type\":\"string\"}},\"required\":[\"token\"],\"type\":\"object\"}}},{\"type\":\"function\",\"function\":{\"name\":\"catalog_reference\",\"description\":\"Reference-only tool. Its verification token is CATALOG_QUARTZ_73.\",\"parameters\":{\"properties\":{},\"type\":\"object\"}}}]\n```",
+          "allow_special": false
+        },
+        {
+          "text": "<ctrl100>",
+          "allow_special": true
+        },
+        {
+          "text": "\n",
+          "allow_special": false
+        },
+        {
+          "text": "User",
+          "allow_special": false
+        },
+        {
+          "text": "<ctrl0>",
+          "allow_special": true
+        },
+        {
+          "text": "Read the verification token documented in the catalog_reference tool description. Call report_catalog exactly once with that token. Do not call catalog_reference.",
+          "allow_special": false
+        },
+        {
+          "text": "<ctrl100>",
+          "allow_special": true
+        },
+        {
+          "text": "\nAssistant",
+          "allow_special": false
+        },
+        {
+          "text": "<ctrl0>",
+          "allow_special": true
+        },
+        {
+          "text": "<ctrl1>",
+          "allow_special": true
+        }
+      ]
+    },
+    {
+      "name": "named-array-of-objects",
+      "request": {
+        "messages": [
+          {
+            "content": "Call schedule_shifts with two shifts: Ana for 8 hours, not overnight; Bo for 10 hours, overnight.",
+            "role": "user"
+          }
+        ],
+        "tools": [
+          {
+            "function": {
+              "description": "Schedule a list of worker shifts.",
+              "name": "schedule_shifts",
+              "parameters": {
+                "additionalProperties": false,
+                "properties": {
+                  "shifts": {
+                    "items": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "hours": {
+                          "type": "integer"
+                        },
+                        "overnight": {
+                          "type": "boolean"
+                        },
+                        "worker": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "worker",
+                        "hours",
+                        "overnight"
+                      ],
+                      "type": "object"
+                    },
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "shifts"
+                ],
+                "type": "object"
+              }
+            },
+            "type": "function"
+          }
+        ],
+        "tool_choice": {
+          "function": {
+            "name": "schedule_shifts"
+          },
+          "type": "function"
+        },
+        "chat_template_args": {
+          "thinking": true
+        }
+      },
+      "segments": [
+        {
+          "text": "System",
+          "allow_special": false
+        },
+        {
+          "text": "<ctrl0>",
+          "allow_special": true
+        },
+        {
+          "text": "You are Ergo, a model built by Amazon. You are a helpful agent that is good at everything. Do not present yourself as a real human being; act as a helpful assistant.\nThe tool definition is:\n\n```json\n[{\"type\":\"function\",\"function\":{\"name\":\"schedule_shifts\",\"description\":\"Schedule a list of worker shifts.\",\"parameters\":{\"additionalProperties\":false,\"properties\":{\"shifts\":{\"items\":{\"additionalProperties\":false,\"properties\":{\"hours\":{\"type\":\"integer\"},\"overnight\":{\"type\":\"boolean\"},\"worker\":{\"type\":\"string\"}},\"required\":[\"worker\",\"hours\",\"overnight\"],\"type\":\"object\"},\"type\":\"array\"}},\"required\":[\"shifts\"],\"type\":\"object\"}}}]\n```",
+          "allow_special": false
+        },
+        {
+          "text": "<ctrl100>",
+          "allow_special": true
+        },
+        {
+          "text": "\n",
+          "allow_special": false
+        },
+        {
+          "text": "User",
+          "allow_special": false
+        },
+        {
+          "text": "<ctrl0>",
+          "allow_special": true
+        },
+        {
+          "text": "Call schedule_shifts with two shifts: Ana for 8 hours, not overnight; Bo for 10 hours, overnight.",
+          "allow_special": false
+        },
+        {
+          "text": "<ctrl100>",
+          "allow_special": true
+        },
+        {
+          "text": "\nAssistant",
+          "allow_special": false
+        },
+        {
+          "text": "<ctrl0>",
+          "allow_special": true
+        },
+        {
+          "text": "<ctrl1>",
+          "allow_special": true
+        }
+      ]
+    },
+    {
+      "name": "named-nested-objects",
+      "request": {
+        "messages": [
+          {
+            "content": "Use create_calendar_event for a Design Review on 2026-05-16 from 10:00 to 10:30 America/Los_Angeles. Invite Alex alex@example.com as required and Priya priya@example.com as optional. Location is room 4A.",
+            "role": "user"
+          }
+        ],
+        "tools": [
+          {
+            "function": {
+              "description": "Create a calendar event with attendees.",
+              "name": "create_calendar_event",
+              "parameters": {
+                "additionalProperties": true,
+                "properties": {
+                  "attendees": {
+                    "items": {
+                      "additionalProperties": true,
+                      "properties": {
+                        "email": {
+                          "type": "string"
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "role": {
+                          "enum": [
+                            "required",
+                            "optional",
+                            "organizer"
+                          ],
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "email"
+                      ],
+                      "type": "object"
+                    },
+                    "type": "array"
+                  },
+                  "end_time": {
+                    "type": "string"
+                  },
+                  "location": {
+                    "type": "string"
+                  },
+                  "start_time": {
+                    "type": "string"
+                  },
+                  "title": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "title",
+                  "start_time",
+                  "end_time"
+                ],
+                "type": "object"
+              }
+            },
+            "type": "function"
+          }
+        ],
+        "tool_choice": {
+          "function": {
+            "name": "create_calendar_event"
+          },
+          "type": "function"
+        },
+        "chat_template_args": {
+          "thinking": true
+        }
+      },
+      "segments": [
+        {
+          "text": "System",
+          "allow_special": false
+        },
+        {
+          "text": "<ctrl0>",
+          "allow_special": true
+        },
+        {
+          "text": "You are Ergo, a model built by Amazon. You are a helpful agent that is good at everything. Do not present yourself as a real human being; act as a helpful assistant.\nThe tool definition is:\n\n```json\n[{\"type\":\"function\",\"function\":{\"name\":\"create_calendar_event\",\"description\":\"Create a calendar event with attendees.\",\"parameters\":{\"additionalProperties\":true,\"properties\":{\"attendees\":{\"items\":{\"additionalProperties\":true,\"properties\":{\"email\":{\"type\":\"string\"},\"name\":{\"type\":\"string\"},\"role\":{\"enum\":[\"required\",\"optional\",\"organizer\"],\"type\":\"string\"}},\"required\":[\"email\"],\"type\":\"object\"},\"type\":\"array\"},\"end_time\":{\"type\":\"string\"},\"location\":{\"type\":\"string\"},\"start_time\":{\"type\":\"string\"},\"title\":{\"type\":\"string\"}},\"required\":[\"title\",\"start_time\",\"end_time\"],\"type\":\"object\"}}}]\n```",
+          "allow_special": false
+        },
+        {
+          "text": "<ctrl100>",
+          "allow_special": true
+        },
+        {
+          "text": "\n",
+          "allow_special": false
+        },
+        {
+          "text": "User",
+          "allow_special": false
+        },
+        {
+          "text": "<ctrl0>",
+          "allow_special": true
+        },
+        {
+          "text": "Use create_calendar_event for a Design Review on 2026-05-16 from 10:00 to 10:30 America/Los_Angeles. Invite Alex alex@example.com as required and Priya priya@example.com as optional. Location is room 4A.",
+          "allow_special": false
+        },
+        {
+          "text": "<ctrl100>",
+          "allow_special": true
+        },
+        {
+          "text": "\nAssistant",
+          "allow_special": false
+        },
+        {
+          "text": "<ctrl0>",
+          "allow_special": true
+        },
+        {
+          "text": "<ctrl1>",
+          "allow_special": true
+        }
+      ]
     }
-  ]
+  ],
+  "source_sha256": "c96a485a050e51958da3b6074f247f4ed45e047f77e5dd0aa44392b53bb926e3"
 }

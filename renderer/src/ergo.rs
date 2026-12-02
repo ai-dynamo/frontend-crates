@@ -120,7 +120,7 @@ impl ErgoFormatter {
                     text.push_str("\nThe tool definition is:\n\n```json\n");
                     text.push_str(&python_json(
                         &Value::Array(std::mem::take(&mut tools)),
-                        true,
+                        false,
                     )?);
                     text.push_str("\n```");
                 }
@@ -289,7 +289,10 @@ fn effective_tools(req: &dyn OAIChatLikeRequest) -> Result<Vec<Value>> {
         ));
     }
     let tools = req
-        .raw_tools()
+        // The prompt-visible catalog may include reference-only tools that
+        // allowed_tools removed from the callable subset in raw_tools/tools.
+        .template_tools()
+        .or_else(|| req.raw_tools())
         .or_else(|| req.tools())
         .map(crate::python::template_json)
         .transpose()?;
@@ -318,51 +321,31 @@ fn tool_definition(tool: &Value) -> Result<Value> {
         .get("name")
         .and_then(Value::as_str)
         .ok_or_else(|| invalid("Ergo tool definition requires a string name"))?;
-    let parameters = function.get("parameters").filter(|value| !is_falsey(value));
-    let empty = Map::new();
-    let parameters = match parameters {
-        None => &empty,
-        Some(Value::Object(parameters)) => parameters,
+    let mut parameters = match function.get("parameters") {
+        None | Some(Value::Null) => Map::new(),
+        Some(Value::Object(parameters)) => parameters.clone(),
         Some(_) => return Err(invalid("Ergo tool parameters must be an object")),
     };
-    let properties = match parameters
-        .get("properties")
-        .filter(|value| !is_falsey(value))
-    {
-        None => &empty,
-        Some(Value::Object(properties)) => properties,
-        Some(_) => return Err(invalid("Ergo tool properties must be an object")),
-    };
-    let mut definition_properties = Map::new();
-    for (name, property) in properties {
-        if !property.is_object() {
-            return Err(invalid("Ergo tool property descriptions must be objects"));
-        }
-        definition_properties.insert(
-            name.clone(),
-            object([
-                ("type", property.get("type").cloned().unwrap_or(Value::Null)),
-                (
-                    "description",
-                    property.get("description").cloned().unwrap_or(Value::Null),
-                ),
-            ]),
-        );
+    // Native canonical_tool_definition keeps every schema field in client key
+    // order. Rebuilding properties loses nested items, enums and constraints.
+    if !parameters.contains_key("type") {
+        parameters = std::iter::once(("type".into(), "object".into()))
+            .chain(parameters)
+            .collect();
     }
-    let mut definition_parameters = Map::new();
-    definition_parameters.insert(
-        "type".into(),
-        parameters.get("type").cloned().unwrap_or("object".into()),
-    );
-    definition_parameters.insert("properties".into(), Value::Object(definition_properties));
-    if let Some(required) = parameters.get("required").filter(|value| !is_falsey(value)) {
-        definition_parameters.insert("required".into(), required.clone());
+    if !parameters.contains_key("properties") {
+        let mut with_properties = Map::new();
+        for (key, value) in parameters {
+            let after_type = key == "type";
+            with_properties.insert(key, value);
+            if after_type {
+                with_properties.insert("properties".into(), Value::Object(Map::new()));
+            }
+        }
+        parameters = with_properties;
     }
     Ok(object([
-        (
-            "type",
-            tool.get("type").cloned().unwrap_or("function".into()),
-        ),
+        ("type", "function".into()),
         (
             "function",
             object([
@@ -375,7 +358,7 @@ fn tool_definition(tool: &Value) -> Result<Value> {
                         .cloned()
                         .unwrap_or("".into()),
                 ),
-                ("parameters", Value::Object(definition_parameters)),
+                ("parameters", Value::Object(parameters)),
             ]),
         ),
     ]))
@@ -501,6 +484,11 @@ mod tests {
         fn raw_tools(&self) -> Option<TemplateValue> {
             self.data.get("tools").map(TemplateValue::from_serialize)
         }
+        fn template_tools(&self) -> Option<TemplateValue> {
+            self.data
+                .get("chat_template_tools")
+                .map(TemplateValue::from_serialize)
+        }
         fn tool_choice(&self) -> Option<TemplateValue> {
             self.data
                 .get("tool_choice")
@@ -533,12 +521,12 @@ mod tests {
 
     #[test]
     fn ergo_prompts_match_native_encoder_call_boundaries() {
-        // Native encoding_ergo.py bd598c4, with a tokenizer recording encode
+        // Native encoding_ergo.py f27c133, with a tokenizer recording encode
         // units rather than model IDs. The fixture generator did not use Rust.
         let fixture: Value =
             serde_json::from_str(include_str!("../tests/data/ergo_native_prompts.json")).unwrap();
         let cases = fixture["cases"].as_array().unwrap();
-        assert_eq!(cases.len(), 14);
+        assert_eq!(cases.len(), 18);
         for case in cases {
             let output = prompt(case["request"].clone());
             let segments = output.segments().unwrap();
@@ -552,6 +540,74 @@ mod tests {
                 .collect();
             assert_eq!(Value::Array(actual), case["segments"], "{}", case["name"]);
             assert_eq!(output.pending_segments(), 0, "Ergo counts its whole input");
+        }
+    }
+
+    #[test]
+    fn ergo_prompt_catalog_retains_none_and_named_tool_choices() {
+        let fixture: Value =
+            serde_json::from_str(include_str!("../tests/data/ergo_native_prompts.json")).unwrap();
+        let mut data = fixture["cases"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|case| case["name"] == "allowed-tools-auto-catalog")
+            .unwrap()["request"]
+            .clone();
+        // The callable tools remain a subset even when the prompt has a catalog.
+        let callable = data["tools"].clone();
+        data["tool_choice"] = json!("none");
+        assert!(
+            !prompt(data.clone())
+                .as_str()
+                .contains("The tool definition is:")
+        );
+        data["tool_choice"] = json!({"type":"function","function":{"name":"report_catalog"}});
+        let rendered = prompt(data.clone());
+        let block = rendered
+            .as_str()
+            .split_once("```json\n")
+            .unwrap()
+            .1
+            .split_once("\n```")
+            .unwrap()
+            .0;
+        let tools: Value = serde_json::from_str(block).unwrap();
+        assert_eq!(tools, callable);
+        assert!(!rendered.as_str().contains("CATALOG_QUARTZ_73"));
+        assert_eq!(data["tools"], callable);
+    }
+
+    #[test]
+    fn ergo_tool_schema_root_defaults_preserve_native_order_and_fields() {
+        for (parameters, expected) in [
+            (Value::Null, r#"{"type":"object","properties":{}}"#),
+            (
+                serde_json::from_str(r#"{"title":"Example","required":[],"type":"object"}"#)
+                    .unwrap(),
+                r#"{"title":"Example","required":[],"type":"object","properties":{}}"#,
+            ),
+            (
+                serde_json::from_str(
+                    r#"{"properties":{"anything":true},"additionalProperties":false}"#,
+                )
+                .unwrap(),
+                r#"{"type":"object","properties":{"anything":true},"additionalProperties":false}"#,
+            ),
+        ] {
+            let definition = tool_definition(&json!({"type":"function","function":{
+                "name":"f", "parameters":parameters,
+            }}))
+            .unwrap();
+            assert_eq!(
+                python_json(&definition["function"]["parameters"], false).unwrap(),
+                expected
+            );
+        }
+        for parameters in [json!(false), json!([]), json!("object"), json!(42)] {
+            assert!(
+                tool_definition(&json!({"function":{"name":"f","parameters":parameters}})).is_err()
+            );
         }
     }
 
