@@ -5,6 +5,16 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [10.7.2](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-renderer-v10.7.1...dynamo-renderer-v10.7.2) - 2026-12-03
+
+### Bug fixes
+
+- *(renderer)* Align tool media with rendered order for Kimi K3 and GLM-5.3-Flash (DIS-3490) ([#283](https://github.com/ai-dynamo/frontend-crates/pull/283))
+
+### Chore
+
+- Release dynamo-parsers v11.0.17, dynamo-parsers-v2 v0.10.14
+
 ## [10.7.1](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-renderer-v10.7.0...dynamo-renderer-v10.7.1) - 2026-11-30
 
 ### Bug fixes
