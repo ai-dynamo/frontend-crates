@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+## [0.2.31](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-multimodal-v0.2.30...dynamo-multimodal-v0.2.31) - 2026-12-03
+
+### Bug fixes
+
+- *(multimodal)* Decode WebP with libwebp to match Pillow ([#692](https://github.com/ai-dynamo/frontend-crates/pull/692))
+
 ## [0.2.30](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-multimodal-v0.2.29...dynamo-multimodal-v0.2.30) - 2026-12-02
 
 ### Features
