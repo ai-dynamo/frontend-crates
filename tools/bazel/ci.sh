@@ -7,9 +7,8 @@
 #
 #   tools/bazel/ci.sh install  install Bazelisk for a release workflow
 #   tools/bazel/ci.sh plan   install Bazelisk; emit cache key, restore prefix, and paths
-#   tools/bazel/ci.sh scope  select CI tasks for main and pull-request mirror pushes
-#   tools/bazel/ci.sh prune-pr-cache <pr-number> [latest|all] maintain one entry for a PR
-#   tools/bazel/ci.sh prune-main-cache maintain three entries for the default branch
+#   tools/bazel/ci.sh scope  select CI scopes for pull-request mirror pushes
+#   tools/bazel/ci.sh affected [base] print test targets affected by local changes
 #   tools/bazel/ci.sh test   run every Bazel test and summarize action reuse
 set -euo pipefail
 
@@ -103,6 +102,70 @@ previous_results() {
     printf 'rust=false\nconformance=false\nstructural_tag_compat=false\n' >> "$GITHUB_OUTPUT"
 }
 
+affected() {
+    local base=${1:-origin/main} changed source_files path label source_path
+    local all_tests=false label_set test_targets query
+    local -a changed_paths=() source_labels=()
+    local -A source_label_by_path=()
+
+    git rev-parse --verify "$base^{commit}" >/dev/null
+    changed=$( { git diff --name-only --no-renames "$base" --; git ls-files --others --exclude-standard; } | LC_ALL=C sort -u)
+    if [[ -z "$changed" ]]; then
+        echo "No changed files relative to $base."
+        return 0
+    fi
+
+    mapfile -t changed_paths <<< "$changed"
+    source_files=$(bazel --nohome_rc --nosystem_rc query --output=label \
+        'kind("source file", deps(kind(".*_test rule", //...)))')
+    while IFS= read -r label; do
+        if [[ "$label" == //:* ]]; then
+            source_path=${label#//:}
+        elif [[ "$label" == //*:* ]]; then
+            source_path=${label#//}
+            source_path=${source_path/:/\/}
+        else
+            continue
+        fi
+        source_label_by_path["$source_path"]=$label
+    done <<< "$source_files"
+
+    for path in "${changed_paths[@]}"; do
+        # Build, workspace, and Cargo lock inputs can change target graphs or
+        # repository contents without appearing as ordinary test source files.
+        if [[ "$path" == BUILD.bazel || "$path" == */BUILD.bazel || "$path" == *.bzl ||
+              "$path" == .bazelrc || "$path" == .bazelversion || "$path" == MODULE.bazel* ||
+              "$path" == Cargo.toml || "$path" == */Cargo.toml || "$path" == Cargo.lock ]]; then
+            all_tests=true
+            break
+        fi
+        if [[ ! -e "$path" || ! "$path" =~ ^[A-Za-z0-9._/-]+$ ]]; then
+            all_tests=true
+            break
+        fi
+        label=${source_label_by_path[$path]:-}
+        if [[ -n "$label" ]]; then
+            source_labels+=("$label")
+        fi
+    done
+
+    if [[ "$all_tests" == true ]]; then
+        bazel --nohome_rc --nosystem_rc query --output=label 'kind(".*_test rule", //...)'
+    elif ((${#source_labels[@]} == 0)); then
+        echo "No Bazel test targets depend on the changed files."
+    else
+        label_set=$(printf '%s ' "${source_labels[@]}")
+        label_set=${label_set% }
+        query="kind(\".*_test rule\", rdeps(//..., set($label_set)))"
+        test_targets=$(bazel --nohome_rc --nosystem_rc query --output=label "$query")
+        if [[ -n "$test_targets" ]]; then
+            printf '%s\n' "$test_targets"
+        else
+            echo "No Bazel test targets depend on the changed files."
+        fi
+    fi
+}
+
 run_tests() {
     local log="$RUNNER_TEMP/bazel.log" status=0 cache_cutoff=""
     local test_result_cache_args=()
@@ -131,9 +194,19 @@ run_tests() {
     {
         echo "### Bazel action reuse"
         echo '```'
-        grep -E '^INFO: ([0-9,]+ processes|Elapsed time|Build completed)|Executed [0-9]+ out of' "$log" || true
+        grep -E '^INFO: ([0-9,]+ processes|Elapsed time|Build completed)|Executed [0-9,]+ out of' "$log" || true
         echo '```'
     } >> "$GITHUB_STEP_SUMMARY"
+    local test_counts
+    test_counts=$(grep -Eo 'Executed [0-9,]+ out of [0-9,]+ tests?' "$log" | tail -n 1 || true)
+    if [[ "$test_counts" =~ ^Executed[[:space:]]+([0-9,]+)[[:space:]]+out[[:space:]]+of[[:space:]]+([0-9,]+)[[:space:]]+tests?$ ]]; then
+        local ran=${BASH_REMATCH[1]} total=${BASH_REMATCH[2]}
+        local ran_value=$((10#${ran//,/})) total_value=$((10#${total//,/}))
+        printf 'Ran %s of %s test targets; the remaining %s were unaffected and reused cached results.\n' \
+            "$ran" "$total" "$((total_value - ran_value))" >> "$GITHUB_STEP_SUMMARY"
+    else
+        echo "Bazel did not report completed test target counts." >> "$GITHUB_STEP_SUMMARY"
+    fi
     return "$status"
 }
 
@@ -173,6 +246,7 @@ case "${1:-}" in
     prune-pr-cache) prune_pr_cache "${2:?PR number required}" "${3:-latest}" ;;
     prune-main-cache) prune_main_cache ;;
     scope) scope ;;
+    affected) affected "${2:-origin/main}" ;;
     test) run_tests ;;
-    *) echo "usage: $0 install|plan|previous-results|prune-pr-cache <pr-number> [latest|all]|prune-main-cache|scope|test" >&2; exit 2 ;;
+    *) echo "usage: $0 install|plan|scope|affected [base]|test" >&2; exit 2 ;;
 esac

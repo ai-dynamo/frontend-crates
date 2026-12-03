@@ -793,7 +793,7 @@ def test_bazel_scheduled_and_dispatched_tests_ignore_test_result_cache(tmp_path)
         "#!/usr/bin/env bash\n"
         "printf '%s\\n' \"$@\" > \"$BAZEL_ARGS\"\n"
         "printf 'INFO: 1 processes\\nINFO: Elapsed time: 1.0s, Critical Path: 0.1s\\n'\n"
-        "printf 'Build completed successfully\\nExecuted 1 out of 1 test: 1 test passes.\\n'\n"
+        "printf 'Build completed successfully\\nExecuted 2 out of 5 tests: 2 tests pass.\\n'\n"
     )
     bazel.chmod(0o755)
     runner_temp = tmp_path / "runner"
@@ -812,6 +812,42 @@ def test_bazel_scheduled_and_dispatched_tests_ignore_test_result_cache(tmp_path)
                                 env=environment, capture_output=True, text=True)
         assert result.returncode == 0, result.stdout + result.stderr
         assert ("--nocache_test_results" in arguments.read_text().splitlines()) is expected
+        assert "Ran 2 of 5 test targets; the remaining 3 were unaffected and reused cached results." in (
+            tmp_path / f"{event}-summary").read_text()
+
+
+def test_bazel_affected_reports_reverse_dependencies_for_local_changes(tmp_path):
+    root = Path(__file__).resolve().parents[3]
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    subprocess.run(["git", "init", "--initial-branch=main"], cwd=repo, check=True, capture_output=True)
+    subprocess.run(["git", "config", "user.email", "ci@example.com"], cwd=repo, check=True)
+    subprocess.run(["git", "config", "user.name", "CI"], cwd=repo, check=True)
+    source = repo / "src.rs"
+    source.write_text("before\n")
+    subprocess.run(["git", "add", "src.rs"], cwd=repo, check=True)
+    subprocess.run(["git", "commit", "-m", "base"], cwd=repo, check=True, capture_output=True)
+    subprocess.run(["git", "update-ref", "refs/remotes/origin/main", "HEAD"], cwd=repo, check=True)
+    source.write_text("after\n")
+
+    commands = tmp_path / "commands"
+    commands.mkdir()
+    bazel = commands / "bazel"
+    bazel.write_text(
+        "#!/usr/bin/env bash\n"
+        "query=\"${@: -1}\"\n"
+        "case \"$query\" in\n"
+        "  *'source file'*) printf '//:src.rs\\n' ;;\n"
+        "  *rdeps*) printf '//:src_test\\n' ;;\n"
+        "  *) exit 3 ;;\n"
+        "esac\n"
+    )
+    bazel.chmod(0o755)
+    result = subprocess.run(["bash", str(root / "tools/bazel/ci.sh"), "affected"], cwd=repo,
+                            env={**os.environ, "PATH": f"{commands}{os.pathsep}{os.defpath}"},
+                            capture_output=True, text=True)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert result.stdout.splitlines() == ["//:src_test"]
 
 
 @pytest.mark.parametrize("arguments", [[], ["--baseline", "."], ["--shard-matrix", "--selections", "."]])
