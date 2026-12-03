@@ -524,6 +524,36 @@ def test_bazel_scope_preserves_multimodal_pruning_and_outputs_rust(tmp_path, pat
     assert output.read_text().splitlines() == [f"conformance={conformance}", "rust=true"]
 
 
+def test_bazel_scheduled_and_dispatched_tests_ignore_test_result_cache(tmp_path):
+    root = Path(__file__).resolve().parents[3]
+    commands = tmp_path / "commands"
+    commands.mkdir()
+    bazel = commands / "bazel"
+    bazel.write_text(
+        "#!/usr/bin/env bash\n"
+        "printf '%s\\n' \"$@\" > \"$BAZEL_ARGS\"\n"
+        "printf 'INFO: 1 processes\\nINFO: Elapsed time: 1.0s, Critical Path: 0.1s\\n'\n"
+        "printf 'Build completed successfully\\nExecuted 1 out of 1 test: 1 test passes.\\n'\n"
+    )
+    bazel.chmod(0o755)
+    runner_temp = tmp_path / "runner"
+    runner_temp.mkdir()
+    for event, expected in (("schedule", True), ("workflow_dispatch", True), ("push", False)):
+        arguments = tmp_path / f"{event}-arguments"
+        environment = {
+            **os.environ,
+            "PATH": f"{commands}{os.pathsep}{os.defpath}",
+            "GITHUB_EVENT_NAME": event,
+            "RUNNER_TEMP": str(runner_temp),
+            "GITHUB_STEP_SUMMARY": str(tmp_path / f"{event}-summary"),
+            "BAZEL_ARGS": str(arguments),
+        }
+        result = subprocess.run(["bash", str(root / "ci/bazel/ci.sh"), "test"], cwd=root,
+                                env=environment, capture_output=True, text=True)
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert ("--nocache_test_results" in arguments.read_text().splitlines()) is expected
+
+
 @pytest.mark.parametrize("arguments", [[], ["--baseline", "."], ["--shard-matrix", "--selections", "."]])
 def test_ci_accounting_cli_rejects_incomplete_or_mixed_modes(arguments):
     result = subprocess.run([sys.executable, verify_ci_selection.__file__, *arguments],

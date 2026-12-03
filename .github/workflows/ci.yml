@@ -8,6 +8,8 @@ on:
     branches:
       - main
       - "pull-request/[0-9]+"
+  schedule:
+    - cron: "17 6 * * *"
   workflow_dispatch:
 
 permissions:
@@ -141,7 +143,7 @@ jobs:
 
       - name: Rust checks
         id: rust
-        run: ci/rust.sh
+        run: ci/rust.sh ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 'full' || '' }}
 
       - name: Retain executed capture comparisons
         if: ${{ !cancelled() && steps.rust.outputs.capture_report_directory != '' }}

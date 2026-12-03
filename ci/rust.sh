@@ -2,11 +2,12 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 set -euo pipefail
-if [[ "${1:-}" == --help ]]; then
-  echo 'usage: ci/rust.sh'
+mode="${1:-}"
+if [[ "$mode" == --help ]]; then
+  echo 'usage: ci/rust.sh [full]'
   exit 0
 fi
-[[ $# == 0 ]] || exit 2
+[[ $# -le 1 && ( -z "$mode" || "$mode" == full ) ]] || exit 2
 cd "$(dirname "$0")/.."
 
 runtime=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/rust-ci.XXXXXX")
@@ -43,6 +44,19 @@ trap finish EXIT
 if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
   printf '\nRust CI\n\n| Task | Duration | Exit code |\n|---|---:|---:|\n' >> "$GITHUB_STEP_SUMMARY"
 fi
+
+if [[ "$mode" == full ]]; then
+  export CONFORMANCE_GOLDEN_ROOT="$runtime/unified-golden"
+  run 'Authored oracle preparation' python3 conformance/utils/src/gen_unified_golden.py --output "$CONFORMANCE_GOLDEN_ROOT"
+  tests_started=true
+  if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
+    printf 'capture_report_directory=%s\n' "$CONFORMANCE_CAPTURE_REPORT_DIR" >> "$GITHUB_OUTPUT"
+  fi
+  # Keep the old Cargo feature set available for scheduled qualification if the PR lane moves to Bazel.
+  run 'Full workspace tests' cargo nextest run --workspace --all-targets --locked
+  exit 0
+fi
+
 run 'Unused dependencies' cargo machete
 run 'Dependency policy' cargo deny --all-features check bans licenses
 run 'Formatting' cargo fmt --all -- --check
