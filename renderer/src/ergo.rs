@@ -288,18 +288,28 @@ fn effective_tools(req: &dyn OAIChatLikeRequest) -> Result<Vec<Value>> {
             "Ergo tool_choice must be auto, required, none or a named function",
         ));
     }
-    let tools = req
-        // The prompt-visible catalog may include reference-only tools that
-        // allowed_tools removed from the callable subset in raw_tools/tools.
+    // The prompt-visible catalog may include reference-only tools that
+    // allowed_tools removed from the callable subset in raw_tools/tools. Ergo
+    // does not opt into native tools, so a tool list with namespaces yields to the
+    // flattened view, whose names match the callable (possibly aliased) tools.
+    // Without one, namespace members are flattened under their own names.
+    let template_tools = req
         .template_tools()
-        .or_else(|| req.raw_tools())
-        .or_else(|| req.tools())
         .map(crate::python::template_json)
         .transpose()?;
+    let flattened = match &template_tools {
+        Some(template_tools) if !has_namespaces(template_tools) => None,
+        _ => req
+            .raw_tools()
+            .or_else(|| req.tools())
+            .map(crate::python::template_json)
+            .transpose()?,
+    };
+    let tools = flattened.or(template_tools);
     let tools = optional_array(tools.as_ref(), "tools")?.unwrap_or_default();
     let mut definitions = Vec::new();
-    for tool in tools {
-        let definition = tool_definition(tool)?;
+    for tool in tools.iter().flat_map(flatten_namespace) {
+        let definition = tool_definition(&tool)?;
         if named.is_none_or(|name| definition["function"]["name"].as_str() == Some(name)) {
             definitions.push(definition);
         }
@@ -310,6 +320,28 @@ fn effective_tools(req: &dyn OAIChatLikeRequest) -> Result<Vec<Value>> {
         ));
     }
     Ok(definitions)
+}
+
+fn has_namespaces(tools: &Value) -> bool {
+    tools.as_array().is_some_and(|tools| {
+        tools
+            .iter()
+            .any(|tool| tool.get("type").and_then(Value::as_str) == Some("namespace"))
+    })
+}
+
+/// Flatten a native namespace entry (`response_tools::native_tools_for_chat_template`)
+/// into member function tools. Members already inherit the namespace description.
+fn flatten_namespace(tool: &Value) -> Vec<Value> {
+    if tool.get("type").and_then(Value::as_str) != Some("namespace") {
+        return vec![tool.clone()];
+    }
+    tool.get("tools")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .map(|member| object([("type", "function".into()), ("function", member.clone())]))
+        .collect()
 }
 
 fn tool_definition(tool: &Value) -> Result<Value> {
@@ -843,6 +875,70 @@ mod tests {
                 .unwrap_err();
             assert!(error.downcast_ref::<PromptRenderError>().is_some());
         }
+    }
+
+    fn tool_block(rendered: &RenderedPrompt) -> Value {
+        let block = rendered
+            .as_str()
+            .split_once("```json\n")
+            .unwrap()
+            .1
+            .split_once("\n```")
+            .unwrap()
+            .0;
+        serde_json::from_str(block).unwrap()
+    }
+
+    fn namespace_template_tools() -> Value {
+        let tools: Vec<dynamo_protocols::types::responses::RequestTool> =
+            serde_json::from_value(json!([
+                {"type":"function","name":"lookup","parameters":{"type":"object","properties":{}}},
+                {"type":"namespace","name":"fs","description":"Files","tools":[
+                    {"type":"function","name":"read","parameters":{
+                        "type":"object","properties":{"path":{"type":"string"}}}},
+                    {"type":"function","name":"write","description":"Write a file","defer_loading":true}
+                ]}
+            ]))
+            .unwrap();
+        serde_json::to_value(crate::response_tools::native_tools_for_chat_template(
+            &tools,
+        ))
+        .unwrap()
+    }
+
+    #[test]
+    fn ergo_responses_namespace_tools_render_as_flattened_functions() {
+        let template_tools = namespace_template_tools();
+        assert_eq!(template_tools[1]["type"], "namespace");
+        let expected = json!([
+            {"type":"function","function":{"name":"lookup","description":"",
+                "parameters":{"type":"object","properties":{}}}},
+            {"type":"function","function":{"name":"read","description":"Files",
+                "parameters":{"type":"object","properties":{"path":{"type":"string"}}}}},
+            {"type":"function","function":{"name":"write","description":"Write a file",
+                "parameters":{"type":"object","properties":{}}}}
+        ]);
+        let messages = json!([{"role":"user","content":"go"}]);
+
+        // Without a flattened view the native tool list is flattened in place.
+        let rendered = prompt(json!({"messages":messages, "chat_template_tools":template_tools}));
+        assert_eq!(tool_block(&rendered), expected);
+        let named = prompt(
+            json!({"messages":messages, "chat_template_tools":template_tools,
+            "tool_choice":{"type":"function","function":{"name":"read"}}}),
+        );
+        assert_eq!(tool_block(&named), json!([expected[1]]));
+
+        // The adapter's flattened tools win, so aliased names match the callable tools.
+        let flattened = json!([
+            {"type":"function","function":{"name":"fs__read","description":"Files",
+                "parameters":{"type":"object","properties":{"path":{"type":"string"}}}}}
+        ]);
+        let rendered = prompt(
+            json!({"messages":messages, "chat_template_tools":template_tools,
+            "tools":flattened, "tool_choice":{"type":"function","function":{"name":"fs__read"}}}),
+        );
+        assert_eq!(tool_block(&rendered), flattened);
     }
 
     #[test]
