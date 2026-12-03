@@ -62,6 +62,32 @@ python3 conformance/utils/src/normalize_current.py --root .
 python3 conformance/utils/src/normalize_current.py --root . --check
 ```
 
+### Model-bound token input
+
+Ergo uses the same family files, request hashes, captures and report as the text
+families. Its requests declare `init.model_context` with `kind: ergo`,
+`input_mode: admitted_pieces`, the seven named framing/EOS token IDs in `protocol`,
+and an explicit `parse_tool_calls` boolean. Every data chunk carries aligned,
+nonempty `token_ids` and `admitted_pieces` arrays. Each admitted piece is a string
+or null; `delta_text` is the concatenation of non-null pieces. A CONTROL ID may
+carry bytes released before its boundary. The optional explicit finish row has
+only `delta_text: ‹finish›`; an ordinary token spelling that text remains input.
+
+These fixtures exercise the production parser's post-decoder interface. Framing
+IDs are explicit protocol identities; ordinary IDs are synthetic opaque values.
+For example, the stop-prefix case supplies already-admitted `b` beside retained
+ID 35791; it verifies that the parser cannot reconstruct `boxes`, and does not
+claim to execute a stop matcher. Tokenizer and frontend stop matching have their
+own unit/integration tests. Printable `<ctrlN>` text is never converted to a
+CONTROL token by the conformance runner.
+
+Context, exact token IDs, null versus empty pieces, and chunk boundaries are part
+of the request identity and capture binding. The existing viewer displays them
+beside admitted text and uses the same assembled reasoning/text/tool-call output
+contract. Existing text requests retain their defaults and identities. Shared
+Ergo scenarios use the existing numeric groups; admitted-protocol cases appear
+in the named Ergo section. Peer results remain unavailable until measured.
+
 ### Historical back-captures
 
 Routine parser changes do not require rerunning every historical version. Release reconciliation keeps only the newest stable v1 release from 11.0.0 onward, archives the newest captured stable v1 release for each represented major from 3.x through 10.x, and retains every captured v2 release. Retained v1 requests, observations, and producer receipts remain in their archives; superseded 11.x selections are retired. Capture the current candidate; use a relevant baseline when needed to demonstrate a before/after change. State which versions actually ran and leave uncaptured results explicitly unmeasured. Preserve existing historical inputs, observations, and provenance; never label current output as an older parser result.

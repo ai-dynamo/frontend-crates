@@ -52,6 +52,7 @@ pub mod beam;
 mod blank_tool_turn;
 pub mod deepseek_v4;
 pub mod deepseek_v41;
+pub mod ergo;
 pub mod gemma4;
 pub mod glm47;
 mod guided_cursor;
@@ -6569,6 +6570,15 @@ fn parse_required_guided_elements(payload: &str) -> Option<Vec<GuidedElement>> {
 /// belongs in the parser the factory returns (`I4`).
 pub type UnifiedParserFactory = fn(&[Tool]) -> Result<Box<dyn UnifiedParser>>;
 
+/// Built-in token-native families that require a model-bound decoder and
+/// validated control IDs rather than the context-free tool-only factory.
+pub const TOKEN_NATIVE_UNIFIED_FAMILIES: &[&str] = &["ergo"];
+
+/// Whether a family must be constructed with its model's token protocol.
+pub fn is_token_native_unified_family(family: &str) -> bool {
+    TOKEN_NATIVE_UNIFIED_FAMILIES.contains(&family)
+}
+
 /// Vendor-supplied families, consulted BEFORE the built-in table.
 ///
 /// Checking this first is what makes "implement your own version of a family we
@@ -6702,6 +6712,7 @@ macro_rules! unified_registry {
         /// shadow one routing name and not its sibling.
         pub fn canonical_unified_family(family: &str) -> Option<&'static str> {
             match family {
+                "ergo" => Some("ergo"),
                 $($family $(| $alias)* => Some($family),)+
                 _ => None,
             }
@@ -6743,6 +6754,10 @@ macro_rules! unified_registry {
             }
 
             let parser = match family {
+                "ergo" => anyhow::bail!(
+                    "Ergo requires validated model CONTROL ids and token-native input; \
+                     construct unified::ergo::ErgoParser with its model protocol"
+                ),
                 $($family $(| $alias)* => $ctor(tools),)+
                 other => anyhow::bail!(
                     "no unified parser for family '{other}'. Built-in: {:?}. \

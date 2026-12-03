@@ -117,6 +117,12 @@ pub fn native_formatter_for(
     model_type_lower: &Option<String>,
     display_name_lower: &str,
 ) -> Option<PromptFormatter> {
+    // Ergo has no HF chat template and needs native CONTROL-token framing.
+    // Select by the checkpoint's model_type so served-name aliases cannot
+    // change which prompt protocol is used.
+    if model_type_lower.as_deref() == Some("ergo") {
+        return Some(PromptFormatter::OAI(Arc::new(super::ergo::ErgoFormatter)));
+    }
     if model_type_lower.as_deref() == Some("inkling_mm_model") {
         tracing::info!(
             model_type = ?model_type_lower,

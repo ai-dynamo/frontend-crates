@@ -177,8 +177,10 @@ export function validateCaseColumns(tab, authored, sharedTools = [], rowFamilies
       const oracle = oracles[0].block?.events;
       const init = {starting_state:'None',tool_output_mode:'Native',named_tool:null,...Object.fromEntries(mappingEntries(input.request.init))};
       const chunks = (cell.tooltip?.input?.chunks || []).map(chunk => getField(chunk, 'delta_text', ''));
+      const tokenMetadata = chunk => Object.fromEntries(mappingEntries(chunk).filter(([key]) => ['token_ids', 'admitted_pieces'].includes(key)));
       if (!sameValue(cell.tooltip?.init, init) || cell.tooltip?.finish_reason !== (input.request.finish_reason || 'stop')
-          || !sameValue(chunks, input.request.chunks.map(chunk => getField(chunk, 'delta_text', '')))) {
+          || !sameValue(chunks, input.request.chunks.map(chunk => getField(chunk, 'delta_text', '')))
+          || !sameValue((cell.tooltip?.input?.chunks || []).map(tokenMetadata), input.request.chunks.map(tokenMetadata))) {
         throw new Error(`${row.family}/${scenario}: column must retain its one authored request configuration`);
       }
       if (cell.tooltip?.input?.text !== input.request.input || !sameValue(oracle, input.golden)) {

@@ -1,13 +1,16 @@
 # dynamo-tokenizers
 
 Efficient, versatile tokenization for LLM inference. Wraps Hugging Face,
-TikToken, fastokens, and Baseten Tokenizer backends behind a small
+SentencePiece, TikToken, fastokens, and Baseten Tokenizer backends behind a small
 encode/decode/sequence API designed for streaming detokenization.
 
 ## Features
 
 - **Multiple backends.** Hugging Face `tokenizers`, OpenAI `tiktoken`,
   `fastokens`, and `basetenkenizer` behind one trait.
+- **Ergo SentencePiece.** `ErgoTokenizer` uses the official SentencePiece C++
+  runtime for exact `.model` encoding and byte fallback. Building this backend
+  requires a C++ compiler and CMake; the library is linked statically.
 - **Streaming-friendly.** `Sequence` tracks incremental token-id appends and emits text deltas without re-decoding the full prefix.
 - **Prefix caching.** `CachedTokenizer` records prefix tokenizations at special-token boundaries; repeated prompts that share a system prefix re-encode only the trailing suffix, turning O(N) work into O(suffix_len).
 - **Hash verification.** Detect tokenizer drift across model versions.
@@ -41,6 +44,14 @@ let encoding = tokenizer.encode_segments(&segments)?;
 
 Segmented encoding preserves legacy tiktoken chunk boundaries for long-input
 token-ID parity, as required by Kimi K3.
+
+`ErgoTokenizer::from_file("/path/to/tokenizer.model")` loads a native Ergo
+SentencePiece artifact directly. The generic file factory selects it only when
+the checkpoint declares `model_type: "ergo"` or
+`tokenizer_class: "ErgoTokenizer"`. Its trusted segments must each contain one
+CONTROL spelling, such as `EncodeSegment::control("<ctrl3>")`; ordinary segments
+cannot insert those IDs. BOS is added only when explicitly requested. Prefix
+caching is currently disabled for this backend.
 
 ## Quick start
 

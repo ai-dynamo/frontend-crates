@@ -35,13 +35,13 @@ pub use tool_calling::{CalledFunctionStream, ToolCallResponseChunk, ToolCallType
 pub use unified::{ArgumentFraming, MalformedToolCall, MalformedToolCallPolicy, ToolCallPolicy};
 pub use unified::{
     CommittedCall, GuidedJsonCursor, InvalidGuidedPayload, InvalidGuidedPayloadKind,
-    InvalidGuidedPayloadPolicy, REGISTERED_UNIFIED_FAMILIES, UnifiedEvent, UnifiedParser,
-    UnifiedParserContinuation, UnifiedParserEvent, UnifiedParserExt, UnifiedParserFactory,
-    UnifiedParserInit, UnifiedParserInputCapabilities, UnifiedParserOutput,
+    InvalidGuidedPayloadPolicy, REGISTERED_UNIFIED_FAMILIES, TOKEN_NATIVE_UNIFIED_FAMILIES,
+    UnifiedEvent, UnifiedParser, UnifiedParserContinuation, UnifiedParserEvent, UnifiedParserExt,
+    UnifiedParserFactory, UnifiedParserInit, UnifiedParserInputCapabilities, UnifiedParserOutput,
     UnifiedParserStartingState, UnifiedToolOutputMode, assemble, assemble_with_tool_indices,
     builtin_unified_families, canonical_unified_family, create_unified_parser_for_family,
-    register_unified_parser, tool_arguments_raw, unregister_unified_parser,
-    vendor_unified_families,
+    is_token_native_unified_family, register_unified_parser, tool_arguments_raw,
+    unregister_unified_parser, vendor_unified_families,
 };
 
 #[cfg(test)]

@@ -226,7 +226,7 @@ def _validate_case_metadata(
         raise ValueError(f"{where}.policy must be a list of strings")
 
 
-def _validate_stimulus(stimulus: Any, case: dict, where: str) -> None:
+def _validate_stimulus(stimulus: Any, case: dict, where: str, *, family: str | None = None) -> None:
     stimulus = _mapping(stimulus, where)
     states = stimulus.keys() & STIMULUS_STATES
     allowed = states | {"semantic_sha256"}
@@ -241,7 +241,7 @@ def _validate_stimulus(stimulus: Any, case: dict, where: str) -> None:
         if digest is not None and digest != expected:
             raise ValueError(f"{where} stimulus digest differs from the canonical request")
     elif state == "inline":
-        capture_stimulus.validate_capture_input(stimulus["inline"], f"{where}.inline")
+        capture_stimulus.validate_capture_input(stimulus["inline"], f"{where}.inline", family=family)
         digest = stimulus.get("semantic_sha256")
         if digest is not None and digest != _request_digest(stimulus["inline"]):
             raise ValueError(f"{where} stimulus digest differs from its inline request")
@@ -629,10 +629,10 @@ def _validate_family(path: Path, document: dict) -> Family:
                 owner = unified_taxonomy.scenario_for_label(alias, family=family, scenario=scenario)
                 if owner != scenario:
                     raise ValueError(f"case ID does not own scenario {scenario}: {alias}")
-            capture_stimulus.validate_capture_input(case["request"], f"{path}:{case_id}.request")
+            capture_stimulus.validate_capture_input(case["request"], f"{path}:{case_id}.request", family=family)
             _validate_golden(case["golden"], f"{path}:{case_id}.golden")
         elif case["request"] is not None:
-            capture_stimulus.validate_capture_input(case["request"], f"{path}:{case_id}.request")
+            capture_stimulus.validate_capture_input(case["request"], f"{path}:{case_id}.request", family=family)
     return Family(family, document, path)
 
 
@@ -796,6 +796,7 @@ def _validate_capture_file(
                 change["stimulus"],
                 families[family_name].cases[case_id],
                 f"{path}:{case_id}.stimulus",
+                family=family_name,
             )
         if "observation" in change:
             _validate_observation(change["observation"], f"{path}:{case_id}.observation")
@@ -1006,7 +1007,7 @@ def _validate_complete_snapshot(path: Path, snapshot: dict, family: Family,
         _require_keys(value, {"case_key", "stimulus", "observation", "document"},
                       {"case_key", "stimulus", "observation", "document"}, f"{where}:{case_id}.value")
         _safe_component(value["case_key"], f"{where}:{case_id}.case_key")
-        _validate_stimulus(value["stimulus"], case, f"{where}:{case_id}.stimulus")
+        _validate_stimulus(value["stimulus"], case, f"{where}:{case_id}.stimulus", family=family.name)
         _validate_observation(value["observation"], f"{where}:{case_id}.observation")
         record_document = _mapping(value["document"], f"{where}:{case_id}.document")
         captured_with = _mapping(record_document.get("captured_with"), f"{where}:{case_id}.captured_with")

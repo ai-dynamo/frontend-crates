@@ -76,6 +76,17 @@ await test('columns cannot omit, duplicate, replace, or combine authored cases',
     t=>{t.columns[0].schemas=[{families:['sample'],tools:[{name:'wrong',parameters:{}}]}];},
     t=>{t.rows=[];},t=>{t.rows[0].cells.one.status='na';},
   ]){const bad=structuredClone(tab);mutate(bad);assert.throws(()=>validateCaseColumns(bad,authored));}
+  const tokenTab=structuredClone(tab),tokenRequest=authored.get('sample').get('one').request;
+  tokenRequest.chunks=[{delta_text:'input',token_ids:[20n],admitted_pieces:['input']}];
+  tokenTab.rows[0].cells.one.tooltip.input.chunks=structuredClone(tokenRequest.chunks);
+  validateCaseColumns(tokenTab,authored);
+  for(const mutate of [
+    c=>{c.token_ids=[21n];},c=>{c.admitted_pieces=[null];},
+    c=>{delete c.token_ids;},c=>{delete c.admitted_pieces;},
+  ]){
+    const bad=structuredClone(tokenTab);mutate(bad.rows[0].cells.one.tooltip.input.chunks[0]);
+    assert.throws(()=>validateCaseColumns(bad,authored),/authored request configuration/);
+  }
 });
 
 await test('numeric contracts', async () => {

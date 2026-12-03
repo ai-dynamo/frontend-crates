@@ -39,10 +39,10 @@ struct GoldenCase {
     finish_reason: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     finish_step: Option<bool>,
-    /// Raw streamed model text.
+    /// Admitted model text; token-native CONTROL identities are in input_chunks.
     input: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    input_chunks: Option<Vec<String>>,
+    input_chunks: Option<Vec<common::unified_capture::AuthoredChunk>>,
     /// Per-case request schema for cases whose argument typing differs from the shared corpus schema.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     tools: Option<serde_json::Value>,
@@ -135,8 +135,22 @@ fn every_case_is_well_formed() {
                 "{path}: case id `{id}` does not end with family `.{}`",
                 file.family
             );
-            assert!(!case.input.is_empty(), "{path}: `{id}` has empty input");
-            common::unified_capture::input_chunks(&case.input, case.input_chunks.as_deref());
+            let chunks =
+                common::unified_capture::request_chunks(&case.input, case.input_chunks.as_deref());
+            if let Some(context) = &case.init.model_context {
+                context
+                    .validate(&file.family, &case.init)
+                    .unwrap_or_else(|error| panic!("{path}: `{id}`: {error:?}"));
+            }
+            common::unified_capture::validate_chunks(&case.init, &chunks)
+                .unwrap_or_else(|error| panic!("{path}: `{id}`: {error:?}"));
+            assert!(
+                !case.input.is_empty()
+                    || chunks.iter().any(|chunk| {
+                        chunk.token_ids.as_ref().is_some_and(|ids| !ids.is_empty())
+                    }),
+                "{path}: `{id}` has no text or token input"
+            );
             if let Some(tools) = &case.tools {
                 assert!(tools.is_array(), "{path}: `{id}` tools must be an array");
             }

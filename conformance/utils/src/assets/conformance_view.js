@@ -394,10 +394,18 @@
   function chunkDeltaHtml(input, ctx) {
     var mc = (typeof window !== 'undefined') && window.__markupColorize;
     var chunks = input.chunks || [];
-    if (!mc) {
-      return chunks.map(function (ch) { return escapeHtml(ch.delta_text || ''); });
-    }
-    return mc.colorizeLinkedStreamDeltas(chunks, input.family == null ? null : input.family, _familyMarkers, ctx);
+    var text = mc
+      ? mc.colorizeLinkedStreamDeltas(chunks, input.family == null ? null : input.family, _familyMarkers, ctx)
+      : chunks.map(function (ch) { return escapeHtml(ch.delta_text || ''); });
+    return chunks.map(function (ch, index) {
+      if (!Array.isArray(ch.token_ids) || !Array.isArray(ch.admitted_pieces)) { return text[index]; }
+      // Token IDs and admitted bytes are independent inputs. Keep controls, null,
+      // empty strings and delayed byte releases visible without inventing text.
+      return '<span class="fldl">token_ids=[' + escapeHtml(ch.token_ids.map(String).join(', '))
+        + ']</span><br><span class="fldl">admitted_pieces=['
+        + escapeHtml(ch.admitted_pieces.map(function (piece) { return piece === null ? 'null' : JSON.stringify(piece); }).join(', '))
+        + ']</span><br>' + text[index];
+    });
   }
 
   function buildChartHtml(m, ctx) {
@@ -511,6 +519,12 @@
       key: 'structural_tag', optional: true,
       gloss: function () {
         return 'XGrammar checks the response schema and rejected streams before native parsing';
+      }
+    },
+    {
+      key: 'model_context', optional: true,
+      gloss: function () {
+        return 'model-bound control token IDs and admitted-piece input; IDs are not inferred from displayed text';
       }
     }
   ];
@@ -816,6 +830,7 @@
       // (markers and values must resolve over the WHOLE stream), but the reader still
       // needs to see where one chunk ended and the next began.
       var inp = (tip && tip.input) || {};
+      var tokenInput = (inp.chunks || []).some(function (ch) { return Array.isArray(ch.token_ids) && Array.isArray(ch.admitted_pieces); });
       rows.push({
         family: row.family || '',
         label: row.model_label || row.family || '',
@@ -824,9 +839,10 @@
         init: tip ? tip.init : null,
         description: variantTips.length > 1 && tip ? tip.description : null,
         text: text ? text : null,
+        tokenInput: tokenInput,
         chunks: (inp.chunks && inp.chunks.length) ? inp.chunks : null,
         blocks: blocks,
-        reason: text ? null : (text === '' ? 'empty input — this case tests empty model text'
+        reason: text || tokenInput ? null : (text === '' ? 'empty input — this case tests empty model text'
                                            : 'n/a — ' + naReason(cell, tip)),
       });
       });
@@ -892,7 +908,7 @@
         }
         currentVariant = r.variantKey;
       }
-      var cls = r.text ? '' : ' class="gr-na"';
+      var cls = r.text || r.tokenInput ? '' : ' class="gr-na"';
       var cell, outCell;
       // ONE context per row, seeded from that row's input: every family has its own
       // marker vocabulary, and seeding from the input is what makes a value carry the
@@ -904,7 +920,10 @@
         if (r.text) { mc.colorizeLinked(r.text, r.family || null, _familyMarkers, ctx); }
         mc.sealLinkCtx(ctx);
       }
-      if (r.text && r.chunks && mc) {
+      if (r.tokenInput) {
+        cell = chunkDeltaHtml({ chunks: r.chunks, family: r.family }, ctx)
+          .join('<span class="gr-chunk-sep" title="chunk boundary">\u2B90</span>');
+      } else if (r.text && r.chunks && mc) {
         // Slice the JOINED render back apart at the chunk boundaries and mark each seam,
         // so cross-chunk coloring stays correct while the chunking stays visible.
         var parts = mc.colorizeLinkedStreamDeltas(r.chunks, r.family || null, _familyMarkers, ctx);

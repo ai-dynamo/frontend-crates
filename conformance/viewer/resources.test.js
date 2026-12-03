@@ -2,6 +2,54 @@
 // SPDX-License-Identifier: Apache-2.0
 import { test } from 'node:test';
 
+await test('model-bound token inputs retain IDs and admitted bytes', async () => {
+  const { default: assert } = await import('node:assert/strict');
+  const { validateUnifiedInputs, validateUnifiedSnapshot, validateUnifiedCapture } = await import('./resources.js');
+  const protocol = Object.fromEntries(['interaction_open','interaction_close','reasoning_open','reasoning_close','tool_call_open','tool_call_close','eos'].map((name, i) => [name, BigInt(i)]));
+  const request = {input:'prior🙂',init:{model_context:{kind:'ergo',input_mode:'admitted_pieces',protocol,parse_tool_calls:true}},finish_reason:'stop',tools:[],chunks:[
+    {delta_text:'',token_ids:[0n,20n],admitted_pieces:[null,'']},
+    // A control token can release bytes admitted before its boundary.
+    {delta_text:'prior🙂',token_ids:[6n,21n],admitted_pieces:['prior','🙂']},
+    {delta_text:'‹finish›'},
+  ]};
+  const document = value => ({input_document:{family:'ergo'},golden_document:{family:'ergo'},cases:{one:{lifecycle:'active',scenario:'token_case',description:'token input',policy:[],display_id:'UNIFIED.ergo-token',historical_ids:[],request:value,golden:{assembled:[]}}}});
+  validateUnifiedInputs(document(request),'ergo','input');
+  for (const mutate of [
+    r => {delete r.init.model_context;},
+    r => {r.init.model_context.parse_tool_calls=1n;},
+    r => {r.init.model_context.extra=true;},
+    r => {r.init.model_context.protocol.eos=0n;},
+    ...[true,1,-1n,4294967296n].map(id => r => {r.init.model_context.protocol.eos=id;}),
+    ...[true,1,-1n,4294967296n].map(id => r => {r.chunks[0].token_ids[0]=id;}),
+    r => {r.chunks[0].token_ids=[];r.chunks[0].admitted_pieces=[];},
+    r => {r.chunks[0].admitted_pieces=[null];},
+    r => {r.chunks[0].admitted_pieces=[null,42n];},
+    r => {r.chunks[1].delta_text='invented';},
+    r => {r.input='invented';},
+    r => {r.chunks[2].token_ids=[6n];},
+    r => {r.chunks.unshift({delta_text:'‹finish›'});},
+  ]) {
+    const bad=structuredClone(request);mutate(bad);
+    assert.throws(()=>validateUnifiedInputs(document(bad),'ergo','input'));
+  }
+  const wrongFamily=document(request);wrongFamily.input_document.family=wrongFamily.golden_document.family='sample';
+  assert.throws(()=>validateUnifiedInputs(wrongFamily,'sample','input'),/ergo family/);
+  const legacy={input:'',init:{},finish_reason:'stop',tools:[],chunks:[{delta_text:'',token_ids:[1n]}]};
+  validateUnifiedInputs(document(legacy),'ergo','input');
+  const provenance={status:'captured',origin:{crate_version:'0.1.0',source_sha256:'a'.repeat(64)}};
+  for(const family of ['ergo','sample']) {
+    const authored=document(legacy);authored.input_document.family=authored.golden_document.family=family;
+    const resource={family,implementation:'dynamo_v2',version:'0.1.0',path:`conformance/fixtures-unified-v2/families/${family}/dynamo_v2-0.1.0.yaml`};
+    const stimulus={inline:request};
+    const snapshot={schema_version:2,provenance,document:{},records:{one:{member:resource.path,value:{case_key:'UNIFIED.ergo-token',stimulus,observation:{unavailable:{code:'missing_capture'}},document:{}}}}};
+    const checkpoint={provenance,document:{},changes:{one:{stimulus}},metadata_changes:{},document_overrides:{}};
+    for(const admit of [()=>validateUnifiedSnapshot(snapshot,authored,resource),()=>validateUnifiedCapture(checkpoint,authored,resource)]) {
+      if(family==='ergo') await admit();
+      else await assert.rejects(admit,/ergo family/);
+    }
+  }
+});
+
 await test('historical popup identities use current aliases', async () => {
   const { default: assert } = await import('node:assert/strict');
   const { readFile } = await import('node:fs/promises');
