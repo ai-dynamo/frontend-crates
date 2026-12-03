@@ -1,7 +1,6 @@
 """One owner for workspace Rust targets; Cargo manifests remain the dependency authority."""
 
 load("@crates//:crates.bzl", "aliases", "all_crate_deps")
-load("@rules_rust//cargo:defs.bzl", "cargo_toml_env_vars")
 load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_doc_test", "rust_library", "rust_test")
 
 def workspace_crate(
@@ -41,10 +40,9 @@ def workspace_crate(
     """
     base = path.replace("/", "_")
     name = base + suffix
-    env_files = [":" + name + "_cargo_env"]
+    # Bazel-owned crates do not read Cargo package metadata; multimodal, the
+    # only package that reads CARGO_PKG_VERSION, remains Cargo-only.
     environment = {"CARGO_MANIFEST_DIR": path}
-    manifests = [path + "/Cargo.toml", "Cargo.toml"]
-    cargo_toml_env_vars(name = name + "_cargo_env", src = path + "/Cargo.toml", workspace = "Cargo.toml")
 
     def crate_deps(**kwargs):
         return all_crate_deps(package_name = path, **kwargs)
@@ -83,8 +81,7 @@ def workspace_crate(
             deps = normal,
             proc_macro_deps = macros,
             rustc_env = environment,
-            rustc_env_files = env_files,
-            compile_data = manifests + compile_data,
+            compile_data = compile_data,
         )
     if unit_test:
         rust_test(
@@ -96,10 +93,9 @@ def workspace_crate(
             deps = deps_for_test("unit_test"),
             proc_macro_deps = test_macros,
             aliases = aliases_for_test("unit_test"),
-            compile_data = manifests + fixtures + support + compile_data,
+            compile_data = fixtures + support + compile_data,
             data = fixtures,
             rustc_env = environment,
-            rustc_env_files = env_files,
         )
     if not suffix:
         discovered = {
@@ -118,7 +114,6 @@ def workspace_crate(
                 proc_macro_deps = macros,
                 aliases = crate_aliases(),
                 rustc_env = environment,
-                rustc_env_files = env_files,
             )
             rust_test(
                 name = binary_test_name,
@@ -129,10 +124,9 @@ def workspace_crate(
                 deps = binary_deps + test_deps,
                 proc_macro_deps = macros + test_macros,
                 aliases = crate_aliases() | test_aliases,
-                compile_data = manifests + fixtures + support + compile_data,
+                compile_data = fixtures + support + compile_data,
                 data = fixtures,
                 rustc_env = environment,
-                rustc_env_files = env_files,
             )
     if doc_test and not main_only:
         rust_doc_test(
@@ -157,12 +151,11 @@ def workspace_crate(
             deps = [library] + normal + deps_for_test(test),
             proc_macro_deps = macros + test_macros,
             aliases = aliases_for_test(test),
-            compile_data = manifests + fixtures + support + test_compile_data.get(test, []),
+            compile_data = fixtures + support + test_compile_data.get(test, []),
             data = fixtures + test_data + [":" + child for child in children],
             args = test_args,
             env = test_env,
             rustc_env = environment | {"CARGO_BIN_EXE_" + child: "$(rootpath :" + child + ")" for child in children},
-            rustc_env_files = env_files,
         )
 
 def _library(main_only):
