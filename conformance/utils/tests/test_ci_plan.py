@@ -384,7 +384,8 @@ def test_stale_git_facts_do_not_label_replaced_parser_source(tmp_path, monkeypat
     subprocess.run(["git", "-C", str(root), "add", "."], check=True)
     subprocess.run(["git", "-C", str(root), "-c", "user.name=Fixture", "-c", "user.email=fixture@example.com",
                     "commit", "-q", "-m", "release"], check=True)
-    subprocess.run(["git", "-C", str(root), "tag", "-a", "dynamo-parsers-v2-v0.10.14", "-m", "release"], check=True)
+    subprocess.run(["git", "-C", str(root), "-c", "user.name=Fixture", "-c", "user.email=fixture@example.com",
+                    "tag", "-a", "dynamo-parsers-v2-v0.10.14", "-m", "release"], check=True)
     stale_facts = ci_plan.dynamo_version.git_facts(root)
     (root / "conformance-git-facts.json").write_text(json.dumps(stale_facts))
     source.write_text("pub fn parser() { changed(); }\n")

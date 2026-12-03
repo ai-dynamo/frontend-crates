@@ -102,7 +102,9 @@ def test_family_capture_receipts_all_reach_ci_summary(tmp_path, monkeypatch):
     assert "recorded-capture / gemma4" in text
 
 
-def test_family_receipts_require_complete_and_unmixed_inventory(tmp_path):
+def test_family_receipts_require_complete_and_unmixed_inventory(tmp_path, monkeypatch):
+    monkeypatch.delenv("CONFORMANCE_CANDIDATE_TREE", raising=False)
+    monkeypatch.delenv("GITHUB_SHA", raising=False)
     for suite, blocking in report_capture_verification.SUITES.items():
         if suite == "render-golden":
             document = {"schema": 1, "suite": suite, "checked": 1, "blocking": blocking, "differences": []}
@@ -118,7 +120,9 @@ def test_family_receipts_require_complete_and_unmixed_inventory(tmp_path):
     assert "Missing executed comparison" in result.stdout
 
 
-def test_family_receipt_path_and_shape_must_match(tmp_path):
+def test_family_receipt_path_and_shape_must_match(tmp_path, monkeypatch):
+    monkeypatch.delenv("CONFORMANCE_CANDIDATE_TREE", raising=False)
+    monkeypatch.delenv("GITHUB_SHA", raising=False)
     for suite, blocking in report_capture_verification.SUITES.items():
         if suite == "render-golden":
             document = {"schema": 1, "suite": suite, "checked": 1, "blocking": blocking, "differences": []}
@@ -132,6 +136,7 @@ def test_family_receipt_path_and_shape_must_match(tmp_path):
                             capture_output=True, text=True)
     assert result.returncode != 0
     assert "Unexpected executed comparison" in result.stdout
+    assert "Comparison receipt family does not match path" in result.stdout
 
 
 @pytest.mark.parametrize("fault,code,started", [
