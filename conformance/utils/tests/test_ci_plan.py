@@ -3,6 +3,7 @@
 from dataclasses import replace
 import json
 import os
+from pathlib import Path
 import subprocess
 import sys
 
@@ -29,7 +30,18 @@ def test_timing_refresh_requires_the_full_lane(tmp_path, monkeypatch, capsys, fi
         for node, duration in zip(selected, (1, 30))
     )
     (tmp_path / "fixtures-0.xml").write_text(f"<testsuite>{cases}</testsuite>")
-    monkeypatch.setattr(refresh_ci_timings, "collect_lane_ids", lambda lane: set(all_ids))
+
+    def collect_reference(command, *, cwd, env, **_):
+        assert command == [sys.executable, "-m", "pytest", "--collect-only", *ci_plan.pytest_arguments("fixtures")]
+        assert cwd == ci_plan.ROOT
+        inherited_filters = {"PYTEST_ADDOPTS", "PYTEST_XDIST_WORKER"}.intersection(env)
+        assert not inherited_filters
+        inventory = Path(env["CONFORMANCE_SELECTION_DIR"]) / "fixtures.json"
+        inventory.write_text(json.dumps({"eligible": all_ids}))
+
+    monkeypatch.setenv("PYTEST_ADDOPTS", "-k test_fast")
+    monkeypatch.setenv("PYTEST_XDIST_WORKER", "gw1")
+    monkeypatch.setattr(refresh_ci_timings.subprocess, "run", collect_reference)
     monkeypatch.setattr(sys, "argv", ["refresh_ci_timings.py", "fixtures", str(selections), str(tmp_path)])
 
     if filtered:
