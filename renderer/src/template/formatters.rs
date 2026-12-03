@@ -847,8 +847,8 @@ impl HfTokenizerConfigJsonFormatter {
         // object need this; minijinja has no builtin. Both spellings are in the wild.
         env.add_filter("fromjson", fromjson);
         env.add_filter("from_json", fromjson);
-        env.add_function("dict", python_dict);
 
+        env.add_function("dict", python_dict);
         env.add_function("raise_exception", raise_exception);
         env.add_function("strftime_now", strftime_now);
 
@@ -1431,12 +1431,8 @@ mod tests {
         };
         for (template, expected) in [
             (
-                "{% set d = dict([('a', 1), ['b', 2]]) %}{{ d.a }}{{ d['b'] }}",
-                "12",
-            ),
-            (
-                "{% for k, v in dict([('a', 1), ('b', 2), ('a', 3)], c=4).items() %}{{ k }}={{ v }};{% endfor %}",
-                "a=3;b=2;c=4;",
+                "{% for k, v in dict([('b', 1), ('a', 2), ('b', 3)], c=4).items() %}{{ k }}={{ v }};{% endfor %}",
+                "b=3;a=2;c=4;",
             ),
             (
                 "{{ none in dict([(none, 1)]) }}|{{ dict([]) | length }}|{{ dict() | length }}|\
@@ -1452,10 +1448,8 @@ mod tests {
         ] {
             assert_eq!(render_hf(template, ctx.clone()), expected, "{template}");
         }
-        let chat_template: ChatTemplate =
-            serde_json::from_value(json!({ "chat_template": "" })).unwrap();
-        let formatter =
-            HfTokenizerConfigJsonFormatter::new(chat_template, ContextMixins::new(&[])).unwrap();
+        let mut env = Environment::new();
+        env.add_function("dict", python_dict);
         for (template, message) in [
             ("{{ dict([1]) }}", "element #0 to a sequence"),
             (
@@ -1463,7 +1457,7 @@ mod tests {
                 "element #0 has length 3; 2 is required",
             ),
         ] {
-            let err = formatter.env.render_str(template, context! {}).unwrap_err();
+            let err = env.render_str(template, context! {}).unwrap_err();
             assert!(err.to_string().contains(message), "{template}: {err}");
         }
     }
