@@ -25,6 +25,7 @@ pub(crate) const INVOKE_START: &str = "<｜DSML｜ invoke name=\"";
 pub(crate) const INVOKE_END: &str = "</｜DSML｜ invoke>";
 pub(crate) const PARAMETER_START: &str = "<｜DSML｜ parameter name=\"";
 pub(crate) const PARAMETER_END: &str = "</｜DSML｜ parameter>";
+const BEGIN_OF_SENTENCE: &str = "<｜begin▁of▁sentence｜>";
 
 pub(crate) fn deepseek_v41_unified(_tools: &[Tool]) -> Box<dyn UnifiedParser> {
     let spec = WrappedBlockSpec {
@@ -33,8 +34,24 @@ pub(crate) fn deepseek_v41_unified(_tools: &[Tool]) -> Box<dyn UnifiedParser> {
         block_ends: vec![BLOCK_END.into()],
         invoke_start: INVOKE_START.into(),
         invoke_end: INVOKE_END.into(),
-        orphan_markers: vec![BLOCK_END.into()],
-        holdback_markers: vec![BLOCK_START.into(), BLOCK_END.into(), INVOKE_START.into()],
+        // Consume stray protocol markers outside calls (including reasoning),
+        // without touching marker literals owned by a valid argument payload.
+        orphan_markers: vec![
+            BLOCK_END.into(),
+            INVOKE_END.into(),
+            PARAMETER_END.into(),
+            BEGIN_OF_SENTENCE.into(),
+        ],
+        // Hold partial markers until the next chunk so they cannot escape as
+        // text before the orphan-marker handler sees the complete spelling.
+        holdback_markers: vec![
+            BLOCK_START.into(),
+            BLOCK_END.into(),
+            INVOKE_START.into(),
+            INVOKE_END.into(),
+            PARAMETER_END.into(),
+            BEGIN_OF_SENTENCE.into(),
+        ],
         bare_recovery_latch: BareRecoveryLatch::Set,
         invoke_boundary_factory: Some(InvokeBoundaryFactory::custom(invocation_boundary)),
         preserve_special_tokens: true,
