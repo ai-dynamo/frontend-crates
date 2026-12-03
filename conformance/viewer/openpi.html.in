@@ -13,12 +13,13 @@
 </head>
 <body>
   <main id="viewer" class="openpi-report">
-    <h1>OpenPI Conformance
+    <div class="openpi-heading">
+      <h1>OpenPI Conformance</h1>
       <span class="tabs-right">
         <button type="button" class="theme-toggle" data-theme-toggle aria-label="Switch between light and dark" title="Switch between light and dark"></button>
         <button id="reset" type="button" class="cmp-reset" title="Clear all selections and reload defaults">Reset</button>
       </span>
-    </h1>
+    </div>
     <p id="source" class="generated"></p>
     <p id="failure" class="load-status" role="alert" hidden>Some replay checks failed. See the test output for details.</p>
     <section class="comparison-toolbar" aria-label="Filter cases">

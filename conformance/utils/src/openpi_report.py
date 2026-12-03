@@ -6,13 +6,42 @@
 import argparse
 import json
 import os
-from pathlib import Path
+import re
 import subprocess
 import tempfile
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
 
 VIEWER = ROOT / "conformance/viewer"
+
+
+def render_report(header, cases, revision, *, passed):
+    data = json.dumps(
+        {"header": header, "cases": cases, "revision": revision, "passed": passed}
+    ).replace("<", "\\u003c")
+    page = (VIEWER / "openpi.html.in").read_text(encoding="utf-8")
+    assets = {
+        "__CONFORMANCE_CSS__": ROOT / "conformance/utils/src/assets/conformance.css",
+        "__VIEWER_CSS__": VIEWER / "viewer.css",
+        "__OPENPI_CSS__": VIEWER / "openpi.css",
+        "__THEME_JS__": VIEWER / "theme.js",
+        "__OPENPI_JS__": VIEWER / "openpi.js",
+    }
+    for marker, asset in assets.items():
+        source = asset.read_text(encoding="utf-8")
+        if asset.suffix == ".css" and re.search(
+            r"@import|url\s*\(|</style", source, re.I
+        ):
+            raise ValueError(
+                f"Standalone stylesheet has an external dependency: {asset}"
+            )
+        if asset.suffix == ".js":
+            source = re.sub(
+                r"</script", lambda match: r"<\/" + match[0][2:], source, flags=re.I
+            )
+        page = page.replace(marker, source)
+    return page.replace("__OPENPI_DATA__", data)
 
 
 def main() -> int:
@@ -54,26 +83,10 @@ def main() -> int:
             ["git", "status", "--porcelain", "--untracked-files=no"], cwd=ROOT
         ):
             revision += " (local changes)"
-        data = json.dumps(
-            {
-                "header": header,
-                "cases": cases,
-                "revision": revision,
-                "passed": result.returncode == 0,
-            }
-        ).replace("<", "\\u003c")
-        page = (VIEWER / "openpi.html.in").read_text(encoding="utf-8")
-        assets = {
-            "__CONFORMANCE_CSS__": ROOT
-            / "conformance/utils/src/assets/conformance.css",
-            "__VIEWER_CSS__": VIEWER / "viewer.css",
-            "__OPENPI_CSS__": VIEWER / "openpi.css",
-            "__THEME_JS__": VIEWER / "theme.js",
-            "__OPENPI_JS__": VIEWER / "openpi.js",
-        }
-        for marker, asset in assets.items():
-            page = page.replace(marker, asset.read_text(encoding="utf-8"))
-        args.output.write_text(page.replace("__OPENPI_DATA__", data), encoding="utf-8")
+        args.output.write_text(
+            render_report(header, cases, revision, passed=result.returncode == 0),
+            encoding="utf-8",
+        )
         print(f"OpenPI report written to {args.output}")
         return result.returncode
 

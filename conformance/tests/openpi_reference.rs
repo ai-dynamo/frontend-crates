@@ -19,7 +19,7 @@
 //! `fixtures-openpi/server-frames.jsonl` holds frames a live vLLM-Omni server sent; they
 //! must decode, and re-encode to the same bytes.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::{BufWriter, Write};
 
 use dynamo_protocols::experimental::openpi::{
@@ -260,7 +260,7 @@ fn request_frames_decode_as_vllm_omni_does() {
             writer
         });
         let mut failures = Vec::new();
-        let mut differing = BTreeMap::new();
+        let mut listed_inputs = BTreeSet::new();
         let mut verdicts: BTreeMap<String, usize> = BTreeMap::new();
         for (input, record) in inputs.iter().zip(&observed) {
             let id = input.id.as_str();
@@ -298,6 +298,9 @@ fn request_frames_decode_as_vllm_omni_does() {
                 }
             }
 
+            if known.cases.contains_key(id) {
+                listed_inputs.insert(id);
+            }
             if seen != want {
                 let summary = match seen["session_id_unrepresentable"].as_bool() {
                     Some(true) => "infer, session_id unrepresentable".to_owned(),
@@ -332,7 +335,6 @@ fn request_frames_decode_as_vllm_omni_does() {
                                 entry.class
                             ));
                         }
-                        differing.insert(id.to_owned(), ());
                     }
                     Some(entry) => failures.push(format!(
                         "{id}: listed as `{}` but rust now reports `{summary}`: rust {seen}, vllm-omni {want}",
@@ -344,7 +346,6 @@ fn request_frames_decode_as_vllm_omni_does() {
                 failures.push(format!(
                     "{id}: listed in known-differences.yaml but agrees with vllm-omni; remove it"
                 ));
-                differing.insert(id.to_owned(), ());
             }
             if let Some(writer) = report.as_mut() {
                 let entry = known.cases.get(id);
@@ -376,9 +377,9 @@ fn request_frames_decode_as_vllm_omni_does() {
                 "{id}: unknown class {}",
                 entry.class
             );
-            if !differing.contains_key(id) {
+            if !listed_inputs.contains(id.as_str()) {
                 failures.push(format!(
-                    "{id}: listed in known-differences.yaml but agrees with vllm-omni; remove it"
+                    "{id}: listed in known-differences.yaml but missing from inputs.jsonl"
                 ));
             }
         }
@@ -404,6 +405,42 @@ fn request_frames_decode_as_vllm_omni_does() {
                 .join("\n")
         );
     });
+}
+
+#[test]
+fn report_jsonl_has_one_status_per_request() {
+    let path =
+        std::env::temp_dir().join(format!("openpi-test-report-{}.jsonl", std::process::id()));
+    let result = std::process::Command::new(std::env::current_exe().expect("test executable"))
+        .args(["--exact", "request_frames_decode_as_vllm_omni_does"])
+        .env("OPENPI_REPORT_JSONL", &path)
+        .output()
+        .expect("run replay with report");
+    let report = std::fs::read_to_string(&path);
+    if report.is_ok() {
+        std::fs::remove_file(path).expect("remove report");
+    }
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stdout)
+    );
+    let report = report.expect("read report JSONL");
+    let mut rows = report
+        .lines()
+        .map(|line| serde_json::from_str::<Json>(line).expect("report record"));
+    let header = rows.next().expect("report header");
+    let ids: BTreeSet<_> = rows
+        .map(|row| {
+            assert!(matches!(
+                row["status"].as_str(),
+                Some("match" | "known" | "unexpected")
+            ));
+            row["id"].as_str().expect("case id").to_owned()
+        })
+        .collect();
+    assert_eq!(header["cases"].as_u64(), Some(ids.len() as u64));
+    assert_eq!(report.lines().count(), ids.len() + 1);
 }
 
 #[test]

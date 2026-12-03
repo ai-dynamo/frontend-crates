@@ -2163,3 +2163,53 @@ def test_v1_major_choices_preserve_golden_and_measured_family_versions(historica
         driver.quit()
         server.shutdown()
         server.server_close()
+
+
+def test_openpi_report_shareable_controls(tmp_path):
+    from openpi_report import render_report
+
+    def row(index):
+        return {
+            "id": f"frame/{index:04d}", "status": "match" if index else "known",
+            "vllm_omni": {"verdict": "infer"}, "rust": {"verdict": "infer"},
+            "frame": "80", "live": None,
+        }
+
+    cases = [row(index) for index in range(1001)]
+    header = {"producer": {"version": "0.34.0"}, "cases": len(cases)}
+    (tmp_path / "openpi.html").write_text(
+        render_report(header, cases, "test", passed=True), encoding="utf-8"
+    )
+    server, _ = _server(root=tmp_path)
+    try:
+        with _driver() as driver:
+            url = f"http://127.0.0.1:{server.server_port}/openpi.html"
+            driver.get(url)
+            def find(selector):
+                return driver.find_element(By.CSS_SELECTOR, selector)
+
+            WebDriverWait(driver, 10).until(lambda _: find("#range").text == "1–1,000 of 1,001 cases")
+            assert find("h1").text == "OpenPI Conformance"
+            Select(find("#page")).select_by_value("2")
+            assert find("#range").text == "1,001–1,001 of 1,001 cases"
+            assert dict(parse_qsl(urlsplit(driver.current_url).query)) == {"page": "2"}
+
+            find('[data-filter="known"]').click()
+            find("#search").send_keys("0000")
+            find(".case-toggle").click()
+            assert dict(parse_qsl(urlsplit(driver.current_url).query)) == {
+                "status": "known", "search": "0000", "open": "frame/0000",
+            }
+            driver.refresh()
+            WebDriverWait(driver, 10).until(
+                lambda _: find(".case-toggle").get_attribute("aria-expanded") == "true"
+            )
+            find("#reset").click()
+            assert driver.current_url == url and find("#page").get_attribute("value") == "1"
+            assert find('[data-filter=""]').get_attribute("aria-pressed") == "true"
+            assert find(".case-toggle").get_attribute("aria-expanded") == "false"
+            find("[data-theme-toggle]").click()
+            assert find("html").get_attribute("data-theme") == "dark"
+    finally:
+        server.shutdown()
+        server.server_close()
