@@ -816,6 +816,17 @@ tools:
         text:
           not:
             type: integer
+  tools_75dd58c153074b2e:
+  - name: run
+    parameters:
+      type: object
+      properties:
+        cmd:
+          type: string
+  - name: get_time
+    parameters:
+      type: object
+      properties: {}
   tools_fbb97c1a6a0aceda:
   - name: schema_probe
     parameters:
@@ -1888,17 +1899,6 @@ tools:
         enum_text:
           $ref: '#/$defs/EnumAlias'
           nullable: true
-  tools_75dd58c153074b2e:
-  - name: run
-    parameters:
-      type: object
-      properties:
-        cmd:
-          type: string
-  - name: get_time
-    parameters:
-      type: object
-      properties: {}
 requests:
   007daaca42a3b0592281ac94df4f79f9f3742ec5577b7bc81c69cbfb2e992218:
     input: <tool_call>get_weather<arg_key>city</arg_key><arg_value>null</arg_value></tool_call>
@@ -3105,6 +3105,13 @@ requests:
     - 3
     - 12
     finish_step: true
+  4638f68aada97334954d9c40e03c3746fb4f7e118db889e067a57b788e02ca08:
+    input: checking</think>111</arg_value>Got it
+    init:
+      starting_state: Reasoning
+      tool_output_mode: Native
+      named_tool: null
+    tools: tools_9db8284c68087826
   466628e5607d1d2ddc2ca317c4003271ddf3390a7d6c66d76682158741ebfbeb:
     input: <tool_call>capture_payload<arg_key>amount</arg_key><arg_value>21.5</arg_value><arg_key>retries</arg_key><arg_value>37</arg_value></tool_call>
     tools: tools_7b239a503c923593
@@ -3500,6 +3507,17 @@ requests:
     chunk_sizes:
     - 107
     finish_step: true
+  54af6b30812417884c3c2436d9d95bf8e492b19ca9e9cd8768616ce607f76a45:
+    input: <tool_call>run<arg_key>cmd</arg_key><arg_value>prefix</tool_call> first second</arg_value></tool_call>
+    tools: tools_75dd58c153074b2e
+    chunk_sizes:
+    - 53
+    - 12
+    - 6
+    - 7
+    - 12
+    - 12
+    finish_step: true
   55276c13bc6f6db15ec40050559faca816086d4241f35428a68f7510193021bd:
     input: <tool_call>schema_probe<arg_key>value</arg_key><arg_value>42</arg_value></tool_call>
     tools: tools_fbb97c1a6a0aceda
@@ -3513,6 +3531,14 @@ requests:
     - 2
     - 12
     - 12
+    finish_step: true
+  57315f15e1f2cbde430b2030f49d3d87a2918527cc210bc7268ee3412d8c927e:
+    input: <tool_call>run<arg_key>cmd</arg_key><arg_value>first</arg_value><arg_key>cmd</arg_key><arg_value>second</arg_value></tool_call><tool_call>get_time</tool_call>
+    tools: tools_75dd58c153074b2e
+    chunk_sizes:
+    - 64
+    - 63
+    - 31
     finish_step: true
   58ead30ec4cdd62c45b4c69f24d25024ab5f0737e02003a080538f4ee83a895a:
     init:
@@ -3821,6 +3847,9 @@ requests:
     chunk_sizes:
     - 57
     finish_step: true
+  685b004b5f33e4a7d55c3fda80619f2f12788eef16955329c4dede38a58ef6e3:
+    input: 111</arg_value>Got it
+    tools: tools_9db8284c68087826
   69403ed3712c3a2c3a67244c9bb756b215751a2e1ef39d3da97dd695d55d9d00:
     input: <tool_call>get_weather<arg_key>city</arg_key><arg_value>null</arg_value></tool_call>
     tools: tools_84aaff47dfbac1c3
@@ -5890,6 +5919,15 @@ requests:
     - 12
     - 12
     finish_step: true
+  d999b8bd75f2fa1010eb8ef95315c4d6e22f4e323e31d290a1b262602e13c6df:
+    input: <tool_call>run<arg_key>cmd</arg_key><arg_key>cmd</arg_key><arg_value>Paris</arg_value></tool_call>
+    tools: tools_75dd58c153074b2e
+    chunk_sizes:
+    - 36
+    - 33
+    - 5
+    - 24
+    finish_step: true
   da632a1ae3342d8ceb8f07bed5f7198499052ae06dc11e23328809293ef07fad:
     init:
       starting_state: Reasoning
@@ -6530,34 +6568,6 @@ requests:
     - 4
     - 12
     - 12
-    finish_step: true
-  54af6b30812417884c3c2436d9d95bf8e492b19ca9e9cd8768616ce607f76a45:
-    input: <tool_call>run<arg_key>cmd</arg_key><arg_value>prefix</tool_call> first second</arg_value></tool_call>
-    tools: tools_75dd58c153074b2e
-    chunk_sizes:
-    - 53
-    - 12
-    - 6
-    - 7
-    - 12
-    - 12
-    finish_step: true
-  57315f15e1f2cbde430b2030f49d3d87a2918527cc210bc7268ee3412d8c927e:
-    input: <tool_call>run<arg_key>cmd</arg_key><arg_value>first</arg_value><arg_key>cmd</arg_key><arg_value>second</arg_value></tool_call><tool_call>get_time</tool_call>
-    tools: tools_75dd58c153074b2e
-    chunk_sizes:
-    - 64
-    - 63
-    - 31
-    finish_step: true
-  d999b8bd75f2fa1010eb8ef95315c4d6e22f4e323e31d290a1b262602e13c6df:
-    input: <tool_call>run<arg_key>cmd</arg_key><arg_key>cmd</arg_key><arg_value>Paris</arg_value></tool_call>
-    tools: tools_75dd58c153074b2e
-    chunk_sizes:
-    - 36
-    - 33
-    - 5
-    - 24
     finish_step: true
 cases:
   tool_only:
@@ -11224,10 +11234,10 @@ cases:
     - kind: reasoning
       text: Let me think, I should run this command "grep -v '
   glm47_duplicate_argument_key_progress:
-    description: GLM rejects repeated arg_key names even after a string prefix was emitted. The following independent call still completes; split-point tests cover whole-input rejection.
     policy:
     - I7
     - P2
+    description: GLM rejects repeated arg_key names even after a string prefix was emitted. The following independent call still completes; split-point tests cover whole-input rejection.
     display_id: UNIFIED.glm5-duplicate_argument_key_progress
     request: 57315f15e1f2cbde430b2030f49d3d87a2918527cc210bc7268ee3412d8c927e
     golden:
@@ -11235,10 +11245,10 @@ cases:
       name: get_time
       arguments: {}
   glm47_missing_middle_argument_value_progress:
-    description: GLM skips a closed arg_key with no arg_value when a later valid key/value follows. The later string emits progress before its value and call closers arrive.
     policy:
     - I7
     - P2
+    description: GLM skips a closed arg_key with no arg_value when a later valid key/value follows. The later string emits progress before its value and call closers arrive.
     display_id: UNIFIED.glm5-missing_middle_argument_value_progress
     request: d999b8bd75f2fa1010eb8ef95315c4d6e22f4e323e31d290a1b262602e13c6df
     golden:
@@ -11247,10 +11257,10 @@ cases:
       arguments:
         cmd: Paris
   glm47_ambiguous_outer_close_holdback:
-    description: GLM holds an outer-close marker and its suffix in an open string until arg_value closes. At EOF the same prefix can recover a missing value closer, so the suffix cannot be emitted early.
     policy:
     - I7
     - P2
+    description: GLM holds an outer-close marker and its suffix in an open string until arg_value closes. At EOF the same prefix can recover a missing value closer, so the suffix cannot be emitted early.
     display_id: UNIFIED.glm5-ambiguous_outer_close_holdback
     request: 54af6b30812417884c3c2436d9d95bf8e492b19ca9e9cd8768616ce607f76a45
     golden:
@@ -11258,3 +11268,23 @@ cases:
       name: run
       arguments:
         cmd: prefix</tool_call> first second
+  orphan_parameter_close_after_prose:
+    description: Strip an orphan parameter close after prose; preserve the surrounding digits and answer. No call or argument was opened.
+    policy:
+    - I3
+    display_id: UNIFIED.5-orphan_parameter_close_after_prose
+    request: 685b004b5f33e4a7d55c3fda80619f2f12788eef16955329c4dede38a58ef6e3
+    golden:
+    - kind: text
+      text: 111Got it
+  orphan_parameter_close_after_reasoning:
+    description: Strip an orphan parameter close after reasoning; preserve the surrounding digits and answer. No call or argument was opened.
+    policy:
+    - I3
+    display_id: UNIFIED.5-orphan_parameter_close_after_reasoning
+    request: 4638f68aada97334954d9c40e03c3746fb4f7e118db889e067a57b788e02ca08
+    golden:
+    - kind: reasoning
+      text: checking
+    - kind: text
+      text: 111Got it

@@ -2079,6 +2079,13 @@ requests:
     chunk_sizes:
     - 80
     finish_step: true
+  090223465f3b1e784eb7c5a3ca8e3d91e81345956cd93a1d409e9b24ffc3ab31:
+    input: checking<|close|>think<|sep|>111<|close|>call<|sep|>Got it
+    init:
+      starting_state: Reasoning
+      tool_output_mode: Native
+      named_tool: null
+    tools: tools_9db8284c68087826
   09a0a2c8c4fc0115bcd717fa2604bf40dd3f789e81556a74e4366b41f4c1c58c:
     input: <|open|>tools<|sep|><|open|>call tool="schema_probe" index="1"<|sep|><|open|>argument key="value" type="string"<|sep|>auto<|close|>argument<|sep|><|close|>call<|sep|><|close|>tools<|sep|>
     tools: tools_49d1d4dc29b4d728
@@ -3543,6 +3550,9 @@ requests:
     - 22
     - 21
     - 80
+  3990bac4a154c3411091c96e8222ea12813b1287934c8d25b7b9b95d4a7cae5d:
+    input: 111<|close|>argument<|sep|>Got it
+    tools: tools_9db8284c68087826
   3aba9d5b357d8e800cd3ab65f80ed3f9f8218053fdcb2caa2b6b62acd263f3c1:
     input: <|open|>tools<|sep|><|open|>call tool="f" index="1"<|sep|><|open|>argument key="x" type="string"<|sep|>1<|close|>argument<|sep|><|close|>call<|sep|><|open|>call tool="g" index="2"<|sep|><|open|>argument key="y" type="string"<|sep|>2<|close|>argument<|sep|><|close|>call<|sep|><|close|>tools<|sep|>
     tools: tools_cbf47ccf5fd2ef00
@@ -5357,11 +5367,11 @@ requests:
     - 7
     finish_step: true
   6b99775e36f025d7c79626b6b5102c587fb3d376c14086f0e4971022e51d99c2:
-    input: plan<|close|>think><|open|>response<|sep|>answer
     init:
       starting_state: Reasoning
       tool_output_mode: Native
       named_tool: null
+    input: plan<|close|>think><|open|>response<|sep|>answer
     tools: tools_9db8284c68087826
     chunk_sizes:
     - 18
@@ -5617,6 +5627,9 @@ requests:
     chunk_sizes:
     - 144
     finish_step: true
+  725b0b649a24fde846670f1a637ec6505d00d5f7e7883cefeef8af19366c980d:
+    input: 111<|close|>call<|sep|>Got it
+    tools: tools_9db8284c68087826
   72e19114022d3b3ccd7fd00f0ff24a9740d463378799f13cd74de5ac5c46e848:
     input: <|open|>tools<|sep|><|open|>call tool="schema_probe" index="1"<|sep|><|open|>argument key="value" type="string"<|sep|>42<|close|>argument<|sep|><|close|>call<|sep|><|close|>tools<|sep|>
     tools: tools_f9599a86b7b8e1d2
@@ -6635,6 +6648,13 @@ requests:
     - 5
     - 7
     finish_step: true
+  940655a8493bdcc2a0ac5c1a2fac3d48a5ce32ec45b2b04e7a099db34eb0df29:
+    input: checking<|close|>think<|sep|>111<|close|>argument<|sep|>Got it
+    init:
+      starting_state: Reasoning
+      tool_output_mode: Native
+      named_tool: null
+    tools: tools_9db8284c68087826
   9415b420875e30667e71b25ec444a4f03e1f53802b3e03c2775ba90d1745ace0:
     input: <|open|>tools<|sep|><|open|>call tool="capture_payload" index="1"<|sep|><|open|>argument key="const_text" type="string"<|sep|>null<|close|>argument<|sep|><|open|>argument key="enum_text" type="string"<|sep|>null<|close|>argument<|sep|><|close|>call<|sep|><|close|>tools<|sep|>
     tools: tools_9f0d61d69494be95
@@ -10939,6 +10959,17 @@ requests:
     - 5
     - 7
     finish_step: true
+  dd34dcd2b2804870e6844f823be71fddc73394186492e805fa163b0c388a4085:
+    input: checking<|close|>think<|sep|>111<|close|>call<|sep|>Got it
+    init:
+      starting_state: Reasoning
+      tool_output_mode: Native
+      named_tool: null
+    tools: tools_9db8284c68087826
+    chunk_sizes:
+    - 50
+    - 8
+    finish_step: true
   debee1c23bb371f7ea56e4520ee985de97041251c44ad96ee05474f8de2710ea:
     init:
       starting_state: None
@@ -11812,11 +11843,11 @@ requests:
     - 7
     finish_step: true
   f8370b48ac2950925a501f1b7097faff9d7d140061bb9dde6cee44a1a279acb5:
-    input: Answer. .<|close|>think<|sep|><|open|>response<|sep|>.
     init:
       starting_state: Response
       tool_output_mode: Native
       named_tool: null
+    input: Answer. .<|close|>think<|sep|><|open|>response<|sep|>.
     tools: tools_9db8284c68087826
     chunk_sizes:
     - 14
@@ -17799,22 +17830,22 @@ cases:
     - kind: reasoning
       text: Let me think, I should run this command "grep -v '
   kimi_k3_repeated_think_to_response_handoff_split_markers:
-    description: Same repeated Kimi K3/K3.1 think-to-response handoff as the boundary-split case, delivered with splits inside both the think-close and response-open markers. Partial XTML syntax must be held across pushes and consumed once complete, preserving surrounding punctuation. Other registered families do not use K3's named XTML channel handoff.
     policy:
     - I3
     - I5
     - I7
+    description: Same repeated Kimi K3/K3.1 think-to-response handoff as the boundary-split case, delivered with splits inside both the think-close and response-open markers. Partial XTML syntax must be held across pushes and consumed once complete, preserving surrounding punctuation. Other registered families do not use K3's named XTML channel handoff.
     display_id: UNIFIED.kimi-repeated_think_to_response_handoff_split_markers
     request: f8370b48ac2950925a501f1b7097faff9d7d140061bb9dde6cee44a1a279acb5
     golden:
     - kind: text
       text: Answer. ..
   kimi_k3_short_reasoning_close_split_before_gt:
-    description: Same compact Kimi K3 think close as the single-chunk case, split after `<|close|>think` so the parser must hold it until `>` distinguishes the compact close from the XTML separator form. Do not leave the close or the response controls inside reasoning. Other registered families do not use this exact malformed-marker compatibility rule.
     policy:
     - I3
     - I5
     - I7
+    description: Same compact Kimi K3 think close as the single-chunk case, split after `<|close|>think` so the parser must hold it until `>` distinguishes the compact close from the XTML separator form. Do not leave the close or the response controls inside reasoning. Other registered families do not use this exact malformed-marker compatibility rule.
     display_id: UNIFIED.kimi-short_reasoning_close_split_before_gt
     request: 6b99775e36f025d7c79626b6b5102c587fb3d376c14086f0e4971022e51d99c2
     golden:
@@ -17822,3 +17853,54 @@ cases:
       text: plan
     - kind: text
       text: answer
+  orphan_inner_call_close_after_prose:
+    description: Strip an orphan inner call close after prose; preserve the surrounding digits and answer. No call or argument was opened.
+    policy:
+    - I3
+    display_id: UNIFIED.5-orphan_inner_call_close_after_prose
+    request: 725b0b649a24fde846670f1a637ec6505d00d5f7e7883cefeef8af19366c980d
+    golden:
+    - kind: text
+      text: 111Got it
+  orphan_inner_call_close_after_reasoning:
+    description: Strip an orphan inner call close after reasoning; preserve the surrounding digits and answer. No call or argument was opened.
+    policy:
+    - I3
+    display_id: UNIFIED.5-orphan_inner_call_close_after_reasoning
+    request: 090223465f3b1e784eb7c5a3ca8e3d91e81345956cd93a1d409e9b24ffc3ab31
+    golden:
+    - kind: reasoning
+      text: checking
+    - kind: text
+      text: 111Got it
+  orphan_inner_call_close_partial_after_reasoning:
+    description: Pause two characters before an orphan inner-call closer completes. Emit preceding reasoning/text, hold all marker bytes, then discard the completed marker and retain the answer.
+    policy:
+    - I3
+    display_id: UNIFIED.5-orphan_inner_call_close_partial_after_reasoning
+    request: dd34dcd2b2804870e6844f823be71fddc73394186492e805fa163b0c388a4085
+    golden:
+    - kind: reasoning
+      text: checking
+    - kind: text
+      text: 111Got it
+  orphan_parameter_close_after_prose:
+    description: Strip an orphan parameter close after prose; preserve the surrounding digits and answer. No call or argument was opened.
+    policy:
+    - I3
+    display_id: UNIFIED.5-orphan_parameter_close_after_prose
+    request: 3990bac4a154c3411091c96e8222ea12813b1287934c8d25b7b9b95d4a7cae5d
+    golden:
+    - kind: text
+      text: 111Got it
+  orphan_parameter_close_after_reasoning:
+    description: Strip an orphan parameter close after reasoning; preserve the surrounding digits and answer. No call or argument was opened.
+    policy:
+    - I3
+    display_id: UNIFIED.5-orphan_parameter_close_after_reasoning
+    request: 940655a8493bdcc2a0ac5c1a2fac3d48a5ce32ec45b2b04e7a099db34eb0df29
+    golden:
+    - kind: reasoning
+      text: checking
+    - kind: text
+      text: 111Got it

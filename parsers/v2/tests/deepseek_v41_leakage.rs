@@ -79,6 +79,40 @@ fn orphan_markup_does_not_leak_after_reasoning_or_with_thinking_off() {
 }
 
 #[test]
+fn partial_orphan_closer_is_not_emitted_at_the_stream_pause() {
+    let mut parser = create_unified_parser_for_family("deepseek_v41", &[]).unwrap();
+    parser
+        .initialize_request(UnifiedParserInit {
+            starting_state: UnifiedParserStartingState::Reasoning,
+            ..Default::default()
+        })
+        .unwrap();
+    let mut events = parser.push("checking</think>111</｜DSML｜ inv").unwrap();
+    assert_eq!(
+        assemble(&events),
+        vec![
+            UnifiedEvent::Reasoning {
+                text: "checking".into()
+            },
+            UnifiedEvent::Text { text: "111".into() },
+        ]
+    );
+    events.extend(parser.push("oke>Got it").unwrap());
+    events.extend(parser.finish().unwrap().events);
+    assert_eq!(
+        assemble(&events),
+        vec![
+            UnifiedEvent::Reasoning {
+                text: "checking".into()
+            },
+            UnifiedEvent::Text {
+                text: "111Got it".into()
+            },
+        ]
+    );
+}
+
+#[test]
 fn marker_literals_in_valid_tool_arguments_are_preserved() {
     let value = "</｜DSML｜ invoke></｜DSML｜ parameter><｜begin▁of▁sentence｜>";
     let input = format!(

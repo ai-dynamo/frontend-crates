@@ -960,6 +960,13 @@ tools:
           anyOf:
           - type: string
           - type: integer
+  tools_f1adcc6dc8fc5999:
+  - name: run
+    parameters:
+      type: object
+      properties:
+        cmd:
+          type: string
   tools_d8f16597f742e3d4:
   - name: schema_probe
     parameters:
@@ -2278,6 +2285,13 @@ requests:
     - 16
     - 15
     finish_step: true
+  18a3eda89eacf37538f659662c0bcf401f005533e4aa09e5c32355f15f495ac3:
+    input: checking</think>111</｜DSML｜ invoke>Got it
+    init:
+      starting_state: Reasoning
+      tool_output_mode: Native
+      named_tool: null
+    tools: tools_9db8284c68087826
   1a96cac7fc33ac545f463ef62cc69fa42d107804c2c2e30aeabf14fcf094a2f9:
     init:
       starting_state: None
@@ -3088,6 +3102,13 @@ requests:
     - 1
     - 15
     finish_step: true
+  4c161d71ba60253397915607873d528b364769822dcdbb063accfd3b383d1d5c:
+    input: checking</think>111</｜DSML｜ parameter>Got it
+    init:
+      starting_state: Reasoning
+      tool_output_mode: Native
+      named_tool: null
+    tools: tools_9db8284c68087826
   4c4d56f0ed35b32a61314759ccc935fa3423b2d0b484117ebb5c35e894dbe4fc:
     init:
       starting_state: Reasoning
@@ -3638,6 +3659,9 @@ requests:
     - 14
     - 57
     finish_step: true
+  62e74b84ed69c84da841503a88c75154b3b95e399e148bd4472e7670f627e831:
+    input: 111<｜begin▁of▁sentence｜>Got it
+    tools: tools_9db8284c68087826
   630595481794654f95a6b2825be9d407940ce952851a90b8286077d454475484:
     finish_reason: tool_calls
     input: <｜DSML｜ calls><｜DSML｜ invoke name="f"><｜DSML｜ parameter name="x" string="true">1</｜DSML｜ parameter></｜DSML｜ invoke><｜DSML｜ invoke name="g"><｜DSML｜ parameter name="x" string="true">2</｜DSML｜ parameter></｜DSML｜ invoke><｜DSML｜ invoke name="h"><｜DSML｜ parameter name="x" string="true">3</｜DSML｜ parameter></｜DSML｜ invoke></｜DSML｜ calls>
@@ -3884,6 +3908,9 @@ requests:
     - 16
     - 15
     finish_step: true
+  6f9d0203f87c77726dd66fcbffff70bf85580bebbf43592ca8f2d2013aa399b0:
+    input: <｜DSML｜ calls><｜DSML｜ invoke name="run"><｜DSML｜ parameter name="cmd" string="true"><｜begin▁of▁sentence｜></｜DSML｜ parameter></｜DSML｜ invoke></｜DSML｜ calls>
+    tools: tools_f1adcc6dc8fc5999
   706b43be41a64a4b3e62e237e882ac6d0439d5ef4d972249ba83242356f82bef:
     input: <｜DSML｜ calls><｜DSML｜ invoke name="schema_probe"><｜DSML｜ parameter name="value" string="true">  spaced  </｜DSML｜ parameter></｜DSML｜ invoke></｜DSML｜ calls>
     tools: tools_d8f16597f742e3d4
@@ -4064,6 +4091,9 @@ requests:
     - 1
     - 15
     finish_step: true
+  7a7d7356b2e337607b661ef897fa7359779676b2c09760f06099f1640934f4b6:
+    input: 111</｜DSML｜ invoke>Got it
+    tools: tools_9db8284c68087826
   7c58838a0137b86f0773eaac82b9078072ef9f6d9071ccbf302605e5bd8eb65b:
     input: <｜DSML｜ calls><｜DSML｜ invoke name="schema_probe"><｜DSML｜ parameter name="value" string="true">42</｜DSML｜ parameter></｜DSML｜ invoke></｜DSML｜ calls>
     tools: tools_9c8a74c317d60415
@@ -4515,6 +4545,17 @@ requests:
     - 57
     - 15
     finish_step: true
+  9729842de68a2935fd277ac60c0747849b6590353d0cddf0e6a70956e3e7ff34:
+    input: checking</think>111</｜DSML｜ invoke>Got it
+    init:
+      starting_state: Reasoning
+      tool_output_mode: Native
+      named_tool: null
+    tools: tools_9db8284c68087826
+    chunk_sizes:
+    - 33
+    - 8
+    finish_step: true
   97439846eea04d710b8116dd7c24fef75002800a1e50e79ffbba342386f888bc:
     input: <｜DSML｜ calls><｜DSML｜ invoke name="get_weather"><｜DSML｜ parameter name="city" string="false">null</｜DSML｜ parameter></｜DSML｜ invoke></｜DSML｜ calls>
     tools: tools_68ad90d828650089
@@ -4790,6 +4831,9 @@ requests:
     - 16
     - 15
     finish_step: true
+  a96dd311d4fab0399cc1874fcda16d277ab7c440e2ff4875af3a6e7548e3e66f:
+    input: 111</｜DSML｜ parameter>Got it
+    tools: tools_9db8284c68087826
   a9e8f53fa894d198aa56725ba3bc7dba4d004295b613d7ad03c4fe47faadc37e:
     init:
       starting_state: Reasoning
@@ -5912,6 +5956,13 @@ requests:
     - 40
     - 57
     finish_step: true
+  ee6ba6a1b91f84ddfe3849596bd4f282b6a297d768c90c2eb848307d1f00720e:
+    input: checking</think>111<｜begin▁of▁sentence｜>Got it
+    init:
+      starting_state: Reasoning
+      tool_output_mode: Native
+      named_tool: null
+    tools: tools_9db8284c68087826
   ee88504e2b3706b037e1a3dadc61de93d550a84dd1f1436a20fea4c12af23dcf:
     init:
       starting_state: Response
@@ -11016,3 +11067,85 @@ cases:
     golden:
     - kind: reasoning
       text: Let me think, I should run this command "grep -v '
+  begin_sentence_in_tool_argument:
+    description: A beginning-of-sentence marker owned by a valid DeepSeek string argument is data, not an orphan protocol marker. Preserve the string exactly.
+    policy:
+    - I7
+    display_id: UNIFIED.7-tool-argument-schema-references-begin_sentence_in_tool_argument
+    request: 6f9d0203f87c77726dd66fcbffff70bf85580bebbf43592ca8f2d2013aa399b0
+    golden:
+    - kind: tool_call
+      name: run
+      arguments:
+        cmd: <｜begin▁of▁sentence｜>
+  orphan_begin_sentence_after_prose:
+    description: Strip an orphan begin sentence after prose; preserve the surrounding digits and answer. No call or argument was opened.
+    policy:
+    - I3
+    display_id: UNIFIED.5-orphan_begin_sentence_after_prose
+    request: 62e74b84ed69c84da841503a88c75154b3b95e399e148bd4472e7670f627e831
+    golden:
+    - kind: text
+      text: 111Got it
+  orphan_begin_sentence_after_reasoning:
+    description: Strip an orphan begin sentence after reasoning; preserve the surrounding digits and answer. No call or argument was opened.
+    policy:
+    - I3
+    display_id: UNIFIED.5-orphan_begin_sentence_after_reasoning
+    request: ee6ba6a1b91f84ddfe3849596bd4f282b6a297d768c90c2eb848307d1f00720e
+    golden:
+    - kind: reasoning
+      text: checking
+    - kind: text
+      text: 111Got it
+  orphan_inner_call_close_after_prose:
+    description: Strip an orphan inner call close after prose; preserve the surrounding digits and answer. No call or argument was opened.
+    policy:
+    - I3
+    display_id: UNIFIED.5-orphan_inner_call_close_after_prose
+    request: 7a7d7356b2e337607b661ef897fa7359779676b2c09760f06099f1640934f4b6
+    golden:
+    - kind: text
+      text: 111Got it
+  orphan_inner_call_close_after_reasoning:
+    description: Strip an orphan inner call close after reasoning; preserve the surrounding digits and answer. No call or argument was opened.
+    policy:
+    - I3
+    display_id: UNIFIED.5-orphan_inner_call_close_after_reasoning
+    request: 18a3eda89eacf37538f659662c0bcf401f005533e4aa09e5c32355f15f495ac3
+    golden:
+    - kind: reasoning
+      text: checking
+    - kind: text
+      text: 111Got it
+  orphan_inner_call_close_partial_after_reasoning:
+    description: Pause two characters before an orphan inner-call closer completes. Emit preceding reasoning/text, hold all marker bytes, then discard the completed marker and retain the answer.
+    policy:
+    - I3
+    display_id: UNIFIED.5-orphan_inner_call_close_partial_after_reasoning
+    request: 9729842de68a2935fd277ac60c0747849b6590353d0cddf0e6a70956e3e7ff34
+    golden:
+    - kind: reasoning
+      text: checking
+    - kind: text
+      text: 111Got it
+  orphan_parameter_close_after_prose:
+    description: Strip an orphan parameter close after prose; preserve the surrounding digits and answer. No call or argument was opened.
+    policy:
+    - I3
+    display_id: UNIFIED.5-orphan_parameter_close_after_prose
+    request: a96dd311d4fab0399cc1874fcda16d277ab7c440e2ff4875af3a6e7548e3e66f
+    golden:
+    - kind: text
+      text: 111Got it
+  orphan_parameter_close_after_reasoning:
+    description: Strip an orphan parameter close after reasoning; preserve the surrounding digits and answer. No call or argument was opened.
+    policy:
+    - I3
+    display_id: UNIFIED.5-orphan_parameter_close_after_reasoning
+    request: 4c161d71ba60253397915607873d528b364769822dcdbb063accfd3b383d1d5c
+    golden:
+    - kind: reasoning
+      text: checking
+    - kind: text
+      text: 111Got it

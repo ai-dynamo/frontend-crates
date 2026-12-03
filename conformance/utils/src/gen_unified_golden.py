@@ -3889,6 +3889,93 @@ EDGE.append((
 ))
 
 
+# Inner closers are independently reserved only in these nested call grammars.
+# Flat JSON/Python call families (Hermes/Qwen2.5, Inkling, Jamba, Llama3 JSON,
+# Mistral, Nemotron Deci, Phi4, Pythonic), Gemma, GLM and Harmony have no distinct
+# inner invocation closer; their outer-close recovery is covered separately.
+# Beam has argument closers but no inner invocation envelope. GLM has argument
+# value closers. MiniMax M3's parameter name is part of its reserved wrapper.
+ORPHAN_INNER_CALL_CLOSERS = {
+    "deepseek_v3": "<｜tool▁call▁end｜>",
+    "deepseek_v3_1": "<｜tool▁call▁end｜>",
+    "deepseek_v3_2": "</｜DSML｜invoke>",
+    "deepseek_v4": "</｜DSML｜invoke>",
+    "deepseek_v41": "</｜DSML｜ invoke>",
+    "kimi_k2": "<|tool_call_end|>",
+    "kimi_k3": k3_close("call"),
+    "minimax_m2": "</invoke>",
+    "minimax_m3": "]<]minimax[>[</invoke>",
+    "muse_glimmer": "</atem:invoke>",
+    "muse_spark": "</atem:invoke>",
+    **{family: "</function>" for family in ("qwen3", "qwen3_coder", "nemotron_v3", "nemotron_nano")},
+}
+ORPHAN_PARAMETER_CLOSERS = {
+    "beam": "</rfl:parameter>",
+    "deepseek_v3_2": "</｜DSML｜parameter>",
+    "deepseek_v4": "</｜DSML｜parameter>",
+    "deepseek_v41": "</｜DSML｜ parameter>",
+    "glm47": "</arg_value>",
+    "kimi_k3": k3_close("argument"),
+    "minimax_m2": "</parameter>",
+    "minimax_m3": "]<]minimax[>[</cmd>",
+    "muse_glimmer": "</atem:parameter>",
+    "muse_spark": "</atem:parameter>",
+    **{family: "</parameter>" for family in ("qwen3", "qwen3_coder", "nemotron_v3", "nemotron_nano")},
+}
+# This is a DeepSeek BOS marker, not another family's message/channel opener.
+# The remaining registered families do not use this standalone BOS grammar.
+DEEPSEEK_BEGIN_SENTENCE = {
+    family: "<｜begin▁of▁sentence｜>"
+    for family in ("deepseek_v3", "deepseek_v3_1", "deepseek_v3_2", "deepseek_v4", "deepseek_v41")
+}
+for kind, closers in (
+    ("inner_call_close", ORPHAN_INNER_CALL_CLOSERS),
+    ("parameter_close", ORPHAN_PARAMETER_CLOSERS),
+    ("begin_sentence", DEEPSEEK_BEGIN_SENTENCE),
+):
+    for reasoning in (False, True):
+        phase = "reasoning" if reasoning else "prose"
+        expected = ([{"kind": "reasoning", "text": "checking"}] if reasoning else [])
+        expected += [{"kind": "text", "text": "111Got it"}]
+        EDGE.append((
+            f"orphan_{kind}_after_{phase}",
+            f"Strip an orphan {kind.replace('_', ' ')} after {phase}; preserve the surrounding digits and answer. No call or argument was opened.",
+            ["I3"], expected,
+            {"starting_state": "Reasoning" if reasoning else "None", "tool_output_mode": "Native", "named_tool": None},
+            {"finish_reason": "stop"},
+            OnlyFamilies({family: (
+                ("checking" + control_tokens(family)[1] if reasoning else "") + "111" + marker + "Got it",
+                D("UNSUPPORTED", "No peer capture has been recorded for this authored request."), M,
+            ) for family, marker in closers.items()}),
+            [],
+        ))
+
+_orphan_partial_chunks = {
+    family: ["checking" + control_tokens(family)[1] + "111" + marker[:-2], marker[-2:] + "Got it"]
+    for family, marker in ORPHAN_INNER_CALL_CLOSERS.items()
+}
+EDGE.append((
+    "orphan_inner_call_close_partial_after_reasoning",
+    "Pause two characters before an orphan inner-call closer completes. Emit preceding reasoning/text, hold all marker bytes, then discard the completed marker and retain the answer.",
+    ["I3"], [{"kind": "reasoning", "text": "checking"}, {"kind": "text", "text": "111Got it"}],
+    {"starting_state": "Reasoning", "tool_output_mode": "Native", "named_tool": None},
+    {"finish_reason": "stop", "input_chunks": _orphan_partial_chunks, "finish_step": True},
+    OnlyFamilies({family: ("".join(chunks), D("UNSUPPORTED", "No peer capture has been recorded for this authored request."), M)
+                  for family, chunks in _orphan_partial_chunks.items()}),
+    [],
+))
+EDGE.append((
+    "begin_sentence_in_tool_argument",
+    "A beginning-of-sentence marker owned by a valid DeepSeek string argument is data, not an orphan protocol marker. Preserve the string exactly.",
+    ["I7"], [{"kind": "tool_call", "name": "run", "arguments": {"cmd": "<｜begin▁of▁sentence｜>"}}],
+    {"starting_state": "None", "tool_output_mode": "Native", "named_tool": None},
+    {"finish_reason": "stop"},
+    OnlyFamilies({family: (r_tool(family, "run", "cmd", marker, 0),
+                          D("UNSUPPORTED", "No peer capture has been recorded for this authored request."), M)
+                  for family, marker in DEEPSEEK_BEGIN_SENTENCE.items()}),
+    [{"name": "run", "parameters": {"type": "object", "properties": {"cmd": {"type": "string"}}}}],
+))
+
 EDGE += [
     (scenario, numeric_description(label) + f" Input {raw}; expected {expected}.",
      ["I7"], [{"kind": "tool_call", "name": "get_weather", "arguments": arguments_json(expected)}],

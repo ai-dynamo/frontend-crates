@@ -25,6 +25,7 @@ tools:
           - const: auto
           - type: integer
     strict: true
+  tools_9db8284c68087826: []
   tools_94a229d519146b8d:
   - name: schema_probe
     parameters:
@@ -191,7 +192,6 @@ tools:
       - value
       additionalProperties: false
     strict: true
-  tools_9db8284c68087826: []
   tools_89d6d7dc387a8930:
   - name: my-tool.v2
     parameters:
@@ -1880,6 +1880,13 @@ requests:
     - 16
     - 8
     finish_step: true
+  0109808723779fce88c036036df8d39241649038b518e27283c7d67d49de1e0f:
+    input: checking<|end|>111</rfl:parameter>Got it
+    init:
+      starting_state: Reasoning
+      tool_output_mode: Native
+      named_tool: null
+    tools: tools_9db8284c68087826
   016a829d6c2aedeb9f59ca97f23bd1ebdfbb856891af6a923de3a79aaac7cbb4:
     input: '<|start|>assistant to=schema_probe<|channel|>analysis <|constrain|>xml<|message|><rfl:parameter name="value">
 
@@ -2853,6 +2860,9 @@ requests:
     - 16
     - 8
     finish_step: true
+  244d1234f7830c52acc34937d1ce69ad775160611d5d9089d59c3d4e4bd49bff:
+    input: 111</rfl:parameter>Got it
+    tools: tools_9db8284c68087826
   26ab90a33f14c483e490f622f6256efebfb31fd5be9d367c34130614c41f7048:
     input: "<|start|>assistant to=schema_probe<|channel|>analysis <|constrain|>xml<|message|><rfl:parameter name=\"value\">\n  spaced  \n</rfl:parameter><|call|>"
     tools: tools_0e6c259d2e90182a
@@ -12493,3 +12503,23 @@ cases:
     golden:
     - kind: reasoning
       text: Let me think, I should run this command "grep -v '
+  orphan_parameter_close_after_prose:
+    description: Strip an orphan parameter close after prose; preserve the surrounding digits and answer. No call or argument was opened.
+    policy:
+    - I3
+    display_id: UNIFIED.5-orphan_parameter_close_after_prose
+    request: 244d1234f7830c52acc34937d1ce69ad775160611d5d9089d59c3d4e4bd49bff
+    golden:
+    - kind: text
+      text: 111Got it
+  orphan_parameter_close_after_reasoning:
+    description: Strip an orphan parameter close after reasoning; preserve the surrounding digits and answer. No call or argument was opened.
+    policy:
+    - I3
+    display_id: UNIFIED.5-orphan_parameter_close_after_reasoning
+    request: 0109808723779fce88c036036df8d39241649038b518e27283c7d67d49de1e0f
+    golden:
+    - kind: reasoning
+      text: checking
+    - kind: text
+      text: 111Got it

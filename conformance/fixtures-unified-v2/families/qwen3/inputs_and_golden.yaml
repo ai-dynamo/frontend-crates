@@ -5255,6 +5255,17 @@ requests:
     - 8
     - 57
     finish_step: true
+  5f176207714b440884b96a30c8cca85d93a093731477bf057139ef40581e523a:
+    input: checking</think>111</function>Got it
+    init:
+      starting_state: Reasoning
+      tool_output_mode: Native
+      named_tool: null
+    tools: tools_9db8284c68087826
+    chunk_sizes:
+    - 28
+    - 8
+    finish_step: true
   5f511de053553abd5ded1f71a19dd723bd99529ea58a59175371fdcfba1a356e:
     input: '<tool_call>
 
@@ -5478,6 +5489,13 @@ requests:
     - 1
     - 12
     finish_step: true
+  649165a4a77a006420ed3d1badbbb7548dfe40c62763d46210fb464c21b11cca:
+    input: checking</think>111</function>Got it
+    init:
+      starting_state: Reasoning
+      tool_output_mode: Native
+      named_tool: null
+    tools: tools_9db8284c68087826
   64c108f4625c5d298b4c607041afb47ace6014eab910a067574a47234f4a177b:
     input: <tool_call>still thinking about it
     tools: tools_cbf47ccf5fd2ef00
@@ -8970,6 +8988,9 @@ requests:
     - 1
     - 12
     finish_step: true
+  d7d3d51d2872d1db9b0ebd7a6626f8c92a04e6c7de0ef681dd2533c01a2d3ab2:
+    input: 111</function>Got it
+    tools: tools_9db8284c68087826
   da09a17a7ac654593c5ee2f6312c1ef7d5d41a40ea7fe13f377c9d63eeedde18:
     input: '<tool_call>
 
@@ -9011,6 +9032,9 @@ requests:
     - 7
     - 32
     finish_step: true
+  db51dc8323bc62f9d109d11254881bf56cc55b9c844549f8e3441373658a2068:
+    input: 111</parameter>Got it
+    tools: tools_9db8284c68087826
   dcba4ccd7ba66a53c990d116bddeefecb9a78d05f65d95187435be48b39ba638:
     init:
       starting_state: Reasoning
@@ -9768,6 +9792,13 @@ requests:
     - 8
     - 57
     finish_step: true
+  f9578fe25659d4a5c06a1ac79f699fab753294b9bb212d679e21e3027fdec051:
+    input: checking</think>111</parameter>Got it
+    init:
+      starting_state: Reasoning
+      tool_output_mode: Native
+      named_tool: null
+    tools: tools_9db8284c68087826
   fa43195f3c35b416099dcb9ff697f02afc19c4f01ffba927fed448a87cd7e2c9:
     input: '<tool_call>
 
@@ -14828,3 +14859,54 @@ cases:
     golden:
     - kind: reasoning
       text: Let me think, I should run this command "grep -v '
+  orphan_inner_call_close_after_prose:
+    description: Strip an orphan inner call close after prose; preserve the surrounding digits and answer. No call or argument was opened.
+    policy:
+    - I3
+    display_id: UNIFIED.5-orphan_inner_call_close_after_prose
+    request: d7d3d51d2872d1db9b0ebd7a6626f8c92a04e6c7de0ef681dd2533c01a2d3ab2
+    golden:
+    - kind: text
+      text: 111Got it
+  orphan_inner_call_close_after_reasoning:
+    description: Strip an orphan inner call close after reasoning; preserve the surrounding digits and answer. No call or argument was opened.
+    policy:
+    - I3
+    display_id: UNIFIED.5-orphan_inner_call_close_after_reasoning
+    request: 649165a4a77a006420ed3d1badbbb7548dfe40c62763d46210fb464c21b11cca
+    golden:
+    - kind: reasoning
+      text: checking
+    - kind: text
+      text: 111Got it
+  orphan_inner_call_close_partial_after_reasoning:
+    description: Pause two characters before an orphan inner-call closer completes. Emit preceding reasoning/text, hold all marker bytes, then discard the completed marker and retain the answer.
+    policy:
+    - I3
+    display_id: UNIFIED.5-orphan_inner_call_close_partial_after_reasoning
+    request: 5f176207714b440884b96a30c8cca85d93a093731477bf057139ef40581e523a
+    golden:
+    - kind: reasoning
+      text: checking
+    - kind: text
+      text: 111Got it
+  orphan_parameter_close_after_prose:
+    description: Strip an orphan parameter close after prose; preserve the surrounding digits and answer. No call or argument was opened.
+    policy:
+    - I3
+    display_id: UNIFIED.5-orphan_parameter_close_after_prose
+    request: db51dc8323bc62f9d109d11254881bf56cc55b9c844549f8e3441373658a2068
+    golden:
+    - kind: text
+      text: 111Got it
+  orphan_parameter_close_after_reasoning:
+    description: Strip an orphan parameter close after reasoning; preserve the surrounding digits and answer. No call or argument was opened.
+    policy:
+    - I3
+    display_id: UNIFIED.5-orphan_parameter_close_after_reasoning
+    request: f9578fe25659d4a5c06a1ac79f699fab753294b9bb212d679e21e3027fdec051
+    golden:
+    - kind: reasoning
+      text: checking
+    - kind: text
+      text: 111Got it

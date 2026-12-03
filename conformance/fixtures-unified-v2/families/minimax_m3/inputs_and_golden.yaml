@@ -5380,6 +5380,9 @@ requests:
   8937b49c563bde9dd31beeab5f4f2970fcb74d97fa19c8bc039b2b9f4535125a:
     input: ']<]minimax[>[<tool_call>]<]minimax[>[<invoke name="echo">]<]minimax[>[<city>Paris]<]minimax[>[</city>]<]minimax[>[<value>-1E+400]<]minimax[>[</value>]<]minimax[>[</invoke>]<]minimax[>[</tool_call>'
     tools: tools_81ef407beab6fe3e
+  89c1b1066939bdf9f1e5734ae28a0e685c1d405165eb6850fa0c3f53530d3aaa:
+    input: 111]<]minimax[>[</cmd>Got it
+    tools: tools_9db8284c68087826
   8cc743eef02c13fc9fbc7970c60d51ca735baa6294e5fcb9cef2346c80c35f89:
     init:
       starting_state: Reasoning
@@ -6914,6 +6917,13 @@ requests:
     chunk_sizes:
     - 174
     finish_step: true
+  c77e117ab0668888535e720b4d910a549d63e4cb24f50f989e131e157f5d7917:
+    input: checking</mm:think>111]<]minimax[>[</invoke>Got it
+    init:
+      starting_state: Reasoning
+      tool_output_mode: Native
+      named_tool: null
+    tools: tools_9db8284c68087826
   c7d4b4339d816fd64e7261d25129044d5347b194946938c9bf750f633b01eff7:
     init:
       starting_state: Reasoning
@@ -7087,6 +7097,17 @@ requests:
     - 11
     - 1
     - 12
+    finish_step: true
+  ca9cf60e02ae6856feca09402024f2114c49e4c20904ef0128235e8c340dc12a:
+    input: checking</mm:think>111]<]minimax[>[</invoke>Got it
+    init:
+      starting_state: Reasoning
+      tool_output_mode: Native
+      named_tool: null
+    tools: tools_9db8284c68087826
+    chunk_sizes:
+    - 42
+    - 8
     finish_step: true
   cb92c12e844a1f3b5893a1789c3a5ceeeb6c4f2327cd875dd29eacbaed284005:
     input: ']<]minimax[>[<tool_call>]<]minimax[>[<invoke name="f">]<]minimax[>[<x>1]<]minimax[>[</x>]<]minimax[>[</invoke>]<]minimax[>[</tool_call>]<]minimax[>[<tool_call>]<]minimax[>[<invoke name="g">]<]minimax[>[<y>2]<]minimax[>[</y>]<]minimax[>[</invoke>]<]minimax[>[</tool_call>'
@@ -8650,6 +8671,9 @@ requests:
     - 1
     - 12
     finish_step: true
+  ee1004926061b1599e29e67d59520cf17d969174b21a0ec57ff783fb045bfc78:
+    input: 111]<]minimax[>[</invoke>Got it
+    tools: tools_9db8284c68087826
   ee7d252d845dcc26a2d4bd2a7fe4d24b4caae17cf0571f25b696b58c2896ca21:
     init:
       starting_state: None
@@ -8949,6 +8973,13 @@ requests:
       named_tool: null
     input: 'I mean <mm:think>self literal</mm:think>]<]minimax[>[<tool_call>]<]minimax[>[<invoke name="f">]<]minimax[>[<x>"[{\"name\":\"get_weather\",\"arguments\":{\"city\":\"Rome\"}}]"]<]minimax[>[</x>]<]minimax[>[</invoke>]<]minimax[>[</tool_call>[{"name": "get_weather", "arguments": {"city": "Paris"}}]'
     tools: tools_cbf47ccf5fd2ef00
+  fd26738860b656a9c4f524474e4233338985036a7b6af09fde385fb69f6fb908:
+    input: checking</mm:think>111]<]minimax[>[</cmd>Got it
+    init:
+      starting_state: Reasoning
+      tool_output_mode: Native
+      named_tool: null
+    tools: tools_9db8284c68087826
   fdd9591207443167d73f901217abe8afafea55fc3108e07568338d85c759e5d2:
     input: ']<]minimax[>[<tool_call>]<]minimax[>[<invoke name="schema_probe">]<]minimax[>[<value>auto]<]minimax[>[</value>]<]minimax[>[</invoke>]<]minimax[>[</tool_call>'
     tools: tools_dc2ae18fede7bc39
@@ -13369,3 +13400,54 @@ cases:
     golden:
     - kind: reasoning
       text: Let me think, I should run this command "grep -v '
+  orphan_inner_call_close_after_prose:
+    description: Strip an orphan inner call close after prose; preserve the surrounding digits and answer. No call or argument was opened.
+    policy:
+    - I3
+    display_id: UNIFIED.5-orphan_inner_call_close_after_prose
+    request: ee1004926061b1599e29e67d59520cf17d969174b21a0ec57ff783fb045bfc78
+    golden:
+    - kind: text
+      text: 111Got it
+  orphan_inner_call_close_after_reasoning:
+    description: Strip an orphan inner call close after reasoning; preserve the surrounding digits and answer. No call or argument was opened.
+    policy:
+    - I3
+    display_id: UNIFIED.5-orphan_inner_call_close_after_reasoning
+    request: c77e117ab0668888535e720b4d910a549d63e4cb24f50f989e131e157f5d7917
+    golden:
+    - kind: reasoning
+      text: checking
+    - kind: text
+      text: 111Got it
+  orphan_inner_call_close_partial_after_reasoning:
+    description: Pause two characters before an orphan inner-call closer completes. Emit preceding reasoning/text, hold all marker bytes, then discard the completed marker and retain the answer.
+    policy:
+    - I3
+    display_id: UNIFIED.5-orphan_inner_call_close_partial_after_reasoning
+    request: ca9cf60e02ae6856feca09402024f2114c49e4c20904ef0128235e8c340dc12a
+    golden:
+    - kind: reasoning
+      text: checking
+    - kind: text
+      text: 111Got it
+  orphan_parameter_close_after_prose:
+    description: Strip an orphan parameter close after prose; preserve the surrounding digits and answer. No call or argument was opened.
+    policy:
+    - I3
+    display_id: UNIFIED.5-orphan_parameter_close_after_prose
+    request: 89c1b1066939bdf9f1e5734ae28a0e685c1d405165eb6850fa0c3f53530d3aaa
+    golden:
+    - kind: text
+      text: 111Got it
+  orphan_parameter_close_after_reasoning:
+    description: Strip an orphan parameter close after reasoning; preserve the surrounding digits and answer. No call or argument was opened.
+    policy:
+    - I3
+    display_id: UNIFIED.5-orphan_parameter_close_after_reasoning
+    request: fd26738860b656a9c4f524474e4233338985036a7b6af09fde385fb69f6fb908
+    golden:
+    - kind: reasoning
+      text: checking
+    - kind: text
+      text: 111Got it

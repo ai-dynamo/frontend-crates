@@ -5378,6 +5378,13 @@ requests:
     - 1
     - 1
     finish_step: true
+  87595c136d35f2ce3290b54255d8611b20cd869dc5572e53f6c6b8b1639012fa:
+    input: checking</think>111<|tool_call_end|>Got it
+    init:
+      starting_state: Reasoning
+      tool_output_mode: Native
+      named_tool: null
+    tools: tools_9db8284c68087826
   8776039283ee9c71168284b4990799cc1c09a57ee375092c0a3d431443f1f4d7:
     input: '<|tool_calls_section_begin|><|tool_call_begin|>functions.get_weather:0<|tool_call_argument_begin|>{"city": "null"}<|tool_call_end|><|tool_calls_section_end|>'
     tools: tools_bc4305bb8be412b3
@@ -6147,6 +6154,9 @@ requests:
     - 28
     - 36
     finish_step: true
+  bee2a6ff1e01f10707ec160695c467a2320d1ebc131e3ee505e95f90e9162d13:
+    input: 111<|tool_call_end|>Got it
+    tools: tools_9db8284c68087826
   bef0a68b3d467442f4411166ab9278ccffe59628db6dc33c20491f819cf2bedd:
     init:
       starting_state: None
@@ -6215,6 +6225,17 @@ requests:
     - 2
     - 17
     - 26
+    finish_step: true
+  c296a29df09163b6474b5c99c508abb4adcea2e45859e7b3cd7820ef73bade74:
+    input: checking</think>111<|tool_call_end|>Got it
+    init:
+      starting_state: Reasoning
+      tool_output_mode: Native
+      named_tool: null
+    tools: tools_9db8284c68087826
+    chunk_sizes:
+    - 34
+    - 8
     finish_step: true
   c325099c6baef68675a42bda8ffa4664f173d941828f39ee8a6af2f56523419d:
     input: <|tool_calls_section_begin|><|tool_call_begin|>functions.get_weather:0<|tool_call_argument_begin|>{"value":4.2e1}<|tool_call_end|><|tool_calls_section_end|>
@@ -12064,3 +12085,34 @@ cases:
     golden:
     - kind: reasoning
       text: Let me think, I should run this command "grep -v '
+  orphan_inner_call_close_after_prose:
+    description: Strip an orphan inner call close after prose; preserve the surrounding digits and answer. No call or argument was opened.
+    policy:
+    - I3
+    display_id: UNIFIED.5-orphan_inner_call_close_after_prose
+    request: bee2a6ff1e01f10707ec160695c467a2320d1ebc131e3ee505e95f90e9162d13
+    golden:
+    - kind: text
+      text: 111Got it
+  orphan_inner_call_close_after_reasoning:
+    description: Strip an orphan inner call close after reasoning; preserve the surrounding digits and answer. No call or argument was opened.
+    policy:
+    - I3
+    display_id: UNIFIED.5-orphan_inner_call_close_after_reasoning
+    request: 87595c136d35f2ce3290b54255d8611b20cd869dc5572e53f6c6b8b1639012fa
+    golden:
+    - kind: reasoning
+      text: checking
+    - kind: text
+      text: 111Got it
+  orphan_inner_call_close_partial_after_reasoning:
+    description: Pause two characters before an orphan inner-call closer completes. Emit preceding reasoning/text, hold all marker bytes, then discard the completed marker and retain the answer.
+    policy:
+    - I3
+    display_id: UNIFIED.5-orphan_inner_call_close_partial_after_reasoning
+    request: c296a29df09163b6474b5c99c508abb4adcea2e45859e7b3cd7820ef73bade74
+    golden:
+    - kind: reasoning
+      text: checking
+    - kind: text
+      text: 111Got it

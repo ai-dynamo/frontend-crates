@@ -5156,6 +5156,17 @@ requests:
     - 8
     - 60
     finish_step: true
+  5f176207714b440884b96a30c8cca85d93a093731477bf057139ef40581e523a:
+    input: checking</think>111</function>Got it
+    init:
+      starting_state: Reasoning
+      tool_output_mode: Native
+      named_tool: null
+    tools: tools_9db8284c68087826
+    chunk_sizes:
+    - 28
+    - 8
+    finish_step: true
   5f70adf1abef49bcf86c5c1035cc8d04290ef6c113a04ed3c121b80389fbc456:
     input: </think><tool_call><function=get_weather><parameter=city>null</parameter></function></tool_call>
     tools: tools_68ad90d828650089
@@ -5240,6 +5251,13 @@ requests:
     - 8
     - 57
     finish_step: true
+  649165a4a77a006420ed3d1badbbb7548dfe40c62763d46210fb464c21b11cca:
+    input: checking</think>111</function>Got it
+    init:
+      starting_state: Reasoning
+      tool_output_mode: Native
+      named_tool: null
+    tools: tools_9db8284c68087826
   650fc6d18b09ecda0770925216ed69680a3cf262779f10bc874ee754b6e13e86:
     init:
       starting_state: Reasoning
@@ -6197,6 +6215,9 @@ requests:
     - 16
     - 37
     finish_step: true
+  8765b1cbf6aecb36aec181226ee9d404cd3afa01cc3c623af21ed0659af0753e:
+    input: </think>111</function>Got it
+    tools: tools_9db8284c68087826
   87edd5e87914960855aac5be187f49f4b5de6009895ac0634f2ca5eb6a903130:
     input: '</think>
 
@@ -8572,6 +8593,9 @@ requests:
     - 1
     - 12
     finish_step: true
+  d5015b86c1c3b7a54cedbf5b595e0976720ea63e9ec4c764c1377305a9e74b6e:
+    input: </think>111</parameter>Got it
+    tools: tools_9db8284c68087826
   d52834473b69655c15869c05a9bf45b35a3b32d96446bd2d8c97918d46511202:
     input: '</think><tool_call>
 
@@ -9695,6 +9719,13 @@ requests:
     - 8
     - 57
     finish_step: true
+  f9578fe25659d4a5c06a1ac79f699fab753294b9bb212d679e21e3027fdec051:
+    input: checking</think>111</parameter>Got it
+    init:
+      starting_state: Reasoning
+      tool_output_mode: Native
+      named_tool: null
+    tools: tools_9db8284c68087826
   f9a39213ddddb65c3f751b10b4b554f708ae9d93d7991fd808e7e59bd1d0df3d:
     input: '</think><tool_call>
 
@@ -14328,3 +14359,54 @@ cases:
     golden:
     - kind: reasoning
       text: Let me think, I should run this command "grep -v '
+  orphan_inner_call_close_after_prose:
+    description: Strip an orphan inner call close after prose; preserve the surrounding digits and answer. No call or argument was opened.
+    policy:
+    - I3
+    display_id: UNIFIED.5-orphan_inner_call_close_after_prose
+    request: 8765b1cbf6aecb36aec181226ee9d404cd3afa01cc3c623af21ed0659af0753e
+    golden:
+    - kind: text
+      text: 111Got it
+  orphan_inner_call_close_after_reasoning:
+    description: Strip an orphan inner call close after reasoning; preserve the surrounding digits and answer. No call or argument was opened.
+    policy:
+    - I3
+    display_id: UNIFIED.5-orphan_inner_call_close_after_reasoning
+    request: 649165a4a77a006420ed3d1badbbb7548dfe40c62763d46210fb464c21b11cca
+    golden:
+    - kind: reasoning
+      text: checking
+    - kind: text
+      text: 111Got it
+  orphan_inner_call_close_partial_after_reasoning:
+    description: Pause two characters before an orphan inner-call closer completes. Emit preceding reasoning/text, hold all marker bytes, then discard the completed marker and retain the answer.
+    policy:
+    - I3
+    display_id: UNIFIED.5-orphan_inner_call_close_partial_after_reasoning
+    request: 5f176207714b440884b96a30c8cca85d93a093731477bf057139ef40581e523a
+    golden:
+    - kind: reasoning
+      text: checking
+    - kind: text
+      text: 111Got it
+  orphan_parameter_close_after_prose:
+    description: Strip an orphan parameter close after prose; preserve the surrounding digits and answer. No call or argument was opened.
+    policy:
+    - I3
+    display_id: UNIFIED.5-orphan_parameter_close_after_prose
+    request: d5015b86c1c3b7a54cedbf5b595e0976720ea63e9ec4c764c1377305a9e74b6e
+    golden:
+    - kind: text
+      text: 111Got it
+  orphan_parameter_close_after_reasoning:
+    description: Strip an orphan parameter close after reasoning; preserve the surrounding digits and answer. No call or argument was opened.
+    policy:
+    - I3
+    display_id: UNIFIED.5-orphan_parameter_close_after_reasoning
+    request: f9578fe25659d4a5c06a1ac79f699fab753294b9bb212d679e21e3027fdec051
+    golden:
+    - kind: reasoning
+      text: checking
+    - kind: text
+      text: 111Got it
