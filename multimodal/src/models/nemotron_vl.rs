@@ -59,8 +59,8 @@ pub enum NemotronVlSizing {
     Hf,
 }
 
-/// Resolved parameters; `sizing` and `max_model_len` are the consumer's to set
-/// for the server it routes to.
+/// Resolved parameters. [`crate::registry::resolve_model_dir`] sets `sizing`,
+/// `max_model_len` and the video tile target for the engine it is given.
 #[derive(Clone, Debug, PartialEq, serde::Deserialize)]
 pub struct NemotronVlSpec {
     /// `<image>`: the chat-template placeholder and the expanded feature id.
@@ -755,7 +755,11 @@ impl NemotronVlProcessor {
 
 impl MmFamilyProcessor for NemotronVlProcessor {
     fn capabilities(&self) -> Capabilities {
-        Capabilities::new(true, self.spec.video.is_some(), false)
+        let capabilities = Capabilities::new(true, self.spec.video.is_some(), false);
+        match self.spec.sizing {
+            NemotronVlSizing::Sglang => capabilities,
+            NemotronVlSizing::Hf => capabilities.counts_only(),
+        }
     }
 
     fn num_media_tokens(&self, media: &MediaMetadata) -> Result<usize> {

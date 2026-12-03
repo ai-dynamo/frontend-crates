@@ -26,7 +26,7 @@ mod video;
 pub use image::{Glm5NextImageProcessor, Glm5NextImageSpec};
 
 use crate::processor::{
-    DecodedMedia, MediaMetadata, MmFamilyProcessor, ProcessedItem, TokenLayout,
+    Capabilities, DecodedMedia, MediaMetadata, MmFamilyProcessor, ProcessedItem, TokenLayout,
 };
 use crate::{MmError, Result};
 
@@ -164,6 +164,10 @@ impl Glm5NextProcessor {
 }
 
 impl MmFamilyProcessor for Glm5NextProcessor {
+    fn capabilities(&self) -> Capabilities {
+        Capabilities::default().counts_only()
+    }
+
     fn num_media_tokens(&self, media: &MediaMetadata) -> Result<usize> {
         match media {
             MediaMetadata::Image { width, height } => {

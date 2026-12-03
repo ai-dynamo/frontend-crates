@@ -27,7 +27,8 @@ use serde_json::{Map, Value, json};
 
 mod resolve;
 pub use resolve::{
-    HostFacts, MediaTokenIds, PositionKind, ResizeOwner, ResolvedModel, resolve_model_dir,
+    EngineProfile, HostFacts, MediaTokenIds, PositionKind, ResizeOwner, ResolvedModel,
+    resolve_model_dir,
 };
 
 /// Resolved parameters of one family processor, one variant per family.
