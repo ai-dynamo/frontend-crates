@@ -354,16 +354,53 @@ def test_junit_xml_cli_passes_the_exact_path(monkeypatch, tmp_path):
     assert calls == [(('all', None, None), {"python": None, "family": None, "junit_xml": path})]
 
 
-def test_git_facts_cli_output_is_reused_without_git(monkeypatch, tmp_path):
+def test_git_facts_cli_output_reuses_release_fingerprint(monkeypatch, tmp_path):
     path = tmp_path / "facts" / "git.json"
     subprocess.run([sys.executable, ci_plan.__file__, "--git-facts", str(path)], check=True)
     facts = json.loads(path.read_bytes())
     assert facts["repo_root"] == str(ci_plan.ROOT.resolve())
     monkeypatch.setenv(ci_plan.dynamo_version.GIT_FACTS_ENV, str(path))
-    monkeypatch.setattr(ci_plan.dynamo_version, "_git", lambda *_args: pytest.fail("Git facts reader invoked Git"))
+    source_revisions = []
+    source_fingerprint = ci_plan.dynamo_version.source_fingerprint
+
+    def record_source_fingerprint(root, revision=None, **kwargs):
+        source_revisions.append(revision)
+        return source_fingerprint(root, revision=revision, **kwargs)
+
+    monkeypatch.setattr(ci_plan.dynamo_version, "source_fingerprint", record_source_fingerprint)
     provenance = ci_plan.dynamo_version.dynamo_v2_provenance(ci_plan.ROOT)
     assert provenance["git_commit"] == facts["git_commit"]
     assert provenance["git_head_tree"] == facts["git_head_tree"]
+    assert source_revisions == [None]
+
+
+def test_stale_git_facts_do_not_label_replaced_parser_source(tmp_path, monkeypatch):
+    root = tmp_path / "repo"
+    (root / "parsers/v2/src").mkdir(parents=True)
+    (root / "parsers/v2/Cargo.toml").write_text('[package]\nname = "dynamo-parsers-v2"\nversion = "0.10.14"\n')
+    source = root / "parsers/v2/src/lib.rs"
+    source.write_text("pub fn parser() {}\n")
+    subprocess.run(["git", "init", "-q", str(root)], check=True)
+    subprocess.run(["git", "-C", str(root), "add", "."], check=True)
+    subprocess.run(["git", "-C", str(root), "-c", "user.name=Fixture", "-c", "user.email=fixture@example.com",
+                    "commit", "-q", "-m", "release"], check=True)
+    subprocess.run(["git", "-C", str(root), "tag", "-a", "dynamo-parsers-v2-v0.10.14", "-m", "release"], check=True)
+    stale_facts = ci_plan.dynamo_version.git_facts(root)
+    (root / "conformance-git-facts.json").write_text(json.dumps(stale_facts))
+    source.write_text("pub fn parser() { changed(); }\n")
+    subprocess.run(["git", "-C", str(root), "add", "."], check=True)
+    subprocess.run(["git", "-C", str(root), "-c", "user.name=Fixture", "-c", "user.email=fixture@example.com",
+                    "commit", "-q", "-m", "changed parser source"], check=True)
+    current_head = subprocess.run(["git", "-C", str(root), "rev-parse", "HEAD"], check=True,
+                                  capture_output=True, text=True).stdout.strip()
+    monkeypatch.setenv(ci_plan.dynamo_version.GIT_FACTS_ENV, str(root / "conformance-git-facts.json"))
+
+    provenance = ci_plan.dynamo_version.dynamo_v2_provenance(root)
+
+    assert provenance["kind"] == "unpublished"
+    assert provenance["label"] == f"0.10.14+source.{provenance['source_sha256']}"
+    assert provenance["source_sha256"] != stale_facts["source_sha256"]
+    assert provenance["git_commit"] == current_head
 
 
 def test_all_keeps_local_full_suite_without_ci_partition(monkeypatch, tmp_path):

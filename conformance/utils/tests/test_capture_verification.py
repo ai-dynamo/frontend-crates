@@ -13,19 +13,36 @@ import yaml
 import report_capture_verification
 
 
+def write_expected_receipts(directory, fault=None):
+    for suite, blocking in report_capture_verification.SUITES.items():
+        families = report_capture_verification.EXPECTED_FAMILIES if suite in report_capture_verification.FAMILY_SUITES else (None,)
+        for family in families:
+            if fault == "missing" and suite == "recorded-capture":
+                continue
+            if fault == "partial" and suite == "recorded-capture" and family == "gemma4":
+                continue
+            differences = ["case: expected differs from actual"] if fault == ("recorded" if blocking else "golden") else []
+            document = {"schema": 1, "suite": suite, "checked": 1, "blocking": blocking,
+                        "differences": differences}
+            if family is not None:
+                document["family"] = family
+            suffix = f".{family}" if family is not None else ""
+            (directory / f"{suite}{suffix}.json").write_text(json.dumps(document))
+
+
 @pytest.mark.parametrize("fault", [None, "golden", "recorded", "missing", "empty", "wrong_severity", "stale"])
 def test_executed_receipts_warn_for_golden_and_fail_for_unverified_yaml(tmp_path, fault, monkeypatch):
     monkeypatch.delenv("CONFORMANCE_CANDIDATE_TREE", raising=False)
     monkeypatch.delenv("GITHUB_SHA", raising=False)
     if fault == "stale":
         monkeypatch.setenv("GITHUB_SHA", "new-head")
-    for suite, blocking in report_capture_verification.SUITES.items():
-        if fault == "missing" and blocking:
-            continue
-        differences = ["case: expected differs from actual"] if fault == ("recorded" if blocking else "golden") else []
-        document = {"schema": 1, "suite": suite, "checked": 0 if fault == "empty" else 1,
-                    "blocking": False if fault == "wrong_severity" else blocking, "differences": differences}
-        (tmp_path / f"{suite}.json").write_text(json.dumps(document))
+    write_expected_receipts(tmp_path, fault)
+    if fault in {"empty", "wrong_severity"}:
+        path = tmp_path / "recorded-capture.beam.json"
+        document = json.loads(path.read_text())
+        document["checked"] = 0 if fault == "empty" else 1
+        document["blocking"] = False if fault == "wrong_severity" else True
+        path.write_text(json.dumps(document))
     script = Path(report_capture_verification.__file__)
     result = subprocess.run([sys.executable, str(script), "--directory", str(tmp_path), "--summary", str(tmp_path / "summary")],
                             capture_output=True, text=True)
@@ -56,15 +73,23 @@ def test_required_rust_job_publishes_executed_comparisons_even_after_failure():
     assert not (root / ".github/workflows/capture-approval.yml").exists()
 
 
+def test_receipt_inventory_matches_native_unified_family_manifest():
+    root = Path(__file__).resolve().parents[3]
+    manifest = yaml.safe_load((root / "conformance/utils/src/parser_families.yaml").read_text())
+    expected = {family for family, row in manifest["unified"].items() if row["native"]}
+    assert expected == set(report_capture_verification.EXPECTED_FAMILIES)
+
+
 def test_family_capture_receipts_all_reach_ci_summary(tmp_path, monkeypatch):
     monkeypatch.delenv("CONFORMANCE_CANDIDATE_TREE", raising=False)
     monkeypatch.delenv("GITHUB_SHA", raising=False)
     for suite, blocking in report_capture_verification.SUITES.items():
-        families = ("deepseek_v4", "gemma4") if suite != "render-golden" else (None,)
+        families = report_capture_verification.EXPECTED_FAMILIES if suite in report_capture_verification.FAMILY_SUITES else (None,)
         for family in families:
-            document = {"schema": 1, "suite": suite, "family": family, "checked": 3,
-                        "blocking": blocking, "differences": []}
-            suffix = f".{family}" if family else ""
+            document = {"schema": 1, "suite": suite, "checked": 3, "blocking": blocking, "differences": []}
+            if family is not None:
+                document["family"] = family
+            suffix = f".{family}" if family is not None else ""
             (tmp_path / f"{suite}{suffix}.json").write_text(json.dumps(document))
     summary = tmp_path / "summary"
     result = subprocess.run([sys.executable, str(report_capture_verification.__file__), "--directory", str(tmp_path),
@@ -75,6 +100,38 @@ def test_family_capture_receipts_all_reach_ci_summary(tmp_path, monkeypatch):
     assert "unified-golden / gemma4" in text
     assert "recorded-capture / deepseek_v4" in text
     assert "recorded-capture / gemma4" in text
+
+
+def test_family_receipts_require_complete_and_unmixed_inventory(tmp_path):
+    for suite, blocking in report_capture_verification.SUITES.items():
+        if suite == "render-golden":
+            document = {"schema": 1, "suite": suite, "checked": 1, "blocking": blocking, "differences": []}
+            (tmp_path / f"{suite}.json").write_text(json.dumps(document))
+            continue
+        for family in ("deepseek_v4", "gemma4"):
+            document = {"schema": 1, "suite": suite, "family": family, "checked": 1,
+                        "blocking": blocking, "differences": []}
+            (tmp_path / f"{suite}.{family}.json").write_text(json.dumps(document))
+    result = subprocess.run([sys.executable, str(report_capture_verification.__file__), "--directory", str(tmp_path)],
+                            capture_output=True, text=True)
+    assert result.returncode != 0
+    assert "Missing executed comparison" in result.stdout
+
+
+def test_family_receipt_path_and_shape_must_match(tmp_path):
+    for suite, blocking in report_capture_verification.SUITES.items():
+        if suite == "render-golden":
+            document = {"schema": 1, "suite": suite, "checked": 1, "blocking": blocking, "differences": []}
+            (tmp_path / f"{suite}.json").write_text(json.dumps(document))
+            continue
+        document = {"schema": 1, "suite": suite, "family": "deepseek_v4", "checked": 1,
+                    "blocking": blocking, "differences": []}
+        (tmp_path / f"{suite}.gemma4.json").write_text(json.dumps(document))
+        (tmp_path / f"{suite}.json").write_text(json.dumps(document))
+    result = subprocess.run([sys.executable, str(report_capture_verification.__file__), "--directory", str(tmp_path)],
+                            capture_output=True, text=True)
+    assert result.returncode != 0
+    assert "Unexpected executed comparison" in result.stdout
 
 
 @pytest.mark.parametrize("fault,code,started", [
@@ -129,11 +186,19 @@ def test_rust_ci_retains_real_receipts_only_after_tests_start(tmp_path, fault, c
                 assert Path(os.environ["CONFORMANCE_GOLDEN_ROOT"], "prepared").is_file()
                 directory = Path(os.environ["CONFORMANCE_CAPTURE_REPORT_DIR"])
                 for suite, blocking in {report_capture_verification.SUITES!r}.items():
-                    if fault in {{"missing", "during-tests-missing"}} and blocking:
-                        continue
-                    (directory / f"{{suite}}.json").write_text(json.dumps({{
-                        "schema": 1, "suite": suite, "checked": 1, "blocking": blocking, "differences": [],
-                    }}))
+                    families = ({report_capture_verification.EXPECTED_FAMILIES!r}
+                                if suite in {report_capture_verification.FAMILY_SUITES!r} else (None,))
+                    for family in families:
+                        if (fault in {{"missing", "during-tests-missing"}} and blocking
+                                and family == families[0]):
+                            continue
+                        receipt = {{
+                            "schema": 1, "suite": suite, "checked": 1, "blocking": blocking, "differences": [],
+                        }}
+                        if family is not None:
+                            receipt["family"] = family
+                        suffix = f".{{family}}" if family is not None else ""
+                        (directory / f"{{suite}}{{suffix}}.json").write_text(json.dumps(receipt))
             if ((fault == "before-tests" and args[0] == "fmt")
                     or (fault in {{"during-tests", "during-tests-missing"}} and args[0] == "nextest")
                     or (fault == "after-tests" and args[0] == "publish")):

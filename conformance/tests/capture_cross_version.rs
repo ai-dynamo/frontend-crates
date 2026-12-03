@@ -1048,6 +1048,42 @@ fn capture_rejects_unlisted_input_family_directories() {
     assert!(!root.join("output").exists());
 }
 
+#[test]
+fn capture_rejects_empty_input_inventory() {
+    for regular_file in [false, true] {
+        let root = std::env::temp_dir().join(format!(
+            "dynamo-capture-empty-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos(),
+        ));
+        std::fs::create_dir_all(root.join("inputs")).unwrap();
+        if regular_file {
+            std::fs::write(root.join("inputs/not_a_family.yaml"), "cases: {}\n").unwrap();
+        }
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "capture_this_build_against_the_current_corpus::gemma4",
+                "--nocapture",
+            ])
+            .env("XVER_INPUTS", root.join("inputs"))
+            .env("XVER_OUT", root.join("output"))
+            .env("XVER_LABEL", "current")
+            .output()
+            .unwrap();
+        assert!(!output.status.success(), "regular_file={regular_file}");
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains("no family directories"),
+            "regular_file={regular_file}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(!root.join("output").exists());
+    }
+}
+
 fn capture_this_build_for_family(family_filter: &str) {
     let Ok(inputs_root) = std::env::var("XVER_INPUTS") else {
         return; // not a cross-version run
@@ -1063,6 +1099,10 @@ fn capture_this_build_for_family(family_filter: &str) {
         .filter(|p| p.is_dir())
         .collect();
     families.sort();
+    assert!(
+        !families.is_empty(),
+        "captured nothing — check XVER_INPUTS layout (no family directories)"
+    );
 
     let registered = common::unified_families();
     for directory in &families {

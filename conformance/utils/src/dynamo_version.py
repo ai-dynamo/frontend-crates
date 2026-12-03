@@ -181,6 +181,15 @@ def read_git_facts(path: Path, repo_root: Path) -> dict | None:
     elif (re.fullmatch(r"[0-9a-f]{40}", facts["release_commit"]) is None
           or re.fullmatch(r"[0-9a-f]{64}", facts["release_source_sha256"] or "") is None):
         raise ValueError("Git facts contain invalid release identity data")
+    if (facts["source_sha256"] != source_fingerprint(repo_root)
+            or facts["git_commit"] != _git(repo_root, "rev-parse", "HEAD").decode().strip()
+            or facts["git_head_tree"] != _git(repo_root, "rev-parse", "HEAD^{tree}").decode().strip()):
+        return None
+    tag_ref = f"refs/tags/{facts['release_tag']}"
+    tags = _git(repo_root, "tag", "--list", facts["release_tag"]).decode().splitlines()
+    current_release = _git(repo_root, "rev-parse", f"{tag_ref}^{{commit}}").decode().strip() if tags else None
+    if current_release != facts["release_commit"]:
+        return None
     return facts
 
 

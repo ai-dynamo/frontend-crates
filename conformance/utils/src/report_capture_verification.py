@@ -10,6 +10,12 @@ from pathlib import Path
 
 
 SUITES = {"unified-golden": False, "render-golden": False, "recorded-capture": True}
+FAMILY_SUITES = {"unified-golden", "recorded-capture"}
+EXPECTED_FAMILIES = (
+    "beam", "deepseek_v4", "deepseek_v41", "gemma4", "glm47", "gpt_oss", "hermes", "kimi_k2",
+    "kimi_k3", "minimax_m3", "mistral_4", "muse_glimmer", "muse_spark", "nemotron_v3", "qwen3",
+    "qwen3_coder",
+)
 
 
 def annotation(value):
@@ -20,15 +26,20 @@ def report(directory, summary):
     rows = []
     failures = []
     for suite, blocking in SUITES.items():
-        paths = sorted(directory.glob(f"{suite}.*.json"))
-        if (directory / f"{suite}.json").is_file():
-            paths.append(directory / f"{suite}.json")
-        if not paths:
-            failures.append(f"Missing executed comparison: {suite}")
-            continue
+        expected = ({f"{suite}.{family}.json": family for family in EXPECTED_FAMILIES}
+                    if suite in FAMILY_SUITES else {f"{suite}.json": None})
+        discovered = {path.name: path for path in directory.glob(f"{suite}*.json") if path.is_file()}
+        for name in sorted(expected.keys() - discovered.keys()):
+            failures.append(f"Missing executed comparison: {name.removesuffix('.json')}")
+        for name in sorted(discovered.keys() - expected.keys()):
+            failures.append(f"Unexpected executed comparison: {name}")
+        paths = [discovered[name] for name in sorted(expected.keys() & discovered.keys())]
         for path in paths:
             document = json.loads(path.read_bytes())
-            family = document.get("family")
+            family = expected[path.name]
+            if document.get("family") != family:
+                failures.append(f"Comparison receipt family does not match path: {path.name}")
+                continue
             label = f"{suite} / {family}" if family else suite
             if (document["schema"] != 1 or document["suite"] != suite or document["blocking"] is not blocking
                     or type(document["checked"]) is not int or document["checked"] <= 0
