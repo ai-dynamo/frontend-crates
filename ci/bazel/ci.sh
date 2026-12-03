@@ -5,6 +5,7 @@
 # Steps of the bazel-rust CI job. The workflow keeps only checkout and
 # actions/cache, so tool versions, cache keys, and Bazel flags change here.
 #
+#   ci/bazel/ci.sh install  install Bazelisk for a release workflow
 #   ci/bazel/ci.sh plan   install Bazelisk; emit cache key, restore prefix, and paths
 #   ci/bazel/ci.sh scope  select CI scopes for pull-request mirror pushes
 #   ci/bazel/ci.sh test   run every Bazel test and summarize action reuse
@@ -19,6 +20,17 @@ CACHE_VERSION=v2
 # The workflow timeout is only a ceiling; this budget ends Bazel cleanly first.
 TEST_BUDGET=40m
 CACHE_ROOT="$HOME/.cache/frontend-crates-bazel"
+
+install_bazelisk() {
+    local bin="$RUNNER_TEMP/bin"
+    mkdir -p "$bin"
+    curl -fsSL -o "$bin/bazel" \
+        "https://github.com/bazelbuild/bazelisk/releases/download/v${BAZELISK_VERSION}/bazelisk-linux-amd64"
+    echo "${BAZELISK_SHA256}  $bin/bazel" | sha256sum -c -
+    chmod +x "$bin/bazel"
+    echo "$bin" >> "$GITHUB_PATH"
+    echo "BAZELISK_VERIFY_SHA256=$BAZELISK_VERIFY_SHA256" >> "$GITHUB_ENV"
+}
 
 is_main_push() {
     [[ "${GITHUB_EVENT_NAME:-}" == push && "${GITHUB_REF:-}" == refs/heads/main ]]
@@ -36,13 +48,7 @@ prune_unused_cache_entries() {
 }
 
 plan() {
-    local bin="$RUNNER_TEMP/bin"
-    mkdir -p "$bin"
-    curl -fsSL -o "$bin/bazel" \
-        "https://github.com/bazelbuild/bazelisk/releases/download/v${BAZELISK_VERSION}/bazelisk-linux-amd64"
-    echo "${BAZELISK_SHA256}  $bin/bazel" | sha256sum -c -
-    chmod +x "$bin/bazel"
-    echo "$bin" >> "$GITHUB_PATH"
+    install_bazelisk
 
     # Main writes one immutable entry per commit; PRs restore main entries only.
     local inputs prefix scope save
@@ -98,10 +104,11 @@ run_tests() {
         prune_unused_cache_entries "$cache_cutoff"
     fi
     if ! git diff --quiet -- MODULE.bazel.lock; then
-        local warning="WARNING: committed MODULE.bazel.lock is stale; regenerate it with bazelisk build //... --lockfile_mode=update, then commit the updated lockfile."
-        echo "::warning file=MODULE.bazel.lock::MODULE.bazel.lock is stale; run bazelisk build //... --lockfile_mode=update and commit it"
-        printf '%s\n' "$warning" | tee -a "$log"
-        printf '%s\n' "$warning" >> "$GITHUB_STEP_SUMMARY"
+        local error="MODULE.bazel.lock changed during Bazel tests. Run 'bazelisk mod deps --lockfile_mode=update' and commit the updated lockfile."
+        echo "::error file=MODULE.bazel.lock::$error"
+        printf '%s\n' "$error" | tee -a "$log"
+        printf '%s\n' "$error" >> "$GITHUB_STEP_SUMMARY"
+        status=1
     fi
     {
         echo "### Bazel action reuse"
@@ -113,6 +120,7 @@ run_tests() {
 }
 
 case "${1:-}" in
+    install) install_bazelisk ;;
     plan) plan ;;
     scope) scope ;;
     test) run_tests ;;

@@ -103,11 +103,17 @@ jobs:
       - name: Install release tools
         run: .github/scripts/install-release-tools.sh
 
+      - name: Install Bazelisk
+        run: ci/bazel/ci.sh install
+
       # Path-scoped auto-bump; see the script header. Generated major
       # versions are rejected by the preview job before merge, so this step
       # publishes whatever was merged.
       - name: Bump versions for crates whose own files changed
         run: .github/scripts/bump-versions.sh
+
+      - name: Sync Bazel module lock
+        run: bazel --nohome_rc --nosystem_rc mod deps --lockfile_mode=update
 
       - name: Commit and push version bumps (if any)
         run: |
