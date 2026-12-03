@@ -1,6 +1,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 from dataclasses import replace
+from http.client import BadStatusLine, IncompleteRead
 import json
 import os
 from pathlib import Path
@@ -195,10 +196,11 @@ def test_fixture_baseline_is_unfiltered_and_has_no_worker_identity(tmp_path, mon
 
 
 @pytest.mark.parametrize("case,expected_branch", [
-    ("main_passed", "main"), ("mirror_passed", "pull-request/123"), ("main_dispatch", None),
+    ("main_push", None), ("mirror_reuses_main", "main"), ("mirror_passed", "pull-request/123"),
+    ("main_dispatch", None),
     ("mirror_dispatch", "pull-request/123"), ("changed", None), ("unrelated_history", None),
     ("failed", None), ("skipped", None), ("wrong_attempt", None), ("stale_checkout", None),
-    ("network_error", None), ("local", None),
+    ("network_error", None), ("incomplete_response", None), ("bad_status", None), ("local", None),
 ])
 def test_replay_skips_only_for_inputs_from_a_successful_fixture_job(monkeypatch, case, expected_branch):
     head, main, upstream_run, mirror_run = [character * 40 for character in "abcd"]
@@ -219,7 +221,7 @@ def test_replay_skips_only_for_inputs_from_a_successful_fixture_job(monkeypatch,
             return subprocess.CompletedProcess(command, 0, f"{main}\n")
         if args[:2] == ["merge-base", "--is-ancestor"]:
             base, tip = args[2:]
-            assert tip == (main if base == upstream_run and not is_main else head)
+            assert tip == (main if base == upstream_run else head)
             return subprocess.CompletedProcess(command, int(case == "unrelated_history"))
         assert args[:5] == ["diff", "--quiet", "--no-ext-diff", "--no-textconv", "--no-renames"]
         base = args[5]
@@ -232,6 +234,10 @@ def test_replay_skips_only_for_inputs_from_a_successful_fixture_job(monkeypatch,
         api_calls.append(path)
         if case == "network_error":
             raise OSError("unreachable")
+        if case == "incomplete_response":
+            raise IncompleteRead(b"{}")
+        if case == "bad_status":
+            raise BadStatusLine("malformed response")
         if path.startswith("workflows/"):
             branch, = parse_qs(urlsplit(path).query)["branch"]
             is_upstream = branch == "main"
@@ -257,8 +263,12 @@ def test_replay_skips_only_for_inputs_from_a_successful_fixture_job(monkeypatch,
         assert reason == f"Latest v1 replay inputs unchanged from successful conformance-fixtures run {run_id}, attempt 3 ({revision})"
     else:
         assert reason is None
-    if case in {"main_dispatch", "local", "stale_checkout"}:
+    if case in {"main_push", "main_dispatch", "local", "stale_checkout"}:
         assert api_calls == []
+    if case == "mirror_reuses_main":
+        assert len(api_calls) == 2
+        assert parse_qs(urlsplit(api_calls[0]).query)["branch"] == ["main"]
+        assert api_calls[1] == "runs/1/attempts/3/jobs?per_page=100"
     if case in {"changed", "unrelated_history"}:
         assert all(path.startswith("workflows/") for path in api_calls)
 

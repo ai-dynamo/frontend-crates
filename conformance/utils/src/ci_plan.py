@@ -4,6 +4,7 @@
 import argparse
 from dataclasses import asdict, dataclass, field
 import hashlib
+from http.client import HTTPException
 import json
 import os
 from pathlib import Path
@@ -301,8 +302,7 @@ def replay_skip_reason(environment):
     ref = environment.get("GITHUB_REF", "")
     mirror = re.fullmatch(r"refs/heads/(pull-request/[0-9]+)", ref)
     event = environment.get("GITHUB_EVENT_NAME")
-    if not (event == "push" and ref == "refs/heads/main"
-            or mirror and event in {"push", "workflow_dispatch"}):
+    if not (mirror and event in {"push", "workflow_dispatch"}):
         return None
 
     def git(*args, check=True):
@@ -313,11 +313,9 @@ def replay_skip_reason(environment):
         head = git("rev-parse", "HEAD").stdout.strip()
         if head != environment.get("GITHUB_SHA"):
             return None
-        if not mirror:
-            return _checked_replay_inputs(git, "main", head)
         main = git("rev-parse", "--verify", "refs/remotes/origin/main^{commit}").stdout.strip()
         return _checked_replay_inputs(git, "main", main) or _checked_replay_inputs(git, mirror[1], head)
-    except (OSError, ValueError, KeyError, TypeError, subprocess.CalledProcessError) as error:
+    except (HTTPException, OSError, ValueError, KeyError, TypeError, subprocess.CalledProcessError) as error:
         print(f"Latest v1 replay will run because prior CI validation could not be checked: {error}", file=sys.stderr)
         return None
 

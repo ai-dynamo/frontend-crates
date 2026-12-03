@@ -41,7 +41,7 @@ History generation includes the registered v1 families that have no latest nativ
 
 Latest v1 uses the same authored Unified requests and independent GOLDEN as native v2. Applicability follows the native grammar and request, including families with no v2 parser. The direct-batch and jail-buffer modes retain separate final fields, raw arguments, parser errors, and unsupported outcomes; batch observations have no synthetic chunk deltas. Missing records and producer build failures fail verification. GOLDEN disagreements remain visible.
 
-The fixture check runs `test_latest_v1_replay_matches_committed_yaml` once. To run it directly against the checksum-pinned published release selected by the versionless YAML:
+The fixture check runs `test_latest_v1_replay_matches_committed_yaml` once. Pushes to `main` always run the full replay. Pull-request mirror jobs can skip it only when a completed successful fixture job validates identical replay inputs. To run it directly against the checksum-pinned published release selected by the versionless YAML:
 
 ```bash
 python3 conformance/utils/src/replay_latest.py --root . --work /path/to/new-replay-directory
