@@ -10,6 +10,38 @@ import pytest
 
 import ci_coverage
 import ci_plan
+import refresh_ci_timings
+
+
+@pytest.mark.parametrize("filtered", [False, True])
+def test_timing_refresh_requires_the_full_lane(tmp_path, monkeypatch, capsys, filtered):
+    selections = tmp_path / "selections"
+    selections.mkdir()
+    all_ids = [f"{ci_plan.TESTS}/test_sample.py::{name}" for name in ("test_fast", "test_slow")]
+    selected = all_ids[:1] if filtered else all_ids
+    (selections / "fixtures.json").write_text(json.dumps({
+        "plan": {"id": ci_plan.plan_digest(), "entry": "fixtures-0", "lane": "fixtures"},
+        "revision": "a" * 40, "include_history": True, "coverage": "exhaustive",
+        "eligible": selected, "selected": selected,
+    }))
+    cases = "".join(
+        f'<testcase classname="conformance.utils.tests.test_sample" name="{node.split("::")[1]}" time="{duration}"/>'
+        for node, duration in zip(selected, (1, 30))
+    )
+    (tmp_path / "fixtures-0.xml").write_text(f"<testsuite>{cases}</testsuite>")
+    monkeypatch.setattr(refresh_ci_timings, "collect_lane_ids", lambda lane: set(all_ids))
+    monkeypatch.setattr(sys, "argv", ["refresh_ci_timings.py", "fixtures", str(selections), str(tmp_path)])
+
+    if filtered:
+        with pytest.raises(SystemExit) as error:
+            refresh_ci_timings.main()
+        assert error.value.code == 2
+        captured = capsys.readouterr()
+        assert captured.out == ""
+        assert "1 missing tests, 0 unexpected tests" in captured.err
+    else:
+        refresh_ci_timings.main()
+        assert json.loads(capsys.readouterr().out) == {"test_sample.py::test_fast": 1, "test_sample.py::test_slow": 30}
 
 
 def test_matrix_changes_group_count_without_workflow_changes(monkeypatch):
