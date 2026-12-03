@@ -658,3 +658,23 @@ mod tojson_tests {
         );
     }
 }
+
+/// `dict()` must keep insertion order, matching Jinja2 / Python. Without
+/// minijinja's `preserve_order` feature the map sorts its keys, so this
+/// would render `a=2;b=1;` instead of `b=1;a=2;`. Workspace builds can
+/// still pick the feature up from basetenkenizer via cargo feature
+/// unification; asking for it in renderer/Cargo.toml pins it on this
+/// crate itself.
+#[cfg(test)]
+mod preserve_order_tests {
+    #[test]
+    fn dict_keeps_insertion_order() {
+        let rendered = minijinja::Environment::new()
+            .render_str(
+                "{% set d = dict(b=1, a=2) %}{% for k in d %}{{ k }}={{ d[k] }};{% endfor %}",
+                (),
+            )
+            .unwrap();
+        assert_eq!(rendered, "b=1;a=2;");
+    }
+}
