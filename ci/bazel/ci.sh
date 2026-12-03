@@ -81,6 +81,10 @@ scope() {
 
 run_tests() {
     local log="$RUNNER_TEMP/bazel.log" status=0 cache_cutoff=""
+    local test_result_cache_args=()
+    if [[ "${GITHUB_EVENT_NAME:-}" == schedule || "${GITHUB_EVENT_NAME:-}" == workflow_dispatch ]]; then
+        test_result_cache_args+=(--nocache_test_results)
+    fi
     if is_main_push; then
         cache_cutoff=$(mktemp "$RUNNER_TEMP/bazel-cache-cutoff.XXXXXX")
     fi
@@ -89,7 +93,7 @@ run_tests() {
             --disk_cache="$CACHE_ROOT/actions" \
             --repository_cache="$CACHE_ROOT/repository" \
             --lockfile_mode=update \
-            --keep_going 2>&1 | tee "$log" || status=$?
+            --keep_going "${test_result_cache_args[@]}" 2>&1 | tee "$log" || status=$?
     if [[ -n "$cache_cutoff" ]]; then
         prune_unused_cache_entries "$cache_cutoff"
     fi
