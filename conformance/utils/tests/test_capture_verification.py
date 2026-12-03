@@ -83,8 +83,10 @@ def test_rust_ci_full_mode_runs_workspace_nextest_and_publishes_receipts(tmp_pat
             }}))
     """))
     cargo.chmod(0o755)
+    # The fake receipts carry no revision, so CI's provenance variables would mark them stale.
     environment = {
-        **os.environ,
+        **{key: value for key, value in os.environ.items()
+           if key not in {"GITHUB_SHA", "CONFORMANCE_CANDIDATE_TREE"}},
         "PATH": f"{commands}{os.pathsep}{os.defpath}",
         "RUNNER_TEMP": str(tmp_path),
         "GITHUB_OUTPUT": str(tmp_path / "outputs"),
