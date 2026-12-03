@@ -1,6 +1,9 @@
-# Cargo workspace members built and tested by Bazel. Cargo.toml remains the
-# dependency authority; packages that need Python or native media libraries
-# (conformance, multimodal, parsers/v2-py) stay Cargo-only for now.
+# Cargo workspace members built and tested by Bazel, plus Cargo hygiene checks.
+# Cargo.toml remains the dependency authority. multimodal (native media
+# libraries), parsers/v2-py (PyO3), and the conformance report tests stay
+# Cargo-only for now.
+load("@rules_shell//shell:sh_test.bzl", "sh_test")
+load("//ci/bazel:python.bzl", "python_output_dir")
 load("//ci/bazel:rust.bzl", "workspace_crate")
 
 workspace_crate(path = "protocols", crate_name = "dynamo_protocols")
@@ -33,11 +36,78 @@ workspace_crate(
     },
 )
 
+# Feature builds that the Cargo job runs with --features.
+workspace_crate(
+    path = "protocols",
+    crate_name = "dynamo_protocols",
+    suffix = "_schema",
+    crate_features = ["protocol-schema"],
+    # Optional in [dependencies]; protocols lists it as a dev-dependency too so
+    # Bazel's default-feature resolution includes it.
+    deps = ["@crates//:utoipa"],
+)
+
+workspace_crate(
+    path = "parsers/v2",
+    crate_name = "dynamo_parsers_v2",
+    suffix = "_test_utils",
+    crate_features = ["test-utils"],
+    deps = [":parsers_structural-tag"],
+    rustc_flags = ["-Copt-level=2"],
+    tests = ["gemma4_native_recovery"],
+    unit_test = False,
+    doc_test = False,
+)
+
+# The ignored structural-tag contracts compare against XGrammar in a Python worker.
+workspace_crate(
+    path = "parsers/v2",
+    crate_name = "dynamo_parsers_v2",
+    suffix = "_xgrammar",
+    tests = ["structural_tag_xgrammar"],
+    unit_test = False,
+    doc_test = False,
+    test_args = ["--ignored"],
+    test_data = [
+        "parsers/v2/tests/check_structural_tag_xgrammar.py",
+        "//ci/bazel:test_python",
+    ],
+    test_env = {"CONFORMANCE_GRAMMAR_PYTHON": "$(rootpath //ci/bazel:test_python)"},
+)
+
+# The same contracts against the oldest supported XGrammar.
+workspace_crate(
+    path = "parsers/v2",
+    crate_name = "dynamo_parsers_v2",
+    suffix = "_xgrammar_0_2_7",
+    tests = ["structural_tag_xgrammar"],
+    unit_test = False,
+    doc_test = False,
+    test_args = ["--ignored"],
+    test_data = [
+        "parsers/v2/tests/check_structural_tag_xgrammar.py",
+        "//ci/bazel:xgrammar_0_2_7_python",
+    ],
+    test_env = {
+        "CONFORMANCE_GRAMMAR_PYTHON": "$(rootpath //ci/bazel:xgrammar_0_2_7_python)",
+        "CONFORMANCE_GRAMMAR_VERSION": "0.2.7",
+    },
+)
+
 workspace_crate(
     path = "renderer",
     crate_name = "dynamo_renderer",
     deps = [":protocols", ":tokenizers"],
     dev_deps = [":parsers_v2"],
+    test_deps_exclude = {
+        "unit_test": [":parsers_v2"],
+        "doc_test": [":parsers_v2"],
+        "deepseek_reasoning_segments": [":parsers_v2"],
+        "deepseek_v41": [":parsers_v2"],
+        "deferred_tools": [":parsers_v2"],
+        "generation_tags": [":parsers_v2"],
+        "message_paths": [":parsers_v2"],
+    },
 )
 
 workspace_crate(
@@ -47,6 +117,85 @@ workspace_crate(
     deps = [":protocols", ":parsers_v1", ":renderer", ":tokenizers"],
 )
 
+workspace_crate(
+    path = "conformance/publisher",
+    crate_name = "conformance_publisher",
+    binaries = {"conformance-publish": "src/main.rs"},
+    compile_data = [
+        "conformance/src/normalization.rs",
+        "conformance/utils/tests/fixtures/normalized.yaml",
+    ],
+    test_binaries = {"publication": ["conformance-publish"]},
+)
+
+# Conformance tests that read only repository files and the authored golden
+# corpus. unified_render and capture_cross_version also read git provenance
+# and write the published report, so they stay Cargo-only for now.
+_CONFORMANCE_TESTS = [
+    "beam_original_fixtures",
+    "beam_reference_goldens",
+    "dsml_roundtrip",
+    "guided_streaming_contract",
+    "unified_parity",
+    "unified_schema_roundtrip",
+]
+
+# Tests and scripts read conformance files through __file__ and
+# CARGO_MANIFEST_DIR, so the whole tree (minus generated output) is an input.
+filegroup(
+    name = "conformance_files",
+    srcs = glob(["conformance/**"], exclude = [
+        "conformance/unified/**",
+        "**/__pycache__/**",
+    ]),
+)
+
+_CONFORMANCE_ENV = {
+    "CONFORMANCE_GOLDEN_ROOT": "$(rootpath :unified_golden)",
+    # Tests start `python3` by name; the pinned launcher comes first.
+    "PATH": "ci/bazel/test_python:/usr/bin:/bin",
+}
+
+python_output_dir(
+    name = "unified_golden",
+    args = ["--output", "{output}"],
+    python = "//ci/bazel:test_python",
+    script = "conformance/utils/src/gen_unified_golden.py",
+    srcs = [":conformance_files"],
+)
+
+workspace_crate(
+    path = "conformance",
+    crate_name = "dynamo_conformance_fixtures_v2",
+    dev_deps = [":parsers_v1", ":parsers_v2", ":protocols", ":renderer"],
+    tests = _CONFORMANCE_TESTS,
+    test_sizes = {"unified_parity": "large"},
+    test_deps_exclude = {"unit_test": [":parsers_v1"], "doc_test": [":parsers_v1"]} | {
+        test: [":parsers_v1"]
+        for test in _CONFORMANCE_TESTS
+    },
+    # include_str! embeds conformance files at compile time.
+    test_compile_data = {test: [":conformance_files"] for test in _CONFORMANCE_TESTS},
+    test_data = [":conformance_files", ":unified_golden", "//ci/bazel:test_python"],
+    test_env = _CONFORMANCE_ENV,
+)
+
+# The Cargo job reruns one schema check with PYTHONOPTIMIZE=1 so asserts are stripped.
+workspace_crate(
+    path = "conformance",
+    crate_name = "dynamo_conformance_fixtures_v2",
+    suffix = "_optimized",
+    dev_deps = [":parsers_v1", ":parsers_v2", ":protocols", ":renderer"],
+    tests = ["unified_parity"],
+    unit_test = False,
+    doc_test = False,
+    test_deps_exclude = {"unified_parity": [":parsers_v1"]},
+    test_args = ["structural_response_case_checks_the_schema_before_parsing"],
+    test_compile_data = {"unified_parity": [":conformance_files"]},
+    test_data = [":conformance_files", ":unified_golden", "//ci/bazel:test_python"],
+    test_env = _CONFORMANCE_ENV | {"PYTHONOPTIMIZE": "1"},
+)
+
 filegroup(
     name = "glm47_schema_matrix",
     srcs = [
@@ -54,4 +203,44 @@ filegroup(
         "parsers/tests/check_glm47_schema_roundtrip.py",
         "parsers/tests/glm47_schema_matrix.rs",
     ],
+)
+
+# Cargo hygiene checks over every Cargo package, including the Cargo-only ones.
+# They rerun only when a manifest, Rust source, or policy file changes.
+filegroup(
+    name = "cargo_workspace",
+    srcs = glob(["**/Cargo.toml", "**/*.rs"], exclude = ["target/**"]) + ["Cargo.lock"],
+)
+
+# Cargo metadata needs package roots and auto-discovered target files to exist,
+# but cargo-deny does not read module source. Keep nested module edits out of
+# this target; cargo-machete still receives every source file to check usage.
+filegroup(
+    name = "cargo_manifests",
+    srcs = glob([
+        "**/Cargo.toml",
+        "**/src/lib.rs",
+        "**/src/main.rs",
+        "**/src/bin/**/*.rs",
+        "**/tests/*.rs",
+        "**/examples/*.rs",
+        "**/benches/*.rs",
+    ], allow_empty = True) + ["Cargo.lock", "deny.toml"],
+)
+
+sh_test(
+    name = "cargo_machete",
+    srcs = ["//ci/bazel:tool_test.sh"],
+    args = ["$(rootpath @cargo_machete//:cargo-machete)", "."],
+    data = ["@cargo_machete//:cargo-machete", ":cargo_workspace"],
+)
+
+# cargo metadata downloads the crate manifests that the license check reads.
+sh_test(
+    name = "cargo_deny",
+    srcs = ["//ci/bazel:tool_test.sh"],
+    args = ["$(rootpath @cargo_deny//:cargo-deny)", "--all-features", "check", "bans", "licenses"],
+    data = ["@cargo_deny//:cargo-deny", ":cargo_manifests", "//ci/bazel:cargo", "//ci/bazel:rustc"],
+    env = {"CARGO": "$(rootpath //ci/bazel:cargo)", "RUSTC": "$(rootpath //ci/bazel:rustc)"},
+    tags = ["requires-network"],
 )

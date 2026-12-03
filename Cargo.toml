@@ -72,7 +72,8 @@ png = "0.18"
 pyo3 = { version = "0.22", features = ["extension-module"] }
 rayon = "1"
 regex = "1"
-rstest = "0.25"
+# The dependency name is fixed as `rstest`; avoid crate-name's manifest read in Bazel tests.
+rstest = { version = "0.25", default-features = false, features = ["async-timeout"] }
 rustc-hash = "1.1"
 ruff-python-ast = { package = "rustpython-ruff_python_ast", version = "0.15.8" }
 ruff-python-parser = { package = "rustpython-ruff_python_parser", version = "0.15.8" }

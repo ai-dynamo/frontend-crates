@@ -203,18 +203,17 @@ def test_rust_ci_retains_real_receipts_only_after_tests_start(tmp_path, fault, c
     assert sudo == (expected_sudo if fault == "actions" else expected_sudo[:1] if fault == "actions-sudo" else [])
     if fault == "success":
         cargo = [item for item in trace if item["tool"] == "cargo"]
+        conformance = ["-p", "dynamo-conformance-fixtures-v2", "--test", "unified_render",
+                       "--test", "capture_cross_version", "--test", "unified_parity"]
         assert [item["args"] for item in cargo] == [
-            ["machete"], ["deny", "--all-features", "check", "bans", "licenses"], ["fmt", "--all", "--", "--check"],
-            ["test", "--locked", "-p", "dynamo-parsers-v2", "--test", "structural_tag_xgrammar", "--", "--ignored", "--nocapture"],
-            ["test", "--workspace", "--all-targets", "--locked", "--no-run"],
-            ["nextest", "run", "--workspace", "--all-targets", "--locked"],
-            ["test", "--workspace", "--locked", "--test", "unified_parity", "structural_response_case_checks_the_schema_before_parsing"],
+            ["fmt", "--all", "--", "--check"],
+            ["test", "--locked", *conformance, "--no-run"],
+            ["nextest", "run", "--locked", *conformance,
+             "-E", "not binary(unified_parity) or test(=unified_parser_matches_the_golden_oracle)"],
             ["test", "-p", "dynamo-multimodal", "--all-targets", "--all-features", "--locked"],
-            ["test", "--locked", "-p", "dynamo-parsers-v2", "--features", "test-utils", "--test", "gemma4_native_recovery"],
-            ["test", "--workspace", "--doc", "--locked"], ["test", "-p", "dynamo-protocols", "--features", "protocol-schema", "--locked"],
-            ["clippy", "--workspace", "--all-targets", "--all-features", "--locked", "--", "-D", "warnings"],
+            ["test", "--doc", "--locked", "-p", "dynamo-multimodal", "-p", "dynamo-parsers-v2-py"],
+            ["clippy", "--all-targets", "--all-features", "--locked", "-p", "dynamo-multimodal", "-p", "dynamo-parsers-v2-py",
+             "-p", "dynamo-decisions", "-p", "dynamo-parsers-v2", "--", "-D", "warnings"],
             ["publish", "--workspace", "--dry-run", "--locked"],
         ]
-        optimized = next(item for item in cargo if "unified_parity" in item["args"])
-        assert optimized["optimized"] == "1"
-        assert len({item["golden_root"] for item in cargo[3:]}) == 1
+        assert len({item["golden_root"] for item in cargo[1:]}) == 1
