@@ -12,7 +12,6 @@ def workspace_crate(
         main_only = False,
         test_compile_data = {},
         test_binaries = {},
-        unit_rustc_env = {},
         rustc_flags = [],
         unit_size = "medium"):
     """Build one Cargo package at `path` as `//:<path with _>` plus its binaries and tests.
@@ -66,7 +65,7 @@ def workspace_crate(
         aliases = test_aliases,
         compile_data = manifests + fixtures + support,
         data = fixtures,
-        rustc_env = environment | unit_rustc_env,
+        rustc_env = environment,
         rustc_env_files = env_files,
     )
     for source in native.glob([path + "/src/bin/*.rs"], allow_empty = True):

@@ -31,9 +31,6 @@ workspace_crate(
         "glm47_schema_conformance": [":glm47_schema_matrix"],
         "vendor_parser_example": ["parsers/v2/CUSTOM_PARSERS.md"],
     },
-    # include! resolves relative strings against the including source file, so
-    # only the unit target needs an absolute support-file root at compile time.
-    unit_rustc_env = {"CARGO_MANIFEST_DIR": "$${pwd}/parsers/v2"},
 )
 
 workspace_crate(
