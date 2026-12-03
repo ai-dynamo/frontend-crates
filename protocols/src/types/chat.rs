@@ -1255,11 +1255,6 @@ fn deserialize_chat_stream<'de, D>(deserializer: D) -> Result<Option<bool>, D::E
 where
     D: serde::Deserializer<'de>,
 {
-    // Non-self-describing formats such as bincode require the typed bool decoder.
-    if !deserializer.is_human_readable() {
-        return Option::<bool>::deserialize(deserializer);
-    }
-
     struct StreamVisitor;
 
     impl<'de> serde::de::Visitor<'de> for StreamVisitor {
