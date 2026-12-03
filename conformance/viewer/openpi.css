@@ -1,0 +1,26 @@
+/* SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. */
+/* SPDX-License-Identifier: Apache-2.0 */
+:root { scrollbar-gutter: stable; }
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"] { color-scheme: dark; }
+.openpi-report .focus-control { flex-wrap: wrap; }
+.openpi-report .openpi-pagination { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin: 10px 0; color: var(--ink-muted); font-size: 12px; }
+.openpi-report .openpi-page-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.openpi-report .openpi-table { overflow-x: auto; }
+.openpi-report table { width: 100%; border-collapse: separate; border-spacing: 0; text-align: left; }
+.openpi-report .openpi-table :is(th, td) { padding: 6px 10px; border: 0; border-bottom: 1px solid var(--line); vertical-align: top; }
+.openpi-report .openpi-table thead th { background: var(--panel-alt); color: var(--ink-muted); }
+.openpi-report tbody tr:last-child > * { border-bottom: 0; }
+.openpi-report .case-toggle { display: inline-flex; align-items: baseline; gap: 6px; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; overflow-wrap: anywhere; cursor: pointer; }
+.openpi-report .case-toggle::before { content: "▸" / ""; width: 1ch; flex: 0 0 1ch; }
+.openpi-report .case-toggle[aria-expanded="true"]::before { content: "▾" / ""; }
+.openpi-report .case-toggle:hover { text-decoration: underline; }
+.openpi-report .openpi-status,
+.openpi-report .segmented button { display: inline-flex; align-items: center; gap: 6px; }
+.openpi-report .legend-swatch { flex: 0 0 auto; }
+.openpi-report .details-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); gap: 12px; }
+.openpi-report [colspan] { background: var(--panel-alt); }
+/* Expanded payloads wrap within the table without sizing its columns. */
+.openpi-report .case-details { contain: inline-size; padding-inline-start: calc(1ch + 6px); }
+.openpi-report pre { margin: 4px 0 10px; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ink); }
+.openpi-report .cmp-reset:disabled { cursor: default; opacity: .55; }

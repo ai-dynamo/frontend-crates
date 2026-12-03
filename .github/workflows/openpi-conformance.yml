@@ -1,0 +1,26 @@
+name: OpenPI conformance report
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  report:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Checkout
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+      - name: Install Rust
+        run: rustup toolchain install
+      - name: Replay OpenPI and generate HTML
+        run: python3 conformance/utils/src/openpi_report.py --output "$RUNNER_TEMP/CONFORMANCE_OpenPI.html"
+      - name: Upload the report
+        if: ${{ always() }}
+        uses: actions/upload-artifact@ea165f8d65e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: openpi-conformance
+          path: ${{ runner.temp }}/CONFORMANCE_OpenPI.html
+          if-no-files-found: ignore
