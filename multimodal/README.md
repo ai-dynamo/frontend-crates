@@ -430,7 +430,7 @@ Each item reproduces a specific Python behavior, most of them **bit-exactly**:
 | `NemotronVlProcessor` video with `sizing = hf` | the checkpoint's `processing_nemotron_h_omni.py` with `videos=` and `video_metadata` | exact frame size, token counts and expanded ids; no pixel path |
 | `models::qwen_vl::mrope_image_only` | `get_rope_index` (in transformers' Qwen model code; image-only branch, identical across Qwen generations) | exact, optional model-input preparation beyond strict `AutoProcessor` parity |
 | `image::resize::resize_rgba` | `PIL.Image.resize` on an RGBA or LA image (BICUBIC, u8) | **bitwise** against Pillow 12.3 (Pillow resizes premultiplied `RGBa` and divides back with truncation) |
-| `models::kimi_k3::KimiK3Processor::decode_image` | `PIL.Image.open(...)` and `load()`, then `convert("RGBA")` when the mode has alpha or a `transparency` entry and is not RGB, else `convert("RGB")` | no EXIF transpose. JPEG: same pixels (libjpeg-turbo on both sides). PNG, BMP, WebP, GIF: no known difference on the forms the gate accepts; the 8 forms known to differ are an error, and an unknown one would decode with other pixels (§7) |
+| `models::kimi_k3::KimiK3Processor::decode_image` | `PIL.Image.open(...)` and `load()`, then `convert("RGBA")` when the mode has alpha or a `transparency` entry and is not RGB, else `convert("RGB")` | no EXIF transpose. JPEG and WebP: same pixels (libjpeg-turbo and libwebp on both sides). PNG, BMP, GIF: no known difference on the forms the gate accepts; the 6 forms known to differ are an error, and an unknown one would decode with other pixels (§7) |
 | `models::kimi_k3::KimiK3Processor::process_item` | the Kimi-K3 checkpoint's `KimiK3VisionProcessor.preprocess` (SGLang's CPU path) → `pixel_values`, `grid_thws` | **bitwise** against Pillow 12.3 from the decoded pixels on (resize, composite, pad, normalize, patchify); the decode has the scope of the row above |
 | `models::kimi_k25::KimiK25Processor::decode_image` | `PIL.Image.open(...).convert("RGB")` | the Kimi-K3 decode with its alpha dropped, so it has the scope of that row (§7.1) |
 | `models::kimi_k25::KimiK25Processor::process_item` | the Kimi-K2.5 checkpoint's `KimiK25VisionProcessor.preprocess` → `pixel_values`, `grid_thws` | **bitwise** against Pillow 12.3 from the decoded pixels on (resize, pad, normalize, patchify) |
@@ -439,6 +439,7 @@ Each item reproduces a specific Python behavior, most of them **bit-exactly**:
 | `models::muse_spark::MuseSparkProcessor` | SGLang `MuseSpark1xOmniMultimodalProcessor.process_mm_data_async` on the CPU (`find_resize_target`, Pillow Lanczos, the normalize table) → `[3, H, W]` f32 features, expanded ids, offsets | **bitwise** against Pillow 12.3, including CPython's tie order (`tests/fixtures/muse_spark`) |
 | `models::inkling::InklingProcessor::process_item` | SGLang `InklingImageProcessor` (PIL decode, PIL Lanczos rescale, numba patchify) and its default sglang-mm kernel → `vision_patches_bthwc` | **bitwise** bfloat16, one item per image (§11) |
 | `models::llava::LlavaProcessor::process_item` / `layout` | HF `LlavaProcessor` with `CLIPImageProcessor` / `CLIPImageProcessorPil` (transformers v5.19.0), on the CPU → `pixel_values`, expanded ids | **bitwise**, one `[1, 3, H, W]` crop per image (§12) |
+| `models::llama4::Llama4Processor::process_item` / `layout` | HF `Llama4Processor` with `Llama4ImageProcessor` (transformers v5.19.0, torch 2.14.1) → bfloat16 `pixel_values`, expanded ids | **bitwise**, one `[tiles, 3, 336, 336]` item per image (§12) |
 
 For workers that transpose EXIF, pair `dimensions_exif_transposed` for token
 accounting with `decode_rgb_exif_transposed` for pixels. Raw APIs remain
@@ -681,8 +682,8 @@ the image pipeline of Kimi-K3 and Kimi-K3.1. It mirrors the checkpoint's own
 processor (`kimi_k3_vision_processing.py`, `media_utils.py` of
 `moonshotai/Kimi-K3@f831ab66` and `moonshotai/Kimi-K3.1-Pro@d9e99b07`) on
 Pillow 12.3, which SGLang runs on its CPU path. From the decoded pixels on,
-the output is bit-exact. The decode is bit-exact for JPEG, and has no known
-difference for PNG, BMP, WebP and GIF on the forms it accepts; see "What
+the output is bit-exact. The decode is bit-exact for JPEG and WebP, and has no
+known difference for PNG, BMP and GIF on the forms it accepts; see "What
 each claim rests on" below. Pillow before 12.2 gives other pixels for an
 image taller than 100 times its width. `spec_from_hf_configs` selects the
 family for `model_type` `kimi_k3` and `kimi_k31`, from the shipped
@@ -722,27 +723,26 @@ These return an error, never an approximation:
   few header fields. It refuses a palette, 1-bit, L with tRNS, 16-bit gray or
   CMYK source, or a GIF, that needs a resize (Pillow resizes these in the
   native mode), and any format other than JPEG, PNG, GIF, WebP and BMP. It
-  also refuses
-  the 8 forms whose decode is known to differ from Pillow:
+  also refuses the 6 forms whose decode is known to differ from Pillow:
   1. a BMP that is not uncompressed 24-bit or 32-bit, or has a pixel offset
      of 0;
-  2. animated WebP;
-  3. a lossy WebP where a segment's filter level is outside 0..63 and a
-     loop-filter delta then moves it (libwebp clamps after the deltas);
-  4. tRNS on 2-bit or 4-bit grayscale, and a 1-bit tRNS sample above 1;
-  5. a palette PNG whose tRNS bytes are `FF* 00 FF* 0A` (Pillow reads them as
+  2. tRNS on 2-bit or 4-bit grayscale, and a 1-bit tRNS sample above 1;
+  3. a palette PNG whose tRNS bytes are `FF* 00 FF* 0A` (Pillow reads them as
      one transparent entry);
-  6. a PNG with a text chunk named `interlace` before IDAT (Pillow reads the
+  4. a PNG with a text chunk named `interlace` before IDAT (Pillow reads the
      keyword back as its deinterlace switch);
-  7. a GIF whose first frame has a gray-ramp local color table beside a global
+  5. a GIF whose first frame has a gray-ramp local color table beside a global
      table that is not a gray ramp (Pillow paints with the global table);
-  8. a GIF with more than one Graphic Control Extension before its first
+  6. a GIF with more than one Graphic Control Extension before its first
      image (Pillow keeps a transparent index that a later extension clears).
 - Input, `InvalidInput` from a decoder. Every other file goes to the crate's
   shared decoders, which refuse what they cannot read: an OS/2 v2 BMP, a
-  32-bit BITFIELDS BMP with all-zero masks, a lossless grayscale JPEG, and a
-  JPEG that makes libjpeg warn. Pillow decodes each of these.
-- Size: more than 2^53 patch cells, where f64 no longer plans exactly, and a
+  32-bit BITFIELDS BMP with all-zero masks, a lossless grayscale JPEG, a JPEG
+  that makes libjpeg warn, and a WebP whose VP8X flags announce an EXIF or XMP
+  chunk that it lacks. Pillow decodes each of these.
+- Size: `LimitExceeded` for a WebP whose decode needs more than 512 MiB, such
+  as an animated canvas over 44.7 M pixels (Pillow decodes up to 179 M).
+  More than 2^53 patch cells, where f64 no longer plans exactly, and a
   feature buffer that does not fit `usize`.
 
 What each claim rests on:
@@ -750,12 +750,13 @@ What each claim rests on:
 - After the decode: the resize, composite, pad, normalize, patchify and
   layout are bit-exact against the checkpoint's processor. The fixtures pin
   this.
-- JPEG decode: bit-exact. The crate and Pillow both decode with
-  libjpeg-turbo.
-- PNG, BMP, WebP and GIF decode: no known difference on the forms the gate
+- JPEG and WebP decode: bit-exact. The crate and Pillow both decode JPEG
+  with libjpeg-turbo, and WebP with libwebp 1.6.0: frame 1 as libwebp's
+  demuxer cuts it out, as Pillow's `WebPAnimDecoder` does.
+- PNG, BMP and GIF decode: no known difference on the forms the gate
   accepts. The crate decodes these with Rust crates (`png`, `image`,
-  `image-webp`, `gif`) that are second implementations of the libraries
-  Pillow uses. The gate refuses each of the 8 forms known to differ, and a
+  `gif`) that are second implementations of the libraries Pillow uses.
+  The gate refuses each of the 6 forms known to differ, and a
   fixture pins each refusal. Review sweeps, which are not in this repo,
   found no other: 2,050 generated files in the last round, and 194 + 2,461
   generated files and 3,137 files from a development host before it. A form
@@ -766,9 +767,7 @@ What each claim rests on:
 
 Not covered: a file that breaks its format's rules, or that carries a field
 an encoder should not write. It can decode with other pixels than Pillow's
-and no error. Known forms: a WebP whose VP8X alpha flag does not match its
-data; a WebP whose VP8L `alpha_is_used` bit, which the specification calls a
-hint, does not match its pixels; a PNG whose tRNS chunk is after IDAT,
+and no error. Known forms: a PNG whose tRNS chunk is after IDAT,
 before PLTE, longer than PLTE, repeated, or has a non-zero high byte. The
 other direction is open too: the crate decodes some files that Pillow or
 the checkpoint rejects, such as a 32-bit BMP with masks outside Pillow's
@@ -1177,7 +1176,35 @@ backends, two-image prompts, crop and size overrides, and refusals).
 Not implemented: `LlavaImageProcessor` (pad to a square first), other
 vision towers, and LLaVA-NeXT's tiles.
 
-## 13. Roadmap
+## 13. Llama 4 images
+
+`models::llama4::Llama4Processor` (`ProcessorSpec::Llama4`, JSON
+`"family": "llama4"`) mirrors transformers' `Llama4Processor` and its only
+image processor, `Llama4ImageProcessor` (torchvision). `spec_from_model_dir`
+resolves `model_type: llama4` from `config.json`, `preprocessor_config.json`
+and the image token ids in `tokenizer.json`; `spec_from_hf_configs` refuses
+it, because its two files lack those ids.
+
+- **Canvas.** The canvas is the grid of at most `max_patches` 336-pixel
+  tiles whose limiting scale is the smallest upscale, else the largest
+  downscale (the largest upscale with `resize_to_max_canvas`); the smaller
+  area breaks a tie. Without `resize_to_max_canvas` the image grows only to
+  one tile side. The fit computes in f32 where transformers holds a tensor
+  bound and in f64 where it holds a Python int, as transformers does.
+- **Pixels.** ATen's uint8 antialias bilinear (`Resample::AtenU8Bilinear`)
+  resizes into the canvas, and zeros pad it right and bottom. The rescale
+  and the normalize round to bfloat16 at each step. Tiles follow in row
+  order; with more than one tile, the whole image resized to 336x336 is the
+  last tile.
+- **Prompt.** Each `<|image|>` expands to `<|image_start|>`, then per tile
+  row the tiles' runs of 144 `<|patch|>` between `<|tile_x_separator|>`,
+  closed by `<|tile_y_separator|>`, then `<|image|>`, the global tile's run
+  and `<|image_end|>`. Only `<|patch|>` positions take features.
+
+The `mm_parity` test replays the 38 cases of
+`tests/fixtures/mm_parity/llama-4-scout.json`.
+
+## 14. Roadmap
 
 The crate implements and golden-tests the image pipeline end to end
 for `models::qwen_vl`, `models::glm5_next` and `models::pixtral`. For video
@@ -1210,7 +1237,8 @@ What remains:
    (§5), Kimi-K3 and Kimi-K2.5 have image preprocessing (§7),
    Mistral Large 4 has image preprocessing (§9), Inkling has image
    preprocessing (§11), Qwen3-Omni has image preprocessing through
-   `models::qwen_vl` (§2), and LLaVA-1.5 has image preprocessing (§12).
+   `models::qwen_vl` (§2), LLaVA-1.5 has image preprocessing (§12), and
+   Llama 4 has image preprocessing (§13).
 
 ### Video and audio: planned layout
 
