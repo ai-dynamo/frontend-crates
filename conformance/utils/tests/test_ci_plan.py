@@ -134,6 +134,7 @@ def test_core_runner_preserves_local_history_and_user_pytest_options(monkeypatch
     monkeypatch.setattr(ci_plan.subprocess, "run", lambda args, **kwargs: calls.append((args, kwargs)))
     before = ci_plan.plan_digest()
     ci_plan.run_lane("core", family="kimi_k2")
+    assert ci_plan.plan_digest() == before
     assert calls[0][0][1:] == [str(ci_plan.ROOT / "conformance/utils/src/viewer_catalog.py"), "--check",
                                    *(["--include-history"] if history else [])]
     command, options = calls[1]
@@ -149,7 +150,6 @@ def test_core_runner_preserves_local_history_and_user_pytest_options(monkeypatch
     assert options["env"]["CONFORMANCE_INCLUDE_HISTORY"] == str(history).lower()
     family_index = command.index("--family")
     assert command[family_index:family_index + 2] == ["--family", "kimi_k2"]
-    assert ci_plan.plan_digest() == before
 
 
 def test_ci_runner_forces_history_and_clears_stale_resource_coordinates(monkeypatch):
