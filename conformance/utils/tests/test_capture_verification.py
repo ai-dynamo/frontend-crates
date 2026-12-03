@@ -87,7 +87,10 @@ def test_required_rust_job_publishes_executed_comparisons_even_after_failure():
     workflow = yaml.safe_load((root / ".github/workflows/ci.yml").read_text())
     steps = workflow["jobs"]["rust"]["steps"]
     execute = next(step for step in steps if step.get("id") == "rust")
-    assert execute["run"] == "ci/rust.sh ${{ steps.scope.outputs.scope }}"
+    assert execute["run"] == "ci/rust.sh ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 'full' || steps.scope.outputs.scope }}"
+    triggers = workflow.get("on", workflow.get(True))
+    assert triggers["schedule"] == [{"cron": "17 6 * * *"}]
+    assert "workflow_dispatch" in triggers
     scope = next(step for step in steps if step.get("id") == "scope")
     assert scope["run"] == "printf 'scope=%s\\n' \"$(ci/scope.sh)\" >> \"$GITHUB_OUTPUT\""
     parser = next(step for step in steps if step.get("name") == "Run parser arbitrary-precision feature mode")
@@ -171,6 +174,49 @@ def test_family_receipt_path_and_shape_must_match(tmp_path, monkeypatch):
     assert result.returncode != 0
     assert "Unexpected executed comparison" in result.stdout
     assert "Comparison receipt family does not match path" in result.stdout
+
+
+def test_rust_ci_full_mode_runs_workspace_nextest_and_publishes_receipts(tmp_path):
+    root = Path(__file__).resolve().parents[3]
+    commands = tmp_path / "commands"
+    commands.mkdir()
+    cargo = commands / "cargo"
+    cargo.write_text(f"#!{sys.executable}\n" + textwrap.dedent(f"""\
+        import json
+        import os
+        import sys
+        from pathlib import Path
+
+        args = sys.argv[1:]
+        Path(os.environ["RUST_CI_TRACE"]).write_text(json.dumps(args))
+        assert args == ["nextest", "run", "--workspace", "--all-targets", "--locked"]
+        assert any(Path(os.environ["CONFORMANCE_GOLDEN_ROOT"]).iterdir())
+        directory = Path(os.environ["CONFORMANCE_CAPTURE_REPORT_DIR"])
+        for suite, blocking in {report_capture_verification.SUITES!r}.items():
+            families = {list(report_capture_verification.EXPECTED_FAMILIES)!r} if suite in {sorted(report_capture_verification.FAMILY_SUITES)!r} else [None]
+            for family in families:
+                document = {{"schema": 1, "suite": suite, "checked": 1, "blocking": blocking, "differences": []}}
+                if family is not None:
+                    document["family"] = family
+                suffix = f".{{family}}" if family is not None else ""
+                (directory / f"{{suite}}{{suffix}}.json").write_text(json.dumps(document))
+    """))
+    cargo.chmod(0o755)
+    environment = {
+        **os.environ,
+        "PATH": f"{commands}{os.pathsep}{os.defpath}",
+        "RUNNER_TEMP": str(tmp_path),
+        "GITHUB_OUTPUT": str(tmp_path / "outputs"),
+        "GITHUB_STEP_SUMMARY": str(tmp_path / "summary"),
+        "RUST_CI_TRACE": str(tmp_path / "trace"),
+    }
+    result = subprocess.run([str(root / "ci/rust.sh"), "full"], cwd=root, env=environment,
+                            capture_output=True, text=True)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert json.loads((tmp_path / "trace").read_text()) == [
+        "nextest", "run", "--workspace", "--all-targets", "--locked",
+    ]
+    assert "Capture verification" in (tmp_path / "summary").read_text()
 
 
 @pytest.mark.parametrize("fault,code,started", [
