@@ -8,9 +8,11 @@ license = "Apache-2.0"
 description = "Token-incremental tool-call streaming parsers for Dynamo"
 # This workspace test reads the shared schema corpus outside this crate.
 exclude = ["tests/glm47_schema_conformance.rs"]
+default-run = "dynamo-parsers-v2"
 
 [features]
 test-utils = []
+quote-aware-default = []
 arbitrary-precision = ["serde_json/arbitrary_precision"]
 
 [dependencies]
