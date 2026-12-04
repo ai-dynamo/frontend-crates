@@ -516,6 +516,26 @@ pub fn parse_qwen_invoke(
     }))
 }
 
+/// Type one call whose name and raw `(key, value)` arguments a family scanner
+/// already split. Values are literal text, typed by the tool schema exactly as
+/// Qwen parameter values are. Returns the arguments as a JSON object string;
+/// later duplicates of a key replace earlier ones.
+pub fn type_raw_arguments(
+    name: &str,
+    arguments: &[(&str, &str)],
+    tools: &[ToolDefinition],
+) -> anyhow::Result<String> {
+    let config = get_arguments_config(name, Some(tools));
+    let mut parameters: HashMap<String, ParsedValue> = HashMap::new();
+    for (key, raw) in arguments {
+        parameters.insert(
+            (*key).into(),
+            convert_prepared_param_value((*raw).to_owned(), key, &config, name),
+        );
+    }
+    Ok(serde_json::to_string(&parameters)?)
+}
+
 /// Extract argument configuration for a function from the tool definitions.
 /// Returns bounded coercion hints for each parameter without expanding references.
 fn get_arguments_config(

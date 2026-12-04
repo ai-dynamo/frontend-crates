@@ -66,6 +66,7 @@ pub mod muse_glimmer;
 pub mod muse_spark;
 pub mod qwen3;
 mod shared_input;
+pub mod solar_open2;
 #[cfg(test)]
 mod streaming_checkpoints;
 
@@ -289,7 +290,7 @@ macro_rules! unified_registry {
         /// Create the unified parser for a family.
         ///
         /// A vendor registration wins over the built-in of the same name — see
-        /// [`register_unified_parser`]. For Nemotron V3, both branches apply the
+        /// [`register_unified_parser`]. For Nemotron V3 and Solar Open2, both branches apply the
         /// tool-only-turn whitespace rule (issue #406): whitespace-only text is dropped
         /// from a turn that calls tools and shows no visible text. Other families are
         /// returned unwrapped. Selection is observable through the
@@ -341,7 +342,7 @@ macro_rules! unified_registry {
             // cannot see that the `bail!` above already returned.
             let canonical = canonical_unified_family(family).unwrap_or(family);
             // Applied here rather than in the scanner: whether whitespace is call
-            // framing depends on the rest of the turn. Only Nemotron V3 is wrapped;
+            // framing depends on the rest of the turn. Only Nemotron V3 and Solar Open2 are wrapped;
             // see `blank_tool_turn` for why.
             let parser = blank_tool_turn::wrap(canonical, parser);
 
@@ -371,6 +372,7 @@ unified_registry! {
     "gemma4" => gemma4::gemma4_unified,
     "glm47" => glm47::glm47_unified,
     "hermes" => hermes::hermes_unified,
+    "solar_open2" => solar_open2::solar_open2_unified,
     "qwen3" | "qwen3_coder" => qwen3::qwen3_unified,
     "nemotron_v3" | "nemotron3" => qwen3::nemotron_v3_unified,
     "minimax_m3" | "minimax-m3" => minimax_m3::minimax_m3_unified,

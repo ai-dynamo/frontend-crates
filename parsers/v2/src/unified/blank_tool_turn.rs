@@ -25,7 +25,7 @@
 //! that can move is where held whitespace sits relative to an earlier reasoning or
 //! call event, because it is released in front of the visible text that decided it.
 //!
-//! # Why a wrapper in the factory, and only for Nemotron V3
+//! # Why a wrapper in the factory, and only for some families
 //!
 //! The rule is about the turn, not a grammar: whether whitespace is framing depends
 //! on bytes that have not arrived yet (a later call, or later prose), which no single
@@ -37,6 +37,11 @@
 //! and dropping them costs no prefix-cache reuse. Templates that render content
 //! verbatim would lose reuse at that turn on every later request, so other families
 //! keep their output unchanged (see [`applies_to`]).
+//!
+//! Solar Open2 gets the rule too. Its template writes the newline between and after
+//! calls itself, so echoing the framing newlines back as assistant content would
+//! render them twice; dropping them keeps the history prompt equal to what the model
+//! generated. The supplier vLLM parser also drops this whitespace.
 
 use super::{
     NativeToolCompletion, ReasoningPrefillState, ToolCallPolicy, UnifiedParser, UnifiedParserEvent,
@@ -49,7 +54,7 @@ pub(crate) const MAX_HELD_BLANK_BYTES: usize = 4096;
 
 /// Families that get the tool-only-turn rule. Keyed by canonical family name.
 pub(crate) fn applies_to(canonical_family: &str) -> bool {
-    canonical_family == "nemotron_v3"
+    matches!(canonical_family, "nemotron_v3" | "solar_open2")
 }
 
 /// Wrap `inner` with the tool-only-turn whitespace rule if its family gets it.
@@ -301,8 +306,9 @@ mod tests {
     }
 
     #[test]
-    fn applies_only_to_nemotron_v3() {
+    fn applies_only_to_nemotron_v3_and_solar_open2() {
         assert!(applies_to("nemotron_v3"));
+        assert!(applies_to("solar_open2"));
         for family in [
             "qwen3",
             "qwen3_coder",
