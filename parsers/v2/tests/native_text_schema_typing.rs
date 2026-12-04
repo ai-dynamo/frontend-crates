@@ -159,3 +159,98 @@ fn numeric_bounds_select_the_union_branch() {
         );
     }
 }
+
+// A schema the parser composes from several declarations keeps resolving
+// `$ref` against the resource each declaration came from, even when the tool
+// schema embeds an unrelated `$id` resource.
+fn with_nested_resource(mut schema: Value) -> Value {
+    schema["properties"]["other"] = json!({"$id": "https://e.test/o"});
+    schema
+}
+
+#[test]
+fn composed_declarations_resolve_references() {
+    let schema = |id: Value| {
+        with_nested_resource(json!({
+            "type": "object",
+            "$defs": {"I": id},
+            "properties": {"text": {"$ref": "#/$defs/I"}},
+            "allOf": [{"properties": {"text": {"minimum": 0}}}]
+        }))
+    };
+    assert_eq!(
+        minimax_m3(schema(json!({"type": "integer"})), "<text>42</text>"),
+        json!({"text": 42})
+    );
+    assert_eq!(
+        minimax_m3(
+            schema(json!({"type": ["integer", "null"]})),
+            "<text>null</text>"
+        ),
+        json!({"text": null})
+    );
+}
+
+#[test]
+fn composed_alternatives_resolve_references() {
+    let schema = with_nested_resource(json!({
+        "type": "object",
+        "$defs": {"I": {"type": "integer"}, "J": {"type": "integer", "minimum": 0}},
+        "anyOf": [
+            {"properties": {"text": {"$ref": "#/$defs/I"}}},
+            {"properties": {"text": {"$ref": "#/$defs/J"}}}
+        ]
+    }));
+    assert_eq!(minimax_m3(schema, "<text>42</text>"), json!({"text": 42}));
+}
+
+#[test]
+fn composed_array_items_resolve_references() {
+    let schema = with_nested_resource(json!({
+        "type": "object",
+        "$defs": {"I": {"type": "integer"}, "J": {"type": "integer", "minimum": 0}},
+        "properties": {"list": {"type": "array", "items": {"$ref": "#/$defs/I"}}},
+        "allOf": [{"properties": {"list": {"items": {"$ref": "#/$defs/J"}}}}]
+    }));
+    assert_eq!(
+        minimax_m3(schema, "<list><item>42</item></list>"),
+        json!({"list": [42]})
+    );
+}
+
+// An omitted required parameter is filled with `null` when its composed
+// schema provably admits null.
+#[test]
+fn composed_required_parameter_admits_null() {
+    let schema = with_nested_resource(json!({
+        "type": "object",
+        "required": ["text"],
+        "$defs": {"I": {"type": ["integer", "null"]}},
+        "properties": {"text": {"$ref": "#/$defs/I"}, "note": {"type": "string"}},
+        "allOf": [{"properties": {"text": {"minimum": 0}}}]
+    }));
+    assert_eq!(
+        minimax_m3(schema, "<note>hi</note>"),
+        json!({"note": "hi", "text": null})
+    );
+}
+
+// A declaration taken from a nested resource keeps that resource's `$defs`,
+// even though the root defines the same name differently.
+#[test]
+fn composed_declarations_keep_their_own_resource() {
+    let schema = json!({
+        "type": "object",
+        "$defs": {"T": {"type": "string"}},
+        "properties": {
+            "text": {"minimum": 0},
+            "other": {
+                "$id": "https://e.test/o",
+                "$defs": {"T": {"type": "integer"}},
+                "properties": {"text": {"$ref": "#/$defs/T"}}
+            }
+        },
+        "allOf": [{"$ref": "https://e.test/o"}]
+    });
+    assert_eq!(minimax_m3(schema, "<text>42</text>"), json!({"text": 42}));
+}
