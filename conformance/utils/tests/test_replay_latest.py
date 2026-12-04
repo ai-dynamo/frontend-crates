@@ -4,14 +4,17 @@
 from copy import deepcopy
 import hashlib
 import json
+import os
 from pathlib import Path
 import shutil
+import tomllib
 
 import pytest
 
 from capture_stimulus import batch_final_events
 import replay_latest
 import capture_sources
+from ci_plan import REPLAY_SKIP_REASON
 import normalized_yaml
 import unified_history
 import yaml
@@ -36,6 +39,13 @@ def _execution(implementation="dynamo_v1"):
 
 def _compare(job, document, recorded, raw, implementation="dynamo_v1"):
     return replay_latest.compare_results(job, document, recorded, implementation, "11.0.13", raw)
+
+
+def test_latest_replay_lockfile_pins_the_checked_release():
+    lock = tomllib.loads(replay_latest.LATEST_V1_LOCKFILE.read_text())
+    package = next(row for row in lock["package"] if row["name"] == "dynamo-parsers")
+    assert replay_latest.PINNED_LATEST_V1 == "11.0.13"
+    assert package["version"] == replay_latest.PINNED_LATEST_V1
 
 
 def test_batch_and_jail_replay_accept_their_own_final_fields():
@@ -139,7 +149,9 @@ def test_latest_reader_rejects_tampered_expected_identity(tmp_path, mutation):
 
 
 def test_latest_v1_replay_matches_committed_yaml(tmp_path):
+    if reason := os.environ.get(REPLAY_SKIP_REASON):
+        pytest.skip(reason)
     root = Path(__file__).resolve().parents[3]
-    result = replay_latest.replay(root, tmp_path / "latest-v1-replay")
+    result = replay_latest.replay(root, tmp_path / "latest-v1-replay", pin_test_release=True)
     assert len(result) == 62
     assert all(sum(counts.values()) > 0 for counts in result.values())

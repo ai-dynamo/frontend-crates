@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-#[path = "../../tests/glm47_schema_matrix.rs"]
+#[path = "../../../tests/glm47_schema_matrix.rs"]
 mod matrix;
 
 use dynamo_parsers_v2::structural_tag::{

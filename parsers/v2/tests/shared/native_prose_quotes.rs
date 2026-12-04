@@ -1,8 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-#[path = "support/quote_policy.rs"]
-mod quote_policy;
+use super::quote_policy;
 
 use dynamo_parsers_v2::{
     InvalidGuidedPayloadPolicy, Tool, UnifiedEvent, UnifiedParserExt, UnifiedParserInit,
@@ -115,9 +114,7 @@ fn every_split(
 
 #[test]
 fn quoted_native_controls_remain_prose_in_both_channels_at_every_split() {
-    if !quote_policy::quote_aware_process(
-        "quoted_native_controls_remain_prose_in_both_channels_at_every_split",
-    ) {
+    if !quote_policy::quote_aware_process() {
         return;
     }
     for (family, marker, _) in FAMILIES {
@@ -151,9 +148,7 @@ fn quoted_native_controls_remain_prose_in_both_channels_at_every_split() {
 
 #[test]
 fn literal_controls_do_not_hide_following_calls_or_argument_bytes() {
-    if !quote_policy::quote_aware_process(
-        "literal_controls_do_not_hide_following_calls_or_argument_bytes",
-    ) {
+    if !quote_policy::quote_aware_process() {
         return;
     }
     for (family, marker, _) in FAMILIES {
@@ -182,7 +177,7 @@ fn literal_controls_do_not_hide_following_calls_or_argument_bytes() {
 
 #[test]
 fn unmatched_quote_cannot_hide_the_real_reasoning_closer() {
-    if !quote_policy::quote_aware_process("unmatched_quote_cannot_hide_the_real_reasoning_closer") {
+    if !quote_policy::quote_aware_process() {
         return;
     }
     for (family, _, closer) in FAMILIES {
@@ -209,9 +204,7 @@ fn unmatched_quote_cannot_hide_the_real_reasoning_closer() {
 
 #[test]
 fn definite_prose_progresses_and_reset_returns_the_ambiguous_control() {
-    if !quote_policy::quote_aware_process(
-        "definite_prose_progresses_and_reset_returns_the_ambiguous_control",
-    ) {
+    if !quote_policy::quote_aware_process() {
         return;
     }
     for (family, marker, _) in FAMILIES {
@@ -252,9 +245,7 @@ fn definite_prose_progresses_and_reset_returns_the_ambiguous_control() {
 
 #[test]
 fn unmatched_quote_cannot_hide_a_real_call_with_quoted_attributes() {
-    if !quote_policy::quote_aware_process(
-        "unmatched_quote_cannot_hide_a_real_call_with_quoted_attributes",
-    ) {
+    if !quote_policy::quote_aware_process() {
         return;
     }
     for (family, _, _) in FAMILIES {
@@ -279,9 +270,7 @@ fn unmatched_quote_cannot_hide_a_real_call_with_quoted_attributes() {
 
 #[test]
 fn inactive_muse_invoke_attributes_keep_the_same_marker_recovery_at_every_split() {
-    if !quote_policy::quote_aware_process(
-        "inactive_muse_invoke_attributes_keep_the_same_marker_recovery_at_every_split",
-    ) {
+    if !quote_policy::quote_aware_process() {
         return;
     }
     let input = r#"<atem:invoke name="<|eom|>[{"name":"f","arguments":{"x":"ok"}}]"#;
@@ -301,7 +290,7 @@ fn inactive_muse_invoke_attributes_keep_the_same_marker_recovery_at_every_split(
 
 #[test]
 fn single_quoted_words_own_their_embedded_control() {
-    if !quote_policy::quote_aware_process("single_quoted_words_own_their_embedded_control") {
+    if !quote_policy::quote_aware_process() {
         return;
     }
     for (family, marker, _) in FAMILIES {
@@ -324,7 +313,7 @@ fn single_quoted_words_own_their_embedded_control() {
 
 #[test]
 fn contractions_do_not_close_single_quoted_controls() {
-    if !quote_policy::quote_aware_process("contractions_do_not_close_single_quoted_controls") {
+    if !quote_policy::quote_aware_process() {
         return;
     }
     for (family, marker, closer) in FAMILIES {
@@ -359,9 +348,7 @@ fn contractions_do_not_close_single_quoted_controls() {
 
 #[test]
 fn guided_quoted_reasoning_controls_preserve_the_channel_at_every_split() {
-    if !quote_policy::quote_aware_process(
-        "guided_quoted_reasoning_controls_preserve_the_channel_at_every_split",
-    ) {
+    if !quote_policy::quote_aware_process() {
         return;
     }
     for (family, marker, closer) in FAMILIES {
@@ -416,9 +403,7 @@ fn guided_quoted_reasoning_controls_preserve_the_channel_at_every_split() {
 
 #[test]
 fn muse_parameter_quotes_preserve_literals_and_unmatched_quotes_keep_channel_recovery() {
-    if !quote_policy::quote_aware_process(
-        "muse_parameter_quotes_preserve_literals_and_unmatched_quotes_keep_channel_recovery",
-    ) {
+    if !quote_policy::quote_aware_process() {
         return;
     }
     for marker in ["<|eom|>", "<|eot|>", "<|start|>"] {
@@ -447,9 +432,7 @@ fn muse_parameter_quotes_preserve_literals_and_unmatched_quotes_keep_channel_rec
 
 #[test]
 fn rejected_gemma_call_header_does_not_turn_attribute_quotes_into_prose() {
-    if !quote_policy::quote_aware_process(
-        "rejected_gemma_call_header_does_not_turn_attribute_quotes_into_prose",
-    ) {
+    if !quote_policy::quote_aware_process() {
         return;
     }
     let input = r#"call:f"<tool_call|>[{"name":"f","arguments":{"x":"ok"}}]"#;
@@ -464,7 +447,7 @@ fn rejected_gemma_call_header_does_not_turn_attribute_quotes_into_prose() {
 
 #[test]
 fn guided_visible_quote_owns_braces_before_the_payload() {
-    if !quote_policy::quote_aware_process("guided_visible_quote_owns_braces_before_the_payload") {
+    if !quote_policy::quote_aware_process() {
         return;
     }
     for (family, marker, _) in FAMILIES {
@@ -517,9 +500,7 @@ fn guided_visible_quote_owns_braces_before_the_payload() {
 
 #[test]
 fn guided_rejected_header_quotes_do_not_shield_parameter_markup() {
-    if !quote_policy::quote_aware_process(
-        "guided_rejected_header_quotes_do_not_shield_parameter_markup",
-    ) {
+    if !quote_policy::quote_aware_process() {
         return;
     }
     let tool = Tool {
@@ -561,7 +542,7 @@ fn guided_rejected_header_quotes_do_not_shield_parameter_markup() {
 
 #[test]
 fn reject_guided_preserves_quoted_complete_native_calls() {
-    if !quote_policy::quote_aware_process("reject_guided_preserves_quoted_complete_native_calls") {
+    if !quote_policy::quote_aware_process() {
         return;
     }
     // The corpus Init schema cannot select Reject, so exercise its transactional policy here.
@@ -612,9 +593,7 @@ fn reject_guided_preserves_quoted_complete_native_calls() {
 
 #[test]
 fn malformed_response_candidate_has_chunk_independent_provisional_fate() {
-    if !quote_policy::quote_aware_process(
-        "malformed_response_candidate_has_chunk_independent_provisional_fate",
-    ) {
+    if !quote_policy::quote_aware_process() {
         return;
     }
     // Corpus Init cannot select StreamBestEffort or observe provisional call fate.
@@ -649,9 +628,7 @@ fn malformed_response_candidate_has_chunk_independent_provisional_fate() {
 
 #[test]
 fn response_resynchronization_respects_earlier_provisional_ownership() {
-    if !quote_policy::quote_aware_process(
-        "response_resynchronization_respects_earlier_provisional_ownership",
-    ) {
+    if !quote_policy::quote_aware_process() {
         return;
     }
     // Corpus Init cannot select StreamBestEffort or assert provisional call fate.
