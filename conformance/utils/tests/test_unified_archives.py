@@ -10,7 +10,7 @@ import pytest
 import unified_archives
 import unified_history
 from viewer_catalog import _unified_records
-from test_unified_history import _change, _store, _write_capture
+from test_unified_history import _change, _store, _write_capture, _request
 from pathlib import Path
 import migrate_capture_sources
 from conformance.utils.tests.test_unified_history import _write_family, _write_capture, _change
@@ -53,6 +53,19 @@ def test_archive_keeps_latest_two_and_exact_history_bytes(tmp_path):
     unified_history._validate_store_parity(after, unified_history.load_store(root))
     assert archive.is_file()
     assert not (root / "families/gemma4/dynamo_v2-0.5.0.yaml").exists()
+
+
+def test_dynamo_sglang_capture_archives_under_registered_engine_name(tmp_path):
+    root = tmp_path / "store"
+    _write_family(root)
+    for version in ("1.6.0", "1.6.1", "1.6.2"):
+        _write_capture(root, version, {"text_only": _change(version)}, implementation="dynamo_sglang_python")
+
+    unified_history.archive_versions(root)
+
+    archive = root / "versions/dynamo_sglang-1.6.0.tar.gz"
+    assert unified_archives.paths(root) == [archive]
+    assert list(unified_archives.members(archive))[0][0] == "families/gemma4/dynamo_sglang_python-1.6.0.yaml"
 
 
 def test_members_spools_archive_and_enforces_decoded_limit(tmp_path, monkeypatch):
@@ -178,7 +191,10 @@ def test_archived_mutation_keeps_new_latest_receipt_readable(tmp_path):
     def add_receipt(store):
         capture = store.histories["gemma4", "dynamo_v2"].captures["dynamo_v2-0.5.3"]
         capture["metadata_changes"] = {"text_only": {"verified_recaptures": [{
-            "provenance": {"job_sha256": "a" * 64, "adapter_sha256": "b" * 64, "source_sha256": "c" * 64, "version": "0.5.3"}, "result": {"old": None}}]}}
+            "provenance": {"job_sha256": "a" * 64, "adapter_sha256": "b" * 64, "source_sha256": "c" * 64,
+                           "version": "0.5.3", "implementation": "dynamo_v2"},
+            "resolution": "fresh_execution",
+            "result": {"capture_input": _request(), "chunks": [], "assembled": [], "old": None}}]}}
 
     unified_history._mutate_store(root, add_receipt, compact_executions=True)
     store = unified_history.load_store(root)
@@ -341,7 +357,7 @@ def test_conversion_preserves_derived_inheritance_overrides(tmp_path, override):
     actual = history.resolve('dynamo_v2-1.1.0', view_capture_id='dynamo_v2-1.2.0')
     assert unified_history.typed_equal(actual, expected)
     assert ('text_only' in history.snapshot_suppressed_inheritance['dynamo_v2-1.1.0']) == (override is None)
-    rewritten = unified_history._store_documents(unified_history.load_store(complete))
+    rewritten = unified_history._store_documents(unified_history.load_store(complete), complete_snapshots=True)
     converted = rewritten[history.capture_path('dynamo_v2-1.1.0')]
     if override is None:
         assert converted['records']['text_only']['suppress_inherited_from'] is True
@@ -368,11 +384,14 @@ def test_complete_snapshot_updates_keep_and_clear_projection_markers(tmp_path):
     history.capture_paths[later] = history.family.path.parent / (later + '.yaml')
     original = history.resolve(first)
     unified_history._set_capture_snapshot(history, later, original, original)
+    history.complete_snapshot(later)
     assert history.snapshot_suppressed_inheritance[later] == {'text_only'}
     assert 'inherited_from' not in history.resolve(later, view_capture_id='dynamo_v2-1.2.0')['text_only']['document']
     changed = history.resolve(first)
     changed['text_only']['observation'] = {'value': {'assembled': [{'kind': 'text', 'text': 'new'}]}}
     unified_history._set_capture_snapshot(history, first, changed, {})
+    history.complete_snapshot(first)
     assert history.snapshot_suppressed_inheritance[first] == set()
     unified_history._set_capture_snapshot(history, later, {}, original)
+    history.complete_snapshot(later)
     assert history.snapshot_suppressed_inheritance[later] == set()

@@ -5,6 +5,8 @@
 import copy
 import re
 
+from capture_stimulus import validate_recapture_archive
+
 from viewer_codec import canonical_typed, typed_equal as _equal, typed_key_identity
 
 FIELDS = {"schema_version", "family", "implementation", "version", "checkpoint", "cases", "defaults", "exceptions"}
@@ -91,6 +93,8 @@ def _canonical_receipt(value):
 
 def compact(document, *, family, implementation, version, receipt_documents=None, receipt_names=None):
     metadata = copy.deepcopy(document["metadata_changes"])
+    for value in metadata.values():
+        validate_recapture_archive(value, implementation=implementation)
     proof = copy.deepcopy(document.get("execution_proof"))
     if not metadata and proof is None:
         return None
@@ -127,6 +131,19 @@ def compact(document, *, family, implementation, version, receipt_documents=None
             "exceptions": {case: value for case, value in exceptions.items() if value},
             **({"proof": proof} if proof is not None else {}),
             **({"receipts": {digest: sorted(cases) for digest, cases in sorted(memberships.items())}} if memberships else {})}
+
+
+def historical_evidence(manifest, *, family, implementation, version, receipt_documents):
+    expanded = expand(manifest, family=family, implementation=implementation, version=version,
+                      receipt_documents=receipt_documents)
+    return {"kind": "execution_manifest", "schema_version": 1,
+            "family": family, "implementation": implementation, "version": version,
+            "checkpoint": copy.deepcopy(manifest["checkpoint"]), "cases": copy.deepcopy(manifest["cases"]),
+            "defaults": copy.deepcopy(manifest["defaults"]), "exceptions": copy.deepcopy(manifest["exceptions"]),
+            "metadata_changes": expanded["metadata_changes"],
+            "receipt_membership": [{"members": copy.deepcopy(members), "body": copy.deepcopy(receipt_documents[reference])}
+                                   for reference, members in sorted(manifest.get("receipts", {}).items())],
+            **({"execution_proof": expanded["execution_proof"]} if "execution_proof" in expanded else {})}
 
 
 def expand(manifest, *, family, implementation, version, receipt_documents=None):
@@ -182,5 +199,7 @@ def expand(manifest, *, family, implementation, version, receipt_documents=None)
         source_reference(digest, "receipts")
         if not isinstance(members, list) or not members or any(not isinstance(case, str) for case in members) or len(members) != len(set(members)) or set(members) != observed.get(digest, set()):
             raise ValueError("execution receipt case membership mismatch")
+    for value in metadata.values():
+        validate_recapture_archive(value, implementation=implementation)
     return {**copy.deepcopy(checkpoint), "metadata_changes": metadata,
             **({"execution_proof": proof} if proof is not None else {})}

@@ -6,8 +6,9 @@
 use anyhow::{Context, Result, ensure};
 use serde_json::Value;
 
-use super::common::{ThinkingMode, resolve_thinking_mode, to_json};
+use super::common::{ThinkingMode, reasoning_text, resolve_thinking_mode};
 use super::v4::{Encoding, encode_owned_messages as encode_v4_messages};
+use crate::RenderedPrompt;
 
 const IMAGE_PLACEHOLDER: &str = "<｜deepseek_image｜>";
 
@@ -17,72 +18,6 @@ fn validate_text(text: &str) -> Result<&str> {
         "Images must be supplied as image content blocks, not literal image placeholders"
     );
     Ok(text)
-}
-
-/// Mid-conversation system messages count as user turns. As in the reference
-/// encoder, user messages containing only tool results do not start a new turn.
-pub(super) fn find_last_user_index(messages: &[Value]) -> Option<usize> {
-    messages.iter().enumerate().rposition(|(index, message)| {
-        let role = message.get("role").and_then(Value::as_str);
-        if !(role == Some("user") || (role == Some("system") && index > 0)) {
-            return false;
-        }
-        match message.get("content_blocks").and_then(Value::as_array) {
-            Some(blocks) if !blocks.is_empty() => blocks.iter().any(|block| {
-                matches!(
-                    block.get("type").and_then(Value::as_str),
-                    Some("text" | "image" | "image_url")
-                )
-            }),
-            _ => true,
-        }
-    })
-}
-
-pub(super) fn drop_thinking_messages(mut messages: Vec<Value>) -> Vec<Value> {
-    if let Some(last_user) = find_last_user_index(&messages) {
-        for message in &mut messages[..last_user] {
-            if message.get("role").and_then(Value::as_str) == Some("assistant") {
-                message.as_object_mut().unwrap().remove("reasoning_content");
-            }
-        }
-    }
-    messages
-}
-
-pub(super) fn encode_arguments(tool_call: &Value) -> Result<String> {
-    let original = tool_call
-        .get("arguments")
-        .context("Missing tool arguments")?;
-    let mut arguments = original.clone();
-    for _ in 0..2 {
-        let Some(text) = arguments.as_str() else {
-            break;
-        };
-        let Ok(decoded) = serde_json::from_str(text) else {
-            break;
-        };
-        arguments = decoded;
-    }
-    if !arguments.is_object() {
-        arguments = serde_json::json!({"arguments": original});
-    }
-    let parameters = arguments
-        .as_object()
-        .unwrap()
-        .iter()
-        .map(|(name, value)| {
-            let content = value
-                .as_str()
-                .map(str::to_owned)
-                .unwrap_or_else(|| to_json(value));
-            format!(
-                "<｜DSML｜ parameter name=\"{name}\" string=\"{}\">{content}</｜DSML｜ parameter>",
-                value.is_string()
-            )
-        })
-        .collect::<Vec<_>>();
-    Ok(parameters.join("\n"))
 }
 
 enum OrderMessage<'a> {
@@ -199,10 +134,7 @@ fn normalize_content(messages: &mut [Value]) -> Result<()> {
             "DeepSeek V4.1 expects OpenAI content blocks in content"
         );
         ensure!(
-            !message
-                .get("reasoning_content")
-                .and_then(Value::as_str)
-                .is_some_and(|text| text.contains(IMAGE_PLACEHOLDER)),
+            !reasoning_text(message.get("reasoning_content")).contains(IMAGE_PLACEHOLDER),
             "Images must be supplied as image content blocks, not literal image placeholders"
         );
         if message.get("role").and_then(Value::as_str) == Some("developer") {
@@ -273,6 +205,7 @@ pub fn encode_messages(
         reasoning_effort,
         true,
     )
+    .map(RenderedPrompt::into_text)
 }
 
 fn encode_owned_messages(
@@ -281,7 +214,7 @@ fn encode_owned_messages(
     drop_thinking: bool,
     reasoning_effort: u8,
     add_generation_prompt: bool,
-) -> Result<String> {
+) -> Result<RenderedPrompt> {
     ensure!(
         (1..=100).contains(&reasoning_effort),
         "DeepSeek V4.1 reasoning effort must be within 1–100"
@@ -350,6 +283,10 @@ impl crate::OAIPromptFormatter for DeepSeekV41Formatter {
     }
 
     fn render(&self, req: &dyn crate::OAIChatLikeRequest) -> Result<String> {
+        Ok(self.render_prompt(req)?.into_text())
+    }
+
+    fn render_prompt(&self, req: &dyn crate::OAIChatLikeRequest) -> Result<RenderedPrompt> {
         let messages_json = crate::messages_to_json(req)?;
         crate::reject_unsupported_partial_assistant(&messages_json)?;
         crate::reject_unsupported_message_tools(&messages_json, &["developer"])?;

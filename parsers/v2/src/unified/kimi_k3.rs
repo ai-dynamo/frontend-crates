@@ -10,6 +10,8 @@
 
 use std::collections::HashMap;
 
+use uuid::Uuid;
+
 #[cfg(test)]
 use serde_json::Value;
 
@@ -34,6 +36,8 @@ const END_OF_MSG: &str = "<|end_of_msg|>";
 const THINK_OPEN: Marker = Marker::pair("<|open|>think<|sep|>", "<|open|> think <|sep|>");
 const THINK_CLOSE: Marker = Marker::pair("<|close|>think<|sep|>", "<|close|> think <|sep|>");
 const THINK_CLOSE_HEAD: Marker = Marker::pair("<|close|>think", "<|close|> think");
+const SHORT_THINK_OPEN: Marker = Marker::single("<|open|>think>");
+const SHORT_THINK_CLOSE: Marker = Marker::single("<|close|>think>");
 const RESPONSE_OPEN: Marker = Marker::pair("<|open|>response<|sep|>", "<|open|> response <|sep|>");
 const RESPONSE_CLOSE: Marker =
     Marker::pair("<|close|>response<|sep|>", "<|close|> response <|sep|>");
@@ -53,6 +57,8 @@ const JSON_OPEN: Marker = Marker::pair("<|open|>json", "<|open|> json");
 const JSON_CLOSE: Marker = Marker::pair("<|close|>json<|sep|>", "<|close|> json <|sep|>");
 
 const ALL_MARKERS: &[Marker] = &[
+    SHORT_THINK_OPEN,
+    SHORT_THINK_CLOSE,
     THINK_OPEN,
     THINK_CLOSE,
     RESPONSE_OPEN,
@@ -73,6 +79,8 @@ const ALL_MARKERS: &[Marker] = &[
 const IDLE_MARKERS: &[Marker] = ALL_MARKERS;
 const SEP_MARKER: Marker = Marker::pair("<|sep|>", " <|sep|>");
 const REASONING_MARKERS: &[Marker] = &[
+    SHORT_THINK_OPEN,
+    SHORT_THINK_CLOSE,
     THINK_CLOSE_HEAD,
     THINK_OPEN,
     THINK_CLOSE,
@@ -90,6 +98,11 @@ const REASONING_MARKERS: &[Marker] = &[
     Marker::single(END_OF_MSG),
 ];
 const RESPONSE_MARKERS: &[Marker] = &[
+    SHORT_THINK_OPEN,
+    SHORT_THINK_CLOSE,
+    THINK_OPEN,
+    THINK_CLOSE,
+    RESPONSE_OPEN,
     RESPONSE_CLOSE,
     TOOLS_OPEN,
     CALL_OPEN,
@@ -1460,6 +1473,7 @@ pub(crate) struct KimiK3Native {
     tools_return_mode: Option<Mode>,
     next_tool_index: usize,
     call_ids: Vec<String>,
+    warned_trailing_after_done: bool,
 }
 
 impl KimiK3Native {
@@ -1475,6 +1489,7 @@ impl KimiK3Native {
             tools_return_mode: None,
             next_tool_index: 0,
             call_ids: Vec::new(),
+            warned_trailing_after_done: false,
         }
     }
 
@@ -1538,10 +1553,7 @@ impl KimiK3Native {
                 Mode::Response => self.drain_response(flush, output),
                 Mode::Tools => self.drain_tools(flush, output),
                 Mode::Call => self.drain_call(flush, output),
-                Mode::Done => {
-                    self.buffer.clear();
-                    false
-                }
+                Mode::Done => self.drain_done(flush),
             };
             if self.mode != previous_mode {
                 self.prose.clear();
@@ -1550,6 +1562,38 @@ impl KimiK3Native {
                 break;
             }
         }
+    }
+
+    fn drain_done(&mut self, flush: bool) -> bool {
+        let mut rest = self.buffer.as_str();
+        loop {
+            let trimmed = rest.trim_start();
+            if let Some(after) = trimmed.strip_prefix(END_OF_MSG) {
+                rest = after;
+                continue;
+            }
+            rest = trimmed;
+            break;
+        }
+        if rest.is_empty() {
+            self.buffer.clear();
+            return false;
+        }
+        if !flush && END_OF_MSG.starts_with(rest) {
+            let keep = rest.to_string();
+            self.buffer = keep;
+            return false;
+        }
+        if !self.warned_trailing_after_done {
+            self.warned_trailing_after_done = true;
+            tracing::warn!(
+                why = "kimi_k3_trailing_after_message_end",
+                dropped_bytes = rest.len(),
+                "discarding Kimi K3 output after message end"
+            );
+        }
+        self.buffer.clear();
+        false
     }
 
     fn consume_response_open(&mut self) -> bool {
@@ -1566,7 +1610,10 @@ impl KimiK3Native {
         if self.consume_assistant_message_open() {
             return true;
         }
-        if self.consume(THINK_OPEN) {
+        if self
+            .consume_any_at_start(&[THINK_OPEN, SHORT_THINK_OPEN])
+            .is_some()
+        {
             self.mode = Mode::Reasoning;
             return true;
         }
@@ -1647,6 +1694,7 @@ impl KimiK3Native {
             return true;
         }
         if let Some(len) = self.consume_any_at_start(&[
+            SHORT_THINK_OPEN,
             THINK_OPEN,
             RESPONSE_CLOSE,
             TOOLS_CLOSE,
@@ -1667,6 +1715,22 @@ impl KimiK3Native {
     }
 
     fn drain_response(&mut self, flush: bool, output: &mut UnifiedParserOutput) -> bool {
+        // XTML channel controls are structural in an open response, including orphans.
+        // Call parsing keeps marker-looking argument strings out of this drain.
+        if let Some(len) = self.consume_any_at_start(&[
+            SHORT_THINK_OPEN,
+            SHORT_THINK_CLOSE,
+            THINK_OPEN,
+            THINK_CLOSE,
+            RESPONSE_OPEN,
+        ]) {
+            tracing::warn!(
+                why = "kimi_k3_orphan_marker_in_response",
+                skipped_bytes = len,
+                "quarantining orphan Kimi K3 structure inside response"
+            );
+            return true;
+        }
         if self.consume(RESPONSE_CLOSE) {
             self.mode = Mode::Idle;
             return true;
@@ -1885,6 +1949,28 @@ impl KimiK3Native {
         let header_end = open_len + sep_at;
         let Some(attrs) = parse_attrs(&self.buffer[open_len..header_end]) else {
             let malformed_len = header_end + sep_len;
+            let competitors: &[Marker] = match self.mode {
+                Mode::Idle => &[
+                    TOOLS_OPEN,
+                    CALL_OPEN,
+                    RESPONSE_OPEN,
+                    THINK_OPEN,
+                    ASSISTANT_MESSAGE_OPEN,
+                ],
+                Mode::Reasoning | Mode::Tools => &[TOOLS_OPEN, CALL_OPEN, RESPONSE_OPEN],
+                _ => &[TOOLS_OPEN, CALL_OPEN],
+            };
+            // Earlier malformed openers cannot restart scans over the same suffix.
+            let malformed_len = competitors
+                .iter()
+                .flat_map(|marker| marker.variants())
+                .filter_map(|marker| {
+                    self.buffer[open_len..malformed_len]
+                        .rfind(marker)
+                        .map(|at| open_len + at)
+                })
+                .max()
+                .unwrap_or(malformed_len);
             tracing::warn!(
                 why = "kimi_k3_malformed_call_header",
                 skipped_bytes = malformed_len,
@@ -1894,10 +1980,8 @@ impl KimiK3Native {
             return true;
         };
         let name = attr_value(&attrs, "tool").unwrap_or_default().to_string();
-        let index = attr_value(&attrs, "index")
-            .filter(|index| !index.is_empty())
-            .map(str::to_string);
-        let id = tool_call_id(&name, index.as_deref());
+        // XTML indices restart on every response and are not conversation-wide IDs.
+        let id = format!("call-{}", Uuid::new_v4());
         self.active_call = Some(ActiveCall {
             progress: KimiProgress::new(self.next_tool_index, name.clone()),
             arguments: NativeArguments::new(header_end + sep_len),
@@ -1972,6 +2056,9 @@ impl KimiK3Native {
     }
 
     fn consume_reasoning_close(&mut self, flush: bool) -> bool {
+        if self.consume(SHORT_THINK_CLOSE) {
+            return true;
+        }
         let Some(head_len) = THINK_CLOSE_HEAD.prefix_len(&self.buffer) else {
             return false;
         };
@@ -2054,6 +2141,7 @@ impl KimiK3Native {
         self.tools_return_mode = None;
         self.next_tool_index = 0;
         self.call_ids.clear();
+        self.warned_trailing_after_done = false;
     }
 }
 
@@ -2242,8 +2330,13 @@ fn guided_holdback(haystack: &str, _state: GuidedChannelState) -> usize {
         )
 }
 
+/// Response-mode think controls stay out of the guided control set so they cannot
+/// open a reasoning span, but like the native Response path they are XTML
+/// structure, not visible prose.
 fn guided_strip_text(text: &str) -> String {
-    text.to_string()
+    RESPONSE_LITERAL_MARKERS
+        .iter()
+        .fold(text.to_string(), |text, marker| text.replace(marker, ""))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -2800,19 +2893,6 @@ fn attr_value<'a>(attrs: &'a [(String, String)], key: &str) -> Option<&'a str> {
         .map(|(_, value)| value.as_str())
 }
 
-fn tool_call_id(name: &str, index: Option<&str>) -> String {
-    match index.filter(|index| !index.is_empty()) {
-        None => name.to_string(),
-        Some(index) => index.parse::<i64>().map_or_else(
-            |_| format!("{name}:{index}"),
-            |index| match index.checked_sub(1) {
-                Some(normalized) if index > 0 => format!("{name}:{normalized}"),
-                _ => format!("{name}:{index}"),
-            },
-        ),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2823,6 +2903,77 @@ mod tests {
     };
 
     const SEP: &str = "<|sep|>";
+
+    #[test]
+    fn malformed_call_header_preserves_admitted_idle_channels() {
+        for (suffix, expected) in [
+            (
+                format!(
+                    "{}Visible café{}",
+                    RESPONSE_OPEN.canonical, RESPONSE_CLOSE.canonical
+                ),
+                UnifiedEvent::Text {
+                    text: "Visible café".into(),
+                },
+            ),
+            (
+                format!("{}café{}", THINK_OPEN.canonical, THINK_CLOSE.canonical),
+                UnifiedEvent::Reasoning {
+                    text: "café".into(),
+                },
+            ),
+            (
+                format!(
+                    "{}Visible café{}",
+                    ASSISTANT_MESSAGE_OPEN.canonical, MESSAGE_CLOSE.canonical
+                ),
+                UnifiedEvent::Text {
+                    text: "Visible café".into(),
+                },
+            ),
+            (
+                format!(
+                    "<|open|>message role=\"user\"{SEP}Visible café{}",
+                    MESSAGE_CLOSE.canonical
+                ),
+                UnifiedEvent::Text {
+                    text: "Visible café".into(),
+                },
+            ),
+        ] {
+            let input = format!("{} malformed{suffix}", CALL_OPEN.canonical);
+            assert_native_fragmentations(&input, &[expected]);
+        }
+    }
+
+    #[test]
+    fn repeated_malformed_call_headers_scan_linearly() {
+        fn work(repetitions: usize) -> (usize, usize) {
+            crate::tool_calling::kimi_progress::reset_work();
+            let input = format!(
+                "{}{}",
+                CALL_OPEN.canonical.repeat(repetitions),
+                call("run", "1", &arg("cmd", "string", "café"))
+            );
+            assert_eq!(
+                run(&input, UnifiedParserStartingState::Response).0,
+                [UnifiedEvent::ToolCall {
+                    name: "run".into(),
+                    arguments: serde_json::json!({"cmd": "café"}),
+                }]
+            );
+            (crate::tool_calling::kimi_progress::work()[1], input.len())
+        }
+
+        let small = work(128);
+        let large = work(256);
+        eprintln!("malformed header scan work: {small:?} -> {large:?}");
+        assert!(
+            large.0 <= small.0 * 2 + 512,
+            "malformed header scan grew faster than linearly: {small:?} -> {large:?}"
+        );
+        assert!(large.0 <= 16 * large.1, "malformed scan work: {large:?}");
+    }
 
     #[test]
     fn response_recovery_keeps_the_original_typed_string_owner() {
@@ -2915,7 +3066,125 @@ mod tests {
             &literal,
             UnifiedParserStartingState::Response,
             &[UnifiedEvent::Text {
-                text: literal.clone(),
+                text: "beforeliteral".into(),
+            }],
+        );
+    }
+
+    #[test]
+    fn native_response_strips_repeated_think_to_response_handoffs() {
+        let mut input = String::from("Answer: 天气。");
+        for close in THINK_CLOSE.variants() {
+            for open in RESPONSE_OPEN.variants() {
+                input.push_str(&format!(" .{close}{open}."));
+            }
+        }
+        let expected = [UnifiedEvent::Text {
+            text: "Answer: 天气。 .. .. .. ..".into(),
+        }];
+        assert_native_fragmentations_from_state(
+            &input,
+            UnifiedParserStartingState::Response,
+            &expected,
+        );
+    }
+
+    #[test]
+    fn native_response_strips_orphan_reasoning_markers() {
+        for marker in [THINK_OPEN, THINK_CLOSE, RESPONSE_OPEN] {
+            for variant in marker.variants() {
+                let input = format!("before{variant}after");
+                assert_native_fragmentations_from_state(
+                    &input,
+                    UnifiedParserStartingState::Response,
+                    &[UnifiedEvent::Text {
+                        text: "beforeafter".into(),
+                    }],
+                );
+            }
+        }
+
+        let separated = format!(
+            "before{} \n{}after",
+            THINK_CLOSE.canonical, RESPONSE_OPEN.canonical
+        );
+        assert_native_fragmentations_from_state(
+            &separated,
+            UnifiedParserStartingState::Response,
+            &[UnifiedEvent::Text {
+                text: "before \nafter".into(),
+            }],
+        );
+    }
+
+    #[test]
+    fn native_reasoning_recovery_strips_later_response_markers() {
+        let input = format!(
+            "plan{}body{}A{}B{}C",
+            RESPONSE_OPEN.canonical,
+            THINK_OPEN.canonical,
+            THINK_CLOSE.canonical,
+            RESPONSE_OPEN.canonical
+        );
+        assert_native_fragmentations_from_state(
+            &input,
+            UnifiedParserStartingState::Reasoning,
+            &[
+                UnifiedEvent::Reasoning {
+                    text: "plan".into(),
+                },
+                UnifiedEvent::Text {
+                    text: "bodyABC".into(),
+                },
+            ],
+        );
+    }
+
+    #[test]
+    fn native_short_reasoning_markers_do_not_leak() {
+        let input = format!(
+            "{}plan{}{}answer",
+            SHORT_THINK_OPEN.canonical, SHORT_THINK_CLOSE.canonical, RESPONSE_OPEN.canonical
+        );
+        assert_native_fragmentations_from_state(
+            &input,
+            UnifiedParserStartingState::None,
+            &[
+                UnifiedEvent::Reasoning {
+                    text: "plan".into(),
+                },
+                UnifiedEvent::Text {
+                    text: "answer".into(),
+                },
+            ],
+        );
+
+        let prefilled = format!(
+            "plan{}{}answer",
+            SHORT_THINK_CLOSE.canonical, RESPONSE_OPEN.canonical
+        );
+        assert_native_fragmentations_from_state(
+            &prefilled,
+            UnifiedParserStartingState::Reasoning,
+            &[
+                UnifiedEvent::Reasoning {
+                    text: "plan".into(),
+                },
+                UnifiedEvent::Text {
+                    text: "answer".into(),
+                },
+            ],
+        );
+
+        let response = format!(
+            "before{}{}after",
+            SHORT_THINK_OPEN.canonical, SHORT_THINK_CLOSE.canonical
+        );
+        assert_native_fragmentations_from_state(
+            &response,
+            UnifiedParserStartingState::Response,
+            &[UnifiedEvent::Text {
+                text: "beforeafter".into(),
             }],
         );
     }
@@ -3276,7 +3545,7 @@ mod tests {
                 deltas.iter().filter(|delta| delta.complete).count(),
                 usize::from(valid)
             );
-            assert_eq!(parser.tool_call_id(0), Some("lookup:0"));
+            assert_uuid_id(parser.tool_call_id(0));
             let expected = if valid {
                 vec![UnifiedEvent::ToolCall {
                     name: "lookup".into(),
@@ -3303,7 +3572,7 @@ mod tests {
                     arguments: serde_json::json!({"n":7})
                 }]
             );
-            assert_eq!(parser.tool_call_id(0), Some("next:0"));
+            assert_uuid_id(parser.tool_call_id(0));
         }
     }
 
@@ -3464,7 +3733,11 @@ mod tests {
         ];
         assert_native_fragmentations(&input, &expected);
         let (_, ids) = run(&input, UnifiedParserStartingState::None);
-        assert_eq!(ids, ["weather:0", "second:raw"]);
+        assert_eq!(ids.len(), 2);
+        for id in &ids {
+            assert_uuid_id(Some(id));
+        }
+        assert_ne!(ids[0], ids[1]);
     }
 
     #[test]
@@ -3657,49 +3930,94 @@ mod tests {
                     .collect();
                 assert_eq!(completed.len(), 1);
                 let index = completed[0].tool_index;
-                assert_eq!(parser.tool_call_id(index), Some("good:1"));
+                assert_uuid_id(parser.tool_call_id(index));
                 assert_eq!(parser.tool_call_id(index + 1), None);
             }
         }
     }
 
+    fn assert_uuid_id(id: Option<&str>) {
+        let uuid = Uuid::parse_str(id.unwrap().strip_prefix("call-").unwrap()).unwrap();
+        assert_eq!(uuid.get_version_num(), 4);
+    }
+
     #[test]
-    fn tool_call_id_preserves_non_positive_and_overflowing_indices() {
-        let cases = [
-            ("0", "weather:0"),
-            ("-2", "weather:-2"),
-            ("+2", "weather:1"),
-            ("9223372036854775807", "weather:9223372036854775806"),
-            ("-9223372036854775808", "weather:-9223372036854775808"),
-        ];
-        for (index, expected) in cases {
-            assert_eq!(tool_call_id("weather", Some(index)), expected);
+    fn repeated_tool_and_index_get_unique_ids_across_turns() {
+        let input = call("Bash", "1", &arg("command", "string", "echo ok"));
+        let mut parser = kimi_k3_unified(&[]);
+        let mut ids = std::collections::HashSet::new();
+        for _ in 0..2 {
+            parser
+                .initialize_request(UnifiedParserInit::default())
+                .unwrap();
+            let mut events = Vec::new();
+            let mut turn_id = None;
+            for ch in input.chars() {
+                let deltas = parser.push(&ch.to_string()).unwrap();
+                if let Some(id) = parser.tool_call_id(0) {
+                    assert_uuid_id(Some(id));
+                    assert_eq!(turn_id.get_or_insert_with(|| id.to_string()), id);
+                }
+                events.extend(deltas);
+            }
+            events.extend(parser.finish().unwrap().events);
+            assert_eq!(
+                assemble(&events),
+                vec![UnifiedEvent::ToolCall {
+                    name: "Bash".into(),
+                    arguments: serde_json::json!({"command":"echo ok"}),
+                }]
+            );
+            let id = parser.tool_call_id(0).unwrap();
+            assert_eq!(turn_id.as_deref(), Some(id));
+            assert!(ids.insert(id.to_string()), "new turns must get new IDs");
+            parser.reset();
+            assert_eq!(parser.tool_call_id(0), None);
         }
     }
 
     #[test]
-    fn tool_call_id_preserves_non_positive_indices_at_every_split() {
-        for index in ["0", "-2", "-9223372036854775808"] {
+    fn repeated_or_missing_indices_get_unique_ids_at_every_split() {
+        for index in [
+            None,
+            Some(""),
+            Some("1"),
+            Some("raw"),
+            Some("0"),
+            Some("-2"),
+            Some("+2"),
+            Some("9223372036854775807"),
+            Some("-9223372036854775808"),
+        ] {
+            let attrs = index
+                .map(|index| format!(" index=\"{index}\""))
+                .unwrap_or_default();
+            let call = format!("{OPEN}call tool=\"Bash\"{attrs}{SEP}{CLOSE}call{SEP}");
             let input = format!(
-                "{}{OPEN}call tool=\"weather\" index=\"{index}\"{}{}{}{}",
-                TOOLS_OPEN.canonical,
-                SEP,
-                arg("city", "string", "Paris"),
-                CALL_CLOSE.canonical,
-                TOOLS_CLOSE.canonical,
+                "{}{call}{call}{}",
+                TOOLS_OPEN.canonical, TOOLS_CLOSE.canonical
             );
             for split in input.char_indices().map(|(at, _)| at).chain([input.len()]) {
                 let mut parser = kimi_k3_unified(&[]);
-                parser
-                    .initialize_request(UnifiedParserInit::default())
-                    .unwrap();
-                parser.push(&input[..split]).unwrap();
-                parser.push(&input[split..]).unwrap();
-                parser.finish().unwrap();
+                let mut events = parser.push(&input[..split]).unwrap();
+                events.extend(parser.push(&input[split..]).unwrap());
+                events.extend(parser.finish().unwrap().events);
                 assert_eq!(
-                    parser.tool_call_id(0),
-                    Some(tool_call_id("weather", Some(index)).as_str())
+                    assemble(&events),
+                    vec![
+                        UnifiedEvent::ToolCall {
+                            name: "Bash".into(),
+                            arguments: serde_json::json!({}),
+                        };
+                        2
+                    ]
                 );
+                let first = parser.tool_call_id(0);
+                let second = parser.tool_call_id(1);
+                assert_uuid_id(first);
+                assert_uuid_id(second);
+                assert_ne!(first, second, "index={index:?}, split={split}");
+                assert_eq!(parser.tool_call_id(2), None);
             }
         }
     }
@@ -4222,10 +4540,7 @@ mod tests {
                 );
                 if !guided {
                     for index in 0..3 {
-                        assert_eq!(
-                            parser.tool_call_id(index),
-                            Some(format!("weather:{index}").as_str())
-                        );
+                        assert_uuid_id(parser.tool_call_id(index));
                     }
                 }
                 events.extend(parser.finish().unwrap().events);
@@ -4551,7 +4866,8 @@ mod tests {
         assert_eq!(parser.tool_call_id(0), None);
         let body = arg("value", "string", "Zürich");
         let mut events = parser.push(&body).unwrap();
-        assert_eq!(parser.tool_call_id(0), Some("echo:0"));
+        let id = parser.tool_call_id(0).unwrap().to_string();
+        assert_uuid_id(Some(&id));
         assert!(events.iter().all(
             |event| !matches!(event, crate::UnifiedParserEvent::ToolCall(delta) if delta.complete)
         ));
@@ -4562,6 +4878,8 @@ mod tests {
             matches!(&closed[0], crate::UnifiedParserEvent::ToolCall(delta) if delta.complete && delta.name.is_none())
         );
         events.extend(closed);
+        events.extend(parser.finish().unwrap().events);
+        assert_eq!(parser.tool_call_id(0), Some(id.as_str()));
         assert_eq!(
             assemble(&events),
             vec![UnifiedEvent::ToolCall {
@@ -4810,7 +5128,7 @@ mod tests {
                 })],
                 "split at byte {split}"
             );
-            assert_eq!(parser.tool_call_id(0), Some("good:1"));
+            assert_uuid_id(parser.tool_call_id(0));
             assert_eq!(parser.tool_call_id(1), None);
         }
     }
@@ -5020,13 +5338,16 @@ mod tests {
     }
 
     #[test]
-    fn guided_response_prefill_keeps_quoted_channel_markup_literal() {
+    fn guided_response_prefill_strips_channel_markup_without_reasoning() {
         let payload = r#"[{"name":"weather","arguments":{"city":"Paris"}}]"#;
-        let quote = format!(
+        let markup = format!(
             "I mean {}self literal{}",
             THINK_OPEN.canonical, THINK_CLOSE.canonical
         );
-        for input in [format!("{quote}{payload}"), format!("{payload}{quote}")] {
+        // Like the native Response path: XTML controls are structure, not prose,
+        // and a prefilled response never reopens reasoning.
+        let quote = "I mean self literal".to_string();
+        for input in [format!("{markup}{payload}"), format!("{payload}{markup}")] {
             let expected = if input.starts_with('[') {
                 vec![
                     UnifiedEvent::ToolCall {
@@ -5080,6 +5401,168 @@ mod tests {
             panic!("expected a tool call")
         };
         assert_eq!(call.tool_index, 0);
-        assert_eq!(parser.tool_call_id(0), Some("second:0"));
+        assert_uuid_id(parser.tool_call_id(0));
+    }
+
+    #[test]
+    fn done_mode_discards_trailing_output_and_warns_once_on_non_whitespace() {
+        use std::sync::{
+            Arc, Once,
+            atomic::{AtomicUsize, Ordering},
+        };
+        use tracing::field::{Field, Visit};
+        use tracing_subscriber::layer::SubscriberExt;
+
+        struct TrailingWarningVisitor {
+            matched: bool,
+        }
+        impl Visit for TrailingWarningVisitor {
+            fn record_str(&mut self, field: &Field, value: &str) {
+                if field.name() == "why" && value == "kimi_k3_trailing_after_message_end" {
+                    self.matched = true;
+                }
+            }
+            fn record_debug(&mut self, field: &Field, value: &dyn std::fmt::Debug) {
+                if field.name() == "why"
+                    && format!("{value:?}").trim_matches('"')
+                        == "kimi_k3_trailing_after_message_end"
+                {
+                    self.matched = true;
+                }
+            }
+        }
+
+        struct CountTrailingWarnings(Arc<AtomicUsize>);
+        impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for CountTrailingWarnings {
+            fn on_event(
+                &self,
+                event: &tracing::Event<'_>,
+                _ctx: tracing_subscriber::layer::Context<'_, S>,
+            ) {
+                if *event.metadata().level() == tracing::Level::WARN {
+                    let mut visitor = TrailingWarningVisitor { matched: false };
+                    event.record(&mut visitor);
+                    if visitor.matched {
+                        self.0.fetch_add(1, Ordering::SeqCst);
+                    }
+                }
+            }
+        }
+
+        static GLOBAL_SUB: Once = Once::new();
+        GLOBAL_SUB.call_once(|| {
+            let _ = tracing::subscriber::set_global_default(
+                tracing_subscriber::fmt()
+                    .with_writer(std::io::sink)
+                    .with_max_level(tracing::Level::WARN)
+                    .finish(),
+            );
+            tracing::callsite::rebuild_interest_cache();
+        });
+
+        let warnings = Arc::new(AtomicUsize::new(0));
+        let sub = tracing_subscriber::registry().with(CountTrailingWarnings(warnings.clone()));
+
+        tracing::subscriber::with_default(sub, || {
+            let whitespace_only = format!(
+                "{}ok{}{}\n \t ",
+                RESPONSE_OPEN.canonical, RESPONSE_CLOSE.canonical, MESSAGE_CLOSE.canonical
+            );
+            let mut parser = KimiK3Native::new();
+            let mut output = UnifiedParserOutput::default();
+            parser.push_native(&whitespace_only, &mut output).unwrap();
+            parser.finish_native(&mut output).unwrap();
+            assert_eq!(
+                assemble(&output.events),
+                vec![UnifiedEvent::Text { text: "ok".into() }]
+            );
+            assert!(
+                !parser.warned_trailing_after_done,
+                "whitespace-only trailing bytes after message end should not warn"
+            );
+            assert_eq!(warnings.load(Ordering::SeqCst), 0);
+
+            // Normal `<|end_of_msg|>` EOS after `<|close|>message<|sep|>` (whole or split) must not warn.
+            let eom_whole = format!(
+                "{}ok{}{}{}",
+                RESPONSE_OPEN.canonical,
+                RESPONSE_CLOSE.canonical,
+                MESSAGE_CLOSE.canonical,
+                END_OF_MSG
+            );
+            let mut parser = KimiK3Native::new();
+            let mut output = UnifiedParserOutput::default();
+            parser.push_native(&eom_whole, &mut output).unwrap();
+            parser.finish_native(&mut output).unwrap();
+            assert_eq!(
+                assemble(&output.events),
+                vec![UnifiedEvent::Text { text: "ok".into() }]
+            );
+            assert!(
+                !parser.warned_trailing_after_done,
+                "benign trailing <|end_of_msg|> after message close should not warn"
+            );
+            assert_eq!(warnings.load(Ordering::SeqCst), 0);
+
+            let mut parser = KimiK3Native::new();
+            let mut output = UnifiedParserOutput::default();
+            let head_only = format!(
+                "{}ok{}{}",
+                RESPONSE_OPEN.canonical, RESPONSE_CLOSE.canonical, MESSAGE_CLOSE.canonical
+            );
+            parser.push_native(&head_only, &mut output).unwrap();
+            parser.push_native(" <|end_of_", &mut output).unwrap();
+            parser
+                .push_native(
+                    "msg|>
+",
+                    &mut output,
+                )
+                .unwrap();
+            parser.finish_native(&mut output).unwrap();
+            assert!(
+                !parser.warned_trailing_after_done,
+                "split trailing <|end_of_msg|> after message close should not warn"
+            );
+            assert_eq!(warnings.load(Ordering::SeqCst), 0);
+
+            let mut parser = KimiK3Native::new();
+            let mut output = UnifiedParserOutput::default();
+            let head = format!(
+                "{}ok{}{}",
+                RESPONSE_OPEN.canonical, RESPONSE_CLOSE.canonical, MESSAGE_CLOSE.canonical
+            );
+            parser.push_native(&head, &mut output).unwrap();
+            assert_eq!(parser.mode, Mode::Done);
+            assert!(!parser.warned_trailing_after_done);
+
+            parser.push_native("  \n\t", &mut output).unwrap();
+            assert!(!parser.warned_trailing_after_done);
+            assert_eq!(warnings.load(Ordering::SeqCst), 0);
+
+            parser
+                .push_native("trailing payload after message close", &mut output)
+                .unwrap();
+            assert!(parser.warned_trailing_after_done);
+            assert!(parser.buffer.is_empty());
+            assert_eq!(warnings.load(Ordering::SeqCst), 1);
+
+            parser
+                .push_native("more trailing payload", &mut output)
+                .unwrap();
+            assert!(parser.warned_trailing_after_done);
+            assert!(parser.buffer.is_empty());
+            assert_eq!(warnings.load(Ordering::SeqCst), 1);
+
+            parser.finish_native(&mut output).unwrap();
+            assert_eq!(
+                assemble(&output.events),
+                vec![UnifiedEvent::Text { text: "ok".into() }]
+            );
+            assert_eq!(warnings.load(Ordering::SeqCst), 1);
+
+            assert_eq!(parser.reset_native(), "");
+            assert!(!parser.warned_trailing_after_done);
+        });
     }
 }

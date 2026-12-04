@@ -262,7 +262,7 @@ function fixtureLinks(tab, historyAvailable) {
 
 function captureControls(catalog, spec) {
   return tabCandidates(catalog, spec, { golden: true }).map(item => ({ ...item.control, source_id: item.source.id,
-    identity: `${item.source.implementation}@${item.source.version}`, language: item.source.language }));
+    identity: `${item.source.implementation}@${item.source.release_choice || item.source.version}`, language: item.source.language }));
 }
 
 async function initialize() {
@@ -354,6 +354,13 @@ async function initialize() {
     const reload = document.createElement('button'); reload.textContent = 'Reload report';
     reload.addEventListener('click', () => location.reload()); notice.appendChild(reload);
   }
+  function reserveCaptureSize(panel, reserve) {
+    const controls = panel.querySelector('.capture-slot-controls');
+    if (!controls) return;
+    if (reserve && panel.dataset.hasModel) {
+      if (!controls.style.minHeight) controls.style.minHeight = controls.getBoundingClientRect().height + 'px';
+    } else controls.style.removeProperty('min-height');
+  }
   const loader = new SelectionLoader({
     async build(tabId, selection) {
       const generation = loader.generation;
@@ -368,6 +375,7 @@ async function initialize() {
       if (error) window.__conformanceError = error.stack;
       const panel = document.getElementById(tabId);
       const scroll = { x: window.scrollX, y: window.scrollY };
+      if (state !== 'loading') reserveCaptureSize(panel, false);
       panel.dataset.loadState = state;
       panel.setAttribute('aria-busy', String(state === 'loading'));
       panel.querySelector('.load-status')?.remove();
@@ -415,10 +423,12 @@ async function initialize() {
   window.__conformanceController = controller;
   const panel = document.getElementById('tab-unified');
   panel.querySelector('.cmpctl')?.replaceChildren();
+  const embeddedChoices = embeddedIdentities && new Set([...embeddedIdentities,
+    ...page.tabs.flatMap(tab => tab.candidates.filter(item => item.release_choice === 'Latest').map(item => item.identity))]);
   slotOwner = window.mountConformanceCaptureSlots(page, panel, () => {
     if (!slotOwner) return;
     load(panel);
-  }, { availableIdentities: historyAvailable ? null : embeddedIdentities });
+  }, { availableIdentities: historyAvailable ? null : embeddedChoices, beforeUpdate: () => reserveCaptureSize(panel, true) });
   comparison = mountComparison(panel, controller, () => catalog.sources.unified.filter(item => item.kind === 'inputs-and-golden').map(item => item.family));
   const firstLoad = load(controller.activePanel());
   async function discoverOlderResults() {

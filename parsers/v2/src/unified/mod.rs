@@ -56,9 +56,11 @@ pub mod gemma4;
 pub mod glm47;
 mod guided_cursor;
 pub mod harmony;
+pub mod hermes;
 pub mod kimi_k2;
 pub mod kimi_k3;
 pub mod minimax_m3;
+pub mod mistral;
 pub mod muse_glimmer;
 pub mod muse_spark;
 pub mod qwen3;
@@ -347,6 +349,31 @@ pub trait UnifiedParserContinuation: Send {
     fn fork(&self) -> Result<Box<dyn UnifiedParser>>;
 }
 
+/// Whether the native grammar discarded an unfinished tool call.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NativeToolCompletion {
+    NoIncompleteCall,
+    IncompleteCall,
+}
+
+/// Reasoning boundary observed in the rendered assistant prefill.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReasoningPrefillState {
+    Open,
+    Closed,
+    Unknown,
+}
+
+/// Inspect a rendered assistant prefill using the selected parser's grammar.
+///
+/// Prefer [`UnifiedParser::inspect_reasoning_prefill`] when a parser has already
+/// been created for the request.
+pub fn inspect_reasoning_prefill(family: &str, rendered: &str) -> Option<ReasoningPrefillState> {
+    create_unified_parser_for_family(family, &[])
+        .ok()?
+        .inspect_reasoning_prefill(rendered)
+}
+
 /// A parser that owns reasoning + content + tool calls for one stream.
 ///
 /// Streaming-first, like [`crate::ToolParser`]: [`Self::parse_into`] per decoded
@@ -459,6 +486,22 @@ pub trait UnifiedParser: Send {
         self.finish()
     }
 
+    /// Inspect the suffix of a rendered assistant generation prefill. `None`
+    /// means the parser cannot inspect it. `Unknown` means no boundary was found.
+    fn inspect_reasoning_prefill(&self, _rendered: &str) -> Option<ReasoningPrefillState> {
+        None
+    }
+
+    /// Native tool-call evidence from a finished stream, if the grammar reports it.
+    fn native_tool_completion(&self) -> Option<NativeToolCompletion> {
+        None
+    }
+
+    /// An open native call before EOF fallback may recover ambiguous input.
+    fn has_pending_native_tool_call(&self) -> bool {
+        false
+    }
+
     /// Return the parser to a FRESH-STREAM state and hand back any unconsumed text.
     ///
     /// This is not a mid-turn continuation hook. Everything restarts, including the
@@ -479,10 +522,15 @@ pub trait UnifiedParser: Send {
         false
     }
 
-    /// The model-emitted id for a tool call, when the grammar carries one.
+    /// The parser-supplied API ID for a tool call, when available.
     ///
-    /// Qwen3's XML grammar does not, so the default is correct for it; families
-    /// whose envelope names the call (kimi's `functions.NAME:INDEX`) override.
+    /// Qwen3's XML grammar carries no ID, so the default is correct for it.
+    /// Kimi K2 preserves its model-emitted `functions.NAME:INDEX`, while Kimi K3
+    /// generates a unique ID because its wire index restarts every response.
+    /// `None` delegates ID generation to the serving layer. An available ID must
+    /// remain stable across deltas for the same call.
+    /// K2 IDs belong to the model protocol and may repeat in another response;
+    /// they must retain their association with the originating assistant message.
     fn tool_call_id(&self, _tool_index: usize) -> Option<&str> {
         None
     }
@@ -998,6 +1046,20 @@ impl<E: InvokeEmitter + Send> NativeUnified for ScannerUnified<E> {
         self.scanner.finish_ordered_into(output)
     }
 
+    fn native_tool_completion(&self) -> Option<NativeToolCompletion> {
+        (!self.scanner.has_envelope()).then(|| {
+            if self.scanner.dropped_incomplete_call() {
+                NativeToolCompletion::IncompleteCall
+            } else {
+                NativeToolCompletion::NoIncompleteCall
+            }
+        })
+    }
+
+    fn has_pending_native_tool_call(&self) -> bool {
+        self.scanner.has_pending_native_tool_call()
+    }
+
     fn allow_implicit_tool_terminator(&mut self) {
         self.scanner.allow_implicit_tool_terminator();
     }
@@ -1093,7 +1155,7 @@ pub(crate) trait NativeUnified {
         Ok(())
     }
 
-    /// The model-emitted id for a tool call, when the native grammar carries one.
+    /// The parser-supplied API ID for a native tool call, when available.
     fn tool_call_id(&self, _tool_index: usize) -> Option<&str> {
         None
     }
@@ -1123,6 +1185,14 @@ pub(crate) trait NativeUnified {
 
     fn push_native(&mut self, delta: &str, output: &mut UnifiedParserOutput) -> Result<()>;
     fn finish_native(&mut self, output: &mut UnifiedParserOutput) -> Result<()>;
+
+    fn native_tool_completion(&self) -> Option<NativeToolCompletion> {
+        None
+    }
+
+    fn has_pending_native_tool_call(&self) -> bool {
+        false
+    }
 
     fn allow_implicit_tool_terminator(&mut self) {}
 
@@ -1270,6 +1340,11 @@ impl<N: NativeUnified> GuidedRouted<N> {
         let guided_reasoning = match tool_output_mode {
             UnifiedToolOutputMode::Native => None,
             UnifiedToolOutputMode::GuidedJson { .. } => match reasoning {
+                // The guided reader strips native invokes up to their terminator; an
+                // empty one matches everywhere and never advances.
+                Some(_) if self.native.guided_grammar().invoke_end.is_empty() => {
+                    anyhow::bail!("guided tool output needs a grammar with a call terminator")
+                }
                 Some(reasoning) => Some(reasoning),
                 None => anyhow::bail!("guided tool output needs a reasoning-aware parser"),
             },
@@ -1561,6 +1636,39 @@ impl<N: NativeUnified + Send + 'static> UnifiedParser for GuidedRouted<N> {
         self.finish()
     }
 
+    fn inspect_reasoning_prefill(&self, rendered: &str) -> Option<ReasoningPrefillState> {
+        let GuidedReasoning::Pair(spec) = self.native.guided_reasoning()? else {
+            return None;
+        };
+        let tail = rendered.trim_end();
+        Some(if tail.ends_with(spec.end) {
+            ReasoningPrefillState::Closed
+        } else if tail.ends_with(spec.start)
+            || spec.start_label.is_some_and(|label| {
+                tail.strip_suffix(label.trim_end())
+                    .is_some_and(|prefix| prefix.ends_with(spec.start))
+            })
+        {
+            ReasoningPrefillState::Open
+        } else {
+            ReasoningPrefillState::Unknown
+        })
+    }
+
+    fn native_tool_completion(&self) -> Option<NativeToolCompletion> {
+        if self.finished && (self.guided.is_none() || self.native_fallback_active) {
+            self.native.native_tool_completion()
+        } else {
+            None
+        }
+    }
+
+    fn has_pending_native_tool_call(&self) -> bool {
+        !self.finished
+            && (self.guided.is_none() || self.native_fallback_active)
+            && self.native.has_pending_native_tool_call()
+    }
+
     fn reset(&mut self) -> String {
         let mut recovered = String::new();
         if let Some(guided) = self.guided.as_mut() {
@@ -1594,7 +1702,7 @@ impl<N: NativeUnified + Send + 'static> UnifiedParser for GuidedRouted<N> {
         recovered
     }
 
-    /// The model-emitted id for a call, delegated to the scanner's emitter.
+    /// The parser-supplied API ID, delegated to the native emitter.
     /// See [`InvokeEmitter::tool_call_id`] — the trait default (`None`) is
     /// correct for every family whose grammar does not name the call; Kimi
     /// is the one family that overrides it.
@@ -3951,6 +4059,8 @@ impl GuidedState {
                     || self.response_prefill_text_emitted
                     || !prefix.trim().is_empty()
                 {
+                    // Buffered text must match what `push_response_prose` would emit.
+                    let prefix = self.reasoning.strip_text(&prefix);
                     self.response_prefill_prose.push_str(&prefix);
                 }
             } else {
@@ -4238,7 +4348,10 @@ impl GuidedState {
                 );
                 let len = self
                     .native_header
-                    .body_end(suffix, &self.grammar.invoke_end, flush);
+                    .body_end(suffix, &self.grammar.invoke_end, flush)
+                    // EOF settles ownership, not call completeness. Drop an
+                    // unfinished native envelope while retaining prose before it.
+                    .or_else(|| flush.then_some(suffix.len()));
                 if let Some(len) = len {
                     if self
                         .native_header
@@ -6674,6 +6787,7 @@ unified_registry! {
     "deepseek_v41" => deepseek_v41::deepseek_v41_unified,
     "gemma4" => gemma4::gemma4_unified,
     "glm47" => glm47::glm47_unified,
+    "hermes" => hermes::hermes_unified,
     "qwen3" | "qwen3_coder" => qwen3::qwen3_unified,
     "nemotron_v3" | "nemotron3" => qwen3::nemotron_v3_unified,
     "minimax_m3" | "minimax-m3" => minimax_m3::minimax_m3_unified,
@@ -6682,6 +6796,7 @@ unified_registry! {
     "beam" => beam::beam_unified,
     "kimi_k2"              => kimi_k2::kimi_k2_unified,
     "kimi_k3" | "kimi-k3"   => kimi_k3::kimi_k3_unified,
+    "mistral_4" => mistral::mistral_unified,
     "gpt_oss" | "harmony"   => harmony::gpt_oss_unified,
 }
 
@@ -6751,6 +6866,18 @@ impl UnifiedParser for DebugUnifiedParser {
                 inner,
             }) as Box<dyn UnifiedParserContinuation>
         }))
+    }
+
+    fn inspect_reasoning_prefill(&self, rendered: &str) -> Option<ReasoningPrefillState> {
+        self.inner.inspect_reasoning_prefill(rendered)
+    }
+
+    fn native_tool_completion(&self) -> Option<NativeToolCompletion> {
+        self.inner.native_tool_completion()
+    }
+
+    fn has_pending_native_tool_call(&self) -> bool {
+        self.inner.has_pending_native_tool_call()
     }
 
     fn preserve_message_phases(&mut self, enabled: bool) {
@@ -6847,6 +6974,37 @@ impl UnifiedParser for DebugUnifiedParser {
 mod tests {
     use super::*;
     use std::cell::Cell;
+
+    #[test]
+    fn rendered_prefill_uses_the_selected_parser_reasoning_markers() {
+        use ReasoningPrefillState::{Closed, Open, Unknown};
+
+        for (family, open, close) in [
+            ("glm47", "<think>", "</think>"),
+            ("qwen3_coder", "<think>", "</think>"),
+            ("nemotron3", "<think>", "</think>"),
+            ("mistral_4", "[THINK]", "[/THINK]"),
+            ("gemma4", "<|channel>thought\n", "<channel|>"),
+        ] {
+            let parser = create_unified_parser_for_family(family, &[]).unwrap();
+            assert_eq!(
+                parser.inspect_reasoning_prefill(open),
+                Some(Open),
+                "{family}"
+            );
+            assert_eq!(
+                parser.inspect_reasoning_prefill(&format!("{open}{close} ")),
+                Some(Closed),
+                "{family}",
+            );
+            assert_eq!(
+                parser.inspect_reasoning_prefill("assistant"),
+                Some(Unknown),
+                "{family}"
+            );
+        }
+        assert_eq!(inspect_reasoning_prefill("beam", "<think>"), None);
+    }
 
     // Corpus requests carry decoded text; capability admission and wrapper
     // forwarding require calls to the token-ID API itself.

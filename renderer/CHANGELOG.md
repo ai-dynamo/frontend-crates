@@ -5,6 +5,114 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [10.7.2](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-renderer-v10.7.1...dynamo-renderer-v10.7.2) - 2026-12-03
+
+### Bug fixes
+
+- *(renderer)* Align tool media with rendered order for Kimi K3 and GLM-5.3-Flash (DIS-3490) ([#283](https://github.com/ai-dynamo/frontend-crates/pull/283))
+
+### Chore
+
+- Release dynamo-parsers v11.0.17, dynamo-parsers-v2 v0.10.14
+
+## [10.7.1](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-renderer-v10.7.0...dynamo-renderer-v10.7.1) - 2026-11-30
+
+### Bug fixes
+
+- *(renderer)* Preserve literal controls in structured assistant history ([#674](https://github.com/ai-dynamo/frontend-crates/pull/674))
+
+### Chore
+
+- Release dynamo-parsers-v2 v0.10.13
+
+## [10.7.0](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-renderer-v10.6.0...dynamo-renderer-v10.7.0) - 2026-11-28
+
+### Features
+
+- *(frontend)* Expose parser evidence and fix Kimi marker leaks (DIS-3546) ([#648](https://github.com/ai-dynamo/frontend-crates/pull/648))
+
+## [10.6.0](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-renderer-v10.5.1...dynamo-renderer-v10.6.0) - 2026-11-25
+
+### Features
+
+- *(renderer)* Make default thinking effort instructions optional ([#668](https://github.com/ai-dynamo/frontend-crates/pull/668))
+
+## [10.5.1](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-renderer-v10.5.0...dynamo-renderer-v10.5.1) - 2026-11-24
+
+### Refactoring
+
+- *(renderer)* Break the DeepSeek v4/v41 module cycle ([#664](https://github.com/ai-dynamo/frontend-crates/pull/664))
+
+### Chore
+
+- Release dynamo-parsers v11.0.14, dynamo-parsers-v2 v0.10.10
+
+## [10.5.0](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-renderer-v10.4.5...dynamo-renderer-v10.5.0) - 2026-11-20
+
+### Features
+
+- *(renderer)* Expose native generation state (DIS-3434) ([#345](https://github.com/ai-dynamo/frontend-crates/pull/345))
+
+## [10.4.5](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-renderer-v10.4.4...dynamo-renderer-v10.4.5) - 2026-11-19
+
+### Bug fixes
+
+- *(renderer)* Honour separators, sort_keys and ensure_ascii in tojson ([#390](https://github.com/ai-dynamo/frontend-crates/pull/390))
+
+## [10.4.4](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-renderer-v10.4.3...dynamo-renderer-v10.4.4) - 2026-11-18
+
+### Bug fixes
+
+- *(renderer)* Render Hugging Face named chat templates ([#609](https://github.com/ai-dynamo/frontend-crates/pull/609))
+
+## [10.4.3](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-renderer-v10.4.2...dynamo-renderer-v10.4.3) - 2026-11-12
+
+### Bug fixes
+
+- *(renderer)* Fall back for rejected developer roles ([#551](https://github.com/ai-dynamo/frontend-crates/pull/551))
+
+## [10.4.2](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-renderer-v10.4.1...dynamo-renderer-v10.4.2) - 2026-11-12
+
+### Bug fixes
+
+- *(renderer)* Encode control-token spellings in request text ([#545](https://github.com/ai-dynamo/frontend-crates/pull/545))
+
+## [10.4.1](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-renderer-v10.4.0...dynamo-renderer-v10.4.1) - 2026-11-12
+
+### Bug fixes
+
+- *(renderer)* Normalize input_audio to audio placeholders ([#585](https://github.com/ai-dynamo/frontend-crates/pull/585))
+
+## [10.4.0](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-renderer-v10.3.2...dynamo-renderer-v10.4.0) - 2026-11-12
+
+### Features
+
+- Add Kimi K3.1 Pro support ([#575](https://github.com/ai-dynamo/frontend-crates/pull/575))
+
+## [10.3.2](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-renderer-v10.3.1...dynamo-renderer-v10.3.2) - 2026-11-11
+
+### Bug fixes
+
+- *(renderer)* Preserve text arrays for compatible chat templates ([#592](https://github.com/ai-dynamo/frontend-crates/pull/592))
+
+## [10.3.1](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-renderer-v10.3.0...dynamo-renderer-v10.3.1) - 2026-11-10
+
+### Bug fixes
+
+- *(renderer)* Render DeepSeek V4/V4.1 reasoning sent as segments ([#581](https://github.com/ai-dynamo/frontend-crates/pull/581))
+
+## [10.3.0](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-renderer-v10.2.0...dynamo-renderer-v10.3.0) - 2026-11-10
+
+### Features
+
+- *(parsers-v2)* Add Mistral tekken tokenizer, native renderer and mistral_4 UnifiedParser
+
+## [10.2.0](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-renderer-v10.1.0...dynamo-renderer-v10.2.0) - 2026-11-06
+
+### Features
+
+- *(renderer)* Add vLLM chat-template content formats ([#491](https://github.com/ai-dynamo/frontend-crates/pull/491))
+
 ## [10.1.0](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-renderer-v10.0.1...dynamo-renderer-v10.1.0) - 2026-11-03
 
 ### Features

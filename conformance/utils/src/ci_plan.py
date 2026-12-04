@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Own conformance CI assignments and commands independently of GitHub orchestration."""
 import argparse
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 import hashlib
 import json
 import os
@@ -24,10 +24,11 @@ QUALIFICATION_NODES = (
     f"{TESTS}/test_model.py::test_shared_javascript_matrix_contracts",
     f"{TESTS}/test_structural_response_case.py::test_structural_request_is_bound_in_every_retained_dynamo_column",
 )
-BROWSER_MODULES = (
-    "test_browser_smoke.py", "test_browser_viewer.py", "test_native_publication_browser.py",
-    "test_capture_split_browser.py", "test_browser_download_scheduler.py",
-)
+BROWSER_MODULES = {
+    "browser": ("test_browser_smoke.py",),
+    "viewer": ("test_browser_viewer.py", "test_browser_harry_comparison.py"),
+    "native-browser": ("test_native_publication_browser.py", "test_capture_split_browser.py", "test_browser_download_scheduler.py"),
+}
 VIEWER_SMOKE_TESTS = (
     "test_schema_popup_opens_and_fits_across_themes_viewports_and_transpose",
     "test_popup_headings_include_compact_references",
@@ -42,6 +43,9 @@ class Lane:
     processes: int = 0
     bundler: bool = False
     partition: str = "none"
+    distribution: str = "loadfile"
+    default_seconds: int = 1
+    test_seconds: dict[str, int] = field(default_factory=dict)
 
 
 def qualification_nodes():
@@ -56,8 +60,13 @@ def plan(lanes=None):
            or type(lane.count) is not int or lane.count < 1
            or type(lane.processes) is not int or lane.processes < 0
            or type(lane.bundler) is not bool
-           or lane.partition not in {"none", "tests", "resources"} for lane in lanes):
-        raise ValueError("CI plan requires positive counts and nonnegative process limits")
+           or lane.partition not in {"none", "tests", "resources"}
+           or lane.distribution not in {"loadfile", "loadgroup"}
+           or type(lane.default_seconds) is not int or lane.default_seconds < 1
+           or not isinstance(lane.test_seconds, dict)
+           or any(not isinstance(node, str) or type(seconds) is not int or seconds < 1
+                  for node, seconds in lane.test_seconds.items()) for lane in lanes):
+        raise ValueError("CI plan requires valid partition, process limits and test durations")
     result = [{"id": f"{lane.name}-{index}", "lane": lane.name, "index": index,
                "count": lane.count, "bundler": lane.bundler}
               for lane in lanes for index in range(lane.count)]
@@ -105,28 +114,57 @@ def test_group(item):
     return f"{item['index']}/{item['count']}" if lane_config(item["lane"]).partition == "tests" else None
 
 
+def timing_key(node):
+    return node.removeprefix(TESTS + "/")
+
+
+def _test_seconds(node, lane):
+    # Initial weights came from CI run 46567442894. Unmeasured or new tests use the lane default.
+    return lane.test_seconds.get(timing_key(node), lane.default_seconds)
+
+
+def duration_order(nodes, lane):
+    return sorted(nodes, key=lambda node: -_test_seconds(node, lane))
+
+
+def select_test_group(nodes, index, count, lane=None):
+    nodes = sorted(nodes)
+    if lane is None or not lane.test_seconds:
+        return nodes[index::count]
+    # Longest first, with deterministic ties by test ID and then shard index.
+    groups = [[] for _ in range(count)]
+    totals = [0] * count
+    for node in duration_order(nodes, lane):
+        target = min(range(count), key=totals.__getitem__)
+        groups[target].append(node)
+        totals[target] += _test_seconds(node, lane)
+    return groups[index]
+
+
 def resource_shard(item):
     return {"index": item["index"], "count": item["count"]} if lane_config(item["lane"]).partition == "resources" else {"index": 0, "count": 1}
 
 
 def pytest_arguments(lane):
+    smoke = f"{TESTS}/{BROWSER_MODULES['browser'][0]}"
     if lane in {"fixtures", "core"}:
         return [TESTS, "-q", "--conformance-scope", "fixtures" if lane == "fixtures" else "publication",
-                *[f"--ignore={TESTS}/{name}" for name in BROWSER_MODULES],
-                *[f"--deselect={node}" for node in QUALIFICATION_NODES]]
+                *[f"--ignore={TESTS}/{name}" for modules in BROWSER_MODULES.values() for name in modules],
+                *[f"--deselect={node}" for node in QUALIFICATION_NODES],
+                *(["--durations=25", "-vv"] if lane_config(lane).processes else [])]
     if lane == "qualification":
         return [*QUALIFICATION_NODES, "-vv", "-rP", "--durations=25"]
     if lane == "native-browser":
-        return [*[f"{TESTS}/{name}" for name in BROWSER_MODULES[2:]], "-vv", "--durations=25"]
+        return [*[f"{TESTS}/{name}" for name in BROWSER_MODULES["native-browser"]], "-vv", "--durations=25"]
     if lane == "browser":
-        return [f"{TESTS}/test_browser_smoke.py", "-k",
+        return [smoke, "-k",
                 " and ".join(f"not {name}" for name in (FIRST_MATRIX_TEST, *VIEWER_SMOKE_TESTS)),
                 "-vv", "--durations=25"]
     if lane == "first-matrix":
-        return [f"{TESTS}/test_browser_smoke.py", "-k", FIRST_MATRIX_TEST, "-vv", "--durations=25"]
+        return [smoke, "-k", FIRST_MATRIX_TEST, "-vv", "--durations=25"]
     if lane == "viewer":
-        return [f"{TESTS}/test_browser_viewer.py",
-                *[f"{TESTS}/test_browser_smoke.py::{name}" for name in VIEWER_SMOKE_TESTS], "-vv", "--durations=25"]
+        return [*[f"{TESTS}/{name}" for name in BROWSER_MODULES["viewer"]],
+                *[f"{smoke}::{name}" for name in VIEWER_SMOKE_TESTS], "-vv", "--durations=25"]
     if lane == "all":
         return [TESTS, "-q"]
     raise ValueError(f"unknown CI lane: {lane}")
@@ -229,9 +267,9 @@ def run_lane(lane, index=None, count=None, *, python=None):
         if group is not None:
             arguments.append(f"--conformance-group={group}")
     if config is not None and config.processes:
-        arguments.extend([f"--numprocesses={config.processes}", "--dist=loadfile"])
+        arguments.extend([f"--numprocesses={config.processes}", f"--dist={config.distribution}"])
         if config.partition != "resources":
-            arguments.extend(["--no-loadscope-reorder", "--durations=25", "-vv"])
+            arguments.append("--no-loadscope-reorder")
     if lane == "fixtures":
         baseline(python, environment)
     if environment.get("GITHUB_ACTIONS") == "true":

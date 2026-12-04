@@ -35,7 +35,29 @@ REPO = Path(__file__).resolve().parents[3]
 
 def copy_publication_modules(root):
     tools = Path(capture_sources.__file__).parent
-    for name in ("capture_sources.py", "ci_publication_cache.py", "dynamo_version.py", "capture_versions.py", "verify_publication_transport.py", "yaml_fast.py", "unified_archives.py", "execution_manifests.py", "impls.py", "viewer_codec.py", "parser_families.yaml"):
+    # Status subprocesses need the eager validator dependencies before selecting a source mode.
+    for name in (
+        'capture_sources.py',
+        'normalized_yaml.py',
+        'ci_publication_cache.py',
+        'dynamo_version.py',
+        'capture_versions.py',
+        'verify_publication_transport.py',
+        'yaml_fast.py',
+        'unified_archives.py',
+        'execution_manifests.py',
+        'capture_stimulus.py',
+        'fixture_disposition.py',
+        'unified_taxonomy.py',
+        'null_cases.py',
+        'schema_cases.py',
+        'glm47_schema_cases.json',
+        'numeric_cases.py',
+        'markers.py',
+        'impls.py',
+        'viewer_codec.py',
+        'parser_families.yaml',
+    ):
         target = root / "conformance/utils/src" / name
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(tools / name, target)
@@ -62,7 +84,7 @@ def prepare_isolated_publication(root, history, view, monkeypatch, publisher, *,
             manifest_path = view / "conformance/fixtures-manifest.json"
             manifest_bytes = manifest_path.read_bytes()
             manifest = json.loads(manifest_bytes)
-            archives = viewer_catalog._archive_records(manifest, view)
+            archives = []
             catalog = fixture_catalog(view, {"capture_generation": generation,
                 "metadata": copy.deepcopy(metadata or {"unified_capture_policy": {"dynamo_v2": {"mode": "stream"}}}),
                 "sources": {"archives": archives, "lineage": generation["lineage"], "candidates": [
@@ -210,11 +232,13 @@ def snapshot_bytes(destination, resource, decoder=None):
 ROOT = Path(__file__).resolve().parents[3]
 
 
-def capture_releases(site):
+def capture_releases(site, family=None):
     catalog = runtime_catalog(site)
     versions = {}
     for resource in catalog['sources']['unified']:
-        if resource['kind'] == 'resolved-capture':
+        if (resource['kind'] == 'resolved-capture'
+                and (family is None or resource.get('family') == family
+                     or family in resource.get('families', []))):
             versions.setdefault(resource['implementation'], set()).add(resource['version'])
     return {implementation: sorted(releases, key=capture_release_sort_key)
             for implementation, releases in versions.items()}
@@ -244,19 +268,42 @@ def history_request_contract(site, identities):
         if implementation == "dynamo":
             implementation = "dynamo_v2"
             identity = f"{implementation}@{version}"
-        candidate = next(item for item in candidates
-                         if item["implementation"] == implementation and item["version"] == version)
-        families = set(candidate.get("capture_families") or ())
-        if implementation == "dynamo_v2":
-            families.intersection_update(latest_dynamo.get("native_unified_families") or ())
-        if identity in embedded_ids:
-            families.difference_update(embedded_families)
-        required_families.update(families)
+        grouped = implementation in {"dynamo_v1", "dynamo_v1_jail"} and (version == "Latest" or version.endswith(".x"))
+        if grouped:
+            family_versions = {}
+            if version == "Latest":
+                family_versions = {row["family"]: row["version"] for row in current if row["implementation"] == implementation}
+            else:
+                blockers = catalog["metadata"]["unified_capture_policy"][implementation]["source_blockers"]
+                major_candidates = [item for item in candidates
+                                    if item["implementation"] == implementation
+                                    and item["version"].split(".")[0] == version.split(".")[0]]
+                for item in sorted(major_candidates, key=lambda item: (
+                    item["version"] not in blockers and not item.get("source_blocker")
+                    and item.get("has_captured_results") is not False,
+                    unified_history._capture_release_sort_key(item["version"]),
+                )):
+                    family_versions.update(dict.fromkeys(item["capture_families"], item["version"]))
+            families = {family for item in resources if item["kind"] == "inputs-and-golden"
+                        for family in item.get("families", [item.get("family")])}
+        else:
+            candidate = next(item for item in candidates
+                             if item["implementation"] == implementation and item["version"] == version)
+            families = set(candidate.get("capture_families") or ())
+            if implementation == "dynamo_v2":
+                families.intersection_update(latest_dynamo.get("native_unified_families") or ())
+            family_versions = dict.fromkeys(families, version)
         for family in families:
+            version = family_versions.get(family)
+            if version is not None and f"{implementation}@{version}" in embedded_ids and family in embedded_families:
+                continue
+            required_families.add(family)
             input_resource = next((item for item in resources
                                    if item["kind"] == "inputs-and-golden" and item["family"] == family), None)
             if input_resource:
                 selected_resources[input_resource["path"]] = input_resource
+            if version is None:
+                continue
             packed = next((item for item in resources if item["kind"] == "resolved-capture"
                            and item["implementation"] == implementation and item["version"] == version
                            and (item.get("family") == family or family in item.get("families", ()))), None)
@@ -338,10 +385,6 @@ def historical_source_bytes(root: Path, path: str) -> bytes:
     inventory = capture_sources.verify(root)
     member_path = (path.removeprefix(capture_sources.STORE + "/")
                    if path.startswith(capture_sources.STORE + "/") else path.removeprefix("conformance/"))
-    for archive in inventory["files"]:
-        prefix = archive["path"].removeprefix("conformance/fixtures/").removesuffix(".tar.gz")
-        if archive["path"].endswith(".tar.gz") and "members" not in archive and member_path.startswith(prefix + "/"):
-            archive["members"] = capture_sources.archive_members(root / archive["path"])
     matches = [(archive, member) for archive in inventory["files"]
                for member in archive.get("members", []) if member["path"] in {path, member_path}]
     if len(matches) != 1:

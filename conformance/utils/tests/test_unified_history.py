@@ -118,9 +118,9 @@ def test_no_loose_sources_validate_store_without_reserializing(tmp_path, monkeyp
     original_load = unified_history._load_store_unlocked
     loads = []
 
-    def validated(store_root):
+    def validated(store_root, *, allow_empty_history=False):
         loads.append(store_root)
-        return original_load(store_root)
+        return original_load(store_root, allow_empty_history=allow_empty_history)
 
     def unexpected_serialization(*args, **kwargs):
         raise AssertionError("source-free update must not serialize the store")
@@ -254,6 +254,41 @@ def _change(text: str = "hello") -> dict:
     }
 
 
+def test_inline_and_referenced_requests_share_immutable_capture_identity(tmp_path):
+    root = tmp_path / "store"
+    _write_family(root)
+    request = _request()
+    assert not unified_history._stimuli_equal(
+        {"ref": "current", "semantic_sha256": "a" * 64},
+        {"ref": "current", "semantic_sha256": "b" * 64},
+    )
+    change = _change()
+    change["stimulus"] = {"inline": request, "semantic_sha256": unified_history._request_digest(request)}
+    captured = _write_capture(root, "0.26.0", {"text_only": change})
+    original = captured.read_bytes()
+    record = {**change["observation"]["value"], "capture_input": request}
+    loose = tmp_path / "loose"
+    path = loose / "dynamo_v2-0.26.0/gemma4/case.yaml"
+    path.parent.mkdir(parents=True)
+    document = {"family": "gemma4", "mode": "unified", "captured_with": {"dynamo_v2": "0.26.0"},
+                "cases": {"UNIFIED.3-1": record}}
+    path.write_text(unified_history.dump_yaml(document))
+    assert unified_history.update_from_loose(root, loose) == []
+    assert captured.read_bytes() == original
+    for field in ("request", "output"):
+        altered = copy.deepcopy(document)
+        candidate = altered["cases"]["UNIFIED.3-1"]
+        if field == "request":
+            candidate["capture_input"]["input"] = "other"
+            candidate["capture_input"]["chunks"] = [{"delta_text": "other"}]
+        else:
+            candidate["assembled"][0]["text"] = "other"
+        path.write_text(unified_history.dump_yaml(altered))
+        with pytest.raises(ValueError, match="immutable"):
+            unified_history.update_from_loose(root, loose)
+        assert captured.read_bytes() == original
+
+
 def _write_family(root: Path) -> None:
     path = root / "families/gemma4/inputs_and_golden.yaml"
     path.parent.mkdir(parents=True)
@@ -315,13 +350,13 @@ def test_complete_snapshot_reader_correction_and_archive_roundtrip(tmp_path, mon
     documents = unified_history._store_documents(
         unified_history.Store(root, {"gemma4": direct.family}, {("gemma4", "dynamo_v2"): direct})
     )
-    assert documents[first]["schema_version"] == 2
-    assert documents[first]["records"]["text_only"]["member"].endswith("dynamo_v2-0.26.0.yaml")
+    assert "records" not in documents[first]
+    assert documents[first]["changes"]["text_only"]["observation"] == corrected["text_only"]["observation"]
     for path, document in documents.items():
         path.write_text(unified_history.dump_yaml(document), encoding="utf-8")
     assert unified_archives.pack(root, unified_history.CAPTURE_DIRECTORY_RE,
                                  unified_history._capture_release_sort_key) is None
-    assert not list((root / "families/gemma4").glob("dynamo_v2-*.yaml"))
+    assert len(list((root / "families/gemma4").glob("dynamo_v2-*.yaml"))) == 2
     loaded = unified_history.load_store(root).histories[("gemma4", "dynamo_v2")]
     assert loaded.resolve("dynamo_v2-0.26.0")["text_only"]["observation"]["value"]["assembled"][0]["text"] == "corrected"
 
@@ -340,8 +375,8 @@ def test_complete_snapshot_reader_correction_and_archive_roundtrip(tmp_path, mon
     target["text_only"]["observation"]["value"]["assembled"][0]["text"] = "second correction"
     unified_history._replace_capture_snapshot(history, "dynamo_v2-0.26.0", target)
     unified_history._commit_store_documents(root, unified_history._store_documents(store), expected_store=store)
-    later = root / "versions/dynamo-0.27.0.tar.gz"
-    assert (later.read_bytes(), later.stat().st_ino) == before[later.relative_to(root)]
+    later = root / "families/gemma4/dynamo_v2-0.27.0.yaml"
+    assert later.read_bytes() == before[later.relative_to(root)][0]
     assert authored.read_bytes() == before[authored.relative_to(root)][0]
     final = unified_history.load_store(root)
     assert final.histories[("gemma4", "dynamo_v2")].resolve("dynamo_v2-0.27.0") == before_later
@@ -371,12 +406,28 @@ def test_complete_snapshot_reader_correction_and_archive_roundtrip(tmp_path, mon
     cold, targets = unified_history.selected_materialization_store(root, ["latest:dynamo_v2"])
     assert targets == {"dynamo_v2": "0.27.0"}
     assert cold.histories[("gemma4", "dynamo_v2")].resolve("dynamo_v2-0.27.0") == before_later
-    assert sorted(admissions) == ["dynamo-0.26.0.tar.gz", "dynamo-0.27.0.tar.gz"]
+    assert admissions == []
     admissions.clear()
     cold, targets = unified_history.selected_materialization_store(root, ["dynamo_v2-0.26.1"])
     assert targets == {"dynamo_v2": "0.26.1"}
     assert set(cold.histories[("gemma4", "dynamo_v2")].captures) == {"dynamo_v2-0.26.0"}
-    assert len(admissions) == len(set(admissions)) == 2
+    assert admissions == []
+
+
+def test_complete_latest_snapshot_can_follow_sparse_history(tmp_path):
+    root = tmp_path / "store"
+    _write_family(root)
+    _write_capture(root, "0.26.0", {"text_only": _change("older")})
+    _write_capture(root, "0.27.0", {})
+    sparse = unified_history.load_store(root).histories[("gemma4", "dynamo_v2")]
+    expected = {capture_id: sparse.resolve(capture_id) for capture_id in sparse.ordered_capture_ids()}
+    latest = root / "families/gemma4/dynamo_v2-0.27.0.yaml"
+    latest.write_text(unified_history.dump_yaml(sparse.complete_snapshot("dynamo_v2-0.27.0")), encoding="utf-8")
+
+    mixed = unified_history.load_store(root).histories[("gemma4", "dynamo_v2")]
+
+    assert mixed.resolve("dynamo_v2-0.26.0") == expected["dynamo_v2-0.26.0"]
+    assert mixed.resolve("dynamo_v2-0.27.0") == expected["dynamo_v2-0.27.0"]
 
 
 @pytest.mark.parametrize("implementation", ["dynamo_v1", "dynamo_v2"])
@@ -1573,10 +1624,20 @@ def test_schema_v3_origin_only_change_inherits_without_a_checkpoint(tmp_path):
     assert inherited["inherited_from"] == "0.5.0"
     assert inherited["captured_with"] == {"dynamo_v2": "0.5.0"}
 @pytest.mark.parametrize("version", ["0.5.1.patch1", "0.5.1+source." + "a" * 64])
-def test_history_rejects_patch_and_source_qualified_filenames(tmp_path, version):
+def test_history_rejects_patch_and_unbound_source_filenames(tmp_path, version):
     _write_family(tmp_path)
     _write_capture(tmp_path, version, {"text_only": _change()})
 
+    with pytest.raises(ValueError, match="capture identity differs|qualified capture identity requires captured origin"):
+        unified_history.load_store(tmp_path)
+
+
+def test_source_qualified_selection_is_rejected_even_with_matching_origin(tmp_path):
+    _write_family(tmp_path)
+    version = "0.5.1+source." + "a" * 64
+    _write_capture(tmp_path, version, {"text_only": _change()}, provenance={
+        "status":"captured", "origin":{"crate_version":"0.5.1","source_sha256":"a"*64}
+    })
     with pytest.raises(ValueError, match="capture identity differs"):
         unified_history.load_store(tmp_path)
 
@@ -1649,6 +1710,75 @@ def test_source_qualified_record_origin_binds_release_and_source(tmp_path, corru
         document = history.resolve("dynamo_v2-0.5.0")["text_only"]["document"]
         assert document["captured_with"] == {"dynamo_v2": label}
         assert document["capture_origin"] == origin
+
+
+@pytest.mark.parametrize("inheritance, own, derived, suppressed", [
+    ({}, None, "0.5.0", False),
+    ({"inherited_from": None}, None, None, True),
+    ({"inherited_from": "0.4.0"}, "0.4.0", "0.4.0", False),
+], ids=["absent", "null", "explicit-version"])
+def test_provenance_override_preserves_inheritance_state_in_real_and_derived_views(
+    tmp_path, inheritance, own, derived, suppressed,
+):
+    _write_family(tmp_path)
+    origin = {"crate_version": "0.5.0", "source_sha256": "a" * 64}
+    _write_capture(tmp_path, "0.5.0", {"text_only": _change()}, document_overrides={
+        "text_only": {"capture_provenance": {
+            "captured_with": {"dynamo_v2": "0.5.0"}, "capture_origin": origin,
+            **inheritance,
+        }},
+    })
+    _write_capture(tmp_path, "0.5.1", {})
+    history = unified_history.load_store(tmp_path).histories["gemma4", "dynamo_v2"]
+    for checkpoint, view, expected in [
+        ("dynamo_v2-0.5.0", "dynamo_v2-0.5.0", own),
+        ("dynamo_v2-0.5.0", "dynamo_v2-0.5.1", derived),
+        ("dynamo_v2-0.5.1", "dynamo_v2-0.5.1", derived),
+    ]:
+        record = history.resolve(checkpoint, view_capture_id=view)["text_only"]
+        assert record["observation"] == _change()["observation"]
+        assert record["document"]["capture_origin"] == origin
+        if expected is None:
+            assert "inherited_from" not in record["document"]
+        else:
+            assert record["document"]["inherited_from"] == expected
+    wrapper = history.complete_snapshot("dynamo_v2-0.5.0")["records"]["text_only"]
+    assert wrapper.get("suppress_inherited_from", False) is suppressed
+    checkpoints = history.ordered_capture_ids()
+    snapshots = {checkpoint: history.complete_snapshot(checkpoint) for checkpoint in checkpoints}
+    views = {(checkpoint, view): history.resolve(checkpoint, view_capture_id=view)
+             for checkpoint in checkpoints for view in checkpoints}
+    for _ in range(2):
+        unified_history.rewrite_store(tmp_path)
+        history = unified_history.load_store(tmp_path).histories["gemma4", "dynamo_v2"]
+        for checkpoint, snapshot in snapshots.items():
+            assert history.complete_snapshot(checkpoint) == snapshot
+        for (checkpoint, view), records in views.items():
+            assert history.resolve(checkpoint, view_capture_id=view) == records
+
+
+@pytest.mark.parametrize("mutation", [
+    "missing_captured_with", "missing_capture_origin", "unknown_key",
+    "boolean", "number", "array", "object",
+])
+def test_provenance_override_rejects_missing_owners_unknown_keys_and_invalid_inheritance(
+    tmp_path, mutation,
+):
+    _write_family(tmp_path)
+    override = {"captured_with": {"dynamo_v2": "0.5.0"}, "capture_origin": None}
+    if mutation.startswith("missing_"):
+        override.pop(mutation.removeprefix("missing_"))
+    elif mutation == "unknown_key":
+        override["unexpected"] = None
+    else:
+        override["inherited_from"] = {
+            "boolean": False, "number": 0, "array": [], "object": {},
+        }[mutation]
+    _write_capture(tmp_path, "0.5.0", {"text_only": _change()}, document_overrides={
+        "text_only": {"capture_provenance": override},
+    })
+    with pytest.raises(ValueError, match="invalid (keys|inherited_from)"):
+        unified_history.load_store(tmp_path)
 
 
 def test_history_rewrite_is_byte_deterministic(tmp_path):
@@ -1997,8 +2127,63 @@ def test_restore_historical_snapshot_preserves_later_execution_and_additions(tmp
     assert reloaded.resolve(f"{implementation}-0.26.0") == later
 
 
-@pytest.mark.parametrize('corruption', [None, 'deduplicated_origin', 'missing_member', 'changed_digest', 'unproved_record', 'partial_bad', 'partial_hex', 'empty_execution'])
-def test_frozen_snapshot_proof_keeps_its_executed_members_after_authored_growth(tmp_path, corruption):
+@pytest.mark.parametrize("retired", [False, True])
+@pytest.mark.parametrize("changed_request", [False, True])
+@pytest.mark.parametrize("corruption", [None, "missing", "extra", "digest", "partial", "unbound"])
+def test_sparse_proof_membership_uses_frozen_record_bindings(tmp_path, corruption, changed_request, retired):
+    root = tmp_path / "store"
+    _write_family(root)
+    family_path = root / "families/gemma4/inputs_and_golden.yaml"
+    family = unified_history._validate_family(family_path, unified_history.load_yaml(family_path))
+    request = family.cases["text_only"]["request"]
+    origin = {"crate_version": "0.26.0", "source_sha256": "a" * 64,
+              "adapter_sha256": "b" * 64, "job_sha256": "c" * 64}
+    change = _change()
+    change["stimulus"] = {"inline": copy.deepcopy(request), "semantic_sha256": unified_history._request_digest(request)}
+    path = _write_capture(root, "0.26.0", {"text_only": change}, provenance={"status": "captured", "origin": origin})
+    checkpoint = unified_history.load_yaml(path)
+    proof = {"receipt": {**origin, "implementation": "dynamo_v2", "version": "0.26.0", "results_sha256": "d" * 64},
+             "requests": {"text_only": unified_history._request_digest(request)}}
+    checkpoint["execution_proof"] = proof
+    authored = unified_history.load_yaml(family_path)
+    later = copy.deepcopy(authored["cases"]["text_only"])
+    later.update(scenario="reason_only", display_id="reason_only")
+    later["request"]["input"] = "new request"
+    later["request"]["chunks"] = [{"delta_text": "new request"}]
+    authored["cases"]["later"] = later
+    if retired:
+        authored["cases"]["text_only"]["lifecycle"] = "retired"
+    if changed_request:
+        authored["cases"]["text_only"]["request"]["input"] = "changed request"
+        authored["cases"]["text_only"]["request"]["chunks"] = [{"delta_text": "changed request"}]
+    family_path.write_text(unified_history.dump_yaml(authored))
+    grown = unified_history._validate_family(family_path, authored)
+    # Direct capture validation remains strict; historical loading supplies independent bound membership.
+    with pytest.raises(ValueError, match="proof request membership mismatch"):
+        unified_history._validate_capture_file(path, checkpoint, {"gemma4": grown})
+    if corruption == "missing":
+        proof["requests"].clear()
+    elif corruption == "extra":
+        proof["requests"]["later"] = unified_history._request_digest(later["request"])
+    elif corruption == "digest":
+        proof["requests"]["text_only"] = "e" * 64
+    elif corruption in {"partial", "unbound"}:
+        change = checkpoint["changes"]["text_only"]
+        change["stimulus"] = ({"partial": {"input": "old"}, "semantic_sha256": "e" * 64}
+                              if corruption == "partial" else {"unavailable": {"code": "original_request_not_retained"}})
+    path.write_text(unified_history.dump_yaml(checkpoint))
+    if corruption:
+        with pytest.raises(ValueError, match="(proof request membership mismatch|sealed request digests|complete request)"):
+            unified_history.load_store(root)
+    else:
+        loaded = unified_history.load_store(root).histories["gemma4", "dynamo_v2"]
+        assert loaded.captures["dynamo_v2-0.26.0"]["execution_proof"] == proof
+        assert set(loaded.resolve("dynamo_v2-0.26.0")) == {"text_only"}
+
+
+@pytest.mark.parametrize('filename', ['versioned', 'latest'])
+@pytest.mark.parametrize('corruption', [None, 'deduplicated_origin', 'missing_member', 'changed_digest', 'unproved_record', 'partial_bad', 'partial_hex', 'empty_execution', 'wrong_filename', 'receipt_version'])
+def test_frozen_snapshot_proof_keeps_its_executed_members_after_authored_growth(tmp_path, corruption, filename):
     root = tmp_path / 'store'
     _write_family(root)
     path = _write_capture(root, '0.26.0', {'text_only': _change()})
@@ -2016,8 +2201,14 @@ def test_frozen_snapshot_proof_keeps_its_executed_members_after_authored_growth(
     snapshot = {'schema_version': 2, 'provenance': {'status': 'captured', 'origin': origin}, 'document': {},
                 'records': {'text_only': {'value': record, 'member': 'conformance/fixtures-unified-v2/families/gemma4/dynamo_v2-0.26.0.yaml'}},
                 'execution_proof': proof}
+    if filename == 'latest':
+        path = path.with_name('dynamo_v2.yaml')
     family.cases['later'] = copy.deepcopy(family.cases['text_only'])
-    if corruption == 'deduplicated_origin':
+    if corruption == 'wrong_filename':
+        path = path.with_name('dynamo_v2-0.26.1.yaml')
+    elif corruption == 'receipt_version':
+        proof['receipt']['version'] = '0.26.1'
+    elif corruption == 'deduplicated_origin':
         record['document']['capture_origin']['source_sha256'] = 'f' * 64
     elif corruption in {'partial_bad', 'partial_hex'}:
         digest = 'bad' if corruption == 'partial_bad' else 'e' * 64
@@ -2033,33 +2224,37 @@ def test_frozen_snapshot_proof_keeps_its_executed_members_after_authored_growth(
     elif corruption == 'unproved_record':
         snapshot['records']['later'] = copy.deepcopy(snapshot['records']['text_only'])
     if corruption and corruption != 'deduplicated_origin':
-        with pytest.raises(ValueError, match='(proof request membership mismatch|sealed request digests|complete request)'):
+        pattern = '(version|identity)' if corruption in {'wrong_filename', 'receipt_version'} else '(proof request membership mismatch|sealed request digests|complete request)'
+        with pytest.raises(ValueError, match=pattern):
             unified_history._validate_complete_snapshot(path, snapshot, family, 'dynamo_v2', '0.26.0')
     else:
         unified_history._validate_complete_snapshot(path, snapshot, family, 'dynamo_v2', '0.26.0')
 
 
 def test_retained_kimi_sparse_history_preserves_observation_origins(history_source):
-    root = history_source / 'conformance/fixtures-unified-v2'
-    store = unified_history.load_store(root)
-    history = store.histories['kimi_k3', 'sglang_python_batch']
-    capture_id = max(history.captures, key=lambda name: unified_history._capture_release_sort_key(name.removeprefix('sglang_python_batch-')))
-    snapshot = history.complete_snapshot(capture_id)
-    assert snapshot['records']
-    members = history.snapshot_members[capture_id]
-    assert set(snapshot['records']) == set(members)
-    assert any(not unified_history.typed_equal(record['value']['document']['capture_origin'], snapshot['provenance']['origin'])
-               for record in snapshot['records'].values())
-    resolved = history.resolve(capture_id)
-    for case, wrapped in snapshot['records'].items():
-        assert wrapped['member'] == members[case]
-        assert wrapped['value'] == resolved[case]
-    family = store.families['kimi_k3']
-    version = capture_id.removeprefix('sglang_python_batch-')
-    unified_history._validate_complete_snapshot(root / f'families/kimi_k3/{capture_id}.yaml', snapshot, family, 'sglang_python_batch', version)
+    with capture_sources.history_view(Path(__file__).resolve().parents[3], history_source) as view:
+        root = view / 'conformance/fixtures-unified-v2'
+        store = unified_history.load_store(root)
+        history = store.histories['kimi_k3', 'sglang_python_batch']
+        # This retained checkpoint deduplicates observations; a fresh full capture need not.
+        capture_id = 'sglang_python_batch-0.5.14'
+        snapshot = history.complete_snapshot(capture_id)
+        assert snapshot['records']
+        members = history.snapshot_members[capture_id]
+        assert set(snapshot['records']) == set(members)
+        assert any(not unified_history.typed_equal(record['value']['document']['capture_origin'], snapshot['provenance']['origin'])
+                   for record in snapshot['records'].values())
+        resolved = history.resolve(capture_id)
+        for case, wrapped in snapshot['records'].items():
+            assert wrapped['member'] == members[case]
+            assert wrapped['value'] == resolved[case]
+        family = store.families['kimi_k3']
+        version = capture_id.removeprefix('sglang_python_batch-')
+        unified_history._validate_complete_snapshot(root / f'families/kimi_k3/{capture_id}.yaml', snapshot, family, 'sglang_python_batch', version)
 
 
-def test_routed_sparse_history_keeps_requests_precedence_and_lazy_fragments(tmp_path, monkeypatch):
+@pytest.mark.parametrize("metadata_storage", ["inline", "fragment", "missing", "symlink", "wrapper_digest", "rehashed", "version", "ambiguous", "key"])
+def test_routed_sparse_history_keeps_requests_precedence_and_lazy_fragments(tmp_path, monkeypatch, metadata_storage):
     checkout = tmp_path / "checkout"
     root = _store(checkout / "conformance/fixtures-unified-v2")
     original = unified_history.load_store(root)
@@ -2090,11 +2285,58 @@ def test_routed_sparse_history_keeps_requests_precedence_and_lazy_fragments(tmp_
             descriptor = {"id": dataset, "root": prefix, "checkpoints": []}
             datasets.append(descriptor)
         capture = history.captures[capture_id]
-        descriptor["checkpoints"].append({"family": "gemma4", "implementation": "dynamo_v2", "version": version,
-            "fragment": key, "capture": {field: encode_typed(capture[field]) for field in ("provenance", "document")}})
+        row = {"family": "gemma4", "implementation": "dynamo_v2", "version": version, "fragment": key}
+        metadata = {"runtime_version": version, **{field: encode_typed(capture[field]) for field in ("provenance", "document")}}
+        if metadata_storage == "inline":
+            row["capture"] = metadata
+        else:
+            metadata_bytes = capture_sources.encoded(metadata)
+            metadata_key = hashlib.sha256(metadata_bytes).hexdigest()
+            (cache / f"{metadata_key}.json").write_bytes(capture_sources.encoded({
+                "identity": metadata_key, "sha256": metadata_key, "payload": metadata}))
+            row["capture_fragment"] = metadata_key
+        descriptor["checkpoints"].append(row)
+    if metadata_storage not in {"inline", "fragment"}:
+        row = datasets[-1]["checkpoints"][0]
+        path = cache / (row["capture_fragment"] + ".json")
+        entry = json.loads(path.read_bytes())
+        if metadata_storage == "missing":
+            path.unlink()
+        elif metadata_storage == "symlink":
+            target = tmp_path / "metadata-body.json"
+            target.write_bytes(path.read_bytes())
+            path.unlink()
+            path.symlink_to(target)
+        elif metadata_storage == "wrapper_digest":
+            entry["sha256"] = "0" * 64
+            path.write_bytes(capture_sources.encoded(entry))
+        elif metadata_storage == "rehashed":
+            entry["payload"]["runtime_version"] = "forged"
+            entry["sha256"] = hashlib.sha256(capture_sources.encoded(entry["payload"])).hexdigest()
+            path.write_bytes(capture_sources.encoded(entry))
+        elif metadata_storage == "version":
+            entry["payload"]["runtime_version"] = "0.5.1"
+            key = hashlib.sha256(capture_sources.encoded(entry["payload"])).hexdigest()
+            entry.update(identity=key, sha256=key)
+            (cache / f"{key}.json").write_bytes(capture_sources.encoded(entry))
+            row["capture_fragment"] = key
+        elif metadata_storage == "ambiguous":
+            row["capture"] = metadata
+        elif metadata_storage == "key":
+            row["capture_fragment"] = "../metadata"
     (checkout / "conformance/history-datasets.json").write_text(json.dumps([{key: row[key] for key in ("id", "root")} for row in datasets]))
     (checkout / "conformance/viewer-catalog.json").write_text(json.dumps({"sources": {"history_datasets": datasets}}))
     (checkout / "conformance/history-reader-cache.json").write_text(json.dumps({"directory": str(cache)}))
+    if metadata_storage not in {"inline", "fragment"}:
+        error, message = {
+            "missing": (FileNotFoundError, "No such file"), "symlink": (ValueError, "regular file"),
+            "wrapper_digest": (ValueError, "hash mismatch"), "rehashed": (ValueError, "hash mismatch"),
+            "version": (ValueError, "version mismatch"), "ambiguous": (ValueError, "multiple sources"),
+            "key": (ValueError, "invalid history fragment identity"),
+        }[metadata_storage]
+        with pytest.raises(error, match=message):
+            unified_history.load_store(root)
+        return
     store = unified_history.load_store(root)
     history = store.histories["gemma4", "dynamo_v2"]
     assert history.resolve("dynamo_v2-0.5.0")["text_only"]["stimulus"]["inline"]["input"] == "base"
@@ -2110,7 +2352,6 @@ def test_routed_sparse_history_keeps_requests_precedence_and_lazy_fragments(tmp_
     monkeypatch.setattr(capture_sources, "history_view", retained_view)
     monkeypatch.setattr(capture_sources, "verify", lambda *_: {"files": []})
     monkeypatch.setattr(capture_sources, "history_pin", lambda *_: {})
-    monkeypatch.setattr(migrate_capture_sources, "convert", lambda *_args, **_kwargs: {"rows": []})
     retained_history = tmp_path / "history"
     (retained_history / capture_sources.DATASETS).parent.mkdir(parents=True)
     (retained_history / capture_sources.DATASETS).write_bytes(capture_sources.encoded([]))

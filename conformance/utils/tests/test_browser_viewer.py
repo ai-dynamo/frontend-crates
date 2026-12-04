@@ -12,6 +12,7 @@ import sys
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qsl, urlencode, urlsplit
+from fixture_test_support import retained_source_bytes
 from fixture_test_support import historical_source_bytes, assert_viewer_data_matches_history, identity_for_key
 from verify_publication_transport import publication_metadata, runtime_catalog
 
@@ -33,7 +34,9 @@ if str(SRC) not in sys.path:
 
 import unified_history
 import capture_sources
+from capture_stimulus import select_peer_observation
 import ci_publication_cache
+from capture_versions import capture_release_sort_key, UNIFIED_VERSION_RE
 from browser_helpers import raw_view_download, settle
 
 
@@ -206,6 +209,111 @@ def _ready(driver, tab):
     settle(driver, tab, history_ready=True, idle=False)
 
 
+@pytest.mark.parametrize("implementation", ["dynamo_v1", "dynamo_v1_jail"])
+def test_batch_popup_shows_final_fields_and_inapplicable_chunks(historical_published_viewer, implementation):
+    catalog = _published_catalog(historical_published_viewer)
+    version = max((source["version"] for source in catalog["sources"]["candidates"]
+                   if source["implementation"] == implementation and source["version"].startswith("10.")
+                   and "deepseek_v4" in source["capture_families"]),
+                  key=capture_release_sort_key)
+    key = f"{implementation}@10.x"
+    server, _requests = _server(root=historical_published_viewer)
+    driver = _driver()
+    try:
+        query = urlencode({"tab": "tab-unified", "slots_tab-unified": f"{implementation}@{version}",
+                           "search_tab-unified": "deepseek_v4 AND tool_only"})
+        driver.get(f"http://127.0.0.1:{server.server_port}/?{query}")
+        _ready(driver, "tab-unified")
+        cell = driver.find_element(By.CSS_SELECTOR, "#tab-unified .matrix-cell[data-ttip-id]")
+        candidate = driver.execute_script("""
+            const model = window.__conformanceTooltipModel(arguments[0]);
+            const candidate = model.candidates.find(item => item.key === arguments[1]);
+            window.__buildTooltip(arguments[0]);
+            arguments[0].dispatchEvent(new PointerEvent('pointerdown', {bubbles:true, pointerType:'touch'}));
+            arguments[0].click();
+            return candidate;
+        """, cell, key)
+        assert candidate["version"] == version
+        assert candidate["parse_mode"] == "batch"
+        assert "batch_final" in candidate["block"]
+        popup = WebDriverWait(driver, 10).until(EC.visibility_of_element_located((By.CSS_SELECTOR, ".ttip-pinned")))
+        output = popup.find_element(By.CSS_SELECTOR, f'.ttip-final td[data-cand="{key}"]')
+        for field in ("reasoning_text=", "normal_text=", "calls="):
+            assert field in output.text
+        assert "Batch output is compared with ordered GOLDEN." in output.text
+        chunks = popup.find_elements(By.CSS_SELECTOR, f'tbody tr:not(.ttip-final) td[data-cand="{key}"]')
+        assert chunks
+        assert all(chunk.text == "Order/chunk not applicable for batch" for chunk in chunks)
+    finally:
+        driver.quit()
+        server.shutdown()
+
+
+@pytest.mark.parametrize("implementation,family,scenario,retained_version", [
+    ("dynamo_v2", "gpt_oss", "tool_only", None),
+    ("dynamo_v2", "gpt_oss", "gpt_oss_native_builtin_python_raw", None),
+    ("dynamo_v2", "gpt_oss", "gpt_oss_assistant_default_channel_visible_response", None),
+])
+def test_unified_popup_keeps_provenance_without_dumping_receipts(historical_published_viewer, history_source,
+                                                        implementation, family, scenario, retained_version):
+    catalog = _published_catalog(historical_published_viewer)
+    versions = {capture["version"] for capture in catalog["capture_generation"]["current"]
+                if capture["implementation"] == implementation and capture["family"] == family}
+    assert len(versions) == 1
+    version = retained_version or versions.pop()
+    if retained_version:
+        with capture_sources.history_view(ROOT, history_source) as view:
+            owners = unified_history.original_stores(view, {(family, implementation): {version}})
+            _prefix, store, owner, identity = unified_history.original_capture(owners, family, implementation, version)
+            case = store.families[family].cases[scenario]
+            value = owner.resolve(identity)[scenario]
+    else:
+        path = ROOT / capture_sources.STORE / 'families' / family / f'{implementation}.yaml'
+        snapshot = unified_history.load_yaml(path)
+        assert snapshot['capture_selection']['version'] == version
+        authored = unified_history.load_yaml(path.parent / unified_history.FAMILY_DOCUMENT_NAME)
+        case = authored['cases'][scenario]
+        value = snapshot['records'][scenario]['value']
+    record, document = unified_history.materialized_record(case, value)
+    record.update(document.get('record_metadata', {}))
+    expected_origin = select_peer_observation(record, case['request'], implementation=implementation,
+                                              version=version).get('producer_origin')
+    if retained_version or scenario == 'gpt_oss_native_builtin_python_raw':
+        assert expected_origin, 'fixture must exercise a verified recapture origin'
+    key = f"{implementation}@{version}"
+    server, _requests = _server(root=historical_published_viewer)
+    driver = _driver()
+    try:
+        query = urlencode({"tab": "tab-unified", "slots_tab-unified": key,
+                           "search_tab-unified": f'model:{family} AND "{scenario}"'})
+        driver.get(f"http://127.0.0.1:{server.server_port}/?{query}")
+        _ready(driver, "tab-unified")
+        selected = driver.execute_script("return window.__conformanceController.selection(document.getElementById('tab-unified')).selected")
+        assert len(selected) == 1
+        key = selected[0]
+        cell = driver.find_element(By.CSS_SELECTOR, "#tab-unified .matrix-cell[data-ttip-id]")
+        rendered = driver.execute_script("""
+            const candidate=window.__conformanceTooltipModel(arguments[0]).candidates.find(item=>item.key===arguments[1]);
+            window.__buildTooltip(arguments[0]);
+            arguments[0].dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,pointerType:'touch'}));
+            arguments[0].click();
+            return {candidate};
+        """, cell, key)
+        candidate = rendered["candidate"]
+        assert candidate["version"] == version
+        origin = candidate["block"].get("producer_origin")
+        assert origin == expected_origin
+        popup = WebDriverWait(driver, 10).until(EC.visibility_of_element_located((By.CSS_SELECTOR, ".ttip-pinned")))
+        output = popup.find_element(By.CSS_SELECTOR, f'.ttip-final td[data-cand="{key}"]')
+        labels = [element.text for element in output.find_elements(By.CSS_SELECTOR, ".expl")
+                  if element.text.startswith("Producer: ")]
+        assert labels == []
+    finally:
+        driver.quit()
+        server.shutdown()
+        server.server_close()
+
+
 def _choose_engine(driver, slot: int, engine: str, *, programmatic=False):
     button = driver.find_element("css selector", f"[data-slot-open='{slot}']")
     if programmatic:
@@ -335,6 +443,29 @@ def test_historical_reference_switch_recolors_matrix(historical_published_viewer
         server.shutdown()
         server.server_close()
 
+@pytest.mark.parametrize("publication", ["published_viewer", "historical_published_viewer"])
+def test_published_selectors_show_only_version_numbers(request, publication):
+    site = request.getfixturevalue(publication)
+    server, _requests = _server(root=site)
+    driver = _driver()
+    try:
+        driver.get(f"http://127.0.0.1:{server.server_port}/index.html?tab=tab-unified")
+        for reload in (False, True):
+            if reload:
+                driver.refresh()
+            _ready(driver, "tab-unified")
+            candidates = driver.execute_script("return window.__CONFORMANCE_PAGE.tabs.find(tab => tab.id === 'tab-unified').candidates")
+            versions = [item["version"] for item in candidates if item["key"] != "golden"]
+            assert versions and all(UNIFIED_VERSION_RE.fullmatch(version) for version in versions)
+            labels = driver.execute_script("return [...document.querySelectorAll('#tab-unified select[data-slot-capture] option')].map(option => option.textContent)")
+            assert labels and all("+source." not in label for label in labels)
+            assert all(not re.search(r"[0-9a-f]{40,64}", label) for label in labels)
+    finally:
+        driver.quit()
+        server.shutdown()
+        server.server_close()
+
+
 def test_dynamo_capture_picker_keeps_recent_two_and_latest_per_historical_line(historical_published_viewer):
     server, _requests = _server(root=historical_published_viewer)
     driver = _driver()
@@ -350,23 +481,21 @@ def test_dynamo_capture_picker_keeps_recent_two_and_latest_per_historical_line(h
                 || (item.capture_families || item.native_unified_families).length));
         """)
         newest_v2_by_minor = {}
-        newest_v1_by_producer_major = {}
+        v1_choices = set()
+        dynamo_sglang_choices = set()
         for item in candidates:
             if item.get("identity", "").startswith("dynamo_v2@") or item["key"].startswith("dynamo@"):
                 version = item["version"]
                 minor = tuple(int(part) for part in version.split(".")[:2])
                 current = newest_v2_by_minor.get(minor)
-                if current is None or tuple(int(part) for part in version.split(".")) > tuple(int(part) for part in current["version"].split(".")):
+                if current is None or capture_release_sort_key(version) > capture_release_sort_key(current["version"]):
                     newest_v2_by_minor[minor] = item
+            elif item["key"].startswith("dynamo_sglang_python@"):
+                dynamo_sglang_choices.add(item["key"])
             elif item["key"].startswith(("dynamo_v1@", "dynamo_v1_jail@")):
-                producer = item["key"].split("@", 1)[0]
-                version = item["version"]
-                major = int(version.split(".", 1)[0])
-                line = (producer, major)
-                newest_v1_by_producer_major[line] = max(newest_v1_by_producer_major.get(line, version), version,
-                                                         key=lambda value: tuple(int(part) for part in value.split(".")))
+                v1_choices.add(item["key"])
         expected = {item["key"] for item in newest_v2_by_minor.values()}
-        expected.update(f"{producer}@{version}" for (producer, _major), version in newest_v1_by_producer_major.items())
+        expected.update(v1_choices | dynamo_sglang_choices)
         for producer in ("dynamo_v2", "dynamo_v1", "dynamo_v1_jail"):
             recent = sorted((item for item in candidates if item.get("identity", "").startswith(producer + "@")),
                             key=lambda item: unified_history._capture_release_sort_key(item["version"]), reverse=True)[:2]
@@ -414,24 +543,9 @@ def test_published_viewer_loads_resolved_json_without_yaml_histories(historical_
         v1_values = [option.get_attribute("value") for option in dynamo_options
                      if option.get_attribute("value").startswith("dynamo_v1")]
         assert v1_values
-        available_v1_versions = driver.execute_script("""
-          const candidates = window.__CONFORMANCE_PAGE.tabs.find(item => item.id === 'tab-unified').candidates;
-            return candidates.filter(item => item.key.startsWith('dynamo_v1') && !item.source_blocker
-            && item.has_captured_results !== false
-            && (!(item.capture_families || item.native_unified_families)
-              || (item.capture_families || item.native_unified_families).length))
-            .map(item => item.key);
-        """)
         for producer in ("dynamo_v1@", "dynamo_v1_jail@"):
-            selected_versions = {value.rsplit("@", 1)[-1] for value in v1_values if value.startswith(producer)}
-            available_versions = [value.rsplit("@", 1)[-1] for value in available_v1_versions if value.startswith(producer)]
-            newest_by_major = {}
-            for version in available_versions:
-                major = version.split(".", 1)[0]
-                newest_by_major[major] = max(newest_by_major.get(major, version), version,
-                                             key=lambda value: tuple(int(part) for part in value.split(".")))
-            recent = sorted(set(available_versions), key=unified_history._capture_release_sort_key, reverse=True)[:2]
-            assert selected_versions == set(newest_by_major.values()) | set(recent), producer
+            assert [value.split("@", 1)[1] for value in v1_values if value.startswith(producer)] == [
+                "Latest", "10.x", "9.x", "5.x", "3.x"]
         v2_values = {option.get_attribute("value") for option in dynamo_options
                      if option.get_attribute("value").startswith("dynamo@") or option.get_attribute("value") == "dynamo"}
         available_v2_versions = driver.execute_script("""
@@ -447,7 +561,7 @@ def test_published_viewer_loads_resolved_json_without_yaml_histories(historical_
             version = item["version"]
             minor = tuple(int(part) for part in version.split(".")[:2])
             current = newest_by_minor.get(minor)
-            if current is None or tuple(int(part) for part in version.split(".")) > tuple(int(part) for part in current["version"].split(".")):
+            if current is None or capture_release_sort_key(version) > capture_release_sort_key(current["version"]):
                 newest_by_minor[minor] = item
         recent_v2 = sorted(available_v2_versions,
                            key=lambda item: unified_history._capture_release_sort_key(item["version"]), reverse=True)[:2]
@@ -455,7 +569,16 @@ def test_published_viewer_loads_resolved_json_without_yaml_histories(historical_
         direct_v1_versions = {value.rsplit("@", 1)[-1] for value in v1_values if value.startswith("dynamo_v1@")}
         jail_v1_versions = {value.rsplit("@", 1)[-1] for value in v1_values if value.startswith("dynamo_v1_jail@")}
         assert direct_v1_versions and jail_v1_versions
-        assert {"dynamo_v1@5.1.3", "dynamo_v1_jail@5.1.3"} <= set(v1_values)
+        legacy_choices = {}
+        for implementation in ("dynamo_v1", "dynamo_v1_jail"):
+            candidates = [candidate for candidate in catalog["sources"]["candidates"]
+                          if candidate["implementation"] == implementation
+                          and candidate["version"] in {row["version"] for row in catalog["capture_generation"]["current"] if row["implementation"] == implementation}]
+            legacy_choices[implementation] = max(candidates, key=lambda candidate: (
+                len(candidate["capture_families"]), capture_release_sort_key(candidate["version"])))
+        direct_key = "dynamo_v1@Latest"
+        jail_key = "dynamo_v1_jail@Latest"
+        assert {"dynamo_v1@5.x", "dynamo_v1_jail@5.x"} <= set(v1_values)
         selected_identity = driver.execute_script("""
           const tab = window.__CONFORMANCE_PAGE.tabs.find(item => item.id === 'tab-unified');
           return tab.candidates.find(item => item.key === 'dynamo')?.source_id;
@@ -474,20 +597,19 @@ def test_published_viewer_loads_resolved_json_without_yaml_histories(historical_
         assert not identities_after_picker, "opening a selector fetched capture payloads"
         driver.find_element("css selector", ".comparison-picker[open]").send_keys("\ue00c")
         second = _choose_engine(driver, 1, "dynamo")
-        Select(second).select_by_value("dynamo_v1@10.0.7")
+        Select(second).select_by_value(direct_key)
         _ready(driver, "tab-unified")
         third = _choose_engine(driver, 2, "dynamo")
-        Select(third).select_by_value("dynamo_v1_jail@10.0.7")
+        Select(third).select_by_value(jail_key)
         _ready(driver, "tab-unified")
         visible_families = set(driver.execute_script("return window.__conformanceModel.rows.filter(row => !row.section).map(row => row.model_label)"))
-        selected_sources = {selected_identity, "dynamo_v1@unified@10.0.7", "dynamo_v1_jail@unified@10.0.7"}
-        expected_families = {family for candidate in catalog["sources"]["candidates"]
-                             if f"{candidate['implementation']}@{candidate['mode']}@{candidate['version']}" in selected_sources
-                             for family in candidate.get("native_unified_families", candidate["capture_families"])}
+        selected_sources = {selected_identity, legacy_choices["dynamo_v1"]["id"], legacy_choices["dynamo_v1_jail"]["id"]}
+        expected_families = {family for resource in catalog["sources"]["unified"] if resource["kind"] == "inputs-and-golden"
+                             for family in resource.get("families", [resource.get("family")])}
         assert visible_families == expected_families
         assert {"qwen3", "muse_glimmer", "muse_spark"} <= visible_families
         driver.execute_script("""
-          for (const value of ['dynamo_v1@5.1.3', arguments[0], 'dynamo']) {
+          for (const value of ['dynamo_v1@5.x', arguments[0], 'dynamo']) {
             const select = document.querySelector('#tab-unified [data-slot-capture="0"]');
             select.value = value;
             select.dispatchEvent(new Event('change', {bubbles:true}));
@@ -495,23 +617,28 @@ def test_published_viewer_loads_resolved_json_without_yaml_histories(historical_
         """, _historical_dynamo_key(driver))
         _ready(driver, "tab-unified")
         assert driver.execute_script("return window.__conformanceController.selection(document.getElementById('tab-unified')).selected") == [
-            "dynamo", "dynamo_v1@10.0.7", "dynamo_v1_jail@10.0.7"]
+            "dynamo", direct_key, jail_key]
         driver.find_element("css selector", "[data-transpose-toggle]").click()
         WebDriverWait(driver, 10).until(lambda page: page.execute_script("return document.body.classList.contains('transpose-mode')"))
         cell = driver.execute_script("return [...document.querySelectorAll('#tab-unified table[data-comparison-table] .matrix-cell[data-ttip-id]')].find(cell => cell.offsetWidth && cell.offsetHeight);")
         assert cell is not None
         driver.execute_script("window.__buildTooltip(arguments[0]); arguments[0].dispatchEvent(new PointerEvent('pointerdown', {bubbles:true, pointerType:'touch'})); arguments[0].click();", cell)
         popup = WebDriverWait(driver, 10).until(EC.visibility_of_element_located(("css selector", ".ttip-pinned")))
-        assert "10.0.7" in popup.text
+        assert all(legacy_choices[implementation]["version"] in popup.text
+                   for implementation in ("dynamo_v1", "dynamo_v1_jail"))
         assert "golden" in popup.text.lower()
         assert not any(path.endswith(".yaml") or "/fixtures-unified-v2/" in path for path in requests)
         fetched = {resources[urlsplit(path).path.removeprefix("/")]["capture_identity"]
                    for path in requests if urlsplit(path).path.removeprefix("/") in resources}
         allowed = {selected_identity, "dynamo_v2@unified@0.7.24", "dynamo_v2@unified@0.6.1",
-                   "dynamo_v1@unified@5.1.3", "dynamo_v1@unified@10.0.7", "dynamo_v1_jail@unified@10.0.7"}
+                   "dynamo_v1@unified@5.1.3", *selected_sources,
+                   f"dynamo_v1@unified@{legacy_choices['dynamo_v1']['version']}",
+                   f"dynamo_v1_jail@unified@{legacy_choices['dynamo_v1_jail']['version']}"}
         # Switching engines may admit the picker's most recent historical capture
         # before the following explicit selection replaces it.
         allowed.update(f"dynamo_v2@unified@{item['version']}" for item in recent_v2)
+        allowed.update(f"dynamo_v1@unified@{item['version']}" for item in catalog['sources']['candidates']
+                       if item['implementation'] == 'dynamo_v1' and item['version'].startswith('5.'))
         assert fetched <= allowed
 
     finally:
@@ -661,8 +788,6 @@ def test_resource_failures_remain_transport_errors_and_retry(kind, transport_pub
 def test_deployment_change_reloads_selected_history_and_hides_old_totals(historical_published_viewer):
     site = historical_published_viewer
     catalog = runtime_catalog(site)
-    current = {item['version'] for item in catalog['capture_generation']['current']
-               if item['implementation'] == 'dynamo_v1_jail'}
     index = next(item['recipe_index']['path'] for item in catalog['sources']['unified']
                  if item['kind'] == 'inputs-and-golden')
     fault = {'path': 'conformance/', 'responses': {}}
@@ -672,9 +797,9 @@ def test_deployment_change_reloads_selected_history_and_hides_old_totals(histori
         driver.get(f'http://127.0.0.1:{server.server_port}/index.html?keep=1#saved')
         _ready(driver, 'tab-unified')
         select = Select(driver.find_element(By.CSS_SELECTOR, '[data-slot-capture="0"]'))
-        identity = next(option.get_attribute('value') for option in select.options
-                        if option.get_attribute('value').startswith('dynamo_v1_jail@')
-                        and option.get_attribute('value').split('@')[1] not in current)
+        identity = 'dynamo_v1_jail@10.x'
+        assert identity != select.first_selected_option.get_attribute('value')
+        assert identity in {option.get_attribute('value') for option in select.options if option.is_enabled()}
         assert '/' + index not in requests, 'latest embedded results must leave the historical index cold'
         updated = {**publication_metadata(site), 'revision': 'b' * 40,
                    'source_commit_sha': 'b' * 40, 'resolved_catalog_revision': 'b' * 64}
@@ -738,7 +863,8 @@ def test_unified_controls_render_before_fixtures_and_detailed_view_stays_on_unif
         server.shutdown()
 
 
-def test_first_capture_slot_keeps_horizontal_size_during_version_switch(historical_published_viewer):
+@pytest.mark.parametrize("label_font_size", [None, 20])
+def test_first_capture_slot_keeps_horizontal_size_during_version_switch(historical_published_viewer, label_font_size):
     started, release = threading.Event(), threading.Event()
     server, _requests = _server(root=historical_published_viewer, gate=(started, release), gate_path=_published_capture_index(historical_published_viewer, "dynamo_v1", "5.1.3"))
     driver = _driver()
@@ -753,15 +879,20 @@ def test_first_capture_slot_keeps_horizontal_size_during_version_switch(historic
               return {width: rect.width, height: rect.height};
             """)
 
+        if label_font_size:
+            driver.execute_script("document.querySelector('.capture-slot-selected-label').style.fontSize = arguments[0] + 'px'", label_font_size)
+
         before = first_slot_size()
         capture_select = driver.find_element("css selector", '#tab-unified [data-slot-capture="0"]')
-        Select(capture_select).select_by_value("dynamo_v1@5.1.3")
+        Select(capture_select).select_by_value("dynamo_v1@5.x")
         assert started.wait(20), "the selected v1 5.1.3 capture request did not start"
+        assert driver.execute_script("return document.querySelector('.capture-slot-controls').style.minHeight")
         during = first_slot_size()
         assert during["width"] > 400 and during["height"] == before["height"], {"before": before, "during": during}
 
         release.set()
         _ready(driver, "tab-unified")
+        assert driver.execute_script("return document.querySelector('.capture-slot-controls').style.minHeight") == ""
         after = first_slot_size()
         assert after["width"] == before["width"], {"before": before, "after": after}
     finally:
@@ -989,6 +1120,37 @@ def test_historical_legacy_slug_is_resolved_before_latest_controls_normalize(his
         server.server_close()
 
 
+def test_mixed_case_v1_jail_permalink_preserves_comparison(published_viewer):
+    catalog = _published_catalog(published_viewer)
+    jail_families = {capture["family"] for capture in catalog["capture_generation"]["current"]
+                     if capture["implementation"] == "dynamo_v1_jail"}
+    assert {"hermes", "jamba", "llama3_json", "mistral", "phi4", "pythonic", "qwen25"} <= jail_families
+    server, _requests = _server(root=published_viewer)
+    driver = _driver()
+    try:
+        query = "slots_tab-unified=sglang_python%400.5.23%2CDynamo_v1_jail%40Latest%2Cnone&focus_tab-unified=difference"
+        driver.get(f"http://127.0.0.1:{server.server_port}/?{query}")
+        for visit in range(2):
+            settle(driver, "tab-unified", history_ready=True)
+            selection, families = driver.execute_script("""
+                const panel = document.getElementById('tab-unified');
+                return [window.__conformanceController.selection(panel).selected,
+                        window.__conformanceModel.rows.map(row => row.family)];
+            """)
+            assert selection == ["sglang_python@0.5.23", "dynamo_v1_jail@Latest"]
+            assert jail_families <= set(families)
+            difference = driver.find_element("css selector", "[data-focus='difference'][aria-pressed='true']")
+            assert difference.is_displayed()
+            slots = dict(parse_qsl(urlsplit(driver.current_url).query))["slots_tab-unified"]
+            assert slots == "sglang_python@0.5.23,dynamo_v1_jail@Latest,none"
+            if visit == 0:
+                driver.refresh()
+    finally:
+        driver.quit()
+        server.shutdown()
+        server.server_close()
+
+
 @pytest.mark.parametrize("stale_failure", [False, True])
 def test_stale_selection_completion_keeps_latest_loading_notice(published_viewer, stale_failure):
     server, _requests = _server(root=published_viewer)
@@ -1180,9 +1342,21 @@ def test_reset_discards_popup_pin_during_retained_selection_load(published_viewe
         server.shutdown()
 
 
-def test_original_archive_view_and_blob_download_preserve_source_bytes(historical_published_viewer, history_source):
-    member = 'toolcalling/fixtures-stream-v1/inputs/deepseek_v4/TOOLCALLING.streamv1.1.yaml'
-    _assert_original_yaml_download(historical_published_viewer, member, historical_source_bytes(history_source, member))
+def test_historical_yaml_view_and_blob_download_preserve_source_bytes(historical_published_viewer, historical_unified_sources):
+    store, resources = historical_unified_sources
+    resource = next(row for row in resources if row.get("kind") == "history")
+    members = [
+        row["path"]
+        for row in runtime_catalog(historical_published_viewer)["sources"]["original_unified"]
+        if row.get("kind") == "history"
+        and row.get("family") == resource["family"]
+        and row.get("implementation") == resource["implementation"]
+        and row.get("version") == resource["version"]
+        and row["path"].startswith("conformance/history-datasets/")
+    ]
+    assert len(members) == 1
+    member = members[0]
+    _assert_original_yaml_download(historical_published_viewer, member, retained_source_bytes(store, resource))
 
 
 def test_original_yaml_view_and_blob_download_preserve_source_bytes(published_viewer):
@@ -1352,20 +1526,21 @@ def test_unified_slots_migrate_tab_scoped_legacy_url_after_tab_canonicalization(
 
 
 def test_unified_capture_slots_survive_reload_with_url_state(published_viewer):
+    peer_version = _published_capture(published_viewer, "vllm_python")["version"]
     server, _requests = _server(root=published_viewer)
     driver = _driver()
     try:
         base = f"http://127.0.0.1:{server.server_port}"
-        driver.get(f"{base}/?tab=tab-unified&slots_tab-unified=dynamo_v2%400.7.24,none,vllm_python%400.31.0&keep=1#saved")
+        driver.get(f"{base}/?tab=tab-unified&slots_tab-unified=dynamo_v2%400.7.24,none,vllm_python%40{peer_version}&keep=1#saved")
         _ready(driver, 'tab-unified')
-        expected = {'reference': None, 'selected': ['dynamo', 'vllm_python@0.31.0']}
+        expected = {'reference': None, 'selected': ['dynamo', f'vllm_python@{peer_version}']}
         assert driver.execute_script("return window.__conformanceController.selection(document.getElementById('tab-unified'))") == expected
-        assert dict(parse_qsl(urlsplit(driver.current_url).query))['slots_tab-unified'] == f"dynamo_v2@{_published_capture(published_viewer)['version']},none,vllm_python@0.31.0"
+        assert dict(parse_qsl(urlsplit(driver.current_url).query))['slots_tab-unified'] == f"dynamo_v2@{_published_capture(published_viewer)['version']},none,vllm_python@{peer_version}"
         driver.refresh()
         _ready(driver, 'tab-unified')
         assert driver.execute_script("return window.__conformanceController.selection(document.getElementById('tab-unified'))") == expected
         params = dict(parse_qsl(urlsplit(driver.current_url).query))
-        assert params['slots_tab-unified'] == f"dynamo_v2@{_published_capture(published_viewer)['version']},none,vllm_python@0.31.0"
+        assert params['slots_tab-unified'] == f"dynamo_v2@{_published_capture(published_viewer)['version']},none,vllm_python@{peer_version}"
         assert params['keep'] == '1'
         assert urlsplit(driver.current_url).fragment == 'saved'
     finally:
@@ -1392,20 +1567,11 @@ def test_unavailable_jail_capture_deep_link_is_cleared(published_viewer):
         server.shutdown()
 
 
-@pytest.mark.parametrize("stale_capture", ["dynamo_v1@9.2.10", "dynamo_v1@5.0.1"])
+@pytest.mark.parametrize("stale_capture", ["dynamo_v1@9.2.13", "dynamo_v1@5.1.3"])
 def test_primary_v1_deep_link_preserves_available_capture(stale_capture, historical_published_viewer):
     producer, version = stale_capture.split("@")
     major = version.split(".")[0]
-    catalog = _published_catalog(historical_published_viewer)
-    newest = max((row["version"] for row in catalog["sources"]["candidates"]
-                  if row["implementation"] == producer and row["version"].split(".")[0] == major
-                  and row.get("capture_families") and not row.get("source_blocker")
-                  and row.get("has_captured_results") is not False),
-                 key=unified_history._capture_release_sort_key)
-    available = any(row["implementation"] == producer and row["version"] == version
-                    and row.get("capture_families") and not row.get("source_blocker")
-                    and row.get("has_captured_results") is not False for row in catalog["sources"]["candidates"])
-    expected_capture = stale_capture if available else f"{producer}@{newest}"
+    expected_capture = f"{producer}@{major}.x"
     server, _requests = _server(root=historical_published_viewer)
     driver = _driver()
     try:
@@ -1486,18 +1652,19 @@ def test_popup_heading_uses_case_id_before_description(published_viewer, vertica
 
 
 def test_unified_slots_migrate_legacy_stream_candidate_keys(published_viewer):
+    peer_version = _published_capture(published_viewer, "vllm_python")["version"]
     server, _requests = _server(root=published_viewer)
     driver = _driver()
     try:
         base = f"http://127.0.0.1:{server.server_port}"
-        driver.get(f"{base}/?tab=tab-toolcalling-streamv1&base_tab-toolcalling-streamv1=dynamo_v2-0-7-22&cmp_tab-toolcalling-streamv1=vllm_python-0-31-0&keep=1#saved")
+        driver.get(f"{base}/?tab=tab-toolcalling-streamv1&base_tab-toolcalling-streamv1=dynamo_v2-0-7-22&cmp_tab-toolcalling-streamv1=vllm_python-{peer_version.replace('.', '-')}&keep=1#saved")
         _ready(driver, 'tab-unified')
         assert driver.execute_script("return window.__conformanceController.selection(document.getElementById('tab-unified'))") == {
-            'reference': None, 'selected': ['dynamo', 'vllm_python@0.31.0']
+            'reference': None, 'selected': ['dynamo', f'vllm_python@{peer_version}']
         }
         params = dict(parse_qsl(urlsplit(driver.current_url).query))
         assert params['tab'] == 'tab-unified'
-        assert params['slots_tab-unified'] == f"dynamo_v2@{_published_capture(published_viewer)['version']},none,vllm_python@0.31.0"
+        assert params['slots_tab-unified'] == f"dynamo_v2@{_published_capture(published_viewer)['version']},none,vllm_python@{peer_version}"
         assert params['keep'] == '1'
         assert not any(key.startswith(('base_', 'cmp_')) for key in params)
         assert urlsplit(driver.current_url).fragment == 'saved'
@@ -1510,7 +1677,8 @@ def test_unified_slots_migrate_legacy_stream_candidate_keys(published_viewer):
 # that failed in CI. Coverage comes from the catalog, not these release numbers;
 # generated presentation fixtures independently require each set relationship.
 @pytest.mark.parametrize("identities", [
-    ["dynamo_v1@10.0.1"],
+    ["dynamo_v1@3.0.0"],
+    ["dynamo_v1@5.1.3"],
     ["dynamo_v2@0.7.24", "dynamo_v1@10.2.2"],
     ["sglang_python@0.5.14"],
     ["dynamo_v1@9.2.13"],
@@ -1539,7 +1707,9 @@ def test_selected_capture_family_union_and_box_spacing(identities, historical_pu
             assert actual_version.split(".")[:parts] == version.split(".")[:parts]
         current = _published_capture(historical_published_viewer)
         native = set(candidates[f"dynamo_v2@{current['version']}"]["native_unified_families"])
-        scopes = [set(candidates[identity]["capture_families"]) & native
+        authored = {family for resource in catalog["sources"]["unified"] if resource["kind"] == "inputs-and-golden"
+                    for family in resource.get("families", [resource.get("family")])}
+        scopes = [authored if identity.startswith("dynamo_v1") else set(candidates[identity]["capture_families"]) & native
                   if identity.startswith("dynamo_v2@") else set(candidates[identity]["capture_families"])
                   for identity in effective]
         expected = sorted(set().union(*scopes))
@@ -1594,6 +1764,51 @@ def test_selected_capture_family_union_and_box_spacing(identities, historical_pu
                   const key = tab.candidates.find(candidate => candidate.identity === arguments[1]).key;
                   return Object.values(row.cells).some(cell => cell.cmp?.[key]?.na === 1);
                 """, family, missing), (family, missing)
+    finally:
+        driver.quit()
+        server.shutdown()
+        server.server_close()
+
+
+def test_status_palette_preserves_distinct_outcome_meanings(published_viewer):
+    server, _ = _server(root=published_viewer)
+    driver = _driver()
+    try:
+        driver.get(f"http://127.0.0.1:{server.server_port}/?tab=tab-unified")
+        _ready(driver, "tab-unified")
+        expected = {
+            "light": {"diverge": "rgb(240, 169, 42)", "leak": "rgb(224, 72, 75)", "error": "rgb(155, 79, 214)"},
+            "dark": {"diverge": "rgb(217, 149, 42)", "leak": "rgb(217, 71, 74)", "error": "rgb(164, 101, 220)"},
+        }
+        colors = driver.execute_script("""
+          const root = document.documentElement, prior = root.getAttribute('data-theme');
+          const colors = {};
+          try {
+            for (const theme of ['light', 'dark']) {
+              root.setAttribute('data-theme', theme);
+              colors[theme] = {};
+              for (const scope of [document.body, document.getElementById('tab-unified')]) {
+                const key = scope.id || 'body', host = document.createElement('div');
+                scope.append(host);
+                try {
+                  colors[theme][key] = {};
+                  for (const status of ['diverge', 'leak', 'error']) {
+                    const swatch = document.createElement('i');
+                    swatch.className = 'legend-swatch matrix-status status-' + status;
+                    host.append(swatch);
+                    colors[theme][key][status] = getComputedStyle(swatch).backgroundColor;
+                  }
+                } finally { host.remove(); }
+              }
+            }
+          } finally {
+            if (prior === null) root.removeAttribute('data-theme'); else root.setAttribute('data-theme', prior);
+          }
+          return colors;
+        """)
+        for theme, scopes in colors.items():
+            for scope, palette in scopes.items():
+                assert palette == expected[theme], (theme, scope, palette)
     finally:
         driver.quit()
         server.shutdown()
@@ -1871,6 +2086,79 @@ def test_renamed_case_popup_urls_keep_the_same_case(published_viewer, vertical, 
                 expected.append("kimi_k3")
             actual = driver.execute_script("return JSON.parse(new URL(location.href).searchParams.get('popup'))")
             assert actual == expected
+    finally:
+        driver.quit()
+        server.shutdown()
+        server.server_close()
+
+
+@pytest.mark.parametrize("implementation", ["dynamo_v1", "dynamo_v1_jail"])
+def test_v1_major_choices_preserve_golden_and_measured_family_versions(historical_published_viewer, implementation):
+    server, _requests = _server(root=historical_published_viewer)
+    driver = _driver()
+    try:
+        query = urlencode({"slots_tab-unified": f"{implementation}@11.0.13,none,none"})
+        driver.get(f"http://127.0.0.1:{server.server_port}/index.html?{query}")
+        _ready(driver, "tab-unified")
+        capture = driver.find_element("css selector", "[data-slot-capture='0']")
+        assert Select(capture).first_selected_option.get_attribute("value") == f"{implementation}@Latest"
+        options = [option.get_attribute("value").split("@", 1)[1] for option in Select(capture).options
+                   if option.get_attribute("value").startswith(implementation + "@")]
+        assert options == ["Latest", "10.x", "9.x", "5.x", "3.x"]
+        snapshot = """
+          const key=arguments[0];
+          return Object.fromEntries(window.__conformanceModel.rows.map(row=>{
+            const cells=Object.values(row.cells).flatMap(function leaves(cell){return cell.variants ? cell.variants.flatMap(leaves) : [cell];});
+            return [row.family,cells.filter(cell=>cell.tooltip && cell.status !== 'na').map(cell=>({
+              golden:cell.tooltip.candidates.find(c=>c.key==='golden')?.block,
+              capture:cell.tooltip.candidates.find(c=>c.key===key)
+            }))];
+          }));
+        """
+        latest = driver.execute_script(snapshot, f"{implementation}@Latest")
+        for family in ("pythonic", "qwen3_coder"):
+            assert latest[family]
+            assert any("events" in item["capture"]["block"] for item in latest[family])
+            assert all(item["capture"]["version"] == "11.0.13" for item in latest[family])
+        for major in ("10.x", "9.x", "5.x", "3.x"):
+            Select(driver.find_element("css selector", "[data-slot-capture='0']")).select_by_value(f"{implementation}@{major}")
+            _ready(driver, "tab-unified")
+            historical = driver.execute_script(snapshot, f"{implementation}@{major}")
+            assert historical.keys() == latest.keys()
+            assert all(item["golden"] is not None for values in historical.values() for item in values)
+            if major == "9.x":
+                assert historical["gpt_oss"]
+                assert all(item["capture"]["version"] == "9.2.10" for item in historical["gpt_oss"])
+                assert any("events" in item["capture"]["block"] for item in historical["gpt_oss"])
+            if major == "3.x" and implementation == "dynamo_v1_jail":
+                assert historical["gpt_oss"]
+                assert all(item["capture"]["version"] == "3.0.0" for item in historical["gpt_oss"])
+            if major == "10.x":
+                assert all(item["capture"]["version"] == "10.0.1" for item in historical["gpt_oss"])
+                assert all(item["capture"]["version"] == "10.2.2" for item in historical["qwen3"])
+                assert all(item["capture"]["block"].get("unavailable") == "No capture for this major"
+                           for item in historical["qwen3_coder"])
+                for family, expected in (("gpt_oss", "10.0.1"), ("qwen3", "10.2.2"), ("qwen3_coder", "No capture for this major")):
+                    cell = driver.execute_script("""
+                      return [...document.querySelectorAll('#tab-unified .matrix-cell[data-ttip-id]')].find(cell => {
+                        const model = window.__conformanceCellModel(cell);
+                        return model?.family === arguments[0] && model.status !== 'na' && cell.offsetWidth && cell.offsetHeight;
+                      });
+                    """, family)
+                    assert cell is not None
+                    driver.execute_script("""
+                      window.__buildTooltip(arguments[0]);
+                      arguments[0].dispatchEvent(new PointerEvent('pointerdown', {bubbles:true,pointerType:'touch'}));
+                      arguments[0].click();
+                    """, cell)
+                    popup = WebDriverWait(driver, 10).until(EC.visibility_of_element_located((By.CSS_SELECTOR, ".ttip-pinned")))
+                    assert expected in popup.text
+                    assert "golden" in popup.text.lower()
+                    driver.find_element("tag name", "body").send_keys(Keys.ESCAPE)
+        driver.refresh()
+        _ready(driver, "tab-unified")
+        assert Select(driver.find_element("css selector", "[data-slot-capture='0']")).first_selected_option.get_attribute("value") == f"{implementation}@3.x"
+        assert not driver.execute_script("return window.__conformanceError || null")
     finally:
         driver.quit()
         server.shutdown()

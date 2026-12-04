@@ -1,6 +1,9 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+#[path = "support/quote_policy.rs"]
+mod quote_policy;
+
 use dynamo_parsers_v2::{
     InvalidGuidedPayloadPolicy, Qwen3CoderToolStreamParser, Tool, ToolParser, UnifiedEvent,
     UnifiedParserEvent, UnifiedParserExt, UnifiedParserInit, UnifiedParserStartingState,
@@ -18,6 +21,47 @@ fn tools() -> Vec<Tool> {
         }),
         strict: None,
     }]
+}
+
+/// Families whose unified parser refuses guided tool output.
+/// `native_only_families_refuse_guided_output` checks each one, so the
+/// exclusion cannot hide a family that stopped honouring guided output.
+const NATIVE_ONLY_FAMILIES: &[&str] = &["mistral_4"];
+
+fn guided_families() -> impl Iterator<Item = &'static str> {
+    dynamo_parsers_v2::REGISTERED_UNIFIED_FAMILIES
+        .iter()
+        .copied()
+        .filter(|family| !NATIVE_ONLY_FAMILIES.contains(family))
+}
+
+/// `mistral` stays the v1 parser's name: a bare alias would move every caller that
+/// configures `mistral` onto the native v11+ parser with a routine version bump.
+#[test]
+fn mistral_4_registers_without_a_bare_mistral_alias() {
+    assert_eq!(
+        dynamo_parsers_v2::canonical_unified_family("mistral_4"),
+        Some("mistral_4")
+    );
+    assert_eq!(dynamo_parsers_v2::canonical_unified_family("mistral"), None);
+}
+
+#[test]
+fn native_only_families_refuse_guided_output() {
+    for family in NATIVE_ONLY_FAMILIES {
+        for named in [false, true] {
+            let mut parser = create_unified_parser_for_family(family, &tools()).unwrap();
+            let refused = parser.initialize_request(UnifiedParserInit {
+                starting_state: UnifiedParserStartingState::Response,
+                tool_output_mode: mode(named),
+                ..Default::default()
+            });
+            assert!(
+                refused.is_err(),
+                "{family} named={named} accepted guided output"
+            );
+        }
+    }
 }
 
 fn mode(named: bool) -> UnifiedToolOutputMode {
@@ -39,11 +83,12 @@ fn parts(named: bool) -> (&'static str, &'static str) {
 
 #[test]
 fn response_prefill_native_body_cannot_become_the_guided_payload() {
-    for (family, header, trailer, literal_prefix) in [
+    for (family, header, trailer, literal_prefix, visible_prefix) in [
         (
             "gpt_oss",
             "<|start|>assistant<|channel|>commentary to=functions.ignored <|constrain|>json<|message|>",
             "<|call|>",
+            "I mean <|start|>assistant<|channel|>analysis<|message|>self literal<|end|>",
             "I mean <|start|>assistant<|channel|>analysis<|message|>self literal<|end|>",
         ),
         (
@@ -51,12 +96,15 @@ fn response_prefill_native_body_cannot_become_the_guided_payload() {
             "<|start|>assistant to=functions.ignored<|channel|>commentary<|message|>",
             "<|call|>",
             "I mean <|start|>assistant<|channel|>analysis<|message|>self literal<|end|>",
+            "I mean <|start|>assistant<|channel|>analysis<|message|>self literal<|end|>",
         ),
         (
             "kimi_k3",
             "<|open|>tools<|sep|><|open|>call tool=\"ignored\" index=\"1\"<|sep|>",
             "<|close|>call<|sep|><|close|>tools<|sep|>",
             "I mean <|open|>think<|sep|>self literal<|close|>think<|sep|>",
+            // K3 think controls are XTML structure in a Response, not prose.
+            "I mean self literal",
         ),
     ] {
         for array in [false, true] {
@@ -89,7 +137,7 @@ fn response_prefill_native_body_cannot_become_the_guided_payload() {
                     let mut expected = Vec::new();
                     if !prefix.is_empty() {
                         expected.push(UnifiedEvent::Text {
-                            text: prefix.into(),
+                            text: prefix.replace(literal_prefix, visible_prefix),
                         });
                     }
                     expected.push(UnifiedEvent::ToolCall {
@@ -269,9 +317,24 @@ fn response_prefill_boundary_owned_native_body_stays_outside_guided_payload() {
 #[test]
 fn response_prefill_native_string_json_is_not_a_guided_call() {
     // Corpus initialization cannot choose all three public invalid-payload policies.
-    let native = r#"<|tool_call>call:f{x:<|"|>[{"name":"get_weather","arguments":{"city":"Rome"}}]<|"|>}<tool_call|>"#;
     let payload = r#"[{"name":"get_weather","arguments":{"city":"Paris"}}]"#;
-    for prefix in ["", "{}"] {
+    for (prefix, key) in ["", "{}"].into_iter().flat_map(|prefix| {
+        [
+            "x",
+            "備考",
+            "field_備考",
+            "$ref",
+            "@type",
+            "a/b",
+            "user name",
+            "備考　欄",
+            "　備考　",
+        ]
+        .map(move |key| (prefix, key))
+    }) {
+        let native = format!(
+            r#"<|tool_call>call:f{{{key}:<|"|>[{{"name":"get_weather","arguments":{{"city":"Rome"}}}}]<|"|>}}<tool_call|>"#
+        );
         let input = format!("{prefix}{native}{payload}");
         let mut expected = Vec::new();
         if !prefix.is_empty() {
@@ -295,7 +358,7 @@ fn response_prefill_native_string_json_is_not_a_guided_call() {
                 invalid_guided_payload: policy,
                 ..Default::default()
             };
-            for split in 0..=input.len() {
+            for split in input.char_indices().map(|(at, _)| at).chain([input.len()]) {
                 parser.reset();
                 parser.initialize_request(init.clone()).unwrap();
                 let mut events = parser.push(&input[..split]).unwrap();
@@ -365,7 +428,7 @@ fn response_prefill_pending_native_array_keeps_its_tail_owned() {
 fn response_prefill_streams_long_argument_after_literal_marker() {
     // Corpus Init cannot select StreamBestEffort or assert pre-close deltas, so
     // the live request policy and its progress deadline need a Rust regression.
-    for family in dynamo_parsers_v2::REGISTERED_UNIFIED_FAMILIES {
+    for family in guided_families() {
         for named in [false, true] {
             let (head, tail) = parts(named);
             for split in 0..=head.len() {
@@ -407,7 +470,7 @@ fn response_prefill_streams_long_argument_after_literal_marker() {
 
 #[test]
 fn response_prefill_buffering_contracts_keep_arguments_transactional() {
-    for family in dynamo_parsers_v2::REGISTERED_UNIFIED_FAMILIES {
+    for family in guided_families() {
         for named in [false, true] {
             for policy in [
                 InvalidGuidedPayloadPolicy::RecoverAsText,
@@ -442,7 +505,7 @@ fn response_prefill_buffering_contracts_keep_arguments_transactional() {
 
 #[test]
 fn response_prefill_rejects_or_recovers_malformed_payload_without_dispatch() {
-    for family in dynamo_parsers_v2::REGISTERED_UNIFIED_FAMILIES {
+    for family in guided_families() {
         for named in [false, true] {
             let raw = if named {
                 r#"{"path":"x","content":"unterminated"#
@@ -484,7 +547,7 @@ fn response_prefill_rejects_or_recovers_malformed_payload_without_dispatch() {
 
 #[test]
 fn response_prefill_skips_non_call_json_and_preserves_no_tool_prose() {
-    for family in dynamo_parsers_v2::REGISTERED_UNIFIED_FAMILIES {
+    for family in guided_families() {
         for offered_tools in [tools(), Vec::new()] {
             for prose in [
                 r#"{"message":"ordinary JSON prose"}"#,
@@ -552,7 +615,7 @@ fn response_prefill_skips_non_call_json_and_preserves_no_tool_prose() {
 
 #[test]
 fn all_starting_channels_keep_long_field_progress_and_argument_order() {
-    for family in dynamo_parsers_v2::REGISTERED_UNIFIED_FAMILIES {
+    for family in guided_families() {
         let closer = match dynamo_parsers_v2::canonical_unified_family(family).unwrap() {
             "minimax_m3" => "</mm:think>",
             "beam" => "<|end|>",
@@ -641,6 +704,11 @@ fn all_starting_channels_keep_long_field_progress_and_argument_order() {
 
 #[test]
 fn visible_prose_preserves_quoted_native_markers_without_changing_routing() {
+    if !quote_policy::quote_aware_process(
+        "visible_prose_preserves_quoted_native_markers_without_changing_routing",
+    ) {
+        return;
+    }
     for starting_state in [
         UnifiedParserStartingState::None,
         UnifiedParserStartingState::Response,
@@ -696,7 +764,12 @@ fn visible_prose_preserves_quoted_native_markers_without_changing_routing() {
 
 #[test]
 fn reject_quoted_response_prefix_waits_for_payload_validation() {
-    for family in dynamo_parsers_v2::REGISTERED_UNIFIED_FAMILIES {
+    if !quote_policy::quote_aware_process(
+        "reject_quoted_response_prefix_waits_for_payload_validation",
+    ) {
+        return;
+    }
+    for family in guided_families() {
         for named in [false, true] {
             for quote in ['"', '\'', '`'] {
                 let prefix = format!("The literal {quote}<tool_call>{quote} marker. ");

@@ -5,25 +5,131 @@ SPDX-License-Identifier: Apache-2.0
 
 # conformance
 
-Parser conformance fixtures, fixture-based Rust tests, and the browser-loaded Unified viewer for frontend-crates. The checkout root `index.html` reads the compact Unified catalog and selected versioned YAML over HTTP. Publication generates gzip-compressed typed JSON inputs and resolved captures in the site output; YAML remains authoritative, and raw-source links retain original YAML bytes. The full catalog remains available to Node model checks and legacy raw archive links.
+Parser conformance fixtures, fixture-based Rust tests, and the browser-loaded Unified viewer for frontend-crates. The checkout root `index.html` reads the compact Unified catalog and selected versioned YAML over HTTP. Publication generates gzip-compressed typed JSON inputs and resolved captures in the site output; YAML remains authoritative, and raw-source links retain original YAML bytes. The full Unified catalog remains available to Node model checks.
 
 ## Active corpus and capture policy
 
-`TOOLCALLING.*` is deprecated. New cases, capture jobs, and normal reports use `UNIFIED.*`. Retain the archived evidence; deprecated v1 conformance executors and tests are retired; do not migrate or relabel their observations, read them during normal Unified regeneration, or derive Unified GOLDEN expectations from recorded parser output.
+All conformance cases, capture jobs, and reports use `UNIFIED.*`. The old batch, stream, batch-on-stream, and Reasoning corpora, archive shards, executors, and exclusive readers are removed. Dynamo v1 results measured against Unified requests remain selectable comparisons. Do not derive Unified GOLDEN expectations from recorded parser output.
 
 Contributors edit parsers and independently authored inputs/GOLDEN, recapture affected latest Dynamo v2 snapshots, run tests, and generate the latest report. Capture changes use normal PR review. CI executes current native Dynamo v2 cases: differences from GOLDEN produce warnings; differences from recorded YAML fail. Generated publication JSON stays outside Git.
 
+## OpenPI wire conformance (a separate corpus)
+
+[`fixtures-openpi/`](fixtures-openpi/README.md) is a second, smaller corpus with its own rules. It checks the experimental OpenPI robot-policy decoder in `dynamo-protocols` against vLLM-Omni: authored binary request frames in `inputs.jsonl`, the recorded vLLM-Omni observation for each in `vllm_omni.jsonl` with the producer's version in its header, and a replay test, `tests/openpi_reference.rs`, that the workspace test suite runs. Its cases are MessagePack frames and its observations are a verdict plus four resolved request fields, so it does not use `UNIFIED.*` IDs, the Unified YAML schema, GOLDEN, or the viewer, and the Unified rules in the rest of this document do not apply to it. Capture is manual: `utils/src/capture_openpi_vllm_omni.py`, run with the interpreter of an environment that has the vLLM-Omni release to record.
+
+## Parser behavior changes and recorded YAML
+
+Whenever a Rust change alters conformance behavior, update the affected latest conformance YAML in the same PR. Always. Include changed final output, argument values, event ordering, completion flags, per-chunk progress, recovery, errors, and support status. For current Dynamo v2, recapture the affected `fixtures-unified-v2/families/<family>/dynamo_v2.yaml` files from the changed source. Parser code, necessary regression cases, and these captures belong in the same delivered PR; regenerating HTML alone is insufficient. Commit/push approval for the fix covers its required YAML updates too. If that approval is absent, prepare the complete bundle and ask once; do not deliver only the code or present an unpushed bundle as the PR's current contents.
+
+Run the existing strict replay before pre-merge delivery:
+
+```bash
+cargo test --locked -p dynamo-conformance-fixtures-v2 --test unified_render committed_dynamo_capture_matches_the_live_parsers -- --exact
+```
+
+This test runs current inputs through every registered native Dynamo v2 parser family and compares live output with recorded latest YAML, including assembled events, per-chunk deltas, errors, and missing captures. The `rust` CI job invokes it through the workspace test suite. GOLDEN differences warn; differences from recorded latest output fail. CI can verify only the pushed head, so a green result on the previous head does not validate local Rust/YAML changes. Peer, v1, and historical captures retain their own producer evidence and are not executed by this native v2 replay.
+
+Keep GOLDEN independently authored and justified; do not copy an incorrect parser result into it. Preserve historical and peer observations when updating latest captures. If a Rust edit does not change observable conformance behavior, establish that with replay rather than changing YAML merely to create a diff.
+
 ## Latest captures and retained history
+
+### Legacy family history
+
+History generation includes the registered v1 families that have no latest native v2 capture, including Hermes, Llama 3 JSON, Qwen 2.5, Mistral, Phi-4, Jamba, and Pythonic. Their existing spec-derived Unified scenarios use the published `dynamo-parsers` API in separate direct-batch and jail-buffer histories. Release reconciliation captures the newest stable, non-yanked v1 release from 11.0.0 onward. Only that release remains selectable in the modern v1 range; a newer capture replaces the previous selection. The v1 release picker defaults to Latest and offers one choice per captured historical major: 10.x, 9.x, 5.x, and 3.x. Latest reads only the complete versionless YAML. Each historical choice uses each family’s newest measured stable release for the selected direct or jail mode, so 10.x can show GPT-OSS at 10.0.1 alongside Qwen3 at 10.2.2; result details show the exact source version. When a family's only retained evidence for the major and mode is unavailable, the viewer shows that evidence. Every v1 selection retains all applicable authored inputs and GOLDEN, including families without a capture for that major. Missing captures display “No capture for this major”, separately from recorded unsupported requests and cases that do not apply to a family. Latest native v2 selections retain their existing family scope. Unsupported initialization and missing parser registrations remain explicit unavailable observations. These captures do not convert a family to UnifiedParser or change the deprecated TOOLCALLING corpus.
+
+### Latest v1 replay
+
+Latest v1 uses the same authored Unified requests and independent GOLDEN as native v2. Applicability follows the native grammar and request, including families with no v2 parser. The direct-batch and jail-buffer modes retain separate final fields, raw arguments, parser errors, and unsupported outcomes; batch observations have no synthetic chunk deltas. Missing records and producer build failures fail verification. GOLDEN disagreements remain visible.
+
+The fixture check runs `test_latest_v1_replay_matches_committed_yaml` once. To run it directly against the checksum-pinned published release selected by the versionless YAML:
+
+```bash
+python3 conformance/utils/src/replay_latest.py --root . --work /path/to/new-replay-directory
+```
+
+The runner builds one published producer per mode, freezes every family request, and compares the measured results with that mode's sealed Latest YAML. It validates the complete case set, request binding, producer identity, final output, errors, and support status. Raw arguments stay unchanged in captures; replay compares JSON argument values through the shared exact-number comparator, ignoring object key order and JSON formatting while preserving string whitespace, types, call order, and text. Stream deltas remain exact. It reads no historical capture YAML or archives. The workspace v1 crate is a separate source and does not stand in for the selected published package. Native v2 continues using the strict replay command above.
+
+### Normalized current YAML
+
+Current authored cases and latest captures use `schema_version: 3`. This number identifies the storage format. Parser release versions belong to captured observations. Authored files have one `family` header and no GOLDEN producer/version label.
+
+Each family's `inputs_and_golden.yaml` owns frozen `requests` keyed by their complete request SHA-256, reusable ordered `tools` lists, explicit `request_defaults`, and `cases`. Cases reference their request and contain one GOLDEN event list. Default active lifecycle, empty policy/alias lists, and a scenario equal to the case key may be omitted. Older requests needed by current peer observations remain in the frozen library when an authored case changes. Readers resolve definitions and verify request digests before using them.
+
+A request stores its input once. `chunk_sizes` records Unicode scalar counts in delivery order, including zero-length chunks; `finish_step: true` adds the recorder's terminal row. Readers require the sizes to cover the complete input. Literal finish-marker text inside the input remains part of its counted chunks. Author ordinary input/output cases with one whole-input chunk. Add an explicit multi-chunk schedule only when the case tests an observable streaming boundary, intermediate progress, or terminal ordering; describe why each pause is needed. Keep exhaustive fragmentation in the separate split-point tests, rather than making ordinary report inputs character-by-character streams. Exceptional schedules retain explicit `chunks`, and non-string YAML chunk values retain their complete mappings. Initialization overrides replace the complete default initialization object.
+
+Latest capture files share immutable request definitions with their family file. They store origins, producers and record contexts once, select common references through `record_defaults`, and retain explicit exceptions. Record contexts are complete replacements. Observations retain final output, every chunk delta, completion metadata, errors and unavailable results. Repeated recaptures keep previous evidence in `verified_recaptures`; each archive entry retains its own result, request, producer receipt and resolution. Python selection, history validation and execution-manifest conversion validate this archive even when no active recapture is present. Archived requests and producer versions may differ from the current selection. Selection versions remain separate from the actual producer identity. Native unpublished refreshes preserve prior observations, requests, and producer identities while selecting fresh execution through verified recapture metadata. When replay matches the original observation, the new producer is recorded in the snapshot provenance and the original record is retained as-is. Changed observations carry a supplemental result. Repeated refreshes archive the previous supplemental capture when replacing it. A changed request, missing case, stale producer, concurrent store mutation, or unsupported root execution proof is rejected before publication. This latest-only path does not consult retained history to authorize replacement.
+
+Python, native Rust and browser readers expand the format into the existing validated case/observation model. Historical captures retain their resolved requests, observations, source identities, and execution receipts through the shared delta writer; compatibility readers continue accepting complete snapshots and existing archives. To normalize current files or check that their representation is canonical, run:
+
+```bash
+python3 conformance/utils/src/normalize_current.py --root .
+python3 conformance/utils/src/normalize_current.py --root . --check
+```
+
 ### Historical back-captures
 
-Back-capture is useful, but not absolutely needed. There is no need to back-capture everything or rerun every historical version when adding a case. Capture the current candidate; use a relevant baseline when needed to demonstrate a before/after change. State which versions actually ran and leave uncaptured results explicitly unmeasured. Preserve existing historical inputs, observations, and provenance; never label current output as an older parser result.
+Routine parser changes do not require rerunning every historical version. Release reconciliation keeps only the newest stable v1 release from 11.0.0 onward, archives the newest captured stable v1 release for each represented major from 3.x through 10.x, and retains every captured v2 release. Retained v1 requests, observations, and producer receipts remain in their archives; superseded 11.x selections are retired. Capture the current candidate; use a relevant baseline when needed to demonstrate a before/after change. State which versions actually ran and leave uncaptured results explicitly unmeasured. Preserve existing historical inputs, observations, and provenance; never label current output as an older parser result.
 
 
-The implementation scope and acceptance checks are in [`../docs/CONFORMANCE-LATEST-PLAN.md`](../docs/CONFORMANCE-LATEST-PLAN.md). Add 77 complete versionless latest files beside the existing captures at `fixtures-unified-v2/families/<family>/<implementation>.yaml`, across 12 families, including Muse Spark. Batch and jail variants remain separate implementations. Authored requests and GOLDEN stay in each family's `inputs_and_golden.yaml`.
+The earlier implementation scope and acceptance checks are in [`../docs/CONFORMANCE-LATEST-PLAN.md`](../docs/CONFORMANCE-LATEST-PLAN.md). Versionless latest observations live beside retained captures at `fixtures-unified-v2/families/<family>/<implementation>.yaml`. Batch and jail variants remain separate implementations. Authored cases and their frozen request library stay in each family's `inputs_and_golden.yaml`.
 
-No backfill is needed. Keep all 689 existing versioned v2 capture files, all 12 authored input/GOLDEN files, and existing legacy archives unchanged at their original paths. Versioned v2 files will be removed in later PRs. Historical moves, archive expansion, and new compression are deferred.
+Historical release files remain selectable at their original paths. The initial checkpoint stores complete historical records; subsequent checkpoints store changes in requests, observations, membership, provenance, and source lineage. Separate sealed execution receipts establish which release actually ran even when no observation payload changed. Versionless current snapshots remain complete and load without reading history. Current authored requests and GOLDEN retain their values through migration. The legacy batch, stream, batch-on-stream, and Reasoning fixture archives and their exclusive consumers are removed; no backfill is needed. Historical versioned Unified captures and authored requests/GOLDEN retain their existing bytes and paths. Versioned capture removal, historical moves, and archive expansion remain separate work.
 
-Each latest file contains complete records and sealed request bindings, so it needs no historical parent. `capture_selection` identifies the latest selection separately from the producer provenance in each record. Local parser outputs are re-captured from current code. Peer outputs retain their recorded producer versions; selecting an older observation does not mean it was measured again.
+Each latest capture contains complete observation records and resolves sealed request references through its current family file. These files require no historical parent. All selectable conformance versions and capture filenames use plain version numbers, including local candidates and published latest/history reports. Source hashes and Git revisions belong only in provenance metadata; they must never appear as version suffixes or selectable versions. The writer, source readers, native publisher, browser model, and publication qualification reject such selections. `capture_selection` identifies the latest selection separately from the producer provenance in each record. Local parser outputs are re-captured from current code. Peer outputs retain their recorded producer versions; selecting an older observation does not mean it was measured again.
+
+### Capture peer releases and update YAML
+
+Peer captures are produced manually by replaying the authored family inputs through the published vLLM and SGLang parser packages in Docker, in both stream and batch modes. This runs the parsers directly; it does not serve a model or generate model responses. From the repository root, with the conformance Python dependencies, Docker, and dependency images installed, run:
+
+```bash
+python3 conformance/utils/src/capture_peer_unified_versions.py \
+  --work /path/to/new-output-directory \
+  --versions 0.31.0 0.32.0 0.5.22 0.5.23 \
+  --mode all
+```
+
+The work directory must not already exist. The runner freezes the authored requests for every registered family, executes hash-verified published parser packages, and retains the image IDs, source hashes, producer receipts, and logs. `--vllm-image` and `--sglang-image` can select installed dependency images; the measured parser version comes from the frozen published package. Unsupported combinations remain explicit unavailable results.
+
+`dynamo_sglang_python` measures Dynamo's SGLang chat processor (`--dyn-chat-processor sglang`), which wraps SGLang's detectors in its own post-processing. Its targets live in [`dynamo-sglang-capture-inventory.yaml`](dynamo-sglang-capture-inventory.yaml), which pins each `ai-dynamo` release to its Linux amd64 SGLang runtime image and installed SGLang version. The capture receipt records the resolved image ID and the SGLang version read inside that image. The `dynamo` package comes from the hash-verified `ai-dynamo` wheel. Each authored chunk becomes one synthetic token that the published `process_output` decodes, so stream mode only. Select it with `--inventory conformance/dynamo-sglang-capture-inventory.yaml --mode stream`; `--dynamo-sglang-image` accepts another local reference to the same pinned image. In the viewer it is an opt-in Dynamo column; the Rust parser stays the default.
+
+Results are saved as `captures/<implementation>-<version>/<family>.json` beneath the work directory. Stream implementations are `vllm_python`, `sglang_python`, and `dynamo_sglang_python`. Only vLLM and raw SGLang have `_batch` variants. Each JSON file contains `results` keyed by case ID and a `provenance` receipt. For example:
+
+```bash
+jq '.results["UNIFIED.prefilled_reasoning_then_text.minimax_m3"].assembled' \
+  /path/to/new-output-directory/captures/vllm_python-0.32.0/minimax_m3.json
+jq '.results["UNIFIED.tool_only.minimax_m3"].batch_final' \
+  /path/to/new-output-directory/captures/vllm_python_batch-0.32.0/minimax_m3.json
+```
+
+The first command shows the ordered reasoning/text/tool events; the second shows the batch parser's final reasoning, text, and tool-call fields. The full stream record also retains per-chunk output. The report's Unsupported cases count covers displayed cases. The raw capture also retains unavailable records for families excluded from that view because the selected capture has no applicable parser for them.
+
+Capture and YAML import are separate steps. These releases were imported using the `import_capture` and `import_capture_groups` APIs in `utils/src/import_peer_unified.py`, against a staging copy of the versioned store. The importer checks the frozen request and producer receipts and retains existing observations when adding verified recaptures. The selected newest snapshots were then written to versionless `<implementation>.yaml`, normalized to schema 3, validated, and published with the changed versioned YAML through the transactional store writer. The capture command alone does not update YAML. MiniMax uses `thinking_mode="enabled"` for prefilled Reasoning and `"adaptive"` for ordinary and Response starts. A full family recapture refreshes every selected record's execution receipt; older observations and receipts remain retained. The importer is a versioned-history API; do not point it directly at the mixed current/history store, and its standalone `--bundle` CLI expects a different manifest format from this runner.
+
+CI replays current native Dynamo v2 cases and validates the stored peer captures, history, and report; peer recapture is manual. Follow [Generate the latest or history report](#generate-the-latest-or-history-report) to inspect imported results in the browser. The [public Unified viewer](https://ai-dynamo.org/frontend-crates/?tab=tab-unified) shows published captures; use a local report or the PR's validated publication artifact for unmerged captures.
+
+### Prepare GOLDEN and refresh latest Dynamo v2 observations
+
+Run from the repository root after installing the conformance Python dependencies. Before implementation, declare the family and markers in `conformance/utils/src/parser_families.yaml`, author scenarios in `conformance/utils/src/gen_unified_golden.py`, and assign stable IDs in `conformance/utils/src/unified_taxonomy.py`. Generate independent review specs without invoking a parser:
+
+```bash
+python3 conformance/utils/src/gen_unified_golden.py
+```
+
+Review `conformance/unified/golden_spec/<golden_spec>` using the filename declared for the family in the registry. For a completely new family, author its initial schema-3 `conformance/fixtures-unified-v2/families/<family>/inputs_and_golden.yaml` independently as well; use existing family documents and the normalized current YAML schema above as the storage contract. The registry does not create that canonical file. For additional native-profile cases in an existing family, this command appends authored cases without replacing old requests or expected outputs:
+
+```bash
+python3 conformance/utils/src/explode_unified_fixtures.py --authored-inputs
+```
+
+That append mode is not a new-family bootstrap and does not update an existing case's GOLDEN. Review both generated specs and canonical inputs/GOLDEN, resolve differences with a documented reason, and obtain human approval before implementing the parser. Do not use observed parser output to define the expected result.
+
+After implementation, use the maintained workflow to capture current Dynamo v2 output, package observations, validate the store, and run shared v2 checks:
+
+```bash
+bash conformance/utils/regenerate_unified.sh
+```
+
+This command writes generated files and may update authored inputs and current capture YAML; inspect the complete diff before staging. It executes current v2 code, not historical versions. Preserve existing observations and their provenance; historical backfills and new v1 captures are outside this workflow. A failed command remains a failed check even if an intermediate capture or report was produced. Then [generate the latest report](#generate-the-latest-or-history-report) and visually compare the affected cases against reviewed GOLDEN.
 
 ### Generate the latest or history report
 
@@ -36,7 +142,7 @@ target/release/conformance-publish --root . --output ../reports/latest --revisio
 target/release/conformance-publish --root . --output ../reports/history --revision "$(git rev-parse HEAD)" --include-history
 ```
 
-Default generation reads authored inputs and versionless latest YAML only. `--include-history` adds historical selections from the unchanged versioned YAML and legacy archives at their current paths. `--history-source <directory>` selects an alternate dataset and requires `--include-history`. Latest and history use the same HTML template and JavaScript; their generated catalogs determine which releases and comparisons are available. Historical captures with recorded results remain selectable even when they used the Combined parser path. History publications retain the original authored inputs and GOLDEN for families absent from the latest native captures; selecting a v1 capture can therefore show its retained families alongside current v2 cases. Muse Spark message start/end events and commentary/final phases remain visible in both assembled output and per-chunk details. Default publication contains exactly one self-contained `index.html`, with no required JSON, JavaScript, CSS, fonts, or other files. Full history adds optional JSON sidecars beside the same HTML. Copy the default `index.html` to `conformance/CONFORMANCE_v2.html` to refresh the local reader-facing report; it can be moved or opened offline without companion files.
+Default generation reads authored inputs and versionless latest YAML only. `--include-history` adds historical selections from the unchanged Unified versioned YAML at its current paths. `--history-source <directory>` selects an alternate dataset and requires `--include-history`. Latest and history use the same HTML template and JavaScript; their generated catalogs determine which releases and comparisons are available. Historical captures with recorded results remain selectable even when they used the Combined parser path; the current native family list bounds the displayed rows. Muse Spark message start/end events and commentary/final phases remain visible in both assembled output and per-chunk details. Default publication contains exactly one self-contained `index.html`, with no required JSON, JavaScript, CSS, fonts, or other files. Full history adds optional JSON sidecars beside the same HTML. Copy the default `index.html` to `conformance/CONFORMANCE_v2.html` to refresh the local reader-facing report; it can be moved or opened offline without companion files.
 
 While results or history JSON load, a centered popup names the data being loaded and a gray backdrop blocks page interaction. The loading popup stays hidden when another dialog, capture dropdown, or result popup is open, and returns after it closes only if loading is still pending. The completed table stays in place. The popup closes after loading succeeds or fails; failed selection loads keep the previous results and offer Retry. If the deployed transport has changed, the report reloads once with the current URL and capture selection.
 
@@ -66,18 +172,18 @@ Before adding a conformance case, inspect every registered family. Always evalua
 
 ## Ownership
 
-New conformance cases and captures are added only to Unified for the v2 parser. Do not add new v1 cases or v1 batch/jail captures. The default report displays only Unified; legacy conformance suites and renderers are retired. Existing v1 captures remain available as historical comparisons in Unified.
+New conformance cases use the Unified request and GOLDEN schema. Retained v1 major-checkpoint comparisons replay those authored requests through the shared direct-batch and jail-buffer capture adapters. Do not restore cases in the deprecated TOOLCALLING corpus or bring back the retired batch, stream, batch-on-stream, Reasoning, or jail-buffer test suites and renderers. The default report displays only Unified; selecting a retained v1 checkpoint can include registered legacy families that have no native v2 implementation. Existing Dynamo v1 observations measured against Unified requests remain available as historical comparisons in the Unified viewer.
 
-Parser v1/v2 terminology, migration steps, and fixture ownership are documented in [`../docs/PARSERS-V2-MIGRATION-PLAN.md`](../docs/PARSERS-V2-MIGRATION-PLAN.md). New streaming parser authors should also read [`../parsers/v2/README.md`](../parsers/v2/README.md); it explains the vLLM-shaped Rust parser contract, the v2 fixture schema, and the exact `conformance/toolcalling/*` files to add. This README covers conformance layout, browser resources, and test commands.
+Parser v1/v2 terminology, migration steps, and fixture ownership are documented in [`../docs/PARSERS-V2-MIGRATION-PLAN.md`](../docs/PARSERS-V2-MIGRATION-PLAN.md). New streaming parser authors should also read [`../parsers/v2/README.md`](../parsers/v2/README.md); it explains the vLLM-shaped Rust parser contract, the v2 fixture schema, and the authored Unified inputs and capture files to add. This README covers conformance layout, browser resources, and test commands.
 
 ## Parser paths and modes (universal convention)
 
 - **Implementation generation:** `dynamo_v1` means the `dynamo-parsers` batch implementation, used for plain batch and jail+batch. `dynamo_v2` means the `dynamo-parsers-v2` implementation crate, which contains both non-Unified incremental parsers and Unified parsers.
-- **Conformance convention:** streaming v1 means the legacy, non-Unified stream and batch-on-stream corpora. Unified v2 means one parser owns the ordered reasoning, visible-text, and tool-call stream. A `dynamo_v2-*` capture inside `fixtures-stream-v1` names a v2 implementation measured against the v1 convention.
+- **Conformance convention:** streaming v1 means the legacy, non-Unified stream and batch-on-stream corpora. Unified v2 means one parser owns the ordered reasoning, visible-text, and tool-call stream. The old corpus has been removed; both implementation generations are compared using Unified YAML.
 - **Why the names changed:** the incremental parser was originally called `stream-v2` because it was intended to replace batch+jail. Unified later became a second v2 convention. Renaming the older corpus to streaming v1 removes that collision; it does not rename parser crates or implementation keys.
 - **Runtime behavior today:** parser identities are configured on the deployed model. `DYN_ENABLE_EXPERIMENTAL_PARSERS_V2` enables both experimental routes; it does not choose one by itself. Routing checks Unified first: the exact `tool_call_parser=qwen3_coder` plus `reasoning_parser=qwen3` pair uses Qwen3 Unified when the flag is on. If no Unified pair matches, eligible `qwen3_coder` or `deepseek_v4` requests use the older non-Unified incremental parser. All remaining tool-parsing requests use batch+jail. DeepSeek V4.1 and Muse have separate Unified routes that do not depend on this flag. There is no general fallback chain after a selected parser fails.
 - **Per-chunk cells show WHEN output reaches the consumer.** Streaming parsers emit whenever something is parseable, so their cells carry deltas at real chunk positions. The v1 jail bursts at end-of-call — its captures record emission order, not per-chunk timing — so its per-chunk cells stay `—` with a "(bursts at end of call; per-chunk timing not recorded)" header note, and its output appears only in the `assembled` row.
-- The public report shows only Unified. Its three selected captures are compared against authored GOLDEN. Legacy stream, batch-on-stream, batch, and reasoning corpora remain available to capture tools and regression tests.
+- The public report shows only Unified. Its three selected captures are compared against authored GOLDEN. The retired corpora are no longer shipped or read by capture tools or regression tests.
 
 ## Layout
 
@@ -87,17 +193,17 @@ conformance/
 ├── fixtures-unified-v2/families/<family>/<implementation>.yaml # complete latest observations
 ├── fixtures-unified-v2/families/                    # authored inputs and GOLDEN
 ├── fixtures-unified-v2/families/<family>/<implementation>-<version>.yaml # unchanged retained history
+├── fixtures-openpi/                               # OpenPI wire frames, the vLLM-Omni capture, known differences
 ├── tests/*.rs                                     # Rust fixture tests (fixtures extracted from the store on first run)
 └── utils/                                         # catalog, check, and capture helpers
 ```
 
-`extract_fixtures.py` materializes latest YAML and authored inputs into `~/.cache/dynamo/conformance-fixtures/` for existing consumers. `--include-history` resolves the retained versioned YAML and legacy archives explicitly. Materialized compatibility layout:
+`extract_fixtures.py` materializes latest YAML and authored inputs into `~/.cache/dynamo/conformance-fixtures/` for existing consumers. `--include-history` resolves the retained versioned YAML explicitly. Materialized compatibility layout:
 
-```
-toolcalling/fixtures-batch-v1/<family>/           # v1 tool-calling batch cases
-toolcalling/fixtures-stream-v1/<family>/          # legacy, non-Unified stream cases
-toolcalling/fixtures-batch-on-stream-v1/<family>/ # legacy, non-Unified batch-on-stream cases
-reasoning/fixtures-v1/inputs/<family>/            # v1 reasoning cases
+```text
+unified/inputs/<family>.yaml
+unified/golden/<family>.yaml
+unified/<implementation>-<version>/<family>.yaml
 ```
 
 **Latest captures are complete current snapshots.** Each family/implementation/mode YAML contains its current records independently of historical parents. Latest records use `member` to download their supplied complete snapshot. Their record metadata retains the original producer, and the selection header identifies the selected release. Capture selectors display the recorded version number without a publication-status suffix; a newer crate release does not relabel an older capture. Historical records retain their original sparse source members; a newer selection label does not imply a new execution. Authored inputs and GOLDEN are contributor files. Contributors maintain recorded observations through the capture workflow and preserve historical request bindings. Routine latest changes require no historical backfill. `dynamo_v1` and `dynamo_v2` remain separate implementations.
@@ -125,7 +231,30 @@ The report contains one Unified comparison matrix without a tab strip. Three eng
 
 Each selected card shows a segmented status bar and labeled nonzero outcome counts. The report has no parser percentage, aggregate score, ranking, or better-parser label. Matches GOLDEN, documented differences, disagreements, parser errors, markup leaks, missing captures, unsupported cases, blocked sources, expected errors, and unavailable GOLDEN remain separate outcomes. Each applicable underlying case is counted once per family and capture, as an individual case. Orientation does not change totals.
 
-The toolbar starts with Split cells, All focus, all categories enabled, and empty search. Search and category selection update the matrix and card counts together. All, Disagreements, and Problems are mutually exclusive focus toggle buttons. All is selected by default; selecting either filter removes case and model axes without matching selected-capture results, and selecting the active filter again returns to All. Clicking All shows every result. Empty category headings disappear. Split cells retain all selected capture segments, while stacked layouts also remove capture/model axes without matches. Capture-card totals stay based on search and categories. Filter availability is determined before focus filtering; unavailable filters are disabled, and a selection that invalidates the active filter returns to All. Vertical case names use a wider label column and wrap within two lines, including long underscore-separated names; the label stays sticky on wide screens and wrapped lines use a hanging indent. Problems means a GOLDEN mismatch, documented difference, parser error, or markup leak; uncaptured output, unavailable sources, and unsupported cases are not problems. The layout switch appears only with two or more selected captures: Stacked columns in Vertical mode and Stacked rows horizontally. Stacked columns fit the result marks and their padding, and stacked rows use compact parser/version labels and tighter vertical padding. Full capture descriptions remain in the header hover text and accessibility labels. Thicker boundaries separate model families in both stacked layouts, with font-relative space on both sides of each boundary while parser results within a family remain compact.
+### Outcome colors and focus filters
+
+The status palette is part of the conformance GUI contract. Apply the same meaning to matrix segments, legends, capture-card counts, and status bars in both orientations and both themes. A difference from GOLDEN must remain distinguishable from leaked markup and a parser failure; do not collapse these outcomes into one failure color.
+
+| GUI outcome | Meaning | Light theme | Dark theme |
+| --- | --- | --- | --- |
+| Matches GOLDEN | Observed output matches the independently authored expected result | Green `#3fa34d` | Green `#3f9e4c` |
+| Different than GOLDEN | Parsed output differs from GOLDEN without a more specific error, leak, or documented-difference classification | Yellow `#f0a92a` | Yellow `#d9952a` |
+| Markup leaks | Control markup is incorrectly present in reasoning or visible text | Red `#e0484b` | Red `#d9474a` |
+| Parser errors | Unexpected parser exception or parsing failure | Purple `#9b4fd6` | Purple `#a465dc` |
+| Expected errors | The fixture records an expected error rather than ordinary parsed output | Dark purple `#7353ba` | Dark purple `#8768d0` |
+| Documented differences | A mismatch has an explicit matching intentional-difference explanation | Blue `#7fa8e8` | Blue `#5b86c9` |
+
+Missing captures use an outlined empty swatch; unsupported cases use a gray hatch; blocked sources and unavailable GOLDEN use their labeled neutral styles. A dash means the case is not applicable to that family and is excluded from applicable result counts. These outcomes must not be colored as parser errors. The labels, popup details, and accessibility descriptions retain each outcome's meaning so color is not the only indication. Muted passing segments in a focused view still mean Matches GOLDEN.
+
+**All** shows every outcome within the search and selected categories. **Different than GOLDEN** selects ordinary disagreements, not parser errors or markup leaks. **Errors** selects unexpected parser errors and markup leaks, excluding expected errors, documented differences, missing captures, and unsupported cases. **Difference**, when offered for multiple captures, compares the selected parsers with one another; it is independent of agreement with GOLDEN. Focus filtering does not redefine an outcome's color or the capture-card totals.
+
+Argument LEAK detection decodes each tool call's JSON arguments and inspects string values recursively. A registered marker is a leak when its occurrence count exceeds GOLDEN at the same occurrence of a named tool and argument path. Markers already expected at that path remain literal data; ordinary argument differences remain yellow and parser errors remain purple.
+
+The palette owner is `utils/src/assets/conformance.css`; `viewer/model.js` classifies outcomes, `viewer/comparison.js` applies focus filters, and `viewer/viewer.css` maps status classes onto the palette. Coverage-only work preserves these meanings, colors, and filters unless the user explicitly requests a GUI behavior change. Review the complete branch diff against the actual base, including combined merge diffs, to catch presentation changes introduced during integration.
+
+Changes to this contract require updated documentation and independent browser assertions. `test_status_palette_preserves_distinct_outcome_meanings` in [test_browser_viewer.py](utils/tests/test_browser_viewer.py) pins yellow disagreements, red leaks, and purple parser errors in both themes and both global/Unified scopes. The existing `test_selected_capture_family_union_and_box_spacing` checks rendered cell/legend agreement in both orientations. Keep both: agreement between a cell and its legend cannot catch both being recolored incorrectly. A palette regression must fail when disagreements are assigned the leak color; expected colors must not be derived from the CSS under test. Filter semantics are checked separately in [comparison.test.js](viewer/comparison.test.js).
+
+The toolbar starts with Split cells, All focus, all categories enabled, and empty search. Search and category selection update the matrix and card counts together. All, Different than GOLDEN, Difference when available, and Errors are mutually exclusive focus toggle buttons. All is selected by default; selecting a filter removes case and model axes without matching selected-capture results, and selecting the active filter again returns to All. Clicking All shows every result. Empty category headings disappear. Split cells retain all selected capture segments, while stacked layouts also remove capture/model axes without matches. Capture-card totals stay based on search and categories. Filter availability is determined before focus filtering; unavailable filters are disabled, and a selection that invalidates the active filter returns to All. Vertical case names use a wider label column and wrap within two lines, including long underscore-separated names; the label stays sticky on wide screens and wrapped lines use a hanging indent. The layout switch appears only with two or more selected captures: Stacked columns in Vertical mode and Stacked rows horizontally. Stacked columns fit the result marks and their padding, and stacked rows use compact parser/version labels and tighter vertical padding. Full capture descriptions remain in the header hover text and accessibility labels. Thicker boundaries separate model families in both stacked layouts, with font-relative space on both sides of each boundary while parser results within a family remain compact.
 
 Search uses implicit AND between words, explicit AND/OR, quoted whole-word phrases, parenthesized groups, and minus exclusions. Recognized model-family prefixes select those families; other words match case names and category headings across all families. For example, `beam (guided decoding OR TC)` selects Beam and the Guided Decoding or TC cases; `TC Trun` selects the truncation category across all families. Spaces within a recognized family name are joined, so `deep seek` matches DeepSeek. Use `parser:` (or `model:`) to require a family match, `col:` for case/category names, and `description:` for case descriptions. Bare words match word prefixes, while quoted phrases require whole words. Invalid syntax keeps the last valid filter visible and explains the error.
 
@@ -147,7 +276,7 @@ Both publication modes emit byte-identical HTML for the same latest inputs and s
 
 ### Historical batch pipelines on Unified inputs
 
-Batch captures run reasoning extraction followed by batch tool extraction against the unchanged family-scoped Unified request. Dynamo v1 direct batch, Dynamo v1 batch + jail-buffer, vLLM Python batch, and SGLang Python batch use separate `dynamo_v1`, `dynamo_v1_jail`, `vllm_python_batch`, and `sglang_python_batch` histories. Where the published crate exposes `JailedStream`, the jail-buffer producer feeds each original chunk through the historical Dynamo v1 reasoning parser and that jail, then records the final fields; it does not rewrite or replace direct-batch history. Each complete snapshot retains source, adapter, and job identities; each observation is bound to the original input, initialization, tools, finish reason, and chunk schedule. Unchanged results are copied with the original source member and provenance. The GPT-OSS split-only family adds 159 active input/GOLDEN pairs for each Dynamo v1 batch identity; these are request-bound historical pipelines, not native Unified parser captures. Historical Unified observations and legacy archives remain unchanged.
+Batch captures run reasoning extraction followed by batch tool extraction against the unchanged family-scoped Unified request. Dynamo v1 direct batch, Dynamo v1 batch + jail-buffer, vLLM Python batch, and SGLang Python batch use separate `dynamo_v1`, `dynamo_v1_jail`, `vllm_python_batch`, and `sglang_python_batch` histories. Where the published crate exposes `JailedStream`, the jail-buffer producer feeds each original chunk through the historical Dynamo v1 reasoning parser and that jail, then records the final fields; it does not rewrite or replace direct-batch history. Each complete snapshot retains source, adapter, and job identities; each observation is bound to the original input, initialization, tools, finish reason, and chunk schedule. Unchanged results are copied with the original source member and provenance. The GPT-OSS split-only family adds 159 active input/GOLDEN pairs for each Dynamo v1 batch identity; these are request-bound historical pipelines, not native Unified parser captures. Historical Unified observations remain unchanged; the separate legacy archive corpus is removed.
 
 The frozen inventory in [`all-capture-inventory.yaml`](all-capture-inventory.yaml) accounts for these releases and modes. Each mode keeps its own execution receipts and history.
 
@@ -172,6 +301,8 @@ The accounting covers 828 version/mode selections and 5,212 active family/case p
 
 Both direct batch and batch + jail-buffer observations project final reasoning text, visible content, and ordered tool calls into final events. Those events are compared to the original ordered GOLDEN. Lost reasoning/content/tool interleaving is a mismatch even when every final field retains its text. The matrix, case popups, and Detailed table use the same selected captures against GOLDEN. Popups show the actual final fields and label batch rows “Order/chunk not applicable for batch”; batch observations contain no synthetic chunk emissions. JSON includes per-capture accounting and mismatch counts. Considered counts active family/case pairs checked against a version; attempted counts pipeline invocations, including parser exceptions. Captured counts successful final observations; unsupported modes/families, source blockers, and missing captures are separate.
 
+For crate builds exposing the ownership-aware APIs, Dynamo adapters pass `ReasoningOutput` segments through context-aware batch parsing or the contextual jail stream. `NormalTextSegment::Literal` preserves visible bytes without interpreting them again as protocol; `Protocol` retains native tool parsing. `capture_dynamo_unified_batch.py` compiler-probes the actual public types and methods before enabling `conformance_reasoning_context`, which is recorded in the producer compatibility flags. Older crates retain their historical flat-text pipeline under the same frozen requests, including its measured disagreements. Current Dynamo v1 batch and jail-buffer adapters retain each `batch_final` call argument as the parser's raw JSON string, preserving number spellings and key order. Historical captures keep their producer-specific typed observations and are never relabeled. Existing raw-text method signatures and response wire formats remain unchanged.
+
 The batch adapters execute native/default initialization with stop or length termination. Dynamo and SGLang also apply native Reasoning initialization through their public historical APIs. vLLM requests requiring an explicit initial reasoning state remain unsupported by this adapter. Verified recaptures retain the original observations and bind supplemental results to their producer receipts. Missing registrations and unsupported request modes remain explicit unavailable observations; parser exceptions retain their own observation code. Published Dynamo v1 `3.0.0` is included in both batch modes. Its 5,212 jail-buffer results report `unsupported_capture_mode` because that crate has no public `JailedStream`; no jail parser execution is claimed. The nonpublished Dynamo v1 `9.2.13` direct-batch and jail-buffer observations remain retained historical source blockers outside the frozen denominator.
 
 `capture_unified_job.build_job(..., mode="batch")` preserves the complete request and GOLDEN. Dynamo v1 direct batch uses `legacy_batch_probe.rs`; batch + jail-buffer uses `legacy_jail_probe.rs` against the version-matched historical crate and records the producer identity in each checkpoint. Its CLI accepts `--mode batch --family <family> --output <job.json>` to write the same bound job. `capture_unified_batch.py --engine vllm|sglang --jobs <family-job-directory> --output <owned-output-directory>` runs inside the matching immutable engine environment. The Rust `legacy_batch_probe.rs` is compiled against a checksum-verified historical `dynamo-parsers` crate and receives the shared registry's reasoning/tool parser names. `import_peer_unified.py` validates the embedded producer receipt and imports all exact-job results through the existing transactional history owner. Package with `package_fixtures.py --unified-only`, then refresh the viewer catalog with `viewer_catalog.py --unified-only` and inspect the maintained browser page.
@@ -187,11 +318,11 @@ cargo test --locked -p dynamo-conformance-fixtures-v2
 node --test conformance/viewer/*.test.js
 ```
 
-`unified_parity`, `unified_render`, and `unified_schema_roundtrip` exercise Unified v2. Beam, DSML, and guided-streaming tests retain their v2 contracts. The old batch, stream, batch-on-stream, Reasoning, interleave, and split-sweep targets are retired. Existing archives remain available as evidence; their generators and capture writers are retired. Dynamo v1 results measured against Unified requests remain comparison data.
+`openpi_reference` replays the OpenPI wire corpus. `unified_parity`, `unified_render`, and `unified_schema_roundtrip` exercise Unified v2. Beam, DSML, and guided-streaming tests retain their v2 contracts. The old batch, stream, batch-on-stream, Reasoning, interleave, and split-sweep targets are retired. The old archive corpus and its generators and capture writers are removed. Dynamo v1 results measured against Unified requests remain comparison data.
 
 ## Fixture Workflows
 
-The commands below cover Unified v2. Preserve archived evidence and historical readers; do not regenerate the retired corpus.
+The commands below cover Unified v2. Preserve Unified historical evidence and its readers; do not regenerate the retired corpus.
 
 **Title fixture/table-only PRs `chore(conformance):`, never `feat:`.** The repo is squash-merge only and GitHub is set to `squash_merge_commit_title: PR_TITLE` with a BLANK body, so the PR TITLE becomes the entire commit message on `main` — it is the only Conventional Commit that release-plz ever reads. The branch's own commit types are discarded, so retitling the PR is both necessary and sufficient. `feat:` proposes a MINOR version bump on every crate whose packaged contents changed ([`../RELEASING.md`](../RELEASING.md#bump-policy) has the full bump table); re-capturing fixtures or re-rendering the table is not a library feature and must not move a published version. Use `feat:` only when parser CODE under `parsers/` changed behaviour. Fixture-only work is outside every crate's packaged contents, so it proposes no bump.
 
@@ -246,20 +377,21 @@ Known v2 defects remain documented in `unified-known-divergences.yaml`; GOLDEN c
 
 Native tests consume immutable latest snapshots. Historical readers preserve source identities independently of publication. Full historical packaging pins archive descriptors; Unified-only packaging preserves those pins. No historical rewrite is required for a contributor parser change.
 
-## Safe pruning of Unified history
+## Retaining Unified history
 
-**Deleting a capture that appears in another snapshot's `member` breaks source identity. Keep the original capture available for every retained member reference.**
+Archive the newest captured stable v1 release for each represented major from 3.x through 10.x in `fixtures-unified-v2/versions/dynamo-<version>.tar.gz`. Each archive includes parent captures and their execution and receipt dependencies. Some captures use deltas and execution manifests to retain the original requests, observations, and producer evidence. The viewer selects the newest measured stable release separately for each family and mode within a major. Versionless YAML is the only physical current v1 source; release reconciliation removes duplicate versioned backing snapshots after verifying their complete evidence against the refreshed current capture. Versioned source names in current metadata are logical publication identities reconstructed from the complete versionless snapshot. Direct and jail modes remain separate. V2 and peer retention is unchanged.
 
-Prune only from an immutable copy of the original store and its manifest. The original remains the comparison oracle throughout the operation. Choose retained versions separately for each implementation and mode: keep the newest Dynamo v1 release in each major for both direct-batch and jail-buffer histories, and keep the newest Dynamo v2 release in each major.minor line. For example, if v2 has 0.5.1, 0.5.6, and 0.5.99, keep 0.5.99 for the 0.5 minor line. Complete snapshots keep their resolved results without parent loads, but each retained record's `member` must still name an available original capture.
+Before migrating an existing store, preserve a recovery archive and validate a private candidate with `python3 conformance/utils/src/migrate_v1_retention.py --root . --work /path/to/new-work-directory`. Add `--publish` to install the validated candidate transactionally. Migration checks every retained resolved request, observation, producer receipt, and archived source member; latest raw-source references point to the retained complete snapshot. The recovery archive preserves superseded selections outside the active store. Current and authored YAML remain byte-identical.
 
-1. Preserve an immutable original store and manifest.
-2. Choose retained versions separately for each implementation.
-3. Enumerate every retained snapshot's `records.*.member` value and keep each named source capture.
-4. Preserve observations, source provenance, request bindings, and inline receipt bodies.
-5. Remove only captures outside the retention policy and outside every retained `member` reference.
-6. Reload the pruned store and compare every retained record, provenance field, and member reference with the original.
-7. Regenerate packaging and catalogs; verify published data and raw-source links.
+`migrate_history_deltas.py` preserves an immutable original store archive and file manifest in its required work directory, converts both generations through the same delta writer, and compares every resolved record, source member, projection flag, checkpoint provenance, and execution receipt before publishing. Before replacing a current v1 snapshot, migration and release reconciliation retain its original selected release, request/result pairs, record documents, source members, and execution receipts. A current selection missing from versioned history becomes a normal older checkpoint without changing later results. When an existing checkpoint differs, its historical evidence stores the current view as a delta against that checkpoint, with original file and semantic hashes; both readers reconstruct and validate the complete view. Migration audits these displaced current snapshots as well as existing versioned checkpoints. Its default is a private candidate; `--publish` installs it transactionally after parity. Keep this work directory outside Git.
 
-Do not rewrite complete snapshots into parent deltas as part of pruning.
+```bash
+python3 conformance/utils/src/migrate_history_deltas.py --root . --work /path/to/new-migration-directory --publish
+python3 conformance/utils/src/reconcile_dynamo_captures.py --root . --work /path/to/new-capture-directory
+```
+
+The reconciliation command discovers missing releases, freezes requests and adapter identities, uses bounded build slots, and builds each exact producer once per required mode. It skips only previously qualified executions with matching frozen requests and adapter identities. Changed requests or adapters retain earlier evidence. A source/build failure names the release, family, and mode and prevents publication of the partial run. Explicit unsupported outcomes remain recorded. Successful v1 captures refresh complete versionless current snapshots for every measured family.
+
+The successful release workflow calls the same reconciliation implementation in a separate job, and the `reconcile-captures` workflow supports manual dispatch for missed releases and recovery. It prepares or updates one bot pull request; normal review and CI are required before merge. A capture failure does not undo a published crate. Build artifacts remain outside Git.
 
 Latest publication reuses validated family JSON fragments before assembling final envelopes and transport packs. The local cache is `build/conformance-cache`; `--cache-dir <directory>` selects another location. Source and output hashes detect missing or corrupt entries, which are rebuilt. Viewer-only changes rebuild presentation and reuse converted data. CI restores family caches within each branch namespace and always qualifies history. Only `main` can deploy. The deployment job retains its Pages concurrency lock while an HTTP/browser smoke check compares every delivered file with the qualified artifact and exercises the published matrix and an available comparison.

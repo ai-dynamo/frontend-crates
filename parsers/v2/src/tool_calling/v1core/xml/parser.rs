@@ -13,9 +13,14 @@ use uuid::Uuid;
 use super::super::ToolDefinition;
 use super::super::config::XmlParserConfig;
 use super::response::{CalledFunction, ToolCallResponse, ToolCallType};
+#[cfg(test)]
+use crate::tool_calling::arguments::schema::types::exact_schema_types;
+use crate::tool_calling::arguments::schema::types::{
+    LiteralTypes, SchemaType, categorize_type, collect_allowed_types, value_category,
+};
 use crate::tool_calling::arguments::{
-    ParsedValue, coerce_integral_number, has_unsupported_schema_ref_scope,
-    normalize_decimal_spelling, parsed_json_literal, raw_number_literal, resolve_local_schema_ref,
+    ParsedValue, coerce_integral_number, normalize_decimal_spelling, parsed_json_literal,
+    raw_number_literal,
 };
 
 /// Build a `<start>name>(body)<end>` regex pattern. When `strict` is false,
@@ -29,6 +34,60 @@ fn build_block_pattern(start: &str, end: &str, strict: bool) -> String {
         format!(r"(?s){}([^>]+)>(.*?){}", start, end)
     } else {
         format!(r"(?s){}([^>]+)>(.*?)(?:{}|$)", start, end)
+    }
+}
+
+/// Locate a MiniMax delimiter outside parameter payloads. Parameter values are
+/// literal text up to `</parameter>`, including XML-looking invoke/wrapper tags.
+pub(crate) fn minimax_delimiter(text: &str, delimiter: &str) -> Option<usize> {
+    let mut cursor = 0;
+    loop {
+        let rest = &text[cursor..];
+        let end = rest.find(delimiter)?;
+        let Some(parameter) = rest.find("<parameter name=") else {
+            return Some(cursor + end);
+        };
+        if end < parameter {
+            return Some(cursor + end);
+        }
+        let value = parameter + rest[parameter..].find('>')? + 1;
+        cursor += value + rest[value..].find("</parameter>")? + "</parameter>".len();
+    }
+}
+
+/// Wrapper classification starts outside an invoke; prose parameters cannot own a wrapper.
+pub(crate) fn minimax_wrapper_start(text: &str) -> Option<usize> {
+    let mut cursor = 0;
+    let mut in_invoke = false;
+    while cursor < text.len() {
+        let tail = &text[cursor..];
+        if tail.starts_with("<minimax:tool_call>") {
+            return Some(cursor);
+        }
+        if in_invoke && tail.starts_with("<parameter name=") {
+            let value = tail.find('>')? + 1;
+            cursor += value + tail[value..].find("</parameter>")? + "</parameter>".len();
+            continue;
+        }
+        if tail.starts_with("<invoke name=") {
+            in_invoke = true;
+        }
+        if tail.starts_with("</invoke>") {
+            in_invoke = false;
+        }
+        cursor += tail.chars().next()?.len_utf8();
+    }
+    None
+}
+
+fn xml_delimiter(text: &str, delimiter: &str, config: &XmlParserConfig) -> Option<usize> {
+    if config.tool_call_start_token == "<minimax:tool_call>" {
+        if delimiter == config.tool_call_start_token {
+            return minimax_wrapper_start(text);
+        }
+        minimax_delimiter(text, delimiter)
+    } else {
+        text.find(delimiter)
     }
 }
 
@@ -124,7 +183,7 @@ fn extract_tool_calls(
 
     while cursor < text.len() {
         // Find next tool call start.
-        if let Some(start_pos) = text[cursor..].find(start_token.as_str()) {
+        if let Some(start_pos) = xml_delimiter(&text[cursor..], start_token, config) {
             let abs_start = cursor + start_pos;
             let gap = &text[cursor..abs_start];
             if let Some((prefix, mut recovered_calls)) =
@@ -143,7 +202,7 @@ fn extract_tool_calls(
             // itself is skipped when the cursor advances past `abs_end`.
 
             // Find the corresponding end token.
-            if let Some(end_pos) = text[abs_start..].find(end_token.as_str()) {
+            if let Some(end_pos) = xml_delimiter(&text[abs_start..], end_token, config) {
                 let abs_end = abs_start + end_pos + end_token.len();
                 let block = &text[abs_start..abs_end];
 
@@ -305,11 +364,37 @@ fn parse_tool_call_block(
 
     let mut results = Vec::new();
 
-    // Find all function blocks.
-    for func_cap in function_regex.captures_iter(block) {
-        let function_name_raw = func_cap.get(1).map(|m| m.as_str().trim()).unwrap_or("");
+    // MiniMax parameter payloads may contain function delimiters as literal
+    // text. Other XML dialects retain their existing recovery grammar.
+    let minimax = config.tool_call_start_token == "<minimax:tool_call>";
+    let mut functions = Vec::new();
+    if minimax {
+        let mut cursor = 0;
+        while let Some(start) = block[cursor..].find(config.function_start_token.as_str()) {
+            let header = cursor + start + config.function_start_token.len();
+            let Some(header_end) = block[header..].find('>') else {
+                break;
+            };
+            let body = header + header_end + 1;
+            let Some(end) = minimax_delimiter(&block[body..], &config.function_end_token) else {
+                break;
+            };
+            functions.push((&block[header..body - 1], &block[body..body + end], true));
+            cursor = body + end + config.function_end_token.len();
+        }
+    } else {
+        for capture in function_regex.captures_iter(block) {
+            functions.push((
+                capture.get(1).map(|m| m.as_str()).unwrap_or(""),
+                capture.get(2).map(|m| m.as_str()).unwrap_or(""),
+                capture
+                    .get(0)
+                    .is_some_and(|m| m.as_str().contains(config.function_end_token.as_str())),
+            ));
+        }
+    }
+    for (function_name_raw, function_body, function_terminated) in functions {
         let function_name = strip_quotes(function_name_raw);
-        let function_body = func_cap.get(2).map(|m| m.as_str()).unwrap_or("");
 
         if function_name.is_empty() {
             continue;
@@ -325,9 +410,6 @@ fn parse_tool_call_block(
         // argument. A value bounded by *any* close marker — `</parameter>`,
         // `</function>` (function terminated), or `</tool_call>` — is complete and
         // still recovered.
-        let function_terminated = func_cap
-            .get(0)
-            .is_some_and(|m| m.as_str().contains(config.function_end_token.as_str()));
         if !function_terminated
             && let Some(open_idx) = function_body.rfind(config.parameter_start_token.as_str())
         {
@@ -353,6 +435,15 @@ fn parse_tool_call_block(
             if !param_name.is_empty() {
                 let parsed_value =
                     convert_param_value(param_value, param_name, &param_config, function_name);
+                // Keep the existing schema/null coercion, but string results
+                // are not XML-decoded. Trimming matches MiniMax's documented
+                // reference parser (`docs/tool_calling_guide.md`).
+                let parsed_value =
+                    if minimax && matches!(parsed_value, ParsedValue::Json(Value::String(_))) {
+                        Value::String(param_value.trim().to_string()).into()
+                    } else {
+                        parsed_value
+                    };
                 parameters.insert(param_name.to_string(), parsed_value);
             }
         }
@@ -475,7 +566,8 @@ impl SchemaCoercion {
             .get("type")
             .and_then(Value::as_str)
             .map(str::to_lowercase);
-        let (allowed_types, has_type_constraints) = collect_allowed_types(root, schema, remaining);
+        let (allowed_types, has_type_constraints) =
+            collect_allowed_types(root, schema, LiteralTypes::DeclaredFirst, remaining);
         Self {
             direct_type,
             allowed_types,
@@ -786,467 +878,6 @@ fn convert_prepared_param_value(
     }
 }
 
-/// Coarse JSON-schema type category, used to resolve union (`anyOf`/`oneOf`/
-/// `type: [..]`/`nullable`) schemas to the set of types they actually allow.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-enum SchemaType {
-    String,
-    Integer,
-    Number,
-    Boolean,
-    Object,
-    Array,
-    Null,
-}
-
-/// Map a schema type name (including the aliases `convert_param_value`
-/// recognizes) to its category. Unknown names return `None`.
-fn categorize_type(name: &str) -> Option<SchemaType> {
-    let t = name.to_lowercase();
-    let t = t.as_str();
-    if matches!(t, "string" | "str" | "text" | "varchar" | "char" | "enum") {
-        Some(SchemaType::String)
-    } else if matches!(t, "boolean" | "bool" | "binary") {
-        Some(SchemaType::Boolean)
-    } else if matches!(t, "null" | "none") {
-        Some(SchemaType::Null)
-    } else if t.starts_with("int")
-        || t.starts_with("uint")
-        || t.starts_with("long")
-        || t.starts_with("short")
-        || t.starts_with("unsigned")
-    {
-        Some(SchemaType::Integer)
-    } else if t.starts_with("num") || t.starts_with("float") {
-        Some(SchemaType::Number)
-    } else if t == "object" || t.starts_with("dict") {
-        Some(SchemaType::Object)
-    } else if t == "array" || t == "arr" || t.starts_with("list") {
-        Some(SchemaType::Array)
-    } else {
-        None
-    }
-}
-
-/// Collect the set of types a (possibly union) schema allows, walking
-/// `type`, `const`/`enum`, `anyOf`/`oneOf` branches, and OpenAPI `nullable`.
-fn collect_allowed_types(
-    root: &Value,
-    schema: &Value,
-    remaining: &mut usize,
-) -> (HashSet<SchemaType>, bool) {
-    let mut active_refs = HashSet::new();
-    let mut context = TypeConstraintContext {
-        inherited_nullable: false,
-        refs_allowed: !has_unsupported_schema_ref_scope(root),
-        has_type_constraints: false,
-    };
-    let allowed_types =
-        collect_type_constraints(root, schema, 0, remaining, &mut active_refs, &mut context)
-            .unwrap_or_default();
-    (allowed_types, context.has_type_constraints)
-}
-
-struct TypeConstraintContext {
-    inherited_nullable: bool,
-    refs_allowed: bool,
-    has_type_constraints: bool,
-}
-
-// None is an absent type constraint, not an empty intersection.
-fn collect_type_constraints(
-    root: &Value,
-    schema: &Value,
-    depth: usize,
-    remaining: &mut usize,
-    active_refs: &mut HashSet<String>,
-    context: &mut TypeConstraintContext,
-) -> Option<HashSet<SchemaType>> {
-    *remaining = remaining.checked_sub(1)?;
-    if depth >= 16 || !schema.is_object() {
-        return None;
-    }
-    let refs_allowed = context.refs_allowed && !has_unsupported_schema_ref_scope(schema);
-    let mut out = HashSet::new();
-    if let Some(ty) = schema.get("type") {
-        if let Some(name) = ty.as_str() {
-            if let Some(cat) = categorize_type(name) {
-                out.insert(cat);
-                context.has_type_constraints = true;
-            }
-        } else if let Some(arr) = ty.as_array() {
-            for item in arr.iter().filter_map(Value::as_str) {
-                if let Some(cat) = categorize_type(item) {
-                    out.insert(cat);
-                    context.has_type_constraints = true;
-                }
-            }
-        }
-    }
-    if out.contains(&SchemaType::Number) {
-        out.insert(SchemaType::Integer);
-    }
-    let nullable = schema.get("nullable").and_then(Value::as_bool) == Some(true);
-    // On a $ref sibling, nullable extends the target's type alternatives; it is
-    // not a separate `null` constraint to intersect with the referenced type.
-    if (context.inherited_nullable && !out.is_empty())
-        || (nullable && (schema.get("$ref").is_none() || schema.get("type").is_some()))
-    {
-        out.insert(SchemaType::Null);
-        context.has_type_constraints = true;
-    }
-    let mut constraints = Vec::new();
-    if !out.is_empty() {
-        constraints.push(out);
-    }
-    if let Some(value) = schema.get("const") {
-        context.has_type_constraints = true;
-        constraints.push(literal_type_constraints(value));
-    }
-    if let Some(values) = schema.get("enum").and_then(Value::as_array) {
-        context.has_type_constraints = true;
-        constraints.push(values.iter().flat_map(literal_type_constraints).collect());
-    }
-    if schema.get("$ref").is_some() {
-        context.has_type_constraints = true;
-    }
-    if refs_allowed
-        && let Some(reference) = schema.get("$ref").and_then(Value::as_str)
-        && active_refs.insert(reference.to_string())
-    {
-        if let Some(target) = resolve_local_schema_ref(reference, root)
-            && let Some(target_types) = {
-                let mut target_context = TypeConstraintContext {
-                    inherited_nullable: context.inherited_nullable || nullable,
-                    refs_allowed,
-                    has_type_constraints: false,
-                };
-                collect_type_constraints(
-                    root,
-                    target,
-                    depth + 1,
-                    remaining,
-                    active_refs,
-                    &mut target_context,
-                )
-            }
-        {
-            constraints.push(target_types);
-        }
-        active_refs.remove(reference);
-    }
-    for key in ["anyOf", "oneOf"] {
-        if let Some(options) = schema.get(key).and_then(Value::as_array) {
-            context.has_type_constraints = true;
-            let branches = options.iter().map(|option| {
-                let mut option_context = TypeConstraintContext {
-                    inherited_nullable: context.inherited_nullable,
-                    refs_allowed,
-                    has_type_constraints: false,
-                };
-                collect_type_constraints(
-                    root,
-                    option,
-                    depth + 1,
-                    remaining,
-                    active_refs,
-                    &mut option_context,
-                )
-            });
-            if let Some(alternatives) = branches.collect::<Option<Vec<_>>>() {
-                constraints.push(alternatives.into_iter().flatten().collect());
-            }
-        }
-    }
-    if let Some(branches) = schema.get("allOf").and_then(Value::as_array) {
-        context.has_type_constraints = true;
-        for branch in branches {
-            let mut branch_context = TypeConstraintContext {
-                inherited_nullable: context.inherited_nullable,
-                refs_allowed,
-                has_type_constraints: false,
-            };
-            if let Some(types) = collect_type_constraints(
-                root,
-                branch,
-                depth + 1,
-                remaining,
-                active_refs,
-                &mut branch_context,
-            ) {
-                constraints.push(types);
-            }
-        }
-    }
-    // `not`: only an EXACT type-level negation (`type`, `$ref`/composition of
-    // such with a decidable type set) excludes whole categories. A value-
-    // sensitive negation (`not: {const: 0}`, bounds) or an inexact one
-    // (overlapping `oneOf`) still admits values of every type and constrains
-    // nothing here. Integer ⊂ Number: `Number` alone means a non-integral
-    // number, so excluding `integer` keeps fractional numbers.
-    if let Some(negated) = schema.get("not")
-        && let Some(excluded) = exact_schema_types(
-            root,
-            negated,
-            depth + 1,
-            remaining,
-            active_refs,
-            &mut HashMap::new(),
-            refs_allowed,
-        )
-    {
-        context.has_type_constraints = true;
-        constraints.push(complement_types(&excluded));
-    }
-    // `if`/`then`/`else`: an exact type-level condition partitions the value
-    // space, (if ∩ then) ∪ (¬if ∩ else); a value-sensitive or inexact condition
-    // cannot be decided from types, so both branches stay possible and only
-    // their union constrains the value. An absent or untyped `else` leaves one
-    // outcome unconstrained, so the keyword then constrains nothing.
-    if let Some(condition) = schema.get("if")
-        && (schema.get("then").is_some() || schema.get("else").is_some())
-    {
-        let then_types = schema.get("then").and_then(|branch| {
-            subschema_types(root, branch, depth, remaining, active_refs, refs_allowed)
-        });
-        let else_types = schema.get("else").and_then(|branch| {
-            subschema_types(root, branch, depth, remaining, active_refs, refs_allowed)
-        });
-        let condition_types = exact_schema_types(
-            root,
-            condition,
-            depth + 1,
-            remaining,
-            active_refs,
-            &mut HashMap::new(),
-            refs_allowed,
-        );
-        let outcome: Option<HashSet<SchemaType>> = match (condition_types, then_types, else_types) {
-            // `then` untyped means the `if` type alone describes that outcome.
-            (Some(when), then_types, Some(else_types)) => {
-                let then_branch =
-                    then_types.map_or_else(|| when.clone(), |types| intersect_types(&when, &types));
-                let else_branch = intersect_types(&complement_types(&when), &else_types);
-                Some(then_branch.union(&else_branch).copied().collect())
-            }
-            (None, Some(then_types), Some(else_types)) => {
-                Some(then_types.union(&else_types).copied().collect())
-            }
-            _ => None,
-        };
-        if let Some(types) = outcome {
-            context.has_type_constraints = true;
-            constraints.push(types);
-        }
-    }
-    constraints.into_iter().reduce(|mut left, right| {
-        left.retain(|ty| right.contains(ty));
-        left
-    })
-}
-
-const ALL_SCHEMA_TYPES: [SchemaType; 7] = [
-    SchemaType::String,
-    SchemaType::Integer,
-    SchemaType::Number,
-    SchemaType::Boolean,
-    SchemaType::Object,
-    SchemaType::Array,
-    SchemaType::Null,
-];
-
-/// The determinate type set of a nested applicator schema, or `None` when it
-/// constrains nothing (no types, or a contradictory empty intersection).
-fn subschema_types(
-    root: &Value,
-    schema: &Value,
-    depth: usize,
-    remaining: &mut usize,
-    active_refs: &mut HashSet<String>,
-    refs_allowed: bool,
-) -> Option<HashSet<SchemaType>> {
-    let mut sub_context = TypeConstraintContext {
-        inherited_nullable: false,
-        refs_allowed,
-        has_type_constraints: false,
-    };
-    collect_type_constraints(
-        root,
-        schema,
-        depth + 1,
-        remaining,
-        active_refs,
-        &mut sub_context,
-    )
-    .filter(|types| !types.is_empty())
-}
-
-/// Keywords that never narrow a schema below a whole JSON type.
-const TYPE_LEVEL_KEYWORDS: [&str; 17] = [
-    "type",
-    "$ref",
-    "allOf",
-    "anyOf",
-    "oneOf",
-    "not",
-    "nullable",
-    "$defs",
-    "definitions",
-    "$id",
-    "$schema",
-    "$comment",
-    "title",
-    "description",
-    "default",
-    "examples",
-    "deprecated",
-];
-
-/// Per-walk cache of resolved reference results, so a reference shared by many
-/// branches of a definition graph is expanded once.
-type ExactRefMemo = HashMap<String, Option<HashSet<SchemaType>>>;
-
-/// The EXACT set of JSON types a schema accepts when that is decided by type
-/// alone, or `None` when it is not: a value-sensitive keyword (`const`, `enum`,
-/// bounds, `pattern`, `properties`, `items`, `if`, …), an unknown type name,
-/// an inexact composition (`oneOf` whose alternatives overlap), an
-/// unresolvable or cyclic reference, excessive depth, or an exhausted visit
-/// budget. Callers treat `None` as "no constraint". Only an exact set may be
-/// complemented (`not`) or used to partition `if`/`then`/`else`.
-///
-/// `Number` in the returned set means a non-integral number; `Integer` is
-/// listed separately, so `type: number` yields both and `type: integer` only
-/// the latter.
-fn exact_schema_types(
-    root: &Value,
-    schema: &Value,
-    depth: usize,
-    remaining: &mut usize,
-    active_refs: &mut HashSet<String>,
-    memo: &mut ExactRefMemo,
-    refs_allowed: bool,
-) -> Option<HashSet<SchemaType>> {
-    *remaining = remaining.checked_sub(1)?;
-    if depth >= 16 {
-        return None;
-    }
-    let object = schema.as_object()?;
-    if !object
-        .keys()
-        .all(|key| TYPE_LEVEL_KEYWORDS.contains(&key.as_str()))
-    {
-        return None;
-    }
-    let refs_allowed = refs_allowed && !has_unsupported_schema_ref_scope(schema);
-    let mut parts: Vec<HashSet<SchemaType>> = Vec::new();
-    if let Some(ty) = object.get("type") {
-        let names: Vec<&str> = match ty {
-            Value::String(name) => vec![name.as_str()],
-            Value::Array(names) => names
-                .iter()
-                .map(Value::as_str)
-                .collect::<Option<Vec<_>>>()?,
-            _ => return None,
-        };
-        let mut types = HashSet::new();
-        for name in names {
-            types.insert(categorize_type(name)?);
-        }
-        if types.contains(&SchemaType::Number) {
-            types.insert(SchemaType::Integer);
-        }
-        parts.push(types);
-    }
-    if let Some(reference) = object.get("$ref") {
-        let reference = reference.as_str()?;
-        if !refs_allowed {
-            return None;
-        }
-        let resolved = match memo.get(reference) {
-            Some(cached) => cached.clone(),
-            None => {
-                // A reference already being expanded is a cycle: inexact.
-                if !active_refs.insert(reference.to_string()) {
-                    return None;
-                }
-                let resolved = resolve_local_schema_ref(reference, root).and_then(|target| {
-                    exact_schema_types(
-                        root,
-                        target,
-                        depth + 1,
-                        remaining,
-                        active_refs,
-                        memo,
-                        refs_allowed,
-                    )
-                });
-                active_refs.remove(reference);
-                memo.insert(reference.to_string(), resolved.clone());
-                resolved
-            }
-        };
-        parts.push(resolved?);
-    }
-    for keyword in ["allOf", "anyOf", "oneOf"] {
-        let Some(branches) = object.get(keyword) else {
-            continue;
-        };
-        let branches = branches.as_array()?;
-        let mut sets = Vec::with_capacity(branches.len());
-        for branch in branches {
-            sets.push(exact_schema_types(
-                root,
-                branch,
-                depth + 1,
-                remaining,
-                active_refs,
-                memo,
-                refs_allowed,
-            )?);
-        }
-        let combined = match keyword {
-            "allOf" => sets
-                .into_iter()
-                .reduce(|left, right| intersect_types(&left, &right))?,
-            "anyOf" => sets.into_iter().flatten().collect(),
-            // `oneOf` is exactly one alternative: a type accepted by two
-            // alternatives is rejected, so only pairwise-disjoint alternatives
-            // have a type-decidable result.
-            _ => {
-                let overlapping = sets.iter().enumerate().any(|(index, left)| {
-                    sets[index + 1..]
-                        .iter()
-                        .any(|right| !left.is_disjoint(right))
-                });
-                if overlapping {
-                    return None;
-                }
-                sets.into_iter().flatten().collect()
-            }
-        };
-        parts.push(combined);
-    }
-    if let Some(negated) = object.get("not") {
-        let excluded = exact_schema_types(
-            root,
-            negated,
-            depth + 1,
-            remaining,
-            active_refs,
-            memo,
-            refs_allowed,
-        )?;
-        parts.push(complement_types(&excluded));
-    }
-    let mut result = parts
-        .into_iter()
-        .reduce(|left, right| intersect_types(&left, &right))?;
-    if object.get("nullable").and_then(Value::as_bool) == Some(true) {
-        result.insert(SchemaType::Null);
-    }
-    Some(result)
-}
-
 /// Whether numeric text denotes an integral value (`42`, `21.0`, `1e3`), which
 /// a schema that admits only non-integral numbers must not coerce.
 fn is_integral_number_text(value: &str) -> bool {
@@ -1305,46 +936,6 @@ fn integral_number_text(value: &str) -> Option<bool> {
             .skip(fractional_from.min(digits.len()))
             .all(|byte| byte == b'0'),
     )
-}
-
-fn complement_types(excluded: &HashSet<SchemaType>) -> HashSet<SchemaType> {
-    ALL_SCHEMA_TYPES
-        .iter()
-        .copied()
-        .filter(|ty| !excluded.contains(ty))
-        .collect()
-}
-
-fn intersect_types(left: &HashSet<SchemaType>, right: &HashSet<SchemaType>) -> HashSet<SchemaType> {
-    left.intersection(right).copied().collect()
-}
-
-// A float-backed schema literal has already passed through f64: an integral-looking
-// value may have originated as a large fraction. Retain the number alternative.
-// Explicit integer types still intersect this set and exclude fractional arguments.
-fn literal_type_constraints(value: &Value) -> HashSet<SchemaType> {
-    match value_category(value) {
-        SchemaType::Number => HashSet::from([SchemaType::Integer, SchemaType::Number]),
-        category => HashSet::from([category]),
-    }
-}
-
-/// The storage category, without inferring mathematical integrality from f64.
-fn value_category(v: &Value) -> SchemaType {
-    match v {
-        Value::String(_) => SchemaType::String,
-        Value::Bool(_) => SchemaType::Boolean,
-        Value::Number(n) => {
-            if n.is_i64() || n.is_u64() {
-                SchemaType::Integer
-            } else {
-                SchemaType::Number
-            }
-        }
-        Value::Object(_) => SchemaType::Object,
-        Value::Array(_) => SchemaType::Array,
-        Value::Null => SchemaType::Null,
-    }
 }
 
 fn value_matches(v: &ParsedValue, allowed: &HashSet<SchemaType>) -> bool {
@@ -1539,39 +1130,6 @@ fn normalize_python_literal(s: &str) -> String {
         flush_ident(&mut ident, &mut out);
     }
     out
-}
-
-/// Safely parse a value - tries JSON, then falls back to string.
-/// Mimics SGLang's `_safe_val` function in spirit.
-/// NOTE: This function is deprecated and kept for reference. Use convert_param_value instead.
-#[allow(dead_code)]
-fn safe_parse_value(raw: &str) -> serde_json::Value {
-    // HTML unescape
-    let unescaped = html_unescape(raw.trim());
-
-    if let Ok(value) = serde_json::from_str::<serde_json::Value>(&unescaped) {
-        return value;
-    }
-
-    if let Ok(num) = unescaped.parse::<i64>() {
-        return serde_json::Value::Number(num.into());
-    }
-
-    if let Ok(num) = unescaped.parse::<f64>()
-        && let Some(num_val) = serde_json::Number::from_f64(num)
-    {
-        return serde_json::Value::Number(num_val);
-    }
-
-    match unescaped.to_lowercase().as_str() {
-        "true" => return serde_json::Value::Bool(true),
-        "false" => return serde_json::Value::Bool(false),
-        "null" | "none" => return serde_json::Value::Null,
-        _ => {}
-    }
-
-    // Default to string, stripping newlines from start and end.
-    serde_json::Value::String(unescaped.trim_matches('\n').to_string())
 }
 
 /// Simple HTML unescape for common entities.
@@ -1851,6 +1409,44 @@ mod schema_composition_tests {
         get_arguments_config("f", Some(&[tool]))
     }
 
+    #[test]
+    fn declared_types_override_only_contradicting_enum_types() {
+        for schema in [
+            json!({"type":"integer","enum":["auto"]}),
+            json!({"$ref":"#/$defs/count"}),
+            json!({"allOf":[{"$ref":"#/$defs/count"}]}),
+            json!({"anyOf":[{"$ref":"#/$defs/count"},{"type":"null"}]}),
+        ] {
+            let config = document_config(
+                json!({"type":"object", "$defs":{"count":{"type":"integer","enum":["auto"]}}, "properties":{"x":schema}}),
+            );
+            assert_eq!(
+                serde_json::to_string(&convert_param_value("5", "x", &config, "f")).unwrap(),
+                "5"
+            );
+        }
+        for (schema, raw, expected) in [
+            (
+                json!({"type":"array","enum":["temperature"],"items":{"type":"string"}}),
+                "[\"temperature\",\"humidity\"]",
+                "[\"temperature\",\"humidity\"]",
+            ),
+            (json!({"type":"string","enum":["5"]}), "5", "\"5\""),
+            (
+                json!({"type":["string","null"],"enum":["5",null]}),
+                "5",
+                "\"5\"",
+            ),
+            (json!({"type":"integer","enum":[5]}), "5", "5"),
+        ] {
+            assert_eq!(
+                serde_json::to_string(&convert_param_value(raw, "x", &one_param("x", schema), "f"))
+                    .unwrap(),
+                expected
+            );
+        }
+    }
+
     fn ser(pv: &ParsedValue) -> String {
         serde_json::to_string(pv).unwrap()
     }
@@ -2114,7 +1710,7 @@ mod schema_composition_tests {
             0,
             &mut remaining,
             &mut HashSet::new(),
-            &mut ExactRefMemo::new(),
+            &mut HashMap::new(),
             true,
         );
         assert_eq!(types, Some(HashSet::from([SchemaType::Integer])));
@@ -2128,7 +1724,7 @@ mod schema_composition_tests {
             0,
             &mut remaining,
             &mut HashSet::new(),
-            &mut ExactRefMemo::new(),
+            &mut HashMap::new(),
             true,
         );
         assert_eq!(exhausted, None, "an exhausted budget is no constraint");

@@ -5,6 +5,7 @@ pub mod basetenkenizer;
 pub mod cache;
 pub mod fastokens;
 pub mod hf;
+pub mod tekken;
 pub mod tiktoken;
 
 // TODO: Add tokenizer benchmarks
@@ -25,8 +26,9 @@ pub use cache::{
 };
 pub use fastokens::{FastTikTokenTokenizer, FastTokenizer};
 pub use hf::HuggingFaceTokenizer;
+pub use tekken::TekkenTokenizer;
 pub use tiktoken::TikTokenTokenizer;
-pub use traits::DecodeResult;
+pub use traits::{DecodeResult, PrefixSplitRules};
 
 pub type TokenIdType = u32;
 
@@ -56,6 +58,24 @@ impl<'a> EncodeSegment<'a> {
     pub const fn control(text: &'a str) -> Self {
         Self::new(text, true)
     }
+}
+
+/// Reject an ordinary segment that encoded to a control-token id.
+///
+/// Every backend demotes control-token spellings in ordinary segments, but a
+/// base vocabulary whose merges assemble an added token's id would still let
+/// request text become a control token. Refusing the encode keeps that
+/// property independent of the vocabulary.
+pub(crate) fn reject_control_ids_in_ordinary_segment(
+    ids: &[TokenIdType],
+    control_ids: &std::collections::HashSet<TokenIdType>,
+) -> Result<()> {
+    if let Some(id) = ids.iter().find(|id| control_ids.contains(id)) {
+        return Err(Error::msg(format!(
+            "ordinary segment encoded to control-token id {id}; this tokenizer cannot keep request text out of the control vocabulary"
+        )));
+    }
+    Ok(())
 }
 
 /// Represents the type of tokenizer being used
@@ -198,6 +218,23 @@ pub mod traits {
         ) -> Result<DecodeResult>;
     }
 
+    /// How splitting input after a special token can change this tokenizer's ids.
+    ///
+    /// The prefix cache encodes the text on each side of a split separately. These
+    /// rules let it move or skip splits so the joined ids equal an uncached encode.
+    #[derive(Clone, Debug, Default, PartialEq, Eq)]
+    pub struct PrefixSplitRules {
+        /// Special tokens whose match also consumes the whitespace after them (`rstrip`).
+        pub rstrip: Vec<String>,
+        /// Special tokens matched only between non-word characters (`single_word`).
+        pub single_word: Vec<String>,
+        /// The marker prepended to text at the very start of the input, when the
+        /// tokenizer prepends one only there (Metaspace `prepend_scheme: "first"`).
+        /// Text after a split would wrongly get it unless it starts with a space,
+        /// the marker, or a special token.
+        pub first_word_marker: Option<char>,
+    }
+
     pub trait Tokenizer: Encoder + Decoder {
         /// Validate that this tokenizer can be safely wrapped in the prefix cache.
         ///
@@ -205,6 +242,25 @@ pub mod traits {
         /// return an error explaining why the tokenizer is incompatible.
         fn validate_prefix_cache(&self) -> Result<()> {
             Err(Error::msg("tokenizer does not support prefix caching"))
+        }
+
+        /// Rules the prefix cache must follow when splitting input at special tokens.
+        ///
+        /// The default suits backends that match special tokens literally.
+        fn prefix_split_rules(&self) -> PrefixSplitRules {
+            PrefixSplitRules::default()
+        }
+
+        /// Validate that a segment which allows special tokens encodes to the ids
+        /// [`Encoder::encode`] gives its text, so the prefix cache can serve it.
+        ///
+        /// Implementations opt in by returning `Ok(())`, as with
+        /// [`Self::validate_prefix_cache`]. A backend whose segmented encoding cuts
+        /// the text by position, like the tiktoken reference pieces, must not.
+        fn validate_segment_prefix_cache(&self) -> Result<()> {
+            Err(Error::msg(
+                "tokenizer does not support prefix caching within a segment",
+            ))
         }
 
         /// Apply construction-time [`TokenizerOptions`].
@@ -423,9 +479,10 @@ where
 /// Create a tokenizer from a file path to a tokenizer file.
 /// The file extension is used to determine the tokenizer type.
 /// Supported file types are:
+/// - `tekken.json` / `tekken_*.json`: Mistral Tekken tokenizer
 /// - json: HuggingFace tokenizer
 /// - model, tiktoken: tiktoken BPE tokenizer (requires `config.json` with a supported
-///   `model_type` in the same directory; currently: kimi, kimi_k2, kimi_k25, kimi_k3)
+///   `model_type` in the same directory; currently: kimi, kimi_k2, kimi_k25, kimi_k3, kimi_k31)
 pub fn create_tokenizer_from_file(file_path: &str) -> Result<Arc<dyn traits::Tokenizer>> {
     create_tokenizer_from_file_with_options(file_path, Default::default())
 }
@@ -433,9 +490,10 @@ pub fn create_tokenizer_from_file(file_path: &str) -> Result<Arc<dyn traits::Tok
 /// Create a tokenizer from a file path to a tokenizer file with additional tokenizer option.
 /// The file extension is used to determine the tokenizer type.
 /// Supported file types are:
+/// - `tekken.json` / `tekken_*.json`: Mistral Tekken tokenizer
 /// - json: HuggingFace tokenizer
 /// - model, tiktoken: tiktoken BPE tokenizer (requires `config.json` with a supported
-///   `model_type` in the same directory; currently: kimi, kimi_k2, kimi_k25, kimi_k3)
+///   `model_type` in the same directory; currently: kimi, kimi_k2, kimi_k25, kimi_k3, kimi_k31)
 pub fn create_tokenizer_from_file_with_options(
     file_path: &str,
     options: TokenizerOptions,
@@ -443,6 +501,11 @@ pub fn create_tokenizer_from_file_with_options(
     use traits::Tokenizer as _;
 
     let path = Path::new(file_path);
+    if TekkenTokenizer::is_tekken_file(path) {
+        let tokenizer = TekkenTokenizer::from_file(file_path)?.with_options(options);
+        return Ok(Arc::new(tokenizer));
+    }
+
     let extension = path
         .extension()
         .and_then(std::ffi::OsStr::to_str)

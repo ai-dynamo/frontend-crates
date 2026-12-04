@@ -7,6 +7,69 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [11.0.17](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-parsers-v11.0.16...dynamo-parsers-v11.0.17) - 2026-12-02
+
+### Bug fixes
+
+- *(parsers)* Preserve MiniMax M2 literal tool arguments (DIS-3435) ([#328](https://github.com/ai-dynamo/frontend-crates/pull/328))
+
+### Chore
+
+- *(conformance)* [P3] remove obsolete v1 fixture corpus (DIS-3310) ([#522](https://github.com/ai-dynamo/frontend-crates/pull/522))
+
+## [11.0.16](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-parsers-v11.0.15...dynamo-parsers-v11.0.16) - 2026-11-30
+
+### Bug fixes
+
+- *(parsers)* Relax JSON format requirements in Inkling parser (DIS-3424) ([#616](https://github.com/ai-dynamo/frontend-crates/pull/616))
+
+## [11.0.15](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-parsers-v11.0.14...dynamo-parsers-v11.0.15) - 2026-11-24
+
+### Bug fixes
+
+- *(parsers)* Keep negative number arguments in the pythonic tool parser (DIS-3425) ([#610](https://github.com/ai-dynamo/frontend-crates/pull/610))
+
+## [11.0.14](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-parsers-v11.0.13...dynamo-parsers-v11.0.14) - 2026-11-22
+
+### Bug fixes
+
+- *(gemma4)* Preserve Unicode keys in tool-call arguments (DIS-3405) ([#611](https://github.com/ai-dynamo/frontend-crates/pull/611))
+
+### Chore
+
+- *(parsers)* Remove code that only tests reach (DIS-3421) ([#623](https://github.com/ai-dynamo/frontend-crates/pull/623))
+
+## [11.0.13] - Unreleased
+
+### Bug fixes
+
+- Recover a valid GLM call following malformed header text without corrupting its function name.
+- Reject malformed escaped quotation in unquoted MiniMax M3 invocation names.
+
+## [11.0.12](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-parsers-v11.0.11...dynamo-parsers-v11.0.12) - 2026-11-13
+
+### Bug fixes
+
+- *(parsers)* Hold a lone `<` that may start the reasoning close marker ([#600](https://github.com/ai-dynamo/frontend-crates/pull/600))
+
+## [11.0.11](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-parsers-v11.0.10...dynamo-parsers-v11.0.11) - 2026-11-09
+
+### Bug fixes
+
+- *(parsers)* Add schema-safe native empty Qwen XML calls ([#570](https://github.com/ai-dynamo/frontend-crates/pull/570))
+
+## [11.0.9](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-parsers-v11.0.8...dynamo-parsers-v11.0.9) - 2026-11-07
+
+### Bug fixes
+
+- *(parsers)* Preserve GPT-OSS return-ending tool calls ([#556](https://github.com/ai-dynamo/frontend-crates/pull/556))
+
+## [11.0.8](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-parsers-v11.0.7...dynamo-parsers-v11.0.8) - 2026-11-06
+
+### Bug fixes
+
+- *(parsers)* Preserve ordinary JSON arrays without tool calls ([#559](https://github.com/ai-dynamo/frontend-crates/pull/559))
+
 ## [11.0.7](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-parsers-v11.0.6...dynamo-parsers-v11.0.7) - 2026-11-04
 
 ### Bug fixes
