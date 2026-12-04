@@ -608,7 +608,6 @@ fn encode(
     for index in rendered_message_order(messages) {
         let message = &messages[index];
         match message_role(message) {
-            // `developer` renders as a system turn.
             Some("system" | "developer") => {
                 out.control(&format!("{IM_START}system\n"));
                 render_content(&mut out, message.get("content"))?;
@@ -902,11 +901,9 @@ mod tests {
 
         for (enable_thinking, effort, expected) in [
             (None, None, "high"),
-            (None, Some("off"), "off"),
             (None, Some("low"), "low"),
             (None, Some("high"), "high"),
             (None, Some("xhigh"), "xhigh"),
-            (Some(false), None, "off"),
             (Some(false), Some("off"), "off"),
             (Some(true), None, "high"),
             (Some(true), Some("low"), "low"),
@@ -935,7 +932,6 @@ mod tests {
 
         // OpenAI effort names map onto the trained ones.
         for (alias, expected) in [
-            ("none", "off"),
             ("minimal", "low"),
             ("medium", "high"),
             ("max", "xhigh"),

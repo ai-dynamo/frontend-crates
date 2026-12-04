@@ -27,9 +27,6 @@ CRATE = {
     "bmp16_565_50x40.bmp": {
         "known_gap": "Dynamo's decode rounds the 5-bit and 6-bit fields; Pillow truncates them"
     },
-    "animated_lossless_blend_48x40.webp": {
-        "known_gap": "Dynamo's decode blends a first frame that asks for it; libwebp does not"
-    },
 }
 
 FORMATS = [

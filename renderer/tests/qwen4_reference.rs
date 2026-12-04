@@ -240,7 +240,6 @@ fn formatter_and_tokenizer_match_the_python_reference() {
             );
             match tokenizer.encode_segments(&segment) {
                 Ok(encoding) if encoding.token_ids() == expected => {
-                    // Ids decode back to the text they came from.
                     let decoded: String = tokenizer.decode(&expected, false).unwrap().into();
                     if decoded != content {
                         failures.push(format!("{label}: decodes to {:?}", clip(&decoded)));
