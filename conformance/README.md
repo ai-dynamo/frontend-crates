@@ -13,6 +13,10 @@ All conformance cases, capture jobs, and reports use `UNIFIED.*`. The old batch,
 
 Contributors edit parsers and independently authored inputs/GOLDEN, recapture affected latest Dynamo v2 snapshots, run tests, and generate the latest report. Capture changes use normal PR review. CI executes current native Dynamo v2 cases: differences from GOLDEN produce warnings; differences from recorded YAML fail. Generated publication JSON stays outside Git.
 
+## OpenPI wire conformance (a separate corpus)
+
+[`fixtures-openpi/`](fixtures-openpi/README.md) is a second, smaller corpus with its own rules. It checks the experimental OpenPI robot-policy decoder in `dynamo-protocols` against vLLM-Omni: authored binary request frames in `inputs.jsonl`, the recorded vLLM-Omni observation for each in `vllm_omni.jsonl` with the producer's version in its header, and a replay test, `tests/openpi_reference.rs`, that the workspace test suite runs. Its cases are MessagePack frames and its observations are a verdict plus four resolved request fields, so it does not use `UNIFIED.*` IDs, the Unified YAML schema, GOLDEN, or the viewer, and the Unified rules in the rest of this document do not apply to it. Capture is manual: `utils/src/capture_openpi_vllm_omni.py`, run with the interpreter of an environment that has the vLLM-Omni release to record.
+
 ## Parser behavior changes and recorded YAML
 
 Whenever a Rust change alters conformance behavior, update the affected latest conformance YAML in the same PR. Always. Include changed final output, argument values, event ordering, completion flags, per-chunk progress, recovery, errors, and support status. For current Dynamo v2, recapture the affected `fixtures-unified-v2/families/<family>/dynamo_v2.yaml` files from the changed source. Parser code, necessary regression cases, and these captures belong in the same delivered PR; regenerating HTML alone is insufficient. Commit/push approval for the fix covers its required YAML updates too. If that approval is absent, prepare the complete bundle and ask once; do not deliver only the code or present an unpushed bundle as the PR's current contents.
@@ -191,6 +195,7 @@ conformance/
 ├── fixtures-unified-v2/families/<family>/<implementation>.yaml # complete latest observations
 ├── fixtures-unified-v2/families/                    # authored inputs and GOLDEN
 ├── fixtures-unified-v2/families/<family>/<implementation>-<version>.yaml # unchanged retained history
+├── fixtures-openpi/                               # OpenPI wire frames, the vLLM-Omni capture, known differences
 ├── tests/*.rs                                     # Rust fixture tests (fixtures extracted from the store on first run)
 └── utils/                                         # catalog, check, and capture helpers
 ```
@@ -315,7 +320,7 @@ cargo test --locked -p dynamo-conformance-fixtures-v2
 node --test conformance/viewer/*.test.js
 ```
 
-`unified_parity`, `unified_render`, and `unified_schema_roundtrip` exercise Unified v2. Beam, DSML, and guided-streaming tests retain their v2 contracts. The old batch, stream, batch-on-stream, Reasoning, interleave, and split-sweep targets are retired. The old archive corpus and its generators and capture writers are removed. Dynamo v1 results measured against Unified requests remain comparison data.
+`openpi_reference` replays the OpenPI wire corpus. `unified_parity`, `unified_render`, and `unified_schema_roundtrip` exercise Unified v2. Beam, DSML, and guided-streaming tests retain their v2 contracts. The old batch, stream, batch-on-stream, Reasoning, interleave, and split-sweep targets are retired. The old archive corpus and its generators and capture writers are removed. Dynamo v1 results measured against Unified requests remain comparison data.
 
 ## Fixture Workflows
 

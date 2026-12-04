@@ -26,11 +26,8 @@ fn fixture(name: &str) -> Value {
 }
 
 /// Cases that SGLang serves and the crate refuses with `InvalidInput`; the
-/// test fails when one starts to pass. The decode table has the same gap.
-const KNOWN_GAPS: [(&str, &str); 1] = [(
-    "gray16",
-    "the crate rejects 16-bit samples, which Pillow's convert(\"RGB\") clips",
-)];
+/// test fails when one starts to pass.
+const KNOWN_GAPS: [(&str, &str); 0] = [];
 
 #[test]
 fn cases_match_sglang_cpu_path() {

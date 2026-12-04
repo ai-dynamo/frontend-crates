@@ -4,7 +4,7 @@
 [package]
 name = "dynamo-renderer"
 readme = "README.md"
-version = "10.7.1"
+version = "10.7.2"
 edition.workspace = true
 description = "Standalone OpenAI chat-template / prompt formatting (HF chat_template via minijinja)."
 authors.workspace = true
@@ -28,10 +28,11 @@ memchr = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true, features = ["preserve_order", "raw_value"] }
 tracing = { workspace = true }
+unicode-properties = { workspace = true }
 
 minijinja = { workspace = true, features = ["loader", "loop_controls"] }
 minijinja-contrib = { workspace = true, features = ["pycompat"] }
 
 [dev-dependencies]
-dynamo-parsers-v2 = { path = "../parsers/v2", version = "0.10.14" }
+dynamo-parsers-v2 = { path = "../parsers/v2", version = "0.10.15" }
 tempfile = { workspace = true }

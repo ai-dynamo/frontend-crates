@@ -19,6 +19,8 @@ pub enum Filter {
     Lanczos,
     /// support 2.0, a = -0.5 — PIL `BICUBIC`.
     Bicubic,
+    /// support 1.0, a triangle — PIL `BILINEAR`.
+    Bilinear,
 }
 
 /// A resampler reproduced bit-exactly.
@@ -30,6 +32,10 @@ pub enum Resample {
     /// ATen's uint8 antialias bicubic — torchvision `resize(antialias=True)` on
     /// a uint8 tensor. i16 weights, so it rounds unlike `Pil(Bicubic)`.
     AtenU8,
+    /// ATen's uint8 antialias bilinear: torchvision v2 `resize(antialias=True)`
+    /// on a uint8 tensor (the AVX2, AVX-512 and aarch64 dispatch). The weights
+    /// of `AtenU8` with PIL's `BILINEAR` filter.
+    AtenU8Bilinear,
     /// ATen's float32 antialias bilinear: torchvision v1 `resize` on a uint8
     /// tensor. Bitwise against torch's x86 DEFAULT CPU dispatch, which has no
     /// FMA, for outputs at least 2 pixels wide and downscales below
@@ -56,14 +62,14 @@ pub enum Resample {
 #[derive(Clone, Copy)]
 enum FixedPoint {
     Pil(Filter),
-    AtenU8,
+    AtenU8(Filter),
 }
 
 impl FixedPoint {
     fn filter(self) -> Filter {
         match self {
             FixedPoint::Pil(filter) => filter,
-            FixedPoint::AtenU8 => Filter::Bicubic,
+            FixedPoint::AtenU8(filter) => filter,
         }
     }
 
@@ -80,7 +86,7 @@ impl FixedPoint {
     fn precision(self, weights: &[f64]) -> u32 {
         match self {
             FixedPoint::Pil(_) => PIL_PRECISION_BITS,
-            FixedPoint::AtenU8 => {
+            FixedPoint::AtenU8(_) => {
                 let wmax = weights.iter().fold(0.0f64, |m, w| m.max(w.abs()));
                 (1..=PIL_PRECISION_BITS)
                     .take_while(|&p| (0.5 + wmax * (1u64 << p) as f64) < (1 << 15) as f64)
@@ -96,6 +102,7 @@ impl Filter {
         match self {
             Filter::Lanczos => 3.0,
             Filter::Bicubic => 2.0,
+            Filter::Bilinear => 1.0,
         }
     }
 
@@ -103,6 +110,7 @@ impl Filter {
         match self {
             Filter::Lanczos => lanczos(x),
             Filter::Bicubic => bicubic(x),
+            Filter::Bilinear => (1.0 - x.abs()).max(0.0),
         }
     }
 }
@@ -288,7 +296,8 @@ pub fn resize_rgb(
     execution::in_pool(move || {
         let fixed = match resample {
             Resample::Pil(filter) => FixedPoint::Pil(filter),
-            Resample::AtenU8 => FixedPoint::AtenU8,
+            Resample::AtenU8 => FixedPoint::AtenU8(Filter::Bicubic),
+            Resample::AtenU8Bilinear => FixedPoint::AtenU8(Filter::Bilinear),
             Resample::AtenF32Bilinear => {
                 return f32_resize(src, h, w, out_h, out_w, F32Filter::Bilinear, false);
             }

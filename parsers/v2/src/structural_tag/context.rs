@@ -42,6 +42,10 @@ pub enum ReasoningBoundary {
 #[serde(default, deny_unknown_fields)]
 pub struct StructuralTagOptions {
     /// Overrides whether reasoning and tool-call markers are excluded from free-text regions.
+    /// For DeepSeek V4.1 this also reserves the `</｜` closing-control prefix inside
+    /// raw tool-argument strings. Set `false` when an argument must contain that literal
+    /// prefix. Tools whose schema declares `minLength`/`maxLength` are not guarded, and
+    /// XGrammar does not apply the reservation to strings with `pattern` or `format`.
     pub exclude_special_tokens: Option<bool>,
     /// Defaults to [`ReasoningBoundary::StructuralTag`].
     pub reasoning_boundary: ReasoningBoundary,

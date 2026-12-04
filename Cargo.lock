@@ -1198,19 +1198,20 @@ dependencies = [
 
 [[package]]
 name = "dynamo-multimodal"
-version = "0.2.26"
+version = "0.2.31"
 dependencies = [
  "base64 0.22.1",
  "blake3",
  "gif",
  "image",
  "ipnet",
+ "libwebp-sys",
  "matroska-demuxer",
  "png",
  "rayon",
+ "realfft",
  "reqwest 0.12.28",
  "rubato",
- "rustfft",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -1247,7 +1248,7 @@ dependencies = [
 
 [[package]]
 name = "dynamo-parsers-v2"
-version = "0.10.15"
+version = "0.10.16"
 dependencies = [
  "anyhow",
  "dynamo-structural-tag",
@@ -1274,7 +1275,7 @@ dependencies = [
 
 [[package]]
 name = "dynamo-protocols"
-version = "10.0.2"
+version = "10.2.0"
 dependencies = [
  "async-openai",
  "derive_builder",
@@ -1294,7 +1295,7 @@ dependencies = [
 
 [[package]]
 name = "dynamo-renderer"
-version = "10.7.1"
+version = "10.7.2"
 dependencies = [
  "aho-corasick",
  "anyhow",
@@ -1310,6 +1311,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tracing",
+ "unicode-properties",
 ]
 
 [[package]]
@@ -2574,6 +2576,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e02f3bb43d335493c96bf3fd3a321600bf6bd07ed34bc64118e9293bdffea46c"
 dependencies = [
  "libc",
+]
+
+[[package]]
+name = "libwebp-sys"
+version = "0.14.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e9f5fb44f18054c7f3ceaab5c75ee33077edc79a25de3420eb8d7efda7b3de0e"
+dependencies = [
+ "cc",
+ "glob",
+ "pkg-config",
 ]
 
 [[package]]
@@ -5396,6 +5409,12 @@ checksum = "43f613e4fa046e69818dd287fdc4bc78175ff20331479dab6e1b0f98d57062de"
 dependencies = [
  "smallvec",
 ]
+
+[[package]]
+name = "unicode-properties"
+version = "0.1.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "993ad287eb20e8ba755312801cfe1413e0f25d604075863acaddca10b04c1833"
 
 [[package]]
 name = "unicode-segmentation"

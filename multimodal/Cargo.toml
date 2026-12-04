@@ -4,7 +4,7 @@
 [package]
 name = "dynamo-multimodal"
 readme = "README.md"
-version = "0.2.26"
+version = "0.2.31"
 edition.workspace = true
 description = "Shared multimodal input processing, prompt geometry, token accounting, and content identity for LLM inference serving."
 authors.workspace = true
@@ -29,8 +29,8 @@ fetch = ["dep:base64", "dep:ipnet", "dep:reqwest", "dep:tokio", "dep:url"]
 # rayon from the dependency graph and force the inline path at compile time.
 parallel = ["dep:rayon"]
 # Experimental CPU audio processing. Explicit opt-in: unlike the image
-# families, the rustfft backend is not yet qualified as bit-exact to HF/torch.
-audio = ["dep:rustfft", "dep:rubato"]
+# families, the CPU FFT backend is not yet qualified as bit-exact to HF/torch.
+audio = ["dep:realfft", "dep:rubato"]
 # Container decoding is optional independently of the decoded PCM path.
 audio-decode = ["audio", "dep:symphonia"]
 # `video_decode`: MP4 / WebM / Matroska demuxing, probing, frame sampling, and
@@ -46,11 +46,14 @@ blake3.workspace = true
 gif.workspace = true
 image.workspace = true
 ipnet = { workspace = true, optional = true }
+# `std` defines WEBP_USE_THREAD, which locks libwebp's one-time DSP setup when
+# threads decode at once.
+libwebp-sys = { workspace = true, features = ["std", "parallel"] }
 matroska-demuxer = { workspace = true, optional = true }
 png.workspace = true
 rayon = { workspace = true, optional = true }
 reqwest = { workspace = true, optional = true }
-rustfft = { version = "6.4", optional = true }
+realfft = { version = "3.5", optional = true }
 rubato = { version = "0.16.2", optional = true }
 symphonia = { version = "0.6", default-features = false, features = [
     "wav", "pcm", "flac", "mp3", "ogg", "vorbis",
