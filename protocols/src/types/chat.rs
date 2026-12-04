@@ -141,11 +141,15 @@ pub type FunctionType = ChatCompletionToolType;
 /// async-openai versions used by some Dynamo builds do not include `max`, but
 /// DeepSeek-V4 compatible clients may send it by default. Keep this local enum
 /// wire-compatible with upstream values and include `max`.
+///
+/// `off` is accepted as a spelling of `none`: Qwen4's model card documents
+/// `reasoning_effort: "off"` as the top-level way to disable thinking.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 #[cfg_attr(feature = "protocol-schema", derive(utoipa::ToSchema))]
 #[cfg_attr(feature = "protocol-schema", schema(as = dynamo_protocols::chat::ReasoningEffort))]
 pub enum ReasoningEffort {
+    #[serde(alias = "off")]
     None,
     Minimal,
     Low,
@@ -1760,6 +1764,31 @@ mod tests {
             .unwrap();
 
         assert_eq!(request.reasoning_effort, Some(ReasoningEffort::High));
+    }
+
+    #[test]
+    fn reasoning_effort_accepts_off_as_none() {
+        let effort = |body: serde_json::Value| {
+            serde_json::from_value::<CreateChatCompletionRequest>(body)
+                .map(|request| request.reasoning_effort)
+        };
+        let body = |effort: &str| {
+            serde_json::json!({
+                "model": "m",
+                "messages": [{"role": "user", "content": "hi"}],
+                "reasoning_effort": effort
+            })
+        };
+
+        assert_eq!(effort(body("off")).unwrap(), Some(ReasoningEffort::None));
+        assert_eq!(effort(body("none")).unwrap(), Some(ReasoningEffort::None));
+        assert_eq!(effort(body("xhigh")).unwrap(), Some(ReasoningEffort::Xhigh));
+        assert!(effort(body("OFF")).is_err());
+        // The alias is input-only: the value is written back in the OpenAI spelling.
+        assert_eq!(
+            serde_json::to_value(ReasoningEffort::None).unwrap(),
+            serde_json::json!("none")
+        );
     }
 
     #[test]

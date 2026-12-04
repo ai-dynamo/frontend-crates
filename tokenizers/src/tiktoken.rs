@@ -21,10 +21,46 @@ const DEFAULT_NUM_RESERVED_SPECIAL_TOKENS: u32 = 256;
 /// Kimi BPE pattern. `fastokens` takes its Kimi scanner fast path only for this exact string.
 const KIMI_PATTERN: &str = fastokens::tiktoken::KIMI_PATTERN;
 
+/// Qwen4 BPE pattern: the `pat_str` of the checkpoint's `tokenization_qwen4.py`, which is
+/// the Qwen3.5 pattern. `fastokens` takes its scanner fast path only for this exact string.
+const QWEN4_PATTERN: &str = fastokens::tiktoken::QWEN35_PATTERN;
+
+/// Special-token slots the Qwen4 reference tokenizer reserves above its base vocabulary
+/// (`num_reserved_special_tokens` in `tokenization_qwen4.py`).
+const QWEN4_NUM_RESERVED_SPECIAL_TOKENS: u32 = 276;
+
+/// What a checkpoint's reference tiktoken tokenizer fixes beyond the rank file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct TiktokenProfile {
+    /// BPE regex pattern.
+    pub(crate) pattern: &'static str,
+    /// Special-token slots above the base vocabulary. Slots that `tokenizer_config.json`
+    /// does not name become `<|reserved_token_{id}|>`.
+    pub(crate) num_reserved_special_tokens: u32,
+    /// Whether segment text is cut into the pieces the Kimi reference tokenizer encodes
+    /// separately (see [`for_each_reference_piece`]). The Qwen4 reference tokenizer hands
+    /// each segment to tiktoken whole, so cutting it would change the ids at each cut.
+    pub(crate) split_reference_pieces: bool,
+}
+
+const KIMI_PROFILE: TiktokenProfile = TiktokenProfile {
+    pattern: KIMI_PATTERN,
+    num_reserved_special_tokens: DEFAULT_NUM_RESERVED_SPECIAL_TOKENS,
+    split_reference_pieces: true,
+};
+
+const QWEN4_PROFILE: TiktokenProfile = TiktokenProfile {
+    pattern: QWEN4_PATTERN,
+    num_reserved_special_tokens: QWEN4_NUM_RESERVED_SPECIAL_TOKENS,
+    split_reference_pieces: false,
+};
+
 pub struct TikTokenTokenizer {
     bpe: CoreBPE,
     special_token_ids: HashSet<u32>,
     special_tokens: Vec<String>,
+    /// See [`TiktokenProfile::split_reference_pieces`].
+    split_reference_pieces: bool,
 }
 
 pub(crate) fn sorted_special_token_strings(special_tokens: &FxHashMap<String, u32>) -> Vec<String> {
@@ -57,6 +93,7 @@ impl TikTokenTokenizer {
             bpe,
             special_token_ids,
             special_tokens: special_token_strings,
+            split_reference_pieces: true,
         })
     }
 
@@ -70,20 +107,25 @@ impl TikTokenTokenizer {
             .parent()
             .ok_or_else(|| Error::msg("Cannot determine parent directory of tiktoken file"))?;
 
-        let pattern = detect_bpe_pattern(directory)?;
+        let profile = detect_tiktoken_profile(directory)?;
         let encoder = parse_tiktoken_file(path)?;
         // Use max rank + 1 (not len) to avoid ID collisions with sparse/non-contiguous ranks
         let num_base_tokens = encoder.values().max().map_or(0, |&m| m + 1) as usize;
-        let AddedTokens { tokens, skip_ids } = load_added_tokens(directory, num_base_tokens)?;
+        let AddedTokens { tokens, skip_ids } = load_added_tokens(
+            directory,
+            num_base_tokens,
+            profile.num_reserved_special_tokens,
+        )?;
         let special_token_strings = sorted_special_token_strings(&tokens);
 
-        let bpe = CoreBPE::new(encoder, tokens, pattern)
+        let bpe = CoreBPE::new(encoder, tokens, profile.pattern)
             .map_err(|err| Error::msg(format!("Error creating tiktoken BPE: {err}")))?;
 
         Ok(Self {
             bpe,
             special_token_ids: skip_ids,
             special_tokens: special_token_strings,
+            split_reference_pieces: profile.split_reference_pieces,
         })
     }
 
@@ -112,13 +154,18 @@ impl Encoder for TikTokenTokenizer {
         let mut token_ids = Vec::new();
         for segment in segments {
             let start = token_ids.len();
-            for_each_reference_piece(segment.text, |piece| {
+            let mut encode_piece = |piece: &str| {
                 if segment.allow_special {
                     token_ids.extend(self.bpe.encode_with_special_tokens(piece));
                 } else {
                     token_ids.extend(self.bpe.encode_ordinary(piece));
                 }
-            });
+            };
+            if self.split_reference_pieces {
+                for_each_reference_piece(segment.text, encode_piece);
+            } else {
+                encode_piece(segment.text);
+            }
             if !segment.allow_special {
                 crate::reject_control_ids_in_ordinary_segment(
                     &token_ids[start..],
@@ -283,8 +330,9 @@ pub(crate) fn parse_tiktoken_file(path: &str) -> Result<FxHashMap<Vec<u8>, u32>>
     Ok(encoder)
 }
 
-/// Detect the BPE pattern for a model by reading `model_type` from `config.json`.
-pub(crate) fn detect_bpe_pattern(directory: &Path) -> Result<&'static str> {
+/// Detect the reference-tokenizer profile for a model by reading `model_type` from
+/// `config.json`.
+pub(crate) fn detect_tiktoken_profile(directory: &Path) -> Result<TiktokenProfile> {
     let model_type: String = crate::file_json_field(&directory.join("config.json"), "model_type")
         .map_err(|err| {
         Error::msg(format!("Failed to read model_type from config.json: {err}"))
@@ -297,11 +345,13 @@ pub(crate) fn detect_bpe_pattern(directory: &Path) -> Result<&'static str> {
         // correct pattern to use.  No pure DeepSeek V3 model uses tiktoken.model files
         // (they use tokenizer.json instead) so this match is safe.
         "kimi" | "kimi_k2" | "kimi_k25" | "kimi_k3" | "kimi_k31" | "kimi_linear"
-        | "deepseek_v3" => Ok(KIMI_PATTERN),
+        | "deepseek_v3" => Ok(KIMI_PROFILE),
+        // Qwen4 checkpoints ship `tiktoken.model` and no `tokenizer.json` at the root.
+        "qwen4_moe" => Ok(QWEN4_PROFILE),
         _ => Err(Error::msg(format!(
             "Unsupported tiktoken model_type '{model_type}'. \
-             Currently supported: kimi, kimi_k2, kimi_k25, kimi_k3, kimi_k31, kimi_linear, deepseek_v3. \
-             To add a new model type, extend detect_bpe_pattern() in lib/tokenizers/src/tiktoken.rs \
+             Currently supported: kimi, kimi_k2, kimi_k25, kimi_k3, kimi_k31, kimi_linear, deepseek_v3, qwen4_moe. \
+             To add a new model type, extend detect_tiktoken_profile() in tokenizers/src/tiktoken.rs \
              with the appropriate BPE regex pattern. \
              Alternatively, provide a tokenizer.json (HuggingFace format) instead."
         ))),
@@ -320,15 +370,20 @@ pub(crate) struct AddedTokens {
 /// Load added tokens from `tokenizer_config.json` in the model directory.
 ///
 /// Reads the `added_tokens_decoder` field which maps string token IDs to token definitions.
-/// Falls back to generating `<|reserved_token_{id}|>` names for unmapped IDs.
-pub(crate) fn load_added_tokens(directory: &Path, num_base_tokens: usize) -> Result<AddedTokens> {
+/// Falls back to generating `<|reserved_token_{id}|>` names for unmapped IDs in the
+/// `num_reserved` slots above the base vocabulary.
+pub(crate) fn load_added_tokens(
+    directory: &Path,
+    num_base_tokens: usize,
+    num_reserved: u32,
+) -> Result<AddedTokens> {
     let config_path = directory.join("tokenizer_config.json");
     let mut tokens = FxHashMap::default();
     let mut skip_ids = HashSet::new();
 
     if !config_path.exists() {
         // No tokenizer_config.json — generate default reserved tokens
-        for i in 0..DEFAULT_NUM_RESERVED_SPECIAL_TOKENS {
+        for i in 0..num_reserved {
             let id = num_base_tokens as u32 + i;
             tokens.insert(format!("<|reserved_token_{id}|>"), id);
             skip_ids.insert(id);
@@ -376,7 +431,7 @@ pub(crate) fn load_added_tokens(directory: &Path, num_base_tokens: usize) -> Res
 
         // Fill in any gaps with reserved tokens for the expected range
         let used_ids: HashSet<u32> = tokens.values().copied().collect();
-        for i in 0..DEFAULT_NUM_RESERVED_SPECIAL_TOKENS {
+        for i in 0..num_reserved {
             let id = num_base_tokens as u32 + i;
             if !used_ids.contains(&id) {
                 tokens.insert(format!("<|reserved_token_{id}|>"), id);
@@ -385,7 +440,7 @@ pub(crate) fn load_added_tokens(directory: &Path, num_base_tokens: usize) -> Res
         }
     } else {
         // No added_tokens_decoder — generate default reserved tokens
-        for i in 0..DEFAULT_NUM_RESERVED_SPECIAL_TOKENS {
+        for i in 0..num_reserved {
             let id = num_base_tokens as u32 + i;
             tokens.insert(format!("<|reserved_token_{id}|>"), id);
             skip_ids.insert(id);
@@ -601,11 +656,12 @@ mod tests {
         create_test_config(dir.path(), "kimi");
         create_test_tokenizer_config(dir.path(), 21);
 
-        let mut expected_specials: Vec<String> = load_added_tokens(dir.path(), 21)
-            .unwrap()
-            .tokens
-            .into_keys()
-            .collect();
+        let mut expected_specials: Vec<String> =
+            load_added_tokens(dir.path(), 21, DEFAULT_NUM_RESERVED_SPECIAL_TOKENS)
+                .unwrap()
+                .tokens
+                .into_keys()
+                .collect();
         expected_specials.sort();
         let tokenizer = TikTokenTokenizer::from_file_auto(&file_path).unwrap();
         assert_eq!(tokenizer.special_tokens(), expected_specials);
@@ -633,7 +689,7 @@ mod tests {
     fn test_detect_bpe_pattern_unknown() {
         let dir = tempfile::tempdir().unwrap();
         create_test_config(dir.path(), "unknown_model");
-        let result = detect_bpe_pattern(dir.path());
+        let result = detect_tiktoken_profile(dir.path());
         assert!(result.is_err());
     }
 
@@ -642,7 +698,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         for model_type in ["kimi_k3", "kimi_k31"] {
             create_test_config(dir.path(), model_type);
-            assert_eq!(detect_bpe_pattern(dir.path()).unwrap(), KIMI_PATTERN);
+            assert_eq!(detect_tiktoken_profile(dir.path()).unwrap(), KIMI_PROFILE);
         }
     }
 
@@ -650,23 +706,147 @@ mod tests {
     fn test_detect_bpe_pattern_kimi_linear() {
         let dir = tempfile::tempdir().unwrap();
         create_test_config(dir.path(), "kimi_linear");
-        assert_eq!(detect_bpe_pattern(dir.path()).unwrap(), KIMI_PATTERN);
+        assert_eq!(detect_tiktoken_profile(dir.path()).unwrap(), KIMI_PROFILE);
     }
 
     #[test]
     fn test_load_special_tokens_no_config() {
         let dir = tempfile::tempdir().unwrap();
-        let tokens = load_added_tokens(dir.path(), 100).unwrap().tokens;
+        let tokens = load_added_tokens(dir.path(), 100, DEFAULT_NUM_RESERVED_SPECIAL_TOKENS)
+            .unwrap()
+            .tokens;
         assert_eq!(tokens.len(), 256);
         assert_eq!(tokens["<|reserved_token_100|>"], 100);
         assert_eq!(tokens["<|reserved_token_355|>"], 355);
+    }
+
+    /// `pat_str` copied from the Qwen4 checkpoint's `tokenization_qwen4.py`.
+    const QWEN4_PAT_STR_FROM_MODEL: &str = r"(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\r\n\p{L}\p{N}]?[\p{L}\p{M}]+|\p{N}| ?[^\s\p{L}\p{M}\p{N}]+[\r\n]*|\s*[\r\n]+|\s+(?!\S)|\s+";
+
+    #[test]
+    fn test_qwen4_profile_matches_reference_tokenizer() {
+        let dir = tempfile::tempdir().unwrap();
+        create_test_config(dir.path(), "qwen4_moe");
+        let profile = detect_tiktoken_profile(dir.path()).unwrap();
+        assert_eq!(profile, QWEN4_PROFILE);
+        assert_eq!(profile.pattern, QWEN4_PAT_STR_FROM_MODEL);
+        assert_eq!(profile.num_reserved_special_tokens, 276);
+        assert!(!profile.split_reference_pieces);
+
+        // The previous generation ships `tokenizer.json`; its model type has no tiktoken
+        // profile and must not pick up this one by accident.
+        create_test_config(dir.path(), "qwen4_exp");
+        assert!(detect_tiktoken_profile(dir.path()).is_err());
+    }
+
+    #[test]
+    fn test_qwen4_reserves_276_special_token_slots() {
+        let dir = tempfile::tempdir().unwrap();
+        // Named slots as in the checkpoint: a control token, and a format marker that is
+        // one unit but not skipped on decode.
+        let config = serde_json::json!({"added_tokens_decoder": {
+            "100": {"content": "<|endoftext|>", "special": true},
+            "101": {"content": "<|fim_prefix|>", "special": false},
+        }});
+        std::fs::write(
+            dir.path().join("tokenizer_config.json"),
+            serde_json::to_string(&config).unwrap(),
+        )
+        .unwrap();
+
+        let AddedTokens { tokens, skip_ids } =
+            load_added_tokens(dir.path(), 100, QWEN4_NUM_RESERVED_SPECIAL_TOKENS).unwrap();
+        assert_eq!(tokens.len(), 276);
+        assert_eq!(tokens["<|endoftext|>"], 100);
+        assert_eq!(tokens["<|fim_prefix|>"], 101);
+        assert_eq!(tokens["<|reserved_token_102|>"], 102);
+        // Last slot of the 276; the 256-slot default would stop at 355.
+        assert_eq!(tokens["<|reserved_token_375|>"], 375);
+        assert!(!tokens.contains_key("<|reserved_token_376|>"));
+        assert!(skip_ids.contains(&100) && skip_ids.contains(&375));
+        assert!(!skip_ids.contains(&101));
+    }
+
+    /// Byte tokens plus the merges `aa` and `aaa`, so that a cut inside a long run of `a`
+    /// changes the ids, and a control token whose text also tokenizes as ordinary bytes.
+    fn create_qwen4_tokenizer(dir: &Path) -> TikTokenTokenizer {
+        let engine = base64::engine::general_purpose::STANDARD;
+        let tokens: [&[u8]; 8] = [b"a", b" ", b"\n", b"<", b">", b"t", b"aa", b"aaa"];
+        let content: String = tokens
+            .iter()
+            .enumerate()
+            .map(|(rank, token)| format!("{} {rank}\n", engine.encode(token)))
+            .collect();
+        let file_path = dir.join("tiktoken.model");
+        std::fs::write(&file_path, content).unwrap();
+        create_test_config(dir, "qwen4_moe");
+        let config = serde_json::json!({"added_tokens_decoder": {
+            "8": {"content": "<|im_start|>", "special": true},
+            "9": {"content": "<t>", "special": true},
+        }});
+        std::fs::write(
+            dir.join("tokenizer_config.json"),
+            serde_json::to_string(&config).unwrap(),
+        )
+        .unwrap();
+        TikTokenTokenizer::from_file_auto(file_path.to_str().unwrap()).unwrap()
+    }
+
+    #[test]
+    fn test_qwen4_segments_keep_control_text_in_data_ordinary() {
+        let dir = tempfile::tempdir().unwrap();
+        let tokenizer = create_qwen4_tokenizer(dir.path());
+
+        // A protocol segment resolves the control token; the same text in a data segment
+        // is ordinary text and never reaches id 9.
+        let segments = [
+            EncodeSegment {
+                text: "<t>",
+                allow_special: true,
+            },
+            EncodeSegment {
+                text: "<t>",
+                allow_special: false,
+            },
+        ];
+        let ids = tokenizer.encode_segments(&segments).unwrap();
+        assert_eq!(ids.token_ids(), &[9, 3, 5, 4]);
+    }
+
+    #[test]
+    fn test_qwen4_long_segment_is_encoded_whole() {
+        let dir = tempfile::tempdir().unwrap();
+        let tokenizer = create_qwen4_tokenizer(dir.path());
+
+        // One run longer than the Kimi run limit. The Qwen4 reference tokenizer has no
+        // such limit: the run is one BPE piece and ends in the `aaa` merge.
+        let text = "a".repeat(MAX_RUN_CHARS + 1);
+        let segments = [EncodeSegment {
+            text: &text,
+            allow_special: false,
+        }];
+        let ids = tokenizer.encode_segments(&segments).unwrap();
+        let mut whole = vec![6; MAX_RUN_CHARS / 2 - 1];
+        whole.push(7);
+        assert_eq!(ids.token_ids(), whole.as_slice());
+
+        // The Kimi cut ends a piece after MAX_RUN_CHARS characters, which leaves a lone `a`.
+        let mut cut = Vec::new();
+        for_each_reference_piece(&text, |piece| {
+            cut.extend(tokenizer.bpe.encode_ordinary(piece))
+        });
+        let mut expected_cut = vec![6; MAX_RUN_CHARS / 2];
+        expected_cut.push(0);
+        assert_eq!(cut, expected_cut);
     }
 
     #[test]
     fn test_load_special_tokens_with_config() {
         let dir = tempfile::tempdir().unwrap();
         create_test_tokenizer_config(dir.path(), 100);
-        let tokens = load_added_tokens(dir.path(), 100).unwrap().tokens;
+        let tokens = load_added_tokens(dir.path(), 100, DEFAULT_NUM_RESERVED_SPECIAL_TOKENS)
+            .unwrap()
+            .tokens;
         assert_eq!(tokens["[BOS]"], 100);
         assert_eq!(tokens["[EOS]"], 101);
         // Should also have reserved tokens filling gaps

@@ -286,6 +286,20 @@ impl Formatter for PyJsonFormatter<'_> {
     }
 }
 
+/// Python's `json.dumps(value, ensure_ascii=False)`.
+pub(crate) fn json_dumps(value: &serde_json::Value) -> String {
+    use serde::Serialize;
+
+    // Serializing a JSON value into a `Vec<u8>` cannot fail, and the output is UTF-8.
+    let mut buffer = Vec::with_capacity(64);
+    let mut serializer =
+        serde_json::Serializer::with_formatter(&mut buffer, PyJsonFormatter::default());
+    value
+        .serialize(&mut serializer)
+        .expect("serializing a JSON value into a Vec is infallible");
+    String::from_utf8(buffer).expect("serde_json output is valid UTF-8")
+}
+
 /// Python's `str.isspace` for one character: Rust's `char::is_whitespace` plus
 /// U+001C..U+001F, which Python also counts as whitespace.
 pub(crate) fn is_python_space(c: char) -> bool {
