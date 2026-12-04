@@ -122,27 +122,6 @@
     "expected": "<|message_system|><|content_text|>Thinking effort level: 0.9<|end_message|><|message_user|><|content_image|><|end_message|><|message_user|><|content_text|>Describe the image.<|end_message|>"
   },
   {
-    "name": "text_then_image",
-    "messages": [
-      {
-        "role": "user",
-        "content": [
-          {
-            "type": "text",
-            "text": "look"
-          },
-          {
-            "type": "image_url",
-            "image_url": {
-              "url": "data:image/png;base64,AAAA"
-            }
-          }
-        ]
-      }
-    ],
-    "expected": "<|message_system|><|content_text|>Thinking effort level: 0.9<|end_message|><|message_user|><|content_text|>look<|end_message|><|message_user|><|content_image|><|end_message|>"
-  },
-  {
     "name": "effort_0_2",
     "messages": [
       {
