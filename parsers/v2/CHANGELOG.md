@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.10.15](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-parsers-v2-v0.10.14...dynamo-parsers-v2-v0.10.15) - 2026-12-04
+
+### Bug fixes
+
+- *(parsers-v2)* Reserve V4.1 raw-string closing prefixes (DIS-3428) ([#552](https://github.com/ai-dynamo/frontend-crates/pull/552))
+
 ## [0.10.14](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-parsers-v2-v0.10.13...dynamo-parsers-v2-v0.10.14) - 2026-12-02
 
 ### Bug fixes
