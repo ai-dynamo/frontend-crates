@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{has_unsupported_schema_ref_scope, literals_contradict_type, resolve_local_schema_ref};
+use super::literals_contradict_type;
+use super::scope::RefScope;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 
@@ -55,15 +56,16 @@ pub(crate) fn collect_allowed_types(
     literals: LiteralTypes<'_>,
     remaining: &mut usize,
 ) -> (HashSet<SchemaType>, bool) {
+    let scope = RefScope::new(root);
     let mut active_refs = HashSet::new();
     let mut context = TypeConstraintContext {
         inherited_nullable: false,
         literals,
-        refs_allowed: !has_unsupported_schema_ref_scope(root),
+        refs_allowed: !has_dynamic_ref_scope(root),
         has_type_constraints: false,
     };
     let allowed_types =
-        collect_type_constraints(root, schema, 0, remaining, &mut active_refs, &mut context)
+        collect_type_constraints(&scope, schema, 0, remaining, &mut active_refs, &mut context)
             .filter(|types| types.len() < ALL_SCHEMA_TYPES.len())
             .unwrap_or_default();
     (
@@ -87,7 +89,7 @@ pub(crate) enum LiteralTypes<'a> {
 }
 
 pub(crate) fn type_hint(
-    root: &Value,
+    scope: &RefScope<'_>,
     schema: &Value,
     expected: &str,
     literals: LiteralTypes<'_>,
@@ -96,11 +98,11 @@ pub(crate) fn type_hint(
     let mut context = TypeConstraintContext {
         inherited_nullable: false,
         literals,
-        refs_allowed: !has_unsupported_schema_ref_scope(root),
+        refs_allowed: !has_dynamic_ref_scope(scope.root()),
         has_type_constraints: false,
     };
     let types = collect_type_constraints(
-        root,
+        scope,
         schema,
         0,
         remaining,
@@ -126,11 +128,11 @@ struct TypeConstraintContext<'a> {
 
 // None is an absent type constraint, not an empty intersection.
 fn collect_type_constraints(
-    root: &Value,
+    scope: &RefScope<'_>,
     schema: &Value,
     depth: usize,
     remaining: &mut usize,
-    active_refs: &mut HashSet<String>,
+    active_refs: &mut HashSet<*const Value>,
     context: &mut TypeConstraintContext<'_>,
 ) -> Option<HashSet<SchemaType>> {
     *remaining = remaining.checked_sub(1)?;
@@ -144,7 +146,7 @@ fn collect_type_constraints(
     if !schema.is_object() {
         return None;
     }
-    let refs_allowed = context.refs_allowed && !has_unsupported_schema_ref_scope(schema);
+    let refs_allowed = context.refs_allowed && !has_dynamic_ref_scope(schema);
     let mut out = HashSet::new();
     if let Some(ty) = schema.get("type") {
         if let Some(name) = ty.as_str() {
@@ -208,29 +210,28 @@ fn collect_type_constraints(
     }
     if refs_allowed
         && let Some(reference) = schema.get("$ref").and_then(Value::as_str)
-        && active_refs.insert(reference.to_string())
+        && let Some(target) = scope.resolve(schema, reference)
+        && active_refs.insert(std::ptr::from_ref(target))
     {
-        if let Some(target) = resolve_local_schema_ref(reference, root)
-            && let Some(target_types) = {
-                let mut target_context = TypeConstraintContext {
-                    inherited_nullable: context.inherited_nullable || nullable,
-                    literals: context.literals,
-                    refs_allowed,
-                    has_type_constraints: false,
-                };
-                collect_type_constraints(
-                    root,
-                    target,
-                    depth + 1,
-                    remaining,
-                    active_refs,
-                    &mut target_context,
-                )
-            }
-        {
+        if let Some(target_types) = {
+            let mut target_context = TypeConstraintContext {
+                inherited_nullable: context.inherited_nullable || nullable,
+                literals: context.literals,
+                refs_allowed,
+                has_type_constraints: false,
+            };
+            collect_type_constraints(
+                scope,
+                target,
+                depth + 1,
+                remaining,
+                active_refs,
+                &mut target_context,
+            )
+        } {
             constraints.push(target_types);
         }
-        active_refs.remove(reference);
+        active_refs.remove(&std::ptr::from_ref(target));
     }
     for key in ["anyOf", "oneOf"] {
         if let Some(options) = schema.get(key).and_then(Value::as_array) {
@@ -245,7 +246,7 @@ fn collect_type_constraints(
                     has_type_constraints: false,
                 };
                 match collect_type_constraints(
-                    root,
+                    scope,
                     option,
                     depth + 1,
                     remaining,
@@ -273,7 +274,7 @@ fn collect_type_constraints(
                 has_type_constraints: false,
             };
             if let Some(types) = collect_type_constraints(
-                root,
+                scope,
                 branch,
                 depth + 1,
                 remaining,
@@ -295,7 +296,7 @@ fn collect_type_constraints(
     }
     if let Some(negated) = schema.get("not")
         && let Some(excluded) = exact_schema_types(
-            root,
+            scope,
             negated,
             depth + 1,
             remaining,
@@ -324,7 +325,7 @@ fn collect_type_constraints(
                     has_type_constraints: false,
                 };
                 collect_type_constraints(
-                    root,
+                    scope,
                     branch,
                     depth + 1,
                     remaining,
@@ -336,7 +337,7 @@ fn collect_type_constraints(
         let then_types = branch_types("then");
         let else_types = branch_types("else");
         let condition_types = exact_schema_types(
-            root,
+            scope,
             condition,
             depth + 1,
             remaining,
@@ -408,7 +409,7 @@ const TYPE_LEVEL_KEYWORDS: [&str; 17] = [
 
 /// Per-walk cache of resolved reference results, so a reference shared by many
 /// branches of a definition graph is expanded once.
-type ExactRefMemo = HashMap<String, Option<HashSet<SchemaType>>>;
+type ExactRefMemo = HashMap<*const Value, Option<HashSet<SchemaType>>>;
 
 /// The EXACT set of JSON types a schema accepts when that is decided by type
 /// alone, or `None` when it is not: a value-sensitive keyword (`const`, `enum`,
@@ -422,11 +423,11 @@ type ExactRefMemo = HashMap<String, Option<HashSet<SchemaType>>>;
 /// listed separately, so `type: number` yields both and `type: integer` only
 /// the latter.
 pub(crate) fn exact_schema_types(
-    root: &Value,
+    scope: &RefScope<'_>,
     schema: &Value,
     depth: usize,
     remaining: &mut usize,
-    active_refs: &mut HashSet<String>,
+    active_refs: &mut HashSet<*const Value>,
     memo: &mut ExactRefMemo,
     refs_allowed: bool,
 ) -> Option<HashSet<SchemaType>> {
@@ -449,7 +450,7 @@ pub(crate) fn exact_schema_types(
     {
         return None;
     }
-    let refs_allowed = refs_allowed && !has_unsupported_schema_ref_scope(schema);
+    let refs_allowed = refs_allowed && !has_dynamic_ref_scope(schema);
     let mut parts: Vec<HashSet<SchemaType>> = Vec::new();
     if let Some(ty) = object.get("type") {
         let names: Vec<&str> = match ty {
@@ -474,26 +475,26 @@ pub(crate) fn exact_schema_types(
         if !refs_allowed {
             return None;
         }
-        let resolved = match memo.get(reference) {
+        let target = scope.resolve(schema, reference)?;
+        let key = std::ptr::from_ref(target);
+        let resolved = match memo.get(&key) {
             Some(cached) => cached.clone(),
             None => {
                 // A reference already being expanded is a cycle: inexact.
-                if !active_refs.insert(reference.to_string()) {
+                if !active_refs.insert(key) {
                     return None;
                 }
-                let resolved = resolve_local_schema_ref(reference, root).and_then(|target| {
-                    exact_schema_types(
-                        root,
-                        target,
-                        depth + 1,
-                        remaining,
-                        active_refs,
-                        memo,
-                        refs_allowed,
-                    )
-                });
-                active_refs.remove(reference);
-                memo.insert(reference.to_string(), resolved.clone());
+                let resolved = exact_schema_types(
+                    scope,
+                    target,
+                    depth + 1,
+                    remaining,
+                    active_refs,
+                    memo,
+                    refs_allowed,
+                );
+                active_refs.remove(&key);
+                memo.insert(key, resolved.clone());
                 resolved
             }
         };
@@ -507,7 +508,7 @@ pub(crate) fn exact_schema_types(
         let mut sets = Vec::with_capacity(branches.len());
         for branch in branches {
             sets.push(exact_schema_types(
-                root,
+                scope,
                 branch,
                 depth + 1,
                 remaining,
@@ -540,7 +541,7 @@ pub(crate) fn exact_schema_types(
     }
     if let Some(negated) = object.get("not") {
         let excluded = exact_schema_types(
-            root,
+            scope,
             negated,
             depth + 1,
             remaining,
@@ -558,6 +559,14 @@ pub(crate) fn exact_schema_types(
         result.insert(SchemaType::Null);
     }
     Some(result)
+}
+
+// `$dynamicRef` and `$recursiveRef` select their targets at evaluation time,
+// so references beneath them are not resolved statically.
+fn has_dynamic_ref_scope(schema: &Value) -> bool {
+    ["$dynamicRef", "$recursiveRef"]
+        .iter()
+        .any(|keyword| schema.get(*keyword).and_then(Value::as_str).is_some())
 }
 
 fn complement_types(excluded: &HashSet<SchemaType>) -> HashSet<SchemaType> {

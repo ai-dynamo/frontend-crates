@@ -2,7 +2,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use serde_json::Value;
+use std::rc::Rc;
+pub(crate) mod scope;
 pub(crate) mod types;
+
+use scope::RefScope;
 
 // Bound graph traversal as well as recursion: shared references can expand
 // exponentially even when there are no cycles. Exhaustion preserves untyped output.
@@ -22,21 +26,28 @@ pub(crate) struct SchemaFacts<'a> {
     #[cfg(not(test))]
     remaining_work: usize,
     pub(crate) exhausted: bool,
-    // The schema the current top-level query started at, and whether it lies
-    // inside a nested `$id` resource of the root, found on first use.
-    entry: Option<&'a Value>,
-    entry_scope: Option<(&'a Value, bool)>,
+    // Shared by the walks one query starts, so the root's `$id` resources are
+    // found at most once per query.
+    scope: Rc<RefScope<'a>>,
 }
 
 impl<'a> SchemaFacts<'a> {
     pub(crate) fn new(root: &'a Value) -> Self {
+        Self::in_scope(Rc::new(RefScope::new(root)))
+    }
+
+    // Walks that share a scope find the root's `$id` resources once between them.
+    pub(crate) fn shared(scope: &Rc<RefScope<'a>>) -> Self {
+        Self::in_scope(Rc::clone(scope))
+    }
+
+    fn in_scope(scope: Rc<RefScope<'a>>) -> Self {
         Self {
-            root,
+            root: scope.root(),
             path: Vec::new(),
             remaining_work: MAX_SCHEMA_WORK,
             exhausted: false,
-            entry: None,
-            entry_scope: None,
+            scope,
         }
     }
 
@@ -75,44 +86,13 @@ impl<'a> SchemaFacts<'a> {
             {
                 return Some(schema);
             }
-            let Some(target) = self.resolve_scoped_ref(reference) else {
+            let Some(target) = self.scope.resolve(current, reference) else {
                 return Some(schema);
             };
             visited.push(reference);
             current = target;
         }
         Some(current)
-    }
-
-    // A nested `$id` rebases the references inside it, not its other keywords.
-    // When this walk started inside or passed through such a resource, leave its
-    // references unknown rather than resolving them against the root.
-    fn resolve_scoped_ref(&mut self, reference: &str) -> Option<&'a Value> {
-        let scoped = self
-            .path
-            .iter()
-            .any(|node| !std::ptr::eq(*node, self.root) && node.get("$id").is_some())
-            || self.entry_in_nested_resource();
-        if scoped {
-            return None;
-        }
-        resolve_local_schema_ref(reference, self.root)
-    }
-
-    // A walk that starts below the root, such as one for a nested XML child,
-    // cannot see the resources enclosing its entry schema on its path.
-    fn entry_in_nested_resource(&mut self) -> bool {
-        let Some(entry) = self.entry else {
-            return false;
-        };
-        match self.entry_scope {
-            Some((cached, nested)) if std::ptr::eq(cached, entry) => nested,
-            _ => {
-                let nested = within_nested_resource(self.root, entry);
-                self.entry_scope = Some((entry, nested));
-                nested
-            }
-        }
     }
 
     fn with_schema<T>(
@@ -124,9 +104,6 @@ impl<'a> SchemaFacts<'a> {
         if !self.spend_work() || self.path.len() >= MAX_SCHEMA_DEPTH {
             self.exhausted = true;
             return fallback;
-        }
-        if self.path.is_empty() {
-            self.entry = Some(schema);
         }
         let Some(schema) = self.resolve_ref(schema) else {
             return fallback;
@@ -185,7 +162,7 @@ impl<'a> SchemaFacts<'a> {
                 return false;
             }
             if let Some(reference) = schema.get("$ref").and_then(Value::as_str)
-                && let Some(target) = walker.resolve_scoped_ref(reference)
+                && let Some(target) = walker.scope.resolve(schema, reference)
                 && !walker.may_describe_structural_type(target, expected)
             {
                 return false;
@@ -274,7 +251,7 @@ impl<'a> SchemaFacts<'a> {
             }
 
             if let Some(reference) = schema.get("$ref").and_then(Value::as_str)
-                && let Some(target) = walker.resolve_scoped_ref(reference)
+                && let Some(target) = walker.scope.resolve(schema, reference)
             {
                 children.extend(walker.object_children(target, tag));
             }
@@ -311,13 +288,12 @@ impl<'a> SchemaFacts<'a> {
 
     pub(crate) fn permits_null(&mut self, schema: &'a Value) -> Option<bool> {
         let mut walker = NullSchemaWalker::new(
-            self.root,
+            &self.scope,
             schema,
             MAX_SCHEMA_DEPTH,
             self.remaining_work.min(MAX_NULL_SCHEMA_NODES),
         );
-        let nested = within_nested_resource(self.root, schema);
-        let result = walker.matches(schema, 0, 0, nested);
+        let result = walker.matches(schema, 0, 0);
         self.remaining_work = walker.remaining;
         if walker.exhausted {
             self.exhausted = true;
@@ -352,17 +328,29 @@ impl<'a> SchemaFacts<'a> {
             _ => None,
         };
         let mut unproven = None;
+        // Quoted text reads as a JSON string, which the walk below types as
+        // `string`; callers decide whether to decode it.
+        let mut json_typed = trimmed.starts_with('"')
+            && serde_json::from_str::<serde::de::IgnoredAny>(trimmed).is_ok();
         if let Some(value) = &value
             && let Some(kind) = json_kind(value)
             && self.typed(schema, kind)?
         {
+            json_typed = true;
             match self.fit(schema, Candidate::Json(value)) {
                 Fit::Fits => return Some(NativeText::Json(kind)),
                 Fit::Unproven => unproven = Some(NativeText::Json(kind)),
                 Fit::Rejects => {}
             }
         }
-        if self.typed(schema, "string")? && self.fit(schema, Candidate::Text(raw)) != Fit::Rejects {
+        // When the schema types no JSON reading of the text but types strings,
+        // the text stays a string even if a literal rejects it: `[]` under a
+        // string-only `enum` keeps its declared type rather than becoming an
+        // array. Quoted text is a JSON string reading, which a rejecting
+        // literal leaves to the caller.
+        if self.typed(schema, "string")?
+            && (!json_typed || self.fit(schema, Candidate::Text(raw)) != Fit::Rejects)
+        {
             return Some(NativeText::String);
         }
         unproven
@@ -371,7 +359,7 @@ impl<'a> SchemaFacts<'a> {
     // Each walk gets its own work budget, so typing one value costs no more
     // capacity than a single query. Exhaustion leaves the answer unknown.
     fn typed(&self, schema: &'a Value, kind: &str) -> Option<bool> {
-        let mut facts = SchemaFacts::new(self.root);
+        let mut facts = SchemaFacts::in_scope(Rc::clone(&self.scope));
         let typed = facts.has_type(Some(schema), kind);
         (!facts.exhausted).then_some(typed)
     }
@@ -379,7 +367,7 @@ impl<'a> SchemaFacts<'a> {
     // An unfinished walk proves nothing, so the candidate stays Unproven: an
     // admitted string then wins over a JSON value it could not decide.
     fn fit(&self, schema: &'a Value, candidate: Candidate<'_>) -> Fit {
-        let mut facts = SchemaFacts::new(self.root);
+        let mut facts = SchemaFacts::in_scope(Rc::clone(&self.scope));
         let fit = facts.value_fit(schema, candidate);
         if facts.exhausted { Fit::Unproven } else { fit }
     }
@@ -431,6 +419,12 @@ impl<'a> SchemaFacts<'a> {
                     Some(false) | None => fit = Fit::Unproven,
                 }
             }
+            if let Candidate::Json(Value::Number(number)) = candidate {
+                match number_bounds_fit(node, number) {
+                    Fit::Rejects => return Fit::Rejects,
+                    bounds => fit = fit.and(bounds),
+                }
+            }
             if UNEVALUATED_FOR_ANY_KIND
                 .iter()
                 .chain(candidate.unevaluated_keywords())
@@ -442,7 +436,7 @@ impl<'a> SchemaFacts<'a> {
                 fit = fit.and(
                     match reference
                         .as_str()
-                        .and_then(|reference| walker.resolve_scoped_ref(reference))
+                        .and_then(|reference| walker.scope.resolve(schema, reference))
                     {
                         Some(target) => walker.value_fit(target, candidate),
                         None => Fit::Unproven,
@@ -526,7 +520,7 @@ impl<'a> SchemaFacts<'a> {
         infer_literals: bool,
     ) -> Option<bool> {
         let result = types::type_hint(
-            self.root,
+            &self.scope,
             schema,
             expected,
             if infer_literals {
@@ -582,7 +576,8 @@ impl<'a> SchemaFacts<'a> {
             }
             if let Some(reference) = schema.get("$ref").and_then(Value::as_str) {
                 let reference_hint = walker
-                    .resolve_scoped_ref(reference)
+                    .scope
+                    .resolve(schema, reference)
                     .and_then(|target| walker.explicit_type_hint(target, expected));
                 hint = intersect_type_hints(hint, reference_hint);
             }
@@ -597,7 +592,7 @@ impl<'a> SchemaFacts<'a> {
                 items.push(item_schema);
             }
             if let Some(reference) = schema.get("$ref").and_then(Value::as_str)
-                && let Some(target) = walker.resolve_scoped_ref(reference)
+                && let Some(target) = walker.scope.resolve(schema, reference)
             {
                 items.extend(walker.array_items(target));
             }
@@ -654,7 +649,7 @@ impl<'a> SchemaFacts<'a> {
             let mut hint = schema.get("items").map(|items| walker.permits_null(items));
 
             if let Some(reference) = schema.get("$ref").and_then(Value::as_str)
-                && let Some(target) = walker.resolve_scoped_ref(reference)
+                && let Some(target) = walker.scope.resolve(schema, reference)
             {
                 hint = intersect_item_null(hint, walker.array_item_null_hint(target));
             }
@@ -710,7 +705,7 @@ impl<'a> SchemaFacts<'a> {
                 .and_then(|items| walker.explicit_type_hint(items, expected));
 
             if let Some(reference) = schema.get("$ref").and_then(Value::as_str)
-                && let Some(target) = walker.resolve_scoped_ref(reference)
+                && let Some(target) = walker.scope.resolve(schema, reference)
             {
                 hint = intersect_type_hints(hint, walker.array_item_type_hint(target, expected));
             }
@@ -897,13 +892,7 @@ impl Candidate<'_> {
                 "contentMediaType",
                 "contentSchema",
             ],
-            Self::Json(Value::Number(_)) => &[
-                "minimum",
-                "maximum",
-                "exclusiveMinimum",
-                "exclusiveMaximum",
-                "multipleOf",
-            ],
+            Self::Json(Value::Number(_) | Value::Bool(_) | Value::Null) => &[],
             Self::Json(Value::Object(_)) => &[
                 "properties",
                 "required",
@@ -929,9 +918,121 @@ impl Candidate<'_> {
                 "uniqueItems",
                 "unevaluatedItems",
             ],
-            Self::Json(Value::Bool(_) | Value::Null) => &[],
         }
     }
+}
+
+// Whether a number satisfies the numeric bounds beside it. Draft 4 writes an
+// exclusive bound as a boolean beside `minimum` or `maximum`; later drafts write
+// the bound itself. A comparison that cannot be made exactly decides nothing.
+fn number_bounds_fit(node: &serde_json::Map<String, Value>, number: &serde_json::Number) -> Fit {
+    use std::cmp::Ordering::{Equal, Greater, Less};
+    let exclusive = |keyword| node.get(keyword) == Some(&Value::Bool(true));
+    let mut fit = Fit::Fits;
+    for (keyword, admitted) in [
+        (
+            "minimum",
+            if exclusive("exclusiveMinimum") {
+                &[Greater][..]
+            } else {
+                &[Greater, Equal][..]
+            },
+        ),
+        (
+            "maximum",
+            if exclusive("exclusiveMaximum") {
+                &[Less][..]
+            } else {
+                &[Less, Equal][..]
+            },
+        ),
+        ("exclusiveMinimum", &[Greater][..]),
+        ("exclusiveMaximum", &[Less][..]),
+    ] {
+        let Some(bound) = node.get(keyword) else {
+            continue;
+        };
+        if bound.is_boolean() && keyword.starts_with("exclusive") {
+            continue;
+        }
+        match bound
+            .as_number()
+            .and_then(|bound| compare_numbers(number, bound))
+        {
+            Some(order) if admitted.contains(&order) => {}
+            Some(_) => return Fit::Rejects,
+            None => fit = Fit::Unproven,
+        }
+    }
+    if let Some(divisor) = node.get("multipleOf") {
+        match divisor
+            .as_number()
+            .and_then(|divisor| multiple_of(number, divisor))
+        {
+            Some(true) => {}
+            Some(false) => return Fit::Rejects,
+            None => fit = Fit::Unproven,
+        }
+    }
+    fit
+}
+
+// Orders two JSON numbers exactly: integers as integers, floats as f64, and an
+// integer against a float without rounding the integer. None when either is
+// beyond what can be compared exactly.
+fn compare_numbers(
+    left: &serde_json::Number,
+    right: &serde_json::Number,
+) -> Option<std::cmp::Ordering> {
+    match (left.is_f64(), right.is_f64()) {
+        (true, true) => exact_float(left)?.partial_cmp(&exact_float(right)?),
+        (false, false) => Some(exact_integer(left)?.cmp(&exact_integer(right)?)),
+        (false, true) => compare_integer_float(exact_integer(left)?, exact_float(right)?),
+        (true, false) => compare_integer_float(exact_integer(right)?, exact_float(left)?)
+            .map(std::cmp::Ordering::reverse),
+    }
+}
+
+// The f64 a JSON float denotes, when its text is exactly that f64. With
+// arbitrary precision, digits beyond f64 make the value inexact, so a bound
+// checked on the rounded value would prove a fit the emitted digits break.
+fn exact_float(number: &serde_json::Number) -> Option<f64> {
+    let float = number.as_f64()?;
+    (serde_json::Number::from_f64(float)?.to_string() == number.to_string()).then_some(float)
+}
+
+fn compare_integer_float(integer: i128, float: f64) -> Option<std::cmp::Ordering> {
+    use std::cmp::Ordering::{Equal, Greater, Less};
+    if !float.is_finite() {
+        return None;
+    }
+    // Floats at or beyond ±2^127 lie outside i128.
+    if float >= i128::MAX as f64 {
+        return Some(Less);
+    }
+    if float < i128::MIN as f64 {
+        return Some(Greater);
+    }
+    let whole = float.trunc();
+    Some(match integer.cmp(&(whole as i128)) {
+        Equal if float > whole => Less,
+        Equal if float < whole => Greater,
+        order => order,
+    })
+}
+
+// Decided only for integral values and divisors, where division is exact.
+fn multiple_of(value: &serde_json::Number, divisor: &serde_json::Number) -> Option<bool> {
+    let integral = |number: &serde_json::Number| {
+        if number.is_f64() {
+            let float = exact_float(number)?;
+            (float.fract() == 0.0 && float.abs() < i128::MAX as f64).then_some(float as i128)
+        } else {
+            exact_integer(number)
+        }
+    };
+    let divisor = integral(divisor).filter(|divisor| *divisor > 0)?;
+    Some(integral(value)? % divisor == 0)
 }
 
 // Keywords `value_fit` does not evaluate that can reject a value of any kind.
@@ -1030,76 +1131,16 @@ fn integer_spelling(number: &serde_json::Number) -> bool {
     !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit())
 }
 
-// Whether `target` lies inside a nested `$id` resource of `root`, searching
-// schema positions only. An unfinished search counts as nested, which leaves
-// references unknown rather than resolving them against the wrong resource.
-// A schema a caller composed from copies, such as the union of several
-// variant declarations, is not found by identity: it counts as nested when the
-// root has any nested resource.
-fn within_nested_resource(root: &Value, target: &Value) -> bool {
-    fn search(
-        root: &Value,
-        schema: &Value,
-        target: &Value,
-        nested: bool,
-        budget: &mut usize,
-        any_nested: &mut bool,
-    ) -> Option<bool> {
-        if std::ptr::eq(schema, target) {
-            return Some(nested);
-        }
-        let node = schema.as_object()?;
-        if *budget == 0 {
-            return Some(true);
-        }
-        *budget -= 1;
-        let resource =
-            !std::ptr::eq(schema, root) && node.get("$id").and_then(Value::as_str).is_some();
-        *any_nested |= resource;
-        let nested = nested || resource;
-        let mut visit = |child: &Value| search(root, child, target, nested, budget, any_nested);
-        node.iter()
-            .find_map(|(keyword, value)| match (keyword.as_str(), value) {
-                (
-                    "properties" | "patternProperties" | "$defs" | "definitions"
-                    | "dependentSchemas",
-                    Value::Object(children),
-                ) => children.values().find_map(&mut visit),
-                ("allOf" | "anyOf" | "oneOf" | "prefixItems" | "items", Value::Array(children)) => {
-                    children.iter().find_map(&mut visit)
-                }
-                (
-                    "items"
-                    | "additionalItems"
-                    | "additionalProperties"
-                    | "not"
-                    | "if"
-                    | "then"
-                    | "else"
-                    | "contains"
-                    | "propertyNames"
-                    | "unevaluatedItems"
-                    | "unevaluatedProperties",
-                    child,
-                ) => visit(child),
-                _ => None,
-            })
-    }
-    let (mut budget, mut any_nested) = (MAX_SCOPE_SEARCH_NODES, false);
-    search(root, root, target, false, &mut budget, &mut any_nested).unwrap_or(any_nested)
-}
-
-const MAX_SCOPE_SEARCH_NODES: usize = 4096;
-
 const MAX_NULL_SCHEMA_REF_DEPTH: usize = 16;
 const MAX_NULL_SCHEMA_NODES: usize = 4096;
 
 // Only a proven match may turn the model's text into JSON null. Unknown references
 // must remain unknown through negation and oneOf, rather than counting as false.
 pub(crate) fn schema_permits_null(schema: &Value, root: &Value) -> bool {
+    let scope = RefScope::new(root);
     let mut walker =
-        NullSchemaWalker::new(root, schema, MAX_NULL_SCHEMA_NODES, MAX_NULL_SCHEMA_NODES);
-    walker.matches(schema, 0, 0, false) == Some(true)
+        NullSchemaWalker::new(&scope, schema, MAX_NULL_SCHEMA_NODES, MAX_NULL_SCHEMA_NODES);
+    walker.matches(schema, 0, 0) == Some(true)
 }
 
 fn intersect_item_null(
@@ -1120,64 +1161,20 @@ fn intersect_null_matches(left: Option<bool>, right: Option<bool>) -> Option<boo
     }
 }
 
-pub(crate) fn has_unsupported_schema_ref_scope(schema: &Value) -> bool {
-    ["$id", "$dynamicRef", "$recursiveRef"]
-        .iter()
-        .any(|keyword| schema.get(*keyword).and_then(Value::as_str).is_some())
-}
-
-pub(crate) fn resolve_local_schema_ref<'a>(reference: &str, root: &'a Value) -> Option<&'a Value> {
-    // URI percent-decoding precedes JSON Pointer's ~0/~1 decoding.
-    let pointer = reference.strip_prefix('#')?;
-    let decoded;
-    let pointer = if pointer.contains('%') {
-        let mut bytes = pointer.bytes();
-        let mut result = Vec::with_capacity(pointer.len());
-        while let Some(byte) = bytes.next() {
-            result.push(if byte == b'%' {
-                let high = char::from(bytes.next()?).to_digit(16)?;
-                let low = char::from(bytes.next()?).to_digit(16)?;
-                ((high << 4) | low) as u8
-            } else {
-                byte
-            });
-        }
-        decoded = String::from_utf8(result).ok()?;
-        decoded.as_str()
-    } else {
-        pointer
-    };
-    let mut bytes = pointer.bytes();
-    while let Some(byte) = bytes.next() {
-        if byte == b'~' && !matches!(bytes.next(), Some(b'0' | b'1')) {
-            return None;
-        }
-    }
-    // A nested $id changes the reference scope. Do not jump through it while
-    // resolving a fragment against the original tool-parameter document.
-    for (end, _) in pointer.char_indices().filter(|(_, ch)| *ch == '/').skip(1) {
-        if has_unsupported_schema_ref_scope(root.pointer(&pointer[..end])?) {
-            return None;
-        }
-    }
-    let target = root.pointer(pointer)?;
-    matches!(target, Value::Bool(_) | Value::Object(_)).then_some(target)
-}
-
 // Evaluate only the constraints relevant to null. Ref targets and sibling
 // keywords intersect; the remaining coercion rules do not change.
-struct NullSchemaWalker<'a> {
-    root: &'a Value,
+struct NullSchemaWalker<'s, 'a> {
+    scope: &'s RefScope<'a>,
     active_refs: Vec<&'a Value>,
     max_depth: usize,
     remaining: usize,
     exhausted: bool,
 }
 
-impl<'a> NullSchemaWalker<'a> {
-    fn new(root: &'a Value, schema: &'a Value, max_depth: usize, remaining: usize) -> Self {
+impl<'s, 'a> NullSchemaWalker<'s, 'a> {
+    fn new(scope: &'s RefScope<'a>, schema: &'a Value, max_depth: usize, remaining: usize) -> Self {
         Self {
-            root,
+            scope,
             active_refs: vec![schema],
             max_depth,
             remaining,
@@ -1185,14 +1182,7 @@ impl<'a> NullSchemaWalker<'a> {
         }
     }
 
-    // `scoped` marks a node inside a nested `$id` resource in this walk.
-    fn matches(
-        &mut self,
-        schema: &'a Value,
-        ref_depth: usize,
-        depth: usize,
-        scoped: bool,
-    ) -> Option<bool> {
+    fn matches(&mut self, schema: &'a Value, ref_depth: usize, depth: usize) -> Option<bool> {
         let Some(work) = self.remaining.checked_sub(1) else {
             self.exhausted = true;
             return None;
@@ -1211,15 +1201,11 @@ impl<'a> NullSchemaWalker<'a> {
         {
             return None;
         }
-        // A nested `$id` rebases the references inside it, not its other keywords:
-        // only a reference within the resource stays unknown.
-        let scoped = scoped || (schema.get("$id").is_some() && !std::ptr::eq(schema, self.root));
         let mut permits = Some(true);
         if let Some(reference) = schema.get("$ref") {
             let target = reference
                 .as_str()
-                .filter(|_| !scoped)
-                .and_then(|reference| resolve_local_schema_ref(reference, self.root));
+                .and_then(|reference| self.scope.resolve(schema, reference));
             permits = if let Some(target) = target
                 && ref_depth < MAX_NULL_SCHEMA_REF_DEPTH
                 && !self
@@ -1228,7 +1214,7 @@ impl<'a> NullSchemaWalker<'a> {
                     .any(|active| std::ptr::eq(*active, target))
             {
                 self.active_refs.push(target);
-                let result = self.matches(target, ref_depth + 1, depth + 1, false);
+                let result = self.matches(target, ref_depth + 1, depth + 1);
                 self.active_refs.pop();
                 result
             } else {
@@ -1261,7 +1247,7 @@ impl<'a> NullSchemaWalker<'a> {
                 let mut matches = 0;
                 let mut unknown = 0;
                 for branch in branches {
-                    match self.matches(branch, ref_depth, depth + 1, scoped) {
+                    match self.matches(branch, ref_depth, depth + 1) {
                         Some(true) => matches += 1,
                         Some(false) => {}
                         None => unknown += 1,
@@ -1283,14 +1269,14 @@ impl<'a> NullSchemaWalker<'a> {
             }
         }
         if let Some(not) = schema.get("not") {
-            let not_match = self.matches(not, ref_depth, depth + 1, scoped);
+            let not_match = self.matches(not, ref_depth, depth + 1);
             permits = intersect_null_matches(permits, not_match.map(|matches| !matches));
         }
         if let Some(condition) = schema.get("if") {
-            let condition = self.matches(condition, ref_depth, depth + 1, scoped);
+            let condition = self.matches(condition, ref_depth, depth + 1);
             let mut branch = |key| {
                 schema.get(key).map_or(Some(true), |branch| {
-                    self.matches(branch, ref_depth, depth + 1, scoped)
+                    self.matches(branch, ref_depth, depth + 1)
                 })
             };
             let outcome = match condition {
@@ -1326,8 +1312,9 @@ pub(crate) fn schema_type_match(
     if depth > 16 {
         return None;
     }
+    let scope = RefScope::new(root);
     let hint = types::type_hint(
-        root,
+        &scope,
         schema,
         expected,
         if expected == "string" {
@@ -1341,7 +1328,7 @@ pub(crate) fn schema_type_match(
         && super::coerce_integral_number(raw.trim()).is_some()
     {
         return types::type_hint(
-            root,
+            &scope,
             schema,
             "integer",
             types::LiteralTypes::ScalarHints,
@@ -1544,14 +1531,63 @@ mod native_text_tests {
                 r#"{"n":9007199254740993}"#,
                 string,
             ),
-            // A keyword the walk does not evaluate leaves JSON unproven, so an
-            // admitted string wins; without one, the typed JSON value still does.
+            // Numeric bounds decide exactly: a number inside them fits, one
+            // outside leaves only an admitted string.
+            (
+                json!({"anyOf": [{"type": "string"}, {"type": "integer", "minimum": 0}]}),
+                "42",
+                integer,
+            ),
+            (
+                json!({"anyOf": [{"type": "string"}, {"type": "integer", "minimum": 0}]}),
+                "-5",
+                string,
+            ),
             (
                 json!({"type": ["string", "integer"], "minimum": 100}),
                 "42",
                 string,
             ),
-            (json!({"type": "integer", "minimum": 100}), "42", integer),
+            (json!({"type": "integer", "minimum": 100}), "42", None),
+            (
+                json!({"type": ["string", "integer"], "minimum": 42, "exclusiveMinimum": true}),
+                "42",
+                string,
+            ),
+            (
+                json!({"type": ["string", "integer"], "exclusiveMaximum": 42.5}),
+                "42",
+                integer,
+            ),
+            (
+                json!({"type": ["string", "integer"], "minimum": 0.5}),
+                "0",
+                string,
+            ),
+            (
+                json!({"type": ["string", "integer"], "multipleOf": 5}),
+                "42",
+                string,
+            ),
+            (
+                json!({"type": ["string", "integer"], "multipleOf": 7}),
+                "42",
+                integer,
+            ),
+            // An integer is not rounded to the float bound it is compared with.
+            (
+                json!({"type": ["string", "integer"], "maximum": 9007199254740992.0}),
+                "9007199254740993",
+                string,
+            ),
+            // A divisor that is not integral cannot be checked exactly.
+            (
+                json!({"type": ["string", "number"], "multipleOf": 0.1}),
+                "42",
+                string,
+            ),
+            // A keyword the walk does not evaluate leaves JSON unproven, so an
+            // admitted string wins.
             (
                 json!({"anyOf": [{"type": "string"}, {"type": "object", "properties": {"x": {"type": "integer"}}}]}),
                 r#"{"x":1}"#,
@@ -1590,10 +1626,10 @@ mod native_text_tests {
         assert_eq!(typed(parameter, "42"), Some(NativeText::String));
     }
 
-    // A walk for a nested child starts below the root, so it must still treat
-    // the child's enclosing `$id` resource as rebasing its references.
+    // A walk for a nested child starts below the root, so its references must
+    // still resolve against the child's enclosing `$id` resource.
     #[test]
-    fn walks_entered_inside_a_nested_resource_leave_its_references_unknown() {
+    fn walks_entered_inside_a_nested_resource_resolve_against_it() {
         let schema = json!({
             "type": "object",
             "$defs": {"T": {"type": "integer"}, "N": {"type": ["integer", "null"]}},
@@ -1612,9 +1648,14 @@ mod native_text_tests {
         });
         let payload = &schema["properties"]["payload"]["properties"];
         let facts = SchemaFacts::new(&schema);
+        // The payload's own boolean T, not the root's integer T.
         assert_eq!(
             facts.native_text_type(&payload["value"], "42"),
             Some(NativeText::String)
+        );
+        assert_eq!(
+            facts.native_text_type(&payload["value"], "true"),
+            Some(NativeText::Json("boolean"))
         );
         assert_eq!(
             facts.native_text_type(&schema["properties"]["plain"], "42"),
@@ -1625,12 +1666,10 @@ mod native_text_tests {
             None
         );
         // A schema composed from copies cannot be located in the root, so any
-        // nested resource there leaves its references unknown.
+        // nested resource there leaves its references unknown and neither
+        // reading is proven; the caller's conversions keep the text.
         let composed = json!({"allOf": [payload["value"].clone()]});
-        assert_eq!(
-            facts.native_text_type(&composed, "42"),
-            Some(NativeText::String)
-        );
+        assert_eq!(facts.native_text_type(&composed, "42"), None);
         let plain_root = json!({"$defs": {"T": {"type": "integer"}}});
         assert_eq!(
             SchemaFacts::new(&plain_root).native_text_type(&composed, "42"),
@@ -1672,6 +1711,34 @@ mod native_text_tests {
 
     // Arbitrary precision keeps numbers beyond f64 that only their spelling
     // identifies; only integer spellings can be compared that way.
+    // Arbitrary precision keeps the model's digits, so a float bound is checked
+    // only when those digits are exactly the f64 compared.
+    #[cfg(feature = "arbitrary-precision")]
+    #[test]
+    fn float_bounds_need_exact_digits() {
+        let string = Some(NativeText::String);
+        for (parameter, raw) in [
+            (
+                json!({"type": ["string", "number"], "maximum": 1}),
+                "1.00000000000000000001",
+            ),
+            (
+                json!({"type": ["string", "number"], "maximum": 9007199254740992_u64}),
+                "9007199254740992.5",
+            ),
+            (
+                json!({"type": ["string", "number"], "multipleOf": 7}),
+                "42.00000000000000001",
+            ),
+        ] {
+            assert_eq!(typed(parameter.clone(), raw), string, "{parameter} {raw}");
+        }
+        assert_eq!(
+            typed(json!({"type": ["string", "number"], "maximum": 2}), "1.5"),
+            Some(NativeText::Json("number"))
+        );
+    }
+
     #[cfg(feature = "arbitrary-precision")]
     #[test]
     fn numbers_beyond_f64_compare_only_as_integers() {
