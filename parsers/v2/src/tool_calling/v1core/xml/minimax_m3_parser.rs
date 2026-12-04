@@ -1,14 +1,14 @@
 // SPDX-FileCopyrightText: Copyright (c) 2025-2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-use std::{borrow::Cow, collections::HashMap, rc::Rc};
+use std::{collections::HashMap, ops::Deref, rc::Rc};
 
 use serde_json::Value;
 
 use super::super::ToolDefinition;
 use super::super::config::MiniMaxM3ParserConfig;
 use crate::tool_calling::arguments::schema::literals_contradict_type;
-use crate::tool_calling::arguments::schema::scope::RefScope;
+use crate::tool_calling::arguments::schema::scope::{Composed, RefScope};
 use crate::tool_calling::arguments::{
     MAX_SCHEMA_DEPTH, NativeText, ParsedObject, ParsedValue, SchemaFacts, coerce_integral_number,
     normalize_decimal_spelling, parsed_json_literal, raw_number_literal,
@@ -86,17 +86,17 @@ pub(crate) fn append_required_nulls(
     else {
         return Ok(arguments);
     };
+    let scope = Rc::new(RefScope::new(root));
     let mut missing = Vec::new();
     for key in required.iter().filter_map(Value::as_str) {
         if present.contains_key(key) || missing.contains(&key) {
             continue;
         }
-        let Some(schema) = parameter_schema(root, key) else {
+        let Some(schema) = parameter_schema_in(&scope, key) else {
             continue;
         };
-        let schema: &Value = &schema;
-        let mut walker = SchemaFacts::new(root);
-        if walker.permits_null(schema) == Some(true) && !walker.exhausted {
+        let mut walker = SchemaFacts::shared(&scope);
+        if walker.permits_null(&schema) == Some(true) && !walker.exhausted {
             missing.push(key);
         }
     }
@@ -202,26 +202,45 @@ fn parse_parameters(
     Ok(parameters)
 }
 
-fn parameter_schema<'a>(root: &'a Value, name: &str) -> Option<Cow<'a, Value>> {
-    parameter_schema_in(&Rc::new(RefScope::new(root)), name)
+// A parameter's schema: one declaration borrowed from the tool schema, or
+// several composed into one.
+enum ParameterSchema<'s, 'a> {
+    Borrowed(&'a Value),
+    Composed(Composed<'s, 'a>),
 }
 
-fn parameter_schema_in<'a>(scope: &Rc<RefScope<'a>>, name: &str) -> Option<Cow<'a, Value>> {
+impl Deref for ParameterSchema<'_, '_> {
+    type Target = Value;
+
+    fn deref(&self) -> &Value {
+        match self {
+            Self::Borrowed(schema) => schema,
+            Self::Composed(schema) => schema,
+        }
+    }
+}
+
+fn parameter_schema_in<'s, 'a>(
+    scope: &'s Rc<RefScope<'a>>,
+    name: &str,
+) -> Option<ParameterSchema<'s, 'a>> {
     let root = scope.root();
     let (required, alternatives) = SchemaFacts::shared(scope).parameter_schemas(name);
     if required.len() > 1 {
-        return Some(Cow::Owned(serde_json::json!({"allOf": required})));
+        return Some(ParameterSchema::Composed(scope.compose("allOf", &required)));
     }
     match (required.first(), alternatives.as_slice()) {
-        (Some(schema), _) => Some(Cow::Borrowed(*schema)),
+        (Some(schema), _) => Some(ParameterSchema::Borrowed(schema)),
         (None, []) => root
             .get("properties")
             .filter(|value| value.is_object())
             .unwrap_or(root)
             .get(name)
-            .map(Cow::Borrowed),
-        (None, [schema]) => Some(Cow::Borrowed(*schema)),
-        (None, _) => Some(Cow::Owned(serde_json::json!({"anyOf": alternatives}))),
+            .map(ParameterSchema::Borrowed),
+        (None, [schema]) => Some(ParameterSchema::Borrowed(schema)),
+        (None, _) => Some(ParameterSchema::Composed(
+            scope.compose("anyOf", &alternatives),
+        )),
     }
 }
 
@@ -327,7 +346,7 @@ fn path_kind(scope: &Rc<RefScope<'_>>, path: &[String]) -> M3ParameterKind {
     }
     // Nested tags only decide ownership: a tag owns its text exactly when the
     // nested parser treats it as a literal string, i.e. some child schema is one.
-    let mut schemas = vec![schema.as_ref()];
+    let mut schemas = vec![&*schema];
     for tag in &path[1..] {
         schemas = child_schemas(scope, &schemas, tag);
         if schemas.is_empty() {
@@ -884,7 +903,7 @@ fn convert_scalar_value_with_schemas<'a>(
     match schemas {
         [] => convert_scalar_value_in(raw, None, scope),
         [schema] => convert_scalar_value_in(raw, Some(schema), scope),
-        _ => convert_scalar_value_in(raw, Some(&serde_json::json!({"allOf": schemas})), scope),
+        _ => convert_scalar_value_in(raw, Some(&scope.compose("allOf", schemas)), scope),
     }
 }
 

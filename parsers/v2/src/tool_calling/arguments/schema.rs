@@ -216,7 +216,9 @@ impl<'a> SchemaFacts<'a> {
                 } else {
                     &mut *required
                 };
-                if !declared.contains(&child) {
+                // Identity, not equality: equal `$ref` text in two resources
+                // names two schemas.
+                if !declared.iter().any(|seen| std::ptr::eq(*seen, child)) {
                     declared.push(child);
                 }
             }

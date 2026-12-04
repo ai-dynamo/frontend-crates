@@ -2,8 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use serde_json::Value;
-use std::cell::OnceCell;
+use std::cell::{OnceCell, RefCell};
 use std::collections::HashMap;
+use std::ops::Deref;
 
 // How `$ref` resolves inside one tool-parameter schema. A fragment reference
 // resolves against the nearest enclosing schema that declares an `$id`, or the
@@ -16,6 +17,9 @@ use std::collections::HashMap;
 pub(crate) struct RefScope<'a> {
     root: &'a Value,
     resources: OnceCell<Resources>,
+    // The resource of each node inside a live `Composed` schema, which has no
+    // position in the root. Entries leave when their `Composed` is dropped.
+    copies: RefCell<HashMap<*const Value, usize>>,
 }
 
 #[derive(Debug)]
@@ -34,6 +38,7 @@ impl<'a> RefScope<'a> {
         Self {
             root,
             resources: OnceCell::new(),
+            copies: RefCell::default(),
         }
     }
 
@@ -42,8 +47,8 @@ impl<'a> RefScope<'a> {
     }
 
     // The schema `reference`, written on the schema `from`, points to; None
-    // when it cannot be resolved locally. A schema a caller composed from
-    // copies has no position in the root, so its fragment references resolve
+    // when it cannot be resolved locally. `from` is a node of the root or of a
+    // live `Composed` schema; any other copy resolves its fragment references
     // only when the root embeds no other resource.
     pub(crate) fn resolve(&self, from: &Value, reference: &str) -> Option<&'a Value> {
         let (uri, fragment) = reference.split_once('#').unwrap_or((reference, ""));
@@ -51,11 +56,49 @@ impl<'a> RefScope<'a> {
         let resource = if !uri.is_empty() {
             *resources.ids.get(uri)?
         } else if resources.pointers.len() > 1 {
-            *resources.enclosing.get(&std::ptr::from_ref(from))?
+            self.resource_of(resources, from)?
         } else {
             0
         };
         resolve_pointer(self.root.pointer(&resources.pointers[resource])?, fragment)
+    }
+
+    // `{keyword: [copies of schemas]}`, whose nodes resolve references against
+    // the resources of the nodes they were copied from while it lives.
+    pub(crate) fn compose(&self, keyword: &str, schemas: &[&Value]) -> Composed<'_, 'a> {
+        let value = Box::new(serde_json::json!({ keyword: schemas }));
+        let resources = self.resources();
+        let mut nodes = Vec::new();
+        if resources.pointers.len() > 1
+            && let Some(copies) = value.get(keyword).and_then(Value::as_array)
+        {
+            for (copy, original) in copies.iter().zip(schemas) {
+                // A copy has the original's structure, so both walks visit
+                // corresponding nodes in the same order.
+                let mut originals = Vec::new();
+                visit_schemas(original, |node, _| originals.push(node));
+                visit_schemas(copy, |node, _| nodes.push(std::ptr::from_ref(node)));
+                let start = nodes.len() - originals.len();
+                for (node, original) in nodes[start..].iter().zip(originals) {
+                    if let Some(resource) = self.resource_of(resources, original) {
+                        self.copies.borrow_mut().insert(*node, resource);
+                    }
+                }
+            }
+        }
+        Composed {
+            scope: self,
+            value,
+            nodes,
+        }
+    }
+
+    fn resource_of(&self, resources: &Resources, node: &Value) -> Option<usize> {
+        let node = std::ptr::from_ref(node);
+        match resources.enclosing.get(&node) {
+            Some(resource) => Some(*resource),
+            None => self.copies.borrow().get(&node).copied(),
+        }
     }
 
     fn resources(&self) -> &Resources {
@@ -84,6 +127,31 @@ impl<'a> RefScope<'a> {
                 enclosing,
             }
         })
+    }
+}
+
+// A schema `RefScope::compose` built. Its nodes resolve references through the
+// scope until it is dropped.
+pub(crate) struct Composed<'s, 'a> {
+    scope: &'s RefScope<'a>,
+    value: Box<Value>,
+    nodes: Vec<*const Value>,
+}
+
+impl Deref for Composed<'_, '_> {
+    type Target = Value;
+
+    fn deref(&self) -> &Value {
+        &self.value
+    }
+}
+
+impl Drop for Composed<'_, '_> {
+    fn drop(&mut self) {
+        let mut copies = self.scope.copies.borrow_mut();
+        for node in &self.nodes {
+            copies.remove(node);
+        }
     }
 }
 
@@ -272,6 +340,25 @@ mod tests {
         assert_eq!(resolve(&inner.clone()), None);
         // A pointer from the root does not pass into the embedded resource.
         assert_eq!(scope.resolve(&root, "#/properties/inner/$defs/T"), None);
+    }
+
+    #[test]
+    fn composed_copies_resolve_while_they_live() {
+        let root = json!({
+            "$defs": {"T": {"type": "integer"}},
+            "properties": {
+                "x": {"$ref": "#/$defs/T"},
+                "inner": {"$id": "https://example.test/inner"}
+            }
+        });
+        let scope = RefScope::new(&root);
+        let composed = scope.compose("allOf", &[&root["properties"]["x"]]);
+        assert_eq!(
+            scope.resolve(&composed["allOf"][0], "#/$defs/T"),
+            Some(&json!({"type": "integer"}))
+        );
+        drop(composed);
+        assert!(scope.copies.borrow().is_empty());
     }
 
     #[test]
