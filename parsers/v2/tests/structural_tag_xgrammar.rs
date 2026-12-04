@@ -872,6 +872,10 @@ fn harmony_trigger_exclusions_xgrammar() {
     };
     let one = call("weather");
     let two = format!("{one}<|start|>assistant{}", call("other"));
+    // The observed runaway occurred between a JSON key and its colon.
+    let gap = "\r\n  ".repeat(4);
+    let argument_gap_at_limit = one.replace("\"count\":2", &format!("\"count\"{gap}:2"));
+    let argument_gap_over_limit = one.replace("\"count\":2", &format!("\"count\"{gap} :2"));
     let tools = tools();
     let mut requests = Vec::new();
     let mut expected = Vec::new();
@@ -904,6 +908,16 @@ fn harmony_trigger_exclusions_xgrammar() {
                         .unwrap();
                     let mut samples = vec![
                         ("single", one.clone(), true),
+                        (
+                            "argument-whitespace-16",
+                            argument_gap_at_limit.clone(),
+                            true,
+                        ),
+                        (
+                            "argument-whitespace-17",
+                            argument_gap_over_limit.clone(),
+                            false,
+                        ),
                         ("wrong-name", call("unknown"), false),
                         (
                             "missing-recipient-dot",
