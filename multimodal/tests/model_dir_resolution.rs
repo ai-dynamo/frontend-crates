@@ -7,14 +7,11 @@ use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use dynamo_multimodal::MmError;
-use dynamo_multimodal::models::nemotron_vl::{
-    NemotronVlSizing, NemotronVlSpec, NemotronVlVideoSpec,
-};
 use dynamo_multimodal::models::qwen_vl::Resampler;
 use dynamo_multimodal::processor::{DecodedMedia, PositionOutput};
 use dynamo_multimodal::registry::{
-    EngineProfile, MediaTokenIds, PositionKind, ProcessorSpec, ResizeOwner, build_processor,
-    glm5_next_pixel_spec, resolve_model_dir, spec_from_hf_configs, spec_from_model_dir,
+    MediaTokenIds, PositionKind, ProcessorSpec, ResizeOwner, build_processor, glm5_next_pixel_spec,
+    resolve_model_dir, spec_from_hf_configs, spec_from_model_dir,
 };
 use serde_json::{Value, json};
 
@@ -392,7 +389,7 @@ fn every_model_dir_family_gives_the_files_entry_spec_and_its_facts() {
             ),
             spec => spec,
         };
-        let resolved = resolve_model_dir(&dir.0, &EngineProfile::Hf).unwrap();
+        let resolved = resolve_model_dir(&dir.0).unwrap();
         assert_eq!(
             format!("{:?}", resolved.spec),
             format!("{expected:?}"),
@@ -441,7 +438,7 @@ fn every_model_dir_family_gives_the_files_entry_spec_and_its_facts() {
 #[test]
 fn a_config_key_outside_config_keys_changes_nothing() {
     for family in model_dir_families() {
-        let resolved = resolve_model_dir(&family.dir().0, &EngineProfile::Hf).unwrap();
+        let resolved = resolve_model_dir(&family.dir().0).unwrap();
         for key in family.file("config.json").as_object().unwrap().keys() {
             if resolved.host.config_keys.contains(&key.as_str()) {
                 continue;
@@ -452,7 +449,7 @@ fn a_config_key_outside_config_keys_changes_nothing() {
                     json.as_object_mut().unwrap().remove(key);
                 }
             }
-            let without = resolve_model_dir(&ModelDir::new(&files).0, &EngineProfile::Hf).unwrap();
+            let without = resolve_model_dir(&ModelDir::new(&files).0).unwrap();
             assert_eq!(
                 (format!("{:?}", without.spec), without.host),
                 (format!("{:?}", resolved.spec), resolved.host.clone()),
@@ -472,7 +469,7 @@ fn glm5_next_without_pixel_knobs_keeps_the_count_only_spec() {
         .unwrap()
         .remove("image_mean");
     let dir = family.dir();
-    let resolved = resolve_model_dir(&dir.0, &EngineProfile::Hf).unwrap();
+    let resolved = resolve_model_dir(&dir.0).unwrap();
     assert_eq!(
         format!("{:?}", resolved.spec),
         format!("{:?}", spec_from_model_dir(&dir.0).unwrap())
@@ -501,7 +498,7 @@ fn deepseek_v41_resolves_from_config_alone() {
         spec_from_model_dir(&dir.0),
         Err(MmError::InvalidInput { .. })
     ));
-    let resolved = resolve_model_dir(&dir.0, &EngineProfile::Hf).unwrap();
+    let resolved = resolve_model_dir(&dir.0).unwrap();
     let from_config = spec_from_hf_configs(&config.to_string(), "{}").unwrap();
     assert_eq!(format!("{:?}", resolved.spec), format!("{from_config:?}"));
     let host = &resolved.host;
@@ -532,16 +529,13 @@ fn deepseek_v41_with_a_processor_file_keeps_the_files_entry() {
         ("preprocessor_config.json", knob),
     ]);
     assert!(matches!(
-        resolve_model_dir(&dir.0, &EngineProfile::Hf),
+        resolve_model_dir(&dir.0),
         Err(MmError::Unsupported { .. })
     ));
     let null = json!({"processor_class": null});
     let dir = ModelDir::new(&[("config.json", config), ("preprocessor_config.json", null)]);
     assert_eq!(
-        format!(
-            "{:?}",
-            resolve_model_dir(&dir.0, &EngineProfile::Hf).unwrap().spec
-        ),
+        format!("{:?}", resolve_model_dir(&dir.0).unwrap().spec),
         format!("{:?}", spec_from_model_dir(&dir.0).unwrap())
     );
 }
@@ -551,84 +545,7 @@ fn a_malformed_token_id_is_refused() {
     let mut family = qwen25_vl();
     family.files[0].1["vision_start_token_id"] = json!("151652");
     assert!(matches!(
-        resolve_model_dir(&family.dir().0, &EngineProfile::Hf),
+        resolve_model_dir(&family.dir().0),
         Err(MmError::InvalidInput { .. })
     ));
-}
-
-#[test]
-fn nemotron_vl_takes_its_sizing_from_the_engine_profile() {
-    let mut family = nemotron_vl();
-    for (context_length, vision) in [
-        (None, json!({})),
-        (
-            Some(32768),
-            json!({"video_target_num_patches": 512, "video_maintain_aspect_ratio": false}),
-        ),
-    ] {
-        for (key, value) in vision.as_object().unwrap() {
-            family.files[0].1["vision_config"][key] = value.clone();
-        }
-        let dir = family.dir();
-        let ProcessorSpec::NemotronVl(hf) =
-            resolve_model_dir(&dir.0, &EngineProfile::Hf).unwrap().spec
-        else {
-            panic!("not a nemotron_vl spec");
-        };
-        assert!(hf.video.is_some());
-        let resolved =
-            resolve_model_dir(&dir.0, &EngineProfile::Sglang { context_length }).unwrap();
-        let expected = NemotronVlSpec {
-            sizing: NemotronVlSizing::Sglang,
-            max_model_len: context_length.unwrap_or(8192),
-            video: hf.video.clone().map(|video| NemotronVlVideoSpec {
-                target_num_patches: vision["video_target_num_patches"].as_u64().unwrap_or(0) as u32,
-                maintain_aspect_ratio: vision["video_maintain_aspect_ratio"]
-                    .as_bool()
-                    .unwrap_or(true),
-                ..video
-            }),
-            ..hf
-        };
-        assert_eq!(
-            format!("{:?}", resolved.spec),
-            format!("{:?}", ProcessorSpec::NemotronVl(expected))
-        );
-        assert!(tensors(resolved.spec.clone()));
-        assert!(makes_pixels(resolved.spec, 18));
-    }
-    assert!(matches!(
-        resolve_model_dir(&family.dir().0, &EngineProfile::Vllm),
-        Err(MmError::Unsupported { .. })
-    ));
-}
-
-#[test]
-fn other_families_give_the_files_entry_spec_unless_vllm_counts_differently() {
-    for family in model_dir_families() {
-        if family.name == "nemotron_h_omni" {
-            continue;
-        }
-        let dir = family.dir();
-        let hf = resolve_model_dir(&dir.0, &EngineProfile::Hf).unwrap();
-        for profile in [
-            EngineProfile::Sglang {
-                context_length: Some(32768),
-            },
-            EngineProfile::Vllm,
-        ] {
-            let resolved = resolve_model_dir(&dir.0, &profile);
-            if family.name == "mistral_large4" && profile == EngineProfile::Vllm {
-                assert!(matches!(resolved, Err(MmError::Unsupported { .. })));
-                continue;
-            }
-            let resolved = resolved.unwrap();
-            assert_eq!(
-                (format!("{:?}", resolved.spec), resolved.host),
-                (format!("{:?}", hf.spec), hf.host.clone()),
-                "{}: {profile:?}",
-                family.name
-            );
-        }
-    }
 }

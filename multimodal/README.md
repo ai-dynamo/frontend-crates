@@ -138,7 +138,7 @@ pub fn spec_from_model_dir(dir: &Path) -> Result<ProcessorSpec>;
 // The resize kernel of the HF image processor class that a host loaded:
 pub fn image_processor_resampler(name: &str) -> Option<Resampler>;
 
-pub fn resolve_model_dir(dir: &Path, profile: &EngineProfile) -> Result<ResolvedModel>;
+pub fn resolve_model_dir(dir: &Path) -> Result<ResolvedModel>;
 ```
 
 `spec_from_model_dir` reads `preprocessor_config.json`, or the nested
@@ -164,18 +164,16 @@ processor class or the family), and the `config.json` keys the result comes
 from. A host reads these instead of a table per family. For GLM-5.3-Flash it
 gives the pixel spec of `glm5_next_pixel_spec`, and a DeepSeek-V4 or V4.1
 directory without a processor file resolves from `config.json` alone.
-`EngineProfile` names the engine that serves the model. It changes two
-families: Nemotron takes SGLang's sizing, context length and video tile
-target under `Sglang`, and Nemotron and Pixtral are `Unsupported` under
-`Vllm`. The other families give the same spec under every profile. `capabilities().tensors()` of the built processor tells whether it
-makes tensors or only counts tokens.
+The result depends only on the directory, so an engine and a router that
+resolve the same directory get the same spec. `capabilities().tensors()` of
+the built processor tells whether it makes tensors or only counts tokens.
 
 ### 2.1 A router (e.g. dynamo) — accounting and routing, no pixel work
 
 | when | API | in → out |
 | --- | --- | --- |
 | boot, per model | `registry::spec_from_model_dir` | config dir (hub download is the router's concern) → `ProcessorSpec`; `Err` = model unsupported |
-| boot, per model, instead | `registry::resolve_model_dir` | config dir + the `EngineProfile` of the engine behind the router → the spec with SGLang's sizing for Nemotron under `Sglang`, and `Err` for Nemotron and Pixtral under `Vllm`, whose counts differ from HF's |
+| boot, per model, instead | `registry::resolve_model_dir` | config dir → the spec that an engine gets from the same directory, and its `HostFacts` |
 | boot, per model | `registry::build_processor` | `ProcessorSpec` → `Box<dyn MmFamilyProcessor>` |
 | per media part | `fetch::MediaFetcher::fetch` *(feature `fetch`)*, or the consumer's own protected fetcher | untrusted media source → raw bytes, under the SSRF policy and a byte cap |
 | per trusted media part | `fetch::fetch_bytes` *(feature `fetch`, stub)* | trusted media source → raw bytes once implemented; currently returns `MmError::Unsupported` |
@@ -194,7 +192,7 @@ decoded media or a passthrough URL.
 
 | when | API | in → out |
 | --- | --- | --- |
-| boot, per model | `registry::resolve_model_dir` | config dir + `EngineProfile` → `ResolvedModel`: the spec and its `HostFacts`; `Err` = model unsupported |
+| boot, per model | `registry::resolve_model_dir` | config dir → `ResolvedModel`: the spec and its `HostFacts`; `Err` = model unsupported |
 | boot, per worker pool | `registry::build_processor` | spec pre-resolved by the engine's gate or config dir → `Box<dyn MmFamilyProcessor>` |
 | per image without a supplied hash | `content_hash_bytes` | encoded bytes → SGLang's fallback `u64` identity |
 | per image | `MmFamilyProcessor::decode_image` | bytes + `DecodeLimits` → `DecodedMedia::Image`, or `DecodedMedia::ImageRgba` for a family that composites alpha after its resize (8-bit only, header-checked caps, family-specific EXIF and alpha policy) |
@@ -830,11 +828,10 @@ does, it takes them from the `image_processor` object of
 `processor_config.json` when that file has one, else from
 `preprocessor_config.json`. It also reads `tokenizer.json`, because the
 `<img>` and `</img>` ids are in no config file. `spec_from_hf_configs`
-returns `Unsupported` for this model type. For a consumer that routes to
-SGLang, `resolve_model_dir` with `EngineProfile::Sglang` sets
-`sizing = NemotronVlSizing::Sglang`, `max_model_len` = SGLang's
-`--context-length`, or 8192 when the flag is not set (0 is refused), and
-SGLang's video tile target. SGLang
+returns `Unsupported` for this model type. A consumer that routes to SGLang
+sets two public fields before `build_processor`:
+`sizing = NemotronVlSizing::Sglang`, and `max_model_len` = SGLang's
+`--context-length`, or 8192 when the flag is not set (0 is refused). SGLang
 reads the geometry from `config.json`, so resolution refuses a checkpoint
 where `config.json` or a flat `preprocessor_config.json` disagrees with the
 knobs that HF loads.

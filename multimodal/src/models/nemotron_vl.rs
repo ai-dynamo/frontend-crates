@@ -59,8 +59,8 @@ pub enum NemotronVlSizing {
     Hf,
 }
 
-/// Resolved parameters. [`crate::registry::resolve_model_dir`] sets `sizing`,
-/// `max_model_len` and the video tile target for the engine it is given.
+/// Resolved parameters; `sizing` and `max_model_len` are the consumer's to set
+/// for the server it routes to.
 #[derive(Clone, Debug, PartialEq, serde::Deserialize)]
 pub struct NemotronVlSpec {
     /// `<image>`: the chat-template placeholder and the expanded feature id.
