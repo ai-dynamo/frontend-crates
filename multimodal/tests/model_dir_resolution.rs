@@ -336,16 +336,171 @@ fn deepseek_v41_config() -> Value {
     })
 }
 
-fn model_dir_families() -> [Family; 8] {
+fn qwen3_omni() -> Family {
+    // Trimmed from Qwen/Qwen3-Omni-30B-A3B-Instruct.
+    Family {
+        name: "qwen3_omni_moe",
+        files: vec![
+            (
+                "config.json",
+                json!({
+                    "model_type": "qwen3_omni_moe",
+                    "thinker_config": {
+                        "image_token_id": 151655, "video_token_id": 151656,
+                        "vision_start_token_id": 151652, "vision_end_token_id": 151653,
+                        "model_type": "qwen3_omni_moe_thinker",
+                        "vision_config": {"patch_size": 16, "spatial_merge_size": 2}
+                    }
+                }),
+            ),
+            (
+                "preprocessor_config.json",
+                json!({
+                    "feature_extractor_type": "WhisperFeatureExtractor", "feature_size": 128,
+                    "image_mean": [0.5, 0.5, 0.5], "image_processor_type": "Qwen2VLImageProcessor",
+                    "image_std": [0.5, 0.5, 0.5], "max_pixels": 12845056, "merge_size": 2,
+                    "min_pixels": 3136, "patch_size": 16,
+                    "processor_class": "Qwen3OmniMoeProcessor", "temporal_patch_size": 2
+                }),
+            ),
+        ],
+        positions: PositionKind::MRope,
+        resize: ResizeOwner::ImageProcessor,
+        tensors: true,
+        token_ids: (151655, None, Some(151652), Some(151653)),
+    }
+}
+
+fn kimi_k25() -> Family {
+    // Trimmed from moonshotai/Kimi-K2.5.
+    Family {
+        name: "kimi_k25",
+        files: vec![
+            (
+                "config.json",
+                json!({"model_type": "kimi_k25", "media_placeholder_token_id": 163605}),
+            ),
+            (
+                "preprocessor_config.json",
+                json!({
+                    "auto_map": {
+                        "AutoProcessor": "kimi_k25_processor.KimiK25Processor",
+                        "AutoImageProcessor": "kimi_k25_vision_processing.KimiK25VisionProcessor"
+                    },
+                    "media_proc_cfg": {
+                        "in_patch_limit": 16384, "patch_size": 14,
+                        "image_mean": [0.5, 0.5, 0.5], "image_std": [0.5, 0.5, 0.5],
+                        "merge_kernel_size": 2, "fixed_output_tokens": null,
+                        "patch_limit_on_one_side": 512, "in_patch_limit_each_frame": 4096,
+                        "in_patch_limit_video": null, "sample_fps": 2.0,
+                        "max_num_frames_each_video": null, "temporal_merge_kernel_size": 4,
+                        "timestamp_mode": "hh:mm:ss.fff",
+                        "config_type": "media_proc.processors.moonvit.MoonViTMediaProcessorConfig"
+                    }
+                }),
+            ),
+        ],
+        positions: PositionKind::Rope1D,
+        resize: ResizeOwner::Family,
+        tensors: true,
+        token_ids: (163605, None, None, None),
+    }
+}
+
+fn llava() -> Family {
+    // Trimmed from llava-hf/llava-1.5-7b-hf.
+    Family {
+        name: "llava",
+        files: vec![
+            (
+                "config.json",
+                json!({
+                    "image_token_index": 32000, "model_type": "llava",
+                    "vision_config": {
+                        "image_size": 336, "model_type": "clip_vision_model", "patch_size": 14
+                    },
+                    "vision_feature_layer": -2, "vision_feature_select_strategy": "default"
+                }),
+            ),
+            (
+                "preprocessor_config.json",
+                json!({
+                    "crop_size": {"height": 336, "width": 336},
+                    "do_center_crop": true, "do_convert_rgb": true, "do_normalize": true,
+                    "do_rescale": true, "do_resize": true,
+                    "image_mean": [0.48145466, 0.4578275, 0.40821073],
+                    "image_processor_type": "CLIPImageProcessor",
+                    "image_std": [0.26862954, 0.26130258, 0.27577711],
+                    "processor_class": "LlavaProcessor", "resample": 3,
+                    "rescale_factor": 0.00392156862745098, "size": {"shortest_edge": 336}
+                }),
+            ),
+        ],
+        positions: PositionKind::Rope1D,
+        resize: ResizeOwner::ImageProcessor,
+        tensors: true,
+        token_ids: (32000, None, None, None),
+    }
+}
+
+fn llama4() -> Family {
+    // Trimmed from meta-llama/Llama-4-Scout-17B-16E-Instruct.
+    let token = |id: i32, content: &str| json!({"id": id, "content": content});
+    Family {
+        name: "llama4",
+        files: vec![
+            (
+                "config.json",
+                json!({
+                    "model_type": "llama4", "image_token_index": 200092,
+                    "vision_config": {"patch_size": 14, "pixel_shuffle_ratio": 0.5}
+                }),
+            ),
+            (
+                "preprocessor_config.json",
+                json!({
+                    "do_convert_rgb": true, "do_normalize": true, "do_rescale": true,
+                    "do_resize": true, "image_mean": [0.5, 0.5, 0.5],
+                    "image_processor_type": "Llama4ImageProcessorFast",
+                    "image_std": [0.5, 0.5, 0.5], "max_patches": 16,
+                    "processor_class": "Llama4Processor", "resample": 2,
+                    "rescale_factor": 0.00392156862745098, "resize_to_max_canvas": false,
+                    "size": {"height": 336, "width": 336}
+                }),
+            ),
+            (
+                "tokenizer.json",
+                json!({"added_tokens": [
+                    token(200080, "<|image_start|>"),
+                    token(200081, "<|image_end|>"),
+                    token(200084, "<|tile_x_separator|>"),
+                    token(200085, "<|tile_y_separator|>"),
+                    token(200090, "<|image|>"),
+                    token(200092, "<|patch|>"),
+                ]}),
+            ),
+        ],
+        positions: PositionKind::Rope1D,
+        resize: ResizeOwner::Family,
+        tensors: true,
+        token_ids: (200092, None, Some(200080), Some(200081)),
+    }
+}
+
+fn model_dir_families() -> [Family; 12] {
     [
         qwen25_vl(),
         qwen3_vl(),
+        qwen3_omni(),
         glm5_next(),
         kimi_k3(),
+        kimi_k25(),
         nemotron_vl(),
         pixtral(),
         muse_spark(),
         inkling(),
+        llava(),
+        llama4(),
     ]
 }
 

@@ -161,16 +161,23 @@ fn host_facts(spec: &ProcessorSpec, config: &Value, resize: ResizeOwner) -> Resu
         image_end: None,
     };
     let (positions, config_keys, token_ids) = match spec {
-        ProcessorSpec::QwenVl(spec) => (
-            MRope,
-            QWEN_VL_KEYS,
-            MediaTokenIds {
-                video: spec.video.as_ref().map(|video| video.video_token_id),
-                image_start: id("vision_start_token_id")?,
-                image_end: id("vision_end_token_id")?,
-                ..ids(spec.image_token_id)
-            },
-        ),
+        ProcessorSpec::QwenVl(spec) => {
+            // Qwen3-Omni nests its Qwen-VL config under `thinker_config`.
+            let (qwen, keys) = match config["model_type"].as_str() {
+                Some("qwen3_omni_moe") => (&config["thinker_config"], QWEN3_OMNI_KEYS),
+                _ => (config, QWEN_VL_KEYS),
+            };
+            (
+                MRope,
+                keys,
+                MediaTokenIds {
+                    video: spec.video.as_ref().map(|video| video.video_token_id),
+                    image_start: optional_token_id(qwen, "vision_start_token_id")?,
+                    image_end: optional_token_id(qwen, "vision_end_token_id")?,
+                    ..ids(spec.image_token_id)
+                },
+            )
+        }
         ProcessorSpec::Glm5Next(planner) => (
             Rope1D,
             GLM5_NEXT_KEYS,
@@ -263,6 +270,8 @@ const GLM5_NEXT_KEYS: &[&str] = &[
     "image_end_token_id",
     "vision_config",
 ];
+
+const QWEN3_OMNI_KEYS: &[&str] = &["model_type", "thinker_config"];
 
 const KIMI_KEYS: &[&str] = &["model_type", "media_placeholder_token_id"];
 
