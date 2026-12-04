@@ -1,15 +1,15 @@
-capture_selection: {"family":"beam","implementation":"dynamo_v2","lineage":[{"family":"beam","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/beam/dynamo_v2-0.10.11.yaml","version":"0.10.11"},{"family":"beam","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/beam/dynamo_v2-0.10.12.yaml","version":"0.10.12"},{"family":"beam","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/beam/dynamo_v2-0.10.13.yaml","version":"0.10.13"},{"family":"beam","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/beam/dynamo_v2-0.10.14.yaml","version":"0.10.14"},{"family":"beam","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/beam/dynamo_v2-0.10.15.yaml","version":"0.10.15"},{"family":"beam","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/beam/dynamo_v2-0.10.16.yaml","version":"0.10.16"},{"family":"beam","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/beam/dynamo_v2-0.10.7.yaml","version":"0.10.7"},{"family":"beam","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/beam/dynamo_v2-0.10.9.yaml","version":"0.10.9"}],"mode":"unified","payload_sha256":"bf1c29d189088f7b8adcb85c71460f7d9e125004ea5575d5f84d840dc97d1988","source":"conformance/fixtures-unified-v2/families/beam/dynamo_v2-0.10.16.yaml","surface":"unified","version":"0.10.16"}
+capture_selection: {"family":"beam","implementation":"dynamo_v2","lineage":[{"family":"beam","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/beam/dynamo_v2-0.10.11.yaml","version":"0.10.11"},{"family":"beam","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/beam/dynamo_v2-0.10.12.yaml","version":"0.10.12"},{"family":"beam","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/beam/dynamo_v2-0.10.13.yaml","version":"0.10.13"},{"family":"beam","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/beam/dynamo_v2-0.10.14.yaml","version":"0.10.14"},{"family":"beam","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/beam/dynamo_v2-0.10.15.yaml","version":"0.10.15"},{"family":"beam","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/beam/dynamo_v2-0.10.16.yaml","version":"0.10.16"},{"family":"beam","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/beam/dynamo_v2-0.10.17.yaml","version":"0.10.17"},{"family":"beam","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/beam/dynamo_v2-0.10.7.yaml","version":"0.10.7"},{"family":"beam","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/beam/dynamo_v2-0.10.9.yaml","version":"0.10.9"}],"mode":"unified","payload_sha256":"5ecf77e9dfd324b4cd771fcf2f340ec6cd9261ceb6521c82146404d43dc8f3c9","source":"conformance/fixtures-unified-v2/families/beam/dynamo_v2-0.10.17.yaml","surface":"unified","version":"0.10.17"}
 document:
   mode: unified
 schema_version: 3
 provenance:
   status: captured
-  origin: origin_fe1f2df0a9864650
+  origin: origin_43e10381337ac73e
 origins:
-  origin_fe1f2df0a9864650:
-    crate_version: 0.10.16
-    source_sha256: 57b69969fb5655550a940e37b16158c07e5d5ab384d176eb2436391392830bb1
-    git_commit: da3d3759849d326859daaa6a6785cda8d08fb7f0
+  origin_43e10381337ac73e:
+    crate_version: 0.10.17
+    source_sha256: 17a9c20a675281d5cb6104f0ce652d9c9550ab6487533d8f740d97e2180f724e
+    git_commit: c82e17633cc2356aaa6fc3b1e4052c218b9b76e4
   origin_883f78c28b7d2088:
     crate_version: 0.10.7
     source_sha256: f619b8a811eb503baaf21c349ce337090f35340f22cc0e05a776dff1402e533f
@@ -33,7 +33,7 @@ contexts:
     record_metadata:
       parser_path: unified
 record_defaults:
-  member: conformance/fixtures-unified-v2/families/beam/dynamo_v2-0.10.16.yaml
+  member: conformance/fixtures-unified-v2/families/beam/dynamo_v2-0.10.17.yaml
   producer: producer_446828e67b23fad3
   context: context_cdf0b3c0134ec96f
 records:
