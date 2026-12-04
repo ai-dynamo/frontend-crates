@@ -1,15 +1,15 @@
-capture_selection: {"family":"kimi_k3","implementation":"dynamo_v2","lineage":[{"family":"kimi_k3","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/kimi_k3/dynamo_v2-0.10.11.yaml","version":"0.10.11"},{"family":"kimi_k3","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/kimi_k3/dynamo_v2-0.10.12.yaml","version":"0.10.12"},{"family":"kimi_k3","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/kimi_k3/dynamo_v2-0.10.7.yaml","version":"0.10.7"},{"family":"kimi_k3","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/kimi_k3/dynamo_v2-0.10.9.yaml","version":"0.10.9"}],"mode":"unified","payload_sha256":"34847822f80e8a41f98227cb1e4d5cbd38319276b532f8b2702584e62ae38162","source":"conformance/fixtures-unified-v2/families/kimi_k3/dynamo_v2-0.10.12.yaml","surface":"unified","version":"0.10.12"}
+capture_selection: {"family":"kimi_k3","implementation":"dynamo_v2","lineage":[{"family":"kimi_k3","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/kimi_k3/dynamo_v2-0.10.11.yaml","version":"0.10.11"},{"family":"kimi_k3","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/kimi_k3/dynamo_v2-0.10.12.yaml","version":"0.10.12"},{"family":"kimi_k3","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/kimi_k3/dynamo_v2-0.10.16.yaml","version":"0.10.16"},{"family":"kimi_k3","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/kimi_k3/dynamo_v2-0.10.7.yaml","version":"0.10.7"},{"family":"kimi_k3","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/kimi_k3/dynamo_v2-0.10.9.yaml","version":"0.10.9"}],"mode":"unified","payload_sha256":"349f8a13330f38d178a0f44bf882e3d46f1d735d2d9f0fca10f511265a6f3488","source":"conformance/fixtures-unified-v2/families/kimi_k3/dynamo_v2-0.10.16.yaml","surface":"unified","version":"0.10.16"}
 document:
   mode: unified
 schema_version: 3
 provenance:
   status: captured
-  origin: origin_2bf55717b648d631
+  origin: origin_fa745f4346e407ec
 origins:
-  origin_2bf55717b648d631:
-    crate_version: 0.10.12
-    source_sha256: d77f2f546727fa4d61422005ad7d8fb80d5584080218d3de558e40b41b1971ba
-    git_commit: 9c625d90ea67a39d68a9d6573679eb04bccc34f2
+  origin_fa745f4346e407ec:
+    crate_version: 0.10.16
+    source_sha256: 82bbe3366fd56f6e10d4fddfa579039a31a884cbdc8e7fc87fb2e43196b66006
+    git_commit: 790e901b4957c11bc47dffd4e0a41c171440df96
   origin_883f78c28b7d2088:
     crate_version: 0.10.7
     source_sha256: f619b8a811eb503baaf21c349ce337090f35340f22cc0e05a776dff1402e533f
@@ -43,12 +43,16 @@ producers:
     captured_with:
       dynamo_v2: 0.10.12
     capture_origin: origin_07a003f8660f826e
+  producer_22c41dbc6d761a15:
+    captured_with:
+      dynamo_v2: 0.10.16
+    capture_origin: origin_fa745f4346e407ec
 contexts:
   context_cdf0b3c0134ec96f:
     mode: unified
     record_metadata:
       parser_path: unified
-  context_dc6fccde3ec524c3:
+  context_978d0dd649ed00cd:
     mode: unified
     record_metadata:
       parser_path: unified
@@ -179,12 +183,12 @@ contexts:
             - delta_text: '[{"name": "get_weather", "arguments": {"city": "Paris"}}]'
             - delta_text: ‹finish›
         provenance:
-          crate_version: 0.10.12
-          source_sha256: d77f2f546727fa4d61422005ad7d8fb80d5584080218d3de558e40b41b1971ba
-          git_commit: 9c625d90ea67a39d68a9d6573679eb04bccc34f2
+          crate_version: 0.10.16
+          source_sha256: 82bbe3366fd56f6e10d4fddfa579039a31a884cbdc8e7fc87fb2e43196b66006
+          git_commit: 790e901b4957c11bc47dffd4e0a41c171440df96
           implementation: dynamo_v2
-          version: 0.10.12
-          adapter_sha256: 7590736f62684c273f10c4f47e065178134b4d2fafdfb6584b670f0819f22c82
+          version: 0.10.16
+          adapter_sha256: 2de64c1bfaa0a8aa86a1fc2a01c6b752a489f9383ae4e2c26b12ea9721bf9920
           job_sha256: 48c813da187ec054acde3e848166656d74bb774f78b26255ffade6384bcdf527
         resolution: fresh_execution
       verified_recaptures:
@@ -322,7 +326,141 @@ contexts:
           adapter_sha256: 7590736f62684c273f10c4f47e065178134b4d2fafdfb6584b670f0819f22c82
           job_sha256: 48c813da187ec054acde3e848166656d74bb774f78b26255ffade6384bcdf527
         resolution: fresh_execution
-  context_a4941769c865de77:
+      - result:
+          assembled:
+          - kind: text
+            text: I mean self literal
+          - kind: tool_call
+            name: get_weather
+            arguments: '{"city": "Paris"}'
+          chunks:
+          - expected:
+            - kind: text
+              text: 'I mean '
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected:
+            - kind: text
+              text: self literal
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected:
+            - kind: tool_call
+              name: get_weather
+              arguments: '{"city": "Paris"}'
+              complete: true
+          - expected: []
+          capture_input:
+            init:
+              starting_state: Response
+              tool_output_mode: GuidedJson
+              named_tool: null
+            finish_reason: stop
+            input: 'I mean <|open|>think<|sep|>self literal<|close|>think<|sep|><|open|>tools<|sep|><|open|>call tool="f" index="1"<|sep|><|open|>argument key="x" type="array"<|sep|>[{"name": "get_weather", "arguments": {"city": "Rome"}}]<|close|>argument<|sep|><|close|>call<|sep|><|close|>tools<|sep|>[{"name": "get_weather", "arguments": {"city": "Paris"}}]'
+            tools:
+            - name: get_weather
+              parameters:
+                type: object
+                properties:
+                  city:
+                    type: string
+            - name: f
+              parameters:
+                type: object
+                properties:
+                  x:
+                    type: string
+            - name: g
+              parameters:
+                type: object
+                properties:
+                  y:
+                    type: string
+            - name: run
+              parameters:
+                type: object
+                properties:
+                  cmd:
+                    type: string
+            - name: log
+              parameters:
+                type: object
+                properties:
+                  note:
+                    type: string
+            - name: sum_values
+              parameters:
+                type: object
+                properties:
+                  values:
+                    type: array
+                    items:
+                      type: number
+            - name: functions.
+              parameters:
+                type: object
+                properties: {}
+            chunks:
+            - delta_text: 'I mean '
+            - delta_text: <|open|>
+            - delta_text: think
+            - delta_text: <|sep|>
+            - delta_text: self literal
+            - delta_text: <|close|>
+            - delta_text: think
+            - delta_text: <|sep|>
+            - delta_text: <|open|>
+            - delta_text: tools
+            - delta_text: <|sep|>
+            - delta_text: <|open|>
+            - delta_text: call tool="f" index="1"
+            - delta_text: <|sep|>
+            - delta_text: <|open|>
+            - delta_text: argument key="x" type="array"
+            - delta_text: <|sep|>
+            - delta_text: '[{"name": "get_weather", "arguments": {"city": "Rome"}}]'
+            - delta_text: <|close|>
+            - delta_text: argument
+            - delta_text: <|sep|>
+            - delta_text: <|close|>
+            - delta_text: call
+            - delta_text: <|sep|>
+            - delta_text: <|close|>
+            - delta_text: tools
+            - delta_text: <|sep|>
+            - delta_text: '[{"name": "get_weather", "arguments": {"city": "Paris"}}]'
+            - delta_text: ‹finish›
+        provenance:
+          crate_version: 0.10.12
+          source_sha256: d77f2f546727fa4d61422005ad7d8fb80d5584080218d3de558e40b41b1971ba
+          git_commit: 9c625d90ea67a39d68a9d6573679eb04bccc34f2
+          implementation: dynamo_v2
+          version: 0.10.12
+          adapter_sha256: 7590736f62684c273f10c4f47e065178134b4d2fafdfb6584b670f0819f22c82
+          job_sha256: 48c813da187ec054acde3e848166656d74bb774f78b26255ffade6384bcdf527
+        resolution: fresh_execution
+  context_1b0c8be42b9ed027:
     mode: unified
     record_metadata:
       parser_path: unified
@@ -453,12 +591,12 @@ contexts:
             - delta_text: '[{"name": "get_weather", "arguments": {"city": "Paris"}}]'
             - delta_text: ‹finish›
         provenance:
-          crate_version: 0.10.12
-          source_sha256: d77f2f546727fa4d61422005ad7d8fb80d5584080218d3de558e40b41b1971ba
-          git_commit: 9c625d90ea67a39d68a9d6573679eb04bccc34f2
+          crate_version: 0.10.16
+          source_sha256: 82bbe3366fd56f6e10d4fddfa579039a31a884cbdc8e7fc87fb2e43196b66006
+          git_commit: 790e901b4957c11bc47dffd4e0a41c171440df96
           implementation: dynamo_v2
-          version: 0.10.12
-          adapter_sha256: 7590736f62684c273f10c4f47e065178134b4d2fafdfb6584b670f0819f22c82
+          version: 0.10.16
+          adapter_sha256: 2de64c1bfaa0a8aa86a1fc2a01c6b752a489f9383ae4e2c26b12ea9721bf9920
           job_sha256: 73f783a5773fa2ad1f0677da1f8b6167753cd491243ea833637dec2a949a7fe9
         resolution: fresh_execution
       verified_recaptures:
@@ -596,7 +734,141 @@ contexts:
           adapter_sha256: 7590736f62684c273f10c4f47e065178134b4d2fafdfb6584b670f0819f22c82
           job_sha256: 73f783a5773fa2ad1f0677da1f8b6167753cd491243ea833637dec2a949a7fe9
         resolution: fresh_execution
-  context_0bce487584c47ea0:
+      - result:
+          assembled:
+          - kind: text
+            text: I mean self literal
+          - kind: tool_call
+            name: get_weather
+            arguments: '{"city": "Paris"}'
+          chunks:
+          - expected:
+            - kind: text
+              text: 'I mean '
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected:
+            - kind: text
+              text: self literal
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected:
+            - kind: tool_call
+              name: get_weather
+              arguments: '{"city": "Paris"}'
+              complete: true
+          - expected: []
+          capture_input:
+            init:
+              starting_state: Response
+              tool_output_mode: GuidedJson
+              named_tool: null
+            finish_reason: stop
+            input: 'I mean <|open|>think<|sep|>self literal<|close|>think<|sep|><|open|>tools<|sep|><|open|>call tool="f" index="1"<|sep|><|open|>argument key="x" type="object"<|sep|>{"city": "Rome"}<|close|>argument<|sep|><|close|>call<|sep|><|close|>tools<|sep|>[{"name": "get_weather", "arguments": {"city": "Paris"}}]'
+            tools:
+            - name: get_weather
+              parameters:
+                type: object
+                properties:
+                  city:
+                    type: string
+            - name: f
+              parameters:
+                type: object
+                properties:
+                  x:
+                    type: string
+            - name: g
+              parameters:
+                type: object
+                properties:
+                  y:
+                    type: string
+            - name: run
+              parameters:
+                type: object
+                properties:
+                  cmd:
+                    type: string
+            - name: log
+              parameters:
+                type: object
+                properties:
+                  note:
+                    type: string
+            - name: sum_values
+              parameters:
+                type: object
+                properties:
+                  values:
+                    type: array
+                    items:
+                      type: number
+            - name: functions.
+              parameters:
+                type: object
+                properties: {}
+            chunks:
+            - delta_text: 'I mean '
+            - delta_text: <|open|>
+            - delta_text: think
+            - delta_text: <|sep|>
+            - delta_text: self literal
+            - delta_text: <|close|>
+            - delta_text: think
+            - delta_text: <|sep|>
+            - delta_text: <|open|>
+            - delta_text: tools
+            - delta_text: <|sep|>
+            - delta_text: <|open|>
+            - delta_text: call tool="f" index="1"
+            - delta_text: <|sep|>
+            - delta_text: <|open|>
+            - delta_text: argument key="x" type="object"
+            - delta_text: <|sep|>
+            - delta_text: '{"city": "Rome"}'
+            - delta_text: <|close|>
+            - delta_text: argument
+            - delta_text: <|sep|>
+            - delta_text: <|close|>
+            - delta_text: call
+            - delta_text: <|sep|>
+            - delta_text: <|close|>
+            - delta_text: tools
+            - delta_text: <|sep|>
+            - delta_text: '[{"name": "get_weather", "arguments": {"city": "Paris"}}]'
+            - delta_text: ‹finish›
+        provenance:
+          crate_version: 0.10.12
+          source_sha256: d77f2f546727fa4d61422005ad7d8fb80d5584080218d3de558e40b41b1971ba
+          git_commit: 9c625d90ea67a39d68a9d6573679eb04bccc34f2
+          implementation: dynamo_v2
+          version: 0.10.12
+          adapter_sha256: 7590736f62684c273f10c4f47e065178134b4d2fafdfb6584b670f0819f22c82
+          job_sha256: 73f783a5773fa2ad1f0677da1f8b6167753cd491243ea833637dec2a949a7fe9
+        resolution: fresh_execution
+  context_dfa84e02d607c9fe:
     mode: unified
     record_metadata:
       parser_path: unified
@@ -727,12 +999,12 @@ contexts:
             - delta_text: '[{"name": "get_weather", "arguments": {"city": "Paris"}}]'
             - delta_text: ‹finish›
         provenance:
-          crate_version: 0.10.12
-          source_sha256: d77f2f546727fa4d61422005ad7d8fb80d5584080218d3de558e40b41b1971ba
-          git_commit: 9c625d90ea67a39d68a9d6573679eb04bccc34f2
+          crate_version: 0.10.16
+          source_sha256: 82bbe3366fd56f6e10d4fddfa579039a31a884cbdc8e7fc87fb2e43196b66006
+          git_commit: 790e901b4957c11bc47dffd4e0a41c171440df96
           implementation: dynamo_v2
-          version: 0.10.12
-          adapter_sha256: 7590736f62684c273f10c4f47e065178134b4d2fafdfb6584b670f0819f22c82
+          version: 0.10.16
+          adapter_sha256: 2de64c1bfaa0a8aa86a1fc2a01c6b752a489f9383ae4e2c26b12ea9721bf9920
           job_sha256: 72cbf4c6d6993445a8087b9e6288e5b241403034f4d20db0b294665db864e950
         resolution: fresh_execution
       verified_recaptures:
@@ -870,7 +1142,141 @@ contexts:
           adapter_sha256: 7590736f62684c273f10c4f47e065178134b4d2fafdfb6584b670f0819f22c82
           job_sha256: 72cbf4c6d6993445a8087b9e6288e5b241403034f4d20db0b294665db864e950
         resolution: fresh_execution
-  context_20027bb11099f8b9:
+      - result:
+          assembled:
+          - kind: text
+            text: I mean self literal
+          - kind: tool_call
+            name: get_weather
+            arguments: '{"city": "Paris"}'
+          chunks:
+          - expected:
+            - kind: text
+              text: 'I mean '
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected:
+            - kind: text
+              text: self literal
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected:
+            - kind: tool_call
+              name: get_weather
+              arguments: '{"city": "Paris"}'
+              complete: true
+          - expected: []
+          capture_input:
+            init:
+              starting_state: Response
+              tool_output_mode: GuidedJson
+              named_tool: null
+            finish_reason: stop
+            input: 'I mean <|open|>think<|sep|>self literal<|close|>think<|sep|><|open|>tools<|sep|><|open|>call tool="f" index="1"<|sep|><|open|>argument key="x" type="string"<|sep|>[{"name":"get_weather","arguments":{"city":"Rome"}}]<|close|>argument<|sep|><|close|>call<|sep|><|close|>tools<|sep|>[{"name": "get_weather", "arguments": {"city": "Paris"}}]'
+            tools:
+            - name: get_weather
+              parameters:
+                type: object
+                properties:
+                  city:
+                    type: string
+            - name: f
+              parameters:
+                type: object
+                properties:
+                  x:
+                    type: string
+            - name: g
+              parameters:
+                type: object
+                properties:
+                  y:
+                    type: string
+            - name: run
+              parameters:
+                type: object
+                properties:
+                  cmd:
+                    type: string
+            - name: log
+              parameters:
+                type: object
+                properties:
+                  note:
+                    type: string
+            - name: sum_values
+              parameters:
+                type: object
+                properties:
+                  values:
+                    type: array
+                    items:
+                      type: number
+            - name: functions.
+              parameters:
+                type: object
+                properties: {}
+            chunks:
+            - delta_text: 'I mean '
+            - delta_text: <|open|>
+            - delta_text: think
+            - delta_text: <|sep|>
+            - delta_text: self literal
+            - delta_text: <|close|>
+            - delta_text: think
+            - delta_text: <|sep|>
+            - delta_text: <|open|>
+            - delta_text: tools
+            - delta_text: <|sep|>
+            - delta_text: <|open|>
+            - delta_text: call tool="f" index="1"
+            - delta_text: <|sep|>
+            - delta_text: <|open|>
+            - delta_text: argument key="x" type="string"
+            - delta_text: <|sep|>
+            - delta_text: '[{"name":"get_weather","arguments":{"city":"Rome"}}]'
+            - delta_text: <|close|>
+            - delta_text: argument
+            - delta_text: <|sep|>
+            - delta_text: <|close|>
+            - delta_text: call
+            - delta_text: <|sep|>
+            - delta_text: <|close|>
+            - delta_text: tools
+            - delta_text: <|sep|>
+            - delta_text: '[{"name": "get_weather", "arguments": {"city": "Paris"}}]'
+            - delta_text: ‹finish›
+        provenance:
+          crate_version: 0.10.12
+          source_sha256: d77f2f546727fa4d61422005ad7d8fb80d5584080218d3de558e40b41b1971ba
+          git_commit: 9c625d90ea67a39d68a9d6573679eb04bccc34f2
+          implementation: dynamo_v2
+          version: 0.10.12
+          adapter_sha256: 7590736f62684c273f10c4f47e065178134b4d2fafdfb6584b670f0819f22c82
+          job_sha256: 72cbf4c6d6993445a8087b9e6288e5b241403034f4d20db0b294665db864e950
+        resolution: fresh_execution
+  context_f717ddb4bb51278b:
     mode: unified
     record_metadata:
       parser_path: unified
@@ -1001,12 +1407,12 @@ contexts:
             - delta_text: '[{"name": "get_weather", "arguments": {"city": "Paris"}}]'
             - delta_text: ‹finish›
         provenance:
-          crate_version: 0.10.12
-          source_sha256: d77f2f546727fa4d61422005ad7d8fb80d5584080218d3de558e40b41b1971ba
-          git_commit: 9c625d90ea67a39d68a9d6573679eb04bccc34f2
+          crate_version: 0.10.16
+          source_sha256: 82bbe3366fd56f6e10d4fddfa579039a31a884cbdc8e7fc87fb2e43196b66006
+          git_commit: 790e901b4957c11bc47dffd4e0a41c171440df96
           implementation: dynamo_v2
-          version: 0.10.12
-          adapter_sha256: 7590736f62684c273f10c4f47e065178134b4d2fafdfb6584b670f0819f22c82
+          version: 0.10.16
+          adapter_sha256: 2de64c1bfaa0a8aa86a1fc2a01c6b752a489f9383ae4e2c26b12ea9721bf9920
           job_sha256: 8a492d3150748c5778937ffb8362acabb340c902648138add9e0725e9825071b
         resolution: fresh_execution
       verified_recaptures:
@@ -1144,7 +1550,141 @@ contexts:
           adapter_sha256: 7590736f62684c273f10c4f47e065178134b4d2fafdfb6584b670f0819f22c82
           job_sha256: 8a492d3150748c5778937ffb8362acabb340c902648138add9e0725e9825071b
         resolution: fresh_execution
-  context_f8e37f408cc8236f:
+      - result:
+          assembled:
+          - kind: text
+            text: '{}I mean self literal'
+          - kind: tool_call
+            name: get_weather
+            arguments: '{"city": "Paris"}'
+          chunks:
+          - expected:
+            - kind: text
+              text: '{}I mean '
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected:
+            - kind: text
+              text: self literal
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected:
+            - kind: tool_call
+              name: get_weather
+              arguments: '{"city": "Paris"}'
+              complete: true
+          - expected: []
+          capture_input:
+            init:
+              starting_state: Response
+              tool_output_mode: GuidedJson
+              named_tool: null
+            finish_reason: stop
+            input: '{}I mean <|open|>think<|sep|>self literal<|close|>think<|sep|><|open|>tools<|sep|><|open|>call tool="f" index="1"<|sep|><|open|>argument key="x" type="array"<|sep|>[{"name": "get_weather", "arguments": {"city": "Rome"}}]<|close|>argument<|sep|><|close|>call<|sep|><|close|>tools<|sep|>[{"name": "get_weather", "arguments": {"city": "Paris"}}]'
+            tools:
+            - name: get_weather
+              parameters:
+                type: object
+                properties:
+                  city:
+                    type: string
+            - name: f
+              parameters:
+                type: object
+                properties:
+                  x:
+                    type: string
+            - name: g
+              parameters:
+                type: object
+                properties:
+                  y:
+                    type: string
+            - name: run
+              parameters:
+                type: object
+                properties:
+                  cmd:
+                    type: string
+            - name: log
+              parameters:
+                type: object
+                properties:
+                  note:
+                    type: string
+            - name: sum_values
+              parameters:
+                type: object
+                properties:
+                  values:
+                    type: array
+                    items:
+                      type: number
+            - name: functions.
+              parameters:
+                type: object
+                properties: {}
+            chunks:
+            - delta_text: '{}I mean '
+            - delta_text: <|open|>
+            - delta_text: think
+            - delta_text: <|sep|>
+            - delta_text: self literal
+            - delta_text: <|close|>
+            - delta_text: think
+            - delta_text: <|sep|>
+            - delta_text: <|open|>
+            - delta_text: tools
+            - delta_text: <|sep|>
+            - delta_text: <|open|>
+            - delta_text: call tool="f" index="1"
+            - delta_text: <|sep|>
+            - delta_text: <|open|>
+            - delta_text: argument key="x" type="array"
+            - delta_text: <|sep|>
+            - delta_text: '[{"name": "get_weather", "arguments": {"city": "Rome"}}]'
+            - delta_text: <|close|>
+            - delta_text: argument
+            - delta_text: <|sep|>
+            - delta_text: <|close|>
+            - delta_text: call
+            - delta_text: <|sep|>
+            - delta_text: <|close|>
+            - delta_text: tools
+            - delta_text: <|sep|>
+            - delta_text: '[{"name": "get_weather", "arguments": {"city": "Paris"}}]'
+            - delta_text: ‹finish›
+        provenance:
+          crate_version: 0.10.12
+          source_sha256: d77f2f546727fa4d61422005ad7d8fb80d5584080218d3de558e40b41b1971ba
+          git_commit: 9c625d90ea67a39d68a9d6573679eb04bccc34f2
+          implementation: dynamo_v2
+          version: 0.10.12
+          adapter_sha256: 7590736f62684c273f10c4f47e065178134b4d2fafdfb6584b670f0819f22c82
+          job_sha256: 8a492d3150748c5778937ffb8362acabb340c902648138add9e0725e9825071b
+        resolution: fresh_execution
+  context_601b09653d9a8f19:
     mode: unified
     record_metadata:
       parser_path: unified
@@ -1235,12 +1775,12 @@ contexts:
             - delta_text: <|sep|>
             - delta_text: ‹finish›
         provenance:
-          crate_version: 0.10.12
-          source_sha256: d77f2f546727fa4d61422005ad7d8fb80d5584080218d3de558e40b41b1971ba
-          git_commit: 9c625d90ea67a39d68a9d6573679eb04bccc34f2
+          crate_version: 0.10.16
+          source_sha256: 82bbe3366fd56f6e10d4fddfa579039a31a884cbdc8e7fc87fb2e43196b66006
+          git_commit: 790e901b4957c11bc47dffd4e0a41c171440df96
           implementation: dynamo_v2
-          version: 0.10.12
-          adapter_sha256: 7590736f62684c273f10c4f47e065178134b4d2fafdfb6584b670f0819f22c82
+          version: 0.10.16
+          adapter_sha256: 2de64c1bfaa0a8aa86a1fc2a01c6b752a489f9383ae4e2c26b12ea9721bf9920
           job_sha256: dd6eee27dc548ae63d0fd91db7dbb2ea0b48c5c9759713a42d0c61463dda8857
         resolution: fresh_execution
       verified_recaptures:
@@ -1338,7 +1878,101 @@ contexts:
           adapter_sha256: 7590736f62684c273f10c4f47e065178134b4d2fafdfb6584b670f0819f22c82
           job_sha256: dd6eee27dc548ae63d0fd91db7dbb2ea0b48c5c9759713a42d0c61463dda8857
         resolution: fresh_execution
-  context_e54bcc23b1c47c93:
+      - result:
+          assembled:
+          - kind: tool_call
+            name: get_weather
+            arguments: '{"city": "Paris"}'
+          - kind: text
+            text: I mean self literal
+          chunks:
+          - expected:
+            - kind: tool_call
+              name: get_weather
+              arguments: '{"city": "Paris"}'
+              complete: true
+            - kind: text
+              text: 'I mean '
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected:
+            - kind: text
+              text: self literal
+          capture_input:
+            init:
+              starting_state: Response
+              tool_output_mode: GuidedJson
+              named_tool: null
+            finish_reason: tool_calls
+            input: '[{"name": "get_weather", "arguments": {"city": "Paris"}}]I mean <|open|>think<|sep|>self literal<|close|>think<|sep|>'
+            tools:
+            - name: get_weather
+              parameters:
+                type: object
+                properties:
+                  city:
+                    type: string
+            - name: f
+              parameters:
+                type: object
+                properties:
+                  x:
+                    type: string
+            - name: g
+              parameters:
+                type: object
+                properties:
+                  y:
+                    type: string
+            - name: run
+              parameters:
+                type: object
+                properties:
+                  cmd:
+                    type: string
+            - name: log
+              parameters:
+                type: object
+                properties:
+                  note:
+                    type: string
+            - name: sum_values
+              parameters:
+                type: object
+                properties:
+                  values:
+                    type: array
+                    items:
+                      type: number
+            - name: functions.
+              parameters:
+                type: object
+                properties: {}
+            chunks:
+            - delta_text: '[{"name": "get_weather", "arguments": {"city": "Paris"}}]I mean '
+            - delta_text: <|open|>
+            - delta_text: think
+            - delta_text: <|sep|>
+            - delta_text: self literal
+            - delta_text: <|close|>
+            - delta_text: think
+            - delta_text: <|sep|>
+            - delta_text: ‹finish›
+        provenance:
+          crate_version: 0.10.12
+          source_sha256: d77f2f546727fa4d61422005ad7d8fb80d5584080218d3de558e40b41b1971ba
+          git_commit: 9c625d90ea67a39d68a9d6573679eb04bccc34f2
+          implementation: dynamo_v2
+          version: 0.10.12
+          adapter_sha256: 7590736f62684c273f10c4f47e065178134b4d2fafdfb6584b670f0819f22c82
+          job_sha256: dd6eee27dc548ae63d0fd91db7dbb2ea0b48c5c9759713a42d0c61463dda8857
+        resolution: fresh_execution
+  context_f84b943b49f1ea32:
     mode: unified
     record_metadata:
       parser_path: unified
@@ -1431,12 +2065,12 @@ contexts:
             - delta_text: '[{"name": "get_weather", "arguments": {"city": "Paris"}}]'
             - delta_text: ‹finish›
         provenance:
-          crate_version: 0.10.12
-          source_sha256: d77f2f546727fa4d61422005ad7d8fb80d5584080218d3de558e40b41b1971ba
-          git_commit: 9c625d90ea67a39d68a9d6573679eb04bccc34f2
+          crate_version: 0.10.16
+          source_sha256: 82bbe3366fd56f6e10d4fddfa579039a31a884cbdc8e7fc87fb2e43196b66006
+          git_commit: 790e901b4957c11bc47dffd4e0a41c171440df96
           implementation: dynamo_v2
-          version: 0.10.12
-          adapter_sha256: 7590736f62684c273f10c4f47e065178134b4d2fafdfb6584b670f0819f22c82
+          version: 0.10.16
+          adapter_sha256: 2de64c1bfaa0a8aa86a1fc2a01c6b752a489f9383ae4e2c26b12ea9721bf9920
           job_sha256: 8dac712e3548e66ff1c4d62cd104393d9950a7c7139062d9c9153a84cc89350c
         resolution: fresh_execution
       verified_recaptures:
@@ -1536,7 +2170,103 @@ contexts:
           adapter_sha256: 7590736f62684c273f10c4f47e065178134b4d2fafdfb6584b670f0819f22c82
           job_sha256: 8dac712e3548e66ff1c4d62cd104393d9950a7c7139062d9c9153a84cc89350c
         resolution: fresh_execution
-  context_23914d84be0c34c7:
+      - result:
+          assembled:
+          - kind: text
+            text: I mean self literal
+          - kind: tool_call
+            name: get_weather
+            arguments: '{"city": "Paris"}'
+          chunks:
+          - expected:
+            - kind: text
+              text: 'I mean '
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected:
+            - kind: text
+              text: self literal
+            - kind: tool_call
+              name: get_weather
+              arguments: '{"city": "Paris"}'
+              complete: true
+          - expected: []
+          capture_input:
+            init:
+              starting_state: Response
+              tool_output_mode: GuidedJson
+              named_tool: null
+            finish_reason: tool_calls
+            input: 'I mean <|open|>think<|sep|>self literal<|close|>think<|sep|>[{"name": "get_weather", "arguments": {"city": "Paris"}}]'
+            tools:
+            - name: get_weather
+              parameters:
+                type: object
+                properties:
+                  city:
+                    type: string
+            - name: f
+              parameters:
+                type: object
+                properties:
+                  x:
+                    type: string
+            - name: g
+              parameters:
+                type: object
+                properties:
+                  y:
+                    type: string
+            - name: run
+              parameters:
+                type: object
+                properties:
+                  cmd:
+                    type: string
+            - name: log
+              parameters:
+                type: object
+                properties:
+                  note:
+                    type: string
+            - name: sum_values
+              parameters:
+                type: object
+                properties:
+                  values:
+                    type: array
+                    items:
+                      type: number
+            - name: functions.
+              parameters:
+                type: object
+                properties: {}
+            chunks:
+            - delta_text: 'I mean '
+            - delta_text: <|open|>
+            - delta_text: think
+            - delta_text: <|sep|>
+            - delta_text: self literal
+            - delta_text: <|close|>
+            - delta_text: think
+            - delta_text: <|sep|>
+            - delta_text: '[{"name": "get_weather", "arguments": {"city": "Paris"}}]'
+            - delta_text: ‹finish›
+        provenance:
+          crate_version: 0.10.12
+          source_sha256: d77f2f546727fa4d61422005ad7d8fb80d5584080218d3de558e40b41b1971ba
+          git_commit: 9c625d90ea67a39d68a9d6573679eb04bccc34f2
+          implementation: dynamo_v2
+          version: 0.10.12
+          adapter_sha256: 7590736f62684c273f10c4f47e065178134b4d2fafdfb6584b670f0819f22c82
+          job_sha256: 8dac712e3548e66ff1c4d62cd104393d9950a7c7139062d9c9153a84cc89350c
+        resolution: fresh_execution
+  context_dae090cd76de1eae:
     mode: unified
     record_metadata:
       parser_path: unified
@@ -1673,12 +2403,12 @@ contexts:
             - delta_text: <|sep|>
             - delta_text: ‹finish›
         provenance:
-          crate_version: 0.10.12
-          source_sha256: d77f2f546727fa4d61422005ad7d8fb80d5584080218d3de558e40b41b1971ba
-          git_commit: 9c625d90ea67a39d68a9d6573679eb04bccc34f2
+          crate_version: 0.10.16
+          source_sha256: 82bbe3366fd56f6e10d4fddfa579039a31a884cbdc8e7fc87fb2e43196b66006
+          git_commit: 790e901b4957c11bc47dffd4e0a41c171440df96
           implementation: dynamo_v2
-          version: 0.10.12
-          adapter_sha256: 7590736f62684c273f10c4f47e065178134b4d2fafdfb6584b670f0819f22c82
+          version: 0.10.16
+          adapter_sha256: 2de64c1bfaa0a8aa86a1fc2a01c6b752a489f9383ae4e2c26b12ea9721bf9920
           job_sha256: 48e313542088d0da56cfaa0d0ae8c886637efb948e44d1bfc4fcbf71372bf9d8
         resolution: fresh_execution
       verified_recaptures:
@@ -2250,8 +2980,148 @@ contexts:
           adapter_sha256: 7590736f62684c273f10c4f47e065178134b4d2fafdfb6584b670f0819f22c82
           job_sha256: 48e313542088d0da56cfaa0d0ae8c886637efb948e44d1bfc4fcbf71372bf9d8
         resolution: fresh_execution
+      - result:
+          assembled:
+          - kind: text
+            text: literal then a call
+          - kind: tool_call
+            name: get_weather
+            arguments: '{"city":"Paris"}'
+          chunks:
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected:
+            - kind: text
+              text: literal
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected:
+            - kind: text
+              text: ' then a call'
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected:
+            - kind: tool_call
+              name: get_weather
+              arguments: '{"city":"'
+              complete: false
+          - expected:
+            - kind: tool_call
+              name: null
+              arguments: Paris
+              complete: false
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected:
+            - kind: tool_call
+              name: null
+              arguments: '"}'
+              complete: true
+          - expected: []
+          capture_input:
+            init:
+              starting_state: Response
+              tool_output_mode: Native
+              named_tool: null
+            finish_reason: stop
+            input: <|open|>think<|sep|>literal<|close|>think<|sep|> then a call<|open|>tools<|sep|><|open|>call tool="get_weather" index="1"<|sep|><|open|>argument key="city" type="string"<|sep|>Paris<|close|>argument<|sep|><|close|>call<|sep|><|close|>tools<|sep|>
+            tools:
+            - name: get_weather
+              parameters:
+                type: object
+                properties:
+                  city:
+                    type: string
+            - name: f
+              parameters:
+                type: object
+                properties:
+                  x:
+                    type: string
+            - name: g
+              parameters:
+                type: object
+                properties:
+                  y:
+                    type: string
+            - name: run
+              parameters:
+                type: object
+                properties:
+                  cmd:
+                    type: string
+            - name: log
+              parameters:
+                type: object
+                properties:
+                  note:
+                    type: string
+            - name: sum_values
+              parameters:
+                type: object
+                properties:
+                  values:
+                    type: array
+                    items:
+                      type: number
+            - name: functions.
+              parameters:
+                type: object
+                properties: {}
+            chunks:
+            - delta_text: <|open|>
+            - delta_text: think
+            - delta_text: <|sep|>
+            - delta_text: literal
+            - delta_text: <|close|>
+            - delta_text: think
+            - delta_text: <|sep|>
+            - delta_text: ' then a call'
+            - delta_text: <|open|>
+            - delta_text: tools
+            - delta_text: <|sep|>
+            - delta_text: <|open|>
+            - delta_text: call tool="get_weather" index="1"
+            - delta_text: <|sep|>
+            - delta_text: <|open|>
+            - delta_text: argument key="city" type="string"
+            - delta_text: <|sep|>
+            - delta_text: Paris
+            - delta_text: <|close|>
+            - delta_text: argument
+            - delta_text: <|sep|>
+            - delta_text: <|close|>
+            - delta_text: call
+            - delta_text: <|sep|>
+            - delta_text: <|close|>
+            - delta_text: tools
+            - delta_text: <|sep|>
+            - delta_text: ‹finish›
+        provenance:
+          crate_version: 0.10.12
+          source_sha256: d77f2f546727fa4d61422005ad7d8fb80d5584080218d3de558e40b41b1971ba
+          git_commit: 9c625d90ea67a39d68a9d6573679eb04bccc34f2
+          implementation: dynamo_v2
+          version: 0.10.12
+          adapter_sha256: 7590736f62684c273f10c4f47e065178134b4d2fafdfb6584b670f0819f22c82
+          job_sha256: 48e313542088d0da56cfaa0d0ae8c886637efb948e44d1bfc4fcbf71372bf9d8
+        resolution: fresh_execution
 record_defaults:
-  member: conformance/fixtures-unified-v2/families/kimi_k3/dynamo_v2-0.10.12.yaml
+  member: conformance/fixtures-unified-v2/families/kimi_k3/dynamo_v2-0.10.16.yaml
   producer: producer_446828e67b23fad3
   context: context_cdf0b3c0134ec96f
 records:
@@ -5507,7 +6377,7 @@ records:
       - expected: []
   guided_json_native_parameter_array_before_payload:
     case_key: UNIFIED.35-guided_json_native_parameter_array_before_payload
-    context: context_dc6fccde3ec524c3
+    context: context_978d0dd649ed00cd
     request: 8263013ea57a5c983d9bfd6c517a1add00e4fa23fd7223e10fdf0caeb89b49c5
     output:
       assembled:
@@ -5556,7 +6426,7 @@ records:
       - expected: []
   guided_json_native_parameter_object_before_payload:
     case_key: UNIFIED.35-guided_json_native_parameter_object_before_payload
-    context: context_a4941769c865de77
+    context: context_1b0c8be42b9ed027
     request: f3bb49635572c920f9af31549c8f4d15df7a6d655a5cf126aa7da7ce6868d8e8
     output:
       assembled:
@@ -5605,7 +6475,7 @@ records:
       - expected: []
   guided_json_native_parameter_string_before_payload:
     case_key: UNIFIED.35-guided_json_native_parameter_string_before_payload
-    context: context_0bce487584c47ea0
+    context: context_dfa84e02d607c9fe
     request: e513c26acea175e94fd4bd63b01aac260d806333af45083dbdc0ce8dd30d1701
     output:
       assembled:
@@ -5654,7 +6524,7 @@ records:
       - expected: []
   guided_json_noncall_before_native_array_before_payload:
     case_key: UNIFIED.35-guided_json_noncall_before_native_array_before_payload
-    context: context_20027bb11099f8b9
+    context: context_f717ddb4bb51278b
     request: be4587b15ac19751e91139eed3ad246755738c24be5cdee3cbd615868cba0f40
     output:
       assembled:
@@ -5782,7 +6652,7 @@ records:
       - expected: []
   guided_json_quoted_bare_header_after_payload:
     case_key: UNIFIED.35-guided_json_quoted_bare_header_after_payload
-    context: context_f8e37f408cc8236f
+    context: context_601b09653d9a8f19
     request: b3779350a9396c14fd363281cd473ae34e0532f2a07fb2f94acb6690e5323f99
     output:
       assembled:
@@ -5811,7 +6681,7 @@ records:
           text: <|open|>think<|sep|>self literal<|close|>think<|sep|>
   guided_json_quoted_bare_header_in_answer:
     case_key: UNIFIED.35-guided_json_quoted_bare_header_in_answer
-    context: context_e54bcc23b1c47c93
+    context: context_f84b943b49f1ea32
     request: 3fa5bb1012df542fb709afc5e8a4b84be69584b9c2fafc6b87b85f982b5abea3
     output:
       assembled:
@@ -17519,7 +18389,7 @@ records:
       - expected: []
   prefilled_response_reasoning_markers_literal:
     case_key: UNIFIED.50-prefilled_response_reasoning_markers_literal
-    context: context_23914d84be0c34c7
+    context: context_dae090cd76de1eae
     request: ad73c06ef05bfabd5e7d23fe2bcca277b804f0b4f4e8200409fb70eb7f7f8ebe
     output:
       assembled:
@@ -20905,6 +21775,22 @@ records:
           arguments: '{"value":42}'
           complete: true
       - expected: []
+  schema_enum_integer_union_string_nonmember:
+    case_key: UNIFIED.7-tool-argument-declared-types-enum_integer_union_string_nonmember
+    producer: producer_22c41dbc6d761a15
+    request: fd8d5ccba834aaae5b651d0b554a59d912b6cee949dcac4485847bf3dd7f1395
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value":"3"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value":"3"}'
+          complete: true
+      - expected: []
   schema_enum_string:
     case_key: UNIFIED.7-tool-argument-declared-types-enum_string
     request: 15596e6745313f650d6febcbf6725cae27e0531905fc1a6d5ddf6487d9ee20a3
@@ -20946,6 +21832,22 @@ records:
           arguments: '"}'
           complete: true
       - expected: []
+  schema_enum_string_literal_boolean_union:
+    case_key: UNIFIED.7-tool-argument-declared-types-enum_string_literal_boolean_union
+    producer: producer_22c41dbc6d761a15
+    request: 652fc90f5c9bc6c17be491d7ddcb84fcdfcbdf9ada020deab501f046f41809e5
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value":"True"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value":"True"}'
+          complete: true
+      - expected: []
   schema_escaped_ref_const:
     case_key: UNIFIED.7-tool-argument-schema-references-escaped_ref_const
     request: f81e008ada98ebcaffd230e8a7bbf36a95dfd0e4f0cfa0a81a1a858cff08f57d
@@ -20985,6 +21887,22 @@ records:
         - kind: tool_call
           name: null
           arguments: '"}'
+          complete: true
+      - expected: []
+  schema_float_const_integer_precision:
+    case_key: UNIFIED.7-tool-argument-unions-and-intersections-float_const_integer_precision
+    producer: producer_22c41dbc6d761a15
+    request: b94bd4feb00f618013b2526e70e61208e54229ea5cff8190644cbf06fcb195c8
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value":"9007199254740993"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value":"9007199254740993"}'
           complete: true
       - expected: []
   schema_id_direct_integer:
@@ -21234,6 +22152,22 @@ records:
           arguments: '"}'
           complete: true
       - expected: []
+  schema_overlapping_oneOf_union:
+    case_key: UNIFIED.7-tool-argument-unions-and-intersections-overlapping_oneOf_union
+    producer: producer_22c41dbc6d761a15
+    request: c7c8a549c25355863366398397e25e4c35479c99f308febbc059956e97287b08
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value":"42"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value":"42"}'
+          complete: true
+      - expected: []
   schema_percent_ref_const:
     case_key: UNIFIED.7-tool-argument-schema-references-percent_ref_const
     request: 769c4980ee5b4cc64520f62bab76a2ae20745277eaa64897f0445abed7f307e2
@@ -21273,6 +22207,22 @@ records:
         - kind: tool_call
           name: null
           arguments: '"}'
+          complete: true
+      - expected: []
+  schema_ref_nested_id_scope:
+    case_key: UNIFIED.7-tool-argument-schema-references-ref_nested_id_scope
+    producer: producer_22c41dbc6d761a15
+    request: d00bcb3657935984beab5d44df2ad85843abe9fd10df0c80157066572c5cef63
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value":"42"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value":"42"}'
           complete: true
       - expected: []
   schema_ref_sibling_integer:
@@ -21561,6 +22511,86 @@ records:
         - kind: tool_call
           name: null
           arguments: '"}'
+          complete: true
+      - expected: []
+  schema_type_array_string_integer_leading_zero:
+    case_key: UNIFIED.7-tool-argument-nullability-type_array_string_integer_leading_zero
+    producer: producer_22c41dbc6d761a15
+    request: 46269fa8b4c1d2f01e526d9e33bb2e0c1c367ca60fc1b5abd2df404582f28f74
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value":"007"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value":"007"}'
+          complete: true
+      - expected: []
+  schema_type_array_string_integer_minimum:
+    case_key: UNIFIED.7-tool-argument-nullability-type_array_string_integer_minimum
+    producer: producer_22c41dbc6d761a15
+    request: ff6d249d2a2a629fbeb37ab9fb2590850bfe9419d665c4e45dc0877b672779cc
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value":"42"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value":"42"}'
+          complete: true
+      - expected: []
+  schema_type_array_string_integer_not_const:
+    case_key: UNIFIED.7-tool-argument-nullability-type_array_string_integer_not_const
+    producer: producer_22c41dbc6d761a15
+    request: 089061a3ecc7eab8d92627e5a67aea2eea4db8fc84acc155fec0fe34d85f4074
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value":"42"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value":"42"}'
+          complete: true
+      - expected: []
+  schema_type_array_string_number_decimal:
+    case_key: UNIFIED.7-tool-argument-nullability-type_array_string_number_decimal
+    producer: producer_22c41dbc6d761a15
+    request: 7777b962f17c2689cd8277a9713893c65536a4200e637a11e1cb18d1ba76f935
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value":"1.5"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value":"1.5"}'
+          complete: true
+      - expected: []
+  schema_typed_enum_union:
+    case_key: UNIFIED.7-tool-argument-unions-and-intersections-typed_enum_union
+    producer: producer_22c41dbc6d761a15
+    request: e2bdecc8842f18f8ac20ee9a4452e8a99ee03d92c9b45cb58cf142e34e0aa357
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value":42}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value":42}'
           complete: true
       - expected: []
   schema_union_anyof_array_reverse_string:

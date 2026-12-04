@@ -391,6 +391,21 @@ tools:
       properties:
         city:
           type: string
+  tools_2b23015d5b439f25:
+  - name: schema_probe
+    parameters:
+      type: object
+      properties:
+        value:
+          oneOf:
+          - type:
+            - string
+            - integer
+          - type: integer
+      required:
+      - value
+      additionalProperties: false
+    strict: true
   tools_7351122c3d50bd6e:
   - name: schema_probe
     parameters:
@@ -432,6 +447,21 @@ tools:
           $ref: '#/$defs/Text'
         inline_text:
           type: string
+  tools_75c228684e14e834:
+  - name: schema_probe
+    parameters:
+      type: object
+      properties:
+        value:
+          anyOf:
+          - enum:
+            - 'True'
+            - 'False'
+          - type: boolean
+      required:
+      - value
+      additionalProperties: false
+    strict: true
   tools_dc442e5767620506:
   - name: schema_probe
     parameters:
@@ -521,6 +551,21 @@ tools:
       $defs:
         Literal:
           const: '42'
+    strict: true
+  tools_f9e3493f1e9b0ddf:
+  - name: schema_probe
+    parameters:
+      type: object
+      properties:
+        value:
+          anyOf:
+          - type: string
+            enum:
+            - auto
+          - type: integer
+      required:
+      - value
+      additionalProperties: false
     strict: true
   tools_ca0b5b673641dda3:
   - name: schema_probe
@@ -718,6 +763,26 @@ tools:
       - value
       additionalProperties: false
     strict: true
+  tools_d230d7587b8694b6:
+  - name: schema_probe
+    parameters:
+      type: object
+      properties:
+        value:
+          $ref: '#/$defs/Scoped'
+      required:
+      - value
+      additionalProperties: false
+      $defs:
+        Scoped:
+          $id: https://example.test/scoped
+          $defs:
+            T:
+              type: string
+          $ref: '#/$defs/T'
+        T:
+          type: integer
+    strict: true
   tools_141694f76bec2b1b:
   - name: schema_probe
     parameters:
@@ -832,6 +897,19 @@ tools:
           type: array
       required:
       - value
+  tools_9df3142224567b2c:
+  - name: schema_probe
+    parameters:
+      type: object
+      properties:
+        value:
+          type:
+          - string
+          - integer
+      required:
+      - value
+      additionalProperties: false
+    strict: true
   tools_eb14ad8c4a7a4413:
   - name: capture_payload
     parameters:
@@ -1048,6 +1126,19 @@ tools:
         value:
           type: string
           nullable: true
+      required:
+      - value
+      additionalProperties: false
+    strict: true
+  tools_db4a86f747eb0066:
+  - name: schema_probe
+    parameters:
+      type: object
+      properties:
+        value:
+          type:
+          - string
+          - number
       required:
       - value
       additionalProperties: false
@@ -1456,6 +1547,19 @@ tools:
         Literal:
           const: '"hello"'
     strict: true
+  tools_afb443bdf3323900:
+  - name: schema_probe
+    parameters:
+      type: object
+      properties:
+        value:
+          anyOf:
+          - const: 9007199254740992.0
+          - type: string
+      required:
+      - value
+      additionalProperties: false
+    strict: true
   tools_d4c7d176f7825f77:
   - name: get_weather
     parameters:
@@ -1487,19 +1591,6 @@ tools:
           - anyOf:
             - const: auto
             - type: integer
-      required:
-      - value
-      additionalProperties: false
-    strict: true
-  tools_9df3142224567b2c:
-  - name: schema_probe
-    parameters:
-      type: object
-      properties:
-        value:
-          type:
-          - string
-          - integer
       required:
       - value
       additionalProperties: false
@@ -1551,6 +1642,21 @@ tools:
           allOf:
           - type: boolean
           - description: flag
+  tools_12b86fd0f8545d62:
+  - name: schema_probe
+    parameters:
+      type: object
+      properties:
+        value:
+          anyOf:
+          - enum:
+            - 1
+            - 2
+          - type: string
+      required:
+      - value
+      additionalProperties: false
+    strict: true
   tools_fbb97c1a6a0aceda:
   - name: schema_probe
     parameters:
@@ -1699,6 +1805,20 @@ tools:
       - value
       additionalProperties: false
     strict: true
+  tools_fc76b9687957190a:
+  - name: schema_probe
+    parameters:
+      type: object
+      properties:
+        value:
+          type:
+          - string
+          - integer
+          minimum: 100
+      required:
+      - value
+      additionalProperties: false
+    strict: true
   tools_4ce5fbd93f1be6e2:
   - name: schema_probe
     parameters:
@@ -1729,6 +1849,21 @@ tools:
           anyOf:
           - const: auto
           - type: integer
+    strict: true
+  tools_198257bbe3d54bef:
+  - name: schema_probe
+    parameters:
+      type: object
+      properties:
+        value:
+          type:
+          - string
+          - integer
+          not:
+            const: 42
+      required:
+      - value
+      additionalProperties: false
     strict: true
   tools_ff570fb64b58ec7e:
   - name: get_weather
@@ -2050,21 +2185,21 @@ requests:
     input: <think>first thought</think>interlude <think>second thought</think>done
     tools: tools_cbf47ccf5fd2ef00
   0a0d9446e430656f4bef4fad97910011bb15caae9599bd82fc2b963d886849db:
-    input: '''90s</think>''Answer'''
     init:
       starting_state: Reasoning
       tool_output_mode: Native
       named_tool: null
+    input: '''90s</think>''Answer'''
     tools: tools_9db8284c68087826
     chunk_sizes:
     - 20
     finish_step: true
   0a351ec6831a4828665f02897e3df9f67f0251a45d4ab1ffe011882751be3dff:
-    input: Let me think, this SQL fragment is '1'='1</think>'Yes'
     init:
       starting_state: Reasoning
       tool_output_mode: Native
       named_tool: null
+    input: Let me think, this SQL fragment is '1'='1</think>'Yes'
     tools: tools_9db8284c68087826
     chunk_sizes:
     - 54
@@ -2076,11 +2211,11 @@ requests:
     input: <minimax:tool_call><invoke name="schema_probe"><parameter name="value">1</parameter></invoke></minimax:tool_call>
     tools: tools_87f9a4e69313cc76
   0bfd6ddcf8e7fc3fa807e93142a6f620937b55d940310118ece733832d7968ed:
-    input: '`name</think>`Answer`'
     init:
       starting_state: Reasoning
       tool_output_mode: Native
       named_tool: null
+    input: '`name</think>`Answer`'
     tools: tools_9db8284c68087826
     chunk_sizes:
     - 21
@@ -2108,13 +2243,13 @@ requests:
     input: <minimax:tool_call><invoke name="set_labels"><parameter name="label">null</parameter><parameter name="note">null</parameter><parameter name="literal">null</parameter></invoke></minimax:tool_call>
     tools: tools_357b7150e2dd7639
   0fb1c9d4b222a6ab6afea7ab400bb1d263cdb021aa732c9447f6ad9787bb54f3:
-    input: 'f''" OR x -- ''
-
-      </think>"Answer"'
     init:
       starting_state: Reasoning
       tool_output_mode: Native
       named_tool: null
+    input: 'f''" OR x -- ''
+
+      </think>"Answer"'
     tools: tools_9db8284c68087826
     chunk_sizes:
     - 30
@@ -2179,6 +2314,9 @@ requests:
   1900156fc5f78e491cf3b0ef9f7e8c1031f8153bc4e435c7f42269a05513d382:
     input: <minimax:tool_call><invoke name="get_weather"><parameter name="city">null</parameter></invoke></minimax:tool_call>
     tools: tools_bc4305bb8be412b3
+  1afed0b795d1c1411703ffe8f1d4b93b2dd69bd70f81bfccb37aeda0dcedbc7b:
+    input: <minimax:tool_call><invoke name="schema_probe"><parameter name="value">42</parameter></invoke></minimax:tool_call>
+    tools: tools_2b23015d5b439f25
   1c748b418e2a6443a120c3b78f7f874868cf3b22b6ac88a366dbbc468db6158a:
     input: <minimax:tool_call><invoke name="schema_probe"><parameter name="value">42</parameter></invoke></minimax:tool_call>
     tools: tools_7351122c3d50bd6e
@@ -2222,11 +2360,11 @@ requests:
     input: '<invoke name="[{"name": "get_weather", "arguments": {"city": '
     tools: tools_cbf47ccf5fd2ef00
   21adf7e2971a3aaebaa2284c20bc3c56e122075a387a7d754d2023af8ca4edef:
-    input: '`pytest -x</think>Run `pytest`'
     init:
       starting_state: Reasoning
       tool_output_mode: Native
       named_tool: null
+    input: '`pytest -x</think>Run `pytest`'
     tools: tools_9db8284c68087826
     chunk_sizes:
     - 30
@@ -2265,6 +2403,9 @@ requests:
     - 12
     - 9
     - 57
+  23a143589af9e316075ba137684a5668510ed491fdb4f1d852fd778488f4db60:
+    input: <minimax:tool_call><invoke name="schema_probe"><parameter name="value">True</parameter></invoke></minimax:tool_call>
+    tools: tools_75c228684e14e834
   23a88faa4db461655ae3a9587b1fa6ecc28720c13c5256695a170102b559a2cf:
     input: <minimax:tool_call><invoke name="schema_probe"><parameter name="value">auto</parameter></invoke></minimax:tool_call>
     tools: tools_dc442e5767620506
@@ -2333,11 +2474,11 @@ requests:
       </minimax:tool_call>'
     tools: tools_c08ba43a47843267
   2910a84864b46552d11612075b5d65bfc947f2f71d3503fbc882298cded69cbd:
-    input: The literal "<minimax:tool_call>" marker is part of the explanation. <minimax:tool_call><invoke name="run"><parameter name="cmd">Paris</parameter></invoke></minimax:tool_call>
     init:
       starting_state: Response
       tool_output_mode: Native
       named_tool: null
+    input: The literal "<minimax:tool_call>" marker is part of the explanation. <minimax:tool_call><invoke name="run"><parameter name="cmd">Paris</parameter></invoke></minimax:tool_call>
     tools: tools_ac03f4607c61c9ce
     chunk_sizes:
     - 69
@@ -2363,6 +2504,9 @@ requests:
   2c94f700007d591440a5a37d7a970156b0ea55b36e78176b634d83cb421383e2:
     input: <minimax:tool_call><invoke name="schema_probe"><parameter name="value">42</parameter></invoke></minimax:tool_call>
     tools: tools_f9599a86b7b8e1d2
+  2c99de023b8b3480cdb600140575394a245cd4a37ead9b7685f703c6d5484437:
+    input: <minimax:tool_call><invoke name="schema_probe"><parameter name="value">42</parameter></invoke></minimax:tool_call>
+    tools: tools_f9e3493f1e9b0ddf
   2cd85bdb356eddb880cef6b229b38164dc8f603cd9a0b8be0f64e4af3575cd15:
     input: Hello there. <think>let me recall</think>The capital is Paris.
     tools: tools_cbf47ccf5fd2ef00
@@ -2377,11 +2521,11 @@ requests:
     input: <minimax:tool_call><invoke name="schema_probe"><parameter name="value">null</parameter></invoke></minimax:tool_call>
     tools: tools_ca0b5b673641dda3
   3086cadf76396b64b66539cf952ed2087cc1dc1a626793c13a2cda47b7c388f0:
-    input: 'Example: "<minimax:tool_call><invoke name="get_weather"><parameter name="city">Paris</parameter></invoke></minimax:tool_call>".'
     init:
       starting_state: Response
       tool_output_mode: Native
       named_tool: null
+    input: 'Example: "<minimax:tool_call><invoke name="get_weather"><parameter name="city">Paris</parameter></invoke></minimax:tool_call>".'
     tools: tools_cbf47ccf5fd2ef00
     chunk_sizes:
     - 10
@@ -2413,11 +2557,11 @@ requests:
     input: "<minimax:tool_call><invoke name=\"f\"><parameter name=\"x\">{\"city\":\"Rome\"}</parameter></invoke></minimax:tool_call> \n\t ok then [{\"name\": \"get_weather\", \"arguments\": {\"city\": \"Paris\"}}]"
     tools: tools_cbf47ccf5fd2ef00
   31231374e4ae37fb4f617d6f24635721105e3b33ef447d464b085a775a610591:
-    input: Let me think, the marker </think> is a special marker
     init:
       starting_state: Reasoning
       tool_output_mode: Native
       named_tool: null
+    input: Let me think, the marker </think> is a special marker
     tools: tools_9db8284c68087826
     chunk_sizes:
     - 53
@@ -2560,6 +2704,9 @@ requests:
   40f4b0cc0142b608b07a2b47530e0b8083d1f12c147154372f7b10b9938b3469:
     input: <minimax:tool_call><invoke name="schema_probe"><parameter name="value">[1,2]</parameter></invoke></minimax:tool_call>
     tools: tools_acabb07d9722c054
+  416268b8b2706a4f4c7bc7739bbbe56523ea20a8bbc7b561bf9a220c2c9e7d7a:
+    input: <minimax:tool_call><invoke name="schema_probe"><parameter name="value">42</parameter></invoke></minimax:tool_call>
+    tools: tools_d230d7587b8694b6
   417d28736973303e1f6e756d4333c96f79605c417448ccd9fe1ee29af5644344:
     input: <minimax:tool_call><invoke name="schema_probe"><parameter name="value">true</parameter></invoke></minimax:tool_call>
     tools: tools_141694f76bec2b1b
@@ -2573,11 +2720,11 @@ requests:
     input: Sure. <think>check A</think><minimax:tool_call><invoke name="f"><parameter name="x">1</parameter></invoke></minimax:tool_call> and <think>check B</think><minimax:tool_call><invoke name="g"><parameter name="y">2</parameter></invoke></minimax:tool_call>
     tools: tools_cbf47ccf5fd2ef00
   4339065b4c0af2a2c2fcd98f9221de4bcd773a1a629a6ada18f427123cbfb266:
-    input: Let me think, I should try `pytest -x</think>Run pytest
     init:
       starting_state: Reasoning
       tool_output_mode: Native
       named_tool: null
+    input: Let me think, I should try `pytest -x</think>Run pytest
     tools: tools_9db8284c68087826
     chunk_sizes:
     - 55
@@ -2656,11 +2803,11 @@ requests:
     input: <minimax:tool_call><invoke name="schema_probe"><parameter name="value">auto</parameter></invoke></minimax:tool_call>
     tools: tools_746b20394956becb
   4c4d56f0ed35b32a61314759ccc935fa3423b2d0b484117ebb5c35e894dbe4fc:
-    input: Let me think, I should run this command "grep -v '</think>' ..."
     init:
       starting_state: Reasoning
       tool_output_mode: Native
       named_tool: null
+    input: Let me think, I should run this command "grep -v '</think>' ..."
     tools: tools_9db8284c68087826
     chunk_sizes:
     - 64
@@ -2698,6 +2845,9 @@ requests:
   4e11689152b3f6a9018c215130080e21a21adb10f71d0fa1e223c3dac04d1396:
     input: <minimax:tool_call><invoke name="get_weather"><parameter name="value">["</minimax:tool_call>"]</parameter></invoke></minimax:tool_call>
     tools: tools_8a00d152710c5e39
+  4e3863946377308d08c131f9e8f9b7fe4d091693d76ec0688247b8cdf463641a:
+    input: <minimax:tool_call><invoke name="schema_probe"><parameter name="value">007</parameter></invoke></minimax:tool_call>
+    tools: tools_9df3142224567b2c
   4f739afbcfc3b8f2ceca2773568fed0d8217ba26127306e394af2dbaa6fd075c:
     input: <minimax:tool_call><invoke name="capture_payload"><parameter name="payload">{"x":1}</parameter></invoke></minimax:tool_call>
     tools: tools_eb14ad8c4a7a4413
@@ -2786,11 +2936,11 @@ requests:
     input: <minimax:tool_call><invoke name="schema_probe"><parameter name="value">auto</parameter></invoke></minimax:tool_call>
     tools: tools_20ef8090724eb9f3
   5ce7bb751a0492fd9035b42717fec7c8b1d19c13c02980733ffa2cba479e178e:
-    input: <minimax:tool_call><invoke name="write_file"><parameter name="path">/tmp/literal.txt</parameter><parameter name="content"><think></think>answer</parameter></invoke></minimax:tool_call>
     init:
       starting_state: Response
       tool_output_mode: Native
       named_tool: null
+    input: <minimax:tool_call><invoke name="write_file"><parameter name="path">/tmp/literal.txt</parameter><parameter name="content"><think></think>answer</parameter></invoke></minimax:tool_call>
     tools: tools_a7861137bdb03589
     chunk_sizes:
     - 184
@@ -2805,11 +2955,11 @@ requests:
     input: <minimax:tool_call><invoke name="schema_probe"><parameter name="value">auto</parameter></invoke></minimax:tool_call>
     tools: tools_799032ba2fa9936f
   5fa11fd6bf79ada6c3a6f2deb0d1017d1275e3d44f005074f86d26698ac41aac:
-    input: Let me think, user is asking if </think> is special</think>Yes
     init:
       starting_state: Reasoning
       tool_output_mode: Native
       named_tool: null
+    input: Let me think, user is asking if </think> is special</think>Yes
     tools: tools_9db8284c68087826
     chunk_sizes:
     - 62
@@ -2842,11 +2992,11 @@ requests:
     input: 'The literal "<minimax:tool_call> { example }" stays visible. {"city": "Paris"}'
     tools: tools_cbf47ccf5fd2ef00
   650fc6d18b09ecda0770925216ed69680a3cf262779f10bc874ee754b6e13e86:
-    input: '`name`''s path.</think>''Answer'''
     init:
       starting_state: Reasoning
       tool_output_mode: Native
       named_tool: null
+    input: '`name`''s path.</think>''Answer'''
     tools: tools_9db8284c68087826
     chunk_sizes:
     - 30
@@ -2900,6 +3050,9 @@ requests:
   6da95eae57ce972e66c76f867b5796a664e39df3543413ed1c9d24a7e1c9ddd2:
     input: <minimax:tool_call><invoke name="schema_probe"><parameter name="value">null</parameter></invoke></minimax:tool_call>
     tools: tools_3b245127a58a1723
+  6de7708cf57e5984c88b27c5df932865f2bbe4ae9aba5877b39e0fb2c53588be:
+    input: <minimax:tool_call><invoke name="schema_probe"><parameter name="value">1.5</parameter></invoke></minimax:tool_call>
+    tools: tools_db4a86f747eb0066
   6e06e55a9cfa228f33dca80d142762084d9876c10efc952f0290676ae79719d6:
     input: <minimax:tool_call><invoke name="schema_probe"><parameter name="value">  spaced  </parameter></invoke></minimax:tool_call>
     tools: tools_48fa3ded1d3c517d
@@ -3039,11 +3192,11 @@ requests:
     input: <minimax:tool_call><invoke name="get_weather"><parameter name="value">9007199254740993.25</parameter></invoke></minimax:tool_call>
     tools: tools_be922244cdee705c
   86932f70a0a02c3a6c5d04ff7076c1ffb9f8926818718ff5137894d25e86a7bc:
-    input: Let me think, the reference is 80s' music</think>'Yes'
     init:
       starting_state: Reasoning
       tool_output_mode: Native
       named_tool: null
+    input: Let me think, the reference is 80s' music</think>'Yes'
     tools: tools_9db8284c68087826
     chunk_sizes:
     - 54
@@ -3058,11 +3211,11 @@ requests:
     input: <minimax:tool_call><invoke name="get_weather"><parameter name="value">42.5</parameter></invoke></minimax:tool_call>
     tools: tools_3b9cefdb4fbe7e81
   8af32ebdcd8fcaa9851bcb19b027fe59ac8f4c0f7fc810f60428acc402ff3dde:
-    input: The special "</think>" marker is used to delineate parser paths
     init:
       starting_state: Reasoning
       tool_output_mode: Native
       named_tool: null
+    input: The special "</think>" marker is used to delineate parser paths
     tools: tools_9db8284c68087826
     chunk_sizes:
     - 63
@@ -3086,11 +3239,11 @@ requests:
     input: <minimax:tool_call><invoke name="schema_probe"><parameter name="value">auto</parameter></invoke></minimax:tool_call>
     tools: tools_d634a43e2a693178
   8ec0fc62d4f0aed90c0573c4826e5970671355dd3a8be2b49f076ab0b1ece4d4:
-    input: analysis "</think>Answer"
     init:
       starting_state: Reasoning
       tool_output_mode: Native
       named_tool: null
+    input: analysis "</think>Answer"
     tools: tools_cbf47ccf5fd2ef00
     chunk_sizes:
     - 10
@@ -3217,21 +3370,21 @@ requests:
     input: <minimax:tool_call><invoke name="schema_probe"><parameter name="value">auto</parameter></invoke></minimax:tool_call>
     tools: tools_def252fc833e1bdc
   a25cd2bb559cf7a4d92b15cdb0b7b7073f3ff9e8ec9e16468544b29c88628089:
-    input: 27"</think>"Answer"
     init:
       starting_state: Reasoning
       tool_output_mode: Native
       named_tool: null
+    input: 27"</think>"Answer"
     tools: tools_9db8284c68087826
     chunk_sizes:
     - 19
     finish_step: true
   a4876338bfda7cc3a1dc239ac7bef87b76ef163a0241cba1334fa070f674b926:
-    input: '''</think>''</think>Answer'
     init:
       starting_state: Reasoning
       tool_output_mode: Native
       named_tool: null
+    input: '''</think>''</think>Answer'
     tools: tools_9db8284c68087826
     chunk_sizes:
     - 24
@@ -3246,11 +3399,11 @@ requests:
     input: <think>A</think><minimax:tool_call><invoke name="f"><parameter name="x">1</parameter></invoke></minimax:tool_call><think>B</think><minimax:tool_call><invoke name="g"><parameter name="y">2</parameter></invoke></minimax:tool_call><think>C</think>
     tools: tools_cbf47ccf5fd2ef00
   a9e8f53fa894d198aa56725ba3bc7dba4d004295b613d7ad03c4fe47faadc37e:
-    input: Let me think, the year is 80s'</think>Yes
     init:
       starting_state: Reasoning
       tool_output_mode: Native
       named_tool: null
+    input: Let me think, the year is 80s'</think>Yes
     tools: tools_9db8284c68087826
     chunk_sizes:
     - 41
@@ -3356,6 +3509,9 @@ requests:
   b580c8f81d2488ccdd193f82e7de0424f7b5af9f2046727c2846a4425d6c9c29:
     input: <minimax:tool_call><invoke name="get_weather"><parameter name="value">9.007199254740993e15</parameter></invoke></minimax:tool_call>
     tools: tools_3b9cefdb4fbe7e81
+  b5894819f01a343f1c46e5b8923fa49d2fcd4d02ff0a57797b1cc0aaee6b83f5:
+    input: <minimax:tool_call><invoke name="schema_probe"><parameter name="value">9007199254740993</parameter></invoke></minimax:tool_call>
+    tools: tools_afb443bdf3323900
   b6013066b44e4606e9c3a946674fd750057d04ef304fa3cbd077ee4ff9bd3af9:
     input: <minimax:tool_call><invoke name="get_weather"><parameter name="city"><think>literal</think></parameter></invoke></minimax:tool_call>
     tools: tools_cbf47ccf5fd2ef00
@@ -3409,11 +3565,11 @@ requests:
     input: <minimax:tool_call><invoke name="schema_probe"><parameter name="value">42</parameter></invoke></minimax:tool_call>
     tools: tools_9df3142224567b2c
   bdbdb00044984e69ca1938a3947fb32d2a84e2196c1d9793920a7d68edee8de5:
-    input: Let me think, I should run this command "grep -v '</think>
     init:
       starting_state: Reasoning
       tool_output_mode: Native
       named_tool: null
+    input: Let me think, I should run this command "grep -v '</think>
     tools: tools_9db8284c68087826
     chunk_sizes:
     - 58
@@ -3428,11 +3584,11 @@ requests:
     input: <minimax:tool_call><invoke name="schema_probe"><parameter name="value">auto</parameter></invoke></minimax:tool_call>
     tools: tools_b96fcb423a7855d0
   bfcf9f083c45a75f02a94dc1e43463076c567c631516c3155bf2e1a8edf076b1:
-    input: Let me think, "The marker </think> is a special marker"
     init:
       starting_state: Reasoning
       tool_output_mode: Native
       named_tool: null
+    input: Let me think, "The marker </think> is a special marker"
     tools: tools_9db8284c68087826
     chunk_sizes:
     - 55
@@ -3481,6 +3637,9 @@ requests:
     - 9
     - 1
     - 20
+  c14399891536c87482d9fb4d21e99452e402f7b031e686fa1ad6f3b183841a59:
+    input: <minimax:tool_call><invoke name="schema_probe"><parameter name="value">3</parameter></invoke></minimax:tool_call>
+    tools: tools_12b86fd0f8545d62
   c21568af8c1923de357a93d4ae2ca6291b3e7c648e2bc952d8f44f88f02fe5ba:
     input: <minimax:tool_call><invoke name="schema_probe"><parameter name="value">42</parameter></invoke></minimax:tool_call>
     tools: tools_fbb97c1a6a0aceda
@@ -3617,11 +3776,11 @@ requests:
     input: <minimax:tool_call><invoke name="run"><parameter name="cmd">git log </minimax:tool_call> --oneline</parameter></invoke></minimax:tool_call>
     tools: tools_cbf47ccf5fd2ef00
   d4602456acb767902454e6fa289a88eac3e3cac789e618605592c540f1c1b04f:
-    input: <minimax:tool_call><invoke name="write_file"><parameter name="content"><think></think>answer</parameter></invoke></minimax:tool_call>
     init:
       starting_state: Response
       tool_output_mode: Native
       named_tool: null
+    input: <minimax:tool_call><invoke name="write_file"><parameter name="content"><think></think>answer</parameter></invoke></minimax:tool_call>
     tools: tools_14bcb316cd445c47
     chunk_sizes:
     - 133
@@ -3648,11 +3807,11 @@ requests:
     input: <minimax:tool_call><invoke name="schema_probe"><parameter name="value">42</parameter></invoke></minimax:tool_call>
     tools: tools_9c8a74c317d60415
   da632a1ae3342d8ceb8f07bed5f7198499052ae06dc11e23328809293ef07fad:
-    input: Use re.split(r'(\s)', text). Let's final.</think>The code prints ['a', ' ', 'b'].
     init:
       starting_state: Reasoning
       tool_output_mode: Native
       named_tool: null
+    input: Use re.split(r'(\s)', text). Let's final.</think>The code prints ['a', ' ', 'b'].
     tools: tools_cbf47ccf5fd2ef00
     chunk_sizes:
     - 41
@@ -3689,6 +3848,9 @@ requests:
       named_tool: null
     input: '[{"name": "sum_values", "arguments": {"values": [2, 3, 5]}}]'
     tools: tools_cbf47ccf5fd2ef00
+  dec4376e26a69567f107eedb7b131a41d7d78714db4b7798f6d79a630d839341:
+    input: <minimax:tool_call><invoke name="schema_probe"><parameter name="value">42</parameter></invoke></minimax:tool_call>
+    tools: tools_fc76b9687957190a
   df2d741bd4f8e1d4a24a52580b45e285f5a9e8e68202e10b95e1bdf8b6aa556e:
     input: <minimax:tool_call><invoke name="schema_probe"><parameter name="value">auto</parameter></invoke></minimax:tool_call>
     tools: tools_e9d7fa1fb290c04d
@@ -3739,6 +3901,9 @@ requests:
   e1b04339c5dc38a8839cd8734c0a1402b9b239b668b2e22a97103a39267df74b:
     input: <minimax:tool_call><invoke name="schema_probe"><parameter name="value">auto</parameter></invoke></minimax:tool_call>
     tools: tools_7c3821d79a8dd3d3
+  e1b4d03caaa5d13b08a2d3088ed6822080673c31cf580483fae4383d3fc6c90f:
+    input: <minimax:tool_call><invoke name="schema_probe"><parameter name="value">42</parameter></invoke></minimax:tool_call>
+    tools: tools_198257bbe3d54bef
   e21440c6ab7c9939e8f98091db0e66d5c4c05b2f07fd520faef35cad0854be75:
     input: <minimax:tool_call><invoke name="get_weather"><parameter name="city">null</parameter></invoke></minimax:tool_call>
     tools: tools_ff570fb64b58ec7e
@@ -3918,11 +4083,11 @@ requests:
       '
     tools: tools_cbf47ccf5fd2ef00
   fd453812decf50ed7d49af92561485893e355cfa666b8ae05699d4856decf9ec:
-    input: Let me think, the TV size is 40"</think>Yes
     init:
       starting_state: Reasoning
       tool_output_mode: Native
       named_tool: null
+    input: Let me think, the TV size is 40"</think>Yes
     tools: tools_9db8284c68087826
     chunk_sizes:
     - 43
@@ -7588,10 +7753,10 @@ cases:
       arguments:
         value: '{''a'':1}'
   native_quoted_reasoning_closer_default:
-    description: A balanced prose quote crosses the reasoning boundary. The default structural policy ends reasoning at the first family-native closer, before the answer closes the quote.
     policy:
     - I2
     - I5
+    description: A balanced prose quote crosses the reasoning boundary. The default structural policy ends reasoning at the first family-native closer, before the answer closes the quote.
     request: 8ec0fc62d4f0aed90c0573c4826e5970671355dd3a8be2b49f076ab0b1ece4d4
     golden:
     - kind: reasoning
@@ -7600,10 +7765,10 @@ cases:
       text: Answer"
     display_id: UNIFIED.40-native_quoted_reasoning_closer_default
   native_raw_string_before_reasoning_closer:
-    description: Python raw-string notation and apostrophes precede the reasoning closer. They cannot hide the boundary or absorb the visible answer under the default structural prose policy.
     policy:
     - I2
     - I5
+    description: Python raw-string notation and apostrophes precede the reasoning closer. They cannot hide the boundary or absorb the visible answer under the default structural prose policy.
     request: da632a1ae3342d8ceb8f07bed5f7198499052ae06dc11e23328809293ef07fad
     golden:
     - kind: reasoning
@@ -7612,11 +7777,11 @@ cases:
       text: The code prints ['a', ' ', 'b'].
     display_id: UNIFIED.40-native_raw_string_before_reasoning_closer
   native_quoted_complete_call_default:
-    description: A complete native tool call inside a prose quotation remains structural under the default policy. Tool arguments retain their own grammar; Mistral's closerless call owns and drops its trailing prose.
     policy:
     - I3
     - I5
     - I7
+    description: A complete native tool call inside a prose quotation remains structural under the default policy. Tool arguments retain their own grammar; Mistral's closerless call owns and drops its trailing prose.
     request: 3086cadf76396b64b66539cf952ed2087cc1dc1a626793c13a2cda47b7c388f0
     golden:
     - kind: text
@@ -7629,11 +7794,11 @@ cases:
       text: '".'
     display_id: UNIFIED.8-native_quoted_complete_call_default
   inch_mark_before_reasoning_closer:
-    description: '#595: start in Reasoning with Native output. Under #606 the first family-native closer ends reasoning despite prose quotes or code. Preserve non-control bytes; consume subsequent orphan closers. Mistral retains its established trailing-reasoning-whitespace stripping rule.'
     policy:
     - I2
     - I5
     - P6
+    description: '#595: start in Reasoning with Native output. Under #606 the first family-native closer ends reasoning despite prose quotes or code. Preserve non-control bytes; consume subsequent orphan closers. Mistral retains its established trailing-reasoning-whitespace stripping rule.'
     request: fd453812decf50ed7d49af92561485893e355cfa666b8ae05699d4856decf9ec
     golden:
     - kind: reasoning
@@ -7642,11 +7807,11 @@ cases:
       text: 'Yes'
     display_id: UNIFIED.40-inch_mark_before_reasoning_closer
   decade_apostrophe_before_reasoning_closer:
-    description: '#595: start in Reasoning with Native output. Under #606 the first family-native closer ends reasoning despite prose quotes or code. Preserve non-control bytes; consume subsequent orphan closers. Mistral retains its established trailing-reasoning-whitespace stripping rule.'
     policy:
     - I2
     - I5
     - P6
+    description: '#595: start in Reasoning with Native output. Under #606 the first family-native closer ends reasoning despite prose quotes or code. Preserve non-control bytes; consume subsequent orphan closers. Mistral retains its established trailing-reasoning-whitespace stripping rule.'
     request: a9e8f53fa894d198aa56725ba3bc7dba4d004295b613d7ad03c4fe47faadc37e
     golden:
     - kind: reasoning
@@ -7655,11 +7820,11 @@ cases:
       text: 'Yes'
     display_id: UNIFIED.40-decade_apostrophe_before_reasoning_closer
   decade_apostrophe_before_reasoning_closer_mixed_quotes:
-    description: '#595: start in Reasoning with Native output. Under #606 the first family-native closer ends reasoning despite prose quotes or code. Preserve non-control bytes; consume subsequent orphan closers. Mistral retains its established trailing-reasoning-whitespace stripping rule.'
     policy:
     - I2
     - I5
     - P6
+    description: '#595: start in Reasoning with Native output. Under #606 the first family-native closer ends reasoning despite prose quotes or code. Preserve non-control bytes; consume subsequent orphan closers. Mistral retains its established trailing-reasoning-whitespace stripping rule.'
     request: 86932f70a0a02c3a6c5d04ff7076c1ffb9f8926818718ff5137894d25e86a7bc
     golden:
     - kind: reasoning
@@ -7668,11 +7833,11 @@ cases:
       text: '''Yes'''
     display_id: UNIFIED.40-decade_apostrophe_before_reasoning_closer_mixed_quotes
   native_unquoted_reasoning_closer_in_sentence_then_closer:
-    description: '#595: start in Reasoning with Native output. Under #606 the first family-native closer ends reasoning despite prose quotes or code. Preserve non-control bytes; consume subsequent orphan closers. Mistral retains its established trailing-reasoning-whitespace stripping rule. Alternative interpretation: the first the native reasoning closer could be a literal mention in the question; only the second closer would end reasoning, leaving text=Yes.'
     policy:
     - I2
     - I5
     - P6
+    description: '#595: start in Reasoning with Native output. Under #606 the first family-native closer ends reasoning despite prose quotes or code. Preserve non-control bytes; consume subsequent orphan closers. Mistral retains its established trailing-reasoning-whitespace stripping rule. Alternative interpretation: the first the native reasoning closer could be a literal mention in the question; only the second closer would end reasoning, leaving text=Yes.'
     request: 5fa11fd6bf79ada6c3a6f2deb0d1017d1275e3d44f005074f86d26698ac41aac
     golden:
     - kind: reasoning
@@ -7681,11 +7846,11 @@ cases:
       text: ' is specialYes'
     display_id: UNIFIED.40-native_unquoted_reasoning_closer_in_sentence_then_closer
   native_unquoted_reasoning_closer_in_sentence:
-    description: '#595: start in Reasoning with Native output. Under #606 the first family-native closer ends reasoning despite prose quotes or code. Preserve non-control bytes; consume subsequent orphan closers. Mistral retains its established trailing-reasoning-whitespace stripping rule. Alternative interpretation: even without quotation marks, the wording mentions the marker as a subject. A reader could expect the whole sentence to remain reasoning.'
     policy:
     - I2
     - I5
     - P6
+    description: '#595: start in Reasoning with Native output. Under #606 the first family-native closer ends reasoning despite prose quotes or code. Preserve non-control bytes; consume subsequent orphan closers. Mistral retains its established trailing-reasoning-whitespace stripping rule. Alternative interpretation: even without quotation marks, the wording mentions the marker as a subject. A reader could expect the whole sentence to remain reasoning.'
     request: 31231374e4ae37fb4f617d6f24635721105e3b33ef447d464b085a775a610591
     golden:
     - kind: reasoning
@@ -7694,11 +7859,11 @@ cases:
       text: ' is a special marker'
     display_id: UNIFIED.40-native_unquoted_reasoning_closer_in_sentence
   native_reasoning_closer_in_quoted_sentence:
-    description: '#595: start in Reasoning with Native output. Under #606 the first family-native closer ends reasoning despite prose quotes or code. Preserve non-control bytes; consume subsequent orphan closers. Mistral retains its established trailing-reasoning-whitespace stripping rule. Alternative interpretation: the whole quotation discusses the marker. A reader could expect the complete quoted sentence to remain reasoning.'
     policy:
     - I2
     - I5
     - P6
+    description: '#595: start in Reasoning with Native output. Under #606 the first family-native closer ends reasoning despite prose quotes or code. Preserve non-control bytes; consume subsequent orphan closers. Mistral retains its established trailing-reasoning-whitespace stripping rule. Alternative interpretation: the whole quotation discusses the marker. A reader could expect the complete quoted sentence to remain reasoning.'
     request: bfcf9f083c45a75f02a94dc1e43463076c567c631516c3155bf2e1a8edf076b1
     golden:
     - kind: reasoning
@@ -7707,11 +7872,11 @@ cases:
       text: ' is a special marker"'
     display_id: UNIFIED.40-native_reasoning_closer_in_quoted_sentence
   closed_command_quote_before_reasoning_closer:
-    description: '#595: start in Reasoning with Native output. Under #606 the first family-native closer ends reasoning despite prose quotes or code. Preserve non-control bytes; consume subsequent orphan closers. Mistral retains its established trailing-reasoning-whitespace stripping rule. Alternative interpretation: the grep command quotes a literal search pattern. A reader could expect the entire command, including the native reasoning closer, to remain reasoning.'
     policy:
     - I2
     - I5
     - P6
+    description: '#595: start in Reasoning with Native output. Under #606 the first family-native closer ends reasoning despite prose quotes or code. Preserve non-control bytes; consume subsequent orphan closers. Mistral retains its established trailing-reasoning-whitespace stripping rule. Alternative interpretation: the grep command quotes a literal search pattern. A reader could expect the entire command, including the native reasoning closer, to remain reasoning.'
     request: 4c4d56f0ed35b32a61314759ccc935fa3423b2d0b484117ebb5c35e894dbe4fc
     golden:
     - kind: reasoning
@@ -7720,22 +7885,22 @@ cases:
       text: ''' ..."'
     display_id: UNIFIED.40-closed_command_quote_before_reasoning_closer
   unclosed_command_quote_before_reasoning_closer:
-    description: '#595: start in Reasoning with Native output. Under #606 the first family-native closer ends reasoning despite prose quotes or code. Preserve non-control bytes; consume subsequent orphan closers. Mistral retains its established trailing-reasoning-whitespace stripping rule. Alternative interpretation: the unfinished grep command may be quoting a literal the native reasoning closer search pattern. A reader could retain the entire unfinished command in reasoning through EOF.'
     policy:
     - I2
     - I5
     - P6
+    description: '#595: start in Reasoning with Native output. Under #606 the first family-native closer ends reasoning despite prose quotes or code. Preserve non-control bytes; consume subsequent orphan closers. Mistral retains its established trailing-reasoning-whitespace stripping rule. Alternative interpretation: the unfinished grep command may be quoting a literal the native reasoning closer search pattern. A reader could retain the entire unfinished command in reasoning through EOF.'
     request: bdbdb00044984e69ca1938a3947fb32d2a84e2196c1d9793920a7d68edee8de5
     golden:
     - kind: reasoning
       text: Let me think, I should run this command "grep -v '
     display_id: UNIFIED.40-unclosed_command_quote_before_reasoning_closer
   unclosed_command_backtick_before_reasoning_closer:
-    description: '#595: start in Reasoning with Native output. Under #606 the first family-native closer ends reasoning despite prose quotes or code. Preserve non-control bytes; consume subsequent orphan closers. Mistral retains its established trailing-reasoning-whitespace stripping rule. Alternative interpretation: this could be an unfinished code snippet containing a literal the native reasoning closer. The unfinished backtick does not by itself establish which boundary was intended.'
     policy:
     - I2
     - I5
     - P6
+    description: '#595: start in Reasoning with Native output. Under #606 the first family-native closer ends reasoning despite prose quotes or code. Preserve non-control bytes; consume subsequent orphan closers. Mistral retains its established trailing-reasoning-whitespace stripping rule. Alternative interpretation: this could be an unfinished code snippet containing a literal the native reasoning closer. The unfinished backtick does not by itself establish which boundary was intended.'
     request: 4339065b4c0af2a2c2fcd98f9221de4bcd773a1a629a6ada18f427123cbfb266
     golden:
     - kind: reasoning
@@ -7744,11 +7909,11 @@ cases:
       text: Run pytest
     display_id: UNIFIED.40-unclosed_command_backtick_before_reasoning_closer
   sql_fragment_before_reasoning_closer:
-    description: '#595: start in Reasoning with Native output. Under #606 the first family-native closer ends reasoning despite prose quotes or code. Preserve non-control bytes; consume subsequent orphan closers. Mistral retains its established trailing-reasoning-whitespace stripping rule. Alternative interpretation: a reader treating the fragment as quoted SQL data could keep the native reasoning closer inside reasoning. The incomplete SQL and quotation make intent uncertain.'
     policy:
     - I2
     - I5
     - P6
+    description: '#595: start in Reasoning with Native output. Under #606 the first family-native closer ends reasoning despite prose quotes or code. Preserve non-control bytes; consume subsequent orphan closers. Mistral retains its established trailing-reasoning-whitespace stripping rule. Alternative interpretation: a reader treating the fragment as quoted SQL data could keep the native reasoning closer inside reasoning. The incomplete SQL and quotation make intent uncertain.'
     request: 0a351ec6831a4828665f02897e3df9f67f0251a45d4ab1ffe011882751be3dff
     golden:
     - kind: reasoning
@@ -7757,11 +7922,11 @@ cases:
       text: '''Yes'''
     display_id: UNIFIED.40-sql_fragment_before_reasoning_closer
   quoted_name_possessive_inline_closer:
-    description: '#595: start in Reasoning with Native output. Under #606 the first family-native closer ends reasoning despite prose quotes or code. Preserve non-control bytes; consume subsequent orphan closers. Mistral retains its established trailing-reasoning-whitespace stripping rule.'
     policy:
     - I2
     - I5
     - P6
+    description: '#595: start in Reasoning with Native output. Under #606 the first family-native closer ends reasoning despite prose quotes or code. Preserve non-control bytes; consume subsequent orphan closers. Mistral retains its established trailing-reasoning-whitespace stripping rule.'
     request: 650fc6d18b09ecda0770925216ed69680a3cf262779f10bc874ee754b6e13e86
     golden:
     - kind: reasoning
@@ -7770,11 +7935,11 @@ cases:
       text: '''Answer'''
     display_id: UNIFIED.40-quoted_name_possessive_inline_closer
   inch_mark_before_reasoning_closer_quoted_answer:
-    description: '#595: start in Reasoning with Native output. Under #606 the first family-native closer ends reasoning despite prose quotes or code. Preserve non-control bytes; consume subsequent orphan closers. Mistral retains its established trailing-reasoning-whitespace stripping rule.'
     policy:
     - I2
     - I5
     - P6
+    description: '#595: start in Reasoning with Native output. Under #606 the first family-native closer ends reasoning despite prose quotes or code. Preserve non-control bytes; consume subsequent orphan closers. Mistral retains its established trailing-reasoning-whitespace stripping rule.'
     request: a25cd2bb559cf7a4d92b15cdb0b7b7073f3ff9e8ec9e16468544b29c88628089
     golden:
     - kind: reasoning
@@ -7783,11 +7948,11 @@ cases:
       text: '"Answer"'
     display_id: UNIFIED.40-inch_mark_before_reasoning_closer_quoted_answer
   unclosed_backtick_before_reasoning_closer:
-    description: '#595: start in Reasoning with Native output. Under #606 the first family-native closer ends reasoning despite prose quotes or code. Preserve non-control bytes; consume subsequent orphan closers. Mistral retains its established trailing-reasoning-whitespace stripping rule. Alternative interpretation: the backtick that closes after the marker could make the native reasoning closer literal code within reasoning.'
     policy:
     - I2
     - I5
     - P6
+    description: '#595: start in Reasoning with Native output. Under #606 the first family-native closer ends reasoning despite prose quotes or code. Preserve non-control bytes; consume subsequent orphan closers. Mistral retains its established trailing-reasoning-whitespace stripping rule. Alternative interpretation: the backtick that closes after the marker could make the native reasoning closer literal code within reasoning.'
     request: 0bfd6ddcf8e7fc3fa807e93142a6f620937b55d940310118ece733832d7968ed
     golden:
     - kind: reasoning
@@ -7796,11 +7961,11 @@ cases:
       text: '`Answer`'
     display_id: UNIFIED.40-unclosed_backtick_before_reasoning_closer
   decade_apostrophe_before_reasoning_closer_leading_apostrophe:
-    description: '#595: start in Reasoning with Native output. Under #606 the first family-native closer ends reasoning despite prose quotes or code. Preserve non-control bytes; consume subsequent orphan closers. Mistral retains its established trailing-reasoning-whitespace stripping rule.'
     policy:
     - I2
     - I5
     - P6
+    description: '#595: start in Reasoning with Native output. Under #606 the first family-native closer ends reasoning despite prose quotes or code. Preserve non-control bytes; consume subsequent orphan closers. Mistral retains its established trailing-reasoning-whitespace stripping rule.'
     request: 0a0d9446e430656f4bef4fad97910011bb15caae9599bd82fc2b963d886849db
     golden:
     - kind: reasoning
@@ -7809,11 +7974,11 @@ cases:
       text: '''Answer'''
     display_id: UNIFIED.40-decade_apostrophe_before_reasoning_closer_leading_apostrophe
   unclosed_command_backtick_before_reasoning_closer_later_backticks:
-    description: '#595: start in Reasoning with Native output. Under #606 the first family-native closer ends reasoning despite prose quotes or code. Preserve non-control bytes; consume subsequent orphan closers. Mistral retains its established trailing-reasoning-whitespace stripping rule. Alternative interpretation: the later backtick could close a code span containing the native reasoning closer, keeping that marker in reasoning.'
     policy:
     - I2
     - I5
     - P6
+    description: '#595: start in Reasoning with Native output. Under #606 the first family-native closer ends reasoning despite prose quotes or code. Preserve non-control bytes; consume subsequent orphan closers. Mistral retains its established trailing-reasoning-whitespace stripping rule. Alternative interpretation: the later backtick could close a code span containing the native reasoning closer, keeping that marker in reasoning.'
     request: 21adf7e2971a3aaebaa2284c20bc3c56e122075a387a7d754d2023af8ca4edef
     golden:
     - kind: reasoning
@@ -7822,11 +7987,11 @@ cases:
       text: Run `pytest`
     display_id: UNIFIED.40-unclosed_command_backtick_before_reasoning_closer_later_backticks
   mixed_quotes_before_reasoning_closer:
-    description: '#595: start in Reasoning with Native output. Under #606 the first family-native closer ends reasoning despite prose quotes or code. Preserve non-control bytes; consume subsequent orphan closers. Mistral retains its established trailing-reasoning-whitespace stripping rule. Alternative interpretation: this code-shaped fragment could be read as quoted reasoning data containing the native reasoning closer, rather than a channel boundary.'
     policy:
     - I2
     - I5
     - P6
+    description: '#595: start in Reasoning with Native output. Under #606 the first family-native closer ends reasoning despite prose quotes or code. Preserve non-control bytes; consume subsequent orphan closers. Mistral retains its established trailing-reasoning-whitespace stripping rule. Alternative interpretation: this code-shaped fragment could be read as quoted reasoning data containing the native reasoning closer, rather than a channel boundary.'
     request: 0fb1c9d4b222a6ab6afea7ab400bb1d263cdb021aa732c9447f6ad9787bb54f3
     golden:
     - kind: reasoning
@@ -7837,11 +8002,11 @@ cases:
       text: '"Answer"'
     display_id: UNIFIED.40-mixed_quotes_before_reasoning_closer
   native_quoted_reasoning_closer_then_answer:
-    description: '#595: start in Reasoning with Native output. Under #606 the first family-native closer ends reasoning despite prose quotes or code. Preserve non-control bytes; consume subsequent orphan closers. Mistral retains its established trailing-reasoning-whitespace stripping rule. Alternative interpretation: the first quoted the native reasoning closer could be literal reasoning data; only the second closer would end reasoning, leaving text=Answer.'
     policy:
     - I2
     - I5
     - P6
+    description: '#595: start in Reasoning with Native output. Under #606 the first family-native closer ends reasoning despite prose quotes or code. Preserve non-control bytes; consume subsequent orphan closers. Mistral retains its established trailing-reasoning-whitespace stripping rule. Alternative interpretation: the first quoted the native reasoning closer could be literal reasoning data; only the second closer would end reasoning, leaving text=Answer.'
     request: a4876338bfda7cc3a1dc239ac7bef87b76ef163a0241cba1334fa070f674b926
     golden:
     - kind: reasoning
@@ -7850,11 +8015,11 @@ cases:
       text: '''Answer'
     display_id: UNIFIED.40-native_quoted_reasoning_closer_then_answer
   native_quoted_reasoning_closer_in_sentence:
-    description: '#595: start in Reasoning with Native output. Under #606 the first family-native closer ends reasoning despite prose quotes or code. Preserve non-control bytes; consume subsequent orphan closers. Mistral retains its established trailing-reasoning-whitespace stripping rule. Alternative interpretation: the sentence explicitly discusses the marker. A reader could expect the entire sentence, including the quoted the native reasoning closer, to remain reasoning.'
     policy:
     - I2
     - I5
     - P6
+    description: '#595: start in Reasoning with Native output. Under #606 the first family-native closer ends reasoning despite prose quotes or code. Preserve non-control bytes; consume subsequent orphan closers. Mistral retains its established trailing-reasoning-whitespace stripping rule. Alternative interpretation: the sentence explicitly discusses the marker. A reader could expect the entire sentence, including the quoted the native reasoning closer, to remain reasoning.'
     request: 8af32ebdcd8fcaa9851bcb19b027fe59ac8f4c0f7fc810f60428acc402ff3dde
     golden:
     - kind: reasoning
@@ -7863,9 +8028,9 @@ cases:
       text: '" marker is used to delineate parser paths'
     display_id: UNIFIED.40-native_quoted_reasoning_closer_in_sentence
   reason_markup_in_arg_empty_span_then_text:
-    description: '#595: start in Response with Native output and an offered write_file tool. The complete native envelope owns the content string; preserve literal <think></think>answer and the path when supplied. This tests output argument fidelity, independently of input tokenization.'
     policy:
     - I7
+    description: '#595: start in Response with Native output and an offered write_file tool. The complete native envelope owns the content string; preserve literal <think></think>answer and the path when supplied. This tests output argument fidelity, independently of input tokenization.'
     request: d4602456acb767902454e6fa289a88eac3e3cac789e618605592c540f1c1b04f
     golden:
     - kind: tool_call
@@ -7874,9 +8039,9 @@ cases:
         content: <think></think>answer
     display_id: UNIFIED.12-reason_markup_in_arg_empty_span_then_text
   reason_markup_in_arg_empty_span_then_text_with_path:
-    description: '#595: start in Response with Native output and an offered write_file tool. The complete native envelope owns the content string; preserve literal <think></think>answer and the path when supplied. This tests output argument fidelity, independently of input tokenization.'
     policy:
     - I7
+    description: '#595: start in Response with Native output and an offered write_file tool. The complete native envelope owns the content string; preserve literal <think></think>answer and the path when supplied. This tests output argument fidelity, independently of input tokenization.'
     request: 5ce7bb751a0492fd9035b42717fec7c8b1d19c13c02980733ffa2cba479e178e
     golden:
     - kind: tool_call
@@ -7886,11 +8051,11 @@ cases:
         content: <think></think>answer
     display_id: UNIFIED.12-reason_markup_in_arg_empty_span_then_text_with_path
   native_quoted_control_then_call_progress:
-    description: '#595: start in Response with Native output and offered run(cmd:string). The structural prose opener owns and drops its incomplete body; recover the following complete call. Three content chunks expose pre-EOF progress. A literal reading would instead retain the quoted marker and explanation.'
     policy:
     - I3
     - I7
     - P2
+    description: '#595: start in Response with Native output and offered run(cmd:string). The structural prose opener owns and drops its incomplete body; recover the following complete call. Three content chunks expose pre-EOF progress. A literal reading would instead retain the quoted marker and explanation.'
     request: 2910a84864b46552d11612075b5d65bfc947f2f71d3503fbc882298cded69cbd
     golden:
     - kind: text
@@ -7900,3 +8065,113 @@ cases:
       arguments:
         cmd: Paris
     display_id: UNIFIED.8-native_quoted_control_then_call_progress
+  schema_enum_integer_union_string_nonmember:
+    description: 'Schema probe enum_integer_union_string_nonmember: independently authored value "3" under {"anyOf": [{"enum": [1, 2]}, {"type": "string"}]}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
+    policy:
+    - I7
+    display_id: UNIFIED.7-tool-argument-declared-types-enum_integer_union_string_nonmember
+    request: c14399891536c87482d9fb4d21e99452e402f7b031e686fa1ad6f3b183841a59
+    golden:
+    - kind: tool_call
+      name: schema_probe
+      arguments:
+        value: '3'
+  schema_enum_string_literal_boolean_union:
+    description: 'Schema probe enum_string_literal_boolean_union: independently authored value "True" under {"anyOf": [{"enum": ["True", "False"]}, {"type": "boolean"}]}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
+    policy:
+    - I7
+    display_id: UNIFIED.7-tool-argument-declared-types-enum_string_literal_boolean_union
+    request: 23a143589af9e316075ba137684a5668510ed491fdb4f1d852fd778488f4db60
+    golden:
+    - kind: tool_call
+      name: schema_probe
+      arguments:
+        value: 'True'
+  schema_float_const_integer_precision:
+    description: 'Schema probe float_const_integer_precision: independently authored value "9007199254740993" under {"anyOf": [{"const": 9007199254740992.0}, {"type": "string"}]}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
+    policy:
+    - I7
+    display_id: UNIFIED.7-tool-argument-unions-and-intersections-float_const_integer_precision
+    request: b5894819f01a343f1c46e5b8923fa49d2fcd4d02ff0a57797b1cc0aaee6b83f5
+    golden:
+    - kind: tool_call
+      name: schema_probe
+      arguments:
+        value: '9007199254740993'
+  schema_overlapping_oneOf_union:
+    description: 'Schema probe overlapping_oneOf_union: independently authored value "42" under {"oneOf": [{"type": ["string", "integer"]}, {"type": "integer"}]}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
+    policy:
+    - I7
+    display_id: UNIFIED.7-tool-argument-unions-and-intersections-overlapping_oneOf_union
+    request: 1afed0b795d1c1411703ffe8f1d4b93b2dd69bd70f81bfccb37aeda0dcedbc7b
+    golden:
+    - kind: tool_call
+      name: schema_probe
+      arguments:
+        value: '42'
+  schema_ref_nested_id_scope:
+    description: 'Schema probe ref_nested_id_scope: independently authored value "42" under {"$ref": "#/$defs/Scoped"}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
+    policy:
+    - I7
+    display_id: UNIFIED.7-tool-argument-schema-references-ref_nested_id_scope
+    request: 416268b8b2706a4f4c7bc7739bbbe56523ea20a8bbc7b561bf9a220c2c9e7d7a
+    golden:
+    - kind: tool_call
+      name: schema_probe
+      arguments:
+        value: '42'
+  schema_type_array_string_integer_leading_zero:
+    description: 'Schema probe type_array_string_integer_leading_zero: independently authored value "007" under {"type": ["string", "integer"]}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
+    policy:
+    - I7
+    display_id: UNIFIED.7-tool-argument-nullability-type_array_string_integer_leading_zero
+    request: 4e3863946377308d08c131f9e8f9b7fe4d091693d76ec0688247b8cdf463641a
+    golden:
+    - kind: tool_call
+      name: schema_probe
+      arguments:
+        value: '007'
+  schema_type_array_string_integer_minimum:
+    description: 'Schema probe type_array_string_integer_minimum: independently authored value "42" under {"type": ["string", "integer"], "minimum": 100}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
+    policy:
+    - I7
+    display_id: UNIFIED.7-tool-argument-nullability-type_array_string_integer_minimum
+    request: dec4376e26a69567f107eedb7b131a41d7d78714db4b7798f6d79a630d839341
+    golden:
+    - kind: tool_call
+      name: schema_probe
+      arguments:
+        value: '42'
+  schema_type_array_string_integer_not_const:
+    description: 'Schema probe type_array_string_integer_not_const: independently authored value "42" under {"type": ["string", "integer"], "not": {"const": 42}}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
+    policy:
+    - I7
+    display_id: UNIFIED.7-tool-argument-nullability-type_array_string_integer_not_const
+    request: e1b4d03caaa5d13b08a2d3088ed6822080673c31cf580483fae4383d3fc6c90f
+    golden:
+    - kind: tool_call
+      name: schema_probe
+      arguments:
+        value: '42'
+  schema_type_array_string_number_decimal:
+    description: 'Schema probe type_array_string_number_decimal: independently authored value "1.5" under {"type": ["string", "number"]}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
+    policy:
+    - I7
+    display_id: UNIFIED.7-tool-argument-nullability-type_array_string_number_decimal
+    request: 6de7708cf57e5984c88b27c5df932865f2bbe4ae9aba5877b39e0fb2c53588be
+    golden:
+    - kind: tool_call
+      name: schema_probe
+      arguments:
+        value: '1.5'
+  schema_typed_enum_union:
+    description: 'Schema probe typed_enum_union: independently authored value 42 under {"anyOf": [{"type": "string", "enum": ["auto"]}, {"type": "integer"}]}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
+    policy:
+    - I7
+    display_id: UNIFIED.7-tool-argument-unions-and-intersections-typed_enum_union
+    request: 2c99de023b8b3480cdb600140575394a245cd4a37ead9b7685f703c6d5484437
+    golden:
+    - kind: tool_call
+      name: schema_probe
+      arguments:
+        value: 42
