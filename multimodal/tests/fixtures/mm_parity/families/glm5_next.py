@@ -42,11 +42,7 @@ FORMATS = [
 ]
 # Upscale to the minimum, an odd size, a non-RGB source, and a downscale.
 RESIZE = ["tiny_10x10.png", "rgb_333x251.jpg", "rgba_80x60.png", "large_800x600.jpg"]
-CRATE = {
-    "gray16_40x30.png": {
-        "known_gap": "Dynamo rejects 16-bit samples, which PIL's convert('RGB') clips"
-    }
-}
+CRATE = {}
 
 
 def cases(model_dir):

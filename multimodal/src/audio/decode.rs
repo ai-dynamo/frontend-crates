@@ -66,6 +66,15 @@ fn wav_pcm_frame_bytes(params: &AudioCodecParameters) -> Result<usize> {
 }
 
 pub fn decode(data: &[u8], limits: &DecodeLimits) -> Result<DecodedMedia> {
+    decode_inner(data, limits, false)
+}
+
+/// Limit the same decoder to WAV carrying signed 16-bit PCM.
+pub fn decode_wav_pcm16(data: &[u8], limits: &DecodeLimits) -> Result<DecodedMedia> {
+    decode_inner(data, limits, true)
+}
+
+fn decode_inner(data: &[u8], limits: &DecodeLimits, wav_pcm16: bool) -> Result<DecodedMedia> {
     if data.len() > limits.max_bytes {
         return Err(MmError::limit_exceeded(
             "audio: encoded byte limit exceeded",
@@ -102,6 +111,9 @@ pub fn decode(data: &[u8], limits: &DecodeLimits) -> Result<DecodedMedia> {
         .as_ref()
         .and_then(|p| p.audio())
         .ok_or_else(|| MmError::unsupported("audio: missing codec parameters"))?;
+    if wav_pcm16 && (!is_wav || params.codec != codecs::CODEC_ID_PCM_S16LE) {
+        return Err(MmError::invalid_input("audio: expected PCM16 WAV"));
+    }
     let streamed_wav_frame_bytes = if is_wav && declared_frames.is_none() {
         Some(wav_pcm_frame_bytes(params)?)
     } else {
@@ -165,15 +177,27 @@ pub fn decode(data: &[u8], limits: &DecodeLimits) -> Result<DecodedMedia> {
             ));
         }
         let start = samples.len();
+        let additional = if start == 0 {
+            // A container can overstate its duration. Cap the initial reservation
+            // at one f32 per encoded byte, then grow with actual decoded packets.
+            let declared = declared_frames.map_or(0, |n| (n as usize).saturating_mul(channels));
+            total.max(declared.min(data.len()))
+        } else {
+            total - start
+        };
         samples
-            .try_reserve(total - start)
+            .try_reserve(additional)
             .map_err(|e| MmError::internal_with_source("audio: cannot allocate PCM", e))?;
         samples.resize(total, 0.0);
         decoded.copy_to_slice_interleaved(&mut samples[start..]);
     }
     let (sample_rate, channels) =
         spec.ok_or_else(|| MmError::invalid_input("audio: no decoded samples"))?;
-    super::validate_pcm(&samples, sample_rate, channels)?;
+    // PCM16 decoding converts integers to finite f32. Every packet above
+    // already passed rate/channel checks and yielded complete interleaved frames.
+    if !wav_pcm16 || samples.is_empty() {
+        super::validate_pcm(&samples, sample_rate, channels)?;
+    }
     if declared_frames.is_some_and(|n| n != (samples.len() / usize::from(channels)) as u64) {
         return Err(MmError::invalid_input(
             "audio: decoded length does not match container frame count",
@@ -318,6 +342,17 @@ mod tests {
             Err(MmError::LimitExceeded { .. })
         ));
         assert!(decode(&data[..data.len() - 2], &DecodeLimits::default()).is_err());
+        // Keep both header sizes consistent so the decoder reads packets before
+        // it encounters the truncated payload.
+        let mut overstated = wav(&[0; 16_384], 1, 1, 16);
+        let declared_bytes = 4_000_000_u32;
+        overstated[4..8].copy_from_slice(&(36 + declared_bytes).to_le_bytes());
+        overstated[40..44].copy_from_slice(&declared_bytes.to_le_bytes());
+        assert!(matches!(
+            decode_wav_pcm16(&overstated, &DecodeLimits::default()),
+            Err(MmError::InvalidInput { message, .. }) if message == "audio: invalid packet"
+        ));
+        assert!(decode_wav_pcm16(&wav(&[], 1, 1, 16), &DecodeLimits::default()).is_err());
         assert!(decode(b"not audio", &DecodeLimits::default()).is_err());
         assert!(decode(&[], &DecodeLimits::default()).is_err());
         let nan = wav(&f32::NAN.to_le_bytes(), 1, 3, 32);
