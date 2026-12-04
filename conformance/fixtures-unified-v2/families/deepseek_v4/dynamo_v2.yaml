@@ -1,31 +1,39 @@
-capture_selection: {"family":"deepseek_v4","implementation":"dynamo_v2","lineage":[{"family":"deepseek_v4","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/deepseek_v4/dynamo_v2-0.10.11.yaml","version":"0.10.11"},{"family":"deepseek_v4","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/deepseek_v4/dynamo_v2-0.10.12.yaml","version":"0.10.12"},{"family":"deepseek_v4","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/deepseek_v4/dynamo_v2-0.10.7.yaml","version":"0.10.7"},{"family":"deepseek_v4","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/deepseek_v4/dynamo_v2-0.10.9.yaml","version":"0.10.9"}],"mode":"unified","payload_sha256":"af56da0a2da29130a2d6b09103faeaa4f3a48119589c0411dd4877903f788de8","source":"conformance/fixtures-unified-v2/families/deepseek_v4/dynamo_v2-0.10.12.yaml","surface":"unified","version":"0.10.12"}
+capture_selection: {"family":"deepseek_v4","implementation":"dynamo_v2","lineage":[{"family":"deepseek_v4","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/deepseek_v4/dynamo_v2-0.10.11.yaml","version":"0.10.11"},{"family":"deepseek_v4","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/deepseek_v4/dynamo_v2-0.10.12.yaml","version":"0.10.12"},{"family":"deepseek_v4","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/deepseek_v4/dynamo_v2-0.10.16.yaml","version":"0.10.16"},{"family":"deepseek_v4","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/deepseek_v4/dynamo_v2-0.10.7.yaml","version":"0.10.7"},{"family":"deepseek_v4","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/deepseek_v4/dynamo_v2-0.10.9.yaml","version":"0.10.9"}],"mode":"unified","payload_sha256":"55f2c0198c79a4cdaba1c9ff5af67b4cbff0cede35193453a07c521d6d8cecc3","source":"conformance/fixtures-unified-v2/families/deepseek_v4/dynamo_v2-0.10.16.yaml","surface":"unified","version":"0.10.16"}
 document:
   mode: unified
 schema_version: 3
 provenance:
   status: captured
-  origin: origin_2bf55717b648d631
+  origin: origin_ea3a930369b193f2
 origins:
-  origin_2bf55717b648d631:
-    crate_version: 0.10.12
-    source_sha256: d77f2f546727fa4d61422005ad7d8fb80d5584080218d3de558e40b41b1971ba
-    git_commit: 9c625d90ea67a39d68a9d6573679eb04bccc34f2
+  origin_ea3a930369b193f2:
+    crate_version: 0.10.16
+    source_sha256: f325fe8dbfe4aedb86d7c68083bb688a2caa5e87ea6673035aaf3b41df5f59e0
+    git_commit: 04543c8eecbfffd47d153d77db89a4efb6351ca0
   origin_883f78c28b7d2088:
     crate_version: 0.10.7
     source_sha256: f619b8a811eb503baaf21c349ce337090f35340f22cc0e05a776dff1402e533f
     git_commit: 731c488a763345d2940794be01d3a5d7c89ebc3a
+  origin_fa745f4346e407ec:
+    crate_version: 0.10.16
+    source_sha256: 82bbe3366fd56f6e10d4fddfa579039a31a884cbdc8e7fc87fb2e43196b66006
+    git_commit: 790e901b4957c11bc47dffd4e0a41c171440df96
 producers:
   producer_446828e67b23fad3:
     captured_with:
       dynamo_v2: 0.10.7
     capture_origin: origin_883f78c28b7d2088
+  producer_22c41dbc6d761a15:
+    captured_with:
+      dynamo_v2: 0.10.16
+    capture_origin: origin_fa745f4346e407ec
 contexts:
   context_cdf0b3c0134ec96f:
     mode: unified
     record_metadata:
       parser_path: unified
 record_defaults:
-  member: conformance/fixtures-unified-v2/families/deepseek_v4/dynamo_v2-0.10.12.yaml
+  member: conformance/fixtures-unified-v2/families/deepseek_v4/dynamo_v2-0.10.16.yaml
   producer: producer_446828e67b23fad3
   context: context_cdf0b3c0134ec96f
 records:
@@ -6007,6 +6015,26 @@ records:
           complete: true
       - expected: []
       - expected: []
+  schema_enum_integer_union_string_nonmember:
+    case_key: UNIFIED.7-tool-argument-declared-types-enum_integer_union_string_nonmember
+    producer: producer_22c41dbc6d761a15
+    request: d7f6bb5a69716eb0045ed5856ef0b46b92f1e5f295d53ae82cd064082317b5e1
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value":"3"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: ''
+          complete: false
+        - kind: tool_call
+          name: null
+          arguments: '{"value":"3"}'
+          complete: true
+      - expected: []
   schema_enum_string:
     case_key: UNIFIED.7-tool-argument-declared-types-enum_string
     request: 9b13f744e35636e8ff242fffad34775149f66f66d913d942d18c22691ec68b8c
@@ -6032,6 +6060,26 @@ records:
           complete: true
       - expected: []
       - expected: []
+  schema_enum_string_literal_boolean_union:
+    case_key: UNIFIED.7-tool-argument-declared-types-enum_string_literal_boolean_union
+    producer: producer_22c41dbc6d761a15
+    request: 14fd2df5aca610f8b118884101ff73222b494ae85d933021a03be43425f03b4b
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value":"True"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: ''
+          complete: false
+        - kind: tool_call
+          name: null
+          arguments: '{"value":"True"}'
+          complete: true
+      - expected: []
   schema_escaped_ref_const:
     case_key: UNIFIED.7-tool-argument-schema-references-escaped_ref_const
     request: 1fd6cb61643e8eb95edeec0148f559357c341392f702c8a8202ab941dff461b7
@@ -6056,6 +6104,26 @@ records:
           arguments: '{"value":"\"hello\""}'
           complete: true
       - expected: []
+      - expected: []
+  schema_float_const_integer_precision:
+    case_key: UNIFIED.7-tool-argument-unions-and-intersections-float_const_integer_precision
+    producer: producer_22c41dbc6d761a15
+    request: 666da005dc760e08ed0242f4284829cc5255d043a22c1e4a12d0bc0da1fde82e
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value":"9007199254740993"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: ''
+          complete: false
+        - kind: tool_call
+          name: null
+          arguments: '{"value":"9007199254740993"}'
+          complete: true
       - expected: []
   schema_id_direct_integer:
     case_key: UNIFIED.7-tool-argument-declared-types-id_direct_integer
@@ -6232,6 +6300,26 @@ records:
           complete: true
       - expected: []
       - expected: []
+  schema_overlapping_oneOf_union:
+    case_key: UNIFIED.7-tool-argument-unions-and-intersections-overlapping_oneOf_union
+    producer: producer_22c41dbc6d761a15
+    request: c1df5559065b3ca29a5bbfe66d88664fae464aa848c1c2ecd103feb44b54b2c4
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value":"42"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: ''
+          complete: false
+        - kind: tool_call
+          name: null
+          arguments: '{"value":"42"}'
+          complete: true
+      - expected: []
   schema_percent_ref_const:
     case_key: UNIFIED.7-tool-argument-schema-references-percent_ref_const
     request: bcace4deae12ed48bbcd433f2989c4a2e6f14c0827087dd274331d98b5680274
@@ -6256,6 +6344,26 @@ records:
           arguments: '{"value":"42"}'
           complete: true
       - expected: []
+      - expected: []
+  schema_ref_nested_id_scope:
+    case_key: UNIFIED.7-tool-argument-schema-references-ref_nested_id_scope
+    producer: producer_22c41dbc6d761a15
+    request: 7d6ce4199eef612afb78356e37aa1def85635f053c47331ad560063b0bacb01d
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value":"42"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: ''
+          complete: false
+        - kind: tool_call
+          name: null
+          arguments: '{"value":"42"}'
+          complete: true
       - expected: []
   schema_ref_sibling_integer:
     case_key: UNIFIED.7-tool-argument-schema-references-ref_sibling_integer
@@ -6456,6 +6564,106 @@ records:
           arguments: '{"value":"42"}'
           complete: true
       - expected: []
+      - expected: []
+  schema_type_array_string_integer_leading_zero:
+    case_key: UNIFIED.7-tool-argument-nullability-type_array_string_integer_leading_zero
+    producer: producer_22c41dbc6d761a15
+    request: 3cc0501b521fd2b2c5cd32c7286aabcb2936debd88f579d687e582f26685a235
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value":"007"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: ''
+          complete: false
+        - kind: tool_call
+          name: null
+          arguments: '{"value":"007"}'
+          complete: true
+      - expected: []
+  schema_type_array_string_integer_minimum:
+    case_key: UNIFIED.7-tool-argument-nullability-type_array_string_integer_minimum
+    producer: producer_22c41dbc6d761a15
+    request: c17e95f05965054f0e298aa4f6337e9d9f4c043eb3f5473ec81c6c6a224055da
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value":"42"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: ''
+          complete: false
+        - kind: tool_call
+          name: null
+          arguments: '{"value":"42"}'
+          complete: true
+      - expected: []
+  schema_type_array_string_integer_not_const:
+    case_key: UNIFIED.7-tool-argument-nullability-type_array_string_integer_not_const
+    producer: producer_22c41dbc6d761a15
+    request: 3a88133020fef1dcc1895b5cd18b26096a007ed180aa2c6fed34c278b8eeadd1
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value":"42"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: ''
+          complete: false
+        - kind: tool_call
+          name: null
+          arguments: '{"value":"42"}'
+          complete: true
+      - expected: []
+  schema_type_array_string_number_decimal:
+    case_key: UNIFIED.7-tool-argument-nullability-type_array_string_number_decimal
+    producer: producer_22c41dbc6d761a15
+    request: 3534d3c3bf8acb2439433f4386bdabce7ed82ad5a8f4bc0fd5317c09985638e8
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value":"1.5"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: ''
+          complete: false
+        - kind: tool_call
+          name: null
+          arguments: '{"value":"1.5"}'
+          complete: true
+      - expected: []
+  schema_typed_enum_union:
+    case_key: UNIFIED.7-tool-argument-unions-and-intersections-typed_enum_union
+    producer: producer_22c41dbc6d761a15
+    request: a64e4fe83cdbf934f6ce9f13aadfbac901dcb334050c402f51aedba789a30c61
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value":42}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: ''
+          complete: false
+        - kind: tool_call
+          name: null
+          arguments: '{"value":42}'
+          complete: true
       - expected: []
   schema_union_anyof_array_reverse_string:
     case_key: UNIFIED.7-tool-argument-unions-and-intersections-union_anyOf_array_reverse_string

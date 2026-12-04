@@ -1,30 +1,38 @@
-capture_selection: {"family":"nemotron_v3","implementation":"dynamo_v2","lineage":[{"family":"nemotron_v3","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/nemotron_v3/dynamo_v2-0.10.11.yaml","version":"0.10.11"},{"family":"nemotron_v3","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/nemotron_v3/dynamo_v2-0.10.12.yaml","version":"0.10.12"},{"family":"nemotron_v3","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/nemotron_v3/dynamo_v2-0.10.7.yaml","version":"0.10.7"},{"family":"nemotron_v3","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/nemotron_v3/dynamo_v2-0.10.9.yaml","version":"0.10.9"}],"mode":"unified","payload_sha256":"e80c35fefdeefa0c01b64aeea720a1223ebdc6c62a21192f28684aa429726caf","source":"conformance/fixtures-unified-v2/families/nemotron_v3/dynamo_v2-0.10.12.yaml","surface":"unified","version":"0.10.12"}
+capture_selection: {"family":"nemotron_v3","implementation":"dynamo_v2","lineage":[{"family":"nemotron_v3","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/nemotron_v3/dynamo_v2-0.10.11.yaml","version":"0.10.11"},{"family":"nemotron_v3","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/nemotron_v3/dynamo_v2-0.10.12.yaml","version":"0.10.12"},{"family":"nemotron_v3","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/nemotron_v3/dynamo_v2-0.10.16.yaml","version":"0.10.16"},{"family":"nemotron_v3","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/nemotron_v3/dynamo_v2-0.10.7.yaml","version":"0.10.7"},{"family":"nemotron_v3","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/nemotron_v3/dynamo_v2-0.10.9.yaml","version":"0.10.9"}],"mode":"unified","payload_sha256":"7382b61220e83cb69d21deebda3720117cffcef8d8b3ea96cfa717296b6d76f1","source":"conformance/fixtures-unified-v2/families/nemotron_v3/dynamo_v2-0.10.16.yaml","surface":"unified","version":"0.10.16"}
 document:
   mode: unified
 schema_version: 3
 provenance:
   status: captured
-  origin: origin_2bf55717b648d631
+  origin: origin_ea3a930369b193f2
 origins:
-  origin_2bf55717b648d631:
-    crate_version: 0.10.12
-    source_sha256: d77f2f546727fa4d61422005ad7d8fb80d5584080218d3de558e40b41b1971ba
-    git_commit: 9c625d90ea67a39d68a9d6573679eb04bccc34f2
+  origin_ea3a930369b193f2:
+    crate_version: 0.10.16
+    source_sha256: f325fe8dbfe4aedb86d7c68083bb688a2caa5e87ea6673035aaf3b41df5f59e0
+    git_commit: 04543c8eecbfffd47d153d77db89a4efb6351ca0
   origin_883f78c28b7d2088:
     crate_version: 0.10.7
     source_sha256: f619b8a811eb503baaf21c349ce337090f35340f22cc0e05a776dff1402e533f
     git_commit: 731c488a763345d2940794be01d3a5d7c89ebc3a
+  origin_fa745f4346e407ec:
+    crate_version: 0.10.16
+    source_sha256: 82bbe3366fd56f6e10d4fddfa579039a31a884cbdc8e7fc87fb2e43196b66006
+    git_commit: 790e901b4957c11bc47dffd4e0a41c171440df96
 producers:
   producer_446828e67b23fad3:
     captured_with:
       dynamo_v2: 0.10.7
     capture_origin: origin_883f78c28b7d2088
+  producer_22c41dbc6d761a15:
+    captured_with:
+      dynamo_v2: 0.10.16
+    capture_origin: origin_fa745f4346e407ec
 contexts:
   context_cdf0b3c0134ec96f:
     mode: unified
     record_metadata:
       parser_path: unified
-  context_244ea00722166744:
+  context_5ba04503400d3816:
     mode: unified
     record_metadata:
       parser_path: unified
@@ -104,12 +112,12 @@ contexts:
 
                 </tool_call>'
         provenance:
-          crate_version: 0.10.12
-          source_sha256: d77f2f546727fa4d61422005ad7d8fb80d5584080218d3de558e40b41b1971ba
-          git_commit: 9c625d90ea67a39d68a9d6573679eb04bccc34f2
+          crate_version: 0.10.16
+          source_sha256: f325fe8dbfe4aedb86d7c68083bb688a2caa5e87ea6673035aaf3b41df5f59e0
+          git_commit: 04543c8eecbfffd47d153d77db89a4efb6351ca0
           implementation: dynamo_v2
-          version: 0.10.12
-          adapter_sha256: 7590736f62684c273f10c4f47e065178134b4d2fafdfb6584b670f0819f22c82
+          version: 0.10.16
+          adapter_sha256: 336fc5f926297f4a860026da32ae67dbc43aae4cf8bf5ff35fb5155a0912ff28
           job_sha256: 61e83fe5cb43eeeb0d2427da64940549328597ba7c8bedc4bc6bdc4294edbb15
         resolution: fresh_execution
       verified_recaptures:
@@ -694,8 +702,257 @@ contexts:
           adapter_sha256: 7590736f62684c273f10c4f47e065178134b4d2fafdfb6584b670f0819f22c82
           job_sha256: 61e83fe5cb43eeeb0d2427da64940549328597ba7c8bedc4bc6bdc4294edbb15
         resolution: fresh_execution
+      - result:
+          assembled:
+          - kind: tool_call
+            name: capture_payload
+            arguments: '{"metrics":["temperature","humidity"],"count":5}'
+          chunks:
+          - expected:
+            - kind: tool_call
+              name: capture_payload
+              arguments: '{"metrics":["temperature","humidity"],"count":5}'
+              complete: true
+          - expected: []
+          capture_input:
+            init:
+              starting_state: None
+              tool_output_mode: Native
+              named_tool: null
+            finish_reason: stop
+            input: '</think><tool_call>
+
+              <function=capture_payload>
+
+              <parameter=metrics>
+
+              ["temperature","humidity"]
+
+              </parameter>
+
+              <parameter=count>
+
+              5
+
+              </parameter>
+
+              </function>
+
+              </tool_call>'
+            tools:
+            - name: capture_payload
+              parameters:
+                type: object
+                properties:
+                  metrics:
+                    type: array
+                    items:
+                      type: string
+                    enum:
+                    - temperature
+                    - humidity
+                    - co2
+                  count:
+                    type: integer
+                    enum:
+                    - auto
+            chunks:
+            - delta_text: '</think><tool_call>
+
+                <function=capture_payload>
+
+                <parameter=metrics>
+
+                ["temperature","humidity"]
+
+                </parameter>
+
+                <parameter=count>
+
+                5
+
+                </parameter>
+
+                </function>
+
+                </tool_call>'
+        provenance:
+          crate_version: 0.10.12
+          source_sha256: d77f2f546727fa4d61422005ad7d8fb80d5584080218d3de558e40b41b1971ba
+          git_commit: 9c625d90ea67a39d68a9d6573679eb04bccc34f2
+          implementation: dynamo_v2
+          version: 0.10.12
+          adapter_sha256: 7590736f62684c273f10c4f47e065178134b4d2fafdfb6584b670f0819f22c82
+          job_sha256: 61e83fe5cb43eeeb0d2427da64940549328597ba7c8bedc4bc6bdc4294edbb15
+        resolution: fresh_execution
+      - result:
+          assembled:
+          - kind: tool_call
+            name: capture_payload
+            arguments: '{"metrics":["temperature","humidity"],"count":5}'
+          chunks:
+          - expected:
+            - kind: tool_call
+              name: capture_payload
+              arguments: '{"metrics":["temperature","humidity"],"count":5}'
+              complete: true
+          - expected: []
+          capture_input:
+            init:
+              starting_state: None
+              tool_output_mode: Native
+              named_tool: null
+            finish_reason: stop
+            input: '</think><tool_call>
+
+              <function=capture_payload>
+
+              <parameter=metrics>
+
+              ["temperature","humidity"]
+
+              </parameter>
+
+              <parameter=count>
+
+              5
+
+              </parameter>
+
+              </function>
+
+              </tool_call>'
+            tools:
+            - name: capture_payload
+              parameters:
+                type: object
+                properties:
+                  metrics:
+                    type: array
+                    items:
+                      type: string
+                    enum:
+                    - temperature
+                    - humidity
+                    - co2
+                  count:
+                    type: integer
+                    enum:
+                    - auto
+            chunks:
+            - delta_text: '</think><tool_call>
+
+                <function=capture_payload>
+
+                <parameter=metrics>
+
+                ["temperature","humidity"]
+
+                </parameter>
+
+                <parameter=count>
+
+                5
+
+                </parameter>
+
+                </function>
+
+                </tool_call>'
+        provenance:
+          crate_version: 0.10.16
+          source_sha256: 82bbe3366fd56f6e10d4fddfa579039a31a884cbdc8e7fc87fb2e43196b66006
+          git_commit: 790e901b4957c11bc47dffd4e0a41c171440df96
+          implementation: dynamo_v2
+          version: 0.10.16
+          adapter_sha256: 2de64c1bfaa0a8aa86a1fc2a01c6b752a489f9383ae4e2c26b12ea9721bf9920
+          job_sha256: 61e83fe5cb43eeeb0d2427da64940549328597ba7c8bedc4bc6bdc4294edbb15
+        resolution: fresh_execution
+      - result:
+          assembled:
+          - kind: tool_call
+            name: capture_payload
+            arguments: '{"metrics":["temperature","humidity"],"count":5}'
+          chunks:
+          - expected:
+            - kind: tool_call
+              name: capture_payload
+              arguments: '{"metrics":["temperature","humidity"],"count":5}'
+              complete: true
+          - expected: []
+          capture_input:
+            init:
+              starting_state: None
+              tool_output_mode: Native
+              named_tool: null
+            finish_reason: stop
+            input: '</think><tool_call>
+
+              <function=capture_payload>
+
+              <parameter=metrics>
+
+              ["temperature","humidity"]
+
+              </parameter>
+
+              <parameter=count>
+
+              5
+
+              </parameter>
+
+              </function>
+
+              </tool_call>'
+            tools:
+            - name: capture_payload
+              parameters:
+                type: object
+                properties:
+                  metrics:
+                    type: array
+                    items:
+                      type: string
+                    enum:
+                    - temperature
+                    - humidity
+                    - co2
+                  count:
+                    type: integer
+                    enum:
+                    - auto
+            chunks:
+            - delta_text: '</think><tool_call>
+
+                <function=capture_payload>
+
+                <parameter=metrics>
+
+                ["temperature","humidity"]
+
+                </parameter>
+
+                <parameter=count>
+
+                5
+
+                </parameter>
+
+                </function>
+
+                </tool_call>'
+        provenance:
+          crate_version: 0.10.16
+          source_sha256: 79889e19f398a0821772eb869cb3682a0168d34f0ac0da4f1b2b101c26a24b3b
+          git_commit: 5db6c8947b1d18630f3a68c713e6573a76df2ee8
+          implementation: dynamo_v2
+          version: 0.10.16
+          adapter_sha256: 2de64c1bfaa0a8aa86a1fc2a01c6b752a489f9383ae4e2c26b12ea9721bf9920
+          job_sha256: 61e83fe5cb43eeeb0d2427da64940549328597ba7c8bedc4bc6bdc4294edbb15
+        resolution: fresh_execution
 record_defaults:
-  member: conformance/fixtures-unified-v2/families/nemotron_v3/dynamo_v2-0.10.12.yaml
+  member: conformance/fixtures-unified-v2/families/nemotron_v3/dynamo_v2-0.10.16.yaml
   producer: producer_446828e67b23fad3
   context: context_cdf0b3c0134ec96f
 records:
@@ -2387,7 +2644,7 @@ records:
       - expected: []
   enum_contradicting_declared_type:
     case_key: UNIFIED.7-tool-argument-declared-types-enum_contradicting_declared_type
-    context: context_244ea00722166744
+    context: context_5ba04503400d3816
     request: 8b5319fa3a29cf21fa7159d65d9842746c512441301a736a99a63f9d1e47efba
     output:
       assembled:
@@ -7010,6 +7267,22 @@ records:
       - expected: []
       - expected: []
       - expected: []
+  schema_enum_integer_union_string_nonmember:
+    case_key: UNIFIED.7-tool-argument-declared-types-enum_integer_union_string_nonmember
+    producer: producer_22c41dbc6d761a15
+    request: 71dc02fe8feeee24f6849a20b79af4d27e79800d5a7ca9b53dd2d4c4746d9051
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value":3}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value":3}'
+          complete: true
+      - expected: []
   schema_enum_string:
     case_key: UNIFIED.7-tool-argument-declared-types-enum_string
     request: c2f225195ae79b9ed906337ad956359a3ad9ba24593e458c491281064114453e
@@ -7044,6 +7317,22 @@ records:
       - expected: []
       - expected: []
       - expected: []
+  schema_enum_string_literal_boolean_union:
+    case_key: UNIFIED.7-tool-argument-declared-types-enum_string_literal_boolean_union
+    producer: producer_22c41dbc6d761a15
+    request: 8797de1ba83b6b46887cafbd1144e013b5c454d1132ecb507134707d3abea203
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value":true}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value":true}'
+          complete: true
+      - expected: []
   schema_escaped_ref_const:
     case_key: UNIFIED.7-tool-argument-schema-references-escaped_ref_const
     request: 1c7fa295d45cf68714b5a4b74aa3213861cf7b52f9f216daed7350b24e6ab548
@@ -7069,6 +7358,22 @@ records:
           complete: true
       - expected: []
       - expected: []
+      - expected: []
+  schema_float_const_integer_precision:
+    case_key: UNIFIED.7-tool-argument-unions-and-intersections-float_const_integer_precision
+    producer: producer_22c41dbc6d761a15
+    request: 8b94c5b55c8e13e72cb0b57111ec33b99e898651b84a88cbd999d7cfb8b33ebe
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value":9007199254740993}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value":9007199254740993}'
+          complete: true
       - expected: []
   schema_id_direct_integer:
     case_key: UNIFIED.7-tool-argument-declared-types-id_direct_integer
@@ -7252,6 +7557,22 @@ records:
       - expected: []
       - expected: []
       - expected: []
+  schema_overlapping_oneOf_union:
+    case_key: UNIFIED.7-tool-argument-unions-and-intersections-overlapping_oneOf_union
+    producer: producer_22c41dbc6d761a15
+    request: 9314d86c9e4527fd339c4d7b73e8bd1dc12af34ccc726b67caa17366d89b735f
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value":42}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value":42}'
+          complete: true
+      - expected: []
   schema_percent_ref_const:
     case_key: UNIFIED.7-tool-argument-schema-references-percent_ref_const
     request: dfc4aec169fccd8aeb9d2e84166079fb28d3d1b0d03489e917988e16d6dcdc35
@@ -7277,6 +7598,22 @@ records:
           complete: true
       - expected: []
       - expected: []
+      - expected: []
+  schema_ref_nested_id_scope:
+    case_key: UNIFIED.7-tool-argument-schema-references-ref_nested_id_scope
+    producer: producer_22c41dbc6d761a15
+    request: 8078fc641e5cf7c4f91eba84da780dc8e244c1071943855fc39d9fb8386a9685
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value":"42"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value":"42"}'
+          complete: true
       - expected: []
   schema_ref_sibling_integer:
     case_key: UNIFIED.7-tool-argument-schema-references-ref_sibling_integer
@@ -7485,6 +7822,86 @@ records:
           complete: true
       - expected: []
       - expected: []
+      - expected: []
+  schema_type_array_string_integer_leading_zero:
+    case_key: UNIFIED.7-tool-argument-nullability-type_array_string_integer_leading_zero
+    producer: producer_22c41dbc6d761a15
+    request: bb6fb68e82dfa16e54d211315a77984063e39375f298f3679a798f5877450047
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value":7}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value":7}'
+          complete: true
+      - expected: []
+  schema_type_array_string_integer_minimum:
+    case_key: UNIFIED.7-tool-argument-nullability-type_array_string_integer_minimum
+    producer: producer_22c41dbc6d761a15
+    request: a74073970ac7e62d883f1e20e4bd5240fc1ee5303de21b301b663a791b5d6f16
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value":42}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value":42}'
+          complete: true
+      - expected: []
+  schema_type_array_string_integer_not_const:
+    case_key: UNIFIED.7-tool-argument-nullability-type_array_string_integer_not_const
+    producer: producer_22c41dbc6d761a15
+    request: 43b8a3767e5b030f54eee24ce21eb80987de5e582198fb5ba4eede6b24fa39fd
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value":42}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value":42}'
+          complete: true
+      - expected: []
+  schema_type_array_string_number_decimal:
+    case_key: UNIFIED.7-tool-argument-nullability-type_array_string_number_decimal
+    producer: producer_22c41dbc6d761a15
+    request: 718a30eb13ac198dfdc8ed9eaacc4f8b64859a579b9628ceab4a189776e29c1a
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value":1.5}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value":1.5}'
+          complete: true
+      - expected: []
+  schema_typed_enum_union:
+    case_key: UNIFIED.7-tool-argument-unions-and-intersections-typed_enum_union
+    producer: producer_22c41dbc6d761a15
+    request: b86ff77f87339f2e94239c624358f788498dd9f75ca38fbd1e3bce9a09df53e5
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value":42}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value":42}'
+          complete: true
       - expected: []
   schema_union_anyof_array_reverse_string:
     case_key: UNIFIED.7-tool-argument-unions-and-intersections-union_anyOf_array_reverse_string

@@ -319,6 +319,21 @@ tools:
           allOf:
           - type: boolean
           - description: flag
+  tools_75c228684e14e834:
+  - name: schema_probe
+    parameters:
+      type: object
+      properties:
+        value:
+          anyOf:
+          - enum:
+            - 'True'
+            - 'False'
+          - type: boolean
+      required:
+      - value
+      additionalProperties: false
+    strict: true
   tools_94a229d519146b8d:
   - name: schema_probe
     parameters:
@@ -460,6 +475,19 @@ tools:
       - value
       additionalProperties: false
     strict: true
+  tools_db4a86f747eb0066:
+  - name: schema_probe
+    parameters:
+      type: object
+      properties:
+        value:
+          type:
+          - string
+          - number
+      required:
+      - value
+      additionalProperties: false
+    strict: true
   tools_3e9459ef2d935104:
   - name: schema_probe
     parameters:
@@ -517,6 +545,21 @@ tools:
           anyOf:
           - type: string
           - type: 'null'
+  tools_198257bbe3d54bef:
+  - name: schema_probe
+    parameters:
+      type: object
+      properties:
+        value:
+          type:
+          - string
+          - integer
+          not:
+            const: 42
+      required:
+      - value
+      additionalProperties: false
+    strict: true
   tools_d634a43e2a693178:
   - name: schema_probe
     parameters:
@@ -545,6 +588,19 @@ tools:
           enum:
           - 7
           - 42
+      required:
+      - value
+      additionalProperties: false
+    strict: true
+  tools_9df3142224567b2c:
+  - name: schema_probe
+    parameters:
+      type: object
+      properties:
+        value:
+          type:
+          - string
+          - integer
       required:
       - value
       additionalProperties: false
@@ -865,6 +921,19 @@ tools:
       - value
       additionalProperties: false
     strict: true
+  tools_afb443bdf3323900:
+  - name: schema_probe
+    parameters:
+      type: object
+      properties:
+        value:
+          anyOf:
+          - const: 9007199254740992.0
+          - type: string
+      required:
+      - value
+      additionalProperties: false
+    strict: true
   tools_4ce5fbd93f1be6e2:
   - name: schema_probe
     parameters:
@@ -1053,6 +1122,26 @@ tools:
       required:
       - value
       additionalProperties: false
+    strict: true
+  tools_d230d7587b8694b6:
+  - name: schema_probe
+    parameters:
+      type: object
+      properties:
+        value:
+          $ref: '#/$defs/Scoped'
+      required:
+      - value
+      additionalProperties: false
+      $defs:
+        Scoped:
+          $id: https://example.test/scoped
+          $defs:
+            T:
+              type: string
+          $ref: '#/$defs/T'
+        T:
+          type: integer
     strict: true
   tools_3b245127a58a1723:
   - name: schema_probe
@@ -1434,19 +1523,6 @@ tools:
       properties: {}
       required: []
       additionalProperties: false
-  tools_9df3142224567b2c:
-  - name: schema_probe
-    parameters:
-      type: object
-      properties:
-        value:
-          type:
-          - string
-          - integer
-      required:
-      - value
-      additionalProperties: false
-    strict: true
   tools_7b239a503c923593:
   - name: capture_payload
     parameters:
@@ -1484,6 +1560,21 @@ tools:
       properties:
         value:
           type: array
+      required:
+      - value
+      additionalProperties: false
+    strict: true
+  tools_f9e3493f1e9b0ddf:
+  - name: schema_probe
+    parameters:
+      type: object
+      properties:
+        value:
+          anyOf:
+          - type: string
+            enum:
+            - auto
+          - type: integer
       required:
       - value
       additionalProperties: false
@@ -1583,6 +1674,35 @@ tools:
           oneOf:
           - type: 'null'
           - const: auto
+      required:
+      - value
+      additionalProperties: false
+    strict: true
+  tools_fc76b9687957190a:
+  - name: schema_probe
+    parameters:
+      type: object
+      properties:
+        value:
+          type:
+          - string
+          - integer
+          minimum: 100
+      required:
+      - value
+      additionalProperties: false
+    strict: true
+  tools_2b23015d5b439f25:
+  - name: schema_probe
+    parameters:
+      type: object
+      properties:
+        value:
+          oneOf:
+          - type:
+            - string
+            - integer
+          - type: integer
       required:
       - value
       additionalProperties: false
@@ -1749,6 +1869,21 @@ tools:
           oneOf:
           - type: string
           - type: integer
+  tools_12b86fd0f8545d62:
+  - name: schema_probe
+    parameters:
+      type: object
+      properties:
+        value:
+          anyOf:
+          - enum:
+            - 1
+            - 2
+          - type: string
+      required:
+      - value
+      additionalProperties: false
+    strict: true
   tools_0e1126661e4ae595:
   - name: schema_probe
     parameters:
@@ -2254,6 +2389,9 @@ requests:
     - 15
     - 19
     finish_step: true
+  14fd2df5aca610f8b118884101ff73222b494ae85d933021a03be43425f03b4b:
+    input: <｜DSML｜tool_calls><｜DSML｜invoke name="schema_probe"><｜DSML｜parameter name="value" string="true">True</｜DSML｜parameter></｜DSML｜invoke></｜DSML｜tool_calls>
+    tools: tools_75c228684e14e834
   16397c4d918d5a078b525b479b2f274268252d30fcf4e62431cae70dc8b88ff4:
     input: <｜DSML｜tool_calls><｜DSML｜invoke name="schema_probe"><｜DSML｜parameter name="value" string="true">café</｜DSML｜parameter></｜DSML｜invoke></｜DSML｜tool_calls>
     tools: tools_94a229d519146b8d
@@ -2681,6 +2819,9 @@ requests:
     - 15
     - 19
     finish_step: true
+  3534d3c3bf8acb2439433f4386bdabce7ed82ad5a8f4bc0fd5317c09985638e8:
+    input: <｜DSML｜tool_calls><｜DSML｜invoke name="schema_probe"><｜DSML｜parameter name="value" string="true">1.5</｜DSML｜parameter></｜DSML｜invoke></｜DSML｜tool_calls>
+    tools: tools_db4a86f747eb0066
   35711e56ddedba60062617a2e2a868bc7bf204af525a91e06beaf24f8a7e90b8:
     input: <think>Look it up.</think><｜DSML｜tool_calls><｜DSML｜invoke name="get_weather"><｜DSML｜parameter name="city" string="true">Paris</｜DSML｜parameter></｜DSML｜invoke></｜DSML｜tool_calls><think>Now answer.</think>It's 18C.
     tools: tools_cbf47ccf5fd2ef00
@@ -2798,6 +2939,9 @@ requests:
     - 45
     - 8
     - 57
+  3a88133020fef1dcc1895b5cd18b26096a007ed180aa2c6fed34c278b8eeadd1:
+    input: <｜DSML｜tool_calls><｜DSML｜invoke name="schema_probe"><｜DSML｜parameter name="value" string="true">42</｜DSML｜parameter></｜DSML｜invoke></｜DSML｜tool_calls>
+    tools: tools_198257bbe3d54bef
   3b2b1bcd889a383087c5c4c7cd5e7e913916f79a8de237983152f72614bf8665:
     input: <｜DSML｜tool_calls><｜DSML｜invoke name="schema_probe"><｜DSML｜parameter name="value" string="true">auto</｜DSML｜parameter></｜DSML｜invoke></｜DSML｜tool_calls>
     tools: tools_d634a43e2a693178
@@ -2831,6 +2975,9 @@ requests:
     - 15
     - 19
     finish_step: true
+  3cc0501b521fd2b2c5cd32c7286aabcb2936debd88f579d687e582f26685a235:
+    input: <｜DSML｜tool_calls><｜DSML｜invoke name="schema_probe"><｜DSML｜parameter name="value" string="true">007</｜DSML｜parameter></｜DSML｜invoke></｜DSML｜tool_calls>
+    tools: tools_9df3142224567b2c
   3ccb6b7c7848d869074aa5b4dae8a67c5ea16d933a265b83ff29ae9556c87658:
     input: <｜DSML｜tool_calls><｜DSML｜invoke name="get_weather"></｜DSML｜invoke></｜DSML｜tool_calls>
     tools: tools_cbf47ccf5fd2ef00
@@ -3529,6 +3676,9 @@ requests:
     - 15
     - 19
     finish_step: true
+  666da005dc760e08ed0242f4284829cc5255d043a22c1e4a12d0bc0da1fde82e:
+    input: <｜DSML｜tool_calls><｜DSML｜invoke name="schema_probe"><｜DSML｜parameter name="value" string="true">9007199254740993</｜DSML｜parameter></｜DSML｜invoke></｜DSML｜tool_calls>
+    tools: tools_afb443bdf3323900
   6681944af0bc996378ee85b771af8f34380668a46a7e49aa2f35612175318c08:
     input: <think>thinking but stream ends
     tools: tools_cbf47ccf5fd2ef00
@@ -3939,6 +4089,9 @@ requests:
     - 15
     - 19
     finish_step: true
+  7d6ce4199eef612afb78356e37aa1def85635f053c47331ad560063b0bacb01d:
+    input: <｜DSML｜tool_calls><｜DSML｜invoke name="schema_probe"><｜DSML｜parameter name="value" string="true">42</｜DSML｜parameter></｜DSML｜invoke></｜DSML｜tool_calls>
+    tools: tools_d230d7587b8694b6
   7d6ed494371cc200753ab004167e5cd0a07be9e07e3b3e3a6add41c2f4de54e2:
     input: 'Logging now: <｜DSML｜tool_calls><｜DSML｜invoke name="log"><｜DSML｜parameter name="note" string="true"><think>reconsider</think></｜DSML｜parameter></｜DSML｜invoke></｜DSML｜tool_calls> done.'
     tools: tools_cbf47ccf5fd2ef00
@@ -4696,6 +4849,9 @@ requests:
     - 15
     - 19
     finish_step: true
+  a64e4fe83cdbf934f6ce9f13aadfbac901dcb334050c402f51aedba789a30c61:
+    input: <｜DSML｜tool_calls><｜DSML｜invoke name="schema_probe"><｜DSML｜parameter name="value" string="false">42</｜DSML｜parameter></｜DSML｜invoke></｜DSML｜tool_calls>
+    tools: tools_f9e3493f1e9b0ddf
   a89875cd2bfe7b28be6caeba3aff07d4699c911176012f636c63139e252386d3:
     init:
       starting_state: Reasoning
@@ -5160,6 +5316,12 @@ requests:
     chunk_sizes:
     - 55
     finish_step: true
+  c17e95f05965054f0e298aa4f6337e9d9f4c043eb3f5473ec81c6c6a224055da:
+    input: <｜DSML｜tool_calls><｜DSML｜invoke name="schema_probe"><｜DSML｜parameter name="value" string="true">42</｜DSML｜parameter></｜DSML｜invoke></｜DSML｜tool_calls>
+    tools: tools_fc76b9687957190a
+  c1df5559065b3ca29a5bbfe66d88664fae464aa848c1c2ecd103feb44b54b2c4:
+    input: <｜DSML｜tool_calls><｜DSML｜invoke name="schema_probe"><｜DSML｜parameter name="value" string="true">42</｜DSML｜parameter></｜DSML｜invoke></｜DSML｜tool_calls>
+    tools: tools_2b23015d5b439f25
   c21262407fdd7a5b3802305d57abf41a4743b02e59d48e99230e26ba2cde95a7:
     input: <｜DSML｜tool_calls><｜DSML｜invoke name="get_weather"><｜DSML｜parameter name="value" string="false">9007199254740993.0</｜DSML｜parameter></｜DSML｜invoke></｜DSML｜tool_calls>
     tools: tools_3b9cefdb4fbe7e81
@@ -5652,6 +5814,9 @@ requests:
     - 15
     - 19
     finish_step: true
+  d7f6bb5a69716eb0045ed5856ef0b46b92f1e5f295d53ae82cd064082317b5e1:
+    input: <｜DSML｜tool_calls><｜DSML｜invoke name="schema_probe"><｜DSML｜parameter name="value" string="true">3</｜DSML｜parameter></｜DSML｜invoke></｜DSML｜tool_calls>
+    tools: tools_12b86fd0f8545d62
   d8b621a0dd49e49562dbc9f56b5c2aaf51ac7adb5ff80f98125ed8a137c23b15:
     input: <｜DSML｜tool_calls><｜DSML｜invoke name="get_weather"><｜DSML｜parameter name="city" string="true">bad</｜DSML｜invoke><｜DSML｜invoke name="f"></｜DSML｜invoke></｜DSML｜tool_calls>
     tools: tools_cbf47ccf5fd2ef00
@@ -11011,3 +11176,113 @@ cases:
     golden:
     - kind: reasoning
       text: Let me think, I should run this command "grep -v '
+  schema_enum_integer_union_string_nonmember:
+    description: 'Schema probe enum_integer_union_string_nonmember: independently authored value "3" under {"anyOf": [{"enum": [1, 2]}, {"type": "string"}]}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
+    policy:
+    - I7
+    display_id: UNIFIED.7-tool-argument-declared-types-enum_integer_union_string_nonmember
+    request: d7f6bb5a69716eb0045ed5856ef0b46b92f1e5f295d53ae82cd064082317b5e1
+    golden:
+    - kind: tool_call
+      name: schema_probe
+      arguments:
+        value: '3'
+  schema_enum_string_literal_boolean_union:
+    description: 'Schema probe enum_string_literal_boolean_union: independently authored value "True" under {"anyOf": [{"enum": ["True", "False"]}, {"type": "boolean"}]}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
+    policy:
+    - I7
+    display_id: UNIFIED.7-tool-argument-declared-types-enum_string_literal_boolean_union
+    request: 14fd2df5aca610f8b118884101ff73222b494ae85d933021a03be43425f03b4b
+    golden:
+    - kind: tool_call
+      name: schema_probe
+      arguments:
+        value: 'True'
+  schema_float_const_integer_precision:
+    description: 'Schema probe float_const_integer_precision: independently authored value "9007199254740993" under {"anyOf": [{"const": 9007199254740992.0}, {"type": "string"}]}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
+    policy:
+    - I7
+    display_id: UNIFIED.7-tool-argument-unions-and-intersections-float_const_integer_precision
+    request: 666da005dc760e08ed0242f4284829cc5255d043a22c1e4a12d0bc0da1fde82e
+    golden:
+    - kind: tool_call
+      name: schema_probe
+      arguments:
+        value: '9007199254740993'
+  schema_overlapping_oneOf_union:
+    description: 'Schema probe overlapping_oneOf_union: independently authored value "42" under {"oneOf": [{"type": ["string", "integer"]}, {"type": "integer"}]}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
+    policy:
+    - I7
+    display_id: UNIFIED.7-tool-argument-unions-and-intersections-overlapping_oneOf_union
+    request: c1df5559065b3ca29a5bbfe66d88664fae464aa848c1c2ecd103feb44b54b2c4
+    golden:
+    - kind: tool_call
+      name: schema_probe
+      arguments:
+        value: '42'
+  schema_ref_nested_id_scope:
+    description: 'Schema probe ref_nested_id_scope: independently authored value "42" under {"$ref": "#/$defs/Scoped"}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
+    policy:
+    - I7
+    display_id: UNIFIED.7-tool-argument-schema-references-ref_nested_id_scope
+    request: 7d6ce4199eef612afb78356e37aa1def85635f053c47331ad560063b0bacb01d
+    golden:
+    - kind: tool_call
+      name: schema_probe
+      arguments:
+        value: '42'
+  schema_type_array_string_integer_leading_zero:
+    description: 'Schema probe type_array_string_integer_leading_zero: independently authored value "007" under {"type": ["string", "integer"]}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
+    policy:
+    - I7
+    display_id: UNIFIED.7-tool-argument-nullability-type_array_string_integer_leading_zero
+    request: 3cc0501b521fd2b2c5cd32c7286aabcb2936debd88f579d687e582f26685a235
+    golden:
+    - kind: tool_call
+      name: schema_probe
+      arguments:
+        value: '007'
+  schema_type_array_string_integer_minimum:
+    description: 'Schema probe type_array_string_integer_minimum: independently authored value "42" under {"type": ["string", "integer"], "minimum": 100}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
+    policy:
+    - I7
+    display_id: UNIFIED.7-tool-argument-nullability-type_array_string_integer_minimum
+    request: c17e95f05965054f0e298aa4f6337e9d9f4c043eb3f5473ec81c6c6a224055da
+    golden:
+    - kind: tool_call
+      name: schema_probe
+      arguments:
+        value: '42'
+  schema_type_array_string_integer_not_const:
+    description: 'Schema probe type_array_string_integer_not_const: independently authored value "42" under {"type": ["string", "integer"], "not": {"const": 42}}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
+    policy:
+    - I7
+    display_id: UNIFIED.7-tool-argument-nullability-type_array_string_integer_not_const
+    request: 3a88133020fef1dcc1895b5cd18b26096a007ed180aa2c6fed34c278b8eeadd1
+    golden:
+    - kind: tool_call
+      name: schema_probe
+      arguments:
+        value: '42'
+  schema_type_array_string_number_decimal:
+    description: 'Schema probe type_array_string_number_decimal: independently authored value "1.5" under {"type": ["string", "number"]}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
+    policy:
+    - I7
+    display_id: UNIFIED.7-tool-argument-nullability-type_array_string_number_decimal
+    request: 3534d3c3bf8acb2439433f4386bdabce7ed82ad5a8f4bc0fd5317c09985638e8
+    golden:
+    - kind: tool_call
+      name: schema_probe
+      arguments:
+        value: '1.5'
+  schema_typed_enum_union:
+    description: 'Schema probe typed_enum_union: independently authored value 42 under {"anyOf": [{"type": "string", "enum": ["auto"]}, {"type": "integer"}]}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
+    policy:
+    - I7
+    display_id: UNIFIED.7-tool-argument-unions-and-intersections-typed_enum_union
+    request: a64e4fe83cdbf934f6ce9f13aadfbac901dcb334050c402f51aedba789a30c61
+    golden:
+    - kind: tool_call
+      name: schema_probe
+      arguments:
+        value: 42

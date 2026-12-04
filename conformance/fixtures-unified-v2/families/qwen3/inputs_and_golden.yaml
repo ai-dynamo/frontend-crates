@@ -351,6 +351,21 @@ tools:
       - value
       additionalProperties: false
     strict: true
+  tools_2b23015d5b439f25:
+  - name: schema_probe
+    parameters:
+      type: object
+      properties:
+        value:
+          oneOf:
+          - type:
+            - string
+            - integer
+          - type: integer
+      required:
+      - value
+      additionalProperties: false
+    strict: true
   tools_480df45d35724608:
   - name: schema_probe
     parameters:
@@ -385,6 +400,19 @@ tools:
         value:
           type: string
           const: '{"x":1}'
+      required:
+      - value
+      additionalProperties: false
+    strict: true
+  tools_9df3142224567b2c:
+  - name: schema_probe
+    parameters:
+      type: object
+      properties:
+        value:
+          type:
+          - string
+          - integer
       required:
       - value
       additionalProperties: false
@@ -505,6 +533,21 @@ tools:
           enum:
           - 7
           - 42
+      required:
+      - value
+      additionalProperties: false
+    strict: true
+  tools_12b86fd0f8545d62:
+  - name: schema_probe
+    parameters:
+      type: object
+      properties:
+        value:
+          anyOf:
+          - enum:
+            - 1
+            - 2
+          - type: string
       required:
       - value
       additionalProperties: false
@@ -953,19 +996,6 @@ tools:
       - value
       additionalProperties: false
     strict: true
-  tools_9df3142224567b2c:
-  - name: schema_probe
-    parameters:
-      type: object
-      properties:
-        value:
-          type:
-          - string
-          - integer
-      required:
-      - value
-      additionalProperties: false
-    strict: true
   tools_746b20394956becb:
   - name: schema_probe
     parameters:
@@ -1001,6 +1031,21 @@ tools:
           anyOf:
           - const: auto
           - type: boolean
+      required:
+      - value
+      additionalProperties: false
+    strict: true
+  tools_f9e3493f1e9b0ddf:
+  - name: schema_probe
+    parameters:
+      type: object
+      properties:
+        value:
+          anyOf:
+          - type: string
+            enum:
+            - auto
+          - type: integer
       required:
       - value
       additionalProperties: false
@@ -1230,6 +1275,20 @@ tools:
           oneOf:
           - const: auto
           - type: number
+      required:
+      - value
+      additionalProperties: false
+    strict: true
+  tools_fc76b9687957190a:
+  - name: schema_probe
+    parameters:
+      type: object
+      properties:
+        value:
+          type:
+          - string
+          - integer
+          minimum: 100
       required:
       - value
       additionalProperties: false
@@ -1504,6 +1563,21 @@ tools:
       - value
       additionalProperties: false
     strict: true
+  tools_75c228684e14e834:
+  - name: schema_probe
+    parameters:
+      type: object
+      properties:
+        value:
+          anyOf:
+          - enum:
+            - 'True'
+            - 'False'
+          - type: boolean
+      required:
+      - value
+      additionalProperties: false
+    strict: true
   tools_f3cbb76569c2b8fd:
   - name: get_weather
     parameters:
@@ -1522,6 +1596,19 @@ tools:
         value:
           type: string
           const: 'null'
+      required:
+      - value
+      additionalProperties: false
+    strict: true
+  tools_afb443bdf3323900:
+  - name: schema_probe
+    parameters:
+      type: object
+      properties:
+        value:
+          anyOf:
+          - const: 9007199254740992.0
+          - type: string
       required:
       - value
       additionalProperties: false
@@ -1593,6 +1680,26 @@ tools:
           type: boolean
         text:
           type: string
+  tools_d230d7587b8694b6:
+  - name: schema_probe
+    parameters:
+      type: object
+      properties:
+        value:
+          $ref: '#/$defs/Scoped'
+      required:
+      - value
+      additionalProperties: false
+      $defs:
+        Scoped:
+          $id: https://example.test/scoped
+          $defs:
+            T:
+              type: string
+          $ref: '#/$defs/T'
+        T:
+          type: integer
+    strict: true
   tools_1348faa3b84df9fd:
   - name: schema_probe
     parameters:
@@ -1615,6 +1722,21 @@ tools:
       - value
       additionalProperties: false
     strict: false
+  tools_198257bbe3d54bef:
+  - name: schema_probe
+    parameters:
+      type: object
+      properties:
+        value:
+          type:
+          - string
+          - integer
+          not:
+            const: 42
+      required:
+      - value
+      additionalProperties: false
+    strict: true
   tools_b2265271b5a9f3a1:
   - name: schema_probe
     parameters:
@@ -1664,6 +1786,19 @@ tools:
         value:
           type: string
           const: café
+      required:
+      - value
+      additionalProperties: false
+    strict: true
+  tools_db4a86f747eb0066:
+  - name: schema_probe
+    parameters:
+      type: object
+      properties:
+        value:
+          type:
+          - string
+          - number
       required:
       - value
       additionalProperties: false
@@ -3080,6 +3215,21 @@ requests:
     - 1
     - 12
     finish_step: true
+  2726754c9329c16e31c0163c7d3f9a996729c8cdfa95cd8c534db8ea114c4170:
+    input: '<tool_call>
+
+      <function=schema_probe>
+
+      <parameter=value>
+
+      42
+
+      </parameter>
+
+      </function>
+
+      </tool_call>'
+    tools: tools_2b23015d5b439f25
   272a319c9b7dd5f8d246d4b08a52795dcf3401b0265d9829fbe8d50574bffa34:
     input: '<tool_call>
 
@@ -3164,6 +3314,21 @@ requests:
     - 1
     - 12
     finish_step: true
+  2863f2ca68b890cfe33080a0c43207fcacf1dedb5a5e84ef5421ebf3abd1bb93:
+    input: '<tool_call>
+
+      <function=schema_probe>
+
+      <parameter=value>
+
+      007
+
+      </parameter>
+
+      </function>
+
+      </tool_call>'
+    tools: tools_9df3142224567b2c
   286e85f73135a80bcd8d4db01fc1936f8fd4d5fd733d68516dfe288ba2fe5ada:
     init:
       starting_state: Response
@@ -3622,6 +3787,21 @@ requests:
     chunk_sizes:
     - 17
     finish_step: true
+  37a7a9e8228ba2b6188edeeef60f84e6fe99c7aa6458ef3eedfcdbbc6bb00eeb:
+    input: '<tool_call>
+
+      <function=schema_probe>
+
+      <parameter=value>
+
+      3
+
+      </parameter>
+
+      </function>
+
+      </tool_call>'
+    tools: tools_12b86fd0f8545d62
   37e02d5f57b67665477681e32ccd6a644554481ed41ff3f1ea871199304d8bf0:
     init:
       starting_state: Reasoning
@@ -5478,6 +5658,21 @@ requests:
     - 1
     - 12
     finish_step: true
+  64803239260c48a0d3dd506281c420524de890454afa2193412a239e3fbd64ee:
+    input: '<tool_call>
+
+      <function=schema_probe>
+
+      <parameter=value>
+
+      42
+
+      </parameter>
+
+      </function>
+
+      </tool_call>'
+    tools: tools_f9e3493f1e9b0ddf
   64c108f4625c5d298b4c607041afb47ace6014eab910a067574a47234f4a177b:
     input: <tool_call>still thinking about it
     tools: tools_cbf47ccf5fd2ef00
@@ -6359,6 +6554,21 @@ requests:
     - 1
     - 12
     finish_step: true
+  811a55226c132bcb3a0b6443fcb10e394eb2eaea719c38461d52b035ae911028:
+    input: '<tool_call>
+
+      <function=schema_probe>
+
+      <parameter=value>
+
+      42
+
+      </parameter>
+
+      </function>
+
+      </tool_call>'
+    tools: tools_fc76b9687957190a
   82bab31940c9db4cf83a712e31651565d68619bb8373b83e98caa4dce49a7a8a:
     init:
       starting_state: Reasoning
@@ -7563,6 +7773,21 @@ requests:
   ac37240a9d35732c4949c92f491f84e19e4947cc59089d26398614dfda23c88a:
     input: <tool_call><function=get_weather><parameter=city>bad</function></tool_call><tool_call><function=f></function></tool_call>
     tools: tools_cbf47ccf5fd2ef00
+  ac5725ca9ab00bb1f38e2b2a68d29dc1bcf24f1ffc92510f9c329c8526ca13d8:
+    input: '<tool_call>
+
+      <function=schema_probe>
+
+      <parameter=value>
+
+      True
+
+      </parameter>
+
+      </function>
+
+      </tool_call>'
+    tools: tools_75c228684e14e834
   ac8e0369d39da773d9fde9ef6f7ea869abfd636eba3c7093ba43e1377a617b53:
     input: '<tool_call>
 
@@ -7740,6 +7965,21 @@ requests:
     - 1
     - 12
     finish_step: true
+  b108ec20379b27ea697ea8d79179ab80395e1e424b36e52878802cf0a38be12c:
+    input: '<tool_call>
+
+      <function=schema_probe>
+
+      <parameter=value>
+
+      9007199254740993
+
+      </parameter>
+
+      </function>
+
+      </tool_call>'
+    tools: tools_afb443bdf3323900
   b170ce57444e825a162cf086f5a1ac08b07eac25ac63e63de9b8afe5c86c8ab3:
     input: '<tool_call>
 
@@ -8089,6 +8329,21 @@ requests:
     - 1
     - 12
     finish_step: true
+  bd9ccb6050fdc3e675b2fc56dc5ed8d025e0fe08e9206d1e71b6861098ed507b:
+    input: '<tool_call>
+
+      <function=schema_probe>
+
+      <parameter=value>
+
+      42
+
+      </parameter>
+
+      </function>
+
+      </tool_call>'
+    tools: tools_d230d7587b8694b6
   bdbdb00044984e69ca1938a3947fb32d2a84e2196c1d9793920a7d68edee8de5:
     init:
       starting_state: Reasoning
@@ -8203,6 +8458,21 @@ requests:
     - 1
     - 12
     finish_step: true
+  c2a707a07d177e51865e01ba87948afc466eb6f06e73c2c833b01de72c296cab:
+    input: '<tool_call>
+
+      <function=schema_probe>
+
+      <parameter=value>
+
+      42
+
+      </parameter>
+
+      </function>
+
+      </tool_call>'
+    tools: tools_198257bbe3d54bef
   c318e2a8656e0b0a5d3396d0c018cdd0f38269e4101f725de59d6c7cd51d9d32:
     input: '<tool_call>
 
@@ -8866,6 +9136,21 @@ requests:
     - 1
     - 12
     finish_step: true
+  d06306822187a4ca4280c1fa9c62bfbbb859b1be70024156a72f04f41289bdef:
+    input: '<tool_call>
+
+      <function=schema_probe>
+
+      <parameter=value>
+
+      1.5
+
+      </parameter>
+
+      </function>
+
+      </tool_call>'
+    tools: tools_db4a86f747eb0066
   d16fde90cd6894797022458eac3214ae4fdcb43495ca6c5255139dd4a1f27945:
     init:
       starting_state: None
@@ -14828,3 +15113,113 @@ cases:
     golden:
     - kind: reasoning
       text: Let me think, I should run this command "grep -v '
+  schema_enum_integer_union_string_nonmember:
+    description: 'Schema probe enum_integer_union_string_nonmember: independently authored value "3" under {"anyOf": [{"enum": [1, 2]}, {"type": "string"}]}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
+    policy:
+    - I7
+    display_id: UNIFIED.7-tool-argument-declared-types-enum_integer_union_string_nonmember
+    request: 37a7a9e8228ba2b6188edeeef60f84e6fe99c7aa6458ef3eedfcdbbc6bb00eeb
+    golden:
+    - kind: tool_call
+      name: schema_probe
+      arguments:
+        value: '3'
+  schema_enum_string_literal_boolean_union:
+    description: 'Schema probe enum_string_literal_boolean_union: independently authored value "True" under {"anyOf": [{"enum": ["True", "False"]}, {"type": "boolean"}]}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
+    policy:
+    - I7
+    display_id: UNIFIED.7-tool-argument-declared-types-enum_string_literal_boolean_union
+    request: ac5725ca9ab00bb1f38e2b2a68d29dc1bcf24f1ffc92510f9c329c8526ca13d8
+    golden:
+    - kind: tool_call
+      name: schema_probe
+      arguments:
+        value: 'True'
+  schema_float_const_integer_precision:
+    description: 'Schema probe float_const_integer_precision: independently authored value "9007199254740993" under {"anyOf": [{"const": 9007199254740992.0}, {"type": "string"}]}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
+    policy:
+    - I7
+    display_id: UNIFIED.7-tool-argument-unions-and-intersections-float_const_integer_precision
+    request: b108ec20379b27ea697ea8d79179ab80395e1e424b36e52878802cf0a38be12c
+    golden:
+    - kind: tool_call
+      name: schema_probe
+      arguments:
+        value: '9007199254740993'
+  schema_overlapping_oneOf_union:
+    description: 'Schema probe overlapping_oneOf_union: independently authored value "42" under {"oneOf": [{"type": ["string", "integer"]}, {"type": "integer"}]}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
+    policy:
+    - I7
+    display_id: UNIFIED.7-tool-argument-unions-and-intersections-overlapping_oneOf_union
+    request: 2726754c9329c16e31c0163c7d3f9a996729c8cdfa95cd8c534db8ea114c4170
+    golden:
+    - kind: tool_call
+      name: schema_probe
+      arguments:
+        value: '42'
+  schema_ref_nested_id_scope:
+    description: 'Schema probe ref_nested_id_scope: independently authored value "42" under {"$ref": "#/$defs/Scoped"}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
+    policy:
+    - I7
+    display_id: UNIFIED.7-tool-argument-schema-references-ref_nested_id_scope
+    request: bd9ccb6050fdc3e675b2fc56dc5ed8d025e0fe08e9206d1e71b6861098ed507b
+    golden:
+    - kind: tool_call
+      name: schema_probe
+      arguments:
+        value: '42'
+  schema_type_array_string_integer_leading_zero:
+    description: 'Schema probe type_array_string_integer_leading_zero: independently authored value "007" under {"type": ["string", "integer"]}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
+    policy:
+    - I7
+    display_id: UNIFIED.7-tool-argument-nullability-type_array_string_integer_leading_zero
+    request: 2863f2ca68b890cfe33080a0c43207fcacf1dedb5a5e84ef5421ebf3abd1bb93
+    golden:
+    - kind: tool_call
+      name: schema_probe
+      arguments:
+        value: '007'
+  schema_type_array_string_integer_minimum:
+    description: 'Schema probe type_array_string_integer_minimum: independently authored value "42" under {"type": ["string", "integer"], "minimum": 100}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
+    policy:
+    - I7
+    display_id: UNIFIED.7-tool-argument-nullability-type_array_string_integer_minimum
+    request: 811a55226c132bcb3a0b6443fcb10e394eb2eaea719c38461d52b035ae911028
+    golden:
+    - kind: tool_call
+      name: schema_probe
+      arguments:
+        value: '42'
+  schema_type_array_string_integer_not_const:
+    description: 'Schema probe type_array_string_integer_not_const: independently authored value "42" under {"type": ["string", "integer"], "not": {"const": 42}}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
+    policy:
+    - I7
+    display_id: UNIFIED.7-tool-argument-nullability-type_array_string_integer_not_const
+    request: c2a707a07d177e51865e01ba87948afc466eb6f06e73c2c833b01de72c296cab
+    golden:
+    - kind: tool_call
+      name: schema_probe
+      arguments:
+        value: '42'
+  schema_type_array_string_number_decimal:
+    description: 'Schema probe type_array_string_number_decimal: independently authored value "1.5" under {"type": ["string", "number"]}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
+    policy:
+    - I7
+    display_id: UNIFIED.7-tool-argument-nullability-type_array_string_number_decimal
+    request: d06306822187a4ca4280c1fa9c62bfbbb859b1be70024156a72f04f41289bdef
+    golden:
+    - kind: tool_call
+      name: schema_probe
+      arguments:
+        value: 1.5
+  schema_typed_enum_union:
+    description: 'Schema probe typed_enum_union: independently authored value 42 under {"anyOf": [{"type": "string", "enum": ["auto"]}, {"type": "integer"}]}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
+    policy:
+    - I7
+    display_id: UNIFIED.7-tool-argument-unions-and-intersections-typed_enum_union
+    request: 64803239260c48a0d3dd506281c420524de890454afa2193412a239e3fbd64ee
+    golden:
+    - kind: tool_call
+      name: schema_probe
+      arguments:
+        value: 42

@@ -1,15 +1,15 @@
-capture_selection: {"family":"glm47","implementation":"dynamo_v2","lineage":[{"family":"glm47","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/glm47/dynamo_v2-0.10.11.yaml","version":"0.10.11"},{"family":"glm47","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/glm47/dynamo_v2-0.10.12.yaml","version":"0.10.12"},{"family":"glm47","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/glm47/dynamo_v2-0.10.7.yaml","version":"0.10.7"},{"family":"glm47","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/glm47/dynamo_v2-0.10.9.yaml","version":"0.10.9"}],"mode":"unified","payload_sha256":"9e34f2e15ac39a375315e48033a9283b3b7f500bd39f94d6f59b1039e3f55415","source":"conformance/fixtures-unified-v2/families/glm47/dynamo_v2-0.10.12.yaml","surface":"unified","version":"0.10.12"}
+capture_selection: {"family":"glm47","implementation":"dynamo_v2","lineage":[{"family":"glm47","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/glm47/dynamo_v2-0.10.11.yaml","version":"0.10.11"},{"family":"glm47","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/glm47/dynamo_v2-0.10.12.yaml","version":"0.10.12"},{"family":"glm47","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/glm47/dynamo_v2-0.10.16.yaml","version":"0.10.16"},{"family":"glm47","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/glm47/dynamo_v2-0.10.7.yaml","version":"0.10.7"},{"family":"glm47","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/glm47/dynamo_v2-0.10.9.yaml","version":"0.10.9"}],"mode":"unified","payload_sha256":"51ad9405946c6155ff2c23e0c1cee237ee5658efb196af348251b837d8b1ed07","source":"conformance/fixtures-unified-v2/families/glm47/dynamo_v2-0.10.16.yaml","surface":"unified","version":"0.10.16"}
 document:
   mode: unified
 schema_version: 3
 provenance:
   status: captured
-  origin: origin_2bf55717b648d631
+  origin: origin_ea3a930369b193f2
 origins:
-  origin_2bf55717b648d631:
-    crate_version: 0.10.12
-    source_sha256: d77f2f546727fa4d61422005ad7d8fb80d5584080218d3de558e40b41b1971ba
-    git_commit: 9c625d90ea67a39d68a9d6573679eb04bccc34f2
+  origin_ea3a930369b193f2:
+    crate_version: 0.10.16
+    source_sha256: f325fe8dbfe4aedb86d7c68083bb688a2caa5e87ea6673035aaf3b41df5f59e0
+    git_commit: 04543c8eecbfffd47d153d77db89a4efb6351ca0
   origin_883f78c28b7d2088:
     crate_version: 0.10.7
     source_sha256: f619b8a811eb503baaf21c349ce337090f35340f22cc0e05a776dff1402e533f
@@ -22,6 +22,10 @@ origins:
     crate_version: 0.10.11
     source_sha256: ac1d9ae3fd455c9f2597226aa874469a5ae48beb8263d1f711610de4398c14ae
     git_commit: 009932f1466984f9b9425ad7b27330b7f081856a
+  origin_fa745f4346e407ec:
+    crate_version: 0.10.16
+    source_sha256: 82bbe3366fd56f6e10d4fddfa579039a31a884cbdc8e7fc87fb2e43196b66006
+    git_commit: 790e901b4957c11bc47dffd4e0a41c171440df96
 producers:
   producer_446828e67b23fad3:
     captured_with:
@@ -35,13 +39,611 @@ producers:
     captured_with:
       dynamo_v2: 0.10.11
     capture_origin: origin_369a55db5a4e4dd9
+  producer_22c41dbc6d761a15:
+    captured_with:
+      dynamo_v2: 0.10.16
+    capture_origin: origin_fa745f4346e407ec
 contexts:
   context_cdf0b3c0134ec96f:
     mode: unified
     record_metadata:
       parser_path: unified
+  context_135d7ddc3179a9d2:
+    mode: unified
+    record_metadata:
+      parser_path: unified
+      verified_recapture:
+        result:
+          assembled:
+          - kind: tool_call
+            name: schema_probe
+            arguments: '{"value":42}'
+          chunks:
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected:
+            - kind: tool_call
+              name: schema_probe
+              arguments: '{"value":42'
+              complete: false
+          - expected:
+            - kind: tool_call
+              name: null
+              arguments: '}'
+              complete: true
+          - expected: []
+          capture_input:
+            init:
+              starting_state: None
+              tool_output_mode: Native
+              named_tool: null
+            finish_reason: stop
+            input: <tool_call>schema_probe<arg_key>value</arg_key><arg_value>42</arg_value></tool_call>
+            tools:
+            - name: schema_probe
+              parameters:
+                type: object
+                properties:
+                  value:
+                    anyOf:
+                    - const: "42"
+                    - type: integer
+                required:
+                - value
+                additionalProperties: false
+              strict: true
+            chunks:
+            - delta_text: <tool_call>
+            - delta_text: schema_probe
+            - delta_text: <arg_key>
+            - delta_text: value
+            - delta_text: </arg_key>
+            - delta_text: <arg_value>
+            - delta_text: "42"
+            - delta_text: </arg_value>
+            - delta_text: </tool_call>
+            - delta_text: ‹finish›
+        provenance:
+          crate_version: 0.10.16
+          source_sha256: f325fe8dbfe4aedb86d7c68083bb688a2caa5e87ea6673035aaf3b41df5f59e0
+          git_commit: 04543c8eecbfffd47d153d77db89a4efb6351ca0
+          implementation: dynamo_v2
+          version: 0.10.16
+          adapter_sha256: 336fc5f926297f4a860026da32ae67dbc43aae4cf8bf5ff35fb5155a0912ff28
+          job_sha256: e0fee583964b777d29c245d288bbc6c9f1a546f86f8d5e2e46237da516aa3db8
+        resolution: fresh_execution
+      verified_recaptures:
+      - result:
+          assembled:
+          - kind: tool_call
+            name: schema_probe
+            arguments: '{"value":42}'
+          chunks:
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected:
+            - kind: tool_call
+              name: schema_probe
+              arguments: '{"value":42'
+              complete: false
+          - expected:
+            - kind: tool_call
+              name: null
+              arguments: '}'
+              complete: true
+          - expected: []
+          capture_input:
+            init:
+              starting_state: None
+              tool_output_mode: Native
+              named_tool: null
+            finish_reason: stop
+            input: <tool_call>schema_probe<arg_key>value</arg_key><arg_value>42</arg_value></tool_call>
+            tools:
+            - name: schema_probe
+              parameters:
+                type: object
+                properties:
+                  value:
+                    anyOf:
+                    - const: "42"
+                    - type: integer
+                required:
+                - value
+                additionalProperties: false
+              strict: true
+            chunks:
+            - delta_text: <tool_call>
+            - delta_text: schema_probe
+            - delta_text: <arg_key>
+            - delta_text: value
+            - delta_text: </arg_key>
+            - delta_text: <arg_value>
+            - delta_text: "42"
+            - delta_text: </arg_value>
+            - delta_text: </tool_call>
+            - delta_text: ‹finish›
+        provenance:
+          crate_version: 0.10.16
+          source_sha256: 82bbe3366fd56f6e10d4fddfa579039a31a884cbdc8e7fc87fb2e43196b66006
+          git_commit: 790e901b4957c11bc47dffd4e0a41c171440df96
+          implementation: dynamo_v2
+          version: 0.10.16
+          adapter_sha256: 2de64c1bfaa0a8aa86a1fc2a01c6b752a489f9383ae4e2c26b12ea9721bf9920
+          job_sha256: e0fee583964b777d29c245d288bbc6c9f1a546f86f8d5e2e46237da516aa3db8
+        resolution: fresh_execution
+      - result:
+          assembled:
+          - kind: tool_call
+            name: schema_probe
+            arguments: '{"value":42}'
+          chunks:
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected:
+            - kind: tool_call
+              name: schema_probe
+              arguments: '{"value":42'
+              complete: false
+          - expected:
+            - kind: tool_call
+              name: null
+              arguments: '}'
+              complete: true
+          - expected: []
+          capture_input:
+            init:
+              starting_state: None
+              tool_output_mode: Native
+              named_tool: null
+            finish_reason: stop
+            input: <tool_call>schema_probe<arg_key>value</arg_key><arg_value>42</arg_value></tool_call>
+            tools:
+            - name: schema_probe
+              parameters:
+                type: object
+                properties:
+                  value:
+                    anyOf:
+                    - const: "42"
+                    - type: integer
+                required:
+                - value
+                additionalProperties: false
+              strict: true
+            chunks:
+            - delta_text: <tool_call>
+            - delta_text: schema_probe
+            - delta_text: <arg_key>
+            - delta_text: value
+            - delta_text: </arg_key>
+            - delta_text: <arg_value>
+            - delta_text: "42"
+            - delta_text: </arg_value>
+            - delta_text: </tool_call>
+            - delta_text: ‹finish›
+        provenance:
+          crate_version: 0.10.16
+          source_sha256: 79889e19f398a0821772eb869cb3682a0168d34f0ac0da4f1b2b101c26a24b3b
+          git_commit: 5db6c8947b1d18630f3a68c713e6573a76df2ee8
+          implementation: dynamo_v2
+          version: 0.10.16
+          adapter_sha256: 2de64c1bfaa0a8aa86a1fc2a01c6b752a489f9383ae4e2c26b12ea9721bf9920
+          job_sha256: e0fee583964b777d29c245d288bbc6c9f1a546f86f8d5e2e46237da516aa3db8
+        resolution: fresh_execution
+  context_c5f2ae5aa0d9de14:
+    mode: unified
+    record_metadata:
+      parser_path: unified
+      verified_recapture:
+        result:
+          assembled:
+          - kind: tool_call
+            name: schema_probe
+            arguments: '{"value":{"x":1}}'
+          chunks:
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected:
+            - kind: tool_call
+              name: schema_probe
+              arguments: '{"value":{"x":1}'
+              complete: false
+          - expected:
+            - kind: tool_call
+              name: null
+              arguments: '}'
+              complete: true
+          - expected: []
+          capture_input:
+            init:
+              starting_state: None
+              tool_output_mode: Native
+              named_tool: null
+            finish_reason: stop
+            input: <tool_call>schema_probe<arg_key>value</arg_key><arg_value>{"x":1}</arg_value></tool_call>
+            tools:
+            - name: schema_probe
+              parameters:
+                type: object
+                properties:
+                  value:
+                    anyOf:
+                    - const: '{"x":1}'
+                    - type: object
+                required:
+                - value
+                additionalProperties: false
+              strict: true
+            chunks:
+            - delta_text: <tool_call>
+            - delta_text: schema_probe
+            - delta_text: <arg_key>
+            - delta_text: value
+            - delta_text: </arg_key>
+            - delta_text: <arg_value>
+            - delta_text: '{"x":1}'
+            - delta_text: </arg_value>
+            - delta_text: </tool_call>
+            - delta_text: ‹finish›
+        provenance:
+          crate_version: 0.10.16
+          source_sha256: f325fe8dbfe4aedb86d7c68083bb688a2caa5e87ea6673035aaf3b41df5f59e0
+          git_commit: 04543c8eecbfffd47d153d77db89a4efb6351ca0
+          implementation: dynamo_v2
+          version: 0.10.16
+          adapter_sha256: 336fc5f926297f4a860026da32ae67dbc43aae4cf8bf5ff35fb5155a0912ff28
+          job_sha256: 41f151542cbab38d64027759ac06792a0d8fcab574bf1fefcb02b7f0e35f6596
+        resolution: fresh_execution
+      verified_recaptures:
+      - result:
+          assembled:
+          - kind: tool_call
+            name: schema_probe
+            arguments: '{"value":{"x":1}}'
+          chunks:
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected:
+            - kind: tool_call
+              name: schema_probe
+              arguments: '{"value":{"x":1}'
+              complete: false
+          - expected:
+            - kind: tool_call
+              name: null
+              arguments: '}'
+              complete: true
+          - expected: []
+          capture_input:
+            init:
+              starting_state: None
+              tool_output_mode: Native
+              named_tool: null
+            finish_reason: stop
+            input: <tool_call>schema_probe<arg_key>value</arg_key><arg_value>{"x":1}</arg_value></tool_call>
+            tools:
+            - name: schema_probe
+              parameters:
+                type: object
+                properties:
+                  value:
+                    anyOf:
+                    - const: '{"x":1}'
+                    - type: object
+                required:
+                - value
+                additionalProperties: false
+              strict: true
+            chunks:
+            - delta_text: <tool_call>
+            - delta_text: schema_probe
+            - delta_text: <arg_key>
+            - delta_text: value
+            - delta_text: </arg_key>
+            - delta_text: <arg_value>
+            - delta_text: '{"x":1}'
+            - delta_text: </arg_value>
+            - delta_text: </tool_call>
+            - delta_text: ‹finish›
+        provenance:
+          crate_version: 0.10.16
+          source_sha256: 82bbe3366fd56f6e10d4fddfa579039a31a884cbdc8e7fc87fb2e43196b66006
+          git_commit: 790e901b4957c11bc47dffd4e0a41c171440df96
+          implementation: dynamo_v2
+          version: 0.10.16
+          adapter_sha256: 2de64c1bfaa0a8aa86a1fc2a01c6b752a489f9383ae4e2c26b12ea9721bf9920
+          job_sha256: 41f151542cbab38d64027759ac06792a0d8fcab574bf1fefcb02b7f0e35f6596
+        resolution: fresh_execution
+      - result:
+          assembled:
+          - kind: tool_call
+            name: schema_probe
+            arguments: '{"value":{"x":1}}'
+          chunks:
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected:
+            - kind: tool_call
+              name: schema_probe
+              arguments: '{"value":{"x":1}'
+              complete: false
+          - expected:
+            - kind: tool_call
+              name: null
+              arguments: '}'
+              complete: true
+          - expected: []
+          capture_input:
+            init:
+              starting_state: None
+              tool_output_mode: Native
+              named_tool: null
+            finish_reason: stop
+            input: <tool_call>schema_probe<arg_key>value</arg_key><arg_value>{"x":1}</arg_value></tool_call>
+            tools:
+            - name: schema_probe
+              parameters:
+                type: object
+                properties:
+                  value:
+                    anyOf:
+                    - const: '{"x":1}'
+                    - type: object
+                required:
+                - value
+                additionalProperties: false
+              strict: true
+            chunks:
+            - delta_text: <tool_call>
+            - delta_text: schema_probe
+            - delta_text: <arg_key>
+            - delta_text: value
+            - delta_text: </arg_key>
+            - delta_text: <arg_value>
+            - delta_text: '{"x":1}'
+            - delta_text: </arg_value>
+            - delta_text: </tool_call>
+            - delta_text: ‹finish›
+        provenance:
+          crate_version: 0.10.16
+          source_sha256: 79889e19f398a0821772eb869cb3682a0168d34f0ac0da4f1b2b101c26a24b3b
+          git_commit: 5db6c8947b1d18630f3a68c713e6573a76df2ee8
+          implementation: dynamo_v2
+          version: 0.10.16
+          adapter_sha256: 2de64c1bfaa0a8aa86a1fc2a01c6b752a489f9383ae4e2c26b12ea9721bf9920
+          job_sha256: 41f151542cbab38d64027759ac06792a0d8fcab574bf1fefcb02b7f0e35f6596
+        resolution: fresh_execution
+  context_6fa58506b7b017fc:
+    mode: unified
+    record_metadata:
+      parser_path: unified
+      verified_recapture:
+        result:
+          assembled:
+          - kind: tool_call
+            name: schema_probe
+            arguments: '{"value":42}'
+          chunks:
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected:
+            - kind: tool_call
+              name: schema_probe
+              arguments: '{"value":42'
+              complete: false
+          - expected:
+            - kind: tool_call
+              name: null
+              arguments: '}'
+              complete: true
+          - expected: []
+          capture_input:
+            init:
+              starting_state: None
+              tool_output_mode: Native
+              named_tool: null
+            finish_reason: stop
+            input: <tool_call>schema_probe<arg_key>value</arg_key><arg_value>42</arg_value></tool_call>
+            tools:
+            - name: schema_probe
+              parameters:
+                type: object
+                properties:
+                  value:
+                    type:
+                    - string
+                    - integer
+                required:
+                - value
+                additionalProperties: false
+              strict: true
+            chunks:
+            - delta_text: <tool_call>
+            - delta_text: schema_probe
+            - delta_text: <arg_key>
+            - delta_text: value
+            - delta_text: </arg_key>
+            - delta_text: <arg_value>
+            - delta_text: "42"
+            - delta_text: </arg_value>
+            - delta_text: </tool_call>
+            - delta_text: ‹finish›
+        provenance:
+          crate_version: 0.10.16
+          source_sha256: f325fe8dbfe4aedb86d7c68083bb688a2caa5e87ea6673035aaf3b41df5f59e0
+          git_commit: 04543c8eecbfffd47d153d77db89a4efb6351ca0
+          implementation: dynamo_v2
+          version: 0.10.16
+          adapter_sha256: 336fc5f926297f4a860026da32ae67dbc43aae4cf8bf5ff35fb5155a0912ff28
+          job_sha256: 64d5be11851588713ec590a91e0f6cf42ab3d6d7da850b6f2ecfe4d7af2a8f52
+        resolution: fresh_execution
+      verified_recaptures:
+      - result:
+          assembled:
+          - kind: tool_call
+            name: schema_probe
+            arguments: '{"value":42}'
+          chunks:
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected:
+            - kind: tool_call
+              name: schema_probe
+              arguments: '{"value":42'
+              complete: false
+          - expected:
+            - kind: tool_call
+              name: null
+              arguments: '}'
+              complete: true
+          - expected: []
+          capture_input:
+            init:
+              starting_state: None
+              tool_output_mode: Native
+              named_tool: null
+            finish_reason: stop
+            input: <tool_call>schema_probe<arg_key>value</arg_key><arg_value>42</arg_value></tool_call>
+            tools:
+            - name: schema_probe
+              parameters:
+                type: object
+                properties:
+                  value:
+                    type:
+                    - string
+                    - integer
+                required:
+                - value
+                additionalProperties: false
+              strict: true
+            chunks:
+            - delta_text: <tool_call>
+            - delta_text: schema_probe
+            - delta_text: <arg_key>
+            - delta_text: value
+            - delta_text: </arg_key>
+            - delta_text: <arg_value>
+            - delta_text: "42"
+            - delta_text: </arg_value>
+            - delta_text: </tool_call>
+            - delta_text: ‹finish›
+        provenance:
+          crate_version: 0.10.16
+          source_sha256: 82bbe3366fd56f6e10d4fddfa579039a31a884cbdc8e7fc87fb2e43196b66006
+          git_commit: 790e901b4957c11bc47dffd4e0a41c171440df96
+          implementation: dynamo_v2
+          version: 0.10.16
+          adapter_sha256: 2de64c1bfaa0a8aa86a1fc2a01c6b752a489f9383ae4e2c26b12ea9721bf9920
+          job_sha256: 64d5be11851588713ec590a91e0f6cf42ab3d6d7da850b6f2ecfe4d7af2a8f52
+        resolution: fresh_execution
+      - result:
+          assembled:
+          - kind: tool_call
+            name: schema_probe
+            arguments: '{"value":42}'
+          chunks:
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected: []
+          - expected:
+            - kind: tool_call
+              name: schema_probe
+              arguments: '{"value":42'
+              complete: false
+          - expected:
+            - kind: tool_call
+              name: null
+              arguments: '}'
+              complete: true
+          - expected: []
+          capture_input:
+            init:
+              starting_state: None
+              tool_output_mode: Native
+              named_tool: null
+            finish_reason: stop
+            input: <tool_call>schema_probe<arg_key>value</arg_key><arg_value>42</arg_value></tool_call>
+            tools:
+            - name: schema_probe
+              parameters:
+                type: object
+                properties:
+                  value:
+                    type:
+                    - string
+                    - integer
+                required:
+                - value
+                additionalProperties: false
+              strict: true
+            chunks:
+            - delta_text: <tool_call>
+            - delta_text: schema_probe
+            - delta_text: <arg_key>
+            - delta_text: value
+            - delta_text: </arg_key>
+            - delta_text: <arg_value>
+            - delta_text: "42"
+            - delta_text: </arg_value>
+            - delta_text: </tool_call>
+            - delta_text: ‹finish›
+        provenance:
+          crate_version: 0.10.16
+          source_sha256: 79889e19f398a0821772eb869cb3682a0168d34f0ac0da4f1b2b101c26a24b3b
+          git_commit: 5db6c8947b1d18630f3a68c713e6573a76df2ee8
+          implementation: dynamo_v2
+          version: 0.10.16
+          adapter_sha256: 2de64c1bfaa0a8aa86a1fc2a01c6b752a489f9383ae4e2c26b12ea9721bf9920
+          job_sha256: 64d5be11851588713ec590a91e0f6cf42ab3d6d7da850b6f2ecfe4d7af2a8f52
+        resolution: fresh_execution
 record_defaults:
-  member: conformance/fixtures-unified-v2/families/glm47/dynamo_v2-0.10.12.yaml
+  member: conformance/fixtures-unified-v2/families/glm47/dynamo_v2-0.10.16.yaml
   producer: producer_aad5f6f536370a6c
   context: context_cdf0b3c0134ec96f
 records:
@@ -6791,6 +7393,22 @@ records:
           arguments: '}'
           complete: true
       - expected: []
+  schema_enum_integer_union_string_nonmember:
+    case_key: UNIFIED.7-tool-argument-declared-types-enum_integer_union_string_nonmember
+    producer: producer_22c41dbc6d761a15
+    request: b94d2028c9ea6dbe8cacc4bb6b73b8c431d3938f324078646e9d7b3c9107c079
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value":"3"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value":"3"}'
+          complete: true
+      - expected: []
   schema_enum_string:
     case_key: UNIFIED.7-tool-argument-declared-types-enum_string
     request: 52f9cd79716d6aebefa343bfb29475ba143e4026355a6060490eab74c184fbeb
@@ -6826,6 +7444,22 @@ records:
           arguments: '}'
           complete: true
       - expected: []
+  schema_enum_string_literal_boolean_union:
+    case_key: UNIFIED.7-tool-argument-declared-types-enum_string_literal_boolean_union
+    producer: producer_22c41dbc6d761a15
+    request: 2af6c77cbf8483430ba1279138dc63bfedbca9e53dbe4ea3a1c2b56bb586152d
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value":"True"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value":"True"}'
+          complete: true
+      - expected: []
   schema_escaped_ref_const:
     case_key: UNIFIED.7-tool-argument-schema-references-escaped_ref_const
     request: 279bd1d176222d8037a2301ed43487e458a144b833835ad3cf407a75a4d9fa56
@@ -6851,6 +7485,22 @@ records:
         - kind: tool_call
           name: null
           arguments: '}'
+          complete: true
+      - expected: []
+  schema_float_const_integer_precision:
+    case_key: UNIFIED.7-tool-argument-unions-and-intersections-float_const_integer_precision
+    producer: producer_22c41dbc6d761a15
+    request: ba7dbc61c723bed7cdcd4f13a25de026cdbd444dff805d379e43df144d7e93e8
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value":"9007199254740993"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value":"9007199254740993"}'
           complete: true
       - expected: []
   schema_id_direct_integer:
@@ -6882,6 +7532,7 @@ records:
       - expected: []
   schema_integer_const_ambiguous:
     case_key: UNIFIED.7-tool-argument-unions-and-intersections-integer_const_ambiguous
+    context: context_135d7ddc3179a9d2
     request: 157c3c8630ebbd1ea49930eafc603fdce678579943defb4aa3cf0f98d4ffee5d
     output:
       assembled:
@@ -7017,6 +7668,7 @@ records:
       - expected: []
   schema_object_const_union:
     case_key: UNIFIED.7-tool-argument-unions-and-intersections-object_const_union
+    context: context_c5f2ae5aa0d9de14
     request: 1e181479e986b52797ab36185973c951eb644595a67e186aeb42ebb28b3933de
     output:
       assembled:
@@ -7040,6 +7692,22 @@ records:
         - kind: tool_call
           name: null
           arguments: '}'
+          complete: true
+      - expected: []
+  schema_overlapping_oneOf_union:
+    case_key: UNIFIED.7-tool-argument-unions-and-intersections-overlapping_oneOf_union
+    producer: producer_22c41dbc6d761a15
+    request: 07bb072b6046b95e3ff80b36ce893ba766caa6491d1172f5e47f43ecfd9cab05
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value":"42"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value":"42"}'
           complete: true
       - expected: []
   schema_percent_ref_const:
@@ -7067,6 +7735,22 @@ records:
         - kind: tool_call
           name: null
           arguments: '}'
+          complete: true
+      - expected: []
+  schema_ref_nested_id_scope:
+    case_key: UNIFIED.7-tool-argument-schema-references-ref_nested_id_scope
+    producer: producer_22c41dbc6d761a15
+    request: 4062a9178182ed18b4aec25508dfef2467350b33c984a2b5ebc5e7beb102967b
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value":"42"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value":"42"}'
           complete: true
       - expected: []
   schema_ref_sibling_integer:
@@ -7260,6 +7944,7 @@ records:
       - expected: []
   schema_type_array_string_integer:
     case_key: UNIFIED.7-tool-argument-nullability-type_array_string_integer
+    context: context_6fa58506b7b017fc
     request: f8fc23cfd58e95156aa348491a997547fde53cfa439cbff099c69f1ddaffbe05
     output:
       assembled:
@@ -7283,6 +7968,86 @@ records:
         - kind: tool_call
           name: null
           arguments: '}'
+          complete: true
+      - expected: []
+  schema_type_array_string_integer_leading_zero:
+    case_key: UNIFIED.7-tool-argument-nullability-type_array_string_integer_leading_zero
+    producer: producer_22c41dbc6d761a15
+    request: 2ea7d46a8e9ad9948e841eccf35a759983df466dbdb5e00e9907340e4afd2471
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value":"007"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value":"007"}'
+          complete: true
+      - expected: []
+  schema_type_array_string_integer_minimum:
+    case_key: UNIFIED.7-tool-argument-nullability-type_array_string_integer_minimum
+    producer: producer_22c41dbc6d761a15
+    request: aad0ace60bdcdf930a580bdd677918142a49310cc54261b78923a78e8ff4dad3
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value":"42"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value":"42"}'
+          complete: true
+      - expected: []
+  schema_type_array_string_integer_not_const:
+    case_key: UNIFIED.7-tool-argument-nullability-type_array_string_integer_not_const
+    producer: producer_22c41dbc6d761a15
+    request: f19fe93666d26bc0836c1615a91809951b71b6935a87d92b6c9356ad3f405808
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value":"42"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value":"42"}'
+          complete: true
+      - expected: []
+  schema_type_array_string_number_decimal:
+    case_key: UNIFIED.7-tool-argument-nullability-type_array_string_number_decimal
+    producer: producer_22c41dbc6d761a15
+    request: 3a9e42b6a2859bbd41e5de51c48951204f68dce4820700e56e30ae64d9b6df74
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value":1.5}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value":1.5}'
+          complete: true
+      - expected: []
+  schema_typed_enum_union:
+    case_key: UNIFIED.7-tool-argument-unions-and-intersections-typed_enum_union
+    producer: producer_22c41dbc6d761a15
+    request: 011ab6f82de6b5a7772ac37882278e01617130dc1fc977c0ee27aa8297ef3faf
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value":42}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value":42}'
           complete: true
       - expected: []
   schema_union_anyof_array_reverse_string:
