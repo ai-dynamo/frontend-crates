@@ -39,6 +39,10 @@ name = "harmony_continuation_allocations"
 path = "tests/gpt_oss/harmony_continuation_allocations.rs"
 
 [[test]]
+name = "native_text_allocations"
+path = "tests/shared/native_text_allocations.rs"
+
+[[test]]
 name = "gemma4_native_recovery"
 path = "tests/gemma4/gemma4_native_recovery.rs"
 
