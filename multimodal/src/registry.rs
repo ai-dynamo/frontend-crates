@@ -854,7 +854,7 @@ fn resolve_kimi_k25(config: &Value, pre: &Value) -> Result<KimiK25Spec> {
 /// when both exist, and resolves to the HF processor's sizing.
 /// `muse_spark` reads only `config.json` and `tokenizer.json`, as SGLang's
 /// Muse processor does.
-/// A Qwen3-VL, Qwen3.5 or `qwen4_exp` directory also resolves
+/// A Qwen3-VL, Qwen3.5, `qwen4_exp` or `qwen4_moe` directory also resolves
 /// [`QwenVlSpec::video`] from the `video_processor` entry of
 /// `processor_config.json` or, without one, `video_preprocessor_config.json`;
 /// a video config the crate cannot honor leaves it `None`.
@@ -968,6 +968,19 @@ pub fn spec_from_model_dir(dir: &std::path::Path) -> Result<ProcessorSpec> {
             .map(ProcessorSpec::Llama4);
     }
     let mut spec = spec_from_hf_configs(&config, &pre)?;
+    // AutoProcessor takes the class from this file first.
+    if matches!(spec, ProcessorSpec::QwenVl(_))
+        && let Some(config) = &parsed
+        && let Some(processor) = read_optional_json(dir, "processor_config.json")
+            .ok()
+            .flatten()
+        && let Some(class) = (processor["auto_map"].get("AutoProcessor")).filter(|c| !c.is_null())
+        && !qwen4_remote_code(config, &json!({"AutoProcessor": class}))
+    {
+        return Err(MmError::unsupported(format!(
+            "processor_config.json AutoProcessor {class} cannot be honored"
+        )));
+    }
     if let ProcessorSpec::QwenVl(qwen) = &mut spec
         && let Some(config) = &parsed
         && (config["model_type"].as_str()).is_some_and(|t| QWEN3_VIDEO_MODEL_TYPES.contains(&t))
@@ -1039,10 +1052,25 @@ const INERT: &[&str] = &[
     "processor_class",
 ];
 
-fn check_qwen_knobs(file: &str, knobs: &Map<String, Value>, consumed: &[&str]) -> Result<()> {
+/// `qwen4_moe` ships `Qwen4VLProcessor` as remote code: `Qwen3VLProcessor`'s expansion,
+/// on prompt ids, while `timestamp_anchor` is unset. The video knob check refuses it set.
+fn qwen4_remote_code(config: &Value, auto_map: &Value) -> bool {
+    config["model_type"] == "qwen4_moe"
+        && *auto_map == json!({"AutoProcessor": "processing_qwen4.Qwen4VLProcessor"})
+}
+
+fn check_qwen_knobs(
+    config: &Value,
+    file: &str,
+    knobs: &Map<String, Value>,
+    consumed: &[&str],
+) -> Result<()> {
     for (knob, value) in knobs {
         let knob = knob.as_str();
-        if consumed.contains(&knob) || INERT.contains(&knob) {
+        if consumed.contains(&knob)
+            || INERT.contains(&knob)
+            || knob == "auto_map" && qwen4_remote_code(config, value)
+        {
             continue;
         }
         match PINNED.iter().find(|(name, _)| *name == knob) {
@@ -1068,7 +1096,7 @@ fn resolve_qwen_vl(config: &Value, pre: &Value) -> Result<QwenVlSpec> {
         .as_object()
         .ok_or_else(|| MmError::invalid_input("preprocessor_config.json is not an object"))?;
     let set = |knob: &str| knobs.get(knob).filter(|value| !value.is_null());
-    check_qwen_knobs("preprocessor", knobs, CONSUMED)?;
+    check_qwen_knobs(config, "preprocessor", knobs, CONSUMED)?;
 
     let to_usize = |knob: &str, value: Option<&Value>| {
         let value = value.and_then(Value::as_u64).ok_or_else(|| {
@@ -1156,7 +1184,8 @@ fn rgb_knob(file: &str, knobs: &Map<String, Value>, knob: &str) -> Result<[f32; 
         .ok_or_else(|| MmError::invalid_input(format!("{file} knob {knob} must be 3 numbers")))
 }
 
-/// Qwen model types whose processor is `Qwen3VLProcessor`, video included.
+/// Qwen model types whose processor is `Qwen3VLProcessor`, or for `qwen4_moe`
+/// the checkpoint's `Qwen4VLProcessor`, video included.
 /// Qwen2-VL and Qwen2.5-VL size video with another rule and serve images only.
 const QWEN3_VIDEO_MODEL_TYPES: &[&str] = &[
     "qwen3_vl",
@@ -1164,6 +1193,7 @@ const QWEN3_VIDEO_MODEL_TYPES: &[&str] = &[
     "qwen3_5",
     "qwen3_5_moe",
     "qwen4_exp",
+    "qwen4_moe",
 ];
 
 /// Knobs [`resolve_qwen_video`] reads. `max_video_tokens` acts only with
@@ -1206,7 +1236,7 @@ fn resolve_qwen_video(config: &Value, pre: &Value) -> Result<QwenVlVideoSpec> {
             )));
         }
     }
-    check_qwen_knobs("video preprocessor", &knobs, QWEN_VIDEO_CONSUMED)?;
+    check_qwen_knobs(config, "video preprocessor", &knobs, QWEN_VIDEO_CONSUMED)?;
     if pre["video_processor_type"] != "Qwen3VLVideoProcessor" {
         return Err(MmError::unsupported(format!(
             "video processor {} is not Qwen3VLVideoProcessor",
@@ -2124,6 +2154,49 @@ mod tests {
         assert_eq!((spec.min_pixels, spec.max_pixels), (65536, 16777216));
         let moe = QWEN35_CONFIG.replace("qwen3_5", "qwen3_5_moe");
         assert!(qwen_spec(&moe, QWEN35_PREPROCESSOR).is_ok());
+    }
+
+    #[test]
+    fn resolves_qwen4_and_refuses_other_remote_code() {
+        let with_map =
+            |map: &str| QWEN35_PREPROCESSOR.replacen('{', &format!(r#"{{"auto_map": {map},"#), 1);
+        let pre = with_map(r#"{"AutoProcessor": "processing_qwen4.Qwen4VLProcessor"}"#);
+        let config = QWEN35_CONFIG.replace("qwen3_5", "qwen4_moe");
+        assert!(qwen_spec(&config, &pre).is_ok());
+        let other = with_map(
+            r#"{"AutoProcessor": "processing_qwen4.Qwen4VLProcessor",
+                "AutoImageProcessor": "image_processing_x.XImageProcessor"}"#,
+        );
+        for (config, pre) in [(QWEN35_CONFIG, &pre), (&config, &other)] {
+            assert!(
+                matches!(qwen_spec(config, pre), Err(MmError::Unsupported { .. })),
+                "{config} {pre}"
+            );
+        }
+        // AutoProcessor takes the class from processor_config.json first.
+        let dir = std::env::temp_dir().join(format!("mm-registry-qwen4-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let resolve = |config: &str, processor: &str| {
+            std::fs::write(dir.join("config.json"), config).unwrap();
+            std::fs::write(dir.join("preprocessor_config.json"), QWEN35_PREPROCESSOR).unwrap();
+            std::fs::write(dir.join("processor_config.json"), processor).unwrap();
+            spec_from_model_dir(&dir)
+        };
+        for processor in [
+            pre.as_str(),
+            r#"{"auto_map": {}}"#,
+            r#"{"auto_map": {"AutoProcessor": null}}"#,
+        ] {
+            assert!(resolve(&config, processor).is_ok(), "{processor}");
+        }
+        for config in [config.as_str(), QWEN35_CONFIG] {
+            let foreign = r#"{"auto_map": {"AutoProcessor": "processing_x.XProcessor"}}"#;
+            let refused = resolve(config, foreign);
+            assert!(
+                matches!(refused, Err(MmError::Unsupported { .. })),
+                "{config}"
+            );
+        }
     }
 
     // Trimmed from Qwen/Qwen3-Omni-30B-A3B-Instruct; its preprocessor file as shipped.
