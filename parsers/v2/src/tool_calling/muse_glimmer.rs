@@ -97,12 +97,14 @@ fn quote_closes_in_a_later_message(quoted: &str) -> bool {
 /// The quote is unmatched only when the first reading holds and the second fails
 /// (`x `<|eom|><|start|>…<|message|>a `b`<|eom|>`). Where both remain plausible, such
 /// as a quoted excerpt followed by another balanced quotation, the quotation stays
-/// literal, so recovery cannot introduce a tool call. `None` until both are decided.
+/// literal, so recovery cannot introduce a tool call. `Some(false)` as soon as the
+/// literal reading is balanced or the unmatched one fails; otherwise `None` until both
+/// are decided.
 ///
 /// `after` grows by a chunk at a time while the verdict is pending. This holds the
 /// closing offset and one resumable cursor per reading, each initialized once and
-/// resumed at the first unprocessed byte of the text that has arrived since, so the
-/// lookahead costs the length of `after`, not its length for every chunk. A completed
+/// resumed at the first unprocessed byte of the text that has arrived since, so each
+/// reading costs the length of `after`, not its length for every chunk. A completed
 /// reading keeps its verdict.
 #[derive(Debug)]
 struct PendingQuoteLookahead {
@@ -122,20 +124,24 @@ impl PendingQuoteLookahead {
     }
 
     fn resume(&mut self, after: &str, flush: bool) -> Option<bool> {
+        // The literal reading fails only when a quotation is left open. A quotation that
+        // frames a whole header can itself be literal, so its shape is no evidence. Both
+        // readings advance together: once the literal one is balanced the quote stays
+        // literal whatever the unmatched one finds, so the verdict need not wait for it.
+        let literal = self.literal.resume(after, &MARKERS, flush, |_| false);
+        if literal == ProseQuoteReading::Balanced {
+            return Some(false);
+        }
         match self
             .unmatched
             .resume(after, &MARKERS, flush, quote_closes_in_a_later_message)
         {
-            ProseQuoteReading::Unbalanced => return Some(false),
-            ProseQuoteReading::Pending => return None,
-            ProseQuoteReading::Balanced => {}
-        }
-        // The literal reading fails only when a quotation is left open. A quotation that
-        // frames a whole header can itself be literal, so its shape is no evidence.
-        match self.literal.resume(after, &MARKERS, flush, |_| false) {
-            ProseQuoteReading::Unbalanced => Some(true),
-            ProseQuoteReading::Balanced => Some(false),
+            ProseQuoteReading::Unbalanced => Some(false),
             ProseQuoteReading::Pending => None,
+            ProseQuoteReading::Balanced => match literal {
+                ProseQuoteReading::Unbalanced => Some(true),
+                _ => None,
+            },
         }
     }
 }
@@ -2679,9 +2685,10 @@ mod quote_lookahead_tests {
                 let (chunked, while_pushing) = measured;
                 assert_eq!(chunked.normal_text, whole.normal_text, "{name} {size}");
                 assert_eq!(chunked.calls, whole.calls, "{name} {size}");
-                // One visit per byte, plus the last character each push reads ahead of.
+                // One visit per byte per reading, plus the last character each push
+                // reads ahead of.
                 assert!(
-                    while_pushing <= tail.len() + input.len() / CHUNK + 64,
+                    while_pushing <= 2 * (tail.len() + input.len() / CHUNK) + 64,
                     "{name} {size}: {while_pushing} visits for a {}-byte suffix",
                     tail.len()
                 );
@@ -2701,6 +2708,63 @@ mod quote_lookahead_tests {
                     pair[1].1
                 );
             }
+        }
+    }
+
+    /// A thought quoting a whole header: the quotation closes after `<|message|>`, the
+    /// later text never closes the quote it would open, and the literal reading reaches
+    /// `<|eom|>` balanced.
+    const QUOTED_HEADER: &str = "<|start|>assistant to=self<|message|>The framing is \"<|eom|><|start|>assistant to=user<|message|>\" between turns.<|eom|>";
+
+    #[test]
+    fn a_balanced_literal_reading_decides_before_the_unmatched_one() {
+        let mut lookahead = PendingQuoteLookahead::new(0, '"');
+        let after = " between turns.<|eom|><|start|>assistant to=user<|message|>Done";
+        // The unmatched reading is still inside the quotation it opened, and only the
+        // end of the stream would decide it.
+        let mut unmatched = ProseQuoteCursor::new(Some('"'));
+        assert_eq!(
+            unmatched.resume(after, &MARKERS, false, quote_closes_in_a_later_message),
+            ProseQuoteReading::Pending
+        );
+        assert_eq!(lookahead.resume(after, false), Some(false));
+    }
+
+    #[test]
+    fn a_quoted_header_streams_the_later_messages_before_finish() {
+        if !quote_policy::quote_aware_process(
+            "tool_calling::muse_glimmer::quote_lookahead_tests::a_quoted_header_streams_the_later_messages_before_finish",
+        ) {
+            return;
+        }
+        let input = format!(
+            "{QUOTED_HEADER}<|start|>assistant to=user<|message|>{}Done.<|eot|>",
+            "lorem ipsum ".repeat(64)
+        );
+        let (whole, _) = parse(&input, input.len());
+        assert!(
+            whole.normal_text.ends_with("Done."),
+            "{:?}",
+            whole.normal_text
+        );
+        // Whole, and split where the literal reading is still pending: everything is
+        // emitted by the pushes, before `finish`.
+        let split = input
+            .find("<|eom|><|start|>assistant to=user<|message|>lorem")
+            .unwrap();
+        for pieces in [vec![input.as_str()], vec![&input[..split], &input[split..]]] {
+            let mut parser = MuseGlimmerToolStreamParser::new(&[]);
+            let mut pushed = ToolParseResult::default();
+            for piece in &pieces {
+                pushed.append(parser.push(piece).unwrap());
+            }
+            assert_eq!(
+                pushed.normal_text,
+                whole.normal_text,
+                "{} pieces",
+                pieces.len()
+            );
+            assert_eq!(pushed.calls, whole.calls, "{} pieces", pieces.len());
         }
     }
 }
