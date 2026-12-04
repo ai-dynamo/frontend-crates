@@ -16,7 +16,7 @@ use crate::models::kimi_k3::{KimiK3Processor, KimiK3Spec};
 use crate::models::kimi_k25::{KimiK25Processor, KimiK25Spec};
 use crate::models::llama4::{Llama4Processor, Llama4Spec};
 use crate::models::llava::{LlavaProcessor, LlavaSpec};
-use crate::models::muse_spark::{MuseSparkProcessor, MuseSparkSpec};
+use crate::models::muse_spark::{MuseSparkProcessor, MuseSparkSpec, MuseSparkVideoSpec};
 use crate::models::nemotron_vl::{
     NemotronVlProcessor, NemotronVlSizing, NemotronVlSpec, NemotronVlVideoSpec,
     default_video_placeholder,
@@ -852,8 +852,9 @@ fn resolve_kimi_k25(config: &Value, pre: &Value) -> Result<KimiK25Spec> {
 /// checkpoint ships only the nested transformers v5 file (GLM-5.3-Flash).
 /// `nemotron_h_omni` also needs `tokenizer.json`, reads both processor files
 /// when both exist, and resolves to the HF processor's sizing.
-/// `muse_spark` reads only `config.json` and `tokenizer.json`, as SGLang's
-/// Muse processor does.
+/// `muse_spark` reads `config.json`, `tokenizer.json` and, for video, the
+/// `video_processor` entry of `processor_config.json`, as SGLang's Muse
+/// processor does.
 /// A Qwen3-VL, Qwen3.5, `qwen4_exp` or `qwen4_moe` directory also resolves
 /// [`QwenVlSpec::video`] from the `video_processor` entry of
 /// `processor_config.json` or, without one, `video_preprocessor_config.json`;
@@ -882,7 +883,9 @@ pub fn spec_from_model_dir(dir: &std::path::Path) -> Result<ProcessorSpec> {
         return resolve_pixtral(&params, parsed.as_ref(), &pre).map(ProcessorSpec::Pixtral);
     }
     if let Some(config) = (parsed.as_ref()).filter(|config| config["model_type"] == "muse_spark") {
-        return resolve_muse_spark(config, &read("tokenizer.json")?).map(ProcessorSpec::MuseSpark);
+        let processor = read_optional_json(dir, "processor_config.json")?;
+        return resolve_muse_spark(config, &read("tokenizer.json")?, processor.as_ref())
+            .map(ProcessorSpec::MuseSpark);
     }
     if let Some(config) =
         (parsed.as_ref()).filter(|config| config["model_type"] == "inkling_mm_model")
@@ -1516,15 +1519,29 @@ fn resolve_nemotron_vl_video(
     .filter(|video| video.validate().is_ok())
 }
 
-/// What SGLang's Muse processor reads for images: the ids from
-/// `tokenizer.json`, the cell from `config.json` `vision_config`, and its own
-/// `PreprocessConfig` bounds and normalization. It reads no image processor
-/// file, so neither does this.
-fn resolve_muse_spark(config: &Value, tokenizer_json: &str) -> Result<MuseSparkSpec> {
+/// What SGLang's Muse processor reads: the ids from `tokenizer.json`, the cell
+/// from `config.json` `vision_config`, its own `PreprocessConfig` bounds and
+/// normalization, and the `video_processor` values of `processor_config.json`.
+/// It reads no image processor file, so neither does this. Video is `None`
+/// when the tokenizer lacks a video id or a video value is malformed.
+fn resolve_muse_spark(
+    config: &Value,
+    tokenizer_json: &str,
+    processor: Option<&Value>,
+) -> Result<MuseSparkSpec> {
     use serde::de::{Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
 
-    /// In `MuseSparkSpec` field order.
-    const MARKERS: [&str; 3] = ["<|patch|>", "<|image_start|>", "<|image_end|>"];
+    /// The image ids in `MuseSparkSpec` field order, then the video ids in
+    /// `MuseSparkVideoSpec` field order.
+    const MARKERS: [&str; 7] = [
+        "<|patch|>",
+        "<|image_start|>",
+        "<|image_end|>",
+        "<|video|>",
+        "<|vid_start|>",
+        "<|vid_end|>",
+        "<|vid_frame_separator|>",
+    ];
     #[derive(serde::Deserialize)]
     struct AddedToken {
         id: i32,
@@ -1542,12 +1559,12 @@ fn resolve_muse_spark(config: &Value, tokenizer_json: &str) -> Result<MuseSparkS
     }
     /// The `MARKERS` ids in `model.vocab`, read without keeping the other
     /// entries. A Unigram vocabulary lists each piece at its id.
-    struct VocabIds([Option<i32>; 3]);
+    struct VocabIds([Option<i32>; 7]);
     impl<'de> serde::Deserialize<'de> for VocabIds {
         fn deserialize<D: Deserializer<'de>>(
             deserializer: D,
         ) -> std::result::Result<Self, D::Error> {
-            deserializer.deserialize_any(VocabIds([None; 3]))
+            deserializer.deserialize_any(VocabIds([None; 7]))
         }
     }
     impl<'de> Visitor<'de> for VocabIds {
@@ -1607,28 +1624,34 @@ fn resolve_muse_spark(config: &Value, tokenizer_json: &str) -> Result<MuseSparkS
     struct Vision {
         patch_size: u32,
         merge_size: u32,
+        patch_temporal: u32,
     }
     impl Default for Vision {
         fn default() -> Self {
             Self {
                 patch_size: 14,
                 merge_size: 2,
+                patch_temporal: 2,
             }
         }
     }
 
     let tokenizer: Tokenizer = serde_json::from_str(tokenizer_json)
         .map_err(|error| MmError::invalid_input_with_source("invalid tokenizer.json", error))?;
-    let token = |index: usize| {
-        let content = MARKERS[index];
+    let find = |index: usize| {
         (tokenizer.added_tokens.iter())
-            .find(|token| token.content == content)
+            .find(|token| token.content == MARKERS[index])
             .map(|token| token.id)
             // `convert_tokens_to_ids` then reads the base vocabulary.
             .or_else(|| tokenizer.model.as_ref()?.vocab.0[index])
-            .ok_or_else(|| {
-                MmError::invalid_input(format!("muse_spark: tokenizer.json lacks {content}"))
-            })
+    };
+    let token = |index: usize| {
+        find(index).ok_or_else(|| {
+            MmError::invalid_input(format!(
+                "muse_spark: tokenizer.json lacks {}",
+                MARKERS[index]
+            ))
+        })
     };
     let vision = serde_json::from_value::<Option<Vision>>(config["vision_config"].clone())
         .map_err(|error| {
@@ -1638,6 +1661,11 @@ fn resolve_muse_spark(config: &Value, tokenizer_json: &str) -> Result<MuseSparkS
             )
         })?
         .unwrap_or_default();
+    let video = resolve_muse_spark_video(
+        [find(3), find(4), find(5), find(6)],
+        vision.patch_temporal,
+        processor.map(|processor| &processor["video_processor"]),
+    );
     Ok(MuseSparkSpec {
         image_token_id: token(0)?,
         image_start_token_id: token(1)?,
@@ -1648,7 +1676,53 @@ fn resolve_muse_spark(config: &Value, tokenizer_json: &str) -> Result<MuseSparkS
         max_image_tokens: 4096,
         image_mean: [0.5; 3],
         image_std: [0.5; 3],
+        video,
     })
+}
+
+/// SGLang's `_load_video_processor_config` over `PreprocessConfig`'s defaults:
+/// `num_frames` 96, `max_video_frame_tokens` 144, `fps` 2 and
+/// `"Time: {s:.1f}s"` for a missing key.
+fn resolve_muse_spark_video(
+    ids: [Option<i32>; 4],
+    patch_temporal: u32,
+    video: Option<&Value>,
+) -> Option<MuseSparkVideoSpec> {
+    let [
+        video_token_id,
+        video_start_token_id,
+        video_end_token_id,
+        frame_separator_token_id,
+    ] = ids;
+    let value = |key: &str| video.and_then(|video| video.get(key));
+    let sampling_fps = match value("fps") {
+        None => Some(2.0),
+        Some(Value::Null) => None,
+        // A zero rate is falsy in SGLang, which then keeps every frame.
+        Some(fps) => Some(fps.as_f64()?).filter(|fps| *fps != 0.0),
+    };
+    Some(MuseSparkVideoSpec {
+        video_token_id: video_token_id?,
+        video_start_token_id: video_start_token_id?,
+        video_end_token_id: video_end_token_id?,
+        frame_separator_token_id: frame_separator_token_id?,
+        patch_temporal,
+        sampling_fps,
+        max_frames: match value("num_frames") {
+            None => 96,
+            Some(frames) => u32::try_from(frames.as_u64()?).ok()?,
+        },
+        max_tokens_per_frame: match value("max_video_frame_tokens") {
+            None => 144,
+            // SGLang bounds frames by `max_video_tokens` unless this is positive.
+            Some(tokens) => u32::try_from(tokens.as_i64()?.max(0)).ok()?,
+        },
+        timestamp_format: match value("frame_timestamp_format") {
+            None => "Time: {s:.1f}s".to_owned(),
+            Some(format) => format.as_str()?.to_owned(),
+        },
+    })
+    .filter(|video| video.validate(1).is_ok())
 }
 
 fn read_optional_json(dir: &std::path::Path, name: &str) -> Result<Option<Value>> {
