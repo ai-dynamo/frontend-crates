@@ -80,8 +80,8 @@ pub struct MuseSparkVideoSpec {
     pub max_frames: u32,
     /// `max_video_frame_tokens`, the token bound of each frame; 0 takes 4096.
     pub max_tokens_per_frame: u32,
-    /// `frame_timestamp_format`: Python format text with one `{timestamp:.Nf}`
-    /// or `{s:.Nf}` field.
+    /// `frame_timestamp_format`: Python format text with `{timestamp:.Nf}` or
+    /// `{s:.Nf}` fields.
     pub timestamp_format: String,
 }
 
@@ -583,18 +583,22 @@ impl MuseSparkProcessor {
 
     /// SGLang's `_video_replacement`: `<|vid_start|>`, then per clip a separator
     /// after the first, the timestamp text and the clip's `<|video|>` run, then
-    /// `<|vid_end|>`.
+    /// `<|vid_end|>`. Only a video slot calls it, and one exists only with a video spec.
     fn video_expansion(
         &self,
         tokens: usize,
         timestamps: &[f64],
         text: &dyn TextEncoder,
     ) -> Result<Vec<ExpansionPart>> {
-        let (Some(video), Some(format)) = (&self.spec.video, &self.timestamp) else {
-            return Err(MmError::unsupported(
-                "muse_spark: this checkpoint takes no video",
-            ));
-        };
+        let video = self
+            .spec
+            .video
+            .as_ref()
+            .expect("a video slot needs a video spec");
+        let format = self
+            .timestamp
+            .as_ref()
+            .expect("new parses a video spec's timestamp format");
         let mut parts = Vec::with_capacity(2 * timestamps.len() + 1);
         let mut literal = vec![video.video_start_token_id];
         for (clip, seconds) in timestamps.iter().enumerate() {
