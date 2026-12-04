@@ -16,7 +16,9 @@ use crate::models::kimi_k3::{KimiK3Processor, KimiK3Spec};
 use crate::models::kimi_k25::{KimiK25Processor, KimiK25Spec};
 use crate::models::llama4::{Llama4Processor, Llama4Spec};
 use crate::models::llava::{LlavaProcessor, LlavaSpec};
-use crate::models::muse_spark::{MuseSparkProcessor, MuseSparkSpec, MuseSparkVideoSpec};
+use crate::models::muse_spark::{
+    MuseSparkAudioSpec, MuseSparkProcessor, MuseSparkSpec, MuseSparkVideoSpec,
+};
 use crate::models::nemotron_vl::{
     NemotronVlProcessor, NemotronVlSizing, NemotronVlSpec, NemotronVlVideoSpec,
     default_video_placeholder,
@@ -1556,8 +1558,8 @@ fn resolve_muse_spark(
     use serde::de::{Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
 
     /// The image ids in `MuseSparkSpec` field order, then the video ids in
-    /// `MuseSparkVideoSpec` field order.
-    const MARKERS: [&str; 7] = [
+    /// `MuseSparkVideoSpec` and the audio ids in `MuseSparkAudioSpec` field order.
+    const MARKERS: [&str; 10] = [
         "<|patch|>",
         "<|image_start|>",
         "<|image_end|>",
@@ -1565,6 +1567,9 @@ fn resolve_muse_spark(
         "<|vid_start|>",
         "<|vid_end|>",
         "<|vid_frame_separator|>",
+        "<|audio|>",
+        "<|soft_audio_start|>",
+        "<|soft_audio_end|>",
     ];
     #[derive(serde::Deserialize)]
     struct AddedToken {
@@ -1583,12 +1588,12 @@ fn resolve_muse_spark(
     }
     /// The `MARKERS` ids in `model.vocab`, read without keeping the other
     /// entries. A Unigram vocabulary lists each piece at its id.
-    struct VocabIds([Option<i32>; 7]);
+    struct VocabIds([Option<i32>; 10]);
     impl<'de> serde::Deserialize<'de> for VocabIds {
         fn deserialize<D: Deserializer<'de>>(
             deserializer: D,
         ) -> std::result::Result<Self, D::Error> {
-            deserializer.deserialize_any(VocabIds([None; 7]))
+            deserializer.deserialize_any(VocabIds([None; 10]))
         }
     }
     impl<'de> Visitor<'de> for VocabIds {
@@ -1690,6 +1695,7 @@ fn resolve_muse_spark(
         vision.patch_temporal,
         sources.processor.get("video_processor"),
     );
+    let audio = resolve_muse_spark_audio([find(7), find(8), find(9)], &config["audio_config"]);
     Ok(MuseSparkSpec {
         image_token_id: token(0)?,
         image_start_token_id: token(1)?,
@@ -1701,7 +1707,31 @@ fn resolve_muse_spark(
         image_mean: [0.5; 3],
         image_std: [0.5; 3],
         video,
+        audio,
     })
+}
+
+/// SGLang's audio values: the three audio ids, which a tokenizer may leave as
+/// reserved placeholders, and the product of `audio_config.patch_sizes`,
+/// `MuseSparkAudioConfig`'s `[16, 6, 5, 4]` when omitted.
+fn resolve_muse_spark_audio(
+    ids: [Option<i32>; 3],
+    audio_config: &Value,
+) -> Option<MuseSparkAudioSpec> {
+    let [audio_token_id, audio_start_token_id, audio_end_token_id] = ids;
+    let samples_per_token = match audio_config.get("patch_sizes") {
+        None | Some(Value::Null) => 16 * 6 * 5 * 4,
+        Some(sizes) => (sizes.as_array()?.iter()).try_fold(1u32, |product, size| {
+            product.checked_mul(u32::try_from(size.as_u64()?).ok()?)
+        })?,
+    };
+    Some(MuseSparkAudioSpec {
+        audio_token_id: audio_token_id?,
+        audio_start_token_id: audio_start_token_id?,
+        audio_end_token_id: audio_end_token_id?,
+        samples_per_token,
+    })
+    .filter(|audio| audio.samples_per_token > 0)
 }
 
 /// SGLang's `_load_video_processor_config` over `PreprocessConfig`'s defaults:

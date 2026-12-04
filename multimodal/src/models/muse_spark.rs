@@ -3,7 +3,7 @@
 // Sizing adapted from sgl-project/sglang
 // `python/sglang/srt/multimodal/processors/muse_spark_omni.py` (Apache-2.0).
 
-//! Muse Spark Omni images and videos (`muse_spark`) as SGLang's
+//! Muse Spark Omni images, videos and audio (`muse_spark`) as SGLang's
 //! `MuseSpark1xOmniMultimodalProcessor` runs them on the CPU. Fit the image
 //! to a grid of `patch_size * merge_size` pixel cells, one token per cell,
 //! within `[min_image_tokens, max_image_tokens]`; resize with Pillow's
@@ -15,6 +15,10 @@
 //! `patch_temporal` frames takes one `<|video|>` per cell after its
 //! timestamp text, between `<|vid_start|>` and `<|vid_end|>`, with
 //! `<|vid_frame_separator|>` between clips.
+//!
+//! An audio item is its 24 kHz waveform, the mean of its channels, as one
+//! `[n]` float32 feature. It takes one `<|audio|>` per `samples_per_token`
+//! samples, rounded up, between `<|soft_audio_start|>` and `<|soft_audio_end|>`.
 //!
 //! A prompt span that is already expanded is kept as sent, as SGLang keeps it,
 //! when its feature tokens match the item's. Transformers has no
@@ -58,6 +62,27 @@ pub struct MuseSparkSpec {
     /// `None`: the checkpoint takes no video.
     #[serde(default)]
     pub video: Option<MuseSparkVideoSpec>,
+    /// `None`: the checkpoint takes no audio.
+    #[serde(default)]
+    pub audio: Option<MuseSparkAudioSpec>,
+}
+
+/// SGLang's Muse audio settings: the ids its audio replacement writes, and the
+/// samples per token, the product of `config.json` `audio_config.patch_sizes`.
+#[derive(Clone, Debug, PartialEq, serde::Deserialize)]
+pub struct MuseSparkAudioSpec {
+    /// `<|audio|>`: the chat-template placeholder and every feature position.
+    pub audio_token_id: i32,
+    /// `<|soft_audio_start|>`: opens each expanded audio.
+    pub audio_start_token_id: i32,
+    /// `<|soft_audio_end|>`: closes each expanded audio.
+    pub audio_end_token_id: i32,
+    pub samples_per_token: u32,
+}
+
+impl MuseSparkAudioSpec {
+    /// SGLang's `AUDIO_SAMPLE_RATE`: the host resamples audio to this rate.
+    pub const SAMPLE_RATE: u32 = 24_000;
 }
 
 /// SGLang's Muse video settings: the ids `_video_replacement` writes, and the
@@ -252,10 +277,13 @@ struct Slot {
     expanded: bool,
 }
 
-/// What one slot takes: an image of `tokens` features, or a video whose
-/// clips each take `tokens` features after their timestamp.
+/// What one slot takes: an image or audio of `tokens` features, or a video
+/// whose clips each take `tokens` features after their timestamp.
 enum Fill<'a> {
     Image {
+        tokens: usize,
+    },
+    Audio {
         tokens: usize,
     },
     Video {
@@ -305,12 +333,24 @@ impl MuseSparkProcessor {
                 video.frame_separator_token_id,
             ]);
         }
+        if let Some(audio) = &spec.audio {
+            ids.extend([
+                audio.audio_token_id,
+                audio.audio_start_token_id,
+                audio.audio_end_token_id,
+            ]);
+            if audio.samples_per_token == 0 {
+                return Err(MmError::invalid_input(
+                    "muse_spark spec: audio samples_per_token must be positive",
+                ));
+            }
+        }
         let mut sorted = ids.clone();
         sorted.sort_unstable();
         sorted.dedup();
         if ids.iter().any(|id| *id < 0) || sorted.len() != ids.len() {
             return Err(MmError::invalid_input(
-                "muse_spark spec: the image and video token ids must be nonnegative and distinct",
+                "muse_spark spec: the media token ids must be nonnegative and distinct",
             ));
         }
         if (spec.image_std.iter()).any(|std| !std.is_finite() || *std <= 0.0) {
@@ -434,15 +474,50 @@ impl MuseSparkProcessor {
                 "muse_spark: a video's tokens depend on its frame rate; process the video",
             )),
             _ => Err(MmError::unsupported(
-                "muse_spark supports only images and videos",
+                "muse_spark supports only images, videos and audio",
             )),
         }
+    }
+
+    /// The feature tokens an item's metadata gives: an image's cells or a
+    /// 24 kHz audio's tokens. A video's depend on its frame rate.
+    fn metadata_tokens(&self, media: &MediaMetadata) -> Result<usize> {
+        if let MediaMetadata::Audio {
+            num_samples,
+            sample_rate,
+        } = *media
+        {
+            return self.audio_tokens(num_samples, sample_rate);
+        }
+        let (rows, cols) = self.image_grid(media)?;
+        Ok(rows as usize * cols as usize)
+    }
+
+    /// One `<|audio|>` per `samples_per_token` samples of the 24 kHz
+    /// waveform, rounded up, as SGLang's `preprocess_audio` counts.
+    fn audio_tokens(&self, samples: u64, sample_rate: u32) -> Result<usize> {
+        let audio = (self.spec.audio.as_ref())
+            .ok_or_else(|| MmError::unsupported("muse_spark: this checkpoint takes no audio"))?;
+        if sample_rate != MuseSparkAudioSpec::SAMPLE_RATE {
+            return Err(MmError::invalid_input(format!(
+                "muse_spark: audio must be resampled to {} Hz, not {sample_rate} Hz",
+                MuseSparkAudioSpec::SAMPLE_RATE
+            )));
+        }
+        if samples == 0 {
+            return Err(MmError::invalid_input(
+                "muse_spark: the audio has no samples",
+            ));
+        }
+        usize::try_from(samples.div_ceil(u64::from(audio.samples_per_token)))
+            .map_err(|_| MmError::limit_exceeded("muse_spark: audio token count exceeds usize"))
     }
 
     /// The prompt's media places in order. SGLang ends a span at the first end
     /// id after its start.
     fn slots(&self, ids: &[i32]) -> Result<Vec<Slot>> {
         let video = self.spec.video.as_ref();
+        let audio = self.spec.audio.as_ref();
         let mut slots = Vec::new();
         let mut pos = 0;
         while pos < ids.len() {
@@ -450,9 +525,12 @@ impl MuseSparkProcessor {
             let span = if id == self.spec.image_start_token_id {
                 Some((Modality::Image, self.spec.image_end_token_id))
             } else {
-                video
-                    .filter(|video| id == video.video_start_token_id)
+                (video.filter(|video| id == video.video_start_token_id))
                     .map(|video| (Modality::Video, video.video_end_token_id))
+                    .or_else(|| {
+                        (audio.filter(|audio| id == audio.audio_start_token_id))
+                            .map(|audio| (Modality::Audio, audio.audio_end_token_id))
+                    })
             };
             if let Some((modality, end_id)) = span {
                 let end = (ids[pos + 1..].iter().position(|id| *id == end_id))
@@ -472,10 +550,12 @@ impl MuseSparkProcessor {
             }
             let modality = if id == self.spec.image_token_id {
                 Some(Modality::Image)
+            } else if video.is_some_and(|video| id == video.video_token_id) {
+                Some(Modality::Video)
             } else {
-                video
-                    .filter(|video| id == video.video_token_id)
-                    .map(|_| Modality::Video)
+                audio
+                    .filter(|audio| id == audio.audio_token_id)
+                    .map(|_| Modality::Audio)
             };
             if let Some(modality) = modality {
                 slots.push(Slot {
@@ -509,6 +589,7 @@ impl MuseSparkProcessor {
             let expansion = match (slot.expanded, fill) {
                 (_, Fill::Image { .. }) if slot.modality != Modality::Image => None,
                 (_, Fill::Video { .. }) if slot.modality != Modality::Video => None,
+                (_, Fill::Audio { .. }) if slot.modality != Modality::Audio => None,
                 (true, fill) => Some(self.kept_span(&input_ids[slot.src.clone()], fill)?),
                 (false, Fill::Image { tokens }) => Some(vec![
                     ExpansionPart::Literal(vec![self.spec.image_start_token_id]),
@@ -520,6 +601,18 @@ impl MuseSparkProcessor {
                 ]),
                 (false, Fill::Video { tokens, timestamps }) => {
                     Some(self.video_expansion(*tokens, timestamps, text)?)
+                }
+                (false, Fill::Audio { tokens }) => {
+                    let audio =
+                        (self.spec.audio.as_ref()).expect("an audio slot needs an audio spec");
+                    Some(vec![
+                        ExpansionPart::Literal(vec![audio.audio_start_token_id]),
+                        ExpansionPart::Feature {
+                            id: audio.audio_token_id,
+                            n: *tokens,
+                        },
+                        ExpansionPart::Literal(vec![audio.audio_end_token_id]),
+                    ])
                 }
             };
             let expansion = expansion.ok_or_else(|| {
@@ -548,14 +641,23 @@ impl MuseSparkProcessor {
     fn kept_span(&self, span: &[i32], fill: &Fill) -> Result<Vec<ExpansionPart>> {
         let image = self.spec.image_token_id;
         let video = self.spec.video.as_ref().map(|video| video.video_token_id);
-        let (feature, other, expected) = match fill {
-            Fill::Image { tokens } => (image, video, vec![*tokens]),
+        let audio = self.spec.audio.as_ref().map(|audio| audio.audio_token_id);
+        let (feature, expected) = match fill {
+            Fill::Image { tokens } => (image, vec![*tokens]),
             Fill::Video { tokens, timestamps } => (
                 video.expect("a video fill needs a video spec"),
-                Some(image),
                 vec![*tokens; timestamps.len()],
             ),
+            Fill::Audio { tokens } => (
+                audio.expect("an audio fill needs an audio spec"),
+                vec![*tokens],
+            ),
         };
+        let others: Vec<i32> = [Some(image), video, audio]
+            .into_iter()
+            .flatten()
+            .filter(|id| *id != feature)
+            .collect();
         let mut parts = Vec::new();
         let mut runs = Vec::new();
         for chunk in span.chunk_by(|a, b| (*a == feature) == (*b == feature)) {
@@ -565,7 +667,7 @@ impl MuseSparkProcessor {
                     id: feature,
                     n: chunk.len(),
                 });
-            } else if other.is_some_and(|other| chunk.contains(&other)) {
+            } else if chunk.iter().any(|id| others.contains(id)) {
                 return Err(MmError::invalid_input(
                     "muse_spark: an expanded span holds another modality's feature token",
                 ));
@@ -691,6 +793,47 @@ impl MuseSparkProcessor {
         })
     }
 
+    /// SGLang's `preprocess_audio`: 24 kHz PCM as one `[n]` float32 waveform,
+    /// each frame the mean of its channels.
+    fn process_audio(
+        &self,
+        samples: &[f32],
+        sample_rate: u32,
+        channels: u16,
+    ) -> Result<ProcessedItem> {
+        let channels = usize::from(channels);
+        if channels == 0 || !samples.len().is_multiple_of(channels) {
+            return Err(MmError::invalid_input(
+                "muse_spark: audio samples do not fill whole frames of its channels",
+            ));
+        }
+        if channels > 4 {
+            return Err(MmError::invalid_input(format!(
+                "muse_spark: downmix the audio's {channels} channels to at most 4"
+            )));
+        }
+        let tokens = self.audio_tokens((samples.len() / channels) as u64, sample_rate)?;
+        let waveform = if channels == 1 {
+            samples.to_vec()
+        } else {
+            // torch's mean over at most 4 channels: an f32 sum in channel order,
+            // then one division. Over more channels, torch sums in another order.
+            (samples.chunks_exact(channels))
+                .map(|frame| frame.iter().sum::<f32>() / channels as f32)
+                .collect()
+        };
+        Ok(ProcessedItem {
+            modality: Modality::Audio,
+            feature_token_count: tokens,
+            feature: Tensor {
+                shape: vec![waveform.len()],
+                data: TensorData::F32(waveform),
+            },
+            aux: Vec::new(),
+            geometry: None,
+        })
+    }
+
     /// Each `h` x `w` frame resized to the grid with Lanczos and normalized to
     /// planar float32, frame after frame, and the resized `(height, width)`.
     fn frames_feature(
@@ -778,14 +921,15 @@ fn cpython_set_order(items: [(u64, u64); 4]) -> Vec<(u64, u64)> {
 
 impl MmFamilyProcessor for MuseSparkProcessor {
     fn capabilities(&self) -> Capabilities {
-        Capabilities::new(true, self.spec.video.is_some(), false)
+        Capabilities::new(true, self.spec.video.is_some(), self.spec.audio.is_some())
     }
 
     /// An image's span, `tokens + 2`: the `<|image_start|>` and `<|image_end|>`
-    /// around one `<|patch|>` per cell. A video's depends on its frame rate.
+    /// around one `<|patch|>` per cell; an audio's likewise. A video's depends
+    /// on its frame rate.
     fn num_media_tokens(&self, media: &MediaMetadata) -> Result<usize> {
-        let (rows, cols) = self.image_grid(media)?;
-        Ok(rows as usize * cols as usize + 2)
+        (self.metadata_tokens(media)?.checked_add(2))
+            .ok_or_else(|| MmError::limit_exceeded("muse_spark: media token count exceeds usize"))
     }
 
     fn layout_from_metadata(
@@ -795,9 +939,10 @@ impl MmFamilyProcessor for MuseSparkProcessor {
     ) -> Result<TokenLayout> {
         let fills = (media.iter())
             .map(|item| {
-                let (rows, cols) = self.image_grid(item)?;
-                Ok(Fill::Image {
-                    tokens: rows as usize * cols as usize,
+                let tokens = self.metadata_tokens(item)?;
+                Ok(match item {
+                    MediaMetadata::Audio { .. } => Fill::Audio { tokens },
+                    _ => Fill::Image { tokens },
                 })
             })
             .collect::<Result<Vec<_>>>()?;
@@ -814,8 +959,13 @@ impl MmFamilyProcessor for MuseSparkProcessor {
                 frame_indices,
                 fps,
             } => self.process_video(rgb, (*height, *width), frame_indices, *fps),
+            DecodedMedia::Audio {
+                samples,
+                sample_rate,
+                channels,
+            } => self.process_audio(samples, *sample_rate, *channels),
             _ => Err(MmError::unsupported(
-                "muse_spark: expects an RGB image or video",
+                "muse_spark: expects an RGB image, a video or PCM audio",
             )),
         }
     }
@@ -847,8 +997,11 @@ impl MmFamilyProcessor for MuseSparkProcessor {
                 (Modality::Image, _) => Ok(Fill::Image {
                     tokens: item.feature_token_count,
                 }),
+                (Modality::Audio, _) => Ok(Fill::Audio {
+                    tokens: item.feature_token_count,
+                }),
                 _ => Err(MmError::invalid_input(
-                    "muse_spark: an item is neither an image nor a processed video",
+                    "muse_spark: an item is neither an image, a processed video nor audio",
                 )),
             })
             .collect::<Result<Vec<_>>>()?;
@@ -883,6 +1036,12 @@ mod tests {
                 max_tokens_per_frame: 256,
                 timestamp_format: "Time: {timestamp:.2f}s".to_owned(),
             }),
+            audio: Some(MuseSparkAudioSpec {
+                audio_token_id: 200_038,
+                audio_start_token_id: 201_463,
+                audio_end_token_id: 201_464,
+                samples_per_token: 1920,
+            }),
         }
     }
 
@@ -905,6 +1064,8 @@ mod tests {
         invalid(|spec| spec.image_end_token_id = 200_080);
         invalid(|spec| spec.image_std[1] = 0.0);
         invalid(|spec| spec.image_mean[0] = f32::NAN);
+        invalid(|spec| spec.audio.as_mut().unwrap().audio_token_id = 200_092);
+        invalid(|spec| spec.audio.as_mut().unwrap().samples_per_token = 0);
     }
 
     /// `list(set(itertools.product((fh, fh + 1), (fw, fw + 1))))` in CPython 3.12.
@@ -1023,6 +1184,58 @@ mod tests {
             Err(MmError::InvalidInput { .. })
         ));
         assert!(family.layout(&[9, token], items).is_err());
+    }
+
+    #[test]
+    fn expands_audio_and_keeps_its_expanded_span() {
+        let family = MuseSparkProcessor::new(spec()).unwrap();
+        let audio = family.spec.audio.clone().unwrap();
+        let (start, end, token) = (
+            audio.audio_start_token_id,
+            audio.audio_end_token_id,
+            audio.audio_token_id,
+        );
+        let pcm = |frames: usize, sample_rate| DecodedMedia::Audio {
+            samples: (0..2 * frames).map(|i| i as f32).collect(),
+            sample_rate,
+            channels: 2,
+        };
+        let item = family.process_item(&pcm(1921, 24_000)).unwrap();
+        assert_eq!(item.feature.shape, [1921]);
+        assert_eq!(item.feature_token_count, 2);
+        let TensorData::F32(waveform) = &item.feature.data else {
+            panic!("audio is f32");
+        };
+        assert_eq!(waveform[..2], [0.5, 2.5]);
+        let audio_metadata = MediaMetadata::Audio {
+            num_samples: 1921,
+            sample_rate: 24_000,
+        };
+        assert_eq!(family.num_media_tokens(&audio_metadata).unwrap(), 4);
+        let items = std::slice::from_ref(&item);
+        let layout = family.layout(&[9, token], items).unwrap();
+        let expanded =
+            crate::token_layout::apply_layout(&[9, token], &layout, &[2], usize::MAX).unwrap();
+        let want = vec![9, start, token, token, end];
+        assert_eq!(expanded.input_ids, want);
+        let layout = family.layout(&want, items).unwrap();
+        let kept = crate::token_layout::apply_layout(&want, &layout, &[2], usize::MAX).unwrap();
+        assert_eq!(kept.input_ids, want);
+        assert_eq!(kept.feature_ranges, expanded.feature_ranges);
+        for span in [
+            vec![9, start, token, end],
+            vec![9, start, PATCH, token, token, end],
+        ] {
+            assert!(family.layout(&span, items).is_err(), "{span:?}");
+        }
+        assert!(family.process_item(&pcm(1921, 16_000)).is_err());
+        assert!(family.process_item(&pcm(0, 24_000)).is_err());
+        let surround = DecodedMedia::Audio {
+            samples: vec![0.0; 5],
+            sample_rate: 24_000,
+            channels: 5,
+        };
+        assert!(family.process_item(&surround).is_err());
     }
 
     #[test]
