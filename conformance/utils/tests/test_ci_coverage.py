@@ -457,11 +457,12 @@ def test_workflow_publishes_before_qualification_and_requires_every_lane():
     for name in ("pages-build", "conformance-fixtures"):
         assert jobs[name]["if"] == "${{ needs.prepare.outputs.conformance != 'false' }}", name
     for name, job in jobs.items():
-        if name not in {"conformance-table", "deploy-pages", "finalize-publication", "pages-build", "conformance-fixtures"}:
+        if name not in {"conformance-table", "deploy-pages", "finalize-publication", "pages-build", "conformance-fixtures", "rust"}:
             assert "if" not in job, name
     assert workflow["env"] == {"CONFORMANCE_INCLUDE_HISTORY": "true", "CONFORMANCE_COVERAGE": "exhaustive"}
     assert jobs["conformance-fixtures"]["needs"] == "prepare"
-    assert jobs["rust"].get("needs") is None
+    assert jobs["rust"]["needs"] == "prepare"
+    assert jobs["rust"]["if"] == "${{ needs.prepare.outputs.rust != 'false' }}"
     matrix = jobs["conformance-check"]
     assert set(matrix["needs"]) == {"prepare", "pages-build"}
     assert matrix["strategy"]["fail-fast"] is False
@@ -475,6 +476,9 @@ def test_workflow_publishes_before_qualification_and_requires_every_lane():
     assert all(f'"$PLAN_{name.upper()}"' in execute["run"] for name in ("lane", "index", "count"))
     prepare = jobs["prepare"]
     assert any("ci_plan.py --matrix" in step.get("run", "") for step in prepare["steps"])
+    scope = next(step for step in prepare["steps"] if step.get("id") == "scope")
+    assert scope["run"] == "ci/bazel/ci.sh scope"
+    assert prepare["outputs"]["rust"] == "${{ steps.scope.outputs.rust }}"
     publication = json.dumps(jobs["pages-build"])
     assert "snapshot_parity" not in publication
     # Source-owned phases can evolve; GitHub continues to own cache transfer order.
@@ -485,6 +489,69 @@ def test_workflow_publishes_before_qualification_and_requires_every_lane():
     conversion = next(index for index, step in enumerate(steps)
                       if step.get("name") == "Restore compatible family conversion fragments")
     assert conversion < phase("catalog") < phase("publish") < phase("verify")
+
+
+@pytest.mark.parametrize(("paths", "ref_name", "conformance"), [
+    (["multimodal/src/lib.rs"], "pull-request/123", "false"),
+    (["multimodal/src/lib.rs", "protocols/src/lib.rs"], "pull-request/123", "true"),
+    (["multimodal/src/lib.rs"], "main", "true"),
+])
+def test_bazel_scope_preserves_multimodal_pruning_and_outputs_rust(tmp_path, paths, ref_name, conformance):
+    root = Path(__file__).resolve().parents[3]
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    subprocess.run(["git", "init", "--initial-branch=main"], cwd=repo, check=True, capture_output=True)
+    subprocess.run(["git", "config", "user.email", "ci@example.com"], cwd=repo, check=True)
+    subprocess.run(["git", "config", "user.name", "CI"], cwd=repo, check=True)
+    for path in paths:
+        target = repo / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text("changed\n")
+    subprocess.run(["git", "add", "."], cwd=repo, check=True)
+    subprocess.run(["git", "commit", "-m", "base"], cwd=repo, check=True, capture_output=True)
+    subprocess.run(["git", "update-ref", "refs/remotes/origin/main", "HEAD"], cwd=repo, check=True)
+    subprocess.run(["git", "checkout", "-b", "change"], cwd=repo, check=True, capture_output=True)
+    for path in paths:
+        target = repo / path
+        target.write_text("changed again\n")
+    subprocess.run(["git", "add", "."], cwd=repo, check=True)
+    subprocess.run(["git", "commit", "-m", "change"], cwd=repo, check=True, capture_output=True)
+    output = tmp_path / "github-output"
+    result = subprocess.run(["bash", str(root / "ci/bazel/ci.sh"), "scope"], cwd=repo,
+                            env={**os.environ, "GITHUB_REF_NAME": ref_name, "GITHUB_OUTPUT": str(output)},
+                            capture_output=True, text=True)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert output.read_text().splitlines() == [f"conformance={conformance}", "rust=true"]
+
+
+def test_bazel_scheduled_and_dispatched_tests_ignore_test_result_cache(tmp_path):
+    root = Path(__file__).resolve().parents[3]
+    commands = tmp_path / "commands"
+    commands.mkdir()
+    bazel = commands / "bazel"
+    bazel.write_text(
+        "#!/usr/bin/env bash\n"
+        "printf '%s\\n' \"$@\" > \"$BAZEL_ARGS\"\n"
+        "printf 'INFO: 1 processes\\nINFO: Elapsed time: 1.0s, Critical Path: 0.1s\\n'\n"
+        "printf 'Build completed successfully\\nExecuted 1 out of 1 test: 1 test passes.\\n'\n"
+    )
+    bazel.chmod(0o755)
+    runner_temp = tmp_path / "runner"
+    runner_temp.mkdir()
+    for event, expected in (("schedule", True), ("workflow_dispatch", True), ("push", False)):
+        arguments = tmp_path / f"{event}-arguments"
+        environment = {
+            **os.environ,
+            "PATH": f"{commands}{os.pathsep}{os.defpath}",
+            "GITHUB_EVENT_NAME": event,
+            "RUNNER_TEMP": str(runner_temp),
+            "GITHUB_STEP_SUMMARY": str(tmp_path / f"{event}-summary"),
+            "BAZEL_ARGS": str(arguments),
+        }
+        result = subprocess.run(["bash", str(root / "ci/bazel/ci.sh"), "test"], cwd=root,
+                                env=environment, capture_output=True, text=True)
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert ("--nocache_test_results" in arguments.read_text().splitlines()) is expected
 
 
 @pytest.mark.parametrize("arguments", [[], ["--baseline", "."], ["--shard-matrix", "--selections", "."]])

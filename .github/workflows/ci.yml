@@ -8,6 +8,8 @@ on:
     branches:
       - main
       - "pull-request/[0-9]+"
+  schedule:
+    - cron: "17 6 * * *"
   workflow_dispatch:
 
 permissions:
@@ -29,6 +31,7 @@ jobs:
     outputs:
       validation_matrix: ${{ steps.validation.outputs.matrix }}
       conformance: ${{ steps.scope.outputs.conformance }}
+      rust: ${{ steps.scope.outputs.rust }}
     steps:
       - name: Checkout
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
@@ -40,18 +43,9 @@ jobs:
         run: |
           matrix=$(python3 conformance/utils/src/ci_plan.py --matrix)
           printf 'matrix=%s\n' "$matrix" >> "$GITHUB_OUTPUT"
-      # No conformance input or workspace crate reads multimodal/; the rust job tests it.
-      # A paths filter sees the mirror push diff, not the pull request diff, so diff from the merge base.
-      - name: Skip conformance for multimodal-only pull requests
+      - name: Select CI scopes
         id: scope
-        run: |
-          conformance=true
-          if [[ "$GITHUB_REF_NAME" == pull-request/* ]] &&
-            files=$(git diff --no-renames --name-only "$(git merge-base origin/main HEAD)" HEAD) &&
-            [[ -n "$files" ]] && ! grep -qv '^multimodal/' <<< "$files"; then
-            conformance=false
-          fi
-          printf 'conformance=%s\n' "$conformance" >> "$GITHUB_OUTPUT"
+        run: ci/bazel/ci.sh scope
 
   structural-tag-compat:
     needs: prepare
@@ -73,7 +67,43 @@ jobs:
           CONFORMANCE_GRAMMAR_VERSION: "0.2.7"
         run: cargo test --locked -p dynamo-parsers-v2 --test structural_tag_xgrammar -- --ignored --nocapture
 
+  # Required by conformance-table; Bazel validates XGrammar 0.2.8, and
+  # structural-tag-compat retains the XGrammar 0.2.7 compatibility contracts.
+  bazel-rust:
+    runs-on:
+      group: Fastchecker
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          lfs: true
+
+      - name: Install Bazelisk and plan caches
+        id: plan
+        run: ci/bazel/ci.sh plan
+
+      - name: Restore Bazel caches
+        id: cache
+        uses: actions/cache/restore@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
+        with:
+          path: ${{ steps.plan.outputs.paths }}
+          key: ${{ steps.plan.outputs.key }}
+          restore-keys: ${{ steps.plan.outputs.restore-prefix }}
+
+      - name: Build and test with Bazel
+        run: ci/bazel/ci.sh test
+
+      - name: Save Bazel caches
+        if: ${{ !cancelled() && steps.plan.outputs.save == 'true' && steps.cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
+        with:
+          path: ${{ steps.plan.outputs.paths }}
+          key: ${{ steps.cache.outputs.cache-primary-key }}
+
   rust:
+    needs: prepare
+    if: ${{ needs.prepare.outputs.rust != 'false' }}
     runs-on:
       group: Fastchecker
     timeout-minutes: 40
@@ -99,25 +129,21 @@ jobs:
         with:
           tool: cargo-deny@${{ env.CARGO_DENY_VERSION }},cargo-machete@${{ env.CARGO_MACHETE_VERSION }},cargo-nextest@${{ env.CARGO_NEXTEST_VERSION }}
 
-      - name: Cache workspace compilation
-        uses: actions/cache@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
+      - name: Restore workspace compilation cache
+        id: cargo-cache
+        uses: actions/cache/restore@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
         with:
           path: |
             ~/.cargo/registry
-            ~/.cargo/git
             target/debug/.fingerprint
             target/debug/build
             target/debug/deps
-            target/release/.fingerprint
-            target/release/build
-            target/release/deps
-          key: ${{ runner.os }}-workspace-v2-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-${{ github.sha }}
-          restore-keys: |
-            ${{ runner.os }}-workspace-v2-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-
+          key: ${{ runner.os }}-workspace-v3-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: ${{ runner.os }}-workspace-v3-
 
       - name: Rust checks
         id: rust
-        run: ci/rust.sh
+        run: ci/rust.sh ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 'full' || '' }}
 
       - name: Retain executed capture comparisons
         if: ${{ !cancelled() && steps.rust.outputs.capture_report_directory != '' }}
@@ -129,6 +155,17 @@ jobs:
           if-no-files-found: error
       - name: Run parser arbitrary-precision feature mode
         run: cargo test --locked -p dynamo-parsers-v2 --features arbitrary-precision --lib --test harmony_continuation_allocations
+
+      - name: Save workspace compilation cache
+        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.cargo-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
+        with:
+          path: |
+            ~/.cargo/registry
+            target/debug/.fingerprint
+            target/debug/build
+            target/debug/deps
+          key: ${{ runner.os }}-workspace-v3-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
 
   # Validate the maintained conformance viewer and its source resources.
   # Python + PyYAML/Selenium — no engines (vLLM/SGLang conformance runs in
@@ -214,7 +251,8 @@ jobs:
     needs: prepare
     if: ${{ needs.prepare.outputs.conformance != 'false' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    # Temporary: raised from 20 until the upcoming build speedups land.
+    timeout-minutes: 45
     env:
       CONFORMANCE_SELECTION_DIR: /tmp/conformance-selection
     steps:
@@ -255,7 +293,8 @@ jobs:
     permissions:
       contents: read
       actions: read
-    timeout-minutes: 20
+    # Temporary: raised from 20 until the upcoming build speedups land.
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -289,7 +328,7 @@ jobs:
 
 
   conformance-table:
-    needs: [prepare, rust, structural-tag-compat, pages-build, conformance-fixtures, conformance-check]
+    needs: [prepare, rust, structural-tag-compat, bazel-rust, pages-build, conformance-fixtures, conformance-check]
     if: ${{ always() && needs.prepare.outputs.conformance != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
