@@ -751,6 +751,8 @@ impl<'a> SchemaWalker<'a> {
     // Tool parameters may be declared at the root, under allOf, or under anyOf/oneOf
     // variants. Root and allOf declarations always apply, so they win over variant
     // declarations; a parameter declared only by several variants is typed by their union.
+    // Variants that omit the parameter add nothing: a value typed by the declaring variants
+    // stays valid in a variant whose additional properties are unconstrained.
     fn parameter_schemas(&mut self, tag: &str) -> (Vec<&'a Value>, Vec<&'a Value>) {
         let mut required = Vec::new();
         let mut alternatives = Vec::new();
@@ -1571,6 +1573,33 @@ NS|</tool_call>"#;
             assert_eq!(
                 parse_with_parameters(parameters.clone(), &raw),
                 serde_json::json!({"value": 2}),
+                "{parameters}"
+            );
+        }
+    }
+
+    #[test]
+    fn variants_omitting_a_parameter_keep_the_declared_type() {
+        let tok = "]<]minimax[>[";
+        let raw = format!("{tok}<kind>b{tok}</kind>{tok}<value>2{tok}</value>");
+        for omitting in [
+            serde_json::json!({"properties": {"kind": {"const": "b"}}}),
+            serde_json::json!({
+                "properties": {"kind": {"const": "b"}},
+                "additionalProperties": true
+            }),
+            serde_json::json!({
+                "properties": {"kind": {"const": "b"}},
+                "additionalProperties": false
+            }),
+        ] {
+            let parameters = serde_json::json!({"type": "object", "oneOf": [
+                {"properties": {"kind": {"const": "a"}, "value": {"type": "integer"}}},
+                omitting
+            ]});
+            assert_eq!(
+                parse_with_parameters(parameters.clone(), &raw),
+                serde_json::json!({"kind": "b", "value": 2}),
                 "{parameters}"
             );
         }
