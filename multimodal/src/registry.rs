@@ -28,14 +28,13 @@ use crate::models::qwen3_asr::{Qwen3AsrProcessor, Qwen3AsrSpec};
 use crate::{MmError, Result};
 use serde_json::{Map, Value, json};
 
-mod resolve;
-pub use resolve::{
-    HostFacts, MediaTokenIds, PositionKind, ResizeOwner, ResolvedModel, resolve_model_dir,
-};
+mod facts;
+pub use facts::{MediaTokenIds, ModelFacts, PositionKind, ResizeOwner};
 
 /// Resolved parameters of one family processor, one variant per family.
 /// Built directly or deserialized via [`processor_from_spec`], where the
-/// `family` key selects the variant.
+/// `family` key selects the variant. [`ProcessorSpec::model_facts`] gives
+/// what a host reads around the processor.
 #[derive(Clone, Debug, serde::Deserialize)]
 #[serde(try_from = "Value")]
 #[non_exhaustive]
@@ -489,6 +488,8 @@ fn resolve_glm5_next(config: &Value, pre: &Value) -> Result<Glm5NextSpec> {
     let mut spec = Glm5NextSpec {
         image_token_id,
         video_token_id: optional_token_id(config, "video_token_id")?,
+        image_start_token_id: optional_token_id(config, "image_start_token_id")?,
+        image_end_token_id: optional_token_id(config, "image_end_token_id")?,
         geometry,
         video: None,
     };
@@ -864,7 +865,10 @@ fn resolve_kimi_k25(config: &Value, pre: &Value) -> Result<KimiK25Spec> {
 /// [`QwenVlSpec::video`] from the `video_processor` entry of
 /// `processor_config.json` or, without one, `video_preprocessor_config.json`;
 /// a video config the crate cannot honor leaves it `None`.
-/// An `inkling_mm_model` directory needs only `config.json`.
+/// An `inkling_mm_model` directory needs only `config.json`, and so does a
+/// DeepSeek-V4 or V4.1 directory without a processor file.
+/// A `glm5_next` directory gives the pixel spec of [`glm5_next_pixel_spec`]
+/// when its files allow one, else the count-only planner.
 /// A `llava` directory also reads `processor_config.json`, whose fields set the
 /// placeholder count.
 /// A directory without `config.json`, or with one that says `mistral_large4`,
@@ -895,8 +899,31 @@ pub fn spec_from_model_dir(dir: &std::path::Path) -> Result<ProcessorSpec> {
     {
         return resolve_inkling(config).map(ProcessorSpec::Inkling);
     }
+    if let Some(config) = (parsed.as_ref()).filter(|config| {
+        (config["model_type"].as_str()).is_some_and(|t| CONFIG_ONLY_MODEL_TYPES.contains(&t))
+    }) && !dir.join("preprocessor_config.json").exists()
+        && !dir.join("processor_config.json").exists()
+    {
+        return spec_from_hf_configs(&config.to_string(), "{}");
+    }
     let config = read("config.json")?;
-    let mut pre = read_processor_config(dir)?;
+    let mut pre = match std::fs::read_to_string(dir.join("preprocessor_config.json")) {
+        Ok(json) => json,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            std::fs::read_to_string(dir.join("processor_config.json")).map_err(|error| {
+                MmError::invalid_input_with_source(
+                    "cannot read preprocessor_config.json or processor_config.json",
+                    error,
+                )
+            })?
+        }
+        Err(error) => {
+            return Err(MmError::invalid_input_with_source(
+                "cannot read preprocessor_config.json",
+                error,
+            ));
+        }
+    };
     // transformers v5's order: the nested image entry, then the flat file.
     if (parsed.as_ref()).is_some_and(|config| config["model_type"] == "qwen3_omni_moe")
         && let Some(image) = read_optional_json(dir, "processor_config.json")?
@@ -974,8 +1001,18 @@ pub fn spec_from_model_dir(dir: &std::path::Path) -> Result<ProcessorSpec> {
             qwen.video = None;
         }
     }
+    if let ProcessorSpec::Glm5Next(planner) = spec {
+        return Ok(glm5_next_pixel_spec(&config, &pre).map_or(
+            ProcessorSpec::Glm5Next(planner),
+            ProcessorSpec::Glm5NextImage,
+        ));
+    }
     Ok(spec)
 }
+
+/// Model types whose processor is code, not a processor file. A directory of
+/// one of them that holds no processor file resolves from `config.json` alone.
+const CONFIG_ONLY_MODEL_TYPES: &[&str] = &["deepseek_v4", "deepseek_v41"];
 
 const CONSUMED: &[&str] = &[
     "patch_size",
@@ -1108,6 +1145,8 @@ fn resolve_qwen_vl(config: &Value, pre: &Value) -> Result<QwenVlSpec> {
         image_mean: rgb_knob("preprocessor", knobs, "image_mean")?,
         image_std: rgb_knob("preprocessor", knobs, "image_std")?,
         resample: default_resampler(knobs),
+        vision_start_token_id: optional_token_id(config, "vision_start_token_id")?,
+        vision_end_token_id: optional_token_id(config, "vision_end_token_id")?,
         video: None,
     })
 }
@@ -1609,24 +1648,6 @@ fn resolve_muse_spark(config: &Value, tokenizer_json: &str) -> Result<MuseSparkS
         image_mean: [0.5; 3],
         image_std: [0.5; 3],
     })
-}
-
-fn read_processor_config(dir: &std::path::Path) -> Result<String> {
-    match std::fs::read_to_string(dir.join("preprocessor_config.json")) {
-        Ok(json) => Ok(json),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            std::fs::read_to_string(dir.join("processor_config.json")).map_err(|error| {
-                MmError::invalid_input_with_source(
-                    "cannot read preprocessor_config.json or processor_config.json",
-                    error,
-                )
-            })
-        }
-        Err(error) => Err(MmError::invalid_input_with_source(
-            "cannot read preprocessor_config.json",
-            error,
-        )),
-    }
 }
 
 fn read_optional_json(dir: &std::path::Path, name: &str) -> Result<Option<Value>> {

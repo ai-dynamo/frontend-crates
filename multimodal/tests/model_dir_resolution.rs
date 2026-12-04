@@ -1,18 +1,22 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-//! `resolve_model_dir` against the files entry, one checkpoint per family.
+//! `spec_from_model_dir` and `ProcessorSpec::model_facts`, one checkpoint per
+//! family.
 
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use dynamo_multimodal::MmError;
 use dynamo_multimodal::models::qwen_vl::Resampler;
-use dynamo_multimodal::processor::{DecodedMedia, PositionOutput};
+use dynamo_multimodal::processor::{
+    DecodedMedia, MediaMetadata, MmFamilyProcessor, PositionOutput,
+};
 use dynamo_multimodal::registry::{
     MediaTokenIds, PositionKind, ProcessorSpec, ResizeOwner, build_processor, glm5_next_pixel_spec,
-    resolve_model_dir, spec_from_hf_configs, spec_from_model_dir,
+    spec_from_hf_configs, spec_from_model_dir,
 };
+use dynamo_multimodal::token_layout::apply_layout;
 use serde_json::{Value, json};
 
 /// A model directory under the temp dir, removed on drop.
@@ -531,33 +535,16 @@ fn makes_pixels(spec: ProcessorSpec, image_token_id: i32) -> bool {
 }
 
 #[test]
-fn every_model_dir_family_gives_the_files_entry_spec_and_its_facts() {
+fn every_model_dir_family_gives_its_facts() {
     for family in model_dir_families() {
-        let dir = family.dir();
-        let expected = match spec_from_model_dir(&dir.0).unwrap() {
-            ProcessorSpec::Glm5Next(_) => ProcessorSpec::Glm5NextImage(
-                glm5_next_pixel_spec(
-                    &family.file("config.json").to_string(),
-                    &family.file("processor_config.json").to_string(),
-                )
-                .unwrap(),
-            ),
-            spec => spec,
-        };
-        let resolved = resolve_model_dir(&dir.0).unwrap();
-        assert_eq!(
-            format!("{:?}", resolved.spec),
-            format!("{expected:?}"),
-            "{}",
-            family.name
-        );
-        let host = &resolved.host;
+        let spec = spec_from_model_dir(&family.dir().0).unwrap();
+        let facts = spec.model_facts().unwrap();
         assert_eq!(
             (
-                host.positions,
-                host.resize,
-                tensors(resolved.spec.clone()),
-                ids(host.token_ids)
+                facts.positions,
+                facts.resize,
+                tensors(spec.clone()),
+                ids(facts.token_ids)
             ),
             (
                 family.positions,
@@ -569,21 +556,20 @@ fn every_model_dir_family_gives_the_files_entry_spec_and_its_facts() {
             family.name
         );
         assert_eq!(
-            positions_kind(resolved.spec.clone()),
-            host.positions,
+            positions_kind(spec.clone()),
+            facts.positions,
             "{}",
             family.name
         );
         assert_eq!(
-            makes_pixels(resolved.spec.clone(), host.token_ids.image),
+            makes_pixels(spec.clone(), facts.token_ids.image),
             family.tensors,
             "{}",
             family.name
         );
-        let mut pil = resolved.clone();
         assert_eq!(
-            pil.set_resampler(Resampler::Pil).is_ok(),
-            host.resize == ResizeOwner::ImageProcessor,
+            spec.with_resampler(Resampler::Pil).is_ok(),
+            facts.resize == ResizeOwner::ImageProcessor,
             "{}",
             family.name
         );
@@ -591,28 +577,122 @@ fn every_model_dir_family_gives_the_files_entry_spec_and_its_facts() {
 }
 
 #[test]
-fn a_config_key_outside_config_keys_changes_nothing() {
-    for family in model_dir_families() {
-        let resolved = resolve_model_dir(&family.dir().0).unwrap();
-        for key in family.file("config.json").as_object().unwrap().keys() {
-            if resolved.host.config_keys.contains(&key.as_str()) {
-                continue;
-            }
-            let mut files = family.files.clone();
-            for (name, json) in &mut files {
-                if *name == "config.json" {
-                    json.as_object_mut().unwrap().remove(key);
-                }
-            }
-            let without = resolve_model_dir(&ModelDir::new(&files).0).unwrap();
-            assert_eq!(
-                (format!("{:?}", without.spec), without.host),
-                (format!("{:?}", resolved.spec), resolved.host.clone()),
-                "{}: {key}",
-                family.name
-            );
-        }
+fn a_spec_from_json_gives_the_facts_of_its_fields() {
+    let qwen = json!({
+        "family": "qwen_vl", "image_token_id": 151655, "patch_size": 14, "merge_size": 2,
+        "temporal_patch_size": 2, "min_pixels": 3136, "max_pixels": 12845056,
+        "image_mean": [0.48145466, 0.4578275, 0.40821073],
+        "image_std": [0.26862954, 0.26130258, 0.27577711]
+    });
+    let facts = |json: &Value| {
+        let spec: ProcessorSpec = serde_json::from_value(json.clone()).unwrap();
+        let facts = spec.model_facts().unwrap();
+        (facts.positions, facts.resize, ids(facts.token_ids))
+    };
+    assert_eq!(
+        facts(&qwen),
+        (
+            PositionKind::MRope,
+            ResizeOwner::ImageProcessor,
+            (151655, None, None, None)
+        )
+    );
+    let mut framed = qwen.clone();
+    framed["vision_start_token_id"] = json!(151652);
+    framed["vision_end_token_id"] = json!(151653);
+    assert_eq!(
+        facts(&framed),
+        (
+            PositionKind::MRope,
+            ResizeOwner::ImageProcessor,
+            (151655, None, Some(151652), Some(151653))
+        )
+    );
+    let glm = json!({
+        "family": "glm5_next", "image_token_id": 154854, "video_token_id": 154855,
+        "image_start_token_id": 154830, "image_end_token_id": 154831,
+        "patch_size": 14, "merge_size": 2, "temporal_patch_size": 2,
+        "patch_expand_factor": 1, "min_image_tokens": 16, "max_image_tokens": 8000
+    });
+    assert_eq!(
+        facts(&glm),
+        (
+            PositionKind::Rope1D,
+            ResizeOwner::Family,
+            (154854, None, Some(154830), Some(154831))
+        )
+    );
+}
+
+/// The router counts with the planner. The engine builds the pixel spec. The
+/// two must give the same layout for every image.
+#[test]
+fn glm5_next_pixel_spec_counts_as_its_count_only_planner() {
+    let family = glm5_next();
+    let (config, processor) = (
+        family.file("config.json").to_string(),
+        family.file("processor_config.json").to_string(),
+    );
+    let count_only = spec_from_hf_configs(&config, &processor).unwrap();
+    let pixel = spec_from_model_dir(&family.dir().0).unwrap();
+    assert_eq!(
+        format!("{pixel:?}"),
+        format!(
+            "{:?}",
+            ProcessorSpec::Glm5NextImage(glm5_next_pixel_spec(&config, &processor).unwrap())
+        )
+    );
+    let (ProcessorSpec::Glm5Next(planner), ProcessorSpec::Glm5NextImage(image)) =
+        (&count_only, &pixel)
+    else {
+        panic!("glm5_next resolves to {count_only:?} and {pixel:?}");
+    };
+    assert_eq!(&image.planner, planner);
+    let count_only = build_processor(count_only).unwrap();
+    let pixel = build_processor(pixel).unwrap();
+    let mut seed = 7u64;
+    let mut next = || {
+        seed = seed
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        u32::try_from(seed >> 33).unwrap() % 6000 + 1
+    };
+    let mut sizes = vec![
+        (1, 1),
+        (28, 28),
+        (448, 448),
+        (1920, 1080),
+        (8, 8000),
+        (20000, 20000),
+    ];
+    sizes.extend((0..200).map(|_| (next(), next())));
+    for (width, height) in sizes {
+        let image = MediaMetadata::Image { width, height };
+        assert_eq!(
+            format!("{:?}", count_only.num_media_tokens(&image)),
+            format!("{:?}", pixel.num_media_tokens(&image)),
+            "{width}x{height}"
+        );
     }
+    let input_ids = [1, 154854, 2, 154854, 3];
+    let media = [
+        MediaMetadata::Image {
+            width: 640,
+            height: 480,
+        },
+        MediaMetadata::Image {
+            width: 1280,
+            height: 720,
+        },
+    ];
+    let expand = |processor: &dyn MmFamilyProcessor| {
+        let layout = processor.layout_from_metadata(&input_ids, &media).unwrap();
+        let counts = media.map(|item| processor.num_media_tokens(&item).unwrap());
+        apply_layout(&input_ids, &layout, &counts, usize::MAX)
+            .unwrap()
+            .input_ids
+    };
+    assert_eq!(expand(count_only.as_ref()), expand(pixel.as_ref()));
 }
 
 #[test]
@@ -623,46 +703,39 @@ fn glm5_next_without_pixel_knobs_keeps_the_count_only_spec() {
         .as_object_mut()
         .unwrap()
         .remove("image_mean");
-    let dir = family.dir();
-    let resolved = resolve_model_dir(&dir.0).unwrap();
-    assert_eq!(
-        format!("{:?}", resolved.spec),
-        format!("{:?}", spec_from_model_dir(&dir.0).unwrap())
-    );
-    let host = &resolved.host;
+    let spec = spec_from_model_dir(&family.dir().0).unwrap();
+    assert!(matches!(spec, ProcessorSpec::Glm5Next(_)));
+    let facts = spec.model_facts().unwrap();
     assert_eq!(
         (
-            host.positions,
-            tensors(resolved.spec.clone()),
-            ids(host.token_ids)
+            facts.positions,
+            facts.resize,
+            tensors(spec.clone()),
+            ids(facts.token_ids)
         ),
         (
             PositionKind::Rope1D,
+            ResizeOwner::Family,
             false,
             (154854, None, Some(154830), Some(154831))
         )
     );
-    assert!(!makes_pixels(resolved.spec, host.token_ids.image));
+    assert!(!makes_pixels(spec, facts.token_ids.image));
 }
 
 #[test]
 fn deepseek_v41_resolves_from_config_alone() {
     let config = deepseek_v41_config();
-    let dir = ModelDir::new(&[("config.json", config.clone())]);
-    assert!(matches!(
-        spec_from_model_dir(&dir.0),
-        Err(MmError::InvalidInput { .. })
-    ));
-    let resolved = resolve_model_dir(&dir.0).unwrap();
+    let spec = spec_from_model_dir(&ModelDir::new(&[("config.json", config.clone())]).0).unwrap();
     let from_config = spec_from_hf_configs(&config.to_string(), "{}").unwrap();
-    assert_eq!(format!("{:?}", resolved.spec), format!("{from_config:?}"));
-    let host = &resolved.host;
+    assert_eq!(format!("{spec:?}"), format!("{from_config:?}"));
+    let facts = spec.model_facts().unwrap();
     assert_eq!(
         (
-            host.positions,
-            host.resize,
-            tensors(resolved.spec.clone()),
-            ids(host.token_ids)
+            facts.positions,
+            facts.resize,
+            tensors(spec.clone()),
+            ids(facts.token_ids)
         ),
         (
             PositionKind::Rope1D,
@@ -671,12 +744,12 @@ fn deepseek_v41_resolves_from_config_alone() {
             (128815, None, None, None)
         )
     );
-    assert_eq!(positions_kind(resolved.spec.clone()), PositionKind::Rope1D);
-    assert!(makes_pixels(resolved.spec, 128815));
+    assert_eq!(positions_kind(spec.clone()), PositionKind::Rope1D);
+    assert!(makes_pixels(spec, 128815));
 }
 
 #[test]
-fn deepseek_v41_with_a_processor_file_keeps_the_files_entry() {
+fn deepseek_v41_with_a_processor_file_reads_it() {
     let config = deepseek_v41_config();
     let knob = json!({"patch_size": 16});
     let dir = ModelDir::new(&[
@@ -684,14 +757,20 @@ fn deepseek_v41_with_a_processor_file_keeps_the_files_entry() {
         ("preprocessor_config.json", knob),
     ]);
     assert!(matches!(
-        resolve_model_dir(&dir.0),
+        spec_from_model_dir(&dir.0),
         Err(MmError::Unsupported { .. })
     ));
     let null = json!({"processor_class": null});
-    let dir = ModelDir::new(&[("config.json", config), ("preprocessor_config.json", null)]);
+    let dir = ModelDir::new(&[
+        ("config.json", config.clone()),
+        ("preprocessor_config.json", null.clone()),
+    ]);
     assert_eq!(
-        format!("{:?}", resolve_model_dir(&dir.0).unwrap().spec),
-        format!("{:?}", spec_from_model_dir(&dir.0).unwrap())
+        format!("{:?}", spec_from_model_dir(&dir.0).unwrap()),
+        format!(
+            "{:?}",
+            spec_from_hf_configs(&config.to_string(), &null.to_string()).unwrap()
+        )
     );
 }
 
@@ -700,7 +779,7 @@ fn a_malformed_token_id_is_refused() {
     let mut family = qwen25_vl();
     family.files[0].1["vision_start_token_id"] = json!("151652");
     assert!(matches!(
-        resolve_model_dir(&family.dir().0),
+        spec_from_model_dir(&family.dir().0),
         Err(MmError::InvalidInput { .. })
     ));
 }

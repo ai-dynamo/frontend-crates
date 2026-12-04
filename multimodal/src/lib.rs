@@ -7,10 +7,10 @@
 //! Model families implement [`processor::MmFamilyProcessor`] (decoded media →
 //! named tensors, prompt geometry as data, position encodings, pixel-free
 //! token accounting), selected through [`registry::ProcessorSpec`] — resolved
-//! from the HF config files ([`registry::spec_from_model_dir`], or
-//! [`registry::resolve_model_dir`] with the facts a host reads around the
-//! processor) or handed over pre-resolved. The crate also carries what routers and engines must
-//! agree on: token accounting and content-hash identity
+//! from the HF config files ([`registry::spec_from_model_dir`]) or handed
+//! over pre-resolved, with the facts a host reads around the processor
+//! ([`registry::ProcessorSpec::model_facts`]). The crate also carries what
+//! routers and engines must agree on: token accounting and content-hash identity
 //! ([`content_hash_bytes`], [`content_hash_canonical_image`]). The
 //! feature-gated `fetch` module offers `MediaFetcher`, a protected http(s)/data:
 //! fetcher with the SSRF policy and byte caps; its trusted-source `fetch_bytes*`
