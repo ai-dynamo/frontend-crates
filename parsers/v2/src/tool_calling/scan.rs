@@ -4252,7 +4252,7 @@ mod tests {
     mod quote_policy {
         include!(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/tests/support/quote_policy.rs"
+            "/tests/shared/quote_policy.rs"
         ));
     }
 
@@ -4296,9 +4296,7 @@ mod tests {
 
     #[test]
     fn speculative_prose_quote_tail_advances_once_and_clear_releases_state() {
-        if !quote_policy::quote_aware_process(
-            "tool_calling::scan::tests::speculative_prose_quote_tail_advances_once_and_clear_releases_state",
-        ) {
+        if !quote_policy::quote_aware_process() {
             return;
         }
         let mut prose = ProseControlState::default();
@@ -4329,9 +4327,7 @@ mod tests {
 
     #[test]
     fn possessive_suffix_requires_a_closed_span_and_a_word_boundary() {
-        if !quote_policy::quote_aware_process(
-            "tool_calling::scan::tests::possessive_suffix_requires_a_closed_span_and_a_word_boundary",
-        ) {
+        if !quote_policy::quote_aware_process() {
             return;
         }
         for quote in ['`', '"'] {

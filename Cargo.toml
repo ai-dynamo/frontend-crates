@@ -41,9 +41,9 @@ chrono = { version = "0.4", default-features = false, features = [
 clap = "4"
 derive_builder = "0.20"
 dynamo-parsers = { path = "parsers/v1", version = "11.0.17" }
-dynamo-protocols = { path = "protocols", version = "10.0.2" }
+dynamo-protocols = { path = "protocols", version = "10.2.0" }
 dynamo-decisions = { path = "decisions", version = "0.1.2" }
-dynamo-renderer = { path = "renderer", version = "10.7.1" }
+dynamo-renderer = { path = "renderer", version = "10.7.3" }
 dynamo-tokenizers = { path = "tokenizers", version = "4.3.2" }
 either = { version = "1.13", features = ["serde"] }
 fastokens = "0.3.4"
@@ -52,7 +52,8 @@ gif = "0.14"
 hf-hub = { version = "1.0", default-features = false, features = ["rustls-tls"] }
 indexmap = { version = "2", features = ["serde"] }
 # The image formats the Python (PIL) path commonly accepts. JPEG goes through
-# libjpeg-turbo (Pillow's own backend) so decoded pixels match it byte for byte.
+# libjpeg-turbo and WebP pixels through libwebp (Pillow's own backends) so
+# decoded pixels match it byte for byte.
 image = { version = "0.25", default-features = false, features = [
     "png",
     "webp",
@@ -60,6 +61,8 @@ image = { version = "0.25", default-features = false, features = [
     "bmp",
 ] }
 ipnet = "2"
+# Vendors libwebp 1.6.0, the version of the Pillow 12 wheels, built with cc.
+libwebp-sys = { version = "0.14.5", default-features = false }
 matroska-demuxer = "0.8"
 memchr = "2"
 minijinja = { version = "2.24.0" }
@@ -90,6 +93,7 @@ tracing = "0.1"
 # Built from source; SIMD is used when nasm is present and never changes output.
 turbojpeg = { version = "1.5", default-features = false, features = ["cmake"] }
 tracing-subscriber = "0.3"
+unicode-properties = { version = "0.1.5", default-features = false, features = ["general-category"] }
 url = "2.5"
 uuid = "1.18.1"
 xxhash-rust = { version = "0.8", features = ["xxh3"] }

@@ -6,12 +6,12 @@
 
 | framework | same as HF | differs | cannot run |
 | --- | ---: | ---: | ---: |
-| dynamo-multimodal | 37 | 4 | 0 |
+| dynamo-multimodal | 38 | 3 | 0 |
 | SGLang | 0 | 0 | 41 |
 | vLLM | 32 | 9 | 0 |
 | llm-multimodal | 0 | 0 | 41 |
 
-The crate gives the same result as HF in 37 of 41 cases; 4 cases are known gaps.
+The crate gives the same result as HF in 38 of 41 cases; 3 cases are known gaps.
 
 ## Why each framework differs from HF
 
@@ -35,7 +35,6 @@ framework runs the case, and HF or the framework gives a value for the field).
 | cases | why |
 | --- | --- |
 | `exif_orientation6_64x48.jpg`, `rgba_raw_exif6_56x48.png` | Dynamo's Pixtral decode is decode_rgb, which keeps the stored orientation; transformers' load_image applies the EXIF orientation |
-| `gray16_40x30.png` | Dynamo rejects 16-bit samples, which PIL's convert('RGB') clips |
 | `two images, one [IMG]` | Dynamo refuses a prompt with fewer [IMG] than images |
 
 <details><summary>Case by case</summary>
@@ -51,7 +50,7 @@ framework runs the case, and HF or the framework gives a value for the field).
 | gray_64x64.png | = | = |
 | rgba_80x60.png | = | features |
 | palette_transparency_70x50.png | = | features |
-| gray16_40x30.png | gap | = |
+| gray16_40x30.png | = | = |
 | animated_48x40.gif | = | = |
 | lossy_90x70.webp | = | = |
 | lossless_alpha_60x40.webp | = | features |
@@ -97,6 +96,6 @@ A cell lists the differences that are not in its column's note. A blank cell has
 | SGLang | 0.5.24.dev1101+ga2ffd2146 (a2ffd21469) | transformers 5.19.0, torch 2.14.1+cu130, torchvision 0.29.2+cu132, pillow 12.3.0, numpy 2.3.5 | process_mm_data_async(image bytes, token ids) on the CPU, PIL decode | - |
 | vLLM | 0.34.0rc1.dev156+g4e3463c87 | transformers 5.22.2, torch 2.14.0+cu130, torchvision 0.29.0+cu130, pillow 13.0.0, numpy 2.3.5 | vLLM MediaConnector.fetch_image (ImageMediaIO) on base64 data URLs, then MULTIMODAL_REGISTRY.create_processor(ModelConfig(dtype=float32, mm_device_do_normalize=False)).apply on the token prompt with per-request mm_processor_kwargs (pil backend: use_fast=False), then the model class's get_mrope_input_positions | - |
 | llm-multimodal | 1.15.0 | llm-multimodal 1.15.0, harness_sha256 b5ae4f91ba1c36009d85235f9cddd2d8f02eee00bd1a4be91c68675966925286 | llm-multimodal ModelRegistry (setup failed) | mrope_sha256, mrope_delta |
-| dynamo-multimodal | 0.2.12 | - | tests/mm_parity.rs through the public API | - |
+| dynamo-multimodal | 0.2.22 | - | tests/mm_parity.rs through the public API | - |
 
 </details>

@@ -75,7 +75,7 @@ prompt length (token costs)         │
 | `processor` | the model-family seam: `MmFamilyProcessor` trait + data carriers |
 | `registry` | family selection from a typed/JSON spec, or resolved straight from the HF config files (the `AutoProcessor` entry) |
 | `models/` | one module per family — `models::qwen_vl` first |
-| `image/` | decode (8-bit only, PIL-matching), header-only dimension probe, bit-exact resize kernels, transforms |
+| `image/` | decode (8-bit samples and 16-bit PNG, PIL-matching), header-only dimension probe, bit-exact resize kernels, transforms |
 | `fetch` *(feature)* | `MediaFetcher`: protected fetcher for untrusted http(s)/data: URLs. Also a planned trusted-source helper (`fetch_bytes*`: data:/base64/file/http, `requests`-parity proxy semantics) that is still a stub returning `MmError::Unsupported` and is not for untrusted request URLs |
 | `video_decode` *(feature)* | `Video` (open once: `info`, `decode`, `decode_sampled`) and the one-shot `probe`, `decode_frames`, `decode_sampled`: MP4 / WebM / Matroska to the RGB frames a caller names, through NVDEC or libvpx, each frame resized by a `Fit` as it is decoded (§2.4) |
 | `video` | per-request video inputs: `VideoOptions` (`fps`, `max_frames`, `num_frames`) → `resolve_num_frames`; `VideoPixelBudget` |
@@ -145,9 +145,11 @@ file (GLM-5.3-Flash). For GLM-5.3-Flash it gives the metadata-only
 `ProcessorSpec::Glm5Next`; `registry::glm5_next_pixel_spec(config_json,
 processor_config_json)` gives the image and video pixel spec from the same
 files (§6). For Qwen, `spec_from_hf_configs` resolves images
-only. A Mistral Large 4 directory resolves from
-`params.json` and `processor_config.json` to the HF `PixtralProcessor`
-pipeline; a mistral-common engine such as vLLM counts differently (§9).
+only. Qwen3-Omni (`qwen3_omni_moe`) resolves to the same `QwenVlSpec`, with
+the token ids of `thinker_config`. The resolver accepts the audio knobs of
+its `preprocessor_config.json` and ignores them. A Mistral Large 4 directory
+resolves from `params.json` and `processor_config.json` to the HF
+`PixtralProcessor` pipeline; a mistral-common engine such as vLLM counts differently (§9).
 An Inkling directory needs only `config.json` (§11).
 
 A host that loads another image processor class than a default host, for
@@ -180,7 +182,7 @@ decoded media or a passthrough URL.
 | --- | --- | --- |
 | boot, per worker pool | `registry::build_processor` | spec pre-resolved by the engine's gate or config dir → `Box<dyn MmFamilyProcessor>` |
 | per image without a supplied hash | `content_hash_bytes` | encoded bytes → SGLang's fallback `u64` identity |
-| per image | `MmFamilyProcessor::decode_image` | bytes + `DecodeLimits` → `DecodedMedia::Image`, or `DecodedMedia::ImageRgba` for a family that composites alpha after its resize (8-bit only, header-checked caps, family-specific EXIF and alpha policy) |
+| per image | `MmFamilyProcessor::decode_image` | bytes + `DecodeLimits` → `DecodedMedia::Image`, or `DecodedMedia::ImageRgba` for a family that composites alpha after its resize (8-bit samples and 16-bit PNG, header-checked caps, family-specific EXIF and alpha policy) |
 | per image | `MmFamilyProcessor::process_item` | `DecodedMedia` → `ProcessedItem` (preserves modality, feature-token count, tensors, and optional geometry) |
 | per request, in place of the per-image call | `MmFamilyProcessor::process_items` | unexpanded input_ids + every `DecodedMedia` of the request → `ProcessedItem`s. The same result for most families; a family that sizes media by the whole request needs it and refuses `process_item` (§8) |
 | per request | `MmFamilyProcessor::layout` | input_ids + processed items → `TokenLayout` (a description, not yet applied) |
@@ -263,7 +265,7 @@ The engine scatters the ViT's 12 output embeddings into positions `2..14`
 
 | when | API | in → out |
 | --- | --- | --- |
-| boot, per model | `registry::spec_from_model_dir` (Qwen3-VL, Qwen3.5, `qwen4_exp`), or `serde_json::from_str::<Qwen3VlVideo>` | model dir → `QwenVlSpec.video`, or `None` when the video config cannot be honored (`capabilities()` then reports no video); `video_preprocessor_config.json` → the Qwen3-VL / Cosmos3 sizing rule |
+| boot, per model | `registry::spec_from_model_dir` (Qwen3-VL, Qwen3.5, `qwen4_exp`, `qwen4_moe`), or `serde_json::from_str::<Qwen3VlVideo>` | model dir → `QwenVlSpec.video`, or `None` when the video config cannot be honored (`capabilities()` then reports no video); `video_preprocessor_config.json` → the Qwen3-VL / Cosmos3 sizing rule |
 | boot | `VideoDecodeLimits::default()` | operator caps: 8192² frames, 512 MiB output, 512 MiB WebM / Matroska file |
 | per video | `video_decode::Video::open` | `&bytes` or any `ByteSource` (a file, a ranged download) + limits → the demuxed video; `info()` gives `VideoInfo` (codec, size, duration, fps, torchcodec's `average_fps`, frame count) without decoding |
 | per video | `video::resolve_num_frames` | request `VideoOptions` (`fps` / `max_frames` / `num_frames`) + duration + frame count → frames to keep |
@@ -271,7 +273,7 @@ The engine scatters the ViT's 12 output embeddings into positions `2..14`
 | per video, no rule | `Video::decode_sampled` | `num_frames` + limits → evenly spaced frames at source size (`sample_indices` gives the same indices for `decode`) |
 | one-shot | `video_decode::probe`, `decode_frames`, `decode_sampled` (+ `_from`) | the same on bytes or a `ByteSource`, each reading the container itself |
 | image-only backends | `frames::encode_jpeg_frames` | `VideoFrames` + JPEG quality → one JPEG per frame with its timestamp |
-| per video, Qwen3-VL, Qwen3.5, `qwen4_exp` | `process_item(DecodedMedia::Video)`, `layout_with_text`, `positions_with_features` | sampled frames, their source indices and fps, and a `TextEncoder` → features, grid, expanded prompt and M-RoPE; needs a `QwenVlSpec.video` |
+| per video, Qwen3-VL, Qwen3.5, `qwen4_exp`, `qwen4_moe` | `process_item(DecodedMedia::Video)`, `layout_with_text`, `positions_with_features` | sampled frames, their source indices and fps, and a `TextEncoder` → features, grid, expanded prompt and M-RoPE; needs a `QwenVlSpec.video` |
 | per video, GLM-5.3-Flash | `video::sample::glm_frame_indices`, then `process_items` (several videos split the budget), `layout_with_text`, `positions_with_features` | source frame count and `VideoInfo::average_fps` → the frames to decode; those frames → features, grid, expanded prompt and M-RoPE; needs a `Glm5NextSpec.video` (§6) |
 | per video, Nemotron 3.5 Super VL | `rewrite_prompt`, `process_items`, `layout_with_text`; `NemotronVlProcessor::video_layout` from metadata | sampled frames, their source indices and fps, and a `TextEncoder` that can decode → features and expanded prompt (§8); needs a `NemotronVlSpec.video` |
 
@@ -397,19 +399,19 @@ Each item reproduces a specific Python behavior, most of them **bit-exactly**:
 
 | this crate | on-par Python API | parity |
 | --- | --- | --- |
-| `registry::spec_from_hf_configs` / `spec_from_model_dir` | `AutoProcessor.from_pretrained` (config parsing + processor selection) | selection semantics; unknown knobs → `Err`, never approximation. For Qwen3-VL, Qwen3.5 and `qwen4_exp`, only `spec_from_model_dir` reads the video processor config, in transformers v5's order: the `video_processor` entry of `processor_config.json`, then `video_preprocessor_config.json` (HF's last fallback, the image `preprocessor_config.json`, is not read). A video config it cannot honor leaves `video` off (`capabilities()` reports no video) instead of failing the image spec |
+| `registry::spec_from_hf_configs` / `spec_from_model_dir` | `AutoProcessor.from_pretrained` (config parsing + processor selection) | selection semantics; unknown knobs → `Err`, never approximation. For Qwen3-VL, Qwen3.5, `qwen4_exp` and `qwen4_moe`, only `spec_from_model_dir` reads the video processor config, in transformers v5's order: the `video_processor` entry of `processor_config.json`, then `video_preprocessor_config.json` (HF's last fallback, the image `preprocessor_config.json`, is not read). A video config it cannot honor leaves `video` off (`capabilities()` reports no video) instead of failing the image spec |
 | `registry::processor_from_spec` | building the processor from already-resolved kwargs | selection semantics |
 | `MmFamilyProcessor::num_media_tokens` | `_get_num_multimodal_tokens(…)` | exact token counts from typed image/video/audio metadata, no pixel or feature-extraction work; for a family that sizes media by the whole request, the span of the item alone (§8) |
 | `image::resize::resize_rgb(Pil(_))` | `PIL.Image.resize` (LANCZOS/BICUBIC, u8) | **bitwise** (PIL's i32 fixed-point kernels, and Pillow 12.3's pass order: images taller than 100× their width shrink vertically first) |
 | `image::resize::resize_rgb(AtenU8)` | `torchvision resize(BICUBIC, antialias=True)` on uint8 | **bitwise** (ATen's per-axis i16 weight precision) |
 | `image::resize::resize_rgb(AtenF32Bilinear)` | torchvision v1 `transforms.functional.resize(BILINEAR)` on a uint8 tensor (f32 antialias, then round); torchvision v2 runs it only under x86 DEFAULT dispatch, because v2 keeps uint8 on AVX2, AVX-512 and aarch64 | **bitwise** against torch's x86 DEFAULT CPU dispatch (`ATEN_CPU_CAPABILITY=default`, no FMA) for outputs at least 2 pixels wide and downscales below 1,000,000x; builds that fuse multiply-adds (x86 AVX2, and ARM even under DEFAULT) can differ by one; `AtenF32BilinearAvx2` mirrors x86 AVX2 and AVX-512 |
 | `image::resize::resize_rgb(AtenF32BilinearAvx2)` | the same torchvision v1 `transforms.functional.resize(BILINEAR)` on a uint8 tensor, under torch's x86 AVX2 or AVX-512 CPU dispatch | **bitwise** against torch 2.14.1's AVX2 and AVX-512 CPU dispatch for outputs at least 2 pixels wide and downscales below 1,000,000x (a 43-size sweep of upscales and integer and non-integer downscales); torch's DEFAULT dispatch can differ by one |
-| `QwenVlProcessor::process_item(Video)` | `Qwen3VLVideoProcessor` with `do_sample_frames=False` (resize, or none with `pre_resized` as `do_resize=False`, normalize, last frame repeated to a whole temporal patch, patchify) | **bitwise** (transformers 5.19.0 goldens in `tests/fixtures/qwen3_vl_video`; the Qwen3.5-0.8B and Qwen3.8-Flash-Next cases take their spec from `spec_from_model_dir`) |
-| `QwenVlProcessor::layout_with_text` / `positions_with_features` | `Qwen3VLProcessor.__call__` (`replace_video_token`, `_calculate_timestamps`) and `get_rope_index` of `Qwen3VLModel`, `Qwen3_5Model` and `Qwen4ExpModel` (one rule) | **bitwise** ids and positions when a special token precedes each video placeholder, as in Qwen's chat template (transformers 5.19.0 goldens with the model's tokenizer) |
+| `QwenVlProcessor::process_item(Video)` | `Qwen3VLVideoProcessor` with `do_sample_frames=False` (resize, or none with `pre_resized` as `do_resize=False`, normalize, last frame repeated to a whole temporal patch, patchify) | **bitwise** (transformers 5.19.0 goldens in `tests/fixtures/qwen3_vl_video`; the Qwen3.5-0.8B, Qwen3.8-Flash-Next and Qwen4-35B-A3B cases take their spec from `spec_from_model_dir`) |
+| `QwenVlProcessor::layout_with_text` / `positions_with_features` | `Qwen3VLProcessor.__call__` (`replace_video_token`, `_calculate_timestamps`), Qwen4-35B-A3B's remote `Qwen4VLProcessor` (the same rule on prompt ids), and `get_rope_index` of `Qwen3VLModel`, `Qwen3_5Model` and `Qwen4ExpModel` (one rule) | **bitwise** ids and positions when a special token precedes each video placeholder, as in Qwen's chat template (transformers 5.19.0 goldens with the model's tokenizer) |
 | `video_decode::Video::decode_with(.., RgbConversion::Swscale)` | torchcodec 0.17.0 `VideoDecoder` on an x86-64 CPU (FFmpeg 6.1 swscale) | **bitwise** on the BT.601 and BT.709 VP9 fixtures (`swscale_conversion_matches_torchcodec`); frames of odd height are refused |
 | `video_decode::VideoInfo::average_fps` | torchcodec's `metadata.average_fps` | WebM / Matroska from the packet scan; MP4 gives `fps` (the gaps are in its rustdoc) |
 | normalize LUT (family-internal) | slow path `rescale→normalize` vs fast path `_fuse_mean_std_and_rescale_factor` | **bitwise** — the roundings differ on 128 of 256 u8 inputs; the spec selects which to mirror |
-| `image::decode::decode_rgb` | `PIL.Image.open(...).convert("RGB")` | same accepted formats; >8-bit samples rejected rather than silently diverging (PIL clips, Rust would rescale) |
+| `image::decode::decode_rgb` | `PIL.Image.open(...).convert("RGB")` | same accepted formats; a 16-bit PNG gives Pillow's pixels (gray clips at 255, other color types keep the high byte), and other samples deeper than 8 bits are rejected |
 | `image::decode::dimensions` | lazy `PIL.Image.open(...).size` | header-only probe |
 | `image::decode::decode_rgb_exif_transposed` | `PIL.ImageOps.exif_transpose(Image.open(...)).convert("RGB")` | opt-in EXIF orientation; caps checked against transposed dimensions before pixel decoding |
 | `image::decode::dimensions_exif_transposed` | EXIF-oriented `PIL.ImageOps.exif_transpose(Image.open(...)).size` | metadata-only oriented geometry for JPEG, PNG and WebP, without pixel decoding |
@@ -428,12 +430,16 @@ Each item reproduces a specific Python behavior, most of them **bit-exactly**:
 | `NemotronVlProcessor` video with `sizing = hf` | the checkpoint's `processing_nemotron_h_omni.py` with `videos=` and `video_metadata` | exact frame size, token counts and expanded ids; no pixel path |
 | `models::qwen_vl::mrope_image_only` | `get_rope_index` (in transformers' Qwen model code; image-only branch, identical across Qwen generations) | exact, optional model-input preparation beyond strict `AutoProcessor` parity |
 | `image::resize::resize_rgba` | `PIL.Image.resize` on an RGBA or LA image (BICUBIC, u8) | **bitwise** against Pillow 12.3 (Pillow resizes premultiplied `RGBa` and divides back with truncation) |
-| `models::kimi_k3::KimiK3Processor::decode_image` | `PIL.Image.open(...)` and `load()`, then `convert("RGBA")` when the mode has alpha or a `transparency` entry and is not RGB, else `convert("RGB")` | no EXIF transpose. JPEG: same pixels (libjpeg-turbo on both sides). PNG, BMP, WebP, GIF: no known difference on the forms the gate accepts; the 8 forms known to differ are an error, and an unknown one would decode with other pixels (§7) |
+| `models::kimi_k3::KimiK3Processor::decode_image` | `PIL.Image.open(...)` and `load()`, then `convert("RGBA")` when the mode has alpha or a `transparency` entry and is not RGB, else `convert("RGB")` | no EXIF transpose. JPEG and WebP: same pixels (libjpeg-turbo and libwebp on both sides). PNG, BMP, GIF: no known difference on the forms the gate accepts; the 6 forms known to differ are an error, and an unknown one would decode with other pixels (§7) |
 | `models::kimi_k3::KimiK3Processor::process_item` | the Kimi-K3 checkpoint's `KimiK3VisionProcessor.preprocess` (SGLang's CPU path) → `pixel_values`, `grid_thws` | **bitwise** against Pillow 12.3 from the decoded pixels on (resize, composite, pad, normalize, patchify); the decode has the scope of the row above |
+| `models::kimi_k25::KimiK25Processor::decode_image` | `PIL.Image.open(...).convert("RGB")` | the Kimi-K3 decode with its alpha dropped, so it has the scope of that row (§7.1) |
+| `models::kimi_k25::KimiK25Processor::process_item` | the Kimi-K2.5 checkpoint's `KimiK25VisionProcessor.preprocess` → `pixel_values`, `grid_thws` | **bitwise** against Pillow 12.3 from the decoded pixels on (resize, pad, normalize, patchify) |
 | `models::pixtral::PixtralProcessor::process_item` | HF `PixtralProcessor` with `PixtralImageProcessor` / `PixtralImageProcessorPil` (transformers v5.19.0), on the CPU → `pixel_values`, `image_sizes` | **bitwise**, one item per image at its own size |
 | `models::pixtral::PixtralProcessor::grid` / `layout` | HF `get_resize_output_image_size` and `replace_image_token`; SGLang's one offset run per grid row | exact sizes, ids, and per-row feature ranges |
 | `models::muse_spark::MuseSparkProcessor` | SGLang `MuseSpark1xOmniMultimodalProcessor.process_mm_data_async` on the CPU (`find_resize_target`, Pillow Lanczos, the normalize table) → `[3, H, W]` f32 features, expanded ids, offsets | **bitwise** against Pillow 12.3, including CPython's tie order (`tests/fixtures/muse_spark`) |
 | `models::inkling::InklingProcessor::process_item` | SGLang `InklingImageProcessor` (PIL decode, PIL Lanczos rescale, numba patchify) and its default sglang-mm kernel → `vision_patches_bthwc` | **bitwise** bfloat16, one item per image (§11) |
+| `models::llava::LlavaProcessor::process_item` / `layout` | HF `LlavaProcessor` with `CLIPImageProcessor` / `CLIPImageProcessorPil` (transformers v5.19.0), on the CPU → `pixel_values`, expanded ids | **bitwise**, one `[1, 3, H, W]` crop per image (§12) |
+| `models::llama4::Llama4Processor::process_item` / `layout` | HF `Llama4Processor` with `Llama4ImageProcessor` (transformers v5.19.0, torch 2.14.1) → bfloat16 `pixel_values`, expanded ids | **bitwise**, one `[tiles, 3, 336, 336]` item per image (§12) |
 
 For workers that transpose EXIF, pair `dimensions_exif_transposed` for token
 accounting with `decode_rgb_exif_transposed` for pixels. Raw APIs remain
@@ -552,7 +558,8 @@ onto an edge-contrasting background, matching SGLang's `smart_to_rgb` for PNG,
 WebP, GIF, and alpha-bitmask BMP. GLM then resizes the content without
 unnecessary upscaling, zero-pads to the planned canvas, normalizes and
 patchifies, expands placeholders, and emits M-RoPE positions.
-Samples deeper than 8 bits remain unsupported.
+A 16-bit PNG decodes as Pillow converts it. Other samples deeper than 8 bits
+remain unsupported.
 
 The metadata-only `Glm5NextSpec` API and `spec_from_hf_configs` keep their
 planning contract. Python-free consumers can combine that planning spec
@@ -675,8 +682,8 @@ the image pipeline of Kimi-K3 and Kimi-K3.1. It mirrors the checkpoint's own
 processor (`kimi_k3_vision_processing.py`, `media_utils.py` of
 `moonshotai/Kimi-K3@f831ab66` and `moonshotai/Kimi-K3.1-Pro@d9e99b07`) on
 Pillow 12.3, which SGLang runs on its CPU path. From the decoded pixels on,
-the output is bit-exact. The decode is bit-exact for JPEG, and has no known
-difference for PNG, BMP, WebP and GIF on the forms it accepts; see "What
+the output is bit-exact. The decode is bit-exact for JPEG and WebP, and has no
+known difference for PNG, BMP and GIF on the forms it accepts; see "What
 each claim rests on" below. Pillow before 12.2 gives other pixels for an
 image taller than 100 times its width. `spec_from_hf_configs` selects the
 family for `model_type` `kimi_k3` and `kimi_k31`, from the shipped
@@ -713,30 +720,29 @@ These return an error, never an approximation:
   `chessboard`, a chessboard field left to the checkpoint's default. From the
   HF files the error is `Unsupported`.
 - Input, `Unsupported` from the decode gate. The gate reads the format and a
-  few header fields. It refuses a palette, 1-bit, L with tRNS or CMYK source,
-  or a GIF, that needs a resize (Pillow resizes these in the native mode),
-  and any format other than JPEG, PNG, GIF, WebP and BMP. It also refuses
-  the 8 forms whose decode is known to differ from Pillow:
+  few header fields. It refuses a palette, 1-bit, L with tRNS, 16-bit gray or
+  CMYK source, or a GIF, that needs a resize (Pillow resizes these in the
+  native mode), and any format other than JPEG, PNG, GIF, WebP and BMP. It
+  also refuses the 6 forms whose decode is known to differ from Pillow:
   1. a BMP that is not uncompressed 24-bit or 32-bit, or has a pixel offset
      of 0;
-  2. animated WebP;
-  3. a lossy WebP where a segment's filter level is outside 0..63 and a
-     loop-filter delta then moves it (libwebp clamps after the deltas);
-  4. tRNS on 2-bit or 4-bit grayscale, and a 1-bit tRNS sample above 1;
-  5. a palette PNG whose tRNS bytes are `FF* 00 FF* 0A` (Pillow reads them as
+  2. tRNS on 2-bit or 4-bit grayscale, and a 1-bit tRNS sample above 1;
+  3. a palette PNG whose tRNS bytes are `FF* 00 FF* 0A` (Pillow reads them as
      one transparent entry);
-  6. a PNG with a text chunk named `interlace` before IDAT (Pillow reads the
+  4. a PNG with a text chunk named `interlace` before IDAT (Pillow reads the
      keyword back as its deinterlace switch);
-  7. a GIF whose first frame has a gray-ramp local color table beside a global
+  5. a GIF whose first frame has a gray-ramp local color table beside a global
      table that is not a gray ramp (Pillow paints with the global table);
-  8. a GIF with more than one Graphic Control Extension before its first
+  6. a GIF with more than one Graphic Control Extension before its first
      image (Pillow keeps a transparent index that a later extension clears).
 - Input, `InvalidInput` from a decoder. Every other file goes to the crate's
-  shared decoders, which refuse what they cannot read: samples deeper than 8
-  bits, an OS/2 v2 BMP, a 32-bit BITFIELDS BMP with all-zero masks, a
-  lossless grayscale JPEG, and a JPEG that makes libjpeg warn. Pillow decodes
-  each of these.
-- Size: more than 2^53 patch cells, where f64 no longer plans exactly, and a
+  shared decoders, which refuse what they cannot read: an OS/2 v2 BMP, a
+  32-bit BITFIELDS BMP with all-zero masks, a lossless grayscale JPEG, a JPEG
+  that makes libjpeg warn, and a WebP whose VP8X flags announce an EXIF or XMP
+  chunk that it lacks. Pillow decodes each of these.
+- Size: `LimitExceeded` for a WebP whose decode needs more than 512 MiB, such
+  as an animated canvas over 44.7 M pixels (Pillow decodes up to 179 M).
+  More than 2^53 patch cells, where f64 no longer plans exactly, and a
   feature buffer that does not fit `usize`.
 
 What each claim rests on:
@@ -744,12 +750,13 @@ What each claim rests on:
 - After the decode: the resize, composite, pad, normalize, patchify and
   layout are bit-exact against the checkpoint's processor. The fixtures pin
   this.
-- JPEG decode: bit-exact. The crate and Pillow both decode with
-  libjpeg-turbo.
-- PNG, BMP, WebP and GIF decode: no known difference on the forms the gate
+- JPEG and WebP decode: bit-exact. The crate and Pillow both decode JPEG
+  with libjpeg-turbo, and WebP with libwebp 1.6.0: frame 1 as libwebp's
+  demuxer cuts it out, as Pillow's `WebPAnimDecoder` does.
+- PNG, BMP and GIF decode: no known difference on the forms the gate
   accepts. The crate decodes these with Rust crates (`png`, `image`,
-  `image-webp`, `gif`) that are second implementations of the libraries
-  Pillow uses. The gate refuses each of the 8 forms known to differ, and a
+  `gif`) that are second implementations of the libraries Pillow uses.
+  The gate refuses each of the 6 forms known to differ, and a
   fixture pins each refusal. Review sweeps, which are not in this repo,
   found no other: 2,050 generated files in the last round, and 194 + 2,461
   generated files and 3,137 files from a development host before it. A form
@@ -760,9 +767,7 @@ What each claim rests on:
 
 Not covered: a file that breaks its format's rules, or that carries a field
 an encoder should not write. It can decode with other pixels than Pillow's
-and no error. Known forms: a WebP whose VP8X alpha flag does not match its
-data; a WebP whose VP8L `alpha_is_used` bit, which the specification calls a
-hint, does not match its pixels; a PNG whose tRNS chunk is after IDAT,
+and no error. Known forms: a PNG whose tRNS chunk is after IDAT,
 before PLTE, longer than PLTE, repeated, or has a non-zero high byte. The
 other direction is open too: the crate decodes some files that Pillow or
 the checkpoint rejects, such as a 32-bit BMP with masks outside Pillow's
@@ -788,6 +793,36 @@ CUDA_VISIBLE_DEVICES="" python multimodal/tests/fixtures/mm_parity/generate.py \
     --vllm-python <python> --llm-mm-harness <binary>
 CUDA_VISIBLE_DEVICES="" python multimodal/tests/fixtures/kimi_k3/generate.py \
     [--check] <moonshotai/Kimi-K3 dir> <moonshotai/Kimi-K3.1-Pro dir>
+```
+
+### 7.1 Kimi-K2.5 and K2.6
+
+`KimiK25Processor` (`ProcessorSpec::KimiK25`, `{"family": "kimi_k25", ...}`)
+is the image pipeline of Kimi-K2.5 and Kimi-K2.6, which ship byte-identical
+processor files. It mirrors `kimi_k25_vision_processing.py` and
+`media_utils.py` of `moonshotai/Kimi-K2.5@94b44e57` on Pillow 12.3.
+`spec_from_hf_configs` selects it for `model_type` `kimi_k25`. It shares
+the sizing, pad, normalize and patchify of Kimi-K3 (`models::moonvit`), with
+three differences:
+
+- The checkpoint converts to RGB before the resize, so there is no composite
+  and every mode resizes in RGB. `decode_image` is the Kimi-K3 decode with
+  its alpha dropped: it refuses the same 8 forms. Kimi-K3 also refuses a
+  source that Pillow resizes in its native mode; K2.5 accepts it, because
+  the checkpoint converts it to RGB first.
+  Forms 4, 5 and 8 concern only alpha, which this checkpoint drops, so K2.5
+  refuses some images that it could serve.
+- The shipped `in_patch_limit` is 16384, not 65536.
+- The chat template writes the markers around one `<|media_pad|>`, and the
+  model repeats the pad, so the expansion is the pad run alone and needs no
+  token table. `num_media_tokens` is the pad count (300x200: 88).
+
+`tests/mm_parity.rs` replays `tests/fixtures/mm_parity/kimi-k2.5.json`
+(64 cases, target `hf`). Regenerate or check with:
+
+```sh
+CUDA_VISIBLE_DEVICES="" python multimodal/tests/fixtures/mm_parity/generate.py \
+    --family kimi_k25 [--check] --model-dir <moonshotai/Kimi-K2.5 dir> --frameworks hf
 ```
 
 ## 8. Nemotron 3.5 Super VL images and videos
@@ -986,8 +1021,7 @@ Not implemented:
   in front of such an engine must not use this family.
 - GPU resize. An engine that resizes on the GPU gets the same sizes and ids
   as the CPU path that this crate mirrors, but not the same pixel values.
-- Samples deeper than 8 bits (PIL clips them) and a prompt with fewer `[IMG]`
-  than images: both are `InvalidInput`.
+- A prompt with fewer `[IMG]` than images is `InvalidInput`.
 - EXIF orientation. transformers' `load_image` applies it; this decode does
   not, as SGLang's Pixtral path does not.
 
@@ -1041,7 +1075,6 @@ Not implemented, each an `InvalidInput` where SGLang serves the request:
   keeps the span.
 - SGLang's text placeholder `<image>` in a raw prompt. SGLang expands it;
   the chat template never writes it (it escapes `<image>` in user text).
-- Samples deeper than 8 bits. PIL clips them.
 
 SGLang's optional GPU resize gives other pixel values. Pillow 12.1 and 13
 order the two Lanczos passes differently from Pillow 12.2 and 12.3, which
@@ -1106,7 +1139,72 @@ and above the 2048-pixel cap, two images, and two refusals.
 `tests/fixtures/mm_parity/generate.py --family inkling` writes beside the
 table.
 
-## 12. Roadmap
+## 12. LLaVA-1.5 images
+
+`models::llava::LlavaProcessor` (`ProcessorSpec::Llava`, JSON
+`"family": "llava"`) mirrors transformers' `LlavaProcessor` with
+`CLIPImageProcessor` or `CLIPImageProcessorPil` (v5.19.0) on the CPU.
+`spec_from_hf_configs` and `spec_from_model_dir` resolve `model_type:
+llava` with a `clip_vision_model` tower from `config.json` and the image
+processor file (`preprocessor_config.json`, or the nested transformers v5
+`processor_config.json`). The placeholder count comes from the model, as
+vLLM counts it. A `processor_config.json` count field that disagrees is
+refused, because the model rejects that count.
+
+- **Decode.** `decode_image` is `decode_rgb_exif_transposed`: like
+  transformers' `load_image`, it applies the EXIF orientation. An engine
+  that decodes without it gets other pixels for a rotated photo, with the
+  same placeholder count.
+- **Pixels.** `models::clip::ClipPipeline` holds the CLIP steps, for any
+  family whose processor runs them on an image or on a tile: resize the
+  short side to `shortest_edge` (the long side truncates), center crop to
+  `crop_size`, then normalize to planar f32 with the rounding of the spec's
+  resampler (`aten_u8`, the default, or `pil`). Zeros pad a resized side
+  shorter than the crop. The backends put an odd padding pixel on opposite
+  ends: torchvision after the image, the NumPy path before it. A resize to
+  more than 178,956,970 pixels is `LimitExceeded`: a 3080x1 image resizes
+  to 336x1,034,880. The bound equals the largest image that Pillow decodes.
+- **Prompt.** Each `<image>` expands to one copy of itself per feature:
+  `(crop_h / patch) * (crop_w / patch) + num_additional_image_tokens`, minus
+  the one token that the `default` feature strategy drops. That is 576 at
+  336x336, for every image size.
+
+The `mm_parity` test replays the 47 cases of
+`tests/fixtures/mm_parity/llava-1.5.json` (decode forms, sizes on both
+backends, two-image prompts, crop and size overrides, and refusals).
+
+Not implemented: `LlavaImageProcessor` (pad to a square first), other
+vision towers, and LLaVA-NeXT's tiles.
+
+## 13. Llama 4 images
+
+`models::llama4::Llama4Processor` (`ProcessorSpec::Llama4`, JSON
+`"family": "llama4"`) mirrors transformers' `Llama4Processor` and its only
+image processor, `Llama4ImageProcessor` (torchvision). `spec_from_model_dir`
+resolves `model_type: llama4` from `config.json`, `preprocessor_config.json`
+and the image token ids in `tokenizer.json`; `spec_from_hf_configs` refuses
+it, because its two files lack those ids.
+
+- **Canvas.** The canvas is the grid of at most `max_patches` 336-pixel
+  tiles whose limiting scale is the smallest upscale, else the largest
+  downscale (the largest upscale with `resize_to_max_canvas`); the smaller
+  area breaks a tie. Without `resize_to_max_canvas` the image grows only to
+  one tile side. The fit computes in f32 where transformers holds a tensor
+  bound and in f64 where it holds a Python int, as transformers does.
+- **Pixels.** ATen's uint8 antialias bilinear (`Resample::AtenU8Bilinear`)
+  resizes into the canvas, and zeros pad it right and bottom. The rescale
+  and the normalize round to bfloat16 at each step. Tiles follow in row
+  order; with more than one tile, the whole image resized to 336x336 is the
+  last tile.
+- **Prompt.** Each `<|image|>` expands to `<|image_start|>`, then per tile
+  row the tiles' runs of 144 `<|patch|>` between `<|tile_x_separator|>`,
+  closed by `<|tile_y_separator|>`, then `<|image|>`, the global tile's run
+  and `<|image_end|>`. Only `<|patch|>` positions take features.
+
+The `mm_parity` test replays the 38 cases of
+`tests/fixtures/mm_parity/llama-4-scout.json`.
+
+## 14. Roadmap
 
 The crate implements and golden-tests the image pipeline end to end
 for `models::qwen_vl`, `models::glm5_next` and `models::pixtral`. For video
@@ -1136,8 +1234,11 @@ What remains:
    M-RoPE on decoded frames (`models::qwen_vl` first).
 3. **Family coverage** — GLM-5.3-Flash has image and video preprocessing and
    metadata-only image planning (§6), DeepSeek-V4.1 has image preprocessing
-   (§5), Kimi-K3 has image preprocessing (§7), Mistral Large 4 has image
-   preprocessing (§9), and Inkling has image preprocessing (§11).
+   (§5), Kimi-K3 and Kimi-K2.5 have image preprocessing (§7),
+   Mistral Large 4 has image preprocessing (§9), Inkling has image
+   preprocessing (§11), Qwen3-Omni has image preprocessing through
+   `models::qwen_vl` (§2), LLaVA-1.5 has image preprocessing (§12), and
+   Llama 4 has image preprocessing (§13).
 
 ### Video and audio: planned layout
 
@@ -1173,7 +1274,7 @@ src/
   audio/                 (feature `audio`)
     decode.rs            implemented: bounded source-rate PCM decode (symphonia)
     waveform.rs          implemented: mono/rate/length policy and planning
-    features.rs          implemented: configurable STFT + log-mel (rustfft)
+    features.rs          implemented: configurable STFT + log-mel (realfft)
   models/
     qwen_vl/             grows into a directory when its video path lands
       mod.rs             image path + spec + registry glue
