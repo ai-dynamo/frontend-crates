@@ -773,9 +773,11 @@ mod tests {
             ),
             (serde_json::json!({"$ref": "#/$defs/Choice"}), "auto", true),
             (serde_json::json!({"$ref": "#/$defs/Choice"}), "42", false),
-            // A string constant matches the raw text, not its trimmed spelling.
+            // A string constant matches the raw text, not its trimmed spelling;
+            // text it rejects still stays a string, as the schema types no
+            // other reading of it.
             (serde_json::json!({"const": "42"}), "42", true),
-            (serde_json::json!({"const": "42"}), " 42 ", false),
+            (serde_json::json!({"const": "42"}), " 42 ", true),
         ] {
             assert_eq!(
                 SchemaFacts::new(&schema).native_text_type(&parameter, raw)
