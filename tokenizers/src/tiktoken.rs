@@ -32,7 +32,6 @@ const QWEN4_NUM_RESERVED_SPECIAL_TOKENS: u32 = 276;
 /// What a checkpoint's reference tiktoken tokenizer fixes beyond the rank file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct TiktokenProfile {
-    /// BPE regex pattern.
     pub(crate) pattern: &'static str,
     /// Special-token slots above the base vocabulary. Slots that `tokenizer_config.json`
     /// does not name become `<|reserved_token_{id}|>`.

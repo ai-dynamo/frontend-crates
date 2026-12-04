@@ -144,6 +144,9 @@ pub type FunctionType = ChatCompletionToolType;
 ///
 /// `off` is accepted as a spelling of `none`: Qwen4's model card documents
 /// `reasoning_effort: "off"` as the top-level way to disable thinking.
+///
+/// `ultra` is accepted as a spelling of `xhigh`: Qwen4's serving integration
+/// lists it as an alias of that effort.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 #[cfg_attr(feature = "protocol-schema", derive(utoipa::ToSchema))]
@@ -155,6 +158,7 @@ pub enum ReasoningEffort {
     Low,
     Medium,
     High,
+    #[serde(alias = "ultra")]
     Xhigh,
     Max,
 }
@@ -1767,7 +1771,7 @@ mod tests {
     }
 
     #[test]
-    fn reasoning_effort_accepts_off_as_none() {
+    fn reasoning_effort_accepts_off_and_ultra_aliases() {
         let effort = |body: serde_json::Value| {
             serde_json::from_value::<CreateChatCompletionRequest>(body)
                 .map(|request| request.reasoning_effort)
@@ -1783,11 +1787,17 @@ mod tests {
         assert_eq!(effort(body("off")).unwrap(), Some(ReasoningEffort::None));
         assert_eq!(effort(body("none")).unwrap(), Some(ReasoningEffort::None));
         assert_eq!(effort(body("xhigh")).unwrap(), Some(ReasoningEffort::Xhigh));
+        assert_eq!(effort(body("ultra")).unwrap(), Some(ReasoningEffort::Xhigh));
         assert!(effort(body("OFF")).is_err());
-        // The alias is input-only: the value is written back in the OpenAI spelling.
+        assert!(effort(body("ULTRA")).is_err());
+        // The aliases are input-only: values are written back in the OpenAI spelling.
         assert_eq!(
             serde_json::to_value(ReasoningEffort::None).unwrap(),
             serde_json::json!("none")
+        );
+        assert_eq!(
+            serde_json::to_value(ReasoningEffort::Xhigh).unwrap(),
+            serde_json::json!("xhigh")
         );
     }
 
