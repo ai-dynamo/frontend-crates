@@ -2,8 +2,10 @@
 # SPDX-License-Identifier: Apache-2.0
 """Serve one native publication shared by browser workers."""
 import fcntl
+from collections import defaultdict, deque
 import json
 import os
+import re
 import shutil
 import sys
 import threading
@@ -16,6 +18,7 @@ import pytest
 
 REPO = Path(__file__).resolve().parents[3]
 SRC = REPO / "conformance/utils/src"
+FAMILY_ROOT = REPO / "conformance/fixtures-unified-v2/families"
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 if str(Path(__file__).parent) not in sys.path:
@@ -26,6 +29,7 @@ from verify_publication_transport import materialize_embedded, publication_metad
 import unified_history  # noqa: E402
 import unified_archives
 import capture_sources
+import ci_plan
 
 
 @pytest.fixture(scope="session")
@@ -172,8 +176,39 @@ def pytest_addoption(parser):
     parser.addoption("--include-history", action="store_true", default=os.environ.get("CONFORMANCE_INCLUDE_HISTORY") == "true",
                      help="qualify bundled sparse historical data explicitly")
     parser.addoption("--conformance-scope", choices=("fixtures", "publication"))
-    parser.addoption("--conformance-group", help="disjoint sorted test assignment I/N, zero-based")
+    parser.addoption("--conformance-group", help="disjoint test assignment I/N, zero-based")
     parser.addoption("--publication-url", help="verify the qualified artifact at its deployed HTTP URL")
+    parser.addoption("--family", help="select parametrized conformance cases for one parser family")
+
+
+def pytest_configure(config):
+    config.addinivalue_line("markers", "family(name): conformance parser family label")
+    family = config.getoption("--family")
+    if family is not None:
+        if family not in {path.name for path in FAMILY_ROOT.iterdir() if path.is_dir()}:
+            raise pytest.UsageError(f"unknown parser family: {family}")
+
+
+def item_families(item, known):
+    values = set()
+    callspec = getattr(item, "callspec", None)
+    if callspec is not None:
+        for name, value in callspec.params.items():
+            if "family" not in name:
+                continue
+            if isinstance(value, str) and value in known:
+                values.add(value)
+    if not values:
+        tokens = set(re.split(r"[^A-Za-z0-9_]+", item.nodeid))
+        values.update(family for family in known if family in tokens)
+    for family in sorted(values):
+        item.add_marker(pytest.mark.family(family))
+    return values
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_runtest_setup(item):
+    item.user_properties.append(("nodeid", item.nodeid))
 
 
 def needs_publication(item):
@@ -187,20 +222,36 @@ def needs_publication(item):
 
 @pytest.hookimpl(hookwrapper=True)
 def pytest_collection_modifyitems(config, items):
+    # xdist can change nodeid and therefore the pytest item's hash during collection.
+    original_ids = {id(item): item.nodeid for item in items}
     yield
     scope = config.getoption("--conformance-scope")
     group = config.getoption("--conformance-group")
+    family = config.getoption("--family")
     include_history = config.getoption("--include-history")
     eligible = [item for item in items
                 if (include_history or not {"history_source", "historical_unified_sources", "historical_published_viewer"}.intersection(item.fixturenames))
                 and (not scope or needs_publication(item) == (scope == "publication"))]
-    selected = eligible
+    known = {path.name for path in FAMILY_ROOT.iterdir() if path.is_dir()}
+    labels = {item: item_families(item, known) for item in eligible}
+    if family is not None:
+        eligible = [item for item in eligible if family in labels[item]]
+    lane_name = os.environ.get("CONFORMANCE_CI_LANE")
+    lane = ci_plan.lane_config(lane_name) if lane_name else None
+    by_id = defaultdict(deque)
+    eligible_ids = [original_ids[id(item)] for item in eligible]
+    for node, item in zip(eligible_ids, eligible):
+        by_id[node].append(item)
+    selected_ids = eligible_ids
     if group:
         index, count = map(int, group.split("/"))
         if not 0 <= index < count:
             raise pytest.UsageError("invalid conformance group")
-        selected = [item for ordinal, item in enumerate(sorted(eligible, key=lambda item: item.nodeid))
-                    if ordinal % count == index]
+        selected_ids = ci_plan.select_test_group(eligible_ids, index, count, lane)
+    elif scope == "fixtures":
+        # Preserve pytest's collection order for equal weights. Shard assignment ties by test ID.
+        selected_ids = ci_plan.duration_order(eligible_ids, ci_plan.FIXTURES)
+    selected = [by_id[node].popleft() for node in selected_ids]
     chosen = set(selected)
     config.hook.pytest_deselected(items=[item for item in items if item not in chosen])
     items[:] = selected
@@ -218,8 +269,9 @@ def pytest_collection_modifyitems(config, items):
                     "resource_shard": {"index": int(os.environ.get("CONFORMANCE_PARITY_SHARD", "0")),
                                        "count": int(os.environ.get("CONFORMANCE_PARITY_SHARDS", "1"))},
                     "include_history": include_history, "coverage": os.environ.get("CONFORMANCE_COVERAGE", "exhaustive"),
-                    "eligible": sorted(item.nodeid for item in eligible),
-                    "selected": sorted(item.nodeid for item in selected)}
+                    **({"family": family} if family is not None else {}),
+                    "eligible": sorted(eligible_ids),
+                    "selected": sorted(selected_ids)}
         (destination / f"{uuid.uuid4().hex}.json").write_text(json.dumps(document, sort_keys=True))
     reporter = config.pluginmanager.get_plugin("terminalreporter")
     if reporter:

@@ -316,6 +316,14 @@ def animated_webp(alpha, blend_first=False):
     return bytes(data)
 
 
+def unflagged_alpha_webp():
+    """A lossy WebP with alpha whose VP8X flags lack the alpha bit."""
+    data = bytearray(encode(Image.fromarray(gradient(60, 40, 31, channels=4)), "WEBP", quality=80))
+    assert data[12:16] == b"VP8X" and data[20] & 0x10, data[12:21]
+    data[20] &= ~0x10
+    return bytes(data)
+
+
 def muxed_webp():
     """An animation with no alpha and one lossless frame that asks for a
     blend: a legal form no Pillow option writes."""
@@ -454,6 +462,7 @@ CORPUS = {
     "animated_48x40.webp": lambda: animated_webp(alpha=False),
     "animated_alpha_blend_48x40.webp": lambda: animated_webp(alpha=True, blend_first=True),
     "animated_lossless_blend_48x40.webp": muxed_webp,
+    "vp8x_unflagged_alpha_60x40.webp": unflagged_alpha_webp,
     "rle8_gap_40x30.bmp": lambda: palette_bmp(40, 30, 53, 256, rle=True),
     "two_color_8bit_40x30.bmp": lambda: palette_bmp(40, 30, 54, 2),
     "local_ramp_table_40x30.gif": lambda: local_ramp_gif(40, 30, 56),
@@ -552,11 +561,6 @@ KNOWN_GAPS = {
         gate("Dynamo refuses palette BMP as a category; Pillow fills RLE gaps with palette entry 0 "
              "and reads a black and white palette as mode 1"),
     ),
-    **dict.fromkeys(
-        ["animated_48x40.webp", "animated_alpha_blend_48x40.webp", "animated_lossless_blend_48x40.webp"],
-        gate("Dynamo refuses animated WebP as a category; image-webp blends a lossless first frame "
-             "that libwebp does not"),
-    ),
     "local_ramp_table_40x30.gif": gate("Dynamo refuses a gray-ramp local color table beside a global "
                                        "table; Pillow paints the frame with the global table"),
     "two_controls_40x30.gif": gate("Dynamo refuses a second Graphic Control Extension before the image; "
@@ -565,9 +569,6 @@ KNOWN_GAPS = {
                                            "as one transparent entry and drops the last alpha"),
     "interlace_text_1x32.png": gate("Dynamo refuses a text chunk named interlace before IDAT; Pillow "
                                     "reads the keyword back as its deinterlace switch"),
-    "libvpx_filter_below0_96x80.webp": gate("Dynamo refuses a segment filter level outside 0..63 that a "
-                                            "loop-filter delta moves; libwebp clamps after the deltas "
-                                            "and image-webp before them"),
 }
 
 # Known gaps that close in a build with the image crate's decoder for the format, such
@@ -577,11 +578,6 @@ DECODER_GAPS = {("rgb_32x24.tiff", column) for column in RGB_COLUMNS}
 # The crate decodes other pixels than Pillow, with no error: image -> [(columns, reason)].
 SMART = ["decode_rgb_smart"]
 DIVERGES = {
-    **dict.fromkeys(
-        ["animated_alpha_blend_48x40.webp", "animated_lossless_blend_48x40.webp"],
-        [(RGB_COLUMNS, "image-webp blends a lossless frame that asks for it; libwebp does not blend "
-                       "a first frame")],
-    ),
     "bmp16_555_50x40.bmp": [(RGB_COLUMNS, "the image crate rounds 5-bit fields where Pillow truncates")],
     "bmp16_565_50x40.bmp": [
         (RGB_COLUMNS, "the image crate rounds 5-bit and 6-bit fields where Pillow truncates")
@@ -599,8 +595,6 @@ DIVERGES = {
     "interlace_text_1x32.png": [(RGB_COLUMNS, "Pillow reads a text chunk named interlace back as its "
                                  "deinterlace switch, and reads the rows of this plain file in Adam7 "
                                  "order")],
-    "libvpx_filter_below0_96x80.webp": [(RGB_COLUMNS, "libwebp adds the loop-filter deltas to a segment's "
-                                         "filter level before it clamps; image-webp clamps first")],
     "local_ramp_table_40x30.gif": [
         (RGB_COLUMNS, "Pillow paints a first frame whose own table is a gray ramp with the global table")
     ],
