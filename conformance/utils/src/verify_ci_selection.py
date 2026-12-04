@@ -6,6 +6,7 @@ from collections import Counter
 import json
 from pathlib import Path
 import re
+import warnings
 
 import yaml
 
@@ -73,13 +74,17 @@ def verify_plan(baseline, assignments, *, revision=None):
         eligible = document["eligible"]
         if len(eligible) != len(set(eligible)):
             raise ValueError("publication test receipt repeats eligible tests")
+        lane = ci_plan.lane_config(item["lane"])
+        unknown_weights = lane.test_seconds.keys() - {ci_plan.timing_key(node) for node in eligible}
+        if unknown_weights:
+            warnings.warn(f"publication timing keys are not eligible in {lane.name}: {sorted(unknown_weights)}")
         group = ci_plan.test_group(item)
         if document.get("group") != group:
             raise ValueError("publication test group differs from its planned coordinate")
         selected = sorted(eligible)
         if group:
-            selected = [node for ordinal, node in enumerate(selected) if ordinal % item["count"] == item["index"]]
-        if sorted(document["selected"]) != selected:
+            selected = ci_plan.select_test_group(eligible, item["index"], item["count"], lane)
+        if sorted(document["selected"]) != sorted(selected):
             raise ValueError("publication receipt does not contain its complete test assignment")
         if item["lane"] == "qualification" and set(selected) != qualification:
             raise ValueError("publication resource shard is missing qualification tests")

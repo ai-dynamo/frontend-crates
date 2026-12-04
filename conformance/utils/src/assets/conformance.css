@@ -211,9 +211,6 @@ body.view-overview .cmpctl .cmprow { grid-template-columns: 26px 1fr; }
  * Numbers are not bold. */
 .cmp-marker { position: absolute; inset: 0; display: none; align-items: center;
   justify-content: center; color: #111; pointer-events: none; font-weight: 400; }
-/* Known v1-vs-v2 divergence suffix (batch-on-stream tab, from
- * known-divergences.yaml): calls agree (cell stays green) but normal_text
- * differs by design. Muted corner glyph; the popup carries the explanation. */
 :root { --duplicate-color: #7b61a8; }
 td.cell .kdiv,
 td.cell .duplicate-marker { display: none; position: absolute; top: 0; font-size: 9px;
