@@ -698,13 +698,57 @@ mod tests {
                 tokens::THINKING_START,
             ]
         );
+        let ordinary = |segments: &[crate::RenderedSegment]| -> String {
+            segments
+                .iter()
+                .filter(|segment| !segment.allow_special)
+                .map(|segment| segment.text.as_str())
+                .collect()
+        };
         // System, user, reasoning, content, tool name, tool argument and tool result.
-        let ordinary: String = segments
-            .iter()
-            .filter(|segment| !segment.allow_special)
-            .map(|segment| segment.text.as_str())
-            .collect();
-        assert_eq!(ordinary.matches(spelled).count(), 7);
+        assert_eq!(ordinary(&segments).matches(spelled).count(), 7);
+        assert_eq!(controls(&segments_for("hi")), controls(&segments));
+
+        // The developer role, a reminder and the task tokens.
+        let segments_for = |text: &str| {
+            let messages = vec![
+                json!({"role": "developer", "content": text}),
+                json!({"role": "latest_reminder", "content": text}),
+                json!({"role": "user", "content": text, "task": "action"}),
+                json!({"role": "assistant", "content": text}),
+                json!({"role": "user", "content": text, "task": "query"}),
+                json!({"role": "assistant", "content": text}),
+            ];
+            let prompt = encode_owned_messages(
+                messages,
+                ThinkingMode::Thinking,
+                true,
+                false,
+                Encoding::V4(None),
+            )
+            .unwrap();
+            prompt.segments().unwrap().to_vec()
+        };
+        let segments = segments_for(spelled);
+        assert_eq!(
+            controls(&segments),
+            [
+                tokens::BOS,
+                tokens::USER_START,
+                tokens::ASSISTANT_START,
+                tokens::THINKING_START,
+                tokens::LATEST_REMINDER,
+                tokens::USER_START,
+                tokens::ASSISTANT_START,
+                tokens::THINKING_START,
+                tokens::TASK_ACTION,
+                tokens::EOS,
+                tokens::USER_START,
+                tokens::TASK_QUERY,
+                tokens::EOS,
+            ]
+        );
+        assert_eq!(ordinary(&segments).matches(spelled).count(), 6);
         assert_eq!(controls(&segments_for("hi")), controls(&segments));
     }
 

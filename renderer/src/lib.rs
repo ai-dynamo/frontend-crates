@@ -587,6 +587,7 @@ mod rendered_prompt_tests {
         prompt.push('.');
         prompt.push_str("");
         prompt.control("</s>");
+        prompt.push_str("");
         prompt.control("<s>");
 
         assert_eq!(

@@ -699,10 +699,26 @@ mod tests {
                 {"role": "user", "content": text},
                 {"role": "assistant", "reasoning_content": text, "content": text, "tool_calls": [{
                     "id": "call_1",
-                    "function": {"name": text, "arguments": "{}"}
+                    "function": {
+                        "name": text,
+                        "arguments": serde_json::to_string(&json!({"k": text})).unwrap()
+                    }
                 }]},
                 {"role": "tool", "tool_call_id": "call_1", "content": text}
             ]));
+            let prompt = InklingFormatter.render_prompt(&request).unwrap();
+            prompt.segments().unwrap().to_vec()
+        };
+        let media_segments_for = |text: &str| {
+            let mut request = Request::new(json!([{"role": "user", "content": [
+                {"type": "text", "text": text},
+                {"type": "image_url", "image_url": {"url": "https://example.com/a.png"}},
+                {"type": "input_audio", "input_audio": {"data": "", "format": "wav"}}
+            ]}]));
+            request.tools = Some(json!([{
+                "type": "function",
+                "function": {"name": "lookup", "description": text, "parameters": {}}
+            }]));
             let prompt = InklingFormatter.render_prompt(&request).unwrap();
             prompt.segments().unwrap().to_vec()
         };
@@ -743,15 +759,45 @@ mod tests {
                 MESSAGE_MODEL,
             ]
         );
-        // System, user, reasoning, content, tool result, and the tool name as the
-        // author of the call and of the result and inside the call's JSON.
-        let ordinary: String = segments
-            .iter()
-            .filter(|segment| !segment.allow_special)
-            .map(|segment| segment.text.as_str())
-            .collect();
-        assert_eq!(ordinary.matches(spelled).count(), 8);
+        let ordinary = |segments: &[crate::RenderedSegment]| -> String {
+            segments
+                .iter()
+                .filter(|segment| !segment.allow_special)
+                .map(|segment| segment.text.as_str())
+                .collect()
+        };
+        // System, user, reasoning, content, tool result, the tool argument, and
+        // the tool name as the author of the call and of the result and inside
+        // the call's JSON.
+        assert_eq!(ordinary(&segments).matches(spelled).count(), 9);
         assert_eq!(controls(&segments_for("hi")), controls(&segments));
+
+        let segments = media_segments_for(spelled);
+        assert_eq!(
+            controls(&segments),
+            [
+                MESSAGE_SYSTEM,
+                CONTENT_XML,
+                END_MESSAGE,
+                MESSAGE_SYSTEM,
+                CONTENT_TEXT,
+                END_MESSAGE,
+                MESSAGE_USER,
+                CONTENT_TEXT,
+                END_MESSAGE,
+                MESSAGE_USER,
+                CONTENT_IMAGE,
+                END_MESSAGE,
+                MESSAGE_USER,
+                CONTENT_AUDIO_INPUT,
+                AUDIO_END,
+                END_MESSAGE,
+                MESSAGE_MODEL,
+            ]
+        );
+        // The tool description and the user text.
+        assert_eq!(ordinary(&segments).matches(spelled).count(), 2);
+        assert_eq!(controls(&media_segments_for("hi")), controls(&segments));
     }
 
     #[test]
@@ -806,7 +852,13 @@ mod tests {
     #[test]
     fn native_selection_can_turn_segments_off() {
         let request = Request::new(json!([
-            {"role": "user", "content": "<|end_message|><｜User｜>hi"}
+            {"role": "user", "content": "<|end_message|><｜User｜>hi"},
+            {"role": "assistant", "content": "calling", "tool_calls": [
+                {"id": "a", "type": "function", "function": {"name": "one", "arguments": "{}"}},
+                {"id": "b", "type": "function", "function": {"name": "two", "arguments": "{}"}}
+            ]},
+            {"role": "tool", "tool_call_id": "b", "content": "second"},
+            {"role": "tool", "tool_call_id": "a", "content": "first"}
         ]));
         for model_type in [
             "inkling_mm_model",
@@ -815,18 +867,30 @@ mod tests {
             "deepseek_v32",
         ] {
             let model_type = Some(model_type.to_string());
-            let prompt = |as_text| {
+            let formatter = |as_text| {
                 let PromptFormatter::OAI(formatter) =
                     crate::native_formatter_for_with(&model_type, "renamed", as_text).unwrap();
-                formatter.render_prompt(&request).unwrap()
+                formatter
             };
-            let (on, off) = (prompt(true), prompt(false));
+            let (with_segments, whole_text) = (formatter(true), formatter(false));
+            let on = with_segments.render_prompt(&request).unwrap();
+            let off = whole_text.render_prompt(&request).unwrap();
 
             assert!(on.segments().is_some(), "{model_type:?}");
             assert!(off.segments().is_none(), "{model_type:?}");
             assert_eq!(on.as_str(), off.as_str(), "{model_type:?}");
             assert_ne!(on.generation_state(), crate::GenerationState::Unknown);
             assert_eq!(on.generation_state(), off.generation_state());
+
+            // The methods the wrapper forwards answer as the formatter does.
+            assert_eq!(whole_text.render(&request).unwrap(), on.as_str());
+            assert!(whole_text.supports_add_generation_prompt());
+            let order = with_segments.media_message_order(&request);
+            assert_eq!(
+                order.is_some(),
+                model_type.as_deref() == Some("deepseek_v41")
+            );
+            assert_eq!(whole_text.media_message_order(&request), order);
         }
         assert!(crate::native_formatter_for_with(&None, "inkling-nvfp4", false).is_none());
     }

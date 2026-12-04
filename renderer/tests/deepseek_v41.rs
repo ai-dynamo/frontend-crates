@@ -107,7 +107,9 @@ fn control_token_spellings_in_request_text_stay_ordinary() {
                 {"role":"assistant","reasoning_content":text,"content":text,"tool_calls":[{
                     "id":"call_1","type":"function","function":{
                         "name":text,
-                        "arguments":serde_json::to_string(&json!({"k":text})).unwrap()
+                        "arguments":serde_json::to_string(
+                            &json!({"k":format!("{text}<｜deepseek_image｜>")})
+                        ).unwrap()
                     }
                 }]},
                 {"role":"tool","tool_call_id":"call_1","content":text}
@@ -158,6 +160,8 @@ fn control_token_spellings_in_request_text_stay_ordinary() {
         .map(|segment| segment.text.as_str())
         .collect();
     assert_eq!(ordinary.matches(spelled).count(), 7);
+    // A tool argument is not message text, so the image token's spelling in it is text.
+    assert_eq!(ordinary.matches("<｜deepseek_image｜>").count(), 1);
     assert_eq!(controls(&segments_for("hi")), controls(&segments));
 }
 
