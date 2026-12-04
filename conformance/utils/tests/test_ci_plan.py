@@ -2,11 +2,13 @@
 # SPDX-License-Identifier: Apache-2.0
 from dataclasses import replace
 from http.client import BadStatusLine, IncompleteRead
+from io import BytesIO
 import json
 import os
 from pathlib import Path
 import subprocess
 import sys
+from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
@@ -57,6 +59,20 @@ def test_timing_refresh_requires_the_full_lane(tmp_path, monkeypatch, capsys, fi
     else:
         refresh_ci_timings.main()
         assert json.loads(capsys.readouterr().out) == {"test_sample.py::test_fast": 1, "test_sample.py::test_slow": 30}
+
+
+@pytest.mark.parametrize("token,authorization", [(None, None), ("test-token", "Bearer test-token")])
+def test_replay_actions_authenticates_when_a_token_is_available(monkeypatch, token, authorization):
+    def open_request(request, *, timeout):
+        assert request.full_url == "https://api.github.com/repos/ai-dynamo/frontend-crates/actions/runs/1/jobs"
+        assert request.get_header("Authorization") == authorization
+        assert timeout == 5
+        return BytesIO(b'{"jobs": []}')
+
+    monkeypatch.setattr(ci_plan, "urlopen", open_request)
+    assert ci_plan._replay_actions("runs/1/jobs", token) == {"jobs": []}
+
+
 def test_matrix_changes_group_count_without_workflow_changes(monkeypatch):
     before = ci_plan.plan()
     original = next(lane for lane in ci_plan.LANES if lane.name == "viewer")
@@ -131,6 +147,7 @@ def test_core_runner_preserves_local_history_and_user_pytest_options(monkeypatch
     monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
     monkeypatch.setenv("CONFORMANCE_INCLUDE_HISTORY", str(history).lower())
     monkeypatch.setenv("PYTEST_ADDOPTS", "--maxfail=2")
+    monkeypatch.setenv("GH_TOKEN", "test-token")
     monkeypatch.setattr(ci_plan.subprocess, "run", lambda args, **kwargs: calls.append((args, kwargs)))
     before = ci_plan.plan_digest()
     ci_plan.run_lane("core", family="kimi_k2")
@@ -148,6 +165,8 @@ def test_core_runner_preserves_local_history_and_user_pytest_options(monkeypatch
     assert "-vv" not in ci_plan.pytest_arguments("core")
     assert options["env"]["PYTEST_ADDOPTS"] == "--maxfail=2"
     assert options["env"]["CONFORMANCE_INCLUDE_HISTORY"] == str(history).lower()
+    assert "GH_TOKEN" not in options["env"]
+    assert "GH_TOKEN" not in os.environ
     family_index = command.index("--family")
     assert command[family_index:family_index + 2] == ["--family", "kimi_k2"]
 
@@ -192,6 +211,8 @@ def test_fixture_baseline_is_unfiltered_and_has_no_worker_identity(tmp_path, mon
     assert not any(name.startswith("CONFORMANCE_PLAN_") for name in baseline_environment)
     assert baseline_environment["CONFORMANCE_SELECTION_DIR"] == str(tmp_path / "baseline-selection")
     assert baseline_environment["CONFORMANCE_INCLUDE_HISTORY"] == "true"
+    assert "GH_TOKEN" not in baseline_environment
+    assert "GH_TOKEN" not in calls[1][1]["env"]
     assert calls[1][1]["env"]["CONFORMANCE_PLAN_ENTRY"] == ci_plan.entry("fixtures", 0, 1)["id"]
 
 
@@ -200,7 +221,8 @@ def test_fixture_baseline_is_unfiltered_and_has_no_worker_identity(tmp_path, mon
     ("main_dispatch", None),
     ("mirror_dispatch", "pull-request/123"), ("changed", None), ("unrelated_history", None),
     ("failed", None), ("skipped", None), ("wrong_attempt", None), ("stale_checkout", None),
-    ("network_error", None), ("incomplete_response", None), ("bad_status", None), ("local", None),
+    ("network_error", None), ("incomplete_response", None), ("bad_status", None),
+    ("rate_limit", None), ("local", None),
 ])
 def test_replay_skips_only_for_inputs_from_a_successful_fixture_job(monkeypatch, case, expected_branch):
     head, main, upstream_run, mirror_run = [character * 40 for character in "abcd"]
@@ -211,8 +233,10 @@ def test_replay_skips_only_for_inputs_from_a_successful_fixture_job(monkeypatch,
                    "GITHUB_REF": f"refs/heads/{'main' if is_main else 'pull-request/123'}",
                    "GITHUB_SHA": main if case == "stale_checkout" else head}
     api_calls = []
+    monkeypatch.delenv("GH_TOKEN", raising=False)
 
     def git(command, **kwargs):
+        assert "GH_TOKEN" not in kwargs["env"]
         args = command[1:]
         if args == ["rev-parse", "HEAD"]:
             return subprocess.CompletedProcess(command, 0, f"{head}\n")
@@ -230,7 +254,8 @@ def test_replay_skips_only_for_inputs_from_a_successful_fixture_job(monkeypatch,
         changed = case == "changed" or (base == upstream_run and case in {"mirror_passed", "mirror_dispatch"})
         return subprocess.CompletedProcess(command, int(changed))
 
-    def actions(path):
+    def actions(path, actions_token):
+        assert actions_token == "test-token"
         api_calls.append(path)
         if case == "network_error":
             raise OSError("unreachable")
@@ -238,6 +263,8 @@ def test_replay_skips_only_for_inputs_from_a_successful_fixture_job(monkeypatch,
             raise IncompleteRead(b"{}")
         if case == "bad_status":
             raise BadStatusLine("malformed response")
+        if case == "rate_limit":
+            raise HTTPError(path, 403, "API rate limit exceeded", {}, None)
         if path.startswith("workflows/"):
             branch, = parse_qs(urlsplit(path).query)["branch"]
             is_upstream = branch == "main"
@@ -257,7 +284,7 @@ def test_replay_skips_only_for_inputs_from_a_successful_fixture_job(monkeypatch,
 
     monkeypatch.setattr(ci_plan.subprocess, "run", git)
     monkeypatch.setattr(ci_plan, "_replay_actions", actions)
-    reason = ci_plan.replay_skip_reason(environment)
+    reason = ci_plan.replay_skip_reason(environment, actions_token="test-token")
     if expected_branch:
         run_id, revision = (1, upstream_run) if expected_branch == "main" else (2, mirror_run)
         assert reason == f"Latest v1 replay inputs unchanged from successful conformance-fixtures run {run_id}, attempt 3 ({revision})"
@@ -283,11 +310,31 @@ def test_fixtures_receipt_counts_unchanged_replay_as_a_skip(tmp_path, monkeypatc
     monkeypatch.delenv("PYTEST_ADDOPTS", raising=False)
     monkeypatch.setattr(ci_plan, "pytest_arguments", lambda _lane: [node, nested_runner])
     monkeypatch.setattr(ci_plan, "baseline", lambda *_args: None)
-    monkeypatch.setattr(ci_plan, "replay_skip_reason", lambda _env: reason)
+    monkeypatch.setenv("GH_TOKEN", "test-token")
+    real_run = subprocess.run
+    child_environments = []
+
+    def run_child(args, **kwargs):
+        child_environments.append(kwargs["env"])
+        return real_run(args, **kwargs)
+
+    monkeypatch.setattr(ci_plan.subprocess, "run", run_child)
+
+    def select_replay(environment, *, actions_token):
+        assert actions_token == "test-token"
+        assert "GH_TOKEN" not in environment
+        assert "GH_TOKEN" not in os.environ
+        assert "GH_TOKEN" not in ci_plan.dynamo_version.git_subprocess_env()
+        return reason
+
+    monkeypatch.setattr(ci_plan, "replay_skip_reason", select_replay)
 
     ci_plan.run_lane("fixtures", python=sys.executable)
 
     receipt, = verify_ci_selection.read_assignments(tmp_path / "selections")
+    assert "GH_TOKEN" not in os.environ
+    assert child_environments
+    assert all("GH_TOKEN" not in environment for environment in child_environments)
     assert receipt["selected"] == sorted([node, nested_runner])
     assert sorted(verify_ci_selection.assignment_nodes(receipt)) == receipt["selected"]
     assert receipt["junit_passed"] == 1
