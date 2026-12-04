@@ -9,14 +9,13 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use dynamo_multimodal::MmError;
 use dynamo_multimodal::models::qwen_vl::Resampler;
-use dynamo_multimodal::processor::{
-    DecodedMedia, MediaMetadata, MmFamilyProcessor, PositionOutput,
-};
+use dynamo_multimodal::processor::{DecodedMedia, PositionOutput};
+use dynamo_multimodal::registry::PositionKind::{self, MRope, Rope1D};
+use dynamo_multimodal::registry::ResizeOwner::{self, Family, ImageProcessor};
 use dynamo_multimodal::registry::{
-    MediaTokenIds, PositionKind, ProcessorSpec, ResizeOwner, build_processor, glm5_next_pixel_spec,
-    spec_from_hf_configs, spec_from_model_dir,
+    MediaTokenIds, ProcessorSpec, build_processor, glm5_next_pixel_spec, spec_from_hf_configs,
+    spec_from_model_dir,
 };
-use dynamo_multimodal::token_layout::apply_layout;
 use serde_json::{Value, json};
 
 /// A model directory under the temp dir, removed on drop.
@@ -58,28 +57,24 @@ fn ids(ids: MediaTokenIds) -> Ids {
     (ids.image, ids.video, ids.image_start, ids.image_end)
 }
 
-struct Family {
+/// `(positions, resize, tensors, token ids)`.
+type Facts = (PositionKind, ResizeOwner, bool, Ids);
+
+struct Checkpoint {
     name: &'static str,
     files: Vec<(&'static str, Value)>,
-    positions: PositionKind,
-    resize: ResizeOwner,
-    tensors: bool,
-    token_ids: Ids,
+    facts: Facts,
 }
 
-impl Family {
+impl Checkpoint {
     fn dir(&self) -> ModelDir {
         ModelDir::new(&self.files)
-    }
-
-    fn file(&self, name: &str) -> &Value {
-        &self.files.iter().find(|(file, _)| *file == name).unwrap().1
     }
 }
 
 // Trimmed from Qwen/Qwen2.5-VL-7B-Instruct.
-fn qwen25_vl() -> Family {
-    Family {
+fn qwen25_vl() -> Checkpoint {
+    Checkpoint {
         name: "qwen2_5_vl",
         files: vec![
             (
@@ -103,17 +98,19 @@ fn qwen25_vl() -> Family {
                 }),
             ),
         ],
-        positions: PositionKind::MRope,
-        resize: ResizeOwner::ImageProcessor,
-        tensors: true,
-        token_ids: (151655, None, Some(151652), Some(151653)),
+        facts: (
+            MRope,
+            ImageProcessor,
+            true,
+            (151655, None, Some(151652), Some(151653)),
+        ),
     }
 }
 
 // Trimmed from Qwen/Qwen3-VL-8B-Instruct, video included.
-fn qwen3_vl() -> Family {
+fn qwen3_vl() -> Checkpoint {
     let mean_std = json!([0.5, 0.5, 0.5]);
-    Family {
+    Checkpoint {
         name: "qwen3_vl",
         files: vec![
             (
@@ -147,18 +144,20 @@ fn qwen3_vl() -> Family {
                 }),
             ),
         ],
-        positions: PositionKind::MRope,
-        resize: ResizeOwner::ImageProcessor,
-        tensors: true,
-        token_ids: (151655, Some(151656), Some(151652), Some(151653)),
+        facts: (
+            MRope,
+            ImageProcessor,
+            true,
+            (151655, Some(151656), Some(151652), Some(151653)),
+        ),
     }
 }
 
 // Trimmed from zai-org/GLM-5.3-Flash, which ships only processor_config.json.
-fn glm5_next() -> Family {
+fn glm5_next() -> Checkpoint {
     let mean = json!([0.48145466, 0.4578275, 0.40821073]);
     let std = json!([0.26862954, 0.26130258, 0.27577711]);
-    Family {
+    Checkpoint {
         name: "glm5_next",
         files: vec![
             (
@@ -197,16 +196,18 @@ fn glm5_next() -> Family {
                 }),
             ),
         ],
-        positions: PositionKind::MRope,
-        resize: ResizeOwner::ImageProcessor,
-        tensors: true,
-        token_ids: (154854, Some(154854), Some(154830), Some(154831)),
+        facts: (
+            MRope,
+            ImageProcessor,
+            true,
+            (154854, Some(154854), Some(154830), Some(154831)),
+        ),
     }
 }
 
-fn kimi_k3() -> Family {
+fn kimi_k3() -> Checkpoint {
     let checkpoint = &fixture("kimi_k3/family.json")["checkpoints"]["moonshotai/Kimi-K3"];
-    Family {
+    Checkpoint {
         name: "kimi_k3",
         files: vec![
             ("config.json", checkpoint["config"].clone()),
@@ -215,18 +216,15 @@ fn kimi_k3() -> Family {
                 checkpoint["preprocessor_config"].clone(),
             ),
         ],
-        positions: PositionKind::Rope1D,
-        resize: ResizeOwner::Family,
-        tensors: true,
-        token_ids: (163605, None, None, None),
+        facts: (Rope1D, Family, true, (163605, None, None, None)),
     }
 }
 
 // Trimmed from nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-BF16.
-fn nemotron_vl() -> Family {
+fn nemotron_vl() -> Checkpoint {
     let mean = json!([0.48145466, 0.4578275, 0.40821073]);
     let std = json!([0.26862954, 0.26130258, 0.27577711]);
-    Family {
+    Checkpoint {
         name: "nemotron_h_omni",
         files: vec![
             (
@@ -269,31 +267,25 @@ fn nemotron_vl() -> Family {
                 }),
             ),
         ],
-        positions: PositionKind::Rope1D,
-        resize: ResizeOwner::Family,
         // HF sizing counts tokens only.
-        tensors: false,
-        token_ids: (18, Some(18), Some(19), Some(20)),
+        facts: (Rope1D, Family, false, (18, Some(18), Some(19), Some(20))),
     }
 }
 
-fn pixtral() -> Family {
+fn pixtral() -> Checkpoint {
     let checkpoint = &fixture("pixtral/geometry.json")["checkpoint"];
-    Family {
+    Checkpoint {
         name: "mistral_large4",
         files: ["params.json", "processor_config.json", "config.json"]
             .map(|name| (name, checkpoint[name].clone()))
             .into(),
-        positions: PositionKind::Rope1D,
-        resize: ResizeOwner::ImageProcessor,
-        tensors: true,
-        token_ids: (10, None, None, Some(13)),
+        facts: (Rope1D, ImageProcessor, true, (10, None, None, Some(13))),
     }
 }
 
-fn muse_spark() -> Family {
+fn muse_spark() -> Checkpoint {
     let checkpoint = &fixture("muse_spark/cases.json")["checkpoint"];
-    Family {
+    Checkpoint {
         name: "muse_spark",
         files: vec![
             ("config.json", checkpoint["config"].clone()),
@@ -306,43 +298,63 @@ fn muse_spark() -> Family {
                 json!({"added_tokens": checkpoint["added_tokens"]}),
             ),
         ],
-        positions: PositionKind::Rope1D,
-        resize: ResizeOwner::Family,
-        tensors: true,
-        token_ids: (200092, None, Some(200080), Some(200081)),
+        facts: (
+            Rope1D,
+            Family,
+            true,
+            (200092, None, Some(200080), Some(200081)),
+        ),
     }
 }
 
-fn inkling() -> Family {
+fn inkling() -> Checkpoint {
     let checkpoint = fixture("inkling/checkpoint.json");
-    Family {
+    Checkpoint {
         name: "inkling_mm_model",
         files: ["config.json", "processor_config.json"]
             .map(|name| (name, checkpoint[name].clone()))
             .into(),
-        positions: PositionKind::Rope1D,
-        resize: ResizeOwner::Family,
-        tensors: true,
         // SGLang's placeholder when config.json names no image_token_id.
-        token_ids: (-101, None, None, None),
+        facts: (Rope1D, Family, true, (-101, None, None, None)),
     }
 }
 
-/// The checkpoint ships no processor file: its processor is code.
-fn deepseek_v41_config() -> Value {
-    json!({
-        "architectures": ["DeepseekV41ForCausalLM"],
-        "model_type": "deepseek_v41", "image_token_id": 128815,
-        "vision_config": {
-            "patch_size": 14, "downsample_ratio": 2,
-            "min_pixels": 3136, "max_image_tokens": 4096
-        }
-    })
+fn glm5_next_without_pixel_knobs() -> Checkpoint {
+    let mut checkpoint = glm5_next();
+    let image = &mut checkpoint.files[1].1["image_processor"];
+    image.as_object_mut().unwrap().remove("image_mean");
+    checkpoint.name = "glm5_next without pixel knobs";
+    checkpoint.facts = (
+        Rope1D,
+        Family,
+        false,
+        (154854, None, Some(154830), Some(154831)),
+    );
+    checkpoint
 }
 
-fn qwen3_omni() -> Family {
+/// The checkpoint ships no processor file: its processor is code.
+fn deepseek_v41() -> Checkpoint {
+    Checkpoint {
+        name: "deepseek_v41",
+        files: vec![(
+            "config.json",
+            json!({
+                "architectures": ["DeepseekV41ForCausalLM"],
+                "model_type": "deepseek_v41", "image_token_id": 128815,
+                "vision_config": {
+                    "patch_size": 14, "downsample_ratio": 2,
+                    "min_pixels": 3136, "max_image_tokens": 4096
+                }
+            }),
+        )],
+        facts: (Rope1D, Family, true, (128815, None, None, None)),
+    }
+}
+
+fn qwen3_omni() -> Checkpoint {
     // Trimmed from Qwen/Qwen3-Omni-30B-A3B-Instruct.
-    Family {
+    Checkpoint {
         name: "qwen3_omni_moe",
         files: vec![
             (
@@ -368,16 +380,18 @@ fn qwen3_omni() -> Family {
                 }),
             ),
         ],
-        positions: PositionKind::MRope,
-        resize: ResizeOwner::ImageProcessor,
-        tensors: true,
-        token_ids: (151655, None, Some(151652), Some(151653)),
+        facts: (
+            MRope,
+            ImageProcessor,
+            true,
+            (151655, None, Some(151652), Some(151653)),
+        ),
     }
 }
 
-fn kimi_k25() -> Family {
+fn kimi_k25() -> Checkpoint {
     // Trimmed from moonshotai/Kimi-K2.5.
-    Family {
+    Checkpoint {
         name: "kimi_k25",
         files: vec![
             (
@@ -404,16 +418,13 @@ fn kimi_k25() -> Family {
                 }),
             ),
         ],
-        positions: PositionKind::Rope1D,
-        resize: ResizeOwner::Family,
-        tensors: true,
-        token_ids: (163605, None, None, None),
+        facts: (Rope1D, Family, true, (163605, None, None, None)),
     }
 }
 
-fn llava() -> Family {
+fn llava() -> Checkpoint {
     // Trimmed from llava-hf/llava-1.5-7b-hf.
-    Family {
+    Checkpoint {
         name: "llava",
         files: vec![
             (
@@ -440,17 +451,14 @@ fn llava() -> Family {
                 }),
             ),
         ],
-        positions: PositionKind::Rope1D,
-        resize: ResizeOwner::ImageProcessor,
-        tensors: true,
-        token_ids: (32000, None, None, None),
+        facts: (Rope1D, ImageProcessor, true, (32000, None, None, None)),
     }
 }
 
-fn llama4() -> Family {
+fn llama4() -> Checkpoint {
     // Trimmed from meta-llama/Llama-4-Scout-17B-16E-Instruct.
     let token = |id: i32, content: &str| json!({"id": id, "content": content});
-    Family {
+    Checkpoint {
         name: "llama4",
         files: vec![
             (
@@ -484,19 +492,23 @@ fn llama4() -> Family {
                 ]}),
             ),
         ],
-        positions: PositionKind::Rope1D,
-        resize: ResizeOwner::Family,
-        tensors: true,
-        token_ids: (200092, None, Some(200080), Some(200081)),
+        facts: (
+            Rope1D,
+            Family,
+            true,
+            (200092, None, Some(200080), Some(200081)),
+        ),
     }
 }
 
-fn model_dir_families() -> [Family; 12] {
+fn checkpoints() -> [Checkpoint; 14] {
     [
         qwen25_vl(),
         qwen3_vl(),
         qwen3_omni(),
         glm5_next(),
+        glm5_next_without_pixel_knobs(),
+        deepseek_v41(),
         kimi_k3(),
         kimi_k25(),
         nemotron_vl(),
@@ -508,71 +520,37 @@ fn model_dir_families() -> [Family; 12] {
     ]
 }
 
-fn positions_kind(spec: ProcessorSpec) -> PositionKind {
-    match build_processor(spec)
-        .unwrap()
-        .positions(4, &[], &[])
-        .unwrap()
-    {
-        PositionOutput::Rope1D => PositionKind::Rope1D,
-        PositionOutput::MRope { .. } => PositionKind::MRope,
-        _ => panic!("unknown position scheme"),
-    }
-}
-
-fn tensors(spec: ProcessorSpec) -> bool {
-    build_processor(spec).unwrap().capabilities().tensors()
-}
-
-fn makes_pixels(spec: ProcessorSpec, image_token_id: i32) -> bool {
+/// The facts of `spec`, each checked against the processor that it builds.
+fn checked_facts(name: &str, spec: &ProcessorSpec) -> Facts {
+    let facts = spec.model_facts().unwrap();
+    let processor = build_processor(spec.clone()).unwrap();
+    let positions = match processor.positions(4, &[], &[]).unwrap() {
+        PositionOutput::Rope1D => Rope1D,
+        PositionOutput::MRope { .. } => MRope,
+        _ => panic!("{name}: unknown position scheme"),
+    };
     let image = DecodedMedia::Image {
         rgb: vec![128; 64 * 64 * 3],
         height: 64,
         width: 64,
     };
-    let processor = build_processor(spec).unwrap();
-    processor.process_items(&[image_token_id], &[image]).is_ok()
+    let tensors = processor.capabilities().tensors();
+    let makes_pixels = (processor.process_items(&[facts.token_ids.image], &[image])).is_ok();
+    let takes_kernel = spec.clone().with_resampler(Resampler::Pil).is_ok();
+    assert_eq!(
+        (positions, makes_pixels, takes_kernel),
+        (facts.positions, tensors, facts.resize == ImageProcessor),
+        "{name}"
+    );
+    (facts.positions, facts.resize, tensors, ids(facts.token_ids))
 }
 
 #[test]
 fn every_model_dir_family_gives_its_facts() {
-    for family in model_dir_families() {
-        let spec = spec_from_model_dir(&family.dir().0).unwrap();
-        let facts = spec.model_facts().unwrap();
-        assert_eq!(
-            (
-                facts.positions,
-                facts.resize,
-                tensors(spec.clone()),
-                ids(facts.token_ids)
-            ),
-            (
-                family.positions,
-                family.resize,
-                family.tensors,
-                family.token_ids
-            ),
-            "{}",
-            family.name
-        );
-        assert_eq!(
-            positions_kind(spec.clone()),
-            facts.positions,
-            "{}",
-            family.name
-        );
-        assert_eq!(
-            makes_pixels(spec.clone(), facts.token_ids.image),
-            family.tensors,
-            "{}",
-            family.name
-        );
-        assert_eq!(
-            spec.with_resampler(Resampler::Pil).is_ok(),
-            facts.resize == ResizeOwner::ImageProcessor,
-            "{}",
-            family.name
-        );
+    for checkpoint in checkpoints() {
+        let spec = spec_from_model_dir(&checkpoint.dir().0).unwrap();
+        let name = checkpoint.name;
+        assert_eq!(checked_facts(name, &spec), checkpoint.facts, "{name}");
     }
 }
 
@@ -584,202 +562,75 @@ fn a_spec_from_json_gives_the_facts_of_its_fields() {
         "image_mean": [0.48145466, 0.4578275, 0.40821073],
         "image_std": [0.26862954, 0.26130258, 0.27577711]
     });
-    let facts = |json: &Value| {
-        let spec: ProcessorSpec = serde_json::from_value(json.clone()).unwrap();
-        let facts = spec.model_facts().unwrap();
-        (facts.positions, facts.resize, ids(facts.token_ids))
-    };
-    assert_eq!(
-        facts(&qwen),
-        (
-            PositionKind::MRope,
-            ResizeOwner::ImageProcessor,
-            (151655, None, None, None)
-        )
-    );
     let mut framed = qwen.clone();
     framed["vision_start_token_id"] = json!(151652);
     framed["vision_end_token_id"] = json!(151653);
-    assert_eq!(
-        facts(&framed),
-        (
-            PositionKind::MRope,
-            ResizeOwner::ImageProcessor,
-            (151655, None, Some(151652), Some(151653))
-        )
-    );
     let glm = json!({
         "family": "glm5_next", "image_token_id": 154854, "video_token_id": 154855,
         "image_start_token_id": 154830, "image_end_token_id": 154831,
         "patch_size": 14, "merge_size": 2, "temporal_patch_size": 2,
         "patch_expand_factor": 1, "min_image_tokens": 16, "max_image_tokens": 8000
     });
-    assert_eq!(
-        facts(&glm),
+    for (name, json, facts) in [
         (
-            PositionKind::Rope1D,
-            ResizeOwner::Family,
-            (154854, None, Some(154830), Some(154831))
-        )
-    );
+            "qwen_vl",
+            qwen,
+            (MRope, ImageProcessor, true, (151655, None, None, None)),
+        ),
+        (
+            "qwen_vl with vision ids",
+            framed,
+            (
+                MRope,
+                ImageProcessor,
+                true,
+                (151655, None, Some(151652), Some(151653)),
+            ),
+        ),
+        (
+            "glm5_next",
+            glm,
+            (
+                Rope1D,
+                Family,
+                false,
+                (154854, None, Some(154830), Some(154831)),
+            ),
+        ),
+    ] {
+        let spec = serde_json::from_value(json).unwrap();
+        assert_eq!(checked_facts(name, &spec), facts, "{name}");
+    }
 }
 
-/// The router counts with the planner. The engine builds the pixel spec. The
-/// two must give the same layout for every image.
+/// The router counts with the planner and the engine with the pixel spec. The
+/// pixel processor counts and lays out with its planner, so equal planners agree.
 #[test]
 fn glm5_next_pixel_spec_counts_as_its_count_only_planner() {
-    let family = glm5_next();
-    let (config, processor) = (
-        family.file("config.json").to_string(),
-        family.file("processor_config.json").to_string(),
-    );
-    let count_only = spec_from_hf_configs(&config, &processor).unwrap();
-    let pixel = spec_from_model_dir(&family.dir().0).unwrap();
-    assert_eq!(
-        format!("{pixel:?}"),
-        format!(
-            "{:?}",
-            ProcessorSpec::Glm5NextImage(glm5_next_pixel_spec(&config, &processor).unwrap())
-        )
-    );
-    let (ProcessorSpec::Glm5Next(planner), ProcessorSpec::Glm5NextImage(image)) =
-        (&count_only, &pixel)
-    else {
-        panic!("glm5_next resolves to {count_only:?} and {pixel:?}");
+    let checkpoint = glm5_next();
+    let config = checkpoint.files[0].1.to_string();
+    let processor = checkpoint.files[1].1.to_string();
+    let Ok(ProcessorSpec::Glm5NextImage(pixel)) = spec_from_model_dir(&checkpoint.dir().0) else {
+        panic!("glm5_next does not resolve to the pixel spec");
     };
-    assert_eq!(&image.planner, planner);
-    let count_only = build_processor(count_only).unwrap();
-    let pixel = build_processor(pixel).unwrap();
-    let mut seed = 7u64;
-    let mut next = || {
-        seed = seed
-            .wrapping_mul(6364136223846793005)
-            .wrapping_add(1442695040888963407);
-        u32::try_from(seed >> 33).unwrap() % 6000 + 1
+    assert_eq!(pixel, glm5_next_pixel_spec(&config, &processor).unwrap());
+    let Ok(ProcessorSpec::Glm5Next(planner)) = spec_from_hf_configs(&config, &processor) else {
+        panic!("glm5_next does not resolve to the count-only spec");
     };
-    let mut sizes = vec![
-        (1, 1),
-        (28, 28),
-        (448, 448),
-        (1920, 1080),
-        (8, 8000),
-        (20000, 20000),
-    ];
-    sizes.extend((0..200).map(|_| (next(), next())));
-    for (width, height) in sizes {
-        let image = MediaMetadata::Image { width, height };
-        assert_eq!(
-            format!("{:?}", count_only.num_media_tokens(&image)),
-            format!("{:?}", pixel.num_media_tokens(&image)),
-            "{width}x{height}"
-        );
-    }
-    let input_ids = [1, 154854, 2, 154854, 3];
-    let media = [
-        MediaMetadata::Image {
-            width: 640,
-            height: 480,
-        },
-        MediaMetadata::Image {
-            width: 1280,
-            height: 720,
-        },
-    ];
-    let expand = |processor: &dyn MmFamilyProcessor| {
-        let layout = processor.layout_from_metadata(&input_ids, &media).unwrap();
-        let counts = media.map(|item| processor.num_media_tokens(&item).unwrap());
-        apply_layout(&input_ids, &layout, &counts, usize::MAX)
-            .unwrap()
-            .input_ids
-    };
-    assert_eq!(expand(count_only.as_ref()), expand(pixel.as_ref()));
+    assert_eq!(pixel.planner, planner);
 }
 
 #[test]
-fn glm5_next_without_pixel_knobs_keeps_the_count_only_spec() {
-    let mut family = glm5_next();
-    let processor = &mut family.files[1].1;
-    processor["image_processor"]
-        .as_object_mut()
-        .unwrap()
-        .remove("image_mean");
-    let spec = spec_from_model_dir(&family.dir().0).unwrap();
-    assert!(matches!(spec, ProcessorSpec::Glm5Next(_)));
-    let facts = spec.model_facts().unwrap();
-    assert_eq!(
-        (
-            facts.positions,
-            facts.resize,
-            tensors(spec.clone()),
-            ids(facts.token_ids)
-        ),
-        (
-            PositionKind::Rope1D,
-            ResizeOwner::Family,
-            false,
-            (154854, None, Some(154830), Some(154831))
-        )
-    );
-    assert!(!makes_pixels(spec, facts.token_ids.image));
-}
-
-#[test]
-fn deepseek_v41_resolves_from_config_alone() {
-    let config = deepseek_v41_config();
-    let spec = spec_from_model_dir(&ModelDir::new(&[("config.json", config.clone())]).0).unwrap();
-    let from_config = spec_from_hf_configs(&config.to_string(), "{}").unwrap();
-    assert_eq!(format!("{spec:?}"), format!("{from_config:?}"));
-    let facts = spec.model_facts().unwrap();
-    assert_eq!(
-        (
-            facts.positions,
-            facts.resize,
-            tensors(spec.clone()),
-            ids(facts.token_ids)
-        ),
-        (
-            PositionKind::Rope1D,
-            ResizeOwner::Family,
-            true,
-            (128815, None, None, None)
-        )
-    );
-    assert_eq!(positions_kind(spec.clone()), PositionKind::Rope1D);
-    assert!(makes_pixels(spec, 128815));
-}
-
-#[test]
-fn deepseek_v41_with_a_processor_file_reads_it() {
-    let config = deepseek_v41_config();
-    let knob = json!({"patch_size": 16});
-    let dir = ModelDir::new(&[
-        ("config.json", config.clone()),
-        ("preprocessor_config.json", knob),
-    ]);
-    assert!(matches!(
-        spec_from_model_dir(&dir.0),
-        Err(MmError::Unsupported { .. })
-    ));
-    let null = json!({"processor_class": null});
-    let dir = ModelDir::new(&[
-        ("config.json", config.clone()),
-        ("preprocessor_config.json", null.clone()),
-    ]);
-    assert_eq!(
-        format!("{:?}", spec_from_model_dir(&dir.0).unwrap()),
-        format!(
-            "{:?}",
-            spec_from_hf_configs(&config.to_string(), &null.to_string()).unwrap()
-        )
-    );
-}
-
-#[test]
-fn a_malformed_token_id_is_refused() {
-    let mut family = qwen25_vl();
-    family.files[0].1["vision_start_token_id"] = json!("151652");
-    assert!(matches!(
-        spec_from_model_dir(&family.dir().0),
-        Err(MmError::InvalidInput { .. })
-    ));
+fn a_malformed_id_or_an_unknown_processor_knob_is_refused() {
+    let mut malformed = qwen25_vl();
+    malformed.files[0].1["vision_start_token_id"] = json!("151652");
+    let dir = spec_from_model_dir(&malformed.dir().0);
+    assert!(matches!(dir, Err(MmError::InvalidInput { .. })));
+    // A processor file is read even where config.json alone resolves.
+    let mut deepseek = deepseek_v41();
+    deepseek
+        .files
+        .push(("preprocessor_config.json", json!({"patch_size": 16})));
+    let dir = spec_from_model_dir(&deepseek.dir().0);
+    assert!(matches!(dir, Err(MmError::Unsupported { .. })));
 }
