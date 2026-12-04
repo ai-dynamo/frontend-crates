@@ -65,7 +65,7 @@ def test_authored_reader_does_not_open_historical_archives(tmp_path, monkeypatch
     family_path.parent.mkdir(parents=True)
     family_path.write_text(yaml.safe_dump({"input_document": {"family": "sample"},
                                          "golden_document": {"family": "sample"}, "cases": {}}))
-    monkeypatch.setattr(unified_history, "_load_store_unlocked", lambda *_: pytest.fail("full store loaded"))
+    monkeypatch.setattr(unified_history, "_load_store_unlocked", lambda *_, **_kwargs: pytest.fail("full store loaded"))
     versions = tmp_path / "versions"
     versions.mkdir()
     (versions / "dynamo-0.7.18.tar.gz").write_bytes(b"must never be opened")
@@ -120,7 +120,7 @@ def test_cache_key_tracks_publication_inputs_but_reuses_unrelated_changes(tmp_pa
         "conformance/viewer-catalog.json",
         "conformance/CONFORMANCE_v2.html",
         "conformance/fixtures-unified-v2/families/sample/dynamo_v2-0.8.0.yaml",
-        "conformance/fixtures/toolcalling/fixtures-stream-v1/dynamo_v2-0.7.18.tar.gz",
+        "conformance/fixtures-unified-v2/versions/dynamo_v2-0.7.18.tar.gz",
     ]
     untracked = ["conformance/fixtures-unified-v2/families/other/dynamo_v2.yaml"]
     for path in paths:
@@ -443,7 +443,7 @@ def test_browser_collection_declares_latest_and_history_dependencies(tmp_path, i
     selected = {node.split("::")[-1] for node in receipt["selected"]}
     latest = {"test_original_yaml_view_and_blob_download_preserve_source_bytes",
               "test_muse_spark_popup_preserves_message_phases"}
-    history = {"test_original_archive_view_and_blob_download_preserve_source_bytes",
+    history = {"test_historical_yaml_view_and_blob_download_preserve_source_bytes",
                "test_historical_muse_spark_popup_preserves_message_phases"}
     assert selected.intersection(latest) == (latest if scope == "publication" else set())
     assert selected.intersection(history) == (history if scope == "publication" and include_history else set())
@@ -453,9 +453,11 @@ def test_workflow_publishes_before_qualification_and_requires_every_lane():
     root = Path(__file__).resolve().parents[3]
     workflow = yaml.safe_load((root / ".github/workflows/ci.yml").read_text())
     jobs = workflow["jobs"]
-    assert jobs["conformance-table"]["if"] == "${{ always() }}"
+    assert jobs["conformance-table"]["if"] == "${{ always() && needs.prepare.outputs.conformance != 'false' }}"
+    for name in ("pages-build", "conformance-fixtures"):
+        assert jobs[name]["if"] == "${{ needs.prepare.outputs.conformance != 'false' }}", name
     for name, job in jobs.items():
-        if name not in {"conformance-table", "deploy-pages", "finalize-publication"}:
+        if name not in {"conformance-table", "deploy-pages", "finalize-publication", "pages-build", "conformance-fixtures"}:
             assert "if" not in job, name
     assert workflow["env"] == {"CONFORMANCE_INCLUDE_HISTORY": "true", "CONFORMANCE_COVERAGE": "exhaustive"}
     assert jobs["conformance-fixtures"]["needs"] == "prepare"
@@ -539,6 +541,8 @@ def _plan_receipts():
     inventory = {item["lane"]: ([*ci_plan.qualification_nodes()] if item["lane"] == "qualification"
                                  else [f"{item['lane']}::test_{index}" for index in range(5)])
                  for item in entries}
+    for name, nodes in inventory.items():
+        nodes.extend(f"{ci_plan.TESTS}/{key}" for key in ci_plan.lane_config(name).test_seconds)
     mode = {"include_history": True, "coverage": "exhaustive", "revision": revision}
     whole = sorted({node for nodes in inventory.values() for node in nodes})
     baseline = [{**mode, "scope": None, "group": None, "eligible": whole, "selected": whole}]
@@ -546,8 +550,8 @@ def _plan_receipts():
     for item in entries:
         eligible = inventory[item["lane"]]
         group = ci_plan.test_group(item)
-        selected = [node for index, node in enumerate(sorted(eligible))
-                    if not group or index % item["count"] == item["index"]]
+        selected = (ci_plan.select_test_group(eligible, item["index"], item["count"], ci_plan.lane_config(item["lane"]))
+                    if group else sorted(eligible))
         assignments.append({**mode, "eligible": eligible, "selected": selected, "group": group,
                             "resource_shard": ci_plan.resource_shard(item),
                             "plan": {"id": ci_plan.plan_digest(), "entry": item["id"], "lane": item["lane"],
@@ -570,6 +574,25 @@ def test_source_owned_group_counts_change_execution_and_accounting_without_workf
     result = verify_ci_selection.verify(baseline, assignments, require_history=True, revision=revision)
     assert result["unique_tests"] == len(baseline[0]["selected"])
     assert workflow.read_bytes() == before_workflow
+    if partition == "tests":
+        nodes = [f"{ci_plan.TESTS}/test_sample.py::test_{index}" for index in range(4)]
+        weighted = replace(lane, default_seconds=2, test_seconds={
+            "test_sample.py::test_0": 12, "test_sample.py::test_2": 8})
+        assert ci_plan.select_test_group(reversed(nodes), 0, 2, weighted) == [nodes[0]]
+        assert ci_plan.select_test_group(nodes, 1, 2, weighted) == [nodes[2], nodes[1], nodes[3]]
+        assert ci_plan.select_test_group(nodes, 0, 2) == [nodes[0], nodes[2]]
+        viewer = ci_plan.lane_config("viewer")
+        stale_key = "viewer::test_0[stale-parameter]"
+        monkeypatch.setattr(ci_plan, "LANES", tuple(
+            replace(item, test_seconds={**item.test_seconds, stale_key: 1}) if item is viewer else item
+            for item in ci_plan.LANES
+        ))
+        digest = ci_plan.plan_digest()
+        for document in assignments:
+            document["plan"]["id"] = digest
+        with pytest.warns(UserWarning, match=r"viewer.*stale-parameter"):
+            result = verify_ci_selection.verify(baseline, assignments, require_history=True, revision=revision)
+        assert result["unique_tests"] == len(baseline[0]["selected"])
 
 
 @pytest.mark.parametrize("fault", [None, "latest", "missing-mode", "reduced", "filtered-baseline", "scoped-baseline", "grouped-baseline"])
@@ -666,6 +689,12 @@ def _context_repo(tmp_path):
     subprocess.run(["git", "-C", str(root), "-c", "user.name=Fixture", "-c", "user.email=fixture@example.com",
                     "-c", "commit.gpgsign=false", "commit", "-qm", "fixture"], check=True)
     return root
+
+
+def _commit_context_source(root):
+    subprocess.run(["git", "-C", str(root), "add", "."], check=True)
+    subprocess.run(["git", "-C", str(root), "-c", "user.name=Fixture", "-c", "user.email=fixture@example.com",
+                    "-c", "commit.gpgsign=false", "commit", "-qm", "updated source"], check=True)
 
 
 @pytest.mark.parametrize("include_history", [False, True])
@@ -823,6 +852,7 @@ def test_capture_provenance_distinguishes_release_from_exact_current_source(tmp_
     assert released["kind"] == "release"
     if workspace_path:
         (root / workspace_path).write_text("# changed workspace build input\n")
+        _commit_context_source(root)
     recorded = version.dynamo_v2_provenance(root)
     assert recorded["kind"] == ("unpublished" if workspace_path else "release")
     assert version.validate_capture_provenance(root, recorded) == version.compact_capture_origin(recorded)
@@ -844,6 +874,7 @@ def test_capture_provenance_rejects_changed_released_parser_source(tmp_path, mon
     source.parent.mkdir(parents=True, exist_ok=True)
     comment = "//" if source.suffix == ".rs" else "#"
     source.write_text((source.read_text() if source.exists() else "") + f"\n{comment} changed parser source\n")
+    _commit_context_source(root)
     monkeypatch.setenv("CONFORMANCE_DYNAMO_V2_LABEL", "current")
     version = ci_publication_cache.dynamo_version
     recorded = version.dynamo_v2_provenance(root)
@@ -852,6 +883,7 @@ def test_capture_provenance_rejects_changed_released_parser_source(tmp_path, mon
         version.validate_capture_provenance(root, recorded)
     manifest = root / "parsers/v2/Cargo.toml"
     manifest.write_text(manifest.read_text().replace('version="1.2.3"', 'version="1.2.4"'))
+    _commit_context_source(root)
     bumped = version.dynamo_v2_provenance(root)
     assert version.validate_capture_provenance(root, bumped) == version.compact_capture_origin(bumped)
 
@@ -871,3 +903,22 @@ def test_unpublished_capture_provenance_rejects_tampering(tmp_path, field, value
     recorded[field] = value
     with pytest.raises(ValueError, match="source identity"):
         version.validate_capture_provenance(root, recorded)
+
+
+@pytest.mark.parametrize("source_path", ["parsers/v2/src/lib.rs", "parsers/v2/Cargo.toml", "Cargo.lock"])
+def test_capture_provenance_binds_fingerprint_to_producing_commit(tmp_path, source_path):
+    root = _context_repo(tmp_path)
+    version = ci_publication_cache.dynamo_version
+    source = root / source_path
+    source.parent.mkdir(parents=True, exist_ok=True)
+    source.write_text((source.read_text() if source.exists() else "") + "\n# changed source\n")
+    recorded = version.dynamo_v2_provenance(root)
+    assert recorded["source_sha256"] == version.source_fingerprint(root)
+    with pytest.raises(ValueError, match="Git commit/source fingerprint mismatch"):
+        version.validate_capture_provenance(root, recorded)
+    _commit_context_source(root)
+    # Even after committing, the valid digest cannot be paired with the old revision.
+    with pytest.raises(ValueError, match="Git commit/source fingerprint mismatch"):
+        version.validate_capture_provenance(root, recorded)
+    committed = version.dynamo_v2_provenance(root)
+    assert version.validate_capture_provenance(root, committed) == version.compact_capture_origin(committed)

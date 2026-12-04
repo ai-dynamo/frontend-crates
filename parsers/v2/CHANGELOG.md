@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.10.15](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-parsers-v2-v0.10.14...dynamo-parsers-v2-v0.10.15) - 2026-12-04
+
+### Bug fixes
+
+- *(parsers-v2)* Reserve V4.1 raw-string closing prefixes (DIS-3428) ([#552](https://github.com/ai-dynamo/frontend-crates/pull/552))
+
+## [0.10.14](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-parsers-v2-v0.10.13...dynamo-parsers-v2-v0.10.14) - 2026-12-02
+
+### Bug fixes
+
+- *(parsers)* Preserve MiniMax M2 literal tool arguments (DIS-3435) ([#328](https://github.com/ai-dynamo/frontend-crates/pull/328))
+
+### Chore
+
+- *(conformance)* [P3] remove obsolete v1 fixture corpus (DIS-3310) ([#522](https://github.com/ai-dynamo/frontend-crates/pull/522))
+
+## [0.10.13](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-parsers-v2-v0.10.12...dynamo-parsers-v2-v0.10.13) - 2026-11-30
+
+### Bug fixes
+
+- *(parsers-v2)* Wrap Kimi K3 structured output in native response envelope ([#688](https://github.com/ai-dynamo/frontend-crates/pull/688))
+
 ## [0.10.10](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-parsers-v2-v0.10.9...dynamo-parsers-v2-v0.10.10) - 2026-11-22
 
 ### Bug fixes

@@ -3,14 +3,12 @@
 """Qualify the native site's actual Chromium journey under the Pages prefix."""
 import hashlib
 import base64
-import io
 import os
 import copy
 import gzip
 import json
 import re
 import shutil
-import tarfile
 import threading
 import ssl
 import sys
@@ -29,18 +27,19 @@ from selenium.webdriver.support.ui import Select, WebDriverWait
 from selenium.webdriver.common.keys import Keys
 from browser_helpers import raw_view_download, settle
 
-from test_browser_viewer import ROOT, _driver, _ready, _server, _choose_engine, _assert_generation_provenance
+from test_browser_viewer import ROOT, _driver, _ready, _server, _choose_engine, _assert_generation_provenance, _published_catalog
 from verify_publication_transport import publication_metadata, runtime_catalog, update_delivery_report, verify_http_publication, verify_http_publication_identity
 from unified_archives import read_source
 from fixture_test_support import (assert_viewer_data_matches_history, capture_releases,
                                   historical_source_bytes, identity_for_key)
 from fixture_test_support import prepare_isolated_publication
 from fixture_test_support import publish
-from test_capture_sources import native_publisher, split_evidence, pin_history
+from test_capture_sources import native_publisher, split_evidence
 import capture_sources
 import unified_history
 import verify_publication_transport as transport
 from capture_versions import capture_release_sort_key
+from v1_capture_retention import selected_targets
 
 # How long the delivery check may wait for a freshly deployed GitHub Pages site to
 # serve the new revision (main runs f9ea1b2e, 6252b6f4 and 7a2e8f96 saw HTTP 503
@@ -48,6 +47,78 @@ from capture_versions import capture_release_sort_key
 # transport through CONFORMANCE_PAGES_PROPAGATION_SECONDS and capped by the
 # delivery budget (CONFORMANCE_DELIVERY_DEADLINE).
 PAGES_PROPAGATION_SECONDS = 300.0
+
+
+@pytest.mark.parametrize("family", ["hermes", "llama3_json", "gpt_oss"])
+@pytest.mark.parametrize("implementation", ["dynamo_v1", "dynamo_v1_jail"])
+def test_legacy_family_history_retains_pre_11_releases_and_current_11_snapshot(historical_published_viewer, family, implementation):
+    catalog = _published_catalog(historical_published_viewer)
+    expected = next(target["version"] for target in selected_targets(
+        unified_history.load_yaml(ROOT / "conformance/dynamo-capture-inventory.yaml")["targets"])
+        if target["implementation"] == "dynamo_v1")
+    current = {row["version"] for row in catalog["capture_generation"]["current"]
+               if row["family"] == family and row["implementation"] == implementation}
+    assert current == {expected}
+    releases = capture_releases(historical_published_viewer, family=family)[implementation]
+    assert {version for version in releases if int(version.split(".")[0]) >= 11} == current
+    latest = unified_history.load_yaml(
+        ROOT / capture_sources.STORE / "families" / family / f"{implementation}.yaml"
+    )
+    assert latest["capture_selection"]["version"] == expected
+    assert latest["records"]
+    by_major = {version.split(".")[0]: version for version in releases if version not in current}
+    if family == "gpt_oss":
+        assert by_major, "the historical control needs a retained release"
+    choices = {f"{implementation}@Latest": expected}
+    for major in dict.fromkeys([*list(by_major)[:1], *list(by_major)[-1:]]):
+        choices[f"{implementation}@{major}.x"] = by_major[major]
+    keys = list(choices)
+    query = urlencode({"tab": "tab-unified", "slots_tab-unified": ",".join([*keys, *(["none"] * (3 - len(keys)))]),
+                       "search_tab-unified": f"model:{family}"})
+    server, _ = _server(root=historical_published_viewer)
+    driver = _driver()
+    try:
+        driver.get(f"http://127.0.0.1:{server.server_port}/index.html?{query}")
+        _ready(driver, "tab-unified")
+        for reload in (False, True):
+            if reload:
+                driver.refresh()
+                _ready(driver, "tab-unified")
+            observed = driver.execute_script("""
+                const comparison = window.__conformanceComparison;
+                const row = comparison.view.rows.find(row => row.family === arguments[0]);
+                const results = Object.fromEntries(arguments[1].map(key => {
+                    const candidates = Object.values(row.cells).flatMap(cell => cell.variants || [cell])
+                        .map(cell => cell.tooltip?.candidates?.find(candidate => candidate.key === key))
+                        .filter(Boolean);
+                    const missing = candidates.filter(candidate => candidate.block?.unavailable_code === 'missing_capture');
+                    const measured = candidates.filter(candidate => candidate.block?.batch_final);
+                    const blocked = candidates.filter(candidate => candidate.block?.unavailable_code === 'source_unavailable');
+                    const versions = results => [...new Set(results.map(candidate => candidate.version))];
+                    return [key, {missing: missing.length, measured: versions(measured), blocked: versions(blocked)}];
+                }));
+                return {families: comparison.view.rows.map(row => row.family), counts: comparison.counts, results};
+            """, family, keys)
+            assert observed["families"] == [family]
+            for key, version in choices.items():
+                result = observed["results"][key]
+                assert observed["counts"][key]["total"] > result["missing"]
+                assert observed["counts"][key]["missing"] == result["missing"]
+                # The first jailed GPT-OSS archive carries producer-blocked observations.
+                if family == "gpt_oss" and key == "dynamo_v1_jail@3.x":
+                    assert result["measured"] == []
+                    assert result["blocked"] == [version]
+                    assert observed["counts"][key]["blocked"] > 0
+                else:
+                    assert result["measured"] == [version]
+                if key.endswith("@Latest"):
+                    assert result["missing"] == 0
+            assert [Select(driver.find_element("css selector", f'[data-slot-capture="{slot}"]')).first_selected_option.get_attribute("value")
+                    for slot in range(len(keys))] == keys
+    finally:
+        driver.quit()
+        server.shutdown()
+        server.server_close()
 
 
 def test_publication_delivery_matches_qualified_artifact(historical_published_viewer, request, monkeypatch, tmp_path):
@@ -163,26 +234,6 @@ def test_http_delivery_recovers_only_failed_get(tmp_path):
 def test_isolated_modes_select_and_download_without_the_history_source(
         split_evidence, native_publisher, tmp_path, monkeypatch, source_catalog, mode):
     root, history, _capture, _path = split_evidence
-    archive_probes = []
-    manifest_path = history / "conformance/fixtures-manifest.json"
-    manifest = json.loads(manifest_path.read_bytes())
-    for relative, member_name in (
-            ("toolcalling/isolated.tar.gz", "toolcalling/isolated/original.yaml"),
-            ("source-evidence/isolated.tar.gz", "source-evidence/isolated/SOURCE.json")):
-        archive_path = history / "conformance/fixtures" / relative
-        archive_path.parent.mkdir(parents=True, exist_ok=True)
-        member_bytes = b'{"recorded": null, "producer": "isolated"}\n'
-        with tarfile.open(archive_path, "w:gz") as output:
-            member = tarfile.TarInfo(member_name)
-            member.size = len(member_bytes)
-            output.addfile(member, io.BytesIO(member_bytes))
-        data = archive_path.read_bytes()
-        manifest["shards"].append({"path": relative, "format": "tar.gz",
-                                   "size": len(data), "sha256": hashlib.sha256(data).hexdigest()})
-        archive_probes.extend([(archive_path.relative_to(history).as_posix(), data),
-                               (member_name, member_bytes), ("conformance/" + member_name, member_bytes)])
-    manifest_path.write_bytes(capture_sources.encoded(manifest))
-    (root / capture_sources.PIN).write_bytes(capture_sources.encoded(pin_history(history)))
     metadata = copy.deepcopy(source_catalog["metadata"])
     metadata["tabs"] = [tab for tab in metadata["tabs"] if tab["suite"] == "unified"]
     metadata["source_hashes"] = {}
@@ -236,13 +287,6 @@ def test_isolated_modes_select_and_download_without_the_history_source(
         WebDriverWait(driver, 15).until(lambda page: page.find_elements("css selector", "#viewer > a[download]"))
         downloaded = raw_view_download(driver)
         assert downloaded["hash"] == downloaded["renderedHash"] == hashlib.sha256(expected).hexdigest()
-        if mode == "history":
-            for path, data in archive_probes:
-                driver.get(base + "?" + urlencode({"raw": path}))
-                WebDriverWait(driver, 15).until(lambda page: page.find_elements("css selector", "#viewer > a[download]"))
-                downloaded = raw_view_download(driver)
-                assert downloaded["hash"] == hashlib.sha256(data).hexdigest()
-                assert downloaded["size"] == len(data)
     finally:
         driver.quit()
         server.shutdown()
@@ -318,13 +362,6 @@ def test_native_publication_prefix_switch_raw_downloads_and_legacy_routes(histor
                 data = historical_source_bytes(history_source, resource["path"])
                 assert hashlib.sha256(data).hexdigest() == resource["sha256"]
                 probes.append((resource["path"], data))
-        archive = next(row for row in inventory["files"]
-                       if row["path"].startswith("conformance/fixtures/toolcalling/") and row["path"].endswith(".tar.gz"))
-        member = next(item for item in capture_sources.archive_members(history_source / archive["path"]) if item["kind"] == "file")
-        with tarfile.open(history_source / archive["path"]) as stream:
-            member_bytes = stream.extractfile(member["path"]).read()
-            probes.extend([(member["path"], member_bytes), ("conformance/" + member["path"], member_bytes)])
-        probes.append((archive["path"], (history_source / archive["path"]).read_bytes()))
         for path, expected in probes:
             driver.get(base + "?" + urlencode({"raw": path}))
             WebDriverWait(driver, 180).until(lambda page: page.find_elements("css selector", "#viewer pre") or page.execute_script("return !!window.__conformanceError"))
@@ -403,28 +440,34 @@ def test_recent_captures_are_embedded_and_older_captures_still_fetch(historical_
     html = (historical_published_viewer / 'index.html').read_text()
     payload = json.loads(re.search(r'id="conformance-embedded">(.*?)</script>', html, re.S).group(1))
     embedded_catalog = json.loads(gzip.decompress(base64.b64decode(payload['catalog']['bytes'])))
-    versions = capture_releases(historical_published_viewer)
     current = sorted({(capture['implementation'], capture['version'])
                       for capture in embedded_catalog['capture_generation']['current']})
     assert payload['captures'] == [list(identity) for identity in current]
-    latest = sorted([implementation, releases[-1]] for implementation, releases in versions.items())
+    candidates = _published_catalog(historical_published_viewer)['sources']['candidates']
+    selectable = {}
+    for candidate in candidates:
+        selectable.setdefault(candidate['implementation'], set()).add(candidate['version'])
+    latest = sorted([implementation, max(releases, key=capture_release_sort_key)]
+                    for implementation, releases in selectable.items())
     server, requests = _server(prefix='/frontend-crates', root=historical_published_viewer)
     driver = _driver()
     base = f'http://127.0.0.1:{server.server_port}/frontend-crates/'
     try:
         for implementation, version in latest:
             requests.clear()
+            grouped = implementation in {'dynamo_v1', 'dynamo_v1_jail'}
             identity = f'{implementation}@{version}'
+            choice = f'{implementation}@Latest' if grouped else identity
             driver.get(base + '?' + urlencode({'tab': 'tab-unified', 'slots_tab-unified': identity + ',,'}))
             _ready(driver, 'tab-unified')
             selected = driver.execute_script("""
                 const panel = document.getElementById('tab-unified');
                 const keys = window.__conformanceController.selection(panel).selected;
                 return window.__CONFORMANCE_PAGE.tabs.find(tab => tab.id === panel.id).candidates
-                  .filter(item => keys.includes(item.key)).map(item => item.identity);
+                  .filter(item => keys.includes(item.key)).map(item => [item.identity, item.version]);
             """)
-            assert selected == [identity], (identity, selected)
-            assert_viewer_data_matches_history(historical_published_viewer, requests, [identity])
+            assert selected == [[choice, version]], (identity, selected)
+            assert_viewer_data_matches_history(historical_published_viewer, requests, [choice])
             assert sum(path.endswith('viewer-resolved-catalog.json.gz') for path in requests) == 1
             assert not driver.execute_script('return window.__conformanceError || null')
         requests.clear()
