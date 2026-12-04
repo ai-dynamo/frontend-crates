@@ -752,48 +752,76 @@ impl<'a> SchemaWalker<'a> {
     // variants. Root and allOf declarations always apply, so they win over variant
     // declarations; a parameter declared only by several variants is typed by their union.
     // Variants that omit the parameter add nothing: a value typed by the declaring variants
-    // stays valid in a variant whose additional properties are unconstrained.
+    // stays valid in a variant whose additional properties are unconstrained. A variant that
+    // declares the parameter more than once through allOf would need their conjunction, so
+    // the variants are not used and the parameter keeps its untyped fallback.
     fn parameter_schemas(&mut self, tag: &str) -> (Vec<&'a Value>, Vec<&'a Value>) {
         let mut required = Vec::new();
         let mut alternatives = Vec::new();
-        self.collect_parameter_schemas(self.root, tag, false, &mut required, &mut alternatives);
+        let mut conjunctive_variant = false;
+        self.collect_parameter_schemas(
+            self.root,
+            tag,
+            &mut required,
+            &mut alternatives,
+            &mut conjunctive_variant,
+        );
         if self.exhausted {
             (Vec::new(), Vec::new())
+        } else if conjunctive_variant {
+            (required, Vec::new())
         } else {
             (required, alternatives)
         }
     }
 
+    // `declared` collects the declarations that apply together: the root and allOf members
+    // extend it, while each anyOf/oneOf branch starts its own variant.
     fn collect_parameter_schemas(
         &mut self,
         schema: &'a Value,
         tag: &str,
-        in_variant: bool,
-        required: &mut Vec<&'a Value>,
+        declared: &mut Vec<&'a Value>,
         alternatives: &mut Vec<&'a Value>,
+        conjunctive_variant: &mut bool,
     ) {
         self.with_schema(schema, (), |walker, schema| {
-            if let Some(child) = schema.get("properties").and_then(|props| props.get(tag)) {
-                let declared = if in_variant {
-                    &mut *alternatives
-                } else {
-                    &mut *required
-                };
-                if !declared.contains(&child) {
-                    declared.push(child);
-                }
+            if let Some(child) = schema.get("properties").and_then(|props| props.get(tag))
+                && !declared.contains(&child)
+            {
+                declared.push(child);
             }
             for keyword in ["allOf", "anyOf", "oneOf"] {
-                if let Some(branches) = schema.get(keyword).and_then(Value::as_array) {
-                    let in_variant = in_variant || keyword != "allOf";
-                    for branch in branches {
+                let Some(branches) = schema.get(keyword).and_then(Value::as_array) else {
+                    continue;
+                };
+                for branch in branches {
+                    if keyword == "allOf" {
                         walker.collect_parameter_schemas(
                             branch,
                             tag,
-                            in_variant,
-                            required,
+                            declared,
                             alternatives,
+                            conjunctive_variant,
                         );
+                        continue;
+                    }
+                    let mut variant = Vec::new();
+                    walker.collect_parameter_schemas(
+                        branch,
+                        tag,
+                        &mut variant,
+                        alternatives,
+                        conjunctive_variant,
+                    );
+                    match variant.as_slice() {
+                        [] => {}
+                        [child] => {
+                            if !alternatives.contains(child) {
+                                alternatives.push(child);
+                            }
+                        }
+                        _ => *conjunctive_variant = true,
                     }
                 }
             }
@@ -1603,6 +1631,40 @@ NS|</tool_call>"#;
                 "{parameters}"
             );
         }
+    }
+
+    #[test]
+    fn variants_declaring_a_parameter_twice_keep_the_untyped_fallback() {
+        let tok = "]<]minimax[>[";
+        let parameters = serde_json::json!({"oneOf": [
+            {"allOf": [
+                {"properties": {"value": {"type": ["integer", "null"]}}},
+                {"properties": {"value": {"type": "integer"}}}
+            ]},
+            {"properties": {"value": {"type": "string"}}}
+        ]});
+        for (raw, expected) in [("null", "null"), ("2", "2")] {
+            assert_eq!(
+                parse_with_parameters(
+                    parameters.clone(),
+                    &format!("{tok}<value>{raw}{tok}</value>")
+                ),
+                serde_json::json!({"value": expected}),
+                "{raw}"
+            );
+        }
+
+        let nested = serde_json::json!({"oneOf": [
+            {"anyOf": [
+                {"properties": {"value": {"type": "integer"}}},
+                {"properties": {"value": {"type": "boolean"}}}
+            ]},
+            {"properties": {"other": {"type": "string"}}}
+        ]});
+        assert_eq!(
+            parse_with_parameters(nested, &format!("{tok}<value>2{tok}</value>")),
+            serde_json::json!({"value": 2})
+        );
     }
 
     #[test]
