@@ -1,15 +1,15 @@
-capture_selection: {"family":"kimi_k3","implementation":"dynamo_v2","lineage":[{"family":"kimi_k3","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/kimi_k3/dynamo_v2-0.10.11.yaml","version":"0.10.11"},{"family":"kimi_k3","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/kimi_k3/dynamo_v2-0.10.12.yaml","version":"0.10.12"},{"family":"kimi_k3","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/kimi_k3/dynamo_v2-0.10.13.yaml","version":"0.10.13"},{"family":"kimi_k3","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/kimi_k3/dynamo_v2-0.10.14.yaml","version":"0.10.14"},{"family":"kimi_k3","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/kimi_k3/dynamo_v2-0.10.15.yaml","version":"0.10.15"},{"family":"kimi_k3","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/kimi_k3/dynamo_v2-0.10.16.yaml","version":"0.10.16"},{"family":"kimi_k3","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/kimi_k3/dynamo_v2-0.10.17.yaml","version":"0.10.17"},{"family":"kimi_k3","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/kimi_k3/dynamo_v2-0.10.7.yaml","version":"0.10.7"},{"family":"kimi_k3","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/kimi_k3/dynamo_v2-0.10.9.yaml","version":"0.10.9"}],"mode":"unified","payload_sha256":"22d0c1a2845e07d12cc47ac36be32f7da0083f2019b972e4c91ba445e619e458","source":"conformance/fixtures-unified-v2/families/kimi_k3/dynamo_v2-0.10.17.yaml","surface":"unified","version":"0.10.17"}
+capture_selection: {"family":"kimi_k3","implementation":"dynamo_v2","lineage":[{"family":"kimi_k3","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/kimi_k3/dynamo_v2-0.10.11.yaml","version":"0.10.11"},{"family":"kimi_k3","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/kimi_k3/dynamo_v2-0.10.12.yaml","version":"0.10.12"},{"family":"kimi_k3","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/kimi_k3/dynamo_v2-0.10.13.yaml","version":"0.10.13"},{"family":"kimi_k3","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/kimi_k3/dynamo_v2-0.10.14.yaml","version":"0.10.14"},{"family":"kimi_k3","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/kimi_k3/dynamo_v2-0.10.15.yaml","version":"0.10.15"},{"family":"kimi_k3","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/kimi_k3/dynamo_v2-0.10.16.yaml","version":"0.10.16"},{"family":"kimi_k3","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/kimi_k3/dynamo_v2-0.10.17.yaml","version":"0.10.17"},{"family":"kimi_k3","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/kimi_k3/dynamo_v2-0.10.7.yaml","version":"0.10.7"},{"family":"kimi_k3","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/kimi_k3/dynamo_v2-0.10.9.yaml","version":"0.10.9"}],"mode":"unified","payload_sha256":"1f965bf88617eb720336f856ef173bac4f484196416726a8fc45100e70c96fe6","source":"conformance/fixtures-unified-v2/families/kimi_k3/dynamo_v2-0.10.17.yaml","surface":"unified","version":"0.10.17"}
 document:
   mode: unified
 schema_version: 3
 provenance:
   status: captured
-  origin: origin_43e10381337ac73e
+  origin: origin_b7cf023592200a21
 origins:
-  origin_43e10381337ac73e:
+  origin_b7cf023592200a21:
     crate_version: 0.10.17
-    source_sha256: 17a9c20a675281d5cb6104f0ce652d9c9550ab6487533d8f740d97e2180f724e
-    git_commit: c82e17633cc2356aaa6fc3b1e4052c218b9b76e4
+    source_sha256: 0e969722672d35056298a9d60611ecdfef8456e5d8eaa02e70f3c8a825b78b08
+    git_commit: a1f11a6be4c65af86955f517a3f7658d5ac17db5
   origin_883f78c28b7d2088:
     crate_version: 0.10.7
     source_sha256: f619b8a811eb503baaf21c349ce337090f35340f22cc0e05a776dff1402e533f
@@ -48,7 +48,7 @@ contexts:
     mode: unified
     record_metadata:
       parser_path: unified
-  context_20682e00018d4daa:
+  context_1f1cac3bc09ccddf:
     mode: unified
     record_metadata:
       parser_path: unified
@@ -180,8 +180,8 @@ contexts:
             - delta_text: ‹finish›
         provenance:
           crate_version: 0.10.17
-          source_sha256: 17a9c20a675281d5cb6104f0ce652d9c9550ab6487533d8f740d97e2180f724e
-          git_commit: c82e17633cc2356aaa6fc3b1e4052c218b9b76e4
+          source_sha256: 0e969722672d35056298a9d60611ecdfef8456e5d8eaa02e70f3c8a825b78b08
+          git_commit: a1f11a6be4c65af86955f517a3f7658d5ac17db5
           implementation: dynamo_v2
           version: 0.10.17
           adapter_sha256: 2de64c1bfaa0a8aa86a1fc2a01c6b752a489f9383ae4e2c26b12ea9721bf9920
@@ -258,7 +258,17 @@ contexts:
           adapter_sha256: 2de64c1bfaa0a8aa86a1fc2a01c6b752a489f9383ae4e2c26b12ea9721bf9920
           job_sha256: 48c813da187ec054acde3e848166656d74bb774f78b26255ffade6384bcdf527
         resolution: fresh_execution
-  context_1e7c649675877727:
+      - result_ref: 9d51c762a1703d320918d3d5e68a875f36a7c6498b4a51b7b15d90639a6bea30
+        provenance:
+          crate_version: 0.10.17
+          source_sha256: 17a9c20a675281d5cb6104f0ce652d9c9550ab6487533d8f740d97e2180f724e
+          git_commit: c82e17633cc2356aaa6fc3b1e4052c218b9b76e4
+          implementation: dynamo_v2
+          version: 0.10.17
+          adapter_sha256: 2de64c1bfaa0a8aa86a1fc2a01c6b752a489f9383ae4e2c26b12ea9721bf9920
+          job_sha256: 48c813da187ec054acde3e848166656d74bb774f78b26255ffade6384bcdf527
+        resolution: fresh_execution
+  context_83e1d68ad2ca2b07:
     mode: unified
     record_metadata:
       parser_path: unified
@@ -390,8 +400,8 @@ contexts:
             - delta_text: ‹finish›
         provenance:
           crate_version: 0.10.17
-          source_sha256: 17a9c20a675281d5cb6104f0ce652d9c9550ab6487533d8f740d97e2180f724e
-          git_commit: c82e17633cc2356aaa6fc3b1e4052c218b9b76e4
+          source_sha256: 0e969722672d35056298a9d60611ecdfef8456e5d8eaa02e70f3c8a825b78b08
+          git_commit: a1f11a6be4c65af86955f517a3f7658d5ac17db5
           implementation: dynamo_v2
           version: 0.10.17
           adapter_sha256: 2de64c1bfaa0a8aa86a1fc2a01c6b752a489f9383ae4e2c26b12ea9721bf9920
@@ -468,7 +478,17 @@ contexts:
           adapter_sha256: 2de64c1bfaa0a8aa86a1fc2a01c6b752a489f9383ae4e2c26b12ea9721bf9920
           job_sha256: 73f783a5773fa2ad1f0677da1f8b6167753cd491243ea833637dec2a949a7fe9
         resolution: fresh_execution
-  context_177e641a41abeee3:
+      - result_ref: ae4382c43f2672f501387399f1e1cd17ee323ea622f997cd1db0c4dc32c46a24
+        provenance:
+          crate_version: 0.10.17
+          source_sha256: 17a9c20a675281d5cb6104f0ce652d9c9550ab6487533d8f740d97e2180f724e
+          git_commit: c82e17633cc2356aaa6fc3b1e4052c218b9b76e4
+          implementation: dynamo_v2
+          version: 0.10.17
+          adapter_sha256: 2de64c1bfaa0a8aa86a1fc2a01c6b752a489f9383ae4e2c26b12ea9721bf9920
+          job_sha256: 73f783a5773fa2ad1f0677da1f8b6167753cd491243ea833637dec2a949a7fe9
+        resolution: fresh_execution
+  context_a7f6c1645a1bdb41:
     mode: unified
     record_metadata:
       parser_path: unified
@@ -600,8 +620,8 @@ contexts:
             - delta_text: ‹finish›
         provenance:
           crate_version: 0.10.17
-          source_sha256: 17a9c20a675281d5cb6104f0ce652d9c9550ab6487533d8f740d97e2180f724e
-          git_commit: c82e17633cc2356aaa6fc3b1e4052c218b9b76e4
+          source_sha256: 0e969722672d35056298a9d60611ecdfef8456e5d8eaa02e70f3c8a825b78b08
+          git_commit: a1f11a6be4c65af86955f517a3f7658d5ac17db5
           implementation: dynamo_v2
           version: 0.10.17
           adapter_sha256: 2de64c1bfaa0a8aa86a1fc2a01c6b752a489f9383ae4e2c26b12ea9721bf9920
@@ -678,7 +698,17 @@ contexts:
           adapter_sha256: 2de64c1bfaa0a8aa86a1fc2a01c6b752a489f9383ae4e2c26b12ea9721bf9920
           job_sha256: 72cbf4c6d6993445a8087b9e6288e5b241403034f4d20db0b294665db864e950
         resolution: fresh_execution
-  context_9fbc20bb5d792263:
+      - result_ref: 934a09dc780ad62aa77fd4d3697f79afeea28c3c3e8a6b9028e46ead2810a9b3
+        provenance:
+          crate_version: 0.10.17
+          source_sha256: 17a9c20a675281d5cb6104f0ce652d9c9550ab6487533d8f740d97e2180f724e
+          git_commit: c82e17633cc2356aaa6fc3b1e4052c218b9b76e4
+          implementation: dynamo_v2
+          version: 0.10.17
+          adapter_sha256: 2de64c1bfaa0a8aa86a1fc2a01c6b752a489f9383ae4e2c26b12ea9721bf9920
+          job_sha256: 72cbf4c6d6993445a8087b9e6288e5b241403034f4d20db0b294665db864e950
+        resolution: fresh_execution
+  context_4dc0989c6a83860c:
     mode: unified
     record_metadata:
       parser_path: unified
@@ -810,8 +840,8 @@ contexts:
             - delta_text: ‹finish›
         provenance:
           crate_version: 0.10.17
-          source_sha256: 17a9c20a675281d5cb6104f0ce652d9c9550ab6487533d8f740d97e2180f724e
-          git_commit: c82e17633cc2356aaa6fc3b1e4052c218b9b76e4
+          source_sha256: 0e969722672d35056298a9d60611ecdfef8456e5d8eaa02e70f3c8a825b78b08
+          git_commit: a1f11a6be4c65af86955f517a3f7658d5ac17db5
           implementation: dynamo_v2
           version: 0.10.17
           adapter_sha256: 2de64c1bfaa0a8aa86a1fc2a01c6b752a489f9383ae4e2c26b12ea9721bf9920
@@ -888,7 +918,17 @@ contexts:
           adapter_sha256: 2de64c1bfaa0a8aa86a1fc2a01c6b752a489f9383ae4e2c26b12ea9721bf9920
           job_sha256: 8a492d3150748c5778937ffb8362acabb340c902648138add9e0725e9825071b
         resolution: fresh_execution
-  context_a1176074633dc543:
+      - result_ref: 826d7dd27f603493816ca4a96035441e86684a978ed2a1e8eb1829afe4986c4c
+        provenance:
+          crate_version: 0.10.17
+          source_sha256: 17a9c20a675281d5cb6104f0ce652d9c9550ab6487533d8f740d97e2180f724e
+          git_commit: c82e17633cc2356aaa6fc3b1e4052c218b9b76e4
+          implementation: dynamo_v2
+          version: 0.10.17
+          adapter_sha256: 2de64c1bfaa0a8aa86a1fc2a01c6b752a489f9383ae4e2c26b12ea9721bf9920
+          job_sha256: 8a492d3150748c5778937ffb8362acabb340c902648138add9e0725e9825071b
+        resolution: fresh_execution
+  context_e49c37ef6e7c3bec:
     mode: unified
     record_metadata:
       parser_path: unified
@@ -980,8 +1020,8 @@ contexts:
             - delta_text: ‹finish›
         provenance:
           crate_version: 0.10.17
-          source_sha256: 17a9c20a675281d5cb6104f0ce652d9c9550ab6487533d8f740d97e2180f724e
-          git_commit: c82e17633cc2356aaa6fc3b1e4052c218b9b76e4
+          source_sha256: 0e969722672d35056298a9d60611ecdfef8456e5d8eaa02e70f3c8a825b78b08
+          git_commit: a1f11a6be4c65af86955f517a3f7658d5ac17db5
           implementation: dynamo_v2
           version: 0.10.17
           adapter_sha256: 2de64c1bfaa0a8aa86a1fc2a01c6b752a489f9383ae4e2c26b12ea9721bf9920
@@ -1058,7 +1098,17 @@ contexts:
           adapter_sha256: 2de64c1bfaa0a8aa86a1fc2a01c6b752a489f9383ae4e2c26b12ea9721bf9920
           job_sha256: dd6eee27dc548ae63d0fd91db7dbb2ea0b48c5c9759713a42d0c61463dda8857
         resolution: fresh_execution
-  context_15e0efd31a68034d:
+      - result_ref: 14824c62fea33b90f515a2a95ea33d80d38cd09cac2186832e4e88cc079142c0
+        provenance:
+          crate_version: 0.10.17
+          source_sha256: 17a9c20a675281d5cb6104f0ce652d9c9550ab6487533d8f740d97e2180f724e
+          git_commit: c82e17633cc2356aaa6fc3b1e4052c218b9b76e4
+          implementation: dynamo_v2
+          version: 0.10.17
+          adapter_sha256: 2de64c1bfaa0a8aa86a1fc2a01c6b752a489f9383ae4e2c26b12ea9721bf9920
+          job_sha256: dd6eee27dc548ae63d0fd91db7dbb2ea0b48c5c9759713a42d0c61463dda8857
+        resolution: fresh_execution
+  context_f41e0fb11531141d:
     mode: unified
     record_metadata:
       parser_path: unified
@@ -1152,8 +1202,8 @@ contexts:
             - delta_text: ‹finish›
         provenance:
           crate_version: 0.10.17
-          source_sha256: 17a9c20a675281d5cb6104f0ce652d9c9550ab6487533d8f740d97e2180f724e
-          git_commit: c82e17633cc2356aaa6fc3b1e4052c218b9b76e4
+          source_sha256: 0e969722672d35056298a9d60611ecdfef8456e5d8eaa02e70f3c8a825b78b08
+          git_commit: a1f11a6be4c65af86955f517a3f7658d5ac17db5
           implementation: dynamo_v2
           version: 0.10.17
           adapter_sha256: 2de64c1bfaa0a8aa86a1fc2a01c6b752a489f9383ae4e2c26b12ea9721bf9920
@@ -1230,7 +1280,17 @@ contexts:
           adapter_sha256: 2de64c1bfaa0a8aa86a1fc2a01c6b752a489f9383ae4e2c26b12ea9721bf9920
           job_sha256: 8dac712e3548e66ff1c4d62cd104393d9950a7c7139062d9c9153a84cc89350c
         resolution: fresh_execution
-  context_277f4e50bed9865d:
+      - result_ref: 0709fb1fdbabf2cac76c17ac60e138bfa6c1d05afa24df9ede2ad8ffdf3d6e5d
+        provenance:
+          crate_version: 0.10.17
+          source_sha256: 17a9c20a675281d5cb6104f0ce652d9c9550ab6487533d8f740d97e2180f724e
+          git_commit: c82e17633cc2356aaa6fc3b1e4052c218b9b76e4
+          implementation: dynamo_v2
+          version: 0.10.17
+          adapter_sha256: 2de64c1bfaa0a8aa86a1fc2a01c6b752a489f9383ae4e2c26b12ea9721bf9920
+          job_sha256: 8dac712e3548e66ff1c4d62cd104393d9950a7c7139062d9c9153a84cc89350c
+        resolution: fresh_execution
+  context_e32738ee68797e9c:
     mode: unified
     record_metadata:
       parser_path: unified
@@ -1368,8 +1428,8 @@ contexts:
             - delta_text: ‹finish›
         provenance:
           crate_version: 0.10.17
-          source_sha256: 17a9c20a675281d5cb6104f0ce652d9c9550ab6487533d8f740d97e2180f724e
-          git_commit: c82e17633cc2356aaa6fc3b1e4052c218b9b76e4
+          source_sha256: 0e969722672d35056298a9d60611ecdfef8456e5d8eaa02e70f3c8a825b78b08
+          git_commit: a1f11a6be4c65af86955f517a3f7658d5ac17db5
           implementation: dynamo_v2
           version: 0.10.17
           adapter_sha256: 2de64c1bfaa0a8aa86a1fc2a01c6b752a489f9383ae4e2c26b12ea9721bf9920
@@ -1741,6 +1801,16 @@ contexts:
           git_commit: da3d3759849d326859daaa6a6785cda8d08fb7f0
           implementation: dynamo_v2
           version: 0.10.16
+          adapter_sha256: 2de64c1bfaa0a8aa86a1fc2a01c6b752a489f9383ae4e2c26b12ea9721bf9920
+          job_sha256: 48e313542088d0da56cfaa0d0ae8c886637efb948e44d1bfc4fcbf71372bf9d8
+        resolution: fresh_execution
+      - result_ref: 1ecef15100b8a846d9d16dba0754d544b87b488b95250e51d965cd406fd01ba3
+        provenance:
+          crate_version: 0.10.17
+          source_sha256: 17a9c20a675281d5cb6104f0ce652d9c9550ab6487533d8f740d97e2180f724e
+          git_commit: c82e17633cc2356aaa6fc3b1e4052c218b9b76e4
+          implementation: dynamo_v2
+          version: 0.10.17
           adapter_sha256: 2de64c1bfaa0a8aa86a1fc2a01c6b752a489f9383ae4e2c26b12ea9721bf9920
           job_sha256: 48e313542088d0da56cfaa0d0ae8c886637efb948e44d1bfc4fcbf71372bf9d8
         resolution: fresh_execution
@@ -5001,7 +5071,7 @@ records:
       - expected: []
   guided_json_native_parameter_array_before_payload:
     case_key: UNIFIED.35-guided_json_native_parameter_array_before_payload
-    context: context_20682e00018d4daa
+    context: context_1f1cac3bc09ccddf
     request: 8263013ea57a5c983d9bfd6c517a1add00e4fa23fd7223e10fdf0caeb89b49c5
     output:
       assembled:
@@ -5050,7 +5120,7 @@ records:
       - expected: []
   guided_json_native_parameter_object_before_payload:
     case_key: UNIFIED.35-guided_json_native_parameter_object_before_payload
-    context: context_1e7c649675877727
+    context: context_83e1d68ad2ca2b07
     request: f3bb49635572c920f9af31549c8f4d15df7a6d655a5cf126aa7da7ce6868d8e8
     output:
       assembled:
@@ -5099,7 +5169,7 @@ records:
       - expected: []
   guided_json_native_parameter_string_before_payload:
     case_key: UNIFIED.35-guided_json_native_parameter_string_before_payload
-    context: context_177e641a41abeee3
+    context: context_a7f6c1645a1bdb41
     request: e513c26acea175e94fd4bd63b01aac260d806333af45083dbdc0ce8dd30d1701
     output:
       assembled:
@@ -5148,7 +5218,7 @@ records:
       - expected: []
   guided_json_noncall_before_native_array_before_payload:
     case_key: UNIFIED.35-guided_json_noncall_before_native_array_before_payload
-    context: context_9fbc20bb5d792263
+    context: context_4dc0989c6a83860c
     request: be4587b15ac19751e91139eed3ad246755738c24be5cdee3cbd615868cba0f40
     output:
       assembled:
@@ -5276,7 +5346,7 @@ records:
       - expected: []
   guided_json_quoted_bare_header_after_payload:
     case_key: UNIFIED.35-guided_json_quoted_bare_header_after_payload
-    context: context_a1176074633dc543
+    context: context_e49c37ef6e7c3bec
     request: b3779350a9396c14fd363281cd473ae34e0532f2a07fb2f94acb6690e5323f99
     output:
       assembled:
@@ -5305,7 +5375,7 @@ records:
           text: <|open|>think<|sep|>self literal<|close|>think<|sep|>
   guided_json_quoted_bare_header_in_answer:
     case_key: UNIFIED.35-guided_json_quoted_bare_header_in_answer
-    context: context_15e0efd31a68034d
+    context: context_f41e0fb11531141d
     request: 3fa5bb1012df542fb709afc5e8a4b84be69584b9c2fafc6b87b85f982b5abea3
     output:
       assembled:
@@ -17013,7 +17083,7 @@ records:
       - expected: []
   prefilled_response_reasoning_markers_literal:
     case_key: UNIFIED.50-prefilled_response_reasoning_markers_literal
-    context: context_277f4e50bed9865d
+    context: context_e32738ee68797e9c
     request: ad73c06ef05bfabd5e7d23fe2bcca277b804f0b4f4e8200409fb70eb7f7f8ebe
     output:
       assembled:
