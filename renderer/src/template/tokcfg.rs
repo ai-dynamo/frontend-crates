@@ -661,10 +661,7 @@ mod tojson_tests {
 
 /// `dict()` must keep insertion order, matching Jinja2 / Python. Without
 /// minijinja's `preserve_order` feature the map sorts its keys, so this
-/// would render `a=2;b=1;` instead of `b=1;a=2;`. Workspace builds can
-/// still pick the feature up from basetenkenizer via cargo feature
-/// unification; asking for it in renderer/Cargo.toml pins it on this
-/// crate itself, and `manifest_asks_for_preserve_order` guards that line.
+/// would render `a=2;b=1;` instead of `b=1;a=2;`.
 #[cfg(test)]
 mod preserve_order_tests {
     #[test]
