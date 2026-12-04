@@ -5,6 +5,8 @@
 //! `tests/fixtures/muse_spark/generate.py` records `cases.json` (corpus
 //! images and two drawn images through `process_mm_data_async`) and
 //! `sizes.json` (`find_resize_target` over a size sweep).
+//! `generate_video.py` records `video.json` (`_video_frames` and
+//! `preprocess_video` over drawn frames).
 
 mod common;
 
@@ -12,7 +14,9 @@ use std::path::Path;
 
 use dynamo_multimodal::image::decode::DecodeLimits;
 use dynamo_multimodal::models::muse_spark::{MuseSparkProcessor, MuseSparkSpec};
-use dynamo_multimodal::processor::{DecodedMedia, MediaMetadata, MmFamilyProcessor, TensorData};
+use dynamo_multimodal::processor::{
+    DecodedMedia, Geometry, MediaMetadata, MmFamilyProcessor, TensorData, TextEncoder,
+};
 use dynamo_multimodal::registry::{ProcessorSpec, processor_from_spec, spec_from_model_dir};
 use dynamo_multimodal::{MmError, token_layout};
 use serde_json::{Value, json};
@@ -219,6 +223,60 @@ fn checkpoint_without_its_ids_is_refused() {
     assert!(matches!(resolved, Err(MmError::InvalidInput { .. })));
 }
 
+/// SGLang's video values: the checkpoint's `video_processor` entry, else
+/// `PreprocessConfig`'s defaults. `fps` null or 0 keeps every frame.
+#[test]
+fn checkpoint_resolves_its_video_values() {
+    fn video_ids(c: &mut Value) {
+        let tokens = c["added_tokens"].as_array_mut().unwrap();
+        for (id, content) in [
+            (200091, "<|video|>"),
+            (200082, "<|vid_start|>"),
+            (200083, "<|vid_end|>"),
+            (200087, "<|vid_frame_separator|>"),
+        ] {
+            tokens.push(json!({"id": id, "content": content}));
+        }
+    }
+    fn shipped(c: &mut Value) {
+        video_ids(c);
+        c["processor_config"]["video_processor"] = json!({
+            "fps": 2.0, "num_frames": 600, "max_video_frame_tokens": 256,
+            "frame_timestamp_format": "Time: {timestamp:.2f}s"
+        });
+    }
+    let video = |name: &str, edit: fn(&mut Value)| match resolve(name, edit) {
+        Ok(ProcessorSpec::MuseSpark(spec)) => spec.video,
+        _ => panic!("{name}: expected a Muse Spark spec"),
+    };
+    assert_eq!(video("video", shipped), video_spec().video);
+    let defaults = video("video-defaults", video_ids).unwrap();
+    assert_eq!(
+        (
+            defaults.sampling_fps,
+            defaults.max_frames,
+            defaults.max_tokens_per_frame,
+            defaults.timestamp_format.as_str(),
+        ),
+        (Some(2.0), 96, 144, "Time: {s:.1f}s")
+    );
+    for (name, edit) in [
+        (
+            "video-fps-null",
+            (|c| {
+                shipped(c);
+                c["processor_config"]["video_processor"]["fps"] = Value::Null;
+            }) as fn(&mut Value),
+        ),
+        ("video-fps-zero", |c| {
+            shipped(c);
+            c["processor_config"]["video_processor"]["fps"] = json!(0);
+        }),
+    ] {
+        assert_eq!(video(name, edit).unwrap().sampling_fps, None, "{name}");
+    }
+}
+
 /// The three image ids that `tokenizer` resolves to.
 fn ids_from_tokenizer(name: &str, tokenizer: Value) -> (i32, i32, i32) {
     let dir = checkpoint_dir(name, |_| {});
@@ -279,4 +337,124 @@ fn ids_resolve_from_a_unigram_vocabulary() {
         }
     });
     assert_eq!(ids_from_tokenizer("unigram", tokenizer), (1, 2, 3));
+}
+
+/// The checkpoint's video values, as `generate_video.py` sets them.
+fn video_spec() -> MuseSparkSpec {
+    serde_json::from_value(json!({
+        "image_token_id": 200092, "image_start_token_id": 200080, "image_end_token_id": 200081,
+        "patch_size": 14, "merge_size": 2, "min_image_tokens": 1, "max_image_tokens": 4096,
+        "image_mean": [0.5, 0.5, 0.5], "image_std": [0.5, 0.5, 0.5],
+        "video": {
+            "video_token_id": 200091, "video_start_token_id": 200082, "video_end_token_id": 200083,
+            "frame_separator_token_id": 200087, "patch_temporal": 2, "sampling_fps": 2.0,
+            "max_frames": 600, "max_tokens_per_frame": 256,
+            "timestamp_format": "Time: {timestamp:.2f}s"
+        }
+    }))
+    .unwrap()
+}
+
+/// `_video_frames` over decoder inputs: the frames to decode, the last one
+/// repeated up to one clip.
+#[test]
+fn video_frames_match_sglang() {
+    let video = video_spec().video.unwrap();
+    for case in fixture("video.json")["indices"].as_array().unwrap() {
+        let (total, fps) = (
+            case["total"].as_u64().unwrap(),
+            case["fps"].as_f64().unwrap(),
+        );
+        let frames = video.frame_indices(total, fps).unwrap();
+        let expected: Vec<u64> = serde_json::from_value(case["frames"].clone()).unwrap();
+        assert_eq!(frames, expected, "{total} frames at {fps} fps");
+    }
+}
+
+/// The timestamp text a video's layout asks the host to encode.
+struct Recorder(std::sync::Mutex<Vec<String>>);
+
+impl TextEncoder for Recorder {
+    fn encode(&self, text: &str) -> dynamo_multimodal::Result<Vec<i32>> {
+        self.0.lock().unwrap().push(text.to_owned());
+        Ok(vec![1, 2])
+    }
+}
+
+#[test]
+fn video_features_match_sglang() {
+    let spec = video_spec();
+    let sampler = spec.video.clone().unwrap();
+    let family = MuseSparkProcessor::new(spec).unwrap();
+    for case in fixture("video.json")["videos"].as_array().unwrap() {
+        let (total, fps) = (
+            case["total"].as_u64().unwrap(),
+            case["fps"].as_f64().unwrap(),
+        );
+        let (h, w) = (
+            case["h"].as_u64().unwrap() as usize,
+            case["w"].as_u64().unwrap() as usize,
+        );
+        let indices = sampler.frame_indices(total, fps).unwrap();
+        // `generate_video.py`'s drawn frame `i` of a `total`-frame video.
+        let rgb: Vec<u8> = (indices.iter())
+            .flat_map(|&i| {
+                (0..h).flat_map(move |y| {
+                    (0..w).flat_map(move |x| {
+                        (0..3).map(move |c| {
+                            ((total + i * 7 + y as u64 * 3 + x as u64 * 5 + c * 11) % 256) as u8
+                        })
+                    })
+                })
+            })
+            .collect();
+        let media = DecodedMedia::Video {
+            rgb,
+            height: h,
+            width: w,
+            frame_indices: indices,
+            fps,
+        };
+        let item = family.process_item(&media).unwrap();
+        let TensorData::F32(values) = &item.feature.data else {
+            panic!("float32 pixels");
+        };
+        let Some(Geometry::TimedGrid { grid, timestamps }) = &item.geometry else {
+            panic!("a timed grid");
+        };
+        let text = Recorder(Default::default());
+        let ids = [7, 200091, 8];
+        let layout = family
+            .layout_with_text(&ids, std::slice::from_ref(&item), &text)
+            .unwrap();
+        let expanded =
+            token_layout::apply_layout(&ids, &layout, &[item.feature_token_count], usize::MAX)
+                .unwrap();
+        let clips = timestamps.len();
+        let per_clip = (grid[1] * grid[2]) as usize;
+        assert_eq!(
+            json!({
+                "shape": item.feature.shape,
+                "sha256": common::sha256_le(values.iter().map(|v| v.to_le_bytes())),
+                "patches_per_clip": per_clip,
+                "timestamps": timestamps,
+                "text": text.0.into_inner().unwrap(),
+            }),
+            json!({
+                "shape": case["shape"],
+                "sha256": case["sha256"],
+                "patches_per_clip": case["patches_per_clip"],
+                "timestamps": case["timestamps"],
+                "text": case["text"],
+            }),
+            "{total} frames of {w}x{h}"
+        );
+        // <|vid_start|>, per clip a separator after the first, 2 timestamp ids
+        // and the clip's run, then <|vid_end|>, between the prompt's 2 ids.
+        assert_eq!(
+            expanded.input_ids.len(),
+            2 + 2 + clips * (2 + per_clip) + clips - 1
+        );
+        assert_eq!(expanded.feature_ranges[0].len(), clips);
+    }
 }
