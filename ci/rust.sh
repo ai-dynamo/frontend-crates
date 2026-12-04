@@ -62,6 +62,33 @@ if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
   printf 'capture_report_directory=%s\n' "$CONFORMANCE_CAPTURE_REPORT_DIR" >> "$GITHUB_OUTPUT"
 fi
 run 'Workspace tests' cargo nextest run --workspace --all-targets --locked
+# CI runs every ignored test except these. Add a new exception here with its reason.
+not_run=(
+  # Other steps run these.
+  'binary_id(dynamo-parsers-v2::structural_tag_xgrammar)'
+  'package(dynamo-multimodal)'
+  # The parser still fails these cases.
+  'binary_id(dynamo-parsers) & test(=tool_calling::parsers::tests::test_ibm_granite_40_tiny_preview_simple)'
+  'binary_id(dynamo-parsers) & test(=tool_calling::parsers::tests::test_salesforce_llama_xlam_2_8b_fc_r_simple)'
+  'binary_id(dynamo-parsers::jail) & test(=tests::test_jailed_stream_mistral_false_positive_then_tool_calls_marker)'
+  # The GLM 4.7 schema cases fail on XGrammar 0.2.7 and 0.2.8.
+  'binary(glm47_schema_conformance) & test(=authored_schemas_accept_valid_and_reject_invalid_wires)'
+  # These import the full xgrammar package, but CI installs only the lean verifier.
+  'binary_id(dynamo-parsers) & test(=tool_calling::structural_tag::tests::empty_xml_tool_compiles_and_terminates)'
+  'binary_id(dynamo-parsers) & test(=tool_calling::structural_tag::tests::empty_xml_tool_rejects_argument_whitespace_loop)'
+  'binary_id(dynamo-parsers) & test(=tool_calling::structural_tag::tests::native_empty_qwen_call_preserves_nonempty_framing)'
+  'binary_id(dynamo-parsers::glm47_structural_tag) & test(=glm47_xgrammar_roundtrip)'
+  # Manual drivers that read local inputs.
+  'binary_id(dynamo-parsers) & test(=tool_calling::xml::differential_sweep::sweep_schema_corpus)'
+  'binary_id(dynamo-parsers-v2) & test(=tool_calling::v1core::xml::differential_sweep::sweep_schema_corpus)'
+  'binary_id(dynamo-renderer) & test(=template::oai::tests::adaptive_system_corpus_audit)'
+  'binary_id(dynamo-renderer) & test(=template::oai::tests::dump_gptoss_tool_prompt)'
+  # These need external oracle files or network access.
+  'binary_id(conformance-publisher::frozen_aliases) & test(=all_aliases_match_frozen_python)'
+  'binary_id(conformance-publisher::frozen_yaml) & test(=all_frozen_yaml_values_match)'
+  'binary_id(dynamo-parsers-v2) & test(=unified::harmony::encoding::tests::concurrent_real_loader_initializes_an_empty_cache)'
+)
+run 'Ignored tests' cargo nextest run --workspace --all-targets --locked --run-ignored only --no-tests=warn -E "$(IFS='|'; echo "not (${not_run[*]})")"
 run 'Optimized Python grammar' env PYTHONOPTIMIZE=1 cargo test --workspace --locked --test unified_parity structural_response_case_checks_the_schema_before_parsing
 # Video tests use libvpx for CPU decoding on runners without an NVIDIA GPU.
 if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
@@ -69,6 +96,8 @@ if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
   run 'Install video dependencies' sudo apt-get install -y --no-install-recommends libvpx9
 fi
 run 'Multimodal features' cargo test -p dynamo-multimodal --all-targets --all-features --locked
+# The ignored video_decode tests need an NVIDIA GPU.
+run 'Multimodal ignored tests' cargo nextest run -p dynamo-multimodal --all-targets --all-features --locked --run-ignored only --no-tests=warn -E 'not test(/^video_decode::/)'
 run 'Parser recovery work bounds' cargo test --locked -p dynamo-parsers-v2 --features test-utils --test gemma4_native_recovery
 # nextest excludes doctests, so they need their own invocation.
 run 'Doctests' cargo test --workspace --doc --locked

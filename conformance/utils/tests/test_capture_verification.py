@@ -12,6 +12,26 @@ import yaml
 
 import report_capture_verification
 
+IGNORED_FILTER = "not (" + "|".join([
+    "binary_id(dynamo-parsers-v2::structural_tag_xgrammar)",
+    "package(dynamo-multimodal)",
+    "binary_id(dynamo-parsers) & test(=tool_calling::parsers::tests::test_ibm_granite_40_tiny_preview_simple)",
+    "binary_id(dynamo-parsers) & test(=tool_calling::parsers::tests::test_salesforce_llama_xlam_2_8b_fc_r_simple)",
+    "binary_id(dynamo-parsers::jail) & test(=tests::test_jailed_stream_mistral_false_positive_then_tool_calls_marker)",
+    "binary(glm47_schema_conformance) & test(=authored_schemas_accept_valid_and_reject_invalid_wires)",
+    "binary_id(dynamo-parsers) & test(=tool_calling::structural_tag::tests::empty_xml_tool_compiles_and_terminates)",
+    "binary_id(dynamo-parsers) & test(=tool_calling::structural_tag::tests::empty_xml_tool_rejects_argument_whitespace_loop)",
+    "binary_id(dynamo-parsers) & test(=tool_calling::structural_tag::tests::native_empty_qwen_call_preserves_nonempty_framing)",
+    "binary_id(dynamo-parsers::glm47_structural_tag) & test(=glm47_xgrammar_roundtrip)",
+    "binary_id(dynamo-parsers) & test(=tool_calling::xml::differential_sweep::sweep_schema_corpus)",
+    "binary_id(dynamo-parsers-v2) & test(=tool_calling::v1core::xml::differential_sweep::sweep_schema_corpus)",
+    "binary_id(dynamo-renderer) & test(=template::oai::tests::adaptive_system_corpus_audit)",
+    "binary_id(dynamo-renderer) & test(=template::oai::tests::dump_gptoss_tool_prompt)",
+    "binary_id(conformance-publisher::frozen_aliases) & test(=all_aliases_match_frozen_python)",
+    "binary_id(conformance-publisher::frozen_yaml) & test(=all_frozen_yaml_values_match)",
+    "binary_id(dynamo-parsers-v2) & test(=unified::harmony::encoding::tests::concurrent_real_loader_initializes_an_empty_cache)",
+]) + ")"
+
 
 @pytest.mark.parametrize("fault", [None, "golden", "recorded", "missing", "empty", "wrong_severity", "stale"])
 def test_executed_receipts_warn_for_golden_and_fail_for_unverified_yaml(tmp_path, fault, monkeypatch):
@@ -104,7 +124,7 @@ def test_rust_ci_retains_real_receipts_only_after_tests_start(tmp_path, fault, c
         if tool == "cargo":
             if fault == "test-build" and "--no-run" in args:
                 sys.exit(101)
-            if args[:2] == ["nextest", "run"]:
+            if args[:2] == ["nextest", "run"] and "--run-ignored" not in args:
                 assert Path(os.environ["CONFORMANCE_GOLDEN_ROOT"], "prepared").is_file()
                 directory = Path(os.environ["CONFORMANCE_CAPTURE_REPORT_DIR"])
                 for suite, blocking in {report_capture_verification.SUITES!r}.items():
@@ -162,8 +182,12 @@ def test_rust_ci_retains_real_receipts_only_after_tests_start(tmp_path, fault, c
             ["test", "--locked", "-p", "dynamo-parsers-v2", "--test", "structural_tag_xgrammar", "--", "--ignored", "--nocapture"],
             ["test", "--workspace", "--all-targets", "--locked", "--no-run"],
             ["nextest", "run", "--workspace", "--all-targets", "--locked"],
+            ["nextest", "run", "--workspace", "--all-targets", "--locked", "--run-ignored", "only", "--no-tests=warn",
+             "-E", IGNORED_FILTER],
             ["test", "--workspace", "--locked", "--test", "unified_parity", "structural_response_case_checks_the_schema_before_parsing"],
             ["test", "-p", "dynamo-multimodal", "--all-targets", "--all-features", "--locked"],
+            ["nextest", "run", "-p", "dynamo-multimodal", "--all-targets", "--all-features", "--locked", "--run-ignored", "only",
+             "--no-tests=warn", "-E", "not test(/^video_decode::/)"],
             ["test", "--locked", "-p", "dynamo-parsers-v2", "--features", "test-utils", "--test", "gemma4_native_recovery"],
             ["test", "--workspace", "--doc", "--locked"], ["test", "-p", "dynamo-protocols", "--features", "protocol-schema", "--locked"],
             ["clippy", "--workspace", "--all-targets", "--all-features", "--locked", "--", "-D", "warnings"],
