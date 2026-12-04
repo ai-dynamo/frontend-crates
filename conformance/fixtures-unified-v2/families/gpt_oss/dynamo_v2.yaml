@@ -1,15 +1,15 @@
-capture_selection: {"family":"gpt_oss","implementation":"dynamo_v2","lineage":[{"family":"gpt_oss","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/gpt_oss/dynamo_v2-0.10.11.yaml","version":"0.10.11"},{"family":"gpt_oss","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/gpt_oss/dynamo_v2-0.10.12.yaml","version":"0.10.12"},{"family":"gpt_oss","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/gpt_oss/dynamo_v2-0.10.16.yaml","version":"0.10.16"},{"family":"gpt_oss","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/gpt_oss/dynamo_v2-0.10.7.yaml","version":"0.10.7"},{"family":"gpt_oss","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/gpt_oss/dynamo_v2-0.10.9.yaml","version":"0.10.9"}],"mode":"unified","payload_sha256":"8f94b78a2b2f561dea9bf7c4d719f0dacbfc27aa775e575cf2b47e6aab5dddf2","source":"conformance/fixtures-unified-v2/families/gpt_oss/dynamo_v2-0.10.16.yaml","surface":"unified","version":"0.10.16"}
+capture_selection: {"family":"gpt_oss","implementation":"dynamo_v2","lineage":[{"family":"gpt_oss","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/gpt_oss/dynamo_v2-0.10.11.yaml","version":"0.10.11"},{"family":"gpt_oss","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/gpt_oss/dynamo_v2-0.10.12.yaml","version":"0.10.12"},{"family":"gpt_oss","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/gpt_oss/dynamo_v2-0.10.16.yaml","version":"0.10.16"},{"family":"gpt_oss","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/gpt_oss/dynamo_v2-0.10.7.yaml","version":"0.10.7"},{"family":"gpt_oss","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/gpt_oss/dynamo_v2-0.10.9.yaml","version":"0.10.9"}],"mode":"unified","payload_sha256":"64c93289ed7f646e88f2d648e1edeb4c11c25ca99e9437157f4ea42f8778dae9","source":"conformance/fixtures-unified-v2/families/gpt_oss/dynamo_v2-0.10.16.yaml","surface":"unified","version":"0.10.16"}
 document:
   mode: unified
 schema_version: 3
 provenance:
   status: captured
-  origin: origin_fa745f4346e407ec
+  origin: origin_6a8a2b009fc3ca85
 origins:
-  origin_fa745f4346e407ec:
+  origin_6a8a2b009fc3ca85:
     crate_version: 0.10.16
-    source_sha256: 82bbe3366fd56f6e10d4fddfa579039a31a884cbdc8e7fc87fb2e43196b66006
-    git_commit: 790e901b4957c11bc47dffd4e0a41c171440df96
+    source_sha256: 79889e19f398a0821772eb869cb3682a0168d34f0ac0da4f1b2b101c26a24b3b
+    git_commit: 5db6c8947b1d18630f3a68c713e6573a76df2ee8
   origin_883f78c28b7d2088:
     crate_version: 0.10.7
     source_sha256: f619b8a811eb503baaf21c349ce337090f35340f22cc0e05a776dff1402e533f
@@ -18,6 +18,10 @@ origins:
     crate_version: 0.10.7
     source_sha256: 8cbe85cda4fbb66d5cde7bb4d09367633a19ba18b57a0a7bd3198c42d565df81
     git_commit: 7f1faf65f72849bc2d78a9b1b1ff1a6ce0345daf
+  origin_fa745f4346e407ec:
+    crate_version: 0.10.16
+    source_sha256: 82bbe3366fd56f6e10d4fddfa579039a31a884cbdc8e7fc87fb2e43196b66006
+    git_commit: 790e901b4957c11bc47dffd4e0a41c171440df96
 producers:
   producer_446828e67b23fad3:
     captured_with:
@@ -36,7 +40,7 @@ contexts:
     mode: unified
     record_metadata:
       parser_path: unified
-  context_7d6d2a3c650756ff:
+  context_f1328ecc3157cd3d:
     mode: unified
     record_metadata:
       parser_path: unified
@@ -68,8 +72,8 @@ contexts:
             - delta_text: <|start|>assistant to=python<|channel|>analysis<|message|>print(1)<|call|>
         provenance:
           crate_version: 0.10.16
-          source_sha256: 82bbe3366fd56f6e10d4fddfa579039a31a884cbdc8e7fc87fb2e43196b66006
-          git_commit: 790e901b4957c11bc47dffd4e0a41c171440df96
+          source_sha256: 79889e19f398a0821772eb869cb3682a0168d34f0ac0da4f1b2b101c26a24b3b
+          git_commit: 5db6c8947b1d18630f3a68c713e6573a76df2ee8
           implementation: dynamo_v2
           version: 0.10.16
           adapter_sha256: 2de64c1bfaa0a8aa86a1fc2a01c6b752a489f9383ae4e2c26b12ea9721bf9920
@@ -346,6 +350,40 @@ contexts:
           implementation: dynamo_v2
           version: 0.10.12
           adapter_sha256: 7590736f62684c273f10c4f47e065178134b4d2fafdfb6584b670f0819f22c82
+          job_sha256: d64fbea86db8ea085579d0b757caa32593c00641e02a78f3abdeb48c1b1b9d99
+        resolution: fresh_execution
+      - result:
+          assembled:
+          - kind: tool_call
+            name: python
+            arguments: '"print(1)"'
+          chunks:
+          - expected:
+            - kind: tool_call
+              name: python
+              arguments: '"print(1)"'
+              complete: true
+          - expected: []
+          capture_input:
+            init:
+              starting_state: None
+              tool_output_mode: Native
+              named_tool: null
+            finish_reason: stop
+            input: <|start|>assistant to=python<|channel|>analysis<|message|>print(1)<|call|>
+            tools:
+            - name: python
+              parameters:
+                type: string
+            chunks:
+            - delta_text: <|start|>assistant to=python<|channel|>analysis<|message|>print(1)<|call|>
+        provenance:
+          crate_version: 0.10.16
+          source_sha256: 82bbe3366fd56f6e10d4fddfa579039a31a884cbdc8e7fc87fb2e43196b66006
+          git_commit: 790e901b4957c11bc47dffd4e0a41c171440df96
+          implementation: dynamo_v2
+          version: 0.10.16
+          adapter_sha256: 2de64c1bfaa0a8aa86a1fc2a01c6b752a489f9383ae4e2c26b12ea9721bf9920
           job_sha256: d64fbea86db8ea085579d0b757caa32593c00641e02a78f3abdeb48c1b1b9d99
         resolution: fresh_execution
 record_defaults:
@@ -5807,7 +5845,7 @@ records:
       - expected: []
   gpt_oss_native_builtin_python_raw:
     case_key: UNIFIED.gpt_oss-native_builtin_python_raw
-    context: context_7d6d2a3c650756ff
+    context: context_f1328ecc3157cd3d
     request: 926b3bd2ef37d84f3f69cb8215ce3dbc60b3564ea0f788269d930541afd3adf8
     output:
       assembled: []
