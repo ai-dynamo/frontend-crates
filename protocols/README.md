@@ -8,7 +8,9 @@ Request/response types for OpenAI- and Anthropic-compatible inference servers. B
 - **Batch API** — re-exported from upstream.
 - **Files API** — re-exported from upstream.
 - **Responses API** — input chain owned (relaxed for Codex / Agents SDK); output chain re-exported from upstream.
-- **Completions** — locally owned request; response types re-exported from upstream.
+- **Completions** — locally owned request; locally owned `Choice` and
+  `CreateCompletionResponse` (token-id extensions); remaining response types
+  re-exported from upstream.
 - **Anthropic Messages** — fully owned (no upstream equivalent).
 - **Embeddings**, **Images** — re-exported.
 
@@ -35,11 +37,11 @@ their previous behavior.
 
 The `protocol-schema` feature is disabled by default. When enabled, it supplies utoipa 5 `ToSchema`
 implementations for locally owned chat/completion requests, chat responses,
-chat stream chunks, and their locally owned nested types. It uses the released
-`async-openai` dependency without requiring an upstream schema feature or Git
-override. It does not enable an HTTP client or change Serde behavior.
-Wholly re-exported types (including `CreateCompletionResponse`) and other
-endpoint families are outside this initial schema surface.
+chat stream chunks, completion responses, and their locally owned nested
+types. It uses the released `async-openai` dependency without requiring an
+upstream schema feature or Git override. It does not enable an HTTP client or
+change Serde behavior. Wholly re-exported types and other endpoint families
+are outside this initial schema surface.
 
 ```rust,ignore
 #[derive(utoipa::OpenApi)]
@@ -47,7 +49,8 @@ endpoint families are outside this initial schema surface.
     dynamo_protocols::types::CreateChatCompletionRequest,
     dynamo_protocols::types::CreateCompletionRequest,
     dynamo_protocols::types::CreateChatCompletionResponse,
-    dynamo_protocols::types::CreateChatCompletionStreamResponse
+    dynamo_protocols::types::CreateChatCompletionStreamResponse,
+    dynamo_protocols::types::CreateCompletionResponse
 )))]
 struct Contract;
 ```
@@ -90,9 +93,10 @@ this crate. The following are not currently covered:
   slots, not detailed schemas. Their nested fields, enum alternatives, and
   constraints require external resolution as described above. A resolved local
   `$ref` can still point to an incomplete import slot.
-- **Wholly re-exported completion responses.** `CreateCompletionResponse` does
-  not gain `ToSchema` from this feature. Completion request coverage must not be
-  interpreted as completion response or streaming-response coverage.
+- **Completion streaming responses.** `CreateCompletionResponse` is locally
+  owned and gains `ToSchema`, but there is no separate streaming-response type
+  for completions in this surface. Unary coverage must not be interpreted as
+  streaming-response coverage.
 - **Other protocol families and errors.** Responses, Anthropic Messages, Batch,
   Files, Embeddings, Images, and Realtime do not have schema exports through
   this feature. It also does not define server error-response contracts.

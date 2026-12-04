@@ -35,7 +35,7 @@ pub use async_openai::types::chat::{
     ChatCompletionRequestFunctionMessage, ChatCompletionRequestFunctionMessageArgs,
     ChatCompletionRequestMessageContentPartAudio, ChatCompletionRequestMessageContentPartRefusal,
     ChatCompletionRequestMessageContentPartText, ChatCompletionRequestSystemMessageContent,
-    ChatCompletionRequestSystemMessageContentPart, ChatCompletionResponseMessageAudio, Choice,
+    ChatCompletionRequestSystemMessageContentPart, ChatCompletionResponseMessageAudio,
     CompletionFinishReason, CompletionTokensDetails, CompletionUsage, ImageDetail, InputAudio,
     InputAudioFormat, Logprobs, PredictionContent, PredictionContentContent, Prompt,
     PromptTokensDetails, ResponseFormat, ResponseFormatJsonSchema, Role, ServiceTier,
@@ -1503,6 +1503,14 @@ pub struct ChatChoice {
     pub finish_reason: Option<FinishReason>,
     #[cfg_attr(feature = "protocol-schema", schema(required))]
     pub logprobs: Option<ChatChoiceLogprobs>,
+    /// Generated token ids for this choice, when the request set
+    /// `return_token_ids`. Streaming carries the per-chunk delta, never a
+    /// running total.
+    ///
+    /// Unlike the two fields above, this key is omitted when absent, so a
+    /// response is byte-identical for every client that did not opt in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub token_ids: Option<Vec<u32>>,
 }
 
 /// Serializes `usage` through a shadow struct that omits absent optional
@@ -1664,6 +1672,14 @@ pub struct ChatChoiceStream {
     pub finish_reason: Option<FinishReason>,
     #[cfg_attr(feature = "protocol-schema", schema(required))]
     pub logprobs: Option<ChatChoiceLogprobs>,
+    /// Generated token ids for this choice, when the request set
+    /// `return_token_ids`. Streaming carries the per-chunk delta, never a
+    /// running total.
+    ///
+    /// Unlike the two fields above, this key is omitted when absent, so a
+    /// response is byte-identical for every client that did not opt in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub token_ids: Option<Vec<u32>>,
 }
 
 /// Streaming chat completion response with extended choices.
@@ -2435,6 +2451,7 @@ mod tests {
                 },
                 finish_reason: Some(FinishReason::Stop),
                 logprobs: None,
+                token_ids: None,
             }],
             created: 0,
             model: "dummy-model".into(),
@@ -2452,6 +2469,10 @@ mod tests {
         let choice = &json["choices"][0];
         assert_eq!(choice["finish_reason"], "stop");
         assert_eq!(choice["logprobs"], serde_json::Value::Null);
+        assert!(
+            choice.get("token_ids").is_none(),
+            "token_ids should be omitted when the request did not opt in"
+        );
         let message = &choice["message"];
         assert_eq!(message["refusal"], serde_json::Value::Null);
         for absent in ["tool_calls", "function_call", "audio", "reasoning_content"] {
@@ -2478,6 +2499,7 @@ mod tests {
                 },
                 finish_reason: None,
                 logprobs: None,
+                token_ids: None,
             }],
             created: 0,
             model: "dummy-model".into(),
@@ -2492,6 +2514,70 @@ mod tests {
         for absent in ["usage", "service_tier", "system_fingerprint"] {
             assert!(json.get(absent).is_none(), "{absent} should be omitted");
         }
+        assert!(
+            json["choices"][0].get("token_ids").is_none(),
+            "token_ids should be omitted when the request did not opt in"
+        );
+    }
+
+    #[test]
+    fn chat_choice_round_trips_token_ids() {
+        let mut choice = ChatChoice {
+            index: 0,
+            message: ChatCompletionResponseMessage {
+                content: Some(ChatCompletionMessageContent::Text("hi".into())),
+                refusal: None,
+                tool_calls: None,
+                role: Role::Assistant,
+                function_call: None,
+                audio: None,
+                reasoning_content: None,
+            },
+            finish_reason: Some(FinishReason::Stop),
+            logprobs: None,
+            token_ids: Some(vec![1, 2, 3]),
+        };
+
+        let json = serde_json::to_value(&choice).expect("serialize");
+        assert_eq!(json["token_ids"], serde_json::json!([1, 2, 3]));
+        let back: ChatChoice = serde_json::from_value(json).expect("deserialize");
+        assert_eq!(back.token_ids, Some(vec![1, 2, 3]));
+
+        // The same value without the opt-in is byte-identical to a pre-field payload.
+        choice.token_ids = None;
+        let legacy = serde_json::to_value(&choice).expect("serialize");
+        assert!(legacy.get("token_ids").is_none());
+        let back: ChatChoice = serde_json::from_value(legacy).expect("deserialize legacy");
+        assert!(back.token_ids.is_none());
+    }
+
+    #[test]
+    fn stream_choice_round_trips_token_ids() {
+        let mut choice = ChatChoiceStream {
+            index: 0,
+            delta: ChatCompletionStreamResponseDelta {
+                content: Some(ChatCompletionMessageContent::Text("hi".into())),
+                function_call: None,
+                tool_calls: None,
+                role: None,
+                refusal: None,
+                reasoning_content: None,
+            },
+            finish_reason: None,
+            logprobs: None,
+            token_ids: Some(vec![7, 8]),
+        };
+
+        let json = serde_json::to_value(&choice).expect("serialize");
+        assert_eq!(json["token_ids"], serde_json::json!([7, 8]));
+        let back: ChatChoiceStream = serde_json::from_value(json).expect("deserialize");
+        assert_eq!(back.token_ids, Some(vec![7, 8]));
+
+        choice.token_ids = None;
+        let legacy = serde_json::to_value(&choice).expect("serialize");
+        assert!(legacy.get("token_ids").is_none());
+        let back: ChatChoiceStream = serde_json::from_value(legacy).expect("deserialize legacy");
+        assert!(back.token_ids.is_none());
     }
 
     #[test]
