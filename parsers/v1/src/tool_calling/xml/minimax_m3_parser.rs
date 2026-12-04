@@ -752,9 +752,10 @@ impl<'a> SchemaWalker<'a> {
     // variants. Root and allOf declarations always apply, so they win over variant
     // declarations; a parameter declared only by several variants is typed by their union.
     // Variants that omit the parameter add nothing: a value typed by the declaring variants
-    // stays valid in a variant whose additional properties are unconstrained. A variant that
-    // declares the parameter more than once through allOf would need their conjunction, so
-    // the variants are not used and the parameter keeps its untyped fallback.
+    // stays valid in a variant whose additional properties are unconstrained. A variant whose
+    // declarations must hold together (several through allOf, or one beside a nested
+    // anyOf/oneOf that also declares it) would need their conjunction, so the variants are not
+    // used and the parameter keeps its untyped fallback.
     fn parameter_schemas(&mut self, tag: &str) -> (Vec<&'a Value>, Vec<&'a Value>) {
         let mut required = Vec::new();
         let mut alternatives = Vec::new();
@@ -765,6 +766,7 @@ impl<'a> SchemaWalker<'a> {
             &mut required,
             &mut alternatives,
             &mut conjunctive_variant,
+            &mut false,
         );
         if self.exhausted {
             (Vec::new(), Vec::new())
@@ -776,7 +778,8 @@ impl<'a> SchemaWalker<'a> {
     }
 
     // `declared` collects the declarations that apply together: the root and allOf members
-    // extend it, while each anyOf/oneOf branch starts its own variant.
+    // extend it, while each anyOf/oneOf branch starts its own variant. `nested` records that a
+    // variant below this group declared the parameter.
     fn collect_parameter_schemas(
         &mut self,
         schema: &'a Value,
@@ -784,6 +787,7 @@ impl<'a> SchemaWalker<'a> {
         declared: &mut Vec<&'a Value>,
         alternatives: &mut Vec<&'a Value>,
         conjunctive_variant: &mut bool,
+        nested: &mut bool,
     ) {
         self.with_schema(schema, (), |walker, schema| {
             if let Some(child) = schema.get("properties").and_then(|props| props.get(tag))
@@ -803,20 +807,24 @@ impl<'a> SchemaWalker<'a> {
                             declared,
                             alternatives,
                             conjunctive_variant,
+                            nested,
                         );
                         continue;
                     }
                     let mut variant = Vec::new();
+                    let mut variant_nested = false;
                     walker.collect_parameter_schemas(
                         branch,
                         tag,
                         &mut variant,
                         alternatives,
                         conjunctive_variant,
+                        &mut variant_nested,
                     );
+                    *nested |= variant_nested || !variant.is_empty();
                     match variant.as_slice() {
                         [] => {}
-                        [child] => {
+                        [child] if !variant_nested => {
                             if !alternatives.contains(child) {
                                 alternatives.push(child);
                             }
@@ -1643,7 +1651,18 @@ NS|</tool_call>"#;
             ]},
             {"properties": {"value": {"type": "string"}}}
         ]});
-        for (raw, expected) in [("null", "null"), ("2", "2")] {
+        let nested_conjunction = serde_json::json!({"oneOf": [
+            {"allOf": [
+                {"anyOf": [{"properties": {"value": {"type": ["integer", "null"]}}}]},
+                {"properties": {"value": {"type": "integer"}}}
+            ]},
+            {"properties": {"value": {"type": "string"}}}
+        ]});
+        for (parameters, raw, expected) in [
+            (&parameters, "null", "null"),
+            (&parameters, "2", "2"),
+            (&nested_conjunction, "null", "null"),
+        ] {
             assert_eq!(
                 parse_with_parameters(
                     parameters.clone(),
