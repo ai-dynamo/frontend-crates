@@ -135,8 +135,11 @@ fn resampler(spec: &mut ProcessorSpec) -> Option<&mut Resampler> {
         ProcessorSpec::QwenVl(spec) => Some(&mut spec.resample),
         ProcessorSpec::Glm5NextImage(spec) => Some(&mut spec.resample),
         ProcessorSpec::Pixtral(spec) => Some(&mut spec.resample),
+        ProcessorSpec::Llava(spec) => Some(&mut spec.resample),
         ProcessorSpec::Glm5Next(_)
         | ProcessorSpec::KimiK3(_)
+        | ProcessorSpec::KimiK25(_)
+        | ProcessorSpec::Llama4(_)
         | ProcessorSpec::NemotronVl(_)
         | ProcessorSpec::DeepseekV41(_)
         | ProcessorSpec::MuseSpark(_)
@@ -187,7 +190,8 @@ fn host_facts(spec: &ProcessorSpec, config: &Value, resize: ResizeOwner) -> Resu
                 ..ids(planner.image_token_id)
             },
         ),
-        ProcessorSpec::KimiK3(spec) => (Rope1D, KIMI_K3_KEYS, ids(spec.image_token_id)),
+        ProcessorSpec::KimiK3(spec) => (Rope1D, KIMI_KEYS, ids(spec.image_token_id)),
+        ProcessorSpec::KimiK25(spec) => (Rope1D, KIMI_KEYS, ids(spec.image_token_id)),
         ProcessorSpec::NemotronVl(spec) => (
             Rope1D,
             NEMOTRON_VL_KEYS,
@@ -217,6 +221,16 @@ fn host_facts(spec: &ProcessorSpec, config: &Value, resize: ResizeOwner) -> Resu
             },
         ),
         ProcessorSpec::Inkling(spec) => (Rope1D, INKLING_KEYS, ids(spec.image_token_id)),
+        ProcessorSpec::Llava(spec) => (Rope1D, LLAVA_KEYS, ids(spec.image_token_id)),
+        ProcessorSpec::Llama4(spec) => (
+            Rope1D,
+            LLAMA4_KEYS,
+            MediaTokenIds {
+                image_start: Some(spec.image_start_id),
+                image_end: Some(spec.image_end_id),
+                ..ids(spec.patch_id)
+            },
+        ),
         #[cfg(feature = "audio")]
         ProcessorSpec::Qwen3Asr(_) => {
             return Err(MmError::unsupported(
@@ -250,7 +264,7 @@ const GLM5_NEXT_KEYS: &[&str] = &[
     "vision_config",
 ];
 
-const KIMI_K3_KEYS: &[&str] = &["model_type", "media_placeholder_token_id"];
+const KIMI_KEYS: &[&str] = &["model_type", "media_placeholder_token_id"];
 
 const NEMOTRON_VL_KEYS: &[&str] = &[
     "model_type",
@@ -291,3 +305,14 @@ const DEEPSEEK_V41_KEYS: &[&str] = &[
 const MUSE_SPARK_KEYS: &[&str] = &["model_type", "vision_config"];
 
 const INKLING_KEYS: &[&str] = &["model_type", "image_token_id", "vision_config"];
+
+const LLAVA_KEYS: &[&str] = &[
+    "model_type",
+    "image_token_index",
+    "image_token_id",
+    "vision_config",
+    "vision_feature_select_strategy",
+];
+
+/// `tokenizer.json` holds the token ids; `image_token_index` must match `<|patch|>`.
+const LLAMA4_KEYS: &[&str] = &["model_type", "image_token_index", "vision_config"];
