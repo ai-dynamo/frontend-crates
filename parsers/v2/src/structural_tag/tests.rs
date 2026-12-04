@@ -1115,6 +1115,53 @@ fn v41_argument_exclusion_is_scoped_and_honors_the_opt_out() {
 }
 
 #[test]
+fn v41_argument_exclusion_skips_length_bounded_schemas() {
+    let excludes = |parameters: Value| {
+        let tool = Tool {
+            name: "reply".to_string(),
+            description: None,
+            strict: Some(true),
+            parameters,
+        };
+        let tag = DEEPSEEK_DSML_V41
+            .build_with_options(
+                &StructuralTagContext {
+                    tools: std::slice::from_ref(&tool),
+                    tool_choice: StructuralTagToolChoice::Named("reply"),
+                    parallel_tool_calls: Some(false),
+                    schema_mode: StructuralTagSchemaMode::Strict,
+                    structured_output_schema: None,
+                    starts_in_reasoning: false,
+                },
+                &StructuralTagOptions::default(),
+            )
+            .unwrap()
+            .unwrap();
+        let schemas = json_schema_formats(&tag);
+        assert_eq!(schemas.len(), 1, "{tag}");
+        schemas[0].get("excludes").cloned()
+    };
+    let object = |properties: Value| json!({"type": "object", "properties": properties, "additionalProperties": false});
+
+    assert_eq!(
+        excludes(object(json!({"text": {"type": "string"}}))),
+        Some(json!(["</｜"]))
+    );
+    // A property named like the keyword is not a bound.
+    assert_eq!(
+        excludes(object(json!({"maxLength": {"type": "string"}}))),
+        Some(json!(["</｜"]))
+    );
+    assert_eq!(
+        excludes(object(json!({"text": {"type": "string", "maxLength": 80}}))),
+        None
+    );
+    let mut nested = object(json!({"item": {"$ref": "#/$defs/item"}}));
+    nested["$defs"] = json!({"item": object(json!({"title": {"type": "string", "minLength": 1}}))});
+    assert_eq!(excludes(nested), None);
+}
+
+#[test]
 fn kimi_k3_standalone_structured_output_wraps_native_response_envelope() {
     let schema = json!({
         "type": "object",

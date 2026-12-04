@@ -15,9 +15,11 @@
 //!
 //! DeepSeek V4.1 tool arguments reserve the `</｜` closing-control prefix with
 //! `JSONSchemaFormat.excludes` when special-token exclusion is enabled. This is a
-//! generation restriction, not parser recovery. XGrammar 0.2.8 honors the exclusion but
-//! drops `minLength`/`maxLength` on strings while it is active. A backend that preserves
-//! those bounds is needed before the exclusion can be relied on with bounded strings.
+//! generation restriction, not parser recovery. XGrammar 0.2.8 drops `minLength`/`maxLength`
+//! on strings while an exclusion is active (mlc-ai/xgrammar#912), so a tool whose schema
+//! declares either bound is left unguarded and keeps its bounds. XGrammar also leaves strings
+//! with `pattern` or `format` unfiltered, so those arguments are not guarded either.
+//! XGrammar 0.2.7 and older ignore `excludes`.
 
 pub(crate) mod builders;
 mod context;

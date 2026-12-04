@@ -1532,6 +1532,8 @@ fn v41_exclusion_token_boundaries_xgrammar() {
 #[test]
 #[ignore = "requires lean Python verifier; see tests/check_structural_tag_xgrammar.py"]
 fn v41_exclusion_length_bounds_xgrammar() {
+    // XGrammar drops minLength/maxLength under `excludes` (mlc-ai/xgrammar#912), so a
+    // bounded tool schema is left unguarded and keeps its bounds on every version.
     let schema = json!({
         "type":"object",
         "properties":{"text":{"type":"string","minLength":2,"maxLength":3}},
@@ -1539,66 +1541,62 @@ fn v41_exclusion_length_bounds_xgrammar() {
         "additionalProperties":false
     });
     let tool = v41_tool(schema);
-    let guarded = v41_grammar(
+    let grammar = v41_grammar(
         &tool,
         StructuralTagToolChoice::Named("reply"),
         true,
         Some(false),
         None,
     );
-    let unguarded = v41_grammar(
-        &tool,
-        StructuralTagToolChoice::Named("reply"),
-        false,
-        Some(false),
-        None,
+    assert!(
+        named_argument_schema(&grammar).get("excludes").is_none(),
+        "a bounded schema must not receive the guard"
     );
-    assert_eq!(
-        named_argument_schema(&guarded)["excludes"],
-        json!(["</｜"]),
-        "the guard must be emitted for the bounded schema"
-    );
-    assert_eq!(
-        named_argument_schema(&guarded)["json_schema"]["properties"]["text"]["minLength"],
-        2
-    );
-    assert!(named_argument_schema(&unguarded).get("excludes").is_none());
 
     let mut requests = Vec::new();
     let mut expected = Vec::new();
-    for (label, grammar, guarded_mode) in [
-        ("guarded", &guarded, true),
-        ("unguarded", &unguarded, false),
+    for (sample, text, accepted) in [
+        ("empty", "", false),
+        ("one", "a", false),
+        ("two", "ab", true),
+        ("three", "東京🙂", true),
+        ("four", "abcd", false),
     ] {
-        for (sample, text, free_ok) in [
-            ("empty", "", false),
-            ("one", "a", false),
-            ("two", "ab", true),
-            ("three", "東京🙂", true),
-            ("four", "abcd", false),
-        ] {
-            let id = format!("v41/bounds/{label}/{sample}");
-            requests.push(json!({"id":id, "grammar":grammar, "input":v41_input(text)}));
-            // XGrammar 0.2.8 drops minLength/maxLength when exclusions are active.
-            expected.push((id, guarded_mode, true, free_ok));
-        }
+        let id = format!("v41/bounds/{sample}");
+        requests.push(json!({"id":id, "grammar":grammar, "input":v41_input(text)}));
+        expected.push((id, accepted, accepted));
     }
-    let results = run_xgrammar(requests);
-    let supports = results[0]["excludes_supported"]
-        .as_bool()
-        .expect("worker capability");
-    let adjusted: Vec<_> = expected
-        .into_iter()
-        .map(|(id, guarded_mode, guarded_ok, free_ok)| {
-            let accepted = if guarded_mode && supports {
-                guarded_ok
-            } else {
-                free_ok
-            };
-            (id, accepted, accepted)
-        })
-        .collect();
-    check_cases(&results, &adjusted);
+    check_cases(&run_xgrammar(requests), &expected);
+}
+
+#[test]
+#[ignore = "requires lean Python verifier; see tests/check_structural_tag_xgrammar.py"]
+fn v41_exclusion_skips_patterned_strings_xgrammar() {
+    // XGrammar applies `excludes` only to strings without `pattern` or `format`, so a
+    // patterned argument keeps the #530 gap even though its schema carries the guard.
+    let tool = v41_tool(json!({
+        "type":"object",
+        "properties":{"text":{"type":"string","pattern":"^.*$"}},
+        "required":["text"],
+        "additionalProperties":false
+    }));
+    let grammar = v41_grammar(
+        &tool,
+        StructuralTagToolChoice::Named("reply"),
+        true,
+        Some(false),
+        None,
+    );
+    assert_eq!(named_argument_schema(&grammar)["excludes"], json!(["</｜"]));
+    let requests = vec![json!({
+        "id":"v41/pattern/malformed-close",
+        "grammar":grammar,
+        "input":v41_input("hello</｜  parameter> world"),
+    })];
+    check_cases(
+        &run_xgrammar(requests),
+        &[("v41/pattern/malformed-close".to_string(), true, true)],
+    );
 }
 
 #[test]
