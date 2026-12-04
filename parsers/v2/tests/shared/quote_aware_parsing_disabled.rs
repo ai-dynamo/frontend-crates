@@ -381,9 +381,11 @@ fn check_tool_only_policy(is_quote_aware: bool) {
 }
 
 fn check_configuration(value: Option<&OsStr>, mode: &str) {
+    let current = std::thread::current();
+    let test_name = current.name().expect("test harness names each test thread");
     let mut command = Command::new(std::env::current_exe().unwrap());
     command
-        .args(["--exact", "quote_policy_in_fresh_processes", "--nocapture"])
+        .args(["--exact", test_name, "--nocapture"])
         .env(CHILD_MODE, mode)
         .env_remove(SETTING);
     if let Some(value) = value {

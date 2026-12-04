@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-#[path = "support/quote_policy.rs"]
+#[path = "../shared/quote_policy.rs"]
 mod quote_policy;
 
 use dynamo_parsers_v2::{
@@ -70,7 +70,7 @@ fn native_boundaries_and_recovery() {
 
 #[test]
 fn native_quoted_markers_do_not_hide_a_following_call() {
-    if !quote_policy::quote_aware_process("native_quoted_markers_do_not_hide_a_following_call") {
+    if !quote_policy::quote_aware_process() {
         return;
     }
     let weather = r#"<tool_call>{"name":"get_weather","arguments":{"city":"Paris"}}</tool_call>"#;
@@ -368,7 +368,7 @@ fn guided_wrapped_payload_inside_reasoning() {
 
 #[test]
 fn guided_quoted_wrapper_and_braces_are_visible_prose() {
-    if !quote_policy::quote_aware_process("guided_quoted_wrapper_and_braces_are_visible_prose") {
+    if !quote_policy::quote_aware_process() {
         return;
     }
     for named in [false, true] {
