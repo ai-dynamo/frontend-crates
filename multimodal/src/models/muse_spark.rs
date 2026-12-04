@@ -1009,7 +1009,6 @@ mod tests {
         want.extend("Time: 0.00s".bytes().map(i32::from));
         want.extend([token, end]);
         assert_eq!(expanded.input_ids, want);
-        // The same span, sent expanded, stays as it is.
         let layout = family.layout_with_text(&want, items, &Digits).unwrap();
         let kept = crate::token_layout::apply_layout(&want, &layout, &[1], usize::MAX).unwrap();
         assert_eq!(kept.input_ids, want);
