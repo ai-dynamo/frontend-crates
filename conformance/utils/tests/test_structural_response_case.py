@@ -160,7 +160,9 @@ def test_new_structural_families_preserve_unmeasured_history_and_require_current
         _assert_structural_capture(family, "0.10.4", "older", {
             SCENARIO: {"stimulus": {"semantic_sha256": "changed"}},
         }, SCENARIO, "digest")
-    for version in ("0.10.5", "0.10.6"):
+    first = HISTORY_CONTRACT["futureFromByFamily"][family]
+    major, minor, patch = first.split(".")
+    for version in (first, f"{major}.{minor}.{int(patch) + 1}"):
         assert _requires_structural_capture(family, version)
         with pytest.raises(AssertionError, match="missing structured request"):
             _assert_structural_capture(family, version, "current-or-future", {}, SCENARIO, "digest")
