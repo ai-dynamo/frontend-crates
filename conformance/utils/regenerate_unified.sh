@@ -76,7 +76,14 @@ for family, case_ids in expected.items():
         for case in store.families[family].cases.values()
         if case["lifecycle"] == "active"
     }
-    history = store.histories[(family, "dynamo_v2")]
+    history = store.histories.get((family, "dynamo_v2"))
+    if history is None:
+        # #560 restored v1-only families; they have no v2 capture to compare.
+        missing = sorted(case_ids - canonical)
+        extra = sorted(canonical - case_ids)
+        if missing or extra:
+            raise SystemExit(f"inputs/golden {family} differs from generator; missing={missing} extra={extra}")
+        continue
     current_captures = [
         (capture_id, capture)
         for capture_id, capture in history.captures.items()

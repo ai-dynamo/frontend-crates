@@ -112,7 +112,7 @@ export function statusTotals(status) {
   return { reports: status.reports.length, empty: status.reports.reduce((sum, report) => sum + report.empty, 0), red: status.reports.reduce((sum, report) => sum + report.red, 0) };
 }
 
-export function validateUnifiedKnownDivergences(model, registry, families, aliases, v1SplitScenarios = []) {
+export function validateUnifiedKnownDivergences(model, registry, families, aliases, v1SplitScenarios = [], referenceFamilies = null) {
   const tabs = selectTabs(model, ['unified']);
   if (tabs.length !== 1) throw new Error('expected exactly one Unified tab');
   const tab = tabs[0];
@@ -127,6 +127,11 @@ export function validateUnifiedKnownDivergences(model, registry, families, alias
   if (unknown.length) throw new Error(`known divergences: unknown families: ${JSON.stringify(unknown)}`);
   const reference = defaultReference(tab);
   for (const row of rows) {
+    // A v1-only family has no Reference (Dynamo v2) capture, so it has no divergences to check.
+    if (referenceFamilies && !referenceFamilies.has(row.family)) {
+      if (Object.keys(registry[row.family] || {}).length) throw new Error(`known divergences: ${row.family} has no Reference capture`);
+      continue;
+    }
     const expected = new Set();
     for (const [caseId, checks] of Object.entries(registry[row.family] || {})) {
       const canonical = canonicalUnifiedLabel(caseId, row.family, aliases);
@@ -216,8 +221,10 @@ export async function runStatus(options, output = console.log, errorOutput = con
       }
       const tab = await buildTab(catalog, reader, spec.id, { rowFamilies });
       if (options.knownDivergences && tab.id === 'tab-unified') {
-        const displayFamilies = [...selectedUnifiedFamilies(catalog, tabCandidates(catalog, spec))];
-        validateUnifiedKnownDivergences({ tabs: [tab] }, known, displayFamilies, catalog.metadata.unified_aliases, catalog.metadata.unified_presentation.v1_split_scenarios);
+        const descriptors = tabCandidates(catalog, spec);
+        const displayFamilies = [...selectedUnifiedFamilies(catalog, descriptors)];
+        const referenceFamilies = selectedUnifiedFamilies(catalog, descriptors.filter(({ control }) => control.default_bucket === 'A'));
+        validateUnifiedKnownDivergences({ tabs: [tab] }, known, displayFamilies, catalog.metadata.unified_aliases, catalog.metadata.unified_presentation.v1_split_scenarios, referenceFamilies);
       }
       status.reports.push(...buildStatus(page, [tab], options.models, status.html).reports);
     }
