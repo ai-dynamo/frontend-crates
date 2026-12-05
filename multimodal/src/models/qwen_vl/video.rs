@@ -5,12 +5,10 @@
 //! patches, and the `<t seconds>` expansion of `Qwen3VLProcessor`. Patchify
 //! and M-RoPE are shared with images in the parent module.
 
-use super::{MAX_RATIO, QwenVlProcessor, grid_tensor, patchify};
+use super::{MAX_RATIO, QwenVlProcessor, grid_tensor};
 use crate::execution;
 use crate::image::resize;
-use crate::processor::{
-    ExpansionPart, Geometry, Modality, ProcessedItem, Tensor, TensorData, TextEncoder,
-};
+use crate::processor::{ExpansionPart, Geometry, Modality, ProcessedItem, Tensor, TextEncoder};
 use crate::video::VideoPixelBudget;
 use crate::{MmError, Result};
 
@@ -82,7 +80,7 @@ impl QwenVlProcessor {
             feature_token_count: num_patches / (m * m),
             feature: Tensor {
                 shape: vec![num_patches, 3 * tps * ps * ps],
-                data: TensorData::F32(patchify(&padded_frames, (th, tw), (ps, m, tps), lut)),
+                data: self.pixels(&padded_frames, (th, tw), (ps, m, tps), lut),
             },
             aux: vec![grid_tensor("video_grid_thw", grid)],
             geometry: Some(Geometry::TimedGrid {
@@ -437,7 +435,7 @@ mod tests {
     use super::super::tests::tiny_spec;
     use super::super::{QwenVlSpec, QwenVlVideoSpec};
     use super::*;
-    use crate::processor::{DecodedMedia, MmFamilyProcessor};
+    use crate::processor::{DecodedMedia, MmFamilyProcessor, TensorData};
 
     /// Qwen3-VL-8B-Instruct's `video_preprocessor_config.json`, verbatim.
     const QWEN3_VL_8B_VIDEO_CONFIG: &str = r#"{
@@ -701,6 +699,21 @@ mod tests {
             frame_indices,
             fps,
         }
+    }
+
+    #[test]
+    fn raw_video_pixels_skip_rescale_and_normalize() {
+        let proc = QwenVlProcessor::new(QwenVlSpec {
+            raw_pixels: true,
+            ..video_spec()
+        })
+        .unwrap();
+        let item = proc.process_item(&video(vec![0, 1], 2.0)).unwrap();
+        let TensorData::U8(values) = &item.feature.data else {
+            panic!("expected a U8 feature");
+        };
+        assert_eq!(values.len(), item.feature.shape.iter().product::<usize>());
+        assert!(values.iter().all(|&v| v == 9));
     }
 
     struct Bytes;

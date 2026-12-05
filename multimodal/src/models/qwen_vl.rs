@@ -51,6 +51,13 @@ pub struct QwenVlSpec {
     pub image_std: [f32; 3],
     #[serde(default)]
     pub resample: Resampler,
+    /// Emit the resized `u8` patches with no rescale and no normalize, the
+    /// values HF returns with `do_rescale=False, do_normalize=False`. Set it
+    /// only when the engine normalizes on device, as vLLM does when its
+    /// `mm_device_do_normalize` resolves to true: any other engine reads the
+    /// `0..=255` values as normalized ones, with no error.
+    #[serde(default)]
+    pub raw_pixels: bool,
     /// Video input (Qwen3-VL); `None` serves images only.
     #[serde(default)]
     pub video: Option<QwenVlVideoSpec>,
@@ -243,16 +250,25 @@ impl QwenVlProcessor {
             feature_token_count: self.tokens_per_image(&grid),
             feature: Tensor {
                 shape: vec![num_patches, self.patch_dim()],
-                data: TensorData::F32(patchify(
-                    &vec![data; tps],
-                    (th, tw),
-                    (ps, m, tps),
-                    &self.lut,
-                )),
+                data: self.pixels(&vec![data; tps], (th, tw), (ps, m, tps), &self.lut),
             },
             aux: vec![grid_tensor("image_grid_thw", grid)],
             geometry: Some(Geometry::Grid(grid)),
         })
+    }
+
+    fn pixels(
+        &self,
+        frames: &[&[u8]],
+        size: (usize, usize),
+        patch: (usize, usize, usize),
+        lut: &[[f32; 256]; 3],
+    ) -> TensorData {
+        if self.spec.raw_pixels {
+            TensorData::U8(patchify_with(frames, size, patch, |_, v| v))
+        } else {
+            TensorData::F32(patchify(frames, size, patch, lut))
+        }
     }
 
     fn placeholder_modality(&self, id: i32) -> Option<Modality> {
@@ -296,15 +312,24 @@ fn grid_tensor(name: &str, grid: [u32; 3]) -> (String, Tensor) {
 /// (a still's temporal copies) is normalized once and copied.
 pub(crate) fn patchify(
     frames: &[&[u8]],
-    (h, w): (usize, usize),
-    (ps, m, tps): (usize, usize, usize),
+    size: (usize, usize),
+    patch: (usize, usize, usize),
     lut: &[[f32; 256]; 3],
 ) -> Vec<f32> {
+    patchify_with(frames, size, patch, |c, v| lut[c][v as usize])
+}
+
+fn patchify_with<T: Copy + Default + Send>(
+    frames: &[&[u8]],
+    (h, w): (usize, usize),
+    (ps, m, tps): (usize, usize, usize),
+    value: impl Fn(usize, u8) -> T + Send + Sync,
+) -> Vec<T> {
     let (gh, gw) = (h / ps, w / ps);
     let dim = 3 * tps * ps * ps;
     let block_row = gw * m * dim; // one merged-block row of patches
     let block_rows = gh / m; // per temporal patch
-    let mut out = vec![0.0f32; frames.len() / tps * gh * gw * dim];
+    let mut out = vec![T::default(); frames.len() / tps * gh * gw * dim];
 
     execution::for_chunks_mut(&mut out, block_row, |i, chunk| {
         let (t, i) = (i / block_rows, i % block_rows);
@@ -327,7 +352,7 @@ pub(crate) fn patchify(
                             for py in 0..ps {
                                 let src = ((y0 + py) * w + x0) * 3 + c;
                                 for px in 0..ps {
-                                    slot[py * ps + px] = lut[c][frame[src + px * 3] as usize];
+                                    slot[py * ps + px] = value(c, frame[src + px * 3]);
                                 }
                             }
                         }
@@ -639,6 +664,7 @@ mod tests {
             image_mean: [0.481_454_66, 0.457_827_5, 0.408_210_73],
             image_std: [0.268_629_54, 0.261_302_6, 0.275_777_1],
             resample: Resampler::AtenU8,
+            raw_pixels: false,
             video: None,
         }
     }
@@ -654,6 +680,7 @@ mod tests {
             image_mean: [0.0; 3],
             image_std: [1.0; 3],
             resample: Resampler::default(),
+            raw_pixels: false,
             video: None,
         }
     }
@@ -865,6 +892,39 @@ mod tests {
             proc.positions(16, &[], &[item]),
             Err(MmError::InvalidInput { .. })
         ));
+    }
+
+    #[test]
+    fn raw_pixels_are_the_patches_before_normalize() {
+        // 9x13 is not a multiple of the factor, so the resize runs as well.
+        let rgb = (0..9 * 13 * 3).map(|i| (i * 37 % 251) as u8).collect();
+        let media = DecodedMedia::Image {
+            rgb,
+            height: 9,
+            width: 13,
+        };
+        let spec = QwenVlSpec {
+            image_mean: [0.48, 0.46, 0.41],
+            image_std: [0.27, 0.26, 0.28],
+            ..tiny_spec()
+        };
+        let normalized = QwenVlProcessor::new(spec.clone()).unwrap();
+        let raw = QwenVlProcessor::new(QwenVlSpec {
+            raw_pixels: true,
+            ..spec
+        })
+        .unwrap();
+        let n = normalized.process_item(&media).unwrap();
+        let r = raw.process_item(&media).unwrap();
+        assert_eq!(n.feature.shape, r.feature.shape);
+        let (TensorData::F32(floats), TensorData::U8(bytes)) = (&n.feature.data, &r.feature.data)
+        else {
+            panic!("expected F32 and U8 features");
+        };
+        let dim = n.feature.shape[1];
+        for (i, (&f, &u)) in floats.iter().zip(bytes).enumerate() {
+            assert_eq!(f, normalized.lut[i % dim / (dim / 3)][u as usize]);
+        }
     }
 
     #[test]

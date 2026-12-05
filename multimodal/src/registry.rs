@@ -1146,6 +1146,7 @@ fn resolve_qwen_vl(config: &Value, pre: &Value) -> Result<QwenVlSpec> {
         image_mean: rgb_knob("preprocessor", knobs, "image_mean")?,
         image_std: rgb_knob("preprocessor", knobs, "image_std")?,
         resample: default_resampler(knobs),
+        raw_pixels: false,
         video: None,
     })
 }
