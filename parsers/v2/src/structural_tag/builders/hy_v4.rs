@@ -9,6 +9,8 @@
 //! Required keys come first in declaration order; optional keys may follow in
 //! any order. A strict schema also types each value (see [`value_format`]).
 
+use std::collections::{HashMap, HashSet};
+
 use serde_json::Value;
 
 use super::{StructuralTagBuilder, ToolCallGrammar, triggered_calls_format};
@@ -77,61 +79,131 @@ fn arg_pair(key: &str, value: Format) -> Format {
     })
 }
 
-/// Follows local `$ref`s (`#/...`) through the tool schema, a few hops at most.
-fn resolve_local<'a>(mut schema: &'a Value, root: &'a Value) -> &'a Value {
-    for _ in 0..8 {
-        let Some(pointer) = schema
+/// Upper bound on schema nodes one property's classification may visit.
+const ADMISSION_BUDGET: usize = 256;
+
+/// Whether a value may be a string, which Hy4 writes raw rather than as JSON.
+///
+/// Every keyword on a schema object constrains the value, so a `$ref` is one
+/// constraint intersected with its siblings. Reference targets are memoized and
+/// a shared budget bounds the walk. Cycles, an exhausted budget, unresolvable
+/// references and unknown keywords count as strings, so strict mode never
+/// rejects a value the schema allows.
+struct StringAdmission<'a> {
+    root: &'a Value,
+    memo: HashMap<*const Value, bool>,
+    active: HashSet<*const Value>,
+    budget: usize,
+}
+
+impl<'a> StringAdmission<'a> {
+    fn new(root: &'a Value) -> Self {
+        Self {
+            root,
+            memo: HashMap::new(),
+            active: HashSet::new(),
+            budget: ADMISSION_BUDGET,
+        }
+    }
+
+    fn admits(&mut self, schema: &'a Value) -> bool {
+        if self.budget == 0 {
+            return true;
+        }
+        self.budget -= 1;
+        let Some(object) = schema.as_object() else {
+            return schema != &Value::Bool(false);
+        };
+        if let Some(target) = object
             .get("$ref")
             .and_then(Value::as_str)
             .and_then(|reference| reference.strip_prefix('#'))
-        else {
-            break;
-        };
-        match root.pointer(pointer) {
-            Some(target) => schema = target,
-            None => break,
+            .and_then(|pointer| self.root.pointer(pointer))
+            && !self.reference(target)
+        {
+            return false;
         }
+        if let Some(kind) = object.get("type") {
+            let string = match kind {
+                Value::String(kind) => kind == "string",
+                Value::Array(kinds) => kinds.iter().any(|kind| kind == "string"),
+                _ => true,
+            };
+            if !string {
+                return false;
+            }
+        }
+        if let Some(branches) = object.get("allOf").and_then(Value::as_array)
+            && !branches.iter().all(|branch| self.admits(branch))
+        {
+            return false;
+        }
+        for keyword in ["anyOf", "oneOf"] {
+            if let Some(branches) = object.get(keyword).and_then(Value::as_array)
+                && !branches.iter().any(|branch| self.admits(branch))
+            {
+                return false;
+            }
+        }
+        if let Some(values) = object.get("enum").and_then(Value::as_array)
+            && !values.iter().any(Value::is_string)
+        {
+            return false;
+        }
+        object.get("const").is_none_or(Value::is_string)
     }
-    schema
+
+    fn reference(&mut self, target: &'a Value) -> bool {
+        let key: *const Value = target;
+        if let Some(&admits) = self.memo.get(&key) {
+            return admits;
+        }
+        if !self.active.insert(key) {
+            return true;
+        }
+        let admits = self.admits(target);
+        self.active.remove(&key);
+        self.memo.insert(key, admits);
+        admits
+    }
 }
 
-/// Whether a value under `schema` may be a string, which Hy4 writes raw rather
-/// than as JSON. Unknown shapes and unresolvable references count as strings,
-/// so strict mode never rejects a value the schema allows.
-fn admits_raw_string(schema: &Value, root: &Value) -> bool {
-    let schema = resolve_local(schema, root);
-    let Some(object) = schema.as_object() else {
-        return schema != &Value::Bool(false);
+/// String choices a value must take: its own `enum`/`const`, or those of a
+/// bare `$ref` target.
+fn string_choices<'a>(property: &'a Value, root: &'a Value) -> Option<Vec<&'a str>> {
+    let schema = match property.as_object() {
+        Some(object) if object.len() == 1 => object
+            .get("$ref")
+            .and_then(Value::as_str)
+            .and_then(|reference| reference.strip_prefix('#'))
+            .and_then(|pointer| root.pointer(pointer))
+            .unwrap_or(property),
+        _ => property,
     };
-    if object.contains_key("$ref") {
-        return true;
+    match (schema.get("enum"), schema.get("const")) {
+        (Some(Value::Array(values)), _) => values.iter().map(Value::as_str).collect(),
+        (None, Some(Value::String(value))) => Some(vec![value.as_str()]),
+        _ => None,
     }
-    if let Some(kind) = object.get("type") {
-        return match kind {
-            Value::String(kind) => kind == "string",
-            Value::Array(kinds) => kinds.iter().any(|kind| kind == "string"),
-            _ => true,
-        };
+    .filter(|choices: &Vec<&str>| !choices.is_empty())
+}
+
+/// Whether every `$ref` under `schema` targets the tool's local definitions,
+/// which travel with the property schema.
+fn references_stay_in_definitions(schema: &Value) -> bool {
+    match schema {
+        Value::Object(object) => object.iter().all(|(key, value)| {
+            if key == "$ref" {
+                value.as_str().is_some_and(|reference| {
+                    reference.starts_with("#/$defs/") || reference.starts_with("#/definitions/")
+                })
+            } else {
+                references_stay_in_definitions(value)
+            }
+        }),
+        Value::Array(values) => values.iter().all(references_stay_in_definitions),
+        _ => true,
     }
-    if let Some(branches) = object.get("allOf").and_then(Value::as_array) {
-        return branches
-            .iter()
-            .all(|branch| admits_raw_string(branch, root));
-    }
-    for keyword in ["anyOf", "oneOf"] {
-        if let Some(branches) = object.get(keyword).and_then(Value::as_array) {
-            return branches
-                .iter()
-                .any(|branch| admits_raw_string(branch, root));
-        }
-    }
-    if let Some(values) = object.get("enum").and_then(Value::as_array) {
-        return values.iter().any(Value::is_string);
-    }
-    if let Some(value) = object.get("const") {
-        return value.is_string();
-    }
-    true
 }
 
 /// One argument value. Non-strict requests leave every value free, as stock
@@ -145,19 +217,18 @@ fn value_format(property: Option<&Value>, root: &Value) -> Format {
     if root == &Value::Bool(true) {
         return any_text();
     }
-    let property = resolve_local(property, root);
-    if admits_raw_string(property, root) {
-        let choices: Option<Vec<&str>> = match (property.get("enum"), property.get("const")) {
-            (Some(Value::Array(values)), _) => values.iter().map(Value::as_str).collect(),
-            (None, Some(Value::String(value))) => Some(vec![value.as_str()]),
-            _ => None,
-        };
-        return match choices {
-            Some(choices) if !choices.is_empty() => Format::Or(OrFormat {
+    if StringAdmission::new(root).admits(property) {
+        return match string_choices(property, root) {
+            Some(choices) => Format::Or(OrFormat {
                 elements: choices.into_iter().map(const_string).collect(),
             }),
-            _ => any_text(),
+            None => any_text(),
         };
+    }
+    // A reference outside the local definitions would not resolve once the
+    // property is detached from its tool schema.
+    if !references_stay_in_definitions(property) {
+        return any_text();
     }
     let mut schema = property.clone();
     // Keep the tool's local definitions resolvable from the property schema.
@@ -476,9 +547,9 @@ mod tests {
             {"type": "const_string", "value": "Paris"},
             {"type": "const_string", "value": "東京"}
         ]});
-        // A local `$ref` is followed: the integer target follows its JSON schema.
+        // A local `$ref` to an integer follows its JSON schema, definitions attached.
         let count = json!({"type": "json_schema", "style": "json", "json_schema": {
-            "type": "integer", "$defs": {"count": {"type": "integer"}}
+            "$ref": "#/$defs/count", "$defs": {"count": {"type": "integer"}}
         }});
         assert_eq!(
             actual["format"]["content"]["tags"][0]["content"],
@@ -511,6 +582,73 @@ mod tests {
                 }})
             )
         );
+    }
+
+    fn strict_value(property: serde_json::Value, defs: serde_json::Value) -> serde_json::Value {
+        let tools = [Tool {
+            name: "f".to_string(),
+            description: None,
+            parameters: json!({
+                "type": "object",
+                "properties": {"x": property},
+                "required": ["x"],
+                "$defs": defs
+            }),
+            strict: Some(true),
+        }];
+        let actual = build(
+            &HY_V4,
+            StructuralTagToolChoice::Named("f"),
+            &tools,
+            Some(true),
+            StructuralTagSchemaMode::Auto,
+            false,
+        );
+        actual["format"]["content"]["tags"][0]["content"]["elements"][0]["elements"][4].clone()
+    }
+
+    #[test]
+    fn sibling_constraints_narrow_a_referenced_union() {
+        let union = json!({"either": {"type": ["string", "integer"]}});
+        let narrowed = strict_value(
+            json!({"$ref": "#/$defs/either", "type": "integer"}),
+            union.clone(),
+        );
+        assert_eq!(narrowed["type"], "json_schema");
+        let all_of = strict_value(
+            json!({"type": ["string", "integer"], "allOf": [{"type": "integer"}]}),
+            union.clone(),
+        );
+        assert_eq!(all_of["type"], "json_schema");
+        // Without a narrowing sibling the union still admits raw strings.
+        let open = strict_value(json!({"$ref": "#/$defs/either"}), union);
+        assert_eq!(open, json!({"type": "any_text", "excludes": []}));
+    }
+
+    #[test]
+    fn shared_and_cyclic_references_stay_bounded() {
+        // Seventeen definitions, each referencing the next four times: without
+        // memoization this is billions of visits.
+        let mut defs = serde_json::Map::new();
+        for level in 0..16 {
+            let next = json!({"$ref": format!("#/$defs/d{}", level + 1)});
+            defs.insert(
+                format!("d{level}"),
+                json!({"allOf": [next.clone(), next.clone(), next.clone(), next]}),
+            );
+        }
+        defs.insert("d16".to_string(), json!({"type": "integer"}));
+        let deep = strict_value(
+            json!({"$ref": "#/$defs/d0"}),
+            serde_json::Value::Object(defs),
+        );
+        assert_eq!(deep["type"], "json_schema");
+        // A cycle has no proof of a non-string type, so the value stays free.
+        let cyclic = strict_value(
+            json!({"$ref": "#/$defs/loop"}),
+            json!({"loop": {"allOf": [{"$ref": "#/$defs/loop"}]}}),
+        );
+        assert_eq!(cyclic, json!({"type": "any_text", "excludes": []}));
     }
 
     #[test]

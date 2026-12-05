@@ -459,6 +459,37 @@ fn cases() -> Vec<Case> {
                 ),
                 None,
             );
+            let narrowed_tools: Vec<_> = tools
+                .iter()
+                .cloned()
+                .map(|mut tool| {
+                    tool.parameters["properties"]["count"] =
+                        json!({"$ref": "#/$defs/either", "type": "integer"});
+                    tool.parameters["$defs"] = json!({"either": {"type": ["string", "integer"]}});
+                    tool
+                })
+                .collect();
+            let narrowed = StructuralTagContext {
+                tools: &narrowed_tools,
+                ..base
+            };
+            add(
+                "ref-sibling-type",
+                narrowed,
+                options,
+                block(
+                    family,
+                    &[call(family, "weather", &arguments(family, "Paris", "oops"))],
+                ),
+                None,
+            );
+            add(
+                "ref-sibling-type-valid",
+                narrowed,
+                options,
+                one.clone(),
+                Some(events(family, "Paris", &["weather"])),
+            );
             add(
                 "ref-type-valid",
                 referenced,
