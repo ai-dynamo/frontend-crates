@@ -85,6 +85,17 @@ def native_assembly_cfg(lib: str) -> list[str]:
     return [] if all(symbol in lib for symbol in required) else ["conformance_legacy_indexed_assembly"]
 
 
+def supports_request_initialization(source: Path) -> bool:
+    module = source / "src/unified/mod.rs"
+    if not module.is_file():
+        return False
+    text = module.read_text()
+    if "mod parser;" in text.splitlines():
+        text = module.with_name("parser.rs").read_text()
+    trait = re.search(r"^pub trait UnifiedParser\b.*?^}", text, re.MULTILINE | re.DOTALL)
+    return trait is not None and "fn initialize_request(" in trait.group()
+
+
 def prepare(target: dict, work: Path, target_dir: Path) -> dict:
     work.mkdir(parents=True)
     source = crate_source(target, work) if target["source_kind"] == "crate" else retained_source(target, work)
@@ -92,7 +103,6 @@ def prepare(target: dict, work: Path, target_dir: Path) -> dict:
     if actual != target["version"]:
         raise ValueError("producer manifest differs from frozen version")
     lib = (source / "src/lib.rs").read_text()
-    unified = source / "src/unified/mod.rs"
     tool_traits = source / "src/tool_calling/traits.rs"
     flags = native_assembly_cfg(lib)
     if muse_guided_json_unsupported(source):
@@ -101,7 +111,7 @@ def prepare(target: dict, work: Path, target_dir: Path) -> dict:
         flags.append("conformance_split_only")
     if "create_unified_parser_for_family" in lib and "UnifiedParserEvent" not in lib:
         flags.append("conformance_legacy_delta")
-    if not unified.is_file() or "fn initialize_request" not in unified.read_text():
+    if not supports_request_initialization(source):
         flags.append("conformance_legacy_init")
     if not tool_traits.is_file() or "pub complete:" not in tool_traits.read_text():
         flags.append("conformance_legacy_terminal")
