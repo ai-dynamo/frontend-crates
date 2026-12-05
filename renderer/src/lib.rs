@@ -45,6 +45,7 @@ pub mod mistral;
 mod python;
 pub mod qwen4;
 mod template;
+pub mod thinking;
 
 pub use template::{
     ChatTemplate, ChatTemplateContentFormat, ChatTemplateValue, ContextMixins, MediaPlaceholders,

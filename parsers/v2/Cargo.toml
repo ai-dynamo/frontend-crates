@@ -8,9 +8,11 @@ license = "Apache-2.0"
 description = "Token-incremental tool-call streaming parsers for Dynamo"
 # The GLM matrix test includes shared workspace inputs outside this crate.
 exclude = ["tests/glm47/**"]
+default-run = "dynamo-parsers-v2"
 
 [features]
 test-utils = []
+quote-aware-default = []
 arbitrary-precision = ["serde_json/arbitrary_precision"]
 
 [dependencies]
