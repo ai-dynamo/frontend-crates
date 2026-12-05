@@ -61,6 +61,7 @@ fn v2(case: &Case) -> (usize, Vec<String>, String, String) {
             }
             UnifiedParserEvent::Text(text) => content.push_str(&text),
             UnifiedParserEvent::Reasoning(_) => {}
+            UnifiedParserEvent::ToolCallAbandoned { .. } => {}
         }
     }
     (carrying, names, arguments, content)

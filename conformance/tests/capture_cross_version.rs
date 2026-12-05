@@ -951,6 +951,9 @@ fn delta_to_yaml(d: &dynamo_parsers_v2::UnifiedParserEvent) -> serde_yaml::Value
             serde_json::json!({"kind": "text", "text": text})
         }
         dynamo_parsers_v2::UnifiedParserEvent::ToolCall(c) => tool_delta_json(c),
+        dynamo_parsers_v2::UnifiedParserEvent::ToolCallAbandoned { tool_index } => {
+            serde_json::json!({"kind": "tool_call_abandoned", "tool_index": tool_index})
+        }
     };
     common::json_to_yaml_value(&v)
 }

@@ -518,7 +518,10 @@ impl KimiK3CallBoundary {
             return CallBoundary::SkipMalformed { consumed };
         }
 
-        if let Some(boundary) = self.response_boundary(text, header_len, flush) {
+        let response_boundary = self.response_boundary(text, header_len, flush);
+        if let Some(boundary) = response_boundary
+            && !matches!(boundary, CallBoundary::Pending)
+        {
             return boundary;
         }
 
@@ -545,17 +548,17 @@ impl KimiK3CallBoundary {
             // A nested tools section can still be literal string data. Wait for
             // finish so an actual outer argument and call closer can settle ownership.
             if !flush {
+                if let Some(boundary) = self.resolve_tools_restarts(text, header_len, flush) {
+                    return boundary;
+                }
                 return CallBoundary::Pending;
             }
         }
-        for index in 0..self.restart_calls.len() {
-            let (_, call_at) = self.restart_calls[index];
-            let next_fence = self.restart_calls.get(index + 1).map(|(fence, _)| *fence);
-            if let Some(boundary) =
-                self.resolve_tools_restart(text, header_len, call_at, next_fence)
-            {
-                return boundary;
-            }
+        if let Some(boundary) = response_boundary {
+            return boundary;
+        }
+        if let Some(boundary) = self.resolve_tools_restarts(text, header_len, flush) {
+            return boundary;
         }
 
         // A channel fence settles balanced candidates without waiting for EOF.
@@ -679,6 +682,7 @@ impl KimiK3CallBoundary {
         header_len: usize,
         at: usize,
         next_fence: Option<usize>,
+        flush: bool,
     ) -> Option<CallBoundary> {
         let (attrs, retry_header) = parse_call_header(&text[at..])?;
         if attr_value(&attrs, "tool").is_none_or(str::is_empty) {
@@ -713,6 +717,9 @@ impl KimiK3CallBoundary {
         }
 
         let tail = text[tools_close.end()..].trim_start();
+        if tail.is_empty() && !flush {
+            return None;
+        }
         if !tail.is_empty()
             && MESSAGE_CLOSE.prefix_len(tail).is_none()
             && !tail.starts_with(END_OF_MSG)
@@ -728,6 +735,24 @@ impl KimiK3CallBoundary {
         })?;
         self.parse_body(&text[retry_body..first_call_close.at])
             .map(|_| CallBoundary::Resync { at })
+    }
+
+    fn resolve_tools_restarts(
+        &mut self,
+        text: &str,
+        header_len: usize,
+        flush: bool,
+    ) -> Option<CallBoundary> {
+        for index in 0..self.restart_calls.len() {
+            let (_, call_at) = self.restart_calls[index];
+            let next_fence = self.restart_calls.get(index + 1).map(|(fence, _)| *fence);
+            if let Some(boundary) =
+                self.resolve_tools_restart(text, header_len, call_at, next_fence, flush)
+            {
+                return Some(boundary);
+            }
+        }
+        None
     }
 
     fn response_boundary(
@@ -1418,7 +1443,12 @@ impl KimiK3CallBoundary {
             ScannerToken::ArgumentOpen => self.arg_opens.push(hit),
             ScannerToken::ArgumentClose => self.arg_closes.push(hit),
             ScannerToken::JsonClose => self.json_closes.push(hit),
-            ScannerToken::ToolsClose if !self.string_argument || self.argument_close_pending => {
+            ScannerToken::ToolsClose
+                if !self.string_argument
+                    || self.argument_close_pending
+                    || self.restart_prefix.is_some()
+                    || !self.restart_calls.is_empty() =>
+            {
                 self.outer_closes.push(hit)
             }
             ScannerToken::MessageClose | ScannerToken::EndOfMessage => self.outer_closes.push(hit),
@@ -5466,31 +5496,28 @@ mod tests {
         assert_eq!(first.arguments, r#"{"command":"echo first"#);
         assert!(!first.complete);
 
-        for ch in rest.chars() {
-            let events = parser.push(ch.encode_utf8(&mut [0; 4])).unwrap();
-            assert!(events.is_empty(), "{events:?}");
-        }
-        let events = parser.finish().unwrap().events;
-        assert_eq!(
-            events.first(),
-            Some(&crate::UnifiedParserEvent::ToolCallAbandoned {
-                tool_index: first.tool_index,
-            })
-        );
+        let events = parser.push(&rest).unwrap();
         let [
-            crate::UnifiedParserEvent::ToolCallAbandoned { .. },
+            crate::UnifiedParserEvent::ToolCallAbandoned { tool_index },
             crate::UnifiedParserEvent::ToolCall(retry),
         ] = events.as_slice()
         else {
-            panic!("expected the completed retry, got {events:?}");
+            panic!(
+                "expected abandonment and a completed retry on the tools-close push, got {events:?}"
+            );
         };
-        assert!(retry.complete);
+        assert_eq!(*tool_index, first.tool_index);
+        assert!(
+            retry.complete,
+            "retry must complete before finish: {events:?}"
+        );
         assert_ne!(retry.tool_index, first.tool_index);
         assert_ne!(
             parser.tool_call_id(retry.tool_index),
             parser.tool_call_id(first.tool_index),
         );
         assert_eq!(retry.arguments, r#"{"command":"echo retry"}"#);
+        assert!(parser.finish().unwrap().events.is_empty());
     }
 
     #[test]
