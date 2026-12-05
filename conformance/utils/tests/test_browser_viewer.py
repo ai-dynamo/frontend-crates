@@ -57,6 +57,14 @@ def _published_capture_index(site, implementation=None, version=None):
     return _published_capture(site, implementation, version)["recipe_index"]["path"]
 
 
+def _recent_capture_choices(candidates):
+    candidates = list(candidates)
+    # Latest and a pinned capture can share a version; both consume one release.
+    versions = set(sorted({item["version"] for item in candidates},
+                          key=capture_release_sort_key, reverse=True)[:2])
+    return [item for item in candidates if item["version"] in versions]
+
+
 def _assert_generation_provenance(driver, metadata):
     # The UI abbreviates commit labels to 12 characters; links must retain full IDs.
     generated_revision = metadata.get("generated_revision", metadata["revision"])
@@ -332,10 +340,11 @@ def _clear_slot(driver, slot: int):
     picker.find_element("css selector", "[data-picker-engine-choice='none']").click()
 
 
-def _historical_dynamo_key(driver):
+def _historical_dynamo_key(driver, *, exclude_version=None):
     choices = [option.get_attribute('value') for option in Select(
         driver.find_element('css selector', '[data-slot-capture="0"]')).options
-        if option.is_enabled() and option.get_attribute('value').startswith('dynamo@')]
+        if option.is_enabled() and option.get_attribute('value').startswith('dynamo@')
+        and option.get_attribute('value').rsplit('@', 1)[-1] != exclude_version]
     assert choices, 'the publication has no selectable historical Dynamo capture'
     return choices[0]
 
@@ -501,8 +510,8 @@ def test_dynamo_capture_picker_keeps_recent_two_and_latest_per_historical_line(h
         expected = {item["key"] for item in newest_v2_by_minor.values()}
         expected.update(v1_choices | dynamo_sglang_choices)
         for producer in ("dynamo_v2", "dynamo_v1", "dynamo_v1_jail"):
-            recent = sorted((item for item in candidates if item.get("identity", "").startswith(producer + "@")),
-                            key=lambda item: unified_history._capture_release_sort_key(item["version"]), reverse=True)[:2]
+            recent = _recent_capture_choices(item for item in candidates
+                                             if item.get("identity", "").startswith(producer + "@"))
             expected.update(item["key"] for item in recent)
         assert options & expected == expected
         assert not (options - expected - {"dynamo", ""}), sorted(options - expected - {"dynamo", ""})
@@ -567,8 +576,7 @@ def test_published_viewer_loads_resolved_json_without_yaml_histories(historical_
             current = newest_by_minor.get(minor)
             if current is None or capture_release_sort_key(version) > capture_release_sort_key(current["version"]):
                 newest_by_minor[minor] = item
-        recent_v2 = sorted(available_v2_versions,
-                           key=lambda item: unified_history._capture_release_sort_key(item["version"]), reverse=True)[:2]
+        recent_v2 = _recent_capture_choices(available_v2_versions)
         assert v2_values == {item["key"] for item in [*newest_by_minor.values(), *recent_v2]}
         direct_v1_versions = {value.rsplit("@", 1)[-1] for value in v1_values if value.startswith("dynamo_v1@")}
         jail_v1_versions = {value.rsplit("@", 1)[-1] for value in v1_values if value.startswith("dynamo_v1_jail@")}
@@ -587,11 +595,23 @@ def test_published_viewer_loads_resolved_json_without_yaml_histories(historical_
           const tab = window.__CONFORMANCE_PAGE.tabs.find(item => item.id === 'tab-unified');
           return tab.candidates.find(item => item.key === 'dynamo')?.source_id;
         """)
-        assert selected_identity
-        assert_viewer_data_matches_history(site, requests, [identity_for_key(catalog, 'dynamo')])
+        reference = catalog["metadata"]["selection_policy"]["unified"]["reference"]
+        current_captures = {(row["family"], row["version"]) for row in catalog["capture_generation"]["current"]
+                            if row["implementation"] == reference}
+        reference_versions = {version for _family, version in current_captures}
+        reference_identities = {f"{reference}@unified@{version}" for version in reference_versions}
+        assert reference_identities
+        assert selected_identity == f"{reference}@unified@Latest"
+        assert_viewer_data_matches_history(site, requests, [f"{reference}@{version}" for version in sorted(reference_versions)])
         assert not any(path.endswith(".yaml") or "/fixtures-unified-v2/" in path for path in requests)
         resources = {item["recipe_index"]["path"]: item for item in catalog["sources"]["unified"] if item["kind"] == "resolved-capture"}
-        assert any(item["capture_identity"] == selected_identity for item in resources.values())
+        reference_resources = [item for item in resources.values() if item["capture_identity"] in reference_identities]
+        assert {item["capture_identity"] for item in reference_resources} == reference_identities
+        assert {family for item in reference_resources for family in item.get("families", [item.get("family")])} == {
+            family for family, _version in current_captures}
+        for family, version in current_captures:
+            assert any(item["version"] == version and family in item.get("families", [item.get("family")])
+                       for item in reference_resources), (family, version)
         requests.clear()
         driver.find_element("css selector", "#tab-unified [data-slot-open='1']").click()
         WebDriverWait(driver, 10).until(EC.visibility_of_element_located(("css selector", ".comparison-picker[open]")))
@@ -607,7 +627,7 @@ def test_published_viewer_loads_resolved_json_without_yaml_histories(historical_
         Select(third).select_by_value(jail_key)
         _ready(driver, "tab-unified")
         visible_families = set(driver.execute_script("return window.__conformanceModel.rows.filter(row => !row.section).map(row => row.model_label)"))
-        selected_sources = {selected_identity, legacy_choices["dynamo_v1"]["id"], legacy_choices["dynamo_v1_jail"]["id"]}
+        selected_sources = reference_identities | {legacy_choices["dynamo_v1"]["id"], legacy_choices["dynamo_v1_jail"]["id"]}
         expected_families = {family for resource in catalog["sources"]["unified"] if resource["kind"] == "inputs-and-golden"
                              for family in resource.get("families", [resource.get("family")])}
         assert visible_families == expected_families
@@ -634,7 +654,7 @@ def test_published_viewer_loads_resolved_json_without_yaml_histories(historical_
         assert not any(path.endswith(".yaml") or "/fixtures-unified-v2/" in path for path in requests)
         fetched = {resources[urlsplit(path).path.removeprefix("/")]["capture_identity"]
                    for path in requests if urlsplit(path).path.removeprefix("/") in resources}
-        allowed = {selected_identity, "dynamo_v2@unified@0.7.24", "dynamo_v2@unified@0.6.1",
+        allowed = {"dynamo_v2@unified@0.7.24", "dynamo_v2@unified@0.6.1",
                    "dynamo_v1@unified@5.1.3", *selected_sources,
                    f"dynamo_v1@unified@{legacy_choices['dynamo_v1']['version']}",
                    f"dynamo_v1_jail@unified@{legacy_choices['dynamo_v1_jail']['version']}"}
@@ -742,14 +762,18 @@ def test_empty_slot_and_delayed_case_hints(published_viewer):
 
 def test_delayed_previous_capture_cannot_repaint_current_matrix(historical_published_viewer):
     started, release = threading.Event(), threading.Event()
-    server, requests = _server(root=historical_published_viewer, gate=(started, release), gate_path=_published_capture_index(historical_published_viewer), external=True)
+    held = _published_capture(historical_published_viewer)
+    server, requests = _server(root=historical_published_viewer, gate=(started, release), gate_path=held["recipe_index"]["path"], external=True)
     driver = _driver()
     try:
         driver.get(f"http://127.0.0.1:{server.server_port}/?tab=tab-unified&transpose=0")
         assert started.wait(20)
         select = driver.find_element("css selector", "#tab-unified select[data-slot-capture='0']")
         assert select.is_displayed() and select.is_enabled()
-        historical = _historical_dynamo_key(driver)
+        # The global newest numeric capture shares Latest's held resource.
+        # Select another resource so the current table can finish before release.
+        historical = _historical_dynamo_key(driver, exclude_version=held["version"])
+        assert _published_capture_index(historical_published_viewer, version=historical.split("@", 1)[1]) != held["recipe_index"]["path"]
         Select(select).select_by_value(historical)
         _ready(driver, "tab-unified")
         assert driver.execute_script("return window.__conformanceModel.id") == "tab-unified"
@@ -1396,7 +1420,9 @@ def test_legacy_capture_alias_and_reset_preserve_unrelated_url_state(historical_
         current = _published_capture(historical_published_viewer)['version']
         driver.get(f'http://127.0.0.1:{server.server_port}/?tab=tab-unified&ref=dynamo_v2%40{current}&cmp=dynamo_v2%400.6.1&keep=1&transpose=1#saved')
         _ready(driver, 'tab-unified')
-        assert driver.execute_script("return window.__conformanceController.selection(document.getElementById('tab-unified'))") == {'reference': None, 'selected': ['dynamo', 'dynamo@0.6.1']}
+        expected = {'reference': None, 'selected': [f'dynamo@{current}', 'dynamo@0.6.1']}
+        # An explicit numeric pin stays pinned even when it is the global maximum.
+        assert driver.execute_script("return window.__conformanceController.selection(document.getElementById('tab-unified'))") == expected
         saved = urlsplit(driver.current_url)
         query = dict(parse_qsl(saved.query, keep_blank_values=True))
         slots = query['slots_tab-unified'].split(',')
@@ -1404,6 +1430,10 @@ def test_legacy_capture_alias_and_reset_preserve_unrelated_url_state(historical_
         assert 'view' not in query and query['transpose'] == '1' and query['keep'] == '1'
         assert 'base_tab-unified' not in query and 'cmp_tab-unified' not in query
         assert 'ref' not in query and 'cmp' not in query and saved.fragment == 'saved'
+        driver.refresh()
+        _ready(driver, 'tab-unified')
+        assert driver.execute_script("return window.__conformanceController.selection(document.getElementById('tab-unified'))") == expected
+        assert urlsplit(driver.current_url) == saved
         driver.find_element('css selector', '[data-reset]').click()
         _ready(driver, 'tab-unified')
         reset = urlsplit(driver.current_url)
@@ -1539,12 +1569,12 @@ def test_unified_capture_slots_survive_reload_with_url_state(published_viewer):
         _ready(driver, 'tab-unified')
         expected = {'reference': None, 'selected': ['dynamo', f'vllm_python@{peer_version}']}
         assert driver.execute_script("return window.__conformanceController.selection(document.getElementById('tab-unified'))") == expected
-        assert dict(parse_qsl(urlsplit(driver.current_url).query))['slots_tab-unified'] == f"dynamo_v2@{_published_capture(published_viewer)['version']},none,vllm_python@{peer_version}"
+        assert dict(parse_qsl(urlsplit(driver.current_url).query))['slots_tab-unified'] == f"dynamo_v2@Latest,none,vllm_python@{peer_version}"
         driver.refresh()
         _ready(driver, 'tab-unified')
         assert driver.execute_script("return window.__conformanceController.selection(document.getElementById('tab-unified'))") == expected
         params = dict(parse_qsl(urlsplit(driver.current_url).query))
-        assert params['slots_tab-unified'] == f"dynamo_v2@{_published_capture(published_viewer)['version']},none,vllm_python@{peer_version}"
+        assert params['slots_tab-unified'] == f"dynamo_v2@Latest,none,vllm_python@{peer_version}"
         assert params['keep'] == '1'
         assert urlsplit(driver.current_url).fragment == 'saved'
     finally:
@@ -1668,7 +1698,7 @@ def test_unified_slots_migrate_legacy_stream_candidate_keys(published_viewer):
         }
         params = dict(parse_qsl(urlsplit(driver.current_url).query))
         assert params['tab'] == 'tab-unified'
-        assert params['slots_tab-unified'] == f"dynamo_v2@{_published_capture(published_viewer)['version']},none,vllm_python@{peer_version}"
+        assert params['slots_tab-unified'] == f"dynamo_v2@Latest,none,vllm_python@{peer_version}"
         assert params['keep'] == '1'
         assert not any(key.startswith(('base_', 'cmp_')) for key in params)
         assert urlsplit(driver.current_url).fragment == 'saved'
