@@ -112,7 +112,7 @@ export function statusTotals(status) {
   return { reports: status.reports.length, empty: status.reports.reduce((sum, report) => sum + report.empty, 0), red: status.reports.reduce((sum, report) => sum + report.red, 0) };
 }
 
-export function validateUnifiedKnownDivergences(model, registry, families, aliases, v1SplitScenarios = [], referenceFamilies = null) {
+export function validateUnifiedKnownDivergences(model, registry, families, aliases, v1SplitScenarios = [], nativeV2Families = null) {
   const tabs = selectTabs(model, ['unified']);
   if (tabs.length !== 1) throw new Error('expected exactly one Unified tab');
   const tab = tabs[0];
@@ -127,9 +127,9 @@ export function validateUnifiedKnownDivergences(model, registry, families, alias
   if (unknown.length) throw new Error(`known divergences: unknown families: ${JSON.stringify(unknown)}`);
   const reference = defaultReference(tab);
   for (const row of rows) {
-    // A v1-only family has no Reference (Dynamo v2) capture, so it has no divergences to check.
-    if (referenceFamilies && !referenceFamilies.has(row.family)) {
-      if (Object.keys(registry[row.family] || {}).length) throw new Error(`known divergences: ${row.family} has no Reference capture`);
+    // A family without a native Dynamo v2 parser has no Reference capture, so it has no divergences to check.
+    if (nativeV2Families && !nativeV2Families.has(row.family)) {
+      if (Object.keys(registry[row.family] || {}).length) throw new Error(`known divergences: ${row.family} has no native Dynamo v2 parser`);
       continue;
     }
     const expected = new Set();
@@ -221,10 +221,11 @@ export async function runStatus(options, output = console.log, errorOutput = con
       }
       const tab = await buildTab(catalog, reader, spec.id, { rowFamilies });
       if (options.knownDivergences && tab.id === 'tab-unified') {
-        const descriptors = tabCandidates(catalog, spec);
-        const displayFamilies = [...selectedUnifiedFamilies(catalog, descriptors)];
-        const referenceFamilies = selectedUnifiedFamilies(catalog, descriptors.filter(({ control }) => control.default_bucket === 'A'));
-        validateUnifiedKnownDivergences({ tabs: [tab] }, known, displayFamilies, catalog.metadata.unified_aliases, catalog.metadata.unified_presentation.v1_split_scenarios, referenceFamilies);
+        const displayFamilies = [...selectedUnifiedFamilies(catalog, tabCandidates(catalog, spec))];
+        // Declared native v2 support, not capture presence, so a lost v2 capture still fails.
+        const nativeV2Families = new Set(Object.entries(catalog.metadata.unified_presentation.parser_generations)
+          .filter(([, generation]) => generation.native_unified_v2).map(([family]) => family));
+        validateUnifiedKnownDivergences({ tabs: [tab] }, known, displayFamilies, catalog.metadata.unified_aliases, catalog.metadata.unified_presentation.v1_split_scenarios, nativeV2Families);
       }
       status.reports.push(...buildStatus(page, [tab], options.models, status.html).reports);
     }

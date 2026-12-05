@@ -283,12 +283,12 @@ validateUnifiedKnownDivergences({ tabs: [expanded] }, registry, ['qwen3', 'deeps
 assert.throws(() => validateUnifiedKnownDivergences({ tabs: [expanded] }, registry, ['qwen3', 'deepseek_v3'], aliases), /empty=.*v1_split_parallel_tool_calls/);
 assert.throws(() => validateUnifiedKnownDivergences({ tabs: [folded] }, {}, ['qwen3'], aliases), /differs from known divergences/);
 assert.throws(() => validateUnifiedKnownDivergences({ tabs: [folded] }, { unknown: {} }, ['qwen3'], aliases), /unknown families/);
-// A v1-only family (no Reference capture) is skipped only when the Reference does not cover it.
+// A family without a native Dynamo v2 parser is skipped; a native family with no Reference capture still fails.
 const v1Only = { ...folded, rows: [...folded.rows, { family: 'deepseek_v3', cells: { folded: { variants: [{ sub: 'nullable', kind: 'cell', status: 'ok', red_on_diff: true, cmp: { golden: clean } }] } } }] };
 assert.throws(() => validateUnifiedKnownDivergences({ tabs: [v1Only] }, registry, ['qwen3', 'deepseek_v3'], aliases), /deepseek_v3: empty=/);
 validateUnifiedKnownDivergences({ tabs: [v1Only] }, registry, ['qwen3', 'deepseek_v3'], aliases, [], new Set(['qwen3']));
 assert.throws(() => validateUnifiedKnownDivergences({ tabs: [v1Only] }, registry, ['qwen3', 'deepseek_v3'], aliases, [], new Set(['qwen3', 'deepseek_v3'])), /deepseek_v3: empty=/);
-assert.throws(() => validateUnifiedKnownDivergences({ tabs: [v1Only] }, { ...registry, deepseek_v3: registry.qwen3 }, ['qwen3', 'deepseek_v3'], aliases, [], new Set(['qwen3'])), /no Reference capture/);
+assert.throws(() => validateUnifiedKnownDivergences({ tabs: [v1Only] }, { ...registry, deepseek_v3: registry.qwen3 }, ['qwen3', 'deepseek_v3'], aliases, [], new Set(['qwen3'])), /no native Dynamo v2 parser/);
 folded.rows[0].cells.folded.variants[1] = leaf('union', true);
 assert.throws(() => validateUnifiedKnownDivergences({ tabs: [folded] }, registry, ['qwen3'], aliases), /actual_red/);
 folded.rows[0].cells.folded.variants[1] = leaf('union', false);

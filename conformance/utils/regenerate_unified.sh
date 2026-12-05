@@ -76,37 +76,36 @@ for family, case_ids in expected.items():
         for case in store.families[family].cases.values()
         if case["lifecycle"] == "active"
     }
-    history = store.histories.get((family, "dynamo_v2"))
-    if history is None:
-        # #560 restored v1-only families; they have no v2 capture to compare.
-        missing = sorted(case_ids - canonical)
-        extra = sorted(canonical - case_ids)
-        if missing or extra:
-            raise SystemExit(f"inputs/golden {family} differs from generator; missing={missing} extra={extra}")
-        continue
-    current_captures = [
-        (capture_id, capture)
-        for capture_id, capture in history.captures.items()
-        if _capture_release_sort_key(capture["runtime_version"]) <= _capture_release_sort_key(current_version)
-    ]
-    if not current_captures:
-        raise SystemExit(f"missing generated Unified capture at or before {current_version}/{family}")
-    current_label, _capture = max(
-        current_captures,
-        key=lambda item: _capture_release_sort_key(item[1]["runtime_version"]),
-    )
-    captured = {
-        canonical_unified_case_key(family, history.family.cases[case_id]["display_id"],
-                                   history.family.cases[case_id]["scenario"])
-        for case_id in history.resolve(current_label)
-        if history.family.cases[case_id]["lifecycle"] == "active"
-    }
-    for kind, actual in (("inputs/golden", canonical), ("capture", captured)):
+    checks = [("inputs/golden", family, canonical)]
+    # Families without a native Dynamo v2 parser, such as the v1-only families #560
+    # restored, have no v2 capture to compare.
+    if family in golden.UNIFIED_FAMILIES:
+        history = store.histories.get((family, "dynamo_v2"))
+        if history is None:
+            raise SystemExit(f"missing Dynamo v2 capture history for native family {family}")
+        current_captures = [
+            (capture_id, capture)
+            for capture_id, capture in history.captures.items()
+            if _capture_release_sort_key(capture["runtime_version"]) <= _capture_release_sort_key(current_version)
+        ]
+        if not current_captures:
+            raise SystemExit(f"missing generated Unified capture at or before {current_version}/{family}")
+        current_label, _capture = max(
+            current_captures,
+            key=lambda item: _capture_release_sort_key(item[1]["runtime_version"]),
+        )
+        checks.append(("capture", f"{current_label}/{family}", {
+            canonical_unified_case_key(family, history.family.cases[case_id]["display_id"],
+                                       history.family.cases[case_id]["scenario"])
+            for case_id in history.resolve(current_label)
+            if history.family.cases[case_id]["lifecycle"] == "active"
+        }))
+    for kind, label, actual in checks:
         missing = sorted(case_ids - actual)
         extra = sorted(actual - case_ids)
         if missing or extra:
             raise SystemExit(
-                f"{kind} {current_label}/{family} differs from generator; "
+                f"{kind} {label} differs from generator; "
                 f"missing={missing} extra={extra}"
             )
 
