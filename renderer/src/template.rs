@@ -107,6 +107,28 @@ fn is_kimi_k3(model_type_lower: &Option<String>, display_name_lower: &str) -> bo
     }
 }
 
+/// If the model is Qwen4 (`model_type: qwen4_moe`), return its native formatter. The
+/// checkpoint ships no Jinja chat template at its root; its reference encoder must keep
+/// special-vs-ordinary segment boundaries until tokenization.
+///
+/// Selection is by the `config.json` model type only. The previous generation
+/// (`qwen4_exp`) ships a Jinja template and keeps using it.
+pub fn qwen4_formatter_for(
+    model_type_lower: &Option<String>,
+    exclude_tools_when_tool_choice_none: bool,
+) -> Option<PromptFormatter> {
+    if model_type_lower.as_deref() != Some("qwen4_moe") {
+        return None;
+    }
+    tracing::info!(
+        model_type = ?model_type_lower,
+        "Detected Qwen4 model, using native Rust formatter",
+    );
+    Some(PromptFormatter::OAI(Arc::new(
+        super::qwen4::Qwen4Formatter::new(exclude_tools_when_tool_choice_none),
+    )))
+}
+
 /// Select a native formatter for model families that do not ship a usable HF
 /// `chat_template`.
 ///
@@ -126,6 +148,12 @@ pub fn native_formatter_for(
         return Some(PromptFormatter::OAI(Arc::new(
             super::inkling::InklingFormatter,
         )));
+    }
+
+    // Callers that honor `tool_choice: "none"` by dropping tools select Qwen4 through
+    // `qwen4_formatter_for` instead.
+    if let Some(formatter) = qwen4_formatter_for(model_type_lower, false) {
+        return Some(formatter);
     }
 
     deepseek_formatter_for(model_type_lower, display_name_lower)

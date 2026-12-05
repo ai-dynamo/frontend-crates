@@ -8,6 +8,7 @@
 //!
 //! Reference: https://huggingface.co/deepseek-ai/DeepSeek-V3.2/tree/main/encoding
 
+use crate::python::json_dumps;
 use crate::{GenerationState, RenderedPrompt};
 use anyhow::{Context, Result};
 use serde_json::Value as JsonValue;
@@ -15,7 +16,7 @@ use std::fmt::Write;
 
 use super::common::{
     NormalizeNonText, RESPONSE_FORMAT_TEMPLATE, TOOLS_SYSTEM_TEMPLATE, encode_arguments_to_dsml,
-    find_last_user_index, normalize_message_contents, render_tools, to_json,
+    find_last_user_index, normalize_message_contents, render_tools,
 };
 
 pub use super::common::{ThinkingMode, tokens};
@@ -49,7 +50,7 @@ fn render_message(
             if let Some(response_format) = msg.get("response_format") {
                 prompt.push_str("\n\n");
                 prompt.push_str(
-                    &RESPONSE_FORMAT_TEMPLATE.replace("{schema}", &to_json(response_format)),
+                    &RESPONSE_FORMAT_TEMPLATE.replace("{schema}", &json_dumps(response_format)),
                 );
             }
         }
@@ -85,7 +86,7 @@ fn render_message(
             if let Some(response_format) = msg.get("response_format") {
                 prompt.push_str("\n\n");
                 prompt.push_str(
-                    &RESPONSE_FORMAT_TEMPLATE.replace("{schema}", &to_json(response_format)),
+                    &RESPONSE_FORMAT_TEMPLATE.replace("{schema}", &json_dumps(response_format)),
                 );
             }
 
