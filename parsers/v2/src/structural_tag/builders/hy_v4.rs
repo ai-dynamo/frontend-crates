@@ -77,13 +77,35 @@ fn arg_pair(key: &str, value: Format) -> Format {
     })
 }
 
+/// Follows local `$ref`s (`#/...`) through the tool schema, a few hops at most.
+fn resolve_local<'a>(mut schema: &'a Value, root: &'a Value) -> &'a Value {
+    for _ in 0..8 {
+        let Some(pointer) = schema
+            .get("$ref")
+            .and_then(Value::as_str)
+            .and_then(|reference| reference.strip_prefix('#'))
+        else {
+            break;
+        };
+        match root.pointer(pointer) {
+            Some(target) => schema = target,
+            None => break,
+        }
+    }
+    schema
+}
+
 /// Whether a value under `schema` may be a string, which Hy4 writes raw rather
-/// than as JSON. Unknown or referenced shapes count as strings, so strict mode
-/// never rejects a value the schema allows.
-fn admits_raw_string(schema: &Value) -> bool {
+/// than as JSON. Unknown shapes and unresolvable references count as strings,
+/// so strict mode never rejects a value the schema allows.
+fn admits_raw_string(schema: &Value, root: &Value) -> bool {
+    let schema = resolve_local(schema, root);
     let Some(object) = schema.as_object() else {
         return schema != &Value::Bool(false);
     };
+    if object.contains_key("$ref") {
+        return true;
+    }
     if let Some(kind) = object.get("type") {
         return match kind {
             Value::String(kind) => kind == "string",
@@ -91,9 +113,16 @@ fn admits_raw_string(schema: &Value) -> bool {
             _ => true,
         };
     }
+    if let Some(branches) = object.get("allOf").and_then(Value::as_array) {
+        return branches
+            .iter()
+            .all(|branch| admits_raw_string(branch, root));
+    }
     for keyword in ["anyOf", "oneOf"] {
         if let Some(branches) = object.get(keyword).and_then(Value::as_array) {
-            return branches.iter().any(admits_raw_string);
+            return branches
+                .iter()
+                .any(|branch| admits_raw_string(branch, root));
         }
     }
     if let Some(values) = object.get("enum").and_then(Value::as_array) {
@@ -116,7 +145,8 @@ fn value_format(property: Option<&Value>, root: &Value) -> Format {
     if root == &Value::Bool(true) {
         return any_text();
     }
-    if admits_raw_string(property) {
+    let property = resolve_local(property, root);
+    if admits_raw_string(property, root) {
         let choices: Option<Vec<&str>> = match (property.get("enum"), property.get("const")) {
             (Some(Value::Array(values)), _) => values.iter().map(Value::as_str).collect(),
             (None, Some(Value::String(value))) => Some(vec![value.as_str()]),
@@ -446,12 +476,15 @@ mod tests {
             {"type": "const_string", "value": "Paris"},
             {"type": "const_string", "value": "東京"}
         ]});
-        // A `$ref` counts as a possible string, so it stays free text.
+        // A local `$ref` is followed: the integer target follows its JSON schema.
+        let count = json!({"type": "json_schema", "style": "json", "json_schema": {
+            "type": "integer", "$defs": {"count": {"type": "integer"}}
+        }});
         assert_eq!(
             actual["format"]["content"]["tags"][0]["content"],
             json!({"type": "sequence", "elements": [
                 typed_pair("city", city),
-                pair("count"),
+                typed_pair("count", count),
                 {"type": "star", "content": pair("note")}
             ]})
         );

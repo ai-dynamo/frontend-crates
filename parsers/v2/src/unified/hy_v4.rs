@@ -214,6 +214,45 @@ mod tests {
         assert_eq!(assemble(&events), vec![weather("Paris")]);
     }
 
+    /// Under guided JSON, a native invoke inside a thought is narration: its body,
+    /// a quoted thought closer included, never leaks or ends the thought.
+    #[test]
+    fn guided_reasoning_owns_a_native_invoke_at_every_split() {
+        let payload = r#"[{"name": "get_weather", "arguments": {"city": "Paris"}}]"#;
+        for value in [
+            "é🙂<par{value}",
+            "<think:opensource>quoted</think:opensource>",
+        ] {
+            let input = format!(
+                "</think:opensource><think:opensource>before <tool_call:opensource>get_weather<arg_key:opensource>city</arg_key:opensource><arg_value:opensource>{value}</arg_value:opensource></tool_call:opensource> after</think:opensource>{payload}"
+            );
+            let parse = |split: usize| {
+                let mut parser =
+                    create_unified_parser_for_family("hy_v4", &tools()).expect("registry");
+                parser
+                    .initialize_request(UnifiedParserInit {
+                        starting_state: UnifiedParserStartingState::None,
+                        tool_output_mode: crate::unified::UnifiedToolOutputMode::GuidedJson {
+                            named_tool: None,
+                        },
+                        ..Default::default()
+                    })
+                    .expect("initialize");
+                let mut deltas = parser.push(&input[..split]).expect("prefix");
+                deltas.extend(parser.push(&input[split..]).expect("suffix"));
+                deltas.extend(parser.finish().expect("finish").events);
+                assemble(&deltas)
+            };
+            for split in input.char_indices().map(|(at, _)| at) {
+                assert_eq!(
+                    parse(split),
+                    vec![reasoning("before  after"), weather("Paris")],
+                    "{value} split at {split}"
+                );
+            }
+        }
+    }
+
     #[test]
     fn call_without_arguments_has_empty_object() {
         let input = "<tool_calls:opensource><tool_call:opensource>get_weather</tool_call:opensource></tool_calls:opensource>";
