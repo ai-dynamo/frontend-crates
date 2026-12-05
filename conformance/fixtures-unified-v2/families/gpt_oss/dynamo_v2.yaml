@@ -1,15 +1,15 @@
-capture_selection: {"family":"gpt_oss","implementation":"dynamo_v2","lineage":[{"family":"gpt_oss","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/gpt_oss/dynamo_v2-0.10.11.yaml","version":"0.10.11"},{"family":"gpt_oss","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/gpt_oss/dynamo_v2-0.10.12.yaml","version":"0.10.12"},{"family":"gpt_oss","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/gpt_oss/dynamo_v2-0.10.13.yaml","version":"0.10.13"},{"family":"gpt_oss","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/gpt_oss/dynamo_v2-0.10.14.yaml","version":"0.10.14"},{"family":"gpt_oss","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/gpt_oss/dynamo_v2-0.10.15.yaml","version":"0.10.15"},{"family":"gpt_oss","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/gpt_oss/dynamo_v2-0.10.16.yaml","version":"0.10.16"},{"family":"gpt_oss","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/gpt_oss/dynamo_v2-0.10.17.yaml","version":"0.10.17"},{"family":"gpt_oss","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/gpt_oss/dynamo_v2-0.10.7.yaml","version":"0.10.7"},{"family":"gpt_oss","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/gpt_oss/dynamo_v2-0.10.9.yaml","version":"0.10.9"}],"mode":"unified","payload_sha256":"7bc8d94f27e3cd182ca4d879f32915b28b13d44b15d493aa0bf0f99f5ee674ee","source":"conformance/fixtures-unified-v2/families/gpt_oss/dynamo_v2-0.10.17.yaml","surface":"unified","version":"0.10.17"}
+capture_selection: {"family":"gpt_oss","implementation":"dynamo_v2","lineage":[{"family":"gpt_oss","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/gpt_oss/dynamo_v2-0.10.11.yaml","version":"0.10.11"},{"family":"gpt_oss","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/gpt_oss/dynamo_v2-0.10.12.yaml","version":"0.10.12"},{"family":"gpt_oss","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/gpt_oss/dynamo_v2-0.10.13.yaml","version":"0.10.13"},{"family":"gpt_oss","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/gpt_oss/dynamo_v2-0.10.14.yaml","version":"0.10.14"},{"family":"gpt_oss","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/gpt_oss/dynamo_v2-0.10.15.yaml","version":"0.10.15"},{"family":"gpt_oss","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/gpt_oss/dynamo_v2-0.10.16.yaml","version":"0.10.16"},{"family":"gpt_oss","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/gpt_oss/dynamo_v2-0.10.17.yaml","version":"0.10.17"},{"family":"gpt_oss","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/gpt_oss/dynamo_v2-0.10.7.yaml","version":"0.10.7"},{"family":"gpt_oss","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/gpt_oss/dynamo_v2-0.10.9.yaml","version":"0.10.9"}],"mode":"unified","payload_sha256":"af8b05bae24725c8b35ea83c01ec2952ebb71ae6e294b99288cfe05173450f91","source":"conformance/fixtures-unified-v2/families/gpt_oss/dynamo_v2-0.10.17.yaml","surface":"unified","version":"0.10.17"}
 document:
   mode: unified
 schema_version: 3
 provenance:
   status: captured
-  origin: origin_b7cf023592200a21
+  origin: origin_0e675e9ab7e6e9a8
 origins:
-  origin_b7cf023592200a21:
+  origin_0e675e9ab7e6e9a8:
     crate_version: 0.10.17
-    source_sha256: 0e969722672d35056298a9d60611ecdfef8456e5d8eaa02e70f3c8a825b78b08
-    git_commit: a1f11a6be4c65af86955f517a3f7658d5ac17db5
+    source_sha256: 4356994d26e1a7f3e2b9481807a72f92d0fb3e9deedf4a25ed2469a9c0a94d1f
+    git_commit: ea3dcb9bab9649fa258a41b44e38f32dd5e7f20e
   origin_883f78c28b7d2088:
     crate_version: 0.10.7
     source_sha256: f619b8a811eb503baaf21c349ce337090f35340f22cc0e05a776dff1402e533f
@@ -32,7 +32,7 @@ contexts:
     mode: unified
     record_metadata:
       parser_path: unified
-  context_16b9f8545c001829:
+  context_81955db00bae0515:
     mode: unified
     record_metadata:
       parser_path: unified
@@ -64,11 +64,11 @@ contexts:
             - delta_text: <|start|>assistant to=python<|channel|>analysis<|message|>print(1)<|call|>
         provenance:
           crate_version: 0.10.17
-          source_sha256: 0e969722672d35056298a9d60611ecdfef8456e5d8eaa02e70f3c8a825b78b08
-          git_commit: a1f11a6be4c65af86955f517a3f7658d5ac17db5
+          source_sha256: 4356994d26e1a7f3e2b9481807a72f92d0fb3e9deedf4a25ed2469a9c0a94d1f
+          git_commit: ea3dcb9bab9649fa258a41b44e38f32dd5e7f20e
           implementation: dynamo_v2
           version: 0.10.17
-          adapter_sha256: 2de64c1bfaa0a8aa86a1fc2a01c6b752a489f9383ae4e2c26b12ea9721bf9920
+          adapter_sha256: 336fc5f926297f4a860026da32ae67dbc43aae4cf8bf5ff35fb5155a0912ff28
           job_sha256: d64fbea86db8ea085579d0b757caa32593c00641e02a78f3abdeb48c1b1b9d99
         resolution: fresh_execution
       verified_recaptures:
@@ -237,6 +237,16 @@ contexts:
           crate_version: 0.10.17
           source_sha256: 17a9c20a675281d5cb6104f0ce652d9c9550ab6487533d8f740d97e2180f724e
           git_commit: c82e17633cc2356aaa6fc3b1e4052c218b9b76e4
+          implementation: dynamo_v2
+          version: 0.10.17
+          adapter_sha256: 2de64c1bfaa0a8aa86a1fc2a01c6b752a489f9383ae4e2c26b12ea9721bf9920
+          job_sha256: d64fbea86db8ea085579d0b757caa32593c00641e02a78f3abdeb48c1b1b9d99
+        resolution: fresh_execution
+      - result_ref: 9a23977561b0a310c62c42fa68c70b8d31da459236ca5d6f5df8f5127e71d7b0
+        provenance:
+          crate_version: 0.10.17
+          source_sha256: 0e969722672d35056298a9d60611ecdfef8456e5d8eaa02e70f3c8a825b78b08
+          git_commit: a1f11a6be4c65af86955f517a3f7658d5ac17db5
           implementation: dynamo_v2
           version: 0.10.17
           adapter_sha256: 2de64c1bfaa0a8aa86a1fc2a01c6b752a489f9383ae4e2c26b12ea9721bf9920
@@ -5701,7 +5711,7 @@ records:
       - expected: []
   gpt_oss_native_builtin_python_raw:
     case_key: UNIFIED.gpt_oss-native_builtin_python_raw
-    context: context_16b9f8545c001829
+    context: context_81955db00bae0515
     request: 926b3bd2ef37d84f3f69cb8215ce3dbc60b3564ea0f788269d930541afd3adf8
     output:
       assembled: []
