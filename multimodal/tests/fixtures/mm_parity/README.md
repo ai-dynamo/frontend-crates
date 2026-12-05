@@ -117,6 +117,10 @@ comparison:
 - `frameworks` (table): per column, `version`, `source` (the code path run),
   `omits` (fields the framework does not compute) and `versions` (the
   libraries of the environment the column ran in).
+- `versions.pillow` of the target column: the Pillow release whose output the
+  crate must equal. The crate follows only the releases in
+  `image::PILLOW_VERSIONS`, and `tests/mm_parity.rs` fails on a table whose
+  target ran another release. For `decode.json`, the test reads its `pillow`.
 - `frameworks` (case): one cell per column but `hf`:
   - `{"=": true}`: equal to the baseline on every recorded field;
   - `{"differs": [fields], <field>: <value>, ...}`: the framework's values of
