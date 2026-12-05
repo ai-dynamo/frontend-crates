@@ -502,7 +502,7 @@ Inputs render each whitespace run as the family's own visible-text segment: bare
 
 - **`gemma-guided_json_visible_call_prose_before_reasoning`** and **`gemma-guided_json_malformed_call_prefix_before_reasoning`** cover Gemma 4 guided call-prefix boundaries.
 
-### GLM argument handling
+### Family-specific tests: GLM and Hy4 argument handling
 
 - **`glm5-parameterless_call_shape_inside_argument`** (`glm47_parameterless_call_shape_inside_argument`) places an offered parameterless-call shape inside an open GLM argument value. The embedded close/open markers remain argument data and must not dispatch a second call.
 - **`glm5-duplicate_argument_key_progress`** rejects repeated GLM key/value pairs after early string emission and preserves the following independent call. Unit regressions also cover whole-input, every split, nested malformed keys and truncated tails.

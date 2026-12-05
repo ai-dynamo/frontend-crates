@@ -3571,8 +3571,6 @@ cases:
   arg_array_quoted_parameter_close:
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-arg_array_quoted_parameter_close
     description: JSON container strings preserve a literal ATEM parameter closer. All native families carry the same data using their own argument encoding; Muse must not interpret the quoted closer as framing.
     display_id: UNIFIED.7-tool-argument-text-preservation-arg_array_quoted_parameter_close
     request: 77bc0d9998437e0572915757bddb4fe0e8aa723cf1cfdfab6ac889d4de6ff79f
@@ -3585,8 +3583,6 @@ cases:
   arg_json_null:
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-arg_json_null
     description: 'The request tool schema permits JSON null. Bare parameter text `null` must produce JSON `null`; grammars with explicit types use native null syntax. Variants cover nullable type arrays, anyOf, oneOf, nullable, and const. Mixed-field probes also assert that non-nullable fields remain strings. Refs #251, #268, #269. The request tool schema declares `city` as `string | null` using a type array.'
     display_id: UNIFIED.7-tool-argument-nullability-arg_json_null
     request: 2a923d87597d9c4f68778d8ccbf4825ed1c672328c2428426e2d1e49d237dddf
@@ -3598,8 +3594,6 @@ cases:
   arg_json_null_anyof:
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-arg_json_null_anyof
     description: 'The request tool schema permits JSON null. Bare parameter text `null` must produce JSON `null`; grammars with explicit types use native null syntax. Variants cover nullable type arrays, anyOf, oneOf, nullable, and const. Mixed-field probes also assert that non-nullable fields remain strings. Refs #251, #268, #269. The request tool schema declares `city` as `string | null` using anyOf.'
     display_id: UNIFIED.7-tool-argument-nullability-arg_json_null_anyof
     request: 098b4211cfd0b3ce68c0588bb744eebe6084e8551abdf87750449e8bd2391ee8
@@ -3611,8 +3605,6 @@ cases:
   arg_json_null_const:
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-arg_json_null_const
     description: 'The request tool schema permits JSON null. Bare parameter text `null` must produce JSON `null`; grammars with explicit types use native null syntax. Variants cover nullable type arrays, anyOf, oneOf, nullable, and const. Mixed-field probes also assert that non-nullable fields remain strings. Refs #251, #268, #269. The request tool schema permits `city` to be null through an anyOf const-null branch.'
     display_id: UNIFIED.7-tool-argument-nullability-arg_json_null_const
     request: 2c6f65f27b850a9bd3123f19aa1428b3f7da3e79b856a493c3fdddb0ca37327e
@@ -3624,8 +3616,6 @@ cases:
   arg_json_null_nullable:
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-arg_json_null_nullable
     description: 'The request tool schema permits JSON null. Bare parameter text `null` must produce JSON `null`; grammars with explicit types use native null syntax. Variants cover nullable type arrays, anyOf, oneOf, nullable, and const. Mixed-field probes also assert that non-nullable fields remain strings. Refs #251, #268, #269. The request tool schema declares `city` as string with nullable: true.'
     display_id: UNIFIED.7-tool-argument-nullability-arg_json_null_nullable
     request: 0b310d30299655829ca9b53eaa324ba395e17adc45caf9db0bd817983f08d3a7
@@ -3637,8 +3627,6 @@ cases:
   arg_json_null_oneof:
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-arg_json_null_oneof
     description: 'The request tool schema permits JSON null. Bare parameter text `null` must produce JSON `null`; grammars with explicit types use native null syntax. Variants cover nullable type arrays, anyOf, oneOf, nullable, and const. Mixed-field probes also assert that non-nullable fields remain strings. Refs #251, #268, #269. The request tool schema declares `city` as `string | null` using oneOf.'
     display_id: UNIFIED.7-tool-argument-nullability-arg_json_null_oneof
     request: 704997fe5fc1f3d314627f6b3ff56e0e9fe8fb3330e54e843aa9c63758d2d213
@@ -3650,8 +3638,6 @@ cases:
   arg_json_null_ref:
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-arg_json_null_ref
     description: 'The request tool schema permits JSON null. Bare parameter text `null` must produce JSON `null`; grammars with explicit types use native null syntax. Variants cover nullable type arrays, anyOf, oneOf, nullable, and const. Mixed-field probes also assert that non-nullable fields remain strings. Refs #251, #268, #269. `city` uses a local $ref to the tool parameters root; resolving its nullable definition turns bare null text into JSON null.'
     display_id: UNIFIED.7-tool-argument-nullability-arg_json_null_ref
     request: a9555a5caeaeb70acd0564dc777a15c57044b932e9c8984eabe5c51e084dc4a4
@@ -3661,8 +3647,6 @@ cases:
       arguments:
         city: null
   arg_marker_in_string:
-    historical_ids:
-    - UNIFIED.7-arg_marker_in_string
     description: A close-marker-looking sequence INSIDE a string arg value. Invariant I7 — the value is data, preserved exactly, not truncated at the marker-looking substring.
     display_id: UNIFIED.7-tool-argument-text-preservation-arg_marker_in_string
     request: 03d2f3f2ed547f1daff72fd9fae3fc61cffb3e903db010cc516d40c0bcd2e03e
@@ -3674,8 +3658,6 @@ cases:
   arg_null_mixed_labels:
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-arg_null_mixed_labels
     description: 'set_labels has nullable label (anyOf), nullable note (type array), and non-nullable literal (string). Schema-directed values use bare null text; typed grammars use native null and string values. Expect {"label": null, "note": null, "literal": "null"}. This single capture is referenced by both 7-4 and 7-5.'
     display_id: UNIFIED.7-tool-argument-nullability-arg_null_mixed_labels
     request: 7b5006f08aaf059fdcabb654e50f369e1977e60220e96d0efabd4eb5ae157c1f
@@ -3689,8 +3671,6 @@ cases:
   arg_numeric_14_const_decimal:
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-arg_numeric_14_const_decimal
     description: 'Integer-valued decimal/exponent fidelity: preserve mathematically integral numeric values, including large integers, negative exponents, and zero. Schema-directed grammars must permit an integer; already-typed grammars preserve native numbers. See numeric-failures.md. Input 42.0; expected 42.'
     display_id: UNIFIED.7-tool-argument-numeric-precision-arg_numeric_14_const_decimal
     request: 6fe98566bf67cf7a49e589f2fef50ca07f498dd221f928343e5b7592748376fb
@@ -3701,8 +3681,6 @@ cases:
   arg_numeric_14_const_exponent:
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-arg_numeric_14_const_exponent
     description: 'Integer-valued decimal/exponent fidelity: preserve mathematically integral numeric values, including large integers, negative exponents, and zero. Schema-directed grammars must permit an integer; already-typed grammars preserve native numbers. See numeric-failures.md. Input 4.2e1; expected 42.'
     display_id: UNIFIED.7-tool-argument-numeric-precision-arg_numeric_14_const_exponent
     request: 7c8408b5e870505154805afb7270eb9ee54f31a59ad51a9bf8a0081e6393526e
@@ -3713,8 +3691,6 @@ cases:
   arg_numeric_14_enum_decimal:
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-arg_numeric_14_enum_decimal
     description: 'Integer-valued decimal/exponent fidelity: preserve mathematically integral numeric values, including large integers, negative exponents, and zero. Schema-directed grammars must permit an integer; already-typed grammars preserve native numbers. See numeric-failures.md. Input 42.0; expected 42.'
     display_id: UNIFIED.7-tool-argument-numeric-precision-arg_numeric_14_enum_decimal
     request: 4080e0ad33f28dd2088c71a4ea46a1b0a9a72f19789f96477de794bc72389a42
@@ -3725,8 +3701,6 @@ cases:
   arg_numeric_14_enum_exponent:
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-arg_numeric_14_enum_exponent
     description: 'Integer-valued decimal/exponent fidelity: preserve mathematically integral numeric values, including large integers, negative exponents, and zero. Schema-directed grammars must permit an integer; already-typed grammars preserve native numbers. See numeric-failures.md. Input 4.2e1; expected 42.'
     display_id: UNIFIED.7-tool-argument-numeric-precision-arg_numeric_14_enum_exponent
     request: eb1c688a33e5ce90a606047f1bdbeae4a4c421587e31e0e9b3e605329353da79
@@ -3737,8 +3711,6 @@ cases:
   arg_numeric_14_fraction_fallback:
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-arg_numeric_14_fraction_fallback
     description: 'Schema-directed fractional string fallback: Qwen3, Qwen3-Coder, MiniMax M2, GLM-4.7, MiniMax M3, Beam, and Nemotron v3 preserve fractional text as a string under an integer/string schema. JSON-native grammars do not apply this coercion. See numeric-failures.md. Input 42.5; expected "42.5".'
     display_id: UNIFIED.7-tool-argument-numeric-precision-arg_numeric_14_fraction_fallback
     request: 1adc80c832bfe3dc50e815e14790760aa54a31a3d7ba5efc208eb2d8055c2486
@@ -3749,8 +3721,6 @@ cases:
   arg_numeric_14_fraction_near_integer:
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-arg_numeric_14_fraction_near_integer
     description: 'Schema-directed fractional string fallback: Qwen3, Qwen3-Coder, MiniMax M2, GLM-4.7, MiniMax M3, Beam, and Nemotron v3 preserve fractional text as a string under an integer/string schema. JSON-native grammars do not apply this coercion. See numeric-failures.md. Input 42.0000000000000001; expected "42.0000000000000001".'
     display_id: UNIFIED.7-tool-argument-numeric-precision-arg_numeric_14_fraction_near_integer
     request: 9f8539ed30b224b94ed64447b8d5af45cf00a37ae8041aed9808c3acab8608e6
@@ -3761,8 +3731,6 @@ cases:
   arg_numeric_14_fraction_underflow:
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-arg_numeric_14_fraction_underflow
     description: 'Schema-directed fractional string fallback: Qwen3, Qwen3-Coder, MiniMax M2, GLM-4.7, MiniMax M3, Beam, and Nemotron v3 preserve fractional text as a string under an integer/string schema. JSON-native grammars do not apply this coercion. See numeric-failures.md. Input 1e-400; expected "1e-400".'
     display_id: UNIFIED.7-tool-argument-numeric-precision-arg_numeric_14_fraction_underflow
     request: 4561d27cc197791dde98f8721e5190b9caa0b4d427289ef7472e468ec0a7040b
@@ -3773,8 +3741,6 @@ cases:
   arg_numeric_14_large_decimal:
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-arg_numeric_14_large_decimal
     description: 'Integer-valued decimal/exponent fidelity: preserve mathematically integral numeric values, including large integers, negative exponents, and zero. Schema-directed grammars must permit an integer; already-typed grammars preserve native numbers. See numeric-failures.md. Input 9007199254740993.0; expected 9007199254740993.'
     display_id: UNIFIED.7-tool-argument-numeric-precision-arg_numeric_14_large_decimal
     request: 53d63d24282ab2c924ba7de3576a376cf64cc8ed49f68bfc0d515f0aea7e4d68
@@ -3785,8 +3751,6 @@ cases:
   arg_numeric_14_large_exponent:
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-arg_numeric_14_large_exponent
     description: 'Integer-valued decimal/exponent fidelity: preserve mathematically integral numeric values, including large integers, negative exponents, and zero. Schema-directed grammars must permit an integer; already-typed grammars preserve native numbers. See numeric-failures.md. Input 9.007199254740993e15; expected 9007199254740993.'
     display_id: UNIFIED.7-tool-argument-numeric-precision-arg_numeric_14_large_exponent
     request: 186e871d3de879820a7c89092800e4a9db12720e8f0e77d7996fff9d956309b5
@@ -3797,8 +3761,6 @@ cases:
   arg_numeric_14_negative:
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-arg_numeric_14_negative
     description: 'Integer-valued decimal/exponent fidelity: preserve mathematically integral numeric values, including large integers, negative exponents, and zero. Schema-directed grammars must permit an integer; already-typed grammars preserve native numbers. See numeric-failures.md. Input -4.2E+1; expected -42.'
     display_id: UNIFIED.7-tool-argument-numeric-precision-arg_numeric_14_negative
     request: f63439fdb867f66e9698fb88620e6aefd4b96251c0865bfb5abf99b867787c08
@@ -3809,8 +3771,6 @@ cases:
   arg_numeric_14_negative_exponent:
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-arg_numeric_14_negative_exponent
     description: 'Integer-valued decimal/exponent fidelity: preserve mathematically integral numeric values, including large integers, negative exponents, and zero. Schema-directed grammars must permit an integer; already-typed grammars preserve native numbers. See numeric-failures.md. Input 4200e-2; expected 42.'
     display_id: UNIFIED.7-tool-argument-numeric-precision-arg_numeric_14_negative_exponent
     request: 840ab3fa7910c5fcf704ea8237932118732225a3065db254f97ef4a1afda0004
@@ -3821,8 +3781,6 @@ cases:
   arg_numeric_14_zero_underflow:
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-arg_numeric_14_zero_underflow
     description: 'Integer-valued decimal/exponent fidelity: preserve mathematically integral numeric values, including large integers, negative exponents, and zero. Schema-directed grammars must permit an integer; already-typed grammars preserve native numbers. See numeric-failures.md. Input 0.0e-400; expected 0.'
     display_id: UNIFIED.7-tool-argument-numeric-precision-arg_numeric_14_zero_underflow
     request: 9285e16bf6496b3d00b4827b7c24a58346bf1026ab7a61a9ca1b82d168f7e12d
@@ -3833,8 +3791,6 @@ cases:
   arg_numeric_15_exponent:
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-arg_numeric_15_exponent
     description: 'Fractional numeric preservation: native number syntax preserves ordinary fractions, upward/downward rounding boundaries, negative values, and exponent notation. See numeric-failures.md. Input 9.0071992547409925e15; expected 9.0071992547409925e15.'
     display_id: UNIFIED.7-tool-argument-numeric-precision-arg_numeric_15_exponent
     request: d6a32a59f03c42809ff8af018e54270eee90b4f7fb913c4f7bef05613afd3f3b
@@ -3845,8 +3801,6 @@ cases:
   arg_numeric_15_negative:
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-arg_numeric_15_negative
     description: 'Fractional numeric preservation: native number syntax preserves ordinary fractions, upward/downward rounding boundaries, negative values, and exponent notation. See numeric-failures.md. Input -9007199254740992.5; expected -9007199254740992.5.'
     display_id: UNIFIED.7-tool-argument-numeric-precision-arg_numeric_15_negative
     request: a02e186e6e6f8da108a7fafe339dbcbd43d461048b0f05993b9b902d5f9ebb32
@@ -3857,8 +3811,6 @@ cases:
   arg_numeric_15_ordinary:
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-arg_numeric_15_ordinary
     description: 'Fractional numeric preservation: native number syntax preserves ordinary fractions, upward/downward rounding boundaries, negative values, and exponent notation. See numeric-failures.md. Input 42.5; expected 42.5.'
     display_id: UNIFIED.7-tool-argument-numeric-precision-arg_numeric_15_ordinary
     request: d14663cf5f7a62653baa9ba1a73cfcbc0d1108d2ed49f5fac4a66ac5b9629c76
@@ -3869,8 +3821,6 @@ cases:
   arg_numeric_15_quarter:
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-arg_numeric_15_quarter
     description: 'Fractional numeric preservation: native number syntax preserves ordinary fractions, upward/downward rounding boundaries, negative values, and exponent notation. See numeric-failures.md. Input 9007199254740993.25; expected 9007199254740993.25.'
     display_id: UNIFIED.7-tool-argument-numeric-precision-arg_numeric_15_quarter
     request: 0b0af215db4180081b420a5d56eb81df0008d6cc06c950498a7fc15986b997d2
@@ -3881,8 +3831,6 @@ cases:
   arg_numeric_15_round_down:
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-arg_numeric_15_round_down
     description: 'Fractional numeric preservation: native number syntax preserves ordinary fractions, upward/downward rounding boundaries, negative values, and exponent notation. See numeric-failures.md. Input 9007199254740992.5; expected 9007199254740992.5.'
     display_id: UNIFIED.7-tool-argument-numeric-precision-arg_numeric_15_round_down
     request: 60d69a11f53f43ecf05893dfe368e762736e0827ffdc1c660664b434df8e831c
@@ -3893,8 +3841,6 @@ cases:
   arg_numeric_15_round_up:
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-arg_numeric_15_round_up
     description: 'Fractional numeric preservation: native number syntax preserves ordinary fractions, upward/downward rounding boundaries, negative values, and exponent notation. See numeric-failures.md. Input 9007199254740993.1; expected 9007199254740993.1.'
     display_id: UNIFIED.7-tool-argument-numeric-precision-arg_numeric_15_round_up
     request: bde96572e86f75ed107671e8c2224c985d2127b5653e1c3f5caad4b3c99db01e
@@ -3905,8 +3851,6 @@ cases:
   arg_numeric_15_small:
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-arg_numeric_15_small
     description: 'Fractional numeric preservation: native number syntax preserves ordinary fractions, upward/downward rounding boundaries, negative values, and exponent notation. See numeric-failures.md. Input 0.10000000000000000001; expected 0.10000000000000000001.'
     display_id: UNIFIED.7-tool-argument-numeric-precision-arg_numeric_15_small
     request: 65065a3122c2aeb439e68681376581ae5bf1751bbbdbda940605ebd24a2c1031
@@ -3917,8 +3861,6 @@ cases:
   arg_numeric_nested_exact:
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-arg_numeric_nested_exact
     description: Nested objects and arrays preserve exact large integers, long decimals, and underflow-sized numbers.
     display_id: UNIFIED.7-tool-argument-numeric-precision-arg_numeric_nested_exact
     request: 5309f5ad9f5cbbc17c8119a676072d2faac55ccb0f8beaf2dbcc89eea82d2526
@@ -3929,8 +3871,6 @@ cases:
   arg_numeric_overflow_siblings_finite:
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-arg_numeric_overflow_siblings_finite
     description: Numeric token 1.5 preserves the sibling city argument. Raw deltas retain the number; the default typed projection may stringify overflow but must not discard the object.
     display_id: UNIFIED.7-tool-argument-numeric-precision-arg_numeric_overflow_siblings_finite
     request: 072e3b3078c7455f96317d4fbad87f988cc5fb6f2464dda9599f521ad8a9b9b8
@@ -3941,8 +3881,6 @@ cases:
   arg_numeric_overflow_siblings_negative:
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-arg_numeric_overflow_siblings_negative
     description: Numeric token -1E+400 preserves the sibling city argument. Raw deltas retain the number; the default typed projection may stringify overflow but must not discard the object.
     display_id: UNIFIED.7-tool-argument-numeric-precision-arg_numeric_overflow_siblings_negative
     request: fc88f43b549fc0f630b4098f66e618dbb62754c9d65c4d88f6d85f463bff3648
@@ -3953,8 +3891,6 @@ cases:
   arg_numeric_overflow_siblings_positive:
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-arg_numeric_overflow_siblings_positive
     description: Numeric token 1e400 preserves the sibling city argument. Raw deltas retain the number; the default typed projection may stringify overflow but must not discard the object.
     display_id: UNIFIED.7-tool-argument-numeric-precision-arg_numeric_overflow_siblings_positive
     request: c03723d041f1e88114dfacc393aaf32b07befb82f34218c0032ab0c3effce741
@@ -3965,8 +3901,6 @@ cases:
   arg_object_quoted_parameter_close:
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-arg_object_quoted_parameter_close
     description: JSON container strings preserve a literal ATEM parameter closer. All native families carry the same data using their own argument encoding; Muse must not interpret the quoted closer as framing.
     display_id: UNIFIED.7-tool-argument-text-preservation-arg_object_quoted_parameter_close
     request: 2141256268ff4ce13b6f9b0fb2c79a497c67f09f00c6f564e87b5dd3aac30137
@@ -3979,8 +3913,6 @@ cases:
   arg_string_null:
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-arg_string_null
     description: 'The request tool schema requires a string for the tested value. Bare parameter text `null` must remain JSON string `"null"`; grammars with explicit types use native string syntax. Variants cover non-nullable unions and intersecting sibling constraints. Mixed-field probes also assert that nullable fields become null. Refs #251, #268, #269. The request tool schema declares `city` as non-nullable `string`.'
     display_id: UNIFIED.7-tool-argument-nullability-arg_string_null
     request: 46310d29802a027b1558c27eeafa58425c45e099d1599ccbe21aba24203c9117
@@ -3992,8 +3924,6 @@ cases:
   arg_string_null_const:
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-arg_string_null_const
     description: 'The request tool schema requires a string for the tested value. Bare parameter text `null` must remain JSON string `"null"`; grammars with explicit types use native string syntax. Variants cover non-nullable unions and intersecting sibling constraints. Mixed-field probes also assert that nullable fields become null. Refs #251, #268, #269. The request tool schema permits the literal string "null" through const, or an integer.'
     display_id: UNIFIED.7-tool-argument-nullability-arg_string_null_const
     request: 157b4f7bd0f65dcb5376442139cd3fdd9d525820d61ff37da0c5cc051809a4d8
@@ -4005,8 +3935,6 @@ cases:
   arg_string_null_enum:
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-arg_string_null_enum
     description: 'The request tool schema requires a string for the tested value. Bare parameter text `null` must remain JSON string `"null"`; grammars with explicit types use native string syntax. Variants cover non-nullable unions and intersecting sibling constraints. Mixed-field probes also assert that nullable fields become null. Refs #251, #268, #269. The request tool schema requires string alongside an enum containing string "null" and JSON null; the type excludes JSON null.'
     display_id: UNIFIED.7-tool-argument-nullability-arg_string_null_enum
     request: b074a78c21b101ec4f1df26a5694c1e3896ca1f6d6ab7475bbcad7ee0d39cf32
@@ -4018,8 +3946,6 @@ cases:
   arg_string_null_ref:
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-arg_string_null_ref
     description: 'The request tool schema requires a string for the tested value. Bare parameter text `null` must remain JSON string `"null"`; grammars with explicit types use native string syntax. Variants cover non-nullable unions and intersecting sibling constraints. Mixed-field probes also assert that nullable fields become null. Refs #251, #268, #269. A local $ref resolves to a string-only definition; bare null text remains the string "null".'
     display_id: UNIFIED.7-tool-argument-nullability-arg_string_null_ref
     request: 3f026bd504f464cd243e55fabfc8aaef33930728cb4970ab03b909a64233bcea
@@ -4031,8 +3957,6 @@ cases:
   arg_string_null_sibling_anyof:
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-arg_string_null_sibling_anyof
     description: 'The request tool schema requires a string for the tested value. Bare parameter text `null` must remain JSON string `"null"`; grammars with explicit types use native string syntax. Variants cover non-nullable unions and intersecting sibling constraints. Mixed-field probes also assert that nullable fields become null. Refs #251, #268, #269. The request tool schema has type string alongside a nullable anyOf; both constraints apply, so null is excluded.'
     display_id: UNIFIED.7-tool-argument-nullability-arg_string_null_sibling_anyof
     request: 357ffcc8b01dd1c148b16640d2eb7cf0eb015203d0ebdd93c1fde246e9cd0c09
@@ -4044,8 +3968,6 @@ cases:
   arg_string_null_sibling_oneof:
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-arg_string_null_sibling_oneof
     description: 'The request tool schema requires a string for the tested value. Bare parameter text `null` must remain JSON string `"null"`; grammars with explicit types use native string syntax. Variants cover non-nullable unions and intersecting sibling constraints. Mixed-field probes also assert that nullable fields become null. Refs #251, #268, #269. The request tool schema has a nullable type array alongside a non-nullable oneOf; their intersection permits string.'
     display_id: UNIFIED.7-tool-argument-nullability-arg_string_null_sibling_oneof
     request: 0951b59b7d19c87608bb67fdb264356ef5883dc92c42fa83682c512510fd6e15
@@ -4057,8 +3979,6 @@ cases:
   arg_string_null_union:
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-arg_string_null_union
     description: 'The request tool schema requires a string for the tested value. Bare parameter text `null` must remain JSON string `"null"`; grammars with explicit types use native string syntax. Variants cover non-nullable unions and intersecting sibling constraints. Mixed-field probes also assert that nullable fields become null. Refs #251, #268, #269. The request tool schema permits string or integer through anyOf, but excludes null.'
     display_id: UNIFIED.7-tool-argument-nullability-arg_string_null_union
     request: b456038eeaefcfc38f2dfd1217a6da22be372b15d3bce29c4ff36749c0ff9662
@@ -4070,8 +3990,6 @@ cases:
   arg_string_null_untyped_branch:
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-arg_string_null_untyped_branch
     description: 'The request tool schema requires a string for the tested value. Bare parameter text `null` must remain JSON string `"null"`; grammars with explicit types use native string syntax. Variants cover non-nullable unions and intersecting sibling constraints. Mixed-field probes also assert that nullable fields become null. Refs #251, #268, #269. The request tool schema requires string; an anyOf branch without a type does not remove that requirement.'
     display_id: UNIFIED.7-tool-argument-nullability-arg_string_null_untyped_branch
     request: ab4a1d53f38245bf4fe79ee689ce6db66a8190bce06c7079027af639edb08700
@@ -4081,8 +3999,6 @@ cases:
       arguments:
         city: 'null'
   arg_unicode:
-    historical_ids:
-    - UNIFIED.7-arg_unicode
     description: 'Unicode + spaces in a string argument value. Preserved exactly (I7). This is also covered in: TOOLCALLING.streamv1.7.b.'
     display_id: UNIFIED.7-tool-argument-text-preservation-arg_unicode
     request: 7ea300d1eef05c9cfc29e3247afc98ce0bd284c8c85587ea1ebe49fe05970896
@@ -4233,8 +4149,6 @@ cases:
   conditional_schema_number_types:
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-conditional_schema_number_types
     description: 'ai-dynamo/dynamo#17662: `if`/`then`/`else` resolve to the union of the branch types. A number in both branches is a number; an integer `if` with a numeric `else` keeps 37 an integer. GLM and Qwen exercise schema-driven typing; explicitly typed grammars preserve native values with unresolved refs in the request, without proving reference resolution.'
     display_id: UNIFIED.7-tool-argument-unions-and-intersections-conditional_schema_number_types
     request: 25b9bcc709dad120099e0622ee0c8a1ba551a23c5bb1b045ca0d7770d7b194e9
@@ -4310,8 +4224,6 @@ cases:
   deepseek_v41_mixed_control_text_in_string:
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-deepseek_v41_mixed_control_text_in_string
     description: A native string argument contains its family's reasoning and tool delimiters, entity text, quotes, a backslash, a newline, and surrounding spaces. Preserve the decoded string exactly; this combines marker classes and string preservation beyond 7-2's single closer.
     display_id: UNIFIED.7-tool-argument-text-preservation-deepseek_v41_mixed_control_text_in_string
     request: f6c513cb2d2a6215b2ba18bec0d82a6f9412e01cf0bc18d115ccc1cc78362631
@@ -4401,8 +4313,6 @@ cases:
   enum_contradicting_declared_type:
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-enum_contradicting_declared_type
     description: 'An `enum` written beside `type` instead of under `items` (as in BFCL live functions) admits no value of the declared type, so the declared type decides: the array text is a list and 5 is an integer. GLM and Qwen exercise schema-driven typing; explicitly typed grammars preserve native values with unresolved refs in the request, without proving reference resolution.'
     display_id: UNIFIED.7-tool-argument-declared-types-enum_contradicting_declared_type
     request: 47e6c9043c2d35b466d5cbe2f2035bbacd89133630047a8c850f066621fd6d67
@@ -4440,8 +4350,6 @@ cases:
   glm_ref_encoded_targets:
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-glm_ref_encoded_targets
     description: 'PR #271: URI percent decoding precedes JSON Pointer unescaping. Spaces, UTF-8, literal plus, slash, and tilde in definition names resolve to integer types. GLM and Qwen exercise schema-driven typing; explicitly typed grammars preserve native values with unresolved refs in the request, without proving reference resolution.'
     display_id: UNIFIED.7-tool-argument-schema-references-glm_ref_encoded_targets
     request: e23faebfb90db4f59812e055d607565ad8b77f145a0954e2ad1919a9c5beb491
@@ -4455,8 +4363,6 @@ cases:
   glm_ref_json_looking_strings:
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-glm_ref_json_looking_strings
     description: 'PR #271: referenced strings preserve JSON-looking object, array, and quoted text verbatim, including literal quotes; an inline string is the control. GLM and Qwen exercise schema-driven typing; explicitly typed grammars preserve native values with unresolved refs in the request, without proving reference resolution.'
     display_id: UNIFIED.7-tool-argument-schema-references-glm_ref_json_looking_strings
     request: 335639ae6e628efb7e14e0252b3e7062897056dd2bad44204874c294ff91c647
@@ -4471,8 +4377,6 @@ cases:
   glm_ref_object:
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-glm_ref_object
     description: 'PR #271 compatibility control: a local object reference keeps JSON object text as an object. GLM and Qwen exercise schema-driven typing; explicitly typed grammars preserve native values with unresolved refs in the request, without proving reference resolution.'
     display_id: UNIFIED.7-tool-argument-schema-references-glm_ref_object
     request: f77268c9ab914e9ed63e6b6e39393057313b439639d6a5228459d5e9f07213cd
@@ -4485,8 +4389,6 @@ cases:
   glm_ref_scalar_types:
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-glm_ref_scalar_types
     description: 'PR #271: referenced integer, number, and boolean values keep their JSON types. A sibling integer type narrows a referenced string-or-integer union. GLM and Qwen exercise schema-driven typing; explicitly typed grammars preserve native values with unresolved refs in the request, without proving reference resolution.'
     display_id: UNIFIED.7-tool-argument-schema-references-glm_ref_scalar_types
     request: b1e14cd4be9075fdacfce8c35e11817ae0864dfa0b14cb4e41c8ba40e356fa9a
@@ -4502,8 +4404,6 @@ cases:
     policy:
     - I6
     - I7
-    historical_ids:
-    - UNIFIED.gpt_oss-multiple_unknown_and_empty_tools
     description: Multiple tool messages preserve order, empty arguments become an empty object, and the parser emits a tool name even when it is not in the offered schema.
     display_id: UNIFIED.2-two_calls_empty_body_and_unoffered_names
     request: e29fab8b6c2024bcba87d8982f317476ae8cfb153f588e0f659ccaddebdb1845
@@ -4520,8 +4420,6 @@ cases:
     - I3
     - I5
     - I7
-    historical_ids:
-    - UNIFIED.gpt_oss-quoted_call_header_then_visible_prose
     description: A visible JSON string quotes a native tool call before ordinary prose. Harmony retains grammar-owned JSON string data; other families apply structural prose controls, accepting valid native call bytes and recovering or rejecting JSON-escaped malformed framing.
     display_id: UNIFIED.8-native_quoted_control_in_response_json_string_then_prose
     request: 59ee85f983eeb72ecc77c55e16dab6679c2a87bd3cc039e4d133faafe5032731
@@ -5135,8 +5033,6 @@ cases:
   local_schema_id_preserves_type:
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-local_schema_id_preserves_type
     description: A directly declared integer remains typed when a local $id disables reference resolution. GLM and Qwen exercise schema-driven typing; explicitly typed grammars preserve native values with unresolved refs in the request, without proving reference resolution.
     display_id: UNIFIED.7-tool-argument-schema-references-local_schema_id_preserves_type
     request: 36e70efcf1d4825b4cf2793d01b55a9650eb21d3409d9cbab8f7e107fe203c86
@@ -5430,8 +5326,6 @@ cases:
   not_keyword_type_complement:
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-not_keyword_type_complement
     description: 'ai-dynamo/dynamo#17662: a `not` keyword constrains the argument to the complement of the negated type. Excluding string makes -2500 an integer; excluding integer keeps 42 a string. GLM and Qwen exercise schema-driven typing; explicitly typed grammars preserve native values with unresolved refs in the request, without proving reference resolution.'
     display_id: UNIFIED.7-tool-argument-unions-and-intersections-not_keyword_type_complement
     request: 512834402621320b4cf3cf106ec3cc781dd18106ea315f6ab9df79c515b6508d
@@ -5444,8 +5338,6 @@ cases:
   nullable_reference_alias_literals:
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-nullable_reference_alias_literals
     description: Nullable reference aliases retain string const and enum restrictions; bare null is the schema-valid string "null". GLM and Qwen exercise schema-driven typing; explicitly typed grammars preserve native values with unresolved refs in the request, without proving reference resolution.
     display_id: UNIFIED.7-tool-argument-schema-references-nullable_reference_alias_literals
     request: feb6ece9da6a3bb7d07fa9c05ec2546bfa346741677fe4df75567c69d421a583
@@ -5901,8 +5793,6 @@ cases:
   reference_object_recursive_and_composed_types:
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-reference_object_recursive_and_composed_types
     description: 'ai-dynamo/dynamo#17662: a `$ref` to an object definition, a recursive `$ref` tree, a `type` array with null, and a boolean declared only through `allOf` all keep their JSON types. GLM and Qwen exercise schema-driven typing; explicitly typed grammars preserve native values with unresolved refs in the request, without proving reference resolution.'
     display_id: UNIFIED.7-tool-argument-schema-references-reference_object_recursive_and_composed_types
     request: ebbd41498dfc09344f97e08ed00a0791a0286f5850a314ed7746b4cd813bf36d
@@ -5923,8 +5813,6 @@ cases:
   schema_const_array_allof:
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-const_array_allof
     description: 'Schema probe const_array_allof: independently authored value "[1,2]" under {"allOf": [{"const": "[1,2]"}, {"minLength": 0}]}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
     display_id: UNIFIED.7-tool-argument-constants-const_array_allof
     request: 3c0d7c6520c9c508ef6962afaa582d36428a3beb78275ebc48a1ecbd0cf51cb7
@@ -5936,8 +5824,6 @@ cases:
   schema_const_array_bare:
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-const_array_bare
     description: 'Schema probe const_array_bare: independently authored value "[1,2]" under {"const": "[1,2]"}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
     display_id: UNIFIED.7-tool-argument-constants-const_array_bare
     request: 8b1a26924e43f08e6d8348677a1bb9d542021dd26375fdcbec917f61943bbb56
@@ -5949,8 +5835,6 @@ cases:
   schema_const_array_ref:
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-const_array_ref
     description: 'Schema probe const_array_ref: independently authored value "[1,2]" under {"$ref": "#/$defs/Literal"}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
     display_id: UNIFIED.7-tool-argument-constants-const_array_ref
     request: d99f2b86b6249f57396f1b9f8aae4db238ce3be83caef97c13090774dab16c4c
@@ -5962,8 +5846,6 @@ cases:
   schema_const_array_typed:
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-const_array_typed
     description: 'Schema probe const_array_typed: independently authored value "[1,2]" under {"type": "string", "const": "[1,2]"}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
     display_id: UNIFIED.7-tool-argument-constants-const_array_typed
     request: 6897988da08d771cf13286268be6a7015516ff97765fb7a0d1d48609e2a95d4e
@@ -5975,8 +5857,6 @@ cases:
   schema_const_boolean_allof:
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-const_boolean_allof
     description: 'Schema probe const_boolean_allof: independently authored value "true" under {"allOf": [{"const": "true"}, {"minLength": 0}]}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
     display_id: UNIFIED.7-tool-argument-constants-const_boolean_allof
     request: 88f6e98f85286b446a9e0a02776d9e7edaf664d0403daf0ec3d6008210fe3602
@@ -5988,8 +5868,6 @@ cases:
   schema_const_boolean_bare:
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-const_boolean_bare
     description: 'Schema probe const_boolean_bare: independently authored value "true" under {"const": "true"}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
     display_id: UNIFIED.7-tool-argument-constants-const_boolean_bare
     request: a44c187acf70a8e91fb36b8b1229fb7fd0105390fa12dad85fcbffe214a1d980
@@ -6001,8 +5879,6 @@ cases:
   schema_const_boolean_ref:
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-const_boolean_ref
     description: 'Schema probe const_boolean_ref: independently authored value "true" under {"$ref": "#/$defs/Literal"}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
     display_id: UNIFIED.7-tool-argument-constants-const_boolean_ref
     request: 19ad1e8279d6363c627d125f5f53bbf59ad515c0f1008b47dda70eafbb117b34
@@ -6014,8 +5890,6 @@ cases:
   schema_const_boolean_typed:
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-const_boolean_typed
     description: 'Schema probe const_boolean_typed: independently authored value "true" under {"type": "string", "const": "true"}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
     display_id: UNIFIED.7-tool-argument-constants-const_boolean_typed
     request: 22f059b9915b4020a99420d584b1b6c835aef0b4752b07e3eafcd80a42b99e0d
@@ -6027,8 +5901,6 @@ cases:
   schema_const_entity_allof:
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-const_entity_allof
     description: 'Schema probe const_entity_allof: independently authored value "&lt;" under {"allOf": [{"const": "&lt;"}, {"minLength": 0}]}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
     display_id: UNIFIED.7-tool-argument-constants-const_entity_allof
     request: adb5dadf166f5843a353bd10456cbccab4a41b0547fe5a7538506219903ef5a5
@@ -6040,8 +5912,6 @@ cases:
   schema_const_entity_bare:
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-const_entity_bare
     description: 'Schema probe const_entity_bare: independently authored value "&lt;" under {"const": "&lt;"}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
     display_id: UNIFIED.7-tool-argument-constants-const_entity_bare
     request: 90fa47f1fe027933f10aa9d1ea4791a4b3a2aa304f0ad5d9422efb4d92749686
@@ -6053,8 +5923,6 @@ cases:
   schema_const_entity_ref:
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-const_entity_ref
     description: 'Schema probe const_entity_ref: independently authored value "&lt;" under {"$ref": "#/$defs/Literal"}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
     display_id: UNIFIED.7-tool-argument-constants-const_entity_ref
     request: d75da9b3bb9b0403b09d1299d92fdfaa9ceb4cde47e95c5fb2d3a72fd7585a49
@@ -6066,8 +5934,6 @@ cases:
   schema_const_entity_typed:
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-const_entity_typed
     description: 'Schema probe const_entity_typed: independently authored value "&lt;" under {"type": "string", "const": "&lt;"}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
     display_id: UNIFIED.7-tool-argument-constants-const_entity_typed
     request: c38abaff276928783893db796fff6d950636256680e27e3c7a193ed71991a3da
@@ -6079,8 +5945,6 @@ cases:
   schema_const_null_allof:
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-const_null_allof
     description: 'Schema probe const_null_allof: independently authored value "null" under {"allOf": [{"const": "null"}, {"minLength": 0}]}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
     display_id: UNIFIED.7-tool-argument-constants-const_null_allof
     request: e1f77f890506323377d0d7666db6723eb6c56d181f404592902da358f846a97c
@@ -6092,8 +5956,6 @@ cases:
   schema_const_null_bare:
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-const_null_bare
     description: 'Schema probe const_null_bare: independently authored value "null" under {"const": "null"}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
     display_id: UNIFIED.7-tool-argument-constants-const_null_bare
     request: 184c1adc5a83bb0523f18b1d863cb75beae9f044ae9c851a435c75c329c09d7f
@@ -6105,8 +5967,6 @@ cases:
   schema_const_null_ref:
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-const_null_ref
     description: 'Schema probe const_null_ref: independently authored value "null" under {"$ref": "#/$defs/Literal"}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
     display_id: UNIFIED.7-tool-argument-constants-const_null_ref
     request: b8e6f8063af7fc6b1d65ad6ddb8d77db31b0ac83b12658e6b4bd3cc04621d001
@@ -6118,8 +5978,6 @@ cases:
   schema_const_null_typed:
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-const_null_typed
     description: 'Schema probe const_null_typed: independently authored value "null" under {"type": "string", "const": "null"}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
     display_id: UNIFIED.7-tool-argument-constants-const_null_typed
     request: 34a2c1de7222241a4e0a375bd24151bd1b56c7787cdf0a4d69c6e0cff2f7b7b8
@@ -6131,8 +5989,6 @@ cases:
   schema_const_number_allof:
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-const_number_allof
     description: 'Schema probe const_number_allof: independently authored value "42" under {"allOf": [{"const": "42"}, {"minLength": 0}]}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
     display_id: UNIFIED.7-tool-argument-constants-const_number_allof
     request: c7af261ef7bf3be7b4036fefb755fc078341c28556a169d9ad01f603b0412228
@@ -6144,8 +6000,6 @@ cases:
   schema_const_number_bare:
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-const_number_bare
     description: 'Schema probe const_number_bare: independently authored value "42" under {"const": "42"}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
     display_id: UNIFIED.7-tool-argument-constants-const_number_bare
     request: f62aeea46b426bd6b40a92f981ec1ca16f8b1dc87eee4e8d4ef72f40c67e4e31
@@ -6157,8 +6011,6 @@ cases:
   schema_const_number_ref:
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-const_number_ref
     description: 'Schema probe const_number_ref: independently authored value "42" under {"$ref": "#/$defs/Literal"}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
     display_id: UNIFIED.7-tool-argument-constants-const_number_ref
     request: 9d3e44e769dcab7972bcaffb7e2200ed431b11c35115b1fe613860c603cc726d
@@ -6170,8 +6022,6 @@ cases:
   schema_const_number_typed:
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-const_number_typed
     description: 'Schema probe const_number_typed: independently authored value "42" under {"type": "string", "const": "42"}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
     display_id: UNIFIED.7-tool-argument-constants-const_number_typed
     request: 3dfe5c10697c67ccf15d373513987f1593dba88990bc1efb9276470e7d24881e
@@ -6194,8 +6044,6 @@ cases:
   schema_const_object_allof:
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-const_object_allof
     description: 'Schema probe const_object_allof: independently authored value "{\"x\":1}" under {"allOf": [{"const": "{\"x\":1}"}, {"minLength": 0}]}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
     display_id: UNIFIED.7-tool-argument-constants-const_object_allof
     request: c7ab6c03416dec8e142c81f89b98673ab9510a10242174aba4579ee035fec1fd
@@ -6207,8 +6055,6 @@ cases:
   schema_const_object_bare:
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-const_object_bare
     description: 'Schema probe const_object_bare: independently authored value "{\"x\":1}" under {"const": "{\"x\":1}"}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
     display_id: UNIFIED.7-tool-argument-constants-const_object_bare
     request: 5ca4c86598d9bf9d03fd7a890261d77a47bd5d58611959bc17cd406958a7f260
@@ -6220,8 +6066,6 @@ cases:
   schema_const_object_ref:
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-const_object_ref
     description: 'Schema probe const_object_ref: independently authored value "{\"x\":1}" under {"$ref": "#/$defs/Literal"}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
     display_id: UNIFIED.7-tool-argument-constants-const_object_ref
     request: e74aeb24898d02de5087a40c8d51250a212a8eb199095e241f567d1b9ca6630a
@@ -6233,8 +6077,6 @@ cases:
   schema_const_object_typed:
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-const_object_typed
     description: 'Schema probe const_object_typed: independently authored value "{\"x\":1}" under {"type": "string", "const": "{\"x\":1}"}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
     display_id: UNIFIED.7-tool-argument-constants-const_object_typed
     request: fd291c88827668a24b29b34783076e506446b962f66a954ffdee7c94d8f19385
@@ -6246,8 +6088,6 @@ cases:
   schema_const_plain_allof:
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-const_plain_allof
     description: 'Schema probe const_plain_allof: independently authored value "auto" under {"allOf": [{"const": "auto"}, {"minLength": 0}]}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
     display_id: UNIFIED.7-tool-argument-constants-const_plain_allof
     request: 9dbff31043ce4b573db31cabffc38d0b1a6bce6f1e833bf1c8fd5cd694d97391
@@ -6259,8 +6099,6 @@ cases:
   schema_const_plain_bare:
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-const_plain_bare
     description: 'Schema probe const_plain_bare: independently authored value "auto" under {"const": "auto"}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
     display_id: UNIFIED.7-tool-argument-constants-const_plain_bare
     request: 4abf6438e940a175b4584f126715452dff42122714102715d750581ba085636e
@@ -6272,8 +6110,6 @@ cases:
   schema_const_plain_ref:
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-const_plain_ref
     description: 'Schema probe const_plain_ref: independently authored value "auto" under {"$ref": "#/$defs/Literal"}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
     display_id: UNIFIED.7-tool-argument-constants-const_plain_ref
     request: 50830d91c772791db798b3dd336e2d50fffe85e0bb2a9d748c2bafb0373ac067
@@ -6285,8 +6121,6 @@ cases:
   schema_const_plain_typed:
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-const_plain_typed
     description: 'Schema probe const_plain_typed: independently authored value "auto" under {"type": "string", "const": "auto"}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
     display_id: UNIFIED.7-tool-argument-constants-const_plain_typed
     request: 5ed910aaaacee0eb50da5171a65a20efad987b2c96a965bba918c212e3fd5b67
@@ -6298,8 +6132,6 @@ cases:
   schema_const_quoted_allof:
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-const_quoted_allof
     description: 'Schema probe const_quoted_allof: independently authored value "\"hello\"" under {"allOf": [{"const": "\"hello\""}, {"minLength": 0}]}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
     display_id: UNIFIED.7-tool-argument-constants-const_quoted_allof
     request: daf0b20872b334c50824f0493b08592541ada48aae7af4571e51af10a4c5493e
@@ -6311,8 +6143,6 @@ cases:
   schema_const_quoted_bare:
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-const_quoted_bare
     description: 'Schema probe const_quoted_bare: independently authored value "\"hello\"" under {"const": "\"hello\""}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
     display_id: UNIFIED.7-tool-argument-constants-const_quoted_bare
     request: 2ac586c6032e084f98de7080a093b24fb3dd39e9d25f1661272e6b3c9b75d01f
@@ -6324,8 +6154,6 @@ cases:
   schema_const_quoted_ref:
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-const_quoted_ref
     description: 'Schema probe const_quoted_ref: independently authored value "\"hello\"" under {"$ref": "#/$defs/Literal"}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
     display_id: UNIFIED.7-tool-argument-constants-const_quoted_ref
     request: c5e12e35a017578b99c9259fed77b4694134f8962966e51f865bfa95918ba5e6
@@ -6337,8 +6165,6 @@ cases:
   schema_const_quoted_typed:
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-const_quoted_typed
     description: 'Schema probe const_quoted_typed: independently authored value "\"hello\"" under {"type": "string", "const": "\"hello\""}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
     display_id: UNIFIED.7-tool-argument-constants-const_quoted_typed
     request: 9889b8d3a7077d35b82a56a9b5cb25d6ef12fbabbe2f07edc1f266e0090a3910
@@ -6350,8 +6176,6 @@ cases:
   schema_const_space_allof:
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-const_space_allof
     description: 'Schema probe const_space_allof: independently authored value "  spaced  " under {"allOf": [{"const": "  spaced  "}, {"minLength": 0}]}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
     display_id: UNIFIED.7-tool-argument-constants-const_space_allof
     request: ebf7dcd08271afc6dc584b09b60e33b01390c2c00df1441eda294642b698d701
@@ -6363,8 +6187,6 @@ cases:
   schema_const_space_bare:
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-const_space_bare
     description: 'Schema probe const_space_bare: independently authored value "  spaced  " under {"const": "  spaced  "}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
     display_id: UNIFIED.7-tool-argument-constants-const_space_bare
     request: 93831d1062ebdb23e86813f4d001a442b91857699f5b4cea891c08988df3fd0b
@@ -6376,8 +6198,6 @@ cases:
   schema_const_space_ref:
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-const_space_ref
     description: 'Schema probe const_space_ref: independently authored value "  spaced  " under {"$ref": "#/$defs/Literal"}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
     display_id: UNIFIED.7-tool-argument-constants-const_space_ref
     request: f0cd5eaded8879c1f2169f58f8a9679be711e88f24f329db088cccde91003f8c
@@ -6389,8 +6209,6 @@ cases:
   schema_const_space_typed:
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-const_space_typed
     description: 'Schema probe const_space_typed: independently authored value "  spaced  " under {"type": "string", "const": "  spaced  "}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
     display_id: UNIFIED.7-tool-argument-constants-const_space_typed
     request: 6e84afb082e1b856f5fe125f3932c3a039ae96128dcfa7c3306bd8b146b94d35
@@ -6402,8 +6220,6 @@ cases:
   schema_const_unicode_allof:
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-const_unicode_allof
     description: 'Schema probe const_unicode_allof: independently authored value "café" under {"allOf": [{"const": "café"}, {"minLength": 0}]}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
     display_id: UNIFIED.7-tool-argument-constants-const_unicode_allof
     request: f5c21ac5240eee42de3aeb7e4ee38ddb0c8d35a2ab09c572aefae6f3325d9cfa
@@ -6415,8 +6231,6 @@ cases:
   schema_const_unicode_bare:
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-const_unicode_bare
     description: 'Schema probe const_unicode_bare: independently authored value "café" under {"const": "café"}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
     display_id: UNIFIED.7-tool-argument-constants-const_unicode_bare
     request: 80cd7edc89e0e75df734b849ad22b098b386b4ff6841207515dfc0f07c2f3906
@@ -6428,8 +6242,6 @@ cases:
   schema_const_unicode_ref:
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-const_unicode_ref
     description: 'Schema probe const_unicode_ref: independently authored value "café" under {"$ref": "#/$defs/Literal"}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
     display_id: UNIFIED.7-tool-argument-constants-const_unicode_ref
     request: e3c9a2a6fa66db0744b7207e83bcd7d3188290b5f8500e0a2285f06b497cc9e3
@@ -6441,8 +6253,6 @@ cases:
   schema_const_unicode_typed:
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-const_unicode_typed
     description: 'Schema probe const_unicode_typed: independently authored value "café" under {"type": "string", "const": "café"}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
     display_id: UNIFIED.7-tool-argument-constants-const_unicode_typed
     request: d42cf39d0925d7385f7e708fa867058f31cf44e15fb056cc51af097d91f42ebb
@@ -6454,8 +6264,6 @@ cases:
   schema_declared_array:
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-declared_array
     description: 'Schema probe declared_array: independently authored value [1, 2] under {"type": "array"}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
     display_id: UNIFIED.7-tool-argument-declared-types-declared_array
     request: 76d2ed92eab08bb83fac373d1740c854dda6f6309f41138578453e3022814958
@@ -6469,8 +6277,6 @@ cases:
   schema_declared_boolean:
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-declared_boolean
     description: 'Schema probe declared_boolean: independently authored value true under {"type": "boolean"}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
     display_id: UNIFIED.7-tool-argument-declared-types-declared_boolean
     request: 72d4d57f2cbaab39f0ed013e090eb8951ba29a5de23eb3fc10ce7e6e2016fb6b
@@ -6482,8 +6288,6 @@ cases:
   schema_declared_integer:
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-declared_integer
     description: 'Schema probe declared_integer: independently authored value 42 under {"type": "integer"}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
     display_id: UNIFIED.7-tool-argument-declared-types-declared_integer
     request: 4db3b41f3de6afca5dcc4b180b9cf6e9d1b6fec3ca2cabf212258415ded90fcd
@@ -6506,8 +6310,6 @@ cases:
   schema_declared_null:
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-declared_null
     description: 'Schema probe declared_null: independently authored value null under {"type": "null"}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
     display_id: UNIFIED.7-tool-argument-declared-types-declared_null
     request: f3f45f1f1e626add2e5dd67181f437742cc6eed7d02110545f1c6d02b0e9dec7
@@ -6519,8 +6321,6 @@ cases:
   schema_declared_number:
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-declared_number
     description: 'Schema probe declared_number: independently authored value 3.5 under {"type": "number"}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
     display_id: UNIFIED.7-tool-argument-declared-types-declared_number
     request: c209007560ef841723385c13cb7dbde06c4b2da3137a1a8a5657da884d5661a4
@@ -6532,8 +6332,6 @@ cases:
   schema_declared_object:
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-declared_object
     description: 'Schema probe declared_object: independently authored value {"x": 1} under {"type": "object"}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
     display_id: UNIFIED.7-tool-argument-declared-types-declared_object
     request: 31a90c8a142a453257f20834a5f99d39f13351f14978fa13dc73992f1ebdf92f
@@ -6546,8 +6344,6 @@ cases:
   schema_declared_string:
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-declared_string
     description: 'Schema probe declared_string: independently authored value "plain" under {"type": "string"}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
     display_id: UNIFIED.7-tool-argument-declared-types-declared_string
     request: 0458c92e5812cb2ba2a8d791bd82a795b32d2c0f99cb1a7c646c4e07b9044118
@@ -6581,8 +6377,6 @@ cases:
   schema_enum_integer:
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-enum_integer
     description: 'Schema probe enum_integer: independently authored value 42 under {"type": "integer", "enum": [7, 42]}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
     display_id: UNIFIED.7-tool-argument-declared-types-enum_integer
     request: d8ede0979fc4108ee5a236d4576efe558b106ba4539ee42d0171dfb29a940217
@@ -6594,8 +6388,6 @@ cases:
   schema_enum_string:
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-enum_string
     description: 'Schema probe enum_string: independently authored value "42" under {"type": "string", "enum": ["auto", "42"]}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
     display_id: UNIFIED.7-tool-argument-declared-types-enum_string
     request: 53dfbf04798c90c739d6cbc2940a8de95dcd6d5837dca429a369eb7028c31462
@@ -6607,8 +6399,6 @@ cases:
   schema_escaped_ref_const:
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-escaped_ref_const
     description: 'Schema probe escaped_ref_const: independently authored value "\"hello\"" under {"$ref": "#/$defs/A~1B~0C"}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
     display_id: UNIFIED.7-tool-argument-schema-references-escaped_ref_const
     request: e346fd0396a08f7798b5fe9e0cb1a917a4f3a72f72a4bcc182049dfa3b138666
@@ -6620,8 +6410,6 @@ cases:
   schema_id_direct_integer:
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-id_direct_integer
     description: 'Schema probe id_direct_integer: independently authored value 42 under {"$id": "https://example.test/schema", "type": "integer"}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
     display_id: UNIFIED.7-tool-argument-declared-types-id_direct_integer
     request: 6d1cf181067cf2de258094d4c4f37b591bcc057ae6dad691c38ddaf9c4867ddc
@@ -6633,8 +6421,6 @@ cases:
   schema_integer_const_ambiguous:
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-integer_const_ambiguous
     description: 'Schema probe integer_const_ambiguous: independently authored value "42" under {"anyOf": [{"const": "42"}, {"type": "integer"}]}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
     display_id: UNIFIED.7-tool-argument-unions-and-intersections-integer_const_ambiguous
     request: edcc891d7f26da63baf75e7f13919fe4b25a7bdeec5562ca2bd0b4f0b33a0dae
@@ -6647,8 +6433,6 @@ cases:
     scenario: schema_intersection_anyOf
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-intersection_anyOf
     description: 'Schema probe intersection_anyOf: independently authored value 42 under {"allOf": [{"type": "integer"}, {"anyOf": [{"const": "auto"}, {"type": "integer"}]}]}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
     display_id: UNIFIED.7-tool-argument-unions-and-intersections-intersection_anyOf
     request: 18e0fbc02db5dc3b1bfea03c3d968926c27a837e0dec40341860cb11b1607dbe
@@ -6661,8 +6445,6 @@ cases:
     scenario: schema_intersection_oneOf
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-intersection_oneOf
     description: 'Schema probe intersection_oneOf: independently authored value 42 under {"allOf": [{"type": "integer"}, {"oneOf": [{"const": "auto"}, {"type": "integer"}]}]}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
     display_id: UNIFIED.7-tool-argument-unions-and-intersections-intersection_oneOf
     request: 50686d6fca85ee5bc5aea1013f8c969bedcf7c3884a36c4e402b9815f7f918c3
@@ -6674,8 +6456,6 @@ cases:
   schema_null_union_ambiguous:
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-null_union_ambiguous
     description: 'Schema probe null_union_ambiguous: independently authored value null under {"anyOf": [{"const": "null"}, {"type": "null"}]}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
     display_id: UNIFIED.7-tool-argument-unions-and-intersections-null_union_ambiguous
     request: e7bbb57bd0a39c5c352b3837f8214b6c38d9d8b92b6c707b97272fd754aaae70
@@ -6687,8 +6467,6 @@ cases:
   schema_nullable_string:
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-nullable_string
     description: 'Schema probe nullable_string: independently authored value null under {"type": "string", "nullable": true}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
     display_id: UNIFIED.7-tool-argument-nullability-nullable_string
     request: f90cb77f7147f775a1fccd3592e86dc55cae4205ac2da4894d911327b08bdc2e
@@ -6700,8 +6478,6 @@ cases:
   schema_object_const_union:
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-object_const_union
     description: 'Schema probe object_const_union: independently authored value "{\"x\":1}" under {"anyOf": [{"const": "{\"x\":1}"}, {"type": "object"}]}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
     display_id: UNIFIED.7-tool-argument-unions-and-intersections-object_const_union
     request: 591757358d9da92211454a5456e9b5f7804905a3e347de79daa3142bcef4e268
@@ -6713,8 +6489,6 @@ cases:
   schema_percent_ref_const:
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-percent_ref_const
     description: 'Schema probe percent_ref_const: independently authored value "42" under {"$ref": "#/$defs/Caf%C3%A9"}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
     display_id: UNIFIED.7-tool-argument-schema-references-percent_ref_const
     request: 2d604992ab8a561f45b7c9760a53f40b3bc795294a75a22b974bfd3c438a5b48
@@ -6726,8 +6500,6 @@ cases:
   schema_ref_sibling_integer:
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-ref_sibling_integer
     description: 'Schema probe ref_sibling_integer: independently authored value 42 under {"$ref": "#/$defs/Choice", "type": "integer"}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
     display_id: UNIFIED.7-tool-argument-schema-references-ref_sibling_integer
     request: 769fc24012d7da9860a6a13ef3b799892bfaf1501d7403e59ebc60f453952d85
@@ -6740,8 +6512,6 @@ cases:
     scenario: schema_ref_union_anyOf_integer
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-ref_union_anyOf_integer
     description: 'Schema probe ref_union_anyOf_integer: independently authored value -7 under {"$ref": "#/$defs/Alias"}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
     display_id: UNIFIED.7-tool-argument-schema-references-ref_union_anyOf_integer
     request: 19536741745058e0a58fff354488c94391b8d2d332a621c41ae9be04d0b6494b
@@ -6754,8 +6524,6 @@ cases:
     scenario: schema_ref_union_anyOf_string
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-ref_union_anyOf_string
     description: 'Schema probe ref_union_anyOf_string: independently authored value "auto" under {"$ref": "#/$defs/Alias"}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
     display_id: UNIFIED.7-tool-argument-schema-references-ref_union_anyOf_string
     request: efd39ecf954265cb68b25fdbd8799febc820c2da966118abe7e63c716f097c18
@@ -6768,8 +6536,6 @@ cases:
     scenario: schema_ref_union_oneOf_integer
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-ref_union_oneOf_integer
     description: 'Schema probe ref_union_oneOf_integer: independently authored value -7 under {"$ref": "#/$defs/Alias"}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
     display_id: UNIFIED.7-tool-argument-schema-references-ref_union_oneOf_integer
     request: b95ef08a88c229fb9b3893b647de98a6005719d6f06dcab94afef188bbbf6c71
@@ -6782,8 +6548,6 @@ cases:
     scenario: schema_ref_union_oneOf_string
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-ref_union_oneOf_string
     description: 'Schema probe ref_union_oneOf_string: independently authored value "auto" under {"$ref": "#/$defs/Alias"}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
     display_id: UNIFIED.7-tool-argument-schema-references-ref_union_oneOf_string
     request: 5ea470d70302c5d23991ed65f25dfea1dc2b9dc2b2f432dbda741a60e82e0a72
@@ -6795,8 +6559,6 @@ cases:
   schema_type_array_integer_null:
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-type_array_integer_null
     description: 'Schema probe type_array_integer_null: independently authored value 42 under {"type": ["integer", "null"]}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
     display_id: UNIFIED.7-tool-argument-nullability-type_array_integer_null
     request: cea09d68d12c8b56349836955e0509c388f16ff9333d09c59aeafd3d12301bbb
@@ -6808,8 +6570,6 @@ cases:
   schema_type_array_integer_null_null:
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-type_array_integer_null_null
     description: 'Schema probe type_array_integer_null_null: independently authored value null under {"type": ["integer", "null"]}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
     display_id: UNIFIED.7-tool-argument-nullability-type_array_integer_null_null
     request: a72628da52d1fe461ce31eecfdf454e954b809c1c1f4c327fd2941c0a9819444
@@ -6821,8 +6581,6 @@ cases:
   schema_type_array_string_integer:
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-type_array_string_integer
     description: 'Schema probe type_array_string_integer: independently authored value "42" under {"type": ["string", "integer"]}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
     display_id: UNIFIED.7-tool-argument-nullability-type_array_string_integer
     request: eeaf36243f0a7f4dc7fc1a90ab679ea477335df1f71f776ce526fd87f2801264
@@ -6835,8 +6593,6 @@ cases:
     scenario: schema_union_anyOf_array_reverse_string
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-union_anyOf_array_reverse_string
     description: 'Schema probe union_anyOf_array_reverse_string: independently authored value "auto" under {"anyOf": [{"type": "array"}, {"const": "auto"}]}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
     display_id: UNIFIED.7-tool-argument-unions-and-intersections-union_anyOf_array_reverse_string
     request: e5064525f701eace3d6746abcbea1947cb1c5310c4c0b4ec85fe78e4bee8e15a
@@ -6849,8 +6605,6 @@ cases:
     scenario: schema_union_anyOf_array_reverse_typed
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-union_anyOf_array_reverse_typed
     description: 'Schema probe union_anyOf_array_reverse_typed: independently authored value [1, 2] under {"anyOf": [{"type": "array"}, {"const": "auto"}]}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
     display_id: UNIFIED.7-tool-argument-unions-and-intersections-union_anyOf_array_reverse_typed
     request: 92d1d7479a7609028daa0e434479e9f10c68b7ced91373dfef48661e0bc8e124
@@ -6865,8 +6619,6 @@ cases:
     scenario: schema_union_anyOf_array_string
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-union_anyOf_array_string
     description: 'Schema probe union_anyOf_array_string: independently authored value "auto" under {"anyOf": [{"const": "auto"}, {"type": "array"}]}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
     display_id: UNIFIED.7-tool-argument-unions-and-intersections-union_anyOf_array_string
     request: bd26fa148a4f7b3846ac545a8adba93e79c49e4668572fe98c4dfe831f47fa51
@@ -6879,8 +6631,6 @@ cases:
     scenario: schema_union_anyOf_array_typed
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-union_anyOf_array_typed
     description: 'Schema probe union_anyOf_array_typed: independently authored value [1, 2] under {"anyOf": [{"const": "auto"}, {"type": "array"}]}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
     display_id: UNIFIED.7-tool-argument-unions-and-intersections-union_anyOf_array_typed
     request: 033858f17b61629b38de2d91fce09b6308cfe830cdba067cd7a2eaf9f571a701
@@ -6895,8 +6645,6 @@ cases:
     scenario: schema_union_anyOf_boolean_reverse_string
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-union_anyOf_boolean_reverse_string
     description: 'Schema probe union_anyOf_boolean_reverse_string: independently authored value "auto" under {"anyOf": [{"type": "boolean"}, {"const": "auto"}]}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
     display_id: UNIFIED.7-tool-argument-unions-and-intersections-union_anyOf_boolean_reverse_string
     request: 9a08e103cd615dc1a698cc206701bf2947516f9106e1845ba10d8eb1ecbfb5fe
@@ -6909,8 +6657,6 @@ cases:
     scenario: schema_union_anyOf_boolean_reverse_typed
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-union_anyOf_boolean_reverse_typed
     description: 'Schema probe union_anyOf_boolean_reverse_typed: independently authored value true under {"anyOf": [{"type": "boolean"}, {"const": "auto"}]}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
     display_id: UNIFIED.7-tool-argument-unions-and-intersections-union_anyOf_boolean_reverse_typed
     request: 66e6e6cd6b75bcf022b89980b5a87d758454be24fa6577c3eae99ead51d5b028
@@ -6923,8 +6669,6 @@ cases:
     scenario: schema_union_anyOf_boolean_string
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-union_anyOf_boolean_string
     description: 'Schema probe union_anyOf_boolean_string: independently authored value "auto" under {"anyOf": [{"const": "auto"}, {"type": "boolean"}]}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
     display_id: UNIFIED.7-tool-argument-unions-and-intersections-union_anyOf_boolean_string
     request: c7db5650b6be551f6dfa8d4bfe922214606d4644c57ab5af228ac720ce5d5510
@@ -6937,8 +6681,6 @@ cases:
     scenario: schema_union_anyOf_boolean_typed
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-union_anyOf_boolean_typed
     description: 'Schema probe union_anyOf_boolean_typed: independently authored value true under {"anyOf": [{"const": "auto"}, {"type": "boolean"}]}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
     display_id: UNIFIED.7-tool-argument-unions-and-intersections-union_anyOf_boolean_typed
     request: 2e1546ac66450ea334963208c06d941ca43cec46e7bdce2eb579e04cf9723408
@@ -6951,8 +6693,6 @@ cases:
     scenario: schema_union_anyOf_integer_reverse_string
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-union_anyOf_integer_reverse_string
     description: 'Schema probe union_anyOf_integer_reverse_string: independently authored value "auto" under {"anyOf": [{"type": "integer"}, {"const": "auto"}]}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
     display_id: UNIFIED.7-tool-argument-unions-and-intersections-union_anyOf_integer_reverse_string
     request: 485d9e5bdf5e8c5463a0c8626ae6a89be3a09d8e569f23e5d812b4837f0ecbb2
@@ -6965,8 +6705,6 @@ cases:
     scenario: schema_union_anyOf_integer_reverse_typed
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-union_anyOf_integer_reverse_typed
     description: 'Schema probe union_anyOf_integer_reverse_typed: independently authored value 42 under {"anyOf": [{"type": "integer"}, {"const": "auto"}]}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
     display_id: UNIFIED.7-tool-argument-unions-and-intersections-union_anyOf_integer_reverse_typed
     request: 020c3096d78e5f4898b95cb3d3b0ccaab01bd35fc3fc3129be7f3826681bb7b6
@@ -6979,8 +6717,6 @@ cases:
     scenario: schema_union_anyOf_integer_string
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-union_anyOf_integer_string
     description: 'Schema probe union_anyOf_integer_string: independently authored value "auto" under {"anyOf": [{"const": "auto"}, {"type": "integer"}]}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
     display_id: UNIFIED.7-tool-argument-unions-and-intersections-union_anyOf_integer_string
     request: 3b0071bbd40ff0124d06d6845e0381a12c82b5f48bce751eeebe0cd84af7ca5b
@@ -6993,8 +6729,6 @@ cases:
     scenario: schema_union_anyOf_integer_typed
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-union_anyOf_integer_typed
     description: 'Schema probe union_anyOf_integer_typed: independently authored value 42 under {"anyOf": [{"const": "auto"}, {"type": "integer"}]}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
     display_id: UNIFIED.7-tool-argument-unions-and-intersections-union_anyOf_integer_typed
     request: e2cff662237581d04183f72277fa61c52db2c817469fb35001934b95815983bd
@@ -7007,8 +6741,6 @@ cases:
     scenario: schema_union_anyOf_null_reverse_string
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-union_anyOf_null_reverse_string
     description: 'Schema probe union_anyOf_null_reverse_string: independently authored value "auto" under {"anyOf": [{"type": "null"}, {"const": "auto"}]}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
     display_id: UNIFIED.7-tool-argument-unions-and-intersections-union_anyOf_null_reverse_string
     request: 6b2d054a02b75f678f31aeaefc8fd15517eef6af44a3db2dc79e7fcaf69fe312
@@ -7021,8 +6753,6 @@ cases:
     scenario: schema_union_anyOf_null_reverse_typed
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-union_anyOf_null_reverse_typed
     description: 'Schema probe union_anyOf_null_reverse_typed: independently authored value null under {"anyOf": [{"type": "null"}, {"const": "auto"}]}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
     display_id: UNIFIED.7-tool-argument-unions-and-intersections-union_anyOf_null_reverse_typed
     request: 0aea36fcc14165e3b0099fca5d18fec3f67af0e3efd4da622cbce9f3246b9b9e
@@ -7035,8 +6765,6 @@ cases:
     scenario: schema_union_anyOf_null_string
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-union_anyOf_null_string
     description: 'Schema probe union_anyOf_null_string: independently authored value "auto" under {"anyOf": [{"const": "auto"}, {"type": "null"}]}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
     display_id: UNIFIED.7-tool-argument-unions-and-intersections-union_anyOf_null_string
     request: f149c652207223170b22ffb30fbfc59098665946ceb513f3e44dc5217427fa79
@@ -7049,8 +6777,6 @@ cases:
     scenario: schema_union_anyOf_null_typed
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-union_anyOf_null_typed
     description: 'Schema probe union_anyOf_null_typed: independently authored value null under {"anyOf": [{"const": "auto"}, {"type": "null"}]}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
     display_id: UNIFIED.7-tool-argument-unions-and-intersections-union_anyOf_null_typed
     request: 3f6135caa1fd73087753c84153256fc95239ed1028fd48268a6d03b6525773db
@@ -7063,8 +6789,6 @@ cases:
     scenario: schema_union_anyOf_number_reverse_string
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-union_anyOf_number_reverse_string
     description: 'Schema probe union_anyOf_number_reverse_string: independently authored value "auto" under {"anyOf": [{"type": "number"}, {"const": "auto"}]}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
     display_id: UNIFIED.7-tool-argument-unions-and-intersections-union_anyOf_number_reverse_string
     request: 86ce8aa5db99fa3c09ccfe5824036f30dc5b45a149ec7be39b4461bcc71e55bc
@@ -7077,8 +6801,6 @@ cases:
     scenario: schema_union_anyOf_number_reverse_typed
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-union_anyOf_number_reverse_typed
     description: 'Schema probe union_anyOf_number_reverse_typed: independently authored value 3.5 under {"anyOf": [{"type": "number"}, {"const": "auto"}]}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
     display_id: UNIFIED.7-tool-argument-unions-and-intersections-union_anyOf_number_reverse_typed
     request: 38e0708ca6125816768f2d06dd80aac88e6607084a604ed452ab473ae8ae343c
@@ -7091,8 +6813,6 @@ cases:
     scenario: schema_union_anyOf_number_string
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-union_anyOf_number_string
     description: 'Schema probe union_anyOf_number_string: independently authored value "auto" under {"anyOf": [{"const": "auto"}, {"type": "number"}]}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
     display_id: UNIFIED.7-tool-argument-unions-and-intersections-union_anyOf_number_string
     request: 9f582868aba3156264dfef8cdae609cd1796aa86b79f7a7a3dd6b2fbcf059657
@@ -7105,8 +6825,6 @@ cases:
     scenario: schema_union_anyOf_number_typed
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-union_anyOf_number_typed
     description: 'Schema probe union_anyOf_number_typed: independently authored value 3.5 under {"anyOf": [{"const": "auto"}, {"type": "number"}]}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
     display_id: UNIFIED.7-tool-argument-unions-and-intersections-union_anyOf_number_typed
     request: 47b891fc7c08cb96703aee1acfde08d255aa3394f56bf465e158585714cfc644
@@ -7119,8 +6837,6 @@ cases:
     scenario: schema_union_anyOf_object_reverse_string
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-union_anyOf_object_reverse_string
     description: 'Schema probe union_anyOf_object_reverse_string: independently authored value "auto" under {"anyOf": [{"type": "object"}, {"const": "auto"}]}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
     display_id: UNIFIED.7-tool-argument-unions-and-intersections-union_anyOf_object_reverse_string
     request: f3f6db70c0d35ad14729c91c8a14205640d907e0a2fc7522a1d393a7a69eeda1
@@ -7133,8 +6849,6 @@ cases:
     scenario: schema_union_anyOf_object_reverse_typed
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-union_anyOf_object_reverse_typed
     description: 'Schema probe union_anyOf_object_reverse_typed: independently authored value {"x": 1} under {"anyOf": [{"type": "object"}, {"const": "auto"}]}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
     display_id: UNIFIED.7-tool-argument-unions-and-intersections-union_anyOf_object_reverse_typed
     request: 073acf60104a89fac3b8c07a43c0dee4ddd352ef44052033aa58396ce5c6034d
@@ -7148,8 +6862,6 @@ cases:
     scenario: schema_union_anyOf_object_string
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-union_anyOf_object_string
     description: 'Schema probe union_anyOf_object_string: independently authored value "auto" under {"anyOf": [{"const": "auto"}, {"type": "object"}]}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
     display_id: UNIFIED.7-tool-argument-unions-and-intersections-union_anyOf_object_string
     request: b0c5675bb26741c53248dc641b55872045338609c7218f718452bab64864eae3
@@ -7162,8 +6874,6 @@ cases:
     scenario: schema_union_anyOf_object_typed
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-union_anyOf_object_typed
     description: 'Schema probe union_anyOf_object_typed: independently authored value {"x": 1} under {"anyOf": [{"const": "auto"}, {"type": "object"}]}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
     display_id: UNIFIED.7-tool-argument-unions-and-intersections-union_anyOf_object_typed
     request: 1efbcba71cbe87e3a352a6ab76e7d254050691256a6aab980535d7b5913d1eec
@@ -7177,8 +6887,6 @@ cases:
     scenario: schema_union_oneOf_array_reverse_string
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-union_oneOf_array_reverse_string
     description: 'Schema probe union_oneOf_array_reverse_string: independently authored value "auto" under {"oneOf": [{"type": "array"}, {"const": "auto"}]}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
     display_id: UNIFIED.7-tool-argument-unions-and-intersections-union_oneOf_array_reverse_string
     request: 560082a69d3a44f18adf26ad38c442d22ae41e22ea16f9de387dba0fc4e5eb37
@@ -7191,8 +6899,6 @@ cases:
     scenario: schema_union_oneOf_array_reverse_typed
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-union_oneOf_array_reverse_typed
     description: 'Schema probe union_oneOf_array_reverse_typed: independently authored value [1, 2] under {"oneOf": [{"type": "array"}, {"const": "auto"}]}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
     display_id: UNIFIED.7-tool-argument-unions-and-intersections-union_oneOf_array_reverse_typed
     request: 7beeba6109788bd1febbb9248c4266eb9ef47f8de1c6e91d3c150d15f49b00f5
@@ -7207,8 +6913,6 @@ cases:
     scenario: schema_union_oneOf_array_string
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-union_oneOf_array_string
     description: 'Schema probe union_oneOf_array_string: independently authored value "auto" under {"oneOf": [{"const": "auto"}, {"type": "array"}]}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
     display_id: UNIFIED.7-tool-argument-unions-and-intersections-union_oneOf_array_string
     request: fce0f72db91e14827d3c358f8f774977c5795f0528c2d0785f73ec3eeac2279f
@@ -7221,8 +6925,6 @@ cases:
     scenario: schema_union_oneOf_array_typed
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-union_oneOf_array_typed
     description: 'Schema probe union_oneOf_array_typed: independently authored value [1, 2] under {"oneOf": [{"const": "auto"}, {"type": "array"}]}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
     display_id: UNIFIED.7-tool-argument-unions-and-intersections-union_oneOf_array_typed
     request: 744a88619b88f61492e82c753ea026aae74010690c26e828272e91d0582003bf
@@ -7237,8 +6939,6 @@ cases:
     scenario: schema_union_oneOf_boolean_reverse_string
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-union_oneOf_boolean_reverse_string
     description: 'Schema probe union_oneOf_boolean_reverse_string: independently authored value "auto" under {"oneOf": [{"type": "boolean"}, {"const": "auto"}]}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
     display_id: UNIFIED.7-tool-argument-unions-and-intersections-union_oneOf_boolean_reverse_string
     request: 20a93e2f5b8d59c55b1b5d7c92353e6cb9158bf24f88cb84eb65d1f7413935d8
@@ -7251,8 +6951,6 @@ cases:
     scenario: schema_union_oneOf_boolean_reverse_typed
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-union_oneOf_boolean_reverse_typed
     description: 'Schema probe union_oneOf_boolean_reverse_typed: independently authored value true under {"oneOf": [{"type": "boolean"}, {"const": "auto"}]}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
     display_id: UNIFIED.7-tool-argument-unions-and-intersections-union_oneOf_boolean_reverse_typed
     request: 54e0fc658f43263595b40d9b7bf238fbcb943f2da4d9103352c80bf08e9536f2
@@ -7265,8 +6963,6 @@ cases:
     scenario: schema_union_oneOf_boolean_string
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-union_oneOf_boolean_string
     description: 'Schema probe union_oneOf_boolean_string: independently authored value "auto" under {"oneOf": [{"const": "auto"}, {"type": "boolean"}]}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
     display_id: UNIFIED.7-tool-argument-unions-and-intersections-union_oneOf_boolean_string
     request: a7c908a75b9826a35d62e863500dd8ff5ddc21cfe72219954f73d112b4167c3a
@@ -7279,8 +6975,6 @@ cases:
     scenario: schema_union_oneOf_boolean_typed
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-union_oneOf_boolean_typed
     description: 'Schema probe union_oneOf_boolean_typed: independently authored value true under {"oneOf": [{"const": "auto"}, {"type": "boolean"}]}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
     display_id: UNIFIED.7-tool-argument-unions-and-intersections-union_oneOf_boolean_typed
     request: 005420905abc7abbd64717a1e9ecf7be603d4196123997af2345ee30ffd5e23b
@@ -7293,8 +6987,6 @@ cases:
     scenario: schema_union_oneOf_integer_reverse_string
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-union_oneOf_integer_reverse_string
     description: 'Schema probe union_oneOf_integer_reverse_string: independently authored value "auto" under {"oneOf": [{"type": "integer"}, {"const": "auto"}]}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
     display_id: UNIFIED.7-tool-argument-unions-and-intersections-union_oneOf_integer_reverse_string
     request: aba072e97708fa1c562f7ee9230b909ddb517e213cfb7e5dc405d809e47d769d
@@ -7307,8 +6999,6 @@ cases:
     scenario: schema_union_oneOf_integer_reverse_typed
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-union_oneOf_integer_reverse_typed
     description: 'Schema probe union_oneOf_integer_reverse_typed: independently authored value 42 under {"oneOf": [{"type": "integer"}, {"const": "auto"}]}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
     display_id: UNIFIED.7-tool-argument-unions-and-intersections-union_oneOf_integer_reverse_typed
     request: 8057e449a94bd19f62bda259de4b04e20e0ba9e5b5589b206b706226c3f453d6
@@ -7321,8 +7011,6 @@ cases:
     scenario: schema_union_oneOf_integer_string
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-union_oneOf_integer_string
     description: 'Schema probe union_oneOf_integer_string: independently authored value "auto" under {"oneOf": [{"const": "auto"}, {"type": "integer"}]}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
     display_id: UNIFIED.7-tool-argument-unions-and-intersections-union_oneOf_integer_string
     request: 05ad8c3aa584a66359cded9a0b476338734f05fee2a6004d14a3a45142a63b39
@@ -7335,8 +7023,6 @@ cases:
     scenario: schema_union_oneOf_integer_typed
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-union_oneOf_integer_typed
     description: 'Schema probe union_oneOf_integer_typed: independently authored value 42 under {"oneOf": [{"const": "auto"}, {"type": "integer"}]}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
     display_id: UNIFIED.7-tool-argument-unions-and-intersections-union_oneOf_integer_typed
     request: 3d2f20e6571ba717cf9454be6fd25cd110fce0f037086a45115c0517bd258bbc
@@ -7349,8 +7035,6 @@ cases:
     scenario: schema_union_oneOf_null_reverse_string
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-union_oneOf_null_reverse_string
     description: 'Schema probe union_oneOf_null_reverse_string: independently authored value "auto" under {"oneOf": [{"type": "null"}, {"const": "auto"}]}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
     display_id: UNIFIED.7-tool-argument-unions-and-intersections-union_oneOf_null_reverse_string
     request: 976792a1e77dd1917d5771f39526b0a891d0734af31609b785658fe45481a3b7
@@ -7363,8 +7047,6 @@ cases:
     scenario: schema_union_oneOf_null_reverse_typed
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-union_oneOf_null_reverse_typed
     description: 'Schema probe union_oneOf_null_reverse_typed: independently authored value null under {"oneOf": [{"type": "null"}, {"const": "auto"}]}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
     display_id: UNIFIED.7-tool-argument-unions-and-intersections-union_oneOf_null_reverse_typed
     request: b046eccf6670eba8d96688e93c1aae33c08e4c54c4ed1dfac476e94c800c52e2
@@ -7377,8 +7059,6 @@ cases:
     scenario: schema_union_oneOf_null_string
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-union_oneOf_null_string
     description: 'Schema probe union_oneOf_null_string: independently authored value "auto" under {"oneOf": [{"const": "auto"}, {"type": "null"}]}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
     display_id: UNIFIED.7-tool-argument-unions-and-intersections-union_oneOf_null_string
     request: 1b6a852773c80c9d58544ec421fc3a7bdb4889ceb39e010ad5e178e52986c487
@@ -7391,8 +7071,6 @@ cases:
     scenario: schema_union_oneOf_null_typed
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-union_oneOf_null_typed
     description: 'Schema probe union_oneOf_null_typed: independently authored value null under {"oneOf": [{"const": "auto"}, {"type": "null"}]}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
     display_id: UNIFIED.7-tool-argument-unions-and-intersections-union_oneOf_null_typed
     request: 4654acb255b7d3e05de90ef09c87018ce60d26237dd0c470c7642313d9bc58b1
@@ -7405,8 +7083,6 @@ cases:
     scenario: schema_union_oneOf_number_reverse_string
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-union_oneOf_number_reverse_string
     description: 'Schema probe union_oneOf_number_reverse_string: independently authored value "auto" under {"oneOf": [{"type": "number"}, {"const": "auto"}]}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
     display_id: UNIFIED.7-tool-argument-unions-and-intersections-union_oneOf_number_reverse_string
     request: 622b2b6c039680b8cbd8e2337d9b0a82e8ee1c4bcaab9d16ab4068c462d3304f
@@ -7419,8 +7095,6 @@ cases:
     scenario: schema_union_oneOf_number_reverse_typed
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-union_oneOf_number_reverse_typed
     description: 'Schema probe union_oneOf_number_reverse_typed: independently authored value 3.5 under {"oneOf": [{"type": "number"}, {"const": "auto"}]}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
     display_id: UNIFIED.7-tool-argument-unions-and-intersections-union_oneOf_number_reverse_typed
     request: abd0c886d6600613b92591beb29347e3f96f6b425f9aa6b9349df46a69b300ee
@@ -7433,8 +7107,6 @@ cases:
     scenario: schema_union_oneOf_number_string
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-union_oneOf_number_string
     description: 'Schema probe union_oneOf_number_string: independently authored value "auto" under {"oneOf": [{"const": "auto"}, {"type": "number"}]}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
     display_id: UNIFIED.7-tool-argument-unions-and-intersections-union_oneOf_number_string
     request: 2d0cbf8e045af635b45c0d4d6c852bf8c51eb1047021349dbecb282c198180f4
@@ -7447,8 +7119,6 @@ cases:
     scenario: schema_union_oneOf_number_typed
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-union_oneOf_number_typed
     description: 'Schema probe union_oneOf_number_typed: independently authored value 3.5 under {"oneOf": [{"const": "auto"}, {"type": "number"}]}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
     display_id: UNIFIED.7-tool-argument-unions-and-intersections-union_oneOf_number_typed
     request: 1f97ee0dfdf25be24d39c1a766b060c54b92a9571afb09ede2d6f48d09327f48
@@ -7461,8 +7131,6 @@ cases:
     scenario: schema_union_oneOf_object_reverse_string
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-union_oneOf_object_reverse_string
     description: 'Schema probe union_oneOf_object_reverse_string: independently authored value "auto" under {"oneOf": [{"type": "object"}, {"const": "auto"}]}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
     display_id: UNIFIED.7-tool-argument-unions-and-intersections-union_oneOf_object_reverse_string
     request: efb8faae7d6e9d73ea7a5216254ae1aa9b15de6d52587bea7f225b1b950aa44f
@@ -7475,8 +7143,6 @@ cases:
     scenario: schema_union_oneOf_object_reverse_typed
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-union_oneOf_object_reverse_typed
     description: 'Schema probe union_oneOf_object_reverse_typed: independently authored value {"x": 1} under {"oneOf": [{"type": "object"}, {"const": "auto"}]}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
     display_id: UNIFIED.7-tool-argument-unions-and-intersections-union_oneOf_object_reverse_typed
     request: 178d69c9187352b7eb45dfbc9824d0b1d4328841df9d291bb2ddb872b7ae7493
@@ -7490,8 +7156,6 @@ cases:
     scenario: schema_union_oneOf_object_string
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-union_oneOf_object_string
     description: 'Schema probe union_oneOf_object_string: independently authored value "auto" under {"oneOf": [{"const": "auto"}, {"type": "object"}]}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
     display_id: UNIFIED.7-tool-argument-unions-and-intersections-union_oneOf_object_string
     request: 02152247ca705ddf3397342aabda36cb88131d18b4b3f9b4194765b7792da077
@@ -7504,8 +7168,6 @@ cases:
     scenario: schema_union_oneOf_object_typed
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-union_oneOf_object_typed
     description: 'Schema probe union_oneOf_object_typed: independently authored value {"x": 1} under {"oneOf": [{"const": "auto"}, {"type": "object"}]}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
     display_id: UNIFIED.7-tool-argument-unions-and-intersections-union_oneOf_object_typed
     request: a854283441dccbc5c50d2c07434f1a269d9ca4cee8d54c4c7242a6a258c50051
@@ -7829,8 +7491,6 @@ cases:
   unused_reference_graph_parameter_types:
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-unused_reference_graph_parameter_types
     description: An unused compact reference graph precedes ordinary integer, boolean, and string parameters; its traversal must not consume their coercion budget. GLM and Qwen exercise schema-driven typing; explicitly typed grammars preserve native values with unresolved refs in the request, without proving reference resolution.
     display_id: UNIFIED.7-tool-argument-schema-references-unused_reference_graph_parameter_types
     request: 96f3eff9e12f05d5e92e4d760ce62c603b6672dcbb4a7038ab36d53f83975cc0
@@ -7844,8 +7504,6 @@ cases:
   xml_string_type_double_quoted_object:
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-xml_string_type_double_quoted_object
     description: 'Native XML compatibility: {"a":1} under type string must produce "{\"a\":1}". Custom types use legacy literal evaluation; an explicit string type preserves the original text.'
     display_id: UNIFIED.7-tool-argument-declared-types-xml_string_type_double_quoted_object
     request: cc288168a61128e386471c5d4ab242118c8b6959536ca6a2915ed2e8932d74ba
@@ -7857,8 +7515,6 @@ cases:
   xml_string_type_single_quoted_object:
     policy:
     - I7
-    historical_ids:
-    - UNIFIED.7-xml_string_type_single_quoted_object
     description: 'Native XML compatibility: {''a'':1} under type string must produce "{''a'':1}". Custom types use legacy literal evaluation; an explicit string type preserves the original text.'
     display_id: UNIFIED.7-tool-argument-declared-types-xml_string_type_single_quoted_object
     request: 7325a155d0370df559d628bb348402a10b8e634b56b780e891a0bf136accd646
