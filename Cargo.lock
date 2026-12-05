@@ -1236,7 +1236,7 @@ dependencies = [
 
 [[package]]
 name = "dynamo-parsers"
-version = "11.0.18"
+version = "12.0.0"
 dependencies = [
  "aho-corasick",
  "anyhow",
@@ -1287,7 +1287,7 @@ dependencies = [
 
 [[package]]
 name = "dynamo-protocols"
-version = "10.3.0"
+version = "11.0.0"
 dependencies = [
  "async-openai",
  "derive_builder",
@@ -1307,7 +1307,7 @@ dependencies = [
 
 [[package]]
 name = "dynamo-renderer"
-version = "10.7.3"
+version = "11.0.0"
 dependencies = [
  "aho-corasick",
  "anyhow",

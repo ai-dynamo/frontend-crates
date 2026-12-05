@@ -1038,6 +1038,26 @@ impl<'de> Deserialize<'de> for ChatCompletionRequestSystemMessage {
     }
 }
 
+/// MiniMax-M3 `root` message: the top-priority system prompt.
+///
+/// Same fields as [`ChatCompletionRequestSystemMessage`] minus Kimi `tools`, so
+/// every value serializes to a shape the message deserializer accepts.
+/// `content` is required: root has no tools-only form.
+#[derive(Debug, Serialize, Deserialize, Clone, Builder, PartialEq, Default)]
+#[builder(name = "ChatCompletionRequestRootMessageArgs")]
+#[builder(pattern = "mutable")]
+#[builder(setter(into, strip_option), default)]
+#[builder(derive(Debug))]
+#[builder(build_fn(error = "OpenAIError"))]
+#[cfg_attr(feature = "protocol-schema", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "protocol-schema", schema(as = dynamo_protocols::chat::ChatCompletionRequestRootMessage))]
+pub struct ChatCompletionRequestRootMessage {
+    #[cfg_attr(feature = "protocol-schema", schema(value_type = crate::schema::ChatCompletionRequestSystemMessageContent))]
+    pub content: ChatCompletionRequestSystemMessageContent,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+}
+
 /// Assistant message with reasoning content support.
 ///
 /// Extends upstream `ChatCompletionRequestAssistantMessage` with:
@@ -1099,8 +1119,8 @@ pub enum ChatCompletionRequestMessage {
     #[cfg_attr(feature = "protocol-schema", schema(value_type = crate::schema::ChatCompletionRequestDeveloperMessage))]
     Developer(ChatCompletionRequestDeveloperMessage),
     /// MiniMax-M3's top-priority system prompt. Kept distinct from `System` so
-    /// chat templates see `role: "root"`; it cannot carry Kimi `tools`.
-    Root(ChatCompletionRequestSystemMessage),
+    /// chat templates see `role: "root"`; its payload has no Kimi `tools`.
+    Root(ChatCompletionRequestRootMessage),
     System(ChatCompletionRequestSystemMessage),
     User(ChatCompletionRequestUserMessage),
     Assistant(ChatCompletionRequestAssistantMessage),
@@ -1143,7 +1163,7 @@ impl<'de> Deserialize<'de> for ChatCompletionRequestMessage {
         #[serde(rename_all = "lowercase")]
         enum Wire {
             Developer(ForbidToolsAndPartial<ChatCompletionRequestDeveloperMessage>),
-            Root(ForbidToolsAndPartial<ChatCompletionRequestSystemMessage>),
+            Root(ForbidToolsAndPartial<ChatCompletionRequestRootMessage>),
             System(ForbidPartial<ChatCompletionRequestSystemMessage>),
             User(ForbidToolsAndPartial<ChatCompletionRequestUserMessage>),
             Assistant(ForbidTools<ChatCompletionRequestAssistantMessage>),
@@ -2759,6 +2779,23 @@ mod tests {
             );
             assert_eq!(serde_json::to_value(&parsed).unwrap(), wire);
         }
+
+        // Every Rust-built root message serializes to a shape that parses back.
+        let built: ChatCompletionRequestMessage = ChatCompletionRequestRootMessageArgs::default()
+            .content("policy")
+            .name("p")
+            .build()
+            .unwrap()
+            .into();
+        let wire = serde_json::to_value(&built).unwrap();
+        assert_eq!(
+            wire,
+            serde_json::json!({"role": "root", "content": "policy", "name": "p"})
+        );
+        assert_eq!(
+            serde_json::from_value::<ChatCompletionRequestMessage>(wire).unwrap(),
+            built
+        );
     }
 
     #[test]
