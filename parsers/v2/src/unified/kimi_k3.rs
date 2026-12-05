@@ -896,7 +896,16 @@ impl KimiK3CallBoundary {
                 || self.context == CallBoundaryContext::Guided
                     && guided_payload_starts(&text[call_close.end()..limit])
                 || flush && text[call_close.end()..limit].trim().is_empty();
-            let boundary = !literal && (!ambiguous || boundary_evidence);
+            let literal_root_close = literal
+                && ambiguous
+                && self.argument_close_pending
+                && self.outer_closes.iter().any(|outer| {
+                    outer.at >= call_close.end()
+                        && !self.arg_closes.iter().any(|argument| {
+                            argument.at > call_close.end() && argument.at < outer.at
+                        })
+                });
+            let boundary = (!literal || literal_root_close) && (!ambiguous || boundary_evidence);
             if !boundary && (!flush || !text[call_close.end()..].trim().is_empty()) {
                 continue;
             }
@@ -1289,7 +1298,12 @@ impl KimiK3CallBoundary {
                     self.literal_argument_depths.clear();
                     literal = false;
                 }
-                ScannerToken::ArgumentClose => *depth -= 1,
+                ScannerToken::ArgumentClose => {
+                    *depth -= 1;
+                    if *depth == 0 && self.string_argument {
+                        self.argument_close_pending = true;
+                    }
+                }
                 ScannerToken::CallClose => {
                     self.literal_argument_depths.pop();
                 }
@@ -1362,10 +1376,21 @@ impl KimiK3CallBoundary {
                 if self.context == CallBoundaryContext::Native
                     && self.return_channel == Mode::Tools
                     && self.string_argument
+                    && !literal =>
+            {
+                Some(ToolsRestartPrefix::Tools(hit.at))
+            }
+            (_, ScannerToken::CallClose)
+                if self.context == CallBoundaryContext::Native
+                    && self.return_channel == Mode::Tools
+                    && self.string_argument
                     && !self.argument_close_pending
                     && !literal =>
             {
                 Some(ToolsRestartPrefix::Tools(hit.at))
+            }
+            (Some(ToolsRestartPrefix::Tools(fence)), ScannerToken::ToolsClose) => {
+                Some(ToolsRestartPrefix::Tools(fence))
             }
             (Some(ToolsRestartPrefix::Tools(fence)), ScannerToken::ToolsOpen) => {
                 Some(ToolsRestartPrefix::Call(fence))
@@ -1393,9 +1418,10 @@ impl KimiK3CallBoundary {
             ScannerToken::ArgumentOpen => self.arg_opens.push(hit),
             ScannerToken::ArgumentClose => self.arg_closes.push(hit),
             ScannerToken::JsonClose => self.json_closes.push(hit),
-            ScannerToken::ToolsClose | ScannerToken::MessageClose | ScannerToken::EndOfMessage => {
+            ScannerToken::ToolsClose if !self.string_argument || self.argument_close_pending => {
                 self.outer_closes.push(hit)
             }
+            ScannerToken::MessageClose | ScannerToken::EndOfMessage => self.outer_closes.push(hit),
             ScannerToken::ResponseOpen if !self.string_argument || self.argument_close_pending => {
                 if self.response_open.is_none() {
                     let owner = (self.string_argument || self.provisional_string_close)
@@ -1413,6 +1439,7 @@ impl KimiK3CallBoundary {
             }
             ScannerToken::CallOpen
             | ScannerToken::ToolsOpen
+            | ScannerToken::ToolsClose
             | ScannerToken::JsonOpen
             | ScannerToken::Sep
             | ScannerToken::ThinkClose
@@ -4861,6 +4888,27 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn tools_closer_inside_typed_string_does_not_end_the_call() {
+        let input = concat!(
+            "<|open|>tools<|sep|><|open|>call tool=\"get_weather\" index=\"1\"<|sep|>",
+            "<|open|>argument key=\"location\" type=\"string\"<|sep|>unfinished",
+            "<|close|>tools<|sep|><|open|>tools<|sep|>",
+            "<|open|>call tool=\"get_weather\" index=\"1\"<|sep|>",
+            "<|open|>argument key=\"location\" type=\"string\"<|sep|>Paris",
+            "<|close|>argument<|sep|><|close|>call<|sep|><|close|>tools<|sep|>"
+        );
+        assert_native_fragmentations(
+            input,
+            &[UnifiedEvent::ToolCall {
+                name: "get_weather".into(),
+                arguments: serde_json::json!({
+                    "location": "unfinished<|close|>tools<|sep|><|open|>tools<|sep|><|open|>call tool=\"get_weather\" index=\"1\"<|sep|><|open|>argument key=\"location\" type=\"string\"<|sep|>Paris"
+                }),
+            }],
+        );
     }
 
     #[test]
