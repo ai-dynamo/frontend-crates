@@ -17,9 +17,13 @@
 //! Each delimited invoke is typed by the shared GLM emitter configured with the
 //! Hy4 markers.
 
-use crate::tool_calling::glm47::{Glm47Emitter, Glm47Markers};
+use crate::tool_calling::glm47::{
+    Glm47BoundaryProgress, Glm47Emitter, Glm47Markers, is_tool_identifier_char,
+};
 use crate::tool_calling::scan::{
-    BareRecoveryLatch, InvokeLatch, WrappedBlockScanner, WrappedBlockSpec,
+    BareRecoveryLatch, GuidedInvokePrefix, GuidedInvokePrefixContext, InvokeBoundary,
+    InvokeBoundaryFactory, InvokeLatch, WrappedBlockScanner, WrappedBlockSpec,
+    marker_prefix_suffix_len,
 };
 use crate::tool_calling::traits::Tool;
 use crate::tool_calling::v1core::Glm47ParserConfig;
@@ -76,7 +80,117 @@ fn spec() -> WrappedBlockSpec {
         // Hy4's tool and think markers are ordinary added tokens (ids
         // 120029-120043 have `special: false`), so default decoding keeps them.
         preserve_special_tokens: false,
+        invoke_boundary_factory: Some(InvokeBoundaryFactory::custom(hy_v4_boundary)),
         ..Default::default()
+    }
+}
+
+/// GLM's value-aware invoke end under Hy4's markers: a value ends only at
+/// `</arg_value:opensource>`, so invoke and block markers inside it stay data.
+struct HyV4Boundary {
+    native: Glm47BoundaryProgress,
+    guided: Glm47BoundaryProgress,
+    candidate_len: usize,
+}
+
+impl Default for HyV4Boundary {
+    fn default() -> Self {
+        Self {
+            native: Glm47BoundaryProgress::new(MARKERS),
+            guided: Glm47BoundaryProgress::new(MARKERS),
+            candidate_len: 0,
+        }
+    }
+}
+
+fn hy_v4_boundary() -> Box<dyn InvokeBoundary> {
+    Box::new(HyV4Boundary::default())
+}
+
+impl InvokeBoundary for HyV4Boundary {
+    fn owns_guided_prefix(&self) -> bool {
+        true
+    }
+
+    fn guided_invoke_at(&self, text: &str) -> Option<(usize, usize)> {
+        text.find(INVOKE_START).map(|at| (at, INVOKE_START.len()))
+    }
+
+    fn is_guided_invoke_marker(&self, marker: &str) -> bool {
+        marker == INVOKE_START
+    }
+
+    fn guided_prefix_append(
+        &mut self,
+        candidate: &str,
+        _append: &str,
+        context: GuidedInvokePrefixContext,
+    ) -> Option<GuidedInvokePrefix> {
+        let body = candidate.strip_prefix(INVOKE_START)?;
+        if body.trim_start().starts_with(['{', '[']) {
+            return Some(GuidedInvokePrefix::Match(INVOKE_START.len()));
+        }
+        // `NAME[` or `NAME{`: a named opener directly before the guided payload.
+        let name_len = body
+            .find(|ch: char| !is_tool_identifier_char(ch))
+            .unwrap_or(body.len());
+        if name_len > 0 && body[name_len..].starts_with(['{', '[']) {
+            return Some(if context.outside_reasoning {
+                GuidedInvokePrefix::Match(INVOKE_START.len() + name_len)
+            } else {
+                GuidedInvokePrefix::Strip(INVOKE_START.len())
+            });
+        }
+        // A marker right after the opener means no invoke follows it.
+        if context.followed_by_competing_marker || body.trim_start().starts_with('<') {
+            return Some(GuidedInvokePrefix::Strip(INVOKE_START.len()));
+        }
+        if !context.outside_reasoning {
+            return Some(GuidedInvokePrefix::Strip(INVOKE_START.len()));
+        }
+        self.guided
+            .end(body, false)
+            .map(|end| GuidedInvokePrefix::Strip(INVOKE_START.len() + end))
+            .or(Some(GuidedInvokePrefix::Pending))
+    }
+
+    fn end_append(
+        &mut self,
+        candidate: &str,
+        append: &str,
+        flush: bool,
+        _tool_index: usize,
+    ) -> Option<usize> {
+        // A candidate that does not extend the previous one is a new invoke.
+        if candidate.len() != self.candidate_len + append.len() {
+            self.native = Glm47BoundaryProgress::new(MARKERS);
+        }
+        self.candidate_len = candidate.len();
+        self.native.end(candidate, flush)
+    }
+
+    fn opens(&self, _text: &str, _at: usize) -> bool {
+        true
+    }
+
+    fn owns_prose_invoke(&self, text: &str, at: usize) -> bool {
+        let Some(body) = text[at..].strip_prefix(INVOKE_START) else {
+            return false;
+        };
+        let name = body.split('<').next().unwrap_or(body).trim();
+        !name.is_empty() && name.chars().all(is_tool_identifier_char)
+    }
+
+    fn holdback(&self, text: &str) -> usize {
+        marker_prefix_suffix_len(text, [INVOKE_END, ARG_VALUE_START, ARG_VALUE_END])
+    }
+
+    fn resync(&mut self, _text: &str, _flush: bool, _tool_index: usize) -> Option<usize> {
+        None
+    }
+
+    fn reset(&mut self) {
+        *self = Self::default();
     }
 }
 
