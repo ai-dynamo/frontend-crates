@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [11.0.18](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-parsers-v11.0.17...dynamo-parsers-v11.0.18) - 2026-12-04
+
+### Bug fixes
+
+- *(parsers)* Type MiniMax-M3 arguments declared in top-level schema unions (DIS-3433) ([#413](https://github.com/ai-dynamo/frontend-crates/pull/413))
+
 ## [11.0.17](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-parsers-v11.0.16...dynamo-parsers-v11.0.17) - 2026-12-02
 
 ### Bug fixes
