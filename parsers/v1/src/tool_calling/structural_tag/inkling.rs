@@ -3,6 +3,7 @@
 
 //! Inkling's `<|message_model|>` primer and redundant name header precede tool JSON.
 //! Trigger on `<|content_invoke_tool_json|>`; constrain its authoritative `name` and `args`.
+//! A forced call opens the turn, so its first tag also writes the header that the model samples.
 
 use std::sync::LazyLock;
 
@@ -11,6 +12,7 @@ use super::format::{
     ConstStringFormat, Format, JsonSchemaFormat, JsonSchemaStyle, OrFormat, RegexFormat,
     SequenceFormat, StructuralTag, TagFormat, TriggeredTagsFormat,
 };
+use crate::tool_calling::inkling::MESSAGE_MODEL;
 
 const INVOKE: &str = "<|content_invoke_tool_json|>";
 const WS: &str = r"[ \t\r\n]*";
@@ -23,7 +25,7 @@ pub(crate) fn build_inkling(
     if tools.is_empty() {
         return Ok(None);
     }
-    let elements = tools
+    let elements: Vec<Format> = tools
         .iter()
         .map(|tool| {
             Format::Sequence(SequenceFormat {
@@ -49,18 +51,48 @@ pub(crate) fn build_inkling(
             })
         })
         .collect();
-    Ok(Some(StructuralTag {
-        format: Format::TriggeredTags(TriggeredTagsFormat {
-            triggers: vec![INVOKE.to_string()],
-            tags: vec![TagFormat {
-                begin: INVOKE.to_string(),
-                content: Box::new(Format::Or(OrFormat { elements })),
-                end: "<|end_message|>".to_string(),
-            }],
-            at_least_one,
-            stop_after_first: ctx.stop_after_first(),
-        }),
-    }))
+    let triggered = Format::TriggeredTags(TriggeredTagsFormat {
+        triggers: vec![INVOKE.to_string()],
+        tags: vec![TagFormat {
+            begin: INVOKE.to_string(),
+            content: Box::new(Format::Or(OrFormat {
+                elements: elements.clone(),
+            })),
+            end: "<|end_message|>".to_string(),
+        }],
+        at_least_one: false,
+        stop_after_first: ctx.stop_after_first(),
+    });
+    if !at_least_one {
+        return Ok(Some(StructuralTag { format: triggered }));
+    }
+    let elements = tools
+        .iter()
+        .zip(elements)
+        .map(|(tool, call)| {
+            Format::Sequence(SequenceFormat {
+                elements: vec![
+                    Format::ConstString(ConstStringFormat {
+                        value: format!("{}{INVOKE}", tool.name),
+                    }),
+                    call,
+                ],
+            })
+        })
+        .collect();
+    let first = Format::Tag(TagFormat {
+        begin: MESSAGE_MODEL.to_string(),
+        content: Box::new(Format::Or(OrFormat { elements })),
+        end: "<|end_message|>".to_string(),
+    });
+    let format = if ctx.stop_after_first() {
+        first
+    } else {
+        Format::Sequence(SequenceFormat {
+            elements: vec![first, triggered],
+        })
+    };
+    Ok(Some(StructuralTag { format }))
 }
 
 #[cfg(test)]
@@ -113,9 +145,20 @@ mod tests {
             .expect("build should return Some");
 
         let fmt = &parsed["format"];
+        assert_eq!(fmt["type"], "sequence");
+        let [first, fmt] = fmt["elements"].as_array().unwrap().as_slice() else {
+            panic!("expected a forced first call, then triggered calls: {fmt}");
+        };
+        assert_eq!(first["begin"], "<|message_model|>");
+        assert_eq!(first["end"], "<|end_message|>");
+        let headed = &first["content"]["elements"][0]["elements"];
+        assert_eq!(
+            headed[0]["value"],
+            "get_weather<|content_invoke_tool_json|>"
+        );
         assert_eq!(fmt["type"], "triggered_tags");
         assert_eq!(fmt["triggers"][0], "<|content_invoke_tool_json|>");
-        assert_eq!(fmt["at_least_one"], true);
+        assert_eq!(fmt["at_least_one"], false);
 
         // Named tool_choice constrains to exactly the one requested tool.
         let tags = fmt["tags"].as_array().unwrap();
@@ -145,6 +188,7 @@ mod tests {
             alternatives[0]["elements"][3]["json_schema"],
             tools[1].parameters.clone().unwrap()
         );
+        assert_eq!(headed[1], alternatives[0]);
         assert_eq!(builder.ban_tokens(), &["<|content_invoke_tool_json|>"]);
     }
 
@@ -200,6 +244,10 @@ mod tests {
                         } else {
                             ""
                         };
+                        let opener = |call: &str| match choice {
+                            ToolChoice::Auto => "<|content_invoke_tool_json|>".to_string(),
+                            _ => format!("<|message_model|>{call}<|content_invoke_tool_json|>"),
+                        };
                         let compact =
                             format!(r#"{{"name":"{name}","args":{{"location":"Paris"}}}}"#);
                         for (body, accepted) in [
@@ -238,15 +286,32 @@ mod tests {
                                 choice != ToolChoice::Named(name.into()),
                             ),
                             (
+                                format!("{compact}<|end_message|>{}{compact}", opener(name)),
+                                parallel,
+                            ),
+                            (
                                 format!(
-                                    "{compact}<|end_message|><|content_invoke_tool_json|>{compact}"
+                                    r#"{compact}<|end_message|><|content_invoke_tool_json|>{{"name":"other","args":{{"count":2}}}}"#
+                                ),
+                                parallel && choice != ToolChoice::Named(name.into()),
+                            ),
+                            (
+                                format!(
+                                    "{compact}<|end_message|><|message_model|><|content_thinking|>next<|end_message|>{}{compact}",
+                                    opener(name)
                                 ),
                                 parallel,
                             ),
                         ] {
                             let id =
                                 format!("inkling/{name}/{choice:?}/{reasoning}/{parallel}/{body}");
-                            requests.push(json!({"id": id, "grammar": grammar, "input": format!("{prefix}<|content_invoke_tool_json|>{body}<|end_message|>")}));
+                            let call = if body.starts_with(r#"{"name":"other""#) {
+                                "other"
+                            } else {
+                                name
+                            };
+                            let opener = opener(call);
+                            requests.push(json!({"id": id, "grammar": grammar, "input": format!("{prefix}{opener}{body}<|end_message|>")}));
                             expected.push((id, accepted));
                         }
                     }
