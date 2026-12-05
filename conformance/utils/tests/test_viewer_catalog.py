@@ -41,6 +41,52 @@ def test_v1_family_major_sources_include_archive_parents_but_exclude_modern_hist
 
 
 
+def test_unmeasured_v2_releases_are_removed_from_report_sources_and_history():
+    unified = [
+        {"implementation": "dynamo_v2", "version": "0.8.0", "path": "families/gemma4/dynamo_v2-0.8.0.yaml"},
+        {"implementation": "dynamo_v2", "version": "0.8.1", "path": "families/gemma4/dynamo_v2-0.8.1.yaml"},
+        {"implementation": "vllm_python", "version": "0.31.0", "path": "families/gemma4/vllm_python-0.31.0.yaml"},
+    ]
+    execution_0 = "executions/gemma4--dynamo_v2-0.8.0.yaml"
+    execution_1 = "executions/gemma4--dynamo_v2-0.8.1.yaml"
+    receipt_0 = "receipts/gemma4--dynamo_v2-0.8.0--receipt.yaml"
+    receipt_1 = "receipts/gemma4--dynamo_v2-0.8.1--receipt.yaml"
+    dataset = {"id": "retained", "resources": [
+        {"implementation": "dynamo_v2", "version": "0.8.0", "path": "families/gemma4/dynamo_v2-0.8.0.yaml",
+         "execution": execution_0, "receipts": [receipt_0]},
+        {"implementation": "dynamo_v2", "version": "0.8.1", "path": "families/gemma4/dynamo_v2-0.8.1.yaml",
+         "execution": execution_1, "receipts": [receipt_1]},
+        {"kind": "execution", "path": "conformance/fixtures-unified-v2/" + execution_0},
+        {"kind": "execution", "path": "conformance/fixtures-unified-v2/" + execution_1},
+        {"kind": "receipt", "path": "conformance/fixtures-unified-v2/" + receipt_0},
+        {"kind": "receipt", "path": "conformance/fixtures-unified-v2/" + receipt_1},
+        {"kind": "inputs-and-golden", "path": "families/gemma4/inputs_and_golden.yaml"},
+    ], "checkpoints": [
+        {"implementation": "dynamo_v2", "version": "0.8.0"},
+        {"implementation": "dynamo_v2", "version": "0.8.1"},
+        {"implementation": "vllm_python", "version": "0.31.0"},
+    ]}
+    candidates = {
+        "dynamo_v2@0.8.0": {"implementation": "dynamo_v2", "version": "0.8.0", "has_captured_results": True},
+        "dynamo_v2@0.8.1": {"implementation": "dynamo_v2", "version": "0.8.1", "has_captured_results": False},
+    }
+
+    kept_unified, kept_datasets = viewer_catalog._retain_measured_v2_data(unified, [dataset], candidates)
+
+    assert [row["version"] for row in kept_unified if row["implementation"] == "dynamo_v2"] == ["0.8.0"]
+    retained = kept_datasets[0]
+    assert [(row["implementation"], row["version"]) for row in retained["checkpoints"]] == [
+        ("dynamo_v2", "0.8.0"), ("vllm_python", "0.31.0")]
+    paths = {row["path"] for row in retained["resources"]}
+    assert "families/gemma4/dynamo_v2-0.8.0.yaml" in paths
+    assert "families/gemma4/dynamo_v2-0.8.1.yaml" not in paths
+    assert "conformance/fixtures-unified-v2/" + execution_0 in paths
+    assert "conformance/fixtures-unified-v2/" + execution_1 not in paths
+    assert "conformance/fixtures-unified-v2/" + receipt_0 in paths
+    assert "conformance/fixtures-unified-v2/" + receipt_1 not in paths
+    assert "families/gemma4/inputs_and_golden.yaml" in paths
+
+
 def _package():
     package_fixtures.package_snapshot("new", "new America/Los_Angeles", {}, {}, dry_run=False, prune=False)
 

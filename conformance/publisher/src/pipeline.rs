@@ -439,49 +439,19 @@ pub(crate) fn converted_family(
     for (implementation, resources) in implementations {
         let batch =
             catalog["metadata"]["unified_capture_policy"][&implementation]["mode"] == "batch";
-        let first = source::verified(root, resources[0])?;
-        let first_document = yaml::load_str(std::str::from_utf8(&first)?)?;
-        let complete = first_document.get("schema_version") == Some(&Node::Int(2.into()))
-            || crate::normalization::is_normalized(&first_document);
-        drop(first);
-        if complete {
-            for resource in resources {
-                let history = source::load_history(
-                    root,
-                    &authored,
-                    name,
-                    &implementation,
-                    &[resource],
-                    batch,
-                    source::HistoryAdmission {
-                        limit: reserved,
-                        index,
-                    },
-                )?;
-                append_history_snapshots(
-                    &mut snapshots,
-                    &history,
-                    directory,
-                    key,
-                    name,
-                    &authored,
-                )?;
-            }
-        } else {
-            let history = source::load_history(
-                root,
-                &authored,
-                name,
-                &implementation,
-                &resources,
-                batch,
-                source::HistoryAdmission {
-                    limit: reserved,
-                    index,
-                },
-            )?;
-            append_history_snapshots(&mut snapshots, &history, directory, key, name, &authored)?;
-        }
+        let history = source::load_history(
+            root,
+            &authored,
+            name,
+            &implementation,
+            &resources,
+            batch,
+            source::HistoryAdmission {
+                limit: reserved,
+                index,
+            },
+        )?;
+        append_history_snapshots(&mut snapshots, &history, directory, key, name, &authored)?;
     }
 
     let payload = json!({"authored":authored.typed(), "snapshots":snapshots});

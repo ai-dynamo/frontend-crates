@@ -661,8 +661,17 @@ for (const implementation of new Set(unifiedDescriptors.map(item => item.source.
   for (const descriptor of [versions[0], versions.at(-1)]) singletonKeys.add(descriptor.control.key);
 }
 const testedKeys = new Set(), testedFamilies = new Set(), testedScenarios = new Set();
+const testedSchemaFamilies = new Set(), testedDottedFamilies = new Set();
 let checkedRebaseContracts = false;
 async function checkRebaseContracts(tab, reader) {
+  const toolSchemas = tab.columns.find(column => column.sub === 'tool_body_whitespace').schemas;
+  assert.equal(toolSchemas.length, 1);
+  assert.deepEqual(toolSchemas[0].tools, [{ name: 'get_weather', parameters: { type: 'object', properties: { city: { type: 'string' } } } }]);
+  const visibleFamilies = new Set(tab.rows.map(row => row.family));
+  const expectedSchemas = modelContracts.nativeReviewFamilies.whitespace.filter(family => family !== 'gpt_oss' && visibleFamilies.has(family));
+  assert.deepEqual([...toolSchemas[0].families].sort(), expectedSchemas);
+  assert.equal(toolSchemas[0].cases, undefined, 'schema differences do not fold cases');
+  for (const family of toolSchemas[0].families) testedSchemaFamilies.add(family);
   if (checkedRebaseContracts) return;
   const columns = new Map(tab.columns.map(column => [column.sub, column]));
   const scenarios = Object.entries(catalog.metadata.unified_presentation.scenario_families)
@@ -722,11 +731,6 @@ async function checkRebaseContracts(tab, reader) {
   assert.equal(columns.get('arg_marker_in_string').group_key, 'unified_g7_text');
   assert.equal(columns.get('reason_only').schemas?.length || 0, 0);
   assert.equal(columns.get('tool_only').schemas?.length || 0, 0);
-  const toolSchemas = columns.get('tool_body_whitespace').schemas;
-  assert.equal(toolSchemas.length, 1);
-  assert.deepEqual(toolSchemas[0].tools, [{ name: 'get_weather', parameters: { type: 'object', properties: { city: { type: 'string' } } } }]);
-  assert.deepEqual([...toolSchemas[0].families].sort(), modelContracts.nativeReviewFamilies.whitespace.filter(family => family !== 'gpt_oss'));
-  assert.equal(toolSchemas[0].cases, undefined, 'schema differences do not fold cases');
   assert.ok(columns.get('schema_declared_integer').schemas.length);
 
   for (const family of modelContracts.nativeReviewFamilies.structured) {
@@ -754,18 +758,26 @@ async function checkDottedNameContracts(tab, loadedKeys, reader) {
     dotted_name_multiple_segments: [{ kind: 'tool_call', name: 'server.tools.weather', arguments: { location: 'Beijing' } }],
     dotted_name_shared_prefix: [{ kind: 'tool_call', name: 'server.weather', arguments: { location: 'Beijing' } }, { kind: 'tool_call', name: 'server.time', arguments: { timezone: 'Asia/Shanghai' } }],
   };
-  const families = modelContracts.nativeReviewFamilies.dotted;
+  const visibleFamilies = new Set(tab.rows.map(row => row.family));
+  const families = modelContracts.nativeReviewFamilies.dotted.filter(family => visibleFamilies.has(family));
   const capturesFamily = unifiedDisplayFamilyPredicate(catalog, allUnifiedDescriptors);
   for (const family of families) {
     const row = tab.rows.find(item => item.family === family);
     assert.ok(row, `${family}: dotted-name family is rendered`);
+    testedDottedFamilies.add(family);
     const { value: document } = await reader.unifiedInputs(family);
     const authored = new Map(Object.entries(document.cases).filter(([, input]) => input.lifecycle === 'active').map(([id, input]) => [input.scenario, { id, input }]));
     for (const [scenario, expected] of Object.entries(cases)) {
       const cell = leafCells(row).get(scenario);
       const golden = cell.tooltip.candidates.find(item => item.key === 'golden');
       assert.deepEqual(canonicalUnifiedEvents(golden.block.events), canonicalUnifiedEvents(expected), `${family}/${scenario}: authored dotted tool names and argument values`);
-      const candidate = warnGoldenDifference(cell, defaultKey, `${family}/${scenario}`);
+      const candidate = cell.tooltip.candidates.find(item => item.key === defaultKey);
+      if (capturesFamily(defaultDescriptor.source, family)) {
+        warnGoldenDifference(cell, defaultKey, `${family}/${scenario}`);
+      } else {
+        assert.equal(candidate.block.unavailable, `No parser for ${family}`);
+        assert.equal(Object.hasOwn(candidate.block, 'events'), false);
+      }
       assert.equal(cell.cmp[defaultKey].na, candidate.block.unavailable ? 1 : 0);
       for (const other of cell.tooltip.candidates.filter(item => loadedKeys.has(item.key) && /^(dynamo_v1(?:_jail)?@|vllm_python_batch@0\.26\.0$)/.test(item.key))) {
         const descriptor = allUnifiedDescriptors.find(item => item.control.key === other.key);
@@ -860,6 +872,9 @@ async function checkUnifiedBatch(batch) {
 for (let offset = 0; offset < unifiedDescriptors.length; offset += 16) {
   await checkUnifiedBatch(unifiedDescriptors.slice(offset, offset + 16));
 }
+const selectedFamilies = selectedUnifiedFamilies(catalog, unifiedDescriptors);
+assert.deepEqual([...testedSchemaFamilies].sort(), modelContracts.nativeReviewFamilies.whitespace.filter(family => family !== 'gpt_oss' && selectedFamilies.has(family)));
+assert.deepEqual([...testedDottedFamilies].sort(), modelContracts.nativeReviewFamilies.dotted.filter(family => selectedFamilies.has(family)));
 assert.deepEqual([...testedKeys].sort(), unifiedDescriptors.map(item => item.control.key).sort());
 assert.deepEqual([...testedFamilies].sort(), [...selectedUnifiedFamilies(catalog, unifiedDescriptors)].sort());
 assert.deepEqual([...testedScenarios].sort(), catalog.metadata.unified_presentation.authored_scenarios.filter(scenario => catalog.metadata.unified_presentation.scenario_families[scenario]?.some(family => testedFamilies.has(family))).sort());

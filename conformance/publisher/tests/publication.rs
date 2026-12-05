@@ -477,6 +477,145 @@ fn capture_json(root: &Path, version: &str) -> Result<Value> {
     compressed_json(root, resource["path"].as_str().unwrap())
 }
 
+/// Parser requests cannot vary capture storage format or catalog resource order.
+#[test]
+fn mixed_sparse_prefix_and_complete_tail_ignore_resource_order() -> Result<()> {
+    let sandbox = Sandbox::new()?;
+    let root = sandbox.0.join("source");
+    fixture(&root)?;
+    let authored = b"input_document: {family: sample}\ngolden_document: {family: sample}\ncases:\n  id:\n    lifecycle: active\n    scenario: sample\n    description: sample\n    policy: []\n    display_id: UNIFIED.1\n    historical_ids: []\n    request: {input: sample, init: {}, finish_reason: stop, tools: [], chunks: []}\n    golden: {assembled: []}\n";
+    let input_path = format!("{}/families/sample/inputs_and_golden.yaml", source::STORE);
+    put(&root, &input_path, authored)?;
+    let mut captures = Vec::new();
+    for (version, owner) in [
+        ("0.9.0", "base"),
+        ("0.9.1", "delta"),
+        ("0.10.0", "complete"),
+        ("0.10.1", "second-complete"),
+    ] {
+        let member = format!("{}/families/sample/dynamo_v2-{version}.yaml", source::STORE);
+        let provenance = format!(
+            "provenance: {{status: legacy, captured_with: {{dynamo_v2: '{version}'}}}}\ndocument: {{}}\n"
+        );
+        let body = match version {
+            "0.9.0" => format!(
+                "{provenance}changes: {{id: {{case_key: UNIFIED.1, stimulus: {{ref: current}}, observation: {{value: {{assembled: []}}}}}}}}\nmetadata_changes: {{id: {{owner: {owner}}}}}\ndocument_overrides: {{}}\n"
+            ),
+            "0.9.1" => format!(
+                "parent: dynamo_v2-0.9.0\n{provenance}changes: {{id: {{observation: {{value: {{assembled: []}}}}}}}}\nmetadata_changes: {{id: {{owner: {owner}}}}}\ndocument_overrides: {{}}\n"
+            ),
+            _ => format!(
+                "schema_version: 2\n{provenance}records:\n  id:\n    member: {member}\n    value:\n      case_key: UNIFIED.1\n      stimulus: {{ref: current}}\n      observation: {{value: {{assembled: []}}}}\n      document: {{captured_with: {{dynamo_v2: '{version}'}}, record_metadata: {{owner: {owner}}}}}\n"
+            ),
+        };
+        put(&root, &member, body.as_bytes())?;
+        captures.push(json!({"path":member,"size":body.len(),"sha256":codec::sha256(body.as_bytes()),"kind":"history","family":"sample","implementation":"dynamo_v2","version":version}));
+    }
+    let before = source::inventory(&root.join(source::STORE))?;
+    let mut catalog: Value =
+        serde_json::from_slice(&fs::read(root.join("conformance/viewer-catalog.json"))?)?;
+    catalog["sources"]["candidates"] =
+        json!(["0.9.0", "0.9.1", "0.10.0", "0.10.1"].map(
+            |version| json!({"implementation":"dynamo_v2","mode":"unified","version":version})
+        ));
+    catalog["metadata"]["unified_capture_policy"] = json!({"dynamo_v2":{"mode":"stream"}});
+    let mut outputs = Vec::new();
+    for (iteration, order) in [
+        [0, 1, 2, 3],
+        [0, 1, 3, 2],
+        [0, 2, 1, 3],
+        [0, 2, 3, 1],
+        [0, 3, 1, 2],
+        [0, 3, 2, 1],
+        [1, 0, 2, 3],
+        [1, 0, 3, 2],
+        [1, 2, 0, 3],
+        [1, 2, 3, 0],
+        [1, 3, 0, 2],
+        [1, 3, 2, 0],
+        [2, 0, 1, 3],
+        [2, 0, 3, 1],
+        [2, 1, 0, 3],
+        [2, 1, 3, 0],
+        [2, 3, 0, 1],
+        [2, 3, 1, 0],
+        [3, 0, 1, 2],
+        [3, 0, 2, 1],
+        [3, 1, 0, 2],
+        [3, 1, 2, 0],
+        [3, 2, 0, 1],
+        [3, 2, 1, 0],
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut resources = vec![
+            json!({"path":input_path,"size":authored.len(),"sha256":codec::sha256(authored),"kind":"inputs-and-golden","family":"sample","implementation":null,"version":null}),
+        ];
+        resources.extend(order.map(|index| captures[index].clone()));
+        catalog["sources"]["unified"] = json!(resources);
+        catalog.as_object_mut().unwrap().remove("revision");
+        catalog["revision"] = json!(codec::sha256(&serde_json::to_vec(&sorted(&catalog))?));
+        put(
+            &root,
+            "conformance/viewer-catalog.json",
+            &json_bytes(&catalog)?,
+        )?;
+        put(
+            &root,
+            "conformance/viewer-unified-catalog.json",
+            &json_bytes(&pipeline::projection(&catalog)?)?,
+        )?;
+        let cache = sandbox.0.join(format!("cache-{iteration}"));
+        for workers in ["1", "4"] {
+            let output = run(
+                &root,
+                &root,
+                &[
+                    "--data-only",
+                    "--workers",
+                    workers,
+                    "--cache-dir",
+                    cache.to_str().unwrap(),
+                ],
+            )?;
+            assert!(
+                output.status.success(),
+                "{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            let mut snapshots = Vec::new();
+            for (version, owner) in [
+                ("0.9.0", "base"),
+                ("0.9.1", "delta"),
+                ("0.10.0", "complete"),
+                ("0.10.1", "second-complete"),
+            ] {
+                let capture = capture_json(&root, version)?;
+                let records = conformance_publisher::yaml::Node::from_typed(&capture["value"])?;
+                assert_eq!(
+                    records
+                        .field("sample")?
+                        .field("id")?
+                        .field("value")?
+                        .field("document")?
+                        .field("record_metadata")?
+                        .field("owner")?
+                        .string()?,
+                    owner,
+                );
+                snapshots.push(records.canonical_typed()?);
+            }
+            outputs.push(snapshots);
+        }
+    }
+    for snapshots in &outputs[1..] {
+        assert_eq!(snapshots, &outputs[0]);
+    }
+    assert_eq!(source::inventory(&root.join(source::STORE))?, before);
+    Ok(())
+}
+
 #[test]
 fn complete_snapshots_scope_metadata_without_mutating_or_expanding_sources() -> Result<()> {
     let sandbox = Sandbox::new()?;

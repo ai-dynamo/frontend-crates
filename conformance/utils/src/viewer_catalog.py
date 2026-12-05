@@ -421,7 +421,6 @@ def _index_unified_families(store: unified_history.Store, candidates: list[dict]
     native_presence = {}
     for identity, history in sorted(store.histories.items()):
         states = {}
-        captured = set()
         parser_paths = {}
         native_checkpoints = []
         checkpoints = []
@@ -434,15 +433,10 @@ def _index_unified_families(store: unified_history.Store, candidates: list[dict]
             for case_id, change in capture["changes"].items():
                 if change == {"absent": True}:
                     states.pop(case_id, None)
-                    captured.discard(case_id)
                     parser_paths.pop(case_id, None)
                 elif "observation" in change:
                     observation = change["observation"]
                     states[case_id] = observation.get("unavailable", {}).get("code")
-                    if "value" in observation or "error" in observation:
-                        captured.add(case_id)
-                    else:
-                        captured.discard(case_id)
                     path = parser_paths.setdefault(case_id, {})
                     path["observation"] = observation.get("value", {}).get("parser_path")
                     path["document"] = capture.get("document", {}).get("parser_path")
@@ -476,8 +470,9 @@ def _index_unified_families(store: unified_history.Store, candidates: list[dict]
             checkpoints.append((unified_history._capture_release_sort_key(capture["runtime_version"]),
                                 not selected_states or any(code is None for code in selected_states.values())
                                 or not any(code in unsupported for code in selected_states.values())))
-            result_checkpoints.append((unified_history._capture_release_sort_key(capture["runtime_version"]),
-                                       bool(captured)))
+        result_checkpoints = [(sort_key, has_results)
+                              for _version, sort_key, has_results
+                              in unified_history.captured_result_checkpoints(history)]
         presence[identity] = checkpoints
         captured_results[identity] = result_checkpoints
         native_presence[identity] = native_checkpoints
@@ -743,6 +738,48 @@ def _index_snapshot_families(candidates: list[dict], metadata: dict, *,
             candidate["native_unified_families"] = native_families
 
 
+def _retain_measured_v2_data(
+    unified: list[dict], datasets: list[dict], candidates: dict,
+) -> tuple[list[dict], list[dict]]:
+    """Keep v2 sources, history checkpoints, and evidence only for measured releases."""
+    measured = {candidate["version"]: candidate.get("has_captured_results", False)
+                for candidate in candidates.values() if candidate["implementation"] == "dynamo_v2"}
+    retained_unified = [source for source in unified if source.get("implementation") != "dynamo_v2"
+                        or measured.get(source.get("version"), False)]
+    retained_datasets = []
+    for dataset in datasets:
+        resources = dataset.get("resources", [])
+        excluded_executions = set()
+        retained_executions = set()
+        excluded_receipts = set()
+        retained_receipts = set()
+        retained_resources = []
+        for resource in resources:
+            is_unmeasured_v2 = resource.get("implementation") == "dynamo_v2" and not measured.get(resource.get("version"), False)
+            executions = {resource["execution"]} if resource.get("execution") else set()
+            receipts = set(resource.get("receipts", []))
+            if is_unmeasured_v2:
+                excluded_executions.update(executions)
+                excluded_receipts.update(receipts)
+                continue
+            retained_resources.append(resource)
+            retained_executions.update(executions)
+            retained_receipts.update(receipts)
+        excluded_executions.difference_update(retained_executions)
+        excluded_receipts.difference_update(retained_receipts)
+        retained_resources = [resource for resource in retained_resources
+                              if resource.get("kind") != "execution"
+                              or not any(resource["path"].endswith("/" + reference) for reference in excluded_executions)]
+        retained_resources = [resource for resource in retained_resources
+                              if resource.get("kind") != "receipt"
+                              or not any(resource["path"].endswith("/" + reference) for reference in excluded_receipts)]
+        checkpoints = [checkpoint for checkpoint in dataset.get("checkpoints", [])
+                       if checkpoint.get("implementation") != "dynamo_v2"
+                       or measured.get(checkpoint.get("version"), False)]
+        retained_datasets.append({**dataset, "resources": retained_resources, "checkpoints": checkpoints})
+    return retained_unified, retained_datasets
+
+
 def build_catalog(
     root: Path = ROOT,
     *,
@@ -888,6 +925,11 @@ def build_catalog(
             )
         else:
             _index_unified_families(store, list(unique_candidates.values()))
+        unique_candidates = {
+            identity: candidate for identity, candidate in unique_candidates.items()
+            if candidate["implementation"] != "dynamo_v2" or candidate.get("has_captured_results", False)
+        }
+        unified, datasets = _retain_measured_v2_data(unified, datasets, unique_candidates)
     catalog = {
         "schema": 1,
         "snapshot": manifest.get("snapshot"),

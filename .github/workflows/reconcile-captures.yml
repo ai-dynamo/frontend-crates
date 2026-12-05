@@ -85,7 +85,9 @@ jobs:
         run: rustup toolchain install
 
       - name: Install capture dependencies
-        run: python3 -m pip install -r conformance/utils/publication-requirements.in packaging
+        run: |
+          python3 -m pip install -r conformance/utils/publication-requirements.in packaging
+          python3 -m pip install --no-deps -r conformance/utils/structural-tag-requirements.in
 
       - name: Reconcile published releases
         env:

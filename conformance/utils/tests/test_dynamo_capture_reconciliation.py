@@ -8,6 +8,7 @@ import io
 import json
 from pathlib import Path
 import shutil
+import subprocess
 import sys
 import tarfile
 import tempfile
@@ -216,31 +217,58 @@ def test_inventory_conflict_cannot_publish_any_capture_change(tmp_path):
     assert inventory.read_bytes() == b"changed inventory"
 
 
-@pytest.mark.parametrize("failure", [None, "source_build_blocker", "missing_evidence"])
-def test_reconciliation_imports_only_complete_runs_and_skips_the_identical_rerun(v2_capture, tmp_path, monkeypatch, failure):
+@pytest.mark.parametrize("failure", [None, "source_build_blocker", "missing_evidence", "build_error", "capture_crash"])
+@pytest.mark.parametrize("unavailable_latest", [False, True])
+@pytest.mark.parametrize("detached_current", [False, True])
+@pytest.mark.parametrize("native_family", [False, True])
+def test_reconciliation_retains_latest_plan_and_imports_only_complete_runs(v2_capture, tmp_path, monkeypatch,
+                                                                          failure, unavailable_latest, detached_current, native_family):
+    """Release-plan persistence across jobs cannot be expressed by parser-case fixtures."""
     source, _job, _capture, payload = v2_capture
     root = tmp_path / "checkout"
     store = root / capture_sources.STORE
     shutil.copytree(source, store)
     _write_capture(store, "11.0.13", {"text_only": _change("eligible")}, implementation="dynamo_v1")
     _write_capture(store, "11.0.14", {"text_only": _change("yanked")}, implementation="dynamo_v1")
+    older_path = _write_capture(store, "0.7.23", {"text_only": _change("older")},
+                                metadata_changes={"text_only": {}})
+    (store / "families/gemma4/dynamo_v2-0.7.24.yaml").unlink()
+    import_peer_unified.import_capture(store, _job, _capture, payload["provenance"], implementation="dynamo_v2")
+    unified_history.refresh_current_snapshots(root, unified_history.load_store(store),
+        implementations=("dynamo_v2",))
+    previous_path = store / "families/gemma4/dynamo_v2-0.7.24.yaml"
+    previous_capture = previous_path.read_bytes()
+    previous_current = unified_history.load_yaml(store / "families/gemma4/dynamo_v2.yaml")
+    previous_payload = (store / "families/gemma4/dynamo_v2.yaml").read_bytes().split(b"\n", 1)[1]
+    if detached_current:
+        previous_path.unlink()
+    older_document = unified_history.load_yaml(older_path)
+    older_document["metadata_changes"] = {"text_only": {}}
+    older_path.write_text(unified_history.dump_yaml(older_document))
+    older_bytes = older_path.read_bytes()
     retained_v1 = {path.name: path.read_bytes() for path in (store / "families/gemma4").glob("dynamo_v1-*.yaml")}
     inventory = root / "conformance/dynamo-capture-inventory.yaml"
-    target = {"implementation": "dynamo_v2", "version": "0.7.24", "source_kind": "crate", "checksum": "c" * 64, "git_commit": "e" * 40}
-    inventory.write_text(yaml.safe_dump({"targets": [target]}))
+    stale_target = {"implementation": "dynamo_v2", "version": "0.7.24", "source_kind": "crate",
+                    "checksum": "b" * 64, "git_commit": "f" * 40}
+    target = {"implementation": "dynamo_v2", "version": "0.7.25", "source_kind": "crate", "checksum": "c" * 64, "git_commit": "e" * 40}
+    inventory.write_text(yaml.safe_dump({"targets": [stale_target, target]}))
     original_inventory = inventory.read_bytes()
     original_store = unified_history.store_inventory(store)
+    if not native_family:
+        monkeypatch.setattr(reconcile.gen_unified_golden, "UNIFIED_FAMILIES", set())
     calls = []
 
     @contextmanager
     def history_view(checkout, history):
         with tempfile.TemporaryDirectory(dir=tmp_path) as directory:
             staged = Path(directory)
-            shutil.copytree(checkout / capture_sources.STORE, staged / capture_sources.STORE)
+            shutil.copytree(checkout / capture_sources.STORE, staged / capture_sources.STORE,
+                            ignore=shutil.ignore_patterns("dynamo_v2.yaml"))
             yield staged
 
     def capture_inventory(inventory, work, workers, *, store_root):
         calls.append(work)
+        assert len(calls) == 1, [item["version"] for item in yaml.safe_load(inventory.read_bytes())["targets"]]
         jobs = capture_dynamo_versions.frozen_family_jobs(store_root)
         for (mode, family), data in jobs.items():
             path = work / "jobs" / mode / (family + ".json")
@@ -249,20 +277,38 @@ def test_reconciliation_imports_only_complete_runs_and_skips_the_identical_rerun
         capture_dynamo_versions.freeze_adapters(work)
         adapters = json.loads((work / "adapter-manifest.json").read_text())["implementations"]
         document = copy.deepcopy(payload)
+        document["version"] = target["version"]
         document["provenance"].update(crate_checksum=target["checksum"], cargo_lock_sha256="d" * 64,
+                                      version=target["version"],
                                       git_commit=target["git_commit"], adapter_sha256=adapters["dynamo_v2"],
                                       job_sha256=hashlib.sha256(jobs["stream", "gemma4"]).hexdigest())
+        if unavailable_latest:
+            result_key = "UNIFIED.text_only.gemma4"
+            request = document["results"][result_key]["capture_input"]
+            document["results"][result_key] = unavailable_result(
+                "unsupported_family", "unsupported", capture=request, observation=True)
+            document["provenance"]["results_sha256"] = hashlib.sha256(
+                json.dumps(document["results"], sort_keys=True, ensure_ascii=False).encode()).hexdigest()
         document["provenance"]["source_sha256"] = hashlib.sha256(json.dumps({"target": target, "lock_sha256": "d" * 64}, sort_keys=True).encode()).hexdigest()
-        capture = work / "captures/dynamo_v2-0.7.24/gemma4.json"
+        capture = work / "captures" / f"dynamo_v2-{target['version']}" / "gemma4.json"
         capture.parent.mkdir(parents=True)
         capture.write_text(json.dumps(document))
         return {"targets": [target]}
 
     monkeypatch.setattr(capture_sources, "history_view", history_view)
-    monkeypatch.setattr(capture_dynamo_versions, "run_inventory", capture_inventory)
-    monkeypatch.setattr(capture_dynamo_versions, "coverage_inventory", lambda *args: {
-        "combinations": [{"implementation": "dynamo_v2", "version": "0.7.24", "family": "gemma4", "status": failure or "executed"}],
-    })
+    if failure in {"build_error", "capture_crash"}:
+        def failed_capture(target, jobs, output, producer, target_dir):
+            calls.append(output)
+            if failure == "build_error":
+                raise subprocess.CalledProcessError(1, ["cargo", "build"])
+            raise RuntimeError("capture process crashed")
+
+        monkeypatch.setattr(capture_dynamo_versions.capture_dynamo_unified, "capture", failed_capture)
+    else:
+        monkeypatch.setattr(capture_dynamo_versions, "run_inventory", capture_inventory)
+        monkeypatch.setattr(capture_dynamo_versions, "coverage_inventory", lambda *args: {
+            "combinations": [{"implementation": "dynamo_v2", "version": target["version"], "family": "gemma4", "status": failure or "executed"}],
+        })
     if failure:
         with pytest.raises(RuntimeError, match="no evidence published"):
             reconcile.reconcile(root, tmp_path / "run-1", discover=False)
@@ -270,11 +316,55 @@ def test_reconciliation_imports_only_complete_runs_and_skips_the_identical_rerun
         assert inventory.read_bytes() == original_inventory
     else:
         assert reconcile.reconcile(root, tmp_path / "run-1", discover=False, versions=[target["version"]]) == {"targets": 1, "pending": 1, "qualified": 0}
+        assert yaml.safe_load(inventory.read_bytes())["targets"] == [stale_target, target]
+        assert older_path.read_bytes() == older_bytes
+        current = unified_history.load_yaml(store / "families/gemma4/dynamo_v2.yaml")
+        assert current["capture_selection"]["version"] == (stale_target["version"] if unavailable_latest or not native_family else target["version"])
+        if detached_current:
+            assert previous_path.read_bytes() == previous_payload
+            with history_view(root, root) as staged:
+                preserved = unified_history.load_store(staged / capture_sources.STORE).histories["gemma4", "dynamo_v2"]
+                assert unified_history._current_snapshot_digest(preserved.complete_snapshot("dynamo_v2-0.7.24")) == unified_history._current_snapshot_digest(previous_current)
+        else:
+            assert previous_path.read_bytes() == previous_capture
         assert retained_v1 == {path.name: path.read_bytes() for path in (store / "families/gemma4").glob("dynamo_v1-*.yaml")}
         after = unified_history.store_inventory(store)
-        assert reconcile.reconcile(root, tmp_path / "run-2", discover=False) == {"targets": 1, "pending": 0, "qualified": 1}
+        after_inventory = inventory.read_bytes()
+        assert reconcile.reconcile(root, tmp_path / "run-2", discover=False) == {
+            "targets": 1, "pending": 0, "qualified": 1}
         assert unified_history.store_inventory(store) == after
+        assert inventory.read_bytes() == after_inventory
     assert len(calls) == 1
+
+
+def test_staged_current_refresh_retains_the_live_monotonic_guard(v2_capture, tmp_path):
+    """Parser cases cannot represent publishing from a separate staged checkout."""
+    source, job, capture, payload = v2_capture
+    (source / "families/gemma4/dynamo_v2-0.7.24.yaml").unlink()
+    import_peer_unified.import_capture(source, job, capture, payload["provenance"], implementation="dynamo_v2")
+    older = copy.deepcopy(payload)
+    older["version"] = older["provenance"]["version"] = "0.7.23"
+    older_capture = tmp_path / "older.json"
+    older_capture.write_text(json.dumps(older))
+    import_peer_unified.import_capture(source, job, older_capture, older["provenance"], implementation="dynamo_v2")
+    live = tmp_path / "live"
+    staged = tmp_path / "staged"
+    for checkout in (live, staged):
+        shutil.copytree(source, checkout / capture_sources.STORE)
+    live_store = unified_history.load_store(live / capture_sources.STORE)
+    unified_history.refresh_current_snapshots(live, live_store, implementations=("dynamo_v2",), versions={"0.7.24"})
+    current = Path(capture_sources.STORE) / "families/gemma4/dynamo_v2.yaml"
+    previous = (live / current).read_bytes()
+    staged_store = unified_history.load_store(staged / capture_sources.STORE)
+    assert unified_history.refresh_current_snapshots(staged, staged_store,
+        implementations=("dynamo_v2",), versions={"0.7.23"}, previous_checkout=live) == []
+    assert not (staged / current).exists()
+    before = {path: path.read_bytes() for path in (staged / capture_sources.STORE).glob("families/*/dynamo_v2-*.yaml")}
+    unified_history.refresh_current_snapshots(staged, staged_store,
+        implementations=("dynamo_v2",), versions={"0.7.24"}, previous_checkout=live)
+    assert unified_history.load_yaml(staged / current)["capture_selection"]["version"] == "0.7.24"
+    assert all(path.read_bytes() == data for path, data in before.items())
+    assert (live / current).read_bytes() == previous
 
 
 def test_capture_workflow_is_separate_from_release_and_reuses_signed_reviewed_prs():
@@ -513,3 +603,45 @@ def test_archived_proof_qualification_requires_original_receipt_and_retained_req
             reconcile.qualified_capture(history, target, "dynamo_v2", job.read_bytes(), receipt["adapter_sha256"])
     else:
         assert reconcile.qualified_capture(history, target, "dynamo_v2", job.read_bytes(), receipt["adapter_sha256"])
+
+
+@pytest.mark.parametrize("hazard", ["missing_header", "retained_newer"])
+def test_current_preservation_rejects_unbound_header_or_retained_rewrite(v2_capture, tmp_path, monkeypatch, hazard):
+    """Parser requests cannot express source headers or retained file encoding."""
+    source, job, capture, payload = v2_capture
+    root = tmp_path / "checkout"
+    store = root / capture_sources.STORE
+    shutil.copytree(source, store)
+    (store / "families/gemma4/dynamo_v2-0.7.24.yaml").unlink()
+    import_peer_unified.import_capture(store, job, capture, payload["provenance"], implementation="dynamo_v2")
+    unified_history.refresh_current_snapshots(root, unified_history.load_store(store), implementations=("dynamo_v2",))
+    current = store / "families/gemma4/dynamo_v2.yaml"
+    if hazard == "missing_header":
+        current.write_bytes(current.read_bytes().split(b"\n", 1)[1])
+        error = "invalid current snapshot identity"
+    else:
+        (current.parent / "dynamo_v2-0.7.24.yaml").unlink()
+        _write_capture(store, "0.7.25", {"text_only": _change("retained newer")})
+        error = "rewrite retained capture"
+    inventory = root / "conformance/dynamo-capture-inventory.yaml"
+    inventory.write_text(yaml.safe_dump({"targets": [{"implementation": "dynamo_v2", "version": "0.7.26",
+        "source_kind": "crate", "checksum": "c" * 64, "git_commit": "e" * 40}]}))
+    before = {path: path.read_bytes() for path in store.rglob("*.yaml")}
+    before_inventory = inventory.read_bytes()
+
+    @contextmanager
+    def history_view(checkout, history):
+        with tempfile.TemporaryDirectory(dir=tmp_path) as directory:
+            staged = Path(directory)
+            shutil.copytree(store, staged / capture_sources.STORE, ignore=shutil.ignore_patterns("dynamo_v2.yaml"))
+            yield staged
+
+    def unexpected_capture(*args, **kwargs):
+        raise AssertionError("capture ran before preservation admission")
+
+    monkeypatch.setattr(capture_sources, "history_view", history_view)
+    monkeypatch.setattr(capture_dynamo_versions, "run_inventory", unexpected_capture)
+    with pytest.raises(ValueError, match=error):
+        reconcile.reconcile(root, tmp_path / "reconcile", discover=False)
+    assert {path: path.read_bytes() for path in store.rglob("*.yaml")} == before
+    assert inventory.read_bytes() == before_inventory

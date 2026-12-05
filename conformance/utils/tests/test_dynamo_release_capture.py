@@ -21,7 +21,7 @@ import capture_sources
 from capture_dynamo_versions import coverage_inventory, freeze_adapters, validate_adapter_binding, validate_frozen_adapters, validate_source_identity
 import gen_unified_golden as golden
 import unified_history
-from v1_capture_retention import selected_targets
+from v1_capture_retention import retained_v2_targets, selected_targets
 import generation_workers
 from viewer_catalog import _index_unified_families
 from capture_stimulus import execution_outcome, select_peer_observation
@@ -32,6 +32,21 @@ from import_peer_unified import digest, import_capture, import_captures, import_
 from conformance.utils.tests.test_unified_history import _change, _request, _write_capture, _write_family
 
 ROOT = Path(__file__).resolve().parents[3]
+
+
+@pytest.mark.parametrize("declaration,has_method", [
+    (None, False),
+    ("src/unified.rs", False), ("src/unified.rs", True),
+    ("src/unified/mod.rs", False), ("src/unified/mod.rs", True),
+    ("src/unified/parser.rs", False), ("src/unified/parser.rs", True),
+])
+def test_native_request_init_detection_follows_public_trait_layout(tmp_path, declaration, has_method):
+    """Parser requests cannot vary the published crate's module layout."""
+    if declaration is not None:
+        path = tmp_path / declaration
+        path.parent.mkdir(parents=True)
+        path.write_text("pub trait UnifiedParser { fn initialize_request(&mut self); }" if has_method else "pub trait UnifiedParser {}")
+    assert capture_dynamo_unified.native_request_init_supported(tmp_path) is has_method
 
 
 @pytest.mark.parametrize("source_kind,expected", [("absent", False), ("unsupported", True), ("supported", False)])
@@ -124,15 +139,20 @@ def test_profiled_coverage_binds_compiler_flags_to_the_verified_source(tmp_path,
         validate_source_identity(tmp_path, receipt, frozen, "dynamo_v1", "gemma4")
 
 
-def test_frozen_inventory_has_all_release_artifacts_and_separate_retained_anchors():
+def test_frozen_inventory_retains_latest_and_measured_release_artifacts_and_anchors():
     inventory = yaml.safe_load((ROOT / "conformance/dynamo-capture-inventory.yaml").read_text())
     targets = inventory["targets"]
     published = [target for target in targets if target["implementation"] == "dynamo_v2" and target["source_kind"] == "crate"]
     baseline = yaml.safe_load((ROOT / "conformance/all-capture-inventory.yaml").read_text())["targets"]
-    retained = {(target["version"], target["checksum"]) for target in baseline
-                if target["implementation"] == "dynamo_v2" and target["source_kind"] == "crate"}
-    assert len(retained) == 67
-    assert retained <= {(target["version"], target["checksum"]) for target in published}
+    candidates = {(target["version"], target["checksum"]): target for target in baseline
+                  if target["implementation"] == "dynamo_v2" and target["source_kind"] == "crate"}
+    candidates.update({(target["version"], target["checksum"]): target for target in published})
+    with capture_sources.history_view(ROOT, ROOT) as staged_root:
+        store = unified_history._load_store_unlocked(staged_root / capture_sources.STORE)
+    expected = retained_v2_targets(list(candidates.values()), store)
+    assert {(target["version"], target["checksum"]) for target in published} == {
+        (target["version"], target["checksum"]) for target in expected
+    }
     assert len({target["version"] for target in published}) == len(published)
     assert all(len(target["checksum"]) == 64 for target in published)
     anchors = {target["version"]: target for target in targets if target["source_kind"] == "git"}

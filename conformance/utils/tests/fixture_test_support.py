@@ -23,7 +23,6 @@ import tempfile
 from functools import lru_cache
 import migrate_capture_sources
 from verify_publication_transport import Decoder, read_index, runtime_catalog
-import tarfile
 from capture_versions import capture_release_sort_key
 from verify_publication_transport import runtime_catalog
 from collections import defaultdict
@@ -244,6 +243,17 @@ def capture_releases(site, family=None):
             for implementation, releases in versions.items()}
 
 
+def latest_capture_version(catalog, implementation, *, current=None):
+    current = catalog.get("capture_generation", {}).get("current", []) if current is None else current
+    versions = [row["version"] for row in current if row["implementation"] == implementation]
+    if not versions:
+        versions = [row["version"] for row in catalog["sources"]["candidates"]
+                    if row["implementation"] == implementation]
+    if not versions:
+        raise ValueError(f"no current or historical capture version for {implementation}")
+    return max(versions, key=unified_history._capture_release_sort_key)
+
+
 def history_request_contract(site, identities):
     """Return transport paths allowed for selected captures' non-embedded families."""
     site = Path(site)
@@ -258,8 +268,9 @@ def history_request_contract(site, identities):
     embedded_families = {resource["family"] for resource in embedded["sources"]["unified"]
                          if resource["kind"] == "inputs-and-golden"}
     candidates = catalog["sources"]["candidates"]
-    latest_dynamo = max((item for item in candidates if item["implementation"] == "dynamo_v2"),
-                        key=lambda item: unified_history._capture_release_sort_key(item["version"]))
+    latest_dynamo_version = latest_capture_version(catalog, "dynamo_v2", current=current)
+    latest_dynamo = next(item for item in candidates
+                         if item["implementation"] == "dynamo_v2" and item["version"] == latest_dynamo_version)
     resources = catalog["sources"]["unified"]
     required_families = set()
     selected_resources = {}
@@ -353,9 +364,7 @@ def identity_for_key(catalog, key):
     if key != "dynamo":
         raise ValueError(f"unversioned selection key is not the Unified reference: {key}")
     implementation = catalog["metadata"]["selection_policy"]["unified"]["reference"]
-    latest = max((item["version"] for item in catalog["sources"]["candidates"]
-                  if item["implementation"] == implementation),
-                 key=unified_history._capture_release_sort_key)
+    latest = latest_capture_version(catalog, implementation)
     return f"{implementation}@{latest}"
 
 
@@ -382,18 +391,13 @@ def historical_source_bytes(root: Path, path: str) -> bytes:
                 return capture_sources.read(root, candidate)
     # The session fixture verifies all evidence once; each Raw check still hashes
     # the selected bytes, without decompressing unrelated historical snapshots.
-    inventory = capture_sources.verify(root)
-    member_path = (path.removeprefix(capture_sources.STORE + "/")
-                   if path.startswith(capture_sources.STORE + "/") else path.removeprefix("conformance/"))
-    matches = [(archive, member) for archive in inventory["files"]
-               for member in archive.get("members", []) if member["path"] in {path, member_path}]
+    capture_sources.verify(root)
+    member_path = path.split(capture_sources.STORE + "/", 1)[-1]
+    inventory = unified_archives.inventory(root / capture_sources.STORE)
+    matches = [member for member in inventory if member["path"] in {path, member_path}]
     if len(matches) != 1:
         raise ValueError(f"original resource must have one retained owner: {path}")
-    archive, member = matches[0]
-    with tarfile.open(root / archive["path"]) as stream:
-        data = stream.extractfile(member["path"]).read()
-    assert len(data) == member["size"] and hashlib.sha256(data).hexdigest() == member["sha256"]
-    return data
+    return unified_archives.read_source(root / capture_sources.STORE, matches[0])
 
 
 def run_node_contract(filename: str, *arguments: str) -> str:
