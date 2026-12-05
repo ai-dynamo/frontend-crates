@@ -2,6 +2,45 @@
 // SPDX-License-Identifier: Apache-2.0
 import { test } from 'node:test';
 
+await test('native Latest uses each family current capture and preserves historical choices', async () => {
+  const { default: assert } = await import('node:assert/strict');
+  const { readFile } = await import('node:fs/promises');
+  const { tabCandidates, familyCaptureSource, selectedUnifiedFamilies, canonicalUnifiedEvents } = await import('./model.js');
+  const { parseYaml } = await import('./yaml_data.js');
+  const { expandFamily, expandSnapshot } = await import('./normalization.js');
+  const families = ['gpt_oss', 'ergo'];
+  const captures = await Promise.all(families.map(async family => parseYaml(await readFile(
+    new URL(`../fixtures-unified-v2/families/${family}/dynamo_v2.yaml`, import.meta.url), 'utf8'), { unified: true })));
+  const current = captures.map((capture, index) => ({ ...capture.capture_selection, family: families[index], implementation: 'dynamo_v2' }));
+  const candidates = current.map(row => ({ mode: 'unified', implementation: 'dynamo_v2', version: row.version,
+    capture_families: [row.family], native_unified_families: [row.family] }));
+  const inputs = parseYaml(await readFile(new URL('../fixtures-unified-v2/families/gpt_oss/inputs_and_golden.yaml', import.meta.url), 'utf8'), { unified: true });
+  const expanded = await expandFamily(inputs);
+  const id = 'gpt_oss_native_builtin_recipient_json';
+  assert.ok(expanded.cases[id].request.input.includes('print(1)'));
+  const snapshot = await expandSnapshot(captures[0], inputs);
+  for (const mode of ['latest', 'history']) {
+    const catalog = {
+      capture_generation: { mode, current },
+      metadata: { selection_policy: { unified: { reference: 'dynamo_v2', implementation_order: ['dynamo_v2'], historical_control_aliases: {}, golden_bucket: 'B' } },
+        implementations: [], unified_capture_policy: {} },
+      sources: { candidates, unified: families.map(family => ({ kind: 'inputs-and-golden', family })) },
+    };
+    const choices = tabCandidates(catalog, { mode: 'unified' });
+    const latest = choices.find(item => item.control.key === 'dynamo');
+    const source = familyCaptureSource(latest.source, 'gpt_oss');
+    assert.equal(source.version, captures[0].capture_selection.version);
+    assert.equal(familyCaptureSource(latest.source, 'ergo').version, captures[1].capture_selection.version);
+    assert.deepEqual([...selectedUnifiedFamilies(catalog, [latest])].sort(), [...families].sort());
+    const observed = source.version === captures[0].capture_selection.version
+      ? snapshot.records[id].value.observation.value.assembled : [];
+    assert.deepEqual(canonicalUnifiedEvents(observed), canonicalUnifiedEvents(expanded.cases[id].golden.assembled));
+    if (mode === 'history') for (const candidate of candidates) {
+      assert.ok(choices.some(item => item.control.key === `dynamo@${candidate.version}`));
+    }
+  }
+});
+
 await test('latest and history selectors accept only version numbers', async () => {
   const { default: assert } = await import('node:assert/strict');
   const { tabCandidates } = await import('./model.js');
@@ -76,6 +115,17 @@ await test('columns cannot omit, duplicate, replace, or combine authored cases',
     t=>{t.columns[0].schemas=[{families:['sample'],tools:[{name:'wrong',parameters:{}}]}];},
     t=>{t.rows=[];},t=>{t.rows[0].cells.one.status='na';},
   ]){const bad=structuredClone(tab);mutate(bad);assert.throws(()=>validateCaseColumns(bad,authored));}
+  const tokenTab=structuredClone(tab),tokenRequest=authored.get('sample').get('one').request;
+  tokenRequest.chunks=[{delta_text:'input',token_ids:[20n],admitted_pieces:['input']}];
+  tokenTab.rows[0].cells.one.tooltip.input.chunks=structuredClone(tokenRequest.chunks);
+  validateCaseColumns(tokenTab,authored);
+  for(const mutate of [
+    c=>{c.token_ids=[21n];},c=>{c.admitted_pieces=[null];},
+    c=>{delete c.token_ids;},c=>{delete c.admitted_pieces;},
+  ]){
+    const bad=structuredClone(tokenTab);mutate(bad.rows[0].cells.one.tooltip.input.chunks[0]);
+    assert.throws(()=>validateCaseColumns(bad,authored),/authored request configuration/);
+  }
 });
 
 await test('numeric contracts', async () => {

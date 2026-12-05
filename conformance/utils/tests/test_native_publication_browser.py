@@ -431,7 +431,16 @@ def test_startup_url_aliases_use_the_packed_loader(published_viewer):
 
 @pytest.fixture
 def previous_dynamo_capture(historical_published_viewer):
-    version = capture_releases(historical_published_viewer)['dynamo_v2'][-2]
+    versions = capture_releases(historical_published_viewer)['dynamo_v2']
+    current = {row['version'] for row in runtime_catalog(historical_published_viewer)['capture_generation']['current']
+               if row['implementation'] == 'dynamo_v2'}
+    # A recent patch can still be current for another family. Retain the
+    # picker's two-recent-plus-newest-per-minor policy when choosing old data.
+    newest_by_minor = {tuple(version.split('.')[:2]): version for version in versions}
+    visible = set(versions[-2:]) | set(newest_by_minor.values())
+    retained = [version for version in versions if version in visible and version not in current]
+    assert retained, 'publication needs a picker-visible noncurrent native capture'
+    version = retained[-1]
     return {'version': version, 'key': f'dynamo@{version}', 'identity': f'dynamo_v2@{version}'}
 
 
@@ -475,6 +484,13 @@ def test_recent_captures_are_embedded_and_older_captures_still_fetch(historical_
         _ready(driver, 'tab-unified')
         assert driver.execute_script("return window.__conformanceController.selection(document.getElementById('tab-unified')).selected") == ['dynamo@0.6.1', 'vllm_python@0.31.0']
         assert any('/viewer-data/' in path for path in requests), 'older capture must fetch JSON transport'
+        historical = ['dynamo_v2@0.6.1', 'vllm_python@0.31.0']
+        assert_viewer_data_matches_history(historical_published_viewer, requests, historical)
+        # Admitting every current native version must not make missing older
+        # history traffic acceptable to the transport oracle.
+        without_history = [path for path in requests if '/viewer-data/' not in path]
+        with pytest.raises(AssertionError, match='missing_history_resources'):
+            assert_viewer_data_matches_history(historical_published_viewer, without_history, historical)
         identity = 'vllm_rust@0.27.1'
         requests.clear()
         driver.get(base + '?' + urlencode({'slots_tab-unified': identity + ',,'}))
@@ -495,7 +511,7 @@ def test_recent_captures_are_embedded_and_older_captures_still_fetch(historical_
         assert capture['captured'] > 0, (
             f"retained {identity} must keep its recorded Nemotron results")
         assert_viewer_data_matches_history(historical_published_viewer, requests, [identity])
-        # The second recent patch is selectable through the actual control too.
+        # A retained noncurrent release is selectable through the actual control too.
         requests.clear()
         driver.get(base)
         _ready(driver, 'tab-unified')

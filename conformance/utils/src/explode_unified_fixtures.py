@@ -22,6 +22,7 @@ Materialized captures retain family, mode, captured_with, and cases fields.
 Run:  python3 conformance/utils/src/explode_unified_fixtures.py
 """
 import argparse
+import copy
 import re
 import shutil
 import sys
@@ -225,7 +226,8 @@ def _split_only_cases(family, document):
             # The request schema stores an empty offered-tool set as [], matching
             # the legacy batch API's required slice without inventing a schema.
             "tools": case["tools"] if "tools" in case else unified_tools(),
-            "chunks": [{"delta_text": text} for text in case.get("input_chunks", [raw_input])],
+            "chunks": [copy.deepcopy(chunk) if isinstance(chunk, dict) else {"delta_text": chunk}
+                       for chunk in case.get("input_chunks", [raw_input])],
         }
         if case.get("finish_step"):
             request["chunks"].append({"delta_text": "‹finish›"})

@@ -67,7 +67,7 @@ def test_latest_html_alone_compares_and_downloads_without_external_data(publishe
             visible_captures.update(available)
             for descriptor in (item for item in descriptors if item['key'] in available):
                 implementation, version = descriptor['identity'].split('@')
-                if implementation in {"dynamo_v1", "dynamo_v1_jail"}:
+                if implementation in {"dynamo_v1", "dynamo_v1_jail", "dynamo_v2"}:
                     assert version == descriptor['release_choice'] == 'Latest'
                     assert descriptor['version'] == versions[implementation][-1]
                 else:

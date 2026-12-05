@@ -16,9 +16,40 @@ sys.path.insert(0, str(SRC))
 import gen_unified_golden as unified
 import unified_taxonomy
 from unified_taxonomy import numbered_id
-from schema_cases import CONFORMANCE_CASES, SCHEMA_GROUPS, XML_COMPATIBILITY_CASES, XML_COMPATIBILITY_FAMILIES, schema_case_label, schema_tools
+from schema_cases import CONFORMANCE_CASES, SCHEMA_GROUPS, XML_COMPATIBILITY_CASES, XML_COMPATIBILITY_FAMILIES, native_call_wire, schema_case_label, schema_tools
 
 pytestmark = []
+
+
+def test_ergo_schema_wire_is_admitted_json_with_separate_control_identity():
+    arguments = {"city": "Paris", "literal": "<ctrl3>"}
+    wire = native_call_wire("ergo", "schema_probe", arguments, {}, unified.r_tool_arguments)
+    assert json.loads(wire) == {"name": "schema_probe", "arguments": arguments}
+    assert unified.r_tool_arguments("ergo", "schema_probe", arguments, 0) == wire
+    # Framing is supplied by the typed chunks, never synthesized from wire text.
+    schema_case = next(case for key, case in unified.build_cases("ergo").items()
+                       if key.startswith("UNIFIED.schema_"))
+    ids = schema_case["input_chunks"][0]["token_ids"]
+    assert ids[0] == 10 and 11 in ids
+
+
+@pytest.mark.parametrize("with_text", [False, True])
+def test_ergo_tool_framing_inside_reasoning_stays_in_its_native_channel(with_text):
+    suffix = "_with_text" if with_text else ""
+    case = unified.build_cases("ergo")[f"UNIFIED.tool_in_reason{suffix}.ergo"]
+    events = case["golden"]
+    if with_text:
+        assert events[0] == {"kind": "text", "text": "before"}
+        assert events[-1] == {"kind": "text", "text": "after"}
+        events = events[1:-1]
+    assert len(events) == 1 and events[0]["kind"] == "reasoning"
+    assert json.loads(events[0]["text"]) == {
+        "name": "get_weather", "arguments": {"city": "Paris"}
+    }
+    # Actual framing IDs occur inside reasoning; a printable marker lookalike
+    # would test literal text instead of the native channel rule.
+    ids = case["input_chunks"][0]["token_ids"]
+    assert ids.index(8) < ids.index(10) < ids.index(11) < ids.index(9)
 
 
 @pytest.mark.parametrize("quotes", ["single", "double"])

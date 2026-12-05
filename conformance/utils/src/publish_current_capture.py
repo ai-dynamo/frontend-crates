@@ -173,8 +173,21 @@ def refresh_unpublished_latest(root: Path, loose: Path, provenance: dict) -> lis
     expected_families = {row["family"] for row in sources.current(root)["captures"]
                          if row["surface"] == "unified" and row["implementation"] == "dynamo_v2"}
     incoming_families = {path.name for path in (loose / directory).iterdir() if path.is_dir()}
-    if incoming_families != expected_families:
+    first_families = incoming_families - expected_families
+    # Existing refreshes still cover every current native family. A first
+    # capture may add authored native families without remeasuring old ones.
+    if not incoming_families or (incoming_families & expected_families and not expected_families <= incoming_families):
         raise ValueError("latest refresh family set differs from the canonical native captures")
+    registry_path = root / "conformance/utils/src/parser_families.yaml"
+    registry_bytes = None
+    if first_families:
+        if any(not (store_root / "families" / family / "inputs_and_golden.yaml").is_file()
+               for family in first_families):
+            raise ValueError("latest refresh family set differs from the canonical native captures")
+        registry_bytes = sources.read(root, "conformance/utils/src/parser_families.yaml")
+        registry = yaml.safe_load(registry_bytes).get("unified", {})
+        if any(registry.get(family, {}).get("native") is not True for family in first_families):
+            raise ValueError("first latest capture requires a declared native family")
     with unified_history._store_read_lock(store_root):
         store = unified_history.load_authored_store(store_root)
         authored_sources = {family.path: family.path.read_bytes() for family in store.families.values()}
@@ -188,9 +201,32 @@ def refresh_unpublished_latest(root: Path, loose: Path, provenance: dict) -> lis
         pairs, results = [], []
         adapter = None
         fingerprints = {path: sources.digest(data) for path, data in authored_sources.items()}
+        if registry_bytes is not None:
+            fingerprints[registry_path] = sources.digest(registry_bytes)
         for (family, implementation), capture in store.histories.items():
             target = root / sources.latest_path("unified", family, implementation)
             require_current_records(capture.resolve(directory), store.families[family], origin, implementation, version)
+            if family in first_families:
+                if target.exists() or target.is_symlink():
+                    raise ValueError("first latest capture target already exists")
+                fingerprints[target] = None
+                document = capture.complete_snapshot(directory)
+                logical = f"{sources.STORE}/families/{family}/{directory}.yaml"
+                if any(record["member"] != logical for record in document["records"].values()):
+                    raise ValueError("first latest capture must contain only its measured source")
+                unified_history._validate_complete_snapshot(target, document, store.families[family], implementation, version)
+                authored_path = store.families[family].path
+                authored_storage = unified_history._parse_yaml_raw(authored_path, authored_sources[authored_path])
+                row = {"source": logical, "surface": "unified", "mode": "unified", "family": family,
+                       "implementation": implementation, "version": version}
+                lineage = [{"path": logical, **unified_history.source_identity(logical.removeprefix(sources.STORE + "/"))}]
+                data = sources.selected_bytes(unified_history.dump_yaml(document).encode(), row, lineage,
+                    authored=store.families[family].document, authored_storage=authored_storage)
+                candidate = temporary / f"{family}.yaml"
+                candidate.write_bytes(data)
+                pairs.append((candidate, target))
+                results.append({"family": family, "implementation": implementation, "version": version, "refreshed_latest": True})
+                continue
             previous = target.read_bytes()
             authored_path = store.families[family].path
             authored_storage = unified_history._parse_yaml_raw(authored_path, authored_sources[authored_path])
@@ -269,7 +305,8 @@ def refresh_unpublished_latest(root: Path, loose: Path, provenance: dict) -> lis
                 locks.enter_context(capture_lock(root, family, implementation, "unified"))
             locks.enter_context(unified_history._store_mutation_lock(store_root))
             for path, expected in fingerprints.items():
-                if sources.digest(path.read_bytes()) != expected:
+                actual = sources.digest(path.read_bytes()) if path.exists() or path.is_symlink() else None
+                if actual != expected:
                     raise ValueError("current capture or authored inputs changed during refresh")
             unified_history.publish_paths_transactionally(pairs, backup_parent=store_root.parent)
         return results

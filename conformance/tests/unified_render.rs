@@ -49,7 +49,7 @@ struct GoldenCase {
     finish_reason: Option<String>,
     input: String,
     #[serde(default)]
-    input_chunks: Option<Vec<String>>,
+    input_chunks: Option<Vec<capture::AuthoredChunk>>,
     #[serde(default)]
     tools: Option<serde_json::Value>,
     golden: Vec<Ev>,
@@ -274,9 +274,14 @@ fn dynamo_events_with_tools(
     tool_schemas: &[dynamo_parsers_v2::Tool],
 ) -> Vec<Ev> {
     if create_unified_parser_for_family(family, tool_schemas).is_ok() {
-        return capture_native_case(family, &chunk_input(input), init, tool_schemas)
-            .expect("native capture")
-            .0;
+        return capture_native_case(
+            family,
+            &capture::replay_chunks(input, None),
+            init,
+            tool_schemas,
+        )
+        .expect("native capture")
+        .0;
     }
 
     let (reasoning_name, tool_family) = parsers_for(family);
@@ -388,20 +393,11 @@ type NativeCapture = (Vec<Ev>, Vec<ChunkRow>, BTreeMap<usize, String>);
 
 fn capture_native_case(
     family: &str,
-    chunks: &[String],
+    chunks: &[capture::InputChunk],
     init: &Init,
     tool_schemas: &[dynamo_parsers_v2::Tool],
 ) -> Result<NativeCapture, capture::CaptureFailure> {
-    let mut parser = create_unified_parser_for_family(family, tool_schemas)
-        .unwrap_or_else(|e| panic!("create native parser {family}: {e}"));
-    init.apply(&mut parser, family);
-    // A failed verifier cannot establish an observation of the parser.
-    init.validate_capture(family, tool_schemas, chunks)
-        .map_err(|error| {
-            capture::CaptureFailure::Unavailable(format!("structural tag: {error:#}"))
-        })?;
-    let rows = capture::native_capture(&mut parser, chunks)?;
-    capture::check_tool_call_ids(parser.as_ref(), &rows)?;
+    let (_parser, rows) = capture::capture_request(family, init, tool_schemas, chunks)?;
     let deltas: Vec<_> = rows.iter().flatten().cloned().collect();
     let (assembled, raw_args) = capture::assembled_native_capture(&deltas);
     let assembled = assembled
@@ -411,10 +407,12 @@ fn capture_native_case(
     let rows = chunks
         .iter()
         .cloned()
-        .chain(std::iter::once("‹finish›".into()))
+        .chain(std::iter::once(capture::InputChunk::from("‹finish›")))
         .zip(rows)
-        .map(|(delta_text, deltas)| ChunkRow {
-            delta_text,
+        .map(|(input, deltas)| ChunkRow {
+            delta_text: input.delta_text,
+            token_ids: input.token_ids,
+            admitted_pieces: input.admitted_pieces,
             deltas: deltas.iter().map(unified_delta_json).collect(),
         })
         .collect();
@@ -458,7 +456,7 @@ fn numeric_raw_arguments_match_authored_tokens_for_family(family: &str) {
             continue;
         }
         let schemas = common::unified_tools_for_schemas(case.tools.as_ref());
-        let chunks = capture::input_chunks(&case.input, case.input_chunks.as_deref());
+        let chunks = capture::request_chunks(&case.input, case.input_chunks.as_deref());
         let (assembled, _rows, raw) =
             capture_native_case(&file.family, &chunks, &case.init, &schemas)
                 .unwrap_or_else(|error| panic!("{id}: {error:?}"));
@@ -527,6 +525,8 @@ crate::native_family_tests!(
 /// emitted (reasoning/text/tool_call fragments, not coalesced) as JSON.
 struct ChunkRow {
     delta_text: String,
+    token_ids: Option<Vec<u32>>,
+    admitted_pieces: Option<Vec<Option<String>>>,
     deltas: Vec<Value>,
 }
 
@@ -553,9 +553,14 @@ fn dynamo_chunks_with_tools(
     tool_schemas: &[dynamo_parsers_v2::Tool],
 ) -> Vec<ChunkRow> {
     if create_unified_parser_for_family(family, tool_schemas).is_ok() {
-        return capture_native_case(family, &chunk_input(input), init, tool_schemas)
-            .expect("native capture")
-            .1;
+        return capture_native_case(
+            family,
+            &capture::replay_chunks(input, None),
+            init,
+            tool_schemas,
+        )
+        .expect("native capture")
+        .1;
     }
 
     let (reasoning_name, tool_family) = parsers_for(family);
@@ -576,6 +581,8 @@ fn dynamo_chunks_with_tools(
         }
         rows.push(ChunkRow {
             delta_text: chunk,
+            token_ids: None,
+            admitted_pieces: None,
             deltas,
         });
     }
@@ -597,6 +604,8 @@ fn dynamo_chunks_with_tools(
     );
     rows.push(ChunkRow {
         delta_text: "‹finish›".to_string(),
+        token_ids: None,
+        admitted_pieces: None,
         deltas: tail,
     });
     rows
@@ -886,7 +895,7 @@ fn render_unified_conformance_html() {
 
             // Dynamo: live.
             let case_tools = common::unified_tools_for_schemas(case.tools.as_ref());
-            let schedule = capture::input_chunks(&case.input, case.input_chunks.as_deref());
+            let schedule = capture::request_chunks(&case.input, case.input_chunks.as_deref());
             let (got, captured_rows, error) =
                 match capture_native_case(&file.family, &schedule, &case.init, &case_tools) {
                     Ok((got, rows, _raw)) => (got, rows, None),
@@ -924,12 +933,21 @@ fn render_unified_conformance_html() {
                     .iter()
                     .cloned()
                     .chain(std::iter::once("‹finish›".into()))
-                    .map(|text| json!({"delta_text": text}))
+                    .map(|chunk| serde_json::to_value(chunk).unwrap())
                     .collect()
             } else {
                 captured_rows
                     .into_iter()
-                    .map(|r| json!({"delta_text":r.delta_text,"dynamo":r.deltas}))
+                    .map(|r| {
+                        let mut row = serde_json::to_value(capture::InputChunk {
+                            delta_text: r.delta_text,
+                            token_ids: r.token_ids,
+                            admitted_pieces: r.admitted_pieces,
+                        })
+                        .unwrap();
+                        row["dynamo"] = json!(r.deltas);
+                        row
+                    })
                     .collect()
             };
 
@@ -1679,14 +1697,14 @@ fn approved_argument_regressions() {
             .unwrap();
         let tools = common::unified_tools_for_schemas(case.tools.as_ref());
         let mut schedules = vec![
-            capture::input_chunks(&case.input, case.input_chunks.as_deref()),
-            vec![case.input.clone()],
-            case.input.chars().map(|ch| ch.to_string()).collect(),
+            capture::request_chunks(&case.input, case.input_chunks.as_deref()),
+            vec![case.input.clone().into()],
+            case.input.chars().map(|ch| ch.to_string().into()).collect(),
         ];
         for (at, _) in case.input.char_indices().skip(1) {
             schedules.push(vec![
-                case.input[..at].to_string(),
-                case.input[at..].to_string(),
+                case.input[..at].to_string().into(),
+                case.input[at..].to_string().into(),
             ]);
         }
         for (schedule, chunks) in schedules.iter().enumerate() {

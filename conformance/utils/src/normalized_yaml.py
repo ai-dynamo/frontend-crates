@@ -9,6 +9,7 @@ import json
 from collections import Counter
 
 from viewer_codec import canonical_typed, typed_equal
+from capture_stimulus import validate_token_input
 
 SCHEMA = 3
 PRODUCER_FIELDS = {"captured_with", "capture_origin"}
@@ -75,6 +76,7 @@ def expand_requests(document):
         request.pop("chunk_sizes", None)
         request.pop("finish_step", None)
         request["chunks"] = [{"delta_text": chunk} if isinstance(chunk, str) else copy.deepcopy(chunk) for chunk in chunks]
+        validate_token_input(request, family=document["family"])
         if request_digest(request) != identity:
             raise ValueError("normalized request digest mismatch")
         result[identity] = request
@@ -115,6 +117,7 @@ def encode_family(document, frozen_requests=()):
     defaults = {field: common(field) for field in ("init", "finish_reason")}
     tools = {}; encoded = {}
     for identity, request in sorted(requests.items()):
+        validate_token_input(request, family=family)
         stored = {key: copy.deepcopy(value) for key, value in request.items() if key not in defaults or not typed_equal(value, defaults[key])}
         stored["tools"] = _intern(tools, request["tools"], "tools_")
         chunks = request["chunks"]

@@ -85,6 +85,16 @@ def native_assembly_cfg(lib: str) -> list[str]:
     return [] if all(symbol in lib for symbol in required) else ["conformance_legacy_indexed_assembly"]
 
 
+def ergo_token_cfg(source: Path) -> list[str]:
+    """Old captured producers must report unsupported token input, not fail build."""
+    path = source / "src/unified/ergo.rs"
+    module = source / "src/unified/mod.rs"
+    required = ("pub fn from_decoded_pieces", "pub fn parse_token_piece_into")
+    supported = (module.is_file() and "pub mod ergo;" in module.read_text()
+                 and path.is_file() and all(symbol in path.read_text() for symbol in required))
+    return [] if supported else ["conformance_no_ergo_tokens"]
+
+
 def prepare(target: dict, work: Path, target_dir: Path) -> dict:
     work.mkdir(parents=True)
     source = crate_source(target, work) if target["source_kind"] == "crate" else retained_source(target, work)
@@ -94,7 +104,7 @@ def prepare(target: dict, work: Path, target_dir: Path) -> dict:
     lib = (source / "src/lib.rs").read_text()
     unified = source / "src/unified/mod.rs"
     tool_traits = source / "src/tool_calling/traits.rs"
-    flags = native_assembly_cfg(lib)
+    flags = native_assembly_cfg(lib) + ergo_token_cfg(source)
     if muse_guided_json_unsupported(source):
         flags.append("conformance_muse_guided_unsupported")
     if "create_unified_parser_for_family" not in lib:

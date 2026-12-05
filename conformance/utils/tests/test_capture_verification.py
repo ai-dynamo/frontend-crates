@@ -21,6 +21,8 @@ def write_expected_receipts(directory, fault=None):
                 continue
             if fault == "partial" and suite == "recorded-capture" and family == "gemma4":
                 continue
+            if fault == "missing_ergo" and suite == "recorded-capture" and family == "ergo":
+                continue
             differences = ["case: expected differs from actual"] if fault == ("recorded" if blocking else "golden") else []
             document = {"schema": 1, "suite": suite, "checked": 1, "blocking": blocking,
                         "differences": differences}
@@ -30,7 +32,7 @@ def write_expected_receipts(directory, fault=None):
             (directory / f"{suite}{suffix}.json").write_text(json.dumps(document))
 
 
-@pytest.mark.parametrize("fault", [None, "golden", "recorded", "missing", "empty", "wrong_severity", "stale"])
+@pytest.mark.parametrize("fault", [None, "golden", "recorded", "missing", "partial", "missing_ergo", "empty", "wrong_severity", "stale"])
 def test_executed_receipts_warn_for_golden_and_fail_for_unverified_yaml(tmp_path, fault, monkeypatch):
     monkeypatch.delenv("CONFORMANCE_CANDIDATE_TREE", raising=False)
     monkeypatch.delenv("GITHUB_SHA", raising=False)
@@ -50,8 +52,10 @@ def test_executed_receipts_warn_for_golden_and_fail_for_unverified_yaml(tmp_path
     if fault == "golden":
         assert "::warning::" in result.stdout
         assert "::error::" not in result.stdout
-    if fault in {"recorded", "missing"}:
+    if fault in {"recorded", "missing", "partial", "missing_ergo"}:
         assert "::error::" in result.stdout
+    if fault == "missing_ergo":
+        assert "Missing executed comparison: recorded-capture.ergo" in result.stdout
     if fault in {None, "golden", "recorded", "missing"}:
         assert "recorded-capture" in (tmp_path / "summary").read_text()
 
@@ -97,8 +101,10 @@ def test_family_capture_receipts_all_reach_ci_summary(tmp_path, monkeypatch):
     assert result.returncode == 0, result.stderr
     text = summary.read_text()
     assert "unified-golden / deepseek_v4" in text
+    assert "unified-golden / ergo" in text
     assert "unified-golden / gemma4" in text
     assert "recorded-capture / deepseek_v4" in text
+    assert "recorded-capture / ergo" in text
     assert "recorded-capture / gemma4" in text
 
 
