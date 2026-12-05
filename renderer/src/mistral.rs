@@ -1269,12 +1269,12 @@ mod tests {
     fn tool_history_keeps_large_integers_and_python_float_normalization() {
         let arguments = concat!(
             r#"{"n":18446744073709551617,"nested":[-9223372036854775809,"#,
-            r#"0.1000000000000000055511151231257827,-0,-0.0,1E2],"#,
+            r#"0.1000000000000000055511151231257827,-0,-0.0,1E2,9007199254740993.0,-9007199254740993e0],"#,
             r#""duplicate":1,"last":"é","duplicate":18446744073709551618}"#,
         );
         let expected = concat!(
             r#"{"n": 18446744073709551617, "nested": [-9223372036854775809, "#,
-            r#"0.1, 0, -0.0, 100.0], "duplicate": 18446744073709551618, "last": "é"}"#,
+            r#"0.1, 0, -0.0, 100.0, 9007199254740992.0, -9007199254740992.0], "duplicate": 18446744073709551618, "last": "é"}"#,
         );
         assert_eq!(normalize_arguments(arguments), expected);
         assert_eq!(encoded_arguments(&normalize_arguments(arguments)), expected);

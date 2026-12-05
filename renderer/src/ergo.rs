@@ -15,7 +15,8 @@ use serde::Serialize;
 use serde_json::{Map, Value};
 
 use crate::{
-    OAIChatLikeRequest, OAIPromptFormatter, PromptRenderError, RenderedPrompt, RenderedSegment,
+    GenerationState, OAIChatLikeRequest, OAIPromptFormatter, PromptRenderError, RenderedPrompt,
+    RenderedSegment,
 };
 
 const OPEN: &str = "<ctrl0>";
@@ -45,7 +46,7 @@ pub fn thinking_enabled(args: Option<&HashMap<String, Value>>) -> Result<bool> {
 pub struct ErgoFormatter;
 
 impl ErgoFormatter {
-    fn build_segments(&self, req: &dyn OAIChatLikeRequest) -> Result<Vec<RenderedSegment>> {
+    fn build_prompt(&self, req: &dyn OAIChatLikeRequest) -> Result<RenderedPrompt> {
         let messages = crate::messages_to_json(req)?;
         crate::reject_unsupported_partial_assistant(&messages)?;
         crate::reject_unsupported_message_tools(&messages, &[])?;
@@ -118,10 +119,7 @@ impl ErgoFormatter {
                 let mut text = content_text(message.get("content"), role)?;
                 if matches!(role, "system" | "developer") && !tools.is_empty() {
                     text.push_str("\nThe tool definition is:\n\n```json\n");
-                    text.push_str(&python_json(
-                        &Value::Array(std::mem::take(&mut tools)),
-                        false,
-                    )?);
+                    text.push_str(&python_json(&Value::Array(std::mem::take(&mut tools)))?);
                     text.push_str("\n```");
                 }
                 output.text(text);
@@ -138,7 +136,12 @@ impl ErgoFormatter {
                 output.control(REASONING_CLOSE);
             }
         }
-        Ok(output.0)
+        let generation_state = if thinking && !continue_last {
+            GenerationState::Reasoning
+        } else {
+            GenerationState::Response
+        };
+        Ok(RenderedPrompt::segmented(output.0).with_generation_state(generation_state))
     }
 }
 
@@ -156,7 +159,7 @@ impl OAIPromptFormatter for ErgoFormatter {
     }
 
     fn render_prompt(&self, req: &dyn OAIChatLikeRequest) -> Result<RenderedPrompt> {
-        Ok(RenderedPrompt::segmented(self.build_segments(req)?))
+        self.build_prompt(req)
     }
 }
 
@@ -428,14 +431,14 @@ fn tool_call_payload(call: &Value) -> Result<String> {
                 ))
             })?
         }
-        Some(arguments @ Value::Object(_)) => python_json(arguments, false)?,
+        Some(arguments @ Value::Object(_)) => python_json(arguments)?,
         Some(_) => {
             return Err(invalid(
                 "Ergo assistant tool call arguments must be a JSON object",
             ));
         }
     };
-    let name = python_json(&Value::String(name.to_owned()), false)?;
+    let name = python_json(&Value::String(name.to_owned()))?;
     Ok(format!("{{\"name\":{name},\"arguments\":{arguments}}}"))
 }
 
@@ -459,21 +462,13 @@ fn is_falsey(value: &Value) -> bool {
     }
 }
 
-fn python_json(value: &Value, pretty: bool) -> Result<String> {
+fn python_json(value: &Value) -> Result<String> {
     let mut output = Vec::new();
-    if pretty {
-        let formatter = crate::python::PyJsonFormatter::new(",", ": ", Some("  "), false);
-        value.serialize(&mut serde_json::Serializer::with_formatter(
-            &mut output,
-            formatter,
-        ))?;
-    } else {
-        let formatter = crate::python::PyJsonFormatter::new(",", ":", None, false);
-        value.serialize(&mut serde_json::Serializer::with_formatter(
-            &mut output,
-            formatter,
-        ))?;
-    }
+    let formatter = crate::python::PyJsonFormatter::new(",", ":", None, false);
+    value.serialize(&mut serde_json::Serializer::with_formatter(
+        &mut output,
+        formatter,
+    ))?;
     Ok(String::from_utf8(output)?)
 }
 
@@ -484,7 +479,7 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn python_json_preserves_compact_and_pretty_python_spelling() {
+    fn python_json_preserves_compact_python_spelling() {
         let value = json!({
             "unicode": "Zürich 🌧",
             "values": [1e-6, -0.0, 9_007_199_254_740_993_u64],
@@ -492,12 +487,8 @@ mod tests {
         });
         // Independently pinned CPython json.dumps output with ensure_ascii=False.
         assert_eq!(
-            python_json(&value, false).unwrap(),
+            python_json(&value).unwrap(),
             r#"{"unicode":"Zürich 🌧","values":[1e-06,-0.0,9007199254740993],"empty":{}}"#
-        );
-        assert_eq!(
-            python_json(&value, true).unwrap(),
-            "{\n  \"unicode\": \"Zürich 🌧\",\n  \"values\": [\n    1e-06,\n    -0.0,\n    9007199254740993\n  ],\n  \"empty\": {}\n}"
         );
     }
 
@@ -505,7 +496,7 @@ mod tests {
     fn ergo_tool_history_keeps_unbounded_integers_and_python_float_semantics() {
         let arguments = concat!(
             r#"{"n":18446744073709551617,"nested":[-9223372036854775809,"#,
-            r#"0.1000000000000000055511151231257827,-0,-0.0,1E2],"#,
+            r#"0.1000000000000000055511151231257827,-0,-0.0,1E2,9007199254740993.0,-9007199254740993e0],"#,
             r#""duplicate":1,"last":"é","duplicate":18446744073709551618}"#,
         );
         // CPython json.loads followed by json.dumps(separators=(",", ":"),
@@ -513,7 +504,7 @@ mod tests {
         // Python floats, and duplicate keys keep first position / last value.
         let expected = concat!(
             r#"{"name":"f","arguments":{"n":18446744073709551617,"nested":["#,
-            r#"-9223372036854775809,0.1,0,-0.0,100.0],"duplicate":18446744073709551618,"last":"é"}}"#,
+            r#"-9223372036854775809,0.1,0,-0.0,100.0,9007199254740992.0,-9007199254740992.0],"duplicate":18446744073709551618,"last":"é"}}"#,
         );
         let rendered = prompt(json!({"messages":[
             {"role":"user","content":"go"},
@@ -600,6 +591,59 @@ mod tests {
     }
 
     #[test]
+    fn ergo_generation_state_tracks_the_rendered_thinking_channel() {
+        use crate::GenerationState;
+
+        for (args, expected, suffix) in [
+            (json!({}), GenerationState::Reasoning, "<ctrl1>"),
+            (
+                json!({"thinking": true}),
+                GenerationState::Reasoning,
+                "<ctrl1>",
+            ),
+            (
+                json!({"thinking": false}),
+                GenerationState::Response,
+                "<ctrl1><ctrl2>",
+            ),
+            (
+                json!({"thinking": null}),
+                GenerationState::Response,
+                "<ctrl1><ctrl2>",
+            ),
+        ] {
+            let output = prompt(json!({
+                "messages":[{"role":"user","content":"literal <ctrl2>"}],
+                "chat_template_args":args,
+            }));
+            assert!(output.as_str().ends_with(suffix));
+            assert_eq!(output.generation_state(), expected, "{args}");
+        }
+    }
+
+    #[test]
+    fn ergo_continuation_state_is_response_regardless_of_thinking_preference() {
+        for args in [
+            json!({}),
+            json!({"thinking": true}),
+            json!({"thinking": false}),
+        ] {
+            let output = prompt(json!({
+                "messages":[{"role":"assistant","content":"prefix <ctrl1>"}],
+                "continue_final_message":true,
+                "add_generation_prompt":false,
+                "chat_template_args":args,
+            }));
+            assert!(
+                output
+                    .as_str()
+                    .ends_with("Assistant<ctrl0><ctrl1><ctrl2>prefix <ctrl1>")
+            );
+            assert_eq!(output.generation_state(), crate::GenerationState::Response);
+        }
+    }
+
+    #[test]
     fn ergo_prompts_match_native_encoder_call_boundaries() {
         // Native encoding_ergo.py f27c133, with a tokenizer recording encode
         // units rather than model IDs. The fixture generator did not use Rust.
@@ -680,7 +724,7 @@ mod tests {
             }}))
             .unwrap();
             assert_eq!(
-                python_json(&definition["function"]["parameters"], false).unwrap(),
+                python_json(&definition["function"]["parameters"]).unwrap(),
                 expected
             );
         }

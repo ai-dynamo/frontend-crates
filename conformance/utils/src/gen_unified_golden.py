@@ -1023,6 +1023,9 @@ _MIXED_CONTROL_STRINGS = {
 }
 
 _MIXED_CONTROL_STRINGS["muse_spark"] = _MIXED_CONTROL_STRINGS["muse_glimmer"]
+# These are literal characters inside a JSON string, not framing. Actual Ergo
+# channel/call boundaries are carried only by the admitted-piece token chunks.
+_MIXED_CONTROL_STRINGS["ergo"] = ' <ctrl1>quoted<ctrl2> <ctrl3> <ctrl4> <ctrl100> &amp; "x"' + "\\" + "\n "
 
 OPEN_PARAMETER_BOUNDARY_FAMILIES = frozenset({
     "deepseek_v4", "deepseek_v41", "muse_glimmer", "muse_spark",
@@ -5988,7 +5991,7 @@ def _ergo_cases():
             arguments = {"value": probe["value"]}
             add(probe["name"], "Quoted object-looking strings retain their exact characters.",
                 call("schema_probe", arguments) + [(248, None)], [_call("schema_probe", arguments)],
-                case_tools=schema_tools(probe))
+                case_tools=schema_tools(probe), policy=("I7",))
     for name, label, schema, raw, expected in NUMERIC_VARIANTS:
         if applicable("ergo", label):
             # Keep both authored numeric spellings as JSON tokens. Passing
@@ -5999,6 +6002,19 @@ def _ergo_cases():
                     unified_numeric_expected("ergo", label, raw, expected)))], policy=("I7",),
                 case_tools=[{"name": "get_weather", "parameters": {
                     "type": "object", "properties": {"value": numeric_schema("ergo", label, schema)}}}])
+    for variant, token in OVERFLOW_SIBLING_VARIANTS:
+        # Keep the authored numeric token independent from Python float parsing,
+        # including overflow. The sibling field must survive typed projection.
+        arguments = {"city": "Paris", "value": NumericLiteral(token)}
+        raw_arguments = '{"city":"Paris","value":' + token + '}'
+        add(f"arg_numeric_overflow_siblings_{variant}",
+            f"Numeric token {token} preserves the sibling city argument without rounding raw deltas.",
+            call("echo", arguments) + [(248, None)],
+            [_call("echo", raw_arguments)], policy=("I7",),
+            case_tools=[{"name": "echo", "parameters": {
+                "type": "object", "properties": {
+                    "city": {"type": "string"}, "value": {"type": "number"}},
+                "required": ["city", "value"]}}])
     for name, description, parameters, _raw_arguments, arguments in _REFERENCE_CASES:
         add(name, description, call("capture_payload", arguments) + [(248, None)],
             [_call("capture_payload", arguments)], policy=("I7",),
@@ -6012,11 +6028,13 @@ def _ergo_cases():
                                 ("arg_string_null_ref", "null", {"type": "string"})):
         add(name, "A referenced city schema keeps JSON null distinct from the string null.",
             call("get_weather", {"city": value}) + [(248, None)], [_weather(value)],
+            policy=("I7",),
             case_tools=[{"name": "get_weather", "parameters": {
                 "type": "object", "properties": {"city": {"$ref": "#/$defs/City"}},
                 "$defs": {"City": schema}}}])
     add("arg_null_mixed_labels", "Typed null fields and the literal string null retain their values.",
         call("get_weather", MIXED_LABELS_ARGS) + [(248, None)], [_call("get_weather", MIXED_LABELS_ARGS)],
+        policy=("I7",),
         case_tools=[{"name": "get_weather", "parameters": MIXED_LABELS_SCHEMA}])
 
     thought, answer = {"kind": "reasoning", "text": "checking"}, {"kind": "text", "text": "done"}
@@ -6028,24 +6046,50 @@ def _ergo_cases():
     ):
         add(name, "Reasoning opened by the prompt closes before the generated response.",
             [(1000, "checking"), (9, None)] + tail + [(248, None)], [thought] + expected,
-            state="Reasoning")
+            state="Reasoning", policy=("P5",))
     add("prefilled_reasoning_redundant_opener", "A redundant native reasoning opener keeps one reasoning span.",
         [(8, None), (1000, "checking"), (9, None), (1001, "done"), (248, None)],
         [thought, answer], state="Reasoning")
     add("default_reasoning_without_opener", "Ergo's default parser state is reasoning before an explicit close.",
-        [(1000, "checking"), (9, None), (1001, "done"), (248, None)], [thought, answer], state="None")
+        [(1000, "checking"), (9, None), (1001, "done"), (248, None)], [thought, answer], state="None", policy=("P5", "I5"))
+
+    for suffix, before, after in [("", "", ""), ("_with_text", "before", "after")]:
+        payload = json_with_numeric_literals({"name": "get_weather", "arguments": {"city": "Paris"}})
+        # The native protocol ignores call CONTROL boundaries until reasoning
+        # closes. Its body remains reasoning, unlike text-framed families that
+        # recognize a nested tool envelope. Author that grammar distinction.
+        pieces = ([(1000, before)] if before else [])
+        pieces += [(8, None), *call("get_weather", {"city": "Paris"}), (9, None)]
+        pieces += ([(1000, after)] if after else [])
+        expected = ([{"kind": "text", "text": before}] if before else [])
+        expected += [{"kind": "reasoning", "text": payload}]
+        expected += ([{"kind": "text", "text": after}] if after else [])
+        add(f"tool_in_reason{suffix}",
+            "Ergo call framing inside reasoning is ignored until its reasoning closer; the body stays reasoning.",
+            pieces + [(248, None)], expected)
 
     add("empty_args", "A closed native call accepts an empty argument object.",
-        call("get_weather", {}) + [(248, None)], [_call("get_weather", {})])
+        call("get_weather", {}) + [(248, None)], [_call("get_weather", {})], policy=("P3",))
     marker_value = "git log <ctrl4> --oneline"
     add("arg_marker_in_string", "Printable CONTROL spellings inside arguments remain data.",
         call("run", {"cmd": marker_value}) + [(248, None)],
         [{"kind": "tool_call", "name": "run", "arguments": {"cmd": marker_value}}])
+    mixed = _MIXED_CONTROL_STRINGS["ergo"]
+    add("deepseek_v41_mixed_control_text_in_string",
+        "Literal reasoning/tool marker spellings, entity text, quotes, a backslash and newline stay inside the string argument.",
+        call("f", {"x": mixed}) + [(248, None)], [_call("f", {"x": mixed})], policy=("I7",))
     for name, value in (("arg_object_quoted_parameter_close", {"note": "<ctrl4>"}),
                         ("arg_array_quoted_parameter_close", ["<ctrl4>"])):
         add(name, "Quoted closing-marker text inside a nested JSON value remains data.",
             call("get_weather", {"value": value}) + [(248, None)],
-            [{"kind": "tool_call", "name": "get_weather", "arguments": {"value": value}}])
+            [{"kind": "tool_call", "name": "get_weather", "arguments": {"value": value}}], policy=("I7",))
+    recovery = [("bad", {"value": RECOVERY_RAW}),
+                ("echo", {"value": "é"}), ("echo", {"value": "Café"})]
+    add("malformed_json_then_two_valid_calls",
+        "A JSON-looking unfinished string remains a string argument in a valid native envelope; both following Unicode calls survive one push.",
+        [piece for name, arguments in recovery for piece in call(name, arguments)] + [(248, None)],
+        [_call(name, arguments) for name, arguments in recovery],
+        policy=("I2", "I7", "P2"), case_tools=RECOVERY_TOOLS)
     incomplete = '{"name":"get_weather","arguments":{"city":"Par'
     complete = json.dumps({"name": "get_weather", "arguments": {"city": "Paris"}},
                           separators=(",", ":"))
@@ -6054,9 +6098,9 @@ def _ergo_cases():
         ("tool_no_close", complete, "A valid JSON body without its CONTROL closer remains text at EOF."),
     ):
         add(name, description, [(10, None), (1000, payload)],
-            [{"kind": "text", "text": payload}])
+            [{"kind": "text", "text": payload}], policy=("P2",) if name == "truncated_tool_eof" else ())
     add("tool_markup_only_emits_nothing", "A bare native call closer emits nothing.",
-        [(11, None), (248, None)], [])
+        [(11, None), (248, None)], [], policy=("P2",))
     add("reason_unterminated", "EOF retains an unfinished reasoning span in reasoning.",
         [(8, None), (1000, "just thinking, no answer")],
         [{"kind": "reasoning", "text": "just thinking, no answer"}])

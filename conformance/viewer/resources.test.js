@@ -35,10 +35,13 @@ await test('model-bound token inputs retain IDs and admitted bytes', async () =>
   const wrongFamily=document(request);wrongFamily.input_document.family=wrongFamily.golden_document.family='sample';
   assert.throws(()=>validateUnifiedInputs(wrongFamily,'sample','input'),/ergo family/);
   const legacy={input:'',init:{},finish_reason:'stop',tools:[],chunks:[{delta_text:'',token_ids:[1n]}]};
-  validateUnifiedInputs(document(legacy),'ergo','input');
+  // Removing both context and token fields must not turn Ergo into a text parser.
+  assert.throws(()=>validateUnifiedInputs(document(legacy),'ergo','input'),/require.*model_context/);
+  const plain=document(legacy);plain.input_document.family=plain.golden_document.family='sample';
+  validateUnifiedInputs(plain,'sample','input');
   const provenance={status:'captured',origin:{crate_version:'0.1.0',source_sha256:'a'.repeat(64)}};
   for(const family of ['ergo','sample']) {
-    const authored=document(legacy);authored.input_document.family=authored.golden_document.family=family;
+    const authored=document(family==='ergo'?request:legacy);authored.input_document.family=authored.golden_document.family=family;
     const resource={family,implementation:'dynamo_v2',version:'0.1.0',path:`conformance/fixtures-unified-v2/families/${family}/dynamo_v2-0.1.0.yaml`};
     const stimulus={inline:request};
     const snapshot={schema_version:2,provenance,document:{},records:{one:{member:resource.path,value:{case_key:'UNIFIED.ergo-token',stimulus,observation:{unavailable:{code:'missing_capture'}},document:{}}}}};
@@ -47,6 +50,14 @@ await test('model-bound token inputs retain IDs and admitted bytes', async () =>
       if(family==='ergo') await admit();
       else await assert.rejects(admit,/ergo family/);
     }
+  }
+  const authored=document(request),resource={family:'ergo',implementation:'dynamo_v2',version:'0.1.0',path:'conformance/fixtures-unified-v2/families/ergo/dynamo_v2-0.1.0.yaml'};
+  for(const stimulus of [{inline:legacy},{ref:'current'}]) {
+    const input=stimulus.ref?document(legacy):authored;
+    const snapshot={schema_version:2,provenance,document:{},records:{one:{member:resource.path,value:{case_key:'UNIFIED.ergo-token',stimulus,observation:{unavailable:{code:'missing_capture'}},document:{}}}}};
+    const checkpoint={provenance,document:{},changes:{one:{stimulus}},metadata_changes:{},document_overrides:{}};
+    await assert.rejects(()=>validateUnifiedSnapshot(snapshot,input,resource),/require.*model_context/);
+    await assert.rejects(()=>validateUnifiedCapture(checkpoint,input,resource),/require.*model_context/);
   }
 });
 
@@ -313,6 +324,8 @@ console.log('selected family union loads only available selected capture shards'
 
 const bootstrapCatalog = { ...unionCatalog, capture_generation: { current: [
   { implementation: 'v1', version: '0.9.0' }, { implementation: 'v1', version: '1.0.0' },
+  { implementation: 'dynamo_v2', family: 'A', version: '0.10.12' },
+  { implementation: 'dynamo_v2', family: 'B', version: '0.10.14' },
 ] },
   sources: { unified: unionCatalog.sources.unified.map(item => ({ ...item, path: `embedded/${item.path}` })) } };
 const admitted = [];
@@ -320,6 +333,7 @@ const dualReader = new FixtureResources(unionCatalog, {
   demand(dependencies) { admitted.push(dependencies); }, read: async () => new Uint8Array(),
 }, {}, bootstrapCatalog);
 assert.equal(dualReader.isEmbedded('v1', '0.9.0'), false, 'older family-local snapshots cannot shadow complete historical bundles');
+assert.equal(dualReader.isEmbedded('dynamo_v2', '0.10.12'), true, 'native Latest retains each family current release');
 assert.deepEqual(dualReader.unifiedDependencies([unionDescriptors[0]]).map(item => item.path),
   ['embedded/A/inputs', 'embedded/A/v1', 'embedded/B/inputs', 'embedded/B/v1']);
 await dualReader.prepareUnified(unionDescriptors);

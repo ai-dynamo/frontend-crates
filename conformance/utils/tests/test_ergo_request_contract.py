@@ -133,9 +133,20 @@ def test_context_rejects_other_family_but_legacy_text_metadata_stays_unchanged()
     legacy = {"input": "text", "init": {"starting_state": "None", "tool_output_mode": "Native", "named_tool": None}, "tools": [], "finish_reason": "stop",
               "chunks": [{"delta_text": "text", "token_ids": [42], "finish_reason": "stop"}]}
     capture_stimulus.validate_capture_input(legacy)
+    capture_stimulus.validate_capture_input(legacy, family="qwen3")
     assert capture_stimulus.capture_input(legacy) == legacy
     with pytest.raises(ValueError, match="only to the ergo family"):
         unified_history._validate_stimulus({"inline": request()}, case(legacy), "capture", family="qwen3")
+
+
+@pytest.mark.parametrize("chunks", [[], [{"delta_text": "text"}], [{"delta_text": "text", "token_ids": [42]}]])
+def test_ergo_requires_context_even_when_all_admitted_pieces_are_removed(chunks):
+    legacy = {"input": "text", "init": {}, "tools": [], "finish_reason": "stop", "chunks": chunks}
+    with pytest.raises(ValueError, match="require.*model_context"):
+        capture_stimulus.validate_capture_input(legacy, family="ergo")
+    for stimulus in ({"inline": legacy}, {"ref": "current"}):
+        with pytest.raises(ValueError, match="require.*model_context"):
+            unified_history._validate_stimulus(stimulus, case(legacy), "capture", family="ergo")
 
 
 def test_control_piece_can_release_bytes_and_literal_finish_is_not_terminal():

@@ -12,6 +12,7 @@ use serde::de::{MapAccess, Visitor};
 use serde_json::value::RawValue;
 
 use serde_json::ser::Formatter;
+use unicode_properties::{GeneralCategoryGroup, UnicodeGeneralCategory};
 
 /// Recover serde_json numbers after MiniJinja's serializer has represented
 /// arbitrary-precision Number structs as maps. Keep this at the JSON boundary;
@@ -348,7 +349,18 @@ fn write_argument_json(
             out.push_str(if raw == "-0" { "0" } else { raw });
         }
         b'-' | b'0'..=b'9' => {
-            let number: f64 = serde_json::from_str(raw)?;
+            // RawValue checked JSON syntax; round decimals like Python without
+            // relying on serde_json's optional float_roundtrip feature.
+            let number: f64 = raw
+                .parse()
+                .map_err(<serde_json::Error as serde::de::Error>::custom)?;
+            if !number.is_finite() {
+                // Keep serde_json's existing overflow category and location.
+                serde_json::from_str::<f64>(raw)?;
+                return Err(<serde_json::Error as serde::de::Error>::custom(
+                    "number out of range",
+                ));
+            }
             out.push_str(&python_float_repr(number));
         }
         _ => {
@@ -458,9 +470,66 @@ pub(crate) fn python_splitlines(s: &str, keepends: bool) -> Vec<&str> {
     lines
 }
 
+/// Python's `repr` of a string: single quotes unless only `'` occurs, `\\`, the quote
+/// and `\t \n \r` escaped, and other unprintable characters as `\xNN`, `\uNNNN` or
+/// `\UNNNNNNNN`. Unprintable is CPython's `Py_UNICODE_ISPRINTABLE`: every `Other`
+/// (Cc, Cf, Cs, Co, Cn) and `Separator` (Zs, Zl, Zp) general category except space.
+pub(crate) fn python_str_repr(s: &str, out: &mut String) {
+    let quote = ['\'', '"'][usize::from(s.contains('\'') && !s.contains('"'))];
+    out.push(quote);
+    for c in s.chars() {
+        match c {
+            '\\' => out.push_str("\\\\"),
+            '\t' => out.push_str("\\t"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            c if c == quote => out.extend(['\\', c]),
+            c if !is_python_printable(c) => {
+                let code = u32::from(c);
+                out.push_str(&match code {
+                    ..0x100 => format!("\\x{code:02x}"),
+                    0x100..0x10000 => format!("\\u{code:04x}"),
+                    _ => format!("\\U{code:08x}"),
+                });
+            }
+            c => out.push(c),
+        }
+    }
+    out.push(quote);
+}
+
+/// CPython's `Py_UNICODE_ISPRINTABLE`: false for the `Other` and `Separator` general
+/// categories (control, format, surrogate, private-use, unassigned, and space, line
+/// and paragraph separators), except U+0020.
+fn is_python_printable(c: char) -> bool {
+    c == ' '
+        || !matches!(
+            c.general_category_group(),
+            GeneralCategoryGroup::Other | GeneralCategoryGroup::Separator
+        )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Expected spellings are CPython's `repr`: unassigned (U+0378), format (U+08E2,
+    /// U+00AD), private-use and separator characters escape; printable non-ASCII stays.
+    #[test]
+    fn str_repr_escapes_python_nonprintable() {
+        for (input, expected) in [
+            ("\u{378}", r"'\u0378'"),
+            ("\u{8e2}", r"'\u08e2'"),
+            ("\u{ad}\u{a0}\u{85}\u{7f}", r"'\xad\xa0\x85\x7f'"),
+            ("\u{2028}\u{3000}\u{e000}", r"'\u2028\u3000\ue000'"),
+            ("\u{e0001}\u{10ffff}", r"'\U000e0001\U0010ffff'"),
+            ("a b\u{e9}\u{4e2d}\u{1f600}", "'a b\u{e9}\u{4e2d}\u{1f600}'"),
+        ] {
+            let mut out = String::new();
+            python_str_repr(input, &mut out);
+            assert_eq!(out, expected, "{input:?}");
+        }
+    }
 
     #[test]
     fn template_boundaries_keep_numbers_numeric() {
@@ -473,6 +542,52 @@ mod tests {
         assert_eq!(template_json(template).unwrap(), json);
         let externally_serialized = minijinja::Value::from_serialize(&json);
         assert_eq!(template_json(externally_serialized).unwrap(), json);
+    }
+
+    #[test]
+    fn normalized_json_rounds_raw_decimals_like_python() {
+        // CPython 3.12 json.loads/json.dumps: decimal forms become binary64,
+        // while the sibling integer retains all of its original digits.
+        for (raw, expected) in [
+            ("9007199254740993.0", "9007199254740992.0"),
+            ("-9007199254740993.0", "-9007199254740992.0"),
+            ("9007199254740993e0", "9007199254740992.0"),
+            ("-9007199254740993e0", "-9007199254740992.0"),
+            ("-0.0", "-0.0"),
+            ("-0e0", "-0.0"),
+            ("1e-400", "0.0"),
+            ("-1e-400", "-0.0"),
+            ("2.4703282292062327e-324", "0.0"),
+            ("2.4703282292062328e-324", "5e-324"),
+            ("1.7976931348623157e308", "1.7976931348623157e+308"),
+        ] {
+            let input = format!(r#"{{"number":{raw},"integer":18446744073709551617}}"#);
+            for (item_sep, key_sep) in [(",", ":"), (", ", ": ")] {
+                let expected = format!(
+                    r#"{{"number"{key_sep}{expected}{item_sep}"integer"{key_sep}18446744073709551617}}"#
+                );
+                assert_eq!(
+                    normalized_json(&input, item_sep, key_sep).unwrap(),
+                    expected,
+                    "{raw} with separators {item_sep:?}, {key_sep:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn normalized_json_retains_overflow_errors_and_json_validation() {
+        for raw in ["1e400", "-1e400", "1.7976931348623159e308"] {
+            let expected = serde_json::from_str::<f64>(raw).unwrap_err();
+            for (item_sep, key_sep) in [(",", ":"), (", ", ": ")] {
+                let actual = normalized_json(raw, item_sep, key_sep).unwrap_err();
+                assert_eq!(actual.classify(), expected.classify(), "{raw}");
+                assert_eq!(actual.to_string(), expected.to_string(), "{raw}");
+            }
+        }
+        for raw in ["NaN", "Infinity", "01", "+1", "1e", "1.0 trailing", "-.5"] {
+            assert!(normalized_json(raw, ",", ":").is_err(), "{raw}");
+        }
     }
 
     #[test]

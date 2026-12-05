@@ -239,6 +239,21 @@ export function familyCaptureSource(source, family) {
   return { ...capture, version, capture_families: [family] };
 }
 
+function nativeLatestSource(catalog, sources) {
+  const current = catalog.capture_generation?.current?.filter(row => row.implementation === 'dynamo_v2');
+  if (!current?.length) return null;
+  const captures = sources.filter(source => source.implementation === 'dynamo_v2');
+  if (!captures.length) return null;
+  const family_versions = Object.fromEntries(current.map(row => [row.family, row.version]));
+  const version = Object.values(family_versions).sort((a, b) => compareVersions(b, a))[0];
+  const latest = captures.find(source => source.version === version) || captures[0];
+  // Latest is family-local: adding a new parser release must not relabel a
+  // different family's unchanged current evidence as that release.
+  return { ...latest, id: 'dynamo_v2@unified@Latest', version, release_choice: 'Latest', family_versions,
+    capture_families: Object.keys(family_versions), native_unified_families: current.filter(row => captures.some(source =>
+      source.version === row.version && source.native_unified_families?.includes(row.family))).map(row => row.family) };
+}
+
 function v1ReleaseSources(catalog, sources) {
   const current = catalog.capture_generation?.current;
   if (!current) return sources;
@@ -316,7 +331,7 @@ export function tabCandidates(catalog, tab, { golden = false } = {}) {
   const oracle = (parseMode, bucket) => ({ source: { implementation: 'golden', mode: parseMode, version: null, id: `golden@${parseMode}` },
     control: { key: 'golden', impl: 'golden', label: 'GOLDEN (oracle)', label_html: 'GOLDEN (oracle)', default_bucket: bucket, version: null, parse_mode: parseMode } });
   if (mode === 'unified') {
-    const reference = latest(policy.reference);
+    const reference = (policy.reference === 'dynamo_v2' && nativeLatestSource(catalog, recordedSources)) || latest(policy.reference);
     if (!reference) throw new Error('Unified reference history missing');
     const implementationOrder = [...new Set([...policy.implementation_order, ...sources.map(item => item.implementation)])];
     const labelFor = source => {
@@ -333,7 +348,8 @@ export function tabCandidates(catalog, tab, { golden = false } = {}) {
     const makeControl = (source, key, bucket = 'C') => control(source, key, labelFor(source), bucket);
     const result = [makeControl(reference, 'dynamo', 'A'), oracle('unified', policy.golden_bucket)];
     for (const implementation of implementationOrder) {
-      const versions = sources.filter((item) => item.implementation === implementation && item.id !== reference.id)
+      const versions = sources.filter((item) => item.implementation === implementation && item.id !== reference.id
+        && !(catalog.capture_generation?.mode === 'latest' && reference.family_versions && implementation === policy.reference))
         .sort((a, b) => compare(b.version, a.version));
       for (const source of versions) {
         const identity = `${implementation}@${source.release_choice || source.version}`;
@@ -348,7 +364,7 @@ export function tabCandidates(catalog, tab, { golden = false } = {}) {
 }
 
 export function sourceCapturesFamily(source, family, { nativeOnly = true } = {}) {
-  if (source.family_versions) return true;
+  if (source.family_versions && source.implementation !== 'dynamo_v2') return true;
   if (nativeOnly && source.implementation === 'dynamo_v2' && source.mode === 'unified') {
     if (!Array.isArray(source.native_unified_families)) throw new Error('Dynamo v2 capture lacks version-specific UnifiedParser eligibility');
     if (!source.native_unified_families.includes(family)) return false;
@@ -357,7 +373,8 @@ export function sourceCapturesFamily(source, family, { nativeOnly = true } = {})
 }
 
 export function unifiedDisplayFamilyPredicate(catalog, descriptors = []) {
-  const current = (catalog.sources.candidates || descriptors.map(item => item.source))
+  const sources = catalog.sources.candidates || descriptors.map(item => item.source);
+  const current = nativeLatestSource(catalog, sources) || sources
     .filter(source => source.implementation === 'dynamo_v2' && (!source.mode || source.mode === 'unified'))
     .sort((left, right) => compareVersions(right.version, left.version))[0];
   // Current native eligibility bounds the table's families. Historical Combined

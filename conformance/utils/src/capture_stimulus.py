@@ -280,6 +280,8 @@ def validate_token_input(request, where: str = "capture input", *, family: str |
         for chunk in chunks
     )
     if not has_context:
+        if family == "ergo":
+            raise ValueError(f"{where} Ergo requests require model_context")
         if has_pieces:
             raise ValueError(f"{where} token chunks require model_context")
         return False

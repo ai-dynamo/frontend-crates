@@ -83,7 +83,7 @@ struct ExpectEntry {
 }
 
 fn golden_dir() -> PathBuf {
-    common::ensure_unified_golden()
+    common::ensure_unified_golden_once()
 }
 
 fn load_golden_files() -> Vec<(String, GoldenFile)> {

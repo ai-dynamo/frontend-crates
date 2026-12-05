@@ -32,7 +32,7 @@ function component(value, where) {
   string(value, where);
   if (!value || ['.', '..'].includes(value) || /[/\\\0]/.test(value)) throw new Error(`${where} must be one safe path component`);
 }
-function request(value, where) {
+function request(value, where, family) {
   const fields = ['input', 'init', 'finish_reason', 'tools', 'chunks'];
   keys(value, fields, fields, where);
   string(value.input, `${where}.input`);
@@ -42,6 +42,7 @@ function request(value, where) {
   if (!Array.isArray(value.chunks)) throw new Error(`${where}.chunks must be a list`);
   value.chunks.forEach((chunk) => mapping(chunk, `${where}.chunks`));
   if (!hasField(value.init, 'model_context')) {
+    if (family === 'ergo') throw new Error(`${where} Ergo requests require model_context`);
     if (value.chunks.some(chunk => hasField(chunk, 'admitted_pieces'))) throw new Error(`${where} admitted pieces require model_context`);
     return;
   }
@@ -152,7 +153,7 @@ export function validateUnifiedInputs(document, family, path, aliasMetadata = nu
     if (value.lifecycle === 'active') {
       component(value.display_id, `${where}.display_id`);
       string(value.scenario, `${where}.scenario`);
-      request(value.request, `${where}.request`);
+      request(value.request, `${where}.request`, family);
       if (hasField(value.request.init, 'model_context') && family !== 'ergo') throw new Error(`${where} Ergo model_context belongs only to the ergo family`);
       if (activeScenarios.has(value.scenario)) throw new Error(`${where} has duplicate active scenario ${value.scenario}`);
       activeScenarios.add(value.scenario);
@@ -168,7 +169,7 @@ export function validateUnifiedInputs(document, family, path, aliasMetadata = nu
       }
       golden(value.golden, `${where}.golden`);
     } else if (value.request !== null) {
-      request(value.request, `${where}.request`);
+      request(value.request, `${where}.request`, family);
       if (hasField(value.request.init, 'model_context') && family !== 'ergo') throw new Error(`${where} Ergo model_context belongs only to the ergo family`);
     }
   }
@@ -210,10 +211,11 @@ async function validateStimulus(stimulus, input, where, family) {
   keys(stimulus, states, [...states, 'semantic_sha256'], `${where}.stimulus`);
   if (states[0] === 'ref') {
     if (stimulus.ref !== 'current' || input.request === null) throw new Error(`${where} has invalid current stimulus reference`);
+    request(input.request, `${where}.stimulus.ref`, family);
     if (hasField(input.request.init, 'model_context') && family !== 'ergo') throw new Error(`${where} Ergo model_context belongs only to the ergo family`);
     if (stimulus.semantic_sha256 !== undefined && stimulus.semantic_sha256 !== null && stimulus.semantic_sha256 !== await sha256(new TextEncoder().encode(canonicalJson(input.request)))) throw new Error(`${where} stimulus digest differs from the canonical request`);
   } else if (states[0] === 'inline') {
-    request(stimulus.inline, `${where}.stimulus.inline`);
+    request(stimulus.inline, `${where}.stimulus.inline`, family);
     if (hasField(stimulus.inline.init, 'model_context') && family !== 'ergo') throw new Error(`${where} Ergo model_context belongs only to the ergo family`);
     if (stimulus.semantic_sha256 !== undefined && stimulus.semantic_sha256 !== null && stimulus.semantic_sha256 !== await sha256(new TextEncoder().encode(canonicalJson(stimulus.inline)))) throw new Error(`${where} stimulus digest differs from its inline request`);
   } else if (states[0] === 'partial') mapping(stimulus.partial, `${where}.stimulus.partial`);
@@ -589,12 +591,18 @@ export class FixtureResources {
     this.captures = new Map();
     this.inputResources = new Map();
     this.embedded = embeddedCatalog ? new FixtureResources(embeddedCatalog, store, parser) : null;
+    const current = embeddedCatalog?.capture_generation?.current || [];
     const latestVersions = new Map();
-    for (const capture of embeddedCatalog?.capture_generation?.current || []) {
+    for (const capture of current) {
       const prior = latestVersions.get(capture.implementation);
       if (!prior || compareVersions(capture.version, prior) > 0) latestVersions.set(capture.implementation, capture.version);
     }
     this.embeddedIdentities = new Set([...latestVersions].map(([implementation, version]) => `${implementation}@${version}`));
+    // Native Latest can contain a different current release for each family.
+    // Keep v1's historical-bundle routing separate from those native snapshots.
+    for (const capture of current.filter(item => item.implementation === 'dynamo_v2')) {
+      this.embeddedIdentities.add(`${capture.implementation}@${capture.version}`);
+    }
   }
 
   unifiedDependencies(descriptors) {

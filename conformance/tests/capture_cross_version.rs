@@ -231,13 +231,6 @@ fn capture_producer_records_init_and_identity() {
         serde_yaml::to_string(&fixture).unwrap(),
     )
     .unwrap();
-    let missing = scratch.join("inputs/not_a_parser");
-    std::fs::create_dir_all(&missing).unwrap();
-    std::fs::write(
-        missing.join("missing.yaml"),
-        "cases:\n  absent:\n    input: test\n",
-    )
-    .unwrap();
     let output = scratch.join("output");
     let harmony = scratch.join("inputs/gpt_oss");
     std::fs::create_dir_all(&harmony).unwrap();
@@ -247,27 +240,28 @@ fn capture_producer_records_init_and_identity() {
             "input": "<|start|>assistant<|channel|>commentary to=functions.run <|constrain|>json<|message|>{\"cmd\": \"git log <|call|> --oneline\"}<|call|>"
         }}})).unwrap(),
     ).unwrap();
-    let result = std::process::Command::new(std::env::current_exe().unwrap())
-        .args([
-            "--exact",
-            "capture_this_build_against_the_current_corpus",
-            "--nocapture",
-        ])
-        .env("XVER_INPUTS", scratch.join("inputs"))
-        .env("XVER_OUT", &output)
-        .env("XVER_LABEL", "current")
-        .env(
-            "XVER_FAMILIES",
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("utils/src/parser_families.yaml"),
-        )
-        .output()
-        .unwrap();
-    assert!(
-        result.status.success(),
-        "{}\n{}",
-        String::from_utf8_lossy(&result.stdout),
-        String::from_utf8_lossy(&result.stderr)
-    );
+    for test_name in [
+        "capture_this_build_against_the_current_corpus::gemma4",
+        "capture_this_build_against_the_current_corpus::gpt_oss",
+    ] {
+        let result = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", test_name, "--nocapture"])
+            .env("XVER_INPUTS", scratch.join("inputs"))
+            .env("XVER_OUT", &output)
+            .env("XVER_LABEL", "current")
+            .env(
+                "XVER_FAMILIES",
+                Path::new(env!("CARGO_MANIFEST_DIR")).join("utils/src/parser_families.yaml"),
+            )
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "{}\n{}",
+            String::from_utf8_lossy(&result.stdout),
+            String::from_utf8_lossy(&result.stderr)
+        );
+    }
     for key in ["guided", "reasoning", "native", "implicit_finish"] {
         let doc: Value = serde_yaml::from_str(
             &std::fs::read_to_string(output.join(format!("gemma4/{key}.yaml"))).unwrap(),
@@ -338,18 +332,6 @@ fn capture_producer_records_init_and_identity() {
             assert_eq!(case["assembled"], expected, "{key}");
         }
     }
-    let missing_doc: Value = serde_yaml::from_str(
-        &std::fs::read_to_string(output.join("not_a_parser/absent.yaml")).unwrap(),
-    )
-    .unwrap();
-    assert_eq!(missing_doc["cases"]["absent"]["parser_path"], "split");
-    assert!(
-        missing_doc["cases"]["absent"]["unavailable"]
-            .as_str()
-            .unwrap()
-            .contains("no parser")
-    );
-    assert!(missing_doc["cases"]["absent"].get("assembled").is_none());
     // Python's YAML reader must retain argument fragments that look like YAML 1.1 booleans.
     let python = std::process::Command::new("python3")
         .args([
@@ -1006,7 +988,7 @@ fn capture_rejects_missing_or_malformed_input_fields() {
         let output = std::process::Command::new(std::env::current_exe().unwrap())
             .args([
                 "--exact",
-                "capture_this_build_against_the_current_corpus",
+                "capture_this_build_against_the_current_corpus::gemma4",
                 "--nocapture",
             ])
             .env("XVER_INPUTS", root.join("inputs"))
@@ -1025,7 +1007,72 @@ fn capture_rejects_missing_or_malformed_input_fields() {
 }
 
 #[test]
-fn capture_this_build_against_the_current_corpus() {
+fn capture_rejects_unlisted_input_family_directories() {
+    let root = std::env::temp_dir().join(format!(
+        "dynamo-capture-unlisted-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos(),
+    ));
+    std::fs::create_dir_all(root.join("inputs/gemma4")).unwrap();
+    std::fs::create_dir_all(root.join("inputs/not_a_parser_family")).unwrap();
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "capture_this_build_against_the_current_corpus::gemma4",
+            "--nocapture",
+        ])
+        .env("XVER_INPUTS", root.join("inputs"))
+        .env("XVER_OUT", root.join("output"))
+        .env("XVER_LABEL", "current")
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("unlisted cross-version input family")
+    );
+    assert!(!root.join("output").exists());
+}
+
+#[test]
+fn capture_rejects_empty_input_inventory() {
+    for regular_file in [false, true] {
+        let root = std::env::temp_dir().join(format!(
+            "dynamo-capture-empty-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos(),
+        ));
+        std::fs::create_dir_all(root.join("inputs")).unwrap();
+        if regular_file {
+            std::fs::write(root.join("inputs/not_a_family.yaml"), "cases: {}\n").unwrap();
+        }
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "capture_this_build_against_the_current_corpus::gemma4",
+                "--nocapture",
+            ])
+            .env("XVER_INPUTS", root.join("inputs"))
+            .env("XVER_OUT", root.join("output"))
+            .env("XVER_LABEL", "current")
+            .output()
+            .unwrap();
+        assert!(!output.status.success(), "regular_file={regular_file}");
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains("no family directories"),
+            "regular_file={regular_file}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(!root.join("output").exists());
+    }
+}
+
+fn capture_this_build_for_family(family_filter: &str) {
     let Ok(inputs_root) = std::env::var("XVER_INPUTS") else {
         return; // not a cross-version run
     };
@@ -1040,6 +1087,22 @@ fn capture_this_build_against_the_current_corpus() {
         .filter(|p| p.is_dir())
         .collect();
     families.sort();
+    assert!(
+        !families.is_empty(),
+        "captured nothing — check XVER_INPUTS layout (no family directories)"
+    );
+
+    let registered = common::unified_families();
+    for directory in &families {
+        let name = directory
+            .file_name()
+            .expect("family directory name")
+            .to_string_lossy();
+        assert!(
+            registered.contains_key(name.as_ref()),
+            "unlisted cross-version input family: {name}"
+        );
+    }
 
     let mut total = 0usize;
     let selected_families = common::capture_families();
@@ -1053,11 +1116,24 @@ fn capture_this_build_against_the_current_corpus() {
             );
         }
     }
-    for fam_dir in families {
-        let family = fam_dir.file_name().unwrap().to_string_lossy().to_string();
+    if !families
+        .iter()
+        .any(|path| path.file_name().is_some_and(|name| name == family_filter))
+    {
         if selected_families
             .as_ref()
-            .is_some_and(|selected| !selected.contains(&family))
+            .is_some_and(|selected| selected.contains(family_filter))
+        {
+            panic!("requested capture family has no input directory: {family_filter}");
+        }
+        return;
+    }
+    for fam_dir in families {
+        let family = fam_dir.file_name().unwrap().to_string_lossy().to_string();
+        if family != family_filter
+            || selected_families
+                .as_ref()
+                .is_some_and(|selected| !selected.contains(&family))
         {
             continue;
         }
@@ -1168,6 +1244,56 @@ fn capture_this_build_against_the_current_corpus() {
         common::dynamo_capture_provenance(Some(label)),
         provenance,
         "capture source changed during the run"
+    );
+}
+
+crate::unified_family_tests!(
+    capture_this_build_against_the_current_corpus,
+    capture_this_build_for_family
+);
+
+#[test]
+fn capture_unregistered_input_directory() {
+    if std::env::var_os("XVER_EXPECT_UNREGISTERED").is_some() {
+        capture_this_build_for_family("not_a_parser");
+        panic!("unregistered input family was accepted");
+    }
+
+    let scratch = std::env::temp_dir().join(format!(
+        "dynamo-unregistered-input-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let inputs = scratch.join("inputs/not_a_parser");
+    std::fs::create_dir_all(&inputs).unwrap();
+    let result = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "capture_unregistered_input_directory",
+            "--nocapture",
+        ])
+        .env("XVER_INPUTS", scratch.join("inputs"))
+        .env("XVER_OUT", scratch.join("output"))
+        .env("XVER_LABEL", "current")
+        .env("XVER_EXPECT_UNREGISTERED", "1")
+        .env(
+            "XVER_FAMILIES",
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("utils/src/parser_families.yaml"),
+        )
+        .output()
+        .unwrap();
+    assert!(
+        !result.status.success(),
+        "unregistered input family was accepted"
+    );
+    assert!(
+        String::from_utf8_lossy(&result.stderr)
+            .contains("unlisted cross-version input family: not_a_parser"),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
     );
 }
 

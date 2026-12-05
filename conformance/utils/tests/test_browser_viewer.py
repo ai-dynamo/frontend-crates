@@ -367,11 +367,15 @@ def test_browser_viewer_loads_default_slot_and_controls(published_viewer):
         loaded = [path for path in requests if "/viewer-data/" in path]
         assert loaded == [], 'default capture data must come entirely from HTML'
         assert not any('viewer-resolved-catalog' in path for path in requests)
-        default_capture = _published_capture(published_viewer)
-        version_label = default_capture["version"]
-        assert select.get_attribute('aria-label') == f"Choose capture for comparison slot 1: Dynamo, v2 Rust {version_label} (stream, UnifiedParser)"
-        expected_rows = next(item["native_unified_families"] for item in _published_catalog(published_viewer)["sources"]["candidates"]
-                             if item["implementation"] == default_capture["implementation"] and item["version"] == default_capture["version"])
+        assert select.get_attribute('aria-label') == "Choose capture for comparison slot 1: Dynamo, v2 Rust Latest (stream, UnifiedParser)"
+        catalog = _published_catalog(published_viewer)
+        # Latest is a union of family-local current releases, rather than the
+        # families measured by whichever crate version sorts highest.
+        expected_rows = {row["family"] for row in catalog["capture_generation"]["current"]
+                         if row["implementation"] == "dynamo_v2" and any(
+                             item["implementation"] == "dynamo_v2" and item["version"] == row["version"]
+                             and row["family"] in item["native_unified_families"]
+                             for item in catalog["sources"]["candidates"])}
         assert driver.execute_script("return window.__conformanceModel.rows.filter(r => !r.section).length") == len(expected_rows)
         family_labels = driver.execute_script("return window.__conformanceModel.rows.filter(r => !r.section).map(r => r.model_label)")
         assert len(family_labels) == len(expected_rows)

@@ -667,7 +667,7 @@ fn component(value: &str) -> Result<()> {
     Ok(())
 }
 
-fn request(node: &Node) -> Result<()> {
+fn request(node: &Node, family: Option<&str>) -> Result<()> {
     fields(
         node,
         &["input", "init", "finish_reason", "tools", "chunks"],
@@ -676,6 +676,10 @@ fn request(node: &Node) -> Result<()> {
     let input = node.field("input")?.string()?;
     let init = node.field("init")?;
     init.mapping()?;
+    ensure!(
+        family != Some("ergo") || init.get("model_context").is_some(),
+        "Ergo requests require model_context"
+    );
     node.field("finish_reason")?.string()?;
     node.field("tools")?.array()?;
     let chunks = node.field("chunks")?.array()?;
@@ -1000,7 +1004,7 @@ pub fn family(node: &Node, name: &str, alias_metadata: &Value) -> Result<()> {
             );
         }
         if active || case.field("request")? != &Node::Null {
-            request(case.field("request")?)?;
+            request(case.field("request")?, Some(name))?;
             ensure!(
                 name == "ergo"
                     || case
@@ -1073,7 +1077,7 @@ fn stimulus(node: &Node, case: &Node, family: Option<&str>) -> Result<()> {
         } else {
             value
         };
-        request(value)?;
+        request(value, family)?;
         ensure!(
             value.field("init")?.get("model_context").is_none() || family == Some("ergo"),
             "Ergo model_context belongs only to the ergo family"
@@ -2198,6 +2202,33 @@ pub fn batch_records(records: &Node) -> Result<()> {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn ergo_requires_context_without_admitted_pieces() -> Result<()> {
+        let raw = "input_document: {family: ergo}\ngolden_document: {family: ergo}\ncases:\n  one:\n    lifecycle: active\n    scenario: text_only\n    description: one\n    policy: []\n    display_id: UNIFIED.1-text_only\n    historical_ids: []\n    request: {input: one, init: {}, finish_reason: stop, tools: [], chunks: [{delta_text: one}]}\n    golden: {assembled: []}\n";
+        let authored = yaml::load_str(raw)?;
+        assert!(family(&authored, "ergo", &serde_json::json!({})).is_err());
+        let case = &authored.field("cases")?.mapping()?[0].1;
+        for state in ["inline", "ref"] {
+            let mut input = Node::map();
+            input.set(
+                state,
+                if state == "inline" {
+                    case.field("request")?.clone()
+                } else {
+                    Node::Str("current".into())
+                },
+            )?;
+            assert!(stimulus(&input, case, Some("ergo")).is_err(), "{state}");
+            stimulus(&input, case, Some("qwen3"))?;
+        }
+        family(
+            &yaml::load_str(&raw.replace("family: ergo", "family: qwen3"))?,
+            "qwen3",
+            &serde_json::json!({}),
+        )?;
+        Ok(())
+    }
+
+    #[test]
     fn admitted_token_request_validation_and_identity() -> Result<()> {
         let raw = r#"
 input: prior🙂
@@ -2215,7 +2246,7 @@ chunks:
   - {delta_text: '‹finish›'}
 "#;
         let original = yaml::load_str(raw)?;
-        request(&original)?;
+        request(&original, Some("ergo"))?;
         let digest = request_digest(&original)?;
         let mut inline = Node::map();
         inline.set("inline", original.clone())?;
@@ -2244,7 +2275,7 @@ chunks:
             ),
         ] {
             assert!(
-                request(&yaml::load_str(&raw.replace(from, to))?).is_err(),
+                request(&yaml::load_str(&raw.replace(from, to))?, Some("ergo")).is_err(),
                 "{to}"
             );
         }
@@ -2256,12 +2287,15 @@ chunks:
             ("parse_tool_calls: true", "parse_tool_calls: false"),
         ] {
             let changed = yaml::load_str(&raw.replace(from, to))?;
-            request(&changed)?;
+            request(&changed, Some("ergo"))?;
             assert_ne!(request_digest(&changed)?, digest);
         }
-        request(&yaml::load_str(
-            "input: ''\ninit: {}\nfinish_reason: stop\ntools: []\nchunks: [{delta_text: '', token_ids: [1]}]",
-        )?)?;
+        request(
+            &yaml::load_str(
+                "input: ''\ninit: {}\nfinish_reason: stop\ntools: []\nchunks: [{delta_text: '', token_ids: [1]}]",
+            )?,
+            Some("qwen3"),
+        )?;
         Ok(())
     }
 

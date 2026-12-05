@@ -58,12 +58,36 @@ impl ErgoProtocol {
 
 /// Build the post-reasoning suffix using actual checkpoint CONTROL identities.
 /// The worker's native reasoner owns the preceding reasoning boundary.
+/// Argument schemas retain their property order unless the caller explicitly
+/// opts into [`structural_tag_with_argument_order`].
 pub fn structural_tag(
     protocol: &ErgoProtocol,
     all_special_ids: &[u32],
     tools: &[Tool<'_>],
     require_call: bool,
     allow_parallel: bool,
+) -> Result<Value> {
+    structural_tag_with_argument_order(
+        protocol,
+        all_special_ids,
+        tools,
+        require_call,
+        allow_parallel,
+        false,
+    )
+}
+
+/// Build with an explicit argument-property ordering policy.
+///
+/// `any_order` weakens backend JSON Schema validation, including duplicate and
+/// required-property checks, and must be an explicit caller opt-in.
+pub fn structural_tag_with_argument_order(
+    protocol: &ErgoProtocol,
+    all_special_ids: &[u32],
+    tools: &[Tool<'_>],
+    require_call: bool,
+    allow_parallel: bool,
+    any_order: bool,
 ) -> Result<Value> {
     protocol.validate()?;
     ensure!(
@@ -108,7 +132,7 @@ pub fn structural_tag(
                     {
                         "type": "json_schema",
                         "json_schema": tool.parameters,
-                        "any_order": true,
+                        "any_order": any_order,
                         "max_whitespace_cnt": 4,
                     },
                     {"type": "const_string", "value": "}"},
@@ -163,6 +187,16 @@ mod tests {
         );
         assert_eq!(tag["format"]["at_least_one"], true);
         assert_eq!(tag["format"]["stop_after_first"], true);
+        assert_eq!(
+            tag["format"]["tags"][0]["content"]["elements"][1]["any_order"],
+            false
+        );
+        let reordered =
+            structural_tag_with_argument_order(&protocol, &ids, &tools, true, false, true).unwrap();
+        assert_eq!(
+            reordered["format"]["tags"][0]["content"]["elements"][1]["any_order"],
+            true
+        );
         assert!(structural_tag(&protocol, &[], &tools, true, false).is_err());
         assert!(structural_tag(&protocol, &ids, &[], true, false).is_err());
         assert!(

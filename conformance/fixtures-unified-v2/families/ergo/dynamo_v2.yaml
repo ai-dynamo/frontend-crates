@@ -1,11 +1,15 @@
-capture_selection: {"family":"ergo","implementation":"dynamo_v2","lineage":[{"family":"ergo","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/ergo/dynamo_v2-0.10.14.yaml","version":"0.10.14"}],"mode":"unified","payload_sha256":"c9f7c2d11a9966c5c5dd952b82f993aa6ed86f18b46da7d1c8a0173d6b5bd78e","source":"conformance/fixtures-unified-v2/families/ergo/dynamo_v2-0.10.14.yaml","surface":"unified","version":"0.10.14"}
+capture_selection: {"family":"ergo","implementation":"dynamo_v2","lineage":[{"family":"ergo","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/ergo/dynamo_v2-0.10.14.yaml","version":"0.10.14"},{"family":"ergo","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/ergo/dynamo_v2-0.10.15.yaml","version":"0.10.15"}],"mode":"unified","payload_sha256":"9d55b88418622adc52f1d13da90730bf41cf24b140d3d00421b1afd0eca7f897","source":"conformance/fixtures-unified-v2/families/ergo/dynamo_v2-0.10.15.yaml","surface":"unified","version":"0.10.15"}
 document:
   mode: unified
 schema_version: 3
 provenance:
   status: captured
-  origin: origin_60bdf226376b146e
+  origin: origin_bc61c86cb224f04c
 origins:
+  origin_bc61c86cb224f04c:
+    crate_version: 0.10.15
+    source_sha256: 967d4a2d685f9f908331c12533619b1aaaeb77bec2047018be408bf7e676df4a
+    git_commit: 82ce7e1e663d112bf8d81293f1e88765ced51c35
   origin_60bdf226376b146e:
     crate_version: 0.10.14
     source_sha256: 15e8fd3d704718de13c0b3e230b88b7ce1b59c095c7de900854262dea07a8e11
@@ -15,13 +19,37 @@ producers:
     captured_with:
       dynamo_v2: 0.10.14
     capture_origin: origin_60bdf226376b146e
+  producer_e582e2a5c7b5054d:
+    captured_with:
+      dynamo_v2: 0.10.15
+    capture_origin: origin_bc61c86cb224f04c
 contexts:
   context_cdf0b3c0134ec96f:
     mode: unified
     record_metadata:
       parser_path: unified
+  context_f6a442a46bddd914:
+    mode: unified
+    record_metadata:
+      parser_path: unified
+      init:
+        model_context:
+          input_mode: admitted_pieces
+          kind: ergo
+          parse_tool_calls: true
+          protocol:
+            eos: 1
+            interaction_close: 248
+            interaction_open: 7
+            reasoning_close: 9
+            reasoning_open: 8
+            tool_call_close: 11
+            tool_call_open: 10
+        named_tool: null
+        starting_state: Response
+        tool_output_mode: Native
 record_defaults:
-  member: conformance/fixtures-unified-v2/families/ergo/dynamo_v2-0.10.14.yaml
+  member: conformance/fixtures-unified-v2/families/ergo/dynamo_v2-0.10.15.yaml
   producer: producer_6e3f6ef7475125a4
   context: context_cdf0b3c0134ec96f
 records:
@@ -400,6 +428,57 @@ records:
           arguments: '{"value":0.10000000000000000001}'
           complete: true
       - expected: []
+  arg_numeric_overflow_siblings_finite:
+    case_key: UNIFIED.7-tool-argument-numeric-precision-arg_numeric_overflow_siblings_finite
+    producer: producer_e582e2a5c7b5054d
+    context: context_f6a442a46bddd914
+    request: 2ce4e4312d4dcb6abffaea2c5886aa6a2d65937fefe6c97a5182fb214af0afeb
+    output:
+      assembled:
+      - arguments: '{"city":"Paris","value":1.5}'
+        kind: tool_call
+        name: echo
+      chunks:
+      - expected:
+        - arguments: '{"city":"Paris","value":1.5}'
+          complete: true
+          kind: tool_call
+          name: echo
+      - expected: []
+  arg_numeric_overflow_siblings_negative:
+    case_key: UNIFIED.7-tool-argument-numeric-precision-arg_numeric_overflow_siblings_negative
+    producer: producer_e582e2a5c7b5054d
+    context: context_f6a442a46bddd914
+    request: 4023bbe3221ef4865c41cc36c51c9e4c255f18aa26e72f69fa9ffe64a93f0b50
+    output:
+      assembled:
+      - arguments: '{"city":"Paris","value":-1E+400}'
+        kind: tool_call
+        name: echo
+      chunks:
+      - expected:
+        - arguments: '{"city":"Paris","value":-1E+400}'
+          complete: true
+          kind: tool_call
+          name: echo
+      - expected: []
+  arg_numeric_overflow_siblings_positive:
+    case_key: UNIFIED.7-tool-argument-numeric-precision-arg_numeric_overflow_siblings_positive
+    producer: producer_e582e2a5c7b5054d
+    context: context_f6a442a46bddd914
+    request: 055ba64fee6f64c7183beeaa79bf7622bdeb600a55aab50f65c12d2c8eab456a
+    output:
+      assembled:
+      - arguments: '{"city":"Paris","value":1e400}'
+        kind: tool_call
+        name: echo
+      chunks:
+      - expected:
+        - arguments: '{"city":"Paris","value":1e400}'
+          complete: true
+          kind: tool_call
+          name: echo
+      - expected: []
   arg_object_quoted_parameter_close:
     case_key: UNIFIED.7-tool-argument-text-preservation-arg_object_quoted_parameter_close
     request: 2f13f4e904c67fa739cd79ca687c554f9489a99c6371dc68283e71d94f659f82
@@ -607,6 +686,23 @@ records:
           name: get_weather
           arguments: '{"city":"Paris"}'
           complete: true
+      - expected: []
+  deepseek_v41_mixed_control_text_in_string:
+    case_key: UNIFIED.7-tool-argument-text-preservation-deepseek_v41_mixed_control_text_in_string
+    producer: producer_e582e2a5c7b5054d
+    context: context_f6a442a46bddd914
+    request: a1c783b4962a63c33d94feb20b865848bd9ff6d8d40fab345155b9d329888642
+    output:
+      assembled:
+      - arguments: '{"x":" <ctrl1>quoted<ctrl2> <ctrl3> <ctrl4> <ctrl100> &amp; \"x\"\\\n "}'
+        kind: tool_call
+        name: f
+      chunks:
+      - expected:
+        - arguments: '{"x":" <ctrl1>quoted<ctrl2> <ctrl3> <ctrl4> <ctrl100> &amp; \"x\"\\\n "}'
+          complete: true
+          kind: tool_call
+          name: f
       - expected: []
   default_reasoning_without_opener:
     case_key: UNIFIED.10-default_reasoning_without_opener
@@ -894,6 +990,37 @@ records:
           name: capture_payload
           arguments: '{"count":42}'
           complete: true
+      - expected: []
+  malformed_json_then_two_valid_calls:
+    case_key: UNIFIED.5-malformed_json_then_two_valid_calls
+    producer: producer_e582e2a5c7b5054d
+    context: context_f6a442a46bddd914
+    request: 64c6152f55a722a289338787fd543d0cc1ace225888752010d55d70082ae6107
+    output:
+      assembled:
+      - arguments: '{"value":"{\"x\":\"unfinished"}'
+        kind: tool_call
+        name: bad
+      - arguments: '{"value":"é"}'
+        kind: tool_call
+        name: echo
+      - arguments: '{"value":"Café"}'
+        kind: tool_call
+        name: echo
+      chunks:
+      - expected:
+        - arguments: '{"value":"{\"x\":\"unfinished"}'
+          complete: true
+          kind: tool_call
+          name: bad
+        - arguments: '{"value":"é"}'
+          complete: true
+          kind: tool_call
+          name: echo
+        - arguments: '{"value":"Café"}'
+          complete: true
+          kind: tool_call
+          name: echo
       - expected: []
   narrated_calls:
     case_key: UNIFIED.8-narrated_calls
@@ -3170,6 +3297,42 @@ records:
           name: get_weather
           arguments: '{"city":"Paris"}'
           complete: true
+      - expected: []
+  tool_in_reason:
+    case_key: UNIFIED.12-tool_in_reason
+    producer: producer_e582e2a5c7b5054d
+    context: context_f6a442a46bddd914
+    request: 08905cacc5fd12d3a6ad736e9d8b6f169bcc672acde3bc261c5a35256f59ff8c
+    output:
+      assembled:
+      - kind: reasoning
+        text: '{"name":"get_weather","arguments":{"city":"Paris"}}'
+      chunks:
+      - expected:
+        - kind: reasoning
+          text: '{"name":"get_weather","arguments":{"city":"Paris"}}'
+      - expected: []
+  tool_in_reason_with_text:
+    case_key: UNIFIED.12-tool_in_reason_with_text
+    producer: producer_e582e2a5c7b5054d
+    context: context_f6a442a46bddd914
+    request: 6ef44dac5a4d47226435698a76ebfdf5ad6fa73987df076c7d7c1491af7bf814
+    output:
+      assembled:
+      - kind: text
+        text: before
+      - kind: reasoning
+        text: '{"name":"get_weather","arguments":{"city":"Paris"}}'
+      - kind: text
+        text: after
+      chunks:
+      - expected:
+        - kind: text
+          text: before
+        - kind: reasoning
+          text: '{"name":"get_weather","arguments":{"city":"Paris"}}'
+        - kind: text
+          text: after
       - expected: []
   tool_markup_only_emits_nothing:
     case_key: UNIFIED.4-tool_markup_only_emits_nothing

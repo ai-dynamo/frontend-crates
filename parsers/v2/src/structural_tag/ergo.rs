@@ -10,7 +10,10 @@
 use anyhow::{Result, ensure};
 use serde_json::{Value, json};
 
-use super::{StructuralTagContext, StructuralTagSchemaMode, StructuralTagToolChoice};
+use super::policy::{
+    ResolvedToolCalling, ToolCallingMode, resolve_tool_calling, resolve_tool_schema,
+};
+use super::{StructuralTagContext, StructuralTagOptions, StructuralTagSchemaMode};
 use crate::unified::ergo::ErgoProtocol;
 
 /// Build the native post-reasoning suffix grammar for one Ergo request.
@@ -25,24 +28,30 @@ pub fn build_ergo_structural_tag(
     all_special_ids: &[u32],
     context: &StructuralTagContext<'_>,
 ) -> Result<Option<Value>> {
+    build_ergo_structural_tag_with_options(
+        protocol,
+        all_special_ids,
+        context,
+        &StructuralTagOptions::default(),
+    )
+}
+
+/// Build Ergo's native suffix with the shared argument-ordering option.
+///
+/// Other options do not change this model-bound suffix: the worker's native
+/// reasoner owns its reasoning boundary and CONTROL exclusions are required.
+pub fn build_ergo_structural_tag_with_options(
+    protocol: &ErgoProtocol,
+    all_special_ids: &[u32],
+    context: &StructuralTagContext<'_>,
+    options: &StructuralTagOptions,
+) -> Result<Option<Value>> {
     protocol.validate()?;
-    if context.tool_choice == StructuralTagToolChoice::None {
-        return Ok(None);
-    }
-    let selected_name = match context.tool_choice {
-        StructuralTagToolChoice::Named(name) => Some(name),
-        _ => None,
+    let policy = match resolve_tool_calling(context)? {
+        ResolvedToolCalling::Disabled => return Ok(None),
+        ResolvedToolCalling::Enabled(policy) => policy,
     };
-    let selected: Vec<_> = context
-        .tools
-        .iter()
-        .filter(|tool| selected_name.is_none_or(|name| tool.name == name))
-        .collect();
-    if selected.is_empty() {
-        ensure!(
-            context.tool_choice == StructuralTagToolChoice::Auto,
-            "Ergo required/named tool choice has no matching tool definition"
-        );
+    if policy.tools.is_empty() {
         return Ok(None);
     }
     ensure!(
@@ -51,10 +60,11 @@ pub fn build_ergo_structural_tag(
     );
     // Resolve request policy here; the shared native grammar owns only the
     // model wire format, following the Kimi builders' layering.
-    let schemas: Vec<_> = selected
+    let schemas: Vec<_> = policy
+        .tools
         .iter()
         .map(|tool| {
-            let strict = context.schema_mode == StructuralTagSchemaMode::Strict
+            let strict = policy.schema_mode == StructuralTagSchemaMode::Strict
                 || tool.strict.unwrap_or(false);
             let empty_schema = tool.parameters.is_null()
                 || tool.parameters == Value::Bool(false)
@@ -63,13 +73,14 @@ pub fn build_ergo_structural_tag(
                     .as_object()
                     .is_some_and(|map| map.is_empty());
             if strict && !empty_schema {
-                tool.parameters.clone()
+                resolve_tool_schema(tool, policy.schema_mode)
             } else {
                 json!({"type": "object"})
             }
         })
         .collect();
-    let tools: Vec<_> = selected
+    let tools: Vec<_> = policy
+        .tools
         .iter()
         .zip(&schemas)
         .map(|(tool, parameters)| dynamo_structural_tag::Tool {
@@ -77,12 +88,13 @@ pub fn build_ergo_structural_tag(
             parameters,
         })
         .collect();
-    dynamo_structural_tag::ergo::structural_tag(
+    dynamo_structural_tag::ergo::structural_tag_with_argument_order(
         protocol,
         all_special_ids,
         &tools,
-        context.tool_choice != StructuralTagToolChoice::Auto,
-        context.parallel_tool_calls != Some(false),
+        policy.mode != ToolCallingMode::Auto,
+        !policy.stop_after_first(),
+        options.tool_arguments_any_order,
     )
     .map(Some)
 }
@@ -91,6 +103,7 @@ pub fn build_ergo_structural_tag(
 mod tests {
     use super::*;
     use crate::Tool;
+    use crate::structural_tag::StructuralTagToolChoice;
 
     fn protocol() -> ErgoProtocol {
         ErgoProtocol {
@@ -173,7 +186,7 @@ mod tests {
         );
         assert_eq!(
             format["tags"][0]["content"]["elements"][1]["any_order"],
-            true
+            false
         );
         assert_eq!(
             format["tags"][0]["content"]["elements"][1]["max_whitespace_cnt"],
@@ -182,7 +195,7 @@ mod tests {
     }
 
     #[test]
-    fn named_required_none_and_parallel_policy_match_native() {
+    fn named_required_none_and_parallel_policy() {
         let tools = tools();
         let specials = [1, 7, 8, 9, 10, 11, 248];
         let mut named = context(&tools, StructuralTagToolChoice::Named("other"));
@@ -249,5 +262,152 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn named_choice_stops_after_one_call_for_every_parallel_setting() {
+        let tools = tools();
+        let specials = [1, 7, 8, 9, 10, 11, 248];
+        for parallel in [None, Some(true), Some(false)] {
+            let mut named = context(&tools, StructuralTagToolChoice::Named("get_weather"));
+            named.parallel_tool_calls = parallel;
+            let tag = build_ergo_structural_tag(&protocol(), &specials, &named)
+                .unwrap()
+                .unwrap();
+            assert_eq!(tag["format"]["at_least_one"], true);
+            assert_eq!(
+                tag["format"]["stop_after_first"], true,
+                "a named choice permits exactly one call, parallel={parallel:?}"
+            );
+            assert_eq!(tag["format"]["tags"].as_array().unwrap().len(), 1);
+        }
+    }
+
+    #[test]
+    fn strict_local_refs_are_canonicalized_without_changing_the_tool_schema() {
+        let mut tools = [Tool {
+            name: "get_weather".into(),
+            description: None,
+            parameters: json!({
+                "type": "object",
+                "properties": {"city": {"$ref": "#/$defs/registry~1Model~0v1%20name"}},
+                "required": ["city"],
+                "additionalProperties": false,
+                "$defs": {"registry/Model~v1 name": {"const": "Paris"}},
+            }),
+            strict: Some(true),
+        }];
+        let original = tools[0].parameters.clone();
+        for (strict, schema_mode) in [
+            (Some(true), StructuralTagSchemaMode::Auto),
+            (Some(false), StructuralTagSchemaMode::Strict),
+        ] {
+            tools[0].strict = strict;
+            let mut ctx = context(&tools, StructuralTagToolChoice::Auto);
+            ctx.schema_mode = schema_mode;
+            let tag = build_ergo_structural_tag(&protocol(), &[1, 7, 8, 9, 10, 11, 248], &ctx)
+                .unwrap()
+                .unwrap();
+            let schema = &tag["format"]["tags"][0]["content"]["elements"][1]["json_schema"];
+            assert_eq!(
+                schema["properties"]["city"]["$ref"],
+                "#/$defs/registry_Model_v1_name"
+            );
+            assert_eq!(
+                schema["$defs"]["registry_Model_v1_name"],
+                json!({"const": "Paris"})
+            );
+            assert_eq!(tools[0].parameters, original);
+        }
+    }
+
+    #[test]
+    fn strict_grammar_retains_default_property_validation() {
+        let tools = tools();
+        let tag = build_ergo_structural_tag(
+            &protocol(),
+            &[1, 7, 8, 9, 10, 11, 248],
+            &context(&tools, StructuralTagToolChoice::Auto),
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(
+            tag["format"]["tags"][0]["content"]["elements"][1]["any_order"], false,
+            "reordered arguments weaken validation and require an explicit opt-in"
+        );
+    }
+
+    #[test]
+    fn auto_and_required_preserve_parallel_call_policy() {
+        let tools = tools();
+        let specials = [1, 7, 8, 9, 10, 11, 248];
+        for choice in [
+            StructuralTagToolChoice::Auto,
+            StructuralTagToolChoice::Required,
+        ] {
+            for parallel in [None, Some(true), Some(false)] {
+                let mut ctx = context(&tools, choice);
+                ctx.parallel_tool_calls = parallel;
+                let tag = build_ergo_structural_tag(&protocol(), &specials, &ctx)
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(
+                    tag["format"]["at_least_one"],
+                    choice == StructuralTagToolChoice::Required
+                );
+                assert_eq!(tag["format"]["stop_after_first"], parallel == Some(false));
+            }
+        }
+    }
+
+    #[test]
+    fn argument_reordering_requires_explicit_opt_in() {
+        let tools = tools();
+        for any_order in [false, true] {
+            let options = StructuralTagOptions {
+                tool_arguments_any_order: any_order,
+                ..Default::default()
+            };
+            let tag = build_ergo_structural_tag_with_options(
+                &protocol(),
+                &[1, 7, 8, 9, 10, 11, 248],
+                &context(&tools, StructuralTagToolChoice::Auto),
+                &options,
+            )
+            .unwrap()
+            .unwrap();
+            for tool in tag["format"]["tags"].as_array().unwrap() {
+                assert_eq!(tool["content"]["elements"][1]["any_order"], any_order);
+            }
+        }
+    }
+
+    #[test]
+    fn empty_and_nonstrict_schemas_keep_the_native_object_fallback() {
+        let schemas = [
+            (Value::Null, Some(true)),
+            (Value::Bool(false), Some(true)),
+            (json!({}), Some(true)),
+            (json!({"type": "object", "required": ["city"]}), Some(false)),
+        ];
+        for (parameters, strict) in schemas {
+            let tools = [Tool {
+                name: "get_weather".into(),
+                description: None,
+                parameters,
+                strict,
+            }];
+            let tag = build_ergo_structural_tag(
+                &protocol(),
+                &[1, 7, 8, 9, 10, 11, 248],
+                &context(&tools, StructuralTagToolChoice::Auto),
+            )
+            .unwrap()
+            .unwrap();
+            assert_eq!(
+                tag["format"]["tags"][0]["content"]["elements"][1]["json_schema"],
+                json!({"type": "object"})
+            );
+        }
     }
 }

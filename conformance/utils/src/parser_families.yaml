@@ -876,7 +876,8 @@ unified_display:
     beam: 'Single Family Test: Beam-specific'
     dsml: 'DSML framing: DeepSeek V4 and V4.1 content-to-call separator'
   group_overrides:
-    default_reasoning_without_opener: nemotron_v3
+    # The opener-free reasoning case is shared by Ergo and Nemotron; its
+    # published numeric ID stays fixed while display uses the shared section.
     default_reasoning_tool_without_closer: nemotron_v3
     kimi_native_k2_count_content_chunk7: kimi_k2
     kimi_native_k2_count_content_chunk1024: kimi_k2

@@ -236,6 +236,7 @@ def _validate_stimulus(stimulus: Any, case: dict, where: str, *, family: str | N
     if state == "ref":
         if stimulus["ref"] != "current" or case["request"] is None:
             raise ValueError(f"{where} has an invalid current stimulus reference")
+        capture_stimulus.validate_capture_input(case["request"], f"{where}.ref", family=family)
         expected = _request_digest(case["request"])
         digest = stimulus.get("semantic_sha256")
         if digest is not None and digest != expected:

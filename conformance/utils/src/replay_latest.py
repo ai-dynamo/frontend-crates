@@ -7,6 +7,7 @@ import argparse
 from collections import Counter
 import json
 from pathlib import Path
+import shutil
 
 import yaml
 
@@ -25,6 +26,8 @@ from viewer_codec import typed_equal
 
 
 ROOT = Path(__file__).resolve().parents[3]
+PINNED_LATEST_V1 = "11.0.13"
+LATEST_V1_LOCKFILE = Path(__file__).with_name("replay-latest.lock")
 
 
 def latest_records(root, family, implementation, *, catalog=None):
@@ -99,13 +102,21 @@ def compare_results(job, document, recorded, implementation, version, job_bytes)
     return dict(counts)
 
 
-def replay(root, work):
+def replay(root, work, *, pin_test_release=False):
     store = root / capture_sources.STORE / "families"
     families = sorted(path.parent.name for path in store.glob("*/inputs_and_golden.yaml"))
-    registered = set(yaml.safe_load(parser_families_path().read_bytes())["unified"])
-    if set(families) != registered:
+    registered = yaml.safe_load(parser_families_path().read_bytes())["unified"]
+    if set(families) != set(registered):
         raise ValueError("Latest authored families differ from the registered corpus")
+    # Model-bound admitted pieces cannot run through the published v1 text API.
+    # Exclude that declared interface, never families with missing v1 evidence.
+    families = [family for family in families if registered[family].get("input_mode") != "admitted_pieces"]
     work.mkdir(parents=True, exist_ok=False)
+    if pin_test_release:
+        # Cargo runs under the temporary work directory, outside the checkout.
+        shutil.copyfile(root / "rust-toolchain.toml", work / "rust-toolchain.toml")
+        (work / ".cargo").mkdir()
+        (work / ".cargo/config.toml").write_text("[profile.dev]\ndebug = 0\n")
     catalog = capture_sources.current(root)
     jobs, recorded, versions = [], {}, set()
     for family in families:
@@ -121,6 +132,8 @@ def replay(root, work):
     if len(versions) != 1:
         raise ValueError("Latest v1 modes must select one published release")
     version = versions.pop()
+    if pin_test_release and version != PINNED_LATEST_V1:
+        raise ValueError(f"Latest v1 release {version} differs from the pinned replay {PINNED_LATEST_V1}")
     inventory = yaml.safe_load((root / "conformance/dynamo-capture-inventory.yaml").read_bytes())
     target = [row for row in inventory["targets"]
               if row["implementation"] == "dynamo_v1" and row["version"] == version]
@@ -132,7 +145,8 @@ def replay(root, work):
         outputs = batch.capture_jobs(
             version, jobs, work / implementation, work / "producers" / implementation,
             work / "target", jail_buffer=jail,
-            lockfile=work / "producers/dynamo_v1" / jobs[0].stem / "Cargo.lock" if jail else None,
+            lockfile=(work / "producers/dynamo_v1" / jobs[0].stem / "Cargo.lock" if jail else
+                      LATEST_V1_LOCKFILE if pin_test_release else None),
         )
         for job_path, output in zip(jobs, outputs, strict=True):
             job_bytes = job_path.read_bytes()
