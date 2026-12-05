@@ -34,6 +34,22 @@ from conformance.utils.tests.test_unified_history import _change, _request, _wri
 ROOT = Path(__file__).resolve().parents[3]
 
 
+@pytest.mark.parametrize("layout", ["inline", "split", "legacy", "absent"])
+def test_request_initialization_is_detected_in_the_exported_parser_trait(tmp_path, layout):
+    unified = tmp_path / "src/unified"
+    unified.mkdir(parents=True)
+    modern = "pub trait UnifiedParser: Send {\n    fn initialize_request(&mut self);\n}\n"
+    legacy = "pub trait UnifiedParser: Send {\n    fn initialize(&mut self);\n}\n"
+    if layout == "split":
+        (unified / "mod.rs").write_text("mod parser;\npub use parser::UnifiedParser;\n")
+        (unified / "parser.rs").write_text(modern)
+    elif layout != "absent":
+        (unified / "mod.rs").write_text(modern if layout == "inline" else legacy + "fn initialize_request() {}\n")
+        # A file outside the exported trait must not advertise request support.
+        (unified / "parser.rs").write_text(modern)
+    assert capture_dynamo_unified.supports_request_initialization(tmp_path) is (layout in {"inline", "split"})
+
+
 @pytest.mark.parametrize("source_kind,expected", [("absent", False), ("unsupported", True), ("supported", False)])
 def test_muse_guided_capability_is_derived_from_the_exact_upstream_source(tmp_path, source_kind, expected):
     if source_kind != "absent":
