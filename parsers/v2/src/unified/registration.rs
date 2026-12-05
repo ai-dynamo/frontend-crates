@@ -583,6 +583,31 @@ mod tests {
     }
 
     #[test]
+    fn selector_acceptance_is_exact_for_every_registered_name() {
+        for registration in super::super::unified_parser_registrations() {
+            for selector in std::iter::once(&registration.descriptor.family)
+                .chain(&registration.descriptor.aliases)
+            {
+                assert!(registration.descriptor.accepts(selector), "{selector}");
+                for near_miss in [
+                    selector.to_uppercase(),
+                    format!(" {selector}"),
+                    format!("{selector} "),
+                    format!("{selector}."),
+                    format!("{selector}-"),
+                    format!("{selector}_"),
+                    format!("{selector}-friendly-example"),
+                ] {
+                    assert!(
+                        !registration.descriptor.accepts(&near_miss),
+                        "accepted unregistered selector {near_miss:?} for {selector}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn reasoning_only_auto_exceptions_are_selector_specific() {
         let qwen = super::super::resolve_unified_parser("qwen3")
             .unwrap()
@@ -654,6 +679,19 @@ mod tests {
                 .family,
             "old",
         );
+        for near_miss in [
+            "OLD",
+            "old-name",
+            "old.name",
+            " old",
+            "old ",
+            "old-friendly-example",
+        ] {
+            assert!(
+                resolve(&entries[..1], Some(near_miss), None).is_none(),
+                "{near_miss:?}"
+            );
+        }
     }
 
     #[test]
@@ -667,6 +705,18 @@ mod tests {
             "nemotron_v3"
         );
         assert!(resolve(Some("qwen3_coder"), Some("mistral")).is_none());
+        for near_miss in [
+            "NEMOTRON3",
+            "nemotron-3",
+            "nemotron.3",
+            " nemotron3",
+            "nemotron3 ",
+        ] {
+            assert!(
+                resolve(Some("qwen3_coder"), Some(near_miss)).is_none(),
+                "{near_miss:?}"
+            );
+        }
         assert!(resolve(Some("unknown"), Some("unknown")).is_none());
         assert!(resolve(None, None).is_none());
         assert_eq!(

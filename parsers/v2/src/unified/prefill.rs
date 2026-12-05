@@ -490,6 +490,31 @@ mod tests {
             kimi_channel_marker_position(&format!("{quoted}{suffix}"), "<|open|>", "call"),
             None
         );
+        for accepted in ["<|open|>call<|sep|>", "<|open|> call<|sep|>"] {
+            assert_eq!(
+                kimi_channel_marker_position(accepted, "<|open|>", "call"),
+                Some(0),
+                "{accepted:?}"
+            );
+        }
+        for near_miss in [
+            "",
+            "ordinary prose",
+            "<|open|>callback<|sep|>",
+            "<|open|>CALL<|sep|>",
+            "<|open|>thinking<|sep|>",
+            "<|open|>.think<|sep|>",
+            "<|open|>.call<|sep|>",
+            "<|open|>call.<|sep|>",
+            "<|open|>think-x<|sep|>",
+            "<|open|>think",
+        ] {
+            assert_eq!(
+                kimi_channel_marker_position(near_miss, "<|open|>", "call"),
+                None,
+                "{near_miss:?}"
+            );
+        }
         assert_eq!(
             named_channel_prefill(r#""<|open|>think<|sep|>" plan<|close|> think <|sep|>"#),
             UnifiedParserStartingState::Reasoning,
@@ -501,7 +526,7 @@ mod tests {
     }
 
     #[test]
-    fn beam_batch_prefill_ignores_quoted_markers() {
+    fn beam_prefill_helper_ignores_quoted_markers() {
         for marker in BEAM_OPENERS {
             assert_eq!(beam_prefill(marker), UnifiedParserStartingState::None);
         }
@@ -523,6 +548,52 @@ mod tests {
                     "quoted Beam markers do not affect batch prefill inference",
                 );
             }
+        }
+    }
+
+    #[test]
+    fn beam_prompt_state_tracks_open_assistant_analysis_and_final_channels() {
+        use super::UnifiedParserStartingState as State;
+
+        for (prompt, expected) in [
+            (
+                "<|start|>assistant<|channel|>final<|message|>",
+                Some(State::Response),
+            ),
+            (
+                "<|start|>assistant<|channel|>analysis<|message|>",
+                Some(State::Reasoning),
+            ),
+            ("", None),
+            ("ordinary prose", None),
+            ("<|start|>user<|channel|>final<|message|>", None),
+            ("<|start|>assistant", Some(State::None)),
+            (
+                "<|start|>assistant<|channel|>redacted<|message|>",
+                Some(State::None),
+            ),
+            (
+                "<|start|>assistant<|channel|>Final<|message|>",
+                Some(State::None),
+            ),
+            (
+                "<|start|>assistant<|channel|>final-x<|message|>",
+                Some(State::None),
+            ),
+            (
+                "<|start|>assistant<|channel|>analysisx<|message|>",
+                Some(State::None),
+            ),
+            (
+                "<|start|>assistant<|channel|>final<|message|>body<|end|>",
+                Some(State::None),
+            ),
+            (
+                "<|start|>assistant<|channel|>analysis<|message|>body<|end|>",
+                Some(State::None),
+            ),
+        ] {
+            assert_eq!(beam_prompt_open_channel(prompt), expected, "{prompt:?}");
         }
     }
 }

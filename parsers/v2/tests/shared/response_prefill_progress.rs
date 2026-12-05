@@ -196,7 +196,7 @@ fn minimax_batch_does_not_use_ancestor_tags_inside_a_nested_string() {
 }
 
 #[test]
-fn beam_batch_prefill_ignores_quoted_markers() {
+fn beam_descriptor_batch_prefill_ignores_quoted_markers() {
     let descriptor = dynamo_parsers_v2::resolve_unified_parser("beam")
         .unwrap()
         .descriptor;
@@ -632,6 +632,151 @@ fn response_prefill_streams_long_argument_after_literal_marker() {
             }
         }
     }
+}
+
+#[test]
+fn guided_provisional_arguments_prefix_the_final_normalized_payload() {
+    let cases = [
+        (
+            "duplicate keys",
+            r#"{"path":"x","content":"first","content":"last"}"#,
+            true,
+        ),
+        ("reordered keys", r#"{"content":"last","path":"x"}"#, true),
+        ("schema coercion", r#"{"path":17,"content":true}"#, true),
+        (
+            "escaped content",
+            r#"{"path":"x","content":"line\nquote\"tail"}"#,
+            true,
+        ),
+        (
+            "unknown field",
+            r#"{"path":"x","content":"ok","extra":"kept"}"#,
+            true,
+        ),
+        (
+            "malformed value",
+            r#"{"path":"x","content":"unfinished"#,
+            false,
+        ),
+    ];
+    // Existing duplicate-key provisional rewrites are tracked by DIS-3649.
+    let duplicate_key_rewrite_families = [
+        "deepseek_v4",
+        "deepseek_v41",
+        "gemma4",
+        "glm47",
+        "hermes",
+        "qwen3",
+        "qwen3_coder",
+        "nemotron_v3",
+        "minimax_m3",
+        "muse_glimmer",
+        "muse_spark",
+        "beam",
+        "kimi_k2",
+        "kimi_k3",
+        "gpt_oss",
+        "harmony",
+        "solar_open2",
+    ];
+    let mut failures = Vec::new();
+
+    for family in guided_families() {
+        for named in [false, true] {
+            for (case, arguments, valid) in cases {
+                let canonical = dynamo_parsers_v2::canonical_unified_family(family);
+                if case == "duplicate keys"
+                    && canonical
+                        .is_some_and(|family| duplicate_key_rewrite_families.contains(&family))
+                {
+                    continue;
+                }
+                let input = if named {
+                    arguments.to_string()
+                } else {
+                    format!(r#"[{{"name":"write_file","arguments":{arguments}}}]"#)
+                };
+                let mut parser = create_unified_parser_for_family(family, &tools()).unwrap();
+                parser
+                    .initialize_request(UnifiedParserInit {
+                        starting_state: UnifiedParserStartingState::Response,
+                        tool_output_mode: mode(named),
+                        invalid_guided_payload: InvalidGuidedPayloadPolicy::StreamBestEffort,
+                        ..Default::default()
+                    })
+                    .unwrap();
+
+                let mut events = Vec::new();
+                let mut accumulated = String::new();
+                let mut prefixes = Vec::new();
+                let mut complete = false;
+                for character in input.chars() {
+                    for event in parser.push(&character.to_string()).unwrap() {
+                        if let UnifiedParserEvent::ToolCall(call) = &event {
+                            accumulated.push_str(&call.arguments);
+                            prefixes.push((accumulated.clone(), call.complete));
+                            complete |= call.complete;
+                        }
+                        events.push(event);
+                    }
+                }
+                for event in parser.finish().unwrap().events {
+                    if let UnifiedParserEvent::ToolCall(call) = &event {
+                        accumulated.push_str(&call.arguments);
+                        prefixes.push((accumulated.clone(), call.complete));
+                        complete |= call.complete;
+                    }
+                    events.push(event);
+                }
+
+                let assembled = assemble(&events);
+                if valid {
+                    let calls: Vec<_> = assembled
+                        .iter()
+                        .filter_map(|event| match event {
+                            UnifiedEvent::ToolCall { arguments, .. } => Some(arguments),
+                            _ => None,
+                        })
+                        .collect();
+                    if calls.len() != 1 {
+                        failures.push(format!(
+                            "{family} named={named} case={case}: expected one completed call, got {}",
+                            calls.len()
+                        ));
+                        continue;
+                    }
+                    let final_arguments = calls[0].to_string();
+                    if !complete {
+                        failures.push(format!(
+                            "{family} named={named} case={case}: no complete call was emitted"
+                        ));
+                    }
+                    if prefixes
+                        .iter()
+                        .any(|(prefix, _)| !final_arguments.starts_with(prefix))
+                    {
+                        failures.push(format!(
+                            "{family} named={named} case={case}: a provisional prefix was rewritten by final normalization"
+                        ));
+                    }
+                } else {
+                    if complete
+                        || assembled
+                            .iter()
+                            .any(|event| matches!(event, UnifiedEvent::ToolCall { .. }))
+                        || prefixes.iter().any(|(_, was_complete)| *was_complete)
+                    {
+                        failures.push(format!(
+                            "{family} named={named} case={case}: malformed payload became complete"
+                        ));
+                    }
+                }
+            }
+        }
+    }
+
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
 #[test]

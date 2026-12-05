@@ -136,7 +136,18 @@ mod tests {
             standalone_batch_tool_family("qwen3_coder"),
             Some("qwen3_coder")
         );
-        for selector in ["qwen3", "glm47", "muse_spark_open", "unknown"] {
+        for selector in [
+            "qwen3",
+            "glm47",
+            "muse_spark_open",
+            "mistral",
+            "DeepSeek_v4",
+            "deepseek.v4",
+            " deepseek_v4",
+            "deepseek_v4!",
+            "unknown",
+            "",
+        ] {
             assert_eq!(standalone_batch_tool_family(selector), None);
         }
     }

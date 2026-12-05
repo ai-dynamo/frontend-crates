@@ -1508,6 +1508,56 @@ mod tests {
     }
 
     #[test]
+    fn guided_native_json_body_scans_only_new_bytes() {
+        let prefix = "<|start|>assistant to=functions.f<|channel|>commentary<|message|>";
+        let mut previous_work = 0;
+        for repeats in [256, 512] {
+            let body = serde_json::to_string(&(0..repeats).collect::<Vec<_>>()).unwrap();
+            let fallback = r#"[{"name":"f","arguments":{"x":"ok"}}]"#;
+            let input = format!("{prefix}{body}<|call|> {fallback}");
+            let init = UnifiedParserInit {
+                tool_output_mode: UnifiedToolOutputMode::GuidedJson { named_tool: None },
+                ..Default::default()
+            };
+            let mut streamed = create_unified_parser_for_family("harmony", &[]).unwrap();
+            streamed.initialize_request(init).unwrap();
+            reset_guided_prefix_examined_bytes();
+            let mut events = Vec::new();
+            for character in input.chars() {
+                events.extend(streamed.push(&character.to_string()).unwrap());
+            }
+            events.extend(streamed.finish().unwrap().events);
+
+            assert_eq!(
+                assemble(&events),
+                vec![UnifiedEvent::ToolCall {
+                    name: "f".into(),
+                    arguments: serde_json::json!({"x":"ok"})
+                }]
+            );
+            let work = guided_prefix_examined_bytes();
+            println!(
+                "harmony JSON body: {work} examined bytes for {} input bytes (body {})",
+                input.len(),
+                body.len()
+            );
+            assert!(work >= body.len(), "JSON body bytes were not measured");
+            assert!(
+                work < input.len() * 200,
+                "{work} examined bytes for {} input bytes",
+                input.len()
+            );
+            if previous_work > 0 {
+                assert!(
+                    work <= previous_work * 2 + 256,
+                    "JSON body scan is not linear: {previous_work} -> {work}"
+                );
+            }
+            previous_work = work;
+        }
+    }
+
+    #[test]
     fn guided_native_parameter_braces_remain_owned_at_every_split() {
         for (family, prefix) in [
             (
@@ -2492,6 +2542,56 @@ mod tests {
             debug.finish().unwrap().events
         );
         assert_eq!(plain.reset(), debug.reset());
+    }
+
+    #[test]
+    fn debug_wrapper_preserves_native_completion_metadata() {
+        let partial = "<tool_call><function=get_weather><parameter=city>Paris";
+        let mut plain = qwen3::qwen3_unified(&[]);
+        let mut debug: Box<dyn UnifiedParser> = Box::new(DebugUnifiedParser {
+            family: "qwen3".into(),
+            inner: qwen3::qwen3_unified(&[]),
+        });
+        let mut plain_output = UnifiedParserOutput::default();
+        let mut debug_output = UnifiedParserOutput::default();
+
+        plain.parse_into(partial, &mut plain_output).unwrap();
+        debug.parse_into(partial, &mut debug_output).unwrap();
+        assert_eq!(plain_output, debug_output);
+        assert_eq!(
+            plain.has_pending_native_tool_call(),
+            debug.has_pending_native_tool_call()
+        );
+        assert_eq!(
+            plain.native_tool_completion(),
+            debug.native_tool_completion()
+        );
+
+        assert_eq!(plain.finish().unwrap(), debug.finish().unwrap());
+        assert_eq!(
+            plain.native_tool_completion(),
+            debug.native_tool_completion()
+        );
+        assert!(!plain.has_pending_native_tool_call());
+        assert!(!debug.has_pending_native_tool_call());
+    }
+
+    #[test]
+    fn debug_wrapper_preserves_message_phase_events() {
+        let mut plain = muse_spark::muse_spark_unified(&[]);
+        let mut debug: Box<dyn UnifiedParser> = Box::new(DebugUnifiedParser {
+            family: "muse_spark".into(),
+            inner: muse_spark::muse_spark_unified(&[]),
+        });
+        plain.preserve_message_phases(true);
+        debug.preserve_message_phases(true);
+        let input = concat!(
+            "<|start|>assistant to=commentary<|message|>Checking.<|eom|>",
+            "<|start|>assistant to=user<|message|>Done.<|eot|>"
+        );
+
+        assert_eq!(plain.push(input).unwrap(), debug.push(input).unwrap());
+        assert_eq!(plain.finish().unwrap(), debug.finish().unwrap());
     }
 
     #[test]

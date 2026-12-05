@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-use std::process::Command;
+use std::{collections::BTreeSet, process::Command};
 
 use serde_json::{Value, json};
 
@@ -51,6 +51,92 @@ fn ergo_tool_only_construction_keeps_the_model_protocol_error() {
         error.to_string(),
         "Ergo requires validated model CONTROL ids and token-native input; construct unified::ergo::ErgoParser with its model protocol"
     );
+}
+
+#[test]
+fn cli_serializes_every_effective_descriptor_field() {
+    let output = Command::new(env!("CARGO_BIN_EXE_dynamo-parsers-v2"))
+        .arg("--list-parsers")
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{:?}", output.stderr);
+    let registry: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let actual = registry["parsers"].as_array().unwrap();
+
+    let expected_fields = [
+        "aliases",
+        "auto_selection",
+        "auto_without_tool_selectors",
+        "batch_markers",
+        "batch_prefill",
+        "compatible_tool_selectors",
+        "continuation",
+        "deprecated_aliases",
+        "deprecation_note",
+        "discard_native_flush_calls_on_truncation",
+        "errors_are_fatal",
+        "family",
+        "force_response_start_when_reasoning_disabled",
+        "guidance",
+        "implicit_stream_reasoning",
+        "legacy_backend_completion",
+        "legacy_configuration_selectors",
+        "marker_free_batch_response",
+        "native_bare_invoke_marker",
+        "native_call_owns_following_markers",
+        "native_grammar",
+        "native_tool_call_marker",
+        "notify_model_eos",
+        "preserve_message_phases",
+        "preserve_special_tokens",
+        "prompt_closure",
+        "prompt_style",
+        "reasoning_control",
+        "reasoning_mandatory",
+        "reasoning_markers",
+        "required_tokens",
+        "source",
+        "text_input",
+        "token_id_input",
+    ]
+    .into_iter()
+    .collect::<BTreeSet<_>>();
+    for parser in actual {
+        let actual_fields = parser
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect::<BTreeSet<_>>();
+        assert_eq!(
+            actual_fields, expected_fields,
+            "serialized field set for {parser}"
+        );
+    }
+
+    let mut expected = dynamo_parsers_v2::unified_parser_registrations()
+        .into_iter()
+        .map(|registration| {
+            let mut descriptor = serde_json::to_value(&registration.descriptor).unwrap();
+            descriptor["source"] = json!(if registration.is_vendor() {
+                "vendor"
+            } else {
+                "builtin"
+            });
+            descriptor
+        })
+        .collect::<Vec<_>>();
+    expected.extend(
+        dynamo_parsers_v2::token_native_unified_descriptors()
+            .into_iter()
+            .map(|descriptor| {
+                let mut descriptor = serde_json::to_value(descriptor).unwrap();
+                descriptor["source"] = json!("builtin");
+                descriptor
+            }),
+    );
+    expected.sort_by(|a, b| a["family"].as_str().cmp(&b["family"].as_str()));
+    assert_eq!(actual, &expected);
 }
 
 #[test]

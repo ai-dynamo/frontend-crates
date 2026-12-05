@@ -703,6 +703,42 @@ mod tests {
         }]
     }
 
+    #[test]
+    fn native_boundary_rejects_near_openers_and_keeps_parameter_markers_literal() {
+        use crate::unified::NativeToolBoundary;
+
+        let mut boundary = NativeLexicalState::default();
+        assert!(boundary.outside_call());
+        assert_eq!(boundary.resolve_opener("", "<tool_call>"), Some(true));
+        assert_eq!(boundary.resolve_opener("", "<tool_callx>"), Some(false));
+        assert_eq!(boundary.resolve_opener("", "<tool_cal"), None);
+        assert_eq!(
+            boundary.partial_opener_suffix_start("prose <tool_cal"),
+            Some(6)
+        );
+        assert_eq!(boundary.first_call_marker(""), None);
+        assert_eq!(boundary.first_call_marker("ordinary prose"), None);
+        assert_eq!(
+            boundary.first_call_marker(r#""<tool_call><function=fake>""#),
+            None
+        );
+
+        boundary.observe("<tool_call><function=lookup><parameter=payload>");
+        assert!(!boundary.outside_call());
+        assert!(!boundary.can_restart_call());
+        assert_eq!(
+            boundary.first_call_marker("literal <tool_call><function=fake>"),
+            Some(8)
+        );
+        boundary.observe("literal <tool_call><function=fake>");
+        assert!(!boundary.outside_call());
+        assert!(!boundary.can_restart_call());
+
+        boundary.observe("</parameter></function></tool_call>");
+        assert!(boundary.outside_call());
+        assert!(boundary.can_restart_call());
+    }
+
     fn parse_chunks(tools: &[Tool], chunks: &[&str]) -> ToolParseResult {
         let mut parser = Qwen3CoderToolStreamParser::new(tools);
         let mut out = ToolParseResult::default();
