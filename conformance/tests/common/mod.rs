@@ -76,6 +76,10 @@ macro_rules! unified_family_tests {
                 $runner("hermes");
             }
             #[test]
+            fn hy_v4() {
+                $runner("hy_v4");
+            }
+            #[test]
             fn inkling() {
                 $runner("inkling");
             }
@@ -188,6 +192,10 @@ macro_rules! native_family_tests {
             #[test]
             fn hermes() {
                 $runner("hermes");
+            }
+            #[test]
+            fn hy_v4() {
+                $runner("hy_v4");
             }
             #[test]
             fn kimi_k2() {

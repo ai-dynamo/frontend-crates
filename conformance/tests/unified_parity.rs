@@ -205,6 +205,7 @@ fn structural_response_case_checks_the_schema_before_parsing() {
             "deepseek_v41",
             "glm47",
             "gpt_oss",
+            "hy_v4",
             "kimi_k2",
             "kimi_k3",
             "minimax_m3",
@@ -681,6 +682,7 @@ fn missing_inner_closers_obey_family_argument_ownership() {
             "deepseek_v41",
             "gemma4",
             "glm47",
+            "hy_v4",
             "kimi_k3",
             "minimax_m3",
             "muse_glimmer",
@@ -1099,7 +1101,7 @@ fn native_review_variants_share_split_and_finish_coverage() {
             }
         }
     }
-    assert_eq!(checked, 21);
+    assert_eq!(checked, 22);
 }
 
 #[test]
@@ -1210,6 +1212,7 @@ fn reference_argument_and_dotted_name_cases_preserve_results_at_every_split() {
         "glm47",
         "gpt_oss",
         "hermes",
+        "hy_v4",
         "kimi_k2",
         "kimi_k3",
         "minimax_m3",

@@ -689,9 +689,9 @@ async function checkRebaseContracts(tab, reader) {
       .filter(([, families]) => families.includes(row.family)).map(([scenario]) => scenario).sort();
     assert.deepEqual(actual, expected, `${row.family}: every applicable shared variant remains a leaf`);
   }
-  for (const scenario of ['default_reasoning_without_opener', 'default_reasoning_tool_without_closer']) {
-    assert.equal(columns.get(scenario).group_key, 'unified_gnemotron_v3');
-  }
+  // Nemotron v3 and Hy4 both default to reasoning, so these cases use shared sections.
+  assert.equal(columns.get('default_reasoning_without_opener').group_key, 'unified_g10');
+  assert.equal(columns.get('default_reasoning_tool_without_closer').group_key, 'unified_g12');
   const groups = new Map(tab.column_groups.map(group => [group.key, group]));
   const argumentGroups = tab.column_groups.filter(group => group.key.startsWith('unified_g7_'));
   const argumentColumns = tab.columns.filter(column => column.group_key.startsWith('unified_g7_'));
