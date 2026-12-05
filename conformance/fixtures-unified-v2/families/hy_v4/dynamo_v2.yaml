@@ -1,11 +1,15 @@
-capture_selection: {"family":"hy_v4","implementation":"dynamo_v2","lineage":[{"family":"hy_v4","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/hy_v4/dynamo_v2-0.10.17.yaml","version":"0.10.17"}],"mode":"unified","payload_sha256":"bfc8f6b638530c4bd52ade7ec018ea443f498d298d308d4fda7203ce6cc02333","source":"conformance/fixtures-unified-v2/families/hy_v4/dynamo_v2-0.10.17.yaml","surface":"unified","version":"0.10.17"}
+capture_selection: {"family":"hy_v4","implementation":"dynamo_v2","lineage":[{"family":"hy_v4","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/hy_v4/dynamo_v2-0.10.17.yaml","version":"0.10.17"}],"mode":"unified","payload_sha256":"ad3a8728e7f15a2f3a122799ba710dc28309b57b413258188ec0023b1d35e126","source":"conformance/fixtures-unified-v2/families/hy_v4/dynamo_v2-0.10.17.yaml","surface":"unified","version":"0.10.17"}
 document:
   mode: unified
 schema_version: 3
 provenance:
   status: captured
-  origin: origin_d6d01af12cc82f52
+  origin: origin_474cd185ce1a32ce
 origins:
+  origin_474cd185ce1a32ce:
+    crate_version: 0.10.17
+    source_sha256: da989c6c4ba674e565515d2ed2ce1985378130797424a918c7dca4d449fd61ca
+    git_commit: 3eba6c49c6f60ff9db42183e63f47031aedcadac
   origin_d6d01af12cc82f52:
     crate_version: 0.10.17
     source_sha256: 79d42b1fee321802cdd73596f25d84a5939c9c2089487d7f599ab5e5b1aee52f
@@ -20,6 +24,803 @@ contexts:
     mode: unified
     record_metadata:
       parser_path: unified
+  context_16381ee1dc64a97c:
+    mode: unified
+    record_metadata:
+      parser_path: unified
+      verified_recapture:
+        result:
+          assembled:
+          - kind: tool_call
+            name: run
+            arguments: '{"cmd":"git log </tool_call:opensource> --oneline"}'
+          chunks:
+          - expected:
+            - kind: tool_call
+              name: run
+              arguments: '{"cmd":"git log </tool_call:opensource> --oneline"}'
+              complete: true
+          - expected: []
+          capture_input:
+            init:
+              starting_state: None
+              tool_output_mode: Native
+              named_tool: null
+            finish_reason: stop
+            input: </think:opensource><tool_calls:opensource><tool_call:opensource>run<arg_key:opensource>cmd</arg_key:opensource><arg_value:opensource>git log </tool_call:opensource> --oneline</arg_value:opensource></tool_call:opensource></tool_calls:opensource>
+            tools:
+            - name: get_weather
+              parameters:
+                type: object
+                properties:
+                  city:
+                    type: string
+            - name: f
+              parameters:
+                type: object
+                properties:
+                  x:
+                    type: string
+            - name: g
+              parameters:
+                type: object
+                properties:
+                  y:
+                    type: string
+            - name: run
+              parameters:
+                type: object
+                properties:
+                  cmd:
+                    type: string
+            - name: log
+              parameters:
+                type: object
+                properties:
+                  note:
+                    type: string
+            - name: sum_values
+              parameters:
+                type: object
+                properties:
+                  values:
+                    type: array
+                    items:
+                      type: number
+            - name: functions.
+              parameters:
+                type: object
+                properties: {}
+            chunks:
+            - delta_text: </think:opensource><tool_calls:opensource><tool_call:opensource>run<arg_key:opensource>cmd</arg_key:opensource><arg_value:opensource>git log </tool_call:opensource> --oneline</arg_value:opensource></tool_call:opensource></tool_calls:opensource>
+        provenance:
+          crate_version: 0.10.17
+          source_sha256: da989c6c4ba674e565515d2ed2ce1985378130797424a918c7dca4d449fd61ca
+          git_commit: 3eba6c49c6f60ff9db42183e63f47031aedcadac
+          implementation: dynamo_v2
+          version: 0.10.17
+          adapter_sha256: f67dc3caa7339f1cf91df580396f522434c7b3c054256b44826afe51d2c81146
+          job_sha256: c639e8a51f23dab60e80a6c16b4174e4554f737292a5832a273e3389e96c14a0
+        resolution: fresh_execution
+  context_e223a357c5359a2c:
+    mode: unified
+    record_metadata:
+      parser_path: unified
+      verified_recapture:
+        result:
+          assembled:
+          - kind: tool_call
+            name: f
+            arguments: '{"x":" <think:opensource>quoted</think:opensource> <tool_calls:opensource> </tool_calls:opensource> </tool_call:opensource> &amp; \"x\"\\\n "}'
+          chunks:
+          - expected:
+            - kind: tool_call
+              name: f
+              arguments: '{"x":" <think:opensource>quoted</think:opensource> <tool_calls:opensource> </tool_calls:opensource> </tool_call:opensource> &amp; \"x\"\\\n "}'
+              complete: true
+          - expected: []
+          capture_input:
+            init:
+              starting_state: None
+              tool_output_mode: Native
+              named_tool: null
+            finish_reason: stop
+            input: "</think:opensource><tool_calls:opensource><tool_call:opensource>f<arg_key:opensource>x</arg_key:opensource><arg_value:opensource> <think:opensource>quoted</think:opensource> <tool_calls:opensource> </tool_calls:opensource> </tool_call:opensource> &amp; \"x\"\\\n </arg_value:opensource></tool_call:opensource></tool_calls:opensource>"
+            tools:
+            - name: get_weather
+              parameters:
+                type: object
+                properties:
+                  city:
+                    type: string
+            - name: f
+              parameters:
+                type: object
+                properties:
+                  x:
+                    type: string
+            - name: g
+              parameters:
+                type: object
+                properties:
+                  y:
+                    type: string
+            - name: run
+              parameters:
+                type: object
+                properties:
+                  cmd:
+                    type: string
+            - name: log
+              parameters:
+                type: object
+                properties:
+                  note:
+                    type: string
+            - name: sum_values
+              parameters:
+                type: object
+                properties:
+                  values:
+                    type: array
+                    items:
+                      type: number
+            - name: functions.
+              parameters:
+                type: object
+                properties: {}
+            chunks:
+            - delta_text: "</think:opensource><tool_calls:opensource><tool_call:opensource>f<arg_key:opensource>x</arg_key:opensource><arg_value:opensource> <think:opensource>quoted</think:opensource> <tool_calls:opensource> </tool_calls:opensource> </tool_call:opensource> &amp; \"x\"\\\n </arg_value:opensource></tool_call:opensource></tool_calls:opensource>"
+        provenance:
+          crate_version: 0.10.17
+          source_sha256: da989c6c4ba674e565515d2ed2ce1985378130797424a918c7dca4d449fd61ca
+          git_commit: 3eba6c49c6f60ff9db42183e63f47031aedcadac
+          implementation: dynamo_v2
+          version: 0.10.17
+          adapter_sha256: f67dc3caa7339f1cf91df580396f522434c7b3c054256b44826afe51d2c81146
+          job_sha256: d777611ecbc7c04a7b434bf0554624cd3cbf4243fc042e0b4f6b4133fa29054c
+        resolution: fresh_execution
+  context_beb41e02fb349898:
+    mode: unified
+    record_metadata:
+      parser_path: unified
+      verified_recapture:
+        result:
+          assembled:
+          - kind: tool_call
+            name: run
+            arguments: '{"cmd":"before </tool_call:opensource><tool_call:opensource>get_weather</tool_call:opensource> after"}'
+          chunks:
+          - expected:
+            - kind: tool_call
+              name: run
+              arguments: '{"cmd":"before </tool_call:opensource><tool_call:opensource>get_weather</tool_call:opensource> after"'
+              complete: false
+          - expected:
+            - kind: tool_call
+              name: null
+              arguments: '}'
+              complete: true
+          capture_input:
+            init:
+              starting_state: None
+              tool_output_mode: Native
+              named_tool: null
+            finish_reason: stop
+            input: </think:opensource><tool_calls:opensource><tool_call:opensource>run<arg_key:opensource>cmd</arg_key:opensource><arg_value:opensource>before </tool_call:opensource><tool_call:opensource>get_weather</tool_call:opensource> after</arg_value:opensource></tool_call:opensource></tool_calls:opensource>
+            tools:
+            - name: get_weather
+              parameters:
+                type: object
+                properties:
+                  city:
+                    type: string
+            - name: f
+              parameters:
+                type: object
+                properties:
+                  x:
+                    type: string
+            - name: g
+              parameters:
+                type: object
+                properties:
+                  y:
+                    type: string
+            - name: run
+              parameters:
+                type: object
+                properties:
+                  cmd:
+                    type: string
+            - name: log
+              parameters:
+                type: object
+                properties:
+                  note:
+                    type: string
+            - name: sum_values
+              parameters:
+                type: object
+                properties:
+                  values:
+                    type: array
+                    items:
+                      type: number
+            - name: functions.
+              parameters:
+                type: object
+                properties: {}
+            chunks:
+            - delta_text: </think:opensource><tool_calls:opensource><tool_call:opensource>run<arg_key:opensource>cmd</arg_key:opensource><arg_value:opensource>before </tool_call:opensource><tool_call:opensource>get_weather</tool_call:opensource> after</arg_value:opensource></tool_call:opensource></tool_calls:opensource>
+        provenance:
+          crate_version: 0.10.17
+          source_sha256: da989c6c4ba674e565515d2ed2ce1985378130797424a918c7dca4d449fd61ca
+          git_commit: 3eba6c49c6f60ff9db42183e63f47031aedcadac
+          implementation: dynamo_v2
+          version: 0.10.17
+          adapter_sha256: f67dc3caa7339f1cf91df580396f522434c7b3c054256b44826afe51d2c81146
+          job_sha256: 0e19ade153dcfef8b4e79846c400552cc9d9670fcd3ee8365d8fe87b4f91859e
+        resolution: fresh_execution
+  context_9154f81a9dfc25d7:
+    mode: unified
+    record_metadata:
+      parser_path: unified
+      verified_recapture:
+        result:
+          assembled:
+          - kind: tool_call
+            name: get_weather
+            arguments: '{"city": "a > b"}'
+          chunks:
+          - expected:
+            - kind: tool_call
+              name: get_weather
+              arguments: '{"city": "a > b"}'
+              complete: true
+          - expected: []
+          capture_input:
+            init:
+              starting_state: None
+              tool_output_mode: GuidedJson
+              named_tool: null
+            finish_reason: stop
+            input: '</think:opensource><tool_call:opensource>get_weather[{"name": "get_weather", "arguments": {"city": "a > b"}}]'
+            tools:
+            - name: get_weather
+              parameters:
+                type: object
+                properties:
+                  city:
+                    type: string
+            - name: f
+              parameters:
+                type: object
+                properties:
+                  x:
+                    type: string
+            - name: g
+              parameters:
+                type: object
+                properties:
+                  y:
+                    type: string
+            - name: run
+              parameters:
+                type: object
+                properties:
+                  cmd:
+                    type: string
+            - name: log
+              parameters:
+                type: object
+                properties:
+                  note:
+                    type: string
+            - name: sum_values
+              parameters:
+                type: object
+                properties:
+                  values:
+                    type: array
+                    items:
+                      type: number
+            - name: functions.
+              parameters:
+                type: object
+                properties: {}
+            chunks:
+            - delta_text: '</think:opensource><tool_call:opensource>get_weather[{"name": "get_weather", "arguments": {"city": "a > b"}}]'
+        provenance:
+          crate_version: 0.10.17
+          source_sha256: da989c6c4ba674e565515d2ed2ce1985378130797424a918c7dca4d449fd61ca
+          git_commit: 3eba6c49c6f60ff9db42183e63f47031aedcadac
+          implementation: dynamo_v2
+          version: 0.10.17
+          adapter_sha256: f67dc3caa7339f1cf91df580396f522434c7b3c054256b44826afe51d2c81146
+          job_sha256: 090830854c2829c2803bea00f1d1675c52bcd9b413817850dd65e276da7daa5a
+        resolution: fresh_execution
+  context_ec30cdff3d11c4d9:
+    mode: unified
+    record_metadata:
+      parser_path: unified
+      verified_recapture:
+        result:
+          assembled: []
+          chunks:
+          - expected: []
+          - expected: []
+          capture_input:
+            init:
+              starting_state: None
+              tool_output_mode: GuidedJson
+              named_tool: null
+            finish_reason: stop
+            input: </think:opensource><tool_calls:opensource><tool_call:opensource>get_weather<arg_key:opensource>city</arg_key:opensource><arg_value:opensource>Paris</arg_value:opensource></tool_call:opensource></tool_calls:opensource>
+            tools:
+            - name: get_weather
+              parameters:
+                type: object
+                properties:
+                  city:
+                    type: string
+            - name: f
+              parameters:
+                type: object
+                properties:
+                  x:
+                    type: string
+            - name: g
+              parameters:
+                type: object
+                properties:
+                  y:
+                    type: string
+            - name: run
+              parameters:
+                type: object
+                properties:
+                  cmd:
+                    type: string
+            - name: log
+              parameters:
+                type: object
+                properties:
+                  note:
+                    type: string
+            - name: sum_values
+              parameters:
+                type: object
+                properties:
+                  values:
+                    type: array
+                    items:
+                      type: number
+            - name: functions.
+              parameters:
+                type: object
+                properties: {}
+            chunks:
+            - delta_text: </think:opensource><tool_calls:opensource><tool_call:opensource>get_weather<arg_key:opensource>city</arg_key:opensource><arg_value:opensource>Paris</arg_value:opensource></tool_call:opensource></tool_calls:opensource>
+        provenance:
+          crate_version: 0.10.17
+          source_sha256: da989c6c4ba674e565515d2ed2ce1985378130797424a918c7dca4d449fd61ca
+          git_commit: 3eba6c49c6f60ff9db42183e63f47031aedcadac
+          implementation: dynamo_v2
+          version: 0.10.17
+          adapter_sha256: f67dc3caa7339f1cf91df580396f522434c7b3c054256b44826afe51d2c81146
+          job_sha256: 33fed237d7c8e26ec4223a366777c4ee106bdc4c20a9b0afdcf266537d259e4a
+        resolution: fresh_execution
+  context_bb2215d2f643ad39:
+    mode: unified
+    record_metadata:
+      parser_path: unified
+      verified_recapture:
+        result:
+          assembled:
+          - kind: text
+            text: I mean <think:opensource>self literal</think:opensource>
+          - kind: tool_call
+            name: get_weather
+            arguments: '{"city": "Paris"}'
+          chunks:
+          - expected:
+            - kind: text
+              text: I mean <think:opensource>self literal</think:opensource>
+            - kind: tool_call
+              name: get_weather
+              arguments: '{"city": "Paris"}'
+              complete: true
+          - expected: []
+          capture_input:
+            init:
+              starting_state: Response
+              tool_output_mode: GuidedJson
+              named_tool: null
+            finish_reason: stop
+            input: 'I mean <think:opensource>self literal</think:opensource><tool_calls:opensource><tool_call:opensource>f<arg_key:opensource>x</arg_key:opensource><arg_value:opensource>[{"name":"get_weather","arguments":{"city":"Rome"}}]</arg_value:opensource></tool_call:opensource></tool_calls:opensource>[{"name": "get_weather", "arguments": {"city": "Paris"}}]'
+            tools:
+            - name: get_weather
+              parameters:
+                type: object
+                properties:
+                  city:
+                    type: string
+            - name: f
+              parameters:
+                type: object
+                properties:
+                  x:
+                    type: string
+            - name: g
+              parameters:
+                type: object
+                properties:
+                  y:
+                    type: string
+            - name: run
+              parameters:
+                type: object
+                properties:
+                  cmd:
+                    type: string
+            - name: log
+              parameters:
+                type: object
+                properties:
+                  note:
+                    type: string
+            - name: sum_values
+              parameters:
+                type: object
+                properties:
+                  values:
+                    type: array
+                    items:
+                      type: number
+            - name: functions.
+              parameters:
+                type: object
+                properties: {}
+            chunks:
+            - delta_text: 'I mean <think:opensource>self literal</think:opensource><tool_calls:opensource><tool_call:opensource>f<arg_key:opensource>x</arg_key:opensource><arg_value:opensource>[{"name":"get_weather","arguments":{"city":"Rome"}}]</arg_value:opensource></tool_call:opensource></tool_calls:opensource>[{"name": "get_weather", "arguments": {"city": "Paris"}}]'
+        provenance:
+          crate_version: 0.10.17
+          source_sha256: da989c6c4ba674e565515d2ed2ce1985378130797424a918c7dca4d449fd61ca
+          git_commit: 3eba6c49c6f60ff9db42183e63f47031aedcadac
+          implementation: dynamo_v2
+          version: 0.10.17
+          adapter_sha256: f67dc3caa7339f1cf91df580396f522434c7b3c054256b44826afe51d2c81146
+          job_sha256: 6eb4697782a9c67b1a4beff0b71828183b78f4aeb58dd81c45096d7c5f9c3173
+        resolution: fresh_execution
+  context_c033a43d224c2e23:
+    mode: unified
+    record_metadata:
+      parser_path: unified
+      verified_recapture:
+        result:
+          assembled:
+          - kind: text
+            text: I mean <think:opensource>self literal</think:opensource>
+          - kind: tool_call
+            name: get_weather
+            arguments: '{"city": "Paris"}'
+          chunks:
+          - expected:
+            - kind: text
+              text: I mean <think:opensource>self literal</think:opensource>
+            - kind: tool_call
+              name: get_weather
+              arguments: '{"city": "Paris"}'
+              complete: true
+          - expected: []
+          capture_input:
+            init:
+              starting_state: Response
+              tool_output_mode: GuidedJson
+              named_tool: null
+            finish_reason: stop
+            input: 'I mean <think:opensource>self literal</think:opensource><tool_calls:opensource><tool_call:opensource>f<arg_key:opensource>x</arg_key:opensource><arg_value:opensource>{"city":"Rome"}</arg_value:opensource></tool_call:opensource></tool_calls:opensource>[{"name": "get_weather", "arguments": {"city": "Paris"}}]'
+            tools:
+            - name: get_weather
+              parameters:
+                type: object
+                properties:
+                  city:
+                    type: string
+            - name: f
+              parameters:
+                type: object
+                properties:
+                  x:
+                    type: string
+            - name: g
+              parameters:
+                type: object
+                properties:
+                  y:
+                    type: string
+            - name: run
+              parameters:
+                type: object
+                properties:
+                  cmd:
+                    type: string
+            - name: log
+              parameters:
+                type: object
+                properties:
+                  note:
+                    type: string
+            - name: sum_values
+              parameters:
+                type: object
+                properties:
+                  values:
+                    type: array
+                    items:
+                      type: number
+            - name: functions.
+              parameters:
+                type: object
+                properties: {}
+            chunks:
+            - delta_text: 'I mean <think:opensource>self literal</think:opensource><tool_calls:opensource><tool_call:opensource>f<arg_key:opensource>x</arg_key:opensource><arg_value:opensource>{"city":"Rome"}</arg_value:opensource></tool_call:opensource></tool_calls:opensource>[{"name": "get_weather", "arguments": {"city": "Paris"}}]'
+        provenance:
+          crate_version: 0.10.17
+          source_sha256: da989c6c4ba674e565515d2ed2ce1985378130797424a918c7dca4d449fd61ca
+          git_commit: 3eba6c49c6f60ff9db42183e63f47031aedcadac
+          implementation: dynamo_v2
+          version: 0.10.17
+          adapter_sha256: f67dc3caa7339f1cf91df580396f522434c7b3c054256b44826afe51d2c81146
+          job_sha256: 6498730216af24d74ab44b8635c9f1431829fb7cf409a5c01aa338fd4938680c
+        resolution: fresh_execution
+  context_da35087a5b094fe4:
+    mode: unified
+    record_metadata:
+      parser_path: unified
+      verified_recapture:
+        result:
+          assembled:
+          - kind: text
+            text: I mean <think:opensource>self literal</think:opensource>
+          - kind: tool_call
+            name: get_weather
+            arguments: '{"city": "Paris"}'
+          chunks:
+          - expected:
+            - kind: text
+              text: I mean <think:opensource>self literal</think:opensource>
+            - kind: tool_call
+              name: get_weather
+              arguments: '{"city": "Paris"}'
+              complete: true
+          - expected: []
+          capture_input:
+            init:
+              starting_state: Response
+              tool_output_mode: GuidedJson
+              named_tool: null
+            finish_reason: stop
+            input: 'I mean <think:opensource>self literal</think:opensource><tool_calls:opensource><tool_call:opensource>f<arg_key:opensource>x</arg_key:opensource><arg_value:opensource>"[{\"name\":\"get_weather\",\"arguments\":{\"city\":\"Rome\"}}]"</arg_value:opensource></tool_call:opensource></tool_calls:opensource>[{"name": "get_weather", "arguments": {"city": "Paris"}}]'
+            tools:
+            - name: get_weather
+              parameters:
+                type: object
+                properties:
+                  city:
+                    type: string
+            - name: f
+              parameters:
+                type: object
+                properties:
+                  x:
+                    type: string
+            - name: g
+              parameters:
+                type: object
+                properties:
+                  y:
+                    type: string
+            - name: run
+              parameters:
+                type: object
+                properties:
+                  cmd:
+                    type: string
+            - name: log
+              parameters:
+                type: object
+                properties:
+                  note:
+                    type: string
+            - name: sum_values
+              parameters:
+                type: object
+                properties:
+                  values:
+                    type: array
+                    items:
+                      type: number
+            - name: functions.
+              parameters:
+                type: object
+                properties: {}
+            chunks:
+            - delta_text: 'I mean <think:opensource>self literal</think:opensource><tool_calls:opensource><tool_call:opensource>f<arg_key:opensource>x</arg_key:opensource><arg_value:opensource>"[{\"name\":\"get_weather\",\"arguments\":{\"city\":\"Rome\"}}]"</arg_value:opensource></tool_call:opensource></tool_calls:opensource>[{"name": "get_weather", "arguments": {"city": "Paris"}}]'
+        provenance:
+          crate_version: 0.10.17
+          source_sha256: da989c6c4ba674e565515d2ed2ce1985378130797424a918c7dca4d449fd61ca
+          git_commit: 3eba6c49c6f60ff9db42183e63f47031aedcadac
+          implementation: dynamo_v2
+          version: 0.10.17
+          adapter_sha256: f67dc3caa7339f1cf91df580396f522434c7b3c054256b44826afe51d2c81146
+          job_sha256: fa3955975d36049fb15596bdfb5aeb8b9c50fe94f64a38a7c7bfb8c705bdf51d
+        resolution: fresh_execution
+  context_b5fe2703e22d6072:
+    mode: unified
+    record_metadata:
+      parser_path: unified
+      verified_recapture:
+        result:
+          assembled:
+          - kind: text
+            text: '{}I mean <think:opensource>self literal</think:opensource>'
+          - kind: tool_call
+            name: get_weather
+            arguments: '{"city": "Paris"}'
+          chunks:
+          - expected:
+            - kind: text
+              text: '{}I mean <think:opensource>self literal</think:opensource>'
+            - kind: tool_call
+              name: get_weather
+              arguments: '{"city": "Paris"}'
+              complete: true
+          - expected: []
+          capture_input:
+            init:
+              starting_state: Response
+              tool_output_mode: GuidedJson
+              named_tool: null
+            finish_reason: stop
+            input: '{}I mean <think:opensource>self literal</think:opensource><tool_calls:opensource><tool_call:opensource>f<arg_key:opensource>x</arg_key:opensource><arg_value:opensource>[{"name":"get_weather","arguments":{"city":"Rome"}}]</arg_value:opensource></tool_call:opensource></tool_calls:opensource>[{"name": "get_weather", "arguments": {"city": "Paris"}}]'
+            tools:
+            - name: get_weather
+              parameters:
+                type: object
+                properties:
+                  city:
+                    type: string
+            - name: f
+              parameters:
+                type: object
+                properties:
+                  x:
+                    type: string
+            - name: g
+              parameters:
+                type: object
+                properties:
+                  y:
+                    type: string
+            - name: run
+              parameters:
+                type: object
+                properties:
+                  cmd:
+                    type: string
+            - name: log
+              parameters:
+                type: object
+                properties:
+                  note:
+                    type: string
+            - name: sum_values
+              parameters:
+                type: object
+                properties:
+                  values:
+                    type: array
+                    items:
+                      type: number
+            - name: functions.
+              parameters:
+                type: object
+                properties: {}
+            chunks:
+            - delta_text: '{}I mean <think:opensource>self literal</think:opensource><tool_calls:opensource><tool_call:opensource>f<arg_key:opensource>x</arg_key:opensource><arg_value:opensource>[{"name":"get_weather","arguments":{"city":"Rome"}}]</arg_value:opensource></tool_call:opensource></tool_calls:opensource>[{"name": "get_weather", "arguments": {"city": "Paris"}}]'
+        provenance:
+          crate_version: 0.10.17
+          source_sha256: da989c6c4ba674e565515d2ed2ce1985378130797424a918c7dca4d449fd61ca
+          git_commit: 3eba6c49c6f60ff9db42183e63f47031aedcadac
+          implementation: dynamo_v2
+          version: 0.10.17
+          adapter_sha256: f67dc3caa7339f1cf91df580396f522434c7b3c054256b44826afe51d2c81146
+          job_sha256: 4d17ae528ccd3197c13cfacec6c64b6bc9f5e467409fd97184bc9a71faad63f7
+        resolution: fresh_execution
+  context_65d482aeb5994eed:
+    mode: unified
+    record_metadata:
+      parser_path: unified
+      verified_recapture:
+        result:
+          assembled:
+          - kind: text
+            text: 'ok then '
+          - kind: tool_call
+            name: get_weather
+            arguments: '{"city": "Paris"}'
+          chunks:
+          - expected:
+            - kind: text
+              text: 'ok then '
+            - kind: tool_call
+              name: get_weather
+              arguments: '{"city": "Paris"}'
+              complete: true
+          - expected: []
+          capture_input:
+            init:
+              starting_state: Response
+              tool_output_mode: GuidedJson
+              named_tool: null
+            finish_reason: stop
+            input: "<tool_calls:opensource><tool_call:opensource>f<arg_key:opensource>x</arg_key:opensource><arg_value:opensource>{\"city\":\"Rome\"}</arg_value:opensource></tool_call:opensource></tool_calls:opensource> \n\t ok then [{\"name\": \"get_weather\", \"arguments\": {\"city\": \"Paris\"}}]"
+            tools:
+            - name: get_weather
+              parameters:
+                type: object
+                properties:
+                  city:
+                    type: string
+            - name: f
+              parameters:
+                type: object
+                properties:
+                  x:
+                    type: string
+            - name: g
+              parameters:
+                type: object
+                properties:
+                  y:
+                    type: string
+            - name: run
+              parameters:
+                type: object
+                properties:
+                  cmd:
+                    type: string
+            - name: log
+              parameters:
+                type: object
+                properties:
+                  note:
+                    type: string
+            - name: sum_values
+              parameters:
+                type: object
+                properties:
+                  values:
+                    type: array
+                    items:
+                      type: number
+            - name: functions.
+              parameters:
+                type: object
+                properties: {}
+            chunks:
+            - delta_text: "<tool_calls:opensource><tool_call:opensource>f<arg_key:opensource>x</arg_key:opensource><arg_value:opensource>{\"city\":\"Rome\"}</arg_value:opensource></tool_call:opensource></tool_calls:opensource> \n\t ok then [{\"name\": \"get_weather\", \"arguments\": {\"city\": \"Paris\"}}]"
+        provenance:
+          crate_version: 0.10.17
+          source_sha256: da989c6c4ba674e565515d2ed2ce1985378130797424a918c7dca4d449fd61ca
+          git_commit: 3eba6c49c6f60ff9db42183e63f47031aedcadac
+          implementation: dynamo_v2
+          version: 0.10.17
+          adapter_sha256: f67dc3caa7339f1cf91df580396f522434c7b3c054256b44826afe51d2c81146
+          job_sha256: 96614ad18c861fc07c9d71d1172903e5855cbee5a16259d8e3fdcc3d9b4d1e1d
+        resolution: fresh_execution
 record_defaults:
   member: conformance/fixtures-unified-v2/families/hy_v4/dynamo_v2-0.10.17.yaml
   producer: producer_014a300a46784889
@@ -219,6 +1020,7 @@ records:
       - expected: []
   arg_marker_in_string:
     case_key: UNIFIED.7-tool-argument-text-preservation-arg_marker_in_string
+    context: context_16381ee1dc64a97c
     request: 03d2f3f2ed547f1daff72fd9fae3fc61cffb3e903db010cc516d40c0bcd2e03e
     output:
       assembled:
@@ -1068,6 +1870,7 @@ records:
           text: ''''
   deepseek_v41_mixed_control_text_in_string:
     case_key: UNIFIED.7-tool-argument-text-preservation-deepseek_v41_mixed_control_text_in_string
+    context: context_e223a357c5359a2c
     request: f6c513cb2d2a6215b2ba18bec0d82a6f9412e01cf0bc18d115ccc1cc78362631
     output:
       assembled:
@@ -1219,6 +2022,7 @@ records:
       - expected: []
   glm47_parameterless_call_shape_inside_argument:
     case_key: UNIFIED.glm5-parameterless_call_shape_inside_argument
+    context: context_beb41e02fb349898
     request: 703701547432e7dad893f418de566883b6097a43b60b740867d92f3ec8b24a0d
     output:
       assembled:
@@ -1444,6 +2248,7 @@ records:
       - expected: []
   guided_json_gt_in_argument_named_bare_opener:
     case_key: UNIFIED.30-guided_json_gt_in_argument_named_bare_opener
+    context: context_9154f81a9dfc25d7
     request: 106c0ef4a93ba8c1fff67d993cb432e218701d036c313b22361ec651d479431e
     output:
       assembled:
@@ -1590,6 +2395,7 @@ records:
       - expected: []
   guided_json_native_markup_only:
     case_key: UNIFIED.32-guided_json_native_markup_only
+    context: context_ec30cdff3d11c4d9
     request: fb51ed79009872f39f8b57e09425c432bc8a9f6c9814fdf1b5097a20afd0a2d1
     output:
       assembled:
@@ -1602,6 +2408,7 @@ records:
       - expected: []
   guided_json_native_parameter_array_before_payload:
     case_key: UNIFIED.35-guided_json_native_parameter_array_before_payload
+    context: context_bb2215d2f643ad39
     request: 8eb5e615a20a94d75dc0ae18976e39e761dc5e57760258f04ed04db773f78708
     output:
       assembled:
@@ -1629,14 +2436,14 @@ records:
     output:
       assembled:
       - kind: reasoning
-        text: before f<arg_key:opensource>x</arg_key:opensource><arg_value:opensource>é🙂<par{value}</arg_value:opensource></tool_call:opensource> after
+        text: "before f<arg_key:opensource>x</arg_key:opensource><arg_value:opensource>é\U0001F642<par{value}</arg_value:opensource></tool_call:opensource> after"
       - kind: tool_call
         name: get_weather
         arguments: '{"city": "Paris"}'
       chunks:
       - expected:
         - kind: reasoning
-          text: before f<arg_key:opensource>x</arg_key:opensource><arg_value:opensource>é🙂<par{value}</arg_value:opensource></tool_call:opensource> after
+          text: "before f<arg_key:opensource>x</arg_key:opensource><arg_value:opensource>é\U0001F642<par{value}</arg_value:opensource></tool_call:opensource> after"
         - kind: tool_call
           name: get_weather
           arguments: '{"city": "Paris"}'
@@ -1644,6 +2451,7 @@ records:
       - expected: []
   guided_json_native_parameter_object_before_payload:
     case_key: UNIFIED.35-guided_json_native_parameter_object_before_payload
+    context: context_c033a43d224c2e23
     request: 599ae83d35992f93a05b3da03ed909b6468538839da75ddd268c795bd18c5e67
     output:
       assembled:
@@ -1663,6 +2471,7 @@ records:
       - expected: []
   guided_json_native_parameter_string_before_payload:
     case_key: UNIFIED.35-guided_json_native_parameter_string_before_payload
+    context: context_da35087a5b094fe4
     request: b29f41f8f2d6b4f44026e59b4c7af3633a99fbcc66c2543fcdeaf36945b9deef
     output:
       assembled:
@@ -1682,6 +2491,7 @@ records:
       - expected: []
   guided_json_noncall_before_native_array_before_payload:
     case_key: UNIFIED.35-guided_json_noncall_before_native_array_before_payload
+    context: context_b5fe2703e22d6072
     request: 514c669ba3860ea840520ac6d5f14b219a5808be7d9f66ef7ef37d78609d8e8a
     output:
       assembled:
@@ -2105,6 +2915,7 @@ records:
       - expected: []
   guided_response_native_wrapper_whitespace_before_prose:
     case_key: UNIFIED.35-guided_response_native_wrapper_whitespace_before_prose
+    context: context_65d482aeb5994eed
     request: 3f7745c922a428c85f6d59211ce99d252cb4ae88874db1f5a85df5f4cacf6c03
     output:
       assembled:
@@ -5186,13 +5997,13 @@ records:
     output:
       assembled:
       - kind: reasoning
-        text: Check London météo🙂 before answering; this is prose, not JSON.
+        text: "Check London météo\U0001F642 before answering; this is prose, not JSON."
       - kind: text
         text: '{"location":"London","temperature":12,"conditions":"cloudy"}'
       chunks:
       - expected:
         - kind: reasoning
-          text: Check London météo🙂 before answering; this is prose, not JSON.
+          text: "Check London météo\U0001F642 before answering; this is prose, not JSON."
         - kind: text
           text: '{"location":"London","temperature":12,"conditions":"cloudy"}'
       - expected: []
