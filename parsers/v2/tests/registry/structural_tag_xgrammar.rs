@@ -433,6 +433,40 @@ fn cases() -> Vec<Case> {
             one.replace("Paris", "London"),
             None,
         );
+        if family == "hy_v4" {
+            // Hy4 writes values raw, so a strict integer behind a local `$ref`
+            // must still reject non-integer text.
+            let ref_tools: Vec<_> = tools
+                .iter()
+                .cloned()
+                .map(|mut tool| {
+                    tool.parameters["properties"]["count"] = json!({"$ref": "#/$defs/count"});
+                    tool.parameters["$defs"] = json!({"count": {"type": "integer"}});
+                    tool
+                })
+                .collect();
+            let referenced = StructuralTagContext {
+                tools: &ref_tools,
+                ..base
+            };
+            add(
+                "ref-type",
+                referenced,
+                options,
+                block(
+                    family,
+                    &[call(family, "weather", &arguments(family, "Paris", "oops"))],
+                ),
+                None,
+            );
+            add(
+                "ref-type-valid",
+                referenced,
+                options,
+                one.clone(),
+                Some(events(family, "Paris", &["weather"])),
+            );
+        }
         let null_tools: Vec<_> = tools
             .iter()
             .cloned()

@@ -18,16 +18,4 @@ kimi_k2: {}
 nemotron_v3: {}
 qwen3: {}
 minimax_m3: {}
-hy_v4:
-  # TODO: Hy4 delimits each invoke at the first `</tool_call:opensource>`; GLM's
-  # value-aware invoke boundary is not wired into the Hy4 scanner.
-  # TODO: the Hy4 guided reader strips only the block and invoke openers of a native
-  # invoke; its name and argument tags are not suppressed as one control span.
-  UNIFIED.guided_json_native_parameter_body_inside_reasoning.hy_v4:
-    golden:
-      note: 'FIXME (v2 defect): a native invoke inside guided reasoning keeps its name and argument tags in the reasoning text.'
-      actual: 'reasoning "before f<arg_key:opensource>x</arg_key:opensource><arg_value:opensource>é🙂<par{value}</arg_value:opensource></tool_call:opensource> after" | tool_call get_weather {"city":"Paris"}'
-  UNIFIED.guided_json_reasoning_markers_inside_native_parameter.hy_v4:
-    golden:
-      note: 'FIXME (v2 defect): a reasoning closer quoted in a native argument inside guided reasoning ends the thought and leaks the invoke tags.'
-      actual: 'reasoning "before f<arg_key:opensource>x</arg_key:opensource><arg_value:opensource>quoted" | text "</arg_value:opensource></tool_call:opensource> after" | tool_call get_weather {"city":"Paris"}'
+hy_v4: {}

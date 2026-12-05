@@ -91,6 +91,7 @@ struct HyV4Boundary {
     native: Glm47BoundaryProgress,
     guided: Glm47BoundaryProgress,
     candidate_len: usize,
+    guided_body_len: usize,
 }
 
 impl Default for HyV4Boundary {
@@ -99,6 +100,7 @@ impl Default for HyV4Boundary {
             native: Glm47BoundaryProgress::new(MARKERS),
             guided: Glm47BoundaryProgress::new(MARKERS),
             candidate_len: 0,
+            guided_body_len: 0,
         }
     }
 }
@@ -141,13 +143,34 @@ impl InvokeBoundary for HyV4Boundary {
                 GuidedInvokePrefix::Strip(INVOKE_START.len())
             });
         }
-        // A marker right after the opener means no invoke follows it.
-        if context.followed_by_competing_marker || body.trim_start().starts_with('<') {
-            return Some(GuidedInvokePrefix::Strip(INVOKE_START.len()));
+        // Once an argument body has started, a following marker is value data.
+        let after_name = &body[name_len..];
+        if name_len == 0 || !after_name.starts_with(ARG_KEY_START) {
+            // A marker right after the opener means no invoke follows it.
+            if context.followed_by_competing_marker || body.trim_start().starts_with('<') {
+                return Some(GuidedInvokePrefix::Strip(INVOKE_START.len()));
+            }
+            // Inside a thought, a name with no argument body is narration: strip
+            // the opener only. Wait while the text after the name may become one.
+            if !context.outside_reasoning {
+                return Some(if ARG_KEY_START.starts_with(after_name) {
+                    GuidedInvokePrefix::Pending
+                } else {
+                    GuidedInvokePrefix::Strip(INVOKE_START.len())
+                });
+            }
         }
+        // Inside a thought, `NAME<arg_key>` is a complete native header: the
+        // native scan owns its body through the value-aware end, across chunks.
         if !context.outside_reasoning {
-            return Some(GuidedInvokePrefix::Strip(INVOKE_START.len()));
+            return Some(GuidedInvokePrefix::NativeBody);
         }
+        // Before the payload, a native body is narration that ends only at its
+        // value-aware closer, so it never leaks or dispatches a call.
+        if body.len() < self.guided_body_len {
+            self.guided = Glm47BoundaryProgress::new(MARKERS);
+        }
+        self.guided_body_len = body.len();
         self.guided
             .end(body, false)
             .map(|end| GuidedInvokePrefix::Strip(INVOKE_START.len() + end))
