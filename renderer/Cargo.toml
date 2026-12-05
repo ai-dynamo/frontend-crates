@@ -30,7 +30,7 @@ serde_json = { workspace = true, features = ["preserve_order", "raw_value"] }
 tracing = { workspace = true }
 unicode-properties = { workspace = true }
 
-minijinja = { workspace = true, features = ["loader", "loop_controls"] }
+minijinja = { workspace = true, features = ["loader", "loop_controls", "preserve_order"] }
 minijinja-contrib = { workspace = true, features = ["pycompat"] }
 
 [dev-dependencies]
