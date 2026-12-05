@@ -35,8 +35,8 @@ use crate::tool_calling::arguments::{
     ParsedObject, ParsedValue, parsed_json_literal, parsed_json_prefix_end,
 };
 use crate::tool_calling::scan::{
-    InvokeEmitter, ProseControl, ProseControlState, ProseGrammarSpan, marker_prefix_suffix_len,
-    push_run, reorder_arguments,
+    InvokeEmitter, ProseControl, ProseControlState, ProseGrammarSpan, ProseQuoteCursor,
+    ProseQuoteReading, marker_prefix_suffix_len, push_run, reorder_arguments,
 };
 use crate::tool_calling::traits::{Tool, ToolCallDelta, ToolParseResult, ToolParser};
 use crate::tool_calling::v1core::ToolDefinition;
@@ -64,6 +64,87 @@ const MARKERS: [&str; 4] = [START, MESSAGE, EOM, EOT];
 /// is parser-owned syntax and must be seen whole before it can be suppressed.
 const PROSE_HOLDBACK_MARKERS: [&str; 6] =
     [START, MESSAGE, EOM, EOT, INVOKE_OPEN_PREFIX, INVOKE_CLOSE];
+
+/// Whether a balanced prose quotation, `quoted` (the text through its closing
+/// character), crossed a message boundary (`<|eom|>` or `<|eot|>` whose next control
+/// marker is `<|start|>`) and closes after a later header, that is after a `<|start|>`
+/// or `<|message|>` as its last control marker. A quotation that ends after its own
+/// terminator, such as a quoted transcript of whole messages, is not one.
+fn quote_closes_in_a_later_message(quoted: &str) -> bool {
+    let mut crossed = false;
+    let mut last = None;
+    for (at, _) in quoted.match_indices("<|") {
+        let Some(marker) = MARKERS.into_iter().find(|m| quoted[at..].starts_with(m)) else {
+            continue;
+        };
+        crossed |= marker == START && last.is_some_and(|l| l == EOM || l == EOT);
+        last = Some(marker);
+    }
+    crossed && last.is_some_and(|l| l == START || l == MESSAGE)
+}
+
+/// For a quotation that `quote_closes_in_a_later_message`, whether its closing
+/// character instead opens a quotation of the later message, so that the first quote
+/// was unmatched at the boundary. `after` is the text past the closing `quote`. Both
+/// readings are checked with the prose quote rules, and markers inside a quotation are
+/// quoted text:
+/// - unmatched: from a quotation that the closing character opens, `after` must reach a
+///   control marker outside every quotation, with every quotation closed;
+/// - literal, as on main: from no open quotation, `after` must do the same. It fails
+///   only when a quotation is left open: a quotation that frames a whole header
+///   (`` `<|eom|><|start|>…<|message|>example` ``) can itself be literal.
+///
+/// The quote is unmatched only when the first reading holds and the second fails
+/// (`x `<|eom|><|start|>…<|message|>a `b`<|eom|>`). Where both remain plausible, such
+/// as a quoted excerpt followed by another balanced quotation, the quotation stays
+/// literal, so recovery cannot introduce a tool call. `Some(false)` as soon as the
+/// literal reading is balanced or the unmatched one fails; otherwise `None` until both
+/// are decided.
+///
+/// `after` grows by a chunk at a time while the verdict is pending. This holds the
+/// closing offset and one resumable cursor per reading, each initialized once and
+/// resumed at the first unprocessed byte of the text that has arrived since, so each
+/// reading costs the length of `after`, not its length for every chunk. A completed
+/// reading keeps its verdict.
+#[derive(Debug)]
+struct PendingQuoteLookahead {
+    /// Length of the buffered quotation, through its closing character.
+    close: usize,
+    unmatched: ProseQuoteCursor,
+    literal: ProseQuoteCursor,
+}
+
+impl PendingQuoteLookahead {
+    fn new(close: usize, quote: char) -> Self {
+        Self {
+            close,
+            unmatched: ProseQuoteCursor::new(Some(quote)),
+            literal: ProseQuoteCursor::new(None),
+        }
+    }
+
+    fn resume(&mut self, after: &str, flush: bool) -> Option<bool> {
+        // The literal reading fails only when a quotation is left open. A quotation that
+        // frames a whole header can itself be literal, so its shape is no evidence. Both
+        // readings advance together: once the literal one is balanced the quote stays
+        // literal whatever the unmatched one finds, so the verdict need not wait for it.
+        let literal = self.literal.resume(after, &MARKERS, flush, |_| false);
+        if literal == ProseQuoteReading::Balanced {
+            return Some(false);
+        }
+        match self
+            .unmatched
+            .resume(after, &MARKERS, flush, quote_closes_in_a_later_message)
+        {
+            ProseQuoteReading::Unbalanced => Some(false),
+            ProseQuoteReading::Pending => None,
+            ProseQuoteReading::Balanced => match literal {
+                ProseQuoteReading::Unbalanced => Some(true),
+                _ => None,
+            },
+        }
+    }
+}
 
 /// The ATEM tool BLOCK pair, which wraps a tool channel's invokes.
 const BLOCK_OPEN: &str = "<atem:function_calls>";
@@ -1065,6 +1146,10 @@ pub(crate) struct MuseChannelScanner {
     /// closer yet. This distinguishes a quoted complete invoke from an orphan
     /// closer without making ATEM markup structural outside tool channels.
     prose_invoke_depth: usize,
+    /// A buffered prose quotation that crossed a message boundary and closed after a
+    /// later header, held until the text after its closing character decides it
+    /// (`PendingQuoteLookahead`). Cleared when the buffer is consumed or reset.
+    held_quote: Option<PendingQuoteLookahead>,
     /// Any byte has been fed. `initialize_request` is a BEFORE-parsing hook, so it
     /// must reject a late call rather than silently reinterpret a live stream.
     started: bool,
@@ -1109,6 +1194,7 @@ fn channel_scanner(tools: &[Tool], commentary_is_content: bool) -> MuseChannelSc
         reasoning_join_armed: false,
         reasoning_body_emitted: false,
         prose_invoke_depth: 0,
+        held_quote: None,
         started: false,
         next_index: 0,
         commentary_is_content,
@@ -1335,35 +1421,67 @@ impl MuseChannelScanner {
     fn drain(&mut self, flush: bool, out: &mut Vec<UnifiedParserEvent>) -> anyhow::Result<()> {
         loop {
             if self.state != State::InToolChannel && self.prose_invoke_depth == 0 {
-                let control = self.prose.classify(
-                    &self.buffer,
-                    PROSE_HOLDBACK_MARKERS,
-                    flush,
-                    |text, at, flush| {
-                        let suffix = &text[at..];
-                        if !flush && INVOKE_OPEN_PREFIX.starts_with(suffix) {
-                            return ProseGrammarSpan::Pending;
-                        }
-                        if !suffix.starts_with(INVOKE_OPEN_PREFIX) {
-                            return ProseGrammarSpan::NotOwned;
-                        }
-                        if !flush {
-                            return ProseGrammarSpan::Pending;
-                        }
-                        let Some(open) = invoke_open_re()
-                            .find(suffix)
-                            .filter(|open| open.start() == 0)
-                        else {
-                            return ProseGrammarSpan::Pending;
-                        };
-                        outside_parameter(&suffix[open.end()..], INVOKE_CLOSE, flush, &[], None)
-                            .map(|close| {
-                                ProseGrammarSpan::Owned(open.end() + close + INVOKE_CLOSE.len())
-                            })
-                            .unwrap_or(ProseGrammarSpan::Pending)
-                    },
-                );
+                let mut held = self.held_quote.take();
+                let control = if let Some(held) = &held {
+                    ProseControl::Literal(held.close)
+                } else {
+                    self.prose.classify(
+                        &self.buffer,
+                        PROSE_HOLDBACK_MARKERS,
+                        flush,
+                        |text, at, flush| {
+                            let suffix = &text[at..];
+                            if !flush && INVOKE_OPEN_PREFIX.starts_with(suffix) {
+                                return ProseGrammarSpan::Pending;
+                            }
+                            if !suffix.starts_with(INVOKE_OPEN_PREFIX) {
+                                return ProseGrammarSpan::NotOwned;
+                            }
+                            if !flush {
+                                return ProseGrammarSpan::Pending;
+                            }
+                            let Some(open) = invoke_open_re()
+                                .find(suffix)
+                                .filter(|open| open.start() == 0)
+                            else {
+                                return ProseGrammarSpan::Pending;
+                            };
+                            outside_parameter(&suffix[open.end()..], INVOKE_CLOSE, flush, &[], None)
+                                .map(|close| {
+                                    ProseGrammarSpan::Owned(open.end() + close + INVOKE_CLOSE.len())
+                                })
+                                .unwrap_or(ProseGrammarSpan::Pending)
+                        },
+                    )
+                };
                 let (length, waiting, unmatched) = match control {
+                    ProseControl::Literal(length)
+                        if held.is_some()
+                            || quote_closes_in_a_later_message(&self.buffer[..length]) =>
+                    {
+                        let mut lookahead = held.take().unwrap_or_else(|| {
+                            let quote = self.buffer[..length]
+                                .chars()
+                                .next_back()
+                                .expect("closing quote");
+                            PendingQuoteLookahead::new(length, quote)
+                        });
+                        match lookahead.resume(&self.buffer[length..], flush) {
+                            Some(true) => {
+                                let at = PROSE_HOLDBACK_MARKERS
+                                    .iter()
+                                    .filter_map(|marker| self.buffer[..length].find(marker))
+                                    .min()
+                                    .unwrap_or(0);
+                                (at, false, true)
+                            }
+                            Some(false) => (length, false, false),
+                            None => {
+                                self.held_quote = Some(lookahead);
+                                (0, true, false)
+                            }
+                        }
+                    }
                     ProseControl::Literal(length) => (length, false, false),
                     ProseControl::Pending(at) => (at, true, false),
                     ProseControl::Unmatched(at) => (at, false, true),
@@ -1601,6 +1719,7 @@ impl MuseChannelScanner {
     /// first call under an index the abandoned one already dispatched.
     fn take_stream_state(&mut self) -> (String, State) {
         self.prose.clear();
+        self.held_quote = None;
         self.allow_bare_header = true;
         self.last_body_char = None;
         self.pending_reasoning_join = false;
@@ -2483,6 +2602,169 @@ mod strip_splice_tests {
                     );
                 }
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod quote_lookahead_tests {
+    use super::*;
+    use crate::tool_calling::scan::quote_cursor_visits;
+
+    mod quote_policy {
+        include!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/support/quote_policy.rs"
+        ));
+    }
+
+    /// A reasoning message that ends in an open quotation, then a message whose first
+    /// backtick closes it after a header, then `tail`.
+    fn crossing_quote(pad: usize, tail: &str) -> String {
+        format!(
+            "<|start|>assistant to=self<|message|>{}x `<|eom|><|start|>assistant to=user<|message|>a `{tail}",
+            " ".repeat(pad)
+        )
+    }
+
+    fn parse(input: &str, chunk: usize) -> (ToolParseResult, usize) {
+        let mut parser = MuseGlimmerToolStreamParser::new(&[]);
+        let mut output = ToolParseResult::default();
+        quote_cursor_visits::reset();
+        for piece in input.as_bytes().chunks(chunk) {
+            output.append(parser.push(std::str::from_utf8(piece).unwrap()).unwrap());
+        }
+        let visited_while_pushing = quote_cursor_visits::total();
+        output.append(parser.finish().unwrap());
+        (output, visited_while_pushing)
+    }
+
+    /// The suffix shapes after the closing backtick that keep the lookahead pending for
+    /// the whole suffix: the literal reading opens a quotation that never closes, the
+    /// unmatched reading does, and the unmatched reading reads balanced quotations.
+    fn shapes(size: usize) -> [(&'static str, String); 3] {
+        [
+            (
+                "literal reading left open",
+                format!(" b `<|eom|>{}", "lorem ipsum ".repeat(size / 12)),
+            ),
+            (
+                "unmatched reading left open",
+                "lorem ipsum ".repeat(size / 12),
+            ),
+            ("unmatched reading balanced", "b `c` d ".repeat(size / 8)),
+        ]
+    }
+
+    #[test]
+    fn a_pending_boundary_quote_examines_a_long_suffix_once() {
+        if !quote_policy::quote_aware_process(
+            "tool_calling::muse_glimmer::quote_lookahead_tests::a_pending_boundary_quote_examines_a_long_suffix_once",
+        ) {
+            return;
+        }
+        const CHUNK: usize = 8;
+        const SIZE: usize = 16 * 1024;
+        for index in 0..3 {
+            let mut visited = Vec::new();
+            for size in [SIZE, 2 * SIZE, 4 * SIZE] {
+                let (name, tail) = shapes(size).into_iter().nth(index).unwrap();
+                // Which chunk boundaries the stream has before the quotation closes
+                // changes when the verdict first reaches the lookahead; take the
+                // alignment where it does so while the suffix is still arriving.
+                let (input, measured) = (0..CHUNK)
+                    .map(|pad| {
+                        let input = crossing_quote(pad, &tail);
+                        let measured = parse(&input, CHUNK);
+                        (input, measured)
+                    })
+                    .find(|(_, (_, while_pushing))| *while_pushing >= tail.len() / 2)
+                    .unwrap_or_else(|| panic!("{name}: no alignment reached the lookahead"));
+                // The same output as the whole stream in one push.
+                let (whole, _) = parse(&input, input.len());
+                let (chunked, while_pushing) = measured;
+                assert_eq!(chunked.normal_text, whole.normal_text, "{name} {size}");
+                assert_eq!(chunked.calls, whole.calls, "{name} {size}");
+                // One visit per byte per reading, plus the last character each push
+                // reads ahead of.
+                assert!(
+                    while_pushing <= 2 * (tail.len() + input.len() / CHUNK) + 64,
+                    "{name} {size}: {while_pushing} visits for a {}-byte suffix",
+                    tail.len()
+                );
+                println!(
+                    "{name}: {}-byte suffix, {while_pushing} visits while pushing",
+                    tail.len()
+                );
+                visited.push((tail.len(), while_pushing));
+            }
+            for pair in visited.windows(2) {
+                let ratio = pair[1].1 as f64 / pair[0].1 as f64;
+                assert!(
+                    (1.8..=2.3).contains(&ratio),
+                    "doubling a {}-byte suffix took {} then {} visits ({ratio:.2}x)",
+                    pair[0].0,
+                    pair[0].1,
+                    pair[1].1
+                );
+            }
+        }
+    }
+
+    /// A thought quoting a whole header: the quotation closes after `<|message|>`, the
+    /// later text never closes the quote it would open, and the literal reading reaches
+    /// `<|eom|>` balanced.
+    const QUOTED_HEADER: &str = "<|start|>assistant to=self<|message|>The framing is \"<|eom|><|start|>assistant to=user<|message|>\" between turns.<|eom|>";
+
+    #[test]
+    fn a_balanced_literal_reading_decides_before_the_unmatched_one() {
+        let mut lookahead = PendingQuoteLookahead::new(0, '"');
+        let after = " between turns.<|eom|><|start|>assistant to=user<|message|>Done";
+        // The unmatched reading is still inside the quotation it opened, and only the
+        // end of the stream would decide it.
+        let mut unmatched = ProseQuoteCursor::new(Some('"'));
+        assert_eq!(
+            unmatched.resume(after, &MARKERS, false, quote_closes_in_a_later_message),
+            ProseQuoteReading::Pending
+        );
+        assert_eq!(lookahead.resume(after, false), Some(false));
+    }
+
+    #[test]
+    fn a_quoted_header_streams_the_later_messages_before_finish() {
+        if !quote_policy::quote_aware_process(
+            "tool_calling::muse_glimmer::quote_lookahead_tests::a_quoted_header_streams_the_later_messages_before_finish",
+        ) {
+            return;
+        }
+        let input = format!(
+            "{QUOTED_HEADER}<|start|>assistant to=user<|message|>{}Done.<|eot|>",
+            "lorem ipsum ".repeat(64)
+        );
+        let (whole, _) = parse(&input, input.len());
+        assert!(
+            whole.normal_text.ends_with("Done."),
+            "{:?}",
+            whole.normal_text
+        );
+        // Whole, and split where the literal reading is still pending: everything is
+        // emitted by the pushes, before `finish`.
+        let split = input
+            .find("<|eom|><|start|>assistant to=user<|message|>lorem")
+            .unwrap();
+        for pieces in [vec![input.as_str()], vec![&input[..split], &input[split..]]] {
+            let mut parser = MuseGlimmerToolStreamParser::new(&[]);
+            let mut pushed = ToolParseResult::default();
+            for piece in &pieces {
+                pushed.append(parser.push(piece).unwrap());
+            }
+            assert_eq!(
+                pushed.normal_text,
+                whole.normal_text,
+                "{} pieces",
+                pieces.len()
+            );
+            assert_eq!(pushed.calls, whole.calls, "{} pieces", pieces.len());
         }
     }
 }

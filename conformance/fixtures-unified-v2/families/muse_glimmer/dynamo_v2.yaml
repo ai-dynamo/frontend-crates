@@ -1,31 +1,39 @@
-capture_selection: {"family":"muse_glimmer","implementation":"dynamo_v2","lineage":[{"family":"muse_glimmer","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/muse_glimmer/dynamo_v2-0.10.11.yaml","version":"0.10.11"},{"family":"muse_glimmer","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/muse_glimmer/dynamo_v2-0.10.12.yaml","version":"0.10.12"},{"family":"muse_glimmer","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/muse_glimmer/dynamo_v2-0.10.7.yaml","version":"0.10.7"},{"family":"muse_glimmer","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/muse_glimmer/dynamo_v2-0.10.9.yaml","version":"0.10.9"}],"mode":"unified","payload_sha256":"ba6f6d38637cec7a3b3c0305d7f89c80eb00b4a5094cee29fdf29900caf19928","source":"conformance/fixtures-unified-v2/families/muse_glimmer/dynamo_v2-0.10.12.yaml","surface":"unified","version":"0.10.12"}
+capture_selection: {"family":"muse_glimmer","implementation":"dynamo_v2","lineage":[{"family":"muse_glimmer","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/muse_glimmer/dynamo_v2-0.10.11.yaml","version":"0.10.11"},{"family":"muse_glimmer","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/muse_glimmer/dynamo_v2-0.10.12.yaml","version":"0.10.12"},{"family":"muse_glimmer","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/muse_glimmer/dynamo_v2-0.10.13.yaml","version":"0.10.13"},{"family":"muse_glimmer","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/muse_glimmer/dynamo_v2-0.10.7.yaml","version":"0.10.7"},{"family":"muse_glimmer","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/muse_glimmer/dynamo_v2-0.10.9.yaml","version":"0.10.9"}],"mode":"unified","payload_sha256":"81a9984e6b09b747c047ed710475e41f00f34c7a7e71861895d1c82a6e27e572","source":"conformance/fixtures-unified-v2/families/muse_glimmer/dynamo_v2-0.10.13.yaml","surface":"unified","version":"0.10.13"}
 document:
   mode: unified
 schema_version: 3
 provenance:
   status: captured
-  origin: origin_2bf55717b648d631
+  origin: origin_0ee8accafbb3581d
 origins:
-  origin_2bf55717b648d631:
-    crate_version: 0.10.12
-    source_sha256: d77f2f546727fa4d61422005ad7d8fb80d5584080218d3de558e40b41b1971ba
-    git_commit: 9c625d90ea67a39d68a9d6573679eb04bccc34f2
+  origin_0ee8accafbb3581d:
+    crate_version: 0.10.13
+    source_sha256: d7fa2fdce4aa2274a6c1fb61ea4ce04222bb0876b55715f1c640df1279b7b287
+    git_commit: 0d3055c1173953c9f147db12ebc7c2eb110d6b05
   origin_883f78c28b7d2088:
     crate_version: 0.10.7
     source_sha256: f619b8a811eb503baaf21c349ce337090f35340f22cc0e05a776dff1402e533f
     git_commit: 731c488a763345d2940794be01d3a5d7c89ebc3a
+  origin_9338847af2b30a12:
+    crate_version: 0.10.13
+    source_sha256: d7fa2fdce4aa2274a6c1fb61ea4ce04222bb0876b55715f1c640df1279b7b287
+    git_commit: b39f141aa364436c5e9573252a0402a45a8e228c
 producers:
   producer_446828e67b23fad3:
     captured_with:
       dynamo_v2: 0.10.7
     capture_origin: origin_883f78c28b7d2088
+  producer_14c48fcf33d8025c:
+    captured_with:
+      dynamo_v2: 0.10.13
+    capture_origin: origin_9338847af2b30a12
 contexts:
   context_cdf0b3c0134ec96f:
     mode: unified
     record_metadata:
       parser_path: unified
 record_defaults:
-  member: conformance/fixtures-unified-v2/families/muse_glimmer/dynamo_v2-0.10.12.yaml
+  member: conformance/fixtures-unified-v2/families/muse_glimmer/dynamo_v2-0.10.13.yaml
   producer: producer_446828e67b23fad3
   context: context_cdf0b3c0134ec96f
 records:
@@ -3464,6 +3472,23 @@ records:
           arguments: '{"x":"done","y":"broken</atem:invoke><atem:invoke name=\"get_weather\"><atem:parameter name=\"city\">Paris"}'
           complete: true
       - expected: []
+      - expected: []
+  muse_unmatched_quote_message_boundary:
+    case_key: UNIFIED.muse-unmatched_quote_message_boundary
+    producer: producer_14c48fcf33d8025c
+    request: e2ae3855e1c31b0731a4c9e514b090a7b78daf506313ee6a53294319ff2896bc
+    output:
+      assembled:
+      - kind: reasoning
+        text: x `
+      - kind: text
+        text: a `b`Done.
+      chunks:
+      - expected:
+        - kind: reasoning
+          text: x `
+        - kind: text
+          text: a `b`Done.
       - expected: []
   muse_unterminated_parameter_then_call:
     case_key: UNIFIED.5-invoke_close_inside_open_parameter_then_call
