@@ -209,11 +209,13 @@ fn model_dir_reads_the_processor_file_that_transformers_loads() {
         triple(&plan.plan_images(&[], &[(1280, 720)]).unwrap()[0]),
         json!([672, 384, 252])
     );
-    // A flat file that says 16384 beside it: the two HF entry points would disagree.
-    assert!(matches!(
-        resolve("differ", &nested(&short), true),
-        Err(MmError::InvalidInput { .. })
-    ));
+    // A flat file that says 16384 beside it: transformers loads the nested value.
+    assert_eq!(
+        resolve("differ", &nested(&short), true)
+            .unwrap()
+            .max_model_len,
+        260
+    );
     // The nested object is the one checked for knobs that cannot be honored.
     let mut rescaled = pre.clone();
     rescaled["rescale_factor"] = 0.5.into();

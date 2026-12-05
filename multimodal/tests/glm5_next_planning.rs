@@ -327,7 +327,7 @@ fn refuses_missing_geometry_bad_ids_and_vision_config_drift() {
 }
 
 #[test]
-fn model_dir_resolution_falls_back_to_processor_config() {
+fn model_dir_resolution_reads_the_nested_entry_first() {
     let dir = std::env::temp_dir().join(format!("mm-glm5-next-test-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("config.json"), GLM53_CONFIG).unwrap();
@@ -336,16 +336,15 @@ fn model_dir_resolution_falls_back_to_processor_config() {
         panic!("expected GLM spec");
     };
     assert_eq!(spec.geometry.max_image_tokens, 8000);
-    // A flat preprocessor_config.json takes precedence when present.
-    std::fs::write(
-        dir.join("preprocessor_config.json"),
-        image_processor_object().to_string(),
-    )
-    .unwrap();
-    assert!(matches!(
-        spec_from_model_dir(&dir),
-        Ok(ProcessorSpec::Glm5Next(_))
-    ));
+    // transformers v5 loads the nested entry before a flat preprocessor_config.json.
+    let mut stale = image_processor_object();
+    stale["max_image_tokens"] = 1000.into();
+    std::fs::write(dir.join("preprocessor_config.json"), stale.to_string()).unwrap();
+    let ProcessorSpec::Glm5Next(spec) = spec_from_model_dir(&dir).unwrap() else {
+        panic!("expected GLM spec");
+    };
+    assert_eq!(spec.geometry.max_image_tokens, 8000);
+    assert!(spec.video.is_some());
     std::fs::remove_dir_all(&dir).unwrap();
 }
 #[test]
@@ -394,6 +393,8 @@ fn pixel_knobs_gate_only_the_pixel_spec() {
         glm5_next_pixel_spec(GLM53_CONFIG, &bilinear.to_string()),
         Err(MmError::Unsupported { .. })
     ));
+    // A flat image file gives the image settings only, so video stays off.
+    assert!(glm5_next_pixel_spec(GLM53_CONFIG, &image_processor_object().to_string()).is_ok());
     let mut no_mean = image_processor_object();
     no_mean.as_object_mut().unwrap().remove("image_mean");
     assert!(glm_spec(GLM53_CONFIG, &no_mean.to_string()).is_ok());

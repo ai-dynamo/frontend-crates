@@ -196,9 +196,11 @@ fn default_resampler(knobs: &Map<String, Value>) -> Resampler {
 /// Resolve a [`ProcessorSpec`] from the HF config files — the
 /// `AutoProcessor.from_pretrained` equivalent, resolved once per model at
 /// boot. `config.json` selects the family (`model_type`) and carries the
-/// token ids; `preprocessor_config.json` carries the processor knobs. For
-/// `glm5_next` the second argument may instead be the nested transformers v5
-/// `processor_config.json`, the only processor file GLM-5.3-Flash ships.
+/// token ids. The second argument is one processor file: the nested
+/// transformers v5 `processor_config.json` when it holds a processor entry
+/// such as `image_processor`, else the flat `preprocessor_config.json`. One
+/// file cannot pair the two layouts; for a directory, use
+/// [`spec_from_model_dir`].
 ///
 /// Deliberately conservative: an unknown `model_type`, an unrecognized knob,
 /// or one the Rust pipeline cannot honor bit-exactly (e.g. `do_normalize:
@@ -213,22 +215,42 @@ pub fn spec_from_hf_configs(
     let pre: Value = serde_json::from_str(preprocessor_config_json).map_err(|error| {
         MmError::invalid_input_with_source("invalid preprocessor_config.json", error)
     })?;
+    spec_from_sources(&config, &ProcessorSources::from_document(pre))
+}
+
+fn spec_from_sources(config: &Value, sources: &ProcessorSources) -> Result<ProcessorSpec> {
     match config["model_type"].as_str() {
         Some(model_type)
             if matches!(model_type, "qwen2_vl" | "qwen2_5_vl")
                 || QWEN3_VIDEO_MODEL_TYPES.contains(&model_type) =>
         {
-            Ok(ProcessorSpec::QwenVl(resolve_qwen_vl(&config, &pre)?))
+            let mut spec = resolve_qwen_vl(config, sources.image_knobs()?)?;
+            if QWEN3_VIDEO_MODEL_TYPES.contains(&model_type)
+                && let Some(video) = &sources.video
+            {
+                // A video config the crate cannot honor leaves video off; it must not
+                // fail the image spec.
+                spec.video = resolve_qwen_video(config, video).ok();
+                if crate::models::qwen_vl::QwenVlProcessor::new(spec.clone()).is_err() {
+                    spec.video = None;
+                }
+            }
+            Ok(ProcessorSpec::QwenVl(spec))
         }
-        Some("qwen3_omni_moe") => Ok(ProcessorSpec::QwenVl(resolve_qwen3_omni(&config, &pre)?)),
+        Some("qwen3_omni_moe") => Ok(ProcessorSpec::QwenVl(resolve_qwen3_omni(
+            config,
+            sources.image_knobs()?,
+        )?)),
         Some("deepseek_v4" | "deepseek_v41") => Ok(ProcessorSpec::DeepseekV41(
-            resolve_deepseek_v41(&config, &pre)?,
+            resolve_deepseek_v41(config, sources.image.as_ref().unwrap_or(&json!({})))?,
         )),
-        Some("glm5_next") => Ok(ProcessorSpec::Glm5Next(resolve_glm5_next(&config, &pre)?)),
-        Some("inkling_mm_model") => Ok(ProcessorSpec::Inkling(resolve_inkling(&config)?)),
-        Some("kimi_k3" | "kimi_k31") => Ok(ProcessorSpec::KimiK3(resolve_kimi_k3(&config, &pre)?)),
-        Some("kimi_k25") => Ok(ProcessorSpec::KimiK25(resolve_kimi_k25(&config, &pre)?)),
-        Some("llava") => Ok(ProcessorSpec::Llava(resolve_llava(&config, &pre, None)?)),
+        Some("glm5_next") => Ok(ProcessorSpec::Glm5Next(resolve_glm5_next(config, sources)?)),
+        Some("inkling_mm_model") => Ok(ProcessorSpec::Inkling(resolve_inkling(config)?)),
+        Some("kimi_k3" | "kimi_k31") => {
+            Ok(ProcessorSpec::KimiK3(resolve_kimi_k3(config, sources)?))
+        }
+        Some("kimi_k25") => Ok(ProcessorSpec::KimiK25(resolve_kimi_k25(config, sources)?)),
+        Some("llava") => Ok(ProcessorSpec::Llava(resolve_llava(config, sources)?)),
         Some("nemotron_h_omni") => Err(MmError::unsupported(
             "nemotron_h_omni keeps its <img> and </img> ids in tokenizer.json; use spec_from_model_dir",
         )),
@@ -390,31 +412,18 @@ fn glm5_next_mean_std(knobs: &serde_json::Map<String, Value>) -> Result<([f32; 3
     Ok((read("image_mean")?, read("image_std")?))
 }
 
-fn resolve_glm5_next(config: &Value, pre: &Value) -> Result<Glm5NextSpec> {
-    let top = pre
-        .as_object()
-        .ok_or_else(|| MmError::invalid_input("processor config is not an object"))?;
-    // Transformers v5 checkpoints ship `processor_config.json`, which nests
-    // the image knobs under `image_processor` beside the video processor; a
-    // `preprocessor_config.json` dump is the flat image-processor object.
-    let knobs = match top.get("image_processor") {
-        Some(nested) => {
-            if let Some((name, _)) = top.iter().find(|(name, value)| {
-                !matches!(
-                    name.as_str(),
-                    "image_processor" | "video_processor" | "processor_class"
-                ) && !value.is_null()
-            }) {
-                return Err(MmError::unsupported(format!(
-                    "unrecognized processor_config key {name}"
-                )));
-            }
-            nested.as_object().ok_or_else(|| {
-                MmError::invalid_input("processor_config image_processor is not an object")
-            })?
-        }
-        None => top,
-    };
+fn resolve_glm5_next(config: &Value, sources: &ProcessorSources) -> Result<Glm5NextSpec> {
+    if let Some((name, _)) = sources.processor.iter().find(|(name, value)| {
+        !matches!(
+            name.as_str(),
+            "image_processor" | "video_processor" | "processor_class"
+        ) && !value.is_null()
+    }) {
+        return Err(MmError::unsupported(format!(
+            "unrecognized processor_config key {name}"
+        )));
+    }
+    let knobs = sources.image_knobs()?;
     for (knob, value) in knobs {
         let knob = knob.as_str();
         if GLM5_NEXT_GEOMETRY.contains(&knob) || GLM5_NEXT_INERT.contains(&knob) {
@@ -487,7 +496,7 @@ fn resolve_glm5_next(config: &Value, pre: &Value) -> Result<Glm5NextSpec> {
         video: None,
     };
     // A video setting never fails a resolve: an unhonored block leaves video off.
-    spec.video = (top.get("video_processor"))
+    spec.video = (sources.video.as_ref())
         .and_then(|video| resolve_glm5_next_video(&spec, video, config).ok());
     Ok(spec)
 }
@@ -608,9 +617,9 @@ pub fn glm5_next_pixel_spec(
         serde_json::from_str::<Value>(json)
             .map_err(|error| MmError::invalid_input_with_source("invalid config JSON", error))
     };
-    let (config, pre) = (parse(config_json)?, parse(processor_config_json)?);
-    let knobs = (pre.get("image_processor").unwrap_or(&pre).as_object())
-        .ok_or_else(|| MmError::invalid_input("processor config is not an object"))?;
+    let config = parse(config_json)?;
+    let sources = ProcessorSources::from_document(parse(processor_config_json)?);
+    let knobs = sources.image_knobs()?;
     for (knob, honored) in GLM5_NEXT_PIXEL_PINNED {
         if let Some(value) = knobs.get(*knob)
             && !honored(value)
@@ -620,7 +629,7 @@ pub fn glm5_next_pixel_spec(
             )));
         }
     }
-    if let Some(video) = pre.get("video_processor").filter(|video| !video.is_null())
+    if let Some(video) = &sources.video
         && planner.video.is_none()
     {
         resolve_glm5_next_video(&planner, video, &config)?;
@@ -737,14 +746,12 @@ const KIMI_VIDEO: &[&str] = &[
 /// the consumed `media_proc_cfg` knobs plus the pad token id.
 fn resolve_kimi(
     config: &Value,
-    pre: &Value,
+    sources: &ProcessorSources,
     family: &str,
     class: &str,
     consumed: &[&str],
     pinned: &[(&str, Predicate)],
 ) -> Result<Value> {
-    let not_object =
-        || MmError::invalid_input(format!("{family} processor config is not an object"));
     let (image_class, processor_class) = (
         format!("{class}VisionProcessor"),
         format!("{class}Processor"),
@@ -768,13 +775,8 @@ fn resolve_kimi(
             )))
         })
     };
-    let mut top = pre.as_object().ok_or_else(not_object)?;
-    // Transformers v5 writes `processor_config.json`, which nests the image
-    // processor's file.
-    if let Some(nested) = top.get("image_processor") {
-        only(top, "image_processor")?;
-        top = nested.as_object().ok_or_else(not_object)?;
-    }
+    only(&sources.processor, "image_processor")?;
+    let top = sources.image_knobs()?;
     only(top, "media_proc_cfg")?;
     let image_processor = &top.get("auto_map").unwrap_or(&Value::Null)["AutoImageProcessor"];
     if !image_processor.is_null()
@@ -822,10 +824,10 @@ fn resolve_kimi(
     Ok(Value::Object(spec))
 }
 
-fn resolve_kimi_k3(config: &Value, pre: &Value) -> Result<KimiK3Spec> {
+fn resolve_kimi_k3(config: &Value, sources: &ProcessorSources) -> Result<KimiK3Spec> {
     let spec = resolve_kimi(
         config,
-        pre,
+        sources,
         "kimi_k3",
         "KimiK3",
         KIMI_K3_BACKGROUND,
@@ -838,8 +840,8 @@ fn resolve_kimi_k3(config: &Value, pre: &Value) -> Result<KimiK3Spec> {
     Ok(spec)
 }
 
-fn resolve_kimi_k25(config: &Value, pre: &Value) -> Result<KimiK25Spec> {
-    let spec = resolve_kimi(config, pre, "kimi_k25", "KimiK25", &[], &[])?;
+fn resolve_kimi_k25(config: &Value, sources: &ProcessorSources) -> Result<KimiK25Spec> {
+    let spec = resolve_kimi(config, sources, "kimi_k25", "KimiK25", &[], &[])?;
     let spec: KimiK25Spec = serde_json::from_value(spec).map_err(|error| {
         MmError::invalid_input_with_source("invalid kimi_k25 media_proc_cfg", error)
     })?;
@@ -847,157 +849,151 @@ fn resolve_kimi_k25(config: &Value, pre: &Value) -> Result<KimiK25Spec> {
     Ok(spec)
 }
 
-/// [`spec_from_hf_configs`] over a local model directory: reads `config.json`
-/// and `preprocessor_config.json`, or `processor_config.json` when the
-/// checkpoint ships only the nested transformers v5 file (GLM-5.3-Flash).
-/// `nemotron_h_omni` also needs `tokenizer.json`, reads both processor files
-/// when both exist, and resolves to the HF processor's sizing.
-/// `muse_spark` reads only `config.json` and `tokenizer.json`, as SGLang's
-/// Muse processor does.
-/// A Qwen3-VL, Qwen3.5, `qwen4_exp` or `qwen4_moe` directory also resolves
-/// [`QwenVlSpec::video`] from the `video_processor` entry of
-/// `processor_config.json` or, without one, `video_preprocessor_config.json`;
-/// a video config the crate cannot honor leaves it `None`.
-/// An `inkling_mm_model` directory needs only `config.json`.
-/// A `llava` directory also reads `processor_config.json`, whose fields set the
-/// placeholder count.
-/// A directory without `config.json`, or with one that says `mistral_large4`,
-/// resolves from `params.json` (`vision_encoder`) and `processor_config.json`
-/// when it holds them. That spec mirrors the HF `PixtralProcessor`, not an
-/// engine that runs mistral-common (vLLM). Downloading from a hub stays the
-/// consumer's concern — hand this the resolved local dir.
-pub fn spec_from_model_dir(dir: &std::path::Path) -> Result<ProcessorSpec> {
-    let read = |name: &str| {
-        std::fs::read_to_string(dir.join(name)).map_err(|error| {
-            MmError::invalid_input_with_source(format!("cannot read {name}"), error)
+/// The processor settings of a model directory. Each kind comes whole from
+/// the first file that holds it, in the order transformers v5 loads them.
+/// vLLM and SGLang load processors through transformers, so they read the
+/// same files. Keys never merge across files, and a null entry counts as
+/// missing.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ProcessorSources {
+    /// `processor_config.json` `image_processor`, else `preprocessor_config.json`.
+    pub image: Option<Value>,
+    /// `processor_config.json` `video_processor`, else
+    /// `video_preprocessor_config.json`, else `preprocessor_config.json`.
+    pub video: Option<Value>,
+    /// `processor_config.json` as written: its top-level keys are the
+    /// processor's own settings. Empty without the file, as transformers then
+    /// passes none.
+    pub processor: Map<String, Value>,
+}
+
+impl ProcessorSources {
+    fn layered(
+        processor: Map<String, Value>,
+        video_file: Result<Option<Value>>,
+        flat: Option<Value>,
+    ) -> Self {
+        let entry = |name: &str| processor.get(name).filter(|v| !v.is_null()).cloned();
+        Self {
+            image: entry("image_processor").or_else(|| flat.clone()),
+            video: match (entry("video_processor"), video_file) {
+                (Some(video), _) | (None, Ok(Some(video))) => Some(video),
+                (None, Ok(None)) => flat,
+                // An unreadable video file leaves video off; it must not fail images.
+                (None, Err(_)) => None,
+            },
+            processor,
+        }
+    }
+
+    fn image_knobs(&self) -> Result<&Map<String, Value>> {
+        (self.image.as_ref().and_then(Value::as_object)).ok_or_else(|| {
+            MmError::invalid_input(
+                "no image processor object in preprocessor_config.json or processor_config.json",
+            )
         })
+    }
+
+    /// One processor file, as [`spec_from_hf_configs`] takes it. A flat file
+    /// gives the image settings only: alone, it cannot show whether a video
+    /// file exists.
+    fn from_document(document: Value) -> Self {
+        let nested = |processor: &Map<String, Value>| {
+            ["image_processor", "video_processor"]
+                .iter()
+                .any(|name| processor.get(*name).is_some_and(|v| !v.is_null()))
+        };
+        match document {
+            Value::Object(processor) if nested(&processor) => {
+                Self::layered(processor, Ok(None), None)
+            }
+            flat => Self {
+                image: Some(flat),
+                video: None,
+                processor: Map::new(),
+            },
+        }
+    }
+}
+
+pub fn processor_sources(dir: &std::path::Path) -> Result<ProcessorSources> {
+    let processor = match read_optional_json(dir, "processor_config.json")? {
+        None => Map::new(),
+        Some(Value::Object(processor)) => processor,
+        Some(_) => {
+            return Err(MmError::invalid_input(
+                "processor_config.json is not an object",
+            ));
+        }
     };
+    Ok(ProcessorSources::layered(
+        processor,
+        read_optional_json(dir, "video_preprocessor_config.json"),
+        read_optional_json(dir, "preprocessor_config.json")?,
+    ))
+}
+
+/// [`spec_from_hf_configs`] over a local model directory: `config.json` and
+/// the [`processor_sources`] of `dir`. A Qwen3-VL, Qwen3.5, `qwen4_exp` or
+/// `qwen4_moe` directory also resolves [`QwenVlSpec::video`]; a video config
+/// the crate cannot honor leaves it `None`. `nemotron_h_omni` and `llama4`
+/// also need `tokenizer.json`. `muse_spark` reads only `config.json` and
+/// `tokenizer.json`, as SGLang's Muse processor does. An `inkling_mm_model`
+/// directory needs only `config.json`. A `llava` directory takes the
+/// placeholder count from `config.json` and refuses a `processor_config.json`
+/// field that disagrees.
+/// A directory without `config.json`, or with one that says `mistral_large4`,
+/// resolves from `params.json` (`vision_encoder`) when it holds one. That spec
+/// mirrors the HF `PixtralProcessor`, not an engine that runs mistral-common
+/// (vLLM). Downloading from a hub stays the consumer's concern — hand this the
+/// resolved local dir.
+pub fn spec_from_model_dir(dir: &std::path::Path) -> Result<ProcessorSpec> {
     let parsed = read_optional_json(dir, "config.json")?;
     if (parsed.as_ref()).is_none_or(|config| config["model_type"] == "mistral_large4")
         && let Some(params) = read_optional_json(dir, "params.json")?
         && params["vision_encoder"].is_object()
     {
-        let pre = read_optional_json(dir, "processor_config.json")?
-            .ok_or_else(|| MmError::invalid_input("cannot read processor_config.json"))?;
-        return resolve_pixtral(&params, parsed.as_ref(), &pre).map(ProcessorSpec::Pixtral);
+        return resolve_pixtral(&params, parsed.as_ref(), &processor_sources(dir)?)
+            .map(ProcessorSpec::Pixtral);
     }
-    if let Some(config) = (parsed.as_ref()).filter(|config| config["model_type"] == "muse_spark") {
-        return resolve_muse_spark(config, &read("tokenizer.json")?).map(ProcessorSpec::MuseSpark);
-    }
-    if let Some(config) =
-        (parsed.as_ref()).filter(|config| config["model_type"] == "inkling_mm_model")
-    {
-        return resolve_inkling(config).map(ProcessorSpec::Inkling);
-    }
-    let config = read("config.json")?;
-    let mut pre = match std::fs::read_to_string(dir.join("preprocessor_config.json")) {
-        Ok(json) => json,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            std::fs::read_to_string(dir.join("processor_config.json")).map_err(|error| {
-                MmError::invalid_input_with_source(
-                    "cannot read preprocessor_config.json or processor_config.json",
-                    error,
-                )
-            })?
-        }
-        Err(error) => {
-            return Err(MmError::invalid_input_with_source(
-                "cannot read preprocessor_config.json",
-                error,
-            ));
-        }
+    let config = parsed.ok_or_else(|| MmError::invalid_input("cannot read config.json"))?;
+    let tokenizer = || {
+        std::fs::read_to_string(dir.join("tokenizer.json")).map_err(|error| {
+            MmError::invalid_input_with_source("cannot read tokenizer.json", error)
+        })
     };
-    // transformers v5's order: the nested image entry, then the flat file.
-    if (parsed.as_ref()).is_some_and(|config| config["model_type"] == "qwen3_omni_moe")
-        && let Some(image) = read_optional_json(dir, "processor_config.json")?
-            .and_then(|mut nested| nested.get_mut("image_processor").map(Value::take))
-            .filter(|image| !image.is_null())
-    {
-        pre = image.to_string();
-    }
-    if let Ok(config) = serde_json::from_str::<Value>(&config)
-        && config["model_type"] == "nemotron_h_omni"
-    {
-        let nested = match std::fs::read_to_string(dir.join("processor_config.json")) {
-            Ok(json) => Some(json),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-            Err(error) => {
-                return Err(MmError::invalid_input_with_source(
-                    "cannot read processor_config.json",
-                    error,
-                ));
+    match config["model_type"].as_str() {
+        Some("muse_spark") => {
+            resolve_muse_spark(&config, &tokenizer()?).map(ProcessorSpec::MuseSpark)
+        }
+        Some("inkling_mm_model") => resolve_inkling(&config).map(ProcessorSpec::Inkling),
+        Some("nemotron_h_omni") => {
+            resolve_nemotron_vl(&config, &processor_sources(dir)?, &tokenizer()?)
+                .map(ProcessorSpec::NemotronVl)
+        }
+        Some("llama4") => {
+            let tokenizer: Value = serde_json::from_str(&tokenizer()?).map_err(|error| {
+                MmError::invalid_input_with_source("invalid tokenizer.json", error)
+            })?;
+            resolve_llama4(&config, &processor_sources(dir)?, &tokenizer).map(ProcessorSpec::Llama4)
+        }
+        _ => {
+            let sources = processor_sources(dir)?;
+            let spec = spec_from_sources(&config, &sources)?;
+            // AutoProcessor takes the class from this file first.
+            if matches!(spec, ProcessorSpec::QwenVl(_))
+                && let Some(class) = (sources.processor.get("auto_map"))
+                    .and_then(|auto_map| auto_map.get("AutoProcessor"))
+                    .filter(|class| !class.is_null())
+                && !qwen4_remote_code(&config, &json!({"AutoProcessor": class}))
+            {
+                return Err(MmError::unsupported(format!(
+                    "processor_config.json AutoProcessor {class} cannot be honored"
+                )));
             }
-        };
-        let tokenizer = read("tokenizer.json")?;
-        return resolve_nemotron_vl(&config, &pre, nested.as_deref(), &tokenizer)
-            .map(ProcessorSpec::NemotronVl);
-    }
-    if let Some(config) = &parsed
-        && config["model_type"] == "llava"
-    {
-        let pre: Value = serde_json::from_str(&pre).map_err(|error| {
-            MmError::invalid_input_with_source("invalid preprocessor_config.json", error)
-        })?;
-        let processor = read_optional_json(dir, "processor_config.json")?;
-        // transformers v5 prefers the nested image processor to the flat file.
-        if let Some(saved) =
-            (processor.as_ref()).filter(|saved| saved.get("image_processor").is_some())
-        {
-            return resolve_llava(config, saved, None).map(ProcessorSpec::Llava);
-        }
-        return resolve_llava(config, &pre, processor.as_ref()).map(ProcessorSpec::Llava);
-    }
-    if let Some(config) = &parsed
-        && config["model_type"] == "llama4"
-    {
-        let parse = |name: &str, json: &str| {
-            serde_json::from_str::<Value>(json).map_err(|error| {
-                MmError::invalid_input_with_source(format!("invalid {name}"), error)
-            })
-        };
-        let pre = parse("preprocessor_config.json", &pre)?;
-        let tokenizer = parse("tokenizer.json", &read("tokenizer.json")?)?;
-        let processor = read_optional_json(dir, "processor_config.json")?;
-        // transformers v5 prefers the nested image processor to the flat file.
-        if let Some(saved) =
-            (processor.as_ref()).filter(|saved| saved.get("image_processor").is_some())
-        {
-            return resolve_llama4(config, saved, None, &tokenizer).map(ProcessorSpec::Llama4);
-        }
-        return resolve_llama4(config, &pre, processor.as_ref(), &tokenizer)
-            .map(ProcessorSpec::Llama4);
-    }
-    let mut spec = spec_from_hf_configs(&config, &pre)?;
-    // AutoProcessor takes the class from this file first.
-    if matches!(spec, ProcessorSpec::QwenVl(_))
-        && let Some(config) = &parsed
-        && let Some(processor) = read_optional_json(dir, "processor_config.json")
-            .ok()
-            .flatten()
-        && let Some(class) = (processor["auto_map"].get("AutoProcessor")).filter(|c| !c.is_null())
-        && !qwen4_remote_code(config, &json!({"AutoProcessor": class}))
-    {
-        return Err(MmError::unsupported(format!(
-            "processor_config.json AutoProcessor {class} cannot be honored"
-        )));
-    }
-    if let ProcessorSpec::QwenVl(qwen) = &mut spec
-        && let Some(config) = &parsed
-        && (config["model_type"].as_str()).is_some_and(|t| QWEN3_VIDEO_MODEL_TYPES.contains(&t))
-        // transformers v5's order: the nested entry, then the flat file.
-        && let Some(video) = (read_optional_json(dir, "processor_config.json").ok().flatten())
-            .and_then(|mut nested| nested.get_mut("video_processor").map(Value::take))
-            .filter(|video| !video.is_null())
-            .or_else(|| read_optional_json(dir, "video_preprocessor_config.json").ok().flatten())
-    {
-        // A video config the crate cannot honor leaves video off; it must not
-        // fail the image spec.
-        qwen.video = resolve_qwen_video(config, &video).ok();
-        if crate::models::qwen_vl::QwenVlProcessor::new(qwen.clone()).is_err() {
-            qwen.video = None;
+            Ok(spec)
         }
     }
-    Ok(spec)
 }
 
 const CONSUMED: &[&str] = &[
@@ -1091,10 +1087,7 @@ fn check_qwen_knobs(
     Ok(())
 }
 
-fn resolve_qwen_vl(config: &Value, pre: &Value) -> Result<QwenVlSpec> {
-    let knobs = pre
-        .as_object()
-        .ok_or_else(|| MmError::invalid_input("preprocessor_config.json is not an object"))?;
+fn resolve_qwen_vl(config: &Value, knobs: &Map<String, Value>) -> Result<QwenVlSpec> {
     let set = |knob: &str| knobs.get(knob).filter(|value| !value.is_null());
     check_qwen_knobs(config, "preprocessor", knobs, CONSUMED)?;
 
@@ -1169,13 +1162,10 @@ const QWEN3_OMNI_AUDIO_KNOBS: &[&str] = &[
 
 /// The image half of `Qwen3OmniMoeProcessor`: Qwen2-VL's image processor,
 /// with the token ids of `thinker_config`.
-fn resolve_qwen3_omni(config: &Value, pre: &Value) -> Result<QwenVlSpec> {
-    let mut knobs = pre
-        .as_object()
-        .ok_or_else(|| MmError::invalid_input("preprocessor_config.json is not an object"))?
-        .clone();
+fn resolve_qwen3_omni(config: &Value, knobs: &Map<String, Value>) -> Result<QwenVlSpec> {
+    let mut knobs = knobs.clone();
     knobs.retain(|knob, _| !QWEN3_OMNI_AUDIO_KNOBS.contains(&knob.as_str()));
-    resolve_qwen_vl(&config["thinker_config"], &Value::Object(knobs))
+    resolve_qwen_vl(&config["thinker_config"], &knobs)
 }
 
 fn rgb_knob(file: &str, knobs: &Map<String, Value>, knob: &str) -> Result<[f32; 3]> {
@@ -1304,8 +1294,7 @@ const NEMOTRON_VL_VIDEO: &[&str] = &["video_target_num_patches", "video_maintain
 /// from `config.json`, so the files must agree.
 fn resolve_nemotron_vl(
     config: &Value,
-    preprocessor_config_json: &str,
-    processor_config_json: Option<&str>,
+    sources: &ProcessorSources,
     tokenizer_json: &str,
 ) -> Result<NemotronVlSpec> {
     #[derive(serde::Deserialize)]
@@ -1330,38 +1319,13 @@ fn resolve_nemotron_vl(
         model: Value,
     }
 
-    let parse = |name: &str, json: &str| {
-        serde_json::from_str::<Value>(json)
-            .map_err(|error| MmError::invalid_input_with_source(format!("invalid {name}"), error))
-    };
-    let flat = parse("preprocessor_config.json", preprocessor_config_json)?;
-    let nested = processor_config_json
-        .map(|json| parse("processor_config.json", json))
-        .transpose()?;
     let tokenizer: Tokenizer = serde_json::from_str(tokenizer_json)
         .map_err(|error| MmError::invalid_input_with_source("invalid tokenizer.json", error))?;
-
-    // transformers loads the `image_processor` object of processor_config.json when
-    // there is one. With no flat file, `flat` is that document.
-    let processor = nested.as_ref().unwrap_or(&flat);
-    let nested = processor.get("image_processor");
-    let pre = match nested {
-        Some(nested) if flat.get("image_processor").is_none() => {
-            if let Some(knob) = NEMOTRON_VL_CONSUMED
-                .iter()
-                .find(|knob| flat[**knob] != nested[**knob])
-            {
-                return Err(MmError::invalid_input(format!(
-                    "nemotron_h_omni: {knob} is {} in preprocessor_config.json and {} in \
-                     processor_config.json",
-                    flat[*knob], nested[*knob]
-                )));
-            }
-            nested
-        }
-        Some(nested) => nested,
-        None => &flat,
-    };
+    let pre = sources.image.as_ref().ok_or_else(|| {
+        MmError::invalid_input(
+            "nemotron_h_omni: no preprocessor_config.json or image_processor entry",
+        )
+    })?;
     let knobs = pre
         .as_object()
         .ok_or_else(|| MmError::invalid_input("preprocessor_config.json is not an object"))?;
@@ -1459,7 +1423,7 @@ fn resolve_nemotron_vl(
         sizing: NemotronVlSizing::Hf,
         // SGLang splices a placeholder that is one token, and an empty one puts every
         // video at the prompt start; `rewrite_prompt` mirrors neither, so video stays off.
-        video: resolve_nemotron_vl_video(config, processor, pre).filter(|video| {
+        video: resolve_nemotron_vl_video(config, &sources.processor, pre).filter(|video| {
             let text = video.placeholder.as_str();
             let vocab = &tokenizer.model["vocab"];
             !(text.is_empty()
@@ -1475,7 +1439,7 @@ fn resolve_nemotron_vl(
 /// malformed or refused, or SGLang would group frames differently.
 fn resolve_nemotron_vl_video(
     config: &Value,
-    processor: &Value,
+    processor: &Map<String, Value>,
     pre: &Value,
 ) -> Option<NemotronVlVideoSpec> {
     let vision = &config["vision_config"];
@@ -1680,15 +1644,13 @@ const PIXTRAL_PINNED: &[(&str, Predicate)] = &[
 
 /// `params.json` `vision_encoder` holds the `[IMG_BREAK]` and `[IMG_END]` ids,
 /// which `config.json` lacks. `config.json` is checked only for drift.
-fn resolve_pixtral(params: &Value, config: Option<&Value>, pre: &Value) -> Result<PixtralSpec> {
-    let top = pre
-        .as_object()
-        .ok_or_else(|| MmError::invalid_input("processor_config.json is not an object"))?;
-    let knobs = (top.get("image_processor"))
-        .and_then(Value::as_object)
-        .ok_or_else(|| {
-            MmError::invalid_input("pixtral: processor_config.json needs a nested image_processor")
-        })?;
+fn resolve_pixtral(
+    params: &Value,
+    config: Option<&Value>,
+    sources: &ProcessorSources,
+) -> Result<PixtralSpec> {
+    let top = &sources.processor;
+    let knobs = sources.image_knobs()?;
     let vision = &params["vision_encoder"];
     // `resample` keeps its default: every Pixtral image processor name loads
     // the torchvision class; `pil` is selected through the spec JSON.
@@ -1812,22 +1774,13 @@ const LLAVA_PINNED: &[(&str, Predicate)] = &[
     ("processor_class", |v| v.as_str() == Some("LlavaProcessor")),
 ];
 
-/// LLaVA-1.5 (`model_type: llava`) with a CLIP vision tower. `pre` is
-/// `preprocessor_config.json`, or the transformers v5 `processor_config.json`
-/// that nests it as `image_processor`. The placeholder count comes from the
-/// model, as vLLM counts it: the tower's patch size, its CLS and the model's
-/// strategy. `LlavaProcessor` counts with `processor_config.json` instead, so
-/// a value there that disagrees is refused: the model rejects that count.
-fn resolve_llava(config: &Value, pre: &Value, processor: Option<&Value>) -> Result<LlavaSpec> {
-    let top = pre
-        .as_object()
-        .ok_or_else(|| MmError::invalid_input("llava: the processor file is not an object"))?;
-    let (knobs, processor) = match top.get("image_processor") {
-        Some(nested) => (nested.as_object(), Some(pre)),
-        None => (Some(top), processor),
-    };
-    let knobs =
-        knobs.ok_or_else(|| MmError::invalid_input("llava: image_processor is not an object"))?;
+/// LLaVA-1.5 (`model_type: llava`) with a CLIP vision tower. The placeholder
+/// count comes from the model, as vLLM counts it: the tower's patch size, its
+/// CLS and the model's strategy. `LlavaProcessor` counts with
+/// `processor_config.json` instead, so a value there that disagrees is
+/// refused: the model rejects that count.
+fn resolve_llava(config: &Value, sources: &ProcessorSources) -> Result<LlavaSpec> {
+    let knobs = sources.image_knobs()?;
     for (knob, value) in knobs {
         let honored = match LLAVA_PINNED.iter().find(|(name, _)| name == knob) {
             Some((_, honored)) => honored(value),
@@ -1856,8 +1809,7 @@ fn resolve_llava(config: &Value, pre: &Value, processor: Option<&Value>) -> Resu
             .unwrap_or(&json!("default")),
         "num_additional_image_tokens": 1,
     });
-    let fields = processor.map(|processor| processor.as_object());
-    for (key, value) in fields.flatten().into_iter().flatten() {
+    for (key, value) in &sources.processor {
         let honored = match key.as_str() {
             "image_processor" => true,
             "processor_class" => value == "LlavaProcessor",
@@ -1932,23 +1884,13 @@ const LLAMA4_PINNED: &[(&str, Predicate)] = &[
 
 /// Llama 4 (`model_type: llama4`): the image token ids from `tokenizer.json`,
 /// the tile geometry from `config.json`'s `vision_config`, the knobs from
-/// `preprocessor_config.json`.
+/// the image processor.
 fn resolve_llama4(
     config: &Value,
-    pre: &Value,
-    processor: Option<&Value>,
+    sources: &ProcessorSources,
     tokenizer: &Value,
 ) -> Result<Llama4Spec> {
-    let top = pre
-        .as_object()
-        .ok_or_else(|| MmError::invalid_input("llama4: the processor file is not an object"))?;
-    // A transformers v5 save nests the image processor in processor_config.json.
-    let (knobs, processor) = match top.get("image_processor") {
-        Some(nested) => (nested.as_object(), Some(pre)),
-        None => (Some(top), processor),
-    };
-    let knobs =
-        knobs.ok_or_else(|| MmError::invalid_input("llama4: image_processor is not an object"))?;
+    let knobs = sources.image_knobs()?;
     for (knob, value) in knobs {
         let honored = match LLAMA4_PINNED.iter().find(|(name, _)| name == knob) {
             Some((_, honored)) => honored(value),
@@ -1990,7 +1932,7 @@ fn resolve_llama4(
     };
     // `Llama4Processor` counts with its own patch size; the vision tower makes
     // one count only, so a processor_config.json that disagrees is refused.
-    for (key, value) in processor.and_then(Value::as_object).into_iter().flatten() {
+    for (key, value) in &sources.processor {
         let honored = match key.as_str() {
             "image_processor" => true,
             "processor_class" => value == "Llama4Processor",
@@ -2423,6 +2365,24 @@ mod tests {
             panic!("expected Qwen spec");
         };
         assert_eq!(spec.max_pixels, 12845056);
+        // A transformers v5 save beside the flat file: its nested values win, so
+        // 800x600 is 54 tokens, as transformers and vLLM count it, not 609.
+        let tokens = || {
+            let processor = build_processor(spec_from_model_dir(&dir).unwrap()).unwrap();
+            let image = crate::processor::MediaMetadata::Image {
+                width: 800,
+                height: 600,
+            };
+            processor.num_media_tokens(&image).unwrap()
+        };
+        assert_eq!(tokens(), 609);
+        let small = QWEN25_PREPROCESSOR.replace("12845056", "50176");
+        let nested =
+            format!(r#"{{"image_processor": {small}, "processor_class": "Qwen2_5_VLProcessor"}}"#);
+        std::fs::write(dir.join("processor_config.json"), nested).unwrap();
+        assert_eq!(tokens(), 54);
+        std::fs::remove_file(dir.join("preprocessor_config.json")).unwrap();
+        assert_eq!(tokens(), 54);
         // `config.json` selects the family: a stray params.json changes nothing.
         for params in ["not json", r#"{"vision_encoder": {}}"#] {
             std::fs::write(dir.join("params.json"), params).unwrap();
@@ -2434,6 +2394,37 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
 
         assert!(spec_from_model_dir(std::path::Path::new("/nonexistent")).is_err());
+    }
+
+    #[test]
+    fn processor_sources_follow_the_transformers_order() {
+        let dir = std::env::temp_dir().join(format!("mm-registry-sources-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let write = |name: &str, json: &Value| {
+            std::fs::write(dir.join(name), json.to_string()).unwrap();
+        };
+        let flat = json!({"file": "flat", "video_processor": null});
+        write("preprocessor_config.json", &flat);
+        let expected = ProcessorSources {
+            image: Some(flat.clone()),
+            video: Some(flat.clone()),
+            processor: Map::new(),
+        };
+        assert_eq!(processor_sources(&dir).unwrap(), expected);
+        // A null entry counts as missing, so a flat document stays flat.
+        let document = ProcessorSources::from_document(flat.clone());
+        assert_eq!((document.image, document.video), (Some(flat.clone()), None));
+        let nested = json!({
+            "image_processor": null,
+            "video_processor": {"file": "nested video"},
+            "patch_size": 14
+        });
+        write("processor_config.json", &nested);
+        let sources = processor_sources(&dir).unwrap();
+        assert_eq!(sources.image, Some(flat));
+        assert_eq!(sources.video, Some(json!({"file": "nested video"})));
+        assert_eq!(Value::Object(sources.processor), nested);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     // Qwen/Qwen3.5-27B's video_preprocessor_config.json.

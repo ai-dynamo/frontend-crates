@@ -90,6 +90,19 @@ fn resolves_both_checkpoint_layouts() {
     .unwrap();
     assert_eq!(nvfp4, expected);
     assert_eq!(fp8, expected);
+    // A transformers v4 save: the image processor in preprocessor_config.json.
+    let mut processor = processor_config.clone();
+    let image = processor
+        .as_object_mut()
+        .unwrap()
+        .remove("image_processor")
+        .unwrap();
+    let v4 = resolve(&[
+        ("params.json", &params),
+        ("preprocessor_config.json", &image),
+        ("processor_config.json", &processor),
+    ]);
+    assert_eq!(v4.unwrap(), expected);
     assert_eq!(
         (
             expected.image_token_id,
