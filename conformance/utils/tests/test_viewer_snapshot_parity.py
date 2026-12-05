@@ -1,6 +1,8 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 import json
+import io
+import tarfile
 from copy import deepcopy
 import os
 import shutil
@@ -16,8 +18,8 @@ import unified_archives
 import unified_history
 import migrate_capture_sources
 import viewer_catalog
-from fixture_test_support import native_snapshots, proof_catalog, snapshot_bytes, retained_source_bytes
-from viewer_codec import decode_typed, typed_equal
+from fixture_test_support import historical_source_bytes, native_snapshots, proof_catalog, snapshot_bytes, retained_source_bytes
+from viewer_codec import decode_typed, encode_typed, typed_equal
 from verify_publication_transport import read_index
 from conformance.utils.tests.test_execution_manifests import compact_store
 import hashlib
@@ -212,6 +214,18 @@ def test_routed_history_parity_admits_original_archive_members(tmp_path, fault):
         _assert_routed_history_parity(root, site, published)
 
 
+def test_archived_source_lookup_uses_store_relative_member_path(tmp_path):
+    store = _store(tmp_path / capture_sources.STORE)
+    (tmp_path / "conformance/fixtures-manifest.json").write_text("{}\n")
+    _write_capture(store, "0.5.0", {"text_only": _change("old")})
+    _write_capture(store, "0.5.3", {"text_only": _change("new")})
+    unified_history.archive_versions(store)
+    path = f"{capture_sources.STORE}/families/gemma4/dynamo_v2-0.5.0.yaml"
+    member = next(row for row in unified_archives.inventory(store)
+                  if row["path"] == "families/gemma4/dynamo_v2-0.5.0.yaml")
+    assert historical_source_bytes(tmp_path, path) == unified_archives.read_source(store, member)
+
+
 @pytest.mark.parametrize("fault", ["id", "root", "extra"])
 def test_retained_parity_rejects_wrong_dataset_namespace(fault):
     datasets = [{"id": "retained", "root": "conformance/history-datasets/retained"}]
@@ -247,6 +261,7 @@ def _assert_routed_history_parity(source, site, published):
             selections.setdefault((family, row["implementation"]), set()).add(row["version"])
     owners = unified_history.original_stores(source, selections)
     checked = 0
+    source_indexes, verified_sources = {}, {}
     for resource in resources:
         bundle = decode_typed(json.loads(snapshot_bytes(site, resource))["value"])
         for family in resource.get("families", [resource.get("family")]):
@@ -254,17 +269,35 @@ def _assert_routed_history_parity(source, site, published):
             requested = f"{resource['implementation']}-{resource['version']}"
             expected = history.resolve(selected, view_capture_id=requested)
             snapshot = history.complete_snapshot(selected)
+            selected_version = history.captures[selected]["runtime_version"]
             records = bundle[family] if "families" in resource else bundle
             assert set(records) == set(expected), (family, resource["version"])
             members = {case: wrapped["member"] for case, wrapped in snapshot["records"].items()}
+            # Complete snapshots retain provenance sources without loading those histories.
+            if store.root not in source_indexes:
+                source_indexes[store.root] = {row["path"]: row for row in unified_archives.inventory(store.root)}
+                verified_sources[store.root] = set()
+            index = source_indexes[store.root]
+            required = {member.removeprefix(capture_sources.STORE + "/") for member in members.values()}
+            assert required <= index.keys(), sorted(required - index.keys())
+            pending = required - verified_sources[store.root]
+            admitted = {row["path"] for row, _data in unified_archives.read_sources(
+                store.root, [index[name] for name in sorted(pending)])}
+            assert admitted == pending
+            verified_sources[store.root].update(admitted)
             for case, value in expected.items():
                 value = deepcopy(value)
                 if value["stimulus"].get("ref") == "current":
                     value["stimulus"].pop("ref")
                     value["stimulus"]["inline"] = deepcopy(store.families[family].cases[case]["request"])
+                raw_document = snapshot["records"][case]["value"].get("document", {})
+                document = value.get("document", {})
+                if "inherited_from" not in raw_document and document.get("inherited_from") == selected_version:
+                    document.pop("inherited_from")
+                    records[case]["value"].get("document", {}).pop("inherited_from", None)
                 assert typed_equal(records[case]["value"], value), (family, resource["version"], case)
                 expected_member = f"{prefix}/{members[case]}" if prefix else members[case]
-                assert members[case].removeprefix(capture_sources.STORE + "/") in store.resources, expected_member
+                assert members[case].removeprefix(capture_sources.STORE + "/") in verified_sources[store.root], expected_member
                 assert records[case]["member"] == expected_member
                 checked += 1
     assert checked > 0
@@ -357,3 +390,61 @@ def test_routed_retained_resource_uses_history_checkout_owner(tmp_path):
     path.write_bytes(b"altered retained source\n")
     with pytest.raises(ValueError, match="retained source identity mismatch"):
         retained_source_bytes(tmp_path / capture_sources.STORE, resource)
+
+
+@pytest.mark.parametrize("routed", [False, True])
+@pytest.mark.parametrize("container", ["loose", "archive"])
+@pytest.mark.parametrize("fault", [None, "missing", "changed-bytes", "wrong-pin"])
+def test_routed_provenance_admits_unparsed_original_bytes(tmp_path, monkeypatch, routed, container, fault):
+    """Parser requests cannot vary retained byte pins or dataset source routing."""
+    root = tmp_path / "store"
+    member = "conformance/fixtures-unified-v2/families/gemma4/dynamo_v2-0.1.0.yaml"
+    relative = member.removeprefix(capture_sources.STORE + "/")
+    original = root / relative
+    original.parent.mkdir(parents=True)
+    original.write_bytes(b"provenance: {status: legacy}\n")
+    if container == "archive":
+        archive = root / "versions/dynamo-0.1.0.tar.gz"
+        archive.parent.mkdir()
+        with tarfile.open(archive, "w:gz") as output:
+            data = original.read_bytes()
+            entry = tarfile.TarInfo(relative)
+            entry.size = len(data)
+            output.addfile(entry, io.BytesIO(data))
+        original.unlink()
+        original = archive
+    if fault == "missing":
+        original.unlink()
+    source_inventory = unified_archives.inventory
+
+    def inventory(store_root):
+        rows = source_inventory(store_root)
+        if fault == "changed-bytes":
+            original.write_bytes(b"changed after admission")
+        elif fault == "wrong-pin":
+            rows[0]["sha256"] = "0" * 64
+        return rows
+
+    value = {"stimulus": {"inline": {"input": "retained"}},
+             "observation": {"value": {"assembled": [{"kind": "text", "text": "retained"}]}}}
+    prefix = "conformance/history-datasets/retained" if routed else ""
+    snapshot = {"records": {"case": {"member": member, "value": deepcopy(value)}}}
+    history = SimpleNamespace(captures={"dynamo_v2-0.2.0": {"runtime_version": "0.2.0"}},
+        resolve=lambda *args, **kwargs: {"case": deepcopy(value)}, complete_snapshot=lambda *args: snapshot)
+    store = SimpleNamespace(root=root, resources={}, families={})
+    bundle = {"case": {"member": f"{prefix}/{member}" if prefix else member, "value": value}}
+    module = sys.modules[__name__]
+    monkeypatch.setattr(unified_archives, "inventory", inventory)
+    monkeypatch.setattr(unified_history, "original_stores", lambda *args: [])
+    monkeypatch.setattr(unified_history, "original_capture", lambda *args: (prefix, store, history, "dynamo_v2-0.2.0"))
+    monkeypatch.setattr(module, "snapshot_bytes", lambda *args: json.dumps({"value": encode_typed(bundle)}).encode())
+    published = {"sources": {"unified": [{"kind": "resolved-capture", "path": "resolved.json",
+        "family": "gemma4", "implementation": "dynamo_v2", "version": "0.2.0"}]}}
+    if fault == "missing":
+        with pytest.raises(AssertionError, match="dynamo_v2-0.1.0.yaml"):
+            _assert_routed_history_parity(tmp_path, tmp_path, published)
+    elif fault:
+        with pytest.raises(ValueError, match="identity mismatch"):
+            _assert_routed_history_parity(tmp_path, tmp_path, published)
+    else:
+        _assert_routed_history_parity(tmp_path, tmp_path, published)

@@ -521,6 +521,30 @@ class _HistoryCursor:
         self.history._materialize_state(self.state, capture_id)
 
 
+def captured_result_checkpoints(history: History) -> list[tuple[str, tuple, bool]]:
+    """Return each release checkpoint and whether it has any measured result."""
+    captured = set()
+    checkpoints = []
+    for capture_id in history.ordered_capture_ids():
+        capture = history.captures[capture_id]
+        if capture_id in history.resolved_snapshots:
+            captured = {case_id for case_id, record in history.resolved_snapshots[capture_id].items()
+                        if "value" in record["observation"] or "error" in record["observation"]}
+        else:
+            for case_id, change in capture["changes"].items():
+                if change == {"absent": True}:
+                    captured.discard(case_id)
+                elif "observation" in change:
+                    observation = change["observation"]
+                    if "value" in observation or "error" in observation:
+                        captured.add(case_id)
+                    else:
+                        captured.discard(case_id)
+        version = capture["runtime_version"]
+        checkpoints.append((version, _capture_release_sort_key(version), bool(captured)))
+    return checkpoints
+
+
 @dataclass
 class Store:
     root: Path
@@ -1713,7 +1737,9 @@ def preserve_current_snapshots(checkout: Path, store: Store, *,
 
 def refresh_current_snapshots(checkout: Path, store: Store, *,
                               implementations=("dynamo_v1", "dynamo_v1_jail"),
-                              versions: set[str] | None = None) -> list[Path]:
+                              versions: set[str] | None = None,
+                              families: set[str] | None = None,
+                              previous_checkout: Path | None = None) -> list[Path]:
     """Publish independently readable latest snapshots from measured releases."""
     root = checkout / capture_sources.STORE
     replacements = {}
@@ -1726,6 +1752,8 @@ def refresh_current_snapshots(checkout: Path, store: Store, *,
                 replacements[path] = data
                 fingerprints[path] = previous
     for name, family in store.families.items():
+        if families is not None and name not in families:
+            continue
         selected = []
         for implementation in implementations:
             history = store.histories.get((name, implementation))
@@ -1762,8 +1790,14 @@ def refresh_current_snapshots(checkout: Path, store: Store, *,
         for implementation, snapshot, row in snapshots:
             path = root / "families" / name / f"{implementation}.yaml"
             previous = path.read_bytes() if path.exists() else None
-            if previous is not None:
-                header = _parse_yaml_raw(path, previous).get("capture_selection")
+            selected_previous = previous
+            if selected_previous is None and previous_checkout is not None:
+                source = previous_checkout / path.relative_to(checkout)
+                if source.exists():
+                    selected_previous = source.read_bytes()
+                    fingerprints[source] = selected_previous
+            if selected_previous is not None:
+                header = _parse_yaml_raw(path, selected_previous).get("capture_selection")
                 if header and _capture_release_sort_key(header["version"]) > _capture_release_sort_key(row["version"]):
                     continue
             lineage = [{"path": row["source"], **source_identity(row["source"].removeprefix(capture_sources.STORE + "/"))}]
@@ -1805,7 +1839,8 @@ def _capture_document(history: History, capture_id: str) -> dict:
 
 def _store_documents(store: Store, *, compact_executions: bool | None = None, complete_snapshots: bool = False,
                      preserve_histories: set[tuple[str, str]] | None = None,
-                     preserve_captures: set[Path] | None = None) -> dict[Path, dict | bytes]:
+                     preserve_captures: set[Path] | None = None,
+                     complete_after: dict[tuple[str, str], tuple] | None = None) -> dict[Path, dict | bytes]:
     if compact_executions is None:
         compact_executions = (store.root / "executions").exists()
     documents = {family.path: family.document for family in store.families.values()}
@@ -1841,6 +1876,12 @@ def _store_documents(store: Store, *, compact_executions: bool | None = None, co
         for capture_id in history.ordered_capture_ids():
             if preserve_captures is not None and history.capture_path(capture_id) in preserve_captures:
                 retained.add(history.capture_path(capture_id).relative_to(store.root).as_posix())
+                previous = capture_id
+                continue
+            # Readers require complete snapshots to remain a tail of the history.
+            cutoff = complete_after.get((history.family.name, history.implementation)) if complete_after else None
+            if cutoff is not None and _capture_release_sort_key(history.captures[capture_id]["runtime_version"]) >= cutoff:
+                documents[history.capture_path(capture_id)] = history.complete_snapshot(capture_id)
                 previous = capture_id
                 continue
             document = _capture_document(history, capture_id)
@@ -2338,6 +2379,10 @@ def _mutate_store(
         if expected_inventory is not None and not typed_equal(_store_inventory_unlocked(store_root), expected_inventory):
             raise ValueError("store generation changed before mutation")
         store = _load_store_unlocked(store_root, allow_empty_history=allow_empty_history)
+        complete_after = {key: min(_capture_release_sort_key(history.captures[identity]["runtime_version"])
+                                   for identity in history.resolved_snapshots)
+                          for key, history in store.histories.items()
+                          if preserve_untouched_histories and history.resolved_snapshots}
         updated = mutate(store)
         # Loose-source readers report None only when no applicable source was visited.
         # An empty document map can still accompany corrections to existing history.
@@ -2346,7 +2391,7 @@ def _mutate_store(
         compact = (store.root / "executions").exists() if compact_executions is None else compact_executions
         preserved = set(store.histories) - updated if preserve_untouched_histories else None
         return _commit_store_documents(store.root, _store_documents(store, compact_executions=compact, preserve_histories=preserved,
-                                                                   preserve_captures=preserve_captures),
+                                                                   preserve_captures=preserve_captures, complete_after=complete_after),
                                        expected_store=store if compact or preserve_untouched_histories or any(history.resolved_snapshots for history in store.histories.values()) else None,
                                        preserve_layout=preserve_untouched_histories)
 

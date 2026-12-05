@@ -1,6 +1,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 import gzip
+import hashlib
 import io
 import os
 import shutil
@@ -395,3 +396,35 @@ def test_complete_snapshot_updates_keep_and_clear_projection_markers(tmp_path):
     unified_history._set_capture_snapshot(history, later, {}, original)
     history.complete_snapshot(later)
     assert history.snapshot_suppressed_inheritance[later] == set()
+
+
+@pytest.mark.parametrize("checkout_root", [False, True])
+@pytest.mark.parametrize("selection", ["history", "latest"])
+@pytest.mark.parametrize("corruption", [None, "selected", "other"])
+def test_source_pins_distinguish_retained_release_from_latest(tmp_path, monkeypatch, checkout_root, selection, corruption):
+    """Parser requests cannot vary storage pins or logical source aliases."""
+    checkout = tmp_path / "checkout"
+    store = checkout / "conformance/fixtures-unified-v2"
+    relative = "families/gemma4/dynamo_v2-0.10.16.yaml"
+    logical = "conformance/fixtures-unified-v2/" + relative
+    historical = store / relative
+    latest = historical.with_name("dynamo_v2.yaml")
+    historical.parent.mkdir(parents=True)
+    historical.write_bytes(b"retained release")
+    latest.write_bytes(b"latest snapshot")
+    current = {"source": logical, "path": latest.relative_to(checkout).as_posix(), "surface": "unified",
+               "size": len(b"latest snapshot"), "sha256": hashlib.sha256(b"latest snapshot").hexdigest()}
+    monkeypatch.setattr(unified_archives.capture_sources, "is_current", lambda path: path == checkout)
+    monkeypatch.setattr(unified_archives.capture_sources, "current", lambda path: {"captures": [current]})
+    selected, other = (historical, latest) if selection == "history" else (latest, historical)
+    expected = b"retained release" if selection == "history" else b"latest snapshot"
+    resource = {"path": logical if checkout_root else relative,
+                "size": len(expected), "sha256": hashlib.sha256(expected).hexdigest()}
+    if corruption is not None:
+        (selected if corruption == "selected" else other).write_bytes(b"corrupt")
+    root = checkout if checkout_root else store
+    if corruption == "selected":
+        with pytest.raises(ValueError, match="source member identity mismatch"):
+            list(unified_archives.read_sources(root, [resource]))
+    else:
+        assert list(unified_archives.read_sources(root, [resource])) == [(resource, expected)]

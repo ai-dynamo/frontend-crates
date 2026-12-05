@@ -3,9 +3,11 @@
 """Independent qualification against bundled or explicitly supplied preserved evidence."""
 import copy
 import hashlib
+import io
 import json
 from pathlib import Path
 import subprocess
+import tarfile
 import capture_sources
 import capture_stimulus
 import migrate_capture_sources
@@ -22,6 +24,40 @@ from test_unified_history import _store, _write_capture
 
 
 ROOT = Path(__file__).resolve().parents[3]
+
+
+def _archived_member_matches(archived, path, baseline):
+    current = archived.get(path)
+    return current is not None and current["size"] == len(baseline) and current["sha256"] == hashlib.sha256(baseline).hexdigest()
+
+
+def _versioned_v2_path_is_retained(path, sources):
+    prefix = capture_sources.STORE + "/"
+    if not path.startswith(prefix) or not Path(path).name.startswith("dynamo_v2-"):
+        return True
+    current = sources.get(path.removeprefix(prefix))
+    return current is not None and "archive" not in current
+
+
+def test_archived_member_preservation_compares_bytes():
+    path = "families/gemma4/dynamo_v2-0.5.0.yaml"
+    baseline = b"pinned source"
+    archived = {path: {"size": len(baseline), "sha256": hashlib.sha256(baseline).hexdigest()}}
+
+    assert _archived_member_matches(archived, path, baseline)
+    assert not _archived_member_matches(archived, path, b"substituted source")
+    assert not _archived_member_matches(archived, "families/other/source.yaml", baseline)
+
+
+def test_versioned_v2_sources_cannot_move_into_archives():
+    path = "families/gemma4/dynamo_v2-0.5.0.yaml"
+    assert _versioned_v2_path_is_retained(
+        f"{capture_sources.STORE}/{path}", {path: {"size": 1, "sha256": "a" * 64}},
+    )
+    assert not _versioned_v2_path_is_retained(
+        f"{capture_sources.STORE}/{path}", {path: {"size": 1, "sha256": "a" * 64, "archive": {}}},
+    )
+    assert not _versioned_v2_path_is_retained(f"{capture_sources.STORE}/{path}", {})
 
 
 def test_latest_unified_records_download_their_selected_complete_snapshot():
@@ -122,12 +158,39 @@ def test_preserved_history_matches_committed_baseline(history_source):
                 row = inventory_by_path[physical]
                 identities.append((row, dataset["revision"], name))
     else:
-        committed = subprocess.check_output(["git", "ls-tree", "-r", "--name-only", pin["source_revision"],
-                                             "conformance/fixtures", "conformance/fixtures-unified-v2", "conformance/fixtures-beam"],
-                                            cwd=ROOT, text=True).splitlines()
-        committed = [name for name in committed if name.endswith(".tar.gz") or name.endswith("inputs_and_golden.yaml") or name.startswith(capture_sources.STORE + "/") and name.endswith(".yaml") and "-" in Path(name).stem]
-        assert set(committed) <= retained, sorted(set(committed) - retained)
-        identities = [(row, pin["source_revision"], row["path"]) for row in inventory["files"]]
+        baseline_paths = set(subprocess.check_output(["git", "ls-tree", "-r", "--name-only", pin["source_revision"],
+                                                       "conformance/fixtures", "conformance/fixtures-unified-v2", "conformance/fixtures-beam"],
+                                                      cwd=ROOT, text=True).splitlines())
+        committed = [name for name in baseline_paths if name.endswith(".tar.gz") or name.endswith("inputs_and_golden.yaml") or name.startswith(capture_sources.STORE + "/") and name.endswith(".yaml") and "-" in Path(name).stem]
+        identities = [(row, pin["source_revision"], row["path"]) for row in inventory["files"]
+                      if row["path"] in baseline_paths]
+        archived = {row["path"]: row for row in unified_history.unified_archives.inventory(history_source / capture_sources.STORE)}
+        missing = []
+        for name in committed:
+            if not _versioned_v2_path_is_retained(name, archived):
+                missing.append(name)
+                continue
+            if name.startswith(f"{capture_sources.STORE}/versions/") and name.endswith(".tar.gz"):
+                payload = subprocess.check_output(["git", "show", f"{pin['source_revision']}:{name}"], cwd=ROOT)
+                with tarfile.open(fileobj=io.BytesIO(payload), mode="r:gz") as archive:
+                    for member in archive:
+                        if not member.isfile():
+                            continue
+                        data = archive.extractfile(member).read()
+                        if not _archived_member_matches(archived, member.name, data):
+                            missing.append(f"{name}:{member.name}")
+                continue
+            if name in retained:
+                continue
+            prefix = capture_sources.STORE + "/"
+            member_name = name.removeprefix(prefix) if name.startswith(prefix) else None
+            if member_name is None:
+                missing.append(name)
+                continue
+            baseline = subprocess.check_output(["git", "show", f"{pin['source_revision']}:{name}"], cwd=ROOT)
+            if not _archived_member_matches(archived, member_name, baseline):
+                missing.append(name)
+        assert not missing, sorted(missing)
     assert {row["path"] for row, _revision, _source in identities} <= retained
     process = subprocess.Popen(["git", "cat-file", "--batch"], cwd=ROOT,
                                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)

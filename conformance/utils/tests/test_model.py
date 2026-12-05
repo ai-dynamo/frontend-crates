@@ -71,8 +71,9 @@ def test_shared_javascript_matrix_contracts(request, source_catalog, tmp_path):
     catalog.write_text(json.dumps(runtime))
     transport = (published_viewer if (published_viewer / "conformance/viewer-resolved-catalog.json.gz").is_file()
                  else materialize_embedded(published_viewer, tmp_path / "transport"))
-    # Candidate controls also include versions without retained measurements.
-    # Partition those controls, rather than dropping them through bundle selection.
+    assert all(candidate.get("has_captured_results", False)
+               for candidate in runtime["sources"]["candidates"]
+               if candidate["mode"] == "unified" and candidate["implementation"] == "dynamo_v2")
     rows = [{**row, "path": row["id"]} for row in runtime["sources"]["candidates"]
             if row["mode"] == "unified"]
     selection = tmp_path / "model-selection.json"

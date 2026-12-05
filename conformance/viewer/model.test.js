@@ -23,6 +23,25 @@ await test('latest and history selectors accept only version numbers', async () 
   }
 });
 
+await test('history picker excludes v2 versions with no recorded results', async () => {
+  const { default: assert } = await import('node:assert/strict');
+  const { tabCandidates } = await import('./model.js');
+  const catalog = {
+    capture_generation: { mode: 'history', current: [{ implementation: 'dynamo_v2', version: '0.10.15' }] },
+    metadata: {
+      selection_policy: { unified: { reference: 'dynamo_v2', implementation_order: ['dynamo_v2'], historical_control_aliases: {}, golden_bucket: 'B' } },
+      implementations: [], unified_capture_policy: {},
+    },
+    sources: { candidates: [
+      { implementation: 'dynamo_v2', mode: 'unified', version: '0.10.15', has_captured_results: true },
+      { implementation: 'dynamo_v2', mode: 'unified', version: '0.7.21', has_captured_results: false },
+    ] },
+  };
+  const candidates = tabCandidates(catalog, { mode: 'unified' });
+  assert.ok(candidates.some(item => item.control.key === 'dynamo' && item.source.version === '0.10.15'));
+  assert.ok(candidates.every(item => item.source.version !== '0.7.21'));
+});
+
 await test('v1 history prefers available family releases and retains unavailable-only evidence', async () => {
   const { default: assert } = await import('node:assert/strict');
   const { tabCandidates } = await import('./model.js');
@@ -54,6 +73,59 @@ await test('v1 history prefers available family releases and retains unavailable
     assert.ok(choice('9.x').control.identities.includes('dynamo_v1@9.2.13'));
     assert.deepEqual(choice('3.x').source.family_versions, { measured: '3.0.0' });
     assert.deepEqual(choice('Latest').source.family_versions, { measured: '11.0.13' });
+  }
+});
+
+await test('history keeps Latest on the current capture when a newer archive is present', async () => {
+  const { default: assert } = await import('node:assert/strict');
+  const { tabCandidates, selectedUnifiedFamilies } = await import('./model.js');
+  const catalog = {
+    capture_generation: { mode: 'history', current: [{ implementation: 'dynamo_v2', family: 'measured', version: '0.10.12' }] },
+    metadata: {
+      selection_policy: { unified: { reference: 'dynamo_v2', implementation_order: ['dynamo_v2'], historical_control_aliases: {} } },
+      implementations: [], unified_capture_policy: {},
+    },
+    sources: { candidates: [
+      { implementation: 'dynamo_v2', mode: 'unified', version: '0.10.12', capture_families: ['measured'], native_unified_families: ['measured'] },
+      { implementation: 'dynamo_v2', mode: 'unified', version: '0.10.15', capture_families: ['measured', 'archived'], native_unified_families: ['measured', 'archived'] },
+    ], unified: [
+      { kind: 'inputs-and-golden', family: 'measured' },
+      { kind: 'inputs-and-golden', family: 'archived' },
+    ] },
+  };
+  const reference = tabCandidates(catalog, { mode: 'unified' })[0];
+  assert.equal(reference.control.key, 'dynamo');
+  assert.equal(reference.source.version, '0.10.12');
+  assert.deepEqual([...selectedUnifiedFamilies(catalog, [reference])], ['measured']);
+});
+
+await test('Latest keeps its measured families when history adds families at the same version', async () => {
+  const { default: assert } = await import('node:assert/strict');
+  const { tabCandidates, selectedUnifiedFamilies } = await import('./model.js');
+  for (const mode of ['latest', 'history']) for (const includeArchived of [false, true]) {
+    const families = includeArchived ? ['archived', 'measured'] : ['measured'];
+    const catalog = {
+      capture_generation: { mode, current: families.map(family => ({ implementation: 'dynamo_v2', family, version: '0.10.16' })) },
+      metadata: {
+        selection_policy: { unified: { reference: 'dynamo_v2', implementation_order: ['dynamo_v2'], historical_control_aliases: {} } },
+        implementations: [], unified_capture_policy: {},
+      },
+      sources: { candidates: ['0.10.15', '0.10.16'].map(version => ({ implementation: 'dynamo_v2', mode: 'unified', version,
+        capture_families: ['archived', 'measured'], native_unified_families: ['archived', 'measured'] })),
+        unified: ['archived', 'measured'].map(family => ({ kind: 'inputs-and-golden', family })) },
+    };
+    const before = JSON.stringify(catalog);
+    const descriptors = tabCandidates(catalog, { mode: 'unified' });
+    const reference = descriptors.find(item => item.control.key === 'dynamo');
+    assert.deepEqual(reference.source.capture_families, families);
+    assert.deepEqual([...selectedUnifiedFamilies(catalog, [reference])], families);
+    assert.deepEqual(reference.source.native_unified_families, ['archived', 'measured']);
+    if (mode === 'history') {
+      const historical = descriptors.find(item => item.source.version === '0.10.15');
+      assert.deepEqual(historical.source.capture_families, ['archived', 'measured']);
+      assert.deepEqual([...selectedUnifiedFamilies(catalog, [historical])], ['archived', 'measured']);
+    }
+    assert.equal(JSON.stringify(catalog), before);
   }
 });
 

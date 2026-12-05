@@ -211,7 +211,7 @@ def read_sources(root: Path, resources: list[dict]):
     checkout = root if capture_sources.is_current(root) else root.parent.parent
     current_paths = {}
     if capture_sources.is_current(checkout):
-        current_paths = {row["source"]: checkout / row["path"]
+        current_paths = {row["source"]: row
                          for row in capture_sources.current(checkout)["captures"] if row["surface"] == "unified"}
     paths_seen = set()
     for resource in resources:
@@ -224,7 +224,12 @@ def read_sources(root: Path, resources: list[dict]):
         if archive_path is None:
             for resource in selected:
                 logical = resource["path"] if root == checkout else capture_sources.STORE + "/" + resource["path"]
-                data = _read_archive(current_paths.get(logical, root / resource["path"]))
+                current = current_paths.get(logical)
+                source = root / resource["path"]
+                # A retained release and Latest can share a logical name with different bytes.
+                if current is not None and all(current[key] == resource[key] for key in ("size", "sha256")):
+                    source = checkout / current["path"]
+                data = _read_archive(source)
                 if len(data) != resource["size"] or hashlib.sha256(data).hexdigest() != resource["sha256"]:
                     raise ValueError("source member identity mismatch")
                 yield resource, data

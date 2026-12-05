@@ -3,6 +3,7 @@
 
 from pathlib import Path
 import tarfile
+from types import SimpleNamespace
 import zlib
 
 import pytest
@@ -17,7 +18,7 @@ from test_import_peer_unified import _receipted_jobs
 from test_unified_history import _change, _write_capture, _write_family
 
 
-def test_reconciliation_selects_only_newest_stable_v1_but_all_v2():
+def test_reconciliation_selects_only_newest_stable_v1_and_v2():
     targets = [{"implementation": implementation, "version": version, "source_kind": "crate", **extra}
                for implementation, version, extra in (
                    ("dynamo_v1", "10.0.0", {}), ("dynamo_v1", "11.0.9", {}),
@@ -25,17 +26,59 @@ def test_reconciliation_selects_only_newest_stable_v1_but_all_v2():
                    ("dynamo_v1", "12.0.0-rc.1", {}),
                    ("dynamo_v2", "0.8.0", {}), ("dynamo_v2", "0.9.0", {}))]
     assert [(row["implementation"], row["version"]) for row in retention.selected_targets(targets)] == [
-        ("dynamo_v1", "11.0.13"), ("dynamo_v2", "0.8.0"), ("dynamo_v2", "0.9.0")]
+        ("dynamo_v1", "11.0.13"), ("dynamo_v2", "0.9.0")]
     assert retention.selected_targets(targets, ["11.0.13"]) == [targets[2]]
+    assert retention.selected_targets(targets, ["0.9.0"]) == [targets[6]]
     with pytest.raises(ValueError, match="superseded"):
         retention.selected_targets(targets, ["11.0.9"])
+    with pytest.raises(ValueError, match="superseded"):
+        retention.selected_targets(targets, ["0.8.0"])
 
 
-def test_explicit_v2_selection_preserves_git_and_yanked_targets():
+def test_v2_inventory_retains_latest_plan_and_older_measured_releases():
+    history = SimpleNamespace(
+        ordered_capture_ids=lambda: ["dynamo_v2-0.8.0", "dynamo_v2-0.8.1"],
+        resolved_snapshots={},
+        captures={
+            "dynamo_v2-0.8.0": {"runtime_version": "0.8.0", "changes": {
+                "case": {"observation": {"value": {"assembled": []}}}}},
+            "dynamo_v2-0.8.1": {"runtime_version": "0.8.1", "changes": {
+                "case": {"observation": {"unavailable": {"code": "unsupported_family"}}}}},
+        },
+    )
+    store = SimpleNamespace(histories={("gemma4", "dynamo_v2"): history})
+    targets = [{"implementation": "dynamo_v2", "version": version, "source_kind": "crate"}
+               for version in ("0.8.0", "0.8.1", "0.8.2")]
+    assert [row["version"] for row in retention.selected_targets(targets)] == ["0.8.2"]
+    assert [row["version"] for row in retention.retained_v2_targets(targets, store)] == ["0.8.0", "0.8.2"]
+    assert [row["version"] for row in retention.retained_v2_targets(targets[:2], store)] == ["0.8.0", "0.8.1"]
+    assert unified_history.captured_result_checkpoints(history) == [
+        ("0.8.0", unified_history._capture_release_sort_key("0.8.0"), True),
+        ("0.8.1", unified_history._capture_release_sort_key("0.8.1"), False),
+    ]
+
+
+def test_captured_result_checkpoints_read_complete_snapshots():
+    history = SimpleNamespace(
+        ordered_capture_ids=lambda: ["dynamo_v2-0.8.2"],
+        captures={"dynamo_v2-0.8.2": {"runtime_version": "0.8.2"}},
+        resolved_snapshots={"dynamo_v2-0.8.2": {
+            "case": {"observation": {"error": {"code": "measured_error"}}},
+        }},
+    )
+    assert unified_history.captured_result_checkpoints(history) == [
+        ("0.8.2", unified_history._capture_release_sort_key("0.8.2"), True),
+    ]
+
+
+def test_v2_selection_excludes_git_and_yanked_targets():
     targets = [{"implementation": "dynamo_v2", "version": "0.8.0", "source_kind": "git"},
                {"implementation": "dynamo_v2", "version": "0.9.0", "source_kind": "crate", "yanked": True}]
     assert retention.selected_targets(targets) == []
-    assert retention.selected_targets(targets, ["0.8.0", "0.9.0"]) == targets
+    with pytest.raises(ValueError, match="superseded"):
+        retention.selected_targets(targets, ["0.8.0"])
+    with pytest.raises(ValueError, match="superseded"):
+        retention.selected_targets(targets, ["0.9.0"])
 
 
 def test_retention_keeps_the_latest_modern_source_for_current_capture(tmp_path):

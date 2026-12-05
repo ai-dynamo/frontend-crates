@@ -18,6 +18,21 @@ from viewer_codec import typed_equal
 
 IMPLEMENTATIONS = {"dynamo_v1", "dynamo_v1_jail"}
 POLICY = "archive the latest captured v1 release for each 3.x through 10.x major with parent sources; use only the independent versionless current capture for the latest v1 release"
+V2_POLICY = "capture only the newest stable release and keep it in the capture plan even without measured results; retain older releases only with measured results and their original evidence"
+
+
+def retained_v2_targets(targets, store):
+    """Keep the latest target so a replay cannot fall back to an older release."""
+    retained_versions = {
+        version for (_family, implementation), history in store.histories.items()
+        if implementation == "dynamo_v2"
+        for version, _sort_key, has_results in unified_history.captured_result_checkpoints(history)
+        if has_results
+    }
+    retained_versions.update(target["version"] for target in selected_targets(targets)
+                             if target["implementation"] == "dynamo_v2")
+    return [target for target in targets if target["implementation"] != "dynamo_v2"
+            or target["version"] in retained_versions]
 
 
 def selected_targets(targets, versions=None):
@@ -26,13 +41,17 @@ def selected_targets(targets, versions=None):
     modern = [target for target in eligible if target["implementation"] == "dynamo_v1"
               and Version(target["version"]) >= Version("11.0.0")]
     newest = max((Version(target["version"]) for target in modern), default=None)
+    v2 = [target for target in eligible if target["implementation"] == "dynamo_v2"]
+    newest_v2 = max((Version(target["version"]) for target in v2), default=None)
     selected = [target for target in (targets if versions else eligible)
                 if target["implementation"] != "dynamo_v1"
                 or target in modern and Version(target["version"]) == newest]
+    selected = [target for target in selected if target["implementation"] != "dynamo_v2"
+                or target in v2 and Version(target["version"]) == newest_v2]
     if versions:
         selected = [target for target in selected if target["version"] in versions]
         if set(versions) - {target["version"] for target in selected}:
-            raise ValueError("requested release is absent or superseded by the latest-v1 retention policy")
+            raise ValueError("requested release is absent or superseded by the latest-release retention policy")
     return selected
 
 

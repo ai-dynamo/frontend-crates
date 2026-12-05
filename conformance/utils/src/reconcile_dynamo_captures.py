@@ -15,11 +15,12 @@ import yaml
 import capture_coverage
 import capture_dynamo_versions
 import capture_sources
+import gen_unified_golden
 import import_peer_unified
 import unified_archives
 import unified_history
 import v1_capture_retention
-from viewer_codec import typed_equal
+from viewer_codec import canonical_typed, typed_equal
 
 ROOT = Path(__file__).resolve().parents[3]
 IMPLEMENTATIONS = {"dynamo_v1": ("dynamo_v1", "dynamo_v1_jail"), "dynamo_v2": ("dynamo_v2",)}
@@ -133,29 +134,58 @@ def reconcile(root: Path, work: Path, *, workers=4, versions=None, discover=True
     before = inventory.read_bytes()
     retained = yaml.safe_load(before)
     targets = [target for target in retained["targets"] if target["implementation"] in IMPLEMENTATIONS]
+    store_root = root / capture_sources.STORE
+    expected_inventory = unified_history.store_inventory(store_root)
     work.mkdir(parents=True, exist_ok=False)
     if discover:
         targets = capture_coverage.discover_dynamo_releases(targets, work / "registry")
-    selected = v1_capture_retention.selected_targets(targets, versions)
-    inventory_document = {**retained, "policy": {"corpus": "UNIFIED",
-        "v1": v1_capture_retention.POLICY,
-        "v2": "retain every captured stable release and retained source labels; deduplicate unchanged observations"},
-        "targets": targets}
-    data = yaml.safe_dump(inventory_document, sort_keys=False, width=4096).encode()
-    (work / "discovered-inventory.yaml").write_bytes(data)
-    store_root = root / capture_sources.STORE
-    expected_inventory = unified_history.store_inventory(store_root)
-    jobs = capture_dynamo_versions.frozen_family_jobs(store_root / "families")
-    if not jobs:
-        raise ValueError("empty registered family corpus")
-    capture_dynamo_versions.freeze_adapters(work)
-    adapters = json.loads((work / "adapter-manifest.json").read_text())["implementations"]
     with capture_sources.history_view(root, root) as staged_root:
         staged_store = staged_root / capture_sources.STORE
         store = unified_history._load_store_unlocked(staged_store)
-        if unified_history.preserve_current_snapshots(root, store):
-            unified_history._commit_store_documents(staged_store,
-                unified_history._store_documents(store, compact_executions=True), expected_store=store)
+        discovered_targets = targets
+        selected = v1_capture_retention.selected_targets(discovered_targets, versions)
+        inventory_document = {**retained, "policy": {"corpus": "UNIFIED",
+            "v1": v1_capture_retention.POLICY,
+            "v2": v1_capture_retention.V2_POLICY},
+            "targets": discovered_targets}
+        jobs = capture_dynamo_versions.frozen_family_jobs(store_root / "families")
+        if not jobs:
+            raise ValueError("empty registered family corpus")
+        capture_dynamo_versions.freeze_adapters(work)
+        adapters = json.loads((work / "adapter-manifest.json").read_text())["implementations"]
+        implementations = {implementation for target in selected
+                           for implementation in IMPLEMENTATIONS[target["implementation"]]}
+        original_evidence = {history.capture_path(identity): canonical_typed(capture.get("historical_evidence"))
+            for history in store.histories.values() if history.implementation in implementations
+            for identity, capture in history.captures.items()}
+        if unified_history.preserve_current_snapshots(root, store, implementations=implementations):
+            documents = {staged_store / row["path"]: data
+                         for row, data in unified_archives.read_sources(staged_store, unified_archives.inventory(staged_store))}
+            for history in store.histories.values():
+                if history.implementation not in implementations:
+                    continue
+                ordered = history.ordered_capture_ids()
+                # Keep the former current snapshot and its successors independent of older sparse defaults.
+                inserted = [identity for identity in ordered if history.capture_path(identity) not in documents]
+                complete_after = min((unified_history._capture_release_sort_key(history.captures[identity]["runtime_version"])
+                                      for identity in inserted), default=None)
+                for identity in ordered:
+                    path = history.capture_path(identity)
+                    capture = history.captures[identity]
+                    previous = documents.get(path)
+                    if path not in documents:
+                        current = root / capture_sources.STORE / "families" / history.family.name / f"{history.implementation}.yaml"
+                        documents[path] = current.read_bytes().split(b"\n", 1)[1]
+                    elif complete_after is not None and unified_history._capture_release_sort_key(capture["runtime_version"]) >= complete_after:
+                        documents[path] = unified_history.dump_yaml(history.complete_snapshot(identity)).encode()
+                    elif original_evidence[path] != canonical_typed(capture.get("historical_evidence")):
+                        document = unified_history._parse_yaml_raw(path, documents[path])
+                        document["historical_evidence"] = capture["historical_evidence"]
+                        documents[path] = unified_history.dump_yaml(document).encode()
+                    if previous is not None and documents[path] != previous:
+                        raise ValueError(f"preserving current would rewrite retained capture: {path}")
+            unified_history._commit_store_documents(staged_store, documents, expected_store=store, preserve_layout=True)
+            store = unified_history._load_store_unlocked(staged_store)
         pending = pending_targets(store, selected, jobs, adapters)
         summary = {"targets": len(selected), "pending": len(pending), "qualified": len(selected) - len(pending)}
         (work / "reconciliation.json").write_text(json.dumps(summary, indent=2) + "\n")
@@ -194,8 +224,22 @@ def reconcile(root: Path, work: Path, *, workers=4, versions=None, discover=True
         if completed_v1:
             v1_capture_retention.retain(staged_store, latest=next(iter(completed_v1)))
             store = unified_history._load_store_unlocked(staged_store)
-            unified_history.refresh_current_snapshots(staged_root, store, versions=completed_v1)
+        measured_v2 = {version for history in store.histories.values() if history.implementation == "dynamo_v2"
+                       for version, _sort_key, measured in unified_history.captured_result_checkpoints(history) if measured}
+        for kind, modes in IMPLEMENTATIONS.items():
+            current_versions = {target["version"] for target in selected if target["implementation"] == kind
+                                and (kind != "dynamo_v2" or target["version"] in measured_v2)}
+            if current_versions:
+                unified_history.refresh_current_snapshots(staged_root, store,
+                    implementations=modes, versions=current_versions,
+                    families=gen_unified_golden.UNIFIED_FAMILIES if kind == "dynamo_v2" else None,
+                    previous_checkout=root)
+        if completed_v1:
             v1_capture_retention.remove_current_duplicates(staged_root)
+        inventory_document = {**inventory_document,
+            "targets": v1_capture_retention.retained_v2_targets(discovered_targets, store)}
+        data = yaml.safe_dump(inventory_document, sort_keys=False, width=4096).encode()
+        (work / "discovered-inventory.yaml").write_bytes(data)
         publish_history_store(root, staged_store, expected_inventory, inventory_update=(inventory, before, data))
     return summary
 

@@ -313,8 +313,7 @@ def import_capture_groups(store_root: Path, groups: dict[str, list[tuple[Path, P
                     snapshots[key] = {"original": original,
                                       "preceding": dict(zip(history.ordered_capture_ids(), [None, *history.ordered_capture_ids()[:-1]])) if history else {},
                                       "capture_hashes": {identity: hashlib.sha256(canonical_typed(capture).encode()).hexdigest()
-                                                         for identity, capture in history.captures.items()
-                                                         if identity not in history.resolved_snapshots} if history else {},
+                                                         for identity, capture in history.captures.items()} if history else {},
                                       "members": copy.deepcopy(history.snapshot_members) if history else {},
                                       "suppressed": copy.deepcopy(history.snapshot_suppressed_inheritance) if history else {},
                                       "targets": {}}
@@ -342,9 +341,11 @@ def import_capture_groups(store_root: Path, groups: dict[str, list[tuple[Path, P
                 previous = target
             ordered = history.ordered_capture_ids()
             preceding = dict(zip(ordered, [None, *ordered[:-1]]))
+            # Recapturing the predecessor can change an untouched release's required delta.
             for identity, digest in pending["capture_hashes"].items():
                 if (identity in history.captures and preceding[identity] == pending["preceding"][identity]
-                        and hashlib.sha256(canonical_typed(history.captures[identity]).encode()).hexdigest() == digest):
+                        and ((identity not in pending["targets"] and preceding[identity] not in pending["targets"])
+                             or hashlib.sha256(canonical_typed(history.captures[identity]).encode()).hexdigest() == digest)):
                     preserve_captures.add(history.capture_path(identity))
         return set(snapshots)
 

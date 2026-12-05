@@ -273,6 +273,17 @@ function v1ReleaseSources(catalog, sources) {
   return result;
 }
 
+function currentCandidate(catalog, candidates, implementation, dataMode, compare) {
+  const current = catalog.capture_generation?.current?.filter((item) => item.implementation === implementation
+    && (!item.mode || item.mode === dataMode)) || [];
+  const currentVersion = current.map(item => item.version).sort(compare).at(-1);
+  const selected = candidates.find(item => item.version === currentVersion)
+    || candidates.sort((a, b) => compare(b.version, a.version))[0];
+  const families = current.filter(item => item.version === selected?.version && item.family).map(item => item.family);
+  return implementation === 'dynamo_v2' && families.length
+    ? { ...selected, capture_families: [...new Set(families)].sort() } : selected;
+}
+
 // Data mode stays independent of display parse_mode: the v1 jail displays batch parsing.
 export function tabCandidates(catalog, tab, { golden = false } = {}) {
   const metadata = catalog.metadata;
@@ -280,7 +291,8 @@ export function tabCandidates(catalog, tab, { golden = false } = {}) {
   if (mode !== 'unified') throw new Error(`unsupported conformance mode: ${mode}`);
   const policy = metadata.selection_policy[mode];
   if (!policy) throw new Error(`missing selection policy for ${mode}`);
-  const raw = catalog.sources.candidates.filter((item) => item.mode === mode || (tab.id === 'tab-toolcalling-batch' && item.mode === 'batch-on-stream'));
+  const raw = catalog.sources.candidates.filter((item) => (item.implementation !== 'dynamo_v2' || item.has_captured_results !== false)
+    && (item.mode === mode || (tab.id === 'tab-toolcalling-batch' && item.mode === 'batch-on-stream')));
   const unique = new Map();
   for (const source of raw) {
     if (typeof source.version !== 'string' || !unifiedCaptureVersionPattern.test(source.version)) throw new Error(`invalid capture version: ${source.version}`);
@@ -290,11 +302,16 @@ export function tabCandidates(catalog, tab, { golden = false } = {}) {
   }
   const recordedSources = [...unique.values()];
   const compare = mode === 'unified' ? compareVersions : compareLegacyVersions;
-  const latest = (implementation, dataMode = mode) => recordedSources.filter((item) => item.implementation === implementation && item.mode === dataMode).sort((a, b) => compare(b.version, a.version))[0];
+  const latest = (implementation, dataMode = mode) => currentCandidate(
+    catalog, recordedSources.filter(item => item.implementation === implementation && item.mode === dataMode),
+    implementation, dataMode, compare,
+  );
+  const currentV2 = latest('dynamo_v2');
+  const scopedSources = recordedSources.map(source => source.id === currentV2?.id ? currentV2 : source);
   // Only the public Unified selector narrows family-local current evidence.
   const selectedSources = mode === 'unified' && catalog.capture_generation?.mode === 'latest'
-    ? recordedSources.filter(source => source.id === latest(source.implementation, source.mode).id)
-    : recordedSources;
+    ? scopedSources.filter(source => source.id === latest(source.implementation, source.mode).id)
+    : scopedSources;
   const sources = v1ReleaseSources(catalog, selectedSources);
   const control = (source, key, label, bucket = 'C') => ({
     source,
@@ -355,13 +372,17 @@ export function sourceCapturesFamily(source, family, { nativeOnly = true } = {})
 }
 
 export function unifiedDisplayFamilyPredicate(catalog, descriptors = []) {
-  const current = (catalog.sources.candidates || descriptors.map(item => item.source))
-    .filter(source => source.implementation === 'dynamo_v2' && (!source.mode || source.mode === 'unified'))
-    .sort((left, right) => compareVersions(right.version, left.version))[0];
-  // Current native eligibility bounds the table's families. Historical Combined
-  // observations remain displayable without claiming a native route for that release.
-  return (source, family) => sourceCapturesFamily(source, family, { nativeOnly: false })
-    && (source.implementation !== 'dynamo_v2' || sourceCapturesFamily(current || source, family));
+  const candidates = (catalog.sources.candidates || descriptors.map(item => item.source))
+    .filter(source => source.implementation === 'dynamo_v2' && (!source.mode || source.mode === 'unified'));
+  const current = currentCandidate(catalog, candidates, 'dynamo_v2', 'unified', compareVersions);
+  // Latest uses its current capture membership; older releases retain native-eligible
+  // families whose saved observations are absent from the current capture set.
+  const nativeEligibility = current && { ...current, capture_families: undefined };
+  return (source, family) => {
+    const scope = source.version === current?.version ? current : nativeEligibility;
+    return sourceCapturesFamily(source, family, { nativeOnly: false })
+      && (source.implementation !== 'dynamo_v2' || sourceCapturesFamily(scope || source, family));
+  };
 }
 
 export function selectedUnifiedFamilies(catalog, descriptors) {
