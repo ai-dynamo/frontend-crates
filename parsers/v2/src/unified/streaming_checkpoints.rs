@@ -436,25 +436,26 @@ fn kimi_k3_malformed_json_calls_resync_only_at_eof() {
         };
         for position in 0..3 {
             let mut fields = Vec::new();
-            let mut arguments = serde_json::Map::new();
             for index in 0..position {
-                let key = format!("before{index}");
-                let value = format!("pré{index}");
-                fields.push(k3_argument(&key, "string", &value));
-                arguments.insert(key, serde_json::Value::String(value));
+                fields.push(k3_argument(
+                    &format!("before{index}"),
+                    "string",
+                    &format!("pré{index}"),
+                ));
             }
             fields.push(k3_argument("payload", kind, malformed_value));
-            arguments.insert(
-                "payload".into(),
-                serde_json::Value::String(malformed_value.into()),
-            );
             for index in position..2 {
-                let key = format!("after{index}");
-                let value = format!("Café{index}");
-                fields.push(k3_argument(&key, "string", &value));
-                arguments.insert(key, serde_json::Value::String(value));
+                fields.push(k3_argument(
+                    &format!("after{index}"),
+                    "string",
+                    &format!("Café{index}"),
+                ));
             }
-            malformed_bodies.push((fields.concat(), Some(serde_json::Value::Object(arguments))));
+            // Typed containers stream before they close, so a malformed one keeps
+            // its bytes instead of a quoted-string fallback. The call still
+            // completes; its arguments are not valid JSON, which `assemble`
+            // projects to `{}`.
+            malformed_bodies.push((fields.concat(), Some(serde_json::json!({}))));
         }
     }
     for (body, fallback) in malformed_bodies {
