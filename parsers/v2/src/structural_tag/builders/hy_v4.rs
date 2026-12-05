@@ -4,18 +4,22 @@
 //! Tencent Hy4 (`hy_v4`) tool-call structural tag.
 //!
 //! Mirrors stock vLLM's `get_hy_v4_structural_tag`: Hy4 writes argument values
-//! verbatim, so only the skeleton (tool names, argument keys, tag order) is
-//! constrained and every `<arg_value>` body stays free text. Required keys come
-//! first in declaration order; optional keys may follow in any order.
+//! verbatim, so without a strict schema only the skeleton (tool names, argument
+//! keys, tag order) is constrained and every `<arg_value>` body stays free text.
+//! Required keys come first in declaration order; optional keys may follow in
+//! any order. A strict schema also types each value (see [`value_format`]).
 
 use serde_json::Value;
 
 use super::{StructuralTagBuilder, ToolCallGrammar, triggered_calls_format};
 use crate::Tool;
-use crate::structural_tag::policy::{ResolvedToolCallingPolicy, ToolCallingMode};
+use crate::structural_tag::StructuralTagSchemaMode;
+use crate::structural_tag::policy::{
+    ResolvedToolCallingPolicy, ToolCallingMode, resolve_tool_schema,
+};
 use crate::structural_tag::wire::{
-    AnyTextFormat, ConstStringFormat, Format, NestedFormat, OrFormat, SequenceFormat, TagFormat,
-    TagsWithSeparatorFormat,
+    AnyTextFormat, ConstStringFormat, Format, JsonSchemaFormat, JsonSchemaStyle, NestedFormat,
+    OrFormat, SequenceFormat, TagFormat, TagsWithSeparatorFormat,
 };
 use crate::tool_calling::hy_v4::{
     ARG_KEY_END, ARG_KEY_START, ARG_VALUE_END, ARG_VALUE_START, BLOCK_END, BLOCK_START, INVOKE_END,
@@ -60,16 +64,86 @@ fn const_string(value: &str) -> Format {
     })
 }
 
-fn arg_pair(key: &str) -> Format {
+fn arg_pair(key: &str, value: Format) -> Format {
     Format::Sequence(SequenceFormat {
         elements: vec![
             const_string(ARG_KEY_START),
             const_string(key),
             const_string(ARG_KEY_END),
             const_string(ARG_VALUE_START),
-            any_text(),
+            value,
             const_string(ARG_VALUE_END),
         ],
+    })
+}
+
+/// Whether a value under `schema` may be a string, which Hy4 writes raw rather
+/// than as JSON. Unknown or referenced shapes count as strings, so strict mode
+/// never rejects a value the schema allows.
+fn admits_raw_string(schema: &Value) -> bool {
+    let Some(object) = schema.as_object() else {
+        return schema != &Value::Bool(false);
+    };
+    if let Some(kind) = object.get("type") {
+        return match kind {
+            Value::String(kind) => kind == "string",
+            Value::Array(kinds) => kinds.iter().any(|kind| kind == "string"),
+            _ => true,
+        };
+    }
+    for keyword in ["anyOf", "oneOf"] {
+        if let Some(branches) = object.get(keyword).and_then(Value::as_array) {
+            return branches.iter().any(admits_raw_string);
+        }
+    }
+    if let Some(values) = object.get("enum").and_then(Value::as_array) {
+        return values.iter().any(Value::is_string);
+    }
+    if let Some(value) = object.get("const") {
+        return value.is_string();
+    }
+    true
+}
+
+/// One argument value. Non-strict requests leave every value free, as stock
+/// vLLM does. A strict schema types each value: string choices become literal
+/// alternatives, other strings stay free text (pattern and length are not
+/// enforced), and values that cannot be strings follow their JSON schema.
+fn value_format(property: Option<&Value>, root: &Value) -> Format {
+    let Some(property) = property else {
+        return any_text();
+    };
+    if root == &Value::Bool(true) {
+        return any_text();
+    }
+    if admits_raw_string(property) {
+        let choices: Option<Vec<&str>> = match (property.get("enum"), property.get("const")) {
+            (Some(Value::Array(values)), _) => values.iter().map(Value::as_str).collect(),
+            (None, Some(Value::String(value))) => Some(vec![value.as_str()]),
+            _ => None,
+        };
+        return match choices {
+            Some(choices) if !choices.is_empty() => Format::Or(OrFormat {
+                elements: choices.into_iter().map(const_string).collect(),
+            }),
+            _ => any_text(),
+        };
+    }
+    let mut schema = property.clone();
+    // Keep the tool's local definitions resolvable from the property schema.
+    if let (Some(schema), Some(root)) = (schema.as_object_mut(), root.as_object()) {
+        for keyword in ["$defs", "definitions"] {
+            if let Some(definitions) = root.get(keyword) {
+                schema.entry(keyword).or_insert_with(|| definitions.clone());
+            }
+        }
+    }
+    Format::JsonSchema(JsonSchemaFormat {
+        json_schema: schema,
+        style: JsonSchemaStyle::Json,
+        any_order: false,
+        max_whitespace_cnt: None,
+        excludes: Vec::new(),
     })
 }
 
@@ -99,21 +173,45 @@ fn argument_keys(parameters: &Value) -> (Vec<&str>, Vec<&str>) {
     (required_keys, optional_keys)
 }
 
-fn tool_call_tag(tool: &Tool) -> TagFormat {
+fn one_of(mut pairs: Vec<Format>) -> Format {
+    if pairs.len() == 1 {
+        pairs.remove(0)
+    } else {
+        Format::Or(OrFormat { elements: pairs })
+    }
+}
+
+fn tool_call_tag(tool: &Tool, schema_mode: StructuralTagSchemaMode, any_order: bool) -> TagFormat {
+    let root = resolve_tool_schema(tool, schema_mode);
     let (required_keys, optional_keys) = argument_keys(&tool.parameters);
-    let mut elements: Vec<Format> = required_keys.into_iter().map(arg_pair).collect();
-    if !optional_keys.is_empty() {
-        let mut optional_pairs: Vec<Format> = optional_keys.into_iter().map(arg_pair).collect();
-        let pair = if optional_pairs.len() == 1 {
-            optional_pairs.remove(0)
-        } else {
-            Format::Or(OrFormat {
-                elements: optional_pairs,
-            })
-        };
+    let pair = |key: &str| {
+        let property = root
+            .get("properties")
+            .and_then(|properties| properties.get(key));
+        arg_pair(key, value_format(property, &root))
+    };
+    let mut elements: Vec<Format> = Vec::new();
+    if any_order && !required_keys.is_empty() {
+        // Like XGrammar's own any-order styles: one slot per required key, each
+        // accepting any declared pair, then any number of further pairs.
+        let all: Vec<&str> = required_keys
+            .iter()
+            .chain(&optional_keys)
+            .copied()
+            .collect();
+        for _ in &required_keys {
+            elements.push(one_of(all.iter().map(|key| pair(key)).collect()));
+        }
         elements.push(Format::Star(NestedFormat {
-            content: Box::new(pair),
+            content: Box::new(one_of(all.iter().map(|key| pair(key)).collect())),
         }));
+    } else {
+        elements.extend(required_keys.iter().map(|key| pair(key)));
+        if !optional_keys.is_empty() {
+            elements.push(Format::Star(NestedFormat {
+                content: Box::new(one_of(optional_keys.iter().map(|key| pair(key)).collect())),
+            }));
+        }
     }
     let content = if elements.is_empty() {
         any_text()
@@ -127,14 +225,14 @@ fn tool_call_tag(tool: &Tool) -> TagFormat {
     }
 }
 
-fn tool_calls_block(policy: &ResolvedToolCallingPolicy<'_>) -> TagFormat {
+fn tool_calls_block(policy: &ResolvedToolCallingPolicy<'_>, any_order: bool) -> TagFormat {
     TagFormat {
         begin: BLOCK_START.to_string(),
         content: Box::new(Format::TagsWithSeparator(TagsWithSeparatorFormat {
             tags: policy
                 .tools
                 .iter()
-                .map(|tool| tool_call_tag(tool))
+                .map(|tool| tool_call_tag(tool, policy.schema_mode, any_order))
                 .collect(),
             separator: String::new(),
             at_least_one: true,
@@ -161,14 +259,17 @@ impl ToolCallGrammar for HyV4Format {
         &self,
         policy: &ResolvedToolCallingPolicy<'_>,
         exclude_special_tokens: bool,
-        _tool_arguments_any_order: bool,
+        tool_arguments_any_order: bool,
     ) -> anyhow::Result<Format> {
         match policy.mode {
             // Stock vLLM emits the block immediately for required choice.
-            ToolCallingMode::Required => Ok(Format::Tag(tool_calls_block(policy))),
+            ToolCallingMode::Required => Ok(Format::Tag(tool_calls_block(
+                policy,
+                tool_arguments_any_order,
+            ))),
             ToolCallingMode::Auto => Ok(triggered_calls_format(
                 BLOCK_START,
-                vec![tool_calls_block(policy)],
+                vec![tool_calls_block(policy, tool_arguments_any_order)],
                 self.reasoning_begin(),
                 self.reasoning_end(),
                 FREE_TEXT_EXCLUDES,
@@ -182,9 +283,12 @@ impl ToolCallGrammar for HyV4Format {
     fn build_tool_calls_only(
         &self,
         policy: &ResolvedToolCallingPolicy<'_>,
-        _tool_arguments_any_order: bool,
+        tool_arguments_any_order: bool,
     ) -> anyhow::Result<Format> {
-        Ok(Format::Tag(tool_calls_block(policy)))
+        Ok(Format::Tag(tool_calls_block(
+            policy,
+            tool_arguments_any_order,
+        )))
     }
 }
 
@@ -300,6 +404,127 @@ mod tests {
                 pair("query"),
                 pair("extra"),
                 {"type": "star", "content": {"type": "or", "elements": [pair("limit"), pair("lang")]}}
+            ]})
+        );
+    }
+
+    fn typed_pair(key: &str, value: serde_json::Value) -> serde_json::Value {
+        let mut pair = pair(key);
+        pair["elements"][4] = value;
+        pair
+    }
+
+    fn strict_tool() -> Tool {
+        Tool {
+            name: "book".to_string(),
+            description: None,
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "city": {"type": "string", "enum": ["Paris", "東京"]},
+                    "count": {"$ref": "#/$defs/count"},
+                    "note": {"type": ["string", "null"]}
+                },
+                "required": ["city", "count"],
+                "$defs": {"count": {"type": "integer"}}
+            }),
+            strict: Some(true),
+        }
+    }
+
+    #[test]
+    fn strict_schema_types_each_value() {
+        let actual = build(
+            &HY_V4,
+            StructuralTagToolChoice::Named("book"),
+            &[strict_tool()],
+            Some(true),
+            StructuralTagSchemaMode::Auto,
+            false,
+        );
+        let city = json!({"type": "or", "elements": [
+            {"type": "const_string", "value": "Paris"},
+            {"type": "const_string", "value": "東京"}
+        ]});
+        // A `$ref` counts as a possible string, so it stays free text.
+        assert_eq!(
+            actual["format"]["content"]["tags"][0]["content"],
+            json!({"type": "sequence", "elements": [
+                typed_pair("city", city),
+                pair("count"),
+                {"type": "star", "content": pair("note")}
+            ]})
+        );
+    }
+
+    #[test]
+    fn strict_non_string_value_follows_its_json_schema() {
+        let mut tool = strict_tool();
+        tool.parameters["properties"]["count"] = json!({"type": "integer", "minimum": 1});
+        let actual = build(
+            &HY_V4,
+            StructuralTagToolChoice::Named("book"),
+            &[tool],
+            Some(true),
+            StructuralTagSchemaMode::Auto,
+            false,
+        );
+        assert_eq!(
+            actual["format"]["content"]["tags"][0]["content"]["elements"][1],
+            typed_pair(
+                "count",
+                json!({"type": "json_schema", "style": "json", "json_schema": {
+                    "type": "integer", "minimum": 1, "$defs": {"count": {"type": "integer"}}
+                }})
+            )
+        );
+    }
+
+    #[test]
+    fn non_strict_values_stay_free_text() {
+        let mut tool = strict_tool();
+        tool.strict = Some(false);
+        let actual = build(
+            &HY_V4,
+            StructuralTagToolChoice::Named("book"),
+            &[tool],
+            Some(true),
+            StructuralTagSchemaMode::Auto,
+            false,
+        );
+        assert_eq!(
+            actual["format"]["content"]["tags"][0]["content"],
+            json!({"type": "sequence", "elements": [
+                pair("city"), pair("count"), {"type": "star", "content": pair("note")}
+            ]})
+        );
+    }
+
+    #[test]
+    fn any_order_keeps_one_slot_per_required_key() {
+        let mut tool = strict_tool();
+        tool.strict = None;
+        let context = crate::structural_tag::StructuralTagContext {
+            tool_choice: StructuralTagToolChoice::Named("book"),
+            tools: std::slice::from_ref(&tool),
+            parallel_tool_calls: Some(true),
+            schema_mode: StructuralTagSchemaMode::Auto,
+            structured_output_schema: None,
+            starts_in_reasoning: false,
+        };
+        let options = crate::structural_tag::StructuralTagOptions {
+            tool_arguments_any_order: true,
+            ..Default::default()
+        };
+        let actual = HY_V4
+            .build_with_options(&context, &options)
+            .unwrap()
+            .expect("constrained request");
+        let any = json!({"type": "or", "elements": [pair("city"), pair("count"), pair("note")]});
+        assert_eq!(
+            actual["format"]["content"]["tags"][0]["content"],
+            json!({"type": "sequence", "elements": [
+                any.clone(), any.clone(), {"type": "star", "content": any}
             ]})
         );
     }

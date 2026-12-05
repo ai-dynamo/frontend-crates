@@ -513,8 +513,10 @@ fn has_incomplete_argument_header(invoke: &str, m: Glm47Markers) -> bool {
     }
 }
 
-#[derive(Default)]
-struct Glm47BoundaryProgress {
+/// Value-aware end of one GLM-style invoke, shared with grammars that reuse
+/// GLM's invoke body under their own markers (Hy4).
+pub(crate) struct Glm47BoundaryProgress {
+    markers: Glm47Markers,
     cursor: usize,
     in_arg_value: bool,
     completed_arg_value: bool,
@@ -522,13 +524,24 @@ struct Glm47BoundaryProgress {
 }
 
 impl Glm47BoundaryProgress {
-    fn end(&mut self, text: &str, flush: bool) -> Option<usize> {
+    pub(crate) fn new(markers: Glm47Markers) -> Self {
+        Self {
+            markers,
+            cursor: 0,
+            in_arg_value: false,
+            completed_arg_value: false,
+            possible_outer_end: None,
+        }
+    }
+
+    pub(crate) fn end(&mut self, text: &str, flush: bool) -> Option<usize> {
+        let m = self.markers;
         while self.cursor < text.len() {
             let rest = &text[self.cursor..];
             if self.in_arg_value {
-                if rest.starts_with(BLOCK_START) && self.possible_outer_end.is_some() {
-                    let body = &rest[BLOCK_START.len()..];
-                    match body.find(ARG_KEY_START) {
+                if rest.starts_with(m.invoke_start) && self.possible_outer_end.is_some() {
+                    let body = &rest[m.invoke_start.len()..];
+                    match body.find(m.arg_key_start) {
                         Some(at)
                             if !body[..at].is_empty()
                                 && body[..at].chars().all(|ch| {
@@ -543,41 +556,41 @@ impl Glm47BoundaryProgress {
                 }
                 if !flush
                     && self.possible_outer_end.is_some()
-                    && rest.len() < BLOCK_START.len()
-                    && BLOCK_START.starts_with(rest)
+                    && rest.len() < m.invoke_start.len()
+                    && m.invoke_start.starts_with(rest)
                 {
                     return None;
                 }
-                if rest.starts_with(ARG_VALUE_END) {
+                if rest.starts_with(m.arg_value_end) {
                     self.in_arg_value = false;
                     self.completed_arg_value = true;
                     self.possible_outer_end = None;
-                    self.cursor += ARG_VALUE_END.len();
+                    self.cursor += m.arg_value_end.len();
                     continue;
                 }
-                if rest.len() < ARG_VALUE_END.len() && ARG_VALUE_END.starts_with(rest) {
+                if rest.len() < m.arg_value_end.len() && m.arg_value_end.starts_with(rest) {
                     return flush.then_some(self.possible_outer_end).flatten();
                 }
-                if rest.starts_with(BLOCK_END) {
+                if rest.starts_with(m.invoke_end) {
                     self.possible_outer_end
-                        .get_or_insert(self.cursor + BLOCK_END.len());
-                    self.cursor += BLOCK_END.len();
+                        .get_or_insert(self.cursor + m.invoke_end.len());
+                    self.cursor += m.invoke_end.len();
                     continue;
                 }
-                if rest.len() < BLOCK_END.len() && BLOCK_END.starts_with(rest) {
+                if rest.len() < m.invoke_end.len() && m.invoke_end.starts_with(rest) {
                     return flush.then_some(self.possible_outer_end).flatten();
                 }
             } else {
-                if rest.starts_with(ARG_VALUE_START) {
+                if rest.starts_with(m.arg_value_start) {
                     self.in_arg_value = true;
-                    self.cursor += ARG_VALUE_START.len();
+                    self.cursor += m.arg_value_start.len();
                     continue;
                 }
-                if rest.starts_with(BLOCK_END) {
-                    return Some(self.cursor + BLOCK_END.len());
+                if rest.starts_with(m.invoke_end) {
+                    return Some(self.cursor + m.invoke_end.len());
                 }
-                if (rest.len() < ARG_VALUE_START.len() && ARG_VALUE_START.starts_with(rest))
-                    || (rest.len() < BLOCK_END.len() && BLOCK_END.starts_with(rest))
+                if (rest.len() < m.arg_value_start.len() && m.arg_value_start.starts_with(rest))
+                    || (rest.len() < m.invoke_end.len() && m.invoke_end.starts_with(rest))
                 {
                     return None;
                 }
@@ -593,10 +606,18 @@ impl Glm47BoundaryProgress {
     }
 }
 
-#[derive(Default)]
 struct Glm47Boundary {
     native: Glm47BoundaryProgress,
     guided: Glm47BoundaryProgress,
+}
+
+impl Default for Glm47Boundary {
+    fn default() -> Self {
+        Self {
+            native: Glm47BoundaryProgress::new(GLM47_MARKERS),
+            guided: Glm47BoundaryProgress::new(GLM47_MARKERS),
+        }
+    }
 }
 
 impl InvokeBoundary for Glm47Boundary {
@@ -616,7 +637,7 @@ impl InvokeBoundary for Glm47Boundary {
         if invoke.contains(ARG_KEY_START) {
             return true;
         }
-        let Some(end) = Glm47BoundaryProgress::default().end(invoke, false) else {
+        let Some(end) = Glm47BoundaryProgress::new(GLM47_MARKERS).end(invoke, false) else {
             return false;
         };
         let invoke = &invoke[..end];
@@ -741,7 +762,7 @@ impl ToolParser for Glm47ToolStreamParser {
     }
 }
 
-fn is_tool_identifier_char(ch: char) -> bool {
+pub(crate) fn is_tool_identifier_char(ch: char) -> bool {
     ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-' | '.')
 }
 

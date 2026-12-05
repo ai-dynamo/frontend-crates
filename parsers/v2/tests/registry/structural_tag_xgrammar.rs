@@ -55,6 +55,9 @@ fn arguments(family: &str, city: &str, count: &str) -> String {
         "glm47" => format!(
             "<arg_key>city</arg_key><arg_value>{city}</arg_value><arg_key>count</arg_key><arg_value>{count}</arg_value>"
         ),
+        "hy_v4" => format!(
+            "<arg_key:opensource>city</arg_key:opensource><arg_value:opensource>{city}</arg_value:opensource><arg_key:opensource>count</arg_key:opensource><arg_value:opensource>{count}</arg_value:opensource>"
+        ),
         _ => unreachable!(),
     }
 }
@@ -66,6 +69,7 @@ fn call(family: &str, name: &str, args: &str) -> String {
             format!("<tool_call>\n<function={name}>\n{args}\n</function>\n</tool_call>")
         }
         "glm47" => format!("<tool_call>{name}{args}</tool_call>"),
+        "hy_v4" => format!("<tool_call:opensource>{name}{args}</tool_call:opensource>"),
         _ => unreachable!(),
     }
 }
@@ -77,9 +81,21 @@ fn block(family: &str, calls: &[String]) -> String {
         ),
         "qwen3_coder" => calls.join("\n"),
         "glm47" => calls.concat(),
+        "hy_v4" => format!(
+            "<tool_calls:opensource>{}</tool_calls:opensource>",
+            calls.concat()
+        ),
         _ => unreachable!(),
     }
 }
+fn think_end(family: &str) -> &'static str {
+    if family == "hy_v4" {
+        "</think:opensource>"
+    } else {
+        "</think>"
+    }
+}
+
 fn events(family: &str, city: &str, names: &[&str]) -> Vec<UnifiedEvent> {
     let mut result = Vec::new();
     for (index, name) in names.iter().enumerate() {
@@ -96,7 +112,7 @@ fn events(family: &str, city: &str, names: &[&str]) -> Vec<UnifiedEvent> {
 
 fn cases() -> Vec<Case> {
     let mut cases = Vec::new();
-    for family in ["deepseek_v4", "qwen3_coder", "glm47"] {
+    for family in ["deepseek_v4", "qwen3_coder", "glm47", "hy_v4"] {
         let tools = tools();
         let builder = structural_tag_builder_for_family(family).unwrap();
         let base = StructuralTagContext {
@@ -332,7 +348,7 @@ fn cases() -> Vec<Case> {
             "reasoning",
             reasoning,
             options,
-            format!("checking</think>{suffix}{one}"),
+            format!("checking{}{suffix}{one}", think_end(family)),
             Some(expected),
         );
         add(
@@ -457,6 +473,7 @@ fn cases() -> Vec<Case> {
             "deepseek_v4" => "<｜DSML｜parameter name=\"count\"",
             "qwen3_coder" => "\n<parameter=count>",
             "glm47" => "<arg_key>count",
+            "hy_v4" => "<arg_key:opensource>count",
             _ => unreachable!(),
         };
         let city_only = args.split_once(count_marker).unwrap().0;
@@ -514,7 +531,7 @@ fn cases() -> Vec<Case> {
         if let Some(UnifiedEvent::ToolCall { arguments, .. }) = empty_events.last_mut() {
             *arguments = json!({"city":"Paris"});
         }
-        if family == "glm47" {
+        if matches!(family, "glm47" | "hy_v4") {
             // The grammar admits duplicates; GLM extraction rejects them consistently.
             empty_events.retain(|event| !matches!(event, UnifiedEvent::ToolCall { .. }));
         }
@@ -536,6 +553,7 @@ fn cases() -> Vec<Case> {
             "deepseek_v4" => "<｜DSML｜invoke name=\"weather\">",
             "qwen3_coder" => "<function=weather>",
             "glm47" => "<arg_key>city</arg_key>",
+            "hy_v4" => "<arg_key:opensource>city</arg_key:opensource>",
             _ => unreachable!(),
         };
         add(
@@ -549,7 +567,7 @@ fn cases() -> Vec<Case> {
             "excluded-marker",
             auto,
             options,
-            "hello </think>".into(),
+            format!("hello {}", think_end(family)),
             None,
         );
         add(
@@ -559,10 +577,16 @@ fn cases() -> Vec<Case> {
                 exclude_special_tokens: Some(false),
                 ..options
             },
-            "hello </think>".into(),
+            format!("hello {}", think_end(family)),
             Some(vec![UnifiedEvent::Text {
-                // Native extraction consumes the reasoning control marker.
-                text: "hello ".into(),
+                // Native extraction consumes the reasoning control marker. Hy4
+                // starts these cases in Response, where reasoning markers are
+                // literal (`WrappedBlockScanner::with_reasoning`).
+                text: if family == "hy_v4" {
+                    format!("hello {}", think_end(family))
+                } else {
+                    "hello ".into()
+                },
             }]),
         );
     }
@@ -593,6 +617,9 @@ fn assert_parser(case: &Case) {
             .initialize_request(UnifiedParserInit {
                 starting_state: if case.reasoning {
                     UnifiedParserStartingState::Reasoning
+                } else if case.family == "hy_v4" {
+                    // Hy4 starts in reasoning by default; these grammars do not.
+                    UnifiedParserStartingState::Response
                 } else {
                     UnifiedParserStartingState::None
                 },

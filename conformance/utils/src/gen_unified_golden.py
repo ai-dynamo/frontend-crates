@@ -6012,6 +6012,7 @@ _HY4_VLLM_DIVERGENCES = {
         "reason_tool_text_reason_tool", "blank_framing_after_reasoning",
         "blank_framing_between_calls_single_chunk", "blank_framing_prose_after_call",
         "blank_framing_tool_only", "blank_framing_with_prose",
+        "gpt_oss_quoted_call_header_then_visible_prose",
     ), "after_block"),
     **dict.fromkeys(("content_then_reason", "content_then_reason_then_tool"), "before_thought"),
     **dict.fromkeys(("reason_between_calls", "text_reason_tool_text_reason_tool"), "before_thought_and_after_block"),
