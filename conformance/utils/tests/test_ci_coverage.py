@@ -525,6 +525,19 @@ def test_bazel_scope_preserves_multimodal_pruning_and_outputs_rust(tmp_path, pat
     assert output.read_text().splitlines() == [f"conformance={conformance}", "rust=true"]
 
 
+def test_bazel_explicit_tests_match_cargo_test_targets():
+    import tomllib
+    root = Path(__file__).resolve().parents[3]
+    build = (root / "BUILD.bazel").read_text()
+    for call in re.findall(r"workspace_crate\((.*?)\n\)", build, flags=re.S):
+        path = re.search(r'path = "([^"]+)"', call).group(1)
+        block = re.search(r"explicit_tests = \{(.*?)\}", call, flags=re.S)
+        bazel = dict(re.findall(r'"([^"]+)": "([^"]+)"', block.group(1))) if block else {}
+        manifest = tomllib.loads((root / path / "Cargo.toml").read_text())
+        cargo = {test["name"]: test["path"] for test in manifest.get("test", [])}
+        assert bazel == cargo, path
+
+
 def test_bazel_scheduled_and_dispatched_tests_ignore_test_result_cache(tmp_path):
     root = Path(__file__).resolve().parents[3]
     commands = tmp_path / "commands"
