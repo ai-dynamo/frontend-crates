@@ -12,6 +12,7 @@ import re
 import subprocess
 import sys
 import tempfile
+from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 import uuid
@@ -264,8 +265,17 @@ def _replay_actions(path, actions_token):
     request = Request(f"https://api.github.com/repos/{REPLAY_REPOSITORY}/actions/{path}")
     if actions_token:
         request.add_unredirected_header("Authorization", f"Bearer {actions_token}")
-    with urlopen(request, timeout=5) as response:
-        return json.load(response)
+    # One retry absorbs a transient timeout like the one in run 47181242403. An HTTP
+    # status, such as a 401 or a rate limit, is a real answer and is not retried.
+    for attempt in range(2):
+        try:
+            with urlopen(request, timeout=5) as response:
+                return json.load(response)
+        except HTTPError:
+            raise
+        except (HTTPException, OSError):
+            if attempt:
+                raise
 
 
 def _checked_replay_inputs(git, branch, tip, actions_token):

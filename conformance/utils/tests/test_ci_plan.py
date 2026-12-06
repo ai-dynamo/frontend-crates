@@ -73,6 +73,31 @@ def test_replay_actions_authenticates_when_a_token_is_available(monkeypatch, tok
     assert ci_plan._replay_actions("runs/1/jobs", token) == {"jobs": []}
 
 
+@pytest.mark.parametrize("failures,expected", [
+    ([TimeoutError("The read operation timed out")], {"jobs": []}),
+    ([IncompleteRead(b"")], {"jobs": []}),
+    ([TimeoutError("first"), TimeoutError("second")], TimeoutError),
+    ([HTTPError("url", 403, "API rate limit exceeded", {}, None)], HTTPError),
+])
+def test_replay_actions_retries_one_transient_failure(monkeypatch, failures, expected):
+    calls = []
+
+    def open_request(request, *, timeout):
+        calls.append(request.full_url)
+        if len(calls) <= len(failures):
+            raise failures[len(calls) - 1]
+        return BytesIO(b'{"jobs": []}')
+
+    monkeypatch.setattr(ci_plan, "urlopen", open_request)
+    if isinstance(expected, dict):
+        assert ci_plan._replay_actions("runs/1/jobs", None) == expected
+        assert len(calls) == 2
+    else:
+        with pytest.raises(expected):
+            ci_plan._replay_actions("runs/1/jobs", None)
+        assert len(calls) == (1 if expected is HTTPError else 2)
+
+
 def test_matrix_changes_group_count_without_workflow_changes(monkeypatch):
     before = ci_plan.plan()
     original = next(lane for lane in ci_plan.LANES if lane.name == "viewer")
