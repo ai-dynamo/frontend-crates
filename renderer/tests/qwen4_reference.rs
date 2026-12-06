@@ -88,7 +88,6 @@ fn clip(text: &str) -> String {
     clipped
 }
 
-/// The first position where two id lists differ, with a few ids around it.
 fn first_id_difference(actual: &[u32], expected: &[u32]) -> String {
     let at = actual
         .iter()

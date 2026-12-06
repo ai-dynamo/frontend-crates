@@ -196,6 +196,30 @@ where
         .map_err(serde::de::Error::custom)
 }
 
+/// Deserialize `reasoning`, accepting in `effort` every spelling that Chat
+/// Completions accepts in `reasoning_effort`.
+///
+/// Upstream `Reasoning` reads `effort` with its own enum, which knows neither
+/// `off` nor `ultra`. An effort the local [`ReasoningEffort`] reads is rewritten
+/// to its canonical spelling first; any other value reaches upstream unchanged,
+/// so upstream still decides what is valid.
+fn deserialize_reasoning<'de, D>(deserializer: D) -> Result<Option<Reasoning>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let Some(mut value) = Option::<serde_json::Value>::deserialize(deserializer)? else {
+        return Ok(None);
+    };
+    if let Some(effort) = value.get_mut("effort")
+        && let Ok(canonical) = ReasoningEffort::deserialize(&*effort)
+    {
+        *effort = serde_json::to_value(canonical).map_err(de::Error::custom)?;
+    }
+    Reasoning::deserialize(value)
+        .map(Some)
+        .map_err(de::Error::custom)
+}
+
 /// Relaxed counterpart to upstream `OutputTextContent` for input-side content.
 /// `annotations` tolerates both missing and explicit `null`; upstream requires
 /// it to be a present non-null array.
@@ -622,7 +646,13 @@ pub struct CreateResponse {
     pub prompt_cache_key: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub prompt_cache_retention: Option<PromptCacheRetention>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    /// `effort` also accepts `off` (= `none`) and `ultra` (= `xhigh`), as
+    /// `reasoning_effort` does in Chat Completions.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_reasoning",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub reasoning: Option<Reasoning>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub safety_identifier: Option<String>,
@@ -2378,6 +2408,8 @@ mod tests {
 
 #[cfg(test)]
 mod reasoning_effort_tests {
+    use serde_json::json;
+
     use super::CreateResponse;
 
     #[test]
@@ -2389,5 +2421,57 @@ mod reasoning_effort_tests {
             serde_json::from_value::<CreateResponse>(body)
                 .unwrap_or_else(|e| panic!("effort {effort} must deserialize: {e}"));
         }
+    }
+
+    /// The `reasoning` object a request carries after deserialization, as JSON.
+    fn parsed_reasoning(
+        reasoning: serde_json::Value,
+    ) -> Result<serde_json::Value, serde_json::Error> {
+        let body = json!({"model": "m", "input": "hi", "reasoning": reasoning});
+        serde_json::from_value::<CreateResponse>(body)
+            .map(|request| serde_json::to_value(request.reasoning).unwrap())
+    }
+
+    #[test]
+    fn reasoning_effort_accepts_off_and_ultra_aliases() {
+        assert_eq!(
+            parsed_reasoning(json!({"effort": "off", "summary": "auto"})).unwrap(),
+            json!({"effort": "none", "summary": "auto"})
+        );
+        assert_eq!(
+            parsed_reasoning(json!({"effort": "ultra", "summary": "detailed"})).unwrap(),
+            json!({"effort": "xhigh", "summary": "detailed"})
+        );
+        assert_eq!(
+            parsed_reasoning(json!({"effort": "none"})).unwrap(),
+            json!({"effort": "none"})
+        );
+        assert_eq!(
+            parsed_reasoning(json!({"effort": "xhigh"})).unwrap(),
+            json!({"effort": "xhigh"})
+        );
+        assert!(parsed_reasoning(json!({"effort": "OFF"})).is_err());
+        assert!(parsed_reasoning(json!({"effort": "ULTRA"})).is_err());
+        assert!(parsed_reasoning(json!({"effort": "bogus"})).is_err());
+        assert!(parsed_reasoning(json!({"effort": 1})).is_err());
+    }
+
+    #[test]
+    fn reasoning_without_effort_is_unchanged() {
+        assert_eq!(
+            parsed_reasoning(json!({"summary": "auto"})).unwrap(),
+            json!({"summary": "auto"})
+        );
+        assert_eq!(
+            parsed_reasoning(json!({"effort": null, "summary": "auto"})).unwrap(),
+            json!({"summary": "auto"})
+        );
+        assert_eq!(parsed_reasoning(json!({})).unwrap(), json!({}));
+        assert_eq!(parsed_reasoning(json!(null)).unwrap(), json!(null));
+        assert!(parsed_reasoning(json!("high")).is_err());
+
+        let absent = serde_json::from_value::<CreateResponse>(json!({"model": "m", "input": "hi"}))
+            .expect("a request without reasoning deserializes");
+        assert_eq!(absent.reasoning, None);
     }
 }
