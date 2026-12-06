@@ -771,6 +771,118 @@ def test_bazel_cache_workflow_restores_main_before_pr_and_keeps_cache_failures_n
     assert prune["run"].strip().endswith('tools/bazel/ci.sh prune-pr-cache "$PR_NUMBER" "$mode"')
 
 
+@pytest.mark.parametrize(("ref", "pr_number", "expected_save"), [
+    ("refs/heads/main", "", "true"),
+    ("refs/heads/pull-request/678", "678", "true"),
+    ("refs/heads/feature", "", "false"),
+])
+def test_bazel_cache_plan_separates_main_and_pr_namespaces(tmp_path, ref, pr_number, expected_save):
+    root = Path(__file__).resolve().parents[3]
+    commands = tmp_path / "commands"
+    commands.mkdir()
+    curl = commands / "curl"
+    curl.write_text(
+        "#!/usr/bin/env bash\n"
+        "while (($#)); do\n"
+        "  if [[ $1 == -o ]]; then output=$2; shift 2; else shift; fi\n"
+        "done\n"
+        "printf '#!/usr/bin/env bash\\nexit 0\\n' > \"$output\"\n"
+    )
+    curl.chmod(0o755)
+    sha256sum = commands / "sha256sum"
+    sha256sum.write_text(
+        "#!/usr/bin/env bash\n"
+        "if [[ $1 == -c ]]; then read -r expected file; printf '%s: OK\\n' \"$file\"; else /usr/bin/sha256sum \"$@\"; fi\n"
+    )
+    sha256sum.chmod(0o755)
+    runner_temp = tmp_path / "runner"
+    runner_temp.mkdir()
+    output = tmp_path / "github-output"
+    environment = {
+        **os.environ,
+        "PATH": f"{commands}{os.pathsep}{os.defpath}",
+        "RUNNER_TEMP": str(runner_temp),
+        "RUNNER_OS": "Linux",
+        "GITHUB_EVENT_NAME": "push",
+        "GITHUB_REF": ref,
+        "GITHUB_SHA": "a" * 40,
+        "GITHUB_PATH": str(tmp_path / "github-path"),
+        "GITHUB_ENV": str(tmp_path / "github-env"),
+        "GITHUB_OUTPUT": str(output),
+    }
+    result = subprocess.run(["bash", str(root / "ci/bazel/ci.sh"), "plan"], cwd=root,
+                            env=environment, capture_output=True, text=True)
+    assert result.returncode == 0, result.stdout + result.stderr
+    values = dict(line.split("=", 1) for line in output.read_text().splitlines() if "=" in line)
+    assert values["save"] == expected_save
+    assert values["main-key"].endswith(f"-main-{'a' * 40}")
+    main_prefix = values["main-key"][: -len("a" * 40)]
+    assert f"main-restore-prefix<<PREFIXES\n{main_prefix}\nPREFIXES" in output.read_text()
+    assert values["pr-number"] == pr_number
+    if pr_number:
+        assert values["pr-key"].endswith(f"-pr-{pr_number}-{'a' * 40}")
+        assert values["pr-restore-prefix"].endswith(f"-pr-{pr_number}-")
+    else:
+        assert values["pr-key"] == ""
+        assert values["pr-restore-prefix"] == ""
+
+
+def test_bazel_pr_cache_cleanup_is_scoped_and_keeps_current_entry(tmp_path):
+    root = Path(__file__).resolve().parents[3]
+    commands = tmp_path / "commands"
+    commands.mkdir()
+    gh = commands / "gh"
+    gh.write_text(
+        "#!/usr/bin/env bash\n"
+        "printf '%s\\0' \"$@\" >> \"$GH_ARGS\"\n"
+        "if [[ \"$*\" == *'--paginate'* ]]; then printf '101\\n'; fi\n"
+    )
+    gh.chmod(0o755)
+    args_path = tmp_path / "gh-args"
+    environment = {
+        **os.environ,
+        "PATH": f"{commands}{os.pathsep}{os.defpath}",
+        "GH_ARGS": str(args_path),
+        "GITHUB_REPOSITORY": "ai-dynamo/frontend-crates",
+    }
+    result = subprocess.run(["bash", str(root / "ci/bazel/ci.sh"), "prune-pr-cache", "678",
+                             "bazel-v3-Linux-9.3.2-abc-pr-678-current"], cwd=root,
+                            env=environment, capture_output=True, text=True)
+    assert result.returncode == 0, result.stdout + result.stderr
+    args = args_path.read_bytes().decode().split("\0")
+    assert "repos/ai-dynamo/frontend-crates/actions/caches?ref=refs/heads/pull-request/678&per_page=100" in args
+    query = args[args.index("--jq") + 1]
+    assert 'contains("-pr-678-")' in query
+    assert '!= "bazel-v3-Linux-9.3.2-abc-pr-678-current"' in query
+    assert "repos/ai-dynamo/frontend-crates/actions/caches/101" in args
+
+
+def test_bazel_cache_workflow_restores_main_before_pr_and_keeps_cache_failures_nonfatal():
+    root = Path(__file__).resolve().parents[3]
+    workflow = yaml.safe_load((root / ".github/workflows/ci.yml").read_text())
+    job = workflow["jobs"]["bazel-rust"]
+    assert job["permissions"] == {"actions": "write", "contents": "read"}
+    assert job["concurrency"] == {"group": "bazel-cache-${{ github.ref }}", "cancel-in-progress": False}
+    steps = job["steps"]
+    main_restore = next(index for index, step in enumerate(steps) if step.get("id") == "main-cache")
+    pr_restore = next(index for index, step in enumerate(steps) if step.get("id") == "pr-cache")
+    build_test = next(index for index, step in enumerate(steps) if step.get("name") == "Build and test with Bazel")
+    save = next(step for step in steps if step.get("id") == "save-cache")
+    cleanup = next(step for step in steps if step.get("name") == "Remove older Bazel caches for this PR")
+    assert main_restore < pr_restore < build_test
+    assert steps[main_restore]["continue-on-error"] is True
+    assert steps[pr_restore]["continue-on-error"] is True
+    assert save["continue-on-error"] is True
+    assert steps.index(save) > build_test
+    assert cleanup["continue-on-error"] is True
+
+    cleanup_workflow = (root / ".github/workflows/cleanup-bazel-pr-cache.yml").read_text()
+    assert "types: [closed]" in cleanup_workflow
+    assert "actions: write" in cleanup_workflow
+    assert "bazel-v3-" in cleanup_workflow
+    assert "-pr-${PR_NUMBER}-" in cleanup_workflow
+
+
 def test_bazel_explicit_tests_match_cargo_test_targets():
     import tomllib
     root = Path(__file__).resolve().parents[3]
@@ -817,6 +929,46 @@ def test_bazel_scheduled_and_dispatched_tests_ignore_test_result_cache(tmp_path)
         assert ("--nocache_test_results" in arguments.read_text().splitlines()) is expected
         assert "Ran 2 of 5 test targets; the remaining 3 were unaffected and reused cached results." in (
             tmp_path / f"{event}-summary").read_text()
+
+
+def test_bazel_pr_run_prunes_old_action_cache_entries_and_keeps_hits(tmp_path):
+    root = Path(__file__).resolve().parents[3]
+    commands = tmp_path / "commands"
+    commands.mkdir()
+    bazel = commands / "bazel"
+    bazel.write_text(
+        "#!/usr/bin/env bash\n"
+        "mkdir -p \"$HOME/.cache/frontend-crates-bazel/actions/ac\" \"$HOME/.cache/frontend-crates-bazel/actions/cas\"\n"
+        "printf hit > \"$HOME/.cache/frontend-crates-bazel/actions/ac/new-hit\"\n"
+        "printf 'INFO: 1 processes\\nINFO: Elapsed time: 1.0s, Critical Path: 0.1s\\n'\n"
+        "printf 'Build completed successfully\\nExecuted 2 out of 5 tests: 2 tests pass.\\n'\n"
+    )
+    bazel.chmod(0o755)
+    home = tmp_path / "home"
+    cache_root = home / ".cache/frontend-crates-bazel/actions"
+    (cache_root / "ac").mkdir(parents=True)
+    (cache_root / "cas").mkdir(parents=True)
+    old_ac = cache_root / "ac/old-entry"
+    old_cas = cache_root / "cas/old-entry"
+    old_ac.write_text("old")
+    old_cas.write_text("old")
+    runner_temp = tmp_path / "runner"
+    runner_temp.mkdir()
+    environment = {
+        **os.environ,
+        "PATH": f"{commands}{os.pathsep}{os.defpath}",
+        "HOME": str(home),
+        "RUNNER_TEMP": str(runner_temp),
+        "GITHUB_EVENT_NAME": "push",
+        "GITHUB_REF": "refs/heads/pull-request/678",
+        "GITHUB_STEP_SUMMARY": str(tmp_path / "summary"),
+    }
+    result = subprocess.run(["bash", str(root / "ci/bazel/ci.sh"), "test"], cwd=root,
+                            env=environment, capture_output=True, text=True)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert not old_ac.exists()
+    assert not old_cas.exists()
+    assert (cache_root / "ac/new-hit").read_text() == "hit"
 
 
 def test_bazel_affected_reports_reverse_dependencies_for_local_changes(tmp_path):

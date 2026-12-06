@@ -61,13 +61,19 @@ prune_unused_cache_entries() {
 plan() {
     install_bazelisk
 
-    # Main writes one immutable entry per commit; PRs restore main entries only.
-    local inputs prefix fallback_prefix scope bazel_version save
+    # Main and each mirrored PR have separate cache-key families. GitHub lets a
+    # PR restore its own branch and the default branch, so restore main first.
+    local inputs common_prefix main_prefix pr_prefix bazel_version save pr_number pr_key=""
     bazel_version=$(cat .bazelversion)
     inputs=$(sha256sum MODULE.bazel.lock | cut -c1-16)
-    prefix="bazel-${CACHE_VERSION}-${RUNNER_OS}-${bazel_version}-${inputs}-"
-    fallback_prefix="bazel-${CACHE_VERSION}-${RUNNER_OS}-${bazel_version}-"
-    scope=$GITHUB_SHA
+    common_prefix="bazel-${CACHE_VERSION}-${RUNNER_OS}-${bazel_version}-${inputs}-"
+    main_prefix="${common_prefix}main-"
+    pr_number=$(pull_request_number)
+    pr_prefix=""
+    if [[ -n "$pr_number" ]]; then
+        pr_prefix="${common_prefix}pr-${pr_number}-"
+        pr_key="${pr_prefix}${GITHUB_SHA}"
+    fi
     save=false
     if is_cache_push; then
         save=true
@@ -76,10 +82,13 @@ plan() {
     # only build results and downloaded archives are cached.
     {
         echo "save=$save"
-        echo "key=${prefix}${scope}"
-        echo "restore-prefix<<PREFIXES"
-        printf '%s\n%s\n' "$prefix" "$fallback_prefix"
+        echo "main-key=${main_prefix}${GITHUB_SHA}"
+        echo "main-restore-prefix<<PREFIXES"
+        printf '%s\n' "$main_prefix"
         echo "PREFIXES"
+        echo "pr-number=$pr_number"
+        echo "pr-key=$pr_key"
+        echo "pr-restore-prefix=$pr_prefix"
         echo "paths<<PATHS"
         echo "$CACHE_ROOT/actions"
         echo "$CACHE_ROOT/repository/content_addressable"
@@ -210,41 +219,22 @@ run_tests() {
     return "$status"
 }
 
-prune_cache_entries() {
-    local ref=$1 key_scope=$2 keep=$3 repo cache_entries cache_ids cache_id
+prune_pr_cache() {
+    local pr_number=$1 keep_key=${2:-} repo cache_ids cache_id
+    [[ "$pr_number" =~ ^[0-9]+$ ]] || { echo "invalid PR number: $pr_number" >&2; return 2; }
     repo=${GITHUB_REPOSITORY:?GITHUB_REPOSITORY is required}
-    cache_entries=$(gh api --paginate "repos/${repo}/actions/caches?ref=${ref}&per_page=100" \
-        --jq ".actions_caches[] | select((.key | startswith(\"bazel-${CACHE_VERSION}-\")) and (.key | contains(\"${key_scope}\"))) | [.created_at, .id] | @tsv")
-    if (( keep > 0 )); then
-        cache_entries=$(sort -r <<< "$cache_entries" | tail -n "+$((keep + 1))")
-    fi
-    cache_ids=$(cut -f2 <<< "$cache_entries")
+    cache_ids=$(gh api --paginate "repos/${repo}/actions/caches?ref=refs/heads/pull-request/${pr_number}&per_page=100" \
+        --jq ".actions_caches[] | select((.key | startswith(\"bazel-${CACHE_VERSION}-\")) and (.key | contains(\"-pr-${pr_number}-\")) and .key != \"${keep_key}\") | .id")
     while IFS= read -r cache_id; do
         [[ -n "$cache_id" ]] || continue
         gh api --method DELETE "repos/${repo}/actions/caches/${cache_id}"
     done <<< "$cache_ids"
 }
 
-prune_pr_cache() {
-    local pr_number=$1 mode=${2:-latest} keep=1
-    [[ "$pr_number" =~ ^[0-9]+$ ]] || { echo "invalid PR number: $pr_number" >&2; return 2; }
-    [[ "$mode" == latest || "$mode" == all ]] || { echo "invalid PR cache cleanup mode: $mode" >&2; return 2; }
-    if [[ "$mode" == all ]]; then
-        keep=0
-    fi
-    prune_cache_entries "refs/heads/pull-request/${pr_number}" "-pr-${pr_number}-" "$keep"
-}
-
-prune_main_cache() {
-    prune_cache_entries refs/heads/main -main- 3
-}
-
 case "${1:-}" in
     install) install_bazelisk ;;
     plan) plan ;;
-    previous-results) previous_results ;;
-    prune-pr-cache) prune_pr_cache "${2:?PR number required}" "${3:-latest}" ;;
-    prune-main-cache) prune_main_cache ;;
+    prune-pr-cache) prune_pr_cache "${2:?PR number required}" "${3:-}" ;;
     scope) scope ;;
     affected) affected "${2:-origin/main}" ;;
     test) run_tests ;;
