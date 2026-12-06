@@ -1,28 +1,50 @@
-name: cleanup closed PR Bazel cache
+name: cleanup PR Bazel cache
 
 on:
   pull_request:
     types: [closed]
+  workflow_run:
+    workflows: [ci]
+    types: [completed]
 
 permissions:
-  actions: write
   contents: read
 
 jobs:
   cleanup:
+    if: >-
+      ${{ github.event_name == 'pull_request' ||
+          (github.event.workflow_run.head_repository.full_name == github.repository &&
+           startsWith(github.event.workflow_run.head_branch, 'pull-request/')) }}
     runs-on: ubuntu-24.04
     permissions:
       actions: write
       contents: read
     steps:
-      - name: Delete Bazel caches for the closed PR
+      - name: Checkout trusted workflow revision
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+
+      - name: Prune older Bazel caches for this PR
         env:
           GH_TOKEN: ${{ github.token }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
+          EVENT_NAME: ${{ github.event_name }}
+          PR_NUMBER: ${{ github.event.pull_request.number || '' }}
+          HEAD_BRANCH: ${{ github.event.workflow_run.head_branch || '' }}
         run: |
-          cache_ids=$(gh api --paginate "repos/${GITHUB_REPOSITORY}/actions/caches?ref=refs/heads/pull-request/${PR_NUMBER}&per_page=100" \
-            --jq ".actions_caches[] | select((.key | startswith(\"bazel-v3-\")) and (.key | contains(\"-pr-${PR_NUMBER}-\"))) | .id")
-          while IFS= read -r cache_id; do
-            [[ -n "$cache_id" ]] || continue
-            gh api --method DELETE "repos/${GITHUB_REPOSITORY}/actions/caches/${cache_id}"
-          done <<< "$cache_ids"
+          if [[ "$EVENT_NAME" == pull_request ]]; then
+            mode=all
+          elif [[ "$HEAD_BRANCH" =~ ^pull-request/([0-9]+)$ ]]; then
+            PR_NUMBER=${BASH_REMATCH[1]}
+            if [[ "$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}" --jq .state)" == closed ]]; then
+              mode=all
+            else
+              mode=latest
+            fi
+          else
+            echo "workflow_run is not for an internal pull-request branch" >&2
+            exit 1
+          fi
+          ci/bazel/ci.sh prune-pr-cache "$PR_NUMBER" "$mode"

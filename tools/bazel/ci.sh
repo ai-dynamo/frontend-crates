@@ -8,6 +8,7 @@
 #   tools/bazel/ci.sh install  install Bazelisk for a release workflow
 #   tools/bazel/ci.sh plan   install Bazelisk; emit cache key, restore prefix, and paths
 #   tools/bazel/ci.sh scope  select CI scopes for pull-request mirror pushes
+#   tools/bazel/ci.sh prune-pr-cache <pr-number> [latest|all] maintain one entry for a PR
 #   tools/bazel/ci.sh affected [base] print test targets affected by local changes
 #   tools/bazel/ci.sh test   run every Bazel test and summarize action reuse
 set -euo pipefail
@@ -220,11 +221,17 @@ run_tests() {
 }
 
 prune_pr_cache() {
-    local pr_number=$1 keep_key=${2:-} repo cache_ids cache_id
+    local pr_number=$1 mode=${2:-latest} repo cache_entries cache_ids cache_id
     [[ "$pr_number" =~ ^[0-9]+$ ]] || { echo "invalid PR number: $pr_number" >&2; return 2; }
+    [[ "$mode" == latest || "$mode" == all ]] || { echo "invalid PR cache cleanup mode: $mode" >&2; return 2; }
     repo=${GITHUB_REPOSITORY:?GITHUB_REPOSITORY is required}
-    cache_ids=$(gh api --paginate "repos/${repo}/actions/caches?ref=refs/heads/pull-request/${pr_number}&per_page=100" \
-        --jq ".actions_caches[] | select((.key | startswith(\"bazel-${CACHE_VERSION}-\")) and (.key | contains(\"-pr-${pr_number}-\")) and .key != \"${keep_key}\") | .id")
+    cache_entries=$(gh api --paginate "repos/${repo}/actions/caches?ref=refs/heads/pull-request/${pr_number}&per_page=100" \
+        --jq ".actions_caches[] | select((.key | startswith(\"bazel-${CACHE_VERSION}-\")) and (.key | contains(\"-pr-${pr_number}-\"))) | [.created_at, .id] | @tsv")
+    if [[ "$mode" == all ]]; then
+        cache_ids=$(cut -f2 <<< "$cache_entries")
+    else
+        cache_ids=$(sort -r <<< "$cache_entries" | tail -n +2 | cut -f2)
+    fi
     while IFS= read -r cache_id; do
         [[ -n "$cache_id" ]] || continue
         gh api --method DELETE "repos/${repo}/actions/caches/${cache_id}"
@@ -234,7 +241,7 @@ prune_pr_cache() {
 case "${1:-}" in
     install) install_bazelisk ;;
     plan) plan ;;
-    prune-pr-cache) prune_pr_cache "${2:?PR number required}" "${3:-}" ;;
+    prune-pr-cache) prune_pr_cache "${2:?PR number required}" "${3:-latest}" ;;
     scope) scope ;;
     affected) affected "${2:-origin/main}" ;;
     test) run_tests ;;
