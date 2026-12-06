@@ -1505,6 +1505,15 @@ def _family_value(scenario, family):
         }
         if scenario in beam_quoted:
             return beam_quoted[scenario]
+    if family in G.QUOTED_BLOCK_OPENER_IN_THOUGHT_IS_STRAY:
+        # Inside a thought the quoted block opener is stripped and the thought
+        # continues, so the whole sentence minus the opener is reasoning.
+        stripped = {
+            "native_quoted_control_in_reasoning": 'The literal "" marker is part of the explanation.',
+            "native_single_quote_contraction_reasoning": "The literal 'doesn't  marker' stays quoted.",
+        }
+        if scenario in stripped:
+            return stripped[scenario]
     if scenario in {
         "native_quoted_control_in_response",
         "native_quoted_control_in_reasoning",
