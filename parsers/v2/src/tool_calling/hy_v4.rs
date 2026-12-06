@@ -81,6 +81,16 @@ fn spec() -> WrappedBlockSpec {
         // 120029-120043 have `special: false`), so default decoding keeps them.
         preserve_special_tokens: false,
         invoke_boundary_factory: Some(InvokeBoundaryFactory::custom(hy_v4_boundary)),
+        // Hy4's template writes `<tool_calls:opensource>` directly before the
+        // first `<tool_call:opensource>` and never writes an invoke outside a
+        // block. Inside a thought, a block opener followed by anything else, or
+        // a bare invoke opener, is the model quoting its tool instructions.
+        // Treating either as structure swallowed the thought's closer and the
+        // answer in BFCL traffic (live_irrelevance_408-90-0, 186-31-5). Only the
+        // marker is stripped: the narrated-header path would scan a quoted
+        // header with Hy4's value-aware boundary, whose answer depends on bytes
+        // that have already streamed (live_irrelevance_187-32-0).
+        reasoning_block_requires_invoke: true,
         ..Default::default()
     }
 }

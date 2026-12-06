@@ -1458,6 +1458,18 @@ pub(crate) struct WrappedBlockSpec {
     /// `invoke_end` from the reasoning payload instead of recovering a call from
     /// it (ai-dynamo/dynamo#17663). `None` keeps the structural reading.
     pub narrated_invoke_header_end: Option<char>,
+    /// Whether a block opener inside an open thought is a block only when an
+    /// invoke opener follows it (after whitespace).
+    ///
+    /// Set by families whose template always writes the block opener directly
+    /// before the first invoke and never writes a bare invoke. A thought that
+    /// QUOTES the opener while reading its instructions (`print <tool_calls>
+    /// ...`), or writes a bare invoke opener, then strips that marker as stray
+    /// markup and stays open, instead of entering a block that never closes and
+    /// swallowing the thought's closer and the visible answer. Only the marker
+    /// is stripped, so the result does not depend on chunking. `false` keeps
+    /// every opener structural (`I3`).
+    pub reasoning_block_requires_invoke: bool,
 }
 
 /// The reasoning channel a unified scanner also owns.
@@ -2000,6 +2012,9 @@ enum InReasoning {
     ToolOpen,
     /// Malformed markup to strip, carrying its length.
     Stray(usize),
+    /// A block opener whose following bytes have not streamed far enough to
+    /// tell a real block from a quoted one: emit the thought before it and wait.
+    Undecided,
 }
 
 /// Append a text run, merging into a trailing run of the SAME kind so one drain
@@ -2750,6 +2765,30 @@ impl<E: InvokeEmitter> WrappedBlockScanner<E> {
         Some((pos, self.opener_len_at(pos, flush)?))
     }
 
+    /// The earliest block opener inside the open thought and what it starts.
+    ///
+    /// A block opener is structural (`I3`) unless the family sets
+    /// `reasoning_block_requires_invoke`: then only an invoke opener after it
+    /// (past whitespace) makes it a block. Anything else means the thought
+    /// quoted the opener, which is stripped like stray markup. Too few bytes to
+    /// decide holds the opener back until the next push, or decides at EOF.
+    fn thought_block_opener(&self, flush: bool) -> Option<(usize, InReasoning)> {
+        let (at, len) = find_first(&self.buffer, &self.spec.block_starts)?;
+        if !self.spec.reasoning_block_requires_invoke {
+            return Some((at, InReasoning::ToolOpen));
+        }
+        let rest = self.buffer[at + len..].trim_start();
+        let invoke = self.spec.invoke_start.as_str();
+        let what = if rest.starts_with(invoke) {
+            InReasoning::ToolOpen
+        } else if !flush && invoke.starts_with(rest) {
+            InReasoning::Undecided
+        } else {
+            InReasoning::Stray(len)
+        };
+        Some((at, what))
+    }
+
     /// Whether a BARE invoke inside an open thought is narration, not a call.
     ///
     /// A wrapper family (`<tool_call>` around `<function=`) never places a real
@@ -3018,15 +3057,22 @@ impl<E: InvokeEmitter> WrappedBlockScanner<E> {
         //    [`Self::bare_invoke_in_reasoning_is_narration`]): its header and
         //    terminator are stripped like stray markup and the thought stays open.
         let narration = self.bare_invoke_in_reasoning_is_narration();
-        let tool_open = find_first(&self.buffer, &self.spec.block_starts)
-            .map(|(pos, _)| pos)
-            .into_iter()
-            .chain(if narration {
-                None
+        let block_open = self.thought_block_opener(flush);
+        let invoke_open = if narration {
+            None
+        } else {
+            self.find_invoke_start(&self.buffer)
+        }
+        .map(|pos| {
+            // A family whose real calls always open a block never writes a
+            // bare invoke inside a thought: only its marker is stripped, so
+            // the outcome cannot depend on chunking.
+            if self.spec.reasoning_block_requires_invoke {
+                (pos, InReasoning::Stray(self.spec.invoke_start.len()))
             } else {
-                self.find_invoke_start(&self.buffer)
-            })
-            .min();
+                (pos, InReasoning::ToolOpen)
+            }
+        });
         let closer = self.buffer.find(end);
         let narrated = if narration {
             self.narrated_invoke_marker(closer, flush)
@@ -3046,14 +3092,18 @@ impl<E: InvokeEmitter> WrappedBlockScanner<E> {
 
         if let Some((at, what)) = earliest([
             closer.map(|pos| (pos, InReasoning::Close)),
-            tool_open.map(|pos| (pos, InReasoning::ToolOpen)),
+            block_open,
+            invoke_open,
             stray.map(|(pos, len)| (pos, InReasoning::Stray(len))),
             narrated,
         ]) {
-            // A narrated header whose `>` has not streamed yet: emit the thought
-            // before it and wait, so no header byte is shown and the complete
-            // header is stripped in one piece.
-            if let InReasoning::Narrated { len: 0, .. } = what {
+            // A narrated header whose `>` has not streamed yet, or a block opener
+            // whose next bytes have not: emit the thought before it and wait, so
+            // no marker byte is shown before it is classified.
+            if matches!(
+                what,
+                InReasoning::Narrated { len: 0, .. } | InReasoning::Undecided
+            ) {
                 if at > 0 {
                     push_run(out, Kind::Reasoning, &self.buffer[..at]);
                     self.prose
@@ -3069,6 +3119,8 @@ impl<E: InvokeEmitter> WrappedBlockScanner<E> {
                 InReasoning::Close => (end.len(), false, false),
                 InReasoning::ToolOpen => (0, false, true),
                 InReasoning::Stray(len) | InReasoning::Narrated { len, .. } => (len, true, false),
+                // Returned above; nothing to consume.
+                InReasoning::Undecided => (0, true, false),
             };
             push_run(out, Kind::Reasoning, &self.buffer[..at]);
             self.prose
@@ -3103,6 +3155,7 @@ impl<E: InvokeEmitter> WrappedBlockScanner<E> {
                 InReasoning::Narrated { open: false, .. }
                 | InReasoning::Close
                 | InReasoning::ToolOpen => self.clear_narration(),
+                InReasoning::Undecided => {}
             }
             return Ok(true);
         }
@@ -4201,6 +4254,7 @@ pub(crate) mod test_support {
                 invoke_boundary_factory: None,
                 preserve_special_tokens: true,
                 narrated_invoke_header_end: None,
+                reasoning_block_requires_invoke: false,
             },
             FailOnBoom,
         )

@@ -60,6 +60,7 @@ fn spec() -> WrappedBlockSpec {
         // The template always wraps a call in `<tool_call>`; a bare
         // `<function=NAME>` inside an open thought is narration.
         narrated_invoke_header_end: Some('>'),
+        reasoning_block_requires_invoke: false,
     }
 }
 

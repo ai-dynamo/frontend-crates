@@ -254,6 +254,93 @@ mod tests {
     }
 
     #[test]
+    fn quoted_block_opener_in_thought_keeps_the_answer() {
+        // BFCL live_irrelevance_408-90-0: the thought quotes its instructions.
+        let input = "Docs say print <tool_calls:opensource> first.</think:opensource>Hi there";
+        assert_eq!(
+            parse_all_splits(input, UnifiedParserStartingState::Reasoning),
+            vec![reasoning("Docs say print  first."), text("Hi there")]
+        );
+    }
+
+    #[test]
+    fn quoted_block_opener_at_eof_stays_reasoning() {
+        assert_eq!(
+            parse_all_splits(
+                "print <tool_calls:opensource>",
+                UnifiedParserStartingState::Reasoning
+            ),
+            vec![reasoning("print ")]
+        );
+    }
+
+    #[test]
+    fn bare_invoke_opener_in_thought_is_reasoning() {
+        // BFCL live_irrelevance_186-31-5: an unwrapped header is never a call.
+        let input = concat!(
+            "Format is <tool_call:opensource>{name}<arg_key:opensource>{key}... odd.",
+            "</think:opensource>Hi"
+        );
+        assert_eq!(
+            parse_all_splits(input, UnifiedParserStartingState::Reasoning),
+            vec![
+                reasoning("Format is {name}<arg_key:opensource>{key}... odd."),
+                text("Hi")
+            ]
+        );
+    }
+
+    #[test]
+    fn bare_invoke_openers_in_thought_are_split_invariant() {
+        // Minimized from BFCL live_irrelevance_187-32-0: a quoted header opens a
+        // value that never closes before the next quoted header.
+        let input = concat!(
+            "<tool_call:opensource>><arg_value:opensource></tool_call:opensource>",
+            "<tool_call:opensource>n<arg_key:opensource>"
+        );
+        assert_eq!(
+            parse_all_splits(input, UnifiedParserStartingState::Reasoning),
+            vec![reasoning(
+                "><arg_value:opensource></tool_call:opensource>n<arg_key:opensource>"
+            )]
+        );
+    }
+
+    #[test]
+    fn block_in_thought_is_a_call_when_an_invoke_follows_whitespace() {
+        let input = concat!(
+            "Plan: <tool_calls:opensource>\n<tool_call:opensource>get_weather",
+            "<arg_key:opensource>city</arg_key:opensource>",
+            "<arg_value:opensource>Paris</arg_value:opensource>",
+            "</tool_call:opensource></tool_calls:opensource> ok</think:opensource>Done."
+        );
+        assert_eq!(
+            parse_all_splits(input, UnifiedParserStartingState::Reasoning),
+            vec![
+                reasoning("Plan: "),
+                weather("Paris"),
+                reasoning(" ok"),
+                text("Done.")
+            ]
+        );
+    }
+
+    #[test]
+    fn block_in_an_unclosed_thought_is_still_a_call() {
+        // BFCL live_multiple_38-14-0: the thought never closes before the call.
+        let input = concat!(
+            "plan <tool_calls:opensource><tool_call:opensource>get_weather",
+            "<arg_key:opensource>city</arg_key:opensource>",
+            "<arg_value:opensource>Paris</arg_value:opensource>",
+            "</tool_call:opensource></tool_calls:opensource>"
+        );
+        assert_eq!(
+            parse_all_splits(input, UnifiedParserStartingState::Reasoning),
+            vec![reasoning("plan "), weather("Paris")]
+        );
+    }
+
+    #[test]
     fn call_without_arguments_has_empty_object() {
         let input = "<tool_calls:opensource><tool_call:opensource>get_weather</tool_call:opensource></tool_calls:opensource>";
         assert_eq!(
