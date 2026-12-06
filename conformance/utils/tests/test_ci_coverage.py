@@ -775,10 +775,13 @@ def test_bazel_explicit_tests_match_cargo_test_targets():
     import tomllib
     root = Path(__file__).resolve().parents[3]
     build = (root / "BUILD.bazel").read_text()
+    named = {name: body for name, body in re.findall(r"^(\w+) = \{(.*?)\n\}", build, flags=re.S | re.M)}
     for call in re.findall(r"workspace_crate\((.*?)\n\)", build, flags=re.S):
         path = re.search(r'path = "([^"]+)"', call).group(1)
-        block = re.search(r"explicit_tests = \{(.*?)\}", call, flags=re.S)
-        bazel = dict(re.findall(r'"([^"]+)": "([^"]+)"', block.group(1))) if block else {}
+        literal = re.search(r"explicit_tests = \{(.*?)\}", call, flags=re.S)
+        reference = re.search(r"explicit_tests = (\w+),", call)
+        body = literal.group(1) if literal else named[reference.group(1)] if reference else ""
+        bazel = dict(re.findall(r'"([^"]+)": "([^"]+)"', body))
         manifest = tomllib.loads((root / path / "Cargo.toml").read_text())
         cargo = {test["name"]: test["path"] for test in manifest.get("test", [])}
         assert bazel == cargo, path
