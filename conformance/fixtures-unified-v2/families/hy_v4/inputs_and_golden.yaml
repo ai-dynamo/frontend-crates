@@ -5138,7 +5138,7 @@ cases:
     request: 912c815cfb86b2b38df46acb6014098343fc3a1fde01383c905cb69d32a174a6
     golden:
     - kind: reasoning
-      text: The literal "
+      text: The literal "" marker is part of the explanation.
   native_quoted_control_in_response:
     policy:
     - I7
@@ -5262,7 +5262,7 @@ cases:
     request: d5bacaf162647487e8367a8f8b4b9cb23830ed0f292bfc16e2911f4365433839
     golden:
     - kind: reasoning
-      text: 'The literal ''doesn''t '
+      text: 'The literal ''doesn''t  marker'' stays quoted.'
   native_single_quote_contraction_response:
     policy:
     - I7

@@ -4071,6 +4071,9 @@ for _family in _TEXT_MANIFEST:
 
 
 
+QUOTED_BLOCK_OPENER_IN_THOUGHT_IS_STRAY = frozenset({"hy_v4"})
+
+
 def _native_quoted_control_cases():
     for scenario, state, prefix_kind, suffix_call in (
         ("native_quoted_control_in_response", "Response", "text", False),
@@ -4124,6 +4127,11 @@ def _native_quoted_control_cases():
                 golden = [{"kind": prefix_kind, "text": prose.split(marker, 1)[0] if marker in prose else prose.split("`", 1)[0] + "`"}]
                 if suffix_call:
                     golden.append({"kind": "tool_call", "name": "get_weather", "arguments": {"city": "Paris"}})
+            if family in QUOTED_BLOCK_OPENER_IN_THOUGHT_IS_STRAY and state == "Reasoning":
+                # Inside a thought, this family's block opener is a block only when
+                # its invoke opener follows; a quoted opener is stray markup that is
+                # stripped while the thought continues.
+                golden = [{"kind": prefix_kind, "text": prose.replace(marker, "", 1)}]
             families[family] = (raw, M, M, golden)
         yield (
             scenario,
