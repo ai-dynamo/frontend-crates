@@ -112,7 +112,7 @@ fi
 conformance_tests=(-p dynamo-conformance-fixtures-v2 --test unified_render --test capture_cross_version --test unified_parity)
 run 'Conformance test build' cargo test --locked "${conformance_tests[@]}" --no-run
 run 'Conformance tests' cargo nextest run --locked "${conformance_tests[@]}" \
-  -E 'not binary(unified_parity) or test(=unified_parser_matches_the_golden_oracle)'
+  -E 'not binary(unified_parity) or test(/^unified_parser_matches_the_golden_oracle::/)'
 # Publish receipts after test failures, but never when an earlier check skipped the tests.
 tests_started=true
 if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
