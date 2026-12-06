@@ -300,7 +300,7 @@ def test_rust_ci_retains_real_receipts_only_after_tests_start(tmp_path, fault, c
             ["fmt", "--all", "--", "--check"],
             ["test", "--locked", *conformance, "--no-run"],
             ["nextest", "run", "--locked", *conformance,
-             "-E", "not binary(unified_parity) or test(=unified_parser_matches_the_golden_oracle)"],
+             "-E", "not binary(unified_parity) or test(/^unified_parser_matches_the_golden_oracle::/)"],
             ["nextest", "run", "--workspace", "--all-targets", "--locked", "--run-ignored", "only", "--no-tests=warn",
              "-E", IGNORED_FILTER],
             ["test", "-p", "dynamo-multimodal", "--all-targets", "--all-features", "--locked"],
