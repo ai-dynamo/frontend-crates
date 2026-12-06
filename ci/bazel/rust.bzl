@@ -12,11 +12,14 @@ def workspace_crate(
         main_only = False,
         test_compile_data = {},
         test_binaries = {},
+        explicit_tests = {},
         rustc_flags = [],
         unit_size = "medium"):
     """Build one Cargo package at `path` as `//:<path with _>` plus its binaries and tests.
 
-    Binaries and tests follow Cargo auto-discovery: `src/bin/*.rs` and `tests/*.rs`.
+    Binaries and tests follow Cargo auto-discovery: `src/bin/*.rs`, `tests/*.rs`,
+    and `tests/<dir>/main.rs`. `explicit_tests` maps each `[[test]]` name in the
+    package's Cargo.toml to its path; a pytest keeps the two lists equal.
 
     All packages share the root BUILD file, so `path` replaces the Bazel package
     for source globs, Cargo dependency lookup, and CARGO_MANIFEST_DIR.
@@ -81,14 +84,24 @@ def workspace_crate(
             rustc_env = environment,
             rustc_env_files = env_files,
         )
+    shared = native.glob([path + "/tests/common/**/*.rs", path + "/tests/support/**/*.rs", path + "/tests/shared/**/*.rs"], allow_empty = True)
+    roots = {}
     for source in native.glob([path + "/tests/*.rs"], allow_empty = True):
-        test = source.removeprefix(path + "/tests/").removesuffix(".rs")
+        roots[source.removeprefix(path + "/tests/").removesuffix(".rs")] = (source, [])
+    for source in native.glob([path + "/tests/*/main.rs"], allow_empty = True):
+        directory = source.removesuffix("/main.rs")
+        roots[directory.removeprefix(path + "/tests/")] = (source, native.glob([directory + "/**/*.rs"]))
+    for test, relative in explicit_tests.items():
+        source = path + "/" + relative
+        directory = source.rpartition("/")[0]
+        roots[test] = (source, native.glob([directory + "/**/*.rs"]))
+    for test, (source, local) in roots.items():
         children = test_binaries.get(test, [])
         rust_test(
             name = name + "_" + test,
             crate_name = test,
             crate_root = source,
-            srcs = [source] + native.glob([path + "/tests/common/**/*.rs", path + "/tests/support/**/*.rs"], allow_empty = True),
+            srcs = depset([source] + local + shared).to_list(),
             edition = "2024",
             deps = [":" + name] + normal + test_deps,
             proc_macro_deps = macros + test_macros,
