@@ -272,6 +272,13 @@ def test_reconciliation_imports_only_complete_runs_and_skips_the_identical_rerun
         assert reconcile.reconcile(root, tmp_path / "run-1", discover=False, versions=[target["version"]]) == {"targets": 1, "pending": 1, "qualified": 0}
         assert retained_v1 == {path.name: path.read_bytes() for path in (store / "families/gemma4").glob("dynamo_v1-*.yaml")}
         after = unified_history.store_inventory(store)
+
+        def unexpected(*args, **kwargs):
+            raise AssertionError("a run with nothing pending must not rewrite the store")
+
+        # Nothing new to capture: no store write, no v1 retention, no bot-PR churn.
+        monkeypatch.setattr(reconcile, "publish_history_store", unexpected)
+        monkeypatch.setattr(reconcile.v1_capture_retention, "retain", unexpected)
         assert reconcile.reconcile(root, tmp_path / "run-2", discover=False) == {"targets": 1, "pending": 0, "qualified": 1}
         assert unified_history.store_inventory(store) == after
     assert len(calls) == 1
@@ -296,7 +303,7 @@ def test_capture_workflow_is_separate_from_release_and_reuses_signed_reviewed_pr
     fresh_index = next(index for index, step in enumerate(steps) if step.get("id") == "capture-pr-token")
     publication_index = steps.index(publication)
     assert capture_index < fresh_index < publication_index
-    assert "--workers 4" in next(step["run"] for step in steps if step["name"] == "Reconcile published releases")
+    assert "--workers" not in next(step["run"] for step in steps if step["name"] == "Reconcile published releases")
 
 
 @pytest.mark.parametrize("implementation", ["dynamo_v1", "dynamo_v1_jail", "dynamo_v2"])
