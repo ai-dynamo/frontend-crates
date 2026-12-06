@@ -13,6 +13,7 @@ def workspace_crate(
         test_compile_data = {},
         test_binaries = {},
         explicit_tests = {},
+        test_data = [],
         rustc_flags = [],
         unit_size = "medium"):
     """Build one Cargo package at `path` as `//:<path with _>` plus its binaries and tests.
@@ -20,6 +21,7 @@ def workspace_crate(
     Binaries and tests follow Cargo auto-discovery: `src/bin/*.rs`, `tests/*.rs`,
     and `tests/<dir>/main.rs`. `explicit_tests` maps each `[[test]]` name in the
     package's Cargo.toml to its path; a pytest keeps the two lists equal.
+    `test_data` lists files integration tests read while they run.
 
     All packages share the root BUILD file, so `path` replaces the Bazel package
     for source globs, Cargo dependency lookup, and CARGO_MANIFEST_DIR.
@@ -107,7 +109,7 @@ def workspace_crate(
             proc_macro_deps = macros + test_macros,
             aliases = test_aliases,
             compile_data = manifests + fixtures + support + test_compile_data.get(test, []),
-            data = fixtures + [":" + child for child in children],
+            data = fixtures + test_data + [":" + child for child in children],
             rustc_env = environment | {"CARGO_BIN_EXE_" + child: "$(rootpath :" + child + ")" for child in children},
             rustc_env_files = env_files,
         )
