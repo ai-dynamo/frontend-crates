@@ -55,8 +55,6 @@ from unified_history import load_store, _capture_release_sort_key
 from unified_taxonomy import numbered_id
 from explode_unified_fixtures import _split_only_cases
 from fixture_disposition import canonical_unified_case_key
-from impls import parser_families_path
-import yaml
 
 root = Path("conformance/fixtures-unified-v2")
 store = load_store(root)
@@ -72,41 +70,44 @@ for family in golden.scenario_families("v1_split_parallel_tool_calls"):
     ):
         expected[family].add(numbered_id("v1_split_parallel_tool_calls"))
 current_version = dynamo_v2_label(Path.cwd())
-registry = yaml.safe_load(parser_families_path().read_text())["unified"]
 for family, case_ids in expected.items():
     canonical = {
         canonical_unified_case_key(family, case["display_id"], case["scenario"])
         for case in store.families[family].cases.values()
         if case["lifecycle"] == "active"
     }
-    if case_ids != canonical:
-        raise SystemExit(f"inputs/golden {family} differs from generator; "
-                         f"missing={sorted(case_ids - canonical)} extra={sorted(canonical - case_ids)}")
-    history = store.histories.get((family, "dynamo_v2"))
-    if history is None:
-        if registry[family]["native"]:
-            raise SystemExit(f"missing native Dynamo v2 capture for {family}")
-        continue
-    current_captures = [
-        (capture_id, capture)
-        for capture_id, capture in history.captures.items()
-        if _capture_release_sort_key(capture["runtime_version"]) <= _capture_release_sort_key(current_version)
-    ]
-    if not current_captures:
-        raise SystemExit(f"missing generated Unified capture at or before {current_version}/{family}")
-    current_label, _capture = max(
-        current_captures,
-        key=lambda item: _capture_release_sort_key(item[1]["runtime_version"]),
-    )
-    captured = {
-        canonical_unified_case_key(family, history.family.cases[case_id]["display_id"],
-                                   history.family.cases[case_id]["scenario"])
-        for case_id in history.resolve(current_label)
-        if history.family.cases[case_id]["lifecycle"] == "active"
-    }
-    if case_ids != captured:
-        raise SystemExit(f"capture {current_label}/{family} differs from generator; "
-                         f"missing={sorted(case_ids - captured)} extra={sorted(captured - case_ids)}")
+    checks = [("inputs/golden", family, canonical)]
+    # Families without a native Dynamo v2 parser, such as the v1-only families #560
+    # restored, have no v2 capture to compare.
+    if family in golden.UNIFIED_FAMILIES:
+        history = store.histories.get((family, "dynamo_v2"))
+        if history is None:
+            raise SystemExit(f"missing Dynamo v2 capture history for native family {family}")
+        current_captures = [
+            (capture_id, capture)
+            for capture_id, capture in history.captures.items()
+            if _capture_release_sort_key(capture["runtime_version"]) <= _capture_release_sort_key(current_version)
+        ]
+        if not current_captures:
+            raise SystemExit(f"missing generated Unified capture at or before {current_version}/{family}")
+        current_label, _capture = max(
+            current_captures,
+            key=lambda item: _capture_release_sort_key(item[1]["runtime_version"]),
+        )
+        checks.append(("capture", f"{current_label}/{family}", {
+            canonical_unified_case_key(family, history.family.cases[case_id]["display_id"],
+                                       history.family.cases[case_id]["scenario"])
+            for case_id in history.resolve(current_label)
+            if history.family.cases[case_id]["lifecycle"] == "active"
+        }))
+    for kind, label, actual in checks:
+        missing = sorted(case_ids - actual)
+        extra = sorted(actual - case_ids)
+        if missing or extra:
+            raise SystemExit(
+                f"{kind} {label} differs from generator; "
+                f"missing={missing} extra={extra}"
+            )
 
 print("Unified source gate passed: generated YAML history and captures are current.")
 PY

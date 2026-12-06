@@ -85,15 +85,28 @@ def native_assembly_cfg(lib: str) -> list[str]:
     return [] if all(symbol in lib for symbol in required) else ["conformance_legacy_indexed_assembly"]
 
 
-def supports_request_initialization(source: Path) -> bool:
-    module = source / "src/unified/mod.rs"
-    if not module.is_file():
+def declares_request_init(source: Path) -> bool:
+    # Look in the original module first, then in the split modules used since 0.10.16.
+    trait = re.compile(r"(?m)^[ \t]*(?:pub\s+)?trait\s+UnifiedParser\b[^{]*\{")
+    tokens = re.compile(r'//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\])*"|[{}]|\bfn\s+initialize_request\s*\(', re.S)
+    for path in sorted((source / "src/unified").glob("*.rs"), key=lambda p: (p.name != "mod.rs", p.name)):
+        text = path.read_text()
+        declaration = trait.search(text)
+        if declaration is None:
+            continue
+        depth = 1
+        for token in tokens.finditer(text, declaration.end()):
+            item = token.group()
+            if item == "{":
+                depth += 1
+            elif item == "}":
+                depth -= 1
+                if depth == 0:
+                    break
+            elif depth == 1 and item.startswith("fn"):
+                return True
         return False
-    text = module.read_text()
-    if "mod parser;" in text.splitlines():
-        text = module.with_name("parser.rs").read_text()
-    trait = re.search(r"^pub trait UnifiedParser\b.*?^}", text, re.MULTILINE | re.DOTALL)
-    return trait is not None and "fn initialize_request(" in trait.group()
+    return False
 
 
 def prepare(target: dict, work: Path, target_dir: Path) -> dict:
@@ -111,7 +124,7 @@ def prepare(target: dict, work: Path, target_dir: Path) -> dict:
         flags.append("conformance_split_only")
     if "create_unified_parser_for_family" in lib and "UnifiedParserEvent" not in lib:
         flags.append("conformance_legacy_delta")
-    if not supports_request_initialization(source):
+    if not declares_request_init(source):
         flags.append("conformance_legacy_init")
     if not tool_traits.is_file() or "pub complete:" not in tool_traits.read_text():
         flags.append("conformance_legacy_terminal")

@@ -1420,6 +1420,14 @@ impl<'a> RequestEnvelope<'a> {
     /// used last (`None` on a fresh connection or after a reset). The request's
     /// own id wins, then the connection's, then [`DEFAULT_SESSION_ID`].
     ///
+    /// For routing affinity, use the explicit [`Self::session_id`] instead.
+    /// A fresh connection with no id resolves to the shared string `"default"`,
+    /// so hashing that fallback would send every such client to the same worker.
+    /// Treat absent and unrepresentable ids as having no explicit affinity key.
+    /// A session id can change on the next request on the same connection.
+    /// A relay that selects its worker when the WebSocket opens keeps that worker
+    /// for the connection. Request-level affinity requires a separate routing policy.
+    ///
     /// Returns `None` when the request carries an id that is
     /// [`SessionId::Unrepresentable`].
     pub fn resolve_session_id<'s>(&'s self, current: Option<&'s str>) -> Option<&'s str> {

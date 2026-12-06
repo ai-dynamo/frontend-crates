@@ -1038,6 +1038,26 @@ impl<'de> Deserialize<'de> for ChatCompletionRequestSystemMessage {
     }
 }
 
+/// MiniMax-M3 `root` message: the top-priority system prompt.
+///
+/// Same fields as [`ChatCompletionRequestSystemMessage`] minus Kimi `tools`, so
+/// every value serializes to a shape the message deserializer accepts.
+/// `content` is required: root has no tools-only form.
+#[derive(Debug, Serialize, Deserialize, Clone, Builder, PartialEq, Default)]
+#[builder(name = "ChatCompletionRequestRootMessageArgs")]
+#[builder(pattern = "mutable")]
+#[builder(setter(into, strip_option), default)]
+#[builder(derive(Debug))]
+#[builder(build_fn(error = "OpenAIError"))]
+#[cfg_attr(feature = "protocol-schema", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "protocol-schema", schema(as = dynamo_protocols::chat::ChatCompletionRequestRootMessage))]
+pub struct ChatCompletionRequestRootMessage {
+    #[cfg_attr(feature = "protocol-schema", schema(value_type = crate::schema::ChatCompletionRequestSystemMessageContent))]
+    pub content: ChatCompletionRequestSystemMessageContent,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+}
+
 /// Assistant message with reasoning content support.
 ///
 /// Extends upstream `ChatCompletionRequestAssistantMessage` with:
@@ -1098,6 +1118,9 @@ pub struct ChatCompletionRequestAssistantMessage {
 pub enum ChatCompletionRequestMessage {
     #[cfg_attr(feature = "protocol-schema", schema(value_type = crate::schema::ChatCompletionRequestDeveloperMessage))]
     Developer(ChatCompletionRequestDeveloperMessage),
+    /// MiniMax-M3's top-priority system prompt. Kept distinct from `System` so
+    /// chat templates see `role: "root"`; its payload has no Kimi `tools`.
+    Root(ChatCompletionRequestRootMessage),
     System(ChatCompletionRequestSystemMessage),
     User(ChatCompletionRequestUserMessage),
     Assistant(ChatCompletionRequestAssistantMessage),
@@ -1140,6 +1163,7 @@ impl<'de> Deserialize<'de> for ChatCompletionRequestMessage {
         #[serde(rename_all = "lowercase")]
         enum Wire {
             Developer(ForbidToolsAndPartial<ChatCompletionRequestDeveloperMessage>),
+            Root(ForbidToolsAndPartial<ChatCompletionRequestRootMessage>),
             System(ForbidPartial<ChatCompletionRequestSystemMessage>),
             User(ForbidToolsAndPartial<ChatCompletionRequestUserMessage>),
             Assistant(ForbidTools<ChatCompletionRequestAssistantMessage>),
@@ -1171,6 +1195,15 @@ impl<'de> Deserialize<'de> for ChatCompletionRequestMessage {
                 reject_forbidden::<D::Error>(tools, "tools", "system", "developer")?;
                 reject_forbidden::<D::Error>(partial, "partial", "assistant", "developer")?;
                 ChatCompletionRequestMessage::Developer(message)
+            }
+            Wire::Root(ForbidToolsAndPartial {
+                tools,
+                partial,
+                message,
+            }) => {
+                reject_forbidden::<D::Error>(tools, "tools", "system", "root")?;
+                reject_forbidden::<D::Error>(partial, "partial", "assistant", "root")?;
+                ChatCompletionRequestMessage::Root(message)
             }
             Wire::System(ForbidPartial { partial, message }) => {
                 reject_forbidden::<D::Error>(partial, "partial", "assistant", "system")?;
@@ -2729,6 +2762,54 @@ mod tests {
     }
 
     #[test]
+    fn root_message_round_trips_with_its_role() {
+        for wire in [
+            serde_json::json!({"role": "root", "content": "You are a helpful assistant."}),
+            serde_json::json!({
+                "role": "root",
+                "content": [{"type": "text", "text": "You are a helpful assistant."}],
+                "name": "policy",
+            }),
+        ] {
+            let parsed: ChatCompletionRequestMessage =
+                serde_json::from_value(wire.clone()).unwrap();
+            assert!(
+                matches!(parsed, ChatCompletionRequestMessage::Root(_)),
+                "{wire}"
+            );
+            assert_eq!(serde_json::to_value(&parsed).unwrap(), wire);
+        }
+
+        // Every Rust-built root message serializes to a shape that parses back.
+        let built: ChatCompletionRequestMessage = ChatCompletionRequestRootMessageArgs::default()
+            .content("policy")
+            .name("p")
+            .build()
+            .unwrap()
+            .into();
+        let wire = serde_json::to_value(&built).unwrap();
+        assert_eq!(
+            wire,
+            serde_json::json!({"role": "root", "content": "policy", "name": "p"})
+        );
+        assert_eq!(
+            serde_json::from_value::<ChatCompletionRequestMessage>(wire).unwrap(),
+            built
+        );
+    }
+
+    #[test]
+    fn message_rejects_unknown_role() {
+        let error = serde_json::from_value::<ChatCompletionRequestMessage>(
+            serde_json::json!({"role": "admin", "content": "hi"}),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("unknown variant `admin`"), "{error}");
+        assert!(error.contains("root"), "{error}");
+    }
+
+    #[test]
     fn message_rejects_tools_and_partial_on_wrong_roles() {
         let tools = serde_json::json!([{"name": "lookup"}]);
         for (label, message, needle) in [
@@ -2747,6 +2828,16 @@ mod tests {
                 "tools on developer",
                 serde_json::json!({"role": "developer", "content": "hi", "tools": tools}),
                 "`tools` is only accepted on system messages, not on role developer",
+            ),
+            (
+                "tools on root",
+                serde_json::json!({"role": "root", "content": "hi", "tools": tools}),
+                "`tools` is only accepted on system messages, not on role root",
+            ),
+            (
+                "partial on root",
+                serde_json::json!({"role": "root", "content": "hi", "partial": true}),
+                "`partial` is only accepted on assistant messages, not on role root",
             ),
             (
                 "partial on user",

@@ -17,16 +17,18 @@ from test_import_peer_unified import _receipted_jobs
 from test_unified_history import _change, _write_capture, _write_family
 
 
-def test_reconciliation_selects_only_newest_stable_v1_but_all_v2():
+def test_reconciliation_selects_only_newest_stable_v1_and_v2():
     targets = [{"implementation": implementation, "version": version, "source_kind": "crate", **extra}
                for implementation, version, extra in (
                    ("dynamo_v1", "10.0.0", {}), ("dynamo_v1", "11.0.9", {}),
                    ("dynamo_v1", "11.0.13", {}), ("dynamo_v1", "11.0.14", {"yanked": True}),
                    ("dynamo_v1", "12.0.0-rc.1", {}),
-                   ("dynamo_v2", "0.8.0", {}), ("dynamo_v2", "0.9.0", {}))]
+                   ("dynamo_v2", "0.8.0", {}), ("dynamo_v2", "0.9.0", {}),
+                   ("dynamo_v2", "0.9.1-rc.1", {}), ("dynamo_v2", "0.9.2", {"yanked": True}))]
     assert [(row["implementation"], row["version"]) for row in retention.selected_targets(targets)] == [
-        ("dynamo_v1", "11.0.13"), ("dynamo_v2", "0.8.0"), ("dynamo_v2", "0.9.0")]
+        ("dynamo_v1", "11.0.13"), ("dynamo_v2", "0.9.0")]
     assert retention.selected_targets(targets, ["11.0.13"]) == [targets[2]]
+    assert retention.selected_targets(targets, ["0.8.0"]) == [targets[5]]
     with pytest.raises(ValueError, match="superseded"):
         retention.selected_targets(targets, ["11.0.9"])
 

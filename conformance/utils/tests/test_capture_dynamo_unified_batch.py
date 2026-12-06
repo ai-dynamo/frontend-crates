@@ -250,3 +250,22 @@ def test_context_probe_propagates_build_failures_instead_of_claiming_legacy(tmp_
     monkeypatch.setattr(capture, "_cargo", compiler)
     with pytest.raises(RuntimeError, match="context capability probe"):
         capture.reasoning_context_flags("cargo", work_dir=tmp_path, env={}, jail_buffer=True)
+
+
+@pytest.mark.parametrize(("files", "expected"), [
+    ({"mod.rs": "pub trait UnifiedParser { fn initialize_request(&mut self); }"}, True),
+    ({"mod.rs": "pub mod parser;", "parser.rs": "pub trait UnifiedParser { fn initialize_request(&mut self); }"}, True),
+    ({"mod.rs": "pub trait UnifiedParser { fn parse(&mut self); }",
+      "gemma4.rs": "impl Other for X { fn initialize_request(&mut self) {} }"}, False),
+    ({"mod.rs": "pub trait UnifiedParser { fn parse(&mut self); }\nimpl Other { fn initialize_request(&mut self) {} }",
+      "parser.rs": "pub trait UnifiedParser { fn initialize_request(&mut self); }"}, False),
+    ({"mod.rs": "pub mod traits;", "traits.rs": 'pub trait UnifiedParser {\n'
+      '    fn helper(&self) { let _ = "}"; } // }\n    fn initialize_request(&mut self);\n}'}, True),
+    ({}, False),
+])
+def test_request_init_detection_follows_the_unified_parser_trait(tmp_path, files, expected):
+    unified = tmp_path / "src/unified"
+    unified.mkdir(parents=True)
+    for name, text in files.items():
+        (unified / name).write_text(text)
+    assert unified_capture.declares_request_init(tmp_path) is expected
