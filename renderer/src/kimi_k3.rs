@@ -15,8 +15,8 @@ use anyhow::{Context, Result, bail};
 use serde_json::{Map, Value};
 
 use crate::{
-    OAIChatLikeRequest, OAIPromptFormatter, PromptRenderError, RenderedPrompt, RenderedSegment,
-    thinking_bool_from_args,
+    GenerationState, OAIChatLikeRequest, OAIPromptFormatter, PromptRenderError, RenderedPrompt,
+    RenderedSegment, thinking_bool_from_args,
 };
 
 const OPEN_TOKEN: &str = "<|open|>";
@@ -71,11 +71,7 @@ impl KimiK3Formatter {
         }
     }
 
-    /// Render the conversation into segments, also returning how many trailing
-    /// segments form the assistant generation stub (`<|open|>think<|sep|>` or
-    /// `<|open|>response<|sep|>`). Moonshot's K3 API feeds that stub to the
-    /// model but excludes it from reported `usage.prompt_tokens`.
-    fn build_segments(&self, req: &dyn OAIChatLikeRequest) -> Result<ChatSegments> {
+    fn build_prompt(&self, req: &dyn OAIChatLikeRequest) -> Result<RenderedPrompt> {
         let messages = crate::messages_to_json(req).context("Failed to convert K3 messages")?;
         let Value::Array(messages) = messages else {
             anyhow::bail!("Kimi K3 messages must be an array");
@@ -110,12 +106,22 @@ impl KimiK3Formatter {
         // thinking. Make the public function-object form work without requiring
         // clients to know K3-specific chat-template arguments.
         let thinking = named_tool.is_none() && thinking_bool_from_args(args).unwrap_or(true);
-        let thinking_effort = resolve_thinking_effort(args);
+        let request_effort = req.reasoning_effort();
+        let thinking_effort = if thinking {
+            resolve_thinking_effort(
+                args,
+                request_effort.as_ref().and_then(|value| value.as_str()),
+            )?
+        } else {
+            None
+        };
         let model_name = match self.version {
             KimiVersion::K3 => "Kimi K3",
             KimiVersion::K31 => "Kimi K3.1",
         };
-        if thinking && !VALID_THINKING_EFFORTS.contains(&thinking_effort.as_str()) {
+        if let Some(thinking_effort) = thinking_effort
+            && !VALID_THINKING_EFFORTS.contains(&thinking_effort)
+        {
             return Err(PromptRenderError::invalid_request(format!(
                 "Unsupported {model_name} thinking_effort={thinking_effort:?}; supported values are {}",
                 VALID_THINKING_EFFORTS.join(", ")
@@ -132,7 +138,7 @@ impl KimiK3Formatter {
             response_format.as_ref(),
             req.should_add_generation_prompt(),
             thinking,
-            thinking_effort.as_str(),
+            thinking_effort,
         )
     }
 }
@@ -142,26 +148,51 @@ impl OAIPromptFormatter for KimiK3Formatter {
         true
     }
 
+    fn media_message_order(&self, req: &dyn OAIChatLikeRequest) -> Option<Vec<usize>> {
+        use dynamo_protocols::types::ChatCompletionRequestMessage as Message;
+        let order = if let Some(messages) = req.typed_messages() {
+            if !messages
+                .iter()
+                .any(|message| matches!(message, Message::Tool(_)))
+            {
+                return None;
+            }
+            tool_result_order(messages.iter().map(|message| {
+                match message {
+                    Message::Assistant(assistant) => OrderMessage::Assistant(
+                        assistant
+                            .tool_calls
+                            .iter()
+                            .flatten()
+                            .map(|call| (call.id.as_str(), Some(call.function.name.as_str())))
+                            .collect(),
+                    ),
+                    Message::Tool(tool) => OrderMessage::Tool(Some(tool.tool_call_id.as_str())),
+                    _ => OrderMessage::Other,
+                }
+            }))
+        } else {
+            let messages = json_value(req.messages()).ok()?;
+            let messages = messages.as_array()?;
+            if !messages.iter().any(|message| message["role"] == "tool") {
+                return None;
+            }
+            return Some(
+                raw_tool_result_order(messages)
+                    .into_iter()
+                    .map(|(index, _)| index)
+                    .collect(),
+            );
+        };
+        Some(order.into_iter().map(|(index, _)| index).collect())
+    }
+
     fn render(&self, req: &dyn OAIChatLikeRequest) -> Result<String> {
-        Ok(self.build_segments(req)?.into_prompt().into_text())
+        Ok(self.render_prompt(req)?.into_text())
     }
 
     fn render_prompt(&self, req: &dyn OAIChatLikeRequest) -> Result<RenderedPrompt> {
-        Ok(self.build_segments(req)?.into_prompt())
-    }
-}
-
-struct ChatSegments {
-    segments: Vec<RenderedSegment>,
-    /// Trailing segments that open the assistant channel for generation.
-    /// Zero when no generation prompt was added or a partial assistant
-    /// message is being continued.
-    pending_segments: usize,
-}
-
-impl ChatSegments {
-    fn into_prompt(self) -> RenderedPrompt {
-        RenderedPrompt::segmented_with_pending(self.segments, self.pending_segments)
+        self.build_prompt(req)
     }
 }
 
@@ -356,14 +387,16 @@ fn message_declares_tool(message: &Value, name: &str) -> bool {
         .is_some_and(|tools| contains_tool(tools, name))
 }
 
-fn resolve_thinking_effort(args: Option<&HashMap<String, Value>>) -> String {
-    args.and_then(|args| {
-        args.get("thinking_effort")
-            .or_else(|| args.get("reasoning_effort"))
-            .and_then(Value::as_str)
-    })
-    .unwrap_or("max")
-    .to_string()
+fn resolve_thinking_effort<'a>(
+    args: Option<&'a HashMap<String, Value>>,
+    request_effort: Option<&'a str>,
+) -> Result<Option<&'a str>> {
+    let default_effort = crate::emit_default_thinking_effort(args)?.then_some("max");
+    let effort = match args.and_then(|args| args.get("thinking_effort")) {
+        Some(native) => native.as_str().or(request_effort),
+        None => request_effort.or_else(|| args?.get("reasoning_effort")?.as_str()),
+    };
+    Ok(effort.or(default_effort))
 }
 
 fn push_segment(segments: &mut Vec<RenderedSegment>, text: impl Into<String>, allow_special: bool) {
@@ -772,80 +805,104 @@ fn render_assistant_segments(
     Ok(())
 }
 
-fn tool_call_index(tool_calls: Option<&Value>) -> HashMap<String, (usize, Option<String>)> {
-    let mut index = HashMap::new();
-    let Some(tool_calls) = tool_calls.and_then(Value::as_array) else {
-        return index;
-    };
-    for (position, tool_call) in tool_calls.iter().enumerate() {
-        let Some(id) = tool_call.get("id").and_then(Value::as_str) else {
-            continue;
-        };
-        let function = tool_call.get("function").unwrap_or(tool_call);
-        let name = function
-            .get("name")
-            .and_then(Value::as_str)
-            .map(str::to_string);
-        index.entry(id.to_string()).or_insert((position + 1, name));
+enum OrderMessage<'a> {
+    Assistant(Vec<(&'a str, Option<&'a str>)>),
+    Tool(Option<&'a str>),
+    Other,
+}
+
+// Rendering and media collection share K3's contiguous-run ordering. If any
+// result is unresolved, preserve the whole run and leave its tool names alone.
+fn tool_result_order<'a>(
+    messages: impl Iterator<Item = OrderMessage<'a>>,
+) -> Vec<(usize, Option<&'a str>)> {
+    let mut output = Vec::new();
+    let mut current_index = HashMap::new();
+    let mut messages = messages.enumerate().peekable();
+    while let Some((index, message)) = messages.next() {
+        match message {
+            OrderMessage::Assistant(calls) => {
+                current_index.clear();
+                for (position, (id, name)) in calls.into_iter().enumerate() {
+                    current_index.entry(id).or_insert((position, name));
+                }
+                output.push((index, None));
+            }
+            OrderMessage::Tool(id) => {
+                let mut run = vec![(index, id)];
+                while let Some((index, OrderMessage::Tool(id))) =
+                    messages.next_if(|(_, message)| matches!(message, OrderMessage::Tool(_)))
+                {
+                    run.push((index, id));
+                }
+                let matched: Option<Vec<_>> = run
+                    .iter()
+                    .map(|&(index, id)| {
+                        id.and_then(|id| current_index.get(id))
+                            .map(|&(position, name)| (position, index, name))
+                    })
+                    .collect();
+                if let Some(mut matched) = matched {
+                    matched.sort_by_key(|&(position, index, _)| (position, index));
+                    output.extend(matched.into_iter().map(|(_, index, name)| (index, name)));
+                } else {
+                    output.extend(run.into_iter().map(|(index, _)| (index, None)));
+                }
+            }
+            OrderMessage::Other => output.push((index, None)),
+        }
     }
-    index
+    output
+}
+
+fn raw_tool_result_order(messages: &[Value]) -> Vec<(usize, Option<&str>)> {
+    tool_result_order(messages.iter().map(|message| {
+        match message["role"].as_str() {
+            Some("assistant") => OrderMessage::Assistant(
+                message
+                    .get("tool_calls")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|call| {
+                        let id = call.get("id")?.as_str()?;
+                        let function = call.get("function").unwrap_or(call);
+                        Some((id, function.get("name").and_then(Value::as_str)))
+                    })
+                    .collect(),
+            ),
+            Some("tool") => OrderMessage::Tool(
+                message
+                    .get("tool_call_id")
+                    .or_else(|| message.get("id"))
+                    .and_then(Value::as_str),
+            ),
+            _ => OrderMessage::Other,
+        }
+    }))
 }
 
 fn normalize_tool_result_messages(messages: Vec<Value>) -> Result<Vec<Value>> {
-    let mut output = Vec::with_capacity(messages.len());
-    let mut current_index = HashMap::new();
-    let mut messages = messages.into_iter().peekable();
-
-    while let Some(message) = messages.peek() {
-        let role = message.get("role").and_then(Value::as_str);
-        if role == Some("assistant") {
-            current_index = tool_call_index(message.get("tool_calls"));
-            output.push(messages.next().expect("peeked message"));
-            continue;
-        }
-        if role != Some("tool") {
-            output.push(messages.next().expect("peeked message"));
-            continue;
-        }
-
-        let mut run: Vec<(Option<usize>, usize, Value, Option<String>)> = Vec::new();
-        let mut unresolved = false;
-        let mut offset = 0;
-        while messages
-            .peek()
-            .is_some_and(|message| message.get("role").and_then(Value::as_str) == Some("tool"))
-        {
-            let tool_message = messages.next().expect("peeked tool message");
-            let call_id = tool_message
-                .get("tool_call_id")
-                .or_else(|| tool_message.get("id"))
-                .and_then(Value::as_str);
-            let matched = call_id.and_then(|id| current_index.get(id));
-            if let Some((tool_position, name)) = matched {
-                run.push((Some(*tool_position), offset, tool_message, name.clone()));
-            } else {
-                unresolved = true;
-                run.push((None, offset, tool_message, None));
-            }
-            offset += 1;
-        }
-
-        if unresolved {
-            output.extend(run.into_iter().map(|(_, _, message, _)| message));
-            continue;
-        }
-        run.sort_by_key(|(tool_position, offset, _, _)| (*tool_position, *offset));
-        for (_, _, mut message, name) in run {
+    let order: Vec<_> = raw_tool_result_order(&messages)
+        .into_iter()
+        .map(|(index, name)| (index, name.map(str::to_string)))
+        .collect();
+    let mut messages: Vec<_> = messages.into_iter().map(Some).collect();
+    Ok(order
+        .into_iter()
+        .map(|(index, name)| {
+            let mut message = messages[index]
+                .take()
+                .expect("tool result order is a permutation");
             if let (Some(name), Some(message)) = (name, message.as_object_mut()) {
                 message.insert("tool".to_string(), Value::String(name.clone()));
                 if message.contains_key("name") {
                     message.insert("name".to_string(), Value::String(name));
                 }
             }
-            output.push(message);
-        }
-    }
-    Ok(output)
+            message
+        })
+        .collect())
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -857,8 +914,8 @@ fn build_chat_segments(
     response_format: Option<&Value>,
     add_generation_prompt: bool,
     thinking: bool,
-    thinking_effort: &str,
-) -> Result<ChatSegments> {
+    thinking_effort: Option<&str>,
+) -> Result<RenderedPrompt> {
     let mut segments = Vec::new();
     let mut pending_segments = 0usize;
     let mut previous_tool_calls: Option<&Value> = None;
@@ -905,7 +962,7 @@ fn build_chat_segments(
         render_tool_declare(&mut segments, tools, false)?;
     }
 
-    if thinking {
+    if let Some(thinking_effort) = thinking_effort {
         internal_system_message(
             &mut segments,
             "thinking-effort",
@@ -1065,8 +1122,9 @@ fn build_chat_segments(
     // A partial assistant turn *is* the generation prompt: it is left open so
     // the model continues from its prefix, so the generic prompt is skipped
     // regardless of `add_generation_prompt`.
-    if let Some(partial) = partial_tail {
+    let generation_state = if let Some(partial) = partial_tail {
         render_partial_assistant_segments(&mut segments, partial, thinking)?;
+        GenerationState::Response
     } else if add_generation_prompt {
         open_tag(
             &mut segments,
@@ -1083,12 +1141,19 @@ fn build_chat_segments(
             [],
         );
         pending_segments = segments.len() - before_channel_tag;
-    }
+        if thinking {
+            GenerationState::Reasoning
+        } else {
+            GenerationState::Response
+        }
+    } else {
+        GenerationState::Unknown
+    };
 
-    Ok(ChatSegments {
-        segments,
-        pending_segments,
-    })
+    Ok(
+        RenderedPrompt::segmented_with_pending(segments, pending_segments)
+            .with_generation_state(generation_state),
+    )
 }
 
 #[cfg(test)]
@@ -1177,6 +1242,7 @@ mod tests {
 
     #[test]
     fn renders_one_media_pad_per_image() {
+        assert!(fmt().media_message_order(&image_request()).is_none());
         let segments = image_segments(&fmt(), &image_request());
 
         let matches: Vec<_> = segments
@@ -1194,6 +1260,68 @@ mod tests {
                 .iter()
                 .any(|segment| segment.text.contains("kimi_image_placeholder")),
         );
+    }
+
+    #[test]
+    fn tool_media_order_matches_rendered_placeholders() {
+        let assistant = json!({"role":"assistant", "tool_calls":[
+            {"id":"a","type":"function","function":{"name":"first","arguments":"{}"}},
+            {"id":"b","type":"function","function":{"name":"second","arguments":"{}"}}
+        ]});
+        let tool = |id: &str, labels: &[&str]| {
+            json!({
+                "role":"tool", "tool_call_id":id,
+                "content":labels.iter().flat_map(|label| [
+                    json!({"type":"text","text":label}),
+                    json!({"type":"image_url","image_url":{"url":format!("https://example.com/{label}")},"uuid":label})
+                ]).collect::<Vec<_>>()
+            })
+        };
+        let a = tool("a", &["MEDIA_A1", "MEDIA_A2"]);
+        let b = tool("b", &["MEDIA_B"]);
+        let user = json!({"role":"user","content":[
+            {"type":"text","text":"MEDIA_USER"},
+            {"type":"image_url","image_url":{"url":"https://example.com/user"},"uuid":"MEDIA_USER"}
+        ]});
+        for (messages, expected) in [
+            (json!([assistant, b, a]), vec![0, 2, 1]),
+            (json!([assistant, b, user, a]), vec![0, 1, 2, 3]),
+            (
+                json!([assistant, b, tool("unknown", &["MEDIA_UNKNOWN"])]),
+                vec![0, 1, 2],
+            ),
+        ] {
+            let typed: dynamo_protocols::types::CreateChatCompletionRequest =
+                serde_json::from_value(json!({"model":"kimi-k3","messages":messages})).unwrap();
+            let raw = Request::new(messages.clone());
+            for request in [&typed as &dyn OAIChatLikeRequest, &raw] {
+                let order = fmt()
+                    .media_message_order(request)
+                    .unwrap_or_else(|| (0..messages.as_array().unwrap().len()).collect());
+                assert_eq!(order, expected);
+                // Text labels beside real images make placeholder order observable.
+                let labels: Vec<_> = order
+                    .iter()
+                    .flat_map(|&index| {
+                        messages[index]["content"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .filter_map(|part| part["text"].as_str())
+                    })
+                    .collect();
+                let prompt = fmt().render(request).unwrap();
+                let positions: Vec<_> = labels
+                    .iter()
+                    .map(|label| prompt.find(label).unwrap())
+                    .collect();
+                assert!(
+                    positions.windows(2).all(|pair| pair[0] < pair[1]),
+                    "{prompt}"
+                );
+                assert_eq!(prompt.matches(MEDIA_PAD).count(), labels.len());
+            }
+        }
     }
 
     #[test]
@@ -1380,6 +1508,65 @@ mod tests {
                     if message == "Kimi K3 messages must contain a string role"
             ));
         }
+    }
+
+    #[test]
+    fn default_thinking_effort_only_controls_the_fallback_message() {
+        use GenerationState::{Reasoning, Response};
+
+        let emit_default = "emit_default_thinking_effort";
+        for formatter in [fmt(), KimiK3Formatter::new_k31(true)] {
+            for (args, effort, state) in [
+                (json!({}), Some("max"), Reasoning),
+                (json!({(emit_default): true}), Some("max"), Reasoning),
+                (json!({(emit_default): false}), None, Reasoning),
+                (
+                    json!({(emit_default): false, "reasoning_effort": "max"}),
+                    Some("max"),
+                    Reasoning,
+                ),
+                (
+                    json!({(emit_default): false, "reasoning_effort": "high"}),
+                    Some("high"),
+                    Reasoning,
+                ),
+                (
+                    json!({(emit_default): false, "thinking_effort": "low"}),
+                    Some("low"),
+                    Reasoning,
+                ),
+                (
+                    json!({"thinking": false, "reasoning_effort": "high"}),
+                    None,
+                    Response,
+                ),
+            ] {
+                let mut request = Request::new(json!([{"role": "user", "content": "Hello"}]));
+                request.args = serde_json::from_value(args).unwrap();
+                let prompt = formatter.render_prompt(&request).unwrap();
+                let text = prompt.as_str();
+                assert_eq!(prompt.generation_state(), state, "{:?}", request.args);
+                assert_eq!(text.contains("type=\"thinking-effort\""), effort.is_some());
+                if let Some(effort) = effort {
+                    assert!(text.contains(&format!("thinking_effort={effort}`")));
+                } else if state == Reasoning {
+                    assert!(text.ends_with("<|open|>think<|sep|>"));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn rejects_non_boolean_emit_default_thinking_effort() {
+        let mut request = Request::new(json!([{"role": "user", "content": "Hello"}]));
+        request
+            .args
+            .insert("emit_default_thinking_effort".into(), json!("false"));
+        let error = fmt().render(&request).unwrap_err();
+        assert_eq!(
+            invalid_request_message(&error),
+            "emit_default_thinking_effort must be a boolean"
+        );
     }
 
     #[test]

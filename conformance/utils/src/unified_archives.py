@@ -80,7 +80,7 @@ def paths(root: Path) -> list[Path]:
     result = sorted(directory.iterdir())
     for path in result:
         if (path.is_symlink() or not path.is_file()
-                or re.fullmatch(r"(?:dynamo|vllm|sglang)-[0-9][a-zA-Z0-9.-]*\.tar\.gz", path.name) is None
+                or re.fullmatch(r"(?:dynamo(?:_sglang)?|vllm|sglang)-[0-9][a-zA-Z0-9.-]*\.tar\.gz", path.name) is None
                 or path.stat().st_size > MAX_COMPRESSED):
             raise ValueError(f"invalid Unified version archive: {path}")
     return result
@@ -306,6 +306,34 @@ def capture_archive_bytes(documents: dict[str, bytes]) -> bytes:
                 member.size = len(data)
                 archive.addfile(member, io.BytesIO(data))
     return output.getvalue()
+
+
+def stage_changes(root: Path, staged: Path, changes: dict[str, bytes | None]) -> None:
+    shutil.copytree(root, staged, copy_function=os.link)
+    inventory_rows = {row["path"]: row for row in inventory(root)}
+    archived = defaultdict(dict)
+    for name, data in changes.items():
+        capture_sources.relative(name)
+        row = inventory_rows.get(name)
+        if row is not None and "archive" in row:
+            archived[row["archive"]["path"]][name] = data
+            continue
+        target = staged / name
+        target.unlink(missing_ok=True)
+        if data is not None:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(data)
+    for name, updates in archived.items():
+        documents = dict(members(root / name))
+        for member, data in updates.items():
+            if data is None:
+                documents.pop(member)
+            else:
+                documents[member] = data
+        target = staged / name
+        target.unlink()
+        if documents:
+            target.write_bytes(capture_archive_bytes(documents))
 
 
 def engine(implementation: str) -> str:

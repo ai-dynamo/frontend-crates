@@ -37,6 +37,60 @@ fn build_block_pattern(start: &str, end: &str, strict: bool) -> String {
     }
 }
 
+/// Locate a MiniMax delimiter outside parameter payloads. Parameter values are
+/// literal text up to `</parameter>`, including XML-looking invoke/wrapper tags.
+pub(crate) fn minimax_delimiter(text: &str, delimiter: &str) -> Option<usize> {
+    let mut cursor = 0;
+    loop {
+        let rest = &text[cursor..];
+        let end = rest.find(delimiter)?;
+        let Some(parameter) = rest.find("<parameter name=") else {
+            return Some(cursor + end);
+        };
+        if end < parameter {
+            return Some(cursor + end);
+        }
+        let value = parameter + rest[parameter..].find('>')? + 1;
+        cursor += value + rest[value..].find("</parameter>")? + "</parameter>".len();
+    }
+}
+
+/// Wrapper classification starts outside an invoke; prose parameters cannot own a wrapper.
+pub(crate) fn minimax_wrapper_start(text: &str) -> Option<usize> {
+    let mut cursor = 0;
+    let mut in_invoke = false;
+    while cursor < text.len() {
+        let tail = &text[cursor..];
+        if tail.starts_with("<minimax:tool_call>") {
+            return Some(cursor);
+        }
+        if in_invoke && tail.starts_with("<parameter name=") {
+            let value = tail.find('>')? + 1;
+            cursor += value + tail[value..].find("</parameter>")? + "</parameter>".len();
+            continue;
+        }
+        if tail.starts_with("<invoke name=") {
+            in_invoke = true;
+        }
+        if tail.starts_with("</invoke>") {
+            in_invoke = false;
+        }
+        cursor += tail.chars().next()?.len_utf8();
+    }
+    None
+}
+
+fn xml_delimiter(text: &str, delimiter: &str, config: &XmlParserConfig) -> Option<usize> {
+    if config.tool_call_start_token == "<minimax:tool_call>" {
+        if delimiter == config.tool_call_start_token {
+            return minimax_wrapper_start(text);
+        }
+        minimax_delimiter(text, delimiter)
+    } else {
+        text.find(delimiter)
+    }
+}
+
 /// Strip surrounding quotes from a string if present
 fn strip_quotes(s: &str) -> &str {
     let trimmed = s.trim();
@@ -129,7 +183,7 @@ fn extract_tool_calls(
 
     while cursor < text.len() {
         // Find next tool call start.
-        if let Some(start_pos) = text[cursor..].find(start_token.as_str()) {
+        if let Some(start_pos) = xml_delimiter(&text[cursor..], start_token, config) {
             let abs_start = cursor + start_pos;
             let gap = &text[cursor..abs_start];
             if let Some((prefix, mut recovered_calls)) =
@@ -148,7 +202,7 @@ fn extract_tool_calls(
             // itself is skipped when the cursor advances past `abs_end`.
 
             // Find the corresponding end token.
-            if let Some(end_pos) = text[abs_start..].find(end_token.as_str()) {
+            if let Some(end_pos) = xml_delimiter(&text[abs_start..], end_token, config) {
                 let abs_end = abs_start + end_pos + end_token.len();
                 let block = &text[abs_start..abs_end];
 
@@ -310,11 +364,37 @@ fn parse_tool_call_block(
 
     let mut results = Vec::new();
 
-    // Find all function blocks.
-    for func_cap in function_regex.captures_iter(block) {
-        let function_name_raw = func_cap.get(1).map(|m| m.as_str().trim()).unwrap_or("");
+    // MiniMax parameter payloads may contain function delimiters as literal
+    // text. Other XML dialects retain their existing recovery grammar.
+    let minimax = config.tool_call_start_token == "<minimax:tool_call>";
+    let mut functions = Vec::new();
+    if minimax {
+        let mut cursor = 0;
+        while let Some(start) = block[cursor..].find(config.function_start_token.as_str()) {
+            let header = cursor + start + config.function_start_token.len();
+            let Some(header_end) = block[header..].find('>') else {
+                break;
+            };
+            let body = header + header_end + 1;
+            let Some(end) = minimax_delimiter(&block[body..], &config.function_end_token) else {
+                break;
+            };
+            functions.push((&block[header..body - 1], &block[body..body + end], true));
+            cursor = body + end + config.function_end_token.len();
+        }
+    } else {
+        for capture in function_regex.captures_iter(block) {
+            functions.push((
+                capture.get(1).map(|m| m.as_str()).unwrap_or(""),
+                capture.get(2).map(|m| m.as_str()).unwrap_or(""),
+                capture
+                    .get(0)
+                    .is_some_and(|m| m.as_str().contains(config.function_end_token.as_str())),
+            ));
+        }
+    }
+    for (function_name_raw, function_body, function_terminated) in functions {
         let function_name = strip_quotes(function_name_raw);
-        let function_body = func_cap.get(2).map(|m| m.as_str()).unwrap_or("");
 
         if function_name.is_empty() {
             continue;
@@ -330,9 +410,6 @@ fn parse_tool_call_block(
         // argument. A value bounded by *any* close marker — `</parameter>`,
         // `</function>` (function terminated), or `</tool_call>` — is complete and
         // still recovered.
-        let function_terminated = func_cap
-            .get(0)
-            .is_some_and(|m| m.as_str().contains(config.function_end_token.as_str()));
         if !function_terminated
             && let Some(open_idx) = function_body.rfind(config.parameter_start_token.as_str())
         {
@@ -358,6 +435,15 @@ fn parse_tool_call_block(
             if !param_name.is_empty() {
                 let parsed_value =
                     convert_param_value(param_value, param_name, &param_config, function_name);
+                // Keep the existing schema/null coercion, but string results
+                // are not XML-decoded. Trimming matches MiniMax's documented
+                // reference parser (`docs/tool_calling_guide.md`).
+                let parsed_value =
+                    if minimax && matches!(parsed_value, ParsedValue::Json(Value::String(_))) {
+                        Value::String(param_value.trim().to_string()).into()
+                    } else {
+                        parsed_value
+                    };
                 parameters.insert(param_name.to_string(), parsed_value);
             }
         }
@@ -481,7 +567,7 @@ impl SchemaCoercion {
             .and_then(Value::as_str)
             .map(str::to_lowercase);
         let (allowed_types, has_type_constraints) =
-            collect_allowed_types(root, schema, LiteralTypes::All, remaining);
+            collect_allowed_types(root, schema, LiteralTypes::DeclaredFirst, remaining);
         Self {
             direct_type,
             allowed_types,
@@ -1046,39 +1132,6 @@ fn normalize_python_literal(s: &str) -> String {
     out
 }
 
-/// Safely parse a value - tries JSON, then falls back to string.
-/// Mimics SGLang's `_safe_val` function in spirit.
-/// NOTE: This function is deprecated and kept for reference. Use convert_param_value instead.
-#[allow(dead_code)]
-fn safe_parse_value(raw: &str) -> serde_json::Value {
-    // HTML unescape
-    let unescaped = html_unescape(raw.trim());
-
-    if let Ok(value) = serde_json::from_str::<serde_json::Value>(&unescaped) {
-        return value;
-    }
-
-    if let Ok(num) = unescaped.parse::<i64>() {
-        return serde_json::Value::Number(num.into());
-    }
-
-    if let Ok(num) = unescaped.parse::<f64>()
-        && let Some(num_val) = serde_json::Number::from_f64(num)
-    {
-        return serde_json::Value::Number(num_val);
-    }
-
-    match unescaped.to_lowercase().as_str() {
-        "true" => return serde_json::Value::Bool(true),
-        "false" => return serde_json::Value::Bool(false),
-        "null" | "none" => return serde_json::Value::Null,
-        _ => {}
-    }
-
-    // Default to string, stripping newlines from start and end.
-    serde_json::Value::String(unescaped.trim_matches('\n').to_string())
-}
-
 /// Simple HTML unescape for common entities.
 fn html_unescape(s: &str) -> String {
     s.replace("&lt;", "<")
@@ -1354,6 +1407,44 @@ mod schema_composition_tests {
             parameters: Some(parameters),
         };
         get_arguments_config("f", Some(&[tool]))
+    }
+
+    #[test]
+    fn declared_types_override_only_contradicting_enum_types() {
+        for schema in [
+            json!({"type":"integer","enum":["auto"]}),
+            json!({"$ref":"#/$defs/count"}),
+            json!({"allOf":[{"$ref":"#/$defs/count"}]}),
+            json!({"anyOf":[{"$ref":"#/$defs/count"},{"type":"null"}]}),
+        ] {
+            let config = document_config(
+                json!({"type":"object", "$defs":{"count":{"type":"integer","enum":["auto"]}}, "properties":{"x":schema}}),
+            );
+            assert_eq!(
+                serde_json::to_string(&convert_param_value("5", "x", &config, "f")).unwrap(),
+                "5"
+            );
+        }
+        for (schema, raw, expected) in [
+            (
+                json!({"type":"array","enum":["temperature"],"items":{"type":"string"}}),
+                "[\"temperature\",\"humidity\"]",
+                "[\"temperature\",\"humidity\"]",
+            ),
+            (json!({"type":"string","enum":["5"]}), "5", "\"5\""),
+            (
+                json!({"type":["string","null"],"enum":["5",null]}),
+                "5",
+                "\"5\"",
+            ),
+            (json!({"type":"integer","enum":[5]}), "5", "5"),
+        ] {
+            assert_eq!(
+                serde_json::to_string(&convert_param_value(raw, "x", &one_param("x", schema), "f"))
+                    .unwrap(),
+                expected
+            );
+        }
     }
 
     fn ser(pv: &ParsedValue) -> String {

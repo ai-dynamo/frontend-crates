@@ -4,7 +4,7 @@
 //! Decode as `PIL.Image.open` leaves an image, for pipelines that resize in
 //! the native mode and convert afterwards.
 
-use super::{DecodeLimits, GifImage, decode_8bit, decode_jpeg, dimensions, format, invalid};
+use super::{DecodeLimits, GifImage, decode_8bit, decode_jpeg, dimensions, format, invalid, webp};
 use crate::{MmError, Result};
 use image::ImageFormat;
 use std::io::Cursor;
@@ -18,7 +18,7 @@ pub(crate) struct NativeImage {
     pub(crate) height: usize,
     pub(crate) width: usize,
     /// PIL resizes this source as RGB(A) or L(A), which `pixels` reproduce.
-    /// False for palette, 1-bit, L with tRNS and CMYK sources.
+    /// False for palette, 1-bit, L with tRNS, 16-bit gray and CMYK sources.
     pub(crate) exact_resize: bool,
 }
 
@@ -48,20 +48,6 @@ pub(crate) fn decode_native(data: &[u8], limits: &DecodeLimits) -> Result<Native
         ImageFormat::Bmp if !bmp_truecolor(data) => {
             return Err(MmError::unsupported(
                 "bmp: only uncompressed 24-bit and 32-bit files are mirrored",
-            ));
-        }
-        // `image-webp` blends a lossless frame that asks for it; libwebp does
-        // not blend a first frame.
-        ImageFormat::WebP if webp_animated(data) => {
-            return Err(MmError::unsupported(
-                "webp: an animated image is not mirrored",
-            ));
-        }
-        // libwebp adds the loop-filter deltas to a segment's filter level
-        // before it clamps; `image-webp` clamps first, as RFC 6386 does.
-        ImageFormat::WebP if webp_filter_level_unclamped(data) => {
-            return Err(MmError::unsupported(
-                "webp: a segment filter level outside 0..=63 with loop-filter deltas is not mirrored",
             ));
         }
         ImageFormat::Bmp | ImageFormat::WebP => None,
@@ -107,7 +93,14 @@ pub(crate) fn decode_native(data: &[u8], limits: &DecodeLimits) -> Result<Native
             }
         }
         fmt => {
-            let image = decode_8bit(image::ImageReader::with_format(Cursor::new(data), fmt))?;
+            let image = if fmt == ImageFormat::WebP {
+                webp::decode(data, height, width, true)?
+            } else {
+                decode_8bit(
+                    data,
+                    image::ImageReader::with_format(Cursor::new(data), fmt),
+                )?
+            };
             let (alpha, exact_resize) = png.unwrap_or_else(|| (image.color().has_alpha(), true));
             let pixels = if alpha {
                 image.into_rgba8().into_raw()
@@ -156,7 +149,7 @@ fn png_mode(data: &[u8]) -> Result<(bool, bool)> {
         // and 4 bits, and reads a 1-bit sample above 1 as white.
         (ColorType::Grayscale, depth)
             if info.trns.as_deref().is_some_and(|sample| match depth {
-                BitDepth::Eight => false,
+                BitDepth::Eight | BitDepth::Sixteen => false,
                 BitDepth::One => sample != [0] && sample != [1],
                 _ => true,
             }) =>
@@ -166,7 +159,8 @@ fn png_mode(data: &[u8]) -> Result<(bool, bool)> {
             ));
         }
         (ColorType::Grayscale, BitDepth::Eight) => (trns, !trns),
-        (ColorType::Grayscale, BitDepth::One) => (trns, false),
+        // Pillow resizes these in mode `1` or `I;16`, before it converts them.
+        (ColorType::Grayscale, BitDepth::One | BitDepth::Sixteen) => (trns, false),
         (ColorType::Grayscale, _) => (false, true),
     })
 }
@@ -225,127 +219,6 @@ fn gif_control_extensions(data: &[u8]) -> usize {
         }
     }
     controls
-}
-
-/// The VP8X flags byte after `RIFF....WEBPVP8X....`: animation is 0x02.
-fn webp_animated(data: &[u8]) -> bool {
-    data.get(12..16) == Some(b"VP8X") && data.get(20).is_some_and(|flags| flags & 0x02 != 0)
-}
-
-/// A lossy key frame where some segment's filter level is outside 0..=63 and
-/// a loop-filter delta then moves it (RFC 6386 9.3 and 9.6).
-fn webp_filter_level_unclamped(data: &[u8]) -> bool {
-    // The `VP8 ` chunk follows the RIFF header, or other chunks of a VP8X file.
-    let mut rest = data.get(12..).unwrap_or_default();
-    let frame = loop {
-        let Some((head, body)) = rest.split_at_checked(8) else {
-            return false;
-        };
-        if &head[..4] == b"VP8 " {
-            break body;
-        }
-        let size = u32::from_le_bytes([head[4], head[5], head[6], head[7]]) as usize;
-        rest = body
-            .get(size.saturating_add(size & 1)..)
-            .unwrap_or_default();
-    };
-    // The first partition follows the frame tag, the start code and the size.
-    let mut bits = Vp8Bits::new(frame.get(10..).unwrap_or_default());
-    bits.literal(2);
-    let (mut segment, mut absolute) = ([0; 4], false);
-    let segments = bits.flag();
-    if segments {
-        let update_map = bits.flag();
-        if bits.flag() {
-            absolute = bits.flag();
-            for _ in 0..4 {
-                bits.signed(7);
-            }
-            segment = std::array::from_fn(|_| bits.signed(6));
-        }
-        for _ in 0..3 * u32::from(update_map) {
-            if bits.flag() {
-                bits.literal(8);
-            }
-        }
-    }
-    bits.flag();
-    let level = bits.literal(6);
-    bits.literal(3);
-    if !(segments && level != 0 && bits.flag() && bits.flag()) {
-        return false;
-    }
-    // A key frame uses the first reference delta and the first mode delta.
-    let reference = bits.signed(6);
-    for _ in 0..3 {
-        bits.signed(6);
-    }
-    let mode = bits.signed(6);
-    segment.iter().any(|&segment| {
-        let base = if absolute { segment } else { level + segment };
-        [reference, reference + mode]
-            .iter()
-            .any(|delta| (base + delta).clamp(0, 63) != (base.clamp(0, 63) + delta).clamp(0, 63))
-    })
-}
-
-/// The VP8 boolean decoder (RFC 6386 7.3), for bits of probability 128.
-struct Vp8Bits<'a> {
-    bytes: std::slice::Iter<'a, u8>,
-    value: u32,
-    range: u32,
-    shifts: u32,
-}
-
-impl<'a> Vp8Bits<'a> {
-    fn new(data: &'a [u8]) -> Self {
-        let mut bits = Self {
-            bytes: data.iter(),
-            value: 0,
-            range: 255,
-            shifts: 0,
-        };
-        bits.value = bits.byte() << 8 | bits.byte();
-        bits
-    }
-
-    fn byte(&mut self) -> u32 {
-        self.bytes.next().map_or(0, |&byte| u32::from(byte))
-    }
-
-    fn flag(&mut self) -> bool {
-        let split = 1 + (((self.range - 1) * 128) >> 8);
-        let set = self.value >= split << 8;
-        if set {
-            self.range -= split;
-            self.value -= split << 8;
-        } else {
-            self.range = split;
-        }
-        while self.range < 128 {
-            self.value <<= 1;
-            self.range <<= 1;
-            self.shifts += 1;
-            if self.shifts == 8 {
-                self.shifts = 0;
-                self.value |= self.byte();
-            }
-        }
-        set
-    }
-
-    fn literal(&mut self, bits: u32) -> i32 {
-        (0..bits).fold(0, |value, _| value << 1 | i32::from(self.flag()))
-    }
-
-    /// A flag, then a magnitude and a sign. An absent value is 0.
-    fn signed(&mut self, bits: u32) -> i32 {
-        if !self.flag() {
-            return 0;
-        }
-        let magnitude = self.literal(bits);
-        if self.flag() { -magnitude } else { magnitude }
-    }
 }
 
 #[cfg(test)]

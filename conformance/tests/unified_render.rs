@@ -335,7 +335,8 @@ fn tool_events_with_chunks<'a>(
 #[test]
 fn dotted_harmony_split_matches_golden_at_every_boundary() {
     use dynamo_parsers_v2::ToolParserInput::{Text, Tokens};
-    let path = common::ensure_unified_golden().join(common::unified_family("gpt_oss").golden_spec);
+    let path =
+        common::ensure_unified_golden_once().join(common::unified_family("gpt_oss").golden_spec);
     let file: GoldenFile = serde_yaml::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
     let mut checked = 0;
     for (id, case) in file.cases {
@@ -394,10 +395,11 @@ fn capture_native_case(
     let mut parser = create_unified_parser_for_family(family, tool_schemas)
         .unwrap_or_else(|e| panic!("create native parser {family}: {e}"));
     init.apply(&mut parser, family);
-    capture::capture_step(
-        init.validate_capture(family, tool_schemas, chunks),
-        "structural tag",
-    )?;
+    // A failed verifier cannot establish an observation of the parser.
+    init.validate_capture(family, tool_schemas, chunks)
+        .map_err(|error| {
+            capture::CaptureFailure::Unavailable(format!("structural tag: {error:#}"))
+        })?;
     let rows = capture::native_capture(&mut parser, chunks)?;
     capture::check_tool_call_ids(parser.as_ref(), &rows)?;
     let deltas: Vec<_> = rows.iter().flatten().cloned().collect();
@@ -420,83 +422,106 @@ fn capture_native_case(
 }
 
 #[test]
-fn numeric_raw_arguments_match_authored_tokens_for_every_family() {
-    let dir = common::ensure_unified_golden();
+fn structural_tag_failure_cannot_be_recorded_as_parser_output() {
+    let init = Init {
+        structural_tag: Some(common::StructuralTagRequest {
+            schema: serde_json::json!({"type":"object"}),
+            rejected: Vec::new(),
+        }),
+        ..Init::default()
+    };
+    let result = capture_native_case("gpt_oss", &["{}".into()], &init, &[]);
+    assert!(matches!(
+        result,
+        Err(capture::CaptureFailure::Unavailable(ref reason))
+            if reason.contains("structural-tag request needs rejection probes")
+    ));
+}
+
+fn numeric_raw_arguments_match_authored_tokens_for_family(family: &str) {
+    let dir = common::ensure_unified_golden_once();
+    let families = common::unified_families();
+    let spec = families
+        .get(family)
+        .unwrap_or_else(|| panic!("unknown family {family}"));
+    assert!(spec.native, "{family} does not have a native parser");
+    let path = dir.join(&spec.golden_spec);
+    let file: GoldenFile = serde_yaml::from_str(&std::fs::read_to_string(&path).unwrap())
+        .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+    assert_eq!(file.family, family, "{}", path.display());
     let mut checked = 0usize;
-    for entry in std::fs::read_dir(&dir).unwrap() {
-        let path = entry.unwrap().path();
-        if path.extension().and_then(|extension| extension.to_str()) != Some("yaml") {
+    for (id, case) in file.cases {
+        if !id
+            .strip_prefix("UNIFIED.")
+            .is_some_and(|scenario| scenario.starts_with("arg_numeric_"))
+        {
             continue;
         }
-        let file: GoldenFile = serde_yaml::from_str(&std::fs::read_to_string(&path).unwrap())
-            .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
-        for (id, case) in file.cases {
-            if !id
-                .strip_prefix("UNIFIED.")
-                .is_some_and(|scenario| scenario.starts_with("arg_numeric_"))
-            {
-                continue;
-            }
-            let schemas = common::unified_tools_for_schemas(case.tools.as_ref());
-            let chunks = capture::input_chunks(&case.input, case.input_chunks.as_deref());
-            let (assembled, _rows, raw) =
-                capture_native_case(&file.family, &chunks, &case.init, &schemas)
-                    .unwrap_or_else(|error| panic!("{id}: {error:?}"));
-            let expected = if file.family == "beam"
-                && case.tools.as_ref().is_some_and(|tools| {
-                    tools
-                        .as_array()
-                        .and_then(|tools| tools.first())
-                        .and_then(|tool| tool.pointer("/parameters/properties/value/type"))
-                        .and_then(Value::as_array)
-                        .is_some_and(|types| {
-                            types.iter().any(|kind| kind.as_str() == Some("string"))
-                        })
-                }) {
-                // Beam chooses the schema-permitted string branch for this union; compare its
-                // exact spelling instead of the historical v1 numeric projection.
-                let raw = case
-                    .input
-                    .split_once(r#"<rfl:parameter name="value">"#)
-                    .and_then(|(_, value)| value.split_once("</rfl:parameter>"))
-                    .map(|(value, _)| value.trim())
-                    .unwrap_or_else(|| panic!("{id}: cannot recover authored numeric token"));
-                format!(r#"{{"value":{}}}"#, serde_json::to_string(raw).unwrap())
-            } else {
-                case.golden
-                    .iter()
-                    .find_map(|event| match event {
-                        Ev::ToolCall { arguments, .. } => Some(arguments.0.clone()),
-                        _ => None,
-                    })
-                    .unwrap_or_else(|| panic!("{id}: numeric case has no golden tool call"))
-            };
-            let actual = raw
-                .get(&0)
-                .unwrap_or_else(|| panic!("{id}: no raw tool arguments"));
-            assert_eq!(
-                common::canonical_argument_json(actual),
-                common::canonical_argument_json(&expected),
-                "{id}"
-            );
-            let rendered = assembled
+        let schemas = common::unified_tools_for_schemas(case.tools.as_ref());
+        let chunks = capture::input_chunks(&case.input, case.input_chunks.as_deref());
+        let (assembled, _rows, raw) =
+            capture_native_case(&file.family, &chunks, &case.init, &schemas)
+                .unwrap_or_else(|error| panic!("{id}: {error:?}"));
+        let expected = if file.family == "beam"
+            && case.tools.as_ref().is_some_and(|tools| {
+                tools
+                    .as_array()
+                    .and_then(|tools| tools.first())
+                    .and_then(|tool| tool.pointer("/parameters/properties/value/type"))
+                    .and_then(Value::as_array)
+                    .is_some_and(|types| types.iter().any(|kind| kind.as_str() == Some("string")))
+            }) {
+            // Beam chooses the schema-permitted string branch for this union; compare its
+            // exact spelling instead of the historical v1 numeric projection.
+            let raw = case
+                .input
+                .split_once(r#"<rfl:parameter name="value">"#)
+                .and_then(|(_, value)| value.split_once("</rfl:parameter>"))
+                .map(|(value, _)| value.trim())
+                .unwrap_or_else(|| panic!("{id}: cannot recover authored numeric token"));
+            format!(r#"{{"value":{}}}"#, serde_json::to_string(raw).unwrap())
+        } else {
+            case.golden
                 .iter()
-                .filter_map(|event| match event {
-                    Ev::ToolCall { arguments, .. } => Some(arguments),
+                .find_map(|event| match event {
+                    Ev::ToolCall { arguments, .. } => Some(arguments.0.clone()),
                     _ => None,
                 })
-                .collect::<Vec<_>>();
-            assert_eq!(rendered.len(), 1, "{id}: rendered call inventory");
-            assert_eq!(
-                rendered[0],
-                &raw_arguments(&expected),
-                "{id}: rendered arguments"
-            );
-            checked += 1;
-        }
+                .unwrap_or_else(|| panic!("{id}: numeric case has no golden tool call"))
+        };
+        let actual = raw
+            .get(&0)
+            .unwrap_or_else(|| panic!("{id}: no raw tool arguments"));
+        assert_eq!(
+            common::canonical_argument_json(actual),
+            common::canonical_argument_json(&expected),
+            "{id}"
+        );
+        let rendered = assembled
+            .iter()
+            .filter_map(|event| match event {
+                Ev::ToolCall { arguments, .. } => Some(arguments),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(rendered.len(), 1, "{id}: rendered call inventory");
+        assert_eq!(
+            rendered[0],
+            &raw_arguments(&expected),
+            "{id}: rendered arguments"
+        );
+        checked += 1;
     }
-    assert!(checked > 0, "no authored numeric cases were checked");
+    assert!(
+        checked > 0,
+        "{family}: no authored numeric cases were checked"
+    );
 }
+
+crate::native_family_tests!(
+    numeric_raw_arguments_match_authored_tokens,
+    numeric_raw_arguments_match_authored_tokens_for_family
+);
 
 /// One streaming chunk: the delta text fed, and the RAW per-chunk deltas Dynamo
 /// emitted (reasoning/text/tool_call fragments, not coalesced) as JSON.
@@ -817,7 +842,7 @@ fn render_unified_conformance_html() {
         }
         m
     };
-    let dir = common::ensure_unified_golden();
+    let dir = common::ensure_unified_golden_once();
     let mut files: Vec<GoldenFile> = Vec::new();
     for entry in std::fs::read_dir(&dir).unwrap() {
         let path = entry.unwrap().path();
@@ -1062,7 +1087,7 @@ fn render_unified_conformance_html() {
     // and asserted elsewhere via the rendered legend), so this only needs to
     // pin Dynamo's own invariant.
     assert!(total >= 14, "expected the seed corpus");
-    capture::report_comparison("render-golden", total, &golden_differences, false);
+    capture::report_comparison("render-golden", None, total, &golden_differences, false);
 }
 
 /// One committed `dynamo_v2-<ver>/<family>/<key>.yaml` capture.
@@ -1121,13 +1146,17 @@ struct InputCase {
 /// landed: `unified_parity` was 33/33 green while the page still drew the split.)
 ///
 /// This closes that gap: touch a parser, and the capture must be regenerated.
-#[test]
-fn committed_dynamo_capture_matches_the_live_parsers() {
+fn committed_dynamo_capture_matches_live_for_family(family: &str) {
     let root = common::ensure_unified_fixtures().join("unified");
-    let (checked, stale) = compare_committed_dynamo_capture(&root);
-    capture::report_comparison("recorded-capture", checked, &stale, true);
+    let (checked, stale) = compare_committed_dynamo_capture_for_family(&root, Some(family));
+    capture::report_comparison("recorded-capture", Some(family), checked, &stale, true);
     assert_dynamo_capture_matches(checked, &stale);
 }
+
+crate::native_family_tests!(
+    committed_dynamo_capture_matches_the_live_parsers,
+    committed_dynamo_capture_matches_live_for_family
+);
 
 fn validate_committed_dynamo_capture(root: &std::path::Path) {
     let (checked, stale) = compare_committed_dynamo_capture(root);
@@ -1135,6 +1164,13 @@ fn validate_committed_dynamo_capture(root: &std::path::Path) {
 }
 
 fn compare_committed_dynamo_capture(root: &std::path::Path) -> (usize, Vec<String>) {
+    compare_committed_dynamo_capture_for_family(root, None)
+}
+
+fn compare_committed_dynamo_capture_for_family(
+    root: &std::path::Path,
+    family_filter: Option<&str>,
+) -> (usize, Vec<String>) {
     if !root.join("inputs").is_dir() {
         panic!(
             "no committed unified fixtures under {} — extract them first",
@@ -1149,7 +1185,9 @@ fn compare_committed_dynamo_capture(root: &std::path::Path) -> (usize, Vec<Strin
     let input_dirs = shared_overlay_dirs(root, "inputs");
     let native_families: BTreeSet<String> = common::unified_families()
         .into_iter()
-        .filter_map(|(name, family)| family.native.then_some(name))
+        .filter_map(|(name, family)| {
+            (family.native && family_filter.is_none_or(|selected| selected == name)).then_some(name)
+        })
         .collect();
     let native_family_args: Vec<String> = native_families.iter().cloned().collect();
     let validation = common::capture_stimulus_command()
@@ -1616,4 +1654,50 @@ print(g.emit_yaml("glm47"))
     );
     let input_case: InputCase = serde_json::from_value(json!({"tools":case.tools})).unwrap();
     assert_eq!(input_case.tools, case.tools);
+}
+
+#[test]
+fn approved_argument_regressions() {
+    let dir = common::ensure_unified_golden_once();
+    let mut failures = Vec::new();
+    for (family, scenario) in [
+        (
+            "minimax_m3",
+            "invoke_close_inside_open_parameter_then_empty_call",
+        ),
+        ("nemotron_v3", "enum_contradicting_declared_type"),
+        ("qwen3", "enum_contradicting_declared_type"),
+        ("gpt_oss", "gpt_oss_native_builtin_python_raw"),
+    ] {
+        let path = dir.join(common::unified_family(family).golden_spec);
+        let file: GoldenFile =
+            serde_yaml::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        let (id, case) = file
+            .cases
+            .iter()
+            .find(|(id, _)| *id == &format!("UNIFIED.{scenario}.{family}"))
+            .unwrap();
+        let tools = common::unified_tools_for_schemas(case.tools.as_ref());
+        let mut schedules = vec![
+            capture::input_chunks(&case.input, case.input_chunks.as_deref()),
+            vec![case.input.clone()],
+            case.input.chars().map(|ch| ch.to_string()).collect(),
+        ];
+        for (at, _) in case.input.char_indices().skip(1) {
+            schedules.push(vec![
+                case.input[..at].to_string(),
+                case.input[at..].to_string(),
+            ]);
+        }
+        for (schedule, chunks) in schedules.iter().enumerate() {
+            let (got, _, _) = capture_native_case(family, chunks, &case.init, &tools).unwrap();
+            if got != case.golden {
+                failures.push(format!(
+                    "{family}/{id} schedule={schedule}: input={:?}; measured={got:?}; desired={:?}",
+                    case.input, case.golden
+                ));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }

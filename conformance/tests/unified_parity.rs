@@ -104,7 +104,7 @@ struct GoldenCase {
 }
 
 fn load_native_golden() -> Vec<GoldenFile> {
-    let dir = common::ensure_unified_golden();
+    let dir = common::ensure_unified_golden_once();
     let mut files: Vec<GoldenFile> = Vec::new();
     for entry in std::fs::read_dir(&dir).unwrap_or_else(|e| panic!("read {}: {e}", dir.display())) {
         let path = entry.unwrap().path();
@@ -687,6 +687,7 @@ fn missing_inner_closers_obey_family_argument_ownership() {
             "muse_spark",
             "nemotron_v3",
             "qwen3",
+            "qwen3_coder",
         ]
         .into_iter()
         .map(str::to_owned)
@@ -695,9 +696,11 @@ fn missing_inner_closers_obey_family_argument_ownership() {
 }
 
 /// Report assembled event disagreements without treating observations as the oracle.
-#[test]
-fn unified_parser_matches_the_golden_oracle() {
-    let files = load_native_golden();
+fn unified_parser_matches_the_golden_oracle_for_family(family: &str) {
+    let files: Vec<_> = load_native_golden()
+        .into_iter()
+        .filter(|file| file.family == family)
+        .collect();
     assert!(
         !files.is_empty(),
         "no golden family has a unified parser — the surface is unproven"
@@ -759,12 +762,67 @@ fn unified_parser_matches_the_golden_oracle() {
         }
     }
 
-    assert_eq!(
-        gpt_oss_disagreements,
-        ["UNIFIED.gpt_oss_native_builtin_python_raw.gpt_oss"]
+    assert!(
+        gpt_oss_disagreements.is_empty(),
+        "{gpt_oss_disagreements:?}"
     );
-    capture::report_comparison("unified-golden", checked, &failures, false);
-    assert!(checked >= 30, "expected the qwen3 corpus, got {checked}");
+    capture::report_comparison("unified-golden", Some(family), checked, &failures, false);
+    let minimum = if family == "qwen3" { 30 } else { 1 };
+    assert!(
+        checked >= minimum,
+        "expected at least {minimum} cases for {family}, got {checked}"
+    );
+}
+
+crate::native_family_tests!(
+    unified_parser_matches_the_golden_oracle,
+    unified_parser_matches_the_golden_oracle_for_family
+);
+
+#[test]
+fn family_test_macros_match_the_parser_family_registry() {
+    fn macro_names(source: &str, name: &str, next: &str) -> std::collections::BTreeSet<String> {
+        let section = source
+            .split(&format!("macro_rules! {name}"))
+            .nth(1)
+            .unwrap();
+        section
+            .split(next)
+            .next()
+            .unwrap()
+            .lines()
+            .filter_map(|line| {
+                let line = line.trim();
+                line.strip_prefix("fn ")?
+                    .split('(')
+                    .next()
+                    .map(str::to_owned)
+            })
+            .collect()
+    }
+
+    let source = include_str!("common/mod.rs");
+    let unified = common::unified_families();
+    let expected_unified = unified
+        .keys()
+        .cloned()
+        .collect::<std::collections::BTreeSet<_>>();
+    let expected_native = unified
+        .iter()
+        .filter_map(|(name, family)| family.native.then_some(name.clone()))
+        .collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(
+        macro_names(source, "unified_family_tests", "#[macro_export]"),
+        expected_unified
+    );
+    assert_eq!(
+        macro_names(
+            source,
+            "native_family_tests",
+            "pub fn canonical_argument_json"
+        ),
+        expected_native
+    );
 }
 
 #[test]
@@ -806,7 +864,7 @@ fn golden_only_change_warns_through_real_corpus_execution() {
     let output = std::process::Command::new(std::env::current_exe().unwrap())
         .args([
             "--exact",
-            "unified_parser_matches_the_golden_oracle",
+            "unified_parser_matches_the_golden_oracle::deepseek_v41",
             "--nocapture",
         ])
         .env("FRONTEND_CRATES_ROOT", &root)
@@ -818,9 +876,10 @@ fn golden_only_change_warns_through_real_corpus_execution() {
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    let report: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(reports.join("unified-golden.json")).unwrap())
-            .unwrap();
+    let report: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(reports.join("unified-golden.deepseek_v41.json")).unwrap(),
+    )
+    .unwrap();
     assert!(report["checked"].as_u64().unwrap() > 0);
     assert_eq!(report["blocking"], false);
     assert!(
@@ -1040,7 +1099,7 @@ fn native_review_variants_share_split_and_finish_coverage() {
             }
         }
     }
-    assert_eq!(checked, 20);
+    assert_eq!(checked, 21);
 }
 
 #[test]
@@ -1159,6 +1218,7 @@ fn reference_argument_and_dotted_name_cases_preserve_results_at_every_split() {
         "muse_spark",
         "nemotron_v3",
         "qwen3",
+        "qwen3_coder",
     ];
     let mut checked = 0;
     let files = load_native_golden();
@@ -1205,17 +1265,10 @@ fn reference_argument_and_dotted_name_cases_preserve_results_at_every_split() {
         .values()
         .filter(|family| family.native)
         .count();
-    let template_families = common::unified_families()
-        .values()
-        .filter(|family| {
-            family.native
-                && (family.scenario_profile.as_deref() != Some("native") || family.shared_scenarios)
-        })
-        .count();
     assert_eq!(
         checked,
         native_families * reference_scenarios.len()
-            + template_families * template_reference_scenarios.len()
+            + native_families * template_reference_scenarios.len()
             + dotted_native_families.len() * dotted_scenarios.len()
             // Native Harmony's two reference repetitions use the delivery lifecycle owner.
             - 2,

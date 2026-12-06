@@ -712,20 +712,43 @@ fn take_message_content(message: &mut serde_json::Value) -> serde_json::Value {
 /// Apply the native-vLLM instruction fallback only in the render copy. Keep
 /// system/developer instructions together so a later shape rewrite cannot
 /// demote a converted instruction to `user`.
-fn normalize_developer_messages(messages: &mut serde_json::Value) -> Result<()> {
+fn normalize_developer_messages(
+    messages: &mut serde_json::Value,
+    rules: SystemNormalization,
+) -> Result<()> {
+    if matches!(rules.fallback_developer, DeveloperFallback::Preserve)
+        && matches!(
+            rules.fallback_developer_in_history,
+            DeveloperFallback::Preserve
+        )
+    {
+        return Ok(());
+    }
     let Some(list) = messages.as_array_mut() else {
         return Ok(());
     };
-    if !list.iter().any(|m| m["role"] == "developer") {
-        return Ok(());
-    }
-    for message in list.iter_mut() {
+    let preserve_leading_developer = list.first().is_some_and(|m| m["role"] == "developer")
+        && matches!(rules.fallback_developer, DeveloperFallback::Preserve);
+    let mut consolidate = false;
+    for (index, message) in list.iter_mut().enumerate() {
         if message["role"] == "developer" {
-            message["role"] = json!("system");
+            let fallback = if index == 0 {
+                rules.fallback_developer
+            } else {
+                rules.fallback_developer_in_history
+            };
+            match fallback {
+                DeveloperFallback::Preserve => {}
+                DeveloperFallback::RewriteInPlace => message["role"] = json!("system"),
+                DeveloperFallback::Consolidate => {
+                    message["role"] = json!("system");
+                    consolidate = true;
+                }
+            }
         }
     }
     // One leading instruction needs no consolidation or content reshaping.
-    if !list.iter().skip(1).any(|m| m["role"] == "system") {
+    if !consolidate || !list.iter().skip(1).any(|m| m["role"] == "system") {
         return Ok(());
     }
     let mut instructions = Vec::new();
@@ -760,10 +783,14 @@ fn normalize_developer_messages(messages: &mut serde_json::Value) -> Result<()> 
         }
     }
     if !instructions.is_empty() {
-        turns.insert(
-            0,
-            json!({"role": "system", "content": instructions.join("\n\n")}),
-        );
+        if preserve_leading_developer {
+            append_message_content(&mut turns[0], json!(instructions.join("\n\n")));
+        } else {
+            turns.insert(
+                0,
+                json!({"role": "system", "content": instructions.join("\n\n")}),
+            );
+        }
     }
     *list = turns;
     Ok(())
@@ -828,6 +855,18 @@ fn normalize_system_messages(
 }
 
 impl HfTokenizerConfigJsonFormatter {
+    /// Match render's tool exclusion and variant choice.
+    fn renders_tool_use_template(&self, request: &dyn OAIChatLikeRequest) -> bool {
+        let exclude = self.exclude_tools_when_tool_choice_none
+            && request.tool_choice().as_ref().and_then(Value::as_str) == Some("none");
+        !exclude
+            && request
+                .tools()
+                .as_ref()
+                .and_then(|tools| tools.len())
+                .is_some_and(|len| len > 0)
+    }
+
     fn template_handles_native_tools(&self, has_tools: bool) -> bool {
         if has_tools {
             self.tool_use_template_handles_native_tools
@@ -871,26 +910,32 @@ impl HfTokenizerConfigJsonFormatter {
         // message rewrites or field normalization.
         let (
             template_name,
+            effort_template,
             template_handles_tool_calls_args_string,
             template_handles_reasoning,
             template_requires_reasoning_string,
+            template_preserves_think_literals_with_reasoning,
             system_normalization,
             native_text_array_roles,
         ) = if has_tools {
             (
                 "tool_use",
+                self.tool_use_effort_template,
                 self.tool_use_template_handles_tool_calls_arguments_string,
                 self.tool_use_template_handles_reasoning,
                 self.tool_use_template_requires_reasoning_string,
+                self.tool_use_preserves_think_literals_with_reasoning,
                 self.tool_use_system_normalization,
                 &self.tool_use_native_text_array_roles,
             )
         } else {
             (
                 "default",
+                self.default_effort_template,
                 self.default_template_handles_tool_calls_arguments_string,
                 self.default_template_handles_reasoning,
                 self.default_template_requires_reasoning_string,
+                self.default_preserves_think_literals_with_reasoning,
                 self.default_system_normalization,
                 &self.default_native_text_array_roles,
             )
@@ -933,6 +978,24 @@ impl HfTokenizerConfigJsonFormatter {
             .as_ref()
             .map(crate::python::template_json)
             .transpose()?;
+        let explicit_reasoning_markers = self
+            .explicit_reasoning_control_markers
+            .as_ref()
+            .filter(|_| template_preserves_think_literals_with_reasoning);
+        let message_policy = |message: &serde_json::Value| {
+            let is_assistant =
+                message.get("role").and_then(serde_json::Value::as_str) == Some("assistant");
+            let markers = explicit_reasoning_markers
+                .filter(|_| {
+                    is_assistant
+                        && message.get("reasoning_content").is_some_and(|reasoning| {
+                            reasoning.is_string()
+                                || (template_requires_reasoning_string && reasoning.is_array())
+                        })
+                })
+                .unwrap_or(&self.control_markers);
+            (markers, is_assistant)
+        };
         let mut placeholder = String::new();
         // Most requests spell no marker: one read-only scan settles that, and
         // they skip the placeholder search and the shield.
@@ -944,9 +1007,10 @@ impl HfTokenizerConfigJsonFormatter {
                 .any(|message| {
                     // The assistant policy only skips spellings, so a message
                     // that spells none under the other policy needs no role.
-                    json_spells_marker(message, &self.control_markers, false)
-                        && (!is_assistant_message(message)
-                            || json_spells_marker(message, &self.control_markers, true))
+                    json_spells_marker(message, &self.control_markers, false) && {
+                        let (markers, is_assistant) = message_policy(message);
+                        !is_assistant || json_spells_marker(message, markers, true)
+                    }
                 })
                 || [&tool_json, &response_format]
                     .into_iter()
@@ -967,12 +1031,16 @@ impl HfTokenizerConfigJsonFormatter {
                 json_core_follows(value, &mut follows);
             }
             placeholder = format!("__{PLACEHOLDER_CORE}{}_", free_core_suffix(&follows));
-            shield_message_literals(
-                &mut messages_for_template,
-                &self.control_markers,
-                &placeholder,
-                &mut literals,
-            );
+            for message in messages_for_template.as_array_mut().into_iter().flatten() {
+                let (markers, is_assistant) = message_policy(message);
+                shield_control_literals(
+                    message,
+                    markers,
+                    is_assistant,
+                    &placeholder,
+                    &mut literals,
+                );
+            }
             if let Some(value) = &mut tool_json {
                 shield_control_literals(
                     value,
@@ -993,9 +1061,7 @@ impl HfTokenizerConfigJsonFormatter {
             }
         }
 
-        if system_normalization.fallback_developer {
-            normalize_developer_messages(&mut messages_for_template)?;
-        }
+        normalize_developer_messages(&mut messages_for_template, system_normalization)?;
         let mut normalized_turns = if system_normalization.is_required() {
             normalize_system_messages(&mut messages_for_template, system_normalization)
         } else {
@@ -1083,6 +1149,10 @@ impl HfTokenizerConfigJsonFormatter {
             ctx
         };
 
+        let ctx = match effort_template {
+            Some(effort) => effort.context(req, ctx)?,
+            None => ctx,
+        };
         let rendered = tmpl.render(&ctx)?;
         if literals.values.is_empty() {
             return Ok(crate::RenderedPrompt::text(rendered));
@@ -1242,6 +1312,16 @@ impl ControlMarkers {
             prefixes,
             is_harmony,
         }
+    }
+
+    pub(super) fn with_literal_think_markers(&self) -> Self {
+        let mut markers = self.clone();
+        for (spelling, read) in &mut markers.spellings {
+            if matches!(spelling.as_str(), "<think>" | "</think>") {
+                *read = false;
+            }
+        }
+        markers
     }
 
     /// The byte range of the first marker spelling at or after byte `from`.
@@ -1518,28 +1598,6 @@ fn json_spells_marker(
     }
 }
 
-fn is_assistant_message(message: &serde_json::Value) -> bool {
-    message.get("role").and_then(|role| role.as_str()) == Some("assistant")
-}
-
-/// Shield every message with the policy for its role: assistant history keeps
-/// the markers the template reads out of prior answers; every other role is
-/// request text through and through.
-fn shield_message_literals(
-    messages: &mut serde_json::Value,
-    markers: &ControlMarkers,
-    prefix: &str,
-    literals: &mut ControlLiterals,
-) {
-    let Some(list) = messages.as_array_mut() else {
-        return;
-    };
-    for message in list {
-        let is_assistant = is_assistant_message(message);
-        shield_control_literals(message, markers, is_assistant, prefix, literals);
-    }
-}
-
 // ASCII placeholders remain unchanged by both direct interpolation and tojson,
 // so JSON quoting/escaping still belongs to the model's original chat template.
 #[derive(Default)]
@@ -1637,16 +1695,19 @@ fn shield_text(
 
 impl OAIPromptFormatter for HfTokenizerConfigJsonFormatter {
     fn supports_native_tools(&self, request: &dyn OAIChatLikeRequest) -> bool {
-        // Match render's tool exclusion and variant choice before declaring support.
-        let exclude = self.exclude_tools_when_tool_choice_none
-            && request.tool_choice().as_ref().and_then(Value::as_str) == Some("none");
-        let has_tools = !exclude
-            && request
-                .tools()
-                .as_ref()
-                .and_then(|tools| tools.len())
-                .is_some_and(|len| len > 0);
-        self.template_handles_native_tools(has_tools)
+        self.template_handles_native_tools(self.renders_tool_use_template(request))
+    }
+
+    fn media_message_order(&self, request: &dyn OAIChatLikeRequest) -> Option<Vec<usize>> {
+        let sorts = if self.renders_tool_use_template(request) {
+            self.tool_use_template_sorts_tool_results
+        } else {
+            self.default_template_sorts_tool_results
+        };
+        if !sorts {
+            return None;
+        }
+        super::tool_result_order::media_order(request)
     }
 
     fn supports_add_generation_prompt(&self) -> bool {
@@ -1934,6 +1995,24 @@ mod tests {
         "{%- endfor -%}"
     );
 
+    const SEPARATE_REASONING_TMPL: &str = concat!(
+        "{%- for m in messages -%}",
+        "<|im_start|>{{ m.role }}\n",
+        "{% set content = m.content %}",
+        "{% if m.role == 'assistant' %}",
+        "{% if '<|im_end|>' in content %}{% set content = content.split('<|im_end|>')[-1] %}{% endif %}",
+        "{% if m.reasoning_content is string %}",
+        "{% set reasoning = m.reasoning_content %}",
+        "{% elif '</think>' in content %}",
+        "{% set reasoning = content.split('</think>')[0].split('<think>')[-1] %}",
+        "{% set content = content.split('</think>')[-1] %}",
+        "{% endif %}",
+        "{% if reasoning is defined %}<think>{{ reasoning }}</think>{% endif %}",
+        "{% endif %}",
+        "{{ content }}<|im_end|>\n",
+        "{%- endfor -%}"
+    );
+
     /// A ChatML config that declares its markers the way Qwen3 does: turn
     /// markers `special: true`, think markers `special: false`; plus `<td>`, a
     /// `special: false` vocabulary entry no template writes, like Gemma 3's.
@@ -2019,6 +2098,87 @@ mod tests {
     }
 
     #[test]
+    fn separate_reasoning_shields_think_tags_in_assistant_content() {
+        let formatter = chatml_formatter_for(SEPARATE_REASONING_TMPL);
+        let literal_tags = ["<think>", "</think>"];
+        for (reasoning, expected, ordinary) in [
+            (
+                Some(json!("plan")),
+                "<think>plan</think>A<think>B</think>C",
+                &literal_tags[..],
+            ),
+            (
+                Some(json!("")),
+                "<think></think>A<think>B</think>C",
+                &literal_tags[..],
+            ),
+            (
+                Some(json!(["plan"])),
+                "<think>plan</think>A<think>B</think>C",
+                &literal_tags[..],
+            ),
+            (
+                Some(json!([])),
+                "<think></think>A<think>B</think>C",
+                &literal_tags[..],
+            ),
+            (None, "<think>B</think>C", &[][..]),
+            (Some(serde_json::Value::Null), "<think>B</think>C", &[][..]),
+        ] {
+            let mut assistant = json!({"role": "assistant", "content": "A<think>B</think>C"});
+            if let Some(reasoning) = reasoning {
+                assistant["reasoning_content"] = reasoning;
+            }
+            let request: NvCreateChatCompletionRequest = serde_json::from_value(json!({
+                "model": "test", "messages": [
+                    {"role": "user", "content": "before"},
+                    assistant,
+                    {"role": "user", "content": "after"},
+                ]
+            }))
+            .unwrap();
+            let prompt = formatter.render_prompt(&request).unwrap();
+            assert!(prompt.as_str().contains(expected), "{}", prompt.as_str());
+            assert_eq!(ordinary_segments(&prompt), ordinary);
+        }
+    }
+
+    #[test]
+    fn assistant_history_uses_the_selected_templates_reasoning_policy() {
+        let mut config = chatml_config(SEPARATE_REASONING_TMPL);
+        config.chat_template = Some(
+            serde_json::from_value(json!([
+                {"name": "default", "template": SEPARATE_REASONING_TMPL},
+                {"name": "tool_use", "template": CHATML_THINK_TMPL},
+            ]))
+            .unwrap(),
+        );
+        let formatter = SysFormatter::new(config, SysMixins::new(&[])).unwrap();
+        let mut wire = json!({
+            "model": "test", "messages": [
+                {"role": "user", "content": "before"},
+                {"role": "assistant", "content": "discard<|im_end|>A<think>B</think>C", "reasoning_content": "plan"},
+                {"role": "user", "content": "after"},
+            ]
+        });
+        let request: NvCreateChatCompletionRequest = serde_json::from_value(wire.clone()).unwrap();
+        let prompt = formatter.render_prompt(&request).unwrap();
+        assert!(
+            prompt
+                .as_str()
+                .contains("<think>plan</think>A<think>B</think>C")
+        );
+        assert!(!prompt.as_str().contains("discard"));
+        assert_eq!(ordinary_segments(&prompt), ["<think>", "</think>"]);
+
+        wire["tools"] = json!([{"type": "function", "function": {"name": "probe"}}]);
+        let request: NvCreateChatCompletionRequest = serde_json::from_value(wire).unwrap();
+        let prompt = formatter.render_prompt(&request).unwrap();
+        assert!(prompt.as_str().contains("<think>plan</think>C<|im_end|>"));
+        assert!(ordinary_segments(&prompt).is_empty());
+    }
+
+    #[test]
     fn assistant_history_keeps_special_markers_the_template_reads() {
         // Gemma 4's shape: the template strips prior thinking by splitting
         // assistant content on its `special: true` channel markers, so they
@@ -2027,6 +2187,7 @@ mod tests {
             "chat_template": concat!(
                 "{%- for m in messages -%}<|turn>{{ m.role }}\n",
                 "{% if m.role == 'assistant' %}",
+                "{% if m.reasoning_content and loop.last %}<|channel>thought\n{{ m.reasoning_content }}<channel|>{% endif %}",
                 "{% for part in m.content.split('<channel|>') %}",
                 "{% if '<|channel>' in part %}{{ part.split('<|channel>')[0] }}{% else %}{{ part }}{% endif %}",
                 "{% endfor %}",
@@ -2042,20 +2203,29 @@ mod tests {
         }))
         .unwrap();
         let formatter = SysFormatter::new(ct, SysMixins::new(&[])).unwrap();
-        let request: NvCreateChatCompletionRequest = serde_json::from_value(json!({
-            "model": "test", "messages": [
-                {"role": "user", "content": "why <|channel>?"},
-                {"role": "assistant", "content": "<|channel>thought\nprivate plan<channel|>answer <turn|>"}
-            ]
-        }))
-        .unwrap();
-        let prompt = formatter.render_prompt(&request).unwrap();
-        assert_eq!(prompt.as_str(), formatter.render(&request).unwrap());
-        assert_eq!(
-            prompt.as_str(),
-            "<|turn>user\nwhy <|channel>?<turn|><|turn>assistant\nanswer <turn|><turn|>"
-        );
-        assert_eq!(ordinary_segments(&prompt), ["<|channel>", "<turn|>"]);
+        for reasoning in [None, Some("separate plan")] {
+            let mut assistant = json!({
+                "role": "assistant", "content": "<|channel>thought\nprivate plan<channel|>answer <turn|>"
+            });
+            if let Some(reasoning) = reasoning {
+                assistant["reasoning_content"] = json!(reasoning);
+            }
+            let request: NvCreateChatCompletionRequest = serde_json::from_value(json!({
+                "model": "test", "messages": [
+                    {"role": "user", "content": "why <|channel>?"},
+                    assistant,
+                    {"role": "user", "content": "after"},
+                ]
+            }))
+            .unwrap();
+            let prompt = formatter.render_prompt(&request).unwrap();
+            assert_eq!(prompt.as_str(), formatter.render(&request).unwrap());
+            assert_eq!(
+                prompt.as_str(),
+                "<|turn>user\nwhy <|channel>?<turn|><|turn>assistant\nanswer <turn|><turn|><|turn>user\nafter<turn|>"
+            );
+            assert_eq!(ordinary_segments(&prompt), ["<|channel>", "<turn|>"]);
+        }
     }
 
     #[test]
@@ -2666,6 +2836,109 @@ mod tests {
     }
 
     #[test]
+    fn developer_fallback_keeps_silently_omitted_instructions_in_place() {
+        let omit_developer = "{% for m in messages %}{% if m.role != 'developer' %}{{ m.role }}[{{ m.content }}]{% endif %}{% endfor %}";
+        let preserve_developer = "{% for m in messages %}{{ m.role }}[{{ m.content }}]{% endfor %}";
+        let formatter = formatter_for_templates(omit_developer, preserve_developer);
+        let messages = json!([
+            {"role": "user", "content": "question"},
+            {"role": "assistant", "content": "answer"},
+            {"role": "developer", "content": "instruction"},
+            {"role": "user", "content": "followup"}
+        ]);
+
+        assert_eq!(
+            render_shape(&formatter, messages.clone()).unwrap(),
+            "user[question]assistant[answer]system[instruction]user[followup]"
+        );
+        assert_eq!(
+            render_shape_with_tools(&formatter, messages).unwrap(),
+            "user[question]assistant[answer]developer[instruction]user[followup]"
+        );
+
+        let first_only = "{% for m in messages %}{% if m.role != 'developer' or loop.first %}{{ m.role }}[{{ m.content }}]{% endif %}{% endfor %}";
+        let history_only = "{% for m in messages %}{% if m.role != 'developer' or not loop.first %}{{ m.role }}[{{ m.content }}]{% endif %}{% endfor %}";
+        for (default, tool_use, default_first_only) in [
+            (first_only, history_only, true),
+            (history_only, first_only, false),
+        ] {
+            let formatter = formatter_for_templates(default, tool_use);
+            let renders: [fn(&SysFormatter, serde_json::Value) -> Result<String>; 2] =
+                [render_shape, render_shape_with_tools];
+            for (render, first_only) in renders
+                .into_iter()
+                .zip([default_first_only, !default_first_only])
+            {
+                let (first_role, later_role) = if first_only {
+                    ("developer", "system")
+                } else {
+                    ("system", "developer")
+                };
+                assert_eq!(
+                    render(
+                        &formatter,
+                        json!([
+                            {"role": "developer", "content": "initial"},
+                            {"role": "user", "content": "question"},
+                            {"role": "assistant", "content": "answer"},
+                            {"role": "developer", "content": "instruction"},
+                            {"role": "user", "content": "followup"}
+                        ])
+                    )
+                    .unwrap(),
+                    format!(
+                        "{first_role}[initial]user[question]assistant[answer]{later_role}[instruction]user[followup]"
+                    )
+                );
+            }
+        }
+
+        let leading_system_only = format!(
+            "{{% for m in messages %}}{{% if m.role == 'system' and not loop.first %}}{{{{ raise_exception('System must be first.') }}}}{{% endif %}}{{% endfor %}}{first_only}"
+        );
+        assert_eq!(
+            render_shape(
+                &formatter_for(&leading_system_only),
+                json!([
+                    {"role": "developer", "content": "initial"},
+                    {"role": "user", "content": "question"},
+                    {"role": "assistant", "content": "answer"},
+                    {"role": "developer", "content": "instruction"},
+                    {"role": "user", "content": "followup"}
+                ])
+            )
+            .unwrap(),
+            "developer[initial\n\ninstruction]user[question]assistant[answer]user[followup]"
+        );
+    }
+
+    #[test]
+    fn developer_fallback_consolidates_when_late_system_would_be_demoted() {
+        // Rejects a system turn directly after a user turn, but renders one after an assistant.
+        let template = concat!(
+            "{% for m in messages %}{% if m.role == 'system' and not loop.first ",
+            "and loop.previtem.role == 'user' %}{{ raise_exception('System after user.') }}",
+            "{% endif %}{% if m.role != 'developer' %}{{ m.role }}[{{ m.content }}]{% endif %}",
+            "{% endfor %}"
+        );
+        let f = formatter_for(template);
+        assert!(f.default_system_normalization.demote_nonleading_system);
+        assert_eq!(
+            render_shape(
+                &f,
+                json!([
+                    {"role": "user", "content": "question"},
+                    {"role": "assistant", "content": "answer"},
+                    {"role": "developer", "content": "instruction"},
+                    {"role": "user", "content": "followup"}
+                ])
+            )
+            .unwrap(),
+            "system[instruction]user[question]assistant[answer]user[followup]"
+        );
+    }
+
+    #[test]
     fn developer_fallback_uses_selected_template_capability() {
         let messages = json!([
             {"role": "developer", "content": "d"},
@@ -2810,7 +3083,8 @@ mod tests {
 
     fn all_restrictions() -> SystemNormalization {
         SystemNormalization {
-            fallback_developer: false,
+            fallback_developer: DeveloperFallback::Preserve,
+            fallback_developer_in_history: DeveloperFallback::Preserve,
             demote_nonleading_system: true,
             coalesce_consecutive_users: true,
         }
@@ -2823,6 +3097,33 @@ mod tests {
         assert!(!f.tool_use_system_normalization.is_required());
         let out = render_shape(&f, claude_shape()).unwrap();
         assert!(out.contains("<|im_start|>system\nmid-conversation reminder<|im_end|>"));
+    }
+
+    #[test]
+    fn root_role_reaches_the_template_verbatim() {
+        // MiniMax-M3's role mapping: root is the system prompt, a following
+        // system/developer turn becomes the developer prompt.
+        let f = formatter_for(concat!(
+            "{%- set ns = namespace(rest=messages, root=none, dev=none) -%}",
+            "{%- if ns.rest and ns.rest[0].role == 'root' -%}",
+            "{%- set ns.root = ns.rest[0].content -%}{%- set ns.rest = ns.rest[1:] -%}",
+            "{%- endif -%}",
+            "{%- if ns.rest and ns.rest[0].role in ['system', 'developer'] -%}",
+            "{%- set ns.dev = ns.rest[0].content -%}{%- set ns.rest = ns.rest[1:] -%}",
+            "{%- endif -%}",
+            "[system]{{ ns.root }}[developer]{{ ns.dev }}",
+            "{%- for m in ns.rest -%}[{{ m.role }}]{{ m.content }}{%- endfor -%}",
+        ));
+        let out = render_shape(
+            &f,
+            json!([
+                {"role": "root", "content": "R"},
+                {"role": "system", "content": "S"},
+                {"role": "user", "content": "U"},
+            ]),
+        )
+        .unwrap();
+        assert_eq!(out, "[system]R[developer]S[user]U");
     }
 
     #[test]
@@ -3010,7 +3311,8 @@ mod tests {
         normalize_system_messages(
             &mut demote_only,
             SystemNormalization {
-                fallback_developer: false,
+                fallback_developer: DeveloperFallback::Preserve,
+                fallback_developer_in_history: DeveloperFallback::Preserve,
                 demote_nonleading_system: true,
                 coalesce_consecutive_users: false,
             },
@@ -3028,7 +3330,8 @@ mod tests {
         normalize_system_messages(
             &mut coalesce_only,
             SystemNormalization {
-                fallback_developer: false,
+                fallback_developer: DeveloperFallback::Preserve,
+                fallback_developer_in_history: DeveloperFallback::Preserve,
                 demote_nonleading_system: false,
                 coalesce_consecutive_users: true,
             },

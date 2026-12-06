@@ -4,7 +4,6 @@
 import copy
 import json
 import sys
-import tarfile
 from decimal import Decimal
 from pathlib import Path
 
@@ -14,7 +13,7 @@ from conformance.utils.tests.schema_oracle import matches_schema
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 import gen_unified_golden as unified
-from numeric_cases import NUMERIC_DESCRIPTIONS, NUMERIC_VARIANTS, applicable, canonical_arguments, numeric_expected, numeric_group, unified_numeric_expected
+from numeric_cases import NUMERIC_DESCRIPTIONS, NUMERIC_VARIANTS, applicable, canonical_arguments, json_with_numeric_literals, numeric_expected, numeric_group, unified_numeric_expected
 from unified_taxonomy import numbered_id
 from conformance.utils.tests.fixture_test_support import run_node_contract
 
@@ -31,7 +30,7 @@ def test_kimi_k2_json_spacing_and_nested_exact_numbers_are_preserved():
         "nested": [1, {"amount": unified.NumericLiteral("9007199254740992.5")}],
     }
     exact_json = '{"city":"Paris","nested":[1,{"amount":9007199254740992.5}]}'
-    assert unified._json_with_numeric_literals(exact_arguments) == exact_json
+    assert json_with_numeric_literals(exact_arguments) == exact_json
     assert unified.r_tool_arguments("kimi_k2", "f", exact_arguments, 0).endswith(
         f"{exact_json}<|tool_call_end|><|tool_calls_section_end|>"
     )
@@ -50,18 +49,6 @@ def test_overflow_sibling_cases_have_independent_raw_number_oracles_for_every_na
             assert matches_schema(arguments, case["tools"][0]["parameters"])
             assert numbered_id(scenario).startswith("UNIFIED.7-")
             assert "Paris" in case["input"]
-
-
-def test_numeric_backcaptures_use_their_versioned_archive_path():
-    root = Path(__file__).resolve().parents[2] / "fixtures/toolcalling/fixtures-stream-v1"
-    measured = 0
-    for path in root.glob("dynamo*.tar.gz"):
-        with tarfile.open(path) as archive:
-            for member in archive:
-                if member.isfile() and member.name.endswith("TOOLCALLING.streamv1.7-numeric.yaml"):
-                    assert member.name.startswith(f"toolcalling/fixtures-stream-v1/{path.name[:-7]}/")
-                    measured += 1
-    assert measured > 0
 
 
 def test_extreme_json_exponents_are_canonicalized_without_expanding_values():

@@ -3,14 +3,15 @@
 
 use std::sync::Arc;
 
+use super::effort::EffortTemplate;
 use super::minimax_m2::{adapt_minimax_m2_thinking_template_source, is_minimax_m2_template_source};
 use super::tokcfg::{
-    ChatTemplate, fromjson, python_formatter, python_methods, python_string, python_trim,
-    raise_exception, strftime_now, tojson,
+    ChatTemplate, fromjson, python_format, python_formatter, python_methods, python_string,
+    python_trim, raise_exception, strftime_now, tojson,
 };
 use super::{
-    ChatTemplateContentFormat, ContextMixins, HfTokenizerConfigJsonFormatter, JinjaEnvironment,
-    SystemNormalization,
+    ChatTemplateContentFormat, ContextMixins, DeveloperFallback, HfTokenizerConfigJsonFormatter,
+    JinjaEnvironment, SystemNormalization,
 };
 use either::Either;
 use minijinja::{Environment, Value, context};
@@ -47,6 +48,17 @@ fn probe_template_raises(
     tools: &Option<serde_json::Value>,
     tok: &ProbeTokens,
 ) -> bool {
+    render_template_probe(env, template_name, messages, tools, tok)
+        .is_some_and(|result| result.is_err())
+}
+
+fn render_template_probe(
+    env: &Environment,
+    template_name: &str,
+    messages: serde_json::Value,
+    tools: &Option<serde_json::Value>,
+    tok: &ProbeTokens,
+) -> Option<Result<String, minijinja::Error>> {
     let ctx = context! {
         messages => messages,
         add_generation_prompt => false,
@@ -55,10 +67,42 @@ fn probe_template_raises(
         eos_token => tok.eos,
         unk_token => tok.unk,
     };
-    match env.get_template(template_name) {
-        Ok(t) => t.render(&ctx).is_err(),
-        Err(_) => false,
-    }
+    env.get_template(template_name)
+        .ok()
+        .map(|template| template.render(&ctx))
+}
+
+/// Look for templates that read inline `<think>` blocks as a fallback for
+/// absent reasoning, including templates that treat an empty string as explicit.
+fn preserves_think_literals_with_reasoning(
+    env: &Environment,
+    template_name: &str,
+    tools: &Option<serde_json::Value>,
+    tok: &ProbeTokens,
+) -> bool {
+    const CONTENT: &str = "dynamo_prefix<think>dynamo_inline</think>dynamo_answer";
+    let render = |reasoning: Option<&str>| {
+        let mut assistant = json!({"role": "assistant", "content": CONTENT});
+        if let Some(reasoning) = reasoning {
+            assistant["reasoning_content"] = json!(reasoning);
+        }
+        let messages = json!([
+            {"role": "user", "content": "u"},
+            assistant,
+            {"role": "user", "content": "v"}
+        ]);
+        render_template_probe(env, template_name, messages, tools, tok)?.ok()
+    };
+    let keeps_content = |reasoning: &str| {
+        let expected = format!("<think>{reasoning}</think>{CONTENT}");
+        render(Some(reasoning)).is_some_and(|prompt| prompt.contains(&expected))
+    };
+    keeps_content("dynamo_separate")
+        && keeps_content("")
+        && render(None).is_some_and(|prompt| {
+            prompt.contains("<think>dynamo_inline</think>dynamo_answer")
+                && !prompt.contains(CONTENT)
+        })
 }
 
 /// Detects which message shapes agent clients send that this template rejects,
@@ -105,7 +149,8 @@ fn detect_system_normalization(
         tok,
     );
     SystemNormalization {
-        fallback_developer: false,
+        fallback_developer: DeveloperFallback::Preserve,
+        fallback_developer_in_history: DeveloperFallback::Preserve,
         demote_nonleading_system: nonleading_system || mid_after_assistant,
         coalesce_consecutive_users: consecutive_users,
     }
@@ -119,22 +164,53 @@ fn detect_developer_fallback(
     tools: &Option<serde_json::Value>,
     tok: &ProbeTokens,
     requires_content_arrays: bool,
-) -> bool {
-    let content = |text: &str| {
-        if requires_content_arrays {
+    native_text_array_roles: &[&str],
+    in_history: bool,
+) -> DeveloperFallback {
+    // Digits survive common case and escaping filters.
+    const PROBE: &str = "57296048310762";
+    let message = |role: &str, text: &str| {
+        let content = if requires_content_arrays || native_text_array_roles.contains(&role) {
             json!([{"type": "text", "text": text}])
         } else {
             json!(text)
-        }
+        };
+        json!({"role": role, "content": content})
     };
-    let messages = |role: &str| {
+    let render = |messages| render_template_probe(env, template_name, messages, tools, tok);
+    let Some(Ok(system)) = render(json!([message("system", PROBE), message("user", "user")]))
+    else {
+        return DeveloperFallback::Preserve;
+    };
+    let developer_messages = if in_history {
         json!([
-            {"role": role, "content": content("s")},
-            {"role": "user", "content": content("u")}
+            message("user", "first"),
+            message("assistant", "reply"),
+            message("developer", PROBE),
+            message("user", "second")
         ])
+    } else {
+        json!([message("developer", PROBE), message("user", "user")])
     };
-    !probe_template_raises(env, template_name, messages("system"), tools, tok)
-        && probe_template_raises(env, template_name, messages("developer"), tools, tok)
+    match render(developer_messages) {
+        Some(Err(_)) => DeveloperFallback::Consolidate,
+        Some(Ok(developer)) if system.contains(PROBE) && !developer.contains(PROBE) => {
+            // Keep the original position when the template actually renders a late system turn.
+            let late_system = render(json!([
+                message("system", "instructions"),
+                message("user", "first"),
+                message("assistant", "reply"),
+                message("system", PROBE),
+                message("user", "second")
+            ]));
+            if late_system.is_some_and(|result| result.is_ok_and(|text| text.contains(PROBE))) {
+                DeveloperFallback::RewriteInPlace
+            } else {
+                DeveloperFallback::Consolidate
+            }
+        }
+        _ => DeveloperFallback::Preserve,
+    }
 }
 
 /// Detects whether a template renders JSON-string `tool_calls[].function.arguments`
@@ -405,11 +481,22 @@ fn detect_passthrough_template(env: &Environment) -> bool {
 /// map iteration behavior without colliding with schema keys.
 /// Only executable tags are normalized; comments, raw blocks, and quoted strings
 /// can contain tag-shaped text that must remain literal.
-fn normalize_jinja_syntax(template: &str) -> String {
+fn normalize_jinja_syntax(template: &str) -> (String, Option<EffortTemplate>) {
+    let profile = EffortTemplate::detect(template);
+    let mut adapted_effort = None;
     let mut out = String::with_capacity(template.len());
     let mut i = 0;
 
     while i < template.len() {
+        if let Some(effort) = profile
+            && template[i..].starts_with('{')
+            && let Some((len, tag)) = effort.guarded_tag(&template[i..])
+        {
+            adapted_effort = Some(effort);
+            out.push_str(&tag);
+            i += len;
+            continue;
+        }
         if template[i..].starts_with("{#") {
             let Some(end) = find_tag_end(template, i + 2, "#}") else {
                 out.push_str(&template[i..]);
@@ -453,7 +540,7 @@ fn normalize_jinja_syntax(template: &str) -> String {
         }
     }
 
-    out
+    (out, adapted_effort)
 }
 
 fn normalize_jinja_block(inner: &str) -> String {
@@ -626,16 +713,22 @@ fn adapt_gemma4_reasoning_template_source(source: &str) -> String {
         .replace(OLD_TOOL_LOOP_END, NEW_TOOL_LOOP_END)
 }
 
-pub(super) fn normalize_chat_template_source(source: &str) -> String {
-    let source = normalize_jinja_syntax(source);
+fn normalize_chat_template(source: &str) -> (String, Option<EffortTemplate>) {
+    let (source, effort) = normalize_jinja_syntax(source);
 
-    if is_gemma4_reasoning_field_template_source(&source) {
+    let source = if is_gemma4_reasoning_field_template_source(&source) {
         adapt_gemma4_reasoning_template_source(&source)
     } else if is_minimax_m2_template_source(&source) {
         adapt_minimax_m2_thinking_template_source(&source)
     } else {
         source
-    }
+    };
+    (source, effort)
+}
+
+#[cfg(test)]
+pub(super) fn normalize_chat_template_source(source: &str) -> String {
+    normalize_chat_template(source).0
 }
 
 /// Find a capability marker in executable Jinja, excluding prose, comments,
@@ -748,6 +841,7 @@ impl HfTokenizerConfigJsonFormatter {
 
         env.add_filter("tojson", tojson);
         env.add_filter("string", python_string);
+        env.add_filter("format", python_format);
         env.set_formatter(python_formatter);
 
         // Templates that round-trip tool call `arguments` (a JSON string) back into an
@@ -759,6 +853,8 @@ impl HfTokenizerConfigJsonFormatter {
         env.add_function("strftime_now", strftime_now);
 
         let mut supports_add_generation_prompt = None;
+        let mut default_effort_template = None;
+        let mut tool_use_effort_template = None;
 
         match &chat_template.0 {
             Either::Left(x) => {
@@ -769,7 +865,9 @@ impl HfTokenizerConfigJsonFormatter {
                     supports_add_generation_prompt = Some(true);
                 }
                 // Remove known non-standard tags before validation (they don't affect output)
-                let template_cleaned = normalize_chat_template_source(x);
+                let (template_cleaned, effort) = normalize_chat_template(x);
+                default_effort_template = effort;
+                tool_use_effort_template = effort;
                 env.add_template_owned("default", template_cleaned.clone())?;
                 env.add_template_owned("tool_use", template_cleaned)?;
             }
@@ -801,7 +899,12 @@ impl HfTokenizerConfigJsonFormatter {
                             supports_add_generation_prompt = Some(false);
                         }
                         // Remove known non-standard tags before validation (they don't affect output)
-                        let template_cleaned = normalize_chat_template_source(v);
+                        let (template_cleaned, effort) = normalize_chat_template(v);
+                        match k.as_str() {
+                            "default" => default_effort_template = effort,
+                            "tool_use" => tool_use_effort_template = effort,
+                            _ => (),
+                        }
                         env.add_template_owned(k.to_string(), template_cleaned)?;
                     }
                 }
@@ -827,7 +930,7 @@ impl HfTokenizerConfigJsonFormatter {
 
         // Detect if a given template natively handles reasoning_content (e.g.
         // Nemotron, Qwen3, or a Gemma4 tool template adapted by
-        // `normalize_chat_template_source`). If so, we must NOT inject <think>
+        // `normalize_chat_template`). If so, we must NOT inject <think>
         // blocks for that template — it renders reasoning itself. Per-template
         // (default vs tool_use) because HF configs can register different sources
         // for each: Gemma4 adapts only its `tool_use` template to read
@@ -870,6 +973,20 @@ impl HfTokenizerConfigJsonFormatter {
                 &tool_use_probe_tools,
                 &probe_tokens,
             );
+        let default_native_text_array_roles = detect_native_text_array_roles(
+            &env,
+            "default",
+            &default_probe_tools,
+            &probe_tokens,
+            default_template_handles_tool_calls_arguments_string,
+        );
+        let tool_use_native_text_array_roles = detect_native_text_array_roles(
+            &env,
+            "tool_use",
+            &tool_use_probe_tools,
+            &probe_tokens,
+            tool_use_template_handles_tool_calls_arguments_string,
+        );
         let mut default_system_normalization =
             detect_system_normalization(&env, "default", &default_probe_tools, &probe_tokens);
         let mut tool_use_system_normalization =
@@ -880,6 +997,17 @@ impl HfTokenizerConfigJsonFormatter {
             &default_probe_tools,
             &probe_tokens,
             requires_content_arrays,
+            &default_native_text_array_roles,
+            false,
+        );
+        default_system_normalization.fallback_developer_in_history = detect_developer_fallback(
+            &env,
+            "default",
+            &default_probe_tools,
+            &probe_tokens,
+            requires_content_arrays,
+            &default_native_text_array_roles,
+            true,
         );
         tool_use_system_normalization.fallback_developer = detect_developer_fallback(
             &env,
@@ -887,7 +1015,20 @@ impl HfTokenizerConfigJsonFormatter {
             &tool_use_probe_tools,
             &probe_tokens,
             requires_content_arrays,
+            &tool_use_native_text_array_roles,
+            false,
         );
+        tool_use_system_normalization.fallback_developer_in_history = detect_developer_fallback(
+            &env,
+            "tool_use",
+            &tool_use_probe_tools,
+            &probe_tokens,
+            requires_content_arrays,
+            &tool_use_native_text_array_roles,
+            true,
+        );
+        default_system_normalization.keep_rewritten_developers_as_system();
+        tool_use_system_normalization.keep_rewritten_developers_as_system();
         let default_template_requires_reasoning_string = default_template_handles_reasoning
             && detect_reasoning_string_requirement(
                 &env,
@@ -904,20 +1045,6 @@ impl HfTokenizerConfigJsonFormatter {
                 &probe_tokens,
                 tool_use_template_handles_tool_calls_arguments_string,
             );
-        let default_native_text_array_roles = detect_native_text_array_roles(
-            &env,
-            "default",
-            &default_probe_tools,
-            &probe_tokens,
-            default_template_handles_tool_calls_arguments_string,
-        );
-        let tool_use_native_text_array_roles = detect_native_text_array_roles(
-            &env,
-            "tool_use",
-            &tool_use_probe_tools,
-            &probe_tokens,
-            tool_use_template_handles_tool_calls_arguments_string,
-        );
 
         // Detect each variant once so rendering can safely fall back to flat tools.
         let handles_native_tools = |name| {
@@ -927,13 +1054,40 @@ impl HfTokenizerConfigJsonFormatter {
         };
         let default_template_handles_native_tools = handles_native_tools("default");
         let tool_use_template_handles_native_tools = handles_native_tools("tool_use");
+        let sorts_tool_results = |name| {
+            env.get_template(name).ok().is_some_and(|template| {
+                super::tool_result_order::sorts_tool_results(template.source())
+            })
+        };
+        let default_template_sorts_tool_results = sorts_tool_results("default");
+        let tool_use_template_sorts_tool_results = sorts_tool_results("tool_use");
 
+        let default_preserves_think_literals_with_reasoning = default_template_handles_reasoning
+            && preserves_think_literals_with_reasoning(
+                &env,
+                "default",
+                &default_probe_tools,
+                &probe_tokens,
+            );
+        let tool_use_preserves_think_literals_with_reasoning = tool_use_template_handles_reasoning
+            && preserves_think_literals_with_reasoning(
+                &env,
+                "tool_use",
+                &tool_use_probe_tools,
+                &probe_tokens,
+            );
         let control_markers = super::oai::ControlMarkers::from_config(&config);
+        let explicit_reasoning_control_markers = (default_preserves_think_literals_with_reasoning
+            || tool_use_preserves_think_literals_with_reasoning)
+            .then(|| control_markers.with_literal_think_markers());
 
         Ok(HfTokenizerConfigJsonFormatter {
+            default_effort_template,
+            tool_use_effort_template,
             env,
             config,
             control_markers,
+            explicit_reasoning_control_markers,
             mixins: Arc::new(mixins),
             supports_add_generation_prompt: supports_add_generation_prompt.unwrap_or(false),
             content_format: ChatTemplateContentFormat::Auto,
@@ -943,10 +1097,14 @@ impl HfTokenizerConfigJsonFormatter {
             exclude_tools_when_tool_choice_none,
             default_template_handles_native_tools,
             tool_use_template_handles_native_tools,
+            default_template_sorts_tool_results,
+            tool_use_template_sorts_tool_results,
             default_template_handles_reasoning,
             tool_use_template_handles_reasoning,
             default_template_requires_reasoning_string,
             tool_use_template_requires_reasoning_string,
+            default_preserves_think_literals_with_reasoning,
+            tool_use_preserves_think_literals_with_reasoning,
             image_placeholder_template,
             default_template_handles_tool_calls_arguments_string,
             tool_use_template_handles_tool_calls_arguments_string,
@@ -1141,7 +1299,7 @@ mod tests {
     #[test]
     fn test_normalize_dict_method_calls_rewrites_items_method() {
         let template = "{% for k, v in tool.parameters.properties.items() %}{{ k }}{% endfor %}";
-        let result = normalize_jinja_syntax(template);
+        let (result, _) = normalize_jinja_syntax(template);
         assert_eq!(
             result,
             "{% for k, v in tool.parameters.properties|items %}{{ k }}{% endfor %}"
@@ -1151,14 +1309,14 @@ mod tests {
     #[test]
     fn test_normalize_dict_method_calls_rewrites_expression_items_method() {
         let template = "{{ tool.parameters.properties.items() }}";
-        let result = normalize_jinja_syntax(template);
+        let (result, _) = normalize_jinja_syntax(template);
         assert_eq!(result, "{{ tool.parameters.properties|items }}");
     }
 
     #[test]
     fn test_normalize_dict_method_calls_preserves_literal_text() {
         let template = "Do not rewrite literal .items() text.";
-        let result = normalize_jinja_syntax(template);
+        let (result, _) = normalize_jinja_syntax(template);
         assert_eq!(result, template);
     }
 
@@ -1170,13 +1328,13 @@ mod tests {
             "{{ '.items()' }}",
             "{{ \".items()\" }}",
         );
-        let result = normalize_jinja_syntax(template);
+        let (result, _) = normalize_jinja_syntax(template);
         assert_eq!(result, template);
     }
 
     #[test]
     fn test_normalize_dict_method_calls_avoids_schema_items_collision() {
-        let template = normalize_jinja_syntax(
+        let (template, _) = normalize_jinja_syntax(
             "{% for param_name, param_spec in tool.parameters.properties.items() %}{{ param_name }}={{ param_spec.type }};{% endfor %}",
         );
 
@@ -1327,6 +1485,93 @@ mod tests {
         assert_eq!(
             render_hf(template, context! { s => "<b>\r\n&\u{2028}hi" }),
             "[<b>][&][hi]|[&lt;b&gt;][&amp;][hi]"
+        );
+    }
+
+    /// Python `str` of a list or dict is its `repr`, which Seed-OSS tool-call arguments and
+    /// Qwen3-Coder `<type>` unions put in the prompt.
+    #[test]
+    fn test_output_formats_containers_like_python() {
+        let v = json!([{"type": ["string", "null"]}, "it's", "a\"b'\n\u{a0}", 1e-7, true, null]);
+        let expected =
+            r#"[{'type': ['string', 'null']}, "it's", 'a"b\'\n\xa0', 1e-07, True, None]"#;
+        assert_eq!(render_hf("{{ v }}", context! { v => v.clone() }), expected);
+        assert_eq!(render_hf("{{ v | string }}", context! { v => v }), expected);
+    }
+
+    /// The Python spelling of a list or dict still goes through autoescape when it is on.
+    #[test]
+    fn test_output_containers_respect_autoescape() {
+        let v = json!(["<tag>", {"k": "a&b"}]);
+        assert_eq!(
+            render_hf(
+                "{% autoescape true %}{{ v }}{% endautoescape %}",
+                context! { v => v.clone() }
+            ),
+            "[&#x27;&lt;tag&gt;&#x27;, {&#x27;k&#x27;: &#x27;a&amp;b&#x27;}]"
+        );
+        assert_eq!(
+            render_hf(
+                "{% autoescape true %}{{ ['<tag>'] }}{% endautoescape %}",
+                context! {}
+            ),
+            "[&#x27;&lt;tag&gt;&#x27;]"
+        );
+        assert_eq!(
+            render_hf("{{ v }}", context! { v => v }),
+            "['<tag>', {'k': 'a&b'}]"
+        );
+    }
+
+    /// Llama 4 replays tool-call arguments with `"%s" | format(value)`, which prints a list
+    /// or dict argument as Python's `repr`; other arguments keep the builtin's conversions.
+    #[test]
+    fn test_format_filter_formats_containers_like_python() {
+        let args = json!({"paths": ["a.py", "it's"], "opts": {"k": [1.5, false, null]}});
+        assert_eq!(
+            render_hf(
+                r#"{% for k in args %}{{ k }}="{{ "%s" | format(args[k]) }}" {% endfor %}"#,
+                context! { args => args }
+            ),
+            r#"paths="['a.py', "it's"]" opts="{'k': [1.5, False, None]}" "#
+        );
+        assert_eq!(
+            render_hf(
+                r#"{{ "%s|%d|%.2f|%5s" | format(true, 3, 2.5, "a") }}"#,
+                context! {}
+            ),
+            "True|3|2.50|    a"
+        );
+    }
+
+    /// Named `%(key)s` placeholders read from keyword arguments or a positional mapping,
+    /// and a list or dict value they select prints as Python's `repr`.
+    #[test]
+    fn test_format_filter_named_placeholders() {
+        assert_eq!(
+            render_hf(r#"{{ "%(name)s" | format(name="Alice") }}"#, context! {}),
+            "Alice"
+        );
+        assert_eq!(
+            render_hf(
+                r#"{{ "%(k)s|%(n)d" | format(m) }}"#,
+                context! { m => json!({"k": "v", "n": 3}) }
+            ),
+            "v|3"
+        );
+        assert_eq!(
+            render_hf(
+                r#"{{ "%(a)s %(b)s" | format(a=["x", none], b={"k": 1.5}) }}"#,
+                context! {}
+            ),
+            "['x', None] {'k': 1.5}"
+        );
+        assert_eq!(
+            render_hf(
+                r#"{{ "%(a)s" | format(m) }}"#,
+                context! { m => json!({"a": {"t": [true, null]}}) }
+            ),
+            "{'t': [True, None]}"
         );
     }
 

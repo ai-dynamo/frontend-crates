@@ -178,92 +178,139 @@ fn string_value(schema: &Map<String, Value>) -> anyhow::Result<Format> {
         );
         return Ok(alternatives(formats));
     }
-    if let Some(pattern) = pattern {
-        return Ok(string_pattern_format(pattern));
+    // A pattern may admit the parameter close, and XGrammar has no intersection
+    // node to combine it with delimiter exclusion. Finite enums above are safe.
+    ensure!(
+        pattern.is_none(),
+        "unsupported raw ATEM string pattern without enum or const"
+    );
+    if min == 0 && max.is_none() {
+        return Ok(raw_text(&[PARAM_END, "<|"]));
     }
-    Ok(string_length_format(min, max).unwrap_or_else(|| raw_text(&[PARAM_END, "<|"])))
+    ensure!(
+        min <= MAX_STRING_MIN_LENGTH,
+        "unsupported raw ATEM string minLength above {MAX_STRING_MIN_LENGTH}"
+    );
+    ensure!(
+        max.is_none_or(|max| max <= MAX_STRING_MAX_LENGTH),
+        "unsupported raw ATEM string maxLength above {MAX_STRING_MAX_LENGTH}"
+    );
+    let freeform = schema.get("contentMediaType").and_then(Value::as_str) == Some("text/plain");
+    Ok(bounded_string(min, max, freeform))
 }
 
-/// One raw ATEM string character. A `<` may not start `</` or `<|`, so the
-/// value cannot contain the parameter close or a channel token.
-const STRING_ATOM: &str = r"(?:[^<]|<[^/|])";
+/// The minimum unrolls three rules per codepoint, and XGrammar compiles each
+/// rule against the whole vocabulary: about 0.6 s at 64 with the Muse Spark
+/// tokenizer (XGrammar 0.2.8). Larger minimums are rejected.
+const MAX_STRING_MIN_LENGTH: u64 = 64;
 
-/// EBNF for `STRING_ATOM`, matching the same strings as the regex.
-const STRING_ATOM_EBNF: &str = r#"atom ::= [^<] | "<" [^/|]"#;
+/// Larger maximums are rejected rather than dropped.
+const MAX_STRING_MAX_LENGTH: u64 = 4096;
 
-/// Bounds above this keep the unbounded raw-text format.
-const MAX_STRING_LENGTH_BOUND: u64 = 4096;
+/// Codepoint ranges that `str::trim` strips (`char::is_whitespace`).
+const TRIM_WHITESPACE: &[(u32, u32)] = &[
+    (0x09, 0x0D),
+    (0x20, 0x20),
+    (0x85, 0x85),
+    (0xA0, 0xA0),
+    (0x1680, 0x1680),
+    (0x2000, 0x200A),
+    (0x2028, 0x2029),
+    (0x202F, 0x202F),
+    (0x205F, 0x205F),
+    (0x3000, 0x3000),
+];
 
-/// Translate string length bounds into a raw-text format.
-///
-/// A counted regex such as `STRING_ATOM{1,256}` makes XGrammar mask fills cost
-/// ~1.8 s per token with the Muse Spark tokenizer, and speculative decoding fills
-/// one mask per draft token, stalling the whole batch. The grammar below matches
-/// the same atoms, `atom{min} atom*`, and enforces the maximum with an XGrammar
-/// rule character budget (`body[max_chars=N]`, XGrammar 0.2.6+), which costs
-/// nothing per fill. The budget counts codepoints; the minimum counts atoms, so
-/// a `<` and the character after it count once toward it.
-fn string_length_format(min_len: u64, max_len: Option<u64>) -> Option<Format> {
-    if min_len > MAX_STRING_LENGTH_BOUND
-        || max_len.is_some_and(|max_len| max_len > MAX_STRING_LENGTH_BOUND)
-        || (min_len == 0 && max_len.is_none())
-    {
-        return None;
-    }
-    let body = if min_len == 0 {
-        "atom*".to_string()
-    } else {
-        format!("atom{{{min_len}}} atom*")
+/// An EBNF character class.
+fn char_class(ranges: &[(u32, u32)]) -> String {
+    let escape = |c: u32| {
+        if c > 0xFFFF {
+            format!("\\U{c:08X}")
+        } else {
+            format!("\\u{c:04X}")
+        }
     };
-    let budget = max_len.map_or(String::new(), |max_len| format!("[max_chars={max_len}]"));
-    Some(Format::Grammar(GrammarFormat {
-        grammar: format!("root ::= body\nbody{budget} ::= {body}\n{STRING_ATOM_EBNF}"),
-    }))
-}
-
-/// XGrammar 0.2.3 regexes do not support lookahead, so a general intersection
-/// of `pattern` with length bounds or with the parameter close cannot be
-/// expressed. Match XGrammar's JSON-schema policy: `pattern` takes precedence
-/// over length bounds. A pattern that admits the parameter close is used as
-/// written; the parser keeps a close followed by more value text as data.
-fn string_pattern_format(pattern: &str) -> Format {
-    let anchored_start = pattern.starts_with('^');
-    let anchored_end = has_unescaped_trailing_dollar(pattern);
-    let pattern = pattern.strip_prefix('^').unwrap_or(pattern);
-    let pattern = if anchored_end {
-        pattern
-            .strip_suffix('$')
-            .expect("anchored pattern ends with a dollar")
-    } else {
-        pattern
-    };
-    let prefix = if anchored_start {
-        String::new()
-    } else {
-        format!("{STRING_ATOM}*")
-    };
-    let suffix = if anchored_end {
-        String::new()
-    } else {
-        format!("{STRING_ATOM}*")
-    };
-    Format::Regex(RegexFormat {
-        pattern: format!("{prefix}(?:{pattern}){suffix}"),
-    })
-}
-
-fn has_unescaped_trailing_dollar(pattern: &str) -> bool {
-    let Some(prefix) = pattern.strip_suffix('$') else {
-        return false;
-    };
-    prefix
-        .as_bytes()
+    let body: String = ranges
         .iter()
-        .rev()
-        .take_while(|byte| **byte == b'\\')
-        .count()
-        % 2
-        == 0
+        .map(|&(lo, hi)| {
+            if lo == hi {
+                escape(lo)
+            } else {
+                format!("{}-{}", escape(lo), escape(hi))
+            }
+        })
+        .collect();
+    format!("[{body}]")
+}
+
+/// Every codepoint outside `excluded`, which must be sorted and disjoint.
+/// XGrammar 0.2.7 rejects negated classes with non-ASCII members.
+fn complement(excluded: &[(u32, u32)]) -> Vec<(u32, u32)> {
+    let mut ranges = Vec::new();
+    let mut next = 0;
+    for &(lo, hi) in excluded {
+        if lo > next {
+            ranges.push((next, lo - 1));
+        }
+        next = hi + 1;
+    }
+    ranges.push((next, char::MAX as u32));
+    ranges
+}
+
+/// A raw ATEM string with codepoint length bounds.
+///
+/// The value may not contain `</` or `<|`, so it cannot close the parameter or
+/// start a channel token. It is a sequence of `[^<]` and `"<" [^</|]` units, so
+/// it also cannot contain `<<` or end with `<`. States: `s` before the first
+/// non-whitespace character, `a` between units, and `b` after a `<`.
+/// The parser JSON-decodes a value whose trimmed text is a JSON string, which
+/// could shorten it below `min`, so a bounded value may not begin with `"` after
+/// whitespace. Freeform `text/plain` values are kept verbatim and start in `a`.
+///
+/// `sK`, `aK` and `bK` consume exactly one codepoint and continue with `K - 1`,
+/// so the minimum counts codepoints. The maximum is an XGrammar rule character
+/// budget (`body[max_chars=N]`, XGrammar 0.2.6+). With the Muse Spark tokenizer,
+/// a counted regex makes every mask fill walk the counted states; a `"<"+` run
+/// or an optional trailing `<` costs ~80 ms per fill on XGrammar 0.2.8 or 0.2.7;
+/// and non-ASCII ranges in the units cost ~7 ms per fill on 0.2.7. The units
+/// below cost ~0.05 ms on 0.2.8 and ~0.2 ms on 0.2.7.
+fn bounded_string(min: u64, max: Option<u64>, freeform: bool) -> Format {
+    let whitespace = char_class(TRIM_WHITESPACE);
+    let mut excluded = TRIM_WHITESPACE.to_vec();
+    excluded.extend([(0x22, 0x22), (0x3C, 0x3C)]);
+    excluded.sort_unstable();
+    let other = char_class(&complement(&excluded));
+    let budget = max.map_or(String::new(), |max| format!("[max_chars={max}]"));
+    let start = if freeform || min == 0 { "a" } else { "s" };
+    let mut rules = vec![
+        "root ::= body".to_string(),
+        format!("body{budget} ::= {start}{min}"),
+        "a0 ::= unit*".to_string(),
+        r#"unit ::= [^<] | "<" [^</|]"#.to_string(),
+        "b0 ::= [^</|] a0".to_string(),
+    ];
+    if start == "s" {
+        rules.push(format!("s0 ::= {whitespace}* ({other} a0 | \"<\" b0)?"));
+    }
+    for k in 1..=min {
+        let j = k - 1;
+        // `b0` needs one more codepoint, which an exact length has no room
+        // for; XGrammar would exceed the budget rather than reject.
+        let lt = if k == 1 && max == Some(min) {
+            String::new()
+        } else {
+            format!(" | \"<\" b{j}")
+        };
+        if start == "s" {
+            rules.push(format!("s{k} ::= {whitespace} s{j} | {other} a{j}{lt}"));
+        }
+        rules.push(format!("a{k} ::= [^<] a{j}{lt}"));
+        rules.push(format!("b{k} ::= [^</|] a{j}"));
+    }
+    Format::Grammar(GrammarFormat {
+        grammar: rules.join("\n"),
+    })
 }
 
 fn value_format(schema: &Value, root: &Value, any_order: bool) -> anyhow::Result<Format> {
@@ -285,6 +332,7 @@ fn value_format(schema: &Value, root: &Value, any_order: bool) -> anyhow::Result
         style: JsonSchemaStyle::Json,
         any_order,
         max_whitespace_cnt: None,
+        excludes: Vec::new(),
     }))
 }
 
@@ -487,6 +535,7 @@ impl MuseSparkGrammar {
             style: JsonSchemaStyle::Json,
             any_order: false,
             max_whitespace_cnt: None,
+            excludes: Vec::new(),
         }))
     }
 
@@ -582,5 +631,22 @@ impl ToolCallGrammar for MuseSparkGrammar {
             self.calls(policy, any_order)?,
             self.structured_answer(schema),
         ])))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn trim_whitespace_matches_char_is_whitespace() {
+        let listed = |c: u32| {
+            TRIM_WHITESPACE
+                .iter()
+                .any(|&(lo, hi)| (lo..=hi).contains(&c))
+        };
+        for c in (0..=char::MAX as u32).filter_map(char::from_u32) {
+            assert_eq!(listed(c as u32), c.is_whitespace(), "{:#X}", c as u32);
+        }
     }
 }
