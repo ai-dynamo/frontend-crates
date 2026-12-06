@@ -23,6 +23,7 @@ import capture_sources
 import import_peer_unified
 import reconcile_dynamo_captures as reconcile
 import unified_history
+import v1_capture_retention
 from capture_stimulus import unavailable_result
 from capture_unified_job import build_job
 from conformance.utils.tests.test_dynamo_release_capture import v2_capture
@@ -224,6 +225,14 @@ def test_reconciliation_imports_only_complete_runs_and_skips_the_identical_rerun
     shutil.copytree(source, store)
     _write_capture(store, "11.0.13", {"text_only": _change("eligible")}, implementation="dynamo_v1")
     _write_capture(store, "11.0.14", {"text_only": _change("yanked")}, implementation="dynamo_v1")
+    # Current v1 lives only in its versionless YAML, as on main; a v2-only run must not
+    # leave the temporary versioned copy it preserves behind.
+    jobs = _receipted_jobs(store, tmp_path / "v1-jobs", "dynamo_v1", "batch", versions=("12.0.0",))
+    import_peer_unified.import_capture_groups(store, {"dynamo_v1": jobs}, compact_executions=True)
+    v1_capture_retention.retain(store)
+    unified_history.refresh_current_snapshots(root, unified_history.load_store(store))
+    v1_capture_retention.remove_current_duplicates(root)
+    current_v1 = (store / "families/gemma4/dynamo_v1.yaml").read_bytes()
     retained_v1 = {path.name: path.read_bytes() for path in (store / "families/gemma4").glob("dynamo_v1-*.yaml")}
     inventory = root / "conformance/dynamo-capture-inventory.yaml"
     target = {"implementation": "dynamo_v2", "version": "0.7.24", "source_kind": "crate", "checksum": "c" * 64, "git_commit": "e" * 40}
@@ -236,7 +245,10 @@ def test_reconciliation_imports_only_complete_runs_and_skips_the_identical_rerun
     def history_view(checkout, history):
         with tempfile.TemporaryDirectory(dir=tmp_path) as directory:
             staged = Path(directory)
-            shutil.copytree(checkout / capture_sources.STORE, staged / capture_sources.STORE)
+            # Like the real view, stage only retained history, not versionless current YAML.
+            shutil.copytree(checkout / capture_sources.STORE, staged / capture_sources.STORE,
+                            ignore=lambda _directory, names: [name for name in names
+                                                              if name in {"dynamo_v1.yaml", "dynamo_v1_jail.yaml"}])
             yield staged
 
     def capture_inventory(inventory, work, workers, *, store_root):
@@ -271,6 +283,7 @@ def test_reconciliation_imports_only_complete_runs_and_skips_the_identical_rerun
     else:
         assert reconcile.reconcile(root, tmp_path / "run-1", discover=False, versions=[target["version"]]) == {"targets": 1, "pending": 1, "qualified": 0}
         assert retained_v1 == {path.name: path.read_bytes() for path in (store / "families/gemma4").glob("dynamo_v1-*.yaml")}
+        assert (store / "families/gemma4/dynamo_v1.yaml").read_bytes() == current_v1
         after = unified_history.store_inventory(store)
 
         def unexpected(*args, **kwargs):
