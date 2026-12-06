@@ -2423,7 +2423,6 @@ mod reasoning_effort_tests {
         }
     }
 
-    /// The `reasoning` object a request carries after deserialization, as JSON.
     fn parsed_reasoning(
         reasoning: serde_json::Value,
     ) -> Result<serde_json::Value, serde_json::Error> {
