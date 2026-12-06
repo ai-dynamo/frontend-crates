@@ -116,6 +116,8 @@ workspace_crate(
     crate_name = "dynamo_renderer",
     deps = [":protocols", ":tokenizers"],
     dev_deps = [":parsers_v2"],
+    # tool_media_order scans the formatter sources to check each one is classified.
+    test_data = glob(["renderer/src/**/*.rs"]),
     test_deps_exclude = {
         "unit_test": [":parsers_v2"],
         "doc_test": [":parsers_v2"],
