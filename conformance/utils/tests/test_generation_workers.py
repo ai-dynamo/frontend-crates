@@ -37,7 +37,7 @@ def _blocking_job(item):
 def tiny_worker_admission(monkeypatch):
     # Pool semantics need their requested participants even on a constrained host;
     # the real CPU, cgroup, and memory admission policy has its own tests.
-    def admitted_count(jobs=None):
+    def admitted_count(jobs=None, worker_memory=None):
         if multiprocessing.current_process().name != "MainProcess":
             return 1
         requested = generation_workers._requested.get()
@@ -69,6 +69,14 @@ def test_worker_admission_honors_affinity_memory_and_nested_process(monkeypatch)
         assert generation_workers.worker_count() == 1
         monkeypatch.setattr(generation_workers.multiprocessing, "current_process", lambda: SimpleNamespace(name="worker"))
         assert generation_workers.worker_count() == 1
+
+
+def test_light_phases_can_admit_every_cpu_on_a_16_gib_runner(monkeypatch):
+    gib = generation_workers.GIB
+    monkeypatch.setattr(generation_workers, "_limits", lambda: (4, 15 * gib))
+    with generation_workers.worker_policy(generation_workers.available_cpus()):
+        assert generation_workers.worker_count() == 2
+        assert generation_workers.worker_count(worker_memory=gib) == 4
 
 
 def test_final_serial_job_cannot_escape_memory_guard(monkeypatch):
