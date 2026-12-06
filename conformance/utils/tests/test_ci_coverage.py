@@ -827,7 +827,12 @@ def test_bazel_cache_plan_separates_main_and_pr_namespaces(tmp_path, ref, pr_num
         assert values["pr-restore-prefix"] == ""
 
 
-def test_bazel_pr_cache_cleanup_is_scoped_and_keeps_current_entry(tmp_path):
+@pytest.mark.parametrize(("mode", "entries", "deleted"), [
+    ("latest", "2026-12-06T10:00:00Z\t101\n2026-12-06T09:00:00Z\t100\n", ["100"]),
+    ("all", "2026-12-06T10:00:00Z\t101\n2026-12-06T09:00:00Z\t100\n", ["101", "100"]),
+    ("latest", "", []),
+])
+def test_bazel_pr_cache_cleanup_is_scoped_and_keeps_latest_entry(tmp_path, mode, entries, deleted):
     root = Path(__file__).resolve().parents[3]
     commands = tmp_path / "commands"
     commands.mkdir()
@@ -835,7 +840,7 @@ def test_bazel_pr_cache_cleanup_is_scoped_and_keeps_current_entry(tmp_path):
     gh.write_text(
         "#!/usr/bin/env bash\n"
         "printf '%s\\0' \"$@\" >> \"$GH_ARGS\"\n"
-        "if [[ \"$*\" == *'--paginate'* ]]; then printf '101\\n'; fi\n"
+        "if [[ \"$*\" == *'--paginate'* ]]; then printf '%s' \"$CACHE_ENTRIES\"; fi\n"
     )
     gh.chmod(0o755)
     args_path = tmp_path / "gh-args"
@@ -844,43 +849,59 @@ def test_bazel_pr_cache_cleanup_is_scoped_and_keeps_current_entry(tmp_path):
         "PATH": f"{commands}{os.pathsep}{os.defpath}",
         "GH_ARGS": str(args_path),
         "GITHUB_REPOSITORY": "ai-dynamo/frontend-crates",
+        "CACHE_ENTRIES": entries,
     }
-    result = subprocess.run(["bash", str(root / "ci/bazel/ci.sh"), "prune-pr-cache", "678",
-                             "bazel-v3-Linux-9.3.2-abc-pr-678-current"], cwd=root,
+    result = subprocess.run(["bash", str(root / "ci/bazel/ci.sh"), "prune-pr-cache", "678", mode], cwd=root,
                             env=environment, capture_output=True, text=True)
     assert result.returncode == 0, result.stdout + result.stderr
     args = args_path.read_bytes().decode().split("\0")
     assert "repos/ai-dynamo/frontend-crates/actions/caches?ref=refs/heads/pull-request/678&per_page=100" in args
     query = args[args.index("--jq") + 1]
     assert 'contains("-pr-678-")' in query
-    assert '!= "bazel-v3-Linux-9.3.2-abc-pr-678-current"' in query
-    assert "repos/ai-dynamo/frontend-crates/actions/caches/101" in args
+    assert "[.created_at, .id] | @tsv" in query
+    assert [argument.rsplit("/", 1)[-1] for argument in args if argument.startswith("repos/ai-dynamo/frontend-crates/actions/caches/")] == deleted
+
+
+def test_bazel_pr_cache_cleanup_rejects_invalid_scope_and_mode():
+    root = Path(__file__).resolve().parents[3]
+    for pr_number, mode in (("678;rm", "latest"), ("678", "all-but-one")):
+        result = subprocess.run(["bash", str(root / "ci/bazel/ci.sh"), "prune-pr-cache", pr_number, mode],
+                                cwd=root, env={**os.environ, "GITHUB_REPOSITORY": "ai-dynamo/frontend-crates"},
+                                capture_output=True, text=True)
+        assert result.returncode == 2
 
 
 def test_bazel_cache_workflow_restores_main_before_pr_and_keeps_cache_failures_nonfatal():
     root = Path(__file__).resolve().parents[3]
     workflow = yaml.safe_load((root / ".github/workflows/ci.yml").read_text())
     job = workflow["jobs"]["bazel-rust"]
-    assert job["permissions"] == {"actions": "write", "contents": "read"}
+    assert job.get("permissions", workflow["permissions"]) == {"contents": "read"}
     assert job["concurrency"] == {"group": "bazel-cache-${{ github.ref }}", "cancel-in-progress": False}
     steps = job["steps"]
     main_restore = next(index for index, step in enumerate(steps) if step.get("id") == "main-cache")
     pr_restore = next(index for index, step in enumerate(steps) if step.get("id") == "pr-cache")
     build_test = next(index for index, step in enumerate(steps) if step.get("name") == "Build and test with Bazel")
     save = next(step for step in steps if step.get("id") == "save-cache")
-    cleanup = next(step for step in steps if step.get("name") == "Remove older Bazel caches for this PR")
     assert main_restore < pr_restore < build_test
     assert steps[main_restore]["continue-on-error"] is True
     assert steps[pr_restore]["continue-on-error"] is True
     assert save["continue-on-error"] is True
     assert steps.index(save) > build_test
-    assert cleanup["continue-on-error"] is True
+    assert not any("prune-pr-cache" in step.get("run", "") for step in steps)
+    assert not any(job.get("permissions", {}).get("actions") == "write" for job in workflow["jobs"].values())
 
-    cleanup_workflow = (root / ".github/workflows/cleanup-bazel-pr-cache.yml").read_text()
-    assert "types: [closed]" in cleanup_workflow
-    assert "actions: write" in cleanup_workflow
-    assert "bazel-v3-" in cleanup_workflow
-    assert "-pr-${PR_NUMBER}-" in cleanup_workflow
+    cleanup_workflow = yaml.load((root / ".github/workflows/cleanup-bazel-pr-cache.yml").read_text(), Loader=yaml.BaseLoader)
+    assert cleanup_workflow["on"]["pull_request"] == {"types": ["closed"]}
+    assert cleanup_workflow["on"]["workflow_run"] == {"workflows": ["ci"], "types": ["completed"]}
+    assert cleanup_workflow["permissions"] == {"contents": "read"}
+    cleanup_job = cleanup_workflow["jobs"]["cleanup"]
+    assert cleanup_job["permissions"] == {"actions": "write", "contents": "read"}
+    checkout, prune = cleanup_job["steps"]
+    assert checkout["with"] == {"ref": "${{ github.workflow_sha }}", "persist-credentials": "false"}
+    assert "pull-request/" in cleanup_job["if"]
+    assert prune["env"]["GH_TOKEN"] == "${{ github.token }}"
+    assert 'mode=all' in prune["run"] and 'mode=latest' in prune["run"]
+    assert prune["run"].strip().endswith('ci/bazel/ci.sh prune-pr-cache "$PR_NUMBER" "$mode"')
 
 
 def test_bazel_explicit_tests_match_cargo_test_targets():

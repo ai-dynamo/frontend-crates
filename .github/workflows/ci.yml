@@ -105,9 +105,6 @@ jobs:
     concurrency:
       group: bazel-cache-${{ github.ref }}
       cancel-in-progress: false
-    permissions:
-      actions: write
-      contents: read
     steps:
       - name: Checkout
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
@@ -148,13 +145,6 @@ jobs:
         with:
           path: ${{ steps.plan.outputs.paths }}
           key: ${{ steps.plan.outputs.pr-number != '' && steps.pr-cache.outputs.cache-primary-key || steps.main-cache.outputs.cache-primary-key }}
-
-      - name: Remove older Bazel caches for this PR
-        if: ${{ !cancelled() && steps.plan.outputs.pr-number != '' && (steps.save-cache.outcome == 'success' || steps.pr-cache.outputs.cache-hit == 'true') }}
-        continue-on-error: true
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: ci/bazel/ci.sh prune-pr-cache "${{ steps.plan.outputs.pr-number }}" "${{ steps.plan.outputs.pr-key }}"
 
   rust:
     needs: prepare
