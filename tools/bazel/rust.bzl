@@ -11,6 +11,7 @@ def workspace_crate(
         main_only = False,
         test_compile_data = {},
         test_binaries = {},
+        explicit_tests = {},
         rustc_flags = [],
         unit_size = "medium",
         suffix = "",
@@ -27,7 +28,9 @@ def workspace_crate(
         test_deps_exclude = {}):
     """Build one Cargo package at `path` as `//:<path with _><suffix>` plus its tests.
 
-    Binaries and tests follow Cargo auto-discovery: `src/bin/*.rs` and `tests/*.rs`.
+    Binaries and tests follow Cargo auto-discovery: `src/bin/*.rs`, `tests/*.rs`,
+    and `tests/<dir>/main.rs`. `explicit_tests` maps each `[[test]]` name in the
+    package's Cargo.toml to its path; a pytest keeps the two lists equal.
     A call with `suffix` builds a variant: only the listed `tests` (None means
     all), run with `test_args`, `test_env`, and `test_data`. A variant with
     `crate_features` compiles its own library; otherwise it reuses the default one.
@@ -65,7 +68,7 @@ def workspace_crate(
         return {alias: dep for alias, dep in test_aliases.items() if dep not in excluded}
 
     fixtures = native.glob([path + "/tests/fixtures/**", path + "/tests/data/**"], allow_empty = True)
-    support = native.glob([path + "/tests/support/**", path + "/tests/common/**"], allow_empty = True)
+    support = native.glob([path + "/tests/support/**", path + "/tests/shared/**", path + "/tests/common/**"], allow_empty = True)
 
     library = ":" + (name if crate_features or not suffix else base)
     if library == ":" + name:
@@ -135,8 +138,18 @@ def workspace_crate(
             deps = deps_for_test("doc_test"),
             proc_macro_deps = test_macros,
         )
+    shared = native.glob([path + "/tests/common/**/*.rs", path + "/tests/support/**/*.rs", path + "/tests/shared/**/*.rs"], allow_empty = True)
+    roots = {}
     for source in native.glob([path + "/tests/*.rs"], allow_empty = True):
-        test = source.removeprefix(path + "/tests/").removesuffix(".rs")
+        roots[source.removeprefix(path + "/tests/").removesuffix(".rs")] = (source, [])
+    for source in native.glob([path + "/tests/*/main.rs"], allow_empty = True):
+        directory = source.removesuffix("/main.rs")
+        roots[directory.removeprefix(path + "/tests/")] = (source, native.glob([directory + "/**/*.rs"]))
+    for test, relative in explicit_tests.items():
+        source = path + "/" + relative
+        directory = source.rpartition("/")[0]
+        roots[test] = (source, native.glob([directory + "/**/*.rs"]))
+    for test, (source, local) in roots.items():
         if tests != None and test not in tests:
             continue
         children = test_binaries.get(test, [])
@@ -145,7 +158,7 @@ def workspace_crate(
             size = test_sizes.get(test, "medium"),
             crate_name = test,
             crate_root = source,
-            srcs = [source] + native.glob([path + "/tests/common/**/*.rs", path + "/tests/support/**/*.rs"], allow_empty = True),
+            srcs = depset([source] + local + shared).to_list(),
             edition = "2024",
             crate_features = crate_features,
             deps = [library] + normal + deps_for_test(test),
