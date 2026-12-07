@@ -1126,7 +1126,9 @@ from the `video_processor` entry of `processor_config.json`, with
 missing key. The image bounds and normalization are SGLang's (1 to 4096
 tokens, mean and std 0.5). SGLang reads no image processor file for Muse,
 so neither does the resolver. The spec takes no video when the tokenizer
-lacks a video id or a video value is malformed. `samples_per_token` is the
+lacks a video id, or when `processor_config.json`, its `video_processor`
+entry or a video value is malformed. Images resolve in each case.
+`samples_per_token` is the
 product of `config.json` `audio_config.patch_sizes` (1920 when omitted), and
 the spec takes no audio when the tokenizer lacks one of the three audio ids.
 `spec_from_hf_configs` refuses `muse_spark`: the two files lack the

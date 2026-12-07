@@ -1021,9 +1021,8 @@ pub fn spec_from_model_dir(dir: &std::path::Path) -> Result<ProcessorSpec> {
     };
     match config["model_type"].as_str() {
         Some("muse_spark") => {
-            let processor = read_optional_json(dir, "processor_config.json")?;
-            resolve_muse_spark(&config, processor.as_ref(), &tokenizer()?)
-                .map(ProcessorSpec::MuseSpark)
+            let processor = read_optional_json(dir, "processor_config.json");
+            resolve_muse_spark(&config, &processor, &tokenizer()?).map(ProcessorSpec::MuseSpark)
         }
         Some("inkling_mm_model") => resolve_inkling(&config).map(ProcessorSpec::Inkling),
         Some("glm5_next") => {
@@ -1552,10 +1551,11 @@ fn resolve_nemotron_vl_video(
 /// from `config.json` `vision_config`, its own `PreprocessConfig` bounds and
 /// normalization, and the `video_processor` values of `processor_config.json`.
 /// It reads no image processor file, so neither does this. Video is `None`
-/// when the tokenizer lacks a video id or a video value is malformed.
+/// when the tokenizer lacks a video id or a video setting is malformed, and
+/// images resolve either way.
 fn resolve_muse_spark(
     config: &Value,
-    processor: Option<&Value>,
+    processor: &Result<Option<Value>>,
     tokenizer_json: &str,
 ) -> Result<MuseSparkSpec> {
     use serde::de::{Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
@@ -1656,14 +1656,12 @@ fn resolve_muse_spark(
     struct Vision {
         patch_size: u32,
         merge_size: u32,
-        patch_temporal: u32,
     }
     impl Default for Vision {
         fn default() -> Self {
             Self {
                 patch_size: 14,
                 merge_size: 2,
-                patch_temporal: 2,
             }
         }
     }
@@ -1695,8 +1693,8 @@ fn resolve_muse_spark(
         .unwrap_or_default();
     let video = resolve_muse_spark_video(
         [find(3), find(4), find(5), find(6)],
-        vision.patch_temporal,
-        processor.and_then(|processor| processor.get("video_processor")),
+        &config["vision_config"],
+        processor,
     );
     let audio = resolve_muse_spark_audio([find(7), find(8), find(9)], &config["audio_config"]);
     Ok(MuseSparkSpec {
@@ -1739,11 +1737,12 @@ fn resolve_muse_spark_audio(
 
 /// SGLang's `_load_video_processor_config` over `PreprocessConfig`'s defaults:
 /// `num_frames` 96, `max_video_frame_tokens` 144, `fps` 2 and
-/// `"Time: {s:.1f}s"` for a missing key.
+/// `"Time: {s:.1f}s"` for a missing key, and `vision_config.patch_temporal`, 2
+/// when omitted.
 fn resolve_muse_spark_video(
     ids: [Option<i32>; 4],
-    patch_temporal: u32,
-    video: Option<&Value>,
+    vision: &Value,
+    processor: &Result<Option<Value>>,
 ) -> Option<MuseSparkVideoSpec> {
     let [
         video_token_id,
@@ -1751,7 +1750,15 @@ fn resolve_muse_spark_video(
         video_end_token_id,
         frame_separator_token_id,
     ] = ids;
-    let value = |key: &str| video.and_then(|video| video.get(key));
+    let missing = Map::new();
+    let video = match processor.as_ref().ok()? {
+        None => &missing,
+        Some(processor) => match processor.as_object()?.get("video_processor") {
+            None => &missing,
+            Some(video) => video.as_object()?,
+        },
+    };
+    let value = |key: &str| video.get(key);
     let sampling_fps = match value("fps") {
         None => Some(2.0),
         Some(Value::Null) => None,
@@ -1763,7 +1770,10 @@ fn resolve_muse_spark_video(
         video_start_token_id: video_start_token_id?,
         video_end_token_id: video_end_token_id?,
         frame_separator_token_id: frame_separator_token_id?,
-        patch_temporal,
+        patch_temporal: match vision.get("patch_temporal") {
+            None => 2,
+            Some(patch_temporal) => u32::try_from(patch_temporal.as_u64()?).ok()?,
+        },
         sampling_fps,
         max_frames: match value("num_frames") {
             None => 96,

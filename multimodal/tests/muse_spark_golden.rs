@@ -243,21 +243,22 @@ fn checkpoint_without_its_ids_is_refused() {
     assert!(matches!(resolved, Err(MmError::InvalidInput { .. })));
 }
 
+fn video_ids(c: &mut Value) {
+    let tokens = c["added_tokens"].as_array_mut().unwrap();
+    for (id, content) in [
+        (200091, "<|video|>"),
+        (200082, "<|vid_start|>"),
+        (200083, "<|vid_end|>"),
+        (200087, "<|vid_frame_separator|>"),
+    ] {
+        tokens.push(json!({"id": id, "content": content}));
+    }
+}
+
 /// SGLang's video values: the checkpoint's `video_processor` entry, else
 /// `PreprocessConfig`'s defaults. `fps` null or 0 keeps every frame.
 #[test]
 fn checkpoint_resolves_its_video_values() {
-    fn video_ids(c: &mut Value) {
-        let tokens = c["added_tokens"].as_array_mut().unwrap();
-        for (id, content) in [
-            (200091, "<|video|>"),
-            (200082, "<|vid_start|>"),
-            (200083, "<|vid_end|>"),
-            (200087, "<|vid_frame_separator|>"),
-        ] {
-            tokens.push(json!({"id": id, "content": content}));
-        }
-    }
     fn shipped(c: &mut Value) {
         video_ids(c);
         c["processor_config"]["video_processor"] = json!({
@@ -294,6 +295,69 @@ fn checkpoint_resolves_its_video_values() {
         }),
     ] {
         assert_eq!(video(name, edit).unwrap().sampling_fps, None, "{name}");
+    }
+}
+
+/// A malformed video setting turns video off and leaves images on; a missing
+/// one takes the default.
+#[test]
+fn checkpoint_with_malformed_video_settings_serves_images() {
+    let recorded: MuseSparkSpec =
+        serde_json::from_value(fixture("cases.json")["spec"].clone()).unwrap();
+    let spec = |name: &str, resolved| match resolved {
+        Ok(ProcessorSpec::MuseSpark(spec)) => spec,
+        resolved => panic!("{name}: expected a Muse Spark spec, got {resolved:?}"),
+    };
+    for (name, edit) in [
+        (
+            "patch-temporal-null",
+            (|c| {
+                video_ids(c);
+                c["config"]["vision_config"]["patch_temporal"] = Value::Null;
+            }) as fn(&mut Value),
+        ),
+        ("video-entry-null", |c| {
+            video_ids(c);
+            c["processor_config"]["video_processor"] = Value::Null;
+        }),
+        ("video-entry-list", |c| {
+            video_ids(c);
+            c["processor_config"]["video_processor"] = json!([]);
+        }),
+    ] {
+        assert_eq!(spec(name, resolve(name, edit)), recorded, "{name}");
+    }
+    let dir = checkpoint_dir("processor-invalid", video_ids);
+    std::fs::write(dir.join("processor_config.json"), "{").unwrap();
+    let resolved = spec_from_model_dir(&dir);
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(spec("processor-invalid", resolved), recorded);
+
+    for (name, edit) in [
+        (
+            "no-processor-file",
+            (|c| {
+                video_ids(c);
+                c["processor_config"] = Value::Null;
+            }) as fn(&mut Value),
+        ),
+        ("no-patch-temporal", |c| {
+            video_ids(c);
+            (c["config"]["vision_config"].as_object_mut().unwrap()).remove("patch_temporal");
+        }),
+    ] {
+        let video = spec(name, resolve(name, edit)).video.unwrap();
+        assert_eq!(
+            (
+                video.patch_temporal,
+                video.sampling_fps,
+                video.max_frames,
+                video.max_tokens_per_frame,
+                video.timestamp_format.as_str(),
+            ),
+            (2, Some(2.0), 96, 144, "Time: {s:.1f}s"),
+            "{name}"
+        );
     }
 }
 

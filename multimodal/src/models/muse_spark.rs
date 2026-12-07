@@ -520,9 +520,20 @@ impl MuseSparkProcessor {
     fn slots(&self, ids: &[i32]) -> Result<Vec<Slot>> {
         let video = self.spec.video.as_ref();
         let audio = self.spec.audio.as_ref();
+        let opens = |id: &i32| {
+            *id == self.spec.image_start_token_id
+                || *id == self.spec.image_token_id
+                || video.is_some_and(|video| {
+                    *id == video.video_start_token_id || *id == video.video_token_id
+                })
+                || audio.is_some_and(|audio| {
+                    *id == audio.audio_start_token_id || *id == audio.audio_token_id
+                })
+        };
         let mut slots = Vec::new();
         let mut pos = 0;
-        while pos < ids.len() {
+        while let Some(skip) = ids[pos..].iter().position(opens) {
+            pos += skip;
             let id = ids[pos];
             let span = if id == self.spec.image_start_token_id {
                 Some((Modality::Image, self.spec.image_end_token_id))
@@ -857,21 +868,31 @@ impl MuseSparkProcessor {
             .try_reserve_exact(3 * plane * frames.len())
             .map_err(|_| MmError::limit_exceeded("muse_spark: feature allocation failed"))?;
         pixel_values.resize(3 * plane * frames.len(), 0.0f32);
-        execution::for_chunks_mut(&mut pixel_values, 3 * plane, |frame, out| {
-            let rgb = frames[frame];
-            let resized;
-            let data = if (th, tw) != (h, w) {
-                resized = resize_rgb(rgb, h, w, th, tw, Resample::Pil(Filter::Lanczos));
-                &resized
-            } else {
-                rgb
-            };
-            for (c, channel) in out.chunks_exact_mut(plane).enumerate() {
-                for (value, pixel) in channel.iter_mut().zip(data.chunks_exact(3)) {
-                    *value = self.lut[c][pixel[c] as usize];
-                }
+        let resize = |rgb: &[u8]| {
+            ((th, tw) != (h, w))
+                .then(|| resize_rgb(rgb, h, w, th, tw, Resample::Pil(Filter::Lanczos)))
+        };
+        let normalize = |rgb: &[u8], c: usize, channel: &mut [f32]| {
+            for (value, pixel) in channel.iter_mut().zip(rgb.chunks_exact(3)) {
+                *value = self.lut[c][pixel[c] as usize];
             }
-        });
+        };
+        if let [rgb] = frames {
+            // One job per channel keeps a lone image parallel.
+            let resized = resize(rgb);
+            let rgb = resized.as_deref().unwrap_or(rgb);
+            execution::for_chunks_mut(&mut pixel_values, plane, |c, channel| {
+                normalize(rgb, c, channel)
+            });
+        } else {
+            execution::for_chunks_mut(&mut pixel_values, 3 * plane, |frame, out| {
+                let resized = resize(frames[frame]);
+                let rgb = resized.as_deref().unwrap_or(frames[frame]);
+                for (c, channel) in out.chunks_exact_mut(plane).enumerate() {
+                    normalize(rgb, c, channel);
+                }
+            });
+        }
         Ok((pixel_values, th, tw))
     }
 }
