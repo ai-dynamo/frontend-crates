@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [12.0.2](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-parsers-v12.0.1...dynamo-parsers-v12.0.2) - 2026-12-07
+
+### Bug fixes
+
+- *(ci)* Run every ignored Rust test unless CI lists a reason ([#732](https://github.com/ai-dynamo/frontend-crates/pull/732))
+
 ## [12.0.1](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-parsers-v12.0.0...dynamo-parsers-v12.0.1) - 2026-12-07
 
 ### Bug fixes
