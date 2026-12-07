@@ -85,7 +85,15 @@ fn restore_guided_literals(text: &str) -> String {
 fn harmony_encoding() -> Result<&'static HarmonyEncoding> {
     harmony_gpt_oss_encoding()
         .as_ref()
-        .map_err(|error| anyhow::anyhow!("Harmony encoding unavailable: {error}"))
+        .map_err(encoding_unavailable)
+}
+
+/// The load result is cached, so its error is only borrowed and cannot become this
+/// error's source. Format it with `{:#}` to keep its whole chain in the message: the
+/// outermost context alone ("loading GPT-OSS Harmony encoding") hides why the load
+/// failed, for example the DNS or HTTP error behind a failed vocabulary download.
+fn encoding_unavailable(error: &anyhow::Error) -> anyhow::Error {
+    anyhow::anyhow!("Harmony encoding unavailable: {error:#}")
 }
 
 /// Collected once: `CoreBPE::encode_with_special_tokens` rebuilds this set (~1,090 strings) per call.
@@ -1749,6 +1757,19 @@ fn guided_strip_text(text: &str) -> String {
 mod tests {
     use super::*;
     use crate::unified::{UnifiedEvent, UnifiedParserEvent, UnifiedParserExt};
+
+    #[test]
+    fn encoding_unavailable_keeps_the_cause() {
+        let cause = anyhow::anyhow!("dns error: failed to lookup address information")
+            .context("error downloading or loading vocab file")
+            .context("loading GPT-OSS Harmony encoding");
+        assert_eq!(
+            encoding_unavailable(&cause).to_string(),
+            "Harmony encoding unavailable: loading GPT-OSS Harmony encoding: \
+             error downloading or loading vocab file: \
+             dns error: failed to lookup address information"
+        );
+    }
 
     #[test]
     fn incomplete_utf8_at_boundary_keeps_completed_tool_arguments() {
