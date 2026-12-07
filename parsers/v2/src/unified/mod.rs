@@ -367,7 +367,7 @@ macro_rules! unified_registry {
 
 unified_registry! {
     "deepseek_v4" => deepseek_v4::deepseek_v4_unified,
-    "deepseek_v41" => deepseek_v41::deepseek_v41_unified,
+    "deepseek_v41" | "deepseekv41" => deepseek_v41::deepseek_v41_unified,
     "gemma4" => gemma4::gemma4_unified,
     "glm47" => glm47::glm47_unified,
     "hermes" => hermes::hermes_unified,
