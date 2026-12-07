@@ -235,36 +235,34 @@ impl QwenVlProcessor {
         media: &[QwenVlMedia<'_>],
         text: &dyn TextEncoder,
     ) -> Result<TokenLayout> {
-        let items = (media.iter())
-            .map(|item| match *item {
-                QwenVlMedia::Image { width, height } => Ok(LayoutItem {
-                    modality: Modality::Image,
-                    expansion: ItemExpansion::Count(
-                        self.num_media_tokens(&MediaMetadata::Image { width, height })?,
-                    ),
-                }),
-                QwenVlMedia::Video {
-                    width,
-                    height,
-                    frame_indices,
-                    fps,
-                } => {
-                    let plan =
-                        self.plan_video((height as usize, width as usize), frame_indices, fps)?;
-                    Ok(LayoutItem {
-                        modality: Modality::Video,
-                        expansion: ItemExpansion::Timed(plan.grid, Cow::Owned(plan.timestamps)),
-                    })
-                }
-            })
-            .collect::<Result<Vec<_>>>()?;
-        self.layout_items(input_ids, items.into_iter(), text)
+        let items = (media.iter()).map(|item| match *item {
+            QwenVlMedia::Image { width, height } => Ok(LayoutItem {
+                modality: Modality::Image,
+                expansion: ItemExpansion::Count(
+                    self.num_media_tokens(&MediaMetadata::Image { width, height })?,
+                ),
+            }),
+            QwenVlMedia::Video {
+                width,
+                height,
+                frame_indices,
+                fps,
+            } => {
+                let plan =
+                    self.plan_video((height as usize, width as usize), frame_indices, fps)?;
+                Ok(LayoutItem {
+                    modality: Modality::Video,
+                    expansion: ItemExpansion::Timed(plan.grid, Cow::Owned(plan.timestamps)),
+                })
+            }
+        });
+        self.layout_items(input_ids, items, text)
     }
 
     fn layout_items<'a>(
         &self,
         input_ids: &[i32],
-        mut items: impl ExactSizeIterator<Item = LayoutItem<'a>>,
+        mut items: impl ExactSizeIterator<Item = Result<LayoutItem<'a>>>,
         text: &dyn TextEncoder,
     ) -> Result<TokenLayout> {
         let modality_of = |id: i32| self.placeholder_modality(id);
@@ -285,7 +283,7 @@ impl QwenVlProcessor {
             let Some(modality) = modality_of(id) else {
                 continue;
             };
-            let Some(item) = items.next() else {
+            let Some(item) = items.next().transpose()? else {
                 break;
             };
             if item.modality != modality {
@@ -539,7 +537,7 @@ impl MmFamilyProcessor for QwenVlProcessor {
                 _ => ItemExpansion::Count(item.feature_token_count),
             },
         });
-        self.layout_items(input_ids, items, text)
+        self.layout_items(input_ids, items.map(Ok), text)
     }
 
     /// Each feature range is its own M-RoPE item: an image's one range, or one

@@ -786,8 +786,27 @@ mod tests {
         assert!(QwenVlProcessor::new(spec).is_err(), "merge sizes differ");
     }
 
-    /// HF's `do_resize=False`: two 32x32 frames under Qwen3-VL's 4,096-pixel
-    /// clip minimum keep their size instead of growing to 64x64.
+    #[test]
+    fn video_layout_counts_placeholders_before_planning() {
+        // Planning this video is Unsupported: the spec has no video processor.
+        let images_only = QwenVlProcessor::new(tiny_spec()).unwrap();
+        let video = QwenVlMedia::Video {
+            width: 4,
+            height: 4,
+            frame_indices: &[0, 1],
+            fps: 2.0,
+        };
+        let Err(MmError::InvalidInput { message, .. }) =
+            images_only.video_layout(&[7], &[video], &Bytes)
+        else {
+            panic!("expected InvalidInput");
+        };
+        assert_eq!(
+            message,
+            "prompt has 0 media placeholder(s) but 1 media item(s)"
+        );
+    }
+
     #[test]
     fn video_layout_of_huge_pre_resized_frames_does_not_overflow() {
         let mut spec = video_spec();
@@ -816,6 +835,8 @@ mod tests {
         assert_eq!(features, vec![(side as usize / 4).pow(2); 300]);
     }
 
+    /// HF's `do_resize=False`: two 32x32 frames under Qwen3-VL's 4,096-pixel
+    /// clip minimum keep their size instead of growing to 64x64.
     #[test]
     fn pre_resized_frames_keep_their_size() {
         let mut spec = video_spec();
