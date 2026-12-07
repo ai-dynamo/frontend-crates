@@ -154,9 +154,9 @@ def reconcile(root: Path, work: Path, *, workers=4, versions=None, discover=True
     with capture_sources.history_view(root, root) as staged_root:
         staged_store = staged_root / capture_sources.STORE
         store = unified_history._load_store_unlocked(staged_store)
-        # Preserving current snapshots in memory is enough to judge pending targets. Write them
-        # only when a new v1 release will replace them; otherwise they would publish as copies.
-        preserved = unified_history.preserve_current_snapshots(root, store)
+        # An explicit v1 request may already be covered by its sealed latest YAML.
+        if any(target["implementation"] == "dynamo_v1" for target in selected):
+            unified_history.preserve_current_snapshots(root, store)
         pending = pending_targets(store, selected, jobs, adapters)
         summary = {"targets": len(selected), "pending": len(pending), "qualified": len(selected) - len(pending)}
         (work / "reconciliation.json").write_text(json.dumps(summary, indent=2) + "\n")
@@ -164,10 +164,6 @@ def reconcile(root: Path, work: Path, *, workers=4, versions=None, discover=True
             if data != before:
                 publish_history_store(root, store_root, expected_inventory, inventory_update=(inventory, before, data))
             return summary
-        completed_v1 = {target["version"] for target in pending if target["implementation"] == "dynamo_v1"}
-        if preserved and completed_v1:
-            unified_history._commit_store_documents(staged_store,
-                unified_history._store_documents(store, compact_executions=True), expected_store=store)
         run_inventory = work / "pending-inventory.yaml"
         run_inventory.write_text(yaml.safe_dump({**inventory_document, "targets": pending}, sort_keys=False))
         run = work / "run"
@@ -198,11 +194,6 @@ def reconcile(root: Path, work: Path, *, workers=4, versions=None, discover=True
         store = unified_history._load_store_unlocked(staged_store)
         if pending_targets(store, pending, jobs, adapters):
             raise ValueError("imported release lacks qualified execution evidence")
-        if completed_v1:
-            v1_capture_retention.retain(staged_store, latest=next(iter(completed_v1)))
-            store = unified_history._load_store_unlocked(staged_store)
-            unified_history.refresh_current_snapshots(staged_root, store, versions=completed_v1)
-            v1_capture_retention.remove_current_duplicates(staged_root)
         publish_history_store(root, staged_store, expected_inventory, inventory_update=(inventory, before, data))
     return summary
 

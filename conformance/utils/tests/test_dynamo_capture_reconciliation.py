@@ -236,7 +236,8 @@ def test_reconciliation_imports_only_complete_runs_and_skips_the_identical_rerun
     retained_v1 = {path.name: path.read_bytes() for path in (store / "families/gemma4").glob("dynamo_v1-*.yaml")}
     inventory = root / "conformance/dynamo-capture-inventory.yaml"
     target = {"implementation": "dynamo_v2", "version": "0.7.24", "source_kind": "crate", "checksum": "c" * 64, "git_commit": "e" * 40}
-    inventory.write_text(yaml.safe_dump({"targets": [target]}))
+    v1_target = {"implementation": "dynamo_v1", "version": "12.0.1", "source_kind": "crate", "checksum": "b" * 64}
+    inventory.write_text(yaml.safe_dump({"targets": [v1_target, target]}))
     original_inventory = inventory.read_bytes()
     original_store = unified_history.store_inventory(store)
     calls = []
@@ -252,6 +253,7 @@ def test_reconciliation_imports_only_complete_runs_and_skips_the_identical_rerun
             yield staged
 
     def capture_inventory(inventory, work, workers, *, store_root):
+        assert yaml.safe_load(inventory.read_text())["targets"] == [target]
         calls.append(work)
         jobs = capture_dynamo_versions.frozen_family_jobs(store_root)
         for (mode, family), data in jobs.items():
@@ -281,7 +283,7 @@ def test_reconciliation_imports_only_complete_runs_and_skips_the_identical_rerun
         assert unified_history.store_inventory(store) == original_store
         assert inventory.read_bytes() == original_inventory
     else:
-        assert reconcile.reconcile(root, tmp_path / "run-1", discover=False, versions=[target["version"]]) == {"targets": 1, "pending": 1, "qualified": 0}
+        assert reconcile.reconcile(root, tmp_path / "run-1", discover=False) == {"targets": 1, "pending": 1, "qualified": 0}
         assert retained_v1 == {path.name: path.read_bytes() for path in (store / "families/gemma4").glob("dynamo_v1-*.yaml")}
         assert (store / "families/gemma4/dynamo_v1.yaml").read_bytes() == current_v1
         after = unified_history.store_inventory(store)

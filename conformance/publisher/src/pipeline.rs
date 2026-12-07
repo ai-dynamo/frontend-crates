@@ -170,7 +170,7 @@ fn metadata(records: &Node) -> Result<Node> {
 struct Selection {
     implementation: String,
     version: String,
-    release: Release,
+    release: Option<Release>,
     scope: Option<BTreeSet<String>>,
 }
 fn selections(catalog: &Value) -> Result<Vec<Selection>> {
@@ -190,7 +190,9 @@ fn selections(catalog: &Value) -> Result<Vec<Selection>> {
             .as_str()
             .context("missing version")?
             .to_string();
-        let release = Release::parse(&version)?;
+        let release = (version != source::NATIVE_LATEST)
+            .then(|| Release::parse(&version))
+            .transpose()?;
         let scope = candidate
             .get("capture_families")
             .map(|scope| {
@@ -300,15 +302,19 @@ fn append_history_snapshots(
             capture.version
         ]))?);
         let mut records = cursor.records(history, &capture.version)?;
-        source::bind_record_requests(&mut records, authored)?;
+        if capture.version != source::NATIVE_LATEST {
+            source::bind_record_requests(&mut records, authored)?;
+        }
         let mut summary = crate::catalog::record_summary(&records)?;
         summary["family"] = json!(family);
         summary["implementation"] = json!(history.implementation);
         summary["version"] = json!(capture.version);
         crate::conversion_cache::write(directory, &key, &records.typed())?;
-        let mut metadata = json!({"runtime_version":capture.version,
-            "provenance":capture.document.field("provenance")?.typed(),
-            "document":capture.document.field("document")?.typed()});
+        let mut metadata = json!({"runtime_version":capture.version});
+        if let Some(provenance) = capture.document.get("provenance") {
+            metadata["provenance"] = provenance.typed();
+        }
+        metadata["document"] = capture.document.field("document")?.typed();
         for field in ["execution_proof", "historical_evidence"] {
             if let Some(value) = capture.document.get(field) {
                 metadata[field] = value.typed();
@@ -406,6 +412,9 @@ pub(crate) fn converted_family(
         reuse,
     } = cache;
     if reuse
+        && resources
+            .iter()
+            .all(|row| row["version"] != source::NATIVE_LATEST)
         && let Some(payload) = read_family_cache(
             directory,
             key,
@@ -427,16 +436,19 @@ pub(crate) fn converted_family(
     let bytes = source::verified(root, input)?;
     let authored = crate::normalization::family(&yaml::load_str(std::str::from_utf8(&bytes)?)?)?;
     source::family(&authored, name, &catalog["metadata"]["unified_aliases"])?;
-    let mut implementations = BTreeMap::<String, Vec<&Value>>::new();
+    let mut implementations = BTreeMap::<(String, bool), Vec<&Value>>::new();
     for resource in resources {
         if let Some(implementation) = resource["implementation"].as_str() {
             implementations
-                .entry(implementation.into())
+                .entry((
+                    implementation.into(),
+                    resource["version"] == source::NATIVE_LATEST,
+                ))
                 .or_default()
                 .push(resource);
         }
     }
-    for (implementation, resources) in implementations {
+    for ((implementation, _native), resources) in implementations {
         let batch =
             catalog["metadata"]["unified_capture_policy"][&implementation]["mode"] == "batch";
         let first = source::verified(root, resources[0])?;
@@ -629,7 +641,11 @@ pub fn snapshots_cached(
                 authored_resource["sha256"],
                 unit_keys
             ]))?);
-            let cached = if matches!(encoding, SnapshotEncoding::ValidateOnly) {
+            let cached = if matches!(encoding, SnapshotEncoding::ValidateOnly)
+                || resources
+                    .iter()
+                    .any(|row| row["version"] == source::NATIVE_LATEST)
+            {
                 None
             } else {
                 cache
@@ -747,12 +763,17 @@ pub fn snapshots_cached(
                 // resolved independently. Interleaving their checkpoints changes inheritance.
                 let route = resources
                     .iter()
-                    .filter(|row| row["implementation"] == selection.implementation)
+                    .filter(|row| {
+                        row["implementation"] == selection.implementation
+                            && (row["version"] == source::NATIVE_LATEST)
+                                == selection.release.is_none()
+                    })
                     .map(|row| {
+                        let version = row["version"].as_str().context("missing route version")?;
                         Ok((
-                            Release::parse(
-                                row["version"].as_str().context("missing route version")?,
-                            )?,
+                            (version != source::NATIVE_LATEST)
+                                .then(|| Release::parse(version))
+                                .transpose()?,
                             row,
                         ))
                     })
@@ -962,6 +983,9 @@ pub fn projection(catalog: &Value) -> Result<Value> {
         let version = candidate["version"]
             .as_str()
             .context("missing candidate version")?;
+        if version == source::NATIVE_LATEST {
+            continue;
+        }
         let mode_key = if mode == "batch" {
             "b-"
         } else if mode == "batch-on-stream" {

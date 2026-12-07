@@ -25,6 +25,7 @@ import migrate_capture_sources
 from verify_publication_transport import Decoder, read_index, runtime_catalog
 import tarfile
 from capture_versions import capture_release_sort_key
+from normalized_yaml import NATIVE_LATEST_LABEL
 from verify_publication_transport import runtime_catalog
 from collections import defaultdict
 from unified_tools import unified_tools
@@ -86,9 +87,9 @@ def prepare_isolated_publication(root, history, view, monkeypatch, publisher, *,
             manifest = json.loads(manifest_bytes)
             archives = []
             catalog = fixture_catalog(view, {"capture_generation": generation,
-                "metadata": copy.deepcopy(metadata or {"unified_capture_policy": {"dynamo_v2": {"mode": "stream"}}}),
+                "metadata": copy.deepcopy(metadata or {"unified_capture_policy": {"vllm_rust": {"mode": "stream"}}}),
                 "sources": {"archives": archives, "lineage": generation["lineage"], "candidates": [
-                    {"mode": "unified", "implementation": "dynamo_v2", "version": version,
+                    {"mode": "unified", "implementation": "vllm_rust", "version": version,
                      "capture_families": ["gemma4"], "native_unified_families": ["gemma4"],
                      "has_captured_results": True} for version in versions]}})
             if (view / capture_sources.DATASETS).is_file():
@@ -232,6 +233,11 @@ def snapshot_bytes(destination, resource, decoder=None):
 ROOT = Path(__file__).resolve().parents[3]
 
 
+def latest_capture_version(versions):
+    versions = set(versions)
+    return NATIVE_LATEST_LABEL if NATIVE_LATEST_LABEL in versions else max(versions, key=capture_release_sort_key)
+
+
 def capture_releases(site, family=None):
     catalog = runtime_catalog(site)
     versions = {}
@@ -240,7 +246,8 @@ def capture_releases(site, family=None):
                 and (family is None or resource.get('family') == family
                      or family in resource.get('families', []))):
             versions.setdefault(resource['implementation'], set()).add(resource['version'])
-    return {implementation: sorted(releases, key=capture_release_sort_key)
+    return {implementation: sorted(releases - {NATIVE_LATEST_LABEL}, key=capture_release_sort_key)
+            + ([NATIVE_LATEST_LABEL] if NATIVE_LATEST_LABEL in releases else [])
             for implementation, releases in versions.items()}
 
 
@@ -253,13 +260,13 @@ def history_request_contract(site, identities):
     catalog = json.loads(gzip.decompress((site / "conformance/viewer-resolved-catalog.json.gz").read_bytes()))
     current = embedded["capture_generation"]["current"]
     implementations = {capture["implementation"] for capture in current}
-    embedded_ids = {f"{implementation}@{max((capture['version'] for capture in current if capture['implementation'] == implementation), key=unified_history._capture_release_sort_key)}"
+    embedded_ids = {f"{implementation}@{latest_capture_version(capture['version'] for capture in current if capture['implementation'] == implementation)}"
                     for implementation in implementations}
     embedded_families = {resource["family"] for resource in embedded["sources"]["unified"]
                          if resource["kind"] == "inputs-and-golden"}
     candidates = catalog["sources"]["candidates"]
-    latest_dynamo = max((item for item in candidates if item["implementation"] == "dynamo_v2"),
-                        key=lambda item: unified_history._capture_release_sort_key(item["version"]))
+    dynamo = {item["version"]: item for item in candidates if item["implementation"] == "dynamo_v2"}
+    latest_dynamo = dynamo.get(latest_capture_version(dynamo)) if dynamo else None
     resources = catalog["sources"]["unified"]
     required_families = set()
     selected_resources = {}
@@ -307,7 +314,7 @@ def history_request_contract(site, identities):
             packed = next((item for item in resources if item["kind"] == "resolved-capture"
                            and item["implementation"] == implementation and item["version"] == version
                            and (item.get("family") == family or family in item.get("families", ()))), None)
-            if packed is None:
+            if packed is None and version != NATIVE_LATEST_LABEL:
                 packed = next((item for item in sorted(
                     (item for item in resources if item["kind"] == "history" and item["family"] == family
                      and item["implementation"] == implementation
@@ -353,9 +360,8 @@ def identity_for_key(catalog, key):
     if key != "dynamo":
         raise ValueError(f"unversioned selection key is not the Unified reference: {key}")
     implementation = catalog["metadata"]["selection_policy"]["unified"]["reference"]
-    latest = max((item["version"] for item in catalog["sources"]["candidates"]
-                  if item["implementation"] == implementation),
-                 key=unified_history._capture_release_sort_key)
+    latest = latest_capture_version(item["version"] for item in catalog["sources"]["candidates"]
+                                    if item["implementation"] == implementation)
     return f"{implementation}@{latest}"
 
 

@@ -37,6 +37,8 @@ import capture_sources
 from capture_stimulus import select_peer_observation
 import ci_publication_cache
 from capture_versions import capture_release_sort_key, UNIFIED_VERSION_RE
+from normalized_yaml import NATIVE_LATEST_LABEL
+from fixture_test_support import latest_capture_version
 from browser_helpers import raw_view_download, settle
 
 
@@ -47,10 +49,9 @@ def _published_catalog(site):
 def _published_capture(site, implementation=None, version=None):
     catalog = _published_catalog(site)
     implementation = implementation or catalog["metadata"]["selection_policy"]["unified"]["reference"]
-    return max((item for item in catalog["sources"]["unified"]
-                if item["kind"] == "resolved-capture" and item["implementation"] == implementation
-                and (version is None or item["version"] == version)),
-               key=lambda item: unified_history._capture_release_sort_key(item["version"]))
+    captures = {item["version"]: item for item in catalog["sources"]["unified"]
+                if item["kind"] == "resolved-capture" and item["implementation"] == implementation}
+    return captures[version if version is not None else latest_capture_version(captures)]
 
 
 def _published_capture_index(site, implementation=None, version=None):
@@ -251,7 +252,7 @@ def test_batch_popup_shows_final_fields_and_inapplicable_chunks(historical_publi
 
 @pytest.mark.parametrize("implementation,family,scenario,retained_version", [
     ("dynamo_v2", "gpt_oss", "tool_only", None),
-    ("dynamo_v2", "gpt_oss", "gpt_oss_native_builtin_python_raw", None),
+    ("vllm_python", "gemma4", "arg_json_null_anyof", "0.31.0"),
     ("dynamo_v2", "gpt_oss", "gpt_oss_assistant_default_channel_visible_response", None),
 ])
 def test_unified_popup_keeps_provenance_without_dumping_receipts(historical_published_viewer, history_source,
@@ -270,15 +271,16 @@ def test_unified_popup_keeps_provenance_without_dumping_receipts(historical_publ
     else:
         path = ROOT / capture_sources.STORE / 'families' / family / f'{implementation}.yaml'
         snapshot = unified_history.load_yaml(path)
-        assert snapshot['capture_selection']['version'] == version
+        assert version == NATIVE_LATEST_LABEL and 'provenance' not in snapshot
         authored = unified_history.load_yaml(path.parent / unified_history.FAMILY_DOCUMENT_NAME)
         case = authored['cases'][scenario]
         value = snapshot['records'][scenario]['value']
     record, document = unified_history.materialized_record(case, value)
     record.update(document.get('record_metadata', {}))
-    expected_origin = select_peer_observation(record, case['request'], implementation=implementation,
-                                              version=version).get('producer_origin')
-    if retained_version or scenario == 'gpt_oss_native_builtin_python_raw':
+    expected_origin = None
+    if retained_version:
+        expected_origin = select_peer_observation(record, case['request'], implementation=implementation,
+                                                  version=version).get('producer_origin')
         assert expected_origin, 'fixture must exercise a verified recapture origin'
     key = f"{implementation}@{version}"
     server, _requests = _server(root=historical_published_viewer)
@@ -368,8 +370,9 @@ def test_browser_viewer_loads_default_slot_and_controls(published_viewer):
         assert loaded == [], 'default capture data must come entirely from HTML'
         assert not any('viewer-resolved-catalog' in path for path in requests)
         default_capture = _published_capture(published_viewer)
-        version_label = default_capture["version"]
-        assert select.get_attribute('aria-label') == f"Choose capture for comparison slot 1: Dynamo, v2 Rust {version_label} (stream, UnifiedParser)"
+        crate_version = _published_catalog(published_viewer)["metadata"]["dynamo_v2_producer"]["crate_version"]
+        assert default_capture["version"] == NATIVE_LATEST_LABEL
+        assert select.get_attribute('aria-label') == f"Choose capture for comparison slot 1: Dynamo, main ({crate_version})"
         expected_rows = next(item["native_unified_families"] for item in _published_catalog(published_viewer)["sources"]["candidates"]
                              if item["implementation"] == default_capture["implementation"] and item["version"] == default_capture["version"])
         assert driver.execute_script("return window.__conformanceModel.rows.filter(r => !r.section).length") == len(expected_rows)
@@ -387,7 +390,7 @@ def test_browser_viewer_loads_default_slot_and_controls(published_viewer):
         cell = driver.find_element("css selector", "#tab-unified table[data-comparison-table] .matrix-cell[data-ttip-id]")
         cell.click()
         popup = WebDriverWait(driver, 10).until(EC.visibility_of_element_located(("css selector", ".ttip-visible")))
-        assert popup.text and "Golden output" in popup.text and 'Dynamo' in popup.text
+        assert "Golden output" in popup.text and f"main ({crate_version})" in popup.text
         assert "ttip-pinned" in popup.get_attribute("class")
         assert driver.execute_script("return getComputedStyle(arguments[0]).resize", popup) == "both"
         popup.find_element("css selector", ".ttip-close").click()
@@ -430,7 +433,7 @@ def test_historical_reference_switch_recolors_matrix(historical_published_viewer
             """)
         newest_reference = color_summary()
         assert newest_reference, 'the comparison matrix has no status segments'
-        Select(select).select_by_value(_historical_dynamo_key(driver))
+        Select(select).select_by_value("dynamo@0.6.1")
         _ready(driver, 'tab-unified')
         older_reference = color_summary()
         assert older_reference != newest_reference, (
@@ -455,7 +458,9 @@ def test_published_selectors_show_only_version_numbers(request, publication):
                 driver.refresh()
             _ready(driver, "tab-unified")
             candidates = driver.execute_script("return window.__CONFORMANCE_PAGE.tabs.find(tab => tab.id === 'tab-unified').candidates")
-            versions = [item["version"] for item in candidates if item["key"] != "golden"]
+            latest, = [item for item in candidates if item["identity"] == "dynamo_v2@main"]
+            assert latest["key"] == "dynamo" and latest["version"] is None
+            versions = [item["version"] for item in candidates if item["key"] not in {"golden", "dynamo"}]
             assert versions and all(UNIFIED_VERSION_RE.fullmatch(version) for version in versions)
             labels = driver.execute_script("return [...document.querySelectorAll('#tab-unified select[data-slot-capture] option')].map(option => option.textContent)")
             assert labels and all("+source." not in label for label in labels)
@@ -486,6 +491,8 @@ def test_dynamo_capture_picker_keeps_recent_two_and_latest_per_historical_line(h
         for item in candidates:
             if item.get("identity", "").startswith("dynamo_v2@") or item["key"].startswith("dynamo@"):
                 version = item["version"]
+                if version is None:
+                    continue
                 minor = tuple(int(part) for part in version.split(".")[:2])
                 current = newest_v2_by_minor.get(minor)
                 if current is None or capture_release_sort_key(version) > capture_release_sort_key(current["version"]):
@@ -497,7 +504,7 @@ def test_dynamo_capture_picker_keeps_recent_two_and_latest_per_historical_line(h
         expected = {item["key"] for item in newest_v2_by_minor.values()}
         expected.update(v1_choices | dynamo_sglang_choices)
         for producer in ("dynamo_v2", "dynamo_v1", "dynamo_v1_jail"):
-            recent = sorted((item for item in candidates if item.get("identity", "").startswith(producer + "@")),
+            recent = sorted((item for item in candidates if item.get("identity", "").startswith(producer + "@") and item["version"]),
                             key=lambda item: unified_history._capture_release_sort_key(item["version"]), reverse=True)[:2]
             expected.update(item["key"] for item in recent)
         assert options & expected == expected
@@ -550,7 +557,7 @@ def test_published_viewer_loads_resolved_json_without_yaml_histories(historical_
                      if option.get_attribute("value").startswith("dynamo@") or option.get_attribute("value") == "dynamo"}
         available_v2_versions = driver.execute_script("""
           const candidates = window.__CONFORMANCE_PAGE.tabs.find(item => item.id === 'tab-unified').candidates;
-          return candidates.filter(item => (item.identity?.startsWith('dynamo_v2@') || item.key.startsWith('dynamo@')) && !item.source_blocker
+          return candidates.filter(item => item.version && (item.identity?.startsWith('dynamo_v2@') || item.key.startsWith('dynamo@')) && !item.source_blocker
             && item.has_captured_results !== false
             && (!(item.capture_families || item.native_unified_families)
               || (item.capture_families || item.native_unified_families).length))
@@ -565,7 +572,7 @@ def test_published_viewer_loads_resolved_json_without_yaml_histories(historical_
                 newest_by_minor[minor] = item
         recent_v2 = sorted(available_v2_versions,
                            key=lambda item: unified_history._capture_release_sort_key(item["version"]), reverse=True)[:2]
-        assert v2_values == {item["key"] for item in [*newest_by_minor.values(), *recent_v2]}
+        assert v2_values == {"dynamo", *(item["key"] for item in [*newest_by_minor.values(), *recent_v2])}
         direct_v1_versions = {value.rsplit("@", 1)[-1] for value in v1_values if value.startswith("dynamo_v1@")}
         jail_v1_versions = {value.rsplit("@", 1)[-1] for value in v1_values if value.startswith("dynamo_v1_jail@")}
         assert direct_v1_versions and jail_v1_versions
@@ -904,9 +911,8 @@ def test_first_capture_slot_keeps_horizontal_size_during_version_switch(historic
 def test_source_checkout_yaml_catalog_without_generated_snapshots(current_source_view):
     catalog = json.loads((current_source_view / "conformance/viewer-unified-catalog.json").read_bytes())
     assert catalog["sources"]["unified"] and all("format" not in resource for resource in catalog["sources"]["unified"])
-    latest = max((item for item in catalog["sources"]["candidates"]
-                  if item["implementation"] == "dynamo_v2" and item["mode"] == "unified"),
-                 key=lambda item: unified_history._capture_release_sort_key(item["version"]))
+    latest, = [item for item in catalog["sources"]["candidates"]
+               if item["implementation"] == "dynamo_v2" and item["version"] == NATIVE_LATEST_LABEL]
     missing = ("/conformance/viewer-resolved-catalog.json.gz", "/conformance/viewer-resolved-catalog.json")
     server, requests = _server(root=current_source_view, missing_paths=missing)
     driver = _driver()

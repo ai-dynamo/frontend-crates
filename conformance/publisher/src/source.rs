@@ -22,6 +22,7 @@ use std::{
     sync::{Arc, Mutex, OnceLock},
 };
 
+pub const NATIVE_LATEST: &str = "main";
 pub const STORE: &str = "conformance/fixtures-unified-v2";
 pub const MAX_ARTIFACT: u64 = 1_000_000_000;
 pub const MAX_ARCHIVE_COMPRESSED_BYTES: u64 = 32 * 1024 * 1024;
@@ -31,6 +32,18 @@ pub const MAX_ARCHIVE_EXTENSION_BYTES: u64 = 64 * 1024;
 pub const MAX_ARCHIVE_MEMBERS: usize = 4096;
 pub const MAX_ARCHIVE_MEMBER_PATH_BYTES: usize = 1024;
 pub const ARCHIVE_INVENTORY_RESERVATION_BYTES: u64 = 16 * 1024 * 1024;
+
+pub fn capture_identity(file: &str) -> Result<(&str, &str, &str)> {
+    if file == "dynamo_v2.yaml" {
+        return Ok(("dynamo_v2", NATIVE_LATEST, "native-latest"));
+    }
+    let (implementation, version) = file
+        .strip_suffix(".yaml")
+        .and_then(|stem| stem.split_once('-'))
+        .context("invalid capture identity")?;
+    Release::parse(version)?;
+    Ok((implementation, version, "history"))
+}
 
 pub fn archive_reservation_bytes(archive: u64, member: u64) -> Result<u64> {
     archive
@@ -1674,6 +1687,9 @@ pub fn resolved_snapshot<'a>(
     implementation: &str,
     version: &str,
 ) -> Result<&'a Node> {
+    if version == NATIVE_LATEST {
+        return node.field("records");
+    }
     fields(
         node,
         &["schema_version", "provenance", "document", "records"],
@@ -1794,7 +1810,8 @@ pub fn load_history(
             .as_str()
             .context("missing capture version")?;
         ensure!(
-            member == format!("{STORE}/families/{family}/{implementation}-{version}.yaml"),
+            version == NATIVE_LATEST
+                || member == format!("{STORE}/families/{family}/{implementation}-{version}.yaml"),
             "capture path identity mismatch"
         );
         let bytes = verified(root, resource)?;
@@ -1813,20 +1830,29 @@ pub fn load_history(
         if raw.get("schema_version") == Some(&Node::Int(2.into())) {
             let records = resolved_snapshot(&raw, authored, family, implementation, version)
                 .with_context(|| member.to_string())?;
-            for (_, record) in records.mapping()? {
-                let source_path = record.field("member")?.string()?;
-                admitted_member(
-                    source_path,
-                    family,
-                    implementation,
-                    version,
-                    admission.index,
-                )?;
+            if version != NATIVE_LATEST {
+                for (_, record) in records.mapping()? {
+                    let source_path = record.field("member")?.string()?;
+                    admitted_member(
+                        source_path,
+                        family,
+                        implementation,
+                        version,
+                        admission.index,
+                    )?;
+                }
             }
             remaining = remaining
                 .checked_sub(raw.heap_bytes())
                 .context("expanded history exceeds its memory reservation")?;
-            let records = records.clone();
+            let mut records = records.clone();
+            if version == NATIVE_LATEST
+                && let Node::Map(rows) = &mut records
+            {
+                for (_, wrapped) in rows {
+                    wrapped.set("member", Node::Str(member.into()))?;
+                }
+            }
             captures.push(Capture {
                 id: format!("{implementation}-{version}"),
                 version: version.to_string(),
@@ -1956,7 +1982,13 @@ pub fn load_history(
         implementation: implementation.to_string(),
         captures,
     };
-    history.validate()?;
+    if history
+        .captures
+        .first()
+        .is_none_or(|capture| capture.version != NATIVE_LATEST)
+    {
+        history.validate()?;
+    }
     let sparse_proof = history.captures.iter().any(|capture| {
         capture.resolved_records.is_none() && capture.document.get("execution_proof").is_some()
     });
