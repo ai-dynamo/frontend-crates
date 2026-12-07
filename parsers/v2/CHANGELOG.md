@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.10.17](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-parsers-v2-v0.10.16...dynamo-parsers-v2-v0.10.17) - 2026-12-07
+
+### Bug fixes
+
+- *(parsers)* Constrain bounded and patterned Muse Spark raw string arguments (DIS-3531) ([#644](https://github.com/ai-dynamo/frontend-crates/pull/644))
+
+## [0.10.16](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-parsers-v2-v0.10.15...dynamo-parsers-v2-v0.10.16) - 2026-12-04
+
+### Bug fixes
+
+- *(parsers)* Type MiniMax-M3 arguments declared in top-level schema unions (DIS-3433) ([#413](https://github.com/ai-dynamo/frontend-crates/pull/413))
+
 ## [0.10.15](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-parsers-v2-v0.10.14...dynamo-parsers-v2-v0.10.15) - 2026-12-04
 
 ### Bug fixes

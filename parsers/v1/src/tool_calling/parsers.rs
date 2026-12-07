@@ -1320,7 +1320,6 @@ Okay, the user is asking for the weather in San Francisco in Fahrenheit. Let me 
     }
 
     #[tokio::test]
-    #[ignore]
     async fn test_internlm_internlm2_5_7b_chat_simple() {
         let input = r#"San Francisco's weather is known for its mild climate with plenty of fog, especially along the coast. Here's an overview of the weather in Fahrenheit:
 
@@ -1866,7 +1865,6 @@ Remember, San Francisco weather can be quite unpredictable, particularly with it
     }
 
     #[tokio::test]
-    #[ignore]
     async fn test_pythonic_parser_with_constants_and_normal_text() {
         let input = r#"Hey How are you? [get_weather(location="San Francisco", unit="fahrenheit"), get_weather(location="New York", unit="fahrenheit")]"#;
         let (result, content) = detect_and_parse_tool_call(input, Some("pythonic"), None)

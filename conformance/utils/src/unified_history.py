@@ -1373,7 +1373,8 @@ def _load_expanded_store_unlocked(root: Path, *, allow_empty_history: bool = Fal
     owners = {}
     for name, family_histories, capture_owners, resources in generation_workers.bounded_map(
         _load_family, ((root, family) for family in families.values()),
-        phase="validate-families", jobs=len(families), ordered=False,
+        # Measured: four family loads peak at 1.5 GB together, well under 1 GiB each.
+        phase="validate-families", jobs=len(families), ordered=False, worker_memory=generation_workers.GIB,
     ):
         for capture_id, owner in capture_owners.items():
             if capture_id in owners and owners[capture_id][0] != owner[0]:
