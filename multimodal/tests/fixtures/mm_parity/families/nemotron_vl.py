@@ -772,7 +772,6 @@ PLACEHOLDER_AS_TEXT = {
     **REFUSED,
 }
 NANO_OMNI_CRATE = {
-    "gray16_40x30.png": CRATE["gray16_40x30.png"],
     "huge_palette_14000x13000.png": REFUSED,
     "reject two placeholders one image": PLACEHOLDER_AS_TEXT,
     "reject no placeholder one image": REFUSED,

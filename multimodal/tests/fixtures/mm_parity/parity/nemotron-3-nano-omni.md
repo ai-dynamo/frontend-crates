@@ -6,17 +6,17 @@
 
 | framework | same as HF | differs | cannot run |
 | --- | ---: | ---: | ---: |
-| dynamo-multimodal | 29 | 6 | 0 |
+| dynamo-multimodal | 30 | 5 | 0 |
 | vLLM | 29 | 6 | 0 |
 
-The crate gives the same result as vLLM in 32 of 35 cases; 3 cases are known gaps.
+The crate gives the same result as vLLM in 33 of 35 cases; 2 cases are known gaps.
 
 ## Why each framework differs from HF
 
 | framework | difference | cases | why |
 | --- | --- | --- | --- |
-| dynamo-multimodal | ids, offsets | 3 of 29 | With `sizing = vllm`, the crate shrinks all images together toward the context less 4 tokens, as vLLM does, where HF sizes each image alone against the whole context. |
-| dynamo-multimodal | rejects | 1 of 30 | The crate refuses a prompt whose `<image>` count differs from the image count, which HF's processor does not check. |
+| dynamo-multimodal | ids, offsets | 3 of 30 | With `sizing = vllm`, the crate shrinks all images together toward the context less 4 tokens, as vLLM does, where HF sizes each image alone against the whole context. |
+| dynamo-multimodal | rejects | 1 of 31 | The crate refuses a prompt whose `<image>` count differs from the image count, which HF's processor does not check. |
 | vLLM | ids | 3 of 31 | When the images do not fit in the context less 4 tokens, vLLM shrinks all images together toward that budget, where HF sizes each image alone against the whole context. |
 | vLLM | offsets | 4 of 30 | vLLM shrinks the images when they do not fit in the context, and it gives a lone `<image>` id no span when the request has no image. |
 | vLLM | accepts | 1 of 3 | With two `<image>` placeholders and one image, vLLM expands one placeholder and leaves the other as text, where HF fails with an IndexError. |
@@ -34,7 +34,6 @@ framework runs the case, and HF or the framework gives a value for the field).
 
 | cases | why |
 | --- | --- |
-| `gray16_40x30.png` | Dynamo rejects 16-bit samples, which PIL's convert('RGB') clips |
 | `reject two placeholders one image`, `reject one placeholder no image` | vLLM keeps an <image> placeholder that has no image as text; the crate refuses a prompt whose placeholder count differs from its image count |
 
 <details><summary>Case by case</summary>
@@ -50,7 +49,7 @@ framework runs the case, and HF or the framework gives a value for the field).
 | gray_64x64.png | = | = |
 | rgba_80x60.png | = | = |
 | palette_transparency_70x50.png | = | = |
-| gray16_40x30.png | gap | = |
+| gray16_40x30.png | = | = |
 | animated_48x40.gif | = | = |
 | lossy_90x70.webp | = | = |
 | lossless_alpha_60x40.webp | = | = |
@@ -87,6 +86,6 @@ A cell lists the differences that are not in its column's note. A blank cell has
 | --- | --- | --- | --- | --- |
 | HF | 5.19.0 | transformers 5.19.0, torch 2.14.1+cpu, torchvision 0.29.2+cpu, pillow 12.3.0, numpy 2.3.5 | AutoProcessor(trust_remote_code=True)(text, images=load_image(bytes)), with the image processor's max_model_len set to the case's; 1-D positions | - |
 | vLLM | 0.34.0 | transformers 5.22.2, torch 2.14.0+cu130, torchvision 0.29.0+cu130, pillow 13.0.0, numpy 2.3.5 | vLLM MediaConnector.fetch_image (ImageMediaIO) on base64 data URLs, then MULTIMODAL_REGISTRY.create_processor(ModelConfig(dtype=float32, mm_device_do_normalize=False)).apply on the token prompt with per-request mm_processor_kwargs (pil backend: use_fast=False), then the model class's get_mrope_input_positions | - |
-| dynamo-multimodal | 0.2.26 | - | tests/mm_parity.rs through the public API | - |
+| dynamo-multimodal | 0.2.32 | - | tests/mm_parity.rs through the public API | - |
 
 </details>
