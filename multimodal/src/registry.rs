@@ -3226,6 +3226,33 @@ mod tests {
             Ok(ProcessorSpec::Phi3V(Phi3VSpec { image_mean, .. }))
                 if image_mean == [0.481_454_66, 0.457_827_5, 0.408_210_73]
         ));
+        // transformers v5 saves 16 crops as the nested image processor of
+        // processor_config.json, which wins over a stale flat file.
+        let nested = PHI35_PREPROCESSOR.replace(
+            r#""num_crops": 4, "num_img_tokens": 144, "processor_class": "Phi3VProcessor""#,
+            r#""num_crops": 16, "num_img_tokens": 144"#,
+        );
+        std::fs::write(
+            dir.join("processor_config.json"),
+            format!(
+                r#"{{"auto_map": {{"AutoProcessor": "processing_phi3_v.Phi3VProcessor"}},
+                    "image_processor": {nested}, "processor_class": "Phi3VProcessor"}}"#
+            ),
+        )
+        .unwrap();
+        let tokens = || -> Result<usize> {
+            build_processor(spec_from_model_dir(&dir)?)?.num_media_tokens(
+                &crate::processor::MediaMetadata::Image {
+                    width: 800,
+                    height: 600,
+                },
+            )
+        };
+        let stale_flat = tokens();
+        std::fs::remove_file(dir.join("preprocessor_config.json")).unwrap();
+        let nested_only = tokens();
+        assert_eq!(stale_flat.unwrap(), 1921);
+        assert_eq!(nested_only.unwrap(), 1921);
         std::fs::write(dir.join("tokenizer.json"), r#"{"added_tokens": []}"#).unwrap();
         assert!(matches!(
             resolve(PHI35_PREPROCESSOR),

@@ -1242,10 +1242,11 @@ The `mm_parity` test replays the 38 cases of
 
 `models::phi3v::Phi3VProcessor` (`ProcessorSpec::Phi3V`, JSON
 `"family": "phi3_v"`) mirrors the checkpoints' remote-code `Phi3VProcessor`.
-`spec_from_model_dir` resolves `model_type: phi3_v` from
-`preprocessor_config.json` (`num_crops`: 4 for Phi-3.5-Vision, 16 for
-Phi-3-Vision) and from `tokenizer.json`, which gives `image_token_id`, the id
-of `<|image|>` (32044 in both checkpoints).
+`spec_from_model_dir` resolves `model_type: phi3_v` from the image processor
+(`num_crops`: 4 for Phi-3.5-Vision, 16 for Phi-3-Vision) and from
+`tokenizer.json`, which gives `image_token_id`, the id of `<|image|>` (32044
+in both checkpoints). As in transformers v5, a non-null `image_processor`
+entry of `processor_config.json` wins over `preprocessor_config.json`.
 
 - **HD transform.** A tall image is transposed. The width becomes the most
   whole 336-pixel tiles that keep the tile count within `num_crops`; the
