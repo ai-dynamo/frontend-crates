@@ -15,16 +15,15 @@ use crate::video::VideoPixelBudget;
 use crate::{MmError, Result};
 
 impl QwenVlProcessor {
-    /// `Qwen3VLVideoProcessor` with `do_sample_frames=False`, and the
-    /// timestamps of `Qwen3VLProcessor._calculate_timestamps`.
-    pub(super) fn process_video(
+    /// The frame size, `[t, h, w]` grid and temporal-patch timestamps that
+    /// `process_video` gives frames of `(h, w)` sampled at `frame_indices`.
+    pub(super) fn plan_video(
         &self,
-        rgb: &[u8],
         (h, w): (usize, usize),
         frame_indices: &[u64],
         fps: f64,
-    ) -> Result<ProcessedItem> {
-        let (Some(video), Some(lut)) = (&self.spec.video, &self.video_lut) else {
+    ) -> Result<VideoPlan> {
+        let Some(video) = &self.spec.video else {
             return Err(MmError::unsupported(
                 "qwen_vl: this spec has no video processor",
             ));
@@ -33,12 +32,6 @@ impl QwenVlProcessor {
         if num_frames == 0 {
             return Err(MmError::invalid_input(
                 "qwen_vl: video has no sampled frames",
-            ));
-        }
-        let frame_len = h.checked_mul(w).and_then(|n| n.checked_mul(3));
-        if frame_len.and_then(|n| n.checked_mul(num_frames)) != Some(rgb.len()) {
-            return Err(MmError::invalid_input(
-                "qwen_vl: video rgb length does not match frames * height * width * 3",
             ));
         }
         if !(fps.is_finite() && fps > 0.0) {
@@ -58,6 +51,44 @@ impl QwenVlProcessor {
         } else {
             sizing.resize(num_frames, h, w, &VideoPixelBudget::default())?
         };
+        let (ps, tps) = (sizing.patch_size, sizing.temporal_patch_size);
+        Ok(VideoPlan {
+            size: (th, tw),
+            grid: [
+                num_frames.div_ceil(tps) as u32,
+                (th / ps) as u32,
+                (tw / ps) as u32,
+            ],
+            timestamps: frame_timestamps(frame_indices, fps, tps),
+        })
+    }
+
+    /// `Qwen3VLVideoProcessor` with `do_sample_frames=False`, and the
+    /// timestamps of `Qwen3VLProcessor._calculate_timestamps`.
+    pub(super) fn process_video(
+        &self,
+        rgb: &[u8],
+        (h, w): (usize, usize),
+        frame_indices: &[u64],
+        fps: f64,
+    ) -> Result<ProcessedItem> {
+        let (Some(video), Some(lut)) = (&self.spec.video, &self.video_lut) else {
+            return Err(MmError::unsupported(
+                "qwen_vl: this spec has no video processor",
+            ));
+        };
+        let VideoPlan {
+            size: (th, tw),
+            grid,
+            timestamps,
+        } = self.plan_video((h, w), frame_indices, fps)?;
+        let num_frames = frame_indices.len();
+        let frame_len = h.checked_mul(w).and_then(|n| n.checked_mul(3));
+        if frame_len.and_then(|n| n.checked_mul(num_frames)) != Some(rgb.len()) {
+            return Err(MmError::invalid_input(
+                "qwen_vl: video rgb length does not match frames * height * width * 3",
+            ));
+        }
         let frames: Vec<&[u8]> = rgb.chunks_exact(h * w * 3).collect();
         let frames: Vec<std::borrow::Cow<[u8]>> = execution::try_map(&frames, |&frame| {
             Ok::<_, crate::MmError>(if (th, tw) == (h, w) {
@@ -66,6 +97,7 @@ impl QwenVlProcessor {
                 resize::resize_rgb(frame, h, w, th, tw, resize::Resample::AtenU8).into()
             })
         })?;
+        let sizing = &video.processor;
         let (ps, m, tps) = (
             sizing.patch_size,
             sizing.merge_size,
@@ -75,7 +107,6 @@ impl QwenVlProcessor {
         let padded_frames: Vec<&[u8]> = (0..padded)
             .map(|t| &*frames[t.min(num_frames - 1)])
             .collect();
-        let grid = [(padded / tps) as u32, (th / ps) as u32, (tw / ps) as u32];
         let num_patches = grid.iter().map(|&g| g as usize).product::<usize>();
         Ok(ProcessedItem {
             modality: Modality::Video,
@@ -85,10 +116,7 @@ impl QwenVlProcessor {
                 data: TensorData::F32(patchify(&padded_frames, (th, tw), (ps, m, tps), lut)),
             },
             aux: vec![grid_tensor("video_grid_thw", grid)],
-            geometry: Some(Geometry::TimedGrid {
-                grid,
-                timestamps: frame_timestamps(frame_indices, fps, tps),
-            }),
+            geometry: Some(Geometry::TimedGrid { grid, timestamps }),
         })
     }
 
@@ -120,6 +148,13 @@ impl QwenVlProcessor {
         }
         Ok(parts)
     }
+}
+
+/// A video's sizing and timestamps, from its frame size and sampled frames.
+pub(super) struct VideoPlan {
+    pub(super) size: (usize, usize),
+    pub(super) grid: [u32; 3],
+    pub(super) timestamps: Vec<f64>,
 }
 
 /// `Qwen3VLProcessor._calculate_timestamps`.
@@ -435,7 +470,7 @@ impl crate::video_decode::Fit for Qwen3VlVideoFit<'_> {
 #[cfg(test)]
 mod tests {
     use super::super::tests::tiny_spec;
-    use super::super::{QwenVlSpec, QwenVlVideoSpec};
+    use super::super::{QwenVlMedia, QwenVlSpec, QwenVlVideoSpec};
     use super::*;
     use crate::processor::{DecodedMedia, MmFamilyProcessor};
 
@@ -716,6 +751,16 @@ mod tests {
         let images_only = QwenVlProcessor::new(tiny_spec()).unwrap();
         assert!(matches!(
             images_only.process_item(&video(vec![0, 1], 2.0)),
+            Err(MmError::Unsupported { .. })
+        ));
+        let metadata = QwenVlMedia::Video {
+            width: 4,
+            height: 4,
+            frame_indices: &[0, 1],
+            fps: 2.0,
+        };
+        assert!(matches!(
+            images_only.video_layout(&[1], &[metadata], &Bytes),
             Err(MmError::Unsupported { .. })
         ));
 
