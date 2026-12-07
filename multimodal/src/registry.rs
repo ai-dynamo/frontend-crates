@@ -281,6 +281,15 @@ fn spec_from_sources(config: &Value, sources: &ProcessorSources) -> Result<Proce
             "processor_config.json AutoProcessor {class} cannot be honored"
         )));
     }
+    if matches!(spec, ProcessorSpec::QwenVl(_))
+        && let Some(class) =
+            (sources.processor.get("processor_class")).filter(|class| !class.is_null())
+        && !QWEN_PROCESSORS.iter().any(|name| class == name)
+    {
+        return Err(MmError::unsupported(format!(
+            "processor_config.json processor_class {class} cannot be honored"
+        )));
+    }
     Ok(spec)
 }
 
@@ -1170,6 +1179,14 @@ fn rgb_knob(file: &str, knobs: &Map<String, Value>, knob: &str) -> Result<[f32; 
         .and_then(|value| serde_json::from_value::<[f32; 3]>(value.clone()).ok())
         .ok_or_else(|| MmError::invalid_input(format!("{file} knob {knob} must be 3 numbers")))
 }
+
+const QWEN_PROCESSORS: &[&str] = &[
+    "Qwen2VLProcessor",
+    "Qwen2_5_VLProcessor",
+    "Qwen3VLProcessor",
+    "Qwen3OmniMoeProcessor",
+    "Qwen4VLProcessor",
+];
 
 /// Qwen model types whose processor is `Qwen3VLProcessor`, or for `qwen4_moe`
 /// the checkpoint's `Qwen4VLProcessor`, video included.
@@ -2146,6 +2163,37 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn qwen_resolution_refuses_a_foreign_processor_class() {
+        let dir =
+            std::env::temp_dir().join(format!("mm-registry-qwen-class-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("config.json"), QWEN3_CONFIG).unwrap();
+        let resolve = |class: &str| {
+            let nested = format!(
+                r#"{{"image_processor": {QWEN3_PREPROCESSOR}, "processor_class": {class}}}"#
+            );
+            std::fs::write(dir.join("processor_config.json"), &nested).unwrap();
+            [
+                spec_from_hf_configs(QWEN3_CONFIG, &nested),
+                spec_from_model_dir(&dir),
+            ]
+        };
+        for class in ["null", r#""Qwen3VLProcessor""#] {
+            for resolved in resolve(class) {
+                assert!(matches!(resolved, Ok(ProcessorSpec::QwenVl(_))), "{class}");
+            }
+        }
+        for refused in resolve(r#""LlavaProcessor""#) {
+            assert!(
+                matches!(&refused, Err(MmError::Unsupported { message, .. })
+                    if message == r#"processor_config.json processor_class "LlavaProcessor" cannot be honored"#),
+                "{refused:?}"
+            );
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     // Trimmed from Qwen/Qwen3-Omni-30B-A3B-Instruct; its preprocessor file as shipped.
