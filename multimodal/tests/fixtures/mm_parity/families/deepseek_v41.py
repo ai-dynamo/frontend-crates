@@ -271,7 +271,13 @@ def run_sglang(request, args):
         "DeepseekV41ImageProcessor.process_mm_data_async(image bytes, token ids) on the CPU, "
         "PIL decode, --image-processor-backend pil, the case's vision overrides on hf_config"
     )
-    return {"version": sglang_framework.version(), "source": source, "omits": [], "cases": cases}
+    return {
+        "version": sglang_framework.version(),
+        "source": source,
+        "omits": [],
+        "jpeg_decoder": pillow_jpeg_decoder(),
+        "cases": cases,
+    }
 
 
 # Columns whose module in frameworks/ cannot run this checkpoint's processor.
