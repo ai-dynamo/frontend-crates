@@ -15,7 +15,7 @@
 use std::borrow::Cow;
 
 use crate::image::decode::{DecodeLimits, decode_rgb_exif_transposed};
-use crate::image::resize::resize_rgb;
+use crate::image::resize::try_resize_rgb;
 use crate::image::try_filled;
 use crate::models::qwen_vl::Resampler;
 use crate::processor::{
@@ -128,9 +128,8 @@ impl Gemma4Processor {
             ));
         }
         let (window, windows) = (self.window, self.spec.max_soft_tokens as usize);
-        let target_px = (windows * window * window) as f64;
-        // Python divides the ints exactly; f64 gives the same quotient below 2^53 pixels.
-        let factor = (target_px / (height as f64 * width as f64)).sqrt();
+        let target_px = windows * window * window;
+        let factor = int_quotient(target_px as u64, (height * width) as u64).sqrt();
         let fit = |side: usize| (factor * side as f64 / window as f64).floor() as usize * window;
         let (mut th, mut tw) = (fit(height), fit(width));
         let max_side = windows * window;
@@ -141,7 +140,7 @@ impl Gemma4Processor {
             (_, 0) => (th, tw) = (ratio(height, width), window),
             _ => {}
         }
-        if th * tw > windows * window * window {
+        if th * tw > target_px {
             return Err(MmError::invalid_input(format!(
                 "gemma4: a {width}x{height} image resizes to {tw}x{th}, over the patch budget"
             )));
@@ -225,7 +224,14 @@ impl MmFamilyProcessor for Gemma4Processor {
         let resized = if (th, tw) == (h, w) {
             Cow::Borrowed(&rgb[..])
         } else {
-            Cow::Owned(resize_rgb(rgb, h, w, th, tw, self.spec.resample.into()))
+            Cow::Owned(try_resize_rgb(
+                rgb,
+                h,
+                w,
+                th,
+                tw,
+                self.spec.resample.into(),
+            )?)
         };
         let (grid_h, grid_w) = (th / patch, tw / patch);
         for (row, (out, xy)) in (values.chunks_exact_mut(patch * line))
@@ -267,6 +273,30 @@ impl MmFamilyProcessor for Gemma4Processor {
     }
 }
 
+/// `n / d` as Python divides two ints: the exact quotient, rounded once.
+fn int_quotient(n: u64, d: u64) -> f64 {
+    if n.max(d) < 1 << f64::MANTISSA_DIGITS {
+        return n as f64 / d as f64;
+    }
+    let bits = |x: u128| (128 - x.leading_zeros()) as i32;
+    let (n, d) = (u128::from(n), u128::from(d));
+    // 55 or 56 quotient bits: the 53 of the result, then the bits that round it.
+    let shift = 55 + bits(d) - bits(n);
+    let (n, d) = if shift < 0 {
+        (n, d << -shift)
+    } else {
+        (n << shift, d)
+    };
+    let (quotient, rest) = (n / d, n % d);
+    let extra = bits(quotient) - 53;
+    let (mut mantissa, dropped) = (quotient >> extra, quotient & ((1 << extra) - 1));
+    let half = 1 << (extra - 1);
+    if dropped > half || dropped == half && (rest != 0 || mantissa & 1 == 1) {
+        mantissa += 1;
+    }
+    mantissa as f64 * 2f64.powi(extra - shift)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -288,7 +318,11 @@ mod tests {
     #[test]
     fn metadata_counts_match_hf() {
         // HF `Gemma4Processor._get_num_multimodal_tokens` at each budget.
-        for (budget, width, height, tokens) in [(280, 16384, 16384, 256), (70, 480, 336, 70)] {
+        for (budget, width, height, tokens) in [
+            (280, 16384, 16384, 256),
+            (70, 480, 336, 70),
+            (140, 1073799580, 69029973, 138),
+        ] {
             let processor = Gemma4Processor::new(spec(budget)).unwrap();
             let media = MediaMetadata::Image { width, height };
             assert_eq!(

@@ -2216,23 +2216,23 @@ fn resolve_gemma4(
     // from the documents up to the first that names a class. It reads
     // config.json last, through AutoConfig, which a remote config class replaces.
     let named = |value: Option<&Value>| value.filter(|value| !value.is_null()).cloned();
+    let remote = |document: &Map<String, Value>, key: &str| {
+        named(
+            document
+                .get("auto_map")
+                .and_then(|auto_map| auto_map.get(key)),
+        )
+    };
     let files = selectors
         .iter()
         .flatten()
         .map(|document| (*document, false));
     for (document, last) in files.chain(config.as_object().map(|document| (document, true))) {
-        let remote = |key: &str| {
-            named(
-                document
-                    .get("auto_map")
-                    .and_then(|auto_map| auto_map.get(key)),
-            )
-        };
-        if let Some(remote) =
-            remote("AutoProcessor").or_else(|| remote("AutoConfig").filter(|_| last))
+        if let Some(class) = remote(document, "AutoProcessor")
+            .or_else(|| remote(document, "AutoConfig").filter(|_| last))
         {
             return Err(MmError::unsupported(format!(
-                "gemma4: auto_map class {remote} cannot be honored"
+                "gemma4: auto_map class {class} cannot be honored"
             )));
         }
         if let Some(class) = named(document.get("processor_class")) {
@@ -2245,13 +2245,44 @@ fn resolve_gemma4(
         }
     }
     let knobs = sources.image_knobs()?;
+    // AutoImageProcessor reads config.json, through AutoConfig, only when the
+    // image settings name no image_processor_type.
+    let fallback = config
+        .as_object()
+        .filter(|_| named(knobs.get("image_processor_type")).is_none());
+    if let Some(document) = fallback {
+        if let Some(class) =
+            remote(document, "AutoImageProcessor").or_else(|| remote(document, "AutoConfig"))
+        {
+            return Err(MmError::unsupported(format!(
+                "gemma4: auto_map class {class} cannot be honored"
+            )));
+        }
+        if let Some(class) = named(document.get("image_processor_type")).filter(|class| {
+            !class
+                .as_str()
+                .is_some_and(|name| image_processors.contains(&name))
+        }) {
+            return Err(MmError::unsupported(format!(
+                "gemma4: image processor class {class} cannot be honored"
+            )));
+        }
+    }
+    // An auto_map entry that is null selects nothing.
+    let inactive = |value: &Value| {
+        (value.as_object()).map_or(value.is_null(), |entries| {
+            entries.values().all(Value::is_null)
+        })
+    };
     for (knob, value) in knobs {
         let honored = match GEMMA4_PINNED.iter().find(|(name, _)| name == knob) {
             Some((_, honored)) => honored(value),
             None => match knob.as_str() {
                 "image_processor_type" => {
-                    (value.as_str()).is_some_and(|name| image_processors.contains(&name))
+                    value.is_null()
+                        || (value.as_str()).is_some_and(|name| image_processors.contains(&name))
                 }
+                "auto_map" => inactive(value),
                 "patch_size"
                 | "pooling_kernel_size"
                 | "max_soft_tokens"
@@ -2274,6 +2305,7 @@ fn resolve_gemma4(
         let honored = match key.as_str() {
             "processor_class" | "image_processor" | "video_processor" | "feature_extractor"
             | "image_seq_length" | "audio_seq_length" | "audio_ms_per_token" => true,
+            "auto_map" => inactive(value),
             _ => value.is_null(),
         };
         if !honored {
@@ -3488,6 +3520,70 @@ mod tests {
                 resolved(config, processor),
                 Err(MmError::InvalidInput { .. })
             ));
+        }
+    }
+
+    #[test]
+    fn gemma4_reads_the_image_class_from_config_only_without_an_image_type() {
+        let gemma4 = |result: Result<ProcessorSpec>| match result {
+            Ok(ProcessorSpec::Gemma4(spec)) => Ok(spec),
+            Ok(_) => panic!("expected a Gemma 4 spec"),
+            Err(error) => Err(error),
+        };
+        let expected = gemma4(spec_from_hf_configs(GEMMA4_CONFIG, GEMMA4_PROCESSOR)).unwrap();
+        let untyped =
+            GEMMA4_PROCESSOR.replace(r#""image_processor_type": "Gemma4ImageProcessor","#, "");
+        let null_type = GEMMA4_PROCESSOR.replace(
+            r#""image_processor_type": "Gemma4ImageProcessor""#,
+            r#""image_processor_type": null"#,
+        );
+        let with = |extra: &str| GEMMA4_CONFIG.replace('}', &format!(", {extra}}}"));
+        let remote_image = with(r#""auto_map": {"AutoImageProcessor": "x.XImageProcessor"}"#);
+        let clip = with(r#""image_processor_type": "CLIPImageProcessor""#);
+        for (config, processor, honored) in [
+            (GEMMA4_CONFIG.to_owned(), untyped.as_str(), true),
+            (remote_image.clone(), GEMMA4_PROCESSOR, true),
+            (remote_image, untyped.as_str(), false),
+            (
+                with(r#""auto_map": {"AutoConfig": "x.XConfig"}"#),
+                untyped.as_str(),
+                false,
+            ),
+            (clip.clone(), GEMMA4_PROCESSOR, true),
+            (clip.clone(), untyped.as_str(), false),
+            (GEMMA4_CONFIG.to_owned(), null_type.as_str(), true),
+            (clip, null_type.as_str(), false),
+            (
+                with(r#""image_processor_type": "Gemma4ImageProcessor""#),
+                untyped.as_str(),
+                true,
+            ),
+            (
+                with(r#""auto_map": {"AutoImageProcessor": null}"#),
+                untyped.as_str(),
+                true,
+            ),
+        ] {
+            let resolved = gemma4(spec_from_hf_configs(&config, processor));
+            if honored {
+                assert_eq!(resolved.unwrap(), expected, "{config} {processor}");
+            } else {
+                assert!(
+                    matches!(resolved, Err(MmError::Unsupported { .. })),
+                    "{config} {processor}"
+                );
+            }
+        }
+        let null_maps = [
+            GEMMA4_PROCESSOR.replacen('{', r#"{"auto_map": {"AutoProcessor": null}, "#, 1),
+            GEMMA4_PROCESSOR.replace(
+                r#""image_processor": {"#,
+                r#""image_processor": {"auto_map": {"AutoImageProcessor": null}, "#,
+            ),
+        ];
+        for processor in null_maps {
+            let resolved = gemma4(spec_from_hf_configs(GEMMA4_CONFIG, &processor));
+            assert_eq!(resolved.unwrap(), expected, "{processor}");
         }
     }
 

@@ -293,23 +293,30 @@ pub fn resize_rgb(
     out_w: usize,
     resample: Resample,
 ) -> Vec<u8> {
+    try_resize_rgb(src, h, w, out_h, out_w, resample).expect("the resize buffers fit in memory")
+}
+
+/// [`resize_rgb`], or `LimitExceeded` when a buffer of the resize cannot be
+/// allocated.
+pub(crate) fn try_resize_rgb(
+    src: &[u8],
+    h: usize,
+    w: usize,
+    out_h: usize,
+    out_w: usize,
+    resample: Resample,
+) -> Result<Vec<u8>> {
     execution::in_pool(move || {
+        let float = |filter, avx2| Ok(f32_resize(src, h, w, out_h, out_w, filter, avx2));
         let fixed = match resample {
             Resample::Pil(filter) => FixedPoint::Pil(filter),
             Resample::AtenU8 => FixedPoint::AtenU8(Filter::Bicubic),
             Resample::AtenU8Bilinear => FixedPoint::AtenU8(Filter::Bilinear),
-            Resample::AtenF32Bilinear => {
-                return f32_resize(src, h, w, out_h, out_w, F32Filter::Bilinear, false);
-            }
-            Resample::AtenF32BilinearAvx2 => {
-                return f32_resize(src, h, w, out_h, out_w, F32Filter::Bilinear, true);
-            }
-            Resample::AtenF32Bicubic => {
-                return f32_resize(src, h, w, out_h, out_w, F32Filter::Bicubic, true);
-            }
+            Resample::AtenF32Bilinear => return float(F32Filter::Bilinear, false),
+            Resample::AtenF32BilinearAvx2 => return float(F32Filter::Bilinear, true),
+            Resample::AtenF32Bicubic => return float(F32Filter::Bicubic, true),
         };
         resize_passes::<3>(src, h, w, out_h, out_w, fixed)
-            .expect("the resize buffers fit in memory")
     })
 }
 
@@ -565,8 +572,7 @@ pub(crate) fn try_resize_lanczos_rgb(
     out_h: usize,
     out_w: usize,
 ) -> Result<Vec<u8>> {
-    let lanczos = FixedPoint::Pil(Filter::Lanczos);
-    execution::in_pool(move || resize_passes::<3>(src, h, w, out_h, out_w, lanczos))
+    try_resize_rgb(src, h, w, out_h, out_w, Resample::Pil(Filter::Lanczos))
 }
 
 /// Long-edge rescale targeting `frac` of the long edge, optionally capped;
