@@ -970,10 +970,17 @@ pub fn processor_sources(dir: &std::path::Path) -> Result<ProcessorSources> {
             ));
         }
     };
+    // transformers reads the flat file only when the nested image entry is missing.
+    let flat = match read_optional_json(dir, "preprocessor_config.json") {
+        Err(error) if processor.get("image_processor").is_none_or(Value::is_null) => {
+            return Err(error);
+        }
+        flat => flat.unwrap_or_default(),
+    };
     Ok(ProcessorSources::layered(
         processor,
         read_optional_json(dir, "video_preprocessor_config.json"),
-        read_optional_json(dir, "preprocessor_config.json")?,
+        flat,
     ))
 }
 
@@ -1830,20 +1837,42 @@ const LLAVA_PINNED: &[(&str, Predicate)] = &[
     ("processor_class", |v| v.as_str() == Some("LlavaProcessor")),
 ];
 
+/// The `auto_map` references that load the checkpoints' remote `Phi3VProcessor`.
+const PHI3_V_PROCESSORS: &[&str] = &[
+    "processing_phi3_v.Phi3VProcessor",
+    "microsoft/Phi-3-vision-128k-instruct--processing_phi3_v.Phi3VProcessor",
+    "microsoft/Phi-3.5-vision-instruct--processing_phi3_v.Phi3VProcessor",
+];
+
 /// The image processor config of Phi-3-Vision and Phi-3.5-Vision. The remote
 /// code hard-codes 144 features per tile, so `num_img_tokens` must say 144.
 fn resolve_phi3_v(sources: &ProcessorSources, tokenizer: &Value) -> Result<Phi3VSpec> {
-    let outer = &sources.processor;
-    // With trust_remote_code, AutoProcessor takes auto_map first, then processor_class.
-    if let Some(class) = (outer.get("auto_map"))
-        .and_then(|auto_map| auto_map.get("AutoProcessor"))
-        .filter(|class| !class.is_null())
-        .or_else(|| outer.get("processor_class"))
-        .filter(|class| !class.is_null())
-        && class.as_str().and_then(|class| class.rsplit('.').next()) != Some("Phi3VProcessor")
+    fn selector(settings: &Map<String, Value>) -> (Option<&Value>, Option<&Value>) {
+        (
+            settings
+                .get("processor_class")
+                .filter(|class| !class.is_null()),
+            (settings.get("auto_map")).and_then(|auto_map| auto_map.get("AutoProcessor")),
+        )
+    }
+    // AutoProcessor with trust_remote_code: a null processor_config.json class falls
+    // back to the image settings, whose auto_map entry replaces the outer one.
+    let (mut class, mut remote) = selector(&sources.processor);
+    if class.is_none()
+        && let Some(image) = sources.image.as_ref().and_then(Value::as_object)
+    {
+        let fallback = selector(image);
+        (class, remote) = (fallback.0, fallback.1.or(remote));
+    }
+    let remote = remote.filter(|remote| !remote.is_null());
+    if let Some(selected) = remote.or(class)
+        && match remote {
+            Some(remote) => !PHI3_V_PROCESSORS.iter().any(|name| remote == name),
+            None => selected != "Phi3VProcessor",
+        }
     {
         return Err(MmError::unsupported(format!(
-            "phi3_v: processor_config.json processor class {class} cannot be honored"
+            "phi3_v: processor class {selected} cannot be honored"
         )));
     }
     let knobs = sources.image_knobs()?;
@@ -3278,7 +3307,32 @@ mod tests {
         assert!(matches!(
             saved(r#""processor_class": "LlavaProcessor""#),
             Err(MmError::Unsupported { message, .. })
-                if message == r#"phi3_v: processor_config.json processor class "LlavaProcessor" cannot be honored"#
+                if message == r#"phi3_v: processor class "LlavaProcessor" cannot be honored"#
+        ));
+        let remote = |reference: &str, class: &str| {
+            saved(&format!(
+                r#""auto_map": {{"AutoProcessor": "{reference}"}}, "processor_class": {class}"#
+            ))
+        };
+        // The nested settings win, so the flat file is never read.
+        std::fs::write(dir.join("preprocessor_config.json"), b"{\xff}").unwrap();
+        assert_eq!(
+            remote("processing_phi3_v.Phi3VProcessor", r#""Phi3VProcessor""#).unwrap(),
+            1921
+        );
+        std::fs::write(dir.join("preprocessor_config.json"), PHI35_PREPROCESSOR).unwrap();
+        for reference in [
+            "microsoft/Phi-3-vision-128k-instruct--processing_phi3_v.Phi3VProcessor",
+            "microsoft/Phi-3.5-vision-instruct--processing_phi3_v.Phi3VProcessor",
+        ] {
+            assert_eq!(remote(reference, r#""Phi3VProcessor""#).unwrap(), 1921);
+        }
+        // A null class takes the auto_map of the image settings.
+        assert_eq!(remote("custom_phi.Phi3VProcessor", "null").unwrap(), 1921);
+        assert!(matches!(
+            remote("custom_phi.Phi3VProcessor", r#""Phi3VProcessor""#),
+            Err(MmError::Unsupported { message, .. })
+                if message == r#"phi3_v: processor class "custom_phi.Phi3VProcessor" cannot be honored"#
         ));
         std::fs::remove_file(dir.join("processor_config.json")).unwrap();
         std::fs::write(dir.join("tokenizer.json"), r#"{"added_tokens": []}"#).unwrap();
