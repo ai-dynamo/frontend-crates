@@ -177,7 +177,8 @@ fn torch_linspace_long(end: f32, steps: u64) -> Vec<u64> {
             let value = if index < halfway {
                 step * index as f32
             } else {
-                end - step * (steps - index - 1) as f32
+                // PyTorch's AVX2 and AVX-512 linspace kernels fuse this multiply-add.
+                (-step).mul_add((steps - index - 1) as f32, end)
             };
             value as u64
         })
@@ -1248,6 +1249,13 @@ mod tests {
             video.frame_indices(10, 30.0).unwrap(),
             Vec::from_iter(0..10)
         );
+    }
+
+    #[test]
+    fn picks_frames_as_torch_fused_linspace() {
+        let frames = spec().video.unwrap().frame_indices(25_339, 23.976).unwrap();
+        assert_eq!(frames.len(), 600);
+        assert_eq!(frames[396], 16_750);
     }
 
     #[test]
