@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+## [0.2.34](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-multimodal-v0.2.33...dynamo-multimodal-v0.2.34) - 2026-12-07
+
+### Features
+
+- *(multimodal)* Check the Pillow release of each parity table ([#684](https://github.com/ai-dynamo/frontend-crates/pull/684))
+
 ## [0.2.33](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-multimodal-v0.2.32...dynamo-multimodal-v0.2.33) - 2026-12-07
 
 ### Bug fixes
