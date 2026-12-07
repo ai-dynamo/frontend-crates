@@ -332,6 +332,9 @@ fn extract_calls(message: &str, config: &KimiK3ParserConfig) -> Vec<ToolCallResp
     if let Some(tools_start) = logical.find(TOOLS_OPEN) {
         let body_start = tools_start + TOOLS_OPEN.len();
         let region = &logical[body_start..];
+        let response_closed = logical.rfind(TOOLS_OPEN).is_some_and(|last_tools| {
+            logical[last_tools + TOOLS_OPEN.len()..].contains(RESPONSE_CLOSE)
+        });
         if let Some(close) = region.find(TOOLS_CLOSE) {
             let body = &region[..close];
             if region[close + TOOLS_CLOSE.len()..].trim().is_empty()
@@ -351,6 +354,17 @@ fn extract_calls(message: &str, config: &KimiK3ParserConfig) -> Vec<ToolCallResp
                 return calls;
             }
             parse_calls_region(body, false, &mut calls);
+        } else if response_closed {
+            // A closed response is a safe boundary for retaining complete
+            // calls, while an abandoned call without its own close is dropped.
+            let calls_before_recovery = calls.len();
+            parse_calls_region(&logical[body_start..], false, &mut calls);
+            tracing::warn!(
+                why = "kimi_k3_recovered_missing_tools_close",
+                recovered_calls = calls.len() - calls_before_recovery,
+                buffered_bytes = logical.len() - tools_start,
+                "recovering complete Kimi K3 calls from a response-closed tools section"
+            );
         } else if config.allow_eof_recovery {
             parse_calls_region(&logical[body_start..], true, &mut calls);
         } else {
@@ -827,6 +841,69 @@ mod tests {
         assert_eq!(calls.len(), 1);
         assert_eq!(calls[0].function.name, "bash");
         assert_eq!(calls[0].function.arguments, r#"{"command":"ls"}"#);
+    }
+
+    #[test]
+    fn completed_call_survives_abandoned_call_when_stream_ends_at_response_close() {
+        let input = concat!(
+            "Visible text<|open|>tools<|sep|>",
+            "<|open|>call tool=\"bash\" index=\"1\"<|sep|>",
+            "<|open|>argument key=\"command\" type=\"string\"<|sep|>ls",
+            "<|close|>argument<|sep|><|close|>call<|sep|>",
+            "<|open|>call tool=\"bash\" index=\"2\"<|sep|>",
+            "<|open|>argument key=\"command\" type=\"string\"<|sep|>echo first",
+            "<|close|>response<|sep|>"
+        );
+
+        let (calls, normal) = parse(input);
+
+        assert_eq!(normal, "Visible text");
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].function.name, "bash");
+        assert_eq!(calls[0].function.arguments, r#"{"command":"ls"}"#);
+    }
+
+    #[test]
+    fn response_close_before_unclosed_tools_does_not_recover_trailing_calls() {
+        let input = format!(
+            "{RESPONSE_CLOSE}{TOOLS_OPEN}{}",
+            call(
+                "tool=\"bash\" index=\"1\"",
+                &arg("command", Some("string"), "echo epilogue"),
+            )
+        );
+
+        let (calls, normal) = parse(&input);
+
+        assert!(calls.is_empty());
+        assert_eq!(normal, "");
+    }
+
+    #[test]
+    fn completed_call_survives_abandoned_call_before_retry_tools_section() {
+        let abandoned = concat!(
+            "Visible text<|open|>tools<|sep|>",
+            "<|open|>call tool=\"bash\" index=\"1\"<|sep|>",
+            "<|open|>argument key=\"command\" type=\"string\"<|sep|>ls",
+            "<|close|>argument<|sep|><|close|>call<|sep|>",
+            "<|open|>call tool=\"bash\" index=\"2\"<|sep|>",
+            "<|open|>argument key=\"command\" type=\"string\"<|sep|>echo first",
+            "<|close|>response<|sep|>"
+        );
+        let retry = call(
+            "tool=\"bash\" index=\"3\"",
+            &arg("command", Some("string"), "echo retry"),
+        );
+        let input = format!("{abandoned}{TOOLS_OPEN}{retry}{TOOLS_CLOSE}{MESSAGE_CLOSE}");
+
+        let (calls, normal) = parse(&input);
+
+        assert_eq!(normal, "Visible text");
+        assert_eq!(calls.len(), 2);
+        assert_eq!(calls[0].function.name, "bash");
+        assert_eq!(calls[0].function.arguments, r#"{"command":"ls"}"#);
+        assert_eq!(calls[1].function.name, "bash");
+        assert_eq!(calls[1].function.arguments, r#"{"command":"echo retry"}"#);
     }
 
     #[test]

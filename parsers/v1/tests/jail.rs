@@ -3689,6 +3689,48 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn test_kimi_k3_response_close_keeps_completed_call_before_abandoned_call() {
+        let input = concat!(
+            "<|open|>response<|sep|>Visible text<|close|>response<|sep|>",
+            "<|open|>tools<|sep|>",
+            "<|open|>call tool=\"bash\" index=\"1\"<|sep|>",
+            "<|open|>argument key=\"command\" type=\"string\"<|sep|>ls",
+            "<|close|>argument<|sep|><|close|>call<|sep|>",
+            "<|open|>call tool=\"bash\" index=\"2\"<|sep|>",
+            "<|open|>argument key=\"command\" type=\"string\"<|sep|>echo first",
+            "<|close|>response<|sep|>"
+        );
+
+        for split in 0..=input.len() {
+            let chunks = [
+                create_mock_response_chunk(input[..split].into(), 0),
+                create_mock_response_chunk(input[split..].into(), 0),
+                create_final_response_chunk(0),
+            ];
+            let results: Vec<_> = JailedStream::builder()
+                .tool_call_parser("kimi_k3")
+                .build()
+                .apply_with_finish_reason(stream::iter(chunks))
+                .collect()
+                .await;
+
+            assert_eq!(
+                reconstruct_content(&results),
+                "Visible text",
+                "split {split}"
+            );
+            let arguments: Vec<_> = results
+                .iter()
+                .flat_map(|result| &result.data.as_ref().unwrap().choices)
+                .filter_map(|choice| choice.delta.tool_calls.as_ref())
+                .flatten()
+                .filter_map(|call| call.function.as_ref()?.arguments.as_deref())
+                .collect();
+            assert_eq!(arguments, [r#"{"command":"ls"}"#], "split {split}");
+        }
+    }
+
     // Review finding: the Nemotron change must not touch any other parser's chunk
     // sequence. After a Kimi K3 call, a terminal prefix of the orphan suffix is held
     // by `hold_terminal_suffix`, which leaves an empty delta that main emits.
