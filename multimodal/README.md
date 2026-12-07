@@ -1006,7 +1006,8 @@ processor file that disagrees with them (`InvalidInput`), that names another
 `image_processor_type`, or that holds an unknown knob (`Unsupported`). The
 BF16 checkpoint ships a dynamic-resolution processor file, and the FP8 and
 NVFP4 checkpoints ship InternVL tile knobs (`image_size`, `max_num_tiles`,
-`use_thumbnail`). All three resolve to the same spec. Without
+`use_thumbnail`). All three resolve to the same spec, and so does a directory
+without a processor file. Without
 `vision_config.args.min_num_patches`, vLLM takes its InternVL tile path, which
 is `Unsupported`. `max_model_len` is vLLM's default `--max-model-len`,
 `llm_config.max_position_embeddings` (262144). A consumer that starts vLLM

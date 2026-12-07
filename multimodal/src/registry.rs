@@ -1006,7 +1006,7 @@ pub fn processor_sources(dir: &std::path::Path) -> Result<ProcessorSources> {
 /// `tokenizer.json`, and resolves to vLLM's sizing at vLLM's default
 /// `--max-model-len`. It reads only the image settings it checks: the nested
 /// entry when `processor_config.json` parses and holds one, else
-/// `preprocessor_config.json`. `muse_spark` reads `config.json`,
+/// `preprocessor_config.json`, which may be absent. `muse_spark` reads `config.json`,
 /// `tokenizer.json` and, for video, the `video_processor` entry of
 /// `processor_config.json`, as SGLang's Muse processor does. An `inkling_mm_model`
 /// directory needs only `config.json`, and so does a DeepSeek-V4 or V4.1
@@ -1058,10 +1058,11 @@ pub fn spec_from_model_dir(dir: &std::path::Path) -> Result<ProcessorSpec> {
             .and_then(|mut processor| processor.get_mut("image_processor").map(Value::take))
             .filter(|image| !image.is_null());
             let image = match nested {
-                Some(image) => Some(image),
-                None => read_optional_json(dir, "preprocessor_config.json")?,
+                Some(image) => image,
+                None => read_optional_json(dir, "preprocessor_config.json")?
+                    .unwrap_or_else(|| json!({})),
             };
-            let knobs = image.as_ref().and_then(Value::as_object).ok_or_else(|| {
+            let knobs = image.as_object().ok_or_else(|| {
                 MmError::invalid_input(
                     "no image processor object in preprocessor_config.json or processor_config.json",
                 )

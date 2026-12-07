@@ -933,6 +933,19 @@ fn nano_omni_reads_only_the_selected_image_settings() {
     }
 }
 
+/// vLLM reads neither processor file, so a directory without one resolves as
+/// one with an empty `preprocessor_config.json`.
+#[test]
+fn nano_omni_resolves_without_a_processor_file() {
+    let [config, _, tokenizer] = nano_parsed();
+    let vllm: NemotronVlSpec =
+        serde_json::from_value(nano_omni_fixture()["vllm_spec"].clone()).unwrap();
+    let empty = resolve("nano-empty", &config, &json!({}), &tokenizer).unwrap();
+    assert_eq!(empty, vllm);
+    let files = [("config.json", &config), ("tokenizer.json", &tokenizer)];
+    assert_eq!(resolve_files("nano-no-file", &files).unwrap(), empty);
+}
+
 #[test]
 fn nano_omni_refuses_what_vllm_would_size_another_way() {
     let [config, pre, tokenizer] = nano_parsed();
