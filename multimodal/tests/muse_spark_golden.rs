@@ -218,6 +218,21 @@ fn checkpoint_resolves_to_the_recorded_spec() {
     }
 }
 
+/// Nor does it read `preprocessor_config.json`, so a malformed one is ignored.
+#[test]
+fn checkpoint_ignores_a_preprocessor_file() {
+    let dir = checkpoint_dir("preprocessor", |_| {});
+    std::fs::write(dir.join("preprocessor_config.json"), "{").unwrap();
+    let resolved = spec_from_model_dir(&dir);
+    std::fs::remove_dir_all(&dir).unwrap();
+    let Ok(ProcessorSpec::MuseSpark(spec)) = resolved else {
+        panic!("expected a Muse Spark spec, got {resolved:?}");
+    };
+    let recorded: MuseSparkSpec =
+        serde_json::from_value(fixture("cases.json")["spec"].clone()).unwrap();
+    assert_eq!(spec, recorded);
+}
+
 /// SGLang cannot serve the checkpoint without them either.
 #[test]
 fn checkpoint_without_its_ids_is_refused() {

@@ -1020,8 +1020,11 @@ pub fn spec_from_model_dir(dir: &std::path::Path) -> Result<ProcessorSpec> {
         })
     };
     match config["model_type"].as_str() {
-        Some("muse_spark") => resolve_muse_spark(&config, &processor_sources(dir)?, &tokenizer()?)
-            .map(ProcessorSpec::MuseSpark),
+        Some("muse_spark") => {
+            let processor = read_optional_json(dir, "processor_config.json")?;
+            resolve_muse_spark(&config, processor.as_ref(), &tokenizer()?)
+                .map(ProcessorSpec::MuseSpark)
+        }
         Some("inkling_mm_model") => resolve_inkling(&config).map(ProcessorSpec::Inkling),
         Some("glm5_next") => {
             let sources = processor_sources(dir)?;
@@ -1552,7 +1555,7 @@ fn resolve_nemotron_vl_video(
 /// when the tokenizer lacks a video id or a video value is malformed.
 fn resolve_muse_spark(
     config: &Value,
-    sources: &ProcessorSources,
+    processor: Option<&Value>,
     tokenizer_json: &str,
 ) -> Result<MuseSparkSpec> {
     use serde::de::{Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
@@ -1693,7 +1696,7 @@ fn resolve_muse_spark(
     let video = resolve_muse_spark_video(
         [find(3), find(4), find(5), find(6)],
         vision.patch_temporal,
-        sources.processor.get("video_processor"),
+        processor.and_then(|processor| processor.get("video_processor")),
     );
     let audio = resolve_muse_spark_audio([find(7), find(8), find(9)], &config["audio_config"]);
     Ok(MuseSparkSpec {
