@@ -294,8 +294,9 @@ pub trait MmFamilyProcessor: Send + Sync {
 
     /// Positions of one media item that take feature embeddings: the per-item
     /// count `apply_layout` takes. Equals `num_media_tokens` unless the
-    /// family's expansion adds literal tokens, and like it counts the item
-    /// alone for a family that sizes media against the whole request.
+    /// family's expansion adds literal tokens. Like `num_media_tokens`, it
+    /// returns `Unsupported` for a family that sizes media against the whole
+    /// request; there, sum the `Feature` parts of [`Self::layout_from_metadata`].
     fn num_feature_tokens(&self, media: &MediaMetadata) -> crate::Result<usize> {
         self.num_media_tokens(media)
     }
