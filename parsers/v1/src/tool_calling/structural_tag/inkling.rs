@@ -51,21 +51,24 @@ pub(crate) fn build_inkling(
             })
         })
         .collect();
-    let triggered = Format::TriggeredTags(TriggeredTagsFormat {
-        triggers: vec![INVOKE.to_string()],
-        tags: vec![TagFormat {
-            begin: INVOKE.to_string(),
-            content: Box::new(Format::Or(OrFormat {
-                elements: elements.clone(),
-            })),
-            end: "<|end_message|>".to_string(),
-        }],
-        at_least_one: false,
-        stop_after_first: ctx.stop_after_first(),
-    });
+    let triggered = |elements| {
+        Format::TriggeredTags(TriggeredTagsFormat {
+            triggers: vec![INVOKE.to_string()],
+            tags: vec![TagFormat {
+                begin: INVOKE.to_string(),
+                content: Box::new(Format::Or(OrFormat { elements })),
+                end: "<|end_message|>".to_string(),
+            }],
+            at_least_one: false,
+            stop_after_first: ctx.stop_after_first(),
+        })
+    };
     if !at_least_one {
-        return Ok(Some(StructuralTag { format: triggered }));
+        return Ok(Some(StructuralTag {
+            format: triggered(elements),
+        }));
     }
+    let later = (!ctx.stop_after_first()).then(|| triggered(elements.clone()));
     let elements = tools
         .iter()
         .zip(elements)
@@ -85,12 +88,11 @@ pub(crate) fn build_inkling(
         content: Box::new(Format::Or(OrFormat { elements })),
         end: "<|end_message|>".to_string(),
     });
-    let format = if ctx.stop_after_first() {
-        first
-    } else {
-        Format::Sequence(SequenceFormat {
-            elements: vec![first, triggered],
-        })
+    let format = match later {
+        Some(later) => Format::Sequence(SequenceFormat {
+            elements: vec![first, later],
+        }),
+        None => first,
     };
     Ok(Some(StructuralTag { format }))
 }
