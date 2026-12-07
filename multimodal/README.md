@@ -98,7 +98,7 @@ they call and how they obtain the spec:
 
 ```rust
 pub trait MmFamilyProcessor: Send + Sync {
-    fn capabilities(&self) -> Capabilities; // query with supports(Modality)
+    fn capabilities(&self) -> Capabilities; // query with supports(Modality) and tensors()
     fn num_media_tokens(&self, media: &MediaMetadata) -> Result<usize>;
     fn process_item(&self, media: &DecodedMedia) -> Result<ProcessedItem>;
     fn process_items(&self, input_ids: &[i32], media: &[DecodedMedia])
@@ -138,6 +138,12 @@ pub fn processor_sources(dir: &Path) -> Result<ProcessorSources>;
 
 // The resize kernel of the HF image processor class that a host loaded:
 pub fn image_processor_resampler(name: &str) -> Option<Resampler>;
+
+// What a host reads around the processor, and the kernel of the class it loaded:
+impl ProcessorSpec {
+    pub fn model_facts(&self) -> Result<ModelFacts>;
+    pub fn with_resampler(self, resample: Resampler) -> Result<Self>;
+}
 ```
 
 `spec_from_model_dir` reads each part of the processor from the first file
@@ -156,18 +162,31 @@ when it has an `image_processor` or `video_processor` entry, else the flat
 `preprocessor_config.json`, which then gives the image settings only. For
 GLM-5.3-Flash it gives the metadata-only `ProcessorSpec::Glm5Next`;
 `registry::glm5_next_pixel_spec(config_json, processor_config_json)` gives
-the image and video pixel spec from the same file (§6). A Mistral Large 4
-directory resolves from `params.json` and the processor files to the HF
+the image and video pixel spec from the same file (§6), whose planner counts
+as `ProcessorSpec::Glm5Next` does. `spec_from_model_dir` gives that pixel
+spec, or `ProcessorSpec::Glm5Next` when the files lack the pixel knobs. A
+Mistral Large 4 directory resolves from `params.json` and the processor files to the HF
 `PixtralProcessor` pipeline; a mistral-common engine such as vLLM counts
 differently (§9). Qwen3-Omni (`qwen3_omni_moe`) resolves to the same
 `QwenVlSpec`, with the token ids of `thinker_config`. The resolver accepts the
 audio knobs of its `preprocessor_config.json` and ignores them.
-An Inkling directory needs only `config.json` (§11).
+An Inkling directory needs only `config.json` (§11), and so does a
+DeepSeek-V4 or V4.1 directory without a processor file.
 
 A host that loads another image processor class than a default host, for
-example SGLang under `--image-processor-backend pil`, sets `resample` from
-`registry::image_processor_resampler` with the name of the loaded class.
+example SGLang under `--image-processor-backend pil`, calls
+`ProcessorSpec::with_resampler` with the kernel that
+`registry::image_processor_resampler` gives for the name of the loaded class.
 The class names are those of Transformers 5.4 and later.
+
+`ProcessorSpec::model_facts` gives what a host reads around the processor:
+the position scheme, the token ids of the expanded prompt, and the code that
+selects the resize kernel (the HF image processor class or the family). A
+host reads these instead of a table per family. The facts come from the spec
+alone, so a spec from a directory and the same spec as JSON give the same
+facts. `spec_from_model_dir` depends only on the directory, so an engine and
+a router that resolve the same directory get the same spec. `capabilities().tensors()` of
+the built processor tells whether it makes tensors or only counts tokens.
 
 ### 2.1 A router (e.g. dynamo) — accounting and routing, no pixel work
 
@@ -192,6 +211,7 @@ decoded media or a passthrough URL.
 
 | when | API | in → out |
 | --- | --- | --- |
+| boot, per model | `registry::spec_from_model_dir`, then `ProcessorSpec::model_facts` | config dir → `ProcessorSpec` and its `ModelFacts`; `Err` = model unsupported |
 | boot, per worker pool | `registry::build_processor` | spec pre-resolved by the engine's gate or config dir → `Box<dyn MmFamilyProcessor>` |
 | boot | `image::mirrors_pillow` | the engine's `PIL.__version__` → whether the crate gives the same pixels as that Pillow release (`image::PILLOW_VERSIONS`) |
 | per image without a supplied hash | `content_hash_bytes` | encoded bytes → SGLang's fallback `u64` identity |
@@ -604,8 +624,9 @@ integer arithmetic, which is exact while the numerator stays below 2⁵³;
 larger products return `LimitExceeded` rather than risk a one-patch drift.
 
 The registry exposes **metadata-only** planning: `ProcessorSpec::Glm5Next` /
-`{"family": "glm5_next", ...}` take `image_token_id`, an optional
-`video_token_id`, and the six geometry knobs above; there are no serving
+`{"family": "glm5_next", ...}` take `image_token_id`, the optional
+`video_token_id`, `image_start_token_id` and `image_end_token_id`, and the six
+geometry knobs above; there are no serving
 defaults. `spec_from_hf_configs` selects this family for `glm5_next` and
 accepts either the flat image-processor object or the nested
 `processor_config.json` (`image_processor` / `video_processor` /

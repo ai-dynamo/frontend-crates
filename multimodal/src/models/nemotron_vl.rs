@@ -755,7 +755,11 @@ impl NemotronVlProcessor {
 
 impl MmFamilyProcessor for NemotronVlProcessor {
     fn capabilities(&self) -> Capabilities {
-        Capabilities::new(true, self.spec.video.is_some(), false)
+        let capabilities = Capabilities::new(true, self.spec.video.is_some(), false);
+        match self.spec.sizing {
+            NemotronVlSizing::Sglang => capabilities,
+            NemotronVlSizing::Hf => capabilities.counts_only(),
+        }
     }
 
     fn num_media_tokens(&self, media: &MediaMetadata) -> Result<usize> {
