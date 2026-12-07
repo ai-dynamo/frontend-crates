@@ -61,9 +61,11 @@ pub enum ProcessorSpec {
     KimiK3(KimiK3Spec),
     /// Kimi-K2.5 and K2.6 images: the pad run alone, no size header.
     KimiK25(KimiK25Spec),
-    /// Nemotron 3.5 Super VL images and videos, and Nemotron 3 Nano Omni images;
-    /// `sizing` names the mirrored reference.
+    /// Nemotron 3.5 Super VL images and videos; `sizing` names the mirrored reference.
     NemotronVl(NemotronVlSpec),
+    /// Nemotron 3 Nano Omni images as vLLM sizes them: [`NemotronVlProcessor::vllm`]
+    /// on an `hf` spec. JSON selects it with `nemotron_vl` and `"sizing": "vllm"`.
+    NemotronVlVllm(NemotronVlSpec),
     /// HF `PixtralProcessor` image pipeline (Mistral Large 4).
     Pixtral(PixtralSpec),
     /// Muse Spark Omni images as SGLang's processor runs them.
@@ -124,6 +126,11 @@ impl TryFrom<Value> for ProcessorSpec {
                 }
                 serde_json::from_value(value).map(Self::KimiK25)
             }
+            // vLLM's tiler is `hf` sizing plus a request budget, which the variant selects.
+            Some("nemotron_vl") if value["sizing"] == "vllm" => {
+                value["sizing"] = "hf".into();
+                serde_json::from_value(value).map(Self::NemotronVlVllm)
+            }
             Some("nemotron_vl") => serde_json::from_value(value).map(Self::NemotronVl),
             Some("pixtral") => serde_json::from_value(value).map(Self::Pixtral),
             Some("muse_spark")
@@ -162,6 +169,7 @@ pub fn build_processor(
         ProcessorSpec::KimiK3(spec) => Ok(Box::new(KimiK3Processor::new(spec)?)),
         ProcessorSpec::KimiK25(spec) => Ok(Box::new(KimiK25Processor::new(spec)?)),
         ProcessorSpec::NemotronVl(spec) => Ok(Box::new(NemotronVlProcessor::new(spec)?)),
+        ProcessorSpec::NemotronVlVllm(spec) => Ok(Box::new(NemotronVlProcessor::vllm(spec)?)),
         ProcessorSpec::Pixtral(spec) => Ok(Box::new(PixtralProcessor::new(spec)?)),
         ProcessorSpec::MuseSpark(spec) => Ok(Box::new(MuseSparkProcessor::new(spec)?)),
         ProcessorSpec::MuseSparkOmni(spec) => Ok(Box::new(MuseSparkProcessor::omni(spec)?)),
@@ -1003,7 +1011,7 @@ pub fn processor_sources(dir: &std::path::Path) -> Result<ProcessorSources> {
 /// `qwen4_moe` directory also resolves [`QwenVlSpec::video`]; a video config
 /// the crate cannot honor leaves it `None`. `nemotron_h_omni`, `llama4` and
 /// `phi3_v` also need `tokenizer.json`. `NemotronH_Nano_Omni_Reasoning_V3` also needs
-/// `tokenizer.json`, and resolves to vLLM's sizing at vLLM's default
+/// `tokenizer.json`, and resolves to [`ProcessorSpec::NemotronVlVllm`] at vLLM's default
 /// `--max-model-len`. It reads only the image settings it checks: the nested
 /// entry when `processor_config.json` parses and holds one, else
 /// `preprocessor_config.json`, which may be absent. `muse_spark` reads `config.json`,
@@ -1067,7 +1075,8 @@ pub fn spec_from_model_dir(dir: &std::path::Path) -> Result<ProcessorSpec> {
                     "no image processor object in preprocessor_config.json or processor_config.json",
                 )
             })?;
-            resolve_nemotron_nano_omni(&config, knobs, &tokenizer()?).map(ProcessorSpec::NemotronVl)
+            resolve_nemotron_nano_omni(&config, knobs, &tokenizer()?)
+                .map(ProcessorSpec::NemotronVlVllm)
         }
         Some("nemotron_h_omni") => {
             resolve_nemotron_vl(&config, &processor_sources(dir)?, &tokenizer()?)
@@ -1666,7 +1675,7 @@ fn resolve_nemotron_nano_omni(
         max_model_len,
         image_mean: geometry.norm_mean,
         image_std: geometry.norm_std,
-        sizing: NemotronVlSizing::Vllm,
+        sizing: NemotronVlSizing::Hf,
         video: None,
     })
 }

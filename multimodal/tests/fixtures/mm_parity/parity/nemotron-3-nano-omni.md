@@ -86,6 +86,6 @@ A cell lists the differences that are not in its column's note. A blank cell has
 | --- | --- | --- | --- | --- |
 | HF | 5.19.0 | transformers 5.19.0, torch 2.14.1+cpu, torchvision 0.29.2+cpu, pillow 12.3.0, numpy 2.3.5 | AutoProcessor(trust_remote_code=True)(text, images=load_image(bytes)), with the image processor's max_model_len set to the case's; 1-D positions | - |
 | vLLM | 0.34.0 | transformers 5.22.2, torch 2.14.0+cu130, torchvision 0.29.0+cu130, pillow 13.0.0, numpy 2.3.5 | vLLM MediaConnector.fetch_image (ImageMediaIO) on base64 data URLs, then MULTIMODAL_REGISTRY.create_processor(ModelConfig(dtype=float32, mm_device_do_normalize=False)).apply on the token prompt with per-request mm_processor_kwargs (pil backend: use_fast=False), then the model class's get_mrope_input_positions | - |
-| dynamo-multimodal | 0.2.32 | - | tests/mm_parity.rs through the public API | - |
+| dynamo-multimodal | 0.2.37 | - | tests/mm_parity.rs through the public API | - |
 
 </details>

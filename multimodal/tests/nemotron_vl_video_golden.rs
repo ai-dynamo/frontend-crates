@@ -159,7 +159,6 @@ fn video_matches_golden_fixtures() {
             })
             .collect();
         match spec.sizing {
-            NemotronVlSizing::Vllm => panic!("{name}: vllm sizing has no video"),
             NemotronVlSizing::Hf => {
                 assert_eq!(case.feature_dtype, "float32", "{name}");
                 assert!(matches!(

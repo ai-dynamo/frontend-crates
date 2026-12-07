@@ -58,14 +58,9 @@ pub enum NemotronVlSizing {
     Sglang,
     /// The HF remote-code image processor. Sizes and token counts only: its
     /// float resize kernel is not mirrored. vLLM shares the size formula but
-    /// shrinks the images of a request to fit its budget, which this mode does not do.
+    /// shrinks the images of a request to fit its budget, which this mode does
+    /// not do; [`NemotronVlProcessor::vllm`] does.
     Hf,
-    /// vLLM's `DynamicResolutionImageTiler`: HF's size formula, then up to 10
-    /// rounds that shrink the images of a request toward `max_model_len - 4`
-    /// tokens. Sizes and token counts only, images only. vLLM 0.34.0 counts no
-    /// text in that budget, because its processor sees dummy text; to mirror a
-    /// budget that counts text, lower `max_model_len` by the text tokens.
-    Vllm,
 }
 
 /// Resolved parameters; `sizing` and `max_model_len` are the consumer's to set
@@ -204,6 +199,7 @@ pub struct NemotronVlProcessor {
     spec: NemotronVlSpec,
     /// Per-channel u8 to normalized bfloat16 bits.
     lut: [[u16; 256]; 3],
+    vllm: bool,
 }
 
 impl NemotronVlProcessor {
@@ -254,11 +250,6 @@ impl NemotronVlProcessor {
                 "nemotron_vl: image_mean must be finite",
             ));
         }
-        if spec.sizing == NemotronVlSizing::Vllm && spec.video.is_some() {
-            return Err(MmError::unsupported(
-                "nemotron_vl: vllm sizing covers images only",
-            ));
-        }
         if let Some(video) = &spec.video {
             video.validate()?;
             if spec.sizing == NemotronVlSizing::Sglang
@@ -274,7 +265,29 @@ impl NemotronVlProcessor {
         let lut = core::array::from_fn(|c| {
             normalize_lut(Resampler::Pil, spec.image_mean[c], spec.image_std[c]).map(bf16_bits)
         });
-        Ok(Self { spec, lut })
+        Ok(Self {
+            spec,
+            lut,
+            vllm: false,
+        })
+    }
+
+    /// vLLM's `DynamicResolutionImageTiler` on an `hf` spec without video:
+    /// HF's size formula, then up to 10 rounds that shrink the images of a
+    /// request toward `max_model_len - 4` tokens. Sizes and token counts only.
+    /// vLLM 0.34.0 counts no text in that budget, because its processor sees
+    /// dummy text; to mirror a budget that counts text, lower `max_model_len`
+    /// by the text tokens. A JSON spec selects it with `"sizing": "vllm"`.
+    pub fn vllm(spec: NemotronVlSpec) -> Result<Self> {
+        if spec.sizing != NemotronVlSizing::Hf || spec.video.is_some() {
+            return Err(MmError::unsupported(
+                "nemotron_vl: vllm sizing needs an hf spec without video",
+            ));
+        }
+        Ok(Self {
+            vllm: true,
+            ..Self::new(spec)?
+        })
     }
 
     /// One plan per image of a request, in prompt order; `sizes` are
@@ -295,7 +308,7 @@ impl NemotronVlProcessor {
         }
         match self.spec.sizing {
             NemotronVlSizing::Sglang => self.plan_sglang(input_ids, sizes),
-            NemotronVlSizing::Hf | NemotronVlSizing::Vllm => self.plan_tiler(sizes),
+            NemotronVlSizing::Hf => self.plan_tiler(sizes),
         }
     }
 
@@ -336,7 +349,6 @@ impl NemotronVlProcessor {
         plan: impl Fn(u32, u32, u64) -> Result<NemotronVlImagePlan>,
     ) -> Result<Vec<NemotronVlImagePlan>> {
         let min_patches = i64::from(self.spec.min_num_patches);
-        let vllm = self.spec.sizing == NemotronVlSizing::Vllm;
         let patches =
             |plan: &NemotronVlImagePlan| i64::from(plan.num_image_tokens) * self.shuffle();
         let mut limits = vec![first; sizes.len()];
@@ -360,11 +372,11 @@ impl NemotronVlProcessor {
                 *limit = scaled;
             }
             // vLLM gives every image the minimum once no limit shrinks.
-            if vllm && !shrank {
+            if self.vllm && !shrank {
                 limits.fill(min_patches as u64);
             }
         }
-        if vllm {
+        if self.vllm {
             return Err(MmError::invalid_input(
                 "nemotron_vl: vLLM finds no image sizes within the request budget in 10 rounds",
             ));
@@ -419,11 +431,12 @@ impl NemotronVlProcessor {
         }
         let first = first.max(min_patches) as u64;
         let plan = |width, height, limit| self.plan_hf_image(width, height, limit);
-        match spec.sizing {
-            NemotronVlSizing::Vllm => self.rescale(sizes, budget, first, plan),
-            _ => (sizes.iter())
+        if self.vllm {
+            self.rescale(sizes, budget, first, plan)
+        } else {
+            (sizes.iter())
                 .map(|&(width, height)| plan(width, height, first))
-                .collect(),
+                .collect()
         }
     }
 
@@ -556,11 +569,6 @@ impl NemotronVlProcessor {
         let target = f64::from(video.target_num_patches);
         let aspect = f64::from(width) / f64::from(height);
         let frame = match self.spec.sizing {
-            NemotronVlSizing::Vllm => {
-                return Err(MmError::unsupported(
-                    "nemotron_vl: vllm sizing covers images only",
-                ));
-            }
             NemotronVlSizing::Hf => {
                 let (w, h) = hf_video_patches(video, aspect);
                 self.plan(w, h)?
@@ -816,13 +824,15 @@ impl MmFamilyProcessor for NemotronVlProcessor {
         let capabilities = Capabilities::new(true, self.spec.video.is_some(), false);
         match self.spec.sizing {
             NemotronVlSizing::Sglang => capabilities,
-            NemotronVlSizing::Hf | NemotronVlSizing::Vllm => capabilities.counts_only(),
+            NemotronVlSizing::Hf => capabilities.counts_only(),
         }
     }
 
     fn num_media_tokens(&self, media: &MediaMetadata) -> Result<usize> {
         match media {
-            MediaMetadata::Image { .. } if self.spec.sizing != NemotronVlSizing::Hf => {
+            MediaMetadata::Image { .. }
+                if self.spec.sizing == NemotronVlSizing::Sglang || self.vllm =>
+            {
                 Err(MmError::unsupported(
                     "nemotron_vl: with sglang or vllm sizing an image's span depends on the \
                      request; use layout_from_metadata",

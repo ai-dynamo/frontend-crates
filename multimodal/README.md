@@ -459,7 +459,7 @@ Each item reproduces a specific Python behavior, most of them **bit-exactly**:
 | `image::resize::resize_rgb(AtenF32Bicubic)` | torchvision v1 `transforms.functional.resize(BICUBIC, antialias=True)` on a uint8 tensor (f32, then clamp and round) | **bitwise** against torch 2.14.1's AVX2 and AVX-512 CPU dispatch for outputs at least 2 pixels wide (a 45-size sweep of upscales and integer and non-integer downscales); torch's DEFAULT dispatch can differ by one |
 | `models::nemotron_vl::NemotronVlProcessor` with `sizing = sglang` | SGLang `NanoNemotronVLImageProcessor.process_mm_data_async` → `[1, 3, H, W]` bfloat16 features, expanded ids, item offsets (`feature_ranges`) | **bitwise** for a prompt given as token ids, including the request budget |
 | `models::nemotron_vl::NemotronVlProcessor` with `sizing = hf` | the checkpoint's `image_processing_nemotron_h_omni.py` `_preprocess` sizes and `num_tokens` | exact tile sizes and token counts; no pixel path |
-| `models::nemotron_vl::NemotronVlProcessor` with `sizing = vllm` | vLLM 0.34.0 `DynamicResolutionImageTiler.compute_params` (`transformers_utils/processors/nano_nemotron_vl.py`) for Nemotron 3 Nano Omni | exact tile sizes and token counts for the whole request, from sizes alone; no pixel path |
+| `models::nemotron_vl::NemotronVlProcessor::vllm` (`sizing = vllm`) | vLLM 0.34.0 `DynamicResolutionImageTiler.compute_params` (`transformers_utils/processors/nano_nemotron_vl.py`) for Nemotron 3 Nano Omni | exact tile sizes and token counts for the whole request, from sizes alone; no pixel path |
 | `NemotronVlProcessor` video with `sizing = sglang` | SGLang `NanoNemotronVLImageProcessor.process_mm_data_async` with `video_data`, on the frames it sampled → `[frames, 3, H, W]` bfloat16, expanded ids, item offsets | **bitwise**, including the processor's EVS split of the `<image>` counts, which the engine changes after pruning (§8; SGLang 25c1c439 goldens in `tests/fixtures/nemotron_vl_video`) |
 | `NemotronVlProcessor` video with `sizing = hf` | the checkpoint's `processing_nemotron_h_omni.py` with `videos=` and `video_metadata` | exact frame size, token counts and expanded ids; no pixel path |
 | `models::qwen_vl::mrope_image_only` | `get_rope_index` (in transformers' Qwen model code; image-only branch, identical across Qwen generations) | exact, optional model-input preparation beyond strict `AutoProcessor` parity |
@@ -880,7 +880,7 @@ The spec field `sizing` names the reference to mirror:
 | --- | --- | --- |
 | `sglang` | SGLang `NanoNemotronVLImageProcessor` on a prompt of token ids | **bitwise**, full pixel path: SGLang's size math and request budget, PIL bicubic on u8, the per-channel normalize table, planar `[1, 3, H, W]` bfloat16 (`TensorData::Bf16`), 1-D positions |
 | `hf` | `image_processing_nemotron_h_omni.py` in the checkpoint | exact tile sizes and token counts. `process_items` returns `Unsupported`, because the float32 antialias bicubic kernel is not mirrored. vLLM uses the same size formula, then shrinks the images of a request toward its budget, which this mode does not do: for 3 x 1920x1080 at `max_model_len` 4096, vLLM 0.34.0 gives 1323 tokens each and `hf` 2040 |
-| `vllm` | vLLM 0.34.0 `DynamicResolutionImageTiler`, for Nemotron 3 Nano Omni | exact tile sizes and token counts for the whole request, from sizes alone. `process_items` returns `Unsupported` |
+| `vllm` | vLLM 0.34.0 `DynamicResolutionImageTiler`, for Nemotron 3 Nano Omni | exact tile sizes and token counts for the whole request, from sizes alone. `process_items` returns `Unsupported`. JSON only: the typed spec is `ProcessorSpec::NemotronVlVllm` with `sizing = hf`, which `NemotronVlProcessor::vllm` builds |
 
 `spec_from_model_dir` resolves the spec of the HF processor: `sizing = hf`,
 and `max_model_len` from the image-processor knobs. As transformers 5.19.0
@@ -997,7 +997,7 @@ SGLang request (two frame sizes; one size with `video_target_num_patches`
 1024).
 
 Nemotron 3 Nano Omni. `spec_from_model_dir` resolves
-`model_type = "NemotronH_Nano_Omni_Reasoning_V3"` to `sizing = vllm` with
+`model_type = "NemotronH_Nano_Omni_Reasoning_V3"` to `ProcessorSpec::NemotronVlVllm` with
 `video` unset: images only. vLLM reads the geometry from `config.json`
 (`patch_size`, `downsample_ratio`, `norm_mean`, `norm_std`, and
 `vision_config.args.min_num_patches` and `max_num_patches`). It never reads

@@ -80,7 +80,12 @@ fn sizes_fixture() -> Value {
 fn planner(spec: &Value, max_model_len: u64) -> NemotronVlProcessor {
     let mut spec = spec.clone();
     spec["max_model_len"] = max_model_len.into();
-    NemotronVlProcessor::new(serde_json::from_value(spec).unwrap()).unwrap()
+    match serde_json::from_value(spec).unwrap() {
+        ProcessorSpec::NemotronVl(spec) => NemotronVlProcessor::new(spec),
+        ProcessorSpec::NemotronVlVllm(spec) => NemotronVlProcessor::vllm(spec),
+        other => panic!("{other:?}"),
+    }
+    .unwrap()
 }
 
 fn resolve(name: &str, config: &Value, pre: &Value, tokenizer: &Value) -> Result<NemotronVlSpec> {
@@ -103,7 +108,7 @@ fn resolve_files(name: &str, files: &[(&str, &Value)]) -> Result<NemotronVlSpec>
     let spec = spec_from_model_dir(&dir);
     std::fs::remove_dir_all(&dir).unwrap();
     spec.map(|spec| match spec {
-        ProcessorSpec::NemotronVl(spec) => spec,
+        ProcessorSpec::NemotronVl(spec) | ProcessorSpec::NemotronVlVllm(spec) => spec,
         _ => panic!("expected a Nemotron VL spec"),
     })
 }
@@ -870,14 +875,20 @@ fn nano_parsed() -> [Value; 3] {
     [NANO_CONFIG, NANO_PREPROCESSOR, TOKENIZER].map(|json| serde_json::from_str(json).unwrap())
 }
 
+fn nano_spec() -> NemotronVlSpec {
+    match serde_json::from_value(nano_omni_fixture()["vllm_spec"].clone()).unwrap() {
+        ProcessorSpec::NemotronVlVllm(spec) => spec,
+        other => panic!("{other:?}"),
+    }
+}
+
 /// vLLM reads the geometry from config.json and never reads
 /// preprocessor_config.json, which holds InternVL tile knobs in FP8 and NVFP4.
 #[test]
 fn nano_omni_model_dir_resolves_the_vllm_spec() {
     let [config, pre, tokenizer] = nano_parsed();
     let spec = resolve("nano", &config, &pre, &tokenizer).unwrap();
-    let vllm: NemotronVlSpec =
-        serde_json::from_value(nano_omni_fixture()["vllm_spec"].clone()).unwrap();
+    let vllm = nano_spec();
     assert_eq!(spec, vllm);
 
     let mut tiles = pre.clone();
@@ -908,8 +919,7 @@ fn nano_omni_model_dir_resolves_the_vllm_spec() {
 #[test]
 fn nano_omni_reads_only_the_selected_image_settings() {
     let [config, pre, tokenizer] = nano_parsed();
-    let vllm: NemotronVlSpec =
-        serde_json::from_value(nano_omni_fixture()["vllm_spec"].clone()).unwrap();
+    let vllm = nano_spec();
     let dir = std::env::temp_dir().join(format!("mm-nano-omni-files-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("config.json"), config.to_string()).unwrap();
@@ -927,7 +937,7 @@ fn nano_omni_reads_only_the_selected_image_settings() {
         ("bad preprocessor_config.json", bad_flat_file),
     ] {
         match resolved {
-            Ok(ProcessorSpec::NemotronVl(spec)) => assert_eq!(spec, vllm, "{name}"),
+            Ok(ProcessorSpec::NemotronVlVllm(spec)) => assert_eq!(spec, vllm, "{name}"),
             other => panic!("{name}: {other:?}"),
         }
     }
@@ -938,8 +948,7 @@ fn nano_omni_reads_only_the_selected_image_settings() {
 #[test]
 fn nano_omni_resolves_without_a_processor_file() {
     let [config, _, tokenizer] = nano_parsed();
-    let vllm: NemotronVlSpec =
-        serde_json::from_value(nano_omni_fixture()["vllm_spec"].clone()).unwrap();
+    let vllm = nano_spec();
     let empty = resolve("nano-empty", &config, &json!({}), &tokenizer).unwrap();
     assert_eq!(empty, vllm);
     let files = [("config.json", &config), ("tokenizer.json", &tokenizer)];
@@ -1069,9 +1078,8 @@ fn vllm_sizing_gives_dynamos_in_tree_counts() {
 /// no pixel path and no video.
 #[test]
 fn vllm_sizing_plans_the_request_from_metadata() {
-    let spec: NemotronVlSpec =
-        serde_json::from_value(nano_omni_fixture()["vllm_spec"].clone()).unwrap();
-    let processor = NemotronVlProcessor::new(spec.clone()).unwrap();
+    let spec = nano_spec();
+    let processor = NemotronVlProcessor::vllm(spec.clone()).unwrap();
     assert!(!processor.capabilities().supports(Modality::Video));
     let image = MediaMetadata::Image {
         width: 1920,
@@ -1098,14 +1106,21 @@ fn vllm_sizing_plans_the_request_from_metadata() {
         processor.plan_video(224, 224, 2),
         Err(MmError::Unsupported { .. })
     ));
-    let with_video = NemotronVlSpec {
-        video: Some(video()),
-        ..spec
-    };
-    assert!(matches!(
-        NemotronVlProcessor::new(with_video),
-        Err(MmError::Unsupported { .. })
-    ));
+    for refused in [
+        NemotronVlSpec {
+            video: Some(video()),
+            ..spec.clone()
+        },
+        NemotronVlSpec {
+            sizing: NemotronVlSizing::Sglang,
+            ..spec
+        },
+    ] {
+        assert!(matches!(
+            NemotronVlProcessor::vllm(refused),
+            Err(MmError::Unsupported { .. })
+        ));
+    }
 }
 
 /// vLLM's tiler on random sizes and requests, digested as `generate.py` digests them.
