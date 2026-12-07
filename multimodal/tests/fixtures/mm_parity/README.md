@@ -125,7 +125,8 @@ comparison:
 - `versions.pillow` of the target column: the Pillow release whose output the
   crate must equal. The crate follows only the releases in
   `image::PILLOW_VERSIONS`, and `tests/mm_parity.rs` fails on a table whose
-  target ran another release. For `decode.json`, the test reads its `pillow`.
+  target ran another release. A `replay: metadata` table gives no pixels, so
+  the test skips it. For `decode.json`, the test reads its `pillow`.
 - `frameworks` (case): one cell per column but `hf`:
   - `{"=": true}`: equal to the baseline on every recorded field;
   - `{"differs": [fields], <field>: <value>, ...}`: the framework's values of

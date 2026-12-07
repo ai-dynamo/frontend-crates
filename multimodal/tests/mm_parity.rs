@@ -48,6 +48,10 @@ fn tables_name_a_mirrored_pillow() {
         .iter()
         .filter_map(|path| {
             let table = common::read_json(path);
+            // A `replay: metadata` table compares no pixels.
+            if table["replay"] == "metadata" {
+                return None;
+            }
             // `decode.json` holds Pillow's own output, so it has no target column.
             let pillow = match table["target"].as_str() {
                 Some(target) => &table["frameworks"][target]["versions"]["pillow"],
