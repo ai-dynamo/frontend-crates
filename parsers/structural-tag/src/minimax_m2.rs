@@ -18,7 +18,14 @@ pub const INVOKE_END: &str = "</invoke>";
 /// Build a native call block from selected tools and resolved argument schemas.
 pub fn block(tools: &[Tool<'_>], stop_after_first: bool) -> anyhow::Result<TagFormat> {
     for tool in tools {
-        validate_native_schema(tool.parameters).map_err(|error| {
+        validate_native_schema(
+            tool.parameters,
+            tool.parameters,
+            Encoding::ParameterList,
+            0,
+            &mut 1024,
+        )
+        .map_err(|error| {
             anyhow::anyhow!(
                 "MiniMax M2 tool {:?} requires guided JSON: {error}",
                 tool.name
@@ -47,83 +54,141 @@ pub fn block(tools: &[Tool<'_>], stop_after_first: bool) -> anyhow::Result<TagFo
     })
 }
 
-// XGrammar emits raw strings in minimax_xml, but the parser trims values,
-// decodes XML entities, and scans markers before parsing arguments. Unbounded
-// strings therefore cannot round trip. Decline them rather than narrowing the
-// caller's schema or generating calls with silently changed arguments.
-fn validate_native_schema(root: &Value) -> anyhow::Result<()> {
-    let mut pending = vec![(root, 0)];
-    let mut remaining = 1024;
-    while let Some((schema, depth)) = pending.pop() {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Encoding {
+    ParameterList,
+    RawParameter,
+    Json,
+}
+
+#[derive(Default)]
+struct ValueKinds {
+    string: bool,
+    non_string: bool,
+}
+
+impl ValueKinds {
+    const STRING: Self = Self {
+        string: true,
+        non_string: false,
+    };
+    const NON_STRING: Self = Self {
+        string: false,
+        non_string: true,
+    };
+}
+
+// XGrammar removes JSON quotes from top-level parameter strings. A branch's
+// schema cannot recover those quotes: the parser coerces against the combined
+// types, even if the other branch would reject the resulting value.
+fn validate_alternatives(
+    alternatives: impl Iterator<Item = anyhow::Result<ValueKinds>>,
+    encoding: Encoding,
+) -> anyhow::Result<ValueKinds> {
+    let mut kinds = ValueKinds::default();
+    for alternative in alternatives {
+        let alternative = alternative?;
+        kinds.string |= alternative.string;
+        kinds.non_string |= alternative.non_string;
         anyhow::ensure!(
-            remaining > 0 && depth <= 64,
-            "schema exceeds native eligibility work limit"
+            encoding == Encoding::Json || !(kinds.string && kinds.non_string),
+            "mixed string and non-string alternatives require guided JSON"
         );
-        remaining -= 1;
-        if schema == &Value::Bool(false) {
-            continue;
-        }
-        let object = schema
-            .as_object()
-            .ok_or_else(|| anyhow::anyhow!("unconstrained values require guided JSON"))?;
-        if let Some(reference) = object.get("$ref") {
-            let target = reference
-                .as_str()
-                .and_then(|s| s.strip_prefix('#'))
-                .and_then(|pointer| root.pointer(pointer))
-                .ok_or_else(|| anyhow::anyhow!("unresolved native schema reference {reference}"))?;
-            pending.push((target, depth + 1));
-        } else if let Some(literal) = object.get("const") {
-            validate_literal(literal)?;
-        } else if let Some(literals) = object.get("enum").and_then(Value::as_array) {
-            for literal in literals {
-                validate_literal(literal)?;
-            }
-        } else if let Some(alternatives) = object
-            .get("anyOf")
-            .or_else(|| object.get("oneOf"))
-            .and_then(Value::as_array)
-        {
-            pending.extend(alternatives.iter().map(|child| (child, depth + 1)));
-        } else {
-            let kinds: Vec<&str> = match object.get("type") {
-                Some(Value::String(kind)) => vec![kind],
-                Some(Value::Array(kinds)) => kinds.iter().filter_map(Value::as_str).collect(),
-                _ => vec![],
+    }
+    Ok(kinds)
+}
+
+fn validate_native_schema(
+    root: &Value,
+    schema: &Value,
+    encoding: Encoding,
+    depth: usize,
+    remaining: &mut usize,
+) -> anyhow::Result<ValueKinds> {
+    anyhow::ensure!(
+        *remaining > 0 && depth <= 64,
+        "schema exceeds native eligibility work limit"
+    );
+    *remaining -= 1;
+    if schema == &Value::Bool(false) {
+        return Ok(ValueKinds::default());
+    }
+    let object = schema
+        .as_object()
+        .ok_or_else(|| anyhow::anyhow!("unconstrained values require guided JSON"))?;
+    if let Some(reference) = object.get("$ref") {
+        let target = reference
+            .as_str()
+            .and_then(|s| s.strip_prefix('#'))
+            .and_then(|pointer| root.pointer(pointer))
+            .ok_or_else(|| anyhow::anyhow!("unresolved native schema reference {reference}"))?;
+        return validate_native_schema(root, target, encoding, depth + 1, remaining);
+    }
+    if let Some(literal) = object.get("const") {
+        return validate_literal(literal);
+    }
+    if let Some(literals) = object.get("enum").and_then(Value::as_array) {
+        return validate_alternatives(literals.iter().map(validate_literal), encoding);
+    }
+    if let Some(alternatives) = object
+        .get("anyOf")
+        .or_else(|| object.get("oneOf"))
+        .and_then(Value::as_array)
+    {
+        return validate_alternatives(
+            alternatives
+                .iter()
+                .map(|child| validate_native_schema(root, child, encoding, depth + 1, remaining)),
+            encoding,
+        );
+    }
+    // XGrammar dispatches on allOf before type, so a sibling type cannot prove
+    // which values its XML grammar will generate.
+    anyhow::ensure!(!object.contains_key("allOf"), "allOf requires guided JSON");
+    let kinds: Vec<&str> = match object.get("type") {
+        Some(Value::String(kind)) => vec![kind],
+        Some(Value::Array(kinds)) => kinds.iter().filter_map(Value::as_str).collect(),
+        _ => vec![],
+    };
+    anyhow::ensure!(
+        !kinds.is_empty() && !kinds.contains(&"string"),
+        "unrestricted strings require guided JSON"
+    );
+    if kinds.contains(&"object") {
+        anyhow::ensure!(
+            object.get("additionalProperties") == Some(&Value::Bool(false)),
+            "unconstrained object properties require guided JSON"
+        );
+        if let Some(properties) = object.get("properties").and_then(Value::as_object) {
+            let value_encoding = if encoding == Encoding::ParameterList {
+                Encoding::RawParameter
+            } else {
+                Encoding::Json
             };
-            anyhow::ensure!(
-                !kinds.is_empty() && !kinds.contains(&"string"),
-                "unrestricted strings require guided JSON"
-            );
-            if kinds.contains(&"object") {
-                anyhow::ensure!(
-                    object.get("additionalProperties") == Some(&Value::Bool(false)),
-                    "unconstrained object properties require guided JSON"
-                );
-                if let Some(properties) = object.get("properties").and_then(Value::as_object) {
-                    pending.extend(properties.values().map(|child| (child, depth + 1)));
-                }
-            }
-            if kinds.contains(&"array") {
-                let items = object.get("items").ok_or_else(|| {
-                    anyhow::anyhow!("unconstrained array items require guided JSON")
-                })?;
-                pending.push((items, depth + 1));
+            for child in properties.values() {
+                validate_native_schema(root, child, value_encoding, depth + 1, remaining)?;
             }
         }
     }
-    Ok(())
+    if kinds.contains(&"array") {
+        let items = object
+            .get("items")
+            .ok_or_else(|| anyhow::anyhow!("unconstrained array items require guided JSON"))?;
+        validate_native_schema(root, items, Encoding::Json, depth + 1, remaining)?;
+    }
+    Ok(ValueKinds::NON_STRING)
 }
 
-fn validate_literal(value: &Value) -> anyhow::Result<()> {
-    let safe = match value {
-        Value::String(text) => text.is_ascii() && text.trim() == text && !text.contains(['<', '&']),
-        Value::Null | Value::Bool(_) | Value::Number(_) => true,
-        _ => false,
-    };
-    anyhow::ensure!(
-        safe,
-        "string literals with XML syntax, whitespace, or composite values require guided JSON"
-    );
-    Ok(())
+fn validate_literal(value: &Value) -> anyhow::Result<ValueKinds> {
+    match value {
+        Value::String(text)
+            if text.is_ascii() && text.trim() == text && !text.contains(['<', '&']) =>
+        {
+            Ok(ValueKinds::STRING)
+        }
+        Value::Null | Value::Bool(_) | Value::Number(_) => Ok(ValueKinds::NON_STRING),
+        _ => anyhow::bail!(
+            "string literals with non-ASCII text, XML syntax, or surrounding whitespace, and composite literals require guided JSON"
+        ),
+    }
 }

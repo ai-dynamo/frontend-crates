@@ -180,7 +180,7 @@ mod minimax_guided_json_fallback {
         }
     }
 
-    fn verify_json_grammar(schema: &Value, payload: &str) {
+    fn verify_json_grammar(schema: &Value, payload: &str, wrong_type: Option<&str>) {
         let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("utils/src/check_structural_tag.py");
         let python =
@@ -192,12 +192,14 @@ mod minimax_guided_json_fallback {
             .stderr(Stdio::piped())
             .spawn()
             .expect("start pinned XGrammar verifier");
+        let mut rejected = vec![&payload[..payload.len() - 1], "null"];
+        rejected.extend(wrong_type);
         let job = json!({
             "structural_tag":{"type":"structural_tag","format":{
                 "type":"json_schema","json_schema":schema,
             }},
             "chunks":[payload],
-            "rejected":[&payload[..payload.len()-1], "null"],
+            "rejected":rejected,
         });
         child
             .stdin
@@ -325,85 +327,106 @@ mod minimax_guided_json_fallback {
         );
     }
 
+    async fn assert_guided_json_fallback(
+        parameter_schema: &Value,
+        expected_day: Value,
+        rejected_day: Option<Value>,
+    ) {
+        let builder = structural_tag_builder_for_family("minimax_m2").unwrap();
+        let tools = [Tool {
+            name: "weather".into(),
+            description: None,
+            strict: Some(true),
+            parameters: json!({"type":"object","properties":{"days":parameter_schema},
+                "required":["days"],"additionalProperties":false}),
+        }];
+        let tool = &tools[0];
+        let expected = json!({"days":expected_day});
+        for named in [false, true] {
+            let native = builder.build(&StructuralTagContext {
+                tools: &tools,
+                tool_choice: if named {
+                    StructuralTagToolChoice::Named("weather")
+                } else {
+                    StructuralTagToolChoice::Required
+                },
+                parallel_tool_calls: Some(false),
+                schema_mode: StructuralTagSchemaMode::Strict,
+                structured_output_schema: None,
+                starts_in_reasoning: false,
+            });
+            let error = native
+                .as_ref()
+                .expect_err("unsafe schema must decline native XML");
+            assert!(
+                error.to_string().contains("requires guided JSON"),
+                "{error}"
+            );
+            let uses_native_tag = native.as_ref().is_ok_and(|tag| tag.is_some());
+            let choice: ChatCompletionToolChoiceOption = serde_json::from_value(if named {
+                json!({"type":"function","function":{"name":"weather"}})
+            } else {
+                json!("required")
+            })
+            .unwrap();
+            // These are the serving adapter's forced-choice JSON wire shapes.
+            let schema = if named {
+                tool.parameters.clone()
+            } else {
+                json!({"type":"array","minItems":1,"maxItems":1,"items":{
+                    "type":"object","properties":{
+                        "name":{"type":"string","enum":["weather"]},
+                        "parameters":tool.parameters,
+                    },"required":["name","parameters"],
+                }})
+            };
+            let encode = |arguments: &Value| {
+                if named {
+                    serde_json::to_string(arguments)
+                } else {
+                    serde_json::to_string(&json!([{"name":"weather","parameters":arguments}]))
+                }
+                .unwrap()
+            };
+            let payload = encode(&expected);
+            let wrong_type = rejected_day
+                .as_ref()
+                .map(|value| encode(&json!({"days":value})));
+            verify_json_grammar(&schema, &payload, wrong_type.as_deref());
+            let request = FallbackRequest {
+                choice: &choice,
+                tool,
+                uses_native_tag,
+                expected: &expected,
+            };
+            for guided_streaming in [false, true] {
+                for split in 0..=payload.len() {
+                    assert_decoded_arguments(&payload, split, &request, guided_streaming).await;
+                }
+            }
+        }
+    }
+
     #[tokio::test]
     async fn guided_json_fallback_preserves_xml_marker_and_entity_strings() {
-        let builder = structural_tag_builder_for_family("minimax_m2").unwrap();
         for literal in ["</invoke>", "&amp;"] {
             for string_schema in [
                 json!({"type":"string"}),
                 json!({"type":"string","const":literal}),
             ] {
-                let tool = Tool {
-                    name: "weather".into(),
-                    description: None,
-                    strict: Some(true),
-                    parameters: json!({"type":"object","properties":{"days":string_schema},
-                    "required":["days"],"additionalProperties":false}),
-                };
-                let expected = json!({"days":literal});
-                for named in [false, true] {
-                    let tools = [tool.clone()];
-                    let native = builder.build(&StructuralTagContext {
-                        tools: &tools,
-                        tool_choice: if named {
-                            StructuralTagToolChoice::Named("weather")
-                        } else {
-                            StructuralTagToolChoice::Required
-                        },
-                        parallel_tool_calls: Some(false),
-                        schema_mode: StructuralTagSchemaMode::Strict,
-                        structured_output_schema: None,
-                        starts_in_reasoning: false,
-                    });
-                    assert!(
-                        native
-                            .as_ref()
-                            .unwrap_err()
-                            .to_string()
-                            .contains("requires guided JSON")
-                    );
-                    let uses_native_tag = native.as_ref().is_ok_and(|tag| tag.is_some());
-                    let choice: ChatCompletionToolChoiceOption = serde_json::from_value(if named {
-                        json!({"type":"function","function":{"name":"weather"}})
-                    } else {
-                        json!("required")
-                    })
-                    .unwrap();
-                    // These are the serving adapter's existing forced-choice JSON
-                    // wire shapes. Preserve the original parameter schema verbatim.
-                    let (schema, payload) = if named {
-                        (tool.parameters.clone(), expected.clone())
-                    } else {
-                        (
-                            json!({"type":"array","minItems":1,"maxItems":1,"items":{
-                                "type":"object","properties":{
-                                    "name":{"type":"string","enum":["weather"]},
-                                    "parameters":tool.parameters,
-                                },"required":["name","parameters"],
-                            }}),
-                            json!([{"name":"weather","parameters":expected}]),
-                        )
-                    };
-                    let payload = serde_json::to_string(&payload).unwrap();
-                    verify_json_grammar(&schema, &payload);
-                    for guided_streaming in [false, true] {
-                        for split in 0..=payload.len() {
-                            assert_decoded_arguments(
-                                &payload,
-                                split,
-                                &FallbackRequest {
-                                    choice: &choice,
-                                    tool: &tool,
-                                    uses_native_tag,
-                                    expected: &expected,
-                                },
-                                guided_streaming,
-                            )
-                            .await;
-                        }
-                    }
-                }
+                assert_guided_json_fallback(&string_schema, json!(literal), None).await;
             }
+        }
+    }
+
+    #[tokio::test]
+    async fn guided_json_fallback_preserves_mixed_parameter_types() {
+        for schema in [
+            json!({"enum":["2", 3]}),
+            json!({"anyOf":[{"const":"2"},{"type":"integer","minimum":3}]}),
+        ] {
+            assert_guided_json_fallback(&schema, json!("2"), Some(json!(2))).await;
+            assert_guided_json_fallback(&schema, json!(3), Some(json!("3"))).await;
         }
     }
 }

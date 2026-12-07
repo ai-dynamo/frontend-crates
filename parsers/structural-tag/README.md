@@ -12,7 +12,7 @@ K3 shares the upstream grammar for typed arguments, required-property order, sch
 
 The workspace release configuration includes this publishable crate through its defaults. Both consumers declare a path and a registry version, so the shared crate must be published before either consumer release.
 
-MiniMax M2 uses the `minimax_xml` schema style inside its tool-call block. Its v2 adapter normalizes local schema references and applies request policy and reasoning boundaries through the common v2 builder. Native blocks reject schemas that permit unrestricted strings, XML markers or entities in string literals, or unconstrained nested values, because the parser cannot preserve those values. The builder returns an error so the serving adapter can select its guided JSON fallback without changing the requested schema.
+MiniMax M2 uses the `minimax_xml` schema style inside its tool-call block. Its v2 adapter normalizes local schema references and applies request policy and reasoning boundaries through the common v2 builder. The native grammar writes unquoted strings in XML parameters, so the builder declines parameters that mix string and non-string alternatives. Nested JSON retains the value types. The builder also declines unrestricted strings, unsupported XML literals, and unconstrained nested values so the serving adapter can use guided JSON with the original schema.
 
 ## Backend compatibility
 

@@ -198,6 +198,18 @@ fn minimax_grammars_and_native_parsers_agree() {
             "sunny",
             json!("sunny"),
         ),
+        (json!({"const":"2"}), "2", json!("2")),
+        (
+            json!({"type":"array", "items":{"enum":["2", 3]}}),
+            r#"["2", 3]"#,
+            json!(["2", 3]),
+        ),
+        (
+            json!({"type":"object", "properties":{"count":{"enum":["2", 3]}},
+                "required":["count"], "additionalProperties":false}),
+            r#"{"count": "2"}"#,
+            json!({"count":"2"}),
+        ),
         (json!({"$ref":"#/$defs/day"}), "2", json!(2)),
         (json!({"$ref":"#/$defs/day~1value"}), "2", json!(2)),
         (json!({"$ref":"#/$defs/day~0value"}), "2", json!(2)),
@@ -254,9 +266,11 @@ fn unsafe_xml_strings_require_guided_json() {
         json!({"const":"</invoke>"}),
         json!({"const":"&amp;"}),
         json!({"enum":["sunny", "&amp;"]}),
+        json!({"enum":["Paris", "東京"]}),
         json!({"const":" leading or trailing "}),
         json!({"type":"array","items":{"type":"string"}}),
         json!({"anyOf":[{"type":"integer"},{"type":"string"}]}),
+        json!({"type":"integer","allOf":[{"enum":["2",3]}]}),
         json!({"$ref":"#/$defs/unsafe"}),
         json!(true),
     ] {
@@ -278,6 +292,42 @@ fn unsafe_xml_strings_require_guided_json() {
             let error = builder.build(&ctx).unwrap_err();
             assert!(
                 error.to_string().contains("requires guided JSON"),
+                "{error}"
+            );
+        }
+    }
+}
+
+#[test]
+fn mixed_xml_parameter_types_require_guided_json() {
+    let builder = structural_tag_builder_for_family("minimax_m2").unwrap();
+    for schema in [
+        json!({"enum":["2", 3]}),
+        json!({"enum":["null", null]}),
+        json!({"anyOf":[{"const":"2"},{"type":"integer","minimum":3}]}),
+        json!({"oneOf":[{"anyOf":[{"$ref":"#/$defs/two"},{"const":"3"}]},{"type":"integer"}]}),
+        json!({"$ref":"#/$defs/mixed"}),
+    ] {
+        let tools = [Tool {
+            name: "weather".into(),
+            description: None,
+            strict: Some(true),
+            parameters: json!({"type":"object", "properties":{"days":schema},
+                "required":["days"], "additionalProperties":false,
+                "$defs":{"two":{"const":"2"}, "mixed":{"enum":["2", 3]}}}),
+        }];
+        for choice in [
+            StructuralTagToolChoice::Auto,
+            StructuralTagToolChoice::Required,
+            StructuralTagToolChoice::Named("weather"),
+        ] {
+            let mut ctx = context(&tools);
+            ctx.tool_choice = choice;
+            let error = builder
+                .build(&ctx)
+                .expect_err("mixed XML would erase the argument type");
+            assert!(
+                error.to_string().contains("mixed string and non-string"),
                 "{error}"
             );
         }

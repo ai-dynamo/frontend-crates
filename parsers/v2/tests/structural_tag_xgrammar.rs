@@ -1099,9 +1099,9 @@ fn registered_builders_have_no_trigger_exclusion_conflicts() {
             continue;
         };
         let mut family_tools = tools.clone();
-        if matches!(family, "minimax_m3" | "minimax-m3") {
-            // M3 declines non-ASCII enum literals for guided JSON fallback.
-            // Exercise trigger exclusions with a schema its native grammar accepts.
+        if matches!(family, "minimax_m2" | "minimax_m3" | "minimax-m3") {
+            // MiniMax native builders decline non-ASCII enum literals. Keep this
+            // test focused on the trigger and exclusion lists.
             for tool in &mut family_tools {
                 tool.parameters["properties"]["city"]["enum"] = json!(["Paris", "London"]);
             }
