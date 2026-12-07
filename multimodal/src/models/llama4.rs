@@ -299,9 +299,7 @@ impl MmFamilyProcessor for Llama4Processor {
     /// Every `<|patch|>`: one run per tile when there are several, and the global run.
     fn num_feature_tokens(&self, media: &MediaMetadata) -> Result<usize> {
         let (rows, cols) = self.image_grid(media)?;
-        let tiles = (rows * cols) as usize;
-        let runs = if tiles > 1 { tiles + 1 } else { 1 };
-        Ok(runs * self.spec.tokens_per_tile as usize)
+        Ok(self.tiles(rows, cols) * self.spec.tokens_per_tile as usize)
     }
 
     fn layout_from_metadata(
