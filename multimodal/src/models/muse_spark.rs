@@ -113,7 +113,8 @@ pub struct MuseSparkVideoSpec {
 impl MuseSparkVideoSpec {
     /// SGLang's `_video_frames` for a decoder input: the indices of the frames
     /// to decode from `total_frames` at `average_fps`, the last one repeated up
-    /// to one clip.
+    /// to one clip. The pick matches PyTorch's AVX2 and AVX-512 CPU kernels;
+    /// with `ATEN_CPU_CAPABILITY=default`, PyTorch can pick a neighboring frame.
     pub fn frame_indices(&self, total_frames: u64, average_fps: f64) -> Result<Vec<u64>> {
         if total_frames == 0 {
             return Err(MmError::invalid_input(
