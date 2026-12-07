@@ -908,16 +908,6 @@ fn harmony_trigger_exclusions_xgrammar() {
                         .unwrap();
                     let mut samples = vec![
                         ("single", one.clone(), true),
-                        (
-                            "argument-whitespace-16",
-                            argument_gap_at_limit.clone(),
-                            true,
-                        ),
-                        (
-                            "argument-whitespace-17",
-                            argument_gap_over_limit.clone(),
-                            false,
-                        ),
                         ("wrong-name", call("unknown"), false),
                         (
                             "missing-recipient-dot",
@@ -925,6 +915,21 @@ fn harmony_trigger_exclusions_xgrammar() {
                             false,
                         ),
                     ];
+                    // Named choice builds the same grammar for both parallel settings.
+                    if mode != "named" || !parallel {
+                        samples.extend([
+                            (
+                                "argument-whitespace-16",
+                                argument_gap_at_limit.clone(),
+                                true,
+                            ),
+                            (
+                                "argument-whitespace-17",
+                                argument_gap_over_limit.clone(),
+                                false,
+                            ),
+                        ]);
+                    }
                     if mode != "named" {
                         samples.push(("parallel", two.clone(), parallel));
                     }
