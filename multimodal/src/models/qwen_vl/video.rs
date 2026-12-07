@@ -77,11 +77,6 @@ impl QwenVlProcessor {
                 "qwen_vl: this spec has no video processor",
             ));
         };
-        let VideoPlan {
-            size: (th, tw),
-            grid,
-            timestamps,
-        } = self.plan_video((h, w), frame_indices, fps)?;
         let num_frames = frame_indices.len();
         let frame_len = h.checked_mul(w).and_then(|n| n.checked_mul(3));
         if frame_len.and_then(|n| n.checked_mul(num_frames)) != Some(rgb.len()) {
@@ -89,6 +84,11 @@ impl QwenVlProcessor {
                 "qwen_vl: video rgb length does not match frames * height * width * 3",
             ));
         }
+        let VideoPlan {
+            size: (th, tw),
+            grid,
+            timestamps,
+        } = self.plan_video((h, w), frame_indices, fps)?;
         let frames: Vec<&[u8]> = rgb.chunks_exact(h * w * 3).collect();
         let frames: Vec<std::borrow::Cow<[u8]>> = execution::try_map(&frames, |&frame| {
             Ok::<_, crate::MmError>(if (th, tw) == (h, w) {
