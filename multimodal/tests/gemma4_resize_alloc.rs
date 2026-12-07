@@ -46,13 +46,13 @@ fn a_failed_resize_allocation_gives_limit_exceeded() {
     })
     .unwrap();
     let media = DecodedMedia::Image {
-        rgb: vec![0; 3000 * 3000 * 3],
-        height: 3000,
-        width: 3000,
+        rgb: vec![0; 20_000 * 100 * 3],
+        height: 20_000,
+        width: 100,
     };
     assert!(family.process_item(&media).is_ok());
-    // The resize to 384x384 takes 3,456,000 bytes for the image between its two
-    // passes, and the features of the 70-token budget take 1,935,360.
+    // The resize takes 2,880,000 bytes for the image between its two passes, and
+    // the features of the 70-token budget take 1,935,360.
     LIMIT.store(2 << 20, Ordering::Relaxed);
     let result = family.process_item(&media);
     LIMIT.store(usize::MAX, Ordering::Relaxed);
