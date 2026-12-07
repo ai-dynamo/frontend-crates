@@ -6,19 +6,13 @@
 
 | framework | same as HF | differs | cannot run |
 | --- | ---: | ---: | ---: |
-| dynamo-multimodal | 33 | 1 | 0 |
+| dynamo-multimodal | 34 | 0 | 0 |
 
-The crate gives the same result as HF in 33 of 34 cases; 1 case is a known gap.
+The crate gives the same result as HF in 34 of 34 cases.
 
 ## Why each framework differs from HF
 
-No framework differs from HF outside the known gaps of the crate.
-
-## Known gaps of the crate
-
-| cases | why |
-| --- | --- |
-| `gray16_40x30.png` | Dynamo rejects 16-bit samples, which PIL's convert('RGB') clips |
+No framework differs from HF.
 
 <details><summary>Case by case</summary>
 
@@ -33,7 +27,7 @@ No framework differs from HF outside the known gaps of the crate.
 | gray_64x64.png | = |
 | rgba_80x60.png | = |
 | palette_transparency_70x50.png | = |
-| gray16_40x30.png | gap |
+| gray16_40x30.png | = |
 | animated_48x40.gif | = |
 | lossy_90x70.webp | = |
 | lossless_alpha_60x40.webp | = |
@@ -68,6 +62,6 @@ A cell lists the differences that are not in its column's note. A blank cell has
 | framework | version | libraries | source | omits |
 | --- | --- | --- | --- | --- |
 | HF | 5.19.0 | transformers 5.19.0, torch 2.14.1+cu130, torchvision 0.29.2+cu132, pillow 12.3.0, numpy 2.3.5 | the checkpoint's remote-code Phi3VProcessor(text, images=load_image(bytes)) | - |
-| dynamo-multimodal | 0.2.26 | - | tests/mm_parity.rs through the public API | - |
+| dynamo-multimodal | 0.2.32 | - | tests/mm_parity.rs through the public API | - |
 
 </details>

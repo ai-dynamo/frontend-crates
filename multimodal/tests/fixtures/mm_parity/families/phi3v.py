@@ -65,12 +65,7 @@ MULTI = ("two images", ["rgb_96x80.png", "tall_10x1100.png"])
 CROPS_16 = ["rgb_333x251.jpg", "large_800x600.jpg", "rgb_2048x1536.png"]
 # A truncated file, bytes that are no image, and a strip that resizes to 0 rows.
 REJECTED = ["truncated_96x80.png", "garbage.bin", "thin_3080x1.png"]
-CRATE = {
-    "gray16_40x30.png": {
-        "known_gap": "Dynamo rejects 16-bit samples, which PIL's convert('RGB') clips"
-    },
-    **{name: {"rust_error": "InvalidInput"} for name in REJECTED},
-}
+CRATE = {name: {"rust_error": "InvalidInput"} for name in REJECTED}
 SOURCE = "the checkpoint's remote-code Phi3VProcessor(text, images=load_image(bytes))"
 
 
