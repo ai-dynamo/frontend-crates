@@ -14,7 +14,7 @@ from transformers.models.qwen3_omni_moe.modeling_qwen3_omni_moe import (
     Qwen3OmniMoeThinkerForConditionalGeneration,
 )
 
-from frameworks import hf, reason, sha256
+from frameworks import hf, pillow_jpeg_decoder, reason, sha256
 
 FILE = "qwen3-omni.json"
 TARGET = "hf"
@@ -135,6 +135,7 @@ def run_hf(request, args):
         "processor": type(processor).__name__,
         "backend": processor.image_processor.backend,
         "omits": [],
+        "jpeg_decoder": pillow_jpeg_decoder(),
         "cases": cases,
     }
 

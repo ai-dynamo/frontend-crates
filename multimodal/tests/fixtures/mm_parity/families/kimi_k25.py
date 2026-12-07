@@ -12,7 +12,7 @@ from pathlib import Path
 import numpy as np
 import transformers
 
-from frameworks import reason, sha256, spans
+from frameworks import pillow_jpeg_decoder, reason, sha256, spans
 
 FILE = "kimi-k2.5.json"
 TARGET = "hf"
@@ -233,6 +233,7 @@ class HfPath:
             "backend": type(self.processor.image_processor).__name__,
             "decode": self.DECODE,
             "omits": [],
+            "jpeg_decoder": pillow_jpeg_decoder(),
             "cases": cases,
         }
 

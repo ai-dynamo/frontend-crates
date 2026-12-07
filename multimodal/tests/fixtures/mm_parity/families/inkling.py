@@ -12,7 +12,7 @@ import numpy as np
 import torch
 import transformers
 
-from frameworks import hf, reason, sha256, spans
+from frameworks import hf, pillow_jpeg_decoder, reason, sha256, spans
 from frameworks import sglang as sglang_framework
 
 FILE = "inkling-small.json"
@@ -160,6 +160,7 @@ def run_hf(request, args):
         "processor": type(processor).__name__,
         "backend": processor.image_processor.backend,
         "omits": [],
+        "jpeg_decoder": pillow_jpeg_decoder(),
         "cases": cases,
     }
 

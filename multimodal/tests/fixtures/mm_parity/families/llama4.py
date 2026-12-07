@@ -14,7 +14,7 @@ import transformers
 from PIL import Image
 from transformers.image_utils import load_image
 
-from frameworks import reason, sha256
+from frameworks import pillow_jpeg_decoder, reason, sha256
 
 FILE = "llama-4-scout.json"
 TARGET = "hf"
@@ -201,6 +201,7 @@ def run_hf(request, args):
         "backend": type(processor.image_processor).__name__,
         "decode": "transformers.image_utils.load_image",
         "omits": [],
+        "jpeg_decoder": pillow_jpeg_decoder(),
         "cases": cases,
     }
 
