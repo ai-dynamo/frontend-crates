@@ -337,6 +337,8 @@ impl NemotronVlProcessor {
     ) -> Result<Vec<NemotronVlImagePlan>> {
         let min_patches = i64::from(self.spec.min_num_patches);
         let vllm = self.spec.sizing == NemotronVlSizing::Vllm;
+        let patches =
+            |plan: &NemotronVlImagePlan| i64::from(plan.num_image_tokens) * self.shuffle();
         let mut limits = vec![first; sizes.len()];
         let mut plans = Vec::new();
         for _ in 0..10 {
@@ -345,31 +347,22 @@ impl NemotronVlProcessor {
                 .zip(&limits)
                 .map(|(&(width, height), &limit)| plan(width, height, limit))
                 .collect::<Result<Vec<_>>>()?;
-            let patches: Vec<i64> = plans
-                .iter()
-                .map(|plan| i64::from(plan.num_image_tokens) * self.shuffle())
-                .collect();
-            let total: i64 = patches.iter().sum();
+            let total: i64 = plans.iter().map(patches).sum();
             if total <= budget {
                 return Ok(plans);
             }
             // Negative when the text alone is longer than the context.
             let scale = budget as f64 / total as f64;
-            let scaled: Vec<u64> = patches
-                .iter()
-                .map(|&patches| ((patches as f64 * scale) as i64).max(min_patches) as u64)
-                .collect();
+            let mut shrank = false;
+            for (limit, plan) in limits.iter_mut().zip(&plans) {
+                let scaled = ((patches(plan) as f64 * scale) as i64).max(min_patches) as u64;
+                shrank |= scaled < *limit;
+                *limit = scaled;
+            }
             // vLLM gives every image the minimum once no limit shrinks.
-            limits = if vllm
-                && scaled
-                    .iter()
-                    .zip(&limits)
-                    .all(|(scaled, limit)| scaled >= limit)
-            {
-                vec![min_patches as u64; sizes.len()]
-            } else {
-                scaled
-            };
+            if vllm && !shrank {
+                limits.fill(min_patches as u64);
+            }
         }
         if vllm {
             return Err(MmError::invalid_input(
