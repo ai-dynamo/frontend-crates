@@ -7,7 +7,9 @@ and the inputs both sides refuse. A request override of the size or the
 pinpoints changes the tiles but not `LlavaNextProcessor`'s count, so no case
 sets one."""
 
-from frameworks import hf
+from transformers.models.llava_next.modeling_llava_next import image_size_to_num_patches
+
+from frameworks import hf, sha256, spans
 
 FILE = "llava-v1.6-mistral-7b.json"
 TARGET = "hf"
@@ -128,3 +130,38 @@ def spec(processor):
         "image_std": list(image_processor.image_std),
         "resample": {"torchvision": "aten_u8", "pil": "pil"}[image_processor.backend],
     }
+
+
+def record(processor, config, out):
+    """frameworks/hf.py's record for a batch `[N, tiles, 3, H, W]` that `do_pad`
+    pads with zero tiles: each image is its first tiles, as many as
+    `LlavaNextModel.get_image_features` keeps, and one run of image tokens."""
+    ids = out["input_ids"][0].tolist()
+    pixel_values = out["pixel_values"].float().numpy()
+    sizes = out["image_sizes"].tolist()
+    image_processor = processor.image_processor
+    tiles = [
+        image_size_to_num_patches(
+            size, image_processor.image_grid_pinpoints, image_processor.crop_size["height"]
+        )
+        for size in sizes
+    ]
+    features = [pixel_values[i, :n] for i, n in enumerate(tiles)]
+    offsets = spans(ids, processor.image_token_id)
+    assert len(offsets) == len(features), (offsets, pixel_values.shape)
+    return {
+        "input_ids": ids,
+        "offsets": offsets,
+        "image_sizes": sizes,
+        "feature_shapes": [list(feature.shape) for feature in features],
+        "feature_sha256": [sha256(feature, "<f4") for feature in features],
+        "mrope_sha256": None,
+        "mrope_delta": None,
+    }
+
+
+def run_hf(request, args):
+    return hf.run(request, args, record=record)
+
+
+ADAPTERS = {"hf": run_hf}
