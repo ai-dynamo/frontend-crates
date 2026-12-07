@@ -455,6 +455,36 @@ fn llava() -> Checkpoint {
     }
 }
 
+fn phi3_v() -> Checkpoint {
+    // Trimmed from microsoft/Phi-3.5-vision-instruct.
+    let token = |id: i32, content: &str| json!({"id": id, "content": content});
+    Checkpoint {
+        name: "phi3_v",
+        files: vec![
+            ("config.json", json!({"model_type": "phi3_v"})),
+            (
+                "preprocessor_config.json",
+                json!({
+                    "auto_map": {
+                        "AutoImageProcessor": "processing_phi3_v.Phi3VImageProcessor",
+                        "AutoProcessor": "processing_phi3_v.Phi3VProcessor"
+                    },
+                    "do_convert_rgb": true,
+                    "image_mean": [0.48145466, 0.4578275, 0.40821073],
+                    "image_processor_type": "Phi3VImageProcessor",
+                    "image_std": [0.26862954, 0.26130258, 0.27577711],
+                    "num_crops": 4, "num_img_tokens": 144, "processor_class": "Phi3VProcessor"
+                }),
+            ),
+            (
+                "tokenizer.json",
+                json!({"added_tokens": [token(32010, "<|user|>"), token(32044, "<|image|>")]}),
+            ),
+        ],
+        facts: (Rope1D, Family, true, (32044, None, None, None)),
+    }
+}
+
 fn llama4() -> Checkpoint {
     // Trimmed from meta-llama/Llama-4-Scout-17B-16E-Instruct.
     let token = |id: i32, content: &str| json!({"id": id, "content": content});
@@ -501,7 +531,7 @@ fn llama4() -> Checkpoint {
     }
 }
 
-fn checkpoints() -> [Checkpoint; 14] {
+fn checkpoints() -> [Checkpoint; 15] {
     [
         qwen25_vl(),
         qwen3_vl(),
@@ -517,6 +547,7 @@ fn checkpoints() -> [Checkpoint; 14] {
         inkling(),
         llava(),
         llama4(),
+        phi3_v(),
     ]
 }
 

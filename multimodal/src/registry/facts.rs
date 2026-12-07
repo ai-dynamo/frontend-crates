@@ -133,6 +133,7 @@ impl ProcessorSpec {
             ),
             ProcessorSpec::Inkling(spec) => (Rope1D, Family, ids(spec.image_token_id)),
             ProcessorSpec::Llava(spec) => (Rope1D, ImageProcessor, ids(spec.image_token_id)),
+            ProcessorSpec::Phi3V(spec) => (Rope1D, Family, ids(spec.image_token_id)),
             ProcessorSpec::Llama4(spec) => (
                 Rope1D,
                 Family,
@@ -179,7 +180,8 @@ fn resampler(spec: &mut ProcessorSpec) -> Option<&mut Resampler> {
         | ProcessorSpec::NemotronVl(_)
         | ProcessorSpec::DeepseekV41(_)
         | ProcessorSpec::MuseSpark(_)
-        | ProcessorSpec::Inkling(_) => None,
+        | ProcessorSpec::Inkling(_)
+        | ProcessorSpec::Phi3V(_) => None,
         #[cfg(feature = "audio")]
         ProcessorSpec::Qwen3Asr(_) => None,
     }
