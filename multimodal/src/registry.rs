@@ -268,9 +268,18 @@ fn spec_from_sources(config: &Value, sources: &ProcessorSources) -> Result<Proce
         }
         Some("kimi_k25") => Ok(ProcessorSpec::KimiK25(resolve_kimi_k25(config, sources)?)),
         Some("llava") => Ok(ProcessorSpec::Llava(resolve_llava(config, sources)?)),
-        Some("gemma4" | "gemma4_unified") => Ok(ProcessorSpec::Gemma4(resolve_gemma4(
-            config, sources, None,
-        )?)),
+        Some("gemma4" | "gemma4_unified") => {
+            // The one processor file: processor_config.json, else the flat image file.
+            let file = if sources.processor.is_empty() {
+                sources.image.as_ref().and_then(Value::as_object)
+            } else {
+                Some(&sources.processor)
+            };
+            let selectors = [file, config.as_object()];
+            Ok(ProcessorSpec::Gemma4(resolve_gemma4(
+                config, sources, &selectors,
+            )?))
+        }
         Some("phi3_v") => Err(MmError::unsupported(
             "phi3_v keeps its <|image|> id in tokenizer.json; use spec_from_model_dir",
         )),
@@ -1001,7 +1010,8 @@ pub fn processor_sources(dir: &std::path::Path) -> Result<ProcessorSources> {
 /// the crate cannot honor leaves it `None`. `nemotron_h_omni`, `llama4` and
 /// `phi3_v` also need `tokenizer.json`. A `gemma4` or `gemma4_unified`
 /// directory also reads `tokenizer_config.json`, where `AutoProcessor` looks
-/// for the processor class after the processor files. `muse_spark` reads only `config.json` and
+/// for the processor class after the processor files. From one processor file,
+/// [`spec_from_hf_configs`] checks the class in that file and `config.json`. `muse_spark` reads only `config.json` and
 /// `tokenizer.json`, as SGLang's Muse processor does. An `inkling_mm_model`
 /// directory needs only `config.json`, and so does a DeepSeek-V4 or V4.1
 /// directory without a processor file. A `glm5_next` directory gives the pixel
@@ -1058,12 +1068,26 @@ pub fn spec_from_model_dir(dir: &std::path::Path) -> Result<ProcessorSpec> {
             })?;
             resolve_phi3_v(&processor_sources(dir)?, &tokenizer).map(ProcessorSpec::Phi3V)
         }
-        Some("gemma4" | "gemma4_unified") => resolve_gemma4(
-            &config,
-            &processor_sources(dir)?,
-            read_optional_json(dir, "tokenizer_config.json")?.as_ref(),
-        )
-        .map(ProcessorSpec::Gemma4),
+        Some("gemma4" | "gemma4_unified") => {
+            let sources = processor_sources(dir)?;
+            // AutoProcessor reads the image settings only when preprocessor_config.json
+            // exists, and the video settings only when it does not.
+            let settings = if dir.join("preprocessor_config.json").exists() {
+                sources.image.as_ref()
+            } else if dir.join("video_preprocessor_config.json").exists() {
+                sources.video.as_ref()
+            } else {
+                None
+            };
+            let tokenizer = read_optional_json(dir, "tokenizer_config.json")?;
+            let selectors = [
+                Some(&sources.processor),
+                settings.and_then(Value::as_object),
+                tokenizer.as_ref().and_then(Value::as_object),
+                config.as_object(),
+            ];
+            resolve_gemma4(&config, &sources, &selectors).map(ProcessorSpec::Gemma4)
+        }
         _ => spec_from_sources(&config, &processor_sources(dir)?),
     }
 }
@@ -2173,7 +2197,7 @@ const GEMMA4_PINNED: &[(&str, Predicate)] = &[
 fn resolve_gemma4(
     config: &Value,
     sources: &ProcessorSources,
-    tokenizer_config: Option<&Value>,
+    selectors: &[Option<&Map<String, Value>>],
 ) -> Result<Gemma4Spec> {
     let unified = config["model_type"] == "gemma4_unified";
     let (processor, image_processors): (&str, &[&str]) = if unified {
@@ -2184,23 +2208,24 @@ fn resolve_gemma4(
             &["Gemma4ImageProcessor", "Gemma4ImageProcessorPil"],
         )
     };
-    // AutoProcessor takes the first processor_class in this order.
-    let selected = [
-        sources.processor.get("processor_class"),
-        (sources.image.as_ref()).and_then(|image| image.get("processor_class")),
-        (sources.video.as_ref()).and_then(|video| video.get("processor_class")),
-        tokenizer_config.and_then(|tokenizer| tokenizer.get("processor_class")),
-        config.get("processor_class"),
-    ]
-    .into_iter()
-    .flatten()
-    .find(|class| !class.is_null());
-    if let Some(class) = selected
-        && class != processor
-    {
-        return Err(MmError::unsupported(format!(
-            "gemma4: processor class {class} cannot be honored"
-        )));
+    // AutoProcessor takes the processor class, and a remote AutoProcessor,
+    // from the documents up to the first that names a class.
+    let named = |value: Option<&Value>| value.filter(|value| !value.is_null()).cloned();
+    for document in selectors.iter().flatten() {
+        let remote = (document.get("auto_map")).and_then(|auto_map| auto_map.get("AutoProcessor"));
+        if let Some(remote) = named(remote) {
+            return Err(MmError::unsupported(format!(
+                "gemma4: AutoProcessor {remote} cannot be honored"
+            )));
+        }
+        if let Some(class) = named(document.get("processor_class")) {
+            if class != processor {
+                return Err(MmError::unsupported(format!(
+                    "gemma4: processor class {class} cannot be honored"
+                )));
+            }
+            break;
+        }
     }
     let knobs = sources.image_knobs()?;
     for (knob, value) in knobs {
@@ -3483,18 +3508,71 @@ mod tests {
         }
         let dir = std::env::temp_dir().join(format!("mm-registry-gemma4-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("config.json"), &llava_config).unwrap();
-        std::fs::write(dir.join("processor_config.json"), &classless).unwrap();
-        let with_tokenizer = |class: &str| {
-            let tokenizer = json!({"processor_class": class}).to_string();
-            std::fs::write(dir.join("tokenizer_config.json"), tokenizer).unwrap();
+        let in_dir = |config: &str, processor: &str, tokenizer: &Value| {
+            std::fs::write(dir.join("config.json"), config).unwrap();
+            std::fs::write(dir.join("processor_config.json"), processor).unwrap();
+            std::fs::write(dir.join("tokenizer_config.json"), tokenizer.to_string()).unwrap();
             gemma4(spec_from_model_dir(&dir))
         };
-        assert_eq!(with_tokenizer("Gemma4Processor").unwrap(), expected);
-        assert!(matches!(
-            with_tokenizer("LlavaProcessor"),
-            Err(MmError::Unsupported { .. })
-        ));
+        // Without preprocessor_config.json, AutoProcessor skips the nested image settings.
+        let nested = |class: &str| {
+            let marker = format!(r#""image_processor": {{"processor_class": "{class}", "#);
+            classless.replace(r#""image_processor": {"#, &marker)
+        };
+        let remote_config = GEMMA4_CONFIG.replace(
+            '}',
+            r#", "auto_map": {"AutoProcessor": "processing_x.XProcessor"}}"#,
+        );
+        let class = |name: &str| json!({"processor_class": name});
+        let remote = json!({"auto_map": {"AutoProcessor": "processing_x.XProcessor"}});
+        for (config, processor, tokenizer, honored) in [
+            (
+                llava_config.as_str(),
+                classless.clone(),
+                class("Gemma4Processor"),
+                true,
+            ),
+            (
+                llava_config.as_str(),
+                classless.clone(),
+                class("LlavaProcessor"),
+                false,
+            ),
+            (
+                GEMMA4_CONFIG,
+                nested("LlavaProcessor"),
+                class("Gemma4Processor"),
+                true,
+            ),
+            (
+                GEMMA4_CONFIG,
+                nested("Gemma4Processor"),
+                class("LlavaProcessor"),
+                false,
+            ),
+            (
+                GEMMA4_CONFIG,
+                GEMMA4_PROCESSOR.to_owned(),
+                remote.clone(),
+                true,
+            ),
+            (GEMMA4_CONFIG, classless.clone(), remote, false),
+            (remote_config.as_str(), classless.clone(), json!({}), false),
+        ] {
+            let resolved = in_dir(config, &processor, &tokenizer);
+            if honored {
+                assert_eq!(
+                    resolved.unwrap(),
+                    expected,
+                    "{config} {processor} {tokenizer}"
+                );
+            } else {
+                assert!(
+                    matches!(resolved, Err(MmError::Unsupported { .. })),
+                    "{config} {processor} {tokenizer}"
+                );
+            }
+        }
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
