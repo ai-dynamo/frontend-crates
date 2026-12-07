@@ -15,6 +15,7 @@ import yaml
 import capture_coverage
 import capture_dynamo_versions
 import capture_sources
+import generation_workers
 import import_peer_unified
 import unified_archives
 import unified_history
@@ -153,44 +154,50 @@ def reconcile(root: Path, work: Path, *, workers=4, versions=None, discover=True
     with capture_sources.history_view(root, root) as staged_root:
         staged_store = staged_root / capture_sources.STORE
         store = unified_history._load_store_unlocked(staged_store)
-        if unified_history.preserve_current_snapshots(root, store):
-            unified_history._commit_store_documents(staged_store,
-                unified_history._store_documents(store, compact_executions=True), expected_store=store)
+        # Preserving current snapshots in memory is enough to judge pending targets. Write them
+        # only when a new v1 release will replace them; otherwise they would publish as copies.
+        preserved = unified_history.preserve_current_snapshots(root, store)
         pending = pending_targets(store, selected, jobs, adapters)
         summary = {"targets": len(selected), "pending": len(pending), "qualified": len(selected) - len(pending)}
         (work / "reconciliation.json").write_text(json.dumps(summary, indent=2) + "\n")
-        if pending:
-            run_inventory = work / "pending-inventory.yaml"
-            run_inventory.write_text(yaml.safe_dump({**inventory_document, "targets": pending}, sort_keys=False))
-            run = work / "run"
-            result = capture_dynamo_versions.run_inventory(run_inventory, run, workers, store_root=store_root / "families")
-            (run / "run.json").write_text(json.dumps(result, indent=2) + "\n")
-            coverage = capture_dynamo_versions.coverage_inventory(run, result)
-            (run / "coverage.json").write_text(json.dumps(coverage, ensure_ascii=False) + "\n")
-            blockers = [row for row in coverage["combinations"] if row["status"] in {"source_build_blocker", "missing_evidence"}]
-            if blockers:
-                failures = sorted({(row["implementation"], row["version"], row["family"], row["status"]) for row in blockers})
-                raise RuntimeError(f"capture reconciliation blocked; no evidence published: {failures}")
-            if jobs != capture_dynamo_versions.frozen_family_jobs(store_root / "families"):
-                raise ValueError("authored requests changed during reconciliation")
-            groups = {}
-            for target in pending:
-                for implementation in IMPLEMENTATIONS[target["implementation"]]:
-                    mode = "stream" if implementation == "dynamo_v2" else "batch"
-                    for (job_mode, family), expected in jobs.items():
-                        if job_mode != mode:
-                            continue
-                        job = run / "jobs" / mode / (family + ".json")
-                        if job.read_bytes() != expected:
-                            raise ValueError("captured job differs from reconciliation request")
-                        capture = run / "captures" / f"{implementation}-{target['version']}" / (family + ".json")
-                        provenance = json.loads(capture.read_text())["provenance"]
-                        groups.setdefault(implementation, []).append((job, capture, provenance))
-            import_peer_unified.import_capture_groups(staged_store, groups, compact_executions=True)
-            store = unified_history._load_store_unlocked(staged_store)
-            if pending_targets(store, pending, jobs, adapters):
-                raise ValueError("imported release lacks qualified execution evidence")
-        completed_v1 = {target["version"] for target in selected if target["implementation"] == "dynamo_v1"}
+        if not pending:
+            if data != before:
+                publish_history_store(root, store_root, expected_inventory, inventory_update=(inventory, before, data))
+            return summary
+        completed_v1 = {target["version"] for target in pending if target["implementation"] == "dynamo_v1"}
+        if preserved and completed_v1:
+            unified_history._commit_store_documents(staged_store,
+                unified_history._store_documents(store, compact_executions=True), expected_store=store)
+        run_inventory = work / "pending-inventory.yaml"
+        run_inventory.write_text(yaml.safe_dump({**inventory_document, "targets": pending}, sort_keys=False))
+        run = work / "run"
+        result = capture_dynamo_versions.run_inventory(run_inventory, run, workers, store_root=store_root / "families")
+        (run / "run.json").write_text(json.dumps(result, indent=2) + "\n")
+        coverage = capture_dynamo_versions.coverage_inventory(run, result)
+        (run / "coverage.json").write_text(json.dumps(coverage, ensure_ascii=False) + "\n")
+        blockers = [row for row in coverage["combinations"] if row["status"] in {"source_build_blocker", "missing_evidence"}]
+        if blockers:
+            failures = sorted({(row["implementation"], row["version"], row["family"], row["status"]) for row in blockers})
+            raise RuntimeError(f"capture reconciliation blocked; no evidence published: {failures}")
+        if jobs != capture_dynamo_versions.frozen_family_jobs(store_root / "families"):
+            raise ValueError("authored requests changed during reconciliation")
+        groups = {}
+        for target in pending:
+            for implementation in IMPLEMENTATIONS[target["implementation"]]:
+                mode = "stream" if implementation == "dynamo_v2" else "batch"
+                for (job_mode, family), expected in jobs.items():
+                    if job_mode != mode:
+                        continue
+                    job = run / "jobs" / mode / (family + ".json")
+                    if job.read_bytes() != expected:
+                        raise ValueError("captured job differs from reconciliation request")
+                    capture = run / "captures" / f"{implementation}-{target['version']}" / (family + ".json")
+                    provenance = json.loads(capture.read_text())["provenance"]
+                    groups.setdefault(implementation, []).append((job, capture, provenance))
+        import_peer_unified.import_capture_groups(staged_store, groups, compact_executions=True)
+        store = unified_history._load_store_unlocked(staged_store)
+        if pending_targets(store, pending, jobs, adapters):
+            raise ValueError("imported release lacks qualified execution evidence")
         if completed_v1:
             v1_capture_retention.retain(staged_store, latest=next(iter(completed_v1)))
             store = unified_history._load_store_unlocked(staged_store)
@@ -205,12 +212,15 @@ def main():
     parser.add_argument("--root", type=Path, default=ROOT)
     parser.add_argument("--work", type=Path, required=True)
     parser.add_argument("--inventory", type=Path)
-    parser.add_argument("--workers", type=int, default=4)
+    parser.add_argument("--workers", type=generation_workers.worker_argument, default="auto", metavar="auto|N",
+                        help="producer and store workers (auto: every CPU this process may use)")
     parser.add_argument("--versions", nargs="+")
     parser.add_argument("--no-discover", action="store_true", help="execute only the already frozen inventory")
     args = parser.parse_args()
-    print(json.dumps(reconcile(args.root.resolve(), args.work.resolve(), workers=args.workers, versions=args.versions,
-                               discover=not args.no_discover, inventory=args.inventory), sort_keys=True))
+    workers = generation_workers.available_cpus() if args.workers == "auto" else int(args.workers)
+    with generation_workers.worker_policy(workers):
+        print(json.dumps(reconcile(args.root.resolve(), args.work.resolve(), workers=workers, versions=args.versions,
+                                   discover=not args.no_discover, inventory=args.inventory), sort_keys=True))
 
 
 if __name__ == "__main__":

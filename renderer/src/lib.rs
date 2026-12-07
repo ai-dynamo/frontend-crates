@@ -142,7 +142,7 @@ pub enum GenerationState {
     /// No claim about the continuation point, including arbitrary templates.
     #[default]
     Unknown,
-    /// An assistant prefix is open but no content channel has been selected.
+    /// The assistant turn comes next but no content channel has been selected.
     Unopened,
     /// Generation continues inside reasoning.
     Reasoning,
