@@ -1033,7 +1033,8 @@ pub fn processor_sources(dir: &std::path::Path) -> Result<ProcessorSources> {
 /// spec of [`glm5_next_pixel_spec`] when its files allow one, else the
 /// count-only planner. A `llava` or `llava_next` directory takes the
 /// placeholder count from `config.json` and refuses a `processor_config.json`
-/// field that disagrees.
+/// field that disagrees. It also refuses the processor class of another family
+/// in any file that `AutoProcessor` reads it from.
 /// A directory without `config.json`, or with one that says `mistral_large4`,
 /// resolves from `params.json` (`vision_encoder`) when it holds one. That spec
 /// mirrors the HF `PixtralProcessor`, not an engine that runs mistral-common
@@ -1104,6 +1105,22 @@ pub fn spec_from_model_dir(dir: &std::path::Path) -> Result<ProcessorSpec> {
                 MmError::invalid_input_with_source("invalid tokenizer.json", error)
             })?;
             resolve_phi3_v(&processor_sources(dir)?, &tokenizer).map(ProcessorSpec::Phi3V)
+        }
+        Some(model_type @ ("llava" | "llava_next")) => {
+            let sources = processor_sources(dir)?;
+            let family = if model_type == "llava" {
+                &LLAVA
+            } else {
+                &LLAVA_NEXT
+            };
+            if let Some(class) = auto_processor_class(dir, &config, &sources)?
+                && class != family.processor
+            {
+                return Err(MmError::unsupported(format!(
+                    "{model_type}: processor class {class} cannot be honored"
+                )));
+            }
+            spec_from_sources(&config, &sources)
         }
         _ => spec_from_sources(&config, &processor_sources(dir)?),
     }
@@ -2157,24 +2174,59 @@ const PHI3_V_PROCESSORS: &[&str] = &[
     "microsoft/Phi-3.5-vision-instruct--processing_phi3_v.Phi3VProcessor",
 ];
 
+fn processor_selector(settings: &Map<String, Value>) -> (Option<&Value>, Option<&Value>) {
+    (
+        settings
+            .get("processor_class")
+            .filter(|class| !class.is_null()),
+        (settings.get("auto_map")).and_then(|auto_map| auto_map.get("AutoProcessor")),
+    )
+}
+
+/// Transformers 5.19 `AutoProcessor` reads the image settings only when
+/// `preprocessor_config.json` exists, and the video settings only when it does not.
+fn auto_processor_class(
+    dir: &std::path::Path,
+    config: &Value,
+    sources: &ProcessorSources,
+) -> Result<Option<Value>> {
+    let settings = if dir.join("preprocessor_config.json").is_file() {
+        sources.image.as_ref()
+    } else if dir.join("video_preprocessor_config.json").is_file() {
+        sources.video.as_ref()
+    } else {
+        None
+    };
+    let tokenizer = read_optional_json(dir, "tokenizer_config.json")?;
+    let (mut class, mut remote) = (None, None);
+    for settings in [
+        Some(&sources.processor),
+        settings.and_then(Value::as_object),
+        tokenizer.as_ref().and_then(Value::as_object),
+        config.as_object(),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        let selector = processor_selector(settings);
+        (class, remote) = (selector.0, selector.1.or(remote));
+        if class.is_some() {
+            break;
+        }
+    }
+    Ok(remote.filter(|remote| !remote.is_null()).or(class).cloned())
+}
+
 /// The image processor config of Phi-3-Vision and Phi-3.5-Vision. The remote
 /// code hard-codes 144 features per tile, so `num_img_tokens` must say 144.
 fn resolve_phi3_v(sources: &ProcessorSources, tokenizer: &Value) -> Result<Phi3VSpec> {
-    fn selector(settings: &Map<String, Value>) -> (Option<&Value>, Option<&Value>) {
-        (
-            settings
-                .get("processor_class")
-                .filter(|class| !class.is_null()),
-            (settings.get("auto_map")).and_then(|auto_map| auto_map.get("AutoProcessor")),
-        )
-    }
     // AutoProcessor with trust_remote_code: a null processor_config.json class falls
     // back to the image settings, whose auto_map entry replaces the outer one.
-    let (mut class, mut remote) = selector(&sources.processor);
+    let (mut class, mut remote) = processor_selector(&sources.processor);
     if class.is_none()
         && let Some(image) = sources.image.as_ref().and_then(Value::as_object)
     {
-        let fallback = selector(image);
+        let fallback = processor_selector(image);
         (class, remote) = (fallback.0, fallback.1.or(remote));
     }
     let remote = remote.filter(|remote| !remote.is_null());
@@ -3891,5 +3943,91 @@ mod tests {
             matches!(malformed_flat, Ok(ProcessorSpec::LlavaNext(resolved)) if resolved == spec)
         );
         assert!(matches!(null_nested, Ok(ProcessorSpec::LlavaNext(resolved)) if resolved == spec));
+    }
+
+    #[test]
+    fn llava_dirs_take_the_auto_processor_class_in_transformers_order() {
+        // For a 64 x 48 image, Transformers 5.19 gives 576 tokens with LlavaProcessor.
+        let dir = std::env::temp_dir().join(format!(
+            "mm-registry-llava-processor-class-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let image =
+            LLAVA_NEXT_PREPROCESSOR.replace(r#""processor_class": "LlavaNextProcessor", "#, "");
+        let tokens = |config: &str, image: &str, tokenizer_class: &str| -> Result<usize> {
+            std::fs::write(dir.join("config.json"), config).unwrap();
+            std::fs::write(
+                dir.join("processor_config.json"),
+                format!(r#"{{"image_processor": {image}}}"#),
+            )
+            .unwrap();
+            std::fs::write(
+                dir.join("tokenizer_config.json"),
+                format!(r#"{{"processor_class": {tokenizer_class}}}"#),
+            )
+            .unwrap();
+            build_processor(spec_from_model_dir(&dir)?)?.num_media_tokens(
+                &crate::processor::MediaMetadata::Image {
+                    width: 64,
+                    height: 48,
+                },
+            )
+        };
+        let refused = |result: Result<usize>, expected: &str| match result {
+            Err(MmError::Unsupported { message, .. }) => message == expected,
+            _ => false,
+        };
+        let llava_next = r#"llava_next: processor class "LlavaProcessor" cannot be honored"#;
+        let llava_config =
+            LLAVA_NEXT_CONFIG.replacen('{', r#"{"processor_class": "LlavaProcessor", "#, 1);
+        assert!(refused(
+            tokens(LLAVA_NEXT_CONFIG, &image, r#""LlavaProcessor""#),
+            llava_next
+        ));
+        assert_eq!(
+            tokens(LLAVA_NEXT_CONFIG, &image, r#""LlavaNextProcessor""#).unwrap(),
+            1368
+        );
+        assert!(refused(tokens(&llava_config, &image, "null"), llava_next));
+        assert_eq!(
+            tokens(&llava_config, &image, r#""LlavaNextProcessor""#).unwrap(),
+            1368
+        );
+        // Without preprocessor_config.json, the class of the nested image settings is skipped.
+        assert!(refused(
+            tokens(
+                LLAVA_NEXT_CONFIG,
+                LLAVA_NEXT_PREPROCESSOR,
+                r#""LlavaProcessor""#
+            ),
+            llava_next
+        ));
+        std::fs::write(
+            dir.join("preprocessor_config.json"),
+            LLAVA_NEXT_PREPROCESSOR,
+        )
+        .unwrap();
+        assert_eq!(
+            tokens(
+                LLAVA_NEXT_CONFIG,
+                LLAVA_NEXT_PREPROCESSOR,
+                r#""LlavaProcessor""#
+            )
+            .unwrap(),
+            1368
+        );
+        std::fs::remove_file(dir.join("preprocessor_config.json")).unwrap();
+        let llava_image =
+            LLAVA_PREPROCESSOR.replace(r#""processor_class": "LlavaProcessor", "#, "");
+        assert_eq!(
+            tokens(LLAVA_CONFIG, &llava_image, r#""LlavaProcessor""#).unwrap(),
+            576
+        );
+        assert!(refused(
+            tokens(LLAVA_CONFIG, &llava_image, r#""LlavaNextProcessor""#),
+            r#"llava: processor class "LlavaNextProcessor" cannot be honored"#
+        ));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }
