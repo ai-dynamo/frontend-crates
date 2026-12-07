@@ -43,9 +43,9 @@ use crate::image::resize::{Filter, Resample, try_resize_rgb};
 use crate::models::qwen_vl::{Resampler, bf16_bits, normalize_lut};
 use crate::processor::{
     Capabilities, DecodedMedia, ExpansionPart, Geometry, MediaMetadata, MmFamilyProcessor,
-    Modality, ProcessedItem, Segment, Tensor, TensorData, TextEncoder, TokenLayout,
+    Modality, ProcessedItem, Tensor, TensorData, TextEncoder, TokenLayout,
 };
-use crate::token_layout::layout_by_placeholder;
+use crate::token_layout::layout_by_placeholder_with;
 use crate::{MmError, Result};
 
 /// The reference that decides tile sizes.
@@ -800,23 +800,21 @@ impl NemotronVlProcessor {
         mut videos: Vec<Option<Vec<ExpansionPart>>>,
     ) -> Result<TokenLayout> {
         let spec = &self.spec;
-        let mut layout = layout_by_placeholder(input_ids, spec.image_token_id, counts)?;
-        for segment in &mut layout.segments {
-            if let Segment::Media {
-                item, expansion, ..
-            } = segment
-            {
-                match videos.get_mut(*item).and_then(Option::take) {
-                    Some(video) => *expansion = video,
-                    None => {
-                        expansion
-                            .insert(0, ExpansionPart::Literal(vec![spec.image_start_token_id]));
-                        expansion.push(ExpansionPart::Literal(vec![spec.image_end_token_id]));
-                    }
-                }
-            }
-        }
-        Ok(layout)
+        layout_by_placeholder_with(input_ids, spec.image_token_id, counts.len(), |item| {
+            Ok(videos
+                .get_mut(item)
+                .and_then(Option::take)
+                .unwrap_or_else(|| {
+                    vec![
+                        ExpansionPart::Literal(vec![spec.image_start_token_id]),
+                        ExpansionPart::Feature {
+                            id: spec.image_token_id,
+                            n: counts[item],
+                        },
+                        ExpansionPart::Literal(vec![spec.image_end_token_id]),
+                    ]
+                }))
+        })
     }
 }
 

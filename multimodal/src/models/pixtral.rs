@@ -18,10 +18,10 @@
 use crate::image::resize::try_resize_rgb;
 use crate::models::qwen_vl::{Resampler, normalize_lut};
 use crate::processor::{
-    DecodedMedia, ExpansionPart, Geometry, MediaMetadata, MmFamilyProcessor, ProcessedItem,
-    Segment, Tensor, TensorData, TokenLayout,
+    DecodedMedia, ExpansionPart, Geometry, MediaMetadata, MmFamilyProcessor, ProcessedItem, Tensor,
+    TensorData, TokenLayout,
 };
-use crate::token_layout::layout_by_placeholder;
+use crate::token_layout::layout_by_placeholder_with;
 use crate::{MmError, Result, execution};
 
 /// Resolved processor params: ids from `params.json` `vision_encoder`, knobs
@@ -167,16 +167,9 @@ impl PixtralProcessor {
 
     fn expand(&self, input_ids: &[i32], grids: &[(u32, u32)]) -> Result<TokenLayout> {
         let image = self.spec.image_token_id;
-        let mut layout = layout_by_placeholder(input_ids, image, &vec![0; grids.len()])?;
-        for segment in &mut layout.segments {
-            let Segment::Media {
-                item, expansion, ..
-            } = segment
-            else {
-                continue;
-            };
-            let (rows, cols) = grids[*item];
-            *expansion = (1..=rows)
+        layout_by_placeholder_with(input_ids, image, grids.len(), |item| {
+            let (rows, cols) = grids[item];
+            Ok((1..=rows)
                 .flat_map(|row| {
                     let close = if row == rows {
                         self.spec.image_end_token_id
@@ -191,9 +184,8 @@ impl PixtralProcessor {
                         ExpansionPart::Literal(vec![close]),
                     ]
                 })
-                .collect();
-        }
-        Ok(layout)
+                .collect())
+        })
     }
 }
 
