@@ -1004,7 +1004,9 @@ pub fn processor_sources(dir: &std::path::Path) -> Result<ProcessorSources> {
 /// the crate cannot honor leaves it `None`. `nemotron_h_omni`, `llama4` and
 /// `phi3_v` also need `tokenizer.json`. `NemotronH_Nano_Omni_Reasoning_V3` also needs
 /// `tokenizer.json`, and resolves to vLLM's sizing at vLLM's default
-/// `--max-model-len`. `muse_spark` reads `config.json`,
+/// `--max-model-len`. It reads only the image settings it checks: the nested
+/// entry when `processor_config.json` parses and holds one, else
+/// `preprocessor_config.json`. `muse_spark` reads `config.json`,
 /// `tokenizer.json` and, for video, the `video_processor` entry of
 /// `processor_config.json`, as SGLang's Muse processor does. An `inkling_mm_model`
 /// directory needs only `config.json`, and so does a DeepSeek-V4 or V4.1
@@ -1048,9 +1050,23 @@ pub fn spec_from_model_dir(dir: &std::path::Path) -> Result<ProcessorSpec> {
             ))
         }
         Some(NANO_OMNI) => {
-            let sources = processor_sources(dir)?;
-            resolve_nemotron_nano_omni(&config, sources.image_knobs()?, &tokenizer()?)
-                .map(ProcessorSpec::NemotronVl)
+            // vLLM reads neither processor file, so a file that is not selected
+            // must not refuse the checkpoint.
+            let nested = (read_optional_json(dir, "processor_config.json")
+                .ok()
+                .flatten())
+            .and_then(|mut processor| processor.get_mut("image_processor").map(Value::take))
+            .filter(|image| !image.is_null());
+            let image = match nested {
+                Some(image) => Some(image),
+                None => read_optional_json(dir, "preprocessor_config.json")?,
+            };
+            let knobs = image.as_ref().and_then(Value::as_object).ok_or_else(|| {
+                MmError::invalid_input(
+                    "no image processor object in preprocessor_config.json or processor_config.json",
+                )
+            })?;
+            resolve_nemotron_nano_omni(&config, knobs, &tokenizer()?).map(ProcessorSpec::NemotronVl)
         }
         Some("nemotron_h_omni") => {
             resolve_nemotron_vl(&config, &processor_sources(dir)?, &tokenizer()?)

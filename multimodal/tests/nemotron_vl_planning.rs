@@ -903,6 +903,36 @@ fn nano_omni_model_dir_resolves_the_vllm_spec() {
     assert!(message.contains("spec_from_model_dir"), "{message}");
 }
 
+/// vLLM reads neither processor file, so a file the crate does not select
+/// refuses nothing.
+#[test]
+fn nano_omni_reads_only_the_selected_image_settings() {
+    let [config, pre, tokenizer] = nano_parsed();
+    let vllm: NemotronVlSpec =
+        serde_json::from_value(nano_omni_fixture()["vllm_spec"].clone()).unwrap();
+    let dir = std::env::temp_dir().join(format!("mm-nano-omni-files-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("config.json"), config.to_string()).unwrap();
+    std::fs::write(dir.join("tokenizer.json"), tokenizer.to_string()).unwrap();
+    std::fs::write(dir.join("preprocessor_config.json"), pre.to_string()).unwrap();
+    std::fs::write(dir.join("processor_config.json"), "{").unwrap();
+    let bad_processor_file = spec_from_model_dir(&dir);
+    let nested = json!({"image_processor": pre});
+    std::fs::write(dir.join("processor_config.json"), nested.to_string()).unwrap();
+    std::fs::write(dir.join("preprocessor_config.json"), [0xff, 0xfe]).unwrap();
+    let bad_flat_file = spec_from_model_dir(&dir);
+    std::fs::remove_dir_all(&dir).unwrap();
+    for (name, resolved) in [
+        ("bad processor_config.json", bad_processor_file),
+        ("bad preprocessor_config.json", bad_flat_file),
+    ] {
+        match resolved {
+            Ok(ProcessorSpec::NemotronVl(spec)) => assert_eq!(spec, vllm, "{name}"),
+            other => panic!("{name}: {other:?}"),
+        }
+    }
+}
+
 #[test]
 fn nano_omni_refuses_what_vllm_would_size_another_way() {
     let [config, pre, tokenizer] = nano_parsed();
