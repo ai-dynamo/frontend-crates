@@ -126,6 +126,7 @@ impl ProcessorSpec {
                 Rope1D,
                 Family,
                 MediaTokenIds {
+                    video: spec.video.as_ref().map(|video| video.video_token_id),
                     image_start: Some(spec.image_start_token_id),
                     image_end: Some(spec.image_end_token_id),
                     ..ids(spec.image_token_id)

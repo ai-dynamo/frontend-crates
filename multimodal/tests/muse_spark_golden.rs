@@ -360,6 +360,14 @@ fn video_spec() -> MuseSparkSpec {
     .unwrap()
 }
 
+#[test]
+fn video_spec_gives_the_video_token_id_in_its_facts() {
+    let facts = ProcessorSpec::MuseSpark(video_spec())
+        .model_facts()
+        .unwrap();
+    assert_eq!(facts.token_ids.video, Some(200091));
+}
+
 /// `_video_frames` over decoder inputs: the frames to decode, the last one
 /// repeated up to one clip.
 #[test]
