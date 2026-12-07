@@ -17,7 +17,7 @@ use std::path::Path;
 
 use dynamo_multimodal::image::decode::DecodeLimits;
 use dynamo_multimodal::models::muse_spark::{
-    MuseSparkAudioSpec, MuseSparkProcessor, MuseSparkSpec,
+    MuseSparkAudioSpec, MuseSparkOmniSpec, MuseSparkProcessor, MuseSparkSpec,
 };
 use dynamo_multimodal::processor::{
     DecodedMedia, Geometry, MediaMetadata, MmFamilyProcessor, Modality, TensorData, TextEncoder,
@@ -154,6 +154,29 @@ fn grids_match_find_resize_target_over_a_size_sweep() {
     assert!(rows.len() > 2000, "{}", rows.len());
 }
 
+/// A spec written as a struct literal of its nine image fields.
+#[test]
+fn image_spec_builds_from_its_struct_literal() {
+    let spec = MuseSparkSpec {
+        image_token_id: 200092,
+        image_start_token_id: 200080,
+        image_end_token_id: 200081,
+        patch_size: 14,
+        merge_size: 2,
+        min_image_tokens: 1,
+        max_image_tokens: 4096,
+        image_mean: [0.5; 3],
+        image_std: [0.5; 3],
+    };
+    let Ok(ProcessorSpec::MuseSpark(recorded)) =
+        serde_json::from_value(fixture("cases.json")["spec"].clone())
+    else {
+        panic!("an image spec is ProcessorSpec::MuseSpark");
+    };
+    assert_eq!(spec, recorded);
+    assert!(MuseSparkProcessor::new(spec).is_ok());
+}
+
 /// The checkpoint's files, with `tokenizer.json` cut to its added tokens. A
 /// file whose value an edit sets to null is not written.
 fn checkpoint_dir(name: &str, edit: impl FnOnce(&mut Value)) -> std::path::PathBuf {
@@ -267,7 +290,7 @@ fn checkpoint_resolves_its_video_values() {
         });
     }
     let video = |name: &str, edit: fn(&mut Value)| match resolve(name, edit) {
-        Ok(ProcessorSpec::MuseSpark(spec)) => spec.video,
+        Ok(ProcessorSpec::MuseSparkOmni(spec)) => spec.video,
         _ => panic!("{name}: expected a Muse Spark spec"),
     };
     assert_eq!(video("video", shipped), video_spec().video);
@@ -346,7 +369,10 @@ fn checkpoint_with_malformed_video_settings_serves_images() {
             (c["config"]["vision_config"].as_object_mut().unwrap()).remove("patch_temporal");
         }),
     ] {
-        let video = spec(name, resolve(name, edit)).video.unwrap();
+        let Ok(ProcessorSpec::MuseSparkOmni(spec)) = resolve(name, edit) else {
+            panic!("{name}: expected a Muse Spark spec with video");
+        };
+        let video = spec.video.unwrap();
         assert_eq!(
             (
                 video.patch_temporal,
@@ -424,8 +450,9 @@ fn ids_resolve_from_a_unigram_vocabulary() {
 }
 
 /// The checkpoint's video values, as `generate_video.py` sets them.
-fn video_spec() -> MuseSparkSpec {
-    serde_json::from_value(json!({
+fn video_spec() -> MuseSparkOmniSpec {
+    let spec = serde_json::from_value(json!({
+        "family": "muse_spark",
         "image_token_id": 200092, "image_start_token_id": 200080, "image_end_token_id": 200081,
         "patch_size": 14, "merge_size": 2, "min_image_tokens": 1, "max_image_tokens": 4096,
         "image_mean": [0.5, 0.5, 0.5], "image_std": [0.5, 0.5, 0.5],
@@ -435,13 +462,16 @@ fn video_spec() -> MuseSparkSpec {
             "max_frames": 600, "max_tokens_per_frame": 256,
             "timestamp_format": "Time: {timestamp:.2f}s"
         }
-    }))
-    .unwrap()
+    }));
+    let Ok(ProcessorSpec::MuseSparkOmni(spec)) = spec else {
+        panic!("a spec with video is ProcessorSpec::MuseSparkOmni");
+    };
+    spec
 }
 
 #[test]
 fn video_spec_gives_the_video_token_id_in_its_facts() {
-    let facts = ProcessorSpec::MuseSpark(video_spec())
+    let facts = ProcessorSpec::MuseSparkOmni(video_spec())
         .model_facts()
         .unwrap();
     assert_eq!(facts.token_ids.video, Some(200091));
@@ -477,7 +507,7 @@ impl TextEncoder for Recorder {
 fn video_features_match_sglang() {
     let spec = video_spec();
     let sampler = spec.video.clone().unwrap();
-    let family = MuseSparkProcessor::new(spec).unwrap();
+    let family = MuseSparkProcessor::omni(spec).unwrap();
     for case in fixture("video.json")["videos"].as_array().unwrap() {
         let (total, fps) = (
             case["total"].as_u64().unwrap(),
@@ -552,10 +582,10 @@ fn video_features_match_sglang() {
 }
 
 /// `video_spec` with the checkpoint's audio values, as `audio.json` records them.
-fn audio_spec() -> MuseSparkSpec {
+fn audio_spec() -> MuseSparkOmniSpec {
     let audio = fixture("audio.json");
     let id = |key: &str| i32::try_from(audio["ids"][key].as_i64().unwrap()).unwrap();
-    MuseSparkSpec {
+    MuseSparkOmniSpec {
         audio: Some(MuseSparkAudioSpec {
             audio_token_id: id("audio"),
             audio_start_token_id: id("audio_start"),
@@ -572,7 +602,7 @@ fn audio_spec() -> MuseSparkSpec {
 fn audio_matches_sglang() {
     let fixture = fixture("audio.json");
     let samples_per_token = fixture["samples_per_token"].as_u64().unwrap();
-    let family = MuseSparkProcessor::new(audio_spec()).unwrap();
+    let family = MuseSparkProcessor::omni(audio_spec()).unwrap();
     for case in fixture["waveforms"].as_array().unwrap() {
         let channels = case["channels"].as_u64().unwrap() as usize;
         let frames = case["frames"].as_u64().unwrap() as usize;
@@ -659,7 +689,8 @@ fn checkpoint_resolves_its_audio_values() {
         }
     }
     let audio = |name: &str, edit: fn(&mut Value)| match resolve(name, edit) {
-        Ok(ProcessorSpec::MuseSpark(spec)) => spec.audio,
+        Ok(ProcessorSpec::MuseSparkOmni(spec)) => spec.audio,
+        Ok(ProcessorSpec::MuseSpark(_)) => None,
         _ => panic!("{name}: expected a Muse Spark spec"),
     };
     assert_eq!(audio("audio", audio_ids), audio_spec().audio);
@@ -674,4 +705,41 @@ fn checkpoint_resolves_its_audio_values() {
             .retain(|token| token["content"] != "<|soft_audio_end|>");
     });
     assert_eq!(delimiter, None);
+}
+
+/// A video or audio id set that the crate cannot use, with an id past i32 or
+/// an id that repeats an image id, turns off only its own modality.
+#[test]
+fn unusable_video_or_audio_ids_leave_images_on() {
+    let cases = fixture("cases.json");
+    let recorded: MuseSparkSpec = serde_json::from_value(cases["spec"].clone()).unwrap();
+    let audio = json!({
+        "<|audio|>": 200038, "<|soft_audio_start|>": 201463, "<|soft_audio_end|>": 201464
+    });
+    let video = json!({
+        "<|video|>": 200091, "<|vid_start|>": 200082, "<|vid_end|>": 200083,
+        "<|vid_frame_separator|>": 200087
+    });
+    for (name, markers, marker, id) in [
+        ("audio-past-i32", &audio, "<|audio|>", 2_147_483_648u32),
+        ("audio-repeats-image", &audio, "<|audio|>", 200092),
+        ("video-past-i32", &video, "<|video|>", 2_147_483_648),
+        ("video-repeats-image", &video, "<|vid_start|>", 200080),
+    ] {
+        let mut vocab = markers.clone();
+        vocab[marker] = json!(id);
+        vocab["<unk>"] = json!(0);
+        let tokenizer = json!({
+            "added_tokens": cases["checkpoint"]["added_tokens"],
+            "model": {"type": "WordLevel", "vocab": vocab, "unk_token": "<unk>"}
+        });
+        let dir = checkpoint_dir(name, |_| {});
+        std::fs::write(dir.join("tokenizer.json"), tokenizer.to_string()).unwrap();
+        let resolved = spec_from_model_dir(&dir);
+        std::fs::remove_dir_all(&dir).unwrap();
+        let Ok(ProcessorSpec::MuseSpark(spec)) = resolved else {
+            panic!("{name}: expected images alone, got {resolved:?}");
+        };
+        assert_eq!(spec, recorded, "{name}");
+    }
 }

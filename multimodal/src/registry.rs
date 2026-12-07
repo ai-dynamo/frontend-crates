@@ -17,7 +17,7 @@ use crate::models::kimi_k25::{KimiK25Processor, KimiK25Spec};
 use crate::models::llama4::{Llama4Processor, Llama4Spec};
 use crate::models::llava::{LlavaProcessor, LlavaSpec};
 use crate::models::muse_spark::{
-    MuseSparkAudioSpec, MuseSparkProcessor, MuseSparkSpec, MuseSparkVideoSpec,
+    MuseSparkAudioSpec, MuseSparkOmniSpec, MuseSparkProcessor, MuseSparkSpec, MuseSparkVideoSpec,
 };
 use crate::models::nemotron_vl::{
     NemotronVlProcessor, NemotronVlSizing, NemotronVlSpec, NemotronVlVideoSpec,
@@ -67,6 +67,9 @@ pub enum ProcessorSpec {
     Pixtral(PixtralSpec),
     /// Muse Spark Omni images as SGLang's processor runs them.
     MuseSpark(MuseSparkSpec),
+    /// Muse Spark Omni images with video or audio, selected by `muse_spark`
+    /// specs with a `video` or `audio` key.
+    MuseSparkOmni(MuseSparkOmniSpec),
     /// LLaVA-1.5 images: HF `LlavaProcessor` with a CLIP image processor.
     Llava(LlavaSpec),
     /// Llama 4 images: HF `Llama4Processor` (torchvision backend).
@@ -122,6 +125,13 @@ impl TryFrom<Value> for ProcessorSpec {
             }
             Some("nemotron_vl") => serde_json::from_value(value).map(Self::NemotronVl),
             Some("pixtral") => serde_json::from_value(value).map(Self::Pixtral),
+            Some("muse_spark")
+                if ["video", "audio"]
+                    .iter()
+                    .any(|key| value.get(key).is_some()) =>
+            {
+                serde_json::from_value(value).map(Self::MuseSparkOmni)
+            }
             Some("muse_spark") => serde_json::from_value(value).map(Self::MuseSpark),
             Some("llava") => serde_json::from_value(value).map(Self::Llava),
             Some("llama4") => serde_json::from_value(value).map(Self::Llama4),
@@ -153,6 +163,7 @@ pub fn build_processor(
         ProcessorSpec::NemotronVl(spec) => Ok(Box::new(NemotronVlProcessor::new(spec)?)),
         ProcessorSpec::Pixtral(spec) => Ok(Box::new(PixtralProcessor::new(spec)?)),
         ProcessorSpec::MuseSpark(spec) => Ok(Box::new(MuseSparkProcessor::new(spec)?)),
+        ProcessorSpec::MuseSparkOmni(spec) => Ok(Box::new(MuseSparkProcessor::omni(spec)?)),
         ProcessorSpec::Llava(spec) => Ok(Box::new(LlavaProcessor::new(spec)?)),
         ProcessorSpec::Llama4(spec) => Ok(Box::new(Llama4Processor::new(spec)?)),
         ProcessorSpec::Phi3V(spec) => Ok(Box::new(Phi3VProcessor::new(spec)?)),
@@ -1022,7 +1033,7 @@ pub fn spec_from_model_dir(dir: &std::path::Path) -> Result<ProcessorSpec> {
     match config["model_type"].as_str() {
         Some("muse_spark") => {
             let processor = read_optional_json(dir, "processor_config.json");
-            resolve_muse_spark(&config, &processor, &tokenizer()?).map(ProcessorSpec::MuseSpark)
+            resolve_muse_spark(&config, &processor, &tokenizer()?)
         }
         Some("inkling_mm_model") => resolve_inkling(&config).map(ProcessorSpec::Inkling),
         Some("glm5_next") => {
@@ -1550,14 +1561,15 @@ fn resolve_nemotron_vl_video(
 /// What SGLang's Muse processor reads: the ids from `tokenizer.json`, the cell
 /// from `config.json` `vision_config`, its own `PreprocessConfig` bounds and
 /// normalization, and the `video_processor` values of `processor_config.json`.
-/// It reads no image processor file, so neither does this. Video is `None`
-/// when the tokenizer lacks a video id or a video setting is malformed, and
-/// images resolve either way.
+/// It reads no image processor file, so neither does this. Video or audio is
+/// off when the tokenizer lacks one of its ids, when an id is past i32 or
+/// repeats another modality's, or when one of its settings is malformed.
+/// Images resolve either way, to [`ProcessorSpec::MuseSpark`] when both are off.
 fn resolve_muse_spark(
     config: &Value,
     processor: &Result<Option<Value>>,
     tokenizer_json: &str,
-) -> Result<MuseSparkSpec> {
+) -> Result<ProcessorSpec> {
     use serde::de::{Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
 
     /// The image ids in `MuseSparkSpec` field order, then the video ids in
@@ -1576,7 +1588,7 @@ fn resolve_muse_spark(
     ];
     #[derive(serde::Deserialize)]
     struct AddedToken {
-        id: i32,
+        id: i64,
         content: String,
     }
     #[derive(serde::Deserialize)]
@@ -1591,7 +1603,7 @@ fn resolve_muse_spark(
     }
     /// The `MARKERS` ids in `model.vocab`, read without keeping the other
     /// entries. A Unigram vocabulary lists each piece at its id.
-    struct VocabIds([Option<i32>; 10]);
+    struct VocabIds([Option<i64>; 10]);
     impl<'de> serde::Deserialize<'de> for VocabIds {
         fn deserialize<D: Deserializer<'de>>(
             deserializer: D,
@@ -1674,6 +1686,7 @@ fn resolve_muse_spark(
             .map(|token| token.id)
             // `convert_tokens_to_ids` then reads the base vocabulary.
             .or_else(|| tokenizer.model.as_ref()?.vocab.0[index])
+            .and_then(|id| i32::try_from(id).ok())
     };
     let token = |index: usize| {
         find(index).ok_or_else(|| {
@@ -1691,13 +1704,7 @@ fn resolve_muse_spark(
             )
         })?
         .unwrap_or_default();
-    let video = resolve_muse_spark_video(
-        [find(3), find(4), find(5), find(6)],
-        &config["vision_config"],
-        processor,
-    );
-    let audio = resolve_muse_spark_audio([find(7), find(8), find(9)], &config["audio_config"]);
-    Ok(MuseSparkSpec {
+    let image = MuseSparkSpec {
         image_token_id: token(0)?,
         image_start_token_id: token(1)?,
         image_end_token_id: token(2)?,
@@ -1707,8 +1714,31 @@ fn resolve_muse_spark(
         max_image_tokens: 4096,
         image_mean: [0.5; 3],
         image_std: [0.5; 3],
-        video,
-        audio,
+    };
+    let mut spec = MuseSparkOmniSpec {
+        image,
+        video: None,
+        audio: None,
+    };
+    spec.video = resolve_muse_spark_video(
+        [find(3), find(4), find(5), find(6)],
+        &config["vision_config"],
+        processor,
+    );
+    if MuseSparkProcessor::omni(spec.clone()).is_err() {
+        spec.video = None;
+    }
+    spec.audio = resolve_muse_spark_audio([find(7), find(8), find(9)], &config["audio_config"]);
+    if MuseSparkProcessor::omni(spec.clone()).is_err() {
+        spec.audio = None;
+    }
+    Ok(match spec {
+        MuseSparkOmniSpec {
+            image,
+            video: None,
+            audio: None,
+        } => ProcessorSpec::MuseSpark(image),
+        spec => ProcessorSpec::MuseSparkOmni(spec),
     })
 }
 
@@ -1732,7 +1762,6 @@ fn resolve_muse_spark_audio(
         audio_end_token_id: audio_end_token_id?,
         samples_per_token,
     })
-    .filter(|audio| audio.samples_per_token > 0)
 }
 
 /// SGLang's `_load_video_processor_config` over `PreprocessConfig`'s defaults:
@@ -1789,7 +1818,6 @@ fn resolve_muse_spark_video(
             Some(format) => format.as_str()?.to_owned(),
         },
     })
-    .filter(|video| video.validate(1).is_ok())
 }
 
 fn read_optional_json(dir: &std::path::Path, name: &str) -> Result<Option<Value>> {

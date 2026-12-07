@@ -1070,8 +1070,10 @@ table from the HF processor.
 
 ## 10. Muse Spark Omni images, video and audio
 
-`models::muse_spark::MuseSparkProcessor` (`ProcessorSpec::MuseSpark`, JSON
-`"family": "muse_spark"`) mirrors SGLang's `MuseSpark1xOmniMultimodalProcessor`
+`models::muse_spark::MuseSparkProcessor` (`ProcessorSpec::MuseSpark` for images,
+`ProcessorSpec::MuseSparkOmni` with video or audio; JSON `"family": "muse_spark"`,
+with `video` and `audio` keys beside the image fields) mirrors SGLang's
+`MuseSpark1xOmniMultimodalProcessor`
 on the CPU. Transformers has no `MuseSparkProcessor`. Its
 `MuseGlimmerImageProcessor`, which the checkpoint names, sizes without the
 token minimum and with another fallback, so SGLang is the reference.
@@ -1131,6 +1133,9 @@ entry or a video value is malformed. Images resolve in each case.
 `samples_per_token` is the
 product of `config.json` `audio_config.patch_sizes` (1920 when omitted), and
 the spec takes no audio when the tokenizer lacks one of the three audio ids.
+Video or audio is also off when one of its ids is past i32 or repeats the id
+of another modality. A checkpoint with neither resolves to
+`ProcessorSpec::MuseSpark`, and one with either to `ProcessorSpec::MuseSparkOmni`.
 `spec_from_hf_configs` refuses `muse_spark`: the two files lack the
 `<|image_start|>` and `<|image_end|>` ids.
 

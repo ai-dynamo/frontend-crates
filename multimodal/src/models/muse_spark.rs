@@ -59,12 +59,37 @@ pub struct MuseSparkSpec {
     pub max_image_tokens: u32,
     pub image_mean: [f32; 3],
     pub image_std: [f32; 3],
+}
+
+/// A [`MuseSparkSpec`] with the checkpoint's video and audio settings, for
+/// [`MuseSparkProcessor::omni`]. In JSON, `video` and `audio` sit beside the
+/// image fields.
+#[derive(Clone, Debug, PartialEq, serde::Deserialize)]
+#[serde(try_from = "serde_json::Value")]
+pub struct MuseSparkOmniSpec {
+    pub image: MuseSparkSpec,
     /// `None`: the checkpoint takes no video.
-    #[serde(default)]
     pub video: Option<MuseSparkVideoSpec>,
     /// `None`: the checkpoint takes no audio.
-    #[serde(default)]
     pub audio: Option<MuseSparkAudioSpec>,
+}
+
+impl TryFrom<serde_json::Value> for MuseSparkOmniSpec {
+    type Error = serde_json::Error;
+
+    fn try_from(value: serde_json::Value) -> std::result::Result<Self, Self::Error> {
+        #[derive(serde::Deserialize)]
+        struct Media {
+            video: Option<MuseSparkVideoSpec>,
+            audio: Option<MuseSparkAudioSpec>,
+        }
+        let Media { video, audio } = serde::Deserialize::deserialize(&value)?;
+        Ok(Self {
+            image: serde_json::from_value(value)?,
+            video,
+            audio,
+        })
+    }
 }
 
 /// SGLang's Muse audio settings: the ids its audio replacement writes, and the
@@ -137,11 +162,6 @@ impl MuseSparkVideoSpec {
         };
         frames.resize(frames.len().max(factor as usize), total_frames - 1);
         Ok(frames)
-    }
-
-    /// The checks [`MuseSparkProcessor::new`] runs on a video spec.
-    pub(crate) fn validate(&self, min_image_tokens: u32) -> Result<()> {
-        MuseSparkProcessor::check_video(self, min_image_tokens).map(drop)
     }
 
     fn frame_factor(&self) -> u32 {
@@ -264,11 +284,16 @@ impl TimestampFormat {
 /// ```
 pub struct MuseSparkProcessor {
     spec: MuseSparkSpec,
+    video: Option<MuseSparkVideoSpec>,
+    audio: Option<MuseSparkAudioSpec>,
     /// `patch_size * merge_size`: pixels per token side.
     cell: u32,
     lut: [[f32; 256]; 3],
-    /// Parsed `spec.video.timestamp_format`.
+    /// Parsed `video.timestamp_format`.
     timestamp: Option<TimestampFormat>,
+    /// The start id and feature id of each modality, the image's for one the
+    /// checkpoint lacks.
+    openers: [[i32; 2]; 3],
 }
 
 /// One media place in a prompt: a lone `<|patch|>` or `<|video|>`, or a span
@@ -307,6 +332,19 @@ impl TextEncoder for NoText {
 
 impl MuseSparkProcessor {
     pub fn new(spec: MuseSparkSpec) -> Result<Self> {
+        Self::omni(MuseSparkOmniSpec {
+            image: spec,
+            video: None,
+            audio: None,
+        })
+    }
+
+    pub fn omni(spec: MuseSparkOmniSpec) -> Result<Self> {
+        let MuseSparkOmniSpec {
+            image: spec,
+            video,
+            audio,
+        } = spec;
         let cell = spec
             .patch_size
             .checked_mul(spec.merge_size)
@@ -327,7 +365,7 @@ impl MuseSparkProcessor {
             spec.image_start_token_id,
             spec.image_end_token_id,
         ];
-        if let Some(video) = &spec.video {
+        if let Some(video) = &video {
             ids.extend([
                 video.video_token_id,
                 video.video_start_token_id,
@@ -335,7 +373,7 @@ impl MuseSparkProcessor {
                 video.frame_separator_token_id,
             ]);
         }
-        if let Some(audio) = &spec.audio {
+        if let Some(audio) = &audio {
             ids.extend([
                 audio.audio_token_id,
                 audio.audio_start_token_id,
@@ -365,19 +403,32 @@ impl MuseSparkProcessor {
                 "muse_spark spec: image_mean values must be finite",
             ));
         }
-        let timestamp = match &spec.video {
+        let timestamp = match &video {
             None => None,
             Some(video) => Some(Self::check_video(video, spec.min_image_tokens)?),
         };
+        let image = [spec.image_start_token_id, spec.image_token_id];
+        let openers = [
+            image,
+            (video.as_ref()).map_or(image, |video| {
+                [video.video_start_token_id, video.video_token_id]
+            }),
+            (audio.as_ref()).map_or(image, |audio| {
+                [audio.audio_start_token_id, audio.audio_token_id]
+            }),
+        ];
         // SGLang's lookup: `(v / 255 - mean) / std` in float32.
         let lut = core::array::from_fn(|c| {
             normalize_lut(Resampler::Pil, spec.image_mean[c], spec.image_std[c])
         });
         Ok(Self {
             spec,
+            video,
+            audio,
             cell,
             lut,
             timestamp,
+            openers,
         })
     }
 
@@ -498,7 +549,7 @@ impl MuseSparkProcessor {
     /// One `<|audio|>` per `samples_per_token` samples of the 24 kHz
     /// waveform, rounded up, as SGLang's `preprocess_audio` counts.
     fn audio_tokens(&self, samples: u64, sample_rate: u32) -> Result<usize> {
-        let audio = (self.spec.audio.as_ref())
+        let audio = (self.audio.as_ref())
             .ok_or_else(|| MmError::unsupported("muse_spark: this checkpoint takes no audio"))?;
         if sample_rate != MuseSparkAudioSpec::SAMPLE_RATE {
             return Err(MmError::invalid_input(format!(
@@ -518,21 +569,11 @@ impl MuseSparkProcessor {
     /// The prompt's media places in order. SGLang ends a span at the first end
     /// id after its start.
     fn slots(&self, ids: &[i32]) -> Result<Vec<Slot>> {
-        let video = self.spec.video.as_ref();
-        let audio = self.spec.audio.as_ref();
-        let opens = |id: &i32| {
-            *id == self.spec.image_start_token_id
-                || *id == self.spec.image_token_id
-                || video.is_some_and(|video| {
-                    *id == video.video_start_token_id || *id == video.video_token_id
-                })
-                || audio.is_some_and(|audio| {
-                    *id == audio.audio_start_token_id || *id == audio.audio_token_id
-                })
-        };
+        let video = self.video.as_ref();
+        let audio = self.audio.as_ref();
         let mut slots = Vec::new();
         let mut pos = 0;
-        while let Some(skip) = ids[pos..].iter().position(opens) {
+        while let Some(skip) = self.next_opener(&ids[pos..]) {
             pos += skip;
             let id = ids[pos];
             let span = if id == self.spec.image_start_token_id {
@@ -582,6 +623,19 @@ impl MuseSparkProcessor {
         Ok(slots)
     }
 
+    /// The index of the first start id or feature id in `ids`.
+    fn next_opener(&self, ids: &[i32]) -> Option<usize> {
+        const CHUNK: usize = 64;
+        let opens = |id: &i32| {
+            (self.openers.as_flattened().iter()).fold(false, |hit, open| hit | (open == id))
+        };
+        // A whole-chunk fold has no early exit, so it vectorizes.
+        let chunk = (ids.chunks(CHUNK))
+            .position(|chunk| chunk.iter().fold(false, |hit, id| hit | opens(id)))?;
+        let start = chunk * CHUNK;
+        Some(start + ids[start..].iter().position(opens)?)
+    }
+
     fn expand(
         &self,
         input_ids: &[i32],
@@ -616,8 +670,7 @@ impl MuseSparkProcessor {
                     Some(self.video_expansion(*tokens, timestamps, text)?)
                 }
                 (false, Fill::Audio { tokens }) => {
-                    let audio =
-                        (self.spec.audio.as_ref()).expect("an audio slot needs an audio spec");
+                    let audio = (self.audio.as_ref()).expect("an audio slot needs an audio spec");
                     Some(vec![
                         ExpansionPart::Literal(vec![audio.audio_start_token_id]),
                         ExpansionPart::Feature {
@@ -653,8 +706,8 @@ impl MuseSparkProcessor {
     /// its feature tokens run as the item's do, one run per image or clip.
     fn kept_span(&self, span: &[i32], fill: &Fill) -> Result<Vec<ExpansionPart>> {
         let image = self.spec.image_token_id;
-        let video = self.spec.video.as_ref().map(|video| video.video_token_id);
-        let audio = self.spec.audio.as_ref().map(|audio| audio.audio_token_id);
+        let video = self.video.as_ref().map(|video| video.video_token_id);
+        let audio = self.audio.as_ref().map(|audio| audio.audio_token_id);
         let (feature, expected) = match fill {
             Fill::Image { tokens } => (image, vec![*tokens]),
             Fill::Video { tokens, timestamps } => (
@@ -705,11 +758,7 @@ impl MuseSparkProcessor {
         timestamps: &[f64],
         text: &dyn TextEncoder,
     ) -> Result<Vec<ExpansionPart>> {
-        let video = self
-            .spec
-            .video
-            .as_ref()
-            .expect("a video slot needs a video spec");
+        let video = (self.video.as_ref()).expect("a video slot needs a video spec");
         let format = self
             .timestamp
             .as_ref()
@@ -762,7 +811,7 @@ impl MuseSparkProcessor {
         frame_indices: &[u64],
         fps: f64,
     ) -> Result<ProcessedItem> {
-        let Some(video) = &self.spec.video else {
+        let Some(video) = &self.video else {
             return Err(MmError::unsupported(
                 "muse_spark: this checkpoint takes no video",
             ));
@@ -944,7 +993,7 @@ fn cpython_set_order(items: [(u64, u64); 4]) -> Vec<(u64, u64)> {
 
 impl MmFamilyProcessor for MuseSparkProcessor {
     fn capabilities(&self) -> Capabilities {
-        Capabilities::new(true, self.spec.video.is_some(), self.spec.audio.is_some())
+        Capabilities::new(true, self.video.is_some(), self.audio.is_some())
     }
 
     /// An image's span, `tokens + 2`: the `<|image_start|>` and `<|image_end|>`
@@ -1048,6 +1097,13 @@ mod tests {
             max_image_tokens: 4096,
             image_mean: [0.5; 3],
             image_std: [0.5; 3],
+        }
+    }
+
+    /// `spec` with the checkpoint's video and audio values.
+    fn omni() -> MuseSparkOmniSpec {
+        MuseSparkOmniSpec {
+            image: spec(),
             video: Some(MuseSparkVideoSpec {
                 video_token_id: 200_091,
                 video_start_token_id: 200_082,
@@ -1087,8 +1143,26 @@ mod tests {
         invalid(|spec| spec.image_end_token_id = 200_080);
         invalid(|spec| spec.image_std[1] = 0.0);
         invalid(|spec| spec.image_mean[0] = f32::NAN);
-        invalid(|spec| spec.audio.as_mut().unwrap().audio_token_id = 200_092);
-        invalid(|spec| spec.audio.as_mut().unwrap().samples_per_token = 0);
+        let audio = omni().audio.unwrap();
+        for audio in [
+            MuseSparkAudioSpec {
+                audio_token_id: 200_092,
+                ..audio.clone()
+            },
+            MuseSparkAudioSpec {
+                samples_per_token: 0,
+                ..audio
+            },
+        ] {
+            let spec = MuseSparkOmniSpec {
+                audio: Some(audio),
+                ..omni()
+            };
+            assert!(matches!(
+                MuseSparkProcessor::omni(spec),
+                Err(MmError::InvalidInput { .. })
+            ));
+        }
     }
 
     /// `list(set(itertools.product((fh, fh + 1), (fw, fw + 1))))` in CPython 3.12.
@@ -1114,7 +1188,7 @@ mod tests {
     /// image's, beside a lone placeholder, and refuses any other span.
     #[test]
     fn keeps_an_expanded_span_of_the_image_length() {
-        let family = MuseSparkProcessor::new(spec()).unwrap();
+        let family = MuseSparkProcessor::omni(omni()).unwrap();
         // A 1x2 grid: 2 tokens.
         let image = MediaMetadata::Image {
             width: 56,
@@ -1156,6 +1230,21 @@ mod tests {
         }
     }
 
+    /// Places at the last id of a scan chunk, the first id of the next one,
+    /// and the last id of a short tail.
+    #[test]
+    fn finds_places_across_scan_chunks() {
+        let family = MuseSparkProcessor::omni(omni()).unwrap();
+        let mut ids = vec![9; 130];
+        ids[63] = PATCH;
+        ids[64] = 200_091;
+        ids[129] = 200_038;
+        assert_eq!(
+            family.placeholder_modalities(&ids).unwrap(),
+            [Modality::Image, Modality::Video, Modality::Audio]
+        );
+    }
+
     /// Two 28x28 frames: one clip of one token at 0 s.
     fn one_clip(family: &MuseSparkProcessor) -> ProcessedItem {
         let media = DecodedMedia::Video {
@@ -1178,10 +1267,10 @@ mod tests {
 
     #[test]
     fn expands_a_video_and_keeps_its_expanded_span() {
-        let family = MuseSparkProcessor::new(spec()).unwrap();
+        let family = MuseSparkProcessor::omni(omni()).unwrap();
         let item = one_clip(&family);
         assert_eq!(item.feature.shape, [2, 3, 28, 28]);
-        let video = family.spec.video.clone().unwrap();
+        let video = family.video.clone().unwrap();
         let (start, end, token) = (
             video.video_start_token_id,
             video.video_end_token_id,
@@ -1211,8 +1300,8 @@ mod tests {
 
     #[test]
     fn expands_audio_and_keeps_its_expanded_span() {
-        let family = MuseSparkProcessor::new(spec()).unwrap();
-        let audio = family.spec.audio.clone().unwrap();
+        let family = MuseSparkProcessor::omni(omni()).unwrap();
+        let audio = family.audio.clone().unwrap();
         let (start, end, token) = (
             audio.audio_start_token_id,
             audio.audio_end_token_id,
@@ -1265,7 +1354,7 @@ mod tests {
     fn zero_sampling_fps_keeps_every_frame() {
         let video = MuseSparkVideoSpec {
             sampling_fps: Some(0.0),
-            ..spec().video.unwrap()
+            ..omni().video.unwrap()
         };
         assert_eq!(
             video.frame_indices(10, 30.0).unwrap(),
@@ -1275,7 +1364,7 @@ mod tests {
 
     #[test]
     fn picks_frames_as_torch_fused_linspace() {
-        let frames = spec().video.unwrap().frame_indices(25_339, 23.976).unwrap();
+        let frames = omni().video.unwrap().frame_indices(25_339, 23.976).unwrap();
         assert_eq!(frames.len(), 600);
         assert_eq!(frames[396], 16_750);
     }
