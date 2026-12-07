@@ -21,7 +21,9 @@ for each difference (see "The report").
 | `nemotron-3.5-super-vl.json` | `NemotronH_Omni_Reasoning_V3Processor`, the remote code of `nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-BF16` (`trust_remote_code`), with the image processor's `max_model_len` set to the case's `context_length` | `sglang` | SGLang's values of the 26 cases on the former inputs of `tests/fixtures/nemotron_vl/` (SGLang `a2ffd21469`) are byte-identical to that fixture. The other 7 cases use corpus images in place of generated ones, so their values are regenerated. `families/nemotron_vl.py` also writes `tests/fixtures/nemotron_vl/sizes.json`, the sizes-only SGLang requests and sweeps of `tests/nemotron_vl_planning.rs`. |
 | `qwen2-vl.json` | `Qwen2VLProcessor` of `Qwen/Qwen2-VL-2B-Instruct`, with each case's pixel bounds and its ids mapped (`ID_MAP`) | `hf` | Each digest is the SHA-256 of the former `tests/fixtures/qwen_vl/` golden file (transformers 5.12.1). `aten_upscale` uses `rgb_40x40.png` from `aten_multi`, so its pixel values are regenerated. |
 | `qwen3-omni.json` | `Qwen3OmniMoeProcessor` of `Qwen/Qwen3-Omni-30B-A3B-Instruct`, images only, with each case's pixel bounds | `hf` | Regenerated on corpus images at revision `26291f79` (transformers 5.19.0, Pillow 12.3.0, `torchvision` backend). The M-RoPE values come from the thinker's `get_rope_index` on the meta device. The table has only the `hf` column. |
+| `phi-3.5-vision.json` | The remote-code `Phi3VProcessor` of `microsoft/Phi-3.5-vision-instruct`, through `ADAPTERS["hf"]` | `hf` | Generated on corpus images (transformers 5.19.0, torch 2.14.1 on its AVX2 CPU dispatch). `microsoft/Phi-3-vision-128k-instruct` ships the same image processor code with 16 crops; the table's 16-crop cases cover that setting. |
 | `llava-1.5.json` | `LlavaProcessor` of `llava-hf/llava-1.5-7b-hf`, both image backends | `hf` | Generated on corpus images (transformers 5.19.0). `llava-hf/llava-1.5-13b-hf@5dda2880` ships the same `preprocessor_config.json`, `processor_config.json` and tokenizer files (equal SHA-256), so the table holds for it. |
+| `llama-4-scout.json` | `Llama4Processor` of `meta-llama/Llama-4-Scout-17B-16E-Instruct`, torchvision (its only backend), through `ADAPTERS["hf"]` | `hf` | Generated on corpus images (transformers 5.19.0, torch 2.14.1). The features are bfloat16. |
 | `mistral-large-4.json` | `PixtralProcessor` of `mistralai/Mistral-Large-4-1T-A52B`, both image backends | `hf` | Regenerated on corpus images from the former `tests/fixtures/pixtral/` cases (transformers 5.19.0). The HF adapter gives that fixture's values on its own inputs, except the EXIF image: `load_image` applies the orientation, which the former loader did not. The `vllm` column runs vLLM's HF `PixtralProcessor` path; vLLM's mistral-common mode, which gives other grids for some sizes, is not in the table. |
 
 ## The image corpus
@@ -116,6 +118,10 @@ comparison:
 - `frameworks` (table): per column, `version`, `source` (the code path run),
   `omits` (fields the framework does not compute) and `versions` (the
   libraries of the environment the column ran in).
+- `versions.pillow` of the target column: the Pillow release whose output the
+  crate must equal. The crate follows only the releases in
+  `image::PILLOW_VERSIONS`, and `tests/mm_parity.rs` fails on a table whose
+  target ran another release. For `decode.json`, the test reads its `pillow`.
 - `frameworks` (case): one cell per column but `hf`:
   - `{"=": true}`: equal to the baseline on every recorded field;
   - `{"differs": [fields], <field>: <value>, ...}`: the framework's values of

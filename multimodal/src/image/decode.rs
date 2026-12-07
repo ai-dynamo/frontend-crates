@@ -3,6 +3,7 @@
 
 mod native;
 mod smart;
+mod webp;
 
 pub(crate) use native::decode_native;
 pub use smart::decode_rgb_smart;
@@ -39,15 +40,17 @@ impl DecodeLimits {
 /// anything the header says is over `limits`.
 ///
 /// JPEG goes through libjpeg-turbo, Pillow's own backend, with its default
-/// accurate IDCT and fancy upsampling. A 16-bit PNG gives the pixels of
-/// Pillow's `convert("RGB")`: gray clips at 255 and the other color types keep
-/// the high byte. Other samples deeper than 8 bits are refused.
+/// accurate IDCT and fancy upsampling, and WebP through libwebp, Pillow's
+/// own decoder. A 16-bit PNG gives the pixels of Pillow's `convert("RGB")`:
+/// gray clips at 255 and the other color types keep the high byte. Other
+/// samples deeper than 8 bits are refused.
 pub fn decode_rgb(data: &[u8], limits: &DecodeLimits) -> Result<(Vec<u8>, usize, usize)> {
     let (h, w) = dimensions(data)?;
     limits.check(h, w)?;
     let rgb = match format(data)? {
         ImageFormat::Jpeg => decode_jpeg(data)?,
         ImageFormat::Gif => GifImage::new(data)?.decode_rgb()?,
+        ImageFormat::WebP => webp::decode(data, h, w, false)?.into_rgb8().into_raw(),
         fmt => decode_8bit(
             data,
             image::ImageReader::with_format(std::io::Cursor::new(data), fmt),

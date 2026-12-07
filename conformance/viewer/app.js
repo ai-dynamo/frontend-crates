@@ -207,6 +207,7 @@ export function sourceCommitSha(metadata) {
 export async function startApp() {
   window.__conformanceSegmentLabels = captureStatusLabels;
   window.__conformanceCaptureSegmentHtml = captureSegmentHtml;
+  await import('./theme.js');
   await import('../utils/src/assets/colorize.js');
   await import('../utils/src/assets/conformance_view.js');
   await import('../utils/src/assets/conformance.js');

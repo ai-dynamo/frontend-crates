@@ -850,7 +850,7 @@ mod tests {
     mod quote_policy {
         include!(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/tests/support/quote_policy.rs"
+            "/tests/shared/quote_policy.rs"
         ));
     }
     use crate::unified::{
@@ -2483,9 +2483,7 @@ mod tests {
 
     #[test]
     fn guided_response_prefill_keeps_quoted_framing_literal() {
-        if !quote_policy::quote_aware_process(
-            "unified::beam::tests::guided_response_prefill_keeps_quoted_framing_literal",
-        ) {
+        if !quote_policy::quote_aware_process() {
             return;
         }
         use UnifiedParserStartingState::Response as R;

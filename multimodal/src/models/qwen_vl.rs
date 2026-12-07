@@ -51,6 +51,12 @@ pub struct QwenVlSpec {
     pub image_std: [f32; 3],
     #[serde(default)]
     pub resample: Resampler,
+    /// `<|vision_start|>` and `<|vision_end|>`, which the chat template puts
+    /// around each image placeholder, when the checkpoint names them.
+    #[serde(default)]
+    pub vision_start_token_id: Option<i32>,
+    #[serde(default)]
+    pub vision_end_token_id: Option<i32>,
     /// Video input (Qwen3-VL); `None` serves images only.
     #[serde(default)]
     pub video: Option<QwenVlVideoSpec>,
@@ -639,6 +645,8 @@ mod tests {
             image_mean: [0.481_454_66, 0.457_827_5, 0.408_210_73],
             image_std: [0.268_629_54, 0.261_302_6, 0.275_777_1],
             resample: Resampler::AtenU8,
+            vision_start_token_id: None,
+            vision_end_token_id: None,
             video: None,
         }
     }
@@ -654,6 +662,8 @@ mod tests {
             image_mean: [0.0; 3],
             image_std: [1.0; 3],
             resample: Resampler::default(),
+            vision_start_token_id: None,
+            vision_end_token_id: None,
             video: None,
         }
     }

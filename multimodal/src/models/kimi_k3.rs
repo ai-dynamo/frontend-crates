@@ -11,8 +11,9 @@
 //! normalize, and patchify to `(n_patches, 3, ps, ps)`.
 //!
 //! Every stage after the decode is bit-exact. The decode is bit-exact for
-//! JPEG, where both sides run libjpeg-turbo. PNG, BMP, WebP and GIF decode
-//! with Rust crates that are second implementations of what Pillow links:
+//! JPEG and WebP, where both sides run libjpeg-turbo and libwebp. PNG, BMP and
+//! GIF decode with Rust crates that are second implementations of what Pillow
+//! links:
 //! the forms known to differ are `Unsupported`, and a form that is not known
 //! would decode with other pixels and no error. See README section 7.
 //!

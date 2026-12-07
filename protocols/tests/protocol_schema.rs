@@ -10,6 +10,7 @@ use utoipa::{OpenApi, ToSchema};
 
 #[derive(OpenApi)]
 #[openapi(components(schemas(
+    CreateChatCompletionInput,
     CreateChatCompletionRequest,
     CreateCompletionRequest,
     CreateChatCompletionResponse,
@@ -119,6 +120,7 @@ fn unannotated_dependency_types_are_explicit_import_slots() {
 #[test]
 fn named_and_string_tool_choices_have_no_variant_wrapper() {
     let schema = validator::<ChatCompletionToolChoiceOption>();
+    let input_schema = validator::<CreateChatCompletionInput>();
     for value in [
         json!("none"),
         json!("auto"),
@@ -127,10 +129,50 @@ fn named_and_string_tool_choices_have_no_variant_wrapper() {
         json!({"type":"custom","custom":{"name":"run_python"}}),
     ] {
         assert!(schema.is_valid(&value), "{value}");
+        let input = json!({"model":"test","messages":[],"tool_choice":&value});
+        assert!(input_schema.is_valid(&input), "{input}");
         canonical::<ChatCompletionToolChoiceOption>(value);
     }
     assert!(!schema.is_valid(&json!({"Named":{"type":"function","function":{"name":"lookup"}}})));
     assert!(!schema.is_valid(&json!("invalid")));
+}
+
+#[test]
+fn chat_input_schema_accepts_allowed_tools_with_supported_modes_and_function_refs() {
+    let schema = validator::<CreateChatCompletionInput>();
+    for mode in ["auto", "required", "none"] {
+        let input = json!({
+            "model":"test","messages":[],
+            "tool_choice":{"type":"allowed_tools","allowed_tools":{
+                "mode":mode,"tools":[{"type":"function","function":{"name":"lookup"}}]
+            }}
+        });
+        assert_eq!(schema.is_valid(&input), mode != "none", "{input}");
+        assert_eq!(
+            serde_json::from_value::<CreateChatCompletionInput>(input).is_ok(),
+            mode != "none"
+        );
+    }
+    for (selection, valid) in [
+        (json!({"mode":"auto","tools":[]}), true),
+        (json!({"tools":[]}), false),
+        (json!({"mode":"auto"}), false),
+        (
+            json!({"mode":"auto","tools":[{"type":"custom","custom":{"name":"run_python"}}]}),
+            false,
+        ),
+        (json!({"mode":"auto","tools":[{"type":"other"}]}), false),
+    ] {
+        let input = json!({
+            "model":"test","messages":[],
+            "tool_choice":{"type":"allowed_tools","allowed_tools":selection}
+        });
+        assert_eq!(schema.is_valid(&input), valid, "{input}");
+        assert_eq!(
+            serde_json::from_value::<CreateChatCompletionInput>(input).is_ok(),
+            valid
+        );
+    }
 }
 
 #[test]
@@ -162,6 +204,7 @@ fn custom_deserializers_produce_schema_valid_canonical_messages() {
     canonical::<CreateChatCompletionRequest>(json!({
         "model":"test",
         "messages":[
+            {"role":"root","content":"policy"},
             {"role":"system","tools":[{"name":"lookup"}]},
             {"role":"assistant","reasoning":"thinking","content":null,
              "tool_calls":[{"id":"call1","function":{"name":"lookup","arguments":{"q":"hi"}}}]}
