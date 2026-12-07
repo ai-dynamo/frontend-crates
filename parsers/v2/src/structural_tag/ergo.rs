@@ -11,7 +11,7 @@ use anyhow::{Result, ensure};
 use serde_json::{Value, json};
 
 use super::policy::{
-    ResolvedToolCalling, ToolCallingMode, resolve_tool_calling, resolve_tool_schema,
+    ResolvedToolCalling, ToolCallingMode, declared_tool_schema, resolve_tool_calling,
 };
 use super::{StructuralTagContext, StructuralTagOptions, StructuralTagSchemaMode};
 use crate::unified::ergo::ErgoProtocol;
@@ -73,7 +73,9 @@ pub fn build_ergo_structural_tag_with_options(
                     .as_object()
                     .is_some_and(|map| map.is_empty());
             if strict && !empty_schema {
-                resolve_tool_schema(tool, policy.schema_mode)
+                // The native builder validates finite values before giving
+                // local references the backend's literal pointer spelling.
+                declared_tool_schema(tool, policy.schema_mode)
             } else {
                 json!({"type": "object"})
             }
