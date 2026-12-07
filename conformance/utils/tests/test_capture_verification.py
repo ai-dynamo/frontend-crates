@@ -102,9 +102,8 @@ def test_required_rust_job_runs_full_checks_on_schedule_and_manual_dispatch():
     # their scripts must run both checks without path-based admission.
     assert workflow["jobs"]["rust"]["needs"] == "prepare"
     assert "if" not in workflow["jobs"]["rust"]
-    assert steps[0]["name"] == "Report unchanged Cargo inputs"
-    for name in ("structural-tag-compat", "bazel-rust"):
-        assert "if" not in workflow["jobs"][name]
+    assert steps[0]["name"] == "Report Rust checks already passed for unchanged inputs"
+    assert "if" not in workflow["jobs"]["bazel-rust"]
     assert not (root / ".github/workflows/capture-approval.yml").exists()
 
 

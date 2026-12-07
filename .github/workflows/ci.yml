@@ -48,23 +48,18 @@ jobs:
         run: |
           matrix=$(python3 conformance/utils/src/ci_plan.py --matrix)
           printf 'matrix=%s\n' "$matrix" >> "$GITHUB_OUTPUT"
-      - name: Check preceding CI job results
-        id: previous-results
+      - name: Check preceding Rust result
+        id: previous-rust
         if: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/heads/pull-request/') }}
         env:
           GH_TOKEN: ${{ github.token }}
           CI_PUSH_BEFORE: ${{ github.event.before || '' }}
-        run: tools/bazel/ci.sh previous-results
-      - name: Select Cargo mode
-        id: rust-mode
-        run: printf 'mode=%s\n' "$(tools/scope.sh)" >> "$GITHUB_OUTPUT"
+        run: tools/bazel/ci.sh previous-rust
       - name: Select CI scopes
         id: scope
         env:
           CI_PUSH_BEFORE: ${{ github.event.before || '' }}
-          CI_PREVIOUS_RUST_SUCCESS: ${{ steps.previous-results.outputs.rust }}
-          CI_PREVIOUS_CONFORMANCE_SUCCESS: ${{ steps.previous-results.outputs.conformance }}
-          CI_PREVIOUS_COMPAT_SUCCESS: ${{ steps.previous-results.outputs.structural_tag_compat }}
+          CI_PREVIOUS_RUST_SUCCESS: ${{ steps.previous-rust.outputs.success }}
         run: tools/bazel/ci.sh scope
 
   structural-tag-compat:
@@ -152,9 +147,9 @@ jobs:
       group: Fastchecker
     timeout-minutes: 60
     steps:
-      - name: Report unchanged Cargo inputs
+      - name: Report Rust checks already passed for unchanged inputs
         if: ${{ needs.prepare.outputs.rust == 'false' }}
-        run: echo "Bazel found no changed Cargo job inputs that require this run."
+        run: echo "The preceding commit passed Rust checks, and this push changes no Rust check inputs."
 
       - name: Checkout
         if: ${{ needs.prepare.outputs.rust != 'false' }}

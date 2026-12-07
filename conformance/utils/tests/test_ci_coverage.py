@@ -5,6 +5,7 @@ from dataclasses import replace
 import os
 import platform
 import re
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -492,7 +493,7 @@ def test_workflow_publishes_before_qualification_and_requires_every_lane():
     assert jobs["conformance-fixtures"]["needs"] == "prepare"
     assert jobs["rust"]["needs"] == "prepare"
     assert "if" not in jobs["rust"]
-    assert jobs["rust"]["steps"][0]["name"] == "Report unchanged Cargo inputs"
+    assert jobs["rust"]["steps"][0]["name"] == "Report Rust checks already passed for unchanged inputs"
     assert jobs["rust"]["steps"][0]["if"] == "${{ needs.prepare.outputs.rust == 'false' }}"
     matrix = jobs["conformance-check"]
     assert set(matrix["needs"]) == {"prepare", "pages-build"}
@@ -510,13 +511,11 @@ def test_workflow_publishes_before_qualification_and_requires_every_lane():
     scope = next(step for step in prepare["steps"] if step.get("id") == "scope")
     assert scope["run"] == "tools/bazel/ci.sh scope"
     assert scope["env"]["CI_PUSH_BEFORE"] == "${{ github.event.before || '' }}"
-    assert scope["env"]["CI_PREVIOUS_RUST_SUCCESS"] == "${{ steps.previous-results.outputs.rust }}"
-    assert scope["env"]["CI_PREVIOUS_CONFORMANCE_SUCCESS"] == "${{ steps.previous-results.outputs.conformance }}"
-    assert scope["env"]["CI_PREVIOUS_COMPAT_SUCCESS"] == "${{ steps.previous-results.outputs.structural_tag_compat }}"
-    previous_results = next(step for step in prepare["steps"] if step.get("id") == "previous-results")
-    assert previous_results["run"] == "tools/bazel/ci.sh previous-results"
-    assert previous_results["if"] == "${{ github.event_name == 'push' && startsWith(github.ref, 'refs/heads/pull-request/') }}"
-    assert previous_results["env"]["GH_TOKEN"] == "${{ github.token }}"
+    assert scope["env"]["CI_PREVIOUS_RUST_SUCCESS"] == "${{ steps.previous-rust.outputs.success }}"
+    previous_rust = next(step for step in prepare["steps"] if step.get("id") == "previous-rust")
+    assert previous_rust["run"] == "tools/bazel/ci.sh previous-rust"
+    assert previous_rust["if"] == "${{ github.event_name == 'push' && startsWith(github.ref, 'refs/heads/pull-request/') }}"
+    assert previous_rust["env"]["GH_TOKEN"] == "${{ github.token }}"
     assert prepare["permissions"] == {"actions": "read", "contents": "read"}
     assert prepare["outputs"]["rust"] == "${{ steps.scope.outputs.rust }}"
     assert prepare["outputs"]["structural_tag_compat"] == "${{ steps.scope.outputs.structural_tag_compat }}"
@@ -537,55 +536,117 @@ def test_workflow_publishes_before_qualification_and_requires_every_lane():
     assert conversion < phase("catalog") < phase("publish") < phase("verify")
 
 
-@pytest.mark.parametrize(("paths", "ref_name", "conformance"), [
-    (["multimodal/src/lib.rs"], "pull-request/123", "false"),
-    (["multimodal/src/lib.rs", "protocols/src/lib.rs"], "pull-request/123", "true"),
-    (["multimodal/src/lib.rs"], "main", "true"),
-    (["multimodal/Cargo.toml"], "pull-request/123", "true"),
+@pytest.mark.parametrize(("paths", "ref_name", "conformance", "rust", "before_valid", "previous_rust_success", "diff_error"), [
+    (["multimodal/src/lib.rs"], "pull-request/123", "false", "true", True, True, False),
+    (["multimodal/src/lib.rs", "protocols/src/lib.rs"], "pull-request/123", "true", "true", True, True, False),
+    (["docs/ci.md"], "pull-request/123", "true", "false", True, True, False),
+    (["parsers/v2/CUSTOM_PARSERS.md"], "pull-request/123", "true", "true", True, True, False),
+    (["parsers/v2/src/lib.rs"], "pull-request/123", "true", "true", True, True, False),
+    (["unknown.data"], "pull-request/123", "true", "true", True, True, False),
+    ([], "pull-request/123", "true", "false", True, True, False),
+    (["docs/ci.md"], "pull-request/123", "true", "true", True, False, False),
+    ([], "pull-request/123", "true", "true", True, False, False),
+    (["docs/ci.md"], "pull-request/123", "true", "true", False, True, False),
+    (["docs/ci.md"], "feature", "true", "true", True, True, True),
+    (["multimodal/src/lib.rs"], "main", "true", "true", True, False, False),
 ])
-def test_bazel_scope_preserves_multimodal_pruning_and_outputs_rust(tmp_path, paths, ref_name, conformance):
+def test_bazel_scope_preserves_multimodal_pruning_and_selects_rust_for_push_delta(
+        tmp_path, paths, ref_name, conformance, rust, before_valid,
+        previous_rust_success, diff_error):
     root = Path(__file__).resolve().parents[3]
     repo = tmp_path / "repo"
     repo.mkdir()
     subprocess.run(["git", "init", "--initial-branch=main"], cwd=repo, check=True, capture_output=True)
     subprocess.run(["git", "config", "user.email", "ci@example.com"], cwd=repo, check=True)
     subprocess.run(["git", "config", "user.name", "CI"], cwd=repo, check=True)
+    (repo / "baseline.txt").write_text("baseline\n")
     for path in paths:
         target = repo / path
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text("changed\n")
     subprocess.run(["git", "add", "."], cwd=repo, check=True)
     subprocess.run(["git", "commit", "-m", "base"], cwd=repo, check=True, capture_output=True)
+    before = subprocess.run(["git", "rev-parse", "HEAD"], cwd=repo, check=True,
+                            capture_output=True, text=True).stdout.strip()
     subprocess.run(["git", "update-ref", "refs/remotes/origin/main", "HEAD"], cwd=repo, check=True)
     subprocess.run(["git", "checkout", "-b", "change"], cwd=repo, check=True, capture_output=True)
     for path in paths:
         target = repo / path
         target.write_text("changed again\n")
     subprocess.run(["git", "add", "."], cwd=repo, check=True)
-    subprocess.run(["git", "commit", "-m", "change"], cwd=repo, check=True, capture_output=True)
-    (repo / "tools/bazel").mkdir(parents=True)
-    (repo / "tools/bazel/ci.sh").write_bytes((root / "tools/bazel/ci.sh").read_bytes())
-    scope = repo / "tools/scope.sh"
-    scope.write_bytes((root / "tools/scope.sh").read_bytes())
-    scope.chmod(0o755)
-    (repo / "Cargo.lock").write_text('name = "dynamo-multimodal"\n')
+    if paths:
+        subprocess.run(["git", "commit", "-m", "change"], cwd=repo, check=True, capture_output=True)
+    else:
+        subprocess.run(["git", "commit", "--allow-empty", "-m", "empty push"], cwd=repo,
+                       check=True, capture_output=True)
     output = tmp_path / "github-output"
-    result = subprocess.run(["bash", "tools/bazel/ci.sh", "scope"], cwd=repo,
-                            env={**os.environ, "GITHUB_EVENT_NAME": "push", "GITHUB_REF": f"refs/heads/{ref_name}",
-                                 "GITHUB_OUTPUT": str(output)},
+    event_before = before if before_valid else "missing-before-object"
+    event_name = "push"
+    ref = "refs/heads/main" if ref_name == "main" else "refs/heads/pull-request/123"
+    environment = {**os.environ, "GITHUB_EVENT_NAME": event_name,
+                   "CI_PUSH_BEFORE": event_before,
+                   "CI_PREVIOUS_RUST_SUCCESS": str(previous_rust_success).lower(),
+                   "GITHUB_REF": ref, "GITHUB_REF_NAME": ref_name,
+                   "GITHUB_OUTPUT": str(output)}
+    if diff_error:
+        real_git = shutil.which("git")
+        assert real_git
+        commands = tmp_path / "commands"
+        commands.mkdir()
+        git = commands / "git"
+        git.write_text(f'#!/bin/sh\nif [ "$1" = diff ]; then exit 2; fi\nexec {real_git} "$@"\n')
+        git.chmod(0o755)
+        environment["PATH"] = str(commands) + os.pathsep + environment["PATH"]
+    result = subprocess.run(["bash", str(root / "tools/bazel/ci.sh"), "scope"], cwd=repo,
+                            env=environment,
                             capture_output=True, text=True)
     assert result.returncode == 0, result.stdout + result.stderr
-    assert output.read_text().splitlines() == [f"conformance={conformance}", "rust=true", f"structural_tag_compat={conformance}"]
+    assert output.read_text().splitlines() == [f"conformance={conformance}", f"rust={rust}"]
 
 
-def test_bazel_previous_results_conservatively_reports_no_prior_pass(tmp_path):
+@pytest.mark.parametrize(("run_id", "job_result", "api_error", "expected"), [
+    ("", "false", False, "false"),
+    ("present", "false", False, "false"),
+    ("present", "true", False, "true"),
+    ("present", "true", "runs", "false"),
+    ("present", "true", "jobs", "false"),
+])
+def test_bazel_previous_rust_requires_a_successful_completed_job(tmp_path, run_id, job_result, api_error, expected):
     root = Path(__file__).resolve().parents[3]
+    commands = tmp_path / "commands"
+    commands.mkdir()
+    gh = commands / "gh"
+    gh.write_text(
+        "#!/usr/bin/env bash\n"
+        "if [[ $* == *'/actions/workflows/ci.yml/runs?'* ]]; then\n"
+        "  [[ ${FAKE_GH_API_ERROR:-} == runs ]] && exit 1\n"
+        "  if [[ ${FAKE_GH_RUN_ID:-} == present ]]; then\n"
+        "    printf '{\"workflow_runs\":[{\"head_sha\":\"%s\",\"head_branch\":\"pull-request/678\",\"event\":\"push\",\"run_number\":1,\"run_attempt\":1,\"status\":\"completed\",\"conclusion\":\"success\",\"id\":123}]}\\n' \"$CI_PUSH_BEFORE\"\n"
+        "  else\n"
+        "    printf '{\"workflow_runs\":[]}\\n'\n"
+        "  fi\n"
+        "elif [[ $* == *'/actions/runs/123/attempts/1/jobs?'* ]]; then\n"
+        "  [[ ${FAKE_GH_API_ERROR:-} == jobs ]] && exit 1\n"
+        "  if [[ ${FAKE_GH_JOB_RESULT:-false} == true ]]; then\n"
+        "    printf '{\"jobs\":[{\"name\":\"rust\",\"conclusion\":\"success\",\"steps\":[{\"name\":\"Rust checks\",\"conclusion\":\"success\"},{\"name\":\"Run parser arbitrary-precision feature mode\",\"conclusion\":\"success\"}]}]}\\n'\n"
+        "  else\n"
+        "    printf '{\"jobs\":[{\"name\":\"rust\",\"conclusion\":\"failure\",\"steps\":[]}]}\\n'\n"
+        "  fi\n"
+        "else\n"
+        "  exit 2\n"
+        "fi\n"
+    )
+    gh.chmod(0o755)
     output = tmp_path / "github-output"
-    subprocess.run(["bash", "tools/bazel/ci.sh", "previous-results"], cwd=root,
-                   env={**os.environ, "GITHUB_OUTPUT": str(output)}, check=True)
-    assert output.read_text().splitlines() == [
-        "rust=false", "conformance=false", "structural_tag_compat=false",
-    ]
+    environment = {**os.environ, "PATH": str(commands) + os.pathsep + os.environ["PATH"],
+                   "GITHUB_OUTPUT": str(output), "GITHUB_REPOSITORY": "ai-dynamo/frontend-crates",
+                   "GITHUB_REF_NAME": "pull-request/678", "CI_PUSH_BEFORE": "a" * 40,
+                   "FAKE_GH_RUN_ID": run_id, "FAKE_GH_JOB_RESULT": job_result,
+                   "FAKE_GH_API_ERROR": api_error or ""}
+    result = subprocess.run(["bash", str(root / "tools/bazel/ci.sh"), "previous-rust"],
+                            cwd=tmp_path, env=environment, capture_output=True, text=True)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert output.read_text().splitlines() == [f"success={expected}"]
 
 
 @pytest.mark.parametrize(("ref", "pr_number", "expected_save"), [
@@ -688,189 +749,6 @@ def test_bazel_pr_cache_cleanup_rejects_invalid_scope_and_mode():
         assert result.returncode == 2
 
 
-def test_bazel_main_cache_cleanup_keeps_three_current_version_main_entries(tmp_path):
-    root = Path(__file__).resolve().parents[3]
-    commands = tmp_path / "commands"
-    commands.mkdir()
-    gh = commands / "gh"
-    gh.write_text(
-        "#!/usr/bin/env bash\n"
-        "printf '%s\\0' \"$@\" >> \"$GH_ARGS\"\n"
-        "if [[ \"$*\" == *'--paginate'* ]]; then\n"
-        "  query=''\n"
-        "  while (($#)); do if [[ $1 == --jq ]]; then query=$2; shift 2; else shift; fi; done\n"
-        "  printf '%s' \"$CACHE_RESPONSE\" | jq -r \"$query\"\n"
-        "else\n"
-        "  printf '%s\\n' \"${!#}\" >> \"$DELETED_CACHE_IDS\"\n"
-        "fi\n"
-    )
-    gh.chmod(0o755)
-    bazel_entries = [
-        {"id": 105, "key": "bazel-v3-Linux-9.3.2-lock-main-105", "created_at": "2026-12-08T10:00:00Z"},
-        {"id": 104, "key": "bazel-v3-Linux-9.3.2-lock-main-104", "created_at": "2026-12-08T09:00:00Z"},
-        {"id": 103, "key": "bazel-v3-Linux-9.3.2-lock-main-103", "created_at": "2026-12-08T08:00:00Z"},
-        {"id": 102, "key": "bazel-v3-Linux-9.3.2-lock-main-102", "created_at": "2026-12-08T07:00:00Z"},
-        {"id": 101, "key": "bazel-v3-Linux-9.3.2-lock-main-101", "created_at": "2026-12-08T06:00:00Z"},
-        {"id": 100, "key": "bazel-v2-Linux-9.3.2-lock-main-old", "created_at": "2026-12-08T05:00:00Z"},
-        {"id": 99, "key": "cargo-v3-Linux-main-old", "created_at": "2026-12-08T04:00:00Z"},
-        {"id": 98, "key": "bazel-v3-Linux-9.3.2-lock-pr-678-old", "created_at": "2026-12-08T03:00:00Z"},
-    ]
-    args_path = tmp_path / "gh-args"
-    deleted = tmp_path / "deleted-cache-ids"
-    environment = {
-        **os.environ,
-        "PATH": f"{commands}{os.pathsep}{os.defpath}",
-        "GH_ARGS": str(args_path),
-        "DELETED_CACHE_IDS": str(deleted),
-        "GITHUB_REPOSITORY": "ai-dynamo/frontend-crates",
-        "CACHE_RESPONSE": json.dumps({"actions_caches": bazel_entries}),
-    }
-    result = subprocess.run(["bash", str(root / "tools/bazel/ci.sh"), "prune-main-cache"], cwd=root,
-                            env=environment, capture_output=True, text=True)
-    assert result.returncode == 0, result.stdout + result.stderr
-    args = args_path.read_bytes().decode().split("\0")
-    assert "repos/ai-dynamo/frontend-crates/actions/caches?ref=refs/heads/main&per_page=100" in args
-    query = args[args.index("--jq") + 1]
-    assert 'startswith("bazel-v3-")' in query
-    assert 'contains("-main-")' in query
-    assert [line.rsplit("/", 1)[-1] for line in deleted.read_text().splitlines()] == ["102", "101"]
-
-
-def test_bazel_cache_workflow_restores_main_before_pr_and_keeps_cache_failures_nonfatal():
-    root = Path(__file__).resolve().parents[3]
-    workflow = yaml.safe_load((root / ".github/workflows/ci.yml").read_text())
-    job = workflow["jobs"]["bazel-rust"]
-    assert job.get("permissions", workflow["permissions"]) == {"contents": "read"}
-    assert job["concurrency"] == {"group": "bazel-cache-${{ github.ref }}", "cancel-in-progress": False}
-    steps = job["steps"]
-    main_restore = next(index for index, step in enumerate(steps) if step.get("id") == "main-cache")
-    pr_restore = next(index for index, step in enumerate(steps) if step.get("id") == "pr-cache")
-    build_test = next(index for index, step in enumerate(steps) if step.get("name") == "Build and test with Bazel")
-    save = next(step for step in steps if step.get("id") == "save-cache")
-    assert main_restore < pr_restore < build_test
-    assert steps[main_restore]["continue-on-error"] is True
-    assert steps[pr_restore]["continue-on-error"] is True
-    assert save["continue-on-error"] is True
-    assert steps.index(save) > build_test
-    assert not any("prune-pr-cache" in step.get("run", "") for step in steps)
-    assert not any(job.get("permissions", {}).get("actions") == "write" for job in workflow["jobs"].values())
-
-    cleanup_workflow = yaml.load((root / ".github/workflows/cleanup-bazel-pr-cache.yml").read_text(), Loader=yaml.BaseLoader)
-    assert cleanup_workflow["on"]["pull_request"] == {"types": ["closed"]}
-    assert cleanup_workflow["on"]["workflow_run"] == {"workflows": ["ci"], "types": ["completed"]}
-    assert cleanup_workflow["permissions"] == {"contents": "read"}
-    cleanup_job = cleanup_workflow["jobs"]["cleanup"]
-    assert cleanup_job["permissions"] == {"actions": "write", "contents": "read"}
-    checkout, prune = cleanup_job["steps"]
-    assert checkout["with"] == {"ref": "${{ github.workflow_sha }}", "persist-credentials": "false"}
-    assert "pull-request/" in cleanup_job["if"] and "main" in cleanup_job["if"]
-    assert prune["env"]["GH_TOKEN"] == "${{ github.token }}"
-    assert 'mode=all' in prune["run"] and 'mode=latest' in prune["run"]
-    assert 'HEAD_BRANCH" == main' in prune["run"]
-    assert "prune-main-cache" in prune["run"]
-    assert prune["run"].strip().endswith('tools/bazel/ci.sh prune-pr-cache "$PR_NUMBER" "$mode"')
-
-
-@pytest.mark.parametrize(("ref", "pr_number", "expected_save"), [
-    ("refs/heads/main", "", "true"),
-    ("refs/heads/pull-request/678", "678", "true"),
-    ("refs/heads/feature", "", "false"),
-])
-def test_bazel_cache_plan_separates_main_and_pr_namespaces(tmp_path, ref, pr_number, expected_save):
-    root = Path(__file__).resolve().parents[3]
-    commands = tmp_path / "commands"
-    commands.mkdir()
-    curl = commands / "curl"
-    curl.write_text(
-        "#!/usr/bin/env bash\n"
-        "while (($#)); do\n"
-        "  if [[ $1 == -o ]]; then output=$2; shift 2; else shift; fi\n"
-        "done\n"
-        "printf '#!/usr/bin/env bash\\nexit 0\\n' > \"$output\"\n"
-    )
-    curl.chmod(0o755)
-    sha256sum = commands / "sha256sum"
-    sha256sum.write_text(
-        "#!/usr/bin/env bash\n"
-        "if [[ $1 == -c ]]; then read -r expected file; printf '%s: OK\\n' \"$file\"; else /usr/bin/sha256sum \"$@\"; fi\n"
-    )
-    sha256sum.chmod(0o755)
-    runner_temp = tmp_path / "runner"
-    runner_temp.mkdir()
-    output = tmp_path / "github-output"
-    environment = {
-        **os.environ,
-        "PATH": f"{commands}{os.pathsep}{os.defpath}",
-        "RUNNER_TEMP": str(runner_temp),
-        "RUNNER_OS": "Linux",
-        "GITHUB_EVENT_NAME": "push",
-        "GITHUB_REF": ref,
-        "GITHUB_SHA": "a" * 40,
-        "GITHUB_PATH": str(tmp_path / "github-path"),
-        "GITHUB_ENV": str(tmp_path / "github-env"),
-        "GITHUB_OUTPUT": str(output),
-    }
-    result = subprocess.run(["bash", str(root / "ci/bazel/ci.sh"), "plan"], cwd=root,
-                            env=environment, capture_output=True, text=True)
-    assert result.returncode == 0, result.stdout + result.stderr
-    values = dict(line.split("=", 1) for line in output.read_text().splitlines() if "=" in line)
-    assert values["save"] == expected_save
-    assert values["main-key"].endswith(f"-main-{'a' * 40}")
-    main_prefix = values["main-key"][: -len("a" * 40)]
-    assert f"main-restore-prefix<<PREFIXES\n{main_prefix}\nPREFIXES" in output.read_text()
-    assert values["pr-number"] == pr_number
-    if pr_number:
-        assert values["pr-key"].endswith(f"-pr-{pr_number}-{'a' * 40}")
-        assert values["pr-restore-prefix"].endswith(f"-pr-{pr_number}-")
-    else:
-        assert values["pr-key"] == ""
-        assert values["pr-restore-prefix"] == ""
-
-
-@pytest.mark.parametrize(("mode", "entries", "deleted"), [
-    ("latest", "2026-12-06T10:00:00Z\t101\n2026-12-06T09:00:00Z\t100\n", ["100"]),
-    ("all", "2026-12-06T10:00:00Z\t101\n2026-12-06T09:00:00Z\t100\n", ["101", "100"]),
-    ("latest", "", []),
-])
-def test_bazel_pr_cache_cleanup_is_scoped_and_keeps_latest_entry(tmp_path, mode, entries, deleted):
-    root = Path(__file__).resolve().parents[3]
-    commands = tmp_path / "commands"
-    commands.mkdir()
-    gh = commands / "gh"
-    gh.write_text(
-        "#!/usr/bin/env bash\n"
-        "printf '%s\\0' \"$@\" >> \"$GH_ARGS\"\n"
-        "if [[ \"$*\" == *'--paginate'* ]]; then printf '%s' \"$CACHE_ENTRIES\"; fi\n"
-    )
-    gh.chmod(0o755)
-    args_path = tmp_path / "gh-args"
-    environment = {
-        **os.environ,
-        "PATH": f"{commands}{os.pathsep}{os.defpath}",
-        "GH_ARGS": str(args_path),
-        "GITHUB_REPOSITORY": "ai-dynamo/frontend-crates",
-        "CACHE_ENTRIES": entries,
-    }
-    result = subprocess.run(["bash", str(root / "ci/bazel/ci.sh"), "prune-pr-cache", "678", mode], cwd=root,
-                            env=environment, capture_output=True, text=True)
-    assert result.returncode == 0, result.stdout + result.stderr
-    args = args_path.read_bytes().decode().split("\0")
-    assert "repos/ai-dynamo/frontend-crates/actions/caches?ref=refs/heads/pull-request/678&per_page=100" in args
-    query = args[args.index("--jq") + 1]
-    assert 'contains("-pr-678-")' in query
-    assert "[.created_at, .id] | @tsv" in query
-    assert [argument.rsplit("/", 1)[-1] for argument in args if argument.startswith("repos/ai-dynamo/frontend-crates/actions/caches/")] == deleted
-
-
-def test_bazel_pr_cache_cleanup_rejects_invalid_scope_and_mode():
-    root = Path(__file__).resolve().parents[3]
-    for pr_number, mode in (("678;rm", "latest"), ("678", "all-but-one")):
-        result = subprocess.run(["bash", str(root / "ci/bazel/ci.sh"), "prune-pr-cache", pr_number, mode],
-                                cwd=root, env={**os.environ, "GITHUB_REPOSITORY": "ai-dynamo/frontend-crates"},
-                                capture_output=True, text=True)
-        assert result.returncode == 2
-
-
 def test_bazel_cache_workflow_restores_main_before_pr_and_keeps_cache_failures_nonfatal():
     root = Path(__file__).resolve().parents[3]
     workflow = yaml.safe_load((root / ".github/workflows/ci.yml").read_text())
@@ -901,7 +779,7 @@ def test_bazel_cache_workflow_restores_main_before_pr_and_keeps_cache_failures_n
     assert "pull-request/" in cleanup_job["if"]
     assert prune["env"]["GH_TOKEN"] == "${{ github.token }}"
     assert 'mode=all' in prune["run"] and 'mode=latest' in prune["run"]
-    assert prune["run"].strip().endswith('ci/bazel/ci.sh prune-pr-cache "$PR_NUMBER" "$mode"')
+    assert prune["run"].strip().endswith('tools/bazel/ci.sh prune-pr-cache "$PR_NUMBER" "$mode"')
 
 
 def test_bazel_explicit_tests_match_cargo_test_targets():
@@ -984,7 +862,7 @@ def test_bazel_pr_run_prunes_old_action_cache_entries_and_keeps_hits(tmp_path):
         "GITHUB_REF": "refs/heads/pull-request/678",
         "GITHUB_STEP_SUMMARY": str(tmp_path / "summary"),
     }
-    result = subprocess.run(["bash", str(root / "ci/bazel/ci.sh"), "test"], cwd=root,
+    result = subprocess.run(["bash", str(root / "tools/bazel/ci.sh"), "test"], cwd=root,
                             env=environment, capture_output=True, text=True)
     assert result.returncode == 0, result.stdout + result.stderr
     assert not old_ac.exists()
