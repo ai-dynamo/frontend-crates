@@ -131,6 +131,16 @@ impl ProcessorSpec {
                     ..ids(spec.image_token_id)
                 },
             ),
+            ProcessorSpec::MuseSparkOmni(spec) => (
+                Rope1D,
+                Family,
+                MediaTokenIds {
+                    video: spec.video.as_ref().map(|video| video.video_token_id),
+                    image_start: Some(spec.image.image_start_token_id),
+                    image_end: Some(spec.image.image_end_token_id),
+                    ..ids(spec.image.image_token_id)
+                },
+            ),
             ProcessorSpec::Inkling(spec) => (Rope1D, Family, ids(spec.image_token_id)),
             ProcessorSpec::Llava(spec) => (Rope1D, ImageProcessor, ids(spec.image_token_id)),
             ProcessorSpec::Phi3V(spec) => (Rope1D, Family, ids(spec.image_token_id)),
@@ -180,6 +190,7 @@ fn resampler(spec: &mut ProcessorSpec) -> Option<&mut Resampler> {
         | ProcessorSpec::NemotronVl(_)
         | ProcessorSpec::DeepseekV41(_)
         | ProcessorSpec::MuseSpark(_)
+        | ProcessorSpec::MuseSparkOmni(_)
         | ProcessorSpec::Inkling(_)
         | ProcessorSpec::Phi3V(_) => None,
         #[cfg(feature = "audio")]

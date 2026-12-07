@@ -469,7 +469,7 @@ Each item reproduces a specific Python behavior, most of them **bit-exactly**:
 | `models::kimi_k25::KimiK25Processor::process_item` | the Kimi-K2.5 checkpoint's `KimiK25VisionProcessor.preprocess` → `pixel_values`, `grid_thws` | **bitwise** against Pillow 12.3 from the decoded pixels on (resize, pad, normalize, patchify) |
 | `models::pixtral::PixtralProcessor::process_item` | HF `PixtralProcessor` with `PixtralImageProcessor` / `PixtralImageProcessorPil` (transformers v5.19.0), on the CPU → `pixel_values`, `image_sizes` | **bitwise**, one item per image at its own size |
 | `models::pixtral::PixtralProcessor::grid` / `layout` | HF `get_resize_output_image_size` and `replace_image_token`; SGLang's one offset run per grid row | exact sizes, ids, and per-row feature ranges |
-| `models::muse_spark::MuseSparkProcessor` | SGLang `MuseSpark1xOmniMultimodalProcessor.process_mm_data_async` on the CPU (`find_resize_target`, Pillow Lanczos, the normalize table) → `[3, H, W]` f32 features, expanded ids, offsets | **bitwise** against Pillow 12.3, including CPython's tie order (`tests/fixtures/muse_spark`) |
+| `models::muse_spark::MuseSparkProcessor` | SGLang `MuseSpark1xOmniMultimodalProcessor.process_mm_data_async` on the CPU (`find_resize_target`, `_video_frames`, Pillow Lanczos, the normalize table) and `preprocess_audio` → `[3, H, W]` image, `[T, 3, H, W]` video and `[n]` audio f32 features, expanded ids, offsets | **bitwise** against Pillow 12.3, including CPython's tie order, and the video frame pick of PyTorch's AVX2 and AVX-512 CPU kernels (`tests/fixtures/muse_spark`) |
 | `models::inkling::InklingProcessor::process_item` | SGLang `InklingImageProcessor` (PIL decode, PIL Lanczos rescale, numba patchify) and its default sglang-mm kernel → `vision_patches_bthwc` | **bitwise** bfloat16, one item per image (§11) |
 | `models::llava::LlavaProcessor::process_item` / `layout` | HF `LlavaProcessor` with `CLIPImageProcessor` / `CLIPImageProcessorPil` (transformers v5.19.0), on the CPU → `pixel_values`, expanded ids | **bitwise**, one `[1, 3, H, W]` crop per image (§12) |
 | `models::llama4::Llama4Processor::process_item` / `layout` | HF `Llama4Processor` with `Llama4ImageProcessor` (transformers v5.19.0, torch 2.14.1) → bfloat16 `pixel_values`, expanded ids | **bitwise**, one `[tiles, 3, 336, 336]` item per image (§12) |
@@ -1068,10 +1068,12 @@ and the refusals against `tests/fixtures/pixtral/geometry.json`, which
 `tests/fixtures/mm_parity/generate.py --family pixtral` writes beside the
 table from the HF processor.
 
-## 10. Muse Spark Omni images
+## 10. Muse Spark Omni images, video and audio
 
-`models::muse_spark::MuseSparkProcessor` (`ProcessorSpec::MuseSpark`, JSON
-`"family": "muse_spark"`) mirrors SGLang's `MuseSpark1xOmniMultimodalProcessor`
+`models::muse_spark::MuseSparkProcessor` (`ProcessorSpec::MuseSpark` for images,
+`ProcessorSpec::MuseSparkOmni` with video or audio; JSON `"family": "muse_spark"`,
+with `video` and `audio` keys beside the image fields) mirrors SGLang's
+`MuseSpark1xOmniMultimodalProcessor`
 on the CPU. Transformers has no `MuseSparkProcessor`. Its
 `MuseGlimmerImageProcessor`, which the checkpoint names, sizes without the
 token minimum and with another fallback, so SGLang is the reference.
@@ -1093,22 +1095,66 @@ token minimum and with another fallback, so SGLang is the reference.
   replaces it with `<|image_start|>`, one `<|patch|>` per cell, and
   `<|image_end|>`; the `<|patch|>` run takes the embeddings. Positions are
   1-D. `num_media_tokens` is the span, `rows * cols + 2`.
+- **Video.** `MuseSparkVideoSpec::frame_indices` picks the frames to decode
+  as `_video_frames` does for a decoder: `fps` frames per second of the
+  source, at most `num_frames`, rounded down to a multiple of
+  `max(2, patch_temporal)` and never below it, spread by
+  `torch.linspace(...).long()` in f32; a shorter video repeats its last frame.
+  The pick matches PyTorch's AVX2 and AVX-512 CPU kernels; with
+  `ATEN_CPU_CAPABILITY=default`, PyTorch can pick a neighboring frame. Every frame takes the first frame's
+  grid, bounded by
+  `max_video_frame_tokens`, and the frames stack to `[T, 3, H, W]` f32. The
+  prompt's `<|video|>` becomes `<|vid_start|>`, then per clip of
+  `patch_temporal` frames a `<|vid_frame_separator|>` after the first, the
+  timestamp text of the clip's first frame and one `<|video|>` per cell, then
+  `<|vid_end|>`. The host encodes the timestamp text through
+  `layout_with_text`.
+- **Audio.** `process_item` takes PCM at 24 kHz, SGLang's `AUDIO_SAMPLE_RATE`,
+  and averages up to 4 channels to one mono `[n]` f32 waveform as torch's
+  `mean(dim=0)` does (a sum in channel order, then a division). Torch sums
+  more channels in another order, so more are `InvalidInput`. The item
+  takes `ceil(n / samples_per_token)` tokens. The prompt's `<|audio|>` becomes
+  `<|soft_audio_start|>`, one `<|audio|>` per token and `<|soft_audio_end|>`.
+- **Expanded spans.** A prompt that already holds an `<|image_start|>`,
+  `<|vid_start|>` or `<|soft_audio_start|>` span keeps it as sent when its
+  feature-token runs equal the item's, one run per image, clip or audio, as
+  SGLang's `_find_runs` checks. Any other span is `InvalidInput`.
 
-`spec_from_model_dir` reads what SGLang reads: the ids from `tokenizer.json`
-and the cell from `config.json` `vision_config`. The bounds and
-normalization are SGLang's (1 to 4096 tokens, mean and std 0.5). SGLang reads
-no image processor file for Muse, so neither does the resolver.
+`spec_from_model_dir` reads what SGLang reads: the ids from `tokenizer.json`,
+the cell and `patch_temporal` from `config.json` `vision_config`, and
+`fps`, `num_frames`, `max_video_frame_tokens` and `frame_timestamp_format`
+from the `video_processor` entry of `processor_config.json`, with
+`PreprocessConfig`'s defaults (2, 96, 144 and `Time: {s:.1f}s`) for a
+missing key. The image bounds and normalization are SGLang's (1 to 4096
+tokens, mean and std 0.5). SGLang reads no image processor file for Muse,
+so neither does the resolver. The spec takes no video when the tokenizer
+lacks a video id, or when `processor_config.json`, its `video_processor`
+entry or a video value is malformed. Images resolve in each case.
+`samples_per_token` is the
+product of `config.json` `audio_config.patch_sizes` (1920 when omitted), and
+the spec takes no audio when the tokenizer lacks one of the three audio ids.
+Video or audio is also off when one of its ids is past i32 or repeats the id
+of another modality. A checkpoint with neither resolves to
+`ProcessorSpec::MuseSpark`, and one with either to `ProcessorSpec::MuseSparkOmni`.
 `spec_from_hf_configs` refuses `muse_spark`: the two files lack the
 `<|image_start|>` and `<|image_end|>` ids.
 
-Video and audio are `Unsupported`, though SGLang serves both.
+The host resamples audio to 24 kHz before `process_item`, which refuses
+other rates, and `num_media_tokens` takes the 24 kHz sample count. SGLang's
+loaders decode to 24 kHz mono with FFmpeg (torchcodec, or PyAV for a
+container), so its `preprocess_audio` gets one channel. `audio::waveform`
+resamples with rubato, and FFmpeg's downmix weights each channel by its
+layout, so a host that resamples or downmixes another way gives other samples.
 
-Not implemented, each an `InvalidInput` where SGLang serves the request:
+`process_item` takes a video's frames as sent, in whole clips: the host
+decodes the frames `frame_indices` picks. SGLang samples a frame list that a
+host decoded itself a second time; this crate does not.
 
-- A prompt that already holds an expanded `<|image_start|>` span. SGLang
-  keeps the span.
-- SGLang's text placeholder `<image>` in a raw prompt. SGLang expands it;
-  the chat template never writes it (it escapes `<image>` in user text).
+Not implemented: SGLang's text placeholders `<image>`, `<video>` and `<audio>`
+in a raw prompt are `InvalidInput`. SGLang expands them; the chat template
+writes `<|patch|>`, `<|video|>` and `<|audio|>` instead, and escapes `<image>`
+in user text. A media token with no item is `InvalidInput` too, where SGLang
+leaves its text placeholder in the prompt.
 
 SGLang's optional GPU resize gives other pixel values. Pillow 12.1 and 13
 order the two Lanczos passes differently from Pillow 12.2 and 12.3, which
@@ -1128,6 +1174,26 @@ orders the two Lanczos passes differently):
 ```sh
 CUDA_VISIBLE_DEVICES="" python multimodal/tests/fixtures/muse_spark/generate.py [--check] \
     <amd/Muse-Spark-Open-816B-A42B-Quark-MXFP4 dir>
+```
+
+It also replays `video.json`, which `generate_video.py` records from SGLang's
+`_video_frames` (10 decoder inputs) and `preprocess_video` (3 drawn videos:
+features, clip timestamps and their text) with the checkpoint's
+`video_processor` values:
+
+```sh
+PYTHONPATH=<sglang>/python python multimodal/tests/fixtures/muse_spark/generate_video.py \
+    > multimodal/tests/fixtures/muse_spark/video.json
+```
+
+It also replays `audio.json`, which `generate_audio.py` records from SGLang's
+`preprocess_audio` (8 drawn waveforms, 1 to 4 channels) and its audio
+placeholder expansion and feature runs (6 prompts) with the checkpoint's
+tokenizer and `audio_config`:
+
+```sh
+PYTHONPATH=<sglang>/python python multimodal/tests/fixtures/muse_spark/generate_audio.py \
+    <checkpoint dir> > multimodal/tests/fixtures/muse_spark/audio.json
 ```
 
 ## 11. Inkling images
