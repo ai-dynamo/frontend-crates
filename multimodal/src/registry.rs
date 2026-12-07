@@ -7,6 +7,7 @@
 //! spec (`{"family": ..., resolved processor params}`).
 
 use crate::models::deepseek_v41::{DeepseekV41GeometrySpec, DeepseekV41Processor, DeepseekV41Spec};
+use crate::models::gemma4::{Gemma4Processor, Gemma4Spec};
 use crate::models::glm5_next::{
     Glm5NextGeometrySpec, Glm5NextImageProcessor, Glm5NextImageSpec, Glm5NextProcessor,
     Glm5NextSpec, Glm5NextVideoSpec,
@@ -71,6 +72,8 @@ pub enum ProcessorSpec {
     Llama4(Llama4Spec),
     /// Phi-3-Vision and Phi-3.5-Vision images: the remote-code `Phi3VProcessor`.
     Phi3V(Phi3VSpec),
+    /// Gemma 4 images: HF `Gemma4Processor` and `Gemma4UnifiedProcessor`.
+    Gemma4(Gemma4Spec),
 }
 
 // serde's internally tagged enum buffer treats arbitrary-precision decimals
@@ -124,6 +127,7 @@ impl TryFrom<Value> for ProcessorSpec {
             Some("llava") => serde_json::from_value(value).map(Self::Llava),
             Some("llama4") => serde_json::from_value(value).map(Self::Llama4),
             Some("phi3_v") => serde_json::from_value(value).map(Self::Phi3V),
+            Some("gemma4") => serde_json::from_value(value).map(Self::Gemma4),
             _ => Err(serde::de::Error::custom(
                 "unknown or missing processor family",
             )),
@@ -154,6 +158,7 @@ pub fn build_processor(
         ProcessorSpec::Llava(spec) => Ok(Box::new(LlavaProcessor::new(spec)?)),
         ProcessorSpec::Llama4(spec) => Ok(Box::new(Llama4Processor::new(spec)?)),
         ProcessorSpec::Phi3V(spec) => Ok(Box::new(Phi3VProcessor::new(spec)?)),
+        ProcessorSpec::Gemma4(spec) => Ok(Box::new(Gemma4Processor::new(spec)?)),
     }
 }
 
@@ -176,6 +181,9 @@ pub fn image_processor_resampler(name: &str) -> Option<Resampler> {
         "CLIPImageProcessor" => Some(Resampler::AtenU8),
         "CLIPImageProcessorFast" => Some(Resampler::AtenU8),
         "CLIPImageProcessorPil" => Some(Resampler::Pil),
+        "Gemma4ImageProcessor" => Some(Resampler::AtenU8),
+        "Gemma4ImageProcessorPil" => Some(Resampler::Pil),
+        "Gemma4UnifiedImageProcessor" => Some(Resampler::AtenU8),
         "Glm5NextImageProcessor" => Some(Resampler::AtenU8),
         "Glm5NextImageProcessorPil" => Some(Resampler::Pil),
         "KimiK3VisionProcessor" => Some(Resampler::Pil),
@@ -260,6 +268,9 @@ fn spec_from_sources(config: &Value, sources: &ProcessorSources) -> Result<Proce
         }
         Some("kimi_k25") => Ok(ProcessorSpec::KimiK25(resolve_kimi_k25(config, sources)?)),
         Some("llava") => Ok(ProcessorSpec::Llava(resolve_llava(config, sources)?)),
+        Some("gemma4" | "gemma4_unified") => {
+            Ok(ProcessorSpec::Gemma4(resolve_gemma4(config, sources)?))
+        }
         Some("phi3_v") => Err(MmError::unsupported(
             "phi3_v keeps its <|image|> id in tokenizer.json; use spec_from_model_dir",
         )),
@@ -2132,6 +2143,96 @@ fn resolve_llama4(
     Ok(spec)
 }
 
+/// Image processor knobs of Gemma 4 with one honored value. The others with a
+/// value are `patch_size`, `pooling_kernel_size` and `max_soft_tokens`, and
+/// `image_mean`, `image_std` and `image_seq_length`, which the image
+/// processor does not read with `do_normalize` off.
+const GEMMA4_PINNED: &[(&str, Predicate)] = &[
+    ("do_resize", |v| v.as_bool() == Some(true)),
+    ("do_rescale", |v| v.as_bool() == Some(true)),
+    ("do_normalize", |v| {
+        v.is_null() || v.as_bool() == Some(false)
+    }),
+    ("do_convert_rgb", |v| {
+        v.is_null() || v.as_bool() == Some(true)
+    }),
+    ("resample", |v| v.as_i64() == Some(3)),
+    ("rescale_factor", |v| v.as_f64() == Some(1.0 / 255.0)),
+];
+
+/// `gemma4` and `gemma4_unified`: the ids from `config.json`, the knobs from
+/// the image processor, with `Gemma4ImageProcessor`'s defaults.
+fn resolve_gemma4(config: &Value, sources: &ProcessorSources) -> Result<Gemma4Spec> {
+    let unified = config["model_type"] == "gemma4_unified";
+    let (processor, image_processors): (&str, &[&str]) = if unified {
+        ("Gemma4UnifiedProcessor", &["Gemma4UnifiedImageProcessor"])
+    } else {
+        (
+            "Gemma4Processor",
+            &["Gemma4ImageProcessor", "Gemma4ImageProcessorPil"],
+        )
+    };
+    let knobs = sources.image_knobs()?;
+    for (knob, value) in knobs {
+        let honored = match GEMMA4_PINNED.iter().find(|(name, _)| name == knob) {
+            Some((_, honored)) => honored(value),
+            None => match knob.as_str() {
+                "image_processor_type" => {
+                    (value.as_str()).is_some_and(|name| image_processors.contains(&name))
+                }
+                "patch_size"
+                | "pooling_kernel_size"
+                | "max_soft_tokens"
+                | "image_mean"
+                | "image_std"
+                | "image_seq_length" => true,
+                _ => value.is_null(),
+            },
+        };
+        if !honored {
+            return Err(MmError::unsupported(format!(
+                "gemma4: image processor knob {knob} = {value} cannot be honored"
+            )));
+        }
+    }
+    // The prompt takes each image's own count, so `image_seq_length` is unread,
+    // as are the video and audio settings.
+    for (key, value) in &sources.processor {
+        let honored = match key.as_str() {
+            "processor_class" => value == processor,
+            "image_processor" | "video_processor" | "feature_extractor" | "image_seq_length"
+            | "audio_seq_length" | "audio_ms_per_token" => true,
+            _ => value.is_null(),
+        };
+        if !honored {
+            return Err(MmError::unsupported(format!(
+                "gemma4: processor_config.json {key} = {value} cannot be honored"
+            )));
+        }
+    }
+    let knob =
+        |name: &str, default: u32| knobs.get(name).cloned().unwrap_or_else(|| json!(default));
+    let fields = json!({
+        "image_token_id": config["image_token_id"],
+        "boi_token_id": config["boi_token_id"],
+        "eoi_token_id": config["eoi_token_id"],
+        "patch_size": knob("patch_size", 16),
+        "pooling_kernel_size": knob("pooling_kernel_size", 3),
+        "max_soft_tokens": knob("max_soft_tokens", 280),
+        "merge_patches": unified,
+    });
+    let mut spec: Gemma4Spec = serde_json::from_value(fields).map_err(|error| {
+        MmError::invalid_input_with_source(
+            "gemma4: config.json (image_token_id, boi_token_id, eoi_token_id) or the image \
+             processor (patch_size, pooling_kernel_size, max_soft_tokens) lacks a valid field",
+            error,
+        )
+    })?;
+    spec.resample = default_resampler(knobs);
+    Gemma4Processor::new(spec.clone())?;
+    Ok(spec)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3198,6 +3299,124 @@ mod tests {
             (200092, 200090, 144, 16)
         );
         assert!(matches!(bilinear, Err(MmError::Unsupported { .. })));
+    }
+
+    // Trimmed from google/gemma-4-31B-it.
+    const GEMMA4_CONFIG: &str = r#"{"model_type": "gemma4", "image_token_id": 258880,
+        "boi_token_id": 255999, "eoi_token_id": 258882, "video_token_id": 258884}"#;
+    const GEMMA4_PROCESSOR: &str = r#"{
+        "audio_ms_per_token": 40, "audio_seq_length": 750,
+        "feature_extractor": {"feature_extractor_type": "Gemma4AudioFeatureExtractor"},
+        "image_processor": {"do_convert_rgb": true, "do_normalize": false, "do_rescale": true,
+            "do_resize": true, "image_mean": [0, 0, 0],
+            "image_processor_type": "Gemma4ImageProcessor", "image_seq_length": 280,
+            "image_std": [1, 1, 1], "max_soft_tokens": 280, "patch_size": 16,
+            "pooling_kernel_size": 3, "resample": 3, "rescale_factor": 0.00392156862745098},
+        "image_seq_length": 280, "processor_class": "Gemma4Processor",
+        "video_processor": {"video_processor_type": "Gemma4VideoProcessor"}
+    }"#;
+
+    #[test]
+    fn gemma4_resolves_both_processors_and_refuses_other_knobs() {
+        let spec = Gemma4Spec {
+            image_token_id: 258880,
+            boi_token_id: 255999,
+            eoi_token_id: 258882,
+            patch_size: 16,
+            pooling_kernel_size: 3,
+            max_soft_tokens: 280,
+            merge_patches: false,
+            resample: Resampler::AtenU8,
+        };
+        let resolved = |config: &str, processor: &str| match spec_from_hf_configs(config, processor)
+        {
+            Ok(ProcessorSpec::Gemma4(spec)) => Ok(spec),
+            Ok(_) => panic!("expected a Gemma 4 spec"),
+            Err(error) => Err(error),
+        };
+        assert_eq!(resolved(GEMMA4_CONFIG, GEMMA4_PROCESSOR).unwrap(), spec);
+        let pil =
+            GEMMA4_PROCESSOR.replace(r#""Gemma4ImageProcessor""#, r#""Gemma4ImageProcessorPil""#);
+        let budget =
+            GEMMA4_PROCESSOR.replace(r#""max_soft_tokens": 280"#, r#""max_soft_tokens": 1120"#);
+        let unified_config = GEMMA4_CONFIG.replace(r#""gemma4""#, r#""gemma4_unified""#);
+        let unified = GEMMA4_PROCESSOR
+            .replace(
+                r#""Gemma4ImageProcessor""#,
+                r#""Gemma4UnifiedImageProcessor""#,
+            )
+            .replace(r#""Gemma4Processor""#, r#""Gemma4UnifiedProcessor""#);
+        assert_eq!(
+            [
+                resolved(GEMMA4_CONFIG, &pil).unwrap(),
+                resolved(GEMMA4_CONFIG, &budget).unwrap(),
+                resolved(&unified_config, &unified).unwrap(),
+            ],
+            [
+                // Transformers 5 loads the torchvision class for a declared Pil class.
+                spec.clone(),
+                Gemma4Spec {
+                    max_soft_tokens: 1120,
+                    ..spec.clone()
+                },
+                Gemma4Spec {
+                    merge_patches: true,
+                    ..spec.clone()
+                },
+            ]
+        );
+        for (config, processor) in [
+            (
+                GEMMA4_CONFIG,
+                GEMMA4_PROCESSOR.replace(r#""do_normalize": false"#, r#""do_normalize": true"#),
+            ),
+            (
+                GEMMA4_CONFIG,
+                GEMMA4_PROCESSOR.replace(r#""resample": 3"#, r#""resample": 2"#),
+            ),
+            (
+                GEMMA4_CONFIG,
+                GEMMA4_PROCESSOR.replace(
+                    r#""do_resize": true,"#,
+                    r#""do_resize": true, "do_pan_and_scan": true,"#,
+                ),
+            ),
+            (
+                GEMMA4_CONFIG,
+                GEMMA4_PROCESSOR.replace(
+                    r#""image_seq_length": 280, "processor_class""#,
+                    r#""image_token": "<img>", "processor_class""#,
+                ),
+            ),
+            (
+                unified_config.as_str(),
+                pil.replace(r#""Gemma4Processor""#, r#""Gemma4UnifiedProcessor""#),
+            ),
+            (GEMMA4_CONFIG, unified.clone()),
+        ] {
+            assert!(
+                matches!(
+                    resolved(config, &processor),
+                    Err(MmError::Unsupported { .. })
+                ),
+                "{config} {processor} should refuse resolution"
+            );
+        }
+        let off_budget =
+            GEMMA4_PROCESSOR.replace(r#""max_soft_tokens": 280"#, r#""max_soft_tokens": 300"#);
+        let null_budget =
+            GEMMA4_PROCESSOR.replace(r#""max_soft_tokens": 280"#, r#""max_soft_tokens": null"#);
+        let no_boi = GEMMA4_CONFIG.replace(r#""boi_token_id": 255999,"#, "");
+        for (config, processor) in [
+            (GEMMA4_CONFIG, off_budget.as_str()),
+            (GEMMA4_CONFIG, null_budget.as_str()),
+            (&no_boi, GEMMA4_PROCESSOR),
+        ] {
+            assert!(matches!(
+                resolved(config, processor),
+                Err(MmError::InvalidInput { .. })
+            ));
+        }
     }
 
     // microsoft/Phi-3.5-vision-instruct's preprocessor_config.json.
