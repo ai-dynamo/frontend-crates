@@ -296,6 +296,12 @@ impl MmFamilyProcessor for Llama4Processor {
         Ok(tiles + 3 + n)
     }
 
+    /// Every `<|patch|>`: one run per tile when there are several, and the global run.
+    fn num_feature_tokens(&self, media: &MediaMetadata) -> Result<usize> {
+        let (rows, cols) = self.image_grid(media)?;
+        Ok(self.tiles(rows, cols) * self.spec.tokens_per_tile as usize)
+    }
+
     fn layout_from_metadata(
         &self,
         input_ids: &[i32],
@@ -406,17 +412,18 @@ mod tests {
         })
         .unwrap();
         // HF: the tokens of `Llama4Processor._prompt_split_image` at `get_best_fit`'s grid.
-        for (width, height, tokens) in [
-            (1, 1, 147),
-            (1920, 1080, 2322),
-            (1080, 1920, 2322),
-            (448, 4096, 1597),
-            (2049, 1, 1162),
-            (6007, 1, 2467),
-            (16384, 16384, 2467),
+        for (width, height, tokens, features) in [
+            (1, 1, 147, 144),
+            (1920, 1080, 2322, 2304),
+            (1080, 1920, 2322, 2304),
+            (448, 4096, 1597, 1584),
+            (2049, 1, 1162, 1152),
+            (6007, 1, 2467, 2448),
+            (16384, 16384, 2467, 2448),
         ] {
             let media = MediaMetadata::Image { width, height };
             assert_eq!(processor.num_media_tokens(&media).unwrap(), tokens);
+            assert_eq!(processor.num_feature_tokens(&media).unwrap(), features);
         }
     }
 }

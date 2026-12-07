@@ -2945,6 +2945,200 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    /// `apply_layout` takes `num_feature_tokens` for each item, so it must equal
+    /// the `Feature` parts of the item's metadata layout.
+    #[test]
+    fn num_feature_tokens_matches_the_metadata_layout() {
+        use crate::processor::{ExpansionPart, MediaMetadata, Segment};
+        let spec = |value: Value| ProcessorSpec::try_from(value).unwrap();
+        let image = |width, height| MediaMetadata::Image { width, height };
+        let glm = json!({
+            "family": "glm5_next", "image_token_id": 154854, "patch_size": 14, "merge_size": 2,
+            "temporal_patch_size": 2, "patch_expand_factor": 1, "min_image_tokens": 16,
+            "max_image_tokens": 8000
+        });
+        let mut glm_pixels = glm.clone();
+        glm_pixels["image_mean"] = json!([0.5, 0.5, 0.5]);
+        glm_pixels["image_std"] = json!([0.5, 0.5, 0.5]);
+        let mut kimi_k3 = kimi_spec(KIMI_K3_CONFIG, KIMI_K3_PREPROCESSOR).unwrap();
+        kimi_k3.size_tokens = Some(
+            serde_json::from_value(json!({
+                "begin": [0, 3, 4], "by": [5], "content": [1], "end": [2],
+                "digits": (100..1210).collect::<Vec<_>>()
+            }))
+            .unwrap(),
+        );
+        let samples = vec![
+            (
+                spec(json!({
+                    "family": "deepseek_v41", "image_token_id": 100, "vision_patch_size": 1,
+                    "vision_downsample_ratio": 1, "vision_min_pixels": 0,
+                    "vision_max_n_token": 1024
+                })),
+                image(4, 6),
+                32,
+            ),
+            (spec(glm), image(1024, 768), 1036),
+            (spec(glm_pixels), image(1024, 768), 1036),
+            (
+                spec(json!({
+                    "family": "inkling", "image_token_id": -101, "patch_size": 40,
+                    "rescale_image_frac": 2.0, "rescale_image_max_upscaled_long_edge": 2048,
+                    "image_mean": [0.5, 0.5, 0.5], "image_std": [0.5, 0.5, 0.5]
+                })),
+                image(100, 60),
+                18,
+            ),
+            (ProcessorSpec::KimiK3(kimi_k3), image(300, 200), 88),
+            (
+                spec(json!({
+                    "family": "kimi_k25", "image_token_id": 163605, "patch_size": 14,
+                    "merge_kernel_size": 2, "in_patch_limit": 16384,
+                    "patch_limit_on_one_side": 512, "image_mean": [0.5, 0.5, 0.5],
+                    "image_std": [0.5, 0.5, 0.5]
+                })),
+                image(300, 200),
+                88,
+            ),
+            (
+                spec(json!({
+                    "family": "nemotron_vl", "sizing": "hf", "image_token_id": 18,
+                    "image_start_token_id": 19, "image_end_token_id": 20, "patch_size": 16,
+                    "downsample_factor": 2, "min_num_patches": 1024, "max_num_patches": 13312,
+                    "max_model_len": 16384, "image_mean": [0.5, 0.5, 0.5],
+                    "image_std": [0.5, 0.5, 0.5]
+                })),
+                image(1280, 720),
+                920,
+            ),
+            (
+                spec(json!({
+                    "family": "pixtral", "image_token_id": 10, "image_break_token_id": 12,
+                    "image_end_token_id": 13, "patch_size": 14, "spatial_merge_size": 2,
+                    "longest_edge": 1540, "image_mean": [0.5, 0.5, 0.5],
+                    "image_std": [0.5, 0.5, 0.5]
+                })),
+                image(100, 60),
+                12,
+            ),
+            (
+                spec(json!({
+                    "family": "muse_spark", "image_token_id": 200092,
+                    "image_start_token_id": 200080, "image_end_token_id": 200081,
+                    "patch_size": 14, "merge_size": 2, "min_image_tokens": 1,
+                    "max_image_tokens": 4096, "image_mean": [0.5, 0.5, 0.5],
+                    "image_std": [0.5, 0.5, 0.5]
+                })),
+                image(100, 76),
+                12,
+            ),
+            (
+                spec(json!({
+                    "family": "muse_spark", "image_token_id": 200092,
+                    "image_start_token_id": 200080, "image_end_token_id": 200081,
+                    "patch_size": 14, "merge_size": 2, "min_image_tokens": 1,
+                    "max_image_tokens": 4096, "image_mean": [0.5, 0.5, 0.5],
+                    "image_std": [0.5, 0.5, 0.5],
+                    "audio": {
+                        "audio_token_id": 200038, "audio_start_token_id": 201463,
+                        "audio_end_token_id": 201464, "samples_per_token": 1920
+                    }
+                })),
+                MediaMetadata::Audio {
+                    num_samples: 1921,
+                    sample_rate: 24_000,
+                },
+                2,
+            ),
+            (
+                spec(json!({
+                    "family": "llava", "image_token_id": 32000, "patch_size": 14,
+                    "num_additional_image_tokens": 1,
+                    "vision_feature_select_strategy": "default", "shortest_edge": 336,
+                    "crop_size": [336, 336], "image_mean": [0.5, 0.5, 0.5],
+                    "image_std": [0.5, 0.5, 0.5]
+                })),
+                image(800, 600),
+                576,
+            ),
+            (
+                spec(json!({
+                    "family": "llama4", "image_start_id": 200080, "image_end_id": 200081,
+                    "image_id": 200090, "patch_id": 200092, "tile_x_separator_id": 200084,
+                    "tile_y_separator_id": 200085, "tile_size": 336, "max_patches": 16,
+                    "resize_to_max_canvas": false, "tokens_per_tile": 144,
+                    "image_mean": [0.5, 0.5, 0.5], "image_std": [0.5, 0.5, 0.5]
+                })),
+                image(1920, 1080),
+                2304,
+            ),
+            (
+                spec(json!({
+                    "family": "phi3_v", "image_token_id": 32044, "num_crops": 4,
+                    "image_mean": [0.5, 0.5, 0.5], "image_std": [0.5, 0.5, 0.5]
+                })),
+                image(333, 251),
+                757,
+            ),
+            #[cfg(feature = "audio")]
+            (
+                spec(json!({
+                    "family": "qwen3_asr", "audio_token_id": 2, "audio_start_id": 1,
+                    "audio_end_id": 3
+                })),
+                MediaMetadata::Audio {
+                    num_samples: 16_000,
+                    sample_rate: 16_000,
+                },
+                13,
+            ),
+        ];
+        for (spec, media, features) in samples {
+            // No wildcard arm, so a new family fails to compile here.
+            let ids = match &spec {
+                ProcessorSpec::QwenVl(_) => unreachable!("qwen_vl has no metadata layout"),
+                #[cfg(feature = "audio")]
+                ProcessorSpec::Qwen3Asr(spec) => {
+                    vec![spec.audio_start_id, spec.audio_token_id, spec.audio_end_id]
+                }
+                ProcessorSpec::DeepseekV41(spec) => vec![spec.image_token_id],
+                ProcessorSpec::Glm5Next(spec) => vec![spec.image_token_id],
+                ProcessorSpec::Glm5NextImage(spec) => vec![spec.planner.image_token_id],
+                ProcessorSpec::Inkling(spec) => vec![spec.image_token_id],
+                ProcessorSpec::KimiK3(spec) => vec![spec.image_token_id],
+                ProcessorSpec::KimiK25(spec) => vec![spec.image_token_id],
+                ProcessorSpec::NemotronVl(spec) => vec![spec.image_token_id],
+                ProcessorSpec::Pixtral(spec) => vec![spec.image_token_id],
+                ProcessorSpec::MuseSpark(spec) => vec![spec.image_token_id],
+                ProcessorSpec::MuseSparkOmni(spec) => {
+                    vec![spec.audio.as_ref().unwrap().audio_token_id]
+                }
+                ProcessorSpec::Llava(spec) => vec![spec.image_token_id],
+                ProcessorSpec::Llama4(spec) => vec![spec.image_id],
+                ProcessorSpec::Phi3V(_) => vec![-1],
+            };
+            let family = build_processor(spec.clone()).unwrap();
+            let layout = family.layout_from_metadata(&ids, &[media]).unwrap();
+            let laid_out: usize = (layout.segments.iter())
+                .filter_map(|segment| match segment {
+                    Segment::Media { expansion, .. } => Some(expansion),
+                    Segment::Text(_) => None,
+                })
+                .flatten()
+                .map(|part| match part {
+                    ExpansionPart::Feature { n, .. } => *n,
+                    ExpansionPart::Literal(_) => 0,
+                })
+                .sum();
+            assert_eq!(laid_out, features, "{spec:?}");
+            assert_eq!(
+                family.num_feature_tokens(&media).unwrap(),
+                features,
+                "{spec:?}"
+            );
+        }
+    }
+
     // Trimmed from moonshotai/Kimi-K3; the preprocessor config is complete.
     const KIMI_K3_CONFIG: &str = r#"{
         "architectures": ["KimiK3ForConditionalGeneration"],

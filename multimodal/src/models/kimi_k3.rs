@@ -111,6 +111,11 @@ impl SizeTokens {
         Ok(())
     }
 
+    /// The literal ids around an image's pad run: the size header and the end marker.
+    fn wrap(&self, width: u32, height: u32) -> (Vec<i32>, &[i32]) {
+        (self.header(width, height), &self.end)
+    }
+
     fn header(&self, width: u32, height: u32) -> Vec<i32> {
         let mut ids = self.begin.clone();
         for (number, after) in [(width, &self.by), (height, &self.content)] {
@@ -242,8 +247,9 @@ impl KimiK3Processor {
             } = segment
             {
                 let (_, width, height) = items[*item];
-                expansion.insert(0, ExpansionPart::Literal(tokens.header(width, height)));
-                expansion.push(ExpansionPart::Literal(tokens.end.clone()));
+                let (header, end) = tokens.wrap(width, height);
+                expansion.insert(0, ExpansionPart::Literal(header));
+                expansion.push(ExpansionPart::Literal(end.to_vec()));
             }
         }
         Ok(layout)
@@ -281,10 +287,15 @@ impl MmFamilyProcessor for KimiK3Processor {
     /// The whole expansion: the size header, the pad run and the end token.
     fn num_media_tokens(&self, media: &MediaMetadata) -> Result<usize> {
         let (pads, width, height) = self.image(media)?;
-        let tokens = self.size_tokens()?;
-        (tokens.header(width, height).len() + tokens.end.len())
+        let (header, end) = self.size_tokens()?.wrap(width, height);
+        (header.len() + end.len())
             .checked_add(pads)
             .ok_or_else(|| MmError::limit_exceeded("kimi_k3: prompt span exceeds usize"))
+    }
+
+    /// The pad run, which needs no `size_tokens`.
+    fn num_feature_tokens(&self, media: &MediaMetadata) -> Result<usize> {
+        Ok(self.image(media)?.0)
     }
 
     fn layout_from_metadata(
@@ -456,6 +467,7 @@ mod tests {
         let family = KimiK3Processor::new(with_table).unwrap();
         assert_eq!(family.plan(300, 200).unwrap().num_tokens, 88);
         assert_eq!(family.num_media_tokens(&image).unwrap(), 96);
+        assert_eq!(family.num_feature_tokens(&image).unwrap(), 88);
         for media in [
             MediaMetadata::Video {
                 width: 28,
@@ -469,6 +481,10 @@ mod tests {
         ] {
             assert!(matches!(
                 family.num_media_tokens(&media),
+                Err(MmError::Unsupported { .. })
+            ));
+            assert!(matches!(
+                family.num_feature_tokens(&media),
                 Err(MmError::Unsupported { .. })
             ));
         }
