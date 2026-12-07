@@ -332,19 +332,19 @@ fn model_dir_resolution_reads_the_nested_entry_first() {
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("config.json"), GLM53_CONFIG).unwrap();
     std::fs::write(dir.join("processor_config.json"), GLM53_PROCESSOR_CONFIG).unwrap();
-    let ProcessorSpec::Glm5Next(spec) = spec_from_model_dir(&dir).unwrap() else {
-        panic!("expected GLM spec");
+    let ProcessorSpec::Glm5NextImage(spec) = spec_from_model_dir(&dir).unwrap() else {
+        panic!("expected the GLM pixel spec");
     };
-    assert_eq!(spec.geometry.max_image_tokens, 8000);
+    assert_eq!(spec.planner.geometry.max_image_tokens, 8000);
     // transformers v5 loads the nested entry before a flat preprocessor_config.json.
     let mut stale = image_processor_object();
     stale["max_image_tokens"] = 1000.into();
     std::fs::write(dir.join("preprocessor_config.json"), stale.to_string()).unwrap();
-    let ProcessorSpec::Glm5Next(spec) = spec_from_model_dir(&dir).unwrap() else {
-        panic!("expected GLM spec");
+    let ProcessorSpec::Glm5NextImage(spec) = spec_from_model_dir(&dir).unwrap() else {
+        panic!("expected the GLM pixel spec");
     };
-    assert_eq!(spec.geometry.max_image_tokens, 8000);
-    assert!(spec.video.is_some());
+    assert_eq!(spec.planner.geometry.max_image_tokens, 8000);
+    assert!(spec.planner.video.is_some());
     std::fs::remove_dir_all(&dir).unwrap();
 }
 #[test]

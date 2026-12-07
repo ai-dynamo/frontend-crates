@@ -28,9 +28,13 @@ use crate::models::qwen3_asr::{Qwen3AsrProcessor, Qwen3AsrSpec};
 use crate::{MmError, Result};
 use serde_json::{Map, Value, json};
 
+mod facts;
+pub use facts::{MediaTokenIds, ModelFacts, PositionKind, ResizeOwner};
+
 /// Resolved parameters of one family processor, one variant per family.
 /// Built directly or deserialized via [`processor_from_spec`], where the
-/// `family` key selects the variant.
+/// `family` key selects the variant. [`ProcessorSpec::model_facts`] gives
+/// what a host reads around the processor.
 #[derive(Clone, Debug, serde::Deserialize)]
 #[serde(try_from = "Value")]
 #[non_exhaustive]
@@ -433,6 +437,20 @@ fn glm5_next_mean_std(knobs: &serde_json::Map<String, Value>) -> Result<([f32; 3
     Ok((read("image_mean")?, read("image_std")?))
 }
 
+fn optional_token_id(config: &Value, key: &str) -> Result<Option<i32>> {
+    match config.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(value) => value
+            .as_i64()
+            .and_then(|id| i32::try_from(id).ok())
+            .filter(|id| *id >= 0)
+            .map(Some)
+            .ok_or_else(|| {
+                MmError::invalid_input(format!("config.json {key} must be a nonnegative i32"))
+            }),
+    }
+}
+
 fn resolve_glm5_next(config: &Value, sources: &ProcessorSources) -> Result<Glm5NextSpec> {
     if let Some((name, _)) = sources.processor.iter().find(|(name, value)| {
         !matches!(
@@ -495,24 +513,13 @@ fn resolve_glm5_next(config: &Value, sources: &ProcessorSources) -> Result<Glm5N
             }
         }
     }
-    let token_id = |field: &str| -> Result<Option<i32>> {
-        match config.get(field) {
-            None | Some(Value::Null) => Ok(None),
-            Some(value) => value
-                .as_i64()
-                .and_then(|id| i32::try_from(id).ok())
-                .filter(|id| *id >= 0)
-                .map(Some)
-                .ok_or_else(|| {
-                    MmError::invalid_input(format!("config.json {field} must be a nonnegative i32"))
-                }),
-        }
-    };
-    let image_token_id = token_id("image_token_id")?
+    let image_token_id = optional_token_id(config, "image_token_id")?
         .ok_or_else(|| MmError::invalid_input("config.json is missing image_token_id"))?;
     let mut spec = Glm5NextSpec {
         image_token_id,
-        video_token_id: token_id("video_token_id")?,
+        video_token_id: optional_token_id(config, "video_token_id")?,
+        image_start_token_id: optional_token_id(config, "image_start_token_id")?,
+        image_end_token_id: optional_token_id(config, "image_end_token_id")?,
         geometry,
         video: None,
     };
@@ -640,6 +647,14 @@ pub fn glm5_next_pixel_spec(
     };
     let config = parse(config_json)?;
     let sources = ProcessorSources::from_document(parse(processor_config_json)?);
+    glm5_next_pixels(planner, &config, &sources)
+}
+
+fn glm5_next_pixels(
+    planner: Glm5NextSpec,
+    config: &Value,
+    sources: &ProcessorSources,
+) -> Result<Glm5NextImageSpec> {
     let knobs = sources.image_knobs()?;
     for (knob, honored) in GLM5_NEXT_PIXEL_PINNED {
         if let Some(value) = knobs.get(*knob)
@@ -653,7 +668,7 @@ pub fn glm5_next_pixel_spec(
     if let Some(video) = &sources.video
         && planner.video.is_none()
     {
-        resolve_glm5_next_video(&planner, video, &config)?;
+        resolve_glm5_next_video(&planner, video, config)?;
     }
     let (image_mean, image_std) = glm5_next_mean_std(knobs)?;
     let spec = Glm5NextImageSpec {
@@ -960,7 +975,10 @@ pub fn processor_sources(dir: &std::path::Path) -> Result<ProcessorSources> {
 /// the crate cannot honor leaves it `None`. `nemotron_h_omni` and `llama4`
 /// also need `tokenizer.json`. `muse_spark` reads only `config.json` and
 /// `tokenizer.json`, as SGLang's Muse processor does. An `inkling_mm_model`
-/// directory needs only `config.json`. A `llava` directory takes the
+/// directory needs only `config.json`, and so does a DeepSeek-V4 or V4.1
+/// directory without a processor file. A `glm5_next` directory gives the pixel
+/// spec of [`glm5_next_pixel_spec`] when its files allow one, else the
+/// count-only planner. A `llava` directory takes the
 /// placeholder count from `config.json` and refuses a `processor_config.json`
 /// field that disagrees.
 /// A directory without `config.json`, or with one that says `mistral_large4`,
@@ -988,6 +1006,14 @@ pub fn spec_from_model_dir(dir: &std::path::Path) -> Result<ProcessorSpec> {
             resolve_muse_spark(&config, &tokenizer()?).map(ProcessorSpec::MuseSpark)
         }
         Some("inkling_mm_model") => resolve_inkling(&config).map(ProcessorSpec::Inkling),
+        Some("glm5_next") => {
+            let sources = processor_sources(dir)?;
+            let planner = resolve_glm5_next(&config, &sources)?;
+            Ok(glm5_next_pixels(planner.clone(), &config, &sources).map_or(
+                ProcessorSpec::Glm5Next(planner),
+                ProcessorSpec::Glm5NextImage,
+            ))
+        }
         Some("nemotron_h_omni") => {
             resolve_nemotron_vl(&config, &processor_sources(dir)?, &tokenizer()?)
                 .map(ProcessorSpec::NemotronVl)
@@ -1145,6 +1171,8 @@ fn resolve_qwen_vl(config: &Value, knobs: &Map<String, Value>) -> Result<QwenVlS
         image_mean: rgb_knob("preprocessor", knobs, "image_mean")?,
         image_std: rgb_knob("preprocessor", knobs, "image_std")?,
         resample: default_resampler(knobs),
+        vision_start_token_id: optional_token_id(config, "vision_start_token_id")?,
+        vision_end_token_id: optional_token_id(config, "vision_end_token_id")?,
         video: None,
     })
 }

@@ -187,12 +187,13 @@ pub struct TokenLayout {
     pub segments: Vec<Segment>,
 }
 
-/// Modalities a family accepts.
+/// Modalities a family accepts, and whether it makes the model's input tensors.
 #[derive(Clone, Copy, Debug)]
 pub struct Capabilities {
     image: bool,
     video: bool,
     audio: bool,
+    tensors: bool,
 }
 
 impl Capabilities {
@@ -201,7 +202,23 @@ impl Capabilities {
             image,
             video,
             audio,
+            tensors: true,
         }
+    }
+
+    pub const fn counts_only(self) -> Self {
+        Self {
+            tensors: false,
+            ..self
+        }
+    }
+
+    /// True when [`MmFamilyProcessor::process_items`] makes the model's input
+    /// tensors (resized, normalized and patchified pixels, or audio features).
+    /// False: token counts and layout only, and `process_items` returns
+    /// `Unsupported` for any media item.
+    pub const fn tensors(&self) -> bool {
+        self.tensors
     }
 
     pub const fn supports(&self, modality: Modality) -> bool {
