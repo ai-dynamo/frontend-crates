@@ -3860,8 +3860,36 @@ mod tests {
         )
         .unwrap();
         let other_class = spec_from_model_dir(&dir);
+        // transformers v5's order: a non-null nested image processor wins, so
+        // the flat file need not parse; a null one falls back to the flat file.
+        std::fs::write(dir.join("preprocessor_config.json"), "{").unwrap();
+        std::fs::write(
+            dir.join("processor_config.json"),
+            processor.replacen(
+                '{',
+                &format!(r#"{{"image_processor": {LLAVA_NEXT_PREPROCESSOR}, "#),
+                1,
+            ),
+        )
+        .unwrap();
+        let malformed_flat = spec_from_model_dir(&dir);
+        std::fs::write(
+            dir.join("preprocessor_config.json"),
+            LLAVA_NEXT_PREPROCESSOR,
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("processor_config.json"),
+            processor.replacen('{', r#"{"image_processor": null, "#, 1),
+        )
+        .unwrap();
+        let null_nested = spec_from_model_dir(&dir);
         std::fs::remove_dir_all(&dir).unwrap();
         assert!(matches!(agrees, Ok(ProcessorSpec::LlavaNext(resolved)) if resolved == spec));
         assert!(matches!(other_class, Err(MmError::Unsupported { .. })));
+        assert!(
+            matches!(malformed_flat, Ok(ProcessorSpec::LlavaNext(resolved)) if resolved == spec)
+        );
+        assert!(matches!(null_nested, Ok(ProcessorSpec::LlavaNext(resolved)) if resolved == spec));
     }
 }
