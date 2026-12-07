@@ -73,6 +73,7 @@ not_run=(
   'binary_id(dynamo-parsers::jail) & test(=tests::test_jailed_stream_mistral_false_positive_then_tool_calls_marker)'
   # The GLM 4.7 schema cases fail on XGrammar 0.2.7 and 0.2.8.
   'binary(glm47_schema_conformance) & test(=authored_schemas_accept_valid_and_reject_invalid_wires)'
+  'binary_id(dynamo-parsers-v2::glm47) & test(=glm47_schema_conformance::authored_schemas_accept_valid_and_reject_invalid_wires)'
   # These import the full xgrammar package, but CI installs only the lean verifier.
   'binary_id(dynamo-parsers) & test(=tool_calling::structural_tag::tests::empty_xml_tool_compiles_and_terminates)'
   'binary_id(dynamo-parsers) & test(=tool_calling::structural_tag::tests::empty_xml_tool_rejects_argument_whitespace_loop)'
