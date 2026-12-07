@@ -1661,3 +1661,132 @@ fn v41_argument_exclusion_does_not_leak_xgrammar() {
         ],
     );
 }
+
+fn muse_city_tools(city: Value) -> Vec<Tool> {
+    vec![Tool {
+        name: "weather".into(),
+        description: None,
+        strict: Some(true),
+        parameters: json!({
+            "type": "object",
+            "properties": {"city": city},
+            "required": ["city"],
+            "additionalProperties": false
+        }),
+    }]
+}
+
+fn muse_city_call(city: &str) -> String {
+    format!(
+        " to=weather<|message|><atem:function_calls>\n<atem:invoke name=\"weather\">\n<atem:parameter name=\"city\">{city}</atem:parameter>\n</atem:invoke>\n</atem:function_calls>"
+    )
+}
+
+fn muse_raw_string_cases() -> Vec<Case> {
+    let bounded = json!({"type":"string", "minLength":3, "maxLength":8});
+    let exact_two = json!({"type":"string", "minLength":2, "maxLength":2});
+    let exact_three = json!({"type":"string", "minLength":3, "maxLength":3});
+    let min_only = json!({"type":"string", "minLength":3});
+    let max_only = json!({"type":"string", "maxLength":4});
+    let freeform = json!({"type":"string", "minLength":4, "contentMediaType":"text/plain"});
+    let samples: [(&str, &Value, &str, bool); 29] = [
+        ("bounded-word", &bounded, "Rome", true),
+        ("bounded-lt-space", &bounded, "a < b", true),
+        ("bounded-open-tag", &bounded, "<b>Rome", true),
+        ("bounded-at-max", &bounded, "Brussels", true),
+        ("bounded-leading-space", &bounded, " Rome", true),
+        ("bounded-under-min", &bounded, "Ro", false),
+        ("bounded-over-max", &bounded, "Rome, Italy", false),
+        ("bounded-close-tag", &bounded, "a</b>", false),
+        ("bounded-double-lt-close", &bounded, "a<</b>", false),
+        ("bounded-channel-token", &bounded, "a<|eot|>", false),
+        ("bounded-quoted", &bounded, "\"Rome\"", false),
+        ("bounded-space-quoted", &bounded, " \"Rome\"", false),
+        (
+            "bounded-ideographic-space-quoted",
+            &bounded,
+            "\u{3000}\"Rome\"",
+            false,
+        ),
+        ("exact-two-lt-letter", &exact_two, "<a", true),
+        ("exact-two-letters", &exact_two, "ab", true),
+        ("exact-two-three", &exact_two, "abc", false),
+        ("exact-two-lt-overflow", &exact_two, "a<b", false),
+        ("exact-three-lt-overflow", &exact_three, "ab<c", false),
+        ("exact-three-unicode", &exact_three, "東京🙂", true),
+        ("exact-three-trailing-lt", &exact_three, "ab<", false),
+        ("exact-three-double-lt", &exact_three, "a<<", false),
+        ("bounded-double-lt", &bounded, "a<<b", false),
+        ("min-only-long", &min_only, &"x".repeat(5000), true),
+        ("min-only-under", &min_only, "ab", false),
+        (
+            "min-only-double-lt-close",
+            &min_only,
+            "ab<</atem:parameter>c",
+            false,
+        ),
+        ("max-only-at-max", &max_only, "a<b>", true),
+        ("max-only-over", &max_only, "a<b>c", false),
+        ("freeform-quoted", &freeform, "\"ab\"", true),
+        ("freeform-under", &freeform, "\"a\"", false),
+    ];
+    let mut cases = Vec::new();
+    for family in ["muse_spark", "muse_spark_open"] {
+        let builder = structural_tag_builder_for_family(family).unwrap();
+        for (label, city, value, positive) in &samples {
+            let tools = muse_city_tools((*city).clone());
+            for (choice_label, choice) in [
+                ("required", StructuralTagToolChoice::Required),
+                ("named", StructuralTagToolChoice::Named("weather")),
+            ] {
+                let grammar = builder
+                    .build(&StructuralTagContext {
+                        tool_choice: choice,
+                        tools: &tools,
+                        parallel_tool_calls: Some(false),
+                        schema_mode: StructuralTagSchemaMode::Auto,
+                        structured_output_schema: None,
+                        starts_in_reasoning: false,
+                    })
+                    .unwrap()
+                    .expect("constrained request");
+                cases.push(Case {
+                    id: format!("{family}/raw-string-{choice_label}-{label}"),
+                    family,
+                    grammar,
+                    input: muse_city_call(value),
+                    expected: positive.then(|| {
+                        vec![UnifiedEvent::ToolCall {
+                            name: "weather".into(),
+                            arguments: json!({"city": value}),
+                        }]
+                    }),
+                    tools: tools.clone(),
+                    reasoning: false,
+                });
+            }
+        }
+    }
+    cases
+}
+
+#[test]
+#[ignore = "requires lean Python verifier; see tests/check_structural_tag_xgrammar.py"]
+fn muse_raw_string_bounds_xgrammar() {
+    let cases = muse_raw_string_cases();
+    let requests: Vec<_> = cases
+        .iter()
+        .map(|c| json!({"id":c.id,"grammar":c.grammar,"input":c.input}))
+        .collect();
+    let results = run_xgrammar(requests);
+    let failures: Vec<_> = cases
+        .iter()
+        .zip(results)
+        .filter(|(case, result)| result["complete"] != case.expected.is_some())
+        .map(|(case, result)| format!("grammar {}: {result}", case.id))
+        .collect();
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+    for case in cases.iter().filter(|c| c.expected.is_some()) {
+        assert_parser(case);
+    }
+}

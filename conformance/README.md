@@ -15,7 +15,7 @@ Contributors edit parsers and independently authored inputs/GOLDEN, recapture af
 
 ## OpenPI wire conformance (a separate corpus)
 
-[`fixtures-openpi/`](fixtures-openpi/README.md) is a second, smaller corpus with its own rules. It checks the experimental OpenPI robot-policy decoder in `dynamo-protocols` against vLLM-Omni: authored binary request frames in `inputs.jsonl`, the recorded vLLM-Omni observation for each in `vllm_omni.jsonl` with the producer's version in its header, and a replay test, `tests/openpi_reference.rs`, that the workspace test suite runs. Its cases are MessagePack frames and its observations are a verdict plus four resolved request fields, so it does not use `UNIFIED.*` IDs, the Unified YAML schema, GOLDEN, or the viewer, and the Unified rules in the rest of this document do not apply to it. Capture is manual: `utils/src/capture_openpi_vllm_omni.py`, run with the interpreter of an environment that has the vLLM-Omni release to record.
+[`fixtures-openpi/`](fixtures-openpi/README.md) is a second, smaller corpus with its own rules. It checks the experimental OpenPI robot-policy decoder in `dynamo-protocols` against vLLM-Omni: authored binary request frames in `inputs.jsonl`, the recorded vLLM-Omni observation for each in `vllm_omni.jsonl` with the producer's version in its header, and a replay test, `tests/openpi_reference.rs`, that the workspace test suite runs. Its cases are MessagePack frames and its observations are a verdict plus four resolved request fields, so it does not use `UNIFIED.*` IDs, the Unified YAML schema, GOLDEN, or the Unified viewer. See the [optional OpenPI HTML report](fixtures-openpi/README.md#optional-html-report). The Unified rules in the rest of this document do not apply to it. Capture is manual: `utils/src/capture_openpi_vllm_omni.py`, run with the interpreter of an environment that has the vLLM-Omni release to record.
 
 ## Parser behavior changes and recorded YAML
 
@@ -24,10 +24,10 @@ Whenever a Rust change alters conformance behavior, update the affected latest c
 Run the existing strict replay before pre-merge delivery:
 
 ```bash
-cargo test --locked -p dynamo-conformance-fixtures-v2 --test unified_render committed_dynamo_capture_matches_the_live_parsers -- --exact
+cargo test --locked -p dynamo-conformance-fixtures-v2 --test unified_render committed_dynamo_capture_matches_the_live_parsers
 ```
 
-This test runs current inputs through every registered native Dynamo v2 parser family and compares live output with recorded latest YAML, including assembled events, per-chunk deltas, errors, and missing captures. The `rust` CI job invokes it through the workspace test suite. GOLDEN differences warn; differences from recorded latest output fail. CI can verify only the pushed head, so a green result on the previous head does not validate local Rust/YAML changes. Peer, v1, and historical captures retain their own producer evidence and are not executed by this native v2 replay.
+These family tests run current inputs through their registered native Dynamo v2 parser and compare live output with recorded latest YAML, including assembled events, per-chunk deltas, errors, and missing captures. The `rust` CI job invokes it through the workspace test suite. GOLDEN differences warn; differences from recorded latest output fail. CI can verify only the pushed head, so a green result on the previous head does not validate local Rust/YAML changes. Peer, v1, and historical captures retain their own producer evidence and are not executed by this native v2 replay.
 
 Keep GOLDEN independently authored and justified; do not copy an incorrect parser result into it. Preserve historical and peer observations when updating latest captures. If a Rust edit does not change observable conformance behavior, establish that with replay rather than changing YAML merely to create a diff.
 
@@ -41,7 +41,7 @@ History generation includes the registered v1 families that have no latest nativ
 
 Latest v1 uses the same authored Unified requests and independent GOLDEN as native v2. Applicability follows the native grammar and request, including families with no v2 parser. The direct-batch and jail-buffer modes retain separate final fields, raw arguments, parser errors, and unsupported outcomes; batch observations have no synthetic chunk deltas. Missing records and producer build failures fail verification. GOLDEN disagreements remain visible.
 
-The fixture check runs `test_latest_v1_replay_matches_committed_yaml` once. To run it directly against the checksum-pinned published release selected by the versionless YAML:
+`test_latest_v1_replay_matches_committed_yaml` runs on pushes to `main` and pull-request mirrors unless a mirror verifies a completed successful fixture job with identical replay inputs. In that case, the mirror records an intentional skip, so a green fixtures job can rely on the earlier replay result with the same test coverage. Pushes to `main` always run the full replay. To run it directly against the checksum-pinned published release selected by the versionless YAML:
 
 ```bash
 python3 conformance/utils/src/replay_latest.py --root . --work /path/to/new-replay-directory
@@ -68,7 +68,7 @@ python3 conformance/utils/src/normalize_current.py --root . --check
 
 ### Historical back-captures
 
-Routine parser changes do not require rerunning every historical version. Release reconciliation keeps only the newest stable v1 release from 11.0.0 onward, archives the newest captured stable v1 release for each represented major from 3.x through 10.x, and retains every captured v2 release. Retained v1 requests, observations, and producer receipts remain in their archives; superseded 11.x selections are retired. Capture the current candidate; use a relevant baseline when needed to demonstrate a before/after change. State which versions actually ran and leave uncaptured results explicitly unmeasured. Preserve existing historical inputs, observations, and provenance; never label current output as an older parser result.
+Routine parser changes do not require rerunning every historical version. Release reconciliation keeps only the newest stable v1 release from 11.0.0 onward, archives the newest captured stable v1 release for each represented major from 3.x through 10.x, captures only the newest stable v2 release, and retains every captured v2 release. Retained v1 requests, observations, and producer receipts remain in their archives; superseded 11.x selections are retired. Capture the current candidate; use a relevant baseline when needed to demonstrate a before/after change. State which versions actually ran and leave uncaptured results explicitly unmeasured. Preserve existing historical inputs, observations, and provenance; never label current output as an older parser result.
 
 
 The earlier implementation scope and acceptance checks are in [`../docs/CONFORMANCE-LATEST-PLAN.md`](../docs/CONFORMANCE-LATEST-PLAN.md). Versionless latest observations live beside retained captures at `fixtures-unified-v2/families/<family>/<implementation>.yaml`. Batch and jail variants remain separate implementations. Authored cases and their frozen request library stay in each family's `inputs_and_golden.yaml`.

@@ -1,8 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-#[path = "support/quote_policy.rs"]
-mod quote_policy;
+use super::quote_policy;
 
 use dynamo_parsers_v2::{
     Tool, ToolParseResult, UnifiedEvent, UnifiedParserExt, UnifiedParserInit,
@@ -116,9 +115,7 @@ fn check_reasoning_closer(quote: char) {
 
 #[test]
 fn possessive_after_code_does_not_hide_the_reasoning_closer() {
-    if !quote_policy::quote_aware_process(
-        "possessive_after_code_does_not_hide_the_reasoning_closer",
-    ) {
+    if !quote_policy::quote_aware_process() {
         return;
     }
     check_reasoning_closer('`');
@@ -126,9 +123,7 @@ fn possessive_after_code_does_not_hide_the_reasoning_closer() {
 
 #[test]
 fn possessive_after_double_quoted_name_does_not_hide_the_reasoning_closer() {
-    if !quote_policy::quote_aware_process(
-        "possessive_after_double_quoted_name_does_not_hide_the_reasoning_closer",
-    ) {
+    if !quote_policy::quote_aware_process() {
         return;
     }
     check_reasoning_closer('"');
@@ -136,7 +131,7 @@ fn possessive_after_double_quoted_name_does_not_hide_the_reasoning_closer() {
 
 #[test]
 fn possessives_do_not_hide_native_or_guided_calls() {
-    if !quote_policy::quote_aware_process("possessives_do_not_hide_native_or_guided_calls") {
+    if !quote_policy::quote_aware_process() {
         return;
     }
     for (family, closer) in FAMILIES {
@@ -176,7 +171,7 @@ fn possessives_do_not_hide_native_or_guided_calls() {
 
 #[test]
 fn suffix_boundary_resolves_at_the_next_control() {
-    if !quote_policy::quote_aware_process("suffix_boundary_resolves_at_the_next_control") {
+    if !quote_policy::quote_aware_process() {
         return;
     }
     for (family, closer) in FAMILIES {
@@ -221,9 +216,7 @@ fn suffix_boundary_resolves_at_the_next_control() {
 
 #[test]
 fn contractions_and_genuine_quotes_after_possessives_keep_their_rules() {
-    if !quote_policy::quote_aware_process(
-        "contractions_and_genuine_quotes_after_possessives_keep_their_rules",
-    ) {
+    if !quote_policy::quote_aware_process() {
         return;
     }
     for (family, closer) in FAMILIES {
@@ -250,9 +243,7 @@ fn contractions_and_genuine_quotes_after_possessives_keep_their_rules() {
 
 #[test]
 fn non_possessive_and_separated_single_quotes_still_protect_controls() {
-    if !quote_policy::quote_aware_process(
-        "non_possessive_and_separated_single_quotes_still_protect_controls",
-    ) {
+    if !quote_policy::quote_aware_process() {
         return;
     }
     for (family, closer) in FAMILIES {
@@ -300,9 +291,7 @@ fn non_possessive_and_separated_single_quotes_still_protect_controls() {
 
 #[test]
 fn escaped_quote_endings_do_not_establish_possessive_context() {
-    if !quote_policy::quote_aware_process(
-        "escaped_quote_endings_do_not_establish_possessive_context",
-    ) {
+    if !quote_policy::quote_aware_process() {
         return;
     }
     for (family, closer) in FAMILIES {
@@ -323,8 +312,7 @@ fn escaped_quote_endings_do_not_establish_possessive_context() {
 
 #[test]
 fn suffix_eof_and_reset_preserve_bytes_and_release_context() {
-    if !quote_policy::quote_aware_process("suffix_eof_and_reset_preserve_bytes_and_release_context")
-    {
+    if !quote_policy::quote_aware_process() {
         return;
     }
     for (family, closer) in FAMILIES {
@@ -363,7 +351,7 @@ fn suffix_eof_and_reset_preserve_bytes_and_release_context() {
 
 #[test]
 fn reasoning_boundary_clears_closed_span_context() {
-    if !quote_policy::quote_aware_process("reasoning_boundary_clears_closed_span_context") {
+    if !quote_policy::quote_aware_process() {
         return;
     }
     for (family, closer) in FAMILIES {
@@ -401,9 +389,7 @@ fn quoted_names_and_markers_inside_tool_arguments_remain_data() {
 
 #[test]
 fn shared_tool_only_scanners_extract_calls_after_possessives() {
-    if !quote_policy::quote_aware_process(
-        "shared_tool_only_scanners_extract_calls_after_possessives",
-    ) {
+    if !quote_policy::quote_aware_process() {
         return;
     }
     for family in ["qwen3_coder", "minimax_m2"] {
