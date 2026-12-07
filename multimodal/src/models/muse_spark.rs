@@ -273,6 +273,7 @@ impl TimestampFormat {
 /// // The chat template writes one <|patch|> per image.
 /// let ids = [9, 200092, 10];
 /// assert_eq!(family.num_media_tokens(&media[0])?, 14);
+/// assert_eq!(family.num_feature_tokens(&media[0])?, 12);
 /// let layout = family.layout_from_metadata(&ids, &media)?;
 /// let expanded = token_layout::apply_layout(&ids, &layout, &[12], 64)?;
 /// assert_eq!(expanded.input_ids.len(), 2 + 14);
@@ -1000,8 +1001,13 @@ impl MmFamilyProcessor for MuseSparkProcessor {
     /// around one `<|patch|>` per cell; an audio's likewise. A video's depends
     /// on its frame rate.
     fn num_media_tokens(&self, media: &MediaMetadata) -> Result<usize> {
-        (self.metadata_tokens(media)?.checked_add(2))
+        (self.num_feature_tokens(media)?.checked_add(2))
             .ok_or_else(|| MmError::limit_exceeded("muse_spark: media token count exceeds usize"))
+    }
+
+    /// One `<|patch|>` per cell; an audio's `<|audio|>` tokens likewise.
+    fn num_feature_tokens(&self, media: &MediaMetadata) -> Result<usize> {
+        self.metadata_tokens(media)
     }
 
     fn layout_from_metadata(
@@ -1011,7 +1017,7 @@ impl MmFamilyProcessor for MuseSparkProcessor {
     ) -> Result<TokenLayout> {
         let fills = (media.iter())
             .map(|item| {
-                let tokens = self.metadata_tokens(item)?;
+                let tokens = self.num_feature_tokens(item)?;
                 Ok(match item {
                     MediaMetadata::Audio { .. } => Fill::Audio { tokens },
                     _ => Fill::Image { tokens },
