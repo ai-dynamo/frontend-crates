@@ -150,7 +150,6 @@ impl QwenVlProcessor {
     }
 }
 
-/// A video's sizing and timestamps, from its frame size and sampled frames.
 pub(super) struct VideoPlan {
     pub(super) size: (usize, usize),
     pub(super) grid: [u32; 3],
@@ -472,7 +471,7 @@ mod tests {
     use super::super::tests::tiny_spec;
     use super::super::{QwenVlMedia, QwenVlSpec, QwenVlVideoSpec};
     use super::*;
-    use crate::processor::{DecodedMedia, MmFamilyProcessor};
+    use crate::processor::{DecodedMedia, MmFamilyProcessor, Segment};
 
     /// Qwen3-VL-8B-Instruct's `video_preprocessor_config.json`, verbatim.
     const QWEN3_VL_8B_VIDEO_CONFIG: &str = r#"{
@@ -789,6 +788,34 @@ mod tests {
 
     /// HF's `do_resize=False`: two 32x32 frames under Qwen3-VL's 4,096-pixel
     /// clip minimum keep their size instead of growing to 64x64.
+    #[test]
+    fn video_layout_of_huge_pre_resized_frames_does_not_overflow() {
+        let mut spec = video_spec();
+        spec.video.as_mut().unwrap().pre_resized = true;
+        let side = u32::MAX / 4 * 4;
+        let frame_indices: Vec<u64> = (0..600).collect();
+        let video = QwenVlMedia::Video {
+            width: side,
+            height: side,
+            frame_indices: &frame_indices,
+            fps: 2.0,
+        };
+        let layout = QwenVlProcessor::new(spec)
+            .unwrap()
+            .video_layout(&[2], &[video], &Bytes)
+            .unwrap();
+        let [Segment::Media { expansion, .. }] = layout.segments.as_slice() else {
+            panic!("expected one media segment");
+        };
+        let features: Vec<usize> = (expansion.iter())
+            .filter_map(|part| match part {
+                ExpansionPart::Feature { n, .. } => Some(*n),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(features, vec![(side as usize / 4).pow(2); 300]);
+    }
+
     #[test]
     fn pre_resized_frames_keep_their_size() {
         let mut spec = video_spec();
