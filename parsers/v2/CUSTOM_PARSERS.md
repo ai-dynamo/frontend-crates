@@ -86,7 +86,7 @@ dynamo_parsers_v2::register_unified_parser("qwen3", my_qwen3_factory);
 
 `unregister_unified_parser("qwen3")` removes yours and the built-in becomes reachable again — the built-in is shadowed, never replaced. `builtin_unified_families()` tells you what ships here; `vendor_unified_families()` tells you what has been registered on top.
 
-Built-in aliases canonicalize together: registering `qwen3` also shadows `qwen3_coder` and `qwen4`, and unregistering any of them restores all. Arbitrary vendor names remain exact names. Registration changes factory lookup only; it does not add a tool-only entry, a structural-tag builder, a serving route, or conformance enrollment. Integrate and test each of those separately when needed.
+Built-in aliases canonicalize together: registering `qwen3` also shadows `qwen3_coder`, and unregistering either restores both. Arbitrary vendor names remain exact names. Registration changes factory lookup only; it does not add a tool-only entry, a structural-tag builder, a serving route, or conformance enrollment. Integrate and test each of those separately when needed.
 
 ## 4. What the contract requires
 

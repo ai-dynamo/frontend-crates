@@ -356,8 +356,7 @@ unified_registry! {
     "gemma4" => gemma4::gemma4_unified,
     "glm47" => glm47::glm47_unified,
     "hermes" => hermes::hermes_unified,
-    // `qwen4` is the parser name vLLM uses for Qwen4, which keeps the Qwen3 grammar.
-    "qwen3" | "qwen3_coder" | "qwen4" => qwen3::qwen3_unified,
+    "qwen3" | "qwen3_coder" => qwen3::qwen3_unified,
     "nemotron_v3" | "nemotron3" => qwen3::nemotron_v3_unified,
     "minimax_m3" | "minimax-m3" => minimax_m3::minimax_m3_unified,
     "muse_glimmer" => muse_glimmer::muse_glimmer_unified,
@@ -1772,41 +1771,6 @@ mod tests {
     fn kimi_k3_hyphen_alias_is_canonical_and_creates() {
         assert_eq!(canonical_unified_family("kimi-k3"), Some("kimi_k3"));
         assert!(create_unified_parser_for_family("kimi-k3", &[]).is_ok());
-    }
-
-    #[test]
-    fn qwen4_alias_is_canonical_and_parses_like_qwen3() {
-        assert_eq!(canonical_unified_family("qwen4"), Some("qwen3"));
-
-        let chunks = [
-            "<think>weigh it</think>ok ",
-            "<tool_call>\n<function=get_weather>\n<parameter=city>\nParis\n</parameter>\n",
-            "</function>\n</tool_call>done",
-        ];
-        let [qwen3, qwen4] = ["qwen3", "qwen4"].map(|family| {
-            let mut parser = create_unified_parser_for_family(family, &[]).unwrap();
-            let mut events = Vec::new();
-            for chunk in chunks {
-                events.extend(parser.push(chunk).unwrap());
-            }
-            events.extend(parser.finish().unwrap().events);
-            events
-        });
-        let reasoning: String = qwen3
-            .iter()
-            .filter_map(|event| match event {
-                UnifiedParserEvent::Reasoning(text) => Some(text.as_str()),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(reasoning, "weigh it");
-        assert!(
-            qwen3
-                .iter()
-                .any(|event| matches!(event, UnifiedParserEvent::ToolCall(_))),
-            "{qwen3:?}"
-        );
-        assert_eq!(qwen3, qwen4);
     }
 
     #[test]

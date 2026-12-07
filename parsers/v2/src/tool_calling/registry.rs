@@ -73,11 +73,10 @@ family_registry! {
 
 fn family_spec(family: &str) -> Option<&'static FamilySpec> {
     // Public and compatibility names must select the same parser and grammar.
-    let family = match family {
-        "muse_spark_open" => "muse_spark",
-        // Qwen4 keeps the Qwen3-Coder tool-call grammar.
-        "qwen4" => "qwen3_coder",
-        family => family,
+    let family = if family == "muse_spark_open" {
+        "muse_spark"
+    } else {
+        family
     };
     FAMILY_SPECS.iter().find(|spec| spec.name == family)
 }
@@ -129,23 +128,6 @@ mod tests {
     }
 
     #[test]
-    fn qwen4_alias_selects_the_qwen3_coder_parser() {
-        let input = "Checking.<tool_call>\n<function=get_weather>\n<parameter=city>\nParis\n</parameter>\n</function>\n</tool_call>";
-        let expected = create_tool_parser_for_family("qwen3_coder", &[])
-            .unwrap()
-            .parse_complete(input)
-            .unwrap();
-        let actual = create_tool_parser_for_family("qwen4", &[])
-            .unwrap()
-            .parse_complete(input)
-            .unwrap();
-        assert_eq!(expected.calls.len(), 1);
-        assert_eq!(expected.calls[0].name.as_deref(), Some("get_weather"));
-        assert_eq!(actual.calls, expected.calls);
-        assert_eq!(actual.normal_text, expected.normal_text);
-    }
-
-    #[test]
     fn structural_tag_capability_is_declared_in_the_family_registry() {
         assert!(structural_tag_builder_for_family("qwen3_coder").is_some());
         assert!(structural_tag_builder_for_family("deepseek_v4").is_some());
@@ -171,7 +153,6 @@ mod tests {
         for (family, trigger) in [
             ("qwen3", "<tool_call>"),
             ("qwen3_coder", "<tool_call>"),
-            ("qwen4", "<tool_call>"),
             ("deepseek_v4", "<｜DSML｜tool_calls>"),
             ("deepseek_v41", "<｜DSML｜ calls>"),
             ("glm47", "<tool_call>"),
