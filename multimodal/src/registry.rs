@@ -219,7 +219,7 @@ pub fn spec_from_hf_configs(
 }
 
 fn spec_from_sources(config: &Value, sources: &ProcessorSources) -> Result<ProcessorSpec> {
-    match config["model_type"].as_str() {
+    let spec = match config["model_type"].as_str() {
         Some(model_type)
             if matches!(model_type, "qwen2_vl" | "qwen2_5_vl")
                 || QWEN3_VIDEO_MODEL_TYPES.contains(&model_type) =>
@@ -269,7 +269,19 @@ fn spec_from_sources(config: &Value, sources: &ProcessorSources) -> Result<Proce
             "no native processor for model_type {other:?}"
         ))),
         None => Err(MmError::invalid_input("config.json is missing model_type")),
+    }?;
+    // AutoProcessor takes the class from processor_config.json first.
+    if matches!(spec, ProcessorSpec::QwenVl(_))
+        && let Some(class) = (sources.processor.get("auto_map"))
+            .and_then(|auto_map| auto_map.get("AutoProcessor"))
+            .filter(|class| !class.is_null())
+        && !qwen4_remote_code(config, &json!({"AutoProcessor": class}))
+    {
+        return Err(MmError::unsupported(format!(
+            "processor_config.json AutoProcessor {class} cannot be honored"
+        )));
     }
+    Ok(spec)
 }
 
 fn resolve_deepseek_v41(config: &Value, pre: &Value) -> Result<DeepseekV41Spec> {
@@ -977,22 +989,7 @@ pub fn spec_from_model_dir(dir: &std::path::Path) -> Result<ProcessorSpec> {
             })?;
             resolve_llama4(&config, &processor_sources(dir)?, &tokenizer).map(ProcessorSpec::Llama4)
         }
-        _ => {
-            let sources = processor_sources(dir)?;
-            let spec = spec_from_sources(&config, &sources)?;
-            // AutoProcessor takes the class from this file first.
-            if matches!(spec, ProcessorSpec::QwenVl(_))
-                && let Some(class) = (sources.processor.get("auto_map"))
-                    .and_then(|auto_map| auto_map.get("AutoProcessor"))
-                    .filter(|class| !class.is_null())
-                && !qwen4_remote_code(&config, &json!({"AutoProcessor": class}))
-            {
-                return Err(MmError::unsupported(format!(
-                    "processor_config.json AutoProcessor {class} cannot be honored"
-                )));
-            }
-            Ok(spec)
-        }
+        _ => spec_from_sources(&config, &processor_sources(dir)?),
     }
 }
 
@@ -2131,13 +2128,23 @@ mod tests {
         ] {
             assert!(resolve(&config, processor).is_ok(), "{processor}");
         }
+        let foreign = r#"{"auto_map": {"AutoProcessor": "processing_x.XProcessor"}}"#;
+        let nested = format!(
+            r#"{{"auto_map": {{"AutoProcessor": "processing_x.XProcessor"}},
+                "image_processor": {QWEN35_PREPROCESSOR}}}"#
+        );
         for config in [config.as_str(), QWEN35_CONFIG] {
-            let foreign = r#"{"auto_map": {"AutoProcessor": "processing_x.XProcessor"}}"#;
-            let refused = resolve(config, foreign);
-            assert!(
-                matches!(refused, Err(MmError::Unsupported { .. })),
-                "{config}"
-            );
+            for refused in [
+                resolve(config, foreign),
+                resolve(config, &nested),
+                spec_from_hf_configs(config, &nested),
+            ] {
+                assert!(
+                    matches!(&refused, Err(MmError::Unsupported { message, .. })
+                        if message == r#"processor_config.json AutoProcessor "processing_x.XProcessor" cannot be honored"#),
+                    "{config}: {refused:?}"
+                );
+            }
         }
     }
 
@@ -2424,6 +2431,18 @@ mod tests {
         assert_eq!(sources.image, Some(flat));
         assert_eq!(sources.video, Some(json!({"file": "nested video"})));
         assert_eq!(Value::Object(sources.processor), nested);
+        write(
+            "preprocessor_config.json",
+            &serde_json::from_str(QWEN25_PREPROCESSOR).unwrap(),
+        );
+        write(
+            "processor_config.json",
+            &json!({"image_processor": {"max_pixels": 50176}}),
+        );
+        assert_eq!(
+            processor_sources(&dir).unwrap().image,
+            Some(json!({"max_pixels": 50176}))
+        );
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
