@@ -1833,6 +1833,19 @@ const LLAVA_PINNED: &[(&str, Predicate)] = &[
 /// The image processor config of Phi-3-Vision and Phi-3.5-Vision. The remote
 /// code hard-codes 144 features per tile, so `num_img_tokens` must say 144.
 fn resolve_phi3_v(sources: &ProcessorSources, tokenizer: &Value) -> Result<Phi3VSpec> {
+    let outer = &sources.processor;
+    // With trust_remote_code, AutoProcessor takes auto_map first, then processor_class.
+    if let Some(class) = (outer.get("auto_map"))
+        .and_then(|auto_map| auto_map.get("AutoProcessor"))
+        .filter(|class| !class.is_null())
+        .or_else(|| outer.get("processor_class"))
+        .filter(|class| !class.is_null())
+        && class.as_str().and_then(|class| class.rsplit('.').next()) != Some("Phi3VProcessor")
+    {
+        return Err(MmError::unsupported(format!(
+            "phi3_v: processor_config.json processor class {class} cannot be honored"
+        )));
+    }
     let knobs = sources.image_knobs()?;
     for (knob, value) in knobs {
         let honored = match knob.as_str() {
@@ -3253,6 +3266,21 @@ mod tests {
         let nested_only = tokens();
         assert_eq!(stale_flat.unwrap(), 1921);
         assert_eq!(nested_only.unwrap(), 1921);
+        let saved = |selector: &str| {
+            std::fs::write(
+                dir.join("processor_config.json"),
+                format!(r#"{{"image_processor": {nested}, {selector}}}"#),
+            )
+            .unwrap();
+            tokens()
+        };
+        assert_eq!(saved(r#""processor_class": null"#).unwrap(), 1921);
+        assert!(matches!(
+            saved(r#""processor_class": "LlavaProcessor""#),
+            Err(MmError::Unsupported { message, .. })
+                if message == r#"phi3_v: processor_config.json processor class "LlavaProcessor" cannot be honored"#
+        ));
+        std::fs::remove_file(dir.join("processor_config.json")).unwrap();
         std::fs::write(dir.join("tokenizer.json"), r#"{"added_tokens": []}"#).unwrap();
         assert!(matches!(
             resolve(PHI35_PREPROCESSOR),
