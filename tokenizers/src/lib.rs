@@ -127,9 +127,11 @@ pub mod traits {
         /// tool, or attribute content from becoming structural when it happens
         /// to resemble a control token.
         ///
-        /// The Baseten and TikToken backends preserve legacy tiktoken behavior
-        /// by splitting each segment into chunks of at most 400,000 characters
-        /// and splitting whitespace/non-whitespace runs at 25,000 characters.
+        /// The Baseten backend, and the TikToken backend for a Kimi checkpoint,
+        /// preserve legacy tiktoken behavior by splitting each segment into chunks
+        /// of at most 400,000 characters and splitting whitespace/non-whitespace
+        /// runs at 25,000 characters. For a Qwen4 checkpoint, TikToken applies only
+        /// the run split.
         /// Baseten encodes independent chunks through the Rayon thread pool,
         /// then concatenates them in input order, and applies tokenizer
         /// post-processing once after all segment IDs have been joined.

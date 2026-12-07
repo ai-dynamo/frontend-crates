@@ -36,30 +36,39 @@ pub(crate) struct TiktokenProfile {
     /// Special-token slots above the base vocabulary. Slots that `tokenizer_config.json`
     /// does not name become `<|reserved_token_{id}|>`.
     pub(crate) num_reserved_special_tokens: u32,
-    /// Whether segment text is cut into the pieces the Kimi reference tokenizer encodes
-    /// separately (see [`for_each_reference_piece`]). The Qwen4 reference tokenizer hands
-    /// each segment to tiktoken whole, so cutting it would change the ids at each cut.
-    pub(crate) split_reference_pieces: bool,
+    pub(crate) segment_cut: SegmentCut,
+}
+
+/// Where segment text is cut into pieces that are encoded separately. BPE does not merge
+/// across a cut.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SegmentCut {
+    /// The cuts of the Kimi reference tokenizer (see [`for_each_reference_piece`]).
+    KimiReference,
+    /// Only the run cut of [`split_long_runs`]. The Qwen4 reference tokenizer hands each
+    /// segment to tiktoken whole, and tiktoken's time grows with the square of the
+    /// length of one piece its pattern matches, such as a run of letters. The ids differ
+    /// from the reference only where this cut applies.
+    LongRuns,
 }
 
 const KIMI_PROFILE: TiktokenProfile = TiktokenProfile {
     pattern: KIMI_PATTERN,
     num_reserved_special_tokens: DEFAULT_NUM_RESERVED_SPECIAL_TOKENS,
-    split_reference_pieces: true,
+    segment_cut: SegmentCut::KimiReference,
 };
 
 const QWEN4_PROFILE: TiktokenProfile = TiktokenProfile {
     pattern: QWEN4_PATTERN,
     num_reserved_special_tokens: QWEN4_NUM_RESERVED_SPECIAL_TOKENS,
-    split_reference_pieces: false,
+    segment_cut: SegmentCut::LongRuns,
 };
 
 pub struct TikTokenTokenizer {
     bpe: CoreBPE,
     special_token_ids: HashSet<u32>,
     special_tokens: Vec<String>,
-    /// See [`TiktokenProfile::split_reference_pieces`].
-    split_reference_pieces: bool,
+    segment_cut: SegmentCut,
 }
 
 pub(crate) fn sorted_special_token_strings(special_tokens: &FxHashMap<String, u32>) -> Vec<String> {
@@ -92,7 +101,7 @@ impl TikTokenTokenizer {
             bpe,
             special_token_ids,
             special_tokens: special_token_strings,
-            split_reference_pieces: true,
+            segment_cut: SegmentCut::KimiReference,
         })
     }
 
@@ -124,7 +133,7 @@ impl TikTokenTokenizer {
             bpe,
             special_token_ids: skip_ids,
             special_tokens: special_token_strings,
-            split_reference_pieces: profile.split_reference_pieces,
+            segment_cut: profile.segment_cut,
         })
     }
 
@@ -160,10 +169,9 @@ impl Encoder for TikTokenTokenizer {
                     token_ids.extend(self.bpe.encode_ordinary(piece));
                 }
             };
-            if self.split_reference_pieces {
-                for_each_reference_piece(segment.text, encode_piece);
-            } else {
-                encode_piece(segment.text);
+            match self.segment_cut {
+                SegmentCut::KimiReference => for_each_reference_piece(segment.text, encode_piece),
+                SegmentCut::LongRuns => split_long_runs(segment.text, &mut encode_piece),
             }
             if !segment.allow_special {
                 crate::reject_control_ids_in_ordinary_segment(
@@ -179,8 +187,9 @@ impl Encoder for TikTokenTokenizer {
 /// Longest text, in characters, the reference Kimi tokenizer passes to tiktoken at once.
 const MAX_ENCODE_CHARS: usize = 400_000;
 
-/// Longest run of whitespace or non-whitespace characters the reference Kimi tokenizer
-/// encodes in one piece (<https://github.com/openai/tiktoken/issues/195>).
+/// Longest run of whitespace or non-whitespace characters encoded in one piece: the limit
+/// of the reference Kimi tokenizer (<https://github.com/openai/tiktoken/issues/195>),
+/// which the Qwen4 profile applies as well.
 const MAX_RUN_CHARS: usize = 25_000;
 
 /// Python's `str.isspace`: Unicode `White_Space` plus the ASCII information separators
@@ -730,7 +739,7 @@ mod tests {
         assert_eq!(profile, QWEN4_PROFILE);
         assert_eq!(profile.pattern, QWEN4_PAT_STR_FROM_MODEL);
         assert_eq!(profile.num_reserved_special_tokens, 276);
-        assert!(!profile.split_reference_pieces);
+        assert_eq!(profile.segment_cut, SegmentCut::LongRuns);
 
         // The previous generation ships `tokenizer.json`; its model type has no tiktoken
         // profile and must not pick up this one by accident.
@@ -813,30 +822,37 @@ mod tests {
     }
 
     #[test]
-    fn test_qwen4_long_segment_is_encoded_whole() {
+    fn test_qwen4_segment_is_cut_only_inside_a_long_run() {
         let dir = tempfile::tempdir().unwrap();
         let tokenizer = create_qwen4_tokenizer(dir.path());
+        let encode = |text: &str| {
+            let segments = [EncodeSegment {
+                text,
+                allow_special: false,
+            }];
+            tokenizer.encode_segments(&segments).unwrap()
+        };
 
-        // One run longer than the Kimi run limit. The Qwen4 reference tokenizer has no
-        // such limit: the run is one BPE piece and ends in the `aaa` merge.
-        let text = "a".repeat(MAX_RUN_CHARS + 1);
-        let segments = [EncodeSegment {
-            text: &text,
-            allow_special: false,
-        }];
-        let ids = tokenizer.encode_segments(&segments).unwrap();
+        // One run longer than the limit: the cut ends a piece after MAX_RUN_CHARS
+        // characters, which leaves a lone `a`. Whole, the run would end in the `aaa` merge.
+        let run = "a".repeat(MAX_RUN_CHARS + 1);
+        let mut cut = vec![6; MAX_RUN_CHARS / 2];
+        cut.push(0);
+        assert_eq!(encode(&run).token_ids(), cut.as_slice());
         let mut whole = vec![6; MAX_RUN_CHARS / 2 - 1];
         whole.push(7);
-        assert_eq!(ids.token_ids(), whole.as_slice());
+        assert_eq!(tokenizer.bpe.encode_ordinary(&run), whole);
 
-        // The Kimi cut ends a piece after MAX_RUN_CHARS characters, which leaves a lone `a`.
-        let mut cut = Vec::new();
-        for_each_reference_piece(&text, |piece| {
-            cut.extend(tokenizer.bpe.encode_ordinary(piece))
+        // Short runs past the Kimi chunk limit: character MAX_ENCODE_CHARS is the third
+        // `a` of an `aaa`, where the Kimi chunk cut would split the merge.
+        let words = format!("a {}", "aaa ".repeat(MAX_ENCODE_CHARS / 4 + 1));
+        let whole = tokenizer.bpe.encode_ordinary(&words);
+        assert_eq!(encode(&words).token_ids(), whole.as_slice());
+        let mut chunked = Vec::new();
+        for_each_reference_piece(&words, |piece| {
+            chunked.extend(tokenizer.bpe.encode_ordinary(piece))
         });
-        let mut expected_cut = vec![6; MAX_RUN_CHARS / 2];
-        expected_cut.push(0);
-        assert_eq!(cut, expected_cut);
+        assert_ne!(chunked, whole);
     }
 
     #[test]

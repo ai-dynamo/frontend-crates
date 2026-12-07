@@ -310,7 +310,7 @@ def chat_cases():
         "def merge(a, b):\n    if a is None:\n        return b\n\n    # 合并\n"
         "    return {'k': [1, 2, 3], \"s\": f\"{a!r}\"}\n\n\n```rust\nfn main() {}\n```\n"
     )])  # fmt: skip
-    # Longer than the 25,000-character run limit of another tiktoken family.
+    # Longer than the 25,000-character run limit (see `run_pieces`).
     add("long_runs", [user("a" * 30001), user("x" + " " * 30001 + "y"), user("\n" * 26000)])
     return cases
 
@@ -345,6 +345,35 @@ def text_cases():
     return [(text, allow_special) for text in texts for allow_special in (False, True)]
 
 
+# The Rust tokenizer encodes a whitespace or non-whitespace run in pieces of at most this
+# many characters, because tiktoken's time grows with the square of one long piece. The
+# reference tokenizer has no such limit, so its ids are taken piece by piece: they differ
+# from encoding a segment whole only where a run is longer than the limit.
+MAX_RUN_CHARS = 25_000
+
+
+def run_pieces(text):
+    pieces, start, run, space = [], 0, 0, text[:1].isspace()
+    for index, char in enumerate(text):
+        if char.isspace() != space:
+            space, run = not space, 1
+        else:
+            run += 1
+            if run > MAX_RUN_CHARS:
+                pieces.append(text[start:index])
+                start, run = index, 1
+    pieces.append(text[start:])
+    return pieces
+
+
+def reference_ids(tokenizer, text, allow_special):
+    return [
+        token
+        for piece in run_pieces(text)
+        for token in tokenizer.tokenize_segment(piece, allow_special=allow_special)
+    ]
+
+
 def main():
     checkpoint, output = sys.argv[1:3]
     from transformers import AutoTokenizer
@@ -371,9 +400,7 @@ def main():
             segments = [segment for segment in segments if segment.text]
             ids = []
             for segment in segments:
-                ids.extend(
-                    tokenizer.tokenize_segment(segment.text, allow_special=segment.allow_special)
-                )
+                ids.extend(reference_ids(tokenizer, segment.text, segment.allow_special))
             case["segments"] = [[segment.text, segment.allow_special] for segment in segments]
             case["ids"] = ids
         except Exception as error:  # noqa: BLE001 - every reference failure is a rejection
@@ -383,7 +410,7 @@ def main():
         {
             "text": text,
             "allow_special": allow_special,
-            "ids": tokenizer.tokenize_segment(text, allow_special=allow_special),
+            "ids": reference_ids(tokenizer, text, allow_special),
         }
         for text, allow_special in text_cases()
     ]
@@ -394,6 +421,13 @@ def main():
     card = next(case for case in chat if case["name"] == "model_card_example")
     rejected = sum("error" in case for case in chat)
     print(f"chat cases: {len(chat)} ({rejected} rejected), text cases: {len(text)}")
+    cut = [
+        case["name"]
+        for case in chat
+        if any(len(run_pieces(segment[0])) > 1 for segment in case.get("segments", []))
+    ]
+    cut += [repr(case["text"][:12]) for case in text if len(run_pieces(case["text"])) > 1]
+    print("cut at the run limit:", ", ".join(cut) or "none")
     print("model card ids:", "MATCH" if card.get("ids") == MODEL_CARD_IDS else "DIFFER")
     for case in chat:
         if "error" in case:
