@@ -13,7 +13,7 @@ import transformers
 from PIL import Image
 from transformers.image_utils import load_image
 
-from frameworks import reason, sha256, spans
+from frameworks import pillow_jpeg_decoder, reason, sha256, spans
 
 FILE = "phi-3.5-vision.json"
 TARGET = "hf"
@@ -166,6 +166,7 @@ def run_hf(request, args):
         "backend": "Phi3VImageProcessor",
         "decode": "transformers.image_utils.load_image",
         "omits": [],
+        "jpeg_decoder": pillow_jpeg_decoder(),
         "cases": cases,
     }
 
