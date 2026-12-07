@@ -1,6 +1,9 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+// Shared by the v1 and v2 test binaries; each reads only its own expectation.
+#![allow(dead_code)]
+
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -54,13 +57,14 @@ impl Case {
         wire(&self.raw)
     }
 
-    pub fn expected(&self, json_first: bool) -> Value {
-        let specific = if json_first {
-            &self.text_value
-        } else {
-            &self.v1_value
-        };
-        json!({"value": specific.as_ref().unwrap_or(&self.value)})
+    // v1's result: the authored value unless v1's legacy reading differs.
+    pub fn expected(&self) -> Value {
+        json!({"value": self.v1_value.as_ref().unwrap_or(&self.value)})
+    }
+
+    // v2's result under the shared JSON-first policy.
+    pub fn json_first_expected(&self) -> Value {
+        json!({"value": self.text_value.as_ref().unwrap_or(&self.value)})
     }
 
     pub fn probe(&self, tag: Value, arguments: Value) -> Value {

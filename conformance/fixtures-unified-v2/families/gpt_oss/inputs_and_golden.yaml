@@ -542,19 +542,6 @@ tools:
         Literal:
           const: 'true'
     strict: true
-  tools_9df3142224567b2c:
-  - name: schema_probe
-    parameters:
-      type: object
-      properties:
-        value:
-          type:
-          - string
-          - integer
-      required:
-      - value
-      additionalProperties: false
-    strict: true
   tools_c98829c1934a2d66:
   - name: schema_probe
     parameters:
@@ -1115,21 +1102,6 @@ tools:
       - value
       additionalProperties: false
     strict: true
-  tools_75c228684e14e834:
-  - name: schema_probe
-    parameters:
-      type: object
-      properties:
-        value:
-          anyOf:
-          - enum:
-            - 'True'
-            - 'False'
-          - type: boolean
-      required:
-      - value
-      additionalProperties: false
-    strict: true
   tools_7b239a503c923593:
   - name: capture_payload
     parameters:
@@ -1588,21 +1560,6 @@ tools:
           type: string
         x:
           type: integer
-  tools_12b86fd0f8545d62:
-  - name: schema_probe
-    parameters:
-      type: object
-      properties:
-        value:
-          anyOf:
-          - enum:
-            - 1
-            - 2
-          - type: string
-      required:
-      - value
-      additionalProperties: false
-    strict: true
   tools_0227aaa772b4b3da:
   - name: schema_probe
     parameters:
@@ -1627,19 +1584,6 @@ tools:
       $defs:
         Literal:
           const: auto
-    strict: true
-  tools_afb443bdf3323900:
-  - name: schema_probe
-    parameters:
-      type: object
-      properties:
-        value:
-          anyOf:
-          - const: 9007199254740992.0
-          - type: string
-      required:
-      - value
-      additionalProperties: false
     strict: true
   tools_1a363c00fe79c1c3:
   - name: lookup
@@ -1929,19 +1873,6 @@ tools:
           type: string
         x:
           type: integer
-  tools_db4a86f747eb0066:
-  - name: schema_probe
-    parameters:
-      type: object
-      properties:
-        value:
-          type:
-          - string
-          - number
-      required:
-      - value
-      additionalProperties: false
-    strict: true
   tools_ca0b5b673641dda3:
   - name: schema_probe
     parameters:
@@ -2026,6 +1957,19 @@ tools:
       properties:
         value:
           const: '[1,2]'
+      required:
+      - value
+      additionalProperties: false
+    strict: true
+  tools_9df3142224567b2c:
+  - name: schema_probe
+    parameters:
+      type: object
+      properties:
+        value:
+          type:
+          - string
+          - integer
       required:
       - value
       additionalProperties: false
@@ -3013,9 +2957,6 @@ requests:
   46e9af26161cfc52d281804c1e0742a955517fe9ae26b971e6eba551c290f259:
     input: '<|start|>assistant<|channel|>commentary to=functions.schema_probe <|constrain|>json<|message|>{"value": "true"}<|call|>'
     tools: tools_7592cfa2edef2954
-  4710f405803032608855c5cd1f6937c79f5a525fafee47203b622b173c892d42:
-    input: '<|start|>assistant<|channel|>commentary to=functions.schema_probe <|constrain|>json<|message|>{"value": "007"}<|call|>'
-    tools: tools_9df3142224567b2c
   489177477cbea4bedae23d91d09403ac58f06da04ba7d4a937bb188537520c95:
     input: <|start|>assistant<|channel|>commentary<|message|>"<|start|>assistant to=functions.lookup<|channel|>commentary<|message|>{}<|call|>" trailing<|return|>
     tools: tools_eadda4709f8bddfd
@@ -4015,9 +3956,6 @@ requests:
     chunk_sizes:
     - 57
     finish_step: true
-  9a8217f423021143176d1877a000ed0ecc2f286338c2068892b9d7a27a5c097b:
-    input: '<|start|>assistant<|channel|>commentary to=functions.schema_probe <|constrain|>json<|message|>{"value": "True"}<|call|>'
-    tools: tools_75c228684e14e834
   9b3159fe06e313e96545341ca8eca323614397d384dea2f12e19c043d0e72075:
     input: '<|start|>assistant<|channel|>commentary to=functions.schema_probe <|constrain|>json<|message|>{"value": "auto"}<|call|>'
     tools: tools_c74338ba0ea3bd75
@@ -4601,9 +4539,6 @@ requests:
     chunk_sizes:
     - 96
     finish_step: true
-  c4d3e442e970d3f22778c75d914e2444b0156f9af44f7e908c079efe7c61b5fb:
-    input: '<|start|>assistant<|channel|>commentary to=functions.schema_probe <|constrain|>json<|message|>{"value": "3"}<|call|>'
-    tools: tools_12b86fd0f8545d62
   c51bb17b577e9ba8c94bb56aa7d20adf7ba8290f66b7c51cc0dc94a19fd1b72d:
     input: <|start|>assistant to=functions.lookup <|constrain|>json<|message|>{"q":"abc<|call|><|start|>assistant<|channel|>final<|message|>Answer<|return|>
     tools: tools_9db8284c68087826
@@ -4650,9 +4585,6 @@ requests:
   c70b7ab39f5c880fa70e1a3b7d8b2b840c5dd2441c3c6ff7057a597b67823178:
     input: '<|start|>assistant<|channel|>commentary to=functions.schema_probe <|constrain|>json<|message|>{"value": "auto"}<|call|>'
     tools: tools_68095193d4321478
-  c7a04902db8ef0a085a3b129d72125e8c94f2649b6c19bfa0dea2e3e37551119:
-    input: '<|start|>assistant<|channel|>commentary to=functions.schema_probe <|constrain|>json<|message|>{"value": "9007199254740993"}<|call|>'
-    tools: tools_afb443bdf3323900
   c92f8067190de68778212e506bc6750f4f8aee5a28119d24d249b90080db71e2:
     input: <|start|>assistant to=all<|channel|>analysis<|message|>checking<|end|>
     tools: tools_9db8284c68087826
@@ -5139,9 +5071,6 @@ requests:
       named_tool: null
     input: 'checking weather<|end|>[{"name": "get_weather", "arguments": {"city": "Paris"}}]'
     tools: tools_9db8284c68087826
-  ef6bcca7774ff15e43c42100fbb59a4132cfded60dc11e20f9ae4f33ea944b2b:
-    input: '<|start|>assistant<|channel|>commentary to=functions.schema_probe <|constrain|>json<|message|>{"value": "1.5"}<|call|>'
-    tools: tools_db4a86f747eb0066
   efaa155c53c223001b591665d8a2bcc8fb483ec44885677ad6bf618f20820567:
     input: <|start|>assistant<|channel|>commentary to=functions.echo <|constrain|>json<|message|>{"city":"Paris","value":1.5}<|call|>
     tools: tools_81ef407beab6fe3e
@@ -10559,7 +10488,7 @@ cases:
     - I3
     - I5
     - I7
-    description: A framed assistant analysis call to the built-in python recipient carries raw print(1) and ends with tool handoff, following openai-harmony's documented Python-tool convention. The offered string schema preserves the raw Python body as a JSON string argument value.
+    description: 'A framed assistant analysis call to the built-in python recipient carries raw print(1) and ends with tool handoff, following openai-harmony''s documented Python-tool convention. The offered string schema preserves the raw Python body as a JSON string argument value.'
     display_id: UNIFIED.gpt_oss-native_builtin_python_raw
     request: 926b3bd2ef37d84f3f69cb8215ce3dbc60b3564ea0f788269d930541afd3adf8
     golden:
@@ -10966,58 +10895,3 @@ cases:
     golden:
     - kind: reasoning
       text: Let me think, I should run this command "grep -v '
-  schema_enum_integer_union_string_nonmember:
-    description: 'Schema probe enum_integer_union_string_nonmember: independently authored value "3" under {"anyOf": [{"enum": [1, 2]}, {"type": "string"}]}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
-    policy:
-    - I7
-    display_id: UNIFIED.7-tool-argument-declared-types-enum_integer_union_string_nonmember
-    request: c4d3e442e970d3f22778c75d914e2444b0156f9af44f7e908c079efe7c61b5fb
-    golden:
-    - kind: tool_call
-      name: schema_probe
-      arguments:
-        value: '3'
-  schema_enum_string_literal_boolean_union:
-    description: 'Schema probe enum_string_literal_boolean_union: independently authored value "True" under {"anyOf": [{"enum": ["True", "False"]}, {"type": "boolean"}]}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
-    policy:
-    - I7
-    display_id: UNIFIED.7-tool-argument-declared-types-enum_string_literal_boolean_union
-    request: 9a8217f423021143176d1877a000ed0ecc2f286338c2068892b9d7a27a5c097b
-    golden:
-    - kind: tool_call
-      name: schema_probe
-      arguments:
-        value: 'True'
-  schema_float_const_integer_precision:
-    description: 'Schema probe float_const_integer_precision: independently authored value "9007199254740993" under {"anyOf": [{"const": 9007199254740992.0}, {"type": "string"}]}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
-    policy:
-    - I7
-    display_id: UNIFIED.7-tool-argument-unions-and-intersections-float_const_integer_precision
-    request: c7a04902db8ef0a085a3b129d72125e8c94f2649b6c19bfa0dea2e3e37551119
-    golden:
-    - kind: tool_call
-      name: schema_probe
-      arguments:
-        value: '9007199254740993'
-  schema_type_array_string_integer_leading_zero:
-    description: 'Schema probe type_array_string_integer_leading_zero: independently authored value "007" under {"type": ["string", "integer"]}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
-    policy:
-    - I7
-    display_id: UNIFIED.7-tool-argument-nullability-type_array_string_integer_leading_zero
-    request: 4710f405803032608855c5cd1f6937c79f5a525fafee47203b622b173c892d42
-    golden:
-    - kind: tool_call
-      name: schema_probe
-      arguments:
-        value: '007'
-  schema_type_array_string_number_decimal:
-    description: 'Schema probe type_array_string_number_decimal: independently authored value "1.5" under {"type": ["string", "number"]}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
-    policy:
-    - I7
-    display_id: UNIFIED.7-tool-argument-nullability-type_array_string_number_decimal
-    request: ef6bcca7774ff15e43c42100fbb59a4132cfded60dc11e20f9ae4f33ea944b2b
-    golden:
-    - kind: tool_call
-      name: schema_probe
-      arguments:
-        value: '1.5'

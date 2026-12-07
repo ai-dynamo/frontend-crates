@@ -1,4 +1,4 @@
-capture_selection: {"family":"pythonic","implementation":"dynamo_v1_jail","lineage":[{"family":"pythonic","implementation":"dynamo_v1_jail","kind":"history","path":"conformance/fixtures-unified-v2/families/pythonic/dynamo_v1_jail-11.0.13.yaml","version":"11.0.13"}],"mode":"unified","payload_sha256":"4f2cdf81bd2b0d2ad38f881372ee63c2d758a4a0de469f28a9ee5e8c01e9d22e","source":"conformance/fixtures-unified-v2/families/pythonic/dynamo_v1_jail-11.0.13.yaml","surface":"unified","version":"11.0.13"}
+capture_selection: {"family":"pythonic","implementation":"dynamo_v1_jail","lineage":[{"family":"pythonic","implementation":"dynamo_v1_jail","kind":"history","path":"conformance/fixtures-unified-v2/families/pythonic/dynamo_v1_jail-11.0.13.yaml","version":"11.0.13"}],"mode":"unified","payload_sha256":"3eaea1fdda219a2089d7bf48fa1615bb69fe79f900ef02ad4b5eef891d084a65","source":"conformance/fixtures-unified-v2/families/pythonic/dynamo_v1_jail-11.0.13.yaml","surface":"unified","version":"11.0.13"}
 document:
   mode: unified
 schema_version: 3
@@ -41,11 +41,6 @@ origins:
     source_sha256: a92988e27e7087c795d36a10b4012fe94eddacb9739172c2ee0968910c7da1ec
     adapter_sha256: 4d373be6ea206898cf758010dc9e742320f2630696c110a9a82fdd3edec7871e
     job_sha256: d7b0292e1bba3912a0ed947d9a66c5186d01b2a51710c34fd4b9856428711d95
-  origin_e53de94930294dd9:
-    crate_version: 11.0.13
-    source_sha256: 6dd3b5afbcbe7d99071c61ea5d4351ae2321db6c4f75af565c246b3bafbdecaa
-    adapter_sha256: 703c359053ca2de318eaf1f5bbcfc12250b7bb0dd8477b4f0f0abf885d8b8c50
-    job_sha256: faab9ee0dd1970d2540568c1dd8df191230514370f6abc7b082b1704491457e6
 producers:
   producer_12f9db3f8b0a0510:
     captured_with:
@@ -75,10 +70,6 @@ producers:
     captured_with:
       dynamo_v1_jail: 11.0.7
     capture_origin: origin_2e5f4d4b507d28f9
-  producer_662d4c73e1bbacec:
-    captured_with:
-      dynamo_v1_jail: 11.0.13
-    capture_origin: origin_e53de94930294dd9
 contexts:
   context_64dff28d3f1ba2ad:
     mode: unified
@@ -35695,178 +35686,10 @@ contexts:
           results_sha256: 9ad2a812cf87204b32efb58ede27f50ff9d1e394ba7694662c3517c478dd93b1
           binary_sha256: 0e6c51801dac17af27f5d97935e7502ddfb1feb055ced1c49b77715e9d5cc5c2
         resolution: fresh_execution
-  context_12d9a092d80c8710:
-    mode: unified
-    record_metadata:
-      batch_final:
-        reasoning_text: ''
-        normal_text: ''
-        calls:
-        - name: schema_probe
-          arguments: '{"value":"3"}'
-      dynamo_v1_jail_capture_provenance:
-        adapter_sha256: 703c359053ca2de318eaf1f5bbcfc12250b7bb0dd8477b4f0f0abf885d8b8c50
-        binary_sha256: 2f0d0a1f19b744a73085413172d7c139b63fec9d7511c139f263ae538c45d4ed
-        cargo_lock_sha256: f43dccdbe007716e0535799991896c8e7e5039c6ca47e3b4417f5c57c4085f95
-        compatibility_flags:
-        - conformance_async_tool_api
-        - conformance_tool_api_schemas
-        - conformance_gpt_oss_no_reasoning_init
-        - conformance_reasoning_context
-        crate_checksum: 5d539ebe2b7528a53e0b18cc833c7c51dac474172566c1249c82aa0f41705a90
-        implementation: dynamo_v1_jail
-        job_sha256: faab9ee0dd1970d2540568c1dd8df191230514370f6abc7b082b1704491457e6
-        results_sha256: db9abd3635123b07065c830cb456dd471ad9f0d471dad9d638f85b3bbc754a93
-        source_sha256: 6dd3b5afbcbe7d99071c61ea5d4351ae2321db6c4f75af565c246b3bafbdecaa
-        version: 11.0.13
-  context_bbce1bcfab5459ac:
-    mode: unified
-    record_metadata:
-      batch_final:
-        reasoning_text: ''
-        normal_text: ''
-        calls:
-        - name: schema_probe
-          arguments: '{"value":"True"}'
-      dynamo_v1_jail_capture_provenance:
-        adapter_sha256: 703c359053ca2de318eaf1f5bbcfc12250b7bb0dd8477b4f0f0abf885d8b8c50
-        binary_sha256: 2f0d0a1f19b744a73085413172d7c139b63fec9d7511c139f263ae538c45d4ed
-        cargo_lock_sha256: f43dccdbe007716e0535799991896c8e7e5039c6ca47e3b4417f5c57c4085f95
-        compatibility_flags:
-        - conformance_async_tool_api
-        - conformance_tool_api_schemas
-        - conformance_gpt_oss_no_reasoning_init
-        - conformance_reasoning_context
-        crate_checksum: 5d539ebe2b7528a53e0b18cc833c7c51dac474172566c1249c82aa0f41705a90
-        implementation: dynamo_v1_jail
-        job_sha256: faab9ee0dd1970d2540568c1dd8df191230514370f6abc7b082b1704491457e6
-        results_sha256: db9abd3635123b07065c830cb456dd471ad9f0d471dad9d638f85b3bbc754a93
-        source_sha256: 6dd3b5afbcbe7d99071c61ea5d4351ae2321db6c4f75af565c246b3bafbdecaa
-        version: 11.0.13
-  context_560a725bcb37df36:
-    mode: unified
-    record_metadata:
-      batch_final:
-        reasoning_text: ''
-        normal_text: ''
-        calls:
-        - name: schema_probe
-          arguments: '{"value":"9007199254740993"}'
-      dynamo_v1_jail_capture_provenance:
-        adapter_sha256: 703c359053ca2de318eaf1f5bbcfc12250b7bb0dd8477b4f0f0abf885d8b8c50
-        binary_sha256: 2f0d0a1f19b744a73085413172d7c139b63fec9d7511c139f263ae538c45d4ed
-        cargo_lock_sha256: f43dccdbe007716e0535799991896c8e7e5039c6ca47e3b4417f5c57c4085f95
-        compatibility_flags:
-        - conformance_async_tool_api
-        - conformance_tool_api_schemas
-        - conformance_gpt_oss_no_reasoning_init
-        - conformance_reasoning_context
-        crate_checksum: 5d539ebe2b7528a53e0b18cc833c7c51dac474172566c1249c82aa0f41705a90
-        implementation: dynamo_v1_jail
-        job_sha256: faab9ee0dd1970d2540568c1dd8df191230514370f6abc7b082b1704491457e6
-        results_sha256: db9abd3635123b07065c830cb456dd471ad9f0d471dad9d638f85b3bbc754a93
-        source_sha256: 6dd3b5afbcbe7d99071c61ea5d4351ae2321db6c4f75af565c246b3bafbdecaa
-        version: 11.0.13
-  context_05851a357a7166b5:
-    mode: unified
-    record_metadata:
-      batch_final:
-        reasoning_text: ''
-        normal_text: ''
-        calls:
-        - name: schema_probe
-          arguments: '{"value":"42"}'
-      dynamo_v1_jail_capture_provenance:
-        adapter_sha256: 703c359053ca2de318eaf1f5bbcfc12250b7bb0dd8477b4f0f0abf885d8b8c50
-        binary_sha256: 2f0d0a1f19b744a73085413172d7c139b63fec9d7511c139f263ae538c45d4ed
-        cargo_lock_sha256: f43dccdbe007716e0535799991896c8e7e5039c6ca47e3b4417f5c57c4085f95
-        compatibility_flags:
-        - conformance_async_tool_api
-        - conformance_tool_api_schemas
-        - conformance_gpt_oss_no_reasoning_init
-        - conformance_reasoning_context
-        crate_checksum: 5d539ebe2b7528a53e0b18cc833c7c51dac474172566c1249c82aa0f41705a90
-        implementation: dynamo_v1_jail
-        job_sha256: faab9ee0dd1970d2540568c1dd8df191230514370f6abc7b082b1704491457e6
-        results_sha256: db9abd3635123b07065c830cb456dd471ad9f0d471dad9d638f85b3bbc754a93
-        source_sha256: 6dd3b5afbcbe7d99071c61ea5d4351ae2321db6c4f75af565c246b3bafbdecaa
-        version: 11.0.13
-  context_88c6bfb08b5e0237:
-    mode: unified
-    record_metadata:
-      batch_final:
-        reasoning_text: ''
-        normal_text: ''
-        calls:
-        - name: schema_probe
-          arguments: '{"value":"007"}'
-      dynamo_v1_jail_capture_provenance:
-        adapter_sha256: 703c359053ca2de318eaf1f5bbcfc12250b7bb0dd8477b4f0f0abf885d8b8c50
-        binary_sha256: 2f0d0a1f19b744a73085413172d7c139b63fec9d7511c139f263ae538c45d4ed
-        cargo_lock_sha256: f43dccdbe007716e0535799991896c8e7e5039c6ca47e3b4417f5c57c4085f95
-        compatibility_flags:
-        - conformance_async_tool_api
-        - conformance_tool_api_schemas
-        - conformance_gpt_oss_no_reasoning_init
-        - conformance_reasoning_context
-        crate_checksum: 5d539ebe2b7528a53e0b18cc833c7c51dac474172566c1249c82aa0f41705a90
-        implementation: dynamo_v1_jail
-        job_sha256: faab9ee0dd1970d2540568c1dd8df191230514370f6abc7b082b1704491457e6
-        results_sha256: db9abd3635123b07065c830cb456dd471ad9f0d471dad9d638f85b3bbc754a93
-        source_sha256: 6dd3b5afbcbe7d99071c61ea5d4351ae2321db6c4f75af565c246b3bafbdecaa
-        version: 11.0.13
-  context_e2e9b90923e4b1a4:
-    mode: unified
-    record_metadata:
-      batch_final:
-        reasoning_text: ''
-        normal_text: ''
-        calls:
-        - name: schema_probe
-          arguments: '{"value":"1.5"}'
-      dynamo_v1_jail_capture_provenance:
-        adapter_sha256: 703c359053ca2de318eaf1f5bbcfc12250b7bb0dd8477b4f0f0abf885d8b8c50
-        binary_sha256: 2f0d0a1f19b744a73085413172d7c139b63fec9d7511c139f263ae538c45d4ed
-        cargo_lock_sha256: f43dccdbe007716e0535799991896c8e7e5039c6ca47e3b4417f5c57c4085f95
-        compatibility_flags:
-        - conformance_async_tool_api
-        - conformance_tool_api_schemas
-        - conformance_gpt_oss_no_reasoning_init
-        - conformance_reasoning_context
-        crate_checksum: 5d539ebe2b7528a53e0b18cc833c7c51dac474172566c1249c82aa0f41705a90
-        implementation: dynamo_v1_jail
-        job_sha256: faab9ee0dd1970d2540568c1dd8df191230514370f6abc7b082b1704491457e6
-        results_sha256: db9abd3635123b07065c830cb456dd471ad9f0d471dad9d638f85b3bbc754a93
-        source_sha256: 6dd3b5afbcbe7d99071c61ea5d4351ae2321db6c4f75af565c246b3bafbdecaa
-        version: 11.0.13
-  context_34d223d3cc6c47d9:
-    mode: unified
-    record_metadata:
-      batch_final:
-        reasoning_text: ''
-        normal_text: ''
-        calls:
-        - name: schema_probe
-          arguments: '{"value":42}'
-      dynamo_v1_jail_capture_provenance:
-        adapter_sha256: 703c359053ca2de318eaf1f5bbcfc12250b7bb0dd8477b4f0f0abf885d8b8c50
-        binary_sha256: 2f0d0a1f19b744a73085413172d7c139b63fec9d7511c139f263ae538c45d4ed
-        cargo_lock_sha256: f43dccdbe007716e0535799991896c8e7e5039c6ca47e3b4417f5c57c4085f95
-        compatibility_flags:
-        - conformance_async_tool_api
-        - conformance_tool_api_schemas
-        - conformance_gpt_oss_no_reasoning_init
-        - conformance_reasoning_context
-        crate_checksum: 5d539ebe2b7528a53e0b18cc833c7c51dac474172566c1249c82aa0f41705a90
-        implementation: dynamo_v1_jail
-        job_sha256: faab9ee0dd1970d2540568c1dd8df191230514370f6abc7b082b1704491457e6
-        results_sha256: db9abd3635123b07065c830cb456dd471ad9f0d471dad9d638f85b3bbc754a93
-        source_sha256: 6dd3b5afbcbe7d99071c61ea5d4351ae2321db6c4f75af565c246b3bafbdecaa
-        version: 11.0.13
 record_defaults:
   member: conformance/fixtures-unified-v2/families/pythonic/dynamo_v1_jail-11.0.13.yaml
   producer: producer_9514a55ba91c066d
-  context: context_05851a357a7166b5
+  context: context_695a5c8122571a54
 records:
   adjacent_calls_partial_header:
     case_key: adjacent_calls_partial_header
@@ -36499,7 +36322,6 @@ records:
   native_quoted_control_then_call_progress:
     case_key: native_quoted_control_then_call_progress
     producer: producer_85cb19966bf513ea
-    context: context_695a5c8122571a54
     request: 65e51beb06a390e21dc5814fe8e6fa1f18a6fa872d279007b86ea67a77f77182
     unavailable:
       code: unsupported_request_mode
@@ -36533,7 +36355,6 @@ records:
   reason_markup_in_arg_empty_span_then_text:
     case_key: reason_markup_in_arg_empty_span_then_text
     producer: producer_85cb19966bf513ea
-    context: context_695a5c8122571a54
     request: 088d166a6a27e0ecb99554100bc3e71c4fd28f229375aeb00319b8b5d6a63afa
     unavailable:
       code: unsupported_request_mode
@@ -36541,7 +36362,6 @@ records:
   reason_markup_in_arg_empty_span_then_text_with_path:
     case_key: reason_markup_in_arg_empty_span_then_text_with_path
     producer: producer_85cb19966bf513ea
-    context: context_695a5c8122571a54
     request: 9af38492347eb7ae33428e3159338fb8bb5bce4c0e186f2a63ca30eccbd465c8
     unavailable:
       code: unsupported_request_mode
@@ -37759,99 +37579,3 @@ records:
       - kind: tool_call
         name: schema_probe
         arguments: '{"value":"{''a'':1}"}'
-  schema_enum_integer_union_string_nonmember:
-    case_key: schema_enum_integer_union_string_nonmember
-    producer: producer_662d4c73e1bbacec
-    context: context_12d9a092d80c8710
-    request: 9438f7984d01b562e2c4478bac6ef2d02345922649d037b205ff7fc7362b5ea6
-    output:
-      assembled:
-      - kind: tool_call
-        name: schema_probe
-        arguments: '{"value":"3"}'
-  schema_enum_string_literal_boolean_union:
-    case_key: schema_enum_string_literal_boolean_union
-    producer: producer_662d4c73e1bbacec
-    context: context_bbce1bcfab5459ac
-    request: 2c771097ffe964877d2e9cb5c0a85512c872fd604d3df59537e0637a544dc7a8
-    output:
-      assembled:
-      - kind: tool_call
-        name: schema_probe
-        arguments: '{"value":"True"}'
-  schema_float_const_integer_precision:
-    case_key: schema_float_const_integer_precision
-    producer: producer_662d4c73e1bbacec
-    context: context_560a725bcb37df36
-    request: fbb4d07d7d801867c59fc8775abae78edcff7c1b97d1d0f9f1f4654ff4d15c1b
-    output:
-      assembled:
-      - kind: tool_call
-        name: schema_probe
-        arguments: '{"value":"9007199254740993"}'
-  schema_overlapping_oneOf_union:
-    case_key: schema_overlapping_oneOf_union
-    producer: producer_662d4c73e1bbacec
-    request: 2677c45876cece45b3be9ac4644806e75a1edbdfc9ef858349106559c2e30f01
-    output:
-      assembled:
-      - kind: tool_call
-        name: schema_probe
-        arguments: '{"value":"42"}'
-  schema_ref_nested_id_scope:
-    case_key: schema_ref_nested_id_scope
-    producer: producer_662d4c73e1bbacec
-    request: ead420fbbcc5e9e9e5d8156cd720a57ddb1e73d585d1e6c94fc9507954029528
-    output:
-      assembled:
-      - kind: tool_call
-        name: schema_probe
-        arguments: '{"value":"42"}'
-  schema_type_array_string_integer_leading_zero:
-    case_key: schema_type_array_string_integer_leading_zero
-    producer: producer_662d4c73e1bbacec
-    context: context_88c6bfb08b5e0237
-    request: 8e6df0452db0cc2877b68fde61be2b8ec83e9e1f78e67b30fd6f6f2c8b8dd661
-    output:
-      assembled:
-      - kind: tool_call
-        name: schema_probe
-        arguments: '{"value":"007"}'
-  schema_type_array_string_integer_minimum:
-    case_key: schema_type_array_string_integer_minimum
-    producer: producer_662d4c73e1bbacec
-    request: d4e2e4594b85f9818691c653fb7e33d4587e48547988588761fa48d1dee347e9
-    output:
-      assembled:
-      - kind: tool_call
-        name: schema_probe
-        arguments: '{"value":"42"}'
-  schema_type_array_string_integer_not_const:
-    case_key: schema_type_array_string_integer_not_const
-    producer: producer_662d4c73e1bbacec
-    request: b6ebcba671ac248dde5d4800ea52f6c31c7e5020c2e46fbcd1fea4dbe57c712a
-    output:
-      assembled:
-      - kind: tool_call
-        name: schema_probe
-        arguments: '{"value":"42"}'
-  schema_type_array_string_number_decimal:
-    case_key: schema_type_array_string_number_decimal
-    producer: producer_662d4c73e1bbacec
-    context: context_e2e9b90923e4b1a4
-    request: f087aaad2a96f925c2625e3cfc15c346df722c38b019919cf66f49a1730b3012
-    output:
-      assembled:
-      - kind: tool_call
-        name: schema_probe
-        arguments: '{"value":"1.5"}'
-  schema_typed_enum_union:
-    case_key: schema_typed_enum_union
-    producer: producer_662d4c73e1bbacec
-    context: context_34d223d3cc6c47d9
-    request: 836e68a25079f2a43931a45c39e660527980a56d2a75ed528a5fd3a99ef753c4
-    output:
-      assembled:
-      - kind: tool_call
-        name: schema_probe
-        arguments: '{"value":42}'

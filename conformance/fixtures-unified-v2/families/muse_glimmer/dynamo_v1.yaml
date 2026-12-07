@@ -1,4 +1,4 @@
-capture_selection: {"family":"muse_glimmer","implementation":"dynamo_v1","lineage":[{"family":"muse_glimmer","implementation":"dynamo_v1","kind":"history","path":"conformance/fixtures-unified-v2/families/muse_glimmer/dynamo_v1-11.0.13.yaml","version":"11.0.13"}],"mode":"unified","payload_sha256":"0ccc0d7a99286ca2ff76bcdd83bacf6dc19ec07a55057cdd8d68ae37bfca00a4","source":"conformance/fixtures-unified-v2/families/muse_glimmer/dynamo_v1-11.0.13.yaml","surface":"unified","version":"11.0.13"}
+capture_selection: {"family":"muse_glimmer","implementation":"dynamo_v1","lineage":[{"family":"muse_glimmer","implementation":"dynamo_v1","kind":"history","path":"conformance/fixtures-unified-v2/families/muse_glimmer/dynamo_v1-11.0.13.yaml","version":"11.0.13"}],"mode":"unified","payload_sha256":"c835e5656d254d7f6c605d530025cec0ed0bf8f5f81ba693f920eee5fff2d630","source":"conformance/fixtures-unified-v2/families/muse_glimmer/dynamo_v1-11.0.13.yaml","surface":"unified","version":"11.0.13"}
 document:
   mode: unified
 schema_version: 3
@@ -16,11 +16,6 @@ origins:
     source_sha256: 0f83cc3036264d1433673f43b19bf73b9f1622f63ec25948ef35bfc3b3a4c306
     adapter_sha256: 7b3752cecc1fb5047e41d1c4f10a092c3f909826b4e00b9170ac967b53fba738
     job_sha256: 9817246ec2cc96ddefe096ef1f15453fdcbb7cfb6e566aeca91894f73e9d4098
-  origin_d15310e7e5ccacdf:
-    crate_version: 11.0.13
-    source_sha256: 79de9ebac8bcb8586b304853f799ef0c657bdf5f09a34a0118b7379dbe24242b
-    adapter_sha256: c5715a620509ec3b35dea8d496854ceb44c8a9417e85c138b291fb07a12eb637
-    job_sha256: 5694b5c93ac49de57e367238082e18bcef691bfb15a1129532e4197fea63275a
 producers:
   producer_61c90da665c3d442:
     captured_with:
@@ -30,10 +25,6 @@ producers:
     captured_with:
       dynamo_v1: 11.0.13
     capture_origin: origin_af4cfd2466e2ae4c
-  producer_90ee9720cd86f38e:
-    captured_with:
-      dynamo_v1: 11.0.13
-    capture_origin: origin_d15310e7e5ccacdf
 contexts:
   context_d657be1de8068f58:
     mode: unified
@@ -58991,25 +58982,6 @@ contexts:
           source_sha256: 0f83cc3036264d1433673f43b19bf73b9f1622f63ec25948ef35bfc3b3a4c306
           version: 11.0.13
         resolution: fresh_execution
-  context_c6a797024069521e:
-    mode: unified
-    record_metadata:
-      dynamo_v1_capture_provenance:
-        adapter_sha256: c5715a620509ec3b35dea8d496854ceb44c8a9417e85c138b291fb07a12eb637
-        binary_sha256: e5f92f26dd4619dadc6acee13ce345ac9d31ba20b23da2c0ca4555655323412c
-        cargo_lock_sha256: a6b92341ad999cbed46400b89d246b1998d00cd44006dcf718c2071869c3860d
-        compatibility_flags:
-        - conformance_async_tool_api
-        - conformance_tool_api_schemas
-        - conformance_gpt_oss_no_reasoning_init
-        - conformance_no_jail
-        - conformance_reasoning_context
-        crate_checksum: 5d539ebe2b7528a53e0b18cc833c7c51dac474172566c1249c82aa0f41705a90
-        implementation: dynamo_v1
-        job_sha256: 5694b5c93ac49de57e367238082e18bcef691bfb15a1129532e4197fea63275a
-        results_sha256: 00fe5238a9d555042d5405f4ed69aa4ff4d3f70d9256fdebdfde238404a68e83
-        source_sha256: 79de9ebac8bcb8586b304853f799ef0c657bdf5f09a34a0118b7379dbe24242b
-        version: 11.0.13
 record_defaults:
   member: conformance/fixtures-unified-v2/families/muse_glimmer/dynamo_v1-11.0.13.yaml
   producer: producer_9b1c0687e8724ecb
@@ -61371,86 +61343,6 @@ records:
     case_key: xml_string_type_single_quoted_object
     context: context_9ca61a0e9094fab2
     request: 57c037d9d1fe4e0b4538fefefd9f31356dbdbd3ad78dbbf9a8451c46a597896e
-    unavailable:
-      code: unsupported_family
-      detail: No registered reasoning + batch tool parser for this family
-  schema_enum_integer_union_string_nonmember:
-    case_key: schema_enum_integer_union_string_nonmember
-    producer: producer_90ee9720cd86f38e
-    context: context_c6a797024069521e
-    request: 60b23333fdabc03ccc621be0a8cd45633c2eef025e8af88863f2646efbaf8ea6
-    unavailable:
-      code: unsupported_family
-      detail: No registered reasoning + batch tool parser for this family
-  schema_enum_string_literal_boolean_union:
-    case_key: schema_enum_string_literal_boolean_union
-    producer: producer_90ee9720cd86f38e
-    context: context_c6a797024069521e
-    request: 8dee6f73eaaa837cc3e48ea20247649ea56b607de5719f5db0bf033c4fcd3fef
-    unavailable:
-      code: unsupported_family
-      detail: No registered reasoning + batch tool parser for this family
-  schema_float_const_integer_precision:
-    case_key: schema_float_const_integer_precision
-    producer: producer_90ee9720cd86f38e
-    context: context_c6a797024069521e
-    request: a1ba0165b0a7e1975b0fb9668ffc69879522f7a5c79d4f04f33c0f814f385948
-    unavailable:
-      code: unsupported_family
-      detail: No registered reasoning + batch tool parser for this family
-  schema_overlapping_oneOf_union:
-    case_key: schema_overlapping_oneOf_union
-    producer: producer_90ee9720cd86f38e
-    context: context_c6a797024069521e
-    request: ea2087525b4606bdf182d2bcd116a72ae468993763883686dc79b83380fbecdd
-    unavailable:
-      code: unsupported_family
-      detail: No registered reasoning + batch tool parser for this family
-  schema_ref_nested_id_scope:
-    case_key: schema_ref_nested_id_scope
-    producer: producer_90ee9720cd86f38e
-    context: context_c6a797024069521e
-    request: 217a9e990cf4d0aeabd3dad0833197d2af03512666b5d50e786fc8eaf41616a2
-    unavailable:
-      code: unsupported_family
-      detail: No registered reasoning + batch tool parser for this family
-  schema_type_array_string_integer_leading_zero:
-    case_key: schema_type_array_string_integer_leading_zero
-    producer: producer_90ee9720cd86f38e
-    context: context_c6a797024069521e
-    request: 1b75f6203656eb1dc522ea08f6e4688f381258884e3d34a6a04b5677f785d2ac
-    unavailable:
-      code: unsupported_family
-      detail: No registered reasoning + batch tool parser for this family
-  schema_type_array_string_integer_minimum:
-    case_key: schema_type_array_string_integer_minimum
-    producer: producer_90ee9720cd86f38e
-    context: context_c6a797024069521e
-    request: cdaafceeea989a17510c8c359c5b30a13a9d3c25d0be6702c357cc8e00d8f407
-    unavailable:
-      code: unsupported_family
-      detail: No registered reasoning + batch tool parser for this family
-  schema_type_array_string_integer_not_const:
-    case_key: schema_type_array_string_integer_not_const
-    producer: producer_90ee9720cd86f38e
-    context: context_c6a797024069521e
-    request: d1131902ecb254813c99e5ecc62977f46b0e30da84c91c738248ffb9e593ba0d
-    unavailable:
-      code: unsupported_family
-      detail: No registered reasoning + batch tool parser for this family
-  schema_type_array_string_number_decimal:
-    case_key: schema_type_array_string_number_decimal
-    producer: producer_90ee9720cd86f38e
-    context: context_c6a797024069521e
-    request: f94290b743453284cab3c997ee7e25b3efe7e5b59cdef2f15600cc8518f87918
-    unavailable:
-      code: unsupported_family
-      detail: No registered reasoning + batch tool parser for this family
-  schema_typed_enum_union:
-    case_key: schema_typed_enum_union
-    producer: producer_90ee9720cd86f38e
-    context: context_c6a797024069521e
-    request: 364ca9581820537b42db8e199604c3cb4be34da4044fef82f35f5f345093d030
     unavailable:
       code: unsupported_family
       detail: No registered reasoning + batch tool parser for this family
