@@ -64,9 +64,9 @@ enum Effort {
 
 impl Effort {
     /// The trained names, plus the effort names OpenAI clients send (`medium` is their
-    /// default). The reference encoder raises on those; the aliases follow the table of
-    /// the checkpoint's serving integration, so the prompt only ever states a trained
-    /// name.
+    /// default). The reference encoder raises on those; the aliases follow the table
+    /// SGLang documents for this model (vLLM maps only `none`), so the prompt only ever
+    /// states a trained name.
     fn parse(name: &str) -> Option<Self> {
         match name {
             "xhigh" | "max" | "ultra" => Some(Self::Xhigh),
@@ -1477,12 +1477,14 @@ mod tests {
 
     #[test]
     fn factory_selects_the_formatter_by_model_type_only() {
-        let selected = |model_type: Option<&str>, name: &str| {
-            crate::native_formatter_for(&model_type.map(str::to_owned), name).is_some()
+        let selected = |model_type: Option<&str>| {
+            crate::qwen4_formatter_for(&model_type.map(str::to_owned), false).is_some()
         };
-        assert!(selected(Some("qwen4_moe"), "renamed"));
+        assert!(selected(Some("qwen4_moe")));
         // The previous generation ships a Jinja template and keeps using it.
-        assert!(!selected(Some("qwen4_exp"), "qwen4"));
-        assert!(!selected(None, "qwen4-35b"));
+        assert!(!selected(Some("qwen4_exp")));
+        assert!(!selected(None));
+        // The selector that takes no `tool_choice: "none"` setting must not pick Qwen4.
+        assert!(crate::native_formatter_for(&Some("qwen4_moe".to_string()), "qwen4-35b").is_none());
     }
 }

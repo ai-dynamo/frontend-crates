@@ -144,11 +144,12 @@ pub type FunctionType = ChatCompletionToolType;
 /// DeepSeek-V4 compatible clients may send it by default. Keep this local enum
 /// wire-compatible with upstream values and include `max`.
 ///
-/// `off` is accepted as a spelling of `none`: Qwen4's model card documents
-/// `reasoning_effort: "off"` as the top-level way to disable thinking.
+/// `off` is accepted as a spelling of `none`: it is Qwen4's name for the effort that
+/// disables thinking. The model card sets it in `chat_template_kwargs`; SGLang's guide
+/// for the model sends it as the top-level `reasoning_effort`.
 ///
-/// `ultra` is accepted as a spelling of `xhigh`: Qwen4's serving integration
-/// lists it as an alias of that effort.
+/// `ultra` is accepted as a spelling of `xhigh`: SGLang's request schema has it, and
+/// SGLang maps it to `xhigh` for Qwen4.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 #[cfg_attr(feature = "protocol-schema", derive(utoipa::ToSchema))]

@@ -113,6 +113,9 @@ fn is_kimi_k3(model_type_lower: &Option<String>, display_name_lower: &str) -> bo
 ///
 /// Selection is by the `config.json` model type only. The previous generation
 /// (`qwen4_exp`) ships a Jinja template and keeps using it.
+///
+/// Like Kimi K3, Qwen4 is not selected by [`native_formatter_for`]: the caller states here
+/// whether `tool_choice: "none"` drops the tools from the prompt.
 pub fn qwen4_formatter_for(
     model_type_lower: &Option<String>,
     exclude_tools_when_tool_choice_none: bool,
@@ -148,12 +151,6 @@ pub fn native_formatter_for(
         return Some(PromptFormatter::OAI(Arc::new(
             super::inkling::InklingFormatter,
         )));
-    }
-
-    // Callers that honor `tool_choice: "none"` by dropping tools select Qwen4 through
-    // `qwen4_formatter_for` instead.
-    if let Some(formatter) = qwen4_formatter_for(model_type_lower, false) {
-        return Some(formatter);
     }
 
     deepseek_formatter_for(model_type_lower, display_name_lower)

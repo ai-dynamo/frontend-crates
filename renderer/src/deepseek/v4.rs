@@ -799,11 +799,6 @@ mod tests {
         );
     }
 
-    /// Bug: `json_dumps` tracks in-string state via `prev_char != '\\'` which
-    /// mis-handles consecutive backslashes. A value containing `\\` (one literal
-    /// backslash in JSON) makes the helper think the closing `"` is escaped,
-    /// so it stops inserting Python-compatible spaces after subsequent `:`/`,`.
-    ///
     /// Python `json.dumps({"path": "\\", "count": 5}, ensure_ascii=False)`
     /// emits `{"path": "\\", "count": 5}` — space after every `:` and `,`.
     #[test]
