@@ -1305,7 +1305,8 @@ llava` with a `clip_vision_model` tower from `config.json` and the image
 processor file (`preprocessor_config.json`, or the nested transformers v5
 `processor_config.json`). The placeholder count comes from the model, as
 vLLM counts it. A `processor_config.json` count field that disagrees is
-refused, because the model rejects that count.
+refused, because the model rejects that count. A count field that the file
+omits takes its Transformers default.
 
 - **Decode.** `decode_image` is `decode_rgb_exif_transposed`: like
   transformers' `load_image`, it applies the EXIF orientation. An engine
@@ -1429,7 +1430,9 @@ that pick each pinpoint on both backends, two-image prompts, and refusals).
 `llava-hf/llava-v1.6-34b-hf` to the same spec with `image_token_id` 64000.
 
 Not implemented: a request override of the size or the pinpoints, which
-changes HF's tiles but not its count, and vision towers other than CLIP.
+changes HF's tiles but not its count, the `full` feature strategy, whose
+features `LlavaNextModel` cannot pack into tiles, and vision towers other
+than CLIP.
 
 ## 16. Roadmap
 

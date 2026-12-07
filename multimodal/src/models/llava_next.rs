@@ -121,6 +121,13 @@ impl LlavaNextProcessor {
                  of at most {MAX_RESIZED_PIXELS} pixels"
             )));
         }
+        // LlavaNextModel.pack_image_features reshapes each tile into the patch grid,
+        // which the CLS that `full` keeps breaks.
+        if spec.vision_feature_select_strategy == FeatureSelect::Full {
+            return Err(MmError::unsupported(
+                "llava_next spec: vision_feature_select_strategy must be default",
+            ));
+        }
         let side = (tile / spec.patch_size) as usize;
         let dropped = usize::from(spec.vision_feature_select_strategy == FeatureSelect::Default);
         let base = (side * side)
@@ -364,10 +371,11 @@ mod tests {
             edit(&mut spec);
             LlavaNextProcessor::new(spec).map(|processor| processor.base)
         };
-        assert_eq!(
-            new(|spec| spec.vision_feature_select_strategy = FeatureSelect::Full).unwrap(),
-            577
-        );
+        assert!(matches!(
+            new(|spec| spec.vision_feature_select_strategy = FeatureSelect::Full),
+            Err(MmError::Unsupported { message, .. })
+                if message == "llava_next spec: vision_feature_select_strategy must be default"
+        ));
         assert!(new(|spec| spec.crop_size = [336, 224]).is_err());
         assert!(new(|spec| spec.image_grid_pinpoints = Vec::new()).is_err());
         assert!(new(|spec| spec.image_grid_pinpoints.push([336, 500])).is_err());
