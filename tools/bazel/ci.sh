@@ -100,16 +100,55 @@ plan() {
 # Preserve the complete Cargo lane and the existing multimodal shortcut.
 # The stacked Bazel migration can consume prior results once it has task targets.
 scope() {
-    local conformance=true
-    if [[ "$("$(dirname "$0")/../scope.sh")" == multimodal ]]; then
+    local conformance=true rust=true rust_mode files before
+    rust_mode=$("$(dirname "$0")/../scope.sh")
+    if [[ "$rust_mode" == multimodal ]]; then
         conformance=false
     fi
-    printf 'conformance=%s\nrust=true\nstructural_tag_compat=%s\n' "$conformance" "$conformance" >> "$GITHUB_OUTPUT"
+
+    # Mirror pushes are incremental. Skip Rust only when this push changes
+    # nothing, or changes Markdown directly under top-level docs, and the
+    # preceding commit's complete Rust job passed.
+    if [[ "${GITHUB_EVENT_NAME:-}" == push && "${GITHUB_REF:-}" =~ ^refs/heads/pull-request/[0-9]+$ ]]; then
+        before=${CI_PUSH_BEFORE:-}
+        if [[ "${CI_PREVIOUS_RUST_SUCCESS:-false}" == true && -n "$before" ]] &&
+            git rev-parse --verify "$before^{commit}" >/dev/null 2>&1 &&
+            files=$(git diff --no-renames --name-only "$before" HEAD); then
+            rust=false
+            if [[ -n "$files" ]] && grep -qvE '^docs/[^/]+\.md$' <<< "$files"; then
+                rust=true
+            fi
+        fi
+    fi
+    {
+        printf 'conformance=%s\n' "$conformance"
+        printf 'rust=%s\n' "$rust"
+        printf 'rust_mode=%s\n' "$rust_mode"
+    } >> "$GITHUB_OUTPUT"
 }
 
-previous_results() {
-    # This branch does not use preceding workflow results for admission.
-    printf 'rust=false\nconformance=false\nstructural_tag_compat=false\n' >> "$GITHUB_OUTPUT"
+previous_rust() {
+    local success=false run_ref run_id run_attempt result repository
+    repository=${GITHUB_REPOSITORY:?GITHUB_REPOSITORY is required}
+    if [[ -n "${CI_PUSH_BEFORE:-}" ]]; then
+        if run_ref=$(gh api --paginate \
+            "repos/${repository}/actions/workflows/ci.yml/runs?head_sha=${CI_PUSH_BEFORE}&branch=${GITHUB_REF_NAME}&event=push&per_page=100" \
+            2>/dev/null | jq -sr '[.[].workflow_runs[] | select(.head_sha == env.CI_PUSH_BEFORE and .head_branch == env.GITHUB_REF_NAME and .event == "push")] | sort_by([.run_number, .run_attempt]) | last | select(.status == "completed" and .conclusion == "success") | [.id, .run_attempt] | @tsv'); then
+            if [[ -n "$run_ref" ]]; then
+                IFS=$'\t' read -r run_id run_attempt <<< "$run_ref"
+            fi
+            if [[ "${run_id:-}" =~ ^[0-9]+$ && "${run_attempt:-}" =~ ^[0-9]+$ ]] &&
+                result=$(gh api --paginate \
+                "repos/${repository}/actions/runs/${run_id}/attempts/${run_attempt}/jobs?per_page=100" \
+                2>/dev/null | jq -sr '[.[].jobs[] | select(.name == "rust" and .conclusion == "success") | select(any(.steps[]; .name == "Rust checks" and .conclusion == "success")) | select(any(.steps[]; .name == "Run parser arbitrary-precision feature mode" and .conclusion == "success"))] | length > 0'); then
+                [[ "$result" == true ]] && success=true
+            fi
+        fi
+    fi
+    if [[ "$success" != true ]]; then
+        echo "::notice::No successful Rust run was found on the preceding mirror commit; Rust checks will run."
+    fi
+    printf 'success=%s\n' "$success" >> "$GITHUB_OUTPUT"
 }
 
 affected() {
@@ -241,9 +280,10 @@ prune_pr_cache() {
 case "${1:-}" in
     install) install_bazelisk ;;
     plan) plan ;;
+    previous-rust) previous_rust ;;
     prune-pr-cache) prune_pr_cache "${2:?PR number required}" "${3:-latest}" ;;
     scope) scope ;;
     affected) affected "${2:-origin/main}" ;;
     test) run_tests ;;
-    *) echo "usage: $0 install|plan|scope|affected [base]|test" >&2; exit 2 ;;
+    *) echo "usage: $0 install|plan|previous-rust|scope|affected [base]|test" >&2; exit 2 ;;
 esac
