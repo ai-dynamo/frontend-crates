@@ -6,6 +6,7 @@
 //! selects is part of its spec — they quantize or round differently, so their
 //! outputs are NOT interchangeable at the byte level.
 
+use super::try_filled;
 use crate::{MmError, Result, execution};
 
 /// PIL's `PRECISION_BITS` for 8-bit images: weights quantized to i32.
@@ -150,19 +151,10 @@ struct Coeffs {
     prec: u32,
 }
 
-fn allocation_failed() -> MmError {
-    MmError::limit_exceeded("resize: buffer allocation failed")
-}
+const ALLOCATION_FAILED: &str = "resize: buffer allocation failed";
 
-/// `len` copies of `value`; `LimitExceeded` when `len` overflowed or the
-/// allocation fails.
-fn try_filled<T: Clone>(len: Option<usize>, value: T) -> Result<Vec<T>> {
-    let len = len.ok_or_else(allocation_failed)?;
-    let mut out = Vec::new();
-    out.try_reserve_exact(len)
-        .map_err(|_| allocation_failed())?;
-    out.resize(len, value);
-    Ok(out)
+fn allocation_failed() -> MmError {
+    MmError::limit_exceeded(ALLOCATION_FAILED)
 }
 
 fn precompute_coeffs(in_size: usize, out_size: usize, resample: FixedPoint) -> Result<Coeffs> {
@@ -173,8 +165,8 @@ fn precompute_coeffs(in_size: usize, out_size: usize, resample: FixedPoint) -> R
     let ksize = support.ceil() as usize * 2 + 1;
     let ss = 1.0 / filterscale;
 
-    let mut kkf = try_filled(out_size.checked_mul(ksize), 0.0f64)?;
-    let mut bounds = try_filled(Some(out_size), (0usize, 0usize))?;
+    let mut kkf = try_filled(out_size.checked_mul(ksize), 0.0f64, ALLOCATION_FAILED)?;
+    let mut bounds = try_filled(Some(out_size), (0usize, 0usize), ALLOCATION_FAILED)?;
     for xx in 0..out_size {
         let center = (xx as f64 + 0.5) * scale;
         let mut xmin = (center - support + 0.5) as i32;
@@ -203,7 +195,7 @@ fn precompute_coeffs(in_size: usize, out_size: usize, resample: FixedPoint) -> R
 
     let prec = resample.precision(&kkf);
     let factor = (1i64 << prec) as f64;
-    let mut kk = try_filled(Some(kkf.len()), 0i32)?;
+    let mut kk = try_filled(Some(kkf.len()), 0i32, ALLOCATION_FAILED)?;
     for (k, &v) in kk.iter_mut().zip(&kkf) {
         *k = if v < 0.0 {
             (-0.5 + v * factor) as i32
@@ -237,7 +229,11 @@ fn resample_horizontal<const C: usize>(
     out_w: usize,
     c: &Coeffs,
 ) -> Result<Vec<u8>> {
-    let mut out = try_filled(h.checked_mul(out_w).and_then(|n| n.checked_mul(C)), 0u8)?;
+    let mut out = try_filled(
+        h.checked_mul(out_w).and_then(|n| n.checked_mul(C)),
+        0u8,
+        ALLOCATION_FAILED,
+    )?;
     execution::for_chunks_mut(&mut out, out_w * C, |y, row| {
         let src_row = &src[y * w * C..(y + 1) * w * C];
         for xx in 0..out_w {
@@ -264,7 +260,11 @@ fn resample_vertical<const C: usize>(
     out_h: usize,
     c: &Coeffs,
 ) -> Result<Vec<u8>> {
-    let mut out = try_filled(out_h.checked_mul(w).and_then(|n| n.checked_mul(C)), 0u8)?;
+    let mut out = try_filled(
+        out_h.checked_mul(w).and_then(|n| n.checked_mul(C)),
+        0u8,
+        ALLOCATION_FAILED,
+    )?;
     execution::for_chunks_mut(&mut out, w * C, |yy, row| {
         let (ymin, count) = c.bounds[yy];
         let k = &c.kk[yy * c.ksize..yy * c.ksize + count];

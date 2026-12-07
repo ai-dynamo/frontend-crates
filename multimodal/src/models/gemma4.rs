@@ -16,6 +16,7 @@ use std::borrow::Cow;
 
 use crate::image::decode::{DecodeLimits, decode_rgb_exif_transposed};
 use crate::image::resize::resize_rgb;
+use crate::image::try_filled;
 use crate::models::qwen_vl::Resampler;
 use crate::processor::{
     DecodedMedia, ExpansionPart, MediaMetadata, MmFamilyProcessor, ProcessedItem, Tensor,
@@ -218,8 +219,9 @@ impl MmFamilyProcessor for Gemma4Processor {
         let rows = self.spec.max_soft_tokens as usize * (self.window / patch).pow(2);
         let line = patch * 3;
         // Before the resize: a spec, not an image, sets these sizes.
-        let mut values = filled(rows * patch * line, 0f32)?;
-        let mut positions = filled(rows * 2, -1i64)?;
+        let failed = "gemma4: feature allocation failed";
+        let mut values = try_filled(rows.checked_mul(patch * line), 0f32, failed)?;
+        let mut positions = try_filled(rows.checked_mul(2), -1i64, failed)?;
         let resized = if (th, tw) == (h, w) {
             Cow::Borrowed(&rgb[..])
         } else {
@@ -263,14 +265,6 @@ impl MmFamilyProcessor for Gemma4Processor {
         let tokens: Vec<usize> = items.iter().map(|item| item.feature_token_count).collect();
         self.expand(input_ids, &tokens)
     }
-}
-
-fn filled<T: Clone>(len: usize, value: T) -> Result<Vec<T>> {
-    let mut out = Vec::new();
-    out.try_reserve_exact(len)
-        .map_err(|_| MmError::limit_exceeded("gemma4: feature allocation failed"))?;
-    out.resize(len, value);
-    Ok(out)
 }
 
 #[cfg(test)]

@@ -275,9 +275,10 @@ fn spec_from_sources(config: &Value, sources: &ProcessorSources) -> Result<Proce
             } else {
                 Some(&sources.processor)
             };
-            let selectors = [file, config.as_object()];
             Ok(ProcessorSpec::Gemma4(resolve_gemma4(
-                config, sources, &selectors,
+                config,
+                sources,
+                &[file],
             )?))
         }
         Some("phi3_v") => Err(MmError::unsupported(
@@ -1070,6 +1071,10 @@ pub fn spec_from_model_dir(dir: &std::path::Path) -> Result<ProcessorSpec> {
         }
         Some("gemma4" | "gemma4_unified") => {
             let sources = processor_sources(dir)?;
+            // Gemma4Processor also loads its video processor, so an unreadable video file fails it.
+            if sources.video.is_none() {
+                read_optional_json(dir, "video_preprocessor_config.json")?;
+            }
             // AutoProcessor reads the image settings only when preprocessor_config.json
             // exists, and the video settings only when it does not.
             let settings = if dir.join("preprocessor_config.json").exists() {
@@ -1084,7 +1089,6 @@ pub fn spec_from_model_dir(dir: &std::path::Path) -> Result<ProcessorSpec> {
                 Some(&sources.processor),
                 settings.and_then(Value::as_object),
                 tokenizer.as_ref().and_then(Value::as_object),
-                config.as_object(),
             ];
             resolve_gemma4(&config, &sources, &selectors).map(ProcessorSpec::Gemma4)
         }
@@ -2209,13 +2213,26 @@ fn resolve_gemma4(
         )
     };
     // AutoProcessor takes the processor class, and a remote AutoProcessor,
-    // from the documents up to the first that names a class.
+    // from the documents up to the first that names a class. It reads
+    // config.json last, through AutoConfig, which a remote config class replaces.
     let named = |value: Option<&Value>| value.filter(|value| !value.is_null()).cloned();
-    for document in selectors.iter().flatten() {
-        let remote = (document.get("auto_map")).and_then(|auto_map| auto_map.get("AutoProcessor"));
-        if let Some(remote) = named(remote) {
+    let files = selectors
+        .iter()
+        .flatten()
+        .map(|document| (*document, false));
+    for (document, last) in files.chain(config.as_object().map(|document| (document, true))) {
+        let remote = |key: &str| {
+            named(
+                document
+                    .get("auto_map")
+                    .and_then(|auto_map| auto_map.get(key)),
+            )
+        };
+        if let Some(remote) =
+            remote("AutoProcessor").or_else(|| remote("AutoConfig").filter(|_| last))
+        {
             return Err(MmError::unsupported(format!(
-                "gemma4: AutoProcessor {remote} cannot be honored"
+                "gemma4: auto_map class {remote} cannot be honored"
             )));
         }
         if let Some(class) = named(document.get("processor_class")) {
@@ -3484,6 +3501,10 @@ mod tests {
         let expected = gemma4(spec_from_hf_configs(GEMMA4_CONFIG, GEMMA4_PROCESSOR)).unwrap();
         let classless = GEMMA4_PROCESSOR.replace(r#""processor_class": "Gemma4Processor","#, "");
         let llava_config = GEMMA4_CONFIG.replace('}', r#", "processor_class": "LlavaProcessor"}"#);
+        let custom_config = GEMMA4_CONFIG.replace(
+            '}',
+            r#", "auto_map": {"AutoConfig": "configuration_x.XConfig"}}"#,
+        );
         let flat = |class: &str| {
             let processor: Value = serde_json::from_str(GEMMA4_PROCESSOR).unwrap();
             let mut image = processor["image_processor"].clone();
@@ -3495,6 +3516,8 @@ mod tests {
             (GEMMA4_CONFIG, flat("LlavaProcessor"), false),
             (llava_config.as_str(), GEMMA4_PROCESSOR.to_owned(), true),
             (llava_config.as_str(), classless.clone(), false),
+            (custom_config.as_str(), GEMMA4_PROCESSOR.to_owned(), true),
+            (custom_config.as_str(), classless.clone(), false),
         ] {
             let resolved = gemma4(spec_from_hf_configs(config, &processor));
             if honored {
@@ -3558,6 +3581,13 @@ mod tests {
             ),
             (GEMMA4_CONFIG, classless.clone(), remote, false),
             (remote_config.as_str(), classless.clone(), json!({}), false),
+            (
+                custom_config.as_str(),
+                classless.clone(),
+                class("Gemma4Processor"),
+                true,
+            ),
+            (custom_config.as_str(), classless.clone(), json!({}), false),
         ] {
             let resolved = in_dir(config, &processor, &tokenizer);
             if honored {
@@ -3573,6 +3603,18 @@ mod tests {
                 );
             }
         }
+        // Without nested video settings, the video processor reads the standalone file.
+        let mut no_video: Value = serde_json::from_str(GEMMA4_PROCESSOR).unwrap();
+        no_video.as_object_mut().unwrap().remove("video_processor");
+        std::fs::write(dir.join("video_preprocessor_config.json"), "{not json").unwrap();
+        assert!(matches!(
+            in_dir(GEMMA4_CONFIG, &no_video.to_string(), &json!({})),
+            Err(MmError::InvalidInput { .. })
+        ));
+        assert_eq!(
+            in_dir(GEMMA4_CONFIG, GEMMA4_PROCESSOR, &json!({})).unwrap(),
+            expected
+        );
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
