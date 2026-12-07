@@ -40,6 +40,14 @@ pub(crate) enum Format {
     Or(OrFormat),
     // Native ATEM needs repeated call messages with bounded cardinality.
     Repeat(RepeatFormat),
+    // Bounded raw strings use an XGrammar rule character budget.
+    Grammar(GrammarFormat),
+}
+
+/// `grammar` format: an EBNF grammar (XGrammar `GrammarFormat`, default `ebnf` syntax).
+#[derive(Debug, Clone, Serialize)]
+pub(crate) struct GrammarFormat {
+    pub grammar: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -264,7 +272,11 @@ pub(super) fn reserve_v41_closing_prefix(format: &mut Format) {
             reserve_v41_closing_prefix(&mut nested.content);
         }
         Format::Repeat(repeat) => reserve_v41_closing_prefix(&mut repeat.content),
-        Format::ConstString(_) | Format::Regex(_) | Format::AnyText(_) | Format::AnyTokens(_) => {}
+        Format::ConstString(_)
+        | Format::Regex(_)
+        | Format::AnyText(_)
+        | Format::AnyTokens(_)
+        | Format::Grammar(_) => {}
     }
 }
 
