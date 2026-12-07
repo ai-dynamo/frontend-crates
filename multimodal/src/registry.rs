@@ -1382,15 +1382,16 @@ struct AddedToken {
     content: String,
 }
 
-/// The parts of a Nemotron `tokenizer.json` that resolution reads.
+/// The parts of a Nemotron `tokenizer.json` that resolution reads. The image
+/// ids need only `added_tokens`; `M = IgnoredAny` skips the vocabulary.
 #[derive(serde::Deserialize)]
-struct NemotronTokenizer {
+struct NemotronTokenizer<M> {
     added_tokens: Vec<AddedToken>,
     #[serde(default)]
-    model: Value,
+    model: M,
 }
 
-impl NemotronTokenizer {
+impl<M: serde::de::DeserializeOwned + Default> NemotronTokenizer<M> {
     fn parse(json: &str) -> Result<Self> {
         serde_json::from_str(json)
             .map_err(|error| MmError::invalid_input_with_source("invalid tokenizer.json", error))
@@ -1479,7 +1480,7 @@ fn resolve_nemotron_vl(
         norm_std: [f32; 3],
     }
 
-    let tokenizer = NemotronTokenizer::parse(tokenizer_json)?;
+    let tokenizer = NemotronTokenizer::<Value>::parse(tokenizer_json)?;
     let pre = sources.image.as_ref().ok_or_else(|| {
         MmError::invalid_input(
             "nemotron_h_omni: no preprocessor_config.json or image_processor entry",
@@ -1635,7 +1636,8 @@ fn resolve_nemotron_nano_omni(
             ))
         })?;
     let [image_token_id, image_start_token_id, image_end_token_id] =
-        NemotronTokenizer::parse(tokenizer_json)?.image_ids(NANO_OMNI, config)?;
+        NemotronTokenizer::<serde::de::IgnoredAny>::parse(tokenizer_json)?
+            .image_ids(NANO_OMNI, config)?;
     Ok(NemotronVlSpec {
         image_token_id,
         image_start_token_id,
