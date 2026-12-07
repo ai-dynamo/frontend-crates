@@ -1494,6 +1494,11 @@ pub(crate) struct ReasoningSpec {
 /// owned field is the ordinary way to do that — no `RefCell` needed, since
 /// parsing and the later lookup never run at the same time.
 pub(crate) trait InvokeEmitter {
+    /// Hold a possible standalone artifact; on flush, suppress only an exact match.
+    fn suppress_standalone_text(&self, _text: &str, _flush: bool) -> bool {
+        false
+    }
+
     /// Forget active argument progress while retaining identities already published.
     fn abandon_invoke(&mut self) {}
 
@@ -2661,17 +2666,18 @@ impl<E: InvokeEmitter> WrappedBlockScanner<E> {
         let Some(boundary) = self.invoke_boundary.as_ref() else {
             return find_marker(text, invoke_start);
         };
+        let alternate = boundary.bare_invoke_start(text);
         let mut cursor = 0;
         while let Some(relative) = find_marker(&text[cursor..], invoke_start) {
             let at = cursor + relative;
             if (at > 0 || boundary.accepts_buffer_start(self.buffer_previous))
                 && boundary.opens(text, at)
             {
-                return Some(at);
+                return Some(alternate.map_or(at, |alternate| at.min(alternate)));
             }
             cursor = at + invoke_start.len();
         }
-        None
+        alternate
     }
 
     fn active_invoke_start(&self) -> Option<usize> {
@@ -4038,6 +4044,16 @@ impl<E: InvokeEmitter> WrappedBlockScanner<E> {
             };
 
             let Some((start, marker)) = next_marker else {
+                if self.buffer_previous.is_none()
+                    && !self.buffer.is_empty()
+                    && self.emitter.suppress_standalone_text(&self.buffer, flush)
+                {
+                    if flush {
+                        self.consume_buffer_prefix(self.buffer.len());
+                    }
+                    break;
+                }
+
                 // No marker present: emit buffered text, but hold back a trailing
                 // partial marker (split across this chunk boundary) unless flushing.
                 let keep = if flush { 0 } else { self.holdback_len() };
