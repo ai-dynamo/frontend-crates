@@ -287,15 +287,14 @@ fn extract_response_text(message: &str) -> String {
     if let Some(close) = logical.find(RESPONSE_CLOSE) {
         let text = &logical[..close];
         let end = text.match_indices(CALL_OPEN_PREFIX).find_map(|(at, _)| {
-            let (_, header_len) = parse_call_header(&text[at..])?;
-            let body = text[at + header_len..].trim_start();
-            if body.contains(CALL_CLOSE)
-                || !body.starts_with(ARGUMENT_OPEN_PREFIX) && !body.starts_with(JSON_OPEN_PREFIX)
-            {
-                return None;
+            if let Some((_, header_len)) = parse_call_header(&text[at..]) {
+                let body = text[at + header_len..].trim_start();
+                if body.contains(CALL_CLOSE) {
+                    return None;
+                }
             }
             let before = text[..at].trim_end();
-            Some(before.strip_suffix(TOOLS_OPEN).map_or(at, str::len))
+            Some(before.rfind(TOOLS_OPEN).unwrap_or(at))
         });
         return strip_leading_message_open(&text[..end.unwrap_or(close)]).to_string();
     }
@@ -791,6 +790,43 @@ mod tests {
         assert_eq!(normal, "");
         assert_eq!(calls.len(), 1);
         assert_eq!(calls[0].function.name, "first");
+    }
+
+    #[test]
+    fn prompt_consumed_response_close_bounds_header_only_tool_markup() {
+        let complete_header = format!(
+            "Visible text{TOOLS_OPEN}{CALL_OPEN_PREFIX} tool=\"bash\" index=\"1\"{SEP}{RESPONSE_CLOSE}{MESSAGE_CLOSE}"
+        );
+        let malformed_header = format!(
+            "Visible text{TOOLS_OPEN}{CALL_OPEN_PREFIX} tool=\"bash\" index={RESPONSE_CLOSE}{MESSAGE_CLOSE}"
+        );
+
+        for input in [complete_header, malformed_header] {
+            let (calls, normal) = parse(&input);
+            assert!(calls.is_empty());
+            assert_eq!(normal, "Visible text");
+        }
+    }
+
+    #[test]
+    fn completed_call_survives_an_abandoned_call_before_response_close() {
+        let completed = call(
+            "tool=\"bash\" index=\"1\"",
+            &arg("command", Some("string"), "ls"),
+        );
+        let abandoned = format!(
+            "{CALL_OPEN_PREFIX} tool=\"bash\" index=\"2\"{SEP}{ARGUMENT_OPEN_PREFIX} key=\"command\" type=\"string\"{SEP}unfinished"
+        );
+        let input = format!(
+            "Visible text{TOOLS_OPEN}{completed}{abandoned}{RESPONSE_CLOSE}{TOOLS_CLOSE}{MESSAGE_CLOSE}"
+        );
+
+        let (calls, normal) = parse(&input);
+
+        assert_eq!(normal, "Visible text");
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].function.name, "bash");
+        assert_eq!(calls[0].function.arguments, r#"{"command":"ls"}"#);
     }
 
     #[test]

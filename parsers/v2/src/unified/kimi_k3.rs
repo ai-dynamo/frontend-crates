@@ -702,11 +702,32 @@ impl KimiK3CallBoundary {
                 .arg_closes
                 .iter()
                 .find(|arg| arg.at >= tools_close.end())
-            && let Some(outer) = self.call_closes.iter().map(|close| close.hit).find(|hit| {
-                let tail = text[hit.end()..].trim_start();
-                arg.end() <= hit.at
-                    && (TOOLS_CLOSE.prefix_len(tail).is_some() || parse_call_header(tail).is_some())
-            })
+            && let Some(outer) = self
+                .call_closes
+                .iter()
+                .filter(|close| !close.literal)
+                .map(|close| close.hit)
+                .find(|hit| {
+                    let tail = text[hit.end()..].trim_start();
+                    let has_outer_tools_terminator = self.outer_closes.iter().any(|close| {
+                        if close.at < hit.end()
+                            || TOOLS_CLOSE.prefix_len(&text[close.at..]).is_none()
+                        {
+                            return false;
+                        }
+                        let suffix = text[close.end()..].trim_start();
+                        if suffix.is_empty() {
+                            flush
+                        } else {
+                            MESSAGE_CLOSE.prefix_len(suffix).is_some()
+                                || suffix.starts_with(END_OF_MSG)
+                        }
+                    });
+                    arg.end() <= hit.at
+                        && has_outer_tools_terminator
+                        && (TOOLS_CLOSE.prefix_len(tail).is_some()
+                            || parse_call_header(tail).is_some())
+                })
             && let Some(arguments) = self.parse_body(&text[header_len..outer.at])
         {
             self.completed_arguments = Some(arguments);
@@ -1238,6 +1259,14 @@ impl KimiK3CallBoundary {
         self.header_len = header_len;
     }
 
+    fn has_open_argument_value(&self) -> bool {
+        self.arg_opens.last().is_some_and(|open| {
+            self.arg_closes
+                .last()
+                .is_none_or(|close| close.at < open.at)
+        })
+    }
+
     fn note_token(
         &mut self,
         text: &str,
@@ -1400,7 +1429,7 @@ impl KimiK3CallBoundary {
             (_, ScannerToken::ResponseClose)
                 if self.context == CallBoundaryContext::Native
                     && self.return_channel == Mode::Tools
-                    && self.string_argument
+                    && (self.string_argument || self.has_open_argument_value())
                     && !literal =>
             {
                 Some(ToolsRestartPrefix::Tools(hit.at))
@@ -1408,7 +1437,7 @@ impl KimiK3CallBoundary {
             (_, ScannerToken::CallClose)
                 if self.context == CallBoundaryContext::Native
                     && self.return_channel == Mode::Tools
-                    && self.string_argument
+                    && (self.string_argument || self.has_open_argument_value())
                     && !self.argument_close_pending
                     && !literal =>
             {
@@ -5521,12 +5550,68 @@ mod tests {
     }
 
     #[test]
+    fn abandoned_number_argument_resynchronizes_to_completed_retry() {
+        let abandoned = format!(
+            "{}{OPEN}call tool=\"calc\" index=\"1\"{SEP}{OPEN}argument key=\"n\" type=\"number\"{SEP}12",
+            TOOLS_OPEN.canonical,
+        );
+        let retry = format!(
+            "{}{}{}{}{}",
+            RESPONSE_CLOSE.canonical,
+            TOOLS_OPEN.canonical,
+            call("bash", "1", &arg("command", "string", "echo retry")),
+            TOOLS_CLOSE.canonical,
+            MESSAGE_CLOSE.canonical,
+        );
+        let input = format!(
+            "{}Visible text{}{abandoned}{retry}",
+            RESPONSE_OPEN.canonical, RESPONSE_CLOSE.canonical
+        );
+        assert_native_fragmentations(
+            &input,
+            &[
+                UnifiedEvent::Text {
+                    text: "Visible text".into(),
+                },
+                UnifiedEvent::ToolCall {
+                    name: "bash".into(),
+                    arguments: serde_json::json!({"command":"echo retry"}),
+                },
+            ],
+        );
+
+        let prefix = format!(
+            "{}Visible text{}{abandoned}",
+            RESPONSE_OPEN.canonical, RESPONSE_CLOSE.canonical,
+        );
+        let mut parser = kimi_k3_unified(&[]);
+        let prefix_events = parser.push(&prefix).unwrap();
+        let [crate::UnifiedParserEvent::Text(text)] = prefix_events.as_slice() else {
+            panic!("expected visible text before the retry, got {prefix_events:?}");
+        };
+        assert_eq!(text, "Visible text");
+
+        let retry_events = parser.push(&retry).unwrap();
+        let [crate::UnifiedParserEvent::ToolCall(retry_call)] = retry_events.as_slice() else {
+            panic!("expected only the completed bash retry, got {retry_events:?}");
+        };
+        assert!(retry_call.complete);
+        assert_eq!(retry_call.name.as_deref(), Some("bash"));
+        assert_eq!(retry_call.arguments, r#"{"command":"echo retry"}"#);
+        assert!(parser.finish().unwrap().events.is_empty());
+    }
+
+    #[test]
     fn complete_outer_argument_owns_literal_retry_envelope() {
         let value = format!(
             "before{}{}{}{}after",
             RESPONSE_CLOSE.canonical,
             TOOLS_OPEN.canonical,
-            call("sample", "2", &arg("example", "string", "literal")),
+            call(
+                "sample",
+                "2",
+                &arg("example", "string", "literal<|close|>tools<|sep|>x"),
+            ),
             TOOLS_CLOSE.canonical,
         );
         let outer = call("echo", "1", &arg("value", "string", &value));
