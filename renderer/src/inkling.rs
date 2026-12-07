@@ -123,8 +123,8 @@ impl OAIPromptFormatter for InklingFormatter {
         if let Some(effort) = reasoning_effort {
             write_reasoning_effort(&mut output, effort)?;
         }
+        // The model samples its own `<|message_model|>` header.
         let state = if req.should_add_generation_prompt() {
-            output.push_str(MESSAGE_MODEL);
             GenerationState::Unopened
         } else {
             GenerationState::Unknown
@@ -586,7 +586,7 @@ mod tests {
     }
 
     #[test]
-    fn renders_text_and_image_like_vllm_fixture() {
+    fn renders_text_and_image() {
         let request = Request::new(json!([{
             "role": "user",
             "content": [
@@ -596,12 +596,12 @@ mod tests {
         }]));
         assert_eq!(
             InklingFormatter.render(&request).unwrap(),
-            "<|message_system|><|content_text|>Thinking effort level: 0.9<|end_message|><|message_user|><|content_text|>look<|end_message|><|message_user|><|content_image|><|end_message|><|message_model|>"
+            "<|message_system|><|content_text|>Thinking effort level: 0.9<|end_message|><|message_user|><|content_text|>look<|end_message|><|message_user|><|content_image|><|end_message|>"
         );
     }
 
     #[test]
-    fn renders_audio_markers_like_vllm_fixture() {
+    fn renders_audio_markers() {
         let request = Request::new(json!([{
             "role": "user",
             "content": [
@@ -612,12 +612,12 @@ mod tests {
         }]));
         assert_eq!(
             InklingFormatter.render(&request).unwrap(),
-            "<|message_system|><|content_text|>Thinking effort level: 0.9<|end_message|><|message_user|><|content_text|>transcribe<|end_message|><|message_user|><|content_audio_input|><|audio_end|><|end_message|><|message_user|><|content_audio_input|><|audio_end|><|end_message|><|message_model|>"
+            "<|message_system|><|content_text|>Thinking effort level: 0.9<|end_message|><|message_user|><|content_text|>transcribe<|end_message|><|message_user|><|content_audio_input|><|audio_end|><|end_message|><|message_user|><|content_audio_input|><|audio_end|><|end_message|>"
         );
     }
 
     #[test]
-    fn renders_tool_declaration_and_round_trip_like_vllm_fixtures() {
+    fn renders_tool_declaration_and_round_trip() {
         let mut request = Request::new(json!([
             {
                 "role": "developer",
@@ -646,7 +646,7 @@ mod tests {
         }]));
         assert_eq!(
             InklingFormatter.render(&request).unwrap(),
-            "<|message_system|>tool_declare<|content_xml|>[{\"description\":\"Get weather information\",\"name\":\"get_weather\",\"parameters\":{\"properties\":{\"city\":{\"type\":\"string\"}},\"required\":[\"city\"],\"type\":\"object\"},\"type\":\"function\"},{\"description\":\"\",\"name\":\"local_tool\",\"parameters\":{\"a\":{\"b\":2},\"z\":1},\"type\":\"function\"}]<|end_message|><|message_system|><|content_text|>rules<|end_message|><|message_system|><|content_text|>Thinking effort level: 0.9<|end_message|><|message_user|><|content_text|>hi<|end_message|><|message_model|>"
+            "<|message_system|>tool_declare<|content_xml|>[{\"description\":\"Get weather information\",\"name\":\"get_weather\",\"parameters\":{\"properties\":{\"city\":{\"type\":\"string\"}},\"required\":[\"city\"],\"type\":\"object\"},\"type\":\"function\"},{\"description\":\"\",\"name\":\"local_tool\",\"parameters\":{\"a\":{\"b\":2},\"z\":1},\"type\":\"function\"}]<|end_message|><|message_system|><|content_text|>rules<|end_message|><|message_system|><|content_text|>Thinking effort level: 0.9<|end_message|><|message_user|><|content_text|>hi<|end_message|>"
         );
 
         let mut round_trip = Request::new(json!([
@@ -699,7 +699,7 @@ mod tests {
 
             assert_eq!(
                 InklingFormatter.render(&request).unwrap(),
-                "<|message_user|><|content_text|>test<|end_message|><|message_model|>"
+                "<|message_user|><|content_text|>test<|end_message|>"
             );
         }
     }
