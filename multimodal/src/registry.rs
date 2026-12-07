@@ -268,9 +268,9 @@ fn spec_from_sources(config: &Value, sources: &ProcessorSources) -> Result<Proce
         }
         Some("kimi_k25") => Ok(ProcessorSpec::KimiK25(resolve_kimi_k25(config, sources)?)),
         Some("llava") => Ok(ProcessorSpec::Llava(resolve_llava(config, sources)?)),
-        Some("gemma4" | "gemma4_unified") => {
-            Ok(ProcessorSpec::Gemma4(resolve_gemma4(config, sources)?))
-        }
+        Some("gemma4" | "gemma4_unified") => Ok(ProcessorSpec::Gemma4(resolve_gemma4(
+            config, sources, None,
+        )?)),
         Some("phi3_v") => Err(MmError::unsupported(
             "phi3_v keeps its <|image|> id in tokenizer.json; use spec_from_model_dir",
         )),
@@ -999,7 +999,9 @@ pub fn processor_sources(dir: &std::path::Path) -> Result<ProcessorSources> {
 /// the [`processor_sources`] of `dir`. A Qwen3-VL, Qwen3.5, `qwen4_exp` or
 /// `qwen4_moe` directory also resolves [`QwenVlSpec::video`]; a video config
 /// the crate cannot honor leaves it `None`. `nemotron_h_omni`, `llama4` and
-/// `phi3_v` also need `tokenizer.json`. `muse_spark` reads only `config.json` and
+/// `phi3_v` also need `tokenizer.json`. A `gemma4` or `gemma4_unified`
+/// directory also reads `tokenizer_config.json`, where `AutoProcessor` looks
+/// for the processor class after the processor files. `muse_spark` reads only `config.json` and
 /// `tokenizer.json`, as SGLang's Muse processor does. An `inkling_mm_model`
 /// directory needs only `config.json`, and so does a DeepSeek-V4 or V4.1
 /// directory without a processor file. A `glm5_next` directory gives the pixel
@@ -1056,6 +1058,12 @@ pub fn spec_from_model_dir(dir: &std::path::Path) -> Result<ProcessorSpec> {
             })?;
             resolve_phi3_v(&processor_sources(dir)?, &tokenizer).map(ProcessorSpec::Phi3V)
         }
+        Some("gemma4" | "gemma4_unified") => resolve_gemma4(
+            &config,
+            &processor_sources(dir)?,
+            read_optional_json(dir, "tokenizer_config.json")?.as_ref(),
+        )
+        .map(ProcessorSpec::Gemma4),
         _ => spec_from_sources(&config, &processor_sources(dir)?),
     }
 }
@@ -2162,7 +2170,11 @@ const GEMMA4_PINNED: &[(&str, Predicate)] = &[
 
 /// `gemma4` and `gemma4_unified`: the ids from `config.json`, the knobs from
 /// the image processor, with `Gemma4ImageProcessor`'s defaults.
-fn resolve_gemma4(config: &Value, sources: &ProcessorSources) -> Result<Gemma4Spec> {
+fn resolve_gemma4(
+    config: &Value,
+    sources: &ProcessorSources,
+    tokenizer_config: Option<&Value>,
+) -> Result<Gemma4Spec> {
     let unified = config["model_type"] == "gemma4_unified";
     let (processor, image_processors): (&str, &[&str]) = if unified {
         ("Gemma4UnifiedProcessor", &["Gemma4UnifiedImageProcessor"])
@@ -2172,6 +2184,24 @@ fn resolve_gemma4(config: &Value, sources: &ProcessorSources) -> Result<Gemma4Sp
             &["Gemma4ImageProcessor", "Gemma4ImageProcessorPil"],
         )
     };
+    // AutoProcessor takes the first processor_class in this order.
+    let selected = [
+        sources.processor.get("processor_class"),
+        (sources.image.as_ref()).and_then(|image| image.get("processor_class")),
+        (sources.video.as_ref()).and_then(|video| video.get("processor_class")),
+        tokenizer_config.and_then(|tokenizer| tokenizer.get("processor_class")),
+        config.get("processor_class"),
+    ]
+    .into_iter()
+    .flatten()
+    .find(|class| !class.is_null());
+    if let Some(class) = selected
+        && class != processor
+    {
+        return Err(MmError::unsupported(format!(
+            "gemma4: processor class {class} cannot be honored"
+        )));
+    }
     let knobs = sources.image_knobs()?;
     for (knob, value) in knobs {
         let honored = match GEMMA4_PINNED.iter().find(|(name, _)| name == knob) {
@@ -2185,7 +2215,8 @@ fn resolve_gemma4(config: &Value, sources: &ProcessorSources) -> Result<Gemma4Sp
                 | "max_soft_tokens"
                 | "image_mean"
                 | "image_std"
-                | "image_seq_length" => true,
+                | "image_seq_length"
+                | "processor_class" => true,
                 _ => value.is_null(),
             },
         };
@@ -2199,9 +2230,8 @@ fn resolve_gemma4(config: &Value, sources: &ProcessorSources) -> Result<Gemma4Sp
     // as are the video and audio settings.
     for (key, value) in &sources.processor {
         let honored = match key.as_str() {
-            "processor_class" => value == processor,
-            "image_processor" | "video_processor" | "feature_extractor" | "image_seq_length"
-            | "audio_seq_length" | "audio_ms_per_token" => true,
+            "processor_class" | "image_processor" | "video_processor" | "feature_extractor"
+            | "image_seq_length" | "audio_seq_length" | "audio_ms_per_token" => true,
             _ => value.is_null(),
         };
         if !honored {
@@ -3417,6 +3447,55 @@ mod tests {
                 Err(MmError::InvalidInput { .. })
             ));
         }
+    }
+
+    #[test]
+    fn gemma4_takes_the_processor_class_in_autoprocessor_order() {
+        let gemma4 = |result: Result<ProcessorSpec>| match result {
+            Ok(ProcessorSpec::Gemma4(spec)) => Ok(spec),
+            Ok(_) => panic!("expected a Gemma 4 spec"),
+            Err(error) => Err(error),
+        };
+        let expected = gemma4(spec_from_hf_configs(GEMMA4_CONFIG, GEMMA4_PROCESSOR)).unwrap();
+        let classless = GEMMA4_PROCESSOR.replace(r#""processor_class": "Gemma4Processor","#, "");
+        let llava_config = GEMMA4_CONFIG.replace('}', r#", "processor_class": "LlavaProcessor"}"#);
+        let flat = |class: &str| {
+            let processor: Value = serde_json::from_str(GEMMA4_PROCESSOR).unwrap();
+            let mut image = processor["image_processor"].clone();
+            image["processor_class"] = json!(class);
+            image.to_string()
+        };
+        for (config, processor, honored) in [
+            (GEMMA4_CONFIG, flat("Gemma4Processor"), true),
+            (GEMMA4_CONFIG, flat("LlavaProcessor"), false),
+            (llava_config.as_str(), GEMMA4_PROCESSOR.to_owned(), true),
+            (llava_config.as_str(), classless.clone(), false),
+        ] {
+            let resolved = gemma4(spec_from_hf_configs(config, &processor));
+            if honored {
+                assert_eq!(resolved.unwrap(), expected, "{config} {processor}");
+            } else {
+                assert!(
+                    matches!(resolved, Err(MmError::Unsupported { .. })),
+                    "{config} {processor}"
+                );
+            }
+        }
+        let dir = std::env::temp_dir().join(format!("mm-registry-gemma4-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("config.json"), &llava_config).unwrap();
+        std::fs::write(dir.join("processor_config.json"), &classless).unwrap();
+        let with_tokenizer = |class: &str| {
+            let tokenizer = json!({"processor_class": class}).to_string();
+            std::fs::write(dir.join("tokenizer_config.json"), tokenizer).unwrap();
+            gemma4(spec_from_model_dir(&dir))
+        };
+        assert_eq!(with_tokenizer("Gemma4Processor").unwrap(), expected);
+        assert!(matches!(
+            with_tokenizer("LlavaProcessor"),
+            Err(MmError::Unsupported { .. })
+        ));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     // microsoft/Phi-3.5-vision-instruct's preprocessor_config.json.

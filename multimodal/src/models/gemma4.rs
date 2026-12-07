@@ -18,10 +18,10 @@ use crate::image::decode::{DecodeLimits, decode_rgb_exif_transposed};
 use crate::image::resize::resize_rgb;
 use crate::models::qwen_vl::Resampler;
 use crate::processor::{
-    DecodedMedia, ExpansionPart, MediaMetadata, MmFamilyProcessor, ProcessedItem, Segment, Tensor,
+    DecodedMedia, ExpansionPart, MediaMetadata, MmFamilyProcessor, ProcessedItem, Tensor,
     TensorData, TokenLayout,
 };
-use crate::token_layout::layout_by_placeholder;
+use crate::token_layout::layout_by_placeholder_with;
 use crate::{MmError, Result};
 
 /// The budgets that `Gemma4ImageProcessor` accepts.
@@ -159,23 +159,16 @@ impl Gemma4Processor {
 
     fn expand(&self, input_ids: &[i32], tokens: &[usize]) -> Result<TokenLayout> {
         let spec = &self.spec;
-        let mut layout = layout_by_placeholder(input_ids, spec.image_token_id, tokens)?;
-        for segment in &mut layout.segments {
-            if let Segment::Media {
-                item, expansion, ..
-            } = segment
-            {
-                *expansion = vec![
-                    ExpansionPart::Literal(vec![spec.boi_token_id]),
-                    ExpansionPart::Feature {
-                        id: spec.image_token_id,
-                        n: tokens[*item],
-                    },
-                    ExpansionPart::Literal(vec![spec.eoi_token_id]),
-                ];
-            }
-        }
-        Ok(layout)
+        layout_by_placeholder_with(input_ids, spec.image_token_id, tokens.len(), |item| {
+            vec![
+                ExpansionPart::Literal(vec![spec.boi_token_id]),
+                ExpansionPart::Feature {
+                    id: spec.image_token_id,
+                    n: tokens[item],
+                },
+                ExpansionPart::Literal(vec![spec.eoi_token_id]),
+            ]
+        })
     }
 }
 
@@ -331,7 +324,6 @@ mod tests {
         let TensorData::F32(values) = &item.feature.data else {
             unreachable!()
         };
-        // Patch (x 1, y 2), its row 3, pixel 4, channel 2.
         let (x, y, dy, dx, c) = (1, 2, 3, 4, 2);
         let byte = rgb[((y * 16 + dy) * w + x * 16 + dx) * 3 + c];
         assert_eq!(
