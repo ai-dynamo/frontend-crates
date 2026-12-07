@@ -3,7 +3,7 @@
 
 //! Inkling's `<|message_model|>` primer and redundant name header precede tool JSON.
 //! Trigger on `<|content_invoke_tool_json|>`; constrain its authoritative `name` and `args`.
-//! A forced call opens the turn, so its first tag also writes the header that the model samples.
+//! After a prompt that ends before that header, a forced call's first tag also writes it.
 
 use std::sync::LazyLock;
 
@@ -20,6 +20,7 @@ pub(crate) static BAN_TOKENS: LazyLock<Vec<String>> = LazyLock::new(|| vec![INVO
 
 pub(crate) fn build_inkling(
     ctx: &ToolCallFormatBuildContext<'_>,
+    prompt: Option<&str>,
 ) -> anyhow::Result<Option<StructuralTag>> {
     let (tools, at_least_one) = resolve_tools_to_include(ctx)?;
     if tools.is_empty() {
@@ -51,7 +52,7 @@ pub(crate) fn build_inkling(
             })
         })
         .collect();
-    let triggered = |elements| {
+    let triggered = |elements, at_least_one| {
         Format::TriggeredTags(TriggeredTagsFormat {
             triggers: vec![INVOKE.to_string()],
             tags: vec![TagFormat {
@@ -59,16 +60,18 @@ pub(crate) fn build_inkling(
                 content: Box::new(Format::Or(OrFormat { elements })),
                 end: "<|end_message|>".to_string(),
             }],
-            at_least_one: false,
+            at_least_one,
             stop_after_first: ctx.stop_after_first(),
         })
     };
-    if !at_least_one {
+    // Without a prompt, assume the renderer ended it with the header.
+    let opens_turn = prompt.is_some_and(|prompt| !prompt.ends_with(MESSAGE_MODEL));
+    if !(at_least_one && opens_turn) {
         return Ok(Some(StructuralTag {
-            format: triggered(elements),
+            format: triggered(elements, at_least_one),
         }));
     }
-    let later = (!ctx.stop_after_first()).then(|| triggered(elements.clone()));
+    let later = (!ctx.stop_after_first()).then(|| triggered(elements.clone(), false));
     let elements = tools
         .iter()
         .zip(elements)
@@ -104,6 +107,9 @@ mod tests {
         ToolDefinition,
     };
     use serde_json::json;
+
+    const WITH_HEADER: &str = "<|message_user|><|content_text|>hi<|end_message|><|message_model|>";
+    const WITHOUT_HEADER: &str = "<|message_user|><|content_text|>hi<|end_message|>";
 
     fn tools() -> Vec<ToolDefinition> {
         vec![
@@ -142,7 +148,7 @@ mod tests {
             starts_in_reasoning: false,
         };
         let parsed = builder
-            .build_tool_call_format(&c)
+            .build_tool_call_format_for_prompt(&c, WITHOUT_HEADER)
             .expect("build should not error")
             .expect("build should return Some");
 
@@ -195,6 +201,47 @@ mod tests {
     }
 
     #[test]
+    fn forced_call_writes_the_header_only_after_a_prompt_without_it() {
+        let tools = tools();
+        let builder = ToolCallConfig::inkling().structural_tag_builder.unwrap();
+        for choice in [
+            ToolChoice::Auto,
+            ToolChoice::Required,
+            ToolChoice::Named("get_weather".to_string()),
+        ] {
+            let c = ToolCallFormatBuildContext {
+                tool_choice: &choice,
+                tools: &tools,
+                parallel_tool_calls: None,
+                schema_mode: StructuralTagSchemaMode::Auto,
+                starts_in_reasoning: false,
+            };
+            let for_prompt = |prompt| {
+                builder
+                    .build_tool_call_format_for_prompt(&c, prompt)
+                    .unwrap()
+                    .unwrap()
+            };
+            let existing = builder.build_tool_call_format(&c).unwrap().unwrap();
+            assert_eq!(existing["format"]["type"], "triggered_tags");
+            assert_eq!(
+                existing["format"]["at_least_one"],
+                choice != ToolChoice::Auto
+            );
+            assert_eq!(for_prompt(WITH_HEADER), existing);
+            let headed = for_prompt(WITHOUT_HEADER);
+            if choice == ToolChoice::Auto {
+                assert_eq!(headed, existing);
+            } else {
+                assert_eq!(
+                    headed["format"]["elements"][0]["begin"],
+                    "<|message_model|>"
+                );
+            }
+        }
+    }
+
+    #[test]
     #[ignore = "requires lean CPU XGrammar; uses the shared v2 verifier"]
     fn inkling_json_whitespace_xgrammar() {
         use serde_json::Value;
@@ -230,25 +277,39 @@ mod tests {
                 ToolChoice::Named(name.into()),
             ] {
                 for reasoning in [false, true] {
-                    for parallel in [false, true] {
-                        let grammar = builder
-                            .build_tool_call_format(&ToolCallFormatBuildContext {
-                                tool_choice: &choice,
-                                tools: &tools,
-                                parallel_tool_calls: Some(parallel),
-                                schema_mode: StructuralTagSchemaMode::Auto,
-                                starts_in_reasoning: reasoning,
-                            })
-                            .unwrap()
-                            .unwrap();
+                    for (parallel, prompt) in [false, true].into_iter().flat_map(|parallel| {
+                        [None, Some(WITH_HEADER), Some(WITHOUT_HEADER)]
+                            .map(|prompt| (parallel, prompt))
+                    }) {
+                        let ctx = ToolCallFormatBuildContext {
+                            tool_choice: &choice,
+                            tools: &tools,
+                            parallel_tool_calls: Some(parallel),
+                            schema_mode: StructuralTagSchemaMode::Auto,
+                            starts_in_reasoning: reasoning,
+                        };
+                        let grammar = match prompt {
+                            None => builder.build_tool_call_format(&ctx),
+                            Some(prompt) => builder.build_tool_call_format_for_prompt(&ctx, prompt),
+                        }
+                        .unwrap()
+                        .unwrap();
                         let prefix = if reasoning && choice != ToolChoice::Auto {
                             "thinking<|end_message|>"
                         } else {
                             ""
                         };
-                        let opener = |call: &str| match choice {
-                            ToolChoice::Auto => "<|content_invoke_tool_json|>".to_string(),
-                            _ => format!("<|message_model|>{call}<|content_invoke_tool_json|>"),
+                        let opens_turn =
+                            choice != ToolChoice::Auto && prompt == Some(WITHOUT_HEADER);
+                        let headed = |call: &str| {
+                            format!("<|message_model|>{call}<|content_invoke_tool_json|>")
+                        };
+                        let opener = |call: &str| {
+                            if opens_turn {
+                                headed(call)
+                            } else {
+                                "<|content_invoke_tool_json|>".to_string()
+                            }
                         };
                         let compact =
                             format!(r#"{{"name":"{name}","args":{{"location":"Paris"}}}}"#);
@@ -305,8 +366,9 @@ mod tests {
                                 parallel,
                             ),
                         ] {
-                            let id =
-                                format!("inkling/{name}/{choice:?}/{reasoning}/{parallel}/{body}");
+                            let id = format!(
+                                "inkling/{name}/{choice:?}/{reasoning}/{parallel}/{prompt:?}/{body}"
+                            );
                             let call = if body.starts_with(r#"{"name":"other""#) {
                                 "other"
                             } else {
@@ -316,6 +378,17 @@ mod tests {
                             requests.push(json!({"id": id, "grammar": grammar, "input": format!("{prefix}{opener}{body}<|end_message|>")}));
                             expected.push((id, accepted));
                         }
+                        // A forced first call cannot repeat or omit the turn header.
+                        let other = if opens_turn {
+                            "<|content_invoke_tool_json|>".to_string()
+                        } else {
+                            headed(name)
+                        };
+                        let id = format!(
+                            "inkling/{name}/{choice:?}/{reasoning}/{parallel}/{prompt:?}/other"
+                        );
+                        requests.push(json!({"id": id, "grammar": grammar, "input": format!("{prefix}{other}{compact}<|end_message|>")}));
+                        expected.push((id, choice == ToolChoice::Auto));
                     }
                 }
             }
