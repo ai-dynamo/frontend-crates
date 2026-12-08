@@ -290,10 +290,10 @@ macro_rules! unified_registry {
         /// Create the unified parser for a family.
         ///
         /// A vendor registration wins over the built-in of the same name — see
-        /// [`register_unified_parser`]. For Nemotron V3 and Solar Open2, both branches apply the
-        /// tool-only-turn whitespace rule (issue #406): whitespace-only text is dropped
-        /// from a turn that calls tools and shows no visible text. Other families are
-        /// returned unwrapped. Selection is observable through the
+        /// [`register_unified_parser`]. For Nemotron V3 and Solar Open2, both branches
+        /// apply the tool-only-turn whitespace rule (issue #406): whitespace-only text
+        /// is dropped from a turn that calls tools and shows no visible text. Other
+        /// families are returned unwrapped. Selection is observable through the
         /// `tracing::debug!` event emitted here, and it reports vendor and built-in
         /// on the same terms.
         pub fn create_unified_parser_for_family(
@@ -342,8 +342,8 @@ macro_rules! unified_registry {
             // cannot see that the `bail!` above already returned.
             let canonical = canonical_unified_family(family).unwrap_or(family);
             // Applied here rather than in the scanner: whether whitespace is call
-            // framing depends on the rest of the turn. Only Nemotron V3 and Solar Open2 are wrapped;
-            // see `blank_tool_turn` for why.
+            // framing depends on the rest of the turn. Only Nemotron V3 and Solar
+            // Open2 are wrapped; see `blank_tool_turn` for why.
             let parser = blank_tool_turn::wrap(canonical, parser);
 
             // Parser construction happens per request, so keep the selection signal
