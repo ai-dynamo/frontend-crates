@@ -142,7 +142,7 @@ VLLM_TOKENIZER_MARKERS = {family: row["vllm_tokenizer_markers"]
                           if "vllm_tokenizer_markers" in row}
 
 def vllm_unified_pipelines(version: str):
-    if version.startswith("0.34."):
+    if version.startswith(("0.34.", "0.35.")):
         return {**VLLM_UNIFIED_PIPELINES, **_unified_pipelines("vllm_python_034"),
                 "deepseek_v41": ("deepseek_v41", "deepseek_v41")}
     return VLLM_UNIFIED_PIPELINES

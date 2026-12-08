@@ -62,8 +62,8 @@ BEAM_TEMPLATE = Path(__file__).with_name("beam_response_template.json")
 HARMONY_HARNESS = Path(__file__).with_name("vllm_rust_harmony_capture.rs")
 
 
-def release_034(version: str) -> bool:
-    return version.startswith("0.34.")
+def uses_tokenizer_aware_harness(version: str) -> bool:
+    return version.startswith(("0.34.", "0.35."))
 
 
 def _unsupported_request(case: dict) -> tuple[str, str] | None:
@@ -328,6 +328,7 @@ fn tokenizer(family: &str) -> DynTokenizer {
         "beam" => &["<|start|>", "<|channel|>", "<|message|>", "<|end|>", "<|call|>", "<|return|>", "<|constrain|>"],
         "minimax_m3" => &["<mm:think>", "</mm:think>", "]<]minimax[>["],
         "hermes" => &["<tool_call>", "</tool_call>"],
+        "mistral_4" => &["[TOOL_CALLS]", "[ARGS]", "[CALL_ID]", "[THINK]", "[/THINK]"],
         _ => &["<think>", "</think>"],
     };
     let mut tok = TestTokenizer::new();
@@ -375,8 +376,10 @@ fn make_parser(family: &str, tools: &[Tool], tok: DynTokenizer) -> (Box<dyn Unif
         "glm47" => Some(Glm47ReasoningParser::create(tok.clone())),
         "kimi_k2" => Some(KimiK2ReasoningParser::create(tok.clone())),
         "minimax_m3" => Some(MiniMaxM3ReasoningParser::create(tok.clone())),
+        #[cfg(feature = "vllm_035")]
+        "mistral_4" => Some(vllm_parser::reasoning::MistralReasoningParser::create(tok.clone())),
         "nemotron_v3" => Some(NemotronV3ReasoningParser::create(tok.clone())),
-        "qwen3" => Some(Qwen3ReasoningParser::create(tok.clone())),
+        "qwen3" | "qwen3_coder" => Some(Qwen3ReasoningParser::create(tok.clone())),
         "hermes" => None,
         other => panic!("no released reasoning parser mapping for {other}"),
     }.transpose().expect("registered reasoning constructor");
@@ -387,7 +390,9 @@ fn make_parser(family: &str, tools: &[Tool], tok: DynTokenizer) -> (Box<dyn Unif
         "hermes" => HermesToolParser::create(tools, tok),
         "kimi_k2" => KimiK2ToolParser::create(tools, tok),
         "minimax_m3" => MinimaxM3ToolParser::create(tools, tok),
-        "qwen3" | "nemotron_v3" => Qwen3CoderToolParser::create(tools, tok),
+        #[cfg(feature = "vllm_035")]
+        "mistral_4" => vllm_parser::tool::MistralToolParser::create(tools, tok),
+        "qwen3" | "qwen3_coder" | "nemotron_v3" => Qwen3CoderToolParser::create(tools, tok),
         other => panic!("no released tool parser mapping for {other}"),
     }.expect("registered tool constructor");
     (Box::new(CombinedParser::new(reasoning, Some(tool))), "vLLM Rust (CombinedParser)".to_string())
@@ -402,6 +407,7 @@ fn prompt_token_ids(case: &Case, tok: &DynTokenizer) -> Vec<u32> {
         ("kimi_k3", "Response") => "<|open|>response<|sep|>",
         ("gemma4", "Reasoning") => "<|channel>",
         ("minimax_m3", "Reasoning") => "<mm:think>",
+        ("mistral_4", "Reasoning") => "[THINK]",
         (_, "Reasoning") => "<think>",
         _ => "",
     };
@@ -450,7 +456,7 @@ def rust_main(version: str, unified_api: str) -> str:
         source = source.replace('"kind":"reasoning","text":t', '"kind":"reasoning","text":t.text')
         source = source.replace("p.parse_into(&case.input, &mut out)", "p.parse_into(DecodedText::unattributed(case.input.clone()), &mut out)")
         source = source.replace("ps.parse_into(ch, &mut co)", "ps.parse_into(DecodedText::unattributed(ch.clone()), &mut co)")
-    if release_034(version):
+    if uses_tokenizer_aware_harness(version):
         start = source.index("fn make_parser(")
         end = source.index("/// Coalesce", start)
         source = source[:start] + RELEASE_034_SETUP + source[end:]
@@ -479,7 +485,15 @@ def build_and_run(vllm_rust_source: Path, job_json: str, *, harmony=False) -> st
         if not p.exists():
             sys.exit(f"vLLM rust crate not found: {p}")
     version = _vllm_rust_version(vllm_rust_source, parser_crate)
+    default_features = '["vllm_035"]' if version.startswith("0.35.") else "[]"
     unified_api = (parser_crate / "src/unified/mod.rs").read_text()
+    workspace_manifest = (vllm_rust_source / "Cargo.toml").read_text()
+    # Cargo ignores patches from dependency manifests. Preserve the release's
+    # patches in the temporary workspace that owns dependency resolution.
+    workspace_patches = "\n".join(re.findall(
+        r"^\[patch\.[^\n]+\]\n[^\n]*(?:\n(?!\[)[^\n]*)*",
+        workspace_manifest, re.MULTILINE,
+    ))
 
     with tempfile.TemporaryDirectory(prefix="vllm-rust-uni-") as td:
         crate = Path(td)
@@ -502,6 +516,10 @@ name = "{package_name}"
 version = "0.0.0"
 edition = "2024"
 
+[features]
+default = {default_features}
+vllm_035 = []
+
 [dependencies]
 vllm-parser = {{ path = "{parser_crate}" }}
 vllm-tokenizer = {{ path = "{tok_crate}", features = ["test-utils"] }}
@@ -510,10 +528,11 @@ serde_json = "1"
 {harmony_dependencies}
 
 [workspace]
+{workspace_patches}
 ''')
         harness = HARMONY_HARNESS.read_text() if harmony else rust_main(version, unified_api)
         (crate / "src/main.rs").write_text(harness)
-        if release_034(version) and not harmony:
+        if uses_tokenizer_aware_harness(version) and not harmony:
             (crate / "src/beam_response_template.json").write_bytes(BEAM_TEMPLATE.read_bytes())
         subprocess.run(["cargo", "fmt"], cwd=crate, check=True, capture_output=True, text=True)
         build = subprocess.run(
@@ -538,10 +557,17 @@ def capture_job(vllm_rust_source, job):
     schema_bytes = SCHEMA_PATH.read_bytes()
     version = _vllm_rust_version(vllm_rust_source, vllm_rust_source / "src/parser")
 
-    family_parsers = RELEASE_034_PARSERS if release_034(version) else FAMILY_PARSERS
+    tokenizer_aware = uses_tokenizer_aware_harness(version)
+    family_parsers = RELEASE_034_PARSERS if tokenizer_aware else FAMILY_PARSERS
+    if version.startswith("0.35."):
+        family_parsers = {
+            **family_parsers,
+            "mistral_4": ("combined", "MistralReasoningParser", "MistralToolParser"),
+            "qwen3_coder": family_parsers["qwen3"],
+        }
 
     def unsupported_reason(case):
-        if release_034(version):
+        if tokenizer_aware:
             init = case.get("init") or {}
             family = case["family"]
             state = init.get("starting_state", "None")
@@ -574,7 +600,7 @@ def capture_job(vllm_rust_source, job):
         }
 
     def capture(cases):
-        harmony = release_034(version) and cases[0]["family"] == "gpt_oss"
+        harmony = tokenizer_aware and cases[0]["family"] == "gpt_oss"
         feed.update(json.loads(build_and_run(vllm_rust_source, json.dumps({"cases": cases}), harmony=harmony)))
         return feed["results"]
 

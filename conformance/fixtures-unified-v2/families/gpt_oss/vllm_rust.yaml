@@ -1,107 +1,30 @@
-capture_selection: {"family":"gpt_oss","implementation":"vllm_rust","lineage":[{"family":"gpt_oss","implementation":"vllm_rust","kind":"history","path":"conformance/fixtures-unified-v2/families/gpt_oss/vllm_rust-0.34.0.yaml","version":"0.34.0"}],"mode":"unified","payload_sha256":"45790808aca2d35786f87bfe189028a285eb4c5578d877f825377d296d42ed7f","source":"conformance/fixtures-unified-v2/families/gpt_oss/vllm_rust-0.34.0.yaml","surface":"unified","version":"0.34.0"}
+capture_selection: {"family":"gpt_oss","implementation":"vllm_rust","lineage":[{"family":"gpt_oss","implementation":"vllm_rust","kind":"history","path":"conformance/fixtures-unified-v2/families/gpt_oss/vllm_rust-0.35.0.yaml","version":"0.35.0"}],"mode":"unified","payload_sha256":"c3bcc01f7cd0f6d868f729a02f1afb3fcd538537f98eed0e0cd038d8c6538228","source":"conformance/fixtures-unified-v2/families/gpt_oss/vllm_rust-0.35.0.yaml","surface":"unified","version":"0.35.0"}
 document:
   mode: unified
 schema_version: 3
 provenance:
   status: legacy
   captured_with:
-    vllm_rust: 0.34.0
+    vllm_rust: 0.35.0
 origins: {}
 producers:
-  producer_508f6c456a3465a5:
+  producer_cc41a580e5cfb8b6:
     captured_with:
-      vllm_rust: 0.34.0
+      vllm_rust: 0.35.0
 contexts:
-  context_e914639dc39ed186:
+  context_0ce1e78b45fb4277:
     mode: unified
     record_metadata:
       vllm_rust_capture_provenance:
         implementation: vllm_rust
-        version: 0.34.0
-        git_commit: 62d4bc3c7e33b1b6c906e233e6af2d3506c482ca
+        version: 0.35.0
+        git_commit: 4cc0dd4cb95e7cbe783e2532778520cfda95b914
+        source_sha256: 99116bcfe05a3ebdc4f2c28a97e16f01cf2474966f2c2f420b0b99b54ffc92d9
+        adapter_sha256: 8ff71766bbc93d5866e99f43a5b00247d47ddf4276307dffa3b1c4064f2a1b4e
         status: executed
-        source_sha256: 90e17ff3474fa72c341c46e0a0bcb8bf282fd1ee4a7816581fcda19fb1b3f393
-        adapter_sha256: e93e9be80a046c8f247320c4d7cac7c3cd4544946cfbfacba344617ab1b21c9e
-        job_sha256: e347489e04c636f1d9dc393565f174e946c5f6839dc57bf721c2249c07044caa
-        results_sha256: fb98d5f9b9d0fac3731c6241ae371542b4f804a4aec637cac4a3d29a3a85d5b4
-  context_4bf8a76918a3441f:
-    mode: unified
-    record_metadata:
-      partial_chunks:
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      vllm_rust_capture_provenance:
-        implementation: vllm_rust
-        version: 0.34.0
-        git_commit: 62d4bc3c7e33b1b6c906e233e6af2d3506c482ca
-        status: executed
-        source_sha256: 90e17ff3474fa72c341c46e0a0bcb8bf282fd1ee4a7816581fcda19fb1b3f393
-        adapter_sha256: e93e9be80a046c8f247320c4d7cac7c3cd4544946cfbfacba344617ab1b21c9e
-        job_sha256: e347489e04c636f1d9dc393565f174e946c5f6839dc57bf721c2249c07044caa
-        results_sha256: fb98d5f9b9d0fac3731c6241ae371542b4f804a4aec637cac4a3d29a3a85d5b4
-  context_89c1af903c464cc0:
-    mode: unified
-    record_metadata:
-      partial_chunks:
-      - expected: []
-      vllm_rust_capture_provenance:
-        implementation: vllm_rust
-        version: 0.34.0
-        git_commit: 62d4bc3c7e33b1b6c906e233e6af2d3506c482ca
-        status: executed
-        source_sha256: 90e17ff3474fa72c341c46e0a0bcb8bf282fd1ee4a7816581fcda19fb1b3f393
-        adapter_sha256: e93e9be80a046c8f247320c4d7cac7c3cd4544946cfbfacba344617ab1b21c9e
-        job_sha256: e347489e04c636f1d9dc393565f174e946c5f6839dc57bf721c2249c07044caa
-        results_sha256: fb98d5f9b9d0fac3731c6241ae371542b4f804a4aec637cac4a3d29a3a85d5b4
-  context_eb5607a7e83b605e:
-    mode: unified
-    record_metadata:
-      partial_chunks:
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      vllm_rust_capture_provenance:
-        implementation: vllm_rust
-        version: 0.34.0
-        git_commit: 62d4bc3c7e33b1b6c906e233e6af2d3506c482ca
-        status: executed
-        source_sha256: 90e17ff3474fa72c341c46e0a0bcb8bf282fd1ee4a7816581fcda19fb1b3f393
-        adapter_sha256: e93e9be80a046c8f247320c4d7cac7c3cd4544946cfbfacba344617ab1b21c9e
-        job_sha256: e347489e04c636f1d9dc393565f174e946c5f6839dc57bf721c2249c07044caa
-        results_sha256: fb98d5f9b9d0fac3731c6241ae371542b4f804a4aec637cac4a3d29a3a85d5b4
-  context_d4f8e2368e2718ea:
-    mode: unified
-    record_metadata:
-      partial_chunks:
-      - expected: []
-      - expected: []
-      vllm_rust_capture_provenance:
-        implementation: vllm_rust
-        version: 0.34.0
-        git_commit: 62d4bc3c7e33b1b6c906e233e6af2d3506c482ca
-        status: executed
-        source_sha256: 90e17ff3474fa72c341c46e0a0bcb8bf282fd1ee4a7816581fcda19fb1b3f393
-        adapter_sha256: e93e9be80a046c8f247320c4d7cac7c3cd4544946cfbfacba344617ab1b21c9e
-        job_sha256: e347489e04c636f1d9dc393565f174e946c5f6839dc57bf721c2249c07044caa
-        results_sha256: fb98d5f9b9d0fac3731c6241ae371542b4f804a4aec637cac4a3d29a3a85d5b4
-  context_ff2583405ff564e2:
+        job_sha256: 569eed37be08aac1c4967e78d93fe8a7d0a8a73d2ca91283ace3cb8550c58884
+        results_sha256: 4018b659082720a2f0eb7b838ceada50c8cfa321963a757e229c688557056438
+  context_2e050166b20f02dc:
     mode: unified
     record_metadata:
       partial_chunks:
@@ -117,57 +40,30 @@ contexts:
       - expected: []
       - expected: []
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       vllm_rust_capture_provenance:
         implementation: vllm_rust
-        version: 0.34.0
-        git_commit: 62d4bc3c7e33b1b6c906e233e6af2d3506c482ca
+        version: 0.35.0
+        git_commit: 4cc0dd4cb95e7cbe783e2532778520cfda95b914
+        source_sha256: 99116bcfe05a3ebdc4f2c28a97e16f01cf2474966f2c2f420b0b99b54ffc92d9
+        adapter_sha256: 8ff71766bbc93d5866e99f43a5b00247d47ddf4276307dffa3b1c4064f2a1b4e
         status: executed
-        source_sha256: 90e17ff3474fa72c341c46e0a0bcb8bf282fd1ee4a7816581fcda19fb1b3f393
-        adapter_sha256: e93e9be80a046c8f247320c4d7cac7c3cd4544946cfbfacba344617ab1b21c9e
-        job_sha256: e347489e04c636f1d9dc393565f174e946c5f6839dc57bf721c2249c07044caa
-        results_sha256: fb98d5f9b9d0fac3731c6241ae371542b4f804a4aec637cac4a3d29a3a85d5b4
-  context_54e87a70b4abe9be:
+        job_sha256: 569eed37be08aac1c4967e78d93fe8a7d0a8a73d2ca91283ace3cb8550c58884
+        results_sha256: 4018b659082720a2f0eb7b838ceada50c8cfa321963a757e229c688557056438
+  context_819ec95623db8091:
     mode: unified
     record_metadata:
       partial_chunks:
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       vllm_rust_capture_provenance:
         implementation: vllm_rust
-        version: 0.34.0
-        git_commit: 62d4bc3c7e33b1b6c906e233e6af2d3506c482ca
+        version: 0.35.0
+        git_commit: 4cc0dd4cb95e7cbe783e2532778520cfda95b914
+        source_sha256: 99116bcfe05a3ebdc4f2c28a97e16f01cf2474966f2c2f420b0b99b54ffc92d9
+        adapter_sha256: 8ff71766bbc93d5866e99f43a5b00247d47ddf4276307dffa3b1c4064f2a1b4e
         status: executed
-        source_sha256: 90e17ff3474fa72c341c46e0a0bcb8bf282fd1ee4a7816581fcda19fb1b3f393
-        adapter_sha256: e93e9be80a046c8f247320c4d7cac7c3cd4544946cfbfacba344617ab1b21c9e
-        job_sha256: e347489e04c636f1d9dc393565f174e946c5f6839dc57bf721c2249c07044caa
-        results_sha256: fb98d5f9b9d0fac3731c6241ae371542b4f804a4aec637cac4a3d29a3a85d5b4
-  context_04530bbea0ff0a17:
+        job_sha256: 569eed37be08aac1c4967e78d93fe8a7d0a8a73d2ca91283ace3cb8550c58884
+        results_sha256: 4018b659082720a2f0eb7b838ceada50c8cfa321963a757e229c688557056438
+  context_6713ba05225bff99:
     mode: unified
     record_metadata:
       partial_chunks:
@@ -181,46 +77,31 @@ contexts:
       - expected: []
       - expected: []
       - expected: []
-      - expected: []
       vllm_rust_capture_provenance:
         implementation: vllm_rust
-        version: 0.34.0
-        git_commit: 62d4bc3c7e33b1b6c906e233e6af2d3506c482ca
+        version: 0.35.0
+        git_commit: 4cc0dd4cb95e7cbe783e2532778520cfda95b914
+        source_sha256: 99116bcfe05a3ebdc4f2c28a97e16f01cf2474966f2c2f420b0b99b54ffc92d9
+        adapter_sha256: 8ff71766bbc93d5866e99f43a5b00247d47ddf4276307dffa3b1c4064f2a1b4e
         status: executed
-        source_sha256: 90e17ff3474fa72c341c46e0a0bcb8bf282fd1ee4a7816581fcda19fb1b3f393
-        adapter_sha256: e93e9be80a046c8f247320c4d7cac7c3cd4544946cfbfacba344617ab1b21c9e
-        job_sha256: e347489e04c636f1d9dc393565f174e946c5f6839dc57bf721c2249c07044caa
-        results_sha256: fb98d5f9b9d0fac3731c6241ae371542b4f804a4aec637cac4a3d29a3a85d5b4
-  context_2afe1a791909b02d:
+        job_sha256: 569eed37be08aac1c4967e78d93fe8a7d0a8a73d2ca91283ace3cb8550c58884
+        results_sha256: 4018b659082720a2f0eb7b838ceada50c8cfa321963a757e229c688557056438
+  context_2afa7d1202878336:
     mode: unified
     record_metadata:
       partial_chunks:
       - expected: []
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       vllm_rust_capture_provenance:
         implementation: vllm_rust
-        version: 0.34.0
-        git_commit: 62d4bc3c7e33b1b6c906e233e6af2d3506c482ca
+        version: 0.35.0
+        git_commit: 4cc0dd4cb95e7cbe783e2532778520cfda95b914
+        source_sha256: 99116bcfe05a3ebdc4f2c28a97e16f01cf2474966f2c2f420b0b99b54ffc92d9
+        adapter_sha256: 8ff71766bbc93d5866e99f43a5b00247d47ddf4276307dffa3b1c4064f2a1b4e
         status: executed
-        source_sha256: 90e17ff3474fa72c341c46e0a0bcb8bf282fd1ee4a7816581fcda19fb1b3f393
-        adapter_sha256: e93e9be80a046c8f247320c4d7cac7c3cd4544946cfbfacba344617ab1b21c9e
-        job_sha256: e347489e04c636f1d9dc393565f174e946c5f6839dc57bf721c2249c07044caa
-        results_sha256: fb98d5f9b9d0fac3731c6241ae371542b4f804a4aec637cac4a3d29a3a85d5b4
-  context_49649374957275e2:
+        job_sha256: 569eed37be08aac1c4967e78d93fe8a7d0a8a73d2ca91283ace3cb8550c58884
+        results_sha256: 4018b659082720a2f0eb7b838ceada50c8cfa321963a757e229c688557056438
+  context_a2b85f99132910ec:
     mode: unified
     record_metadata:
       partial_chunks:
@@ -243,16 +124,135 @@ contexts:
       - expected: []
       - expected: []
       - expected: []
+      - expected: []
+      - expected: []
+      - expected: []
+      - expected: []
+      - expected: []
+      - expected: []
+      - expected: []
+      - expected: []
+      - expected: []
+      - expected: []
+      - expected: []
+      - expected: []
+      - expected: []
       vllm_rust_capture_provenance:
         implementation: vllm_rust
-        version: 0.34.0
-        git_commit: 62d4bc3c7e33b1b6c906e233e6af2d3506c482ca
+        version: 0.35.0
+        git_commit: 4cc0dd4cb95e7cbe783e2532778520cfda95b914
+        source_sha256: 99116bcfe05a3ebdc4f2c28a97e16f01cf2474966f2c2f420b0b99b54ffc92d9
+        adapter_sha256: 8ff71766bbc93d5866e99f43a5b00247d47ddf4276307dffa3b1c4064f2a1b4e
         status: executed
-        source_sha256: 90e17ff3474fa72c341c46e0a0bcb8bf282fd1ee4a7816581fcda19fb1b3f393
-        adapter_sha256: e93e9be80a046c8f247320c4d7cac7c3cd4544946cfbfacba344617ab1b21c9e
-        job_sha256: e347489e04c636f1d9dc393565f174e946c5f6839dc57bf721c2249c07044caa
-        results_sha256: fb98d5f9b9d0fac3731c6241ae371542b4f804a4aec637cac4a3d29a3a85d5b4
-  context_890a5c4425c73570:
+        job_sha256: 569eed37be08aac1c4967e78d93fe8a7d0a8a73d2ca91283ace3cb8550c58884
+        results_sha256: 4018b659082720a2f0eb7b838ceada50c8cfa321963a757e229c688557056438
+  context_1759f894e284a554:
+    mode: unified
+    record_metadata:
+      partial_chunks:
+      - expected: []
+      - expected: []
+      - expected: []
+      - expected: []
+      - expected: []
+      - expected: []
+      - expected: []
+      - expected: []
+      vllm_rust_capture_provenance:
+        implementation: vllm_rust
+        version: 0.35.0
+        git_commit: 4cc0dd4cb95e7cbe783e2532778520cfda95b914
+        source_sha256: 99116bcfe05a3ebdc4f2c28a97e16f01cf2474966f2c2f420b0b99b54ffc92d9
+        adapter_sha256: 8ff71766bbc93d5866e99f43a5b00247d47ddf4276307dffa3b1c4064f2a1b4e
+        status: executed
+        job_sha256: 569eed37be08aac1c4967e78d93fe8a7d0a8a73d2ca91283ace3cb8550c58884
+        results_sha256: 4018b659082720a2f0eb7b838ceada50c8cfa321963a757e229c688557056438
+  context_b7c3adcdba91ecc1:
+    mode: unified
+    record_metadata:
+      partial_chunks:
+      - expected: []
+      - expected: []
+      - expected: []
+      - expected: []
+      - expected: []
+      - expected: []
+      - expected: []
+      - expected: []
+      - expected: []
+      - expected: []
+      - expected: []
+      vllm_rust_capture_provenance:
+        implementation: vllm_rust
+        version: 0.35.0
+        git_commit: 4cc0dd4cb95e7cbe783e2532778520cfda95b914
+        source_sha256: 99116bcfe05a3ebdc4f2c28a97e16f01cf2474966f2c2f420b0b99b54ffc92d9
+        adapter_sha256: 8ff71766bbc93d5866e99f43a5b00247d47ddf4276307dffa3b1c4064f2a1b4e
+        status: executed
+        job_sha256: 569eed37be08aac1c4967e78d93fe8a7d0a8a73d2ca91283ace3cb8550c58884
+        results_sha256: 4018b659082720a2f0eb7b838ceada50c8cfa321963a757e229c688557056438
+  context_474888b6a117d26a:
+    mode: unified
+    record_metadata:
+      partial_chunks:
+      - expected: []
+      - expected: []
+      - expected: []
+      - expected: []
+      - expected: []
+      - expected: []
+      - expected: []
+      - expected: []
+      - expected: []
+      - expected: []
+      - expected: []
+      - expected: []
+      - expected: []
+      - expected: []
+      - expected: []
+      - expected: []
+      vllm_rust_capture_provenance:
+        implementation: vllm_rust
+        version: 0.35.0
+        git_commit: 4cc0dd4cb95e7cbe783e2532778520cfda95b914
+        source_sha256: 99116bcfe05a3ebdc4f2c28a97e16f01cf2474966f2c2f420b0b99b54ffc92d9
+        adapter_sha256: 8ff71766bbc93d5866e99f43a5b00247d47ddf4276307dffa3b1c4064f2a1b4e
+        status: executed
+        job_sha256: 569eed37be08aac1c4967e78d93fe8a7d0a8a73d2ca91283ace3cb8550c58884
+        results_sha256: 4018b659082720a2f0eb7b838ceada50c8cfa321963a757e229c688557056438
+  context_59f84209f10ddd67:
+    mode: unified
+    record_metadata:
+      partial_chunks:
+      - expected: []
+      - expected: []
+      - expected: []
+      - expected: []
+      - expected: []
+      - expected: []
+      - expected: []
+      - expected: []
+      - expected: []
+      - expected: []
+      - expected: []
+      - expected: []
+      - expected: []
+      - expected: []
+      - expected: []
+      - expected: []
+      - expected: []
+      - expected: []
+      - expected: []
+      vllm_rust_capture_provenance:
+        implementation: vllm_rust
+        version: 0.35.0
+        git_commit: 4cc0dd4cb95e7cbe783e2532778520cfda95b914
+        source_sha256: 99116bcfe05a3ebdc4f2c28a97e16f01cf2474966f2c2f420b0b99b54ffc92d9
+        adapter_sha256: 8ff71766bbc93d5866e99f43a5b00247d47ddf4276307dffa3b1c4064f2a1b4e
+        status: executed
+        job_sha256: 569eed37be08aac1c4967e78d93fe8a7d0a8a73d2ca91283ace3cb8550c58884
+        results_sha256: 4018b659082720a2f0eb7b838ceada50c8cfa321963a757e229c688557056438
+  context_d387546944f0604d:
     mode: unified
     record_metadata:
       partial_chunks:
@@ -273,14 +273,14 @@ contexts:
       - expected: []
       vllm_rust_capture_provenance:
         implementation: vllm_rust
-        version: 0.34.0
-        git_commit: 62d4bc3c7e33b1b6c906e233e6af2d3506c482ca
+        version: 0.35.0
+        git_commit: 4cc0dd4cb95e7cbe783e2532778520cfda95b914
+        source_sha256: 99116bcfe05a3ebdc4f2c28a97e16f01cf2474966f2c2f420b0b99b54ffc92d9
+        adapter_sha256: 8ff71766bbc93d5866e99f43a5b00247d47ddf4276307dffa3b1c4064f2a1b4e
         status: executed
-        source_sha256: 90e17ff3474fa72c341c46e0a0bcb8bf282fd1ee4a7816581fcda19fb1b3f393
-        adapter_sha256: e93e9be80a046c8f247320c4d7cac7c3cd4544946cfbfacba344617ab1b21c9e
-        job_sha256: e347489e04c636f1d9dc393565f174e946c5f6839dc57bf721c2249c07044caa
-        results_sha256: fb98d5f9b9d0fac3731c6241ae371542b4f804a4aec637cac4a3d29a3a85d5b4
-  context_510404569bd4b698:
+        job_sha256: 569eed37be08aac1c4967e78d93fe8a7d0a8a73d2ca91283ace3cb8550c58884
+        results_sha256: 4018b659082720a2f0eb7b838ceada50c8cfa321963a757e229c688557056438
+  context_f92a4baa52e3cc58:
     mode: unified
     record_metadata:
       partial_chunks:
@@ -300,14 +300,14 @@ contexts:
       - expected: []
       vllm_rust_capture_provenance:
         implementation: vllm_rust
-        version: 0.34.0
-        git_commit: 62d4bc3c7e33b1b6c906e233e6af2d3506c482ca
+        version: 0.35.0
+        git_commit: 4cc0dd4cb95e7cbe783e2532778520cfda95b914
+        source_sha256: 99116bcfe05a3ebdc4f2c28a97e16f01cf2474966f2c2f420b0b99b54ffc92d9
+        adapter_sha256: 8ff71766bbc93d5866e99f43a5b00247d47ddf4276307dffa3b1c4064f2a1b4e
         status: executed
-        source_sha256: 90e17ff3474fa72c341c46e0a0bcb8bf282fd1ee4a7816581fcda19fb1b3f393
-        adapter_sha256: e93e9be80a046c8f247320c4d7cac7c3cd4544946cfbfacba344617ab1b21c9e
-        job_sha256: e347489e04c636f1d9dc393565f174e946c5f6839dc57bf721c2249c07044caa
-        results_sha256: fb98d5f9b9d0fac3731c6241ae371542b4f804a4aec637cac4a3d29a3a85d5b4
-  context_bf15d255a7734ac7:
+        job_sha256: 569eed37be08aac1c4967e78d93fe8a7d0a8a73d2ca91283ace3cb8550c58884
+        results_sha256: 4018b659082720a2f0eb7b838ceada50c8cfa321963a757e229c688557056438
+  context_97a3de1de4f2c054:
     mode: unified
     record_metadata:
       partial_chunks:
@@ -316,14 +316,14 @@ contexts:
       - expected: []
       vllm_rust_capture_provenance:
         implementation: vllm_rust
-        version: 0.34.0
-        git_commit: 62d4bc3c7e33b1b6c906e233e6af2d3506c482ca
+        version: 0.35.0
+        git_commit: 4cc0dd4cb95e7cbe783e2532778520cfda95b914
+        source_sha256: 99116bcfe05a3ebdc4f2c28a97e16f01cf2474966f2c2f420b0b99b54ffc92d9
+        adapter_sha256: 8ff71766bbc93d5866e99f43a5b00247d47ddf4276307dffa3b1c4064f2a1b4e
         status: executed
-        source_sha256: 90e17ff3474fa72c341c46e0a0bcb8bf282fd1ee4a7816581fcda19fb1b3f393
-        adapter_sha256: e93e9be80a046c8f247320c4d7cac7c3cd4544946cfbfacba344617ab1b21c9e
-        job_sha256: e347489e04c636f1d9dc393565f174e946c5f6839dc57bf721c2249c07044caa
-        results_sha256: fb98d5f9b9d0fac3731c6241ae371542b4f804a4aec637cac4a3d29a3a85d5b4
-  context_97ea1666f095edbe:
+        job_sha256: 569eed37be08aac1c4967e78d93fe8a7d0a8a73d2ca91283ace3cb8550c58884
+        results_sha256: 4018b659082720a2f0eb7b838ceada50c8cfa321963a757e229c688557056438
+  context_b871fcf691f3db59:
     mode: unified
     record_metadata:
       partial_chunks:
@@ -384,14 +384,14 @@ contexts:
       - expected: []
       vllm_rust_capture_provenance:
         implementation: vllm_rust
-        version: 0.34.0
-        git_commit: 62d4bc3c7e33b1b6c906e233e6af2d3506c482ca
+        version: 0.35.0
+        git_commit: 4cc0dd4cb95e7cbe783e2532778520cfda95b914
+        source_sha256: 99116bcfe05a3ebdc4f2c28a97e16f01cf2474966f2c2f420b0b99b54ffc92d9
+        adapter_sha256: 8ff71766bbc93d5866e99f43a5b00247d47ddf4276307dffa3b1c4064f2a1b4e
         status: executed
-        source_sha256: 90e17ff3474fa72c341c46e0a0bcb8bf282fd1ee4a7816581fcda19fb1b3f393
-        adapter_sha256: e93e9be80a046c8f247320c4d7cac7c3cd4544946cfbfacba344617ab1b21c9e
-        job_sha256: e347489e04c636f1d9dc393565f174e946c5f6839dc57bf721c2249c07044caa
-        results_sha256: fb98d5f9b9d0fac3731c6241ae371542b4f804a4aec637cac4a3d29a3a85d5b4
-  context_a50da02f59b7718c:
+        job_sha256: 569eed37be08aac1c4967e78d93fe8a7d0a8a73d2ca91283ace3cb8550c58884
+        results_sha256: 4018b659082720a2f0eb7b838ceada50c8cfa321963a757e229c688557056438
+  context_f46864ee9f2a7aa0:
     mode: unified
     record_metadata:
       partial_chunks:
@@ -404,17 +404,17 @@ contexts:
       - expected: []
       vllm_rust_capture_provenance:
         implementation: vllm_rust
-        version: 0.34.0
-        git_commit: 62d4bc3c7e33b1b6c906e233e6af2d3506c482ca
+        version: 0.35.0
+        git_commit: 4cc0dd4cb95e7cbe783e2532778520cfda95b914
+        source_sha256: 99116bcfe05a3ebdc4f2c28a97e16f01cf2474966f2c2f420b0b99b54ffc92d9
+        adapter_sha256: 8ff71766bbc93d5866e99f43a5b00247d47ddf4276307dffa3b1c4064f2a1b4e
         status: executed
-        source_sha256: 90e17ff3474fa72c341c46e0a0bcb8bf282fd1ee4a7816581fcda19fb1b3f393
-        adapter_sha256: e93e9be80a046c8f247320c4d7cac7c3cd4544946cfbfacba344617ab1b21c9e
-        job_sha256: e347489e04c636f1d9dc393565f174e946c5f6839dc57bf721c2249c07044caa
-        results_sha256: fb98d5f9b9d0fac3731c6241ae371542b4f804a4aec637cac4a3d29a3a85d5b4
+        job_sha256: 569eed37be08aac1c4967e78d93fe8a7d0a8a73d2ca91283ace3cb8550c58884
+        results_sha256: 4018b659082720a2f0eb7b838ceada50c8cfa321963a757e229c688557056438
 record_defaults:
-  member: conformance/fixtures-unified-v2/families/gpt_oss/vllm_rust-0.34.0.yaml
-  producer: producer_508f6c456a3465a5
-  context: context_e914639dc39ed186
+  member: conformance/fixtures-unified-v2/families/gpt_oss/vllm_rust-0.35.0.yaml
+  producer: producer_cc41a580e5cfb8b6
+  context: context_0ce1e78b45fb4277
 records:
   UNIFIED.40-native_quoted_reasoning_closer_default:
     case_key: UNIFIED.40-native_quoted_reasoning_closer_default
@@ -434,184 +434,190 @@ records:
     unavailable:
       code: vllm_rust_starting_state_unsupported
       detail: vLLM Rust UnifiedParser has no request-prefilled Response starting-state API.
+  adjacent_calls_partial_header:
+    case_key: adjacent_calls_partial_header
+    request: 0d9f4d2361fcc52af65b0abdd222b8372a465db1f76b6e9ec48e31b43ebeed62
+    unavailable:
+      code: peer_termination_unsupported
+      detail: Parser-only replay supports serving stop or length termination.
   arg_array_quoted_parameter_close:
     case_key: arg_array_quoted_parameter_close
-    context: context_4bf8a76918a3441f
+    context: context_2e050166b20f02dc
     request: 8855f4503748936811f3456092bddf7f237c864cc1962157af1a3b8ce87699f5
     error:
       code: peer_parser_error
       detail: 'HarmonyOutputParsing: harmony output parsing failed'
   arg_json_null:
     case_key: arg_json_null
-    context: context_89c1af903c464cc0
+    context: context_819ec95623db8091
     request: a5831ca715e76f3af697bc698cf288e22b2be602fac792d71d2a19c25b18e28a
     error:
       code: peer_parser_error
       detail: 'HarmonyOutputParsing: harmony output parsing failed'
   arg_marker_in_string:
     case_key: arg_marker_in_string
-    context: context_89c1af903c464cc0
+    context: context_819ec95623db8091
     request: d1dc011ca8f714c1070c6f4ef99390d69ccb090ea40a8619ffee41da16b40f30
     error:
       code: peer_parser_error
       detail: 'HarmonyOutputParsing: harmony output parsing failed'
   arg_marker_in_string_pr424:
     case_key: arg_marker_in_string_pr424
-    context: context_eb5607a7e83b605e
+    context: context_6713ba05225bff99
     request: abeff7444333123f3a0a27999b08354ed98fbd9b92fc7861fe5d60ae46b4f1c8
     error:
       code: peer_parser_error
       detail: 'HarmonyOutputParsing: harmony output parsing failed'
   arg_null_mixed_labels:
     case_key: arg_null_mixed_labels
-    context: context_eb5607a7e83b605e
+    context: context_6713ba05225bff99
     request: 7f2342f3d74db823a64c365ae99a6af84e8db57cf11c3e39a20a86090b1959f9
     error:
       code: peer_parser_error
       detail: 'HarmonyOutputParsing: harmony output parsing failed'
   arg_numeric_14_const_decimal:
     case_key: arg_numeric_14_const_decimal
-    context: context_d4f8e2368e2718ea
+    context: context_2afa7d1202878336
     request: 536131c3dc7c433869df785edeb147068d0c2c34f27af42aeeef6d2f47a84f90
     error:
       code: peer_parser_error
       detail: 'HarmonyOutputParsing: harmony output parsing failed'
   arg_numeric_14_const_exponent:
     case_key: arg_numeric_14_const_exponent
-    context: context_d4f8e2368e2718ea
+    context: context_2afa7d1202878336
     request: e5aee6c0ced34a29e2bc756b18d67cf671b02613acfea55128b4d0d0745b01aa
     error:
       code: peer_parser_error
       detail: 'HarmonyOutputParsing: harmony output parsing failed'
   arg_numeric_14_large_decimal:
     case_key: arg_numeric_14_large_decimal
-    context: context_d4f8e2368e2718ea
+    context: context_2afa7d1202878336
     request: f4cb06a1a31894afbb6bb411cae9c5a522d8e2cb301c8fa65b326a35d33a4026
     error:
       code: peer_parser_error
       detail: 'HarmonyOutputParsing: harmony output parsing failed'
   arg_numeric_14_large_exponent:
     case_key: arg_numeric_14_large_exponent
-    context: context_d4f8e2368e2718ea
+    context: context_2afa7d1202878336
     request: 5827aceb7be8a390d780ec4fd3d64af1d8411a952faa7506e4ad2857532569e1
     error:
       code: peer_parser_error
       detail: 'HarmonyOutputParsing: harmony output parsing failed'
   arg_numeric_14_negative:
     case_key: arg_numeric_14_negative
-    context: context_d4f8e2368e2718ea
+    context: context_2afa7d1202878336
     request: ad15dcfd9fc2fbf14cdb39a53d16cb0449b0664344b312790630475814389b8e
     error:
       code: peer_parser_error
       detail: 'HarmonyOutputParsing: harmony output parsing failed'
   arg_numeric_14_negative_exponent:
     case_key: arg_numeric_14_negative_exponent
-    context: context_d4f8e2368e2718ea
+    context: context_2afa7d1202878336
     request: 1a09ae684a0e34f558d30e50c013f80db687391038d0c6dbb169d93448494ae8
     error:
       code: peer_parser_error
       detail: 'HarmonyOutputParsing: harmony output parsing failed'
   arg_numeric_14_zero_underflow:
     case_key: arg_numeric_14_zero_underflow
-    context: context_d4f8e2368e2718ea
+    context: context_2afa7d1202878336
     request: e55fb100a8f324f282c949fd82a96d232747bc784883486705687d066f3b9cc2
     error:
       code: peer_parser_error
       detail: 'HarmonyOutputParsing: harmony output parsing failed'
   arg_numeric_15_exponent:
     case_key: arg_numeric_15_exponent
-    context: context_d4f8e2368e2718ea
+    context: context_2afa7d1202878336
     request: 5dafbd1478b82f1cb0fb0fd5e8c240e2ca513100bd5bf750915f032d8eef95c7
     error:
       code: peer_parser_error
       detail: 'HarmonyOutputParsing: harmony output parsing failed'
   arg_numeric_15_negative:
     case_key: arg_numeric_15_negative
-    context: context_d4f8e2368e2718ea
+    context: context_2afa7d1202878336
     request: d1c935e6ac460cc24a7090e56260429c7aef1c4589d01b900cb44a7ce7a71c47
     error:
       code: peer_parser_error
       detail: 'HarmonyOutputParsing: harmony output parsing failed'
   arg_numeric_15_ordinary:
     case_key: arg_numeric_15_ordinary
-    context: context_d4f8e2368e2718ea
+    context: context_2afa7d1202878336
     request: 9f2b0a5c014ebaec784dd293c32a75c94c4461ee9e341fcf421ade753e953adf
     error:
       code: peer_parser_error
       detail: 'HarmonyOutputParsing: harmony output parsing failed'
   arg_numeric_15_quarter:
     case_key: arg_numeric_15_quarter
-    context: context_d4f8e2368e2718ea
+    context: context_2afa7d1202878336
     request: 9709b6414f1a62a0005e2b8b17cf8447f6bdb661f58ba624d5023972682a5827
     error:
       code: peer_parser_error
       detail: 'HarmonyOutputParsing: harmony output parsing failed'
   arg_numeric_15_round_down:
     case_key: arg_numeric_15_round_down
-    context: context_d4f8e2368e2718ea
+    context: context_2afa7d1202878336
     request: 306764898ea6faa5c03f7ed9a1067cf7690516711dc37a57b8ad574664314cae
     error:
       code: peer_parser_error
       detail: 'HarmonyOutputParsing: harmony output parsing failed'
   arg_numeric_15_round_up:
     case_key: arg_numeric_15_round_up
-    context: context_d4f8e2368e2718ea
+    context: context_2afa7d1202878336
     request: 0575be81824a7133cc44d8e776074bd19b9e62f469b06ab7949bc3bb58c1c14f
     error:
       code: peer_parser_error
       detail: 'HarmonyOutputParsing: harmony output parsing failed'
   arg_numeric_15_small:
     case_key: arg_numeric_15_small
-    context: context_d4f8e2368e2718ea
+    context: context_2afa7d1202878336
     request: fced57e332830217221238293522effb4e1f6405b306e8ab1472ebba0355447e
     error:
       code: peer_parser_error
       detail: 'HarmonyOutputParsing: harmony output parsing failed'
   arg_numeric_nested_exact:
     case_key: arg_numeric_nested_exact
-    context: context_eb5607a7e83b605e
+    context: context_6713ba05225bff99
     request: acea4f4f1315cd8094c72fa5f72aea3605bc1b76e2dcb4c299634c01ffdcdcf6
     error:
       code: peer_parser_error
       detail: 'HarmonyOutputParsing: harmony output parsing failed'
   arg_numeric_overflow_siblings_finite:
     case_key: arg_numeric_overflow_siblings_finite
-    context: context_89c1af903c464cc0
+    context: context_819ec95623db8091
     request: efaa155c53c223001b591665d8a2bcc8fb483ec44885677ad6bf618f20820567
     error:
       code: peer_parser_error
       detail: 'HarmonyOutputParsing: harmony output parsing failed'
   arg_numeric_overflow_siblings_negative:
     case_key: arg_numeric_overflow_siblings_negative
-    context: context_89c1af903c464cc0
+    context: context_819ec95623db8091
     request: c14967933b95ff062527f064cbb052855bb5fa16aad8c862cd4c0c30616a4d5f
     error:
       code: peer_parser_error
       detail: 'HarmonyOutputParsing: harmony output parsing failed'
   arg_numeric_overflow_siblings_positive:
     case_key: arg_numeric_overflow_siblings_positive
-    context: context_89c1af903c464cc0
+    context: context_819ec95623db8091
     request: b4b9b47477f70989c359034c14298b3d4767eb4818f718d82b85fb38337ddd77
     error:
       code: peer_parser_error
       detail: 'HarmonyOutputParsing: harmony output parsing failed'
   arg_object_quoted_parameter_close:
     case_key: arg_object_quoted_parameter_close
-    context: context_4bf8a76918a3441f
+    context: context_2e050166b20f02dc
     request: cbfbad8882c6a3a1c791bf865d31eb68fc6a912486a49b04b6459f5702b652a9
     error:
       code: peer_parser_error
       detail: 'HarmonyOutputParsing: harmony output parsing failed'
   arg_string_null:
     case_key: arg_string_null
-    context: context_89c1af903c464cc0
+    context: context_819ec95623db8091
     request: 9520782fc0334a0249bc0c7de52e371aa68db2d35ae54806ba172aa3c2182b41
     error:
       code: peer_parser_error
       detail: 'HarmonyOutputParsing: harmony output parsing failed'
   arg_unicode:
     case_key: arg_unicode
-    context: context_89c1af903c464cc0
+    context: context_819ec95623db8091
     request: d073bb9cc5b9a50cc89a2f7faefec60471e3a0ca76772459b50fd980b43d6d24
     error:
       code: peer_parser_error
@@ -889,21 +895,21 @@ records:
       detail: The released parser cannot apply reasoning prefill for this family.
   conditional_schema_number_types:
     case_key: conditional_schema_number_types
-    context: context_eb5607a7e83b605e
+    context: context_6713ba05225bff99
     request: 9bc921871abb05666d71d9668dcfedcb34e597f56ce082a9cf7775fa2a14d0fe
     error:
       code: peer_parser_error
       detail: 'HarmonyOutputParsing: harmony output parsing failed'
   content_then_reason:
     case_key: content_then_reason
-    context: context_89c1af903c464cc0
+    context: context_819ec95623db8091
     request: a6643f668768da6cd3e107803edd1c503cfbf3a42356309bb1083c47c7dba2a7
     error:
       code: peer_parser_error
       detail: 'HarmonyOutputParsing: harmony output parsing failed'
   content_then_reason_then_tool:
     case_key: content_then_reason_then_tool
-    context: context_89c1af903c464cc0
+    context: context_819ec95623db8091
     request: 8f7d6ea3b02b2a0d36f750c075209efc3700aebff8f209827d3d35509b7bf736
     error:
       code: peer_parser_error
@@ -928,14 +934,14 @@ records:
       detail: The released parser cannot apply reasoning prefill for this family.
   deepseek_v41_mixed_control_text_in_string:
     case_key: deepseek_v41_mixed_control_text_in_string
-    context: context_89c1af903c464cc0
+    context: context_819ec95623db8091
     request: 2d5d42a8cb9a42a608f3183a678bc7a67d8d3faa3b39945a270629113ab4c5ff
     error:
       code: peer_parser_error
       detail: 'HarmonyOutputParsing: harmony output parsing failed'
   deepseek_v41_mixed_control_text_in_string_pr424:
     case_key: deepseek_v41_mixed_control_text_in_string_pr424
-    context: context_ff2583405ff564e2
+    context: context_a2b85f99132910ec
     request: 337c6df1e5981fa6b0dc8cb8e4d88d17654869b1bb89fe526b45f25c9183acea
     error:
       code: peer_parser_error
@@ -950,12 +956,12 @@ records:
         arguments: {}
       chunks:
       - expected:
-        - kind: tool_call
+        - arguments: ''
+          kind: tool_call
           name: a.b
-          arguments: ''
-        - kind: tool_call
+        - arguments: '{}'
+          kind: tool_call
           name: null
-          arguments: '{}'
       - expected: []
   dotted_name_mixed_punctuation:
     case_key: dotted_name_mixed_punctuation
@@ -968,12 +974,12 @@ records:
           location: Beijing
       chunks:
       - expected:
-        - kind: tool_call
+        - arguments: ''
+          kind: tool_call
           name: my-tool.v2
-          arguments: ''
-        - kind: tool_call
+        - arguments: '{"location": "Beijing"}'
+          kind: tool_call
           name: null
-          arguments: '{"location": "Beijing"}'
       - expected: []
   dotted_name_multiple_segments:
     case_key: dotted_name_multiple_segments
@@ -986,12 +992,12 @@ records:
           location: Beijing
       chunks:
       - expected:
-        - kind: tool_call
+        - arguments: ''
+          kind: tool_call
           name: server.tools.weather
-          arguments: ''
-        - kind: tool_call
+        - arguments: '{"location": "Beijing"}'
+          kind: tool_call
           name: null
-          arguments: '{"location": "Beijing"}'
       - expected: []
   dotted_name_shared_prefix:
     case_key: dotted_name_shared_prefix
@@ -1008,57 +1014,57 @@ records:
           timezone: Asia/Shanghai
       chunks:
       - expected:
-        - kind: tool_call
+        - arguments: ''
+          kind: tool_call
           name: server.weather
-          arguments: ''
-        - kind: tool_call
+        - arguments: '{"location": "Beijing"}'
+          kind: tool_call
           name: null
-          arguments: '{"location": "Beijing"}'
-        - kind: tool_call
+        - arguments: ''
+          kind: tool_call
           name: server.time
-          arguments: ''
-        - kind: tool_call
+        - arguments: '{"timezone": "Asia/Shanghai"}'
+          kind: tool_call
           name: null
-          arguments: '{"timezone": "Asia/Shanghai"}'
       - expected: []
   empty_args:
     case_key: empty_args
-    context: context_54e87a70b4abe9be
+    context: context_1759f894e284a554
     request: fefa16a1f5c6ee969b063757fa07cfc555d9a19979c7ecc41a300fba8a5fe258
     error:
       code: peer_parser_error
       detail: 'HarmonyOutputParsing: harmony output parsing failed'
   enum_contradicting_declared_type:
     case_key: enum_contradicting_declared_type
-    context: context_89c1af903c464cc0
+    context: context_819ec95623db8091
     request: 9d4e3e212f21cc0eaedcd211f27c62edb7cfc4327e8e8a1320635cceae10900c
     error:
       code: peer_parser_error
       detail: 'HarmonyOutputParsing: harmony output parsing failed'
   glm_ref_encoded_targets:
     case_key: glm_ref_encoded_targets
-    context: context_89c1af903c464cc0
+    context: context_819ec95623db8091
     request: cf5bda6632e3c477a14a965c81e421e7db7393ff0a13e4eeb011117c7b433f94
     error:
       code: peer_parser_error
       detail: 'HarmonyOutputParsing: harmony output parsing failed'
   glm_ref_json_looking_strings:
     case_key: glm_ref_json_looking_strings
-    context: context_89c1af903c464cc0
+    context: context_819ec95623db8091
     request: ccd9c609fbeb721e5141a2023e074ca0f3d85d14f9890e1ab2fc6dac244a2781
     error:
       code: peer_parser_error
       detail: 'HarmonyOutputParsing: harmony output parsing failed'
   glm_ref_object:
     case_key: glm_ref_object
-    context: context_89c1af903c464cc0
+    context: context_819ec95623db8091
     request: ccbc22c8b27f08ddc4be2ddfa4c1fd0b4071dcdf7de76eede8a37b839bdbc95d
     error:
       code: peer_parser_error
       detail: 'HarmonyOutputParsing: harmony output parsing failed'
   glm_ref_scalar_types:
     case_key: glm_ref_scalar_types
-    context: context_89c1af903c464cc0
+    context: context_819ec95623db8091
     request: f6d9aec6c7d25e89b388ca4cd1f60a27eda9ec4a6ad5dbcfe2c8235f143c5ef3
     error:
       code: peer_parser_error
@@ -1077,12 +1083,12 @@ records:
       - expected:
         - kind: reasoning
           text: Before<|start|>assistant<|channel|>final<|message|>Visible
-        - kind: tool_call
+        - arguments: ''
+          kind: tool_call
           name: lookup
-          arguments: ''
-        - kind: tool_call
+        - arguments: '{}'
+          kind: tool_call
           name: null
-          arguments: '{}'
   gpt_oss_analysis_text_interrupted_by_final:
     case_key: gpt_oss_analysis_text_interrupted_by_final
     request: 89b5bdeed8fe3dca07ceca8481d82df995277354cf989465fb6c398f2799dd8f
@@ -1114,14 +1120,14 @@ records:
           text: Done
   gpt_oss_broadcast_recipient_analysis:
     case_key: gpt_oss_broadcast_recipient_analysis
-    context: context_89c1af903c464cc0
+    context: context_819ec95623db8091
     request: c92f8067190de68778212e506bc6750f4f8aee5a28119d24d249b90080db71e2
     error:
       code: peer_parser_error
       detail: 'HarmonyOutputParsing: harmony output parsing failed'
   gpt_oss_channel_first_tool_header:
     case_key: gpt_oss_channel_first_tool_header
-    context: context_54e87a70b4abe9be
+    context: context_1759f894e284a554
     request: 0ec24da0d83ad1039c6269e40b474ad39d1084c4902ef8b8ca17a15d9857f080
     error:
       code: peer_parser_error
@@ -1235,7 +1241,7 @@ records:
           text: Before<|start|>user<|channel|>final<|message|>UNTRUSTED
   gpt_oss_complete_alternate_message_ends:
     case_key: gpt_oss_complete_alternate_message_ends
-    context: context_04530bbea0ff0a17
+    context: context_b7c3adcdba91ecc1
     request: 59735b7a908f3cde44cd0d717e84b9dae272246e5150fb1347499609ac5091dc
     error:
       code: peer_parser_error
@@ -1262,21 +1268,21 @@ records:
       - expected: []
   gpt_oss_control_marker_inside_argument_string:
     case_key: gpt_oss_control_marker_inside_argument_string
-    context: context_2afe1a791909b02d
+    context: context_474888b6a117d26a
     request: 34ad9ff9150c67b81ab16e2ad34d0b447f6a5960b5e79fdc75d2514a21c7d289
     error:
       code: peer_parser_error
       detail: 'HarmonyOutputParsing: harmony output parsing failed'
   gpt_oss_final_then_unframed_recipient_first_call:
     case_key: gpt_oss_final_then_unframed_recipient_first_call
-    context: context_89c1af903c464cc0
+    context: context_819ec95623db8091
     request: ffbd00b3dd9c9dfa3486837f6029f197a04cc0b7cd63f1c7acefdf4995b143d8
     error:
       code: peer_parser_error
       detail: 'HarmonyOutputParsing: harmony output parsing failed'
   gpt_oss_final_then_unframed_visible_tail:
     case_key: gpt_oss_final_then_unframed_visible_tail
-    context: context_89c1af903c464cc0
+    context: context_819ec95623db8091
     request: 2d8b42261cb4fae3ca55d2e0918adfb81ceb49fb2441c13e07573ee97c39545a
     error:
       code: peer_parser_error
@@ -1309,14 +1315,14 @@ records:
           text: Done
   gpt_oss_initial_json_prefix_then_recovered_final:
     case_key: gpt_oss_initial_json_prefix_then_recovered_final
-    context: context_89c1af903c464cc0
+    context: context_819ec95623db8091
     request: e5e77281f1c821bba106dfd14267b964e7a968b3922b609320b6181c6b710917
     error:
       code: peer_parser_error
       detail: 'HarmonyOutputParsing: harmony output parsing failed'
   gpt_oss_initial_json_prefix_then_tool:
     case_key: gpt_oss_initial_json_prefix_then_tool
-    context: context_89c1af903c464cc0
+    context: context_819ec95623db8091
     request: 10b12312e84e258ec4774528d3e0e9a4fd44f2d5eb86f9a5ea603de403bb6921
     error:
       code: peer_parser_error
@@ -1448,14 +1454,14 @@ records:
           text: He said "yes".
   gpt_oss_invalid_tool_body_then_empty_call:
     case_key: gpt_oss_invalid_tool_body_then_empty_call
-    context: context_49649374957275e2
+    context: context_59f84209f10ddd67
     request: 3414e5d55d78363413f51b31c63f731a9e572c42c1582b9c73bb405ee9632412
     error:
       code: peer_parser_error
       detail: 'HarmonyOutputParsing: harmony output parsing failed'
   gpt_oss_invalid_tool_body_then_valid_call:
     case_key: gpt_oss_invalid_tool_body_then_valid_call
-    context: context_49649374957275e2
+    context: context_59f84209f10ddd67
     request: 1fbb8113d8c7e947b395e9c6e811e2e844eff1c081eac019d267e7e192c2e90c
     error:
       code: peer_parser_error
@@ -1503,12 +1509,12 @@ records:
         arguments: '{"q":<|start|>assistant<|channel|>commentary to=functions.f/x<|message|>{"x":1}'
       chunks:
       - expected:
-        - kind: tool_call
+        - arguments: ''
+          kind: tool_call
           name: bad
-          arguments: ''
-        - kind: tool_call
+        - arguments: '{"q":<|start|>assistant<|channel|>commentary to=functions.f/x<|message|>{"x":1}'
+          kind: tool_call
           name: null
-          arguments: '{"q":<|start|>assistant<|channel|>commentary to=functions.f/x<|message|>{"x":1}'
   gpt_oss_malformed_then_nonassistant_call:
     case_key: gpt_oss_malformed_then_nonassistant_call
     request: 9dbbbb16c91ec7d9184023d4d89336d40a6ec643313d78a742cd35711b8e29b5
@@ -1519,12 +1525,12 @@ records:
         arguments: '{"q":<|start|>user<|channel|>commentary to=functions.fake<|message|>{"x":1}'
       chunks:
       - expected:
-        - kind: tool_call
+        - arguments: ''
+          kind: tool_call
           name: bad
-          arguments: ''
-        - kind: tool_call
+        - arguments: '{"q":<|start|>user<|channel|>commentary to=functions.fake<|message|>{"x":1}'
+          kind: tool_call
           name: null
-          arguments: '{"q":<|start|>user<|channel|>commentary to=functions.fake<|message|>{"x":1}'
   gpt_oss_malformed_then_recipient_first_call:
     case_key: gpt_oss_malformed_then_recipient_first_call
     request: 3491fd00a60e4ff6ccd35c911036baf0824aa6ad68977f0534bbfade9c9ce631
@@ -1535,58 +1541,58 @@ records:
         arguments: '{"q":"<|channel|>commentary to=functions.fake"}to=functions.lookup<|channel|>commentary<|message|>{"path":"ok"}'
       chunks:
       - expected:
-        - kind: tool_call
+        - arguments: ''
+          kind: tool_call
           name: bad
-          arguments: ''
-        - kind: tool_call
+        - arguments: '{"q":"<|channel|>commentary to=functions.fake"}to=functions.lookup<|channel|>commentary<|message|>{"path":"ok"}'
+          kind: tool_call
           name: null
-          arguments: '{"q":"<|channel|>commentary to=functions.fake"}to=functions.lookup<|channel|>commentary<|message|>{"path":"ok"}'
       - expected: []
   gpt_oss_multiple_unknown_and_empty_tools:
     case_key: gpt_oss_multiple_unknown_and_empty_tools
-    context: context_2afe1a791909b02d
+    context: context_474888b6a117d26a
     request: 429ed7448696c0c4ea3852ee03e3daf2c7e856d08af992ad6307e190e04978df
     error:
       code: peer_parser_error
       detail: 'HarmonyOutputParsing: harmony output parsing failed'
   gpt_oss_named_author_less_than_lookalike:
     case_key: gpt_oss_named_author_less_than_lookalike
-    context: context_89c1af903c464cc0
+    context: context_819ec95623db8091
     request: e40419b6c67ae6b9b711e0bc5105da081c464739c4c76293ac739f30c78a9068
     error:
       code: peer_parser_error
       detail: 'HarmonyOutputParsing: harmony output parsing failed'
   gpt_oss_named_author_nbsp_lookalike:
     case_key: gpt_oss_named_author_nbsp_lookalike
-    context: context_89c1af903c464cc0
+    context: context_819ec95623db8091
     request: 11245492e574092c4d46be774fcdc05e2217bb923b2cbc7557dedb514ae1d6b6
     error:
       code: peer_parser_error
       detail: 'HarmonyOutputParsing: harmony output parsing failed'
   gpt_oss_named_tool_unfinished_final_header:
     case_key: gpt_oss_named_tool_unfinished_final_header
-    context: context_89c1af903c464cc0
+    context: context_819ec95623db8091
     request: 42fc7b7148b05c5dcc0233d74db5feaf1afad4a278e5e95b6af24c369f850c78
     error:
       code: peer_parser_error
       detail: 'HarmonyOutputParsing: harmony output parsing failed'
   gpt_oss_native_builtin_python_raw:
     case_key: gpt_oss_native_builtin_python_raw
-    context: context_89c1af903c464cc0
+    context: context_819ec95623db8091
     request: 926b3bd2ef37d84f3f69cb8215ce3dbc60b3564ea0f788269d930541afd3adf8
     error:
       code: peer_parser_error
       detail: 'HarmonyOutputParsing: harmony output parsing failed'
   gpt_oss_native_builtin_recipient_json:
     case_key: gpt_oss_native_builtin_recipient_json
-    context: context_89c1af903c464cc0
+    context: context_819ec95623db8091
     request: 885a3fc00d909b57252bbfb6224eb178d66eb89dd09d7b1fd220008474dca031
     error:
       code: peer_parser_error
       detail: 'HarmonyOutputParsing: harmony output parsing failed'
   gpt_oss_native_opaque_name_handoff:
     case_key: gpt_oss_native_opaque_name_handoff
-    context: context_89c1af903c464cc0
+    context: context_819ec95623db8091
     request: ee0d4b94c45d99566ecf4b48e1058e4d51ae1f2ede875115275562d500b643ef
     error:
       code: peer_parser_error
@@ -1604,28 +1610,28 @@ records:
           text: ANSWER
   gpt_oss_nonassistant_unfinished_analysis_header:
     case_key: gpt_oss_nonassistant_unfinished_analysis_header
-    context: context_89c1af903c464cc0
+    context: context_819ec95623db8091
     request: 9969e55f46169642336b4dbdb72b9113ff03133661bb4affbce0d845df0fa966
     error:
       code: peer_parser_error
       detail: 'HarmonyOutputParsing: harmony output parsing failed'
   gpt_oss_nonassistant_unfinished_final_header:
     case_key: gpt_oss_nonassistant_unfinished_final_header
-    context: context_89c1af903c464cc0
+    context: context_819ec95623db8091
     request: d7672ad57c481855ae9a7ba6a6c7cd6de989c5f77f80414363ec19db8d20ca4a
     error:
       code: peer_parser_error
       detail: 'HarmonyOutputParsing: harmony output parsing failed'
   gpt_oss_orphan_terminator_preserves_messages:
     case_key: gpt_oss_orphan_terminator_preserves_messages
-    context: context_d4f8e2368e2718ea
+    context: context_2afa7d1202878336
     request: f7ec73139e1a04a11aa6973b81122686d7deceb8ee6a4cfb5fd7dbd1cc27a3bc
     error:
       code: peer_parser_error
       detail: 'HarmonyOutputParsing: harmony output parsing failed'
   gpt_oss_quoted_call_header_then_visible_prose:
     case_key: gpt_oss_quoted_call_header_then_visible_prose
-    context: context_89c1af903c464cc0
+    context: context_819ec95623db8091
     request: 489177477cbea4bedae23d91d09403ac58f06da04ba7d4a937bb188537520c95
     error:
       code: peer_parser_error
@@ -1651,21 +1657,21 @@ records:
           text: Done
   gpt_oss_quoted_message_header_literal:
     case_key: gpt_oss_quoted_message_header_literal
-    context: context_890a5c4425c73570
+    context: context_d387546944f0604d
     request: daed298a17f69c9f4e565a5453486e20a6d1e1581dfd5c8e8d1f9b32f1da2345
     error:
       code: peer_parser_error
       detail: 'HarmonyOutputParsing: harmony output parsing failed'
   gpt_oss_quoted_tool_header_in_final_json:
     case_key: gpt_oss_quoted_tool_header_in_final_json
-    context: context_89c1af903c464cc0
+    context: context_819ec95623db8091
     request: fdafb5416fde09f02e1aaa477c82b1775fe063caff59a91e2397909138802da0
     error:
       code: peer_parser_error
       detail: 'HarmonyOutputParsing: harmony output parsing failed'
   gpt_oss_quoted_truncated_tool_then_final:
     case_key: gpt_oss_quoted_truncated_tool_then_final
-    context: context_890a5c4425c73570
+    context: context_d387546944f0604d
     request: c51bb17b577e9ba8c94bb56aa7d20adf7ba8290f66b7c51cc0dc94a19fd1b72d
     error:
       code: peer_parser_error
@@ -1727,14 +1733,14 @@ records:
           text: Done
   gpt_oss_recovered_final_header_return:
     case_key: gpt_oss_recovered_final_header_return
-    context: context_89c1af903c464cc0
+    context: context_819ec95623db8091
     request: ba440b467ef6b977987efde446de78ab0ed517c41f5120a39c8c89f50286d7e9
     error:
       code: peer_parser_error
       detail: 'HarmonyOutputParsing: harmony output parsing failed'
   gpt_oss_recovered_tool_header_return:
     case_key: gpt_oss_recovered_tool_header_return
-    context: context_89c1af903c464cc0
+    context: context_819ec95623db8091
     request: 4278e4078f439cb737dca1b0b9cea0577a451372c87653d0e0d775e5efd6b099
     error:
       code: peer_parser_error
@@ -1757,22 +1763,22 @@ records:
           q: 雪
       chunks:
       - expected:
-        - kind: tool_call
+        - arguments: ''
+          kind: tool_call
           name: lookup
-          arguments: ''
-        - kind: tool_call
+        - arguments: '{"q":"雪"}'
+          kind: tool_call
           name: null
-          arguments: '{"q":"雪"}'
   gpt_oss_truncated_tool_resynchronizes_at_next_message:
     case_key: gpt_oss_truncated_tool_resynchronizes_at_next_message
-    context: context_510404569bd4b698
+    context: context_f92a4baa52e3cc58
     request: b880a4fafaeb35837443eaa8fc7f8c4c14c8618f51171f0c8942aa93405f111f
     error:
       code: peer_parser_error
       detail: 'HarmonyOutputParsing: harmony output parsing failed'
   gpt_oss_unclosed_commentary_then_empty_quoted_final:
     case_key: gpt_oss_unclosed_commentary_then_empty_quoted_final
-    context: context_89c1af903c464cc0
+    context: context_819ec95623db8091
     request: 1d0753dd9470a381e9d795ce7c2b615390c76618d576432a13a9760754fdf5ee
     error:
       code: peer_parser_error
@@ -1798,12 +1804,12 @@ records:
         arguments: '{"path":"x","content":"unfinished'
       chunks:
       - expected:
-        - kind: tool_call
+        - arguments: ''
+          kind: tool_call
           name: lookup
-          arguments: ''
-        - kind: tool_call
+        - arguments: '{"path":"x","content":"unfinished'
+          kind: tool_call
           name: null
-          arguments: '{"path":"x","content":"unfinished'
       - expected: []
   gpt_oss_unfinished_directed_header_then_final:
     case_key: gpt_oss_unfinished_directed_header_then_final
@@ -1815,15 +1821,15 @@ records:
         arguments: ANSWER
       chunks:
       - expected:
-        - kind: tool_call
+        - arguments: ''
+          kind: tool_call
           name: bad
-          arguments: ''
-        - kind: tool_call
+        - arguments: ANSWER
+          kind: tool_call
           name: null
-          arguments: ANSWER
   gpt_oss_unfinished_header_then_valid_call:
     case_key: gpt_oss_unfinished_header_then_valid_call
-    context: context_89c1af903c464cc0
+    context: context_819ec95623db8091
     request: c9da1f2c90cbb51c01a248a3dedd6004312844d850b082ddb2bfe259fb8eb53b
     error:
       code: peer_parser_error
@@ -1853,7 +1859,7 @@ records:
       - expected: []
   gpt_oss_unknown_channel_header_only_eof:
     case_key: gpt_oss_unknown_channel_header_only_eof
-    context: context_89c1af903c464cc0
+    context: context_819ec95623db8091
     request: ed97fe02b65e4ca692f803b01734c5ad745ff2fa19613de996243eb18d97a039
     error:
       code: peer_parser_error
@@ -1882,7 +1888,7 @@ records:
           text: Done
   gpt_oss_visible_scalar_string_quoted_controls:
     case_key: gpt_oss_visible_scalar_string_quoted_controls
-    context: context_89c1af903c464cc0
+    context: context_819ec95623db8091
     request: bc247c617879720e3c488ba8575504b5cfec7be851d2b3851f8af90f93b33a60
     error:
       code: peer_parser_error
@@ -2299,21 +2305,21 @@ records:
       - expected: []
   interstitial_text:
     case_key: interstitial_text
-    context: context_89c1af903c464cc0
+    context: context_819ec95623db8091
     request: bdf2417b52e65d84fdf00601bb95573590d76d84dac0b4ff7abb06162d32d5b9
     error:
       code: peer_parser_error
       detail: 'HarmonyOutputParsing: harmony output parsing failed'
   local_schema_id_preserves_type:
     case_key: local_schema_id_preserves_type
-    context: context_89c1af903c464cc0
+    context: context_819ec95623db8091
     request: 2fcdb894199e9d5316cb4c4d1f86e2ba607be58af4e873392813ea51b6dc0e4a
     error:
       code: peer_parser_error
       detail: 'HarmonyOutputParsing: harmony output parsing failed'
   malformed_json_then_two_valid_calls:
     case_key: malformed_json_then_two_valid_calls
-    context: context_89c1af903c464cc0
+    context: context_819ec95623db8091
     request: 56182c3f3763e6825ad607d024e32648ba984587c69006d38a8d99a605fb4082
     error:
       code: peer_parser_error
@@ -2326,7 +2332,7 @@ records:
       detail: The released parser cannot apply reasoning prefill for this family.
   narrated_calls:
     case_key: narrated_calls
-    context: context_89c1af903c464cc0
+    context: context_819ec95623db8091
     request: b7ac114241971d48096425312f1b2a7ecc7456dc0e98bac45a8e682395203817
     error:
       code: peer_parser_error
@@ -2369,21 +2375,21 @@ records:
       detail: The released parser cannot apply reasoning prefill for this family.
   not_keyword_type_complement:
     case_key: not_keyword_type_complement
-    context: context_eb5607a7e83b605e
+    context: context_6713ba05225bff99
     request: a6b51ed1b6d2c78756bce77bea0f2257c1522a08ad244ec1ab82f07ad7235a31
     error:
       code: peer_parser_error
       detail: 'HarmonyOutputParsing: harmony output parsing failed'
   nullable_reference_alias_literals:
     case_key: nullable_reference_alias_literals
-    context: context_89c1af903c464cc0
+    context: context_819ec95623db8091
     request: de7b4f3cbcfd7d4bd001c9fe1861c2aba3e5663778407f40059a0f09cffb1ad8
     error:
       code: peer_parser_error
       detail: 'HarmonyOutputParsing: harmony output parsing failed'
   orphan_close_after_prose:
     case_key: orphan_close_after_prose
-    context: context_bf15d255a7734ac7
+    context: context_97a3de1de4f2c054
     request: b881f50fbda9674a94bd2836a66ef083f637d69ed9a3582e19bed7ec4d9295f0
     error:
       code: peer_parser_error
@@ -2438,28 +2444,28 @@ records:
       detail: The released parser cannot apply reasoning prefill for this family.
   reason_after_tool:
     case_key: reason_after_tool
-    context: context_89c1af903c464cc0
+    context: context_819ec95623db8091
     request: b71c7aabf34bef29ade49a236b0a8c5a428de5c40b1713a7c6bac347872feb03
     error:
       code: peer_parser_error
       detail: 'HarmonyOutputParsing: harmony output parsing failed'
   reason_between_calls:
     case_key: reason_between_calls
-    context: context_89c1af903c464cc0
+    context: context_819ec95623db8091
     request: 514d5c16829a3f40384e9f5e28717a84a28b67a6d82ba92cdb1fee48315b5113
     error:
       code: peer_parser_error
       detail: 'HarmonyOutputParsing: harmony output parsing failed'
   reason_interleaved:
     case_key: reason_interleaved
-    context: context_89c1af903c464cc0
+    context: context_819ec95623db8091
     request: 90478a4790c666e35d6beb4a2139d857297cba3ac2725781add3ab7c8c653391
     error:
       code: peer_parser_error
       detail: 'HarmonyOutputParsing: harmony output parsing failed'
   reason_markup_in_arg_consistent:
     case_key: reason_markup_in_arg_consistent
-    context: context_2afe1a791909b02d
+    context: context_474888b6a117d26a
     request: 6fa35eb281f363e72214dc26bd47b0b43d95b94cc4b707db3743eeb438ec9259
     error:
       code: peer_parser_error
@@ -2478,7 +2484,7 @@ records:
       detail: vLLM Rust UnifiedParser has no request-prefilled Response starting-state API.
   reason_markup_in_arg_with_text_consistent:
     case_key: reason_markup_in_arg_with_text_consistent
-    context: context_97ea1666f095edbe
+    context: context_b871fcf691f3db59
     request: 0a4415d75a8c5461fd5255f795baaba42ac5151cf0c1e9aef3d999a83e9a26d6
     error:
       code: peer_parser_error
@@ -2496,7 +2502,7 @@ records:
           text: just thinking, no answer
   reason_then_content:
     case_key: reason_then_content
-    context: context_89c1af903c464cc0
+    context: context_819ec95623db8091
     request: 304ef5e93912db4207f0a4f640fb27ead4920bcfad5822b1a8baebb4e1327ac8
     error:
       code: peer_parser_error
@@ -2514,14 +2520,14 @@ records:
           text: Check weather.
   reason_tool_reason_tool_reason:
     case_key: reason_tool_reason_tool_reason
-    context: context_89c1af903c464cc0
+    context: context_819ec95623db8091
     request: 5691035ad5330fd6b789cd95ca178170bfbc08532139a47a7f61a4ff5d1984ee
     error:
       code: peer_parser_error
       detail: 'HarmonyOutputParsing: harmony output parsing failed'
   reason_tool_text_reason_tool:
     case_key: reason_tool_text_reason_tool
-    context: context_89c1af903c464cc0
+    context: context_819ec95623db8091
     request: 78c65124ffaa14b06235319183b93a666f23b435c8e50bf56fbcfd44cbcc18c2
     error:
       code: peer_parser_error
@@ -2541,154 +2547,154 @@ records:
       - expected: []
   reference_object_recursive_and_composed_types:
     case_key: reference_object_recursive_and_composed_types
-    context: context_eb5607a7e83b605e
+    context: context_6713ba05225bff99
     request: 0ddb7576faadb33bc6440d8618eb5deaa5b58101239778d30b704a63fdbc304e
     error:
       code: peer_parser_error
       detail: 'HarmonyOutputParsing: harmony output parsing failed'
   schema_const_array_bare:
     case_key: schema_const_array_bare
-    context: context_89c1af903c464cc0
+    context: context_819ec95623db8091
     request: fc3e16f3425a3197d5d7bd1a1bc43c118d4bbe1721e6fb8f395683eac52941fa
     error:
       code: peer_parser_error
       detail: 'HarmonyOutputParsing: harmony output parsing failed'
   schema_const_boolean_bare:
     case_key: schema_const_boolean_bare
-    context: context_89c1af903c464cc0
+    context: context_819ec95623db8091
     request: 9384561b15b245d6f4743db6e7443aa6292586909895bc6960d724982d6e19ac
     error:
       code: peer_parser_error
       detail: 'HarmonyOutputParsing: harmony output parsing failed'
   schema_const_entity_bare:
     case_key: schema_const_entity_bare
-    context: context_89c1af903c464cc0
+    context: context_819ec95623db8091
     request: ac452268c26265380f08831133bec6abf297b6c1482df0c8e69c7f993a6748ea
     error:
       code: peer_parser_error
       detail: 'HarmonyOutputParsing: harmony output parsing failed'
   schema_const_null_bare:
     case_key: schema_const_null_bare
-    context: context_89c1af903c464cc0
+    context: context_819ec95623db8091
     request: f1539ad54d08f2e5e57ff65d7c5e01a1a35b536f39c49221f001f266ef9f4c42
     error:
       code: peer_parser_error
       detail: 'HarmonyOutputParsing: harmony output parsing failed'
   schema_const_number_bare:
     case_key: schema_const_number_bare
-    context: context_89c1af903c464cc0
+    context: context_819ec95623db8091
     request: a53b85cfc34cee4e26ab282bf24d1e16f5466ff20f551c278bb17486d438d0fc
     error:
       code: peer_parser_error
       detail: 'HarmonyOutputParsing: harmony output parsing failed'
   schema_const_numeric_bare:
     case_key: schema_const_numeric_bare
-    context: context_89c1af903c464cc0
+    context: context_819ec95623db8091
     request: 459b643753bf6f4cd4a9c23bcb4d502c31968fca2b290f9f7d9aa60cc2934b9c
     error:
       code: peer_parser_error
       detail: 'HarmonyOutputParsing: harmony output parsing failed'
   schema_const_object_bare:
     case_key: schema_const_object_bare
-    context: context_89c1af903c464cc0
+    context: context_819ec95623db8091
     request: e2038a252edfeb0d509cf455701c62ced579e706d424bb8b139e4e22a34234a3
     error:
       code: peer_parser_error
       detail: 'HarmonyOutputParsing: harmony output parsing failed'
   schema_const_plain_bare:
     case_key: schema_const_plain_bare
-    context: context_89c1af903c464cc0
+    context: context_819ec95623db8091
     request: cdb4fe4c83ff11dfcd4ac6c318677bbaf2876e246cc35335e030250738a6ed88
     error:
       code: peer_parser_error
       detail: 'HarmonyOutputParsing: harmony output parsing failed'
   schema_const_quoted_bare:
     case_key: schema_const_quoted_bare
-    context: context_89c1af903c464cc0
+    context: context_819ec95623db8091
     request: 7f85afb9c99b7fcf97625e9994eb47c9edae39f6ba0c2d5a933994ca79bdb99a
     error:
       code: peer_parser_error
       detail: 'HarmonyOutputParsing: harmony output parsing failed'
   schema_const_space_bare:
     case_key: schema_const_space_bare
-    context: context_89c1af903c464cc0
+    context: context_819ec95623db8091
     request: 565aaedb93105f0d21f711263174b987ada42acf220e4db223bb4b6c01f18adb
     error:
       code: peer_parser_error
       detail: 'HarmonyOutputParsing: harmony output parsing failed'
   schema_const_unicode_bare:
     case_key: schema_const_unicode_bare
-    context: context_89c1af903c464cc0
+    context: context_819ec95623db8091
     request: bfd3e129f6b6b98a031f07a9fc98a81d5dbbc407ae50d6e2d06d1fc348115086
     error:
       code: peer_parser_error
       detail: 'HarmonyOutputParsing: harmony output parsing failed'
   schema_declared_array:
     case_key: schema_declared_array
-    context: context_89c1af903c464cc0
+    context: context_819ec95623db8091
     request: 66c3000041f42c403a443cd485572d63bb307d592092f320e1e300dadcc38b5e
     error:
       code: peer_parser_error
       detail: 'HarmonyOutputParsing: harmony output parsing failed'
   schema_declared_boolean:
     case_key: schema_declared_boolean
-    context: context_89c1af903c464cc0
+    context: context_819ec95623db8091
     request: 8009b0b1c6c567e6ee96e8a3d73e6601f3982e6bb5680a825cf9ce243942ce90
     error:
       code: peer_parser_error
       detail: 'HarmonyOutputParsing: harmony output parsing failed'
   schema_declared_integer:
     case_key: schema_declared_integer
-    context: context_89c1af903c464cc0
+    context: context_819ec95623db8091
     request: a54dcb1c9d60d2ed2592939b50ed0bd5efd5677cedf10ea829d781e3b9451863
     error:
       code: peer_parser_error
       detail: 'HarmonyOutputParsing: harmony output parsing failed'
   schema_declared_null:
     case_key: schema_declared_null
-    context: context_89c1af903c464cc0
+    context: context_819ec95623db8091
     request: 9d9ba59e92b990b031cca4154cbd4217019157017cb64803dc5c623c554dbf17
     error:
       code: peer_parser_error
       detail: 'HarmonyOutputParsing: harmony output parsing failed'
   schema_declared_number:
     case_key: schema_declared_number
-    context: context_89c1af903c464cc0
+    context: context_819ec95623db8091
     request: 9225fe80c6c1dd9a7e800d65f865284f8c56fa51c853d8ac65f40127630833bd
     error:
       code: peer_parser_error
       detail: 'HarmonyOutputParsing: harmony output parsing failed'
   schema_declared_object:
     case_key: schema_declared_object
-    context: context_89c1af903c464cc0
+    context: context_819ec95623db8091
     request: 82b15df85ca735ab8354aa48a8d1a372b50b240efded8e6c73963a8223ecadd7
     error:
       code: peer_parser_error
       detail: 'HarmonyOutputParsing: harmony output parsing failed'
   schema_declared_string:
     case_key: schema_declared_string
-    context: context_89c1af903c464cc0
+    context: context_819ec95623db8091
     request: 12a2fcdbb1b3c36a8d42251b0bacb5d212e2412ea59e55cb5fb373dbc852ec74
     error:
       code: peer_parser_error
       detail: 'HarmonyOutputParsing: harmony output parsing failed'
   schema_enum_const_narrowing:
     case_key: schema_enum_const_narrowing
-    context: context_89c1af903c464cc0
+    context: context_819ec95623db8091
     request: ae494d6cd259e1eee7520952c5e14f4432339c6e722e88da310a295a04616a13
     error:
       code: peer_parser_error
       detail: 'HarmonyOutputParsing: harmony output parsing failed'
   schema_enum_inferred_integer:
     case_key: schema_enum_inferred_integer
-    context: context_89c1af903c464cc0
+    context: context_819ec95623db8091
     request: 525c518d5fc5ea4b98850ada17bb016c67e1e81c4cf286c152a6aaee6cb5db4d
     error:
       code: peer_parser_error
       detail: 'HarmonyOutputParsing: harmony output parsing failed'
   schema_ref_union_anyof_integer:
     case_key: schema_ref_union_anyof_integer
-    context: context_89c1af903c464cc0
+    context: context_819ec95623db8091
     request: 53bf5df780707f22578c69f9536ea9ac93f926fb8641d164a96434cad91d3842
     error:
       code: peer_parser_error
@@ -2718,7 +2724,7 @@ records:
           text: 'On it: '
   text_between_calls:
     case_key: text_between_calls
-    context: context_89c1af903c464cc0
+    context: context_819ec95623db8091
     request: 8bac86fa07c14cbbea32bd50a4a895e18140abfa1cd15df14c3c4e2cf7df9b8c
     error:
       code: peer_parser_error
@@ -2736,63 +2742,69 @@ records:
           text: The answer is 42, no tools needed.
   text_reason_tool_text_reason_tool:
     case_key: text_reason_tool_text_reason_tool
-    context: context_89c1af903c464cc0
+    context: context_819ec95623db8091
     request: 3f5a6672e64c6ec93ae1532ddbd791ba613c7c727033fde4fcf84b148c1ede70
     error:
       code: peer_parser_error
       detail: 'HarmonyOutputParsing: harmony output parsing failed'
   text_sandwich:
     case_key: text_sandwich
-    context: context_89c1af903c464cc0
+    context: context_819ec95623db8091
     request: 9c5b70a139f3b8fb6a9d158fc60fb29332b5ac4370e86b16e9fc70070dad4cb0
     error:
       code: peer_parser_error
       detail: 'HarmonyOutputParsing: harmony output parsing failed'
+  three_calls_partial_header:
+    case_key: three_calls_partial_header
+    request: d86ab3ecf62c4f0cf1ba0b3288a732ba4104f5e148007b50eebf4bfa0f635210
+    unavailable:
+      code: peer_termination_unsupported
+      detail: Parser-only replay supports serving stop or length termination.
   tool_block_never_closed_then_text:
     case_key: tool_block_never_closed_then_text
-    context: context_89c1af903c464cc0
+    context: context_819ec95623db8091
     request: 6fd6d7605f9ba0e2e5bd92cb1be743a95f9e4bc0c1005b83ce297530b5316a05
     error:
       code: peer_parser_error
       detail: 'HarmonyOutputParsing: harmony output parsing failed'
   tool_body_whitespace:
     case_key: tool_body_whitespace
-    context: context_eb5607a7e83b605e
+    context: context_6713ba05225bff99
     request: 63903da5d22b28f0a82578695bdd05b48c9273fb193e86977914397348b3e64e
     error:
       code: peer_parser_error
       detail: 'HarmonyOutputParsing: harmony output parsing failed'
   tool_call_ids_unique:
     case_key: tool_call_ids_unique
-    context: context_89c1af903c464cc0
+    context: context_819ec95623db8091
     request: 2cd6777c1f622ddaedb72e00046749816b01e2dc8c4146cfb554298811a1d937
     error:
       code: peer_parser_error
       detail: 'HarmonyOutputParsing: harmony output parsing failed'
   tool_markup_only_emits_nothing:
     case_key: tool_markup_only_emits_nothing
-    context: context_89c1af903c464cc0
+    context: context_819ec95623db8091
     request: 53381a24f62cc4a4cdea0bac23fd7797eb247acdef2472bc4b6a39d8221a2346
     error:
       code: peer_parser_error
       detail: 'HarmonyOutputParsing: harmony output parsing failed'
   tool_no_close:
     case_key: tool_no_close
-    context: context_a50da02f59b7718c
+    context: context_f46864ee9f2a7aa0
     request: 088ace30c8072d8eecaf333eb31373f14b563ecdbd5c30b1754eb4c8e00e25fa
     error:
       code: peer_parser_error
       detail: 'HarmonyOutputParsing: harmony output parsing failed'
   tool_only:
     case_key: tool_only
-    context: context_89c1af903c464cc0
+    context: context_819ec95623db8091
     request: 43921ce505d4030c97f5518c9e93e52f41ffaac3fbcd3743353fdc5a48e35963
     error:
       code: peer_parser_error
       detail: 'HarmonyOutputParsing: harmony output parsing failed'
   trailing_text_after_tool:
     case_key: trailing_text_after_tool
-    context: context_89c1af903c464cc0
+    context: context_819ec95623db8091
     request: a86e313d7f03c7945ca096c5ec7bf50579d13013669a6f11175821de7f32baa7
     error:
       code: peer_parser_error
@@ -2859,21 +2871,21 @@ records:
       - expected: []
   two_calls:
     case_key: two_calls
-    context: context_89c1af903c464cc0
+    context: context_819ec95623db8091
     request: c552c3d21d0d5fe3bb32c7e91cecaa324ffefb2819aff2b53d2c0f6fc410891b
     error:
       code: peer_parser_error
       detail: 'HarmonyOutputParsing: harmony output parsing failed'
   two_calls_same_name:
     case_key: two_calls_same_name
-    context: context_89c1af903c464cc0
+    context: context_819ec95623db8091
     request: b486400806f33c0f2239ceee6c3a18005bc6286f3cafac9842a6b97bf4603da1
     error:
       code: peer_parser_error
       detail: 'HarmonyOutputParsing: harmony output parsing failed'
   two_reason_spans:
     case_key: two_reason_spans
-    context: context_89c1af903c464cc0
+    context: context_819ec95623db8091
     request: cb60cb0a2eab004350738280dd3a2fb6ae9a2f2782e44a5be4a9df428228139f
     error:
       code: peer_parser_error
@@ -2904,21 +2916,21 @@ records:
       detail: The released parser cannot apply reasoning prefill for this family.
   unused_reference_graph_parameter_types:
     case_key: unused_reference_graph_parameter_types
-    context: context_89c1af903c464cc0
+    context: context_819ec95623db8091
     request: bf8ed12f44478c32a2b915429e82029288395203ca851505bfda341cb233cd75
     error:
       code: peer_parser_error
       detail: 'HarmonyOutputParsing: harmony output parsing failed'
   xml_string_type_double_quoted_object:
     case_key: xml_string_type_double_quoted_object
-    context: context_eb5607a7e83b605e
+    context: context_6713ba05225bff99
     request: c6bf3fcef73bf7b388e4caa0df38d401eef560872a73b92cb7b07c7a69070a6c
     error:
       code: peer_parser_error
       detail: 'HarmonyOutputParsing: harmony output parsing failed'
   xml_string_type_single_quoted_object:
     case_key: xml_string_type_single_quoted_object
-    context: context_eb5607a7e83b605e
+    context: context_6713ba05225bff99
     request: f2751e639d761da4e38f1ab8dbd57d037a97b584136209b73b3358d82cdc346d
     error:
       code: peer_parser_error

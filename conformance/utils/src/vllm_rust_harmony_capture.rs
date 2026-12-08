@@ -85,6 +85,8 @@ async fn capture(encoding: &HarmonyEncoding, case: &Case) -> Result<Value> {
         DecodedTextEvent::Start {
             prompt_token_ids: Arc::from([]),
             prompt_logprobs: None,
+            #[cfg(feature = "vllm_035")]
+            prompt_token_id_logprobs: None,
         },
     ))
     .chain(
@@ -102,7 +104,10 @@ async fn capture(encoding: &HarmonyEncoding, case: &Case) -> Result<Value> {
                         },
                         kv_transfer_params: None,
                         ec_transfer_params: None,
+                        #[cfg(not(feature = "vllm_035"))]
                         sampling_mask: None,
+                        #[cfg(feature = "vllm_035")]
+                        routed_experts: None,
                         spec_decode_metrics: None,
                         weight_versions: None,
                         timestamps: Default::default(),
@@ -114,7 +119,7 @@ async fn capture(encoding: &HarmonyEncoding, case: &Case) -> Result<Value> {
                         decoded: DecodedText::default(),
                         sampled: SampledDelta {
                             token_ids,
-                            logprobs: None,
+                            ..Default::default()
                         },
                         finished,
                     },

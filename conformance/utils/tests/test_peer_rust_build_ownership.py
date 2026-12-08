@@ -26,6 +26,10 @@ def test_interleaved_release_builds_execute_their_own_binary(tmp_path, monkeypat
             crate = source / "src" / name
             crate.mkdir(parents=True)
             (crate / "Cargo.toml").write_text(f'[package]\nname = "vllm-{name}"\nversion = "0.0.0"\n')
+        (source / "Cargo.toml").write_text(
+            '[workspace]\n[patch.crates-io]\npcre2 = { git = "https://example.com/pcre2", rev = "deadbeef" }\n'
+            '[profile.dev]\npanic = "abort"\n'
+        )
         unified = source / "src/parser/src/unified"
         unified.mkdir(parents=True)
         (unified / "mod.rs").write_text("trait UnifiedParser { fn parse_into(&mut self, delta: &str); }\n")
@@ -48,6 +52,8 @@ def test_interleaved_release_builds_execute_their_own_binary(tmp_path, monkeypat
         if command[1] == "build":
             crate = Path(kwargs["cwd"])
             manifest = tomllib.loads((crate / "Cargo.toml").read_text())
+            assert manifest["patch"]["crates-io"]["pcre2"]["rev"] == "deadbeef"
+            assert "profile" not in manifest
             source = Path(manifest["dependencies"]["vllm-parser"]["path"]).parents[1]
             version = source.parent.name
             target = Path(os.environ.get("CARGO_TARGET_DIR", str(crate / "target")))
