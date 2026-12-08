@@ -6,6 +6,7 @@ mod smart;
 mod webp;
 
 pub(crate) use native::decode_native;
+pub(crate) use smart::decode_rgb_on_white;
 pub use smart::decode_rgb_smart;
 
 use crate::{MmError, Result};
