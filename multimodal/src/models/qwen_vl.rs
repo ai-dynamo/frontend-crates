@@ -333,7 +333,7 @@ impl QwenVlProcessor {
     fn tokens_per_image(&self, grid: &[u32; 3]) -> Result<usize> {
         let patches = u64::from(grid[0]) * u64::from(grid[1]) * u64::from(grid[2]);
         usize::try_from(patches / (self.spec.merge_size as u64).pow(2))
-            .map_err(|_| MmError::limit_exceeded("qwen_vl: image token count exceeds usize"))
+            .map_err(|_| MmError::limit_exceeded("qwen_vl: token count exceeds usize"))
     }
 
     /// Floats per flattened patch: `C * tps * ps * ps`.

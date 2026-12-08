@@ -94,7 +94,7 @@ impl QwenVlProcessor {
             Ok::<_, crate::MmError>(if (th, tw) == (h, w) {
                 frame.into()
             } else {
-                resize::resize_rgb(frame, h, w, th, tw, resize::Resample::AtenU8).into()
+                resize::try_resize_rgb(frame, h, w, th, tw, resize::Resample::AtenU8)?.into()
             })
         })?;
         let sizing = &video.processor;
@@ -132,8 +132,7 @@ impl QwenVlProcessor {
                 "qwen_vl: video item for a spec without video",
             ));
         };
-        let m = self.spec.merge_size;
-        let per_patch = grid[1] as usize * grid[2] as usize / (m * m);
+        let per_patch = self.tokens_per_image(&[1, grid[1], grid[2]])?;
         let mut parts = Vec::with_capacity(4 * timestamps.len());
         for seconds in timestamps {
             parts.push(ExpansionPart::Literal(
