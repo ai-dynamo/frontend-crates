@@ -246,15 +246,25 @@ run_tests() {
             --repository_cache="$CACHE_ROOT/repository" \
             --lockfile_mode=update \
             --keep_going "${sandbox_args[@]}" "${test_result_cache_args[@]}" 2>&1 | tee "$log" || status=$?
+    if [[ "${GITHUB_ACTIONS:-}" == true ]] &&
+        grep -qE '^INFO: [0-9,]+ processes?:.*processwrapper-sandbox' "$log"; then
+        echo "Bazel used processwrapper-sandbox in CI; linux-sandbox is required." >&2
+        status=1
+    fi
     if [[ "${GITHUB_ACTIONS:-}" == true && "$status" == 0 ]]; then
         local canary_log="$RUNNER_TEMP/bazel-sandbox-canary.log" canary_status=0
         timeout --signal=INT --kill-after=2m "$TEST_BUDGET" \
             bazel --nohome_rc --nosystem_rc test //ci/bazel:linux_sandbox_canary_test --config=ci \
+                --nocache_test_results \
                 --disk_cache="$CACHE_ROOT/actions" \
                 --repository_cache="$CACHE_ROOT/repository" \
                 --lockfile_mode=update \
                 --spawn_strategy=linux-sandbox \
                 "--test_env=BAZEL_HOST_TMP_PROBE=$canary_tmp_probe" 2>&1 | tee "$canary_log" || canary_status=$?
+        if ! grep -qE '^INFO: [0-9,]+ processes?:.*linux-sandbox' "$canary_log"; then
+            echo "isolation canary did not run in linux-sandbox" >&2
+            canary_status=1
+        fi
         {
             echo "### Linux sandbox isolation canary"
             echo '```'
