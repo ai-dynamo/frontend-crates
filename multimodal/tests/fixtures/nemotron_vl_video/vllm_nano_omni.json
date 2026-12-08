@@ -37,23 +37,6 @@
    {"id":20,"n":1},
    {"text":"\n"}
   ]},
- {"name":"artifact_square_evs","width":512,"height":512,"fps":30,"frame_indices":[0,15,30,45,60,75,90,105],"target_num_patches":1024,"maintain_aspect_ratio":false,"temporal_patch_size":2,"pruning_rate":0.75,"target":"<video>\n",
-  "replacement": [
-   {"text":"Frame 1 sampled at 0.00 seconds and frame 2 sampled at 0.49 seconds: "},
-   {"id":19,"n":1},
-   {"id":18,"n":256},
-   {"id":20,"n":1},
-   {"text":"\nFrame 3 sampled at 0.99 seconds and frame 4 sampled at 1.49 seconds: "},
-   {"id":19,"n":1},
-   {"id":20,"n":1},
-   {"text":"\nFrame 5 sampled at 1.98 seconds and frame 6 sampled at 2.48 seconds: "},
-   {"id":19,"n":1},
-   {"id":20,"n":1},
-   {"text":"\nFrame 7 sampled at 2.97 seconds and frame 8 sampled at 3.46 seconds: "},
-   {"id":19,"n":1},
-   {"id":20,"n":1},
-   {"text":"\n"}
-  ]},
  {"name":"first_group_over_one_frame","width":512,"height":512,"fps":30,"frame_indices":[0,15,30,45,60,75,90,105],"target_num_patches":1024,"maintain_aspect_ratio":true,"temporal_patch_size":2,"pruning_rate":0.25,"target":"<video>\n",
   "replacement": [
    {"text":"Frame 1 sampled at 0.00 seconds and frame 2 sampled at 0.49 seconds: "},

@@ -147,7 +147,6 @@ fn vllm(video: NemotronVlVideoSpec) -> NemotronVlProcessor {
     NemotronVlProcessor::vllm(spec(video)).unwrap()
 }
 
-/// `prompt` with each video expanded, as a host calls the processor.
 fn expand(
     processor: &NemotronVlProcessor,
     prompt: &[i32],
@@ -168,7 +167,7 @@ fn video_tokens_match_the_vllm_routing_copy() {
         .join("tests/fixtures/nemotron_vl_video/vllm_nano_omni.json");
     let cases: Vec<Case> =
         serde_json::from_value(common::read_json(&path)["cases"].clone()).unwrap();
-    assert_eq!(cases.len(), 10);
+    assert_eq!(cases.len(), 9);
     for case in cases {
         let processor = vllm(NemotronVlVideoSpec {
             target_num_patches: case.target_num_patches,

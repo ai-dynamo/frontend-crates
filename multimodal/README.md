@@ -1130,7 +1130,7 @@ whitespace before the video, a literal `<image>` in the text, a copy of a replac
 <vLLM 0.34.0 python> multimodal/tests/fixtures/nemotron_vl_video/generate_vllm.py <checkpoint dir>
 ```
 
-`vllm_nano_omni.json` holds 10 video layouts from Dynamo's router, which copies
+`vllm_nano_omni.json` holds 9 video layouts from Dynamo's router, which copies
 vLLM's rule (`mm_routing/nemotron.rs` at ai-dynamo/dynamo f65c3df), with a byte
 tokenizer. They cover both aspect flags, EVS on and off, odd frame counts and
 `temporal_patch_size` 4.
