@@ -161,7 +161,16 @@ pub fn find_tool_call_end_position_kimi_k3(
     let relative_end = match marker {
         RESPONSE_OPEN | RESPONSE_CLOSE | ARGUMENT_CLOSE | JSON_CLOSE | TOOLS_CLOSE | CALL_CLOSE
         | MESSAGE_CLOSE | THINK_CLOSE | END_OF_MSG => Some(wire_marker.len()),
-        TOOLS_OPEN => find_wire_marker_end(after_start, TOOLS_CLOSE),
+        TOOLS_OPEN => {
+            let end = find_wire_marker_end(after_start, TOOLS_CLOSE)?;
+            let span = normalize_spaced_markers(&after_start[..end]);
+            // The first tools closer may belong to a restart or to a literal
+            // example in the outer argument. Wait for the message boundary.
+            response_tools_restarts(&span)
+                .next()
+                .is_none()
+                .then_some(end)
+        }
         CALL_OPEN_PREFIX => find_wire_marker_end(after_start, CALL_CLOSE),
         ARGUMENT_OPEN_PREFIX => find_wire_marker_end(after_start, ARGUMENT_CLOSE),
         JSON_OPEN_PREFIX => find_wire_marker_end(after_start, JSON_CLOSE),
@@ -276,7 +285,18 @@ fn extract_response_text(message: &str) -> String {
 
     // The generation prompt consumes response-open when thinking is disabled.
     if let Some(close) = logical.find(RESPONSE_CLOSE) {
-        return strip_leading_message_open(&logical[..close]).to_string();
+        let text = &logical[..close];
+        let end = text.match_indices(CALL_OPEN_PREFIX).find_map(|(at, _)| {
+            if let Some((_, header_len)) = parse_call_header(&text[at..]) {
+                let body = text[at + header_len..].trim_start();
+                if body.contains(CALL_CLOSE) {
+                    return None;
+                }
+            }
+            let before = text[..at].trim_end();
+            Some(before.rfind(TOOLS_OPEN).unwrap_or(at))
+        });
+        return strip_leading_message_open(&text[..end.unwrap_or(close)]).to_string();
     }
 
     if let Some(tools) = earliest_position(logical, &[TOOLS_OPEN, CALL_OPEN_PREFIX]) {
@@ -311,10 +331,48 @@ fn extract_calls(message: &str, config: &KimiK3ParserConfig) -> Vec<ToolCallResp
 
     if let Some(tools_start) = logical.find(TOOLS_OPEN) {
         let body_start = tools_start + TOOLS_OPEN.len();
-        if let Some(close) = logical[body_start..].find(TOOLS_CLOSE) {
-            parse_calls_region(&logical[body_start..body_start + close], false, &mut calls);
+        let region = &logical[body_start..];
+        let response_closed = logical.rfind(TOOLS_OPEN).is_some_and(|last_tools| {
+            logical[last_tools + TOOLS_OPEN.len()..].contains(RESPONSE_CLOSE)
+        });
+        if let Some(close) = region.find(TOOLS_CLOSE) {
+            let body = &region[..close];
+            if region[close + TOOLS_CLOSE.len()..].trim().is_empty()
+                && let Some((before, retry, first_retry, consumed)) = response_tools_restarts(body)
+                    .find_map(|(before, retry)| {
+                        let last_call = before.rfind(CALL_OPEN_PREFIX)?;
+                        if parse_call_at(&before[last_call..], false).is_some() {
+                            return None;
+                        }
+                        let (first_retry, consumed) = parse_call_at(retry, false)?;
+                        Some((before, retry, first_retry?, consumed))
+                    })
+            {
+                parse_calls_region(before, false, &mut calls);
+                calls.push(first_retry);
+                parse_calls_region(&retry[consumed..], false, &mut calls);
+                return calls;
+            }
+            parse_calls_region(body, false, &mut calls);
+        } else if response_closed {
+            // A closed response is a safe boundary for retaining complete
+            // calls, while an abandoned call without its own close is dropped.
+            let calls_before_recovery = calls.len();
+            parse_calls_region(&logical[body_start..], false, &mut calls);
+            tracing::warn!(
+                why = "kimi_k3_recovered_missing_tools_close",
+                recovered_calls = calls.len() - calls_before_recovery,
+                buffered_bytes = logical.len() - tools_start,
+                "recovering complete Kimi K3 calls from a response-closed tools section"
+            );
         } else if config.allow_eof_recovery {
             parse_calls_region(&logical[body_start..], true, &mut calls);
+        } else {
+            tracing::warn!(
+                why = "kimi_k3_incomplete_tools",
+                skipped_bytes = logical.len() - tools_start,
+                "dropping an unclosed Kimi K3 tools section"
+            );
         }
         return calls;
     }
@@ -358,11 +416,7 @@ fn parse_call_at(
     input: &str,
     allow_missing_call_close: bool,
 ) -> Option<(Option<ToolCallResponse>, usize)> {
-    let after_prefix = input.strip_prefix(CALL_OPEN_PREFIX)?;
-    let tag_end_relative = after_prefix.find(SEP)?;
-    let attrs_raw = &after_prefix[..tag_end_relative];
-    let attrs = parse_attrs(attrs_raw)?;
-    let body_start = CALL_OPEN_PREFIX.len() + tag_end_relative + SEP.len();
+    let (attrs, body_start) = parse_call_header(input)?;
 
     let (body_end, consumed, missing_close) =
         if let Some(close) = input[body_start..].find(CALL_CLOSE) {
@@ -419,6 +473,28 @@ fn parse_call_at(
         }),
         consumed,
     ))
+}
+
+fn parse_call_header(input: &str) -> Option<(Vec<(String, String)>, usize)> {
+    let after_prefix = input.strip_prefix(CALL_OPEN_PREFIX)?;
+    let (attrs, _) = after_prefix.split_once(SEP)?;
+    Some((
+        parse_attrs(attrs)?,
+        CALL_OPEN_PREFIX.len() + attrs.len() + SEP.len(),
+    ))
+}
+
+fn response_tools_restarts(text: &str) -> impl Iterator<Item = (&str, &str)> {
+    text.match_indices(RESPONSE_CLOSE)
+        .filter_map(|(at, marker)| {
+            let retry = text[at + marker.len()..]
+                .trim_start()
+                .strip_prefix(TOOLS_OPEN)?
+                .trim_start();
+            retry
+                .starts_with(CALL_OPEN_PREFIX)
+                .then_some((&text[..at], retry))
+        })
 }
 
 fn parse_call_body(body: &str) -> Option<String> {
@@ -596,6 +672,19 @@ mod tests {
     }
 
     #[test]
+    fn prompt_consumed_response_open_preserves_literal_tools_marker() {
+        let sample = tools(&call(
+            "tool=\"example\" index=\"1\"",
+            &arg("name", Some("string"), "sample"),
+        ));
+        for marker in [TOOLS_OPEN, &sample] {
+            let text = format!("Mention the literal `{marker}` marker");
+            let input = format!("{text}{RESPONSE_CLOSE}{MESSAGE_CLOSE}");
+            assert_eq!(extract_response_text(&input), text);
+        }
+    }
+
+    #[test]
     fn prompt_consumed_response_open_preserves_content_and_strips_markers() {
         let input = format!("answer{RESPONSE_CLOSE}{MESSAGE_CLOSE}{END_OF_MSG}");
         let (calls, normal) = parse(&input);
@@ -715,6 +804,106 @@ mod tests {
         assert_eq!(normal, "");
         assert_eq!(calls.len(), 1);
         assert_eq!(calls[0].function.name, "first");
+    }
+
+    #[test]
+    fn prompt_consumed_response_close_bounds_header_only_tool_markup() {
+        let complete_header = format!(
+            "Visible text{TOOLS_OPEN}{CALL_OPEN_PREFIX} tool=\"bash\" index=\"1\"{SEP}{RESPONSE_CLOSE}{MESSAGE_CLOSE}"
+        );
+        let malformed_header = format!(
+            "Visible text{TOOLS_OPEN}{CALL_OPEN_PREFIX} tool=\"bash\" index={RESPONSE_CLOSE}{MESSAGE_CLOSE}"
+        );
+
+        for input in [complete_header, malformed_header] {
+            let (calls, normal) = parse(&input);
+            assert!(calls.is_empty());
+            assert_eq!(normal, "Visible text");
+        }
+    }
+
+    #[test]
+    fn completed_call_survives_an_abandoned_call_before_response_close() {
+        let completed = call(
+            "tool=\"bash\" index=\"1\"",
+            &arg("command", Some("string"), "ls"),
+        );
+        let abandoned = format!(
+            "{CALL_OPEN_PREFIX} tool=\"bash\" index=\"2\"{SEP}{ARGUMENT_OPEN_PREFIX} key=\"command\" type=\"string\"{SEP}unfinished"
+        );
+        let input = format!(
+            "Visible text{TOOLS_OPEN}{completed}{abandoned}{RESPONSE_CLOSE}{TOOLS_CLOSE}{MESSAGE_CLOSE}"
+        );
+
+        let (calls, normal) = parse(&input);
+
+        assert_eq!(normal, "Visible text");
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].function.name, "bash");
+        assert_eq!(calls[0].function.arguments, r#"{"command":"ls"}"#);
+    }
+
+    #[test]
+    fn completed_call_survives_abandoned_call_when_stream_ends_at_response_close() {
+        let input = concat!(
+            "Visible text<|open|>tools<|sep|>",
+            "<|open|>call tool=\"bash\" index=\"1\"<|sep|>",
+            "<|open|>argument key=\"command\" type=\"string\"<|sep|>ls",
+            "<|close|>argument<|sep|><|close|>call<|sep|>",
+            "<|open|>call tool=\"bash\" index=\"2\"<|sep|>",
+            "<|open|>argument key=\"command\" type=\"string\"<|sep|>echo first",
+            "<|close|>response<|sep|>"
+        );
+
+        let (calls, normal) = parse(input);
+
+        assert_eq!(normal, "Visible text");
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].function.name, "bash");
+        assert_eq!(calls[0].function.arguments, r#"{"command":"ls"}"#);
+    }
+
+    #[test]
+    fn response_close_before_unclosed_tools_does_not_recover_trailing_calls() {
+        let input = format!(
+            "{RESPONSE_CLOSE}{TOOLS_OPEN}{}",
+            call(
+                "tool=\"bash\" index=\"1\"",
+                &arg("command", Some("string"), "echo epilogue"),
+            )
+        );
+
+        let (calls, normal) = parse(&input);
+
+        assert!(calls.is_empty());
+        assert_eq!(normal, "");
+    }
+
+    #[test]
+    fn completed_call_survives_abandoned_call_before_retry_tools_section() {
+        let abandoned = concat!(
+            "Visible text<|open|>tools<|sep|>",
+            "<|open|>call tool=\"bash\" index=\"1\"<|sep|>",
+            "<|open|>argument key=\"command\" type=\"string\"<|sep|>ls",
+            "<|close|>argument<|sep|><|close|>call<|sep|>",
+            "<|open|>call tool=\"bash\" index=\"2\"<|sep|>",
+            "<|open|>argument key=\"command\" type=\"string\"<|sep|>echo first",
+            "<|close|>response<|sep|>"
+        );
+        let retry = call(
+            "tool=\"bash\" index=\"3\"",
+            &arg("command", Some("string"), "echo retry"),
+        );
+        let input = format!("{abandoned}{TOOLS_OPEN}{retry}{TOOLS_CLOSE}{MESSAGE_CLOSE}");
+
+        let (calls, normal) = parse(&input);
+
+        assert_eq!(normal, "Visible text");
+        assert_eq!(calls.len(), 2);
+        assert_eq!(calls[0].function.name, "bash");
+        assert_eq!(calls[0].function.arguments, r#"{"command":"ls"}"#);
+        assert_eq!(calls[1].function.name, "bash");
+        assert_eq!(calls[1].function.arguments, r#"{"command":"echo retry"}"#);
     }
 
     #[test]

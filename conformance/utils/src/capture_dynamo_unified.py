@@ -85,6 +85,15 @@ def native_assembly_cfg(lib: str) -> list[str]:
     return [] if all(symbol in lib for symbol in required) else ["conformance_legacy_indexed_assembly"]
 
 
+def legacy_tool_abandon_cfg(source: Path, lib: str) -> list[str]:
+    if "UnifiedParserEvent" not in lib:
+        return []
+    unified_sources = sorted((source / "src/unified").glob("*.rs"))
+    if any("ToolCallAbandoned" in path.read_text() for path in unified_sources):
+        return []
+    return ["conformance_legacy_tool_abandon"]
+
+
 def declares_request_init(source: Path) -> bool:
     # Look in the original module first, then in the split modules used since 0.10.16.
     trait = re.compile(r"(?m)^[ \t]*(?:pub\s+)?trait\s+UnifiedParser\b[^{]*\{")
@@ -118,6 +127,7 @@ def prepare(target: dict, work: Path, target_dir: Path) -> dict:
     lib = (source / "src/lib.rs").read_text()
     tool_traits = source / "src/tool_calling/traits.rs"
     flags = native_assembly_cfg(lib)
+    flags.extend(legacy_tool_abandon_cfg(source, lib))
     if muse_guided_json_unsupported(source):
         flags.append("conformance_muse_guided_unsupported")
     if "create_unified_parser_for_family" not in lib:

@@ -34,6 +34,24 @@ def test_native_assembly_cfg_uses_available_source_capabilities(symbols: str, le
     )
 
 
+@pytest.mark.parametrize(
+    ("lib", "event_source", "expected"),
+    [
+        ("", "", []),
+        ("UnifiedParserEvent", "enum Event { Text }", ["conformance_legacy_tool_abandon"]),
+        ("UnifiedParserEvent", "enum Event { ToolCallAbandoned }", []),
+    ],
+)
+def test_legacy_tool_abandon_cfg_tracks_source_capability(
+    tmp_path: Path, lib: str, event_source: str, expected: list[str]
+) -> None:
+    unified = tmp_path / "src/unified"
+    unified.mkdir(parents=True)
+    (unified / "events.rs").write_text(event_source)
+
+    assert unified_capture.legacy_tool_abandon_cfg(tmp_path, lib) == expected
+
+
 def test_probe_job_uses_registered_gpt_oss_pipeline_without_changing_request() -> None:
     job = {"family": "gpt_oss", "cases": [{"id": "UNIFIED.example.gpt_oss", "request": {"input": "authored"}}]}
 

@@ -309,7 +309,7 @@ def _validate_verified_recapture(recapture: dict, *, batch: bool) -> None:
         if key in result:
             validate_chunks(result[key])
     if "assembled" in result:
-        validate_events(result["assembled"])
+        validate_events(result["assembled"], allow_abandoned=True)
     if batch and ("chunks" in result or ("assembled" in result and not typed_equal(
             result["assembled"], batch_final_events(result.get("batch_final", {}))))):
         raise ValueError("invalid verified batch final fields")
@@ -616,7 +616,7 @@ def execution_outcome(record, mode):
             if field in record:
                 validate_chunks(record[field])
         if "assembled" in record:
-            validate_events(record["assembled"])
+            validate_events(record["assembled"], allow_abandoned=True)
         status = "parser_error" if failed == ["error"] else "unsupported_capability"
         detail = record.get("capture_observation", {}).get("unavailable", {}).get("code")
         detail = detail or record.get("capture_stimulus", {}).get("unavailable", {}).get("code")
@@ -633,7 +633,7 @@ def execution_outcome(record, mode):
     else:
         raise ValueError("unknown execution mode")
     if "assembled" in record:
-        validate_events(record["assembled"])
+        validate_events(record["assembled"], allow_abandoned=True)
     return "executed", None
 
 
@@ -642,18 +642,21 @@ def validate_chunks(chunks):
         raise ValueError("executed stream lacks chunk emissions")
     for row in chunks:
         if isinstance(row, dict) and set(row) == {"expected"}:
-            validate_events(row["expected"])
+            validate_events(row["expected"], allow_abandoned=True)
         elif isinstance(row, list):
-            validate_events(row)
+            validate_events(row, allow_abandoned=True)
         else:
             raise ValueError("executed stream lacks chunk emissions")
 
 
-def validate_events(events):
+def validate_events(events, *, allow_abandoned=False):
     if not isinstance(events, list):
         raise ValueError("capture events must be a list")
+    valid_kinds = {"text", "reasoning", "tool_call", "message_start", "message_end"}
+    if allow_abandoned:
+        valid_kinds.add("tool_call_abandoned")
     for event in events:
-        if not isinstance(event, dict) or event.get("kind") not in {"text", "reasoning", "tool_call", "message_start", "message_end"}:
+        if not isinstance(event, dict) or event.get("kind") not in valid_kinds:
             raise ValueError("capture event has an invalid kind")
         if event["kind"] == "message_start" and (not isinstance(event.get("phase"), str) or event["phase"] not in {"commentary", "final_answer"}):
             raise ValueError("capture message start needs a valid phase")
@@ -661,6 +664,10 @@ def validate_events(events):
             raise ValueError("capture text event needs string text")
         if event["kind"] == "tool_call" and event.get("name") is not None and not isinstance(event["name"], str):
             raise ValueError("capture tool name must be a string or null")
+        if event["kind"] == "tool_call_abandoned" and (
+            type(event.get("tool_index")) is not int or event["tool_index"] < 0
+        ):
+            raise ValueError("abandoned tool call needs a non-negative integer tool index")
 
 
 def assemble_stream(chunk_deltas: list, *, recorded_assembly: list | None = None) -> list:
