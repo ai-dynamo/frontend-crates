@@ -2,18 +2,47 @@
 # SPDX-License-Identifier: Apache-2.0
 # Adapted from sgl-project/sglang `rust/sglang-processor/tests/scripts/generate_mm_parity.py`
 # (Apache-2.0).
-"""Record one family's parity table, `<model>.json`: the HF baseline and one cell per framework.
+r"""Record one family's parity table, `<model>.json`: the HF baseline and one cell per framework.
 
-Usage, from the reference environment that README.md names:
+A family is a module in families/, or `<module>:<table>` for another table of a module,
+such as `nemotron_vl:nano_omni`. A framework column is a module in frameworks/.
 
-    python multimodal/tests/fixtures/mm_parity/generate.py --family glm5_next \
-        --model-dir <checkpoint files> --vllm-python <python> --llm-mm-harness <binary> [--check]
-    python multimodal/tests/fixtures/mm_parity/generate.py --family glm5_next --crate [--check]
+Commands that check a table, from the repository root:
 
-A family is a module in families/; a framework is a module in frameworks/.
-The baseline, `hf`, writes each case's `expected`; every other framework gets
-a cell against it. `--crate` fills only the `dynamo-multimodal` column, from
-tests/mm_parity.rs. `--check` writes nothing and exits 1 when the table differs.
+    python multimodal/tests/fixtures/mm_parity/corpus.py --check
+    python multimodal/tests/fixtures/mm_parity/generate.py --family <family> --check \
+        --model-dir <checkpoint> --vllm-python <python> --llm-mm-harness <binary>
+    python multimodal/tests/fixtures/mm_parity/generate.py --family <family> --crate --check
+    cargo test -p dynamo-multimodal --test mm_parity
+    python multimodal/tests/fixtures/mm_parity/report.py --check
+
+<checkpoint> holds the config, processor and tokenizer files of the table's `model` at
+its `revision`. A family module states the other flags and environment that its run
+needs, for example `--frameworks hf` for qwen3_omni and `CUDA_VISIBLE_DEVICES=""` for
+kimi_k3. Remove `--check` to write. For a new model, write its table with the first
+generate.py command, then the crate's column with the `--crate` command. Then write
+notes/<model>.toml, run report.py, and run the commands above.
+
+Use the environment that the table records. The driver and `hf` need the libraries in
+`pillow` and `versions`, blake3, and SGLang installed editable at the commit in
+`frameworks.sglang.version`. <python> is an interpreter with the vLLM wheel and the
+libraries that `frameworks.vllm` records. <binary> comes from
+`cargo build --release --locked` in llm-mm-harness/.
+
+The `sglang` column runs on the CPU, but it needs a visible CUDA device:
+frameworks/sglang.py leaves `device` unset, and SGLang then picks an accelerator or
+stops. `sglang.test.test_utils` also fails at import when CUDA_VISIBLE_DEVICES is
+empty. The other columns need no GPU.
+
+With `--frameworks`, the driver does not see a change of the checkpoint or of a request
+that keeps the baseline's result. After such a change, run every column again.
+
+Cell contract: the crate must equal the `target` column, which is `expected` with that
+cell's `differs` values, or its `rejects`. For a field that the column omits, the crate
+gives the baseline's value. `rust_error` is the `MmError` kind of a crate refusal.
+`known_gap` gives the reason why the crate and the target differ, and
+tests/mm_parity.rs fails when the case starts to match. The `dynamo-multimodal` cell
+is what the crate gives against the baseline.
 """
 
 import argparse
@@ -217,7 +246,9 @@ def dump(table):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     parser.add_argument(
         "--family", required=True, help="a module in families/, or <module>:<table name>"
     )

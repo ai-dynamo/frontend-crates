@@ -9,7 +9,7 @@ Usage:
     python corpus.py [--check]
 
 `CORPUS` builds every image except the files in `COMMITTED`, which no Pillow
-option writes (see README.md). `decode.json` holds, for each image and each
+option writes. `decode.json` holds, for each image and each
 decode entry point of the crate, the output of Pillow in `COLUMNS`, and the
 cases where the crate differs: `REJECTED` (both refuse), `KNOWN_GAPS` (the
 crate refuses what Pillow decodes) and `DIVERGES` (the crate decodes other
@@ -493,11 +493,19 @@ CORPUS = {
     "corrupt.png": lambda: encode(Image.fromarray(xor_pattern(64, 64, 0)), "PNG")[:200],
 }
 
-# Files no Pillow option writes, kept as committed bytes: README.md has their recipe.
+# Files no Pillow option writes, kept as committed bytes.
 COMMITTED = {
+    # VP8 key frames from libvpx 1.14.0 in the simple RIFF container: vpx_codec_encode at
+    # quantizer 60 on a 96x80 picture with a region-of-interest map of 4 segments.
+    # The name gives the segment filter levels before the loop-filter deltas: the frame
+    # level plus the map's deltas, shown above each file.
+    # 55 + [0, 12, -12, -63]
     "libvpx_filter_below0_96x80.webp": "ee8fb942c46060ca28e04c0d87ce06e94624fb2a3574aeb9952a75cfc14f2491",
+    # 44 + [0, 5, 20, 63]
     "libvpx_filter_above63_96x80.webp": "904c4b8d7a111980f59fb2fccf152b597bbe1ea4238eb41d2831dd63cab66d5f",
+    # 63 + [0, -10, -30, -63]
     "libvpx_filter_in_range_96x80.webp": "4d9f3de9686e1a2718567589cf71ae7358fc63a3c4e6862082155be07ccdf5be",
+    # No recipe exists for these qwen2-vl.json inputs.
     "rgb_100x76.png": "0bf7c270a8856da68d3b888e7f69e445368fbe8cd8c74e8b929b28392d80d583",
     "rgb_300x200.png": "5a6d4bb2b3ac9fec14058a7ab79284e76d6e078c55871f9c72839b494d93452c",
     "rgb_40x40.png": "d7fc98391f2e21a1cc72642019ab08eb7828dae3ab2a5e2091954128b50091cc",

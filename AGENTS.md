@@ -20,7 +20,7 @@
 ## Multimodal (`multimodal/`)
 
 - Gate a new image path on a parity table. Its baseline is the checkpoint's own processor. The crate must equal `hf`, unless the serving engine serves other values; then say why in `TARGET_REASON`.
-- `multimodal/tests/fixtures/mm_parity/README.md` has the table schema and the commands. Add a row for the new table to its provenance table.
+- In `multimodal/tests/fixtures/mm_parity/`, `generate.py --help` gives the commands and the cell contract. Write the provenance of the new table in `notes/<model>.toml`. `report.py --help` gives the format of that file.
 - Cover each case class that applies: formats, alpha, EXIF, sizes, two images, request overrides, backends, rejections. Say in the PR why a class does not apply.
 - When the family has a second checkpoint, show in a family check that it gives the same spec and cases.
 - Stop for human review of the cases and the target before you write Rust.

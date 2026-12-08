@@ -1,8 +1,7 @@
 # Pixel parity fixtures
 
-The CMYK/YCCK JPEG, offset GIF, and normalization fixtures were captured with
-Pillow 12.3.0 and NumPy 2.3.5. Expected `.rgb` files contain the complete output
-of `Image.open(path).convert("RGB").tobytes()`, with no alpha compositing.
+Pillow 12.3.0 and NumPy 2.3.5 captured the CMYK and YCCK JPEG, offset GIF and
+normalization fixtures in `decode/` and `transforms/`.
 
 - `pillow_cmyk_13x9.jpg`: 13×9 CMYK noise from
   `np.random.default_rng(225).integers(0, 256, 13*9*4, dtype=np.uint8)`, saved
@@ -13,14 +12,16 @@ of `Image.open(path).convert("RGB").tobytes()`, with no alpha compositing.
 - `pillow_*offset_8x8.gif`: a 4×4 indexed frame at offset (2, 2) in an 8×8
   canvas. Each row contains indices `[0, 1, 2, 3]`. The global palette begins
   with `(200,100,50), (10,220,30), (40,60,240), (180,90,20)`; remaining entries
-  are black. The declared background index is 1, deliberately different from
-  Pillow's initial fill index 0. The transparent variant uses transparent
-  index 2. The local-palette variant overrides the first four colors with
+  are black. The background index is 1, which is not Pillow's initial fill
+  index 0. The transparent variant uses transparent index 2. The local-palette
+  variant overrides the first four colors with
   `(70,80,90), (200,10,150), (5,160,130), (240,180,40)`.
 - `pillow_expanded_6x6.gif`: the opaque offset fixture with the logical screen
   changed to 1×1. Pillow expands it to the first frame's 6×6 extent.
 
-To regenerate expected decode outputs from the committed inputs:
+The `.rgb` file of each `.jpg` and `.gif` is the whole
+`Image.open(path).convert("RGB").tobytes()`, with no alpha compositing. This
+script writes them again from the committed inputs:
 
 ```python
 from pathlib import Path
@@ -31,8 +32,8 @@ for path in Path("multimodal/tests/fixtures/decode").iterdir():
         path.with_suffix(".rgb").write_bytes(Image.open(path).convert("RGB").tobytes())
 ```
 
-`transforms/hf_normalized_u8.f32le` contains 256 RGB pixels as little-endian
-float32 values, following HF's separate rescale and normalize operations:
+`transforms/hf_normalized_u8.f32le` holds 256 RGB pixels as little-endian
+float32 values, from HF's separate rescale and normalize steps:
 
 ```python
 import numpy as np

@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 """llm-multimodal, the Rust preprocessor behind vLLM's Rust frontend and smg,
-through the harness in `llm-mm-harness/`, which README.md describes."""
+through the harness binary built from `llm-mm-harness/`."""
 
 import hashlib
 from pathlib import Path
