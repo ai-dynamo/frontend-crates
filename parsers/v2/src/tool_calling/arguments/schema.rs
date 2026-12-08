@@ -216,9 +216,12 @@ impl<'a> SchemaFacts<'a> {
                 } else {
                     &mut *required
                 };
-                // Identity, not equality: equal `$ref` text in two resources
-                // names two schemas.
-                if !declared.iter().any(|seen| std::ptr::eq(*seen, child)) {
+                // Equal declarations merge only within one `$id` resource:
+                // equal `$ref` text in two resources names two schemas.
+                if !declared.iter().any(|seen| {
+                    std::ptr::eq(*seen, child)
+                        || (*seen == child && walker.scope.same_resource(seen, child))
+                }) {
                     declared.push(child);
                 }
             }

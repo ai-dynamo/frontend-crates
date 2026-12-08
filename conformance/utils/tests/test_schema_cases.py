@@ -12,6 +12,9 @@ import pytest
 from conformance.utils.tests.schema_oracle import matches_schema
 
 SRC = Path(__file__).resolve().parents[1] / "src"
+# Cases that pin v2-only typing; the v1 parsers do not share them.
+V2_CASES_PATH = Path(__file__).resolve().parents[3] / "parsers/v2/tests/glm47/glm47_v2_schema_cases.json"
+V2_CASES = json.loads(V2_CASES_PATH.read_text())
 sys.path.insert(0, str(SRC))
 
 import gen_unified_golden as unified
@@ -101,3 +104,30 @@ def test_text_and_v1_values_record_only_real_differences(case):
     # Rust-only controls such as unresolved references are outside the validator.
     if case.get("conformance", True):
         assert case.get("text_value", case["value"]) == _json_first(case)
+
+
+def _independent_value(case: dict) -> object:
+    """The value the JSON-first policy gives a case's native text, derived only
+    from the schema: the JSON reading when the schema admits it, else the text."""
+    parameters = {"type": "object", "properties": {"value": case["schema"]}}
+    if case.get("defs"):
+        parameters["$defs"] = case["defs"]
+    raw = case["raw"]
+    expected = _json_first({**case, "value": raw})
+    assert matches_schema({"value": expected}, parameters), case["name"]
+    return expected
+
+
+@pytest.mark.parametrize("case", V2_CASES, ids=lambda case: case["name"])
+def test_v2_cases_follow_the_json_first_policy(case):
+    assert case.get("conformance", True), case["name"]
+    expected = _independent_value(case)
+    assert type(case["value"]) is type(expected) and case["value"] == expected
+
+
+def test_v2_case_check_rejects_a_wrong_reading():
+    case = next(case for case in V2_CASES if case["name"] == "overlapping_oneOf_union")
+    # The integer reading matches both oneOf branches, so only the text is valid.
+    assert _independent_value(case) == "42"
+    assert _independent_value({**case, "value": 42}) != 42
+

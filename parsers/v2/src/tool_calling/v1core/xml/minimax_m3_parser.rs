@@ -1,14 +1,19 @@
 // SPDX-FileCopyrightText: Copyright (c) 2025-2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-use std::{collections::HashMap, ops::Deref, rc::Rc};
+use std::{
+    collections::HashMap,
+    ops::Deref,
+    rc::Rc,
+    sync::{Arc, OnceLock},
+};
 
 use serde_json::Value;
 
 use super::super::ToolDefinition;
 use super::super::config::MiniMaxM3ParserConfig;
 use crate::tool_calling::arguments::schema::literals_contradict_type;
-use crate::tool_calling::arguments::schema::scope::{Composed, RefScope};
+use crate::tool_calling::arguments::schema::scope::{Composed, RefScope, SchemaIndex};
 use crate::tool_calling::arguments::{
     MAX_SCHEMA_DEPTH, NativeText, ParsedObject, ParsedValue, SchemaFacts, coerce_integral_number,
     normalize_decimal_spelling, parsed_json_literal, raw_number_literal,
@@ -29,54 +34,88 @@ fn parameter_start(config: &MiniMaxM3ParserConfig) -> String {
     format!("{}<", config.namespace_token)
 }
 
-/// Type a scanner-delimited invocation without interpreting argument text as
-/// outer framing. Return JSON in source order for append-only streaming deltas.
-pub(crate) fn parse_minimax_m3_invoke(
-    invoke: &str,
-    config: &MiniMaxM3ParserConfig,
-    tools: &[ToolDefinition],
-) -> anyhow::Result<Option<(String, String)>> {
-    let Some(header) = invoke.strip_prefix(&invoke_start(config)) else {
-        return Ok(None);
-    };
-    let Some(end) = header.find('>') else {
-        return Ok(None);
-    };
-    let Some(name) = parse_invoke_name(&header[..end]).filter(|name| !name.is_empty()) else {
-        return Ok(None);
-    };
-    let Some(body) = header[end + 1..].strip_suffix(&invoke_end(config)) else {
-        return Ok(None);
-    };
-    let mut parameters = parse_parameters(&name, body, config, Some(tools))?;
-    let mut arguments = String::from("{");
-    for (parameter, _) in parameter_values(
-        body,
-        config,
-        get_arguments_config(&name, Some(tools)).unwrap_or(&Value::Null),
-    ) {
-        if let Some(value) = parameters.remove(parameter) {
-            if arguments.len() > 1 {
-                arguments.push(',');
-            }
-            arguments.push_str(&serde_json::to_string(parameter)?);
-            arguments.push(':');
-            arguments.push_str(&serde_json::to_string(&value)?);
-        }
-    }
-    arguments.push('}');
-    Ok(Some((name, arguments)))
+// The tools of one parser, each with its schema index built on first use and
+// kept, so streamed tags and parameters do not walk the whole schema again.
+#[derive(Default)]
+pub(crate) struct M3Tools {
+    tools: Arc<[ToolDefinition]>,
+    indexes: Box<[OnceLock<Arc<SchemaIndex>>]>,
 }
 
-/// Appends `null` for omitted keys that are required and provably nullable (M3 omits null args).
-pub(crate) fn append_required_nulls(
-    name: &str,
-    arguments: String,
-    tools: &[ToolDefinition],
-) -> anyhow::Result<String> {
-    let Some(root) = get_arguments_config(name, Some(tools)) else {
-        return Ok(arguments);
-    };
+impl M3Tools {
+    pub(crate) fn new(tools: Arc<[ToolDefinition]>) -> Self {
+        let indexes = tools.iter().map(|_| OnceLock::new()).collect();
+        Self { tools, indexes }
+    }
+
+    fn scope(&self, name: &str) -> Option<Rc<RefScope<'_>>> {
+        let root = get_arguments_config(name, Some(&self.tools))?;
+        let position = self.tools.iter().position(|tool| tool.name == name)?;
+        let index = self.indexes[position].get_or_init(|| RefScope::new(root).index());
+        Some(Rc::new(RefScope::with_index(root, Arc::clone(index))))
+    }
+
+    /// Type a scanner-delimited invocation without interpreting argument text as
+    /// outer framing. Return JSON in source order for append-only streaming deltas.
+    pub(crate) fn parse_invoke(
+        &self,
+        invoke: &str,
+        config: &MiniMaxM3ParserConfig,
+    ) -> anyhow::Result<Option<(String, String)>> {
+        let Some(header) = invoke.strip_prefix(&invoke_start(config)) else {
+            return Ok(None);
+        };
+        let Some(end) = header.find('>') else {
+            return Ok(None);
+        };
+        let Some(name) = parse_invoke_name(&header[..end]).filter(|name| !name.is_empty()) else {
+            return Ok(None);
+        };
+        let Some(body) = header[end + 1..].strip_suffix(&invoke_end(config)) else {
+            return Ok(None);
+        };
+        let scope = self
+            .scope(&name)
+            .unwrap_or_else(|| Rc::new(RefScope::new(&NO_SCHEMA)));
+        let mut parameters = parse_parameters_in(body, config, &scope)?;
+        let mut arguments = String::from("{");
+        for (parameter, _) in parameter_values(body, config, &scope) {
+            if let Some(value) = parameters.remove(parameter) {
+                if arguments.len() > 1 {
+                    arguments.push(',');
+                }
+                arguments.push_str(&serde_json::to_string(parameter)?);
+                arguments.push(':');
+                arguments.push_str(&serde_json::to_string(&value)?);
+            }
+        }
+        arguments.push('}');
+        Ok(Some((name, arguments)))
+    }
+
+    /// Appends `null` for omitted keys that are required and provably nullable
+    /// (M3 omits null args).
+    pub(crate) fn append_required_nulls(
+        &self,
+        name: &str,
+        arguments: String,
+    ) -> anyhow::Result<String> {
+        match self.scope(name) {
+            Some(scope) => append_required_nulls_in(arguments, &scope),
+            None => Ok(arguments),
+        }
+    }
+
+    pub(crate) fn path_kind(&self, name: &str, path: &[String]) -> M3ParameterKind {
+        self.scope(name)
+            .map_or(M3ParameterKind::Buffered, |scope| path_kind(&scope, path))
+    }
+}
+
+static NO_SCHEMA: Value = Value::Null;
+
+fn append_required_nulls_in(arguments: String, scope: &Rc<RefScope<'_>>) -> anyhow::Result<String> {
+    let root = scope.root();
     let Some(required) = root.get("required").and_then(Value::as_array) else {
         return Ok(arguments);
     };
@@ -86,16 +125,15 @@ pub(crate) fn append_required_nulls(
     else {
         return Ok(arguments);
     };
-    let scope = Rc::new(RefScope::new(root));
     let mut missing = Vec::new();
     for key in required.iter().filter_map(Value::as_str) {
         if present.contains_key(key) || missing.contains(&key) {
             continue;
         }
-        let Some(schema) = parameter_schema_in(&scope, key) else {
+        let Some(schema) = parameter_schema_in(scope, key) else {
             continue;
         };
-        let mut walker = SchemaFacts::shared(&scope);
+        let mut walker = SchemaFacts::shared(scope);
         if walker.permits_null(&schema) == Some(true) && !walker.exhausted {
             missing.push(key);
         }
@@ -144,10 +182,10 @@ pub(crate) fn parse_invoke_name(tag_attrs: &str) -> Option<String> {
 fn parameter_values<'a>(
     body: &'a str,
     config: &MiniMaxM3ParserConfig,
-    root_schema: &Value,
+    scope: &Rc<RefScope<'_>>,
 ) -> Vec<(&'a str, &'a str)> {
     let parameter_start = parameter_start(config);
-    let close_tags = match_close_tags(body, &config.namespace_token, root_schema);
+    let close_tags = match_close_tags(body, &config.namespace_token, scope);
     let mut values = Vec::new();
     let mut cursor = 0;
     while let Some(start_rel) = body[cursor..].find(parameter_start.as_str()) {
@@ -182,20 +220,28 @@ fn parameter_values<'a>(
 }
 
 // Extracts MiniMax M3 parameter tags, where each parameter name is the tag name itself.
+#[cfg(test)]
 fn parse_parameters(
     function_name: &str,
     body: &str,
     config: &MiniMaxM3ParserConfig,
     tools: Option<&[ToolDefinition]>,
 ) -> anyhow::Result<ParsedObject> {
-    let root_schema = get_arguments_config(function_name, tools).unwrap_or(&Value::Null);
-    // One scope serves the whole call, so its `$id` resources are found once.
-    let scope = Rc::new(RefScope::new(root_schema));
+    let root_schema = get_arguments_config(function_name, tools).unwrap_or(&NO_SCHEMA);
+    parse_parameters_in(body, config, &Rc::new(RefScope::new(root_schema)))
+}
+
+// One scope serves the whole call, so its `$id` resources are found once.
+fn parse_parameters_in(
+    body: &str,
+    config: &MiniMaxM3ParserConfig,
+    scope: &Rc<RefScope<'_>>,
+) -> anyhow::Result<ParsedObject> {
     let mut parameters = ParsedObject::new();
 
-    for (parameter_name, raw_value) in parameter_values(body, config, root_schema) {
-        let schema = parameter_schema_in(&scope, parameter_name);
-        let value = parse_parameter_value(raw_value, schema.as_deref(), &scope, config);
+    for (parameter_name, raw_value) in parameter_values(body, config, scope) {
+        let schema = parameter_schema_in(scope, parameter_name);
+        let value = parse_parameter_value(raw_value, schema.as_deref(), scope, config);
         insert_parameter(&mut parameters, parameter_name.to_string(), value);
     }
 
@@ -312,25 +358,6 @@ pub(crate) enum M3ParameterKind {
 
 /// Use the value converter's schema lookup to classify raw tag ownership and
 /// whether a completed parameter is stable enough for append-only output.
-pub(crate) fn parameter_kind(
-    name: &str,
-    parameter: &str,
-    tools: &[ToolDefinition],
-) -> M3ParameterKind {
-    parameter_path_kind(name, &[parameter.to_string()], tools)
-}
-
-pub(crate) fn parameter_path_kind(
-    name: &str,
-    path: &[String],
-    tools: &[ToolDefinition],
-) -> M3ParameterKind {
-    let Some(root) = get_arguments_config(name, Some(tools)) else {
-        return M3ParameterKind::Buffered;
-    };
-    path_kind(&Rc::new(RefScope::new(root)), path)
-}
-
 fn path_kind(scope: &Rc<RefScope<'_>>, path: &[String]) -> M3ParameterKind {
     if path.len() > MAX_SCHEMA_DEPTH {
         return M3ParameterKind::Buffered;
@@ -387,9 +414,8 @@ fn schema_kind<'a>(scope: &Rc<RefScope<'a>>, schema: &'a Value) -> M3ParameterKi
 fn match_close_tags(
     body: &str,
     namespace_token: &str,
-    root_schema: &Value,
+    scope: &Rc<RefScope<'_>>,
 ) -> HashMap<usize, usize> {
-    let scope = Rc::new(RefScope::new(root_schema));
     let mut open: HashMap<&str, Vec<usize>> = HashMap::new();
     let mut matched = HashMap::new();
     let mut path = Vec::new();
@@ -416,7 +442,7 @@ fn match_close_tags(
                 let name = &tag[..name_end];
                 let value_start = cursor + name_end + 2;
                 path.push(name.to_string());
-                if matches!(path_kind(&scope, &path), M3ParameterKind::LiteralString) {
+                if matches!(path_kind(scope, &path), M3ParameterKind::LiteralString) {
                     let close = format!("{namespace_token}</{name}>");
                     if let Some(at) = body[value_start..].find(&close) {
                         let at = value_start + at;
@@ -1938,10 +1964,10 @@ mod tests {
                 parameters: Some(parameters.clone()),
             }];
             let wire = format!("{TOK}<invoke name=\"search_logs\">{body}{TOK}</invoke>");
-            let (_, arguments) =
-                parse_minimax_m3_invoke(&wire, &MiniMaxM3ParserConfig::default(), &tools)
-                    .unwrap()
-                    .unwrap();
+            let (_, arguments) = M3Tools::new(tools.into())
+                .parse_invoke(&wire, &MiniMaxM3ParserConfig::default())
+                .unwrap()
+                .unwrap();
             let args: Value = serde_json::from_str(&arguments).unwrap();
             assert_eq!(args, expected);
         }
@@ -1973,10 +1999,10 @@ mod tests {
                 "{TOK}<invoke name=\"f\">{TOK}<payload>{body}{TOK}</payload>\
                  {TOK}<size>2{TOK}</size>{TOK}</invoke>"
             );
-            let (_, arguments) =
-                parse_minimax_m3_invoke(&wire, &MiniMaxM3ParserConfig::default(), &tools)
-                    .unwrap()
-                    .unwrap();
+            let (_, arguments) = M3Tools::new(tools.into())
+                .parse_invoke(&wire, &MiniMaxM3ParserConfig::default())
+                .unwrap()
+                .unwrap();
             let args: Value = serde_json::from_str(&arguments).unwrap();
             assert_eq!(args, json!({"payload": expected, "size": 2}));
         }
@@ -2059,16 +2085,19 @@ mod tests {
         );
 
         // Both string shapes own literal tags until the matching parameter closer.
-        let tools = vec![ToolDefinition {
-            name: "f".into(),
-            parameters: Some(parameters.clone()),
-        }];
+        let tools = M3Tools::new(
+            vec![ToolDefinition {
+                name: "f".into(),
+                parameters: Some(parameters.clone()),
+            }]
+            .into(),
+        );
         assert!(matches!(
-            parameter_kind("f", "plain", &tools),
+            tools.path_kind("f", &["plain".into()]),
             M3ParameterKind::LiteralString
         ));
         assert!(matches!(
-            parameter_kind("f", "text", &tools),
+            tools.path_kind("f", &["text".into()]),
             M3ParameterKind::LiteralString
         ));
     }

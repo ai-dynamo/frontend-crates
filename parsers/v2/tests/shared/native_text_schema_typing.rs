@@ -83,16 +83,17 @@ fn references_resolve_in_large_schemas() {
 }
 
 // A fragment reference resolves against the nearest enclosing `$id`
-// resource, not the root.
+// resource, not the root. The nested resource types the number, so a missing
+// reference or a dropped `$id` would both leave the text a string.
 #[test]
 fn references_resolve_against_the_enclosing_resource() {
     let schema = json!({
         "type": "object",
-        "$defs": {"T": {"type": "integer"}},
+        "$defs": {"T": {"type": "string"}},
         "properties": {
             "payload": {
                 "$id": "https://example.test/payload",
-                "$defs": {"T": {"type": "string"}},
+                "$defs": {"T": {"type": "integer"}},
                 "type": "object",
                 "properties": {"count": {"$ref": "#/$defs/T"}}
             },
@@ -104,8 +105,45 @@ fn references_resolve_against_the_enclosing_resource() {
             schema,
             "<payload><count>42</count></payload><count>42</count>"
         ),
-        json!({"payload": {"count": "42"}, "count": 42})
+        json!({"payload": {"count": 42}, "count": "42"})
     );
+}
+
+// Equal declarations in several root variants are one schema when they lie in
+// one `$id` resource, so nested tags keep their child types.
+#[test]
+fn equal_variant_declarations_merge_within_a_resource() {
+    let payload = json!({"type": "object", "properties": {"n": {"type": "integer"}}});
+    let schema = json!({
+        "type": "object",
+        "properties": {},
+        "oneOf": [
+            {"required": ["mode"], "properties": {"mode": {"const": "a"}, "payload": payload}},
+            {"required": ["mode"], "properties": {"mode": {"const": "b"}, "payload": payload}}
+        ]
+    });
+    let body = "<mode>a</mode><payload><n>42</n></payload>";
+    let want = json!({"mode": "a", "payload": {"n": 42}});
+    assert_eq!(minimax_m3(schema.clone(), body), want);
+    assert_eq!(minimax_m3(with_nested_resource(schema), body), want);
+}
+
+// Equal `$ref` text in two `$id` resources names two schemas: here a string
+// and an integer, so the number is typed by their union.
+#[test]
+fn equal_references_in_two_resources_stay_distinct() {
+    let variant = |id: &str, kind: &str| {
+        json!({
+            "$id": id,
+            "$defs": {"T": {"type": kind}},
+            "properties": {"n": {"$ref": "#/$defs/T"}}
+        })
+    };
+    let schema = json!({
+        "type": "object",
+        "oneOf": [variant("https://e.test/a", "string"), variant("https://e.test/b", "integer")]
+    });
+    assert_eq!(minimax_m3(schema, "<n>42</n>"), json!({"n": 42}));
 }
 
 // An array item is typed like a scalar parameter with the same schema.

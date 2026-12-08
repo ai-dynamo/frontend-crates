@@ -70,19 +70,19 @@
         "$id": "https://example.test/scoped",
         "$defs": {
           "T": {
-            "type": "string"
+            "type": "integer"
           }
         },
         "$ref": "#/$defs/T"
       },
       "T": {
-        "type": "integer"
+        "type": "string"
       }
     },
-    "value": "42",
+    "value": 42,
     "raw": "42",
     "grammar": false,
-    "note": "The nested $id rebases its reference to its own string T, not the root's integer T."
+    "note": "The nested $id rebases its reference to its own integer T, not the root's string T."
   },
   {
     "name": "overlapping_oneOf_union",

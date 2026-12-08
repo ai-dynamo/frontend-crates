@@ -5,32 +5,47 @@ use serde_json::Value;
 use std::cell::{OnceCell, RefCell};
 use std::collections::HashMap;
 use std::ops::Deref;
+use std::sync::Arc;
 
 // How `$ref` resolves inside one tool-parameter schema. A fragment reference
 // resolves against the nearest enclosing schema that declares an `$id`, or the
 // root when there is none; a reference naming an `$id` resolves inside the
 // schema that declares it. The resources are found once, on first use, by one
 // uncapped pass over the schema positions, so one scope should serve a whole
-// tool call. Resources are kept as JSON Pointers rather than borrows, which
-// lets a scope shared for the root also serve schemas composed from copies.
+// tool call, and a parser that keeps its tools can keep the index across calls
+// (`RefScope::index`, `RefScope::with_index`). Resources are kept as JSON
+// Pointers rather than borrows, which lets a scope shared for the root also
+// serve schemas composed from copies.
 #[derive(Debug)]
 pub(crate) struct RefScope<'a> {
     root: &'a Value,
-    resources: OnceCell<Resources>,
+    resources: OnceCell<Arc<SchemaIndex>>,
     // The resource of each node inside a live `Composed` schema, which has no
     // position in the root. Entries leave when their `Composed` is dropped.
     copies: RefCell<HashMap<*const Value, usize>>,
 }
 
+// The `$id` resources of one root schema. Node addresses are kept as integers,
+// so an index can be shared across threads with the tools it was built from;
+// it is valid only while that root stays where it was.
 #[derive(Debug)]
-struct Resources {
+pub(crate) struct SchemaIndex {
+    // The address of the root the index describes.
+    root: usize,
     // Each resource's JSON Pointer from the root; the root itself is first.
     pointers: Vec<String>,
     // `$id` values as written, including the root's, mapped to their resources.
     ids: HashMap<String, usize>,
-    // The enclosing resource of each schema-position node, recorded only when
-    // the root embeds another resource; otherwise every node belongs to the root.
-    enclosing: HashMap<*const Value, usize>,
+    // The enclosing resource of each schema-position node, by address, recorded
+    // only when the root embeds another resource; otherwise every node belongs
+    // to the root.
+    enclosing: HashMap<usize, usize>,
+}
+
+type Resources = SchemaIndex;
+
+fn address(node: &Value) -> usize {
+    std::ptr::from_ref(node) as usize
 }
 
 impl<'a> RefScope<'a> {
@@ -40,6 +55,21 @@ impl<'a> RefScope<'a> {
             resources: OnceCell::new(),
             copies: RefCell::default(),
         }
+    }
+
+    // A scope that reuses `index`, built earlier for this same root. An index
+    // built for another root is ignored.
+    pub(crate) fn with_index(root: &'a Value, index: Arc<SchemaIndex>) -> Self {
+        let scope = Self::new(root);
+        if index.root == address(root) {
+            let _ = scope.resources.set(index);
+        }
+        scope
+    }
+
+    // This root's index, built now if no walk has needed it yet.
+    pub(crate) fn index(&self) -> Arc<SchemaIndex> {
+        Arc::clone(self.resources.get_or_init(|| Arc::new(self.build())))
     }
 
     pub(crate) fn root(&self) -> &'a Value {
@@ -93,40 +123,53 @@ impl<'a> RefScope<'a> {
         }
     }
 
+    // Whether two nodes resolve fragment references in the same resource. A
+    // node whose resource is unknown matches none.
+    pub(crate) fn same_resource(&self, a: &Value, b: &Value) -> bool {
+        let resources = self.resources();
+        resources.pointers.len() == 1
+            || matches!(
+                (self.resource_of(resources, a), self.resource_of(resources, b)),
+                (Some(a), Some(b)) if a == b
+            )
+    }
+
     fn resource_of(&self, resources: &Resources, node: &Value) -> Option<usize> {
-        let node = std::ptr::from_ref(node);
-        match resources.enclosing.get(&node) {
+        match resources.enclosing.get(&address(node)) {
             Some(resource) => Some(*resource),
-            None => self.copies.borrow().get(&node).copied(),
+            None => self.copies.borrow().get(&std::ptr::from_ref(node)).copied(),
         }
     }
 
     fn resources(&self) -> &Resources {
-        self.resources.get_or_init(|| {
-            let pointers = visit_schemas(self.root, |_, _| {});
-            let mut ids = HashMap::new();
-            for (index, pointer) in pointers.iter().enumerate() {
-                if let Some(id) = self
-                    .root
-                    .pointer(pointer)
-                    .and_then(|resource| resource.get("$id"))
-                    .and_then(Value::as_str)
-                {
-                    ids.entry(id.to_string()).or_insert(index);
-                }
+        self.resources.get_or_init(|| Arc::new(self.build()))
+    }
+
+    fn build(&self) -> SchemaIndex {
+        let pointers = visit_schemas(self.root, |_, _| {});
+        let mut ids = HashMap::new();
+        for (index, pointer) in pointers.iter().enumerate() {
+            if let Some(id) = self
+                .root
+                .pointer(pointer)
+                .and_then(|resource| resource.get("$id"))
+                .and_then(Value::as_str)
+            {
+                ids.entry(id.to_string()).or_insert(index);
             }
-            let mut enclosing = HashMap::new();
-            if pointers.len() > 1 {
-                visit_schemas(self.root, |node, resource| {
-                    enclosing.insert(std::ptr::from_ref(node), resource);
-                });
-            }
-            Resources {
-                pointers,
-                ids,
-                enclosing,
-            }
-        })
+        }
+        let mut enclosing = HashMap::new();
+        if pointers.len() > 1 {
+            visit_schemas(self.root, |node, resource| {
+                enclosing.insert(address(node), resource);
+            });
+        }
+        SchemaIndex {
+            root: address(self.root),
+            pointers,
+            ids,
+            enclosing,
+        }
     }
 }
 
