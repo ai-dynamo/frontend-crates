@@ -137,14 +137,19 @@ impl SglangQwenVideoPreprocess {
     ///
     /// Unlike HF's video resize, the bounds apply to one frame, and a side that
     /// floors to zero is not raised to `image_factor`: that size is an error
-    /// here, and torchvision refuses it in SGLang. A frame of more than 2^53
-    /// pixels is an error too.
+    /// here, and torchvision refuses it in SGLang. More than 2^53 frames, or a
+    /// frame that has or rounds to more than 2^53 pixels, is an error too.
     pub fn resize(&self, num_frames: usize, height: usize, width: usize) -> Result<(usize, usize)> {
         self.check_pixels()?;
         if num_frames == 0 {
             return Err(MmError::invalid_input(
                 "qwen_vl: SGLang video has no frames to resize",
             ));
+        }
+        if num_frames as u64 > EXACT_F64 {
+            return Err(MmError::invalid_input(format!(
+                "qwen_vl: a video of {num_frames} frames is out of range"
+            )));
         }
         if height == 0 || width == 0 {
             return Err(MmError::invalid_input("empty video frame"));
@@ -257,6 +262,9 @@ mod tests {
         assert!(SGLANG.frame_indices(60, 0.0).is_err());
         assert!(SGLANG.frame_indices(EXACT_F64 + 1, 30.0).is_err());
         assert!(SGLANG.resize(0, 240, 320).is_err());
+        if let Ok(frames) = usize::try_from(EXACT_F64 + 1) {
+            assert!(SGLANG.resize(frames, 240, 320).is_err());
+        }
     }
 
     #[test]
