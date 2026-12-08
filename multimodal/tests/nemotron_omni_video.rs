@@ -222,7 +222,8 @@ struct RecordedVideo {
 /// vLLM matches the ids of `<video>` (`video_only`) and, when a video has no
 /// match, replaces the text: the tokenizer merges `>` with the newlines after it.
 /// It fails when the text before a video merges with the video's first label.
-/// A literal `<image>` in the text stays text (`literal_image`).
+/// A literal `<image>` in the text stays text (`literal_image`). A token added to
+/// the tokenizer can split the text from the label (`added_frame_token`).
 #[test]
 fn chat_prompts_match_vllm() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -238,7 +239,7 @@ fn chat_prompts_match_vllm() {
         )
     };
     let cases: Vec<PromptCase> = serde_json::from_value(fixture["cases"].clone()).unwrap();
-    assert_eq!(cases.len(), 8);
+    assert_eq!(cases.len(), 9);
     for case in &cases {
         let processor = vllm(NemotronVlVideoSpec {
             pruning_rate: case.pruning_rate,

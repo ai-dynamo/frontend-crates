@@ -201,14 +201,31 @@ pub fn layout_by_placeholder(
 }
 
 /// [`layout_by_placeholder`] with the expansion of media item i from
-/// `expansion(i)`, which runs only once the placeholder count matches.
+/// `expansion(i)`, which runs only once the placeholder count matches. A
+/// negative id other than `placeholder_id` is `InvalidInput`: no tokenizer gives one.
 pub fn layout_by_placeholder_with(
     ids: &[i32],
     placeholder_id: i32,
     items: usize,
     mut expansion: impl FnMut(usize) -> Result<Vec<ExpansionPart>>,
 ) -> Result<TokenLayout> {
-    let found = ids.iter().filter(|&&id| id == placeholder_id).count();
+    // Per-chunk u32 counts let the compiler count several ids per vector op; one
+    // pass gives both counts.
+    let (mut found, mut negative) = (0usize, 0usize);
+    for chunk in ids.chunks(1 << 16) {
+        let (mut hits, mut below) = (0u32, 0u32);
+        for &id in chunk {
+            hits += u32::from(id == placeholder_id);
+            below += u32::from(id < 0);
+        }
+        found += hits as usize;
+        negative += below as usize;
+    }
+    if negative > if placeholder_id < 0 { found } else { 0 } {
+        return Err(MmError::invalid_input(
+            "prompt holds a negative id that is not a media placeholder",
+        ));
+    }
     if found != items {
         return Err(MmError::invalid_input(format!(
             "prompt has {found} media placeholder(s) but {items} media item(s)"
@@ -262,6 +279,24 @@ mod tests {
     fn count_mismatch_errs() {
         assert!(expand(&[7, 1, 9], 1, &[2, 3]).is_err());
         assert!(expand(&[7, 1, 1, 9], 1, &[2]).is_err());
+    }
+
+    #[test]
+    fn negative_id_errs_unless_it_is_the_placeholder() {
+        assert!(matches!(
+            expand(&[7, -2, 1], 1, &[2]),
+            Err(MmError::InvalidInput { .. })
+        ));
+        let mut ids = vec![7; (1 << 16) + 2];
+        ids[0] = 1;
+        assert!(expand(&ids, 1, &[2]).is_ok());
+        ids[1 << 16] = -2;
+        assert!(matches!(
+            expand(&ids, 1, &[2]),
+            Err(MmError::InvalidInput { .. })
+        ));
+        let e = expand(&[7, -2, 9], -2, &[2]).unwrap();
+        assert_eq!(e.input_ids, vec![7, -2, -2, 9]);
     }
 
     #[test]

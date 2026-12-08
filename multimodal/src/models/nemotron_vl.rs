@@ -124,6 +124,10 @@ pub(crate) fn default_video_placeholder() -> String {
 /// the text stays text, as in vLLM. The video layout replaces each marker.
 pub const VLLM_VIDEO_MARKER: i32 = -1;
 
+/// The start of each video's first label with `vllm` sizing: the same for every
+/// video. vLLM writes the first frame's timestamp after it.
+const FIRST_LABEL: &str = "Frame 1 sampled at";
+
 impl NemotronVlVideoSpec {
     pub(crate) fn validate(&self) -> Result<()> {
         if self.temporal_patch_size < 2 {
@@ -837,11 +841,6 @@ impl NemotronVlProcessor {
                 "nemotron_vl: a request with both images and videos is not supported",
             ));
         }
-        if self.vllm && !has_video && input_ids.contains(&VLLM_VIDEO_MARKER) {
-            return Err(MmError::invalid_input(
-                "nemotron_vl: the prompt holds a video marker but the request has no video",
-            ));
-        }
         let placeholder = if has_video {
             self.video_placeholder()
         } else {
@@ -998,9 +997,9 @@ impl MmFamilyProcessor for NemotronVlProcessor {
             .splitn(videos + 1, video.placeholder.as_str())
             .collect();
         // vLLM encodes the text before a video with the video's first label, which
-        // starts with `Frame`, and fails when the two merge.
+        // starts with FIRST_LABEL, and fails when the two merge.
         let label = if self.vllm {
-            text.encode("Frame")?
+            text.encode(FIRST_LABEL)?
         } else {
             Vec::new()
         };
@@ -1013,7 +1012,7 @@ impl MmFamilyProcessor for NemotronVlProcessor {
                 ids.extend(text.encode(span)?);
                 continue;
             }
-            let mut before = text.encode(&format!("{span}Frame"))?;
+            let mut before = text.encode(&format!("{span}{FIRST_LABEL}"))?;
             if !before.ends_with(&label) {
                 return Err(MmError::invalid_input(
                     "nemotron_vl: the text before a video merges with its first frame label",

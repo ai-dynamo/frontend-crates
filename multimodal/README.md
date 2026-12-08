@@ -921,8 +921,11 @@ image depends on the number of images in the call. As a result:
   path, as vLLM does too. The tokenizer merges the newline after `<video>`
   into its last id, so the text path is the usual one.
   vLLM encodes the text before a video with the video's first label, which
-  starts with `Frame`. When the two merge, as in `Look <video>`, vLLM fails the
-  request and the crate returns `InvalidInput`.
+  starts with `Frame 1 sampled at`. When the two merge, as in `Look <video>`,
+  vLLM fails the request and the crate returns `InvalidInput`. The crate
+  encodes only that start of the label, not its timestamp. A token added to the
+  tokenizer that runs from the text before a video past that start can make the
+  crate and vLLM disagree, in either direction.
 - A router calls `layout_from_metadata`, which is exact for the request. The
   `Feature` part of each segment holds the feature count of that item, and
   `apply_layout` takes those counts. `NemotronVlProcessor::plan_images` gives
@@ -1111,10 +1114,10 @@ python multimodal/tests/fixtures/mm_parity/generate.py --family nemotron_vl:nano
 
 `tests/nemotron_omni_video.rs` replays two fixtures in
 `tests/fixtures/nemotron_vl_video`. `vllm_nano_omni_prompts.json` holds vLLM
-0.34.0's ids for 7 chat prompts, and its failure for an eighth, with the BF16 checkpoint's tokenizer (revision
+0.34.0's ids for 8 chat prompts, and its failure for a ninth, with the BF16 checkpoint's tokenizer (revision
 `e5e9932441`; the file records the sha256 of the config and tokenizer it read): a video alone,
 text after one newline and after a blank line, an odd frame count, two videos,
-whitespace before the video, a literal `<image>` in the text, EVS on and off. `generate_vllm.py` records it on the CPU:
+whitespace before the video, a literal `<image>` in the text, a token added to the tokenizer, EVS on and off. `generate_vllm.py` records it on the CPU:
 
 ```sh
 <vLLM 0.34.0 python> multimodal/tests/fixtures/nemotron_vl_video/generate_vllm.py <checkpoint dir>

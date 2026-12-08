@@ -26,7 +26,9 @@ import numpy as np
 ROOT = os.path.dirname(os.path.abspath(__file__))
 BEFORE = "<|im_start|>system\n<|im_end|>\n<|im_start|>user\n"
 AFTER = "<|im_end|>\n<|im_start|>assistant\n<think>\n"
-# name: (user text, videos as (width, height, frames, fps), pruning rate)
+# The start of each video's first frame label, which the crate encodes after the text before a video.
+LABEL = "Frame 1 sampled at"
+# name: (user text, videos as (width, height, frames, fps), pruning rate[, tokens to add to the tokenizer])
 CASES = {
     "text_after_newline": ("<video>\nDescribe it.", [(512, 512, 8, 30.0)], 0.75),
     "video_only": ("<video>", [(512, 512, 8, 30.0)], 0.75),
@@ -37,6 +39,8 @@ CASES = {
     "literal_image": ("<video>\nWhat does the literal <image> mean?", [(512, 512, 8, 30.0)], 0.75),
     # vLLM fails: " Frame" is one id, so the replacement is not found.
     "space_before_video": ("Look <video>\nDescribe it.", [(512, 512, 2, 30.0)], 0.0),
+    # A "Frame 1" token splits " Frame" off, so vLLM serves it. Last: it changes the shared tokenizer.
+    "added_frame_token": ("Look <video>\nDescribe it.", [(512, 512, 2, 30.0)], 0.0, ["Frame 1"]),
 }
 
 
@@ -83,7 +87,7 @@ def main(model_dir):
     }
     processors = {}
     cases = []
-    for name, (text, videos, rate) in CASES.items():
+    for name, (text, videos, rate, *added) in CASES.items():
         if rate not in processors:
             config = ModelConfig(
                 model=model_dir,
@@ -94,12 +98,14 @@ def main(model_dir):
             processors[rate] = MULTIMODAL_REGISTRY.create_processor(config)
         processor = processors[rate]
         tokenizer = processor.info.get_tokenizer()
+        if added:
+            tokenizer.add_tokens(added[0])
         encode = lambda s: tokenizer.encode(s, add_special_tokens=False)
         prompt_ids = encode(BEFORE + text + AFTER)
         prompt_text = tokenizer.decode(prompt_ids)
         spans = prompt_text.split("<video>", len(videos))
         items, records = [], []
-        texts = ["<video>", "Frame", *spans, *(span + "Frame" for span in spans[:-1])]
+        texts = ["<video>", LABEL, *spans, *(span + LABEL for span in spans[:-1])]
         for width, height, frames, fps in videos:
             indices = list(range(frames))
             metadata = {"fps": fps, "frames_indices": indices, "total_num_frames": frames, "duration": frames / fps}
@@ -115,6 +121,8 @@ def main(model_dir):
             "prompt_text": prompt_text,
             "texts": {s: encode(s) for s in texts},
         }
+        if added:
+            case["added_tokens"] = added[0]
         try:
             case["vllm_ids"] = runs(processor.apply(inputs, TimingContext(enabled=False))["prompt_token_ids"])
         except RuntimeError as error:
