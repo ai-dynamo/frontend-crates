@@ -880,27 +880,20 @@ fn convert_array_item_scalar<'a>(
         };
     }
 
-    // An item converts like a scalar parameter when every item schema agrees on
-    // the shared policy's answer, so `<item>42</item>` and a bare `42` agree:
-    // a JSON reading under `["string", "integer"]`, and the text when only a
-    // string fits.
-    let decisions: Vec<_> = item_schemas
-        .iter()
-        .map(|schema| facts.native_text_type(schema, raw))
-        .collect();
-    if !decisions.is_empty() {
-        if decisions
-            .iter()
-            .all(|decision| matches!(decision, Some(NativeText::Json(_))))
-        {
+    // An item converts like a scalar parameter with the intersection of its item
+    // schemas, so `<item>42</item>` and a bare `42` agree: a JSON reading under
+    // `["string", "integer"]`, and the text when only a string fits.
+    let decision = match item_schemas {
+        [] => None,
+        [schema] => facts.native_text_type(schema, raw),
+        _ => facts.native_text_type(&scope.compose("allOf", item_schemas), raw),
+    };
+    match decision {
+        Some(NativeText::Json(_)) => {
             return convert_scalar_value_with_schemas(raw, item_schemas, scope);
         }
-        if decisions
-            .iter()
-            .all(|decision| matches!(decision, Some(NativeText::String)))
-        {
-            return ParsedValue::from(Value::String(value));
-        }
+        Some(NativeText::String) => return ParsedValue::from(Value::String(value)),
+        None => {}
     }
 
     // An array's anyOf/oneOf item schemas are alternatives, unlike the

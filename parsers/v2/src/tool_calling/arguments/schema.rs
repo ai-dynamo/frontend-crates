@@ -342,10 +342,9 @@ impl<'a> SchemaFacts<'a> {
             && self.typed(schema, kind)?
         {
             json_typed = true;
-            // A float whose text has more digits than its f64 keeps would be
-            // emitted rounded, so no fit is proven for it.
-            let lossy = matches!(value, Value::Number(number)
-                if number.is_f64() && !same_decimal(trimmed, &number.to_string()));
+            // A number whose text has more digits than its f64 keeps, anywhere
+            // in the value, would be emitted rounded, so no fit is proven.
+            let lossy = !cfg!(feature = "arbitrary-precision") && has_lossy_number(trimmed);
             match self.fit(schema, Candidate::Json(value)) {
                 Fit::Fits if !lossy => return Some(NativeText::Json(kind)),
                 Fit::Fits => unproven = Some(NativeText::Json(kind)),
@@ -1013,6 +1012,53 @@ fn exact_float(number: &serde_json::Number) -> Option<f64> {
         &number.to_string(),
     )
     .then_some(float)
+}
+
+// Whether any number token in the JSON text denotes a value its f64 does not.
+fn has_lossy_number(json: &str) -> bool {
+    let bytes = json.as_bytes();
+    let mut at = 0;
+    let mut in_string = false;
+    while at < bytes.len() {
+        let byte = bytes[at];
+        if in_string {
+            match byte {
+                b'\\' => at += 1,
+                b'"' => in_string = false,
+                _ => {}
+            }
+            at += 1;
+            continue;
+        }
+        if byte == b'"' {
+            in_string = true;
+            at += 1;
+            continue;
+        }
+        if byte == b'-' || byte.is_ascii_digit() {
+            let start = at;
+            while at < bytes.len()
+                && matches!(bytes[at], b'-' | b'+' | b'.' | b'e' | b'E' | b'0'..=b'9')
+            {
+                at += 1;
+            }
+            let token = &json[start..at];
+            // serde_json keeps 64-bit integers exact; any other number is an f64.
+            let exact = token.parse::<i64>().is_ok()
+                || token.parse::<u64>().is_ok()
+                || token
+                    .parse::<f64>()
+                    .ok()
+                    .and_then(serde_json::Number::from_f64)
+                    .is_some_and(|number| same_decimal(token, &number.to_string()));
+            if !exact {
+                return true;
+            }
+            continue;
+        }
+        at += 1;
+    }
+    false
 }
 
 // Whether two JSON number spellings denote the same decimal value, so `1.50`
