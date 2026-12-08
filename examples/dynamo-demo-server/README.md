@@ -1,78 +1,50 @@
 # dynamo-demo-server
 
-A working OpenAI/Anthropic-compatible server in ~600 lines of Rust, wiring together the sibling crates (`dynamo-protocols`, `dynamo-tokenizers`, `dynamo-parsers`, `dynamo-renderer`). The backend is a dummy echo — swap `src/echo.rs` for your scheduler / forward pass and you have a real server.
+A runnable production HTTP/1.1 + HTTP/2 and OpenEngine v1 gRPC server powered by [`dynamo-server`](../../server/) and backed by [`EchoEngine`](../../server/src/echo.rs).
+
+Swap `EchoEngine` for your own [`InferenceEngine`](../../server/src/engine.rs) implementation — or call [`EngineServerHandle::spawn`](../../server/src/runner.rs) to bridge a synchronous GPU scheduler loop (e.g., `resin-core` + `cutile`) in ~25 lines of Rust.
 
 ## Build
 
 ```bash
-cd examples/dynamo-demo-server
-cargo build --release
+cargo build -p dynamo-demo-server --release
 ```
-
-This picks up the sibling crates via path deps (`../../protocols`, `../../tokenizers`, `../../parsers`, `../../renderer`) — no separate clone.
 
 ## Run
 
 ```bash
-# Pass any HuggingFace repo id; tokenizer.json + tokenizer_config.json are
-# fetched on startup. The chat_template in tokenizer_config.json powers /v1/render.
-cargo run --release -- --model Qwen/Qwen2.5-0.5B-Instruct
+# HTTP on :3000 + OpenEngine v1 gRPC (+ grpc.health.v1) on :50051
+cargo run -p dynamo-demo-server --release -- --model Qwen/Qwen3-0.6B --parser-family qwen3
 
-# Or point at a local tokenizer.json (optionally a local chat-template config):
-cargo run --release -- --tokenizer /path/to/tokenizer.json \
-  --chat-template-config /path/to/tokenizer_config.json
+# Single-port mode: HTTP/1.1, HTTP/2 REST, and OpenEngine v1 gRPC on :3000
+cargo run -p dynamo-demo-server --release -- --single-port --http-port 3000
+
+# Local tokenizer + chat template
+cargo run -p dynamo-demo-server --release -- \
+  --tokenizer /path/to/tokenizer.json \
+  --chat-template-config /path/to/tokenizer_config.json \
+  --parser-family qwen3
 ```
-
-Flags:
-
-```
---model <MODEL>                  HuggingFace repo id (fetches tokenizer.json + tokenizer_config.json)
---tokenizer <PATH>               local tokenizer.json (alternative to --model)
---chat-template-config <PATH>    local tokenizer_config.json for /v1/render (else fetched via --model)
---host <HOST>                    default 0.0.0.0
---http-port <PORT>               default 3000
-```
-
-## Test
-
-Hit every endpoint with the smoke script while the server is running:
-
-```bash
-scripts/smoke.sh                          # against localhost:3000
-scripts/smoke.sh http://127.0.0.1:3000    # explicit base URL
-```
-
-Exits non-zero if any endpoint fails.
 
 ## Endpoints
 
-| Endpoint                    | API                                  | Crates used                    |
-| --------------------------- | ------------------------------------ | ------------------------------ |
-| `POST /v1/chat/completions` | OpenAI Chat (streaming + tool calls) | protocols, parsers, tokenizers |
-| `POST /v1/completions`      | OpenAI Completions                   | protocols, tokenizers          |
-| `POST /v1/responses`        | OpenAI Responses                     | protocols, tokenizers          |
-| `POST /v1/messages`         | Anthropic Messages (streaming)       | protocols, tokenizers          |
-| `POST /v1/tokenize`         | encode → token ids                   | tokenizers                     |
-| `POST /v1/detokenize`       | token ids → text                     | tokenizers                     |
-| `POST /v1/tool-parse`       | tool-call parser (15+ formats)       | parsers                        |
-| `POST /v1/reasoning-parse`  | reasoning parser                     | parsers                        |
-| `POST /v1/render`           | chat request → rendered prompt       | renderer (protocols)           |
-| `GET /health`               | —                                    | —                              |
+### HTTP (`/v1/*`, `/health`, `/ready`, `/metrics`)
 
-## Layout
+- `POST /v1/chat/completions` — OpenAI Chat Completions (streaming SSE + unary, `dynamo-renderer` templates, `dynamo-parsers-v2` unified reasoning & tool calling, `stream_options.include_usage`)
+- `POST /v1/completions` — OpenAI Completions (streaming SSE + unary, string or token-ID prompts)
+- `POST /v1/responses` — OpenAI Responses API (streaming SSE + unary)
+- `POST /v1/messages` — Anthropic Messages API (streaming SSE + unary, thinking/text/tool_use blocks)
+- `GET /v1/models` — served model catalog
+- `POST /v1/tokenize`, `POST /v1/detokenize`, `POST /v1/render`, `POST /v1/tool-parse`, `POST /v1/reasoning-parse`
+- `GET /health` (liveness), `GET /ready` (two-phase drain readiness), `GET /metrics` (Prometheus text exposition)
 
-```
-src/
-  main.rs                 axum router + CLI + HF Hub tokenizer / config fetch
-  engine.rs               AppState — holds the loaded Tokenizer + chat-template renderer
-  echo.rs                 dummy backend (extracts text from request bodies)
-  handlers/
-    chat.rs               /v1/chat/completions  (streaming + tool parsing)
-    completions.rs        /v1/completions
-    responses.rs          /v1/responses
-    anthropic.rs          /v1/messages          (Anthropic SSE format)
-    tokenize.rs           /v1/tokenize, /v1/detokenize
-    tool_parse.rs         /v1/tool-parse
-    reasoning_parse.rs    /v1/reasoning-parse
-    render.rs             /v1/render            (chat template → prompt)
+### OpenEngine v1 gRPC (Tonic 0.14 + `grpc.health.v1.Health`)
+
+- **`openengine.v1.Inference`**: `Generate` (shared core inference path with HTTP)
+- **`openengine.v1.Control`**: `GetServerInfo`, `GetModelInfo`, `GetLoad`, `Health` (with optional inference probe), `Abort`, `Shutdown` (instance-ID fenced & idempotent), `GetKvEventSources`, `SubscribeKvEvents` (frontend KV ledger with exact-cut parent-first snapshots and bounded cursor replay)
+
+## Smoke Test
+
+```bash
+examples/dynamo-demo-server/scripts/smoke.sh http://127.0.0.1:3000
 ```

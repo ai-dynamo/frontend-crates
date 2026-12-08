@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-# Smoke tests for dynamo-demo-server. Hits each endpoint and prints a one-line summary.
+# Smoke tests for dynamo-demo-server. Hits each HTTP endpoint and prints a one-line summary.
 # Usage: scripts/smoke.sh [http://127.0.0.1:3000]
 
 set -u
@@ -26,15 +26,15 @@ check() {
 echo "== $BASE =="
 
 check "health" "$BASE/health"
-
-check "tokenize" -H 'Content-Type: application/json' -X POST "$BASE/v1/tokenize" \
-  -d '{"text":"hello world"}'
-
-check "detokenize" -H 'Content-Type: application/json' -X POST "$BASE/v1/detokenize" \
-  -d '{"token_ids":[1,15043,3186]}'
+check "ready" "$BASE/ready"
+check "metrics" "$BASE/metrics"
+check "models" "$BASE/v1/models"
 
 check "chat completions" -H 'Content-Type: application/json' -X POST "$BASE/v1/chat/completions" \
   -d '{"model":"echo","messages":[{"role":"user","content":"hello"}]}'
+
+check "chat completions (stream)" -H 'Content-Type: application/json' -X POST "$BASE/v1/chat/completions" \
+  -d '{"model":"echo","messages":[{"role":"user","content":"hello"}],"stream":true}'
 
 check "completions" -H 'Content-Type: application/json' -X POST "$BASE/v1/completions" \
   -d '{"model":"echo","prompt":"hello world"}'
@@ -51,10 +51,15 @@ check "tool-parse (hermes)" -H 'Content-Type: application/json' -X POST "$BASE/v
 check "reasoning-parse (deepseek_r1)" -H 'Content-Type: application/json' -X POST "$BASE/v1/reasoning-parse" \
   -d '{"text":"<think>let me think</think>the answer is 42","parser":"deepseek_r1"}'
 
-# /v1/render needs a chat template (server started with --model or
-# --chat-template-config). A 503 "no chat template loaded" means the route is
-# wired but unconfigured -- treat it as a soft skip, not a failure, so the smoke
-# run is meaningful whether or not a model was provided.
+tok_code=$(curl -s -o /dev/null -w '%{http_code}' \
+  -H 'Content-Type: application/json' -X POST "$BASE/v1/tokenize" \
+  -d '{"text":"hello world"}')
+case "$tok_code" in
+  200) echo "  PASS  tokenize"; PASS=$((PASS+1)) ;;
+  503) echo "  SKIP  tokenize (no tokenizer; start with --model or --tokenizer)" ;;
+  *)   echo "  FAIL  tokenize (HTTP $tok_code)"; FAIL=$((FAIL+1)) ;;
+esac
+
 render_code=$(curl -s -o /dev/null -w '%{http_code}' \
   -H 'Content-Type: application/json' -X POST "$BASE/v1/render" \
   -d '{"model":"echo","messages":[{"role":"user","content":"hello"}]}')
