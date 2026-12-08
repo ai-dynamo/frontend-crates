@@ -1061,7 +1061,8 @@ pub fn processor_sources(dir: &std::path::Path) -> Result<ProcessorSources> {
 /// entry when `processor_config.json` parses and holds one, else
 /// `preprocessor_config.json`, which may be absent. A `gemma4` or `gemma4_unified`
 /// directory also reads `tokenizer_config.json`, where `AutoProcessor` looks
-/// for the processor class after the processor files. From one processor file,
+/// for the processor class after the processor files, and takes the image, start
+/// and end ids from the tokenizer, as `Gemma4Processor` does. From one processor file,
 /// [`spec_from_hf_configs`] checks the class in that file and `config.json`.
 /// `muse_spark` reads `config.json`,
 /// `tokenizer.json` and, for video, the `video_processor` entry of
@@ -1169,13 +1170,28 @@ pub fn spec_from_model_dir(dir: &std::path::Path) -> Result<ProcessorSpec> {
             } else {
                 None
             };
-            let tokenizer = read_optional_json(dir, "tokenizer_config.json")?;
+            let tokenizer_config = read_optional_json(dir, "tokenizer_config.json")?;
             let selectors = [
                 Some(&sources.processor),
                 settings.and_then(Value::as_object),
-                tokenizer.as_ref().and_then(Value::as_object),
+                tokenizer_config.as_ref().and_then(Value::as_object),
             ];
-            resolve_gemma4(&config, &sources, &selectors).map(ProcessorSpec::Gemma4)
+            let mut spec = resolve_gemma4(&config, &sources, &selectors)?;
+            // Gemma4Processor takes its tokens from the tokenizer, not from config.json.
+            let added = NemotronTokenizer::<serde::de::IgnoredAny>::parse(&tokenizer()?)?;
+            let token = |key: &str| {
+                let content = (tokenizer_config
+                    .as_ref()
+                    .and_then(|document| document[key].as_str()))
+                .ok_or_else(|| {
+                    MmError::invalid_input(format!("gemma4: tokenizer_config.json has no {key}"))
+                })?;
+                added.token_id(content)
+            };
+            spec.image_token_id = token("image_token")?;
+            spec.boi_token_id = token("boi_token")?;
+            spec.eoi_token_id = token("eoi_token")?;
+            Ok(ProcessorSpec::Gemma4(spec))
         }
         _ => spec_from_sources(&config, &processor_sources(dir)?),
     }
@@ -1506,16 +1522,18 @@ impl<M: serde::de::DeserializeOwned + Default> NemotronTokenizer<M> {
             .map_err(|error| MmError::invalid_input_with_source("invalid tokenizer.json", error))
     }
 
+    fn token_id(&self, content: &str) -> Result<i32> {
+        (self.added_tokens.iter())
+            .find(|token| token.content == content)
+            .map(|token| token.id)
+            .ok_or_else(|| {
+                MmError::invalid_input(format!("tokenizer.json has no added token {content}"))
+            })
+    }
+
     /// The `<image>`, `<img>` and `</img>` ids, which `config.json` must not contradict.
     fn image_ids(&self, model_type: &str, config: &Value) -> Result<[i32; 3]> {
-        let token_id = |content: &str| {
-            (self.added_tokens.iter())
-                .find(|token| token.content == content)
-                .map(|token| token.id)
-                .ok_or_else(|| {
-                    MmError::invalid_input(format!("tokenizer.json has no added token {content}"))
-                })
-        };
+        let token_id = |content: &str| self.token_id(content);
         for (key, content) in [
             ("img_context_token", "<image>"),
             ("img_start_token", "<img>"),
@@ -2760,16 +2778,27 @@ fn resolve_gemma4(
 ) -> Result<Gemma4Spec> {
     let unified = config["model_type"] == "gemma4_unified";
     let (processor, image_processors): (&str, &[&str]) = if unified {
-        ("Gemma4UnifiedProcessor", &["Gemma4UnifiedImageProcessor"])
+        (
+            "Gemma4UnifiedProcessor",
+            &[
+                "Gemma4UnifiedImageProcessor",
+                "Gemma4UnifiedImageProcessorFast",
+            ],
+        )
     } else {
         (
             "Gemma4Processor",
-            &["Gemma4ImageProcessor", "Gemma4ImageProcessorPil"],
+            &[
+                "Gemma4ImageProcessor",
+                "Gemma4ImageProcessorFast",
+                "Gemma4ImageProcessorPil",
+            ],
         )
     };
-    // AutoProcessor takes the processor class, and a remote AutoProcessor,
-    // from the documents up to the first that names a class. It reads
-    // config.json last, through AutoConfig, which a remote config class replaces.
+    // AutoProcessor reads the documents up to the first that names a processor
+    // class. Each AutoProcessor entry among them replaces the earlier one, and a
+    // null entry clears it. It reads config.json last, through AutoConfig, which
+    // a remote config class replaces.
     let named = |value: Option<&Value>| value.filter(|value| !value.is_null()).cloned();
     let remote = |document: &Map<String, Value>, key: &str| {
         named(
@@ -2782,10 +2811,14 @@ fn resolve_gemma4(
         .iter()
         .flatten()
         .map(|document| (*document, false));
+    let mut remote_processor = None;
     for (document, last) in files.chain(config.as_object().map(|document| (document, true))) {
-        if let Some(class) = remote(document, "AutoProcessor")
-            .or_else(|| remote(document, "AutoConfig").filter(|_| last))
+        if let Some(entry) =
+            (document.get("auto_map")).and_then(|auto_map| auto_map.get("AutoProcessor"))
         {
+            remote_processor = named(Some(entry));
+        }
+        if let Some(class) = remote(document, "AutoConfig").filter(|_| last) {
             return Err(MmError::unsupported(format!(
                 "gemma4: auto_map class {class} cannot be honored"
             )));
@@ -2798,6 +2831,11 @@ fn resolve_gemma4(
             }
             break;
         }
+    }
+    if let Some(class) = remote_processor {
+        return Err(MmError::unsupported(format!(
+            "gemma4: auto_map class {class} cannot be honored"
+        )));
     }
     let knobs = sources.image_knobs()?;
     // AutoImageProcessor reads config.json, through AutoConfig, only when the
@@ -2823,10 +2861,11 @@ fn resolve_gemma4(
             )));
         }
     }
-    // An auto_map entry that is null selects nothing.
+    // The loop above owns each AutoProcessor entry; another entry selects
+    // nothing only when it is null.
     let inactive = |value: &Value| {
         (value.as_object()).map_or(value.is_null(), |entries| {
-            entries.values().all(Value::is_null)
+            (entries.iter()).all(|(key, value)| key == "AutoProcessor" || value.is_null())
         })
     };
     for (knob, value) in knobs {
@@ -3974,6 +4013,10 @@ mod tests {
         "image_seq_length": 280, "processor_class": "Gemma4Processor",
         "video_processor": {"video_processor_type": "Gemma4VideoProcessor"}
     }"#;
+    const GEMMA4_TOKENIZER: &str = r#"{"added_tokens": [
+        {"id": 255999, "content": "<|image>"}, {"id": 258880, "content": "<|image|>"},
+        {"id": 258882, "content": "<image|>"}, {"id": 258884, "content": "<|video|>"}
+    ]}"#;
 
     #[test]
     fn gemma4_resolves_both_processors_and_refuses_other_knobs() {
@@ -4094,9 +4137,20 @@ mod tests {
         );
         let with = |extra: &str| GEMMA4_CONFIG.replace('}', &format!(", {extra}}}"));
         let remote_image = with(r#""auto_map": {"AutoImageProcessor": "x.XImageProcessor"}"#);
+        let typed = |class: &str| {
+            GEMMA4_PROCESSOR.replace(r#""Gemma4ImageProcessor""#, &format!(r#""{class}""#))
+        };
+        let (fast, pil_fast) = (
+            typed("Gemma4ImageProcessorFast"),
+            typed("Gemma4ImageProcessorPilFast"),
+        );
+        let fast_config = with(r#""image_processor_type": "Gemma4ImageProcessorFast""#);
         let clip = with(r#""image_processor_type": "CLIPImageProcessor""#);
         for (config, processor, honored) in [
             (GEMMA4_CONFIG.to_owned(), untyped.as_str(), true),
+            (GEMMA4_CONFIG.to_owned(), fast.as_str(), true),
+            (GEMMA4_CONFIG.to_owned(), pil_fast.as_str(), false),
+            (fast_config, untyped.as_str(), true),
             (remote_image.clone(), GEMMA4_PROCESSOR, true),
             (remote_image, untyped.as_str(), false),
             (
@@ -4182,7 +4236,18 @@ mod tests {
         }
         let dir = std::env::temp_dir().join(format!("mm-registry-gemma4-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("tokenizer.json"), GEMMA4_TOKENIZER).unwrap();
         let in_dir = |config: &str, processor: &str, tokenizer: &Value| {
+            let mut tokenizer = tokenizer.clone();
+            for (key, token) in [
+                ("image_token", "<|image|>"),
+                ("boi_token", "<|image>"),
+                ("eoi_token", "<image|>"),
+            ] {
+                (tokenizer.as_object_mut().unwrap())
+                    .entry(key)
+                    .or_insert(json!(token));
+            }
             std::fs::write(dir.join("config.json"), config).unwrap();
             std::fs::write(dir.join("processor_config.json"), processor).unwrap();
             std::fs::write(dir.join("tokenizer_config.json"), tokenizer.to_string()).unwrap();
@@ -4199,6 +4264,11 @@ mod tests {
         );
         let class = |name: &str| json!({"processor_class": name});
         let remote = json!({"auto_map": {"AutoProcessor": "processing_x.XProcessor"}});
+        let classless_with = |entry: &str| {
+            let auto_map = format!(r#"{{"auto_map": {{"AutoProcessor": {entry}}}, "#);
+            classless.replacen('{', &auto_map, 1)
+        };
+        let class_with = |entry: Value| json!({"processor_class": "Gemma4Processor", "auto_map": {"AutoProcessor": entry}});
         for (config, processor, tokenizer, honored) in [
             (
                 llava_config.as_str(),
@@ -4239,6 +4309,24 @@ mod tests {
                 true,
             ),
             (custom_config.as_str(), classless.clone(), json!({}), false),
+            (
+                GEMMA4_CONFIG,
+                classless_with(r#""processing_x.XProcessor""#),
+                class_with(Value::Null),
+                true,
+            ),
+            (
+                GEMMA4_CONFIG,
+                classless_with(r#""processing_x.XProcessor""#),
+                class("Gemma4Processor"),
+                false,
+            ),
+            (
+                GEMMA4_CONFIG,
+                classless_with("null"),
+                class_with(json!("processing_x.XProcessor")),
+                false,
+            ),
         ] {
             let resolved = in_dir(config, &processor, &tokenizer);
             if honored {
@@ -4266,6 +4354,22 @@ mod tests {
             in_dir(GEMMA4_CONFIG, GEMMA4_PROCESSOR, &json!({})).unwrap(),
             expected
         );
+        // Gemma4Processor takes its tokens from the tokenizer, not from config.json.
+        let boi_42 = GEMMA4_CONFIG.replace("255999", "42");
+        assert_eq!(
+            in_dir(&boi_42, GEMMA4_PROCESSOR, &json!({})).unwrap(),
+            expected
+        );
+        let video_boi = in_dir(
+            GEMMA4_CONFIG,
+            GEMMA4_PROCESSOR,
+            &json!({"boi_token": "<|video|>"}),
+        );
+        assert_eq!(video_boi.unwrap().boi_token_id, 258884);
+        assert!(matches!(
+            in_dir(GEMMA4_CONFIG, GEMMA4_PROCESSOR, &json!({"boi_token": null})),
+            Err(MmError::InvalidInput { .. })
+        ));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

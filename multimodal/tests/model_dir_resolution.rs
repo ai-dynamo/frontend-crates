@@ -568,6 +568,7 @@ fn llama4() -> Checkpoint {
 }
 
 fn gemma4() -> Checkpoint {
+    let token = |id: i32, content: &str| json!({"id": id, "content": content});
     // Trimmed from google/gemma-4-31B-it.
     Checkpoint {
         name: "gemma4",
@@ -591,6 +592,21 @@ fn gemma4() -> Checkpoint {
                     },
                     "image_seq_length": 280, "processor_class": "Gemma4Processor"
                 }),
+            ),
+            (
+                "tokenizer_config.json",
+                json!({
+                    "boi_token": "<|image>", "eoi_token": "<image|>", "image_token": "<|image|>",
+                    "processor_class": "Gemma4Processor"
+                }),
+            ),
+            (
+                "tokenizer.json",
+                json!({"added_tokens": [
+                    token(255999, "<|image>"),
+                    token(258880, "<|image|>"),
+                    token(258882, "<image|>"),
+                ]}),
             ),
         ],
         facts: (

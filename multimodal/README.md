@@ -1443,8 +1443,10 @@ than CLIP.
 `Gemma4ImageProcessor` (torchvision) or `Gemma4ImageProcessorPil`.
 `Gemma4UnifiedProcessor` (`model_type: gemma4_unified`: Gemma 4 12B) uses
 `Gemma4UnifiedImageProcessor`, which has only a torchvision backend.
-`spec_from_model_dir` and `spec_from_hf_configs` read the image, start and
-end token ids from `config.json`, and the image processor from
+`spec_from_hf_configs` reads the image, start and end token ids from
+`config.json`. `spec_from_model_dir` reads them from the tokenizer, as
+`Gemma4Processor` does: the token strings from `tokenizer_config.json` and
+their ids from `tokenizer.json`. Both read the image processor from
 `processor_config.json`. The spec field `merge_patches` selects the
 unified layout.
 
