@@ -185,6 +185,15 @@ fn unclosed_call_is_dropped() {
 }
 
 #[test]
+fn escaped_call_without_name_newline_is_dropped() {
+    every_split(
+        r#""<|tool_call:start|>lookup\n<|tool_arg:start|>q<|tool_arg:value|>x<|tool_arg:end|>\n<|tool_call:end|>" trailing"#,
+        UnifiedParserStartingState::None,
+        &[text(r#""" trailing"#)],
+    );
+}
+
+#[test]
 fn malformed_call_does_not_hide_the_next_one() {
     every_split(
         &format!("<|tool_call:start|>get_weather\ngarbage<|tool_call:end|>\n{SEOUL}"),

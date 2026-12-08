@@ -129,13 +129,14 @@ impl InvokeBoundary for SolarBoundary {
 }
 
 /// One call split into its name and raw arguments, in source order.
+///
+/// The template always ends the name line with a newline, and the supplier parser
+/// requires it. A body without one, such as a call JSON-escaped into prose, or a
+/// name holding a marker, is malformed and dropped.
 fn split_call(body: &str) -> Option<(&str, Vec<(&str, &str)>)> {
-    let (name, mut rest) = match body.find('\n') {
-        Some(at) => (&body[..at], &body[at + 1..]),
-        None => (body, ""),
-    };
+    let (name, mut rest) = body.split_once('\n')?;
     let name = name.trim();
-    if name.is_empty() {
+    if name.is_empty() || name.contains("<|") {
         return None;
     }
     let mut arguments = Vec::new();
