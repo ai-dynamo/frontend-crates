@@ -921,14 +921,18 @@ image depends on the number of images in the call. As a result:
   stays text, as in vLLM. It first replaces the first run of the ids of
   `<video>` for each video, as vLLM does. When the prompt holds fewer runs, it
   takes the text path, as vLLM does too. The tokenizer merges the newline after
-  `<video>` into its last id, so the text path is the usual one. vLLM encodes
-  the text before a video together with the video's first frame label, such as
-  `Frame 1 sampled at 0.00 seconds and frame 2 sampled at 0.03 seconds: `, and
-  so does the crate. When the two merge, as in `Look <video>`, vLLM fails the
-  request, unless the text holds a copy of the video's expansion, and the crate
-  returns `InvalidInput`. This assumes, as the
-  checkpoint's tokenizer has it, that no added token strips spaces or spans
-  `<img>`.
+  `<video>` into its last id, so the text path is the usual one. vLLM builds
+  a video's replacement from ids: each frame label, such as `Frame 1 sampled at
+  0.00 seconds and frame 2 sampled at 0.03 seconds: `, encoded alone, then
+  `<img>`, the `<image>` run and `</img>`. On the text path it writes the
+  replacement's text into the prompt, encodes the prompt whole, and fails unless
+  it finds each replacement's ids, in order. The crate encodes each span of text
+  between the replacement before it and the first label and `<img>` of the one
+  after it, and checks both ends. Its replacements hold one `<image>` for each
+  frame group that keeps tokens. So a request fails in both when a token crosses
+  into, out of or inside a replacement, as in `Look <video>`. This assumes that
+  no added token holds part of `<image>`, and that the text holds no copy of a
+  replacement with its whole `<image>` run.
 - A router calls `layout_from_metadata`, which is exact for the request. The
   `Feature` part of each segment holds the feature count of that item, and
   `apply_layout` takes those counts. `NemotronVlProcessor::plan_images` gives
@@ -1117,10 +1121,10 @@ python multimodal/tests/fixtures/mm_parity/generate.py --family nemotron_vl:nano
 
 `tests/nemotron_omni_video.rs` replays two fixtures in
 `tests/fixtures/nemotron_vl_video`. `vllm_nano_omni_prompts.json` holds vLLM
-0.34.0's ids for 9 chat prompts, and its failures for 2 more, with the BF16 checkpoint's tokenizer (revision
+0.34.0's ids for 10 chat prompts, and its failures for 6 more, with the BF16 checkpoint's tokenizer (revision
 `e5e9932441`; the file records the sha256 of the config and tokenizer it read): a video alone,
 text after one newline and after a blank line, an odd frame count, two videos,
-whitespace before the video, a literal `<image>` in the text, tokens added to the tokenizer, EVS on and off. `generate_vllm.py` records it on the CPU:
+whitespace before the video, a literal `<image>` in the text, a copy of a replacement in the text, tokens added to the tokenizer, EVS on and off. `generate_vllm.py` records it on the CPU:
 
 ```sh
 <vLLM 0.34.0 python> multimodal/tests/fixtures/nemotron_vl_video/generate_vllm.py <checkpoint dir>

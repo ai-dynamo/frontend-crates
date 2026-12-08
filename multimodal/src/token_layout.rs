@@ -201,29 +201,40 @@ pub fn layout_by_placeholder(
 }
 
 /// [`layout_by_placeholder`] with the expansion of media item i from
-/// `expansion(i)`, which runs only once the placeholder count matches. A
-/// negative id other than `placeholder_id` is `InvalidInput`: no tokenizer gives one.
+/// `expansion(i)`, which runs only once the placeholder count matches.
 pub fn layout_by_placeholder_with(
     ids: &[i32],
     placeholder_id: i32,
+    items: usize,
+    expansion: impl FnMut(usize) -> Result<Vec<ExpansionPart>>,
+) -> Result<TokenLayout> {
+    layout_by_placeholder_reserving(ids, placeholder_id, placeholder_id, items, expansion)
+}
+
+/// [`layout_by_placeholder_with`] that also refuses `reserved_id` when it is
+/// not `placeholder_id`.
+pub(crate) fn layout_by_placeholder_reserving(
+    ids: &[i32],
+    placeholder_id: i32,
+    reserved_id: i32,
     items: usize,
     mut expansion: impl FnMut(usize) -> Result<Vec<ExpansionPart>>,
 ) -> Result<TokenLayout> {
     // Per-chunk u32 counts let the compiler count several ids per vector op; one
     // pass gives both counts.
-    let (mut found, mut negative) = (0usize, 0usize);
+    let (mut found, mut reserved) = (0usize, 0usize);
     for chunk in ids.chunks(1 << 16) {
-        let (mut hits, mut below) = (0u32, 0u32);
+        let (mut hits, mut held) = (0u32, 0u32);
         for &id in chunk {
             hits += u32::from(id == placeholder_id);
-            below += u32::from(id < 0);
+            held += u32::from(id == reserved_id);
         }
         found += hits as usize;
-        negative += below as usize;
+        reserved += held as usize;
     }
-    if negative > if placeholder_id < 0 { found } else { 0 } {
+    if reserved_id != placeholder_id && reserved > 0 {
         return Err(MmError::invalid_input(
-            "prompt holds a negative id that is not a media placeholder",
+            "prompt holds a reserved id that is not its media placeholder",
         ));
     }
     if found != items {
@@ -282,21 +293,27 @@ mod tests {
     }
 
     #[test]
-    fn negative_id_errs_unless_it_is_the_placeholder() {
+    fn reserved_id_errs_unless_it_is_the_placeholder() {
+        let e = expand(&[7, -2, 1, 9], 1, &[2]).unwrap();
+        assert_eq!(e.input_ids, vec![7, -2, 1, 1, 9]);
+        let reserving = |ids: &[i32], reserved| {
+            layout_by_placeholder_reserving(ids, 1, reserved, 1, |_| {
+                Ok(vec![ExpansionPart::Feature { id: 1, n: 2 }])
+            })
+        };
         assert!(matches!(
-            expand(&[7, -2, 1], 1, &[2]),
+            reserving(&[7, -2, 1], -2),
             Err(MmError::InvalidInput { .. })
         ));
+        assert!(reserving(&[7, -2, 1], 1).is_ok());
         let mut ids = vec![7; (1 << 16) + 2];
         ids[0] = 1;
-        assert!(expand(&ids, 1, &[2]).is_ok());
+        assert!(reserving(&ids, -2).is_ok());
         ids[1 << 16] = -2;
         assert!(matches!(
-            expand(&ids, 1, &[2]),
+            reserving(&ids, -2),
             Err(MmError::InvalidInput { .. })
         ));
-        let e = expand(&[7, -2, 9], -2, &[2]).unwrap();
-        assert_eq!(e.input_ids, vec![7, -2, -2, 9]);
     }
 
     #[test]

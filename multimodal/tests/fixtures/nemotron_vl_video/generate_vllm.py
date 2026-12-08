@@ -36,15 +36,30 @@ CASES = {
     "two_videos": ("<video>\n<video>\nCompare them.", [(640, 360, 4, 24.0), (640, 360, 6, 30.0)], 0.75),
     "tab_before_video": ("Look \t<video>\nDescribe it.", [(512, 512, 2, 30.0)], 0.0),
     "literal_image": ("<video>\nWhat does the literal <image> mean?", [(512, 512, 8, 30.0)], 0.75),
+    # A copy of the replacement with one `<image>`: vLLM looks for the whole run, so it skips the copy.
+    "replacement_copy": (
+        "Frame 1 sampled at 0.00 seconds and frame 2 sampled at 0.03 seconds: <img><image></img>\n<video>\nDescribe it.",
+        [(512, 512, 2, 30.0)],
+        0.0,
+    ),
     # vLLM fails: " Frame" is one id, so the replacement is not found.
     "space_before_video": ("Look <video>\nDescribe it.", [(512, 512, 2, 30.0)], 0.0),
-    # Each case below adds a token to the tokenizer, in its own process: vLLM shares one tokenizer.
+    # Each case below adds a token to the tokenizer, as tokenizer.json lists one (not normalized, so it
+    # can cross a special token), in its own process: vLLM shares one tokenizer.
     # "Frame 1" splits " Frame" off, so vLLM serves it.
     "added_frame_token": ("Look <video>\nDescribe it.", [(512, 512, 2, 30.0)], 0.0, ["Frame 1"]),
     # The token runs into the first label's timestamp, and vLLM serves it.
     "timestamp_token": ("Look <video>\nDescribe it.", [(512, 512, 2, 30.0)], 0.0, ["Frame 1 sampled at 0.00"]),
     # vLLM fails: the token runs from the text into the label.
     "crossing_token": ("Look <video>\nDescribe it.", [(512, 512, 2, 30.0)], 0.0, ["Look Frame 1 sampled at 0.00"]),
+    # vLLM fails: the token runs from the replacement's `</img>` into the text.
+    "closing_token": ("Look\t<video>\nDescribe it.", [(512, 512, 2, 30.0)], 0.0, ["</img>\nDescribe"]),
+    # vLLM fails: it encodes each label alone, and the token crosses `</img>` between two frame groups.
+    "inner_token": ("<video>\nDescribe it.", [(512, 512, 4, 30.0)], 0.0, ["</img>\nFrame 3"]),
+    # vLLM fails: the token crosses `<img>` after each label.
+    "image_start_token": ("<video>\nDescribe it.", [(512, 512, 4, 30.0)], 0.0, ["seconds: <img>"]),
+    # vLLM fails: with EVS, a frame group with no tokens writes `<img></img>`, which the token joins.
+    "empty_group_token": ("<video>\nDescribe it.", [(512, 512, 4, 30.0)], 0.75, ["<img></img>"]),
 }
 
 
@@ -82,6 +97,7 @@ def record(model_dir, names):
     os.environ["CUDA_VISIBLE_DEVICES"] = ""
     from vllm.config import ModelConfig
     from vllm.multimodal import MULTIMODAL_REGISTRY
+    from tokenizers import AddedToken
     from vllm.multimodal.processing import ProcessorInputs, TimingContext
 
     vision = json.load(open(os.path.join(model_dir, "config.json")))["vision_config"]
@@ -104,22 +120,28 @@ def record(model_dir, names):
         processor = processors[rate]
         tokenizer = processor.info.get_tokenizer()
         if added:
-            tokenizer.add_tokens(added[0])
+            tokenizer.add_tokens([AddedToken(token, normalized=False) for token in added[0]])
         encode = lambda s: tokenizer.encode(s, add_special_tokens=False)
         prompt_ids = encode(BEFORE + text + AFTER)
         prompt_text = tokenizer.decode(prompt_ids)
         spans = prompt_text.split("<video>", len(videos))
-        items, records = [], []
-        texts = ["<video>", *spans]
-        for index, (width, height, frames, fps) in enumerate(videos):
+        items, records, replacements, heads = [], [], [], []
+        texts = ["<video>"]
+        for width, height, frames, fps in videos:
             indices = list(range(frames))
             metadata = {"fps": fps, "frames_indices": indices, "total_num_frames": frames, "duration": frames / fps}
             items.append((np.zeros((frames, height, width, 3), np.uint8), metadata))
             records.append({"width": width, "height": height, "frame_indices": indices, "fps": fps})
             labels = separators(indices, fps, video["video_temporal_patch_size"])
             texts += labels
-            if index + 1 < len(spans):
-                texts.append(spans[index] + labels[0])
+            # One `<image>` for each group that keeps tokens: with EVS, vLLM keeps them all in the first.
+            kept = [group == 0 or rate == 0.0 for group in range(len(labels))]
+            replacements.append("".join(f"{label}<img>{'<image>' * keep}</img>" for label, keep in zip(labels, kept)))
+            heads.append(labels[0] + "<img>")
+        # Each span with the replacement before it and the head of the one after it.
+        for index, span in enumerate(spans):
+            before = replacements[index - 1] if index else ""
+            texts.append(before + span + (heads[index] if index + 1 < len(spans) else ""))
         inputs = ProcessorInputs(prompt_ids, processor.info.parse_mm_data({"video": items}), hf_processor_mm_kwargs={})
         case = {
             "name": name,

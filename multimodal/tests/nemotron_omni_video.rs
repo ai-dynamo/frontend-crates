@@ -27,15 +27,42 @@ use serde_json::json;
 const IMAGE: i32 = 18;
 const MARKER: i32 = VLLM_VIDEO_MARKER;
 
+/// A byte tokenizer with the checkpoint's `<image>`, `<img>` and `</img>`.
 struct Bytes;
+
+const SPECIAL: [(&str, i32); 3] = [("<image>", IMAGE), ("<img>", 19), ("</img>", 20)];
 
 impl TextEncoder for Bytes {
     fn encode(&self, text: &str) -> Result<Vec<i32>> {
-        Ok(text.bytes().map(|byte| 1000 + i32::from(byte)).collect())
+        let mut ids = Vec::new();
+        let mut rest = text.as_bytes();
+        while let Some(&byte) = rest.first() {
+            match SPECIAL
+                .iter()
+                .find(|(token, _)| rest.starts_with(token.as_bytes()))
+            {
+                Some(&(token, id)) => {
+                    ids.push(id);
+                    rest = &rest[token.len()..];
+                }
+                None => {
+                    ids.push(1000 + i32::from(byte));
+                    rest = &rest[1..];
+                }
+            }
+        }
+        Ok(ids)
     }
 
     fn decode(&self, ids: &[i32]) -> Result<String> {
-        Ok(String::from_utf8(ids.iter().map(|id| (id - 1000) as u8).collect()).unwrap())
+        let mut bytes = Vec::new();
+        for &id in ids {
+            match SPECIAL.iter().find(|&&(_, special)| special == id) {
+                Some((token, _)) => bytes.extend_from_slice(token.as_bytes()),
+                None => bytes.push((id - 1000) as u8),
+            }
+        }
+        Ok(String::from_utf8(bytes).unwrap())
     }
 }
 
@@ -220,9 +247,14 @@ struct RecordedVideo {
 /// vLLM matches the ids of `<video>` (`video_only`) and, when a video has no
 /// match, replaces the text: the tokenizer merges `>` with the newlines after it.
 /// It fails when the text before a video merges with the video's first label.
-/// A literal `<image>` in the text stays text (`literal_image`). A token added to
+/// A literal `<image>` in the text stays text (`literal_image`), and so does a copy
+/// of a replacement with one `<image>` (`replacement_copy`). A token added to
 /// the tokenizer can split the text from the label (`added_frame_token`,
-/// `timestamp_token`) or join the two (`crossing_token`, which fails).
+/// `timestamp_token`) or join the two (`crossing_token`, which fails). vLLM
+/// builds the replacement from each label encoded alone, so it also fails when a
+/// token joins the text after a video with its `</img>` (`closing_token`) or
+/// crosses `</img>` or `<img>` in the replacement (`inner_token`,
+/// `image_start_token`, `empty_group_token`).
 #[test]
 fn chat_prompts_match_vllm() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -238,7 +270,7 @@ fn chat_prompts_match_vllm() {
         )
     };
     let cases: Vec<PromptCase> = serde_json::from_value(fixture["cases"].clone()).unwrap();
-    assert_eq!(cases.len(), 11);
+    assert_eq!(cases.len(), 16);
     for case in &cases {
         let processor = vllm(NemotronVlVideoSpec {
             pruning_rate: case.pruning_rate,

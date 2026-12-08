@@ -46,7 +46,7 @@ use crate::processor::{
     Capabilities, DecodedMedia, ExpansionPart, Geometry, MediaMetadata, MmFamilyProcessor,
     Modality, ProcessedItem, Tensor, TensorData, TextEncoder, TokenLayout,
 };
-use crate::token_layout::layout_by_placeholder_with;
+use crate::token_layout::layout_by_placeholder_reserving;
 use crate::video::evs_retained_tokens;
 use crate::{MmError, Result};
 
@@ -706,11 +706,8 @@ impl NemotronVlProcessor {
         }
         let mut parts = Vec::with_capacity(4 * tokens.len());
         for (index, &n) in tokens.iter().enumerate() {
-            let label = group_label(index * group, group, timestamps);
-            let separator = if index == 0 { "" } else { "\n" };
-            parts.push(ExpansionPart::Literal(
-                text.encode(&format!("{separator}{label}: "))?,
-            ));
+            let separator = group_separator(index, group, timestamps);
+            parts.push(ExpansionPart::Literal(text.encode(&separator)?));
             parts.push(ExpansionPart::Literal(vec![spec.image_start_token_id]));
             parts.push(ExpansionPart::Feature {
                 id: spec.image_token_id,
@@ -719,6 +716,37 @@ impl NemotronVlProcessor {
             parts.push(ExpansionPart::Literal(vec![spec.image_end_token_id]));
         }
         Ok(parts)
+    }
+
+    /// vLLM's replacement of `video`, with one `<image>` for each frame group that
+    /// keeps tokens.
+    fn vllm_replacement(
+        &self,
+        video: &NemotronVlVideo<'_>,
+        text: &dyn TextEncoder,
+    ) -> Result<VllmReplacement> {
+        let spec = &self.spec;
+        let group = self.video()?.temporal_patch_size as usize;
+        let plan = self.plan_video(video.width, video.height, video.frame_indices.len())?;
+        let timestamps = self.frame_timestamps(video.frame_indices, video.fps)?;
+        let mut replacement = VllmReplacement::default();
+        for (index, &n) in plan.group_tokens.iter().enumerate() {
+            let separator = group_separator(index, group, &timestamps);
+            replacement.ids.extend(text.encode(&separator)?);
+            replacement.ids.push(spec.image_start_token_id);
+            replacement.text.push_str(&separator);
+            replacement.text.push_str("<img>");
+            if index == 0 {
+                replacement.head_len = (replacement.text.len(), replacement.ids.len());
+            }
+            if n > 0 {
+                replacement.ids.push(spec.image_token_id);
+                replacement.text.push_str("<image>");
+            }
+            replacement.ids.push(spec.image_end_token_id);
+            replacement.text.push_str("</img>");
+        }
+        Ok(replacement)
     }
 
     /// `process_mm_data_async` for one video: `[frames, 3, H, W]` bfloat16.
@@ -833,7 +861,12 @@ impl NemotronVlProcessor {
         } else {
             spec.image_token_id
         };
-        layout_by_placeholder_with(input_ids, placeholder, counts.len(), |item| {
+        let reserved = if self.vllm {
+            VLLM_VIDEO_MARKER
+        } else {
+            placeholder
+        };
+        layout_by_placeholder_reserving(input_ids, placeholder, reserved, counts.len(), |item| {
             Ok(videos
                 .get_mut(item)
                 .and_then(Option::take)
@@ -851,36 +884,33 @@ impl NemotronVlProcessor {
     }
 
     /// [`MmFamilyProcessor::rewrite_prompt`] for a request whose media are all
-    /// `videos`, and the only rewrite with `vllm` sizing: vLLM encodes the text
-    /// before a video with the video's first frame label, so that text's ids
-    /// depend on the label. `text` must implement `decode`.
+    /// `videos`, and the only rewrite with `vllm` sizing: on its text path, vLLM
+    /// writes each video's replacement into the prompt and encodes the prompt whole,
+    /// so the ids of the text next to a video depend on the video. `text` must
+    /// implement `decode`.
     pub fn rewrite_video_prompt(
         &self,
         input_ids: &[i32],
         videos: &[NemotronVlVideo<'_>],
         text: &dyn TextEncoder,
     ) -> Result<Vec<i32>> {
-        let labels = if self.vllm {
-            let group = self.video()?.temporal_patch_size as usize;
+        let replacements = if self.vllm {
             (videos.iter())
-                .map(|video| {
-                    let timestamps = self.frame_timestamps(video.frame_indices, video.fps)?;
-                    Ok(format!("{}: ", group_label(0, group, &timestamps)))
-                })
+                .map(|video| self.vllm_replacement(video, text))
                 .collect::<Result<Vec<_>>>()?
         } else {
             Vec::new()
         };
-        self.rewrite_videos(input_ids, videos.len(), &labels, text)
+        self.rewrite_videos(input_ids, videos.len(), &replacements, text)
     }
 
     /// Puts the video placeholder at the first `<video>` of each video.
-    /// `labels[i]`, when given, is video i's first frame label.
+    /// `replacements[i]`, with `vllm` sizing, is video i's [`Self::vllm_replacement`].
     fn rewrite_videos(
         &self,
         input_ids: &[i32],
         videos: usize,
-        labels: &[String],
+        replacements: &[VllmReplacement],
         text: &dyn TextEncoder,
     ) -> Result<Vec<i32>> {
         let video = self.video()?;
@@ -893,28 +923,39 @@ impl NemotronVlProcessor {
             return Ok(ids);
         }
         let prompt = text.decode(input_ids)?;
-        let spans: Vec<&str> = prompt
-            .splitn(videos + 1, video.placeholder.as_str())
-            .collect();
-        let mut ids = Vec::with_capacity(input_ids.len());
-        for (index, span) in spans.iter().enumerate() {
-            if index > 0 {
-                ids.push(self.video_placeholder());
-            }
-            let Some(label) = labels.get(index).filter(|_| index + 1 < spans.len()) else {
+        let spans = prompt.splitn(videos + 1, video.placeholder.as_str());
+        if !self.vllm {
+            let mut ids = Vec::with_capacity(input_ids.len());
+            for (index, span) in spans.enumerate() {
+                if index > 0 {
+                    ids.push(self.video_placeholder());
+                }
                 ids.extend(text.encode(span)?);
-                continue;
-            };
-            // vLLM fails when the text and the label merge.
-            let label_ids = text.encode(label)?;
-            let mut before = text.encode(&format!("{span}{label}"))?;
-            if !before.ends_with(&label_ids) {
-                return Err(MmError::invalid_input(
-                    "nemotron_vl: the text before a video merges with its first frame label",
-                ));
             }
-            before.truncate(before.len() - label_ids.len());
-            ids.extend(before);
+            return Ok(ids);
+        }
+        // vLLM encodes the prompt with each replacement's text in place and fails
+        // unless it finds each replacement's ids, so each span is encoded between
+        // the replacement before it and the head of the one after it.
+        let mut ids = Vec::with_capacity(input_ids.len());
+        let mut spans = spans.enumerate().peekable();
+        while let Some((index, span)) = spans.next() {
+            let before = index.checked_sub(1).map(|video| &replacements[video]);
+            let after = replacements.get(index).filter(|_| spans.peek().is_some());
+            let (before_text, before_ids) = before.map_or(("", &[][..]), VllmReplacement::whole);
+            let (after_text, after_ids) = after.map_or(("", &[][..]), VllmReplacement::head);
+            let joined = text.encode(&format!("{before_text}{span}{after_text}"))?;
+            let span_ids = (joined.strip_prefix(before_ids))
+                .and_then(|ids| ids.strip_suffix(after_ids))
+                .ok_or_else(|| {
+                    MmError::invalid_input(
+                        "nemotron_vl: the encoded prompt does not hold a video's replacement, which vLLM needs",
+                    )
+                })?;
+            if index > 0 {
+                ids.push(VLLM_VIDEO_MARKER);
+            }
+            ids.extend_from_slice(span_ids);
         }
         Ok(ids)
     }
@@ -1156,8 +1197,33 @@ impl MmFamilyProcessor for NemotronVlProcessor {
     }
 }
 
-fn group_label(first: usize, group: usize, timestamps: &[Option<f64>]) -> String {
-    (first..(first + group).min(timestamps.len()))
+/// vLLM's replacement of a video, as [`NemotronVlProcessor::vllm_replacement`]
+/// writes it.
+#[derive(Default)]
+struct VllmReplacement {
+    text: String,
+    /// vLLM's ids for the replacement, with one `<image>` for each frame group that
+    /// keeps tokens: each frame label encoded alone, then the markers.
+    ids: Vec<i32>,
+    /// The text length and id count through the first `<img>`.
+    head_len: (usize, usize),
+}
+
+impl VllmReplacement {
+    fn whole(&self) -> (&str, &[i32]) {
+        (&self.text, &self.ids)
+    }
+
+    /// The first frame label and `<img>`.
+    fn head(&self) -> (&str, &[i32]) {
+        (&self.text[..self.head_len.0], &self.ids[..self.head_len.1])
+    }
+}
+
+/// Frame group `index`'s text before its `<img>`.
+fn group_separator(index: usize, group: usize, timestamps: &[Option<f64>]) -> String {
+    let first = index * group;
+    let label = (first..(first + group).min(timestamps.len()))
         .map(|frame| {
             let prefix = if frame == first { "Frame" } else { "frame" };
             match timestamps[frame] {
@@ -1166,7 +1232,9 @@ fn group_label(first: usize, group: usize, timestamps: &[Option<f64>]) -> String
             }
         })
         .collect::<Vec<_>>()
-        .join(" and ")
+        .join(" and ");
+    let newline = if index == 0 { "" } else { "\n" };
+    format!("{newline}{label}: ")
 }
 
 /// `_compute_target_patches_video`: `(w, h)` in patches.
