@@ -151,7 +151,7 @@ struct Coeffs {
     prec: u32,
 }
 
-const ALLOCATION_FAILED: &str = "resize: buffer allocation failed";
+pub(crate) const ALLOCATION_FAILED: &str = "resize: buffer allocation failed";
 
 fn allocation_failed() -> MmError {
     MmError::limit_exceeded(ALLOCATION_FAILED)
