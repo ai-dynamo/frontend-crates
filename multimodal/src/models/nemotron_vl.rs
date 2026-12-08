@@ -919,7 +919,6 @@ impl NemotronVlProcessor {
         Ok(ids)
     }
 
-    /// The id that the rewrite puts at each video.
     fn video_placeholder(&self) -> i32 {
         if self.vllm {
             VLLM_VIDEO_MARKER
@@ -1157,7 +1156,6 @@ impl MmFamilyProcessor for NemotronVlProcessor {
     }
 }
 
-/// The label of the frame group that starts at frame `first`.
 fn group_label(first: usize, group: usize, timestamps: &[Option<f64>]) -> String {
     (first..(first + group).min(timestamps.len()))
         .map(|frame| {
