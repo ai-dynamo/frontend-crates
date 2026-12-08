@@ -235,21 +235,19 @@ impl QwenVlProcessor {
                 QwenVlMedia::Image { .. } => Modality::Image,
                 QwenVlMedia::Video { .. } => Modality::Video,
             };
-            let expansion = move || -> Result<ItemExpansion<'static>> {
-                match *item {
-                    QwenVlMedia::Image { width, height } => Ok(ItemExpansion::Count(
-                        self.num_media_tokens(&MediaMetadata::Image { width, height })?,
-                    )),
-                    QwenVlMedia::Video {
-                        width,
-                        height,
-                        frame_indices,
-                        fps,
-                    } => {
-                        let plan =
-                            self.plan_video((height as usize, width as usize), frame_indices, fps)?;
-                        Ok(ItemExpansion::Timed(plan.grid, Cow::Owned(plan.timestamps)))
-                    }
+            let expansion = move || match *item {
+                QwenVlMedia::Image { width, height } => Ok(ItemExpansion::Count(
+                    self.num_media_tokens(&MediaMetadata::Image { width, height })?,
+                )),
+                QwenVlMedia::Video {
+                    width,
+                    height,
+                    frame_indices,
+                    fps,
+                } => {
+                    let plan =
+                        self.plan_video((height as usize, width as usize), frame_indices, fps)?;
+                    Ok(ItemExpansion::Timed(plan.grid, Cow::Owned(plan.timestamps)))
                 }
             };
             (modality, expansion)
@@ -257,43 +255,44 @@ impl QwenVlProcessor {
         self.layout_items(input_ids, items, text)
     }
 
-    /// Each item gives its modality and a closure for its expansion, so a
-    /// mismatched placeholder is refused before its video is planned.
+    /// Each item gives its modality and a closure for its expansion, so every
+    /// placeholder kind is checked before any video is planned.
     fn layout_items<'a, F>(
         &self,
         input_ids: &[i32],
-        mut items: impl ExactSizeIterator<Item = (Modality, F)>,
+        mut items: impl ExactSizeIterator<Item = (Modality, F)> + Clone,
         text: &dyn TextEncoder,
     ) -> Result<TokenLayout>
     where
         F: FnOnce() -> Result<ItemExpansion<'a>>,
     {
         let modality_of = |id: i32| self.placeholder_modality(id);
-        let found = input_ids
-            .iter()
-            .filter(|&&id| modality_of(id).is_some())
-            .count();
+        let placeholders = input_ids.iter().filter_map(|&id| modality_of(id));
+        let found = placeholders.clone().count();
         if found != items.len() {
             return Err(MmError::invalid_input(format!(
                 "prompt has {found} media placeholder(s) but {} media item(s)",
                 items.len()
             )));
         }
+        if let Some((next, (modality, (item_modality, _)))) = (placeholders.zip(items.clone()))
+            .enumerate()
+            .find(|(_, (modality, (item_modality, _)))| modality != item_modality)
+        {
+            return Err(MmError::invalid_input(format!(
+                "media placeholder {next} is {modality:?} but its item is {item_modality:?}"
+            )));
+        }
         let mut segments = Vec::new();
         let mut text_start = 0;
         let mut next = 0;
         for (pos, &id) in input_ids.iter().enumerate() {
-            let Some(modality) = modality_of(id) else {
+            if modality_of(id).is_none() {
                 continue;
-            };
-            let Some((item_modality, expansion)) = items.next() else {
+            }
+            let Some((_, expansion)) = items.next() else {
                 break;
             };
-            if item_modality != modality {
-                return Err(MmError::invalid_input(format!(
-                    "media placeholder {next} is {modality:?} but its item is {item_modality:?}"
-                )));
-            }
             if text_start < pos {
                 segments.push(Segment::Text(text_start..pos));
             }
@@ -534,7 +533,7 @@ impl MmFamilyProcessor for QwenVlProcessor {
             let expansion = move || {
                 Ok(match &item.geometry {
                     Some(Geometry::TimedGrid { grid, timestamps }) => {
-                        ItemExpansion::Timed(*grid, Cow::Borrowed(timestamps.as_slice()))
+                        ItemExpansion::Timed(*grid, Cow::Borrowed(timestamps))
                     }
                     _ => ItemExpansion::Count(item.feature_token_count),
                 })

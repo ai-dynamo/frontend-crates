@@ -778,25 +778,25 @@ mod tests {
 
     #[test]
     fn video_layout_checks_placeholders_before_planning() {
-        // Planning this video is Unsupported: the spec has no video processor.
-        let images_only = QwenVlProcessor::new(tiny_spec()).unwrap();
+        // Planning this video fails: its fps is zero.
         let video = QwenVlMedia::Video {
             width: 4,
             height: 4,
             frame_indices: &[0, 1],
-            fps: 2.0,
+            fps: 0.0,
         };
-        let message = |prompt: &[i32]| match images_only.video_layout(prompt, &[video], &Bytes) {
+        let proc = QwenVlProcessor::new(video_spec()).unwrap();
+        let message = |prompt: &[i32]| match proc.video_layout(prompt, &[video, video], &Bytes) {
             Err(MmError::InvalidInput { message, .. }) => message,
             _ => panic!("expected InvalidInput"),
         };
         assert_eq!(
-            message(&[7]),
-            "prompt has 0 media placeholder(s) but 1 media item(s)"
+            message(&[2]),
+            "prompt has 1 media placeholder(s) but 2 media item(s)"
         );
         assert_eq!(
-            message(&[1]),
-            "media placeholder 0 is Image but its item is Video"
+            message(&[2, 1]),
+            "media placeholder 1 is Image but its item is Video"
         );
     }
 
