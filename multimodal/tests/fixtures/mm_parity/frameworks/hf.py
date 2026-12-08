@@ -53,7 +53,11 @@ def process(processor, case, text, data):
     """The framework's own steps: decode, then the processor."""
     images = [load_image(Image.open(io.BytesIO(image))) for image in data]
     return processor(
-        text=[text], images=images, images_kwargs=case["image_kwargs"], return_tensors="pt"
+        text=[text],
+        images=images,
+        images_kwargs=case["image_kwargs"],
+        text_kwargs={"add_special_tokens": False} if "text" in case else {},
+        return_tensors="pt",
     )
 
 
@@ -62,6 +66,8 @@ def record(processor, config, out):
     pixel_values = out["pixel_values"].float().numpy()
     if "image_sizes" in out:
         return padded_batch(processor, ids, pixel_values, out["image_sizes"].tolist())
+    if "image_grid_thw" not in out:
+        return per_image(processor, ids, pixel_values)
     grids = out["image_grid_thw"].tolist()
     features, start = [], 0
     for t, h, w in grids:
@@ -77,6 +83,23 @@ def record(processor, config, out):
         "feature_sha256": [sha256(feature, "<f4") for feature in features],
         "mrope_sha256": None if mrope is None else sha256(mrope[0], "<i8"),
         "mrope_delta": None if mrope is None else mrope[1],
+    }
+
+
+def per_image(processor, ids, pixel_values):
+    """A batch `[N, 3, H, W]` of one crop per image (LLaVA): each image is its
+    `[1, 3, H, W]` slice and one run of image tokens."""
+    assert pixel_values.ndim == 4, pixel_values.shape
+    features = [pixel_values[i : i + 1] for i in range(len(pixel_values))]
+    offsets = spans(ids, processor.image_token_id)
+    assert len(offsets) == len(features), (offsets, pixel_values.shape)
+    return {
+        "input_ids": ids,
+        "offsets": offsets,
+        "feature_shapes": [list(feature.shape) for feature in features],
+        "feature_sha256": [sha256(feature, "<f4") for feature in features],
+        "mrope_sha256": None,
+        "mrope_delta": None,
     }
 
 
@@ -100,7 +123,7 @@ def padded_batch(processor, ids, pixel_values, sizes):
     }
 
 
-def run(request, args):
+def run(request, args, record=record):
     from pathlib import Path
 
     # vLLM's rule (`ModelConfig.uses_mrope`): M-RoPE when the config has an
@@ -114,7 +137,7 @@ def run(request, args):
         if backend not in processors:
             processors[backend] = processor(request["model_dir"], backend)
         tokenizer = processors[backend].tokenizer
-        prompt = tokenizer.decode(case["input_ids"])
+        prompt = case.get("text") or tokenizer.decode(case["input_ids"])
         assert tokenizer.encode(prompt, add_special_tokens=False) == case["input_ids"], case["name"]
         data = [(Path(request["images_dir"]) / name).read_bytes() for name in case["images"]]
         try:

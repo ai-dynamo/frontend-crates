@@ -7,6 +7,40 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [12.0.2](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-parsers-v12.0.1...dynamo-parsers-v12.0.2) - 2026-12-07
+
+### Bug fixes
+
+- *(ci)* Run every ignored Rust test unless CI lists a reason ([#732](https://github.com/ai-dynamo/frontend-crates/pull/732))
+
+## [12.0.1](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-parsers-v12.0.0...dynamo-parsers-v12.0.1) - 2026-12-07
+
+### Bug fixes
+
+- *(renderer)* End Inkling generation prompts after the last message ([#726](https://github.com/ai-dynamo/frontend-crates/pull/726))
+
+## [11.0.18](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-parsers-v11.0.17...dynamo-parsers-v11.0.18) - 2026-12-04
+
+### Bug fixes
+
+- *(parsers)* Type MiniMax-M3 arguments declared in top-level schema unions (DIS-3433) ([#413](https://github.com/ai-dynamo/frontend-crates/pull/413))
+
+## [11.0.17](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-parsers-v11.0.16...dynamo-parsers-v11.0.17) - 2026-12-02
+
+### Bug fixes
+
+- *(parsers)* Preserve MiniMax M2 literal tool arguments (DIS-3435) ([#328](https://github.com/ai-dynamo/frontend-crates/pull/328))
+
+### Chore
+
+- *(conformance)* [P3] remove obsolete v1 fixture corpus (DIS-3310) ([#522](https://github.com/ai-dynamo/frontend-crates/pull/522))
+
+## [11.0.16](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-parsers-v11.0.15...dynamo-parsers-v11.0.16) - 2026-11-30
+
+### Bug fixes
+
+- *(parsers)* Relax JSON format requirements in Inkling parser (DIS-3424) ([#616](https://github.com/ai-dynamo/frontend-crates/pull/616))
+
 ## [11.0.15](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-parsers-v11.0.14...dynamo-parsers-v11.0.15) - 2026-11-24
 
 ### Bug fixes

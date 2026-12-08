@@ -54,9 +54,8 @@ def _available_memory():
     return os.sysconf("SC_AVPHYS_PAGES") * os.sysconf("SC_PAGE_SIZE")
 
 
-def worker_count(jobs=None):
-    if multiprocessing.current_process().name != "MainProcess":
-        return 1
+def _limits():
+    """Return the CPUs and memory this process may use, after affinity and cgroup limits."""
     cpus = len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else os.cpu_count() or 1
     memory = min(MEMORY_LIMIT, _available_memory())
     # Walk the active cgroup and ancestors: a parent can impose the tighter limit.
@@ -75,9 +74,20 @@ def worker_count(jobs=None):
                         limit, period = quota.read_text().split()
                         if limit != "max":
                             cpus = min(cpus, max(1, int(limit) // int(period)))
+    return cpus, memory
+
+
+def available_cpus():
+    return _limits()[0]
+
+
+def worker_count(jobs=None, worker_memory=3 * GIB):
+    if multiprocessing.current_process().name != "MainProcess":
+        return 1
+    cpus, memory = _limits()
     requested = _requested.get()
     count = 8 if requested == "auto" else int(requested)
-    return max(1, min(count, cpus, max(1, (memory - 8 * GIB) // (3 * GIB)), jobs or count))
+    return max(1, min(count, cpus, max(1, (memory - 8 * GIB) // worker_memory), jobs or count))
 
 
 def _run_job(function, item):
@@ -102,9 +112,9 @@ def _tree_rss(pid):
         return 0
 
 
-def bounded_map(function, items, *, phase, jobs=None, ordered=True):
+def bounded_map(function, items, *, phase, jobs=None, ordered=True, worker_memory=3 * GIB):
     """Bound owned arguments; callers with deterministic merges can drain by completion."""
-    count = worker_count(jobs)
+    count = worker_count(jobs, worker_memory)
     started, completed, cpu, peak = time.monotonic(), 0, 0.0, 0
     stop = threading.Event()
     over_limit = threading.Event()

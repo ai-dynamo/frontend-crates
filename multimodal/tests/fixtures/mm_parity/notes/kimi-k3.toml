@@ -1,0 +1,16 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+# One sentence for each difference from HF in kimi-k3.json. README.md, "The report",
+# gives the format. A comment names the code that the sentence rests on.
+
+[vllm]
+# vllm 4e3463c87: vllm/multimodal/image.py; the checkpoint's media_utils.ensure_media_type
+features = "On an image with transparency, vLLM puts the image over white when it decodes, where HF's Kimi-K3 processor keeps alpha and fills it with a chessboard after the resize."
+# families/kimi_k3.py run_vllm; vllm/models/kimi_k3/common/mm_preprocess.py
+"n/a" = "vLLM's Kimi-K3 processor reads `media_proc_cfg` only from the checkpoint, so it cannot run the cases that override it."
+# vllm/multimodal/processing/processor.py: one match per item.
+accepts = "With two placeholders and one image, vLLM expands one placeholder and leaves the other as text, where HF refuses the prompt."
+
+["llm-multimodal"]
+# llm-mm-harness/src/main.rs loads tokenizer.json.
+"n/a" = "The llm-multimodal harness reads `tokenizer.json`, which the Kimi-K3 checkpoint does not have, so no case runs."

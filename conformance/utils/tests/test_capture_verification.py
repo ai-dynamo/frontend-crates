@@ -12,6 +12,44 @@ import yaml
 
 import report_capture_verification
 
+IGNORED_FILTER = "not (" + "|".join([
+    "binary_id(dynamo-parsers-v2::structural_tag_xgrammar)",
+    "package(dynamo-multimodal)",
+    "binary_id(dynamo-parsers) & test(=tool_calling::parsers::tests::test_ibm_granite_40_tiny_preview_simple)",
+    "binary_id(dynamo-parsers) & test(=tool_calling::parsers::tests::test_salesforce_llama_xlam_2_8b_fc_r_simple)",
+    "binary_id(dynamo-parsers::jail) & test(=tests::test_jailed_stream_mistral_false_positive_then_tool_calls_marker)",
+    "binary(glm47_schema_conformance) & test(=authored_schemas_accept_valid_and_reject_invalid_wires)",
+    "binary_id(dynamo-parsers-v2::glm47) & test(=glm47_schema_conformance::authored_schemas_accept_valid_and_reject_invalid_wires)",
+    "binary_id(dynamo-parsers) & test(=tool_calling::structural_tag::tests::empty_xml_tool_compiles_and_terminates)",
+    "binary_id(dynamo-parsers) & test(=tool_calling::structural_tag::tests::empty_xml_tool_rejects_argument_whitespace_loop)",
+    "binary_id(dynamo-parsers) & test(=tool_calling::structural_tag::tests::native_empty_qwen_call_preserves_nonempty_framing)",
+    "binary_id(dynamo-parsers::glm47_structural_tag) & test(=glm47_xgrammar_roundtrip)",
+    "binary_id(dynamo-parsers) & test(=tool_calling::xml::differential_sweep::sweep_schema_corpus)",
+    "binary_id(dynamo-parsers-v2) & test(=tool_calling::v1core::xml::differential_sweep::sweep_schema_corpus)",
+    "binary_id(dynamo-renderer) & test(=template::oai::tests::adaptive_system_corpus_audit)",
+    "binary_id(dynamo-renderer) & test(=template::oai::tests::dump_gptoss_tool_prompt)",
+    "binary_id(conformance-publisher::frozen_aliases) & test(=all_aliases_match_frozen_python)",
+    "binary_id(conformance-publisher::frozen_yaml) & test(=all_frozen_yaml_values_match)",
+    "binary_id(dynamo-parsers-v2) & test(=unified::harmony::encoding::tests::concurrent_real_loader_initializes_an_empty_cache)",
+]) + ")"
+
+
+def write_expected_receipts(directory, fault=None):
+    for suite, blocking in report_capture_verification.SUITES.items():
+        families = report_capture_verification.EXPECTED_FAMILIES if suite in report_capture_verification.FAMILY_SUITES else (None,)
+        for family in families:
+            if fault == "missing" and suite == "recorded-capture":
+                continue
+            if fault == "partial" and suite == "recorded-capture" and family == "gemma4":
+                continue
+            differences = ["case: expected differs from actual"] if fault == ("recorded" if blocking else "golden") else []
+            document = {"schema": 1, "suite": suite, "checked": 1, "blocking": blocking,
+                        "differences": differences}
+            if family is not None:
+                document["family"] = family
+            suffix = f".{family}" if family is not None else ""
+            (directory / f"{suite}{suffix}.json").write_text(json.dumps(document))
+
 
 @pytest.mark.parametrize("fault", [None, "golden", "recorded", "missing", "empty", "wrong_severity", "stale"])
 def test_executed_receipts_warn_for_golden_and_fail_for_unverified_yaml(tmp_path, fault, monkeypatch):
@@ -19,13 +57,13 @@ def test_executed_receipts_warn_for_golden_and_fail_for_unverified_yaml(tmp_path
     monkeypatch.delenv("GITHUB_SHA", raising=False)
     if fault == "stale":
         monkeypatch.setenv("GITHUB_SHA", "new-head")
-    for suite, blocking in report_capture_verification.SUITES.items():
-        if fault == "missing" and blocking:
-            continue
-        differences = ["case: expected differs from actual"] if fault == ("recorded" if blocking else "golden") else []
-        document = {"schema": 1, "suite": suite, "checked": 0 if fault == "empty" else 1,
-                    "blocking": False if fault == "wrong_severity" else blocking, "differences": differences}
-        (tmp_path / f"{suite}.json").write_text(json.dumps(document))
+    write_expected_receipts(tmp_path, fault)
+    if fault in {"empty", "wrong_severity"}:
+        path = tmp_path / "recorded-capture.beam.json"
+        document = json.loads(path.read_text())
+        document["checked"] = 0 if fault == "empty" else 1
+        document["blocking"] = False if fault == "wrong_severity" else True
+        path.write_text(json.dumps(document))
     script = Path(report_capture_verification.__file__)
     result = subprocess.run([sys.executable, str(script), "--directory", str(tmp_path), "--summary", str(tmp_path / "summary")],
                             capture_output=True, text=True)
@@ -54,6 +92,72 @@ def test_required_rust_job_publishes_executed_comparisons_even_after_failure():
     for name in ("rust", "structural-tag-compat"):
         assert "if" not in workflow["jobs"][name]
     assert not (root / ".github/workflows/capture-approval.yml").exists()
+
+
+def test_receipt_inventory_matches_native_unified_family_manifest():
+    root = Path(__file__).resolve().parents[3]
+    manifest = yaml.safe_load((root / "conformance/utils/src/parser_families.yaml").read_text())
+    expected = {family for family, row in manifest["unified"].items() if row["native"]}
+    assert expected == set(report_capture_verification.EXPECTED_FAMILIES)
+
+
+def test_family_capture_receipts_all_reach_ci_summary(tmp_path, monkeypatch):
+    monkeypatch.delenv("CONFORMANCE_CANDIDATE_TREE", raising=False)
+    monkeypatch.delenv("GITHUB_SHA", raising=False)
+    for suite, blocking in report_capture_verification.SUITES.items():
+        families = report_capture_verification.EXPECTED_FAMILIES if suite in report_capture_verification.FAMILY_SUITES else (None,)
+        for family in families:
+            document = {"schema": 1, "suite": suite, "checked": 3, "blocking": blocking, "differences": []}
+            if family is not None:
+                document["family"] = family
+            suffix = f".{family}" if family is not None else ""
+            (tmp_path / f"{suite}{suffix}.json").write_text(json.dumps(document))
+    summary = tmp_path / "summary"
+    result = subprocess.run([sys.executable, str(report_capture_verification.__file__), "--directory", str(tmp_path),
+                             "--summary", str(summary)], capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+    text = summary.read_text()
+    assert "unified-golden / deepseek_v4" in text
+    assert "unified-golden / gemma4" in text
+    assert "recorded-capture / deepseek_v4" in text
+    assert "recorded-capture / gemma4" in text
+
+
+def test_family_receipts_require_complete_and_unmixed_inventory(tmp_path, monkeypatch):
+    monkeypatch.delenv("CONFORMANCE_CANDIDATE_TREE", raising=False)
+    monkeypatch.delenv("GITHUB_SHA", raising=False)
+    for suite, blocking in report_capture_verification.SUITES.items():
+        if suite == "render-golden":
+            document = {"schema": 1, "suite": suite, "checked": 1, "blocking": blocking, "differences": []}
+            (tmp_path / f"{suite}.json").write_text(json.dumps(document))
+            continue
+        for family in ("deepseek_v4", "gemma4"):
+            document = {"schema": 1, "suite": suite, "family": family, "checked": 1,
+                        "blocking": blocking, "differences": []}
+            (tmp_path / f"{suite}.{family}.json").write_text(json.dumps(document))
+    result = subprocess.run([sys.executable, str(report_capture_verification.__file__), "--directory", str(tmp_path)],
+                            capture_output=True, text=True)
+    assert result.returncode != 0
+    assert "Missing executed comparison" in result.stdout
+
+
+def test_family_receipt_path_and_shape_must_match(tmp_path, monkeypatch):
+    monkeypatch.delenv("CONFORMANCE_CANDIDATE_TREE", raising=False)
+    monkeypatch.delenv("GITHUB_SHA", raising=False)
+    for suite, blocking in report_capture_verification.SUITES.items():
+        if suite == "render-golden":
+            document = {"schema": 1, "suite": suite, "checked": 1, "blocking": blocking, "differences": []}
+            (tmp_path / f"{suite}.json").write_text(json.dumps(document))
+            continue
+        document = {"schema": 1, "suite": suite, "family": "deepseek_v4", "checked": 1,
+                    "blocking": blocking, "differences": []}
+        (tmp_path / f"{suite}.gemma4.json").write_text(json.dumps(document))
+        (tmp_path / f"{suite}.json").write_text(json.dumps(document))
+    result = subprocess.run([sys.executable, str(report_capture_verification.__file__), "--directory", str(tmp_path)],
+                            capture_output=True, text=True)
+    assert result.returncode != 0
+    assert "Unexpected executed comparison" in result.stdout
+    assert "Comparison receipt family does not match path" in result.stdout
 
 
 @pytest.mark.parametrize("fault,code,started", [
@@ -104,15 +208,23 @@ def test_rust_ci_retains_real_receipts_only_after_tests_start(tmp_path, fault, c
         if tool == "cargo":
             if fault == "test-build" and "--no-run" in args:
                 sys.exit(101)
-            if args[:2] == ["nextest", "run"]:
+            if args[:2] == ["nextest", "run"] and "--run-ignored" not in args:
                 assert Path(os.environ["CONFORMANCE_GOLDEN_ROOT"], "prepared").is_file()
                 directory = Path(os.environ["CONFORMANCE_CAPTURE_REPORT_DIR"])
                 for suite, blocking in {report_capture_verification.SUITES!r}.items():
-                    if fault in {{"missing", "during-tests-missing"}} and blocking:
-                        continue
-                    (directory / f"{{suite}}.json").write_text(json.dumps({{
-                        "schema": 1, "suite": suite, "checked": 1, "blocking": blocking, "differences": [],
-                    }}))
+                    families = ({report_capture_verification.EXPECTED_FAMILIES!r}
+                                if suite in {report_capture_verification.FAMILY_SUITES!r} else (None,))
+                    for family in families:
+                        if (fault in {{"missing", "during-tests-missing"}} and blocking
+                                and family == families[0]):
+                            continue
+                        receipt = {{
+                            "schema": 1, "suite": suite, "checked": 1, "blocking": blocking, "differences": [],
+                        }}
+                        if family is not None:
+                            receipt["family"] = family
+                        suffix = f".{{family}}" if family is not None else ""
+                        (directory / f"{{suite}}{{suffix}}.json").write_text(json.dumps(receipt))
             if ((fault == "before-tests" and args[0] == "fmt")
                     or (fault in {{"during-tests", "during-tests-missing"}} and args[0] == "nextest")
                     or (fault == "after-tests" and args[0] == "publish")):
@@ -162,8 +274,12 @@ def test_rust_ci_retains_real_receipts_only_after_tests_start(tmp_path, fault, c
             ["test", "--locked", "-p", "dynamo-parsers-v2", "--test", "structural_tag_xgrammar", "--", "--ignored", "--nocapture"],
             ["test", "--workspace", "--all-targets", "--locked", "--no-run"],
             ["nextest", "run", "--workspace", "--all-targets", "--locked"],
+            ["nextest", "run", "--workspace", "--all-targets", "--locked", "--run-ignored", "only", "--no-tests=warn",
+             "-E", IGNORED_FILTER],
             ["test", "--workspace", "--locked", "--test", "unified_parity", "structural_response_case_checks_the_schema_before_parsing"],
             ["test", "-p", "dynamo-multimodal", "--all-targets", "--all-features", "--locked"],
+            ["nextest", "run", "-p", "dynamo-multimodal", "--all-targets", "--all-features", "--locked", "--run-ignored", "only",
+             "--no-tests=warn", "-E", "not test(/^video_decode::/)"],
             ["test", "--locked", "-p", "dynamo-parsers-v2", "--features", "test-utils", "--test", "gemma4_native_recovery"],
             ["test", "--workspace", "--doc", "--locked"], ["test", "-p", "dynamo-protocols", "--features", "protocol-schema", "--locked"],
             ["clippy", "--workspace", "--all-targets", "--all-features", "--locked", "--", "-D", "warnings"],

@@ -120,7 +120,7 @@ def test_cache_key_tracks_publication_inputs_but_reuses_unrelated_changes(tmp_pa
         "conformance/viewer-catalog.json",
         "conformance/CONFORMANCE_v2.html",
         "conformance/fixtures-unified-v2/families/sample/dynamo_v2-0.8.0.yaml",
-        "conformance/fixtures/toolcalling/fixtures-stream-v1/dynamo_v2-0.7.18.tar.gz",
+        "conformance/fixtures-unified-v2/versions/dynamo_v2-0.7.18.tar.gz",
     ]
     untracked = ["conformance/fixtures-unified-v2/families/other/dynamo_v2.yaml"]
     for path in paths:
@@ -443,7 +443,7 @@ def test_browser_collection_declares_latest_and_history_dependencies(tmp_path, i
     selected = {node.split("::")[-1] for node in receipt["selected"]}
     latest = {"test_original_yaml_view_and_blob_download_preserve_source_bytes",
               "test_muse_spark_popup_preserves_message_phases"}
-    history = {"test_original_archive_view_and_blob_download_preserve_source_bytes",
+    history = {"test_historical_yaml_view_and_blob_download_preserve_source_bytes",
                "test_historical_muse_spark_popup_preserves_message_phases"}
     assert selected.intersection(latest) == (latest if scope == "publication" else set())
     assert selected.intersection(history) == (history if scope == "publication" and include_history else set())
@@ -501,19 +501,41 @@ def test_ci_accounting_rejects_lost_tests_and_incomplete_qualification(fault):
     baseline = [{"selected": ["fixture", "browser", *qualification]}]
     assignments = [{"selected": ["fixture"]}, {"selected": ["browser"]}]
     assignments.extend({"selected": qualification} for _ in range(sum(item["lane"] == "qualification" for item in ci_plan.plan())))
+    junit_assignments = []
+    for document in assignments:
+        cases = "".join(
+            f'<testcase><properties><property name="nodeid" value="{node}" /></properties></testcase>'
+            for node in document["selected"]
+        )
+        junit_assignments.append({**document, "junit_xml": f"<testsuite>{cases}</testsuite>"})
     if fault == "missing":
         assignments.pop(0)
+        junit_assignments.pop(0)
     elif fault == "duplicate":
         assignments.append({"selected": ["browser"]})
+        junit_assignments.append({"selected": ["browser"],
+                                  "junit_xml": '<testsuite><testcase><properties><property name="nodeid" value="browser" /></properties></testcase></testsuite>'})
     elif fault == "missing-shard":
         assignments.pop()
+        junit_assignments.pop()
     elif fault == "extra":
         assignments.append({"selected": ["uncollected"]})
+        junit_assignments.append({"selected": ["uncollected"],
+                                  "junit_xml": '<testsuite><testcase><properties><property name="nodeid" value="uncollected" /></properties></testcase></testsuite>'})
     if fault:
         with pytest.raises(ValueError, match="CI selection mismatch"):
             verify_ci_selection.verify(baseline, assignments)
+        with pytest.raises(ValueError, match="CI selection mismatch"):
+            verify_ci_selection.verify(baseline, junit_assignments)
     else:
         assert verify_ci_selection.verify(baseline, assignments)["unique_tests"] == 2 + len(qualification)
+        shards = sum(item["lane"] == "qualification" for item in ci_plan.plan())
+        assert verify_ci_selection.verify(baseline, junit_assignments)["passed_tests"] == 2 + shards * len(qualification)
+        failed = {"selected": ["fixture"], "junit_xml":
+                  '<testsuite><testcase><properties><property name="nodeid" value="fixture" /></properties>'
+                  '<failure message="failed" /></testcase></testsuite>'}
+        with pytest.raises(ValueError, match="did not succeed"):
+            verify_ci_selection.assignment_nodes(failed)
 
 
 def test_publication_gate_rejects_missing_skipped_failed_or_unrequired_jobs():
@@ -541,6 +563,8 @@ def _plan_receipts():
     inventory = {item["lane"]: ([*ci_plan.qualification_nodes()] if item["lane"] == "qualification"
                                  else [f"{item['lane']}::test_{index}" for index in range(5)])
                  for item in entries}
+    for name, nodes in inventory.items():
+        nodes.extend(f"{ci_plan.TESTS}/{key}" for key in ci_plan.lane_config(name).test_seconds)
     mode = {"include_history": True, "coverage": "exhaustive", "revision": revision}
     whole = sorted({node for nodes in inventory.values() for node in nodes})
     baseline = [{**mode, "scope": None, "group": None, "eligible": whole, "selected": whole}]
@@ -548,8 +572,8 @@ def _plan_receipts():
     for item in entries:
         eligible = inventory[item["lane"]]
         group = ci_plan.test_group(item)
-        selected = [node for index, node in enumerate(sorted(eligible))
-                    if not group or index % item["count"] == item["index"]]
+        selected = (ci_plan.select_test_group(eligible, item["index"], item["count"], ci_plan.lane_config(item["lane"]))
+                    if group else sorted(eligible))
         assignments.append({**mode, "eligible": eligible, "selected": selected, "group": group,
                             "resource_shard": ci_plan.resource_shard(item),
                             "plan": {"id": ci_plan.plan_digest(), "entry": item["id"], "lane": item["lane"],
@@ -572,6 +596,25 @@ def test_source_owned_group_counts_change_execution_and_accounting_without_workf
     result = verify_ci_selection.verify(baseline, assignments, require_history=True, revision=revision)
     assert result["unique_tests"] == len(baseline[0]["selected"])
     assert workflow.read_bytes() == before_workflow
+    if partition == "tests":
+        nodes = [f"{ci_plan.TESTS}/test_sample.py::test_{index}" for index in range(4)]
+        weighted = replace(lane, default_seconds=2, test_seconds={
+            "test_sample.py::test_0": 12, "test_sample.py::test_2": 8})
+        assert ci_plan.select_test_group(reversed(nodes), 0, 2, weighted) == [nodes[0]]
+        assert ci_plan.select_test_group(nodes, 1, 2, weighted) == [nodes[2], nodes[1], nodes[3]]
+        assert ci_plan.select_test_group(nodes, 0, 2) == [nodes[0], nodes[2]]
+        viewer = ci_plan.lane_config("viewer")
+        stale_key = "viewer::test_0[stale-parameter]"
+        monkeypatch.setattr(ci_plan, "LANES", tuple(
+            replace(item, test_seconds={**item.test_seconds, stale_key: 1}) if item is viewer else item
+            for item in ci_plan.LANES
+        ))
+        digest = ci_plan.plan_digest()
+        for document in assignments:
+            document["plan"]["id"] = digest
+        with pytest.warns(UserWarning, match=r"viewer.*stale-parameter"):
+            result = verify_ci_selection.verify(baseline, assignments, require_history=True, revision=revision)
+        assert result["unique_tests"] == len(baseline[0]["selected"])
 
 
 @pytest.mark.parametrize("fault", [None, "latest", "missing-mode", "reduced", "filtered-baseline", "scoped-baseline", "grouped-baseline"])
