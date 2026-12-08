@@ -1,15 +1,15 @@
-capture_selection: {"family":"nemotron_v3","implementation":"dynamo_v2","lineage":[{"family":"nemotron_v3","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/nemotron_v3/dynamo_v2-0.10.11.yaml","version":"0.10.11"},{"family":"nemotron_v3","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/nemotron_v3/dynamo_v2-0.10.12.yaml","version":"0.10.12"},{"family":"nemotron_v3","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/nemotron_v3/dynamo_v2-0.10.13.yaml","version":"0.10.13"},{"family":"nemotron_v3","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/nemotron_v3/dynamo_v2-0.10.14.yaml","version":"0.10.14"},{"family":"nemotron_v3","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/nemotron_v3/dynamo_v2-0.10.15.yaml","version":"0.10.15"},{"family":"nemotron_v3","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/nemotron_v3/dynamo_v2-0.10.16.yaml","version":"0.10.16"},{"family":"nemotron_v3","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/nemotron_v3/dynamo_v2-0.10.17.yaml","version":"0.10.17"},{"family":"nemotron_v3","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/nemotron_v3/dynamo_v2-0.10.18.yaml","version":"0.10.18"},{"family":"nemotron_v3","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/nemotron_v3/dynamo_v2-0.10.19.yaml","version":"0.10.19"},{"family":"nemotron_v3","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/nemotron_v3/dynamo_v2-0.10.7.yaml","version":"0.10.7"},{"family":"nemotron_v3","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/nemotron_v3/dynamo_v2-0.10.9.yaml","version":"0.10.9"}],"mode":"unified","payload_sha256":"b9bbc35fba1a10b25fbfa1bfbbe355625ca43a9d6cf922246f1dfb21d396ea53","source":"conformance/fixtures-unified-v2/families/nemotron_v3/dynamo_v2-0.10.19.yaml","surface":"unified","version":"0.10.19"}
+capture_selection: {"family":"nemotron_v3","implementation":"dynamo_v2","lineage":[{"family":"nemotron_v3","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/nemotron_v3/dynamo_v2-0.10.11.yaml","version":"0.10.11"},{"family":"nemotron_v3","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/nemotron_v3/dynamo_v2-0.10.12.yaml","version":"0.10.12"},{"family":"nemotron_v3","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/nemotron_v3/dynamo_v2-0.10.13.yaml","version":"0.10.13"},{"family":"nemotron_v3","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/nemotron_v3/dynamo_v2-0.10.14.yaml","version":"0.10.14"},{"family":"nemotron_v3","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/nemotron_v3/dynamo_v2-0.10.15.yaml","version":"0.10.15"},{"family":"nemotron_v3","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/nemotron_v3/dynamo_v2-0.10.16.yaml","version":"0.10.16"},{"family":"nemotron_v3","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/nemotron_v3/dynamo_v2-0.10.17.yaml","version":"0.10.17"},{"family":"nemotron_v3","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/nemotron_v3/dynamo_v2-0.10.18.yaml","version":"0.10.18"},{"family":"nemotron_v3","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/nemotron_v3/dynamo_v2-0.10.19.yaml","version":"0.10.19"},{"family":"nemotron_v3","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/nemotron_v3/dynamo_v2-0.10.7.yaml","version":"0.10.7"},{"family":"nemotron_v3","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/nemotron_v3/dynamo_v2-0.10.9.yaml","version":"0.10.9"}],"mode":"unified","payload_sha256":"437a932a9ae5338daf6f37cc151d7aff942658da34e0fce43a5f36363c765f29","source":"conformance/fixtures-unified-v2/families/nemotron_v3/dynamo_v2-0.10.19.yaml","surface":"unified","version":"0.10.19"}
 document:
   mode: unified
 schema_version: 3
 provenance:
   status: captured
-  origin: origin_0a14b42868662285
+  origin: origin_c611b3b5ecf0fa5e
 origins:
-  origin_0a14b42868662285:
+  origin_c611b3b5ecf0fa5e:
     crate_version: 0.10.19
-    source_sha256: b23b1477f349806b289ad5f441ba0b4f2818b0e2f102bffaeaeb81b53326d1ca
-    git_commit: 5692ff6bee0aeccc9cab9a68d26b007aa51bf2f1
+    source_sha256: f7d9a0db6bc27f89d77bad781585a049a2df6207cdc59ef56cfbba78ccee9b00
+    git_commit: 2332f852d12edbe6557496065cb41321a896bfed
   origin_883f78c28b7d2088:
     crate_version: 0.10.7
     source_sha256: f619b8a811eb503baaf21c349ce337090f35340f22cc0e05a776dff1402e533f
@@ -24,7 +24,7 @@ contexts:
     mode: unified
     record_metadata:
       parser_path: unified
-  context_52d2d86d8b4a979e:
+  context_6efb7bade7391082:
     mode: unified
     record_metadata:
       parser_path: unified
@@ -105,8 +105,8 @@ contexts:
                 </tool_call>'
         provenance:
           crate_version: 0.10.19
-          source_sha256: b23b1477f349806b289ad5f441ba0b4f2818b0e2f102bffaeaeb81b53326d1ca
-          git_commit: 5692ff6bee0aeccc9cab9a68d26b007aa51bf2f1
+          source_sha256: f7d9a0db6bc27f89d77bad781585a049a2df6207cdc59ef56cfbba78ccee9b00
+          git_commit: 2332f852d12edbe6557496065cb41321a896bfed
           implementation: dynamo_v2
           version: 0.10.19
           adapter_sha256: 336fc5f926297f4a860026da32ae67dbc43aae4cf8bf5ff35fb5155a0912ff28
@@ -320,6 +320,16 @@ contexts:
           git_commit: 1c52f25eede976bf65fd2672e81e3d2c522b3bd8
           implementation: dynamo_v2
           version: 0.10.18
+          adapter_sha256: 336fc5f926297f4a860026da32ae67dbc43aae4cf8bf5ff35fb5155a0912ff28
+          job_sha256: 61e83fe5cb43eeeb0d2427da64940549328597ba7c8bedc4bc6bdc4294edbb15
+        resolution: fresh_execution
+      - result_ref: b7854e7969687eccfd7408c4819786db983b7d1c592cf74144f92b82c5dffd0b
+        provenance:
+          crate_version: 0.10.19
+          source_sha256: b23b1477f349806b289ad5f441ba0b4f2818b0e2f102bffaeaeb81b53326d1ca
+          git_commit: 5692ff6bee0aeccc9cab9a68d26b007aa51bf2f1
+          implementation: dynamo_v2
+          version: 0.10.19
           adapter_sha256: 336fc5f926297f4a860026da32ae67dbc43aae4cf8bf5ff35fb5155a0912ff28
           job_sha256: 61e83fe5cb43eeeb0d2427da64940549328597ba7c8bedc4bc6bdc4294edbb15
         resolution: fresh_execution
@@ -2016,7 +2026,7 @@ records:
       - expected: []
   enum_contradicting_declared_type:
     case_key: UNIFIED.7-tool-argument-declared-types-enum_contradicting_declared_type
-    context: context_52d2d86d8b4a979e
+    context: context_6efb7bade7391082
     request: 8b5319fa3a29cf21fa7159d65d9842746c512441301a736a99a63f9d1e47efba
     output:
       assembled:
