@@ -7,17 +7,14 @@ vLLM's native Rust `UnifiedParser` (crate `vllm-parser`, module `unified`) is NO
 exposed to Python (the PyO3 bindings only bind tool parsers), so — like
 capture_vllm_rust.py — this builds a small temporary Rust binary that depends on the
 `vllm-parser` + `vllm-tokenizer` crates from a checked-out vLLM source tree and feeds
-the cases through the right unified parser per family:
-
-  * gemma4 -> Gemma4UnifiedParser (native unified: one ordered pass)
-  * qwen3/kimi_k2 -> CombinedParser(reasoning, tool)
+the cases through the release and family wiring in parser_families.yaml.
 
 Both emit ordered `UnifiedParserEvent { Text | Reasoning | ToolCall }`, which is exactly
 the golden event schema. Output JSON: {"vllm_rust_version", "results": {id: {assembled,
 chunks, parser}}}. Runs on the HOST (needs cargo + the vLLM rust source).
 
 Usage:
-  python3 capture_vllm_rust_unified.py --vllm-rust-source /path/to/vllm-0.25.1/rust \
+  python3 capture_vllm_rust_unified.py --vllm-rust-source /path/to/vllm/rust \
       --job job.json --out conformance/unified/vllm_rust_capture.json
 """
 from __future__ import annotations
@@ -36,33 +33,9 @@ import yaml
 
 from capture_stimulus import capture_input, capture_peer_results, unavailable_result, validate_family_scoped_cases
 from dynamo_version import git_subprocess_env
-from impls import vllm_capture_profile, vllm_tokenizer_markers
+from impls import VLLM_RUST_DEFAULTS, VLLM_RUST_FEATURES, vllm_capture_profile, vllm_rust_families
 from unified_tools import SCHEMA_PATH
 
-# Family parser wiring for the released 0.25.1 capture.
-FAMILY_PARSERS = {
-    "gemma4": ("unified", None, None),
-    "deepseek_v4": ("combined", "DeepSeekV4ReasoningParser", "DeepSeekV4ToolParser"),
-    "deepseek_v41": ("combined", "DeepSeekV4ReasoningParser", "DeepSeekV4ToolParser"),
-    "glm47": ("combined", "Glm45ReasoningParser", "Glm47MoeToolParser"),
-    "qwen3": ("combined", "Qwen3ReasoningParser", "Qwen3CoderToolParser"),
-    "nemotron_v3": ("combined", "NemotronV3ReasoningParser", "Qwen3CoderToolParser"),
-    "kimi_k2": ("combined", "KimiReasoningParser", "KimiK2ToolParser"),
-}
-
-
-TOKENIZER_AWARE_PARSERS = {
-    **FAMILY_PARSERS,
-    "beam": ("unified", None, None),
-    "gpt_oss": ("harmony", None, None),
-    "hermes": ("combined", None, "HermesToolParser"),
-    "kimi_k3": ("unified", None, None),
-    "minimax_m3": ("combined", "MiniMaxM3ReasoningParser", "MinimaxM3ToolParser"),
-    "muse_glimmer": ("unified", None, None),
-    "muse_spark": ("unified", None, None),
-    "qwen3_coder": FAMILY_PARSERS["qwen3"],
-}
-BEAM_TEMPLATE = Path(__file__).with_name("beam_response_template.json")
 HARMONY_HARNESS = Path(__file__).with_name("vllm_rust_harmony_capture.rs")
 
 
@@ -99,10 +72,10 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use vllm_parser::reasoning::{Qwen3ReasoningParser, ReasoningParser};
-use vllm_parser::tool::{DeepSeekV4ToolParser, Glm47MoeToolParser, KimiK2ToolParser, Qwen3CoderToolParser, Tool, ToolParser};
+use vllm_parser::reasoning::ReasoningParser;
+use vllm_parser::tool::{Tool, ToolParser};
 use vllm_parser::unified::{
-    CombinedParser, Gemma4UnifiedParser, UnifiedParser, UnifiedParserEvent, UnifiedParserOutput,
+    CombinedParser, UnifiedParser, UnifiedParserEvent, UnifiedParserOutput,
 };
 use vllm_tokenizer::test_utils::TestTokenizer;
 use vllm_tokenizer::DynTokenizer;
@@ -141,33 +114,23 @@ struct CaseOut {
 }
 
 fn make_parser(family: &str, tools: &[Tool]) -> (Box<dyn UnifiedParser>, String) {
-    if family == "gemma4" {
-        let tok: DynTokenizer = Arc::new(
-            TestTokenizer::new()
-                .with_special_token("<|channel>", 256)
-                .with_special_token("<channel|>", 257),
-        );
-        return (
-            Gemma4UnifiedParser::create(tools, tok).expect("gemma4 unified create"),
-            "vLLM Rust (UnifiedParser)".to_string(),
-        );
+    match family {
+__LEGACY_UNIFIED__
+        _ => (),
     }
-    let tokenizer = if family == "kimi_k2" {
+    let tokenizer = if matches!(family, __LEGACY_SPECIAL__) {
         TestTokenizer::new()
-            .with_special_token("<think>", 256)
-            .with_special_token("</think>", 257)
+            .with_special_token(__OPEN_THINK__, 256)
+            .with_special_token(__CLOSE_THINK__, 257)
     } else {
         TestTokenizer::new()
-            .with_regular_token("<think>", 256)
-            .with_regular_token("</think>", 257)
+            .with_regular_token(__OPEN_THINK__, 256)
+            .with_regular_token(__CLOSE_THINK__, 257)
     };
-    let reasoning = Qwen3ReasoningParser::create(Arc::new(tokenizer))
+    let reasoning = vllm_parser::reasoning::__LEGACY_REASONING__::create(Arc::new(tokenizer))
         .expect("standard think reasoning parser");
     let tool = match family {
-        "qwen3" | "nemotron_v3" => Qwen3CoderToolParser::create(tools),
-        "kimi_k2" => KimiK2ToolParser::create(tools),
-        "deepseek_v4" | "deepseek_v41" => DeepSeekV4ToolParser::create(tools),
-        "glm47" => Glm47MoeToolParser::create(tools),
+__LEGACY_TOOLS__
         other => panic!("no vLLM Rust unified mapping for family `{other}`"),
     }.expect("registered tool parser");
     (
@@ -177,17 +140,8 @@ fn make_parser(family: &str, tools: &[Tool]) -> (Box<dyn UnifiedParser>, String)
 }
 
 fn prompt_token_ids(case: &Case) -> Vec<u32> {
-    if case.init.starting_state != "Reasoning" {
-        return Vec::new();
-    }
-    match case.family.as_str() {
-        // These IDs match the TestTokenizer profiles in make_parser(). The
-        // parser only needs the open-reasoning marker to detect the prompt's
-        // initial state; generated text still supplies the closing marker.
-        "gemma4" => vec![256],
-        "qwen3" | "nemotron_v3" | "kimi_k2" | "deepseek_v4" | "deepseek_v41" | "glm47" => vec![256],
-        other => panic!("no prompt marker profile for family `{other}`"),
-    }
+    // Each legacy tokenizer registers its reasoning opener at this ID.
+    if case.init.starting_state == "Reasoning" { vec![256] } else { Vec::new() }
 }
 
 /// Coalesce an ordered event list into JSON [reasoning|text|tool_call], merging
@@ -313,7 +267,7 @@ fn main() {
         );
     }
 
-    let feed = json!({"vllm_rust_version": "0.25.1", "results": results});
+    let feed = json!({"vllm_rust_version": __RELEASE__, "results": results});
     println!("{}", serde_json::to_string(&feed).unwrap());
 }
 '''
@@ -322,14 +276,8 @@ fn main() {
 TOKENIZER_AWARE_SETUP = r'''
 fn tokenizer(family: &str) -> DynTokenizer {
     let tokens: &[&str] = match family {
-        "gemma4" => &["<|channel>", "<channel|>", "<|tool_call>", "<tool_call|>", "<|turn>", "<|tool_response>"],
-        "kimi_k3" => &["<|open|>", "<|close|>", "<|sep|>", "<|end_of_msg|>"],
-        "muse_glimmer" | "muse_spark" => &["<|start|>", "<|message|>", "<|eom|>", "<|eot|>"],
-        "beam" => &["<|start|>", "<|channel|>", "<|message|>", "<|end|>", "<|call|>", "<|return|>", "<|constrain|>"],
-        "minimax_m3" => &["<mm:think>", "</mm:think>", "]<]minimax[>["],
-        "hermes" => &["<tool_call>", "</tool_call>"],
-        "mistral_4" => &[__MISTRAL_4_MARKERS__],
-        _ => &["<think>", "</think>"],
+__MARKERS__
+        _ => __DEFAULT_MARKERS__,
     };
     let mut tok = TestTokenizer::new();
     for (index, marker) in tokens.iter().enumerate() {
@@ -349,50 +297,19 @@ fn decoded_input(tokenizer: &DynTokenizer, input: &str) -> DecodedText {
 }
 
 fn make_parser(family: &str, tools: &[Tool], tok: DynTokenizer) -> (Box<dyn UnifiedParser>, String) {
-    use vllm_parser::reasoning::{
-        DeepSeekV4ReasoningParser, DeepSeekV41ReasoningParser, Glm47ReasoningParser,
-        KimiK2ReasoningParser, MiniMaxM3ReasoningParser, NemotronV3ReasoningParser,
-    };
-    use vllm_parser::tool::{DeepSeekV41ToolParser, HermesToolParser, MinimaxM3ToolParser};
-    use vllm_parser::unified::{BeamUnifiedParser, KimiK3UnifiedParser, MuseUnifiedParser, ResponseTemplate};
-
-    let unified = match family {
-        "beam" => {
-            let json = serde_json::from_str(include_str!("beam_response_template.json")).expect("decode upstream Beam template");
-            let template = ResponseTemplate::from_json(&json).expect("validate upstream Beam template");
-            Some(Box::new(BeamUnifiedParser::new(Arc::new(template), tools, tok.clone())) as Box<dyn UnifiedParser>)
-        }
-        "gemma4" => Some(Gemma4UnifiedParser::create(tools, tok.clone()).expect("Gemma4 constructor")),
-        "kimi_k3" => Some(KimiK3UnifiedParser::create(tools, tok.clone()).expect("Kimi K3 constructor")),
-        "muse_glimmer" | "muse_spark" => Some(MuseUnifiedParser::create(tools, tok.clone()).expect("Muse constructor")),
+    let unified: Option<Box<dyn UnifiedParser>> = match family {
+__UNIFIED__
         _ => None,
     };
     if let Some(parser) = unified {
         return (parser, "vLLM Rust (UnifiedParser)".to_string());
     }
     let reasoning = match family {
-        "deepseek_v4" => Some(DeepSeekV4ReasoningParser::create(tok.clone())),
-        "deepseek_v41" => Some(DeepSeekV41ReasoningParser::create(tok.clone())),
-        "glm47" => Some(Glm47ReasoningParser::create(tok.clone())),
-        "kimi_k2" => Some(KimiK2ReasoningParser::create(tok.clone())),
-        "minimax_m3" => Some(MiniMaxM3ReasoningParser::create(tok.clone())),
-        #[cfg(feature = "vllm_035")]
-        "mistral_4" => Some(vllm_parser::reasoning::MistralReasoningParser::create(tok.clone())),
-        "nemotron_v3" => Some(NemotronV3ReasoningParser::create(tok.clone())),
-        "qwen3" | "qwen3_coder" => Some(Qwen3ReasoningParser::create(tok.clone())),
-        "hermes" => None,
+__REASONING__
         other => panic!("no released reasoning parser mapping for {other}"),
     }.transpose().expect("registered reasoning constructor");
     let tool = match family {
-        "deepseek_v4" => DeepSeekV4ToolParser::create(tools, tok),
-        "deepseek_v41" => DeepSeekV41ToolParser::create(tools, tok),
-        "glm47" => Glm47MoeToolParser::create(tools, tok),
-        "hermes" => HermesToolParser::create(tools, tok),
-        "kimi_k2" => KimiK2ToolParser::create(tools, tok),
-        "minimax_m3" => MinimaxM3ToolParser::create(tools, tok),
-        #[cfg(feature = "vllm_035")]
-        "mistral_4" => vllm_parser::tool::MistralToolParser::create(tools, tok),
-        "qwen3" | "qwen3_coder" | "nemotron_v3" => Qwen3CoderToolParser::create(tools, tok),
+__TOOLS__
         other => panic!("no released tool parser mapping for {other}"),
     }.expect("registered tool constructor");
     (Box::new(CombinedParser::new(reasoning, Some(tool))), "vLLM Rust (CombinedParser)".to_string())
@@ -400,15 +317,7 @@ fn make_parser(family: &str, tools: &[Tool], tok: DynTokenizer) -> (Box<dyn Unif
 
 fn prompt_token_ids(case: &Case, tok: &DynTokenizer) -> Vec<u32> {
     let prompt = match (case.family.as_str(), case.init.starting_state.as_str()) {
-        ("beam", "Reasoning") => "<|start|>assistant<|channel|>analysis<|message|>",
-        ("beam", "Response") => "<|start|>assistant<|channel|>final<|message|>",
-        ("beam", _) => "<|start|>assistant",
-        ("kimi_k3", "Reasoning") => "<|open|>think<|sep|>",
-        ("kimi_k3", "Response") => "<|open|>response<|sep|>",
-        ("gemma4", "Reasoning") => "<|channel>",
-        ("minimax_m3", "Reasoning") => "<mm:think>",
-        ("mistral_4", "Reasoning") => "[THINK]",
-        (_, "Reasoning") => "<think>",
+__PROMPTS__
         _ => "",
     };
     tok.encode(prompt, false).expect("encode authored prompt state")
@@ -446,9 +355,82 @@ def _vllm_rust_version(vllm_rust_source: Path, parser_crate: Path) -> str:
     )
 
 
+def rust_arms(arms) -> str:
+    return "\n".join(f"        {pattern} => {expression}," for pattern, expression in arms)
+
+
+def unified_constructor(row: dict) -> str:
+    constructor = f"vllm_parser::unified::{row['unified']}"
+    if "template" not in row:
+        return f'{constructor}::create(tools, tok.clone()).expect("registered unified constructor")'
+    template = json.dumps(row["template"])
+    return (
+        "{\n"
+        f'            let json = serde_json::from_str(include_str!({template})).expect("decode response template");\n'
+        '            let template = vllm_parser::unified::ResponseTemplate::from_json(&json).expect("validate response template");\n'
+        f"            Box::new({constructor}::new(Arc::new(template), tools, tok.clone()))\n"
+        "        }"
+    )
+
+
+def tokenizer_aware_setup(families: dict) -> str:
+    markers, unified, reasoning, tools, prompts = [], [], [], [], []
+    for name, row in families.items():
+        family = json.dumps(name)
+        if row.get("mode") == "harmony":
+            continue
+        if row["markers"] != VLLM_RUST_DEFAULTS["markers"]:
+            markers.append((family, f"&{json.dumps(row['markers'], ensure_ascii=False)}"))
+        if "unified" in row:
+            unified.append((family, f"Some({unified_constructor(row)})"))
+        else:
+            parser = row["reasoning"]
+            constructor = f"Some(vllm_parser::reasoning::{parser}::create(tok.clone()))" if parser else "None"
+            reasoning.append((family, constructor))
+            tools.append((family, f"vllm_parser::tool::{row['tool']}::create(tools, tok)"))
+        for state, prefix in row.get("prompt", {}).items():
+            state_pattern = "_" if state == "default" else json.dumps(state)
+            prompts.append((f"({family}, {state_pattern})", json.dumps(prefix, ensure_ascii=False)))
+    for state, prefix in VLLM_RUST_DEFAULTS["prompt"].items():
+        prompts.append((f"(_, {json.dumps(state)})", json.dumps(prefix, ensure_ascii=False)))
+    return (TOKENIZER_AWARE_SETUP.replace("__MARKERS__", rust_arms(markers))
+            .replace("__DEFAULT_MARKERS__", f"&{json.dumps(VLLM_RUST_DEFAULTS['markers'])}")
+            .replace("__UNIFIED__", rust_arms(unified)).replace("__REASONING__", rust_arms(reasoning))
+            .replace("__TOOLS__", rust_arms(tools)).replace("__PROMPTS__", rust_arms(prompts)))
+
+
+def legacy_setup(source: str, families: dict) -> str:
+    unified, special, tools = [], [], []
+    for name, row in families.items():
+        family = json.dumps(name)
+        if "legacy_markers" in row:
+            tokens = json.dumps(row["markers"][:row["legacy_markers"]], ensure_ascii=False)
+            unified.append((family, (
+                "{\n"
+                "            let mut tok = TestTokenizer::new();\n"
+                f"            for (index, marker) in {tokens}.into_iter().enumerate() {{\n"
+                "                tok = tok.with_special_token(marker, 256 + index as u32);\n"
+                "            }\n"
+                "            let tok: DynTokenizer = Arc::new(tok);\n"
+                f'            return ({unified_constructor(row)}, "vLLM Rust (UnifiedParser)".to_string());\n'
+                "        }"
+            )))
+        if row.get("legacy_special_tokens"):
+            special.append(family)
+        if row.get("legacy_tool"):
+            tools.append((family, f"vllm_parser::tool::{row['legacy_tool']}::create(tools)"))
+    opener, closer = map(json.dumps, VLLM_RUST_DEFAULTS["markers"])
+    return (source.replace("__LEGACY_UNIFIED__", rust_arms(unified))
+            .replace("__LEGACY_SPECIAL__", " | ".join(special))
+            .replace("__LEGACY_TOOLS__", rust_arms(tools))
+            .replace("__LEGACY_REASONING__", VLLM_RUST_DEFAULTS["legacy_reasoning"])
+            .replace("__OPEN_THINK__", opener).replace("__CLOSE_THINK__", closer))
+
+
 def rust_main(version: str, unified_api: str) -> str:
-    source = RUST_MAIN.replace('"vllm_rust_version": "0.25.1"',
-                               f'"vllm_rust_version": {json.dumps(version)}')
+    profile = vllm_capture_profile(version)
+    families = vllm_rust_families(profile)
+    source = RUST_MAIN.replace("__RELEASE__", json.dumps(version))
     # Newer releases carry token attribution with decoded reasoning text. The
     # authored corpus supplies text, so use the released unattributed constructor.
     if re.search(r"fn\s+parse_into\s*\([^)]*\bdelta:\s*DecodedText\b", unified_api):
@@ -456,12 +438,10 @@ def rust_main(version: str, unified_api: str) -> str:
         source = source.replace('"kind":"reasoning","text":t', '"kind":"reasoning","text":t.text')
         source = source.replace("p.parse_into(&case.input, &mut out)", "p.parse_into(DecodedText::unattributed(case.input.clone()), &mut out)")
         source = source.replace("ps.parse_into(ch, &mut co)", "ps.parse_into(DecodedText::unattributed(ch.clone()), &mut co)")
-    if vllm_capture_profile(version).tokenizer_aware:
+    if profile["tokenizer_aware"]:
         start = source.index("fn make_parser(")
         end = source.index("/// Coalesce", start)
-        mistral_markers = ", ".join(json.dumps(marker) for marker in vllm_tokenizer_markers("mistral_4"))
-        setup = TOKENIZER_AWARE_SETUP.replace("__MISTRAL_4_MARKERS__", mistral_markers)
-        source = source[:start] + setup + source[end:]
+        source = source[:start] + tokenizer_aware_setup(families) + source[end:]
         source = source.replace(
             "let (mut p, parser) = make_parser(&case.family, &case.tools);",
             "let tokenizer = tokenizer(&case.family);\n"
@@ -475,7 +455,8 @@ def rust_main(version: str, unified_api: str) -> str:
         )
         source = source.replace("DecodedText::unattributed(case.input.clone())", "decoded_input(&tokenizer, &case.input)")
         source = source.replace("DecodedText::unattributed(ch.clone())", "attributed.drain_prefix(ch.len())")
-    return source
+        return source
+    return legacy_setup(source, families)
 
 
 def workspace_patch_tables(workspace: Path) -> str:
@@ -512,7 +493,8 @@ def build_and_run(vllm_rust_source: Path, job_json: str, *, harmony=False) -> st
             sys.exit(f"vLLM rust crate not found: {p}")
     version = _vllm_rust_version(vllm_rust_source, parser_crate)
     profile = vllm_capture_profile(version)
-    default_features = '["vllm_035"]' if profile.rust_035_api else "[]"
+    default_features = json.dumps(profile["cargo_features"])
+    feature_declarations = "\n".join(f"{json.dumps(feature)} = []" for feature in VLLM_RUST_FEATURES)
     unified_api = (parser_crate / "src/unified/mod.rs").read_text()
     workspace_patches = workspace_patch_tables(vllm_rust_source)
 
@@ -539,7 +521,7 @@ edition = "2024"
 
 [features]
 default = {default_features}
-vllm_035 = []
+{feature_declarations}
 
 [dependencies]
 vllm-parser = {{ path = "{parser_crate}" }}
@@ -553,8 +535,9 @@ serde_json = "1"
 ''')
         harness = HARMONY_HARNESS.read_text() if harmony else rust_main(version, unified_api)
         (crate / "src/main.rs").write_text(harness)
-        if profile.tokenizer_aware and not harmony:
-            (crate / "src/beam_response_template.json").write_bytes(BEAM_TEMPLATE.read_bytes())
+        if profile["tokenizer_aware"] and not harmony:
+            for template in {row["template"] for row in vllm_rust_families(profile).values() if "template" in row}:
+                (crate / "src" / template).write_bytes(Path(__file__).with_name(template).read_bytes())
         subprocess.run(["cargo", "fmt"], cwd=crate, check=True, capture_output=True, text=True)
         build = subprocess.run(
             ["cargo", "build", "--quiet"],
@@ -579,23 +562,18 @@ def capture_job(vllm_rust_source, job):
     version = _vllm_rust_version(vllm_rust_source, vllm_rust_source / "src/parser")
 
     profile = vllm_capture_profile(version)
-    family_parsers = TOKENIZER_AWARE_PARSERS if profile.tokenizer_aware else FAMILY_PARSERS
-    if profile.rust_035_api:
-        family_parsers = {
-            **family_parsers,
-            "mistral_4": ("combined", "MistralReasoningParser", "MistralToolParser"),
-        }
+    family_parsers = vllm_rust_families(profile)
 
     def unsupported_reason(case):
-        if profile.tokenizer_aware:
+        if profile["tokenizer_aware"]:
             init = case.get("init") or {}
-            family = case["family"]
+            parser = family_parsers[case["family"]]
             state = init.get("starting_state", "None")
             if case.get("finish_reason", "stop") not in {"stop", "length"}:
                 return "peer_termination_unsupported", "Parser-only replay supports serving stop or length termination."
-            if state == "Reasoning" and family in {"gpt_oss", "hermes", "muse_glimmer", "muse_spark"}:
+            if state == "Reasoning" and not parser.get("reasoning_prefill", True):
                 return "vllm_rust_starting_state_unsupported", "The released parser cannot apply reasoning prefill for this family."
-            if state == "Response" and family in {"beam", "kimi_k3"}:
+            if state == "Response" and "Response" in parser.get("prompt", {}):
                 # These released parsers select the response state from prompt IDs.
                 case = {**case, "init": {**init, "starting_state": "None"}}
         return _unsupported_request(case)
@@ -620,7 +598,7 @@ def capture_job(vllm_rust_source, job):
         }
 
     def capture(cases):
-        harmony = profile.tokenizer_aware and cases[0]["family"] == "gpt_oss"
+        harmony = family_parsers[cases[0]["family"]].get("mode") == "harmony"
         feed.update(json.loads(build_and_run(vllm_rust_source, json.dumps({"cases": cases}), harmony=harmony)))
         return feed["results"]
 

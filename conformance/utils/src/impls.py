@@ -141,23 +141,38 @@ VLLM_TOKENIZER_MARKERS = {family: row["vllm_tokenizer_markers"]
                           for family, row in _REGISTRY["unified"].items()
                           if "vllm_tokenizer_markers" in row}
 
-@dataclass(frozen=True)
-class VllmCaptureProfile:
-    tokenizer_aware: bool = False
-    rust_035_api: bool = False
+VLLM_RELEASES = _REGISTRY["vllm_releases"]
+VLLM_RUST_DEFAULTS = _REGISTRY["vllm_rust_defaults"]
+VLLM_RUST_FEATURES = sorted({feature for profile in VLLM_RELEASES.values() for feature in profile["cargo_features"]})
 
 
-def vllm_capture_profile(version: str) -> VllmCaptureProfile:
-    if version.startswith("0.35."):
-        return VllmCaptureProfile(tokenizer_aware=True, rust_035_api=True)
-    return VllmCaptureProfile(tokenizer_aware=version.startswith("0.34."))
+def vllm_capture_profile(version: str) -> dict:
+    release_line = ".".join(version.split(".", 2)[:2])
+    try:
+        return VLLM_RELEASES[release_line]
+    except KeyError as exc:
+        raise ValueError(f"Unsupported vLLM release {version!r}: add its release line to parser_families.yaml") from exc
 
 
 def vllm_unified_pipelines(version: str):
-    if vllm_capture_profile(version).tokenizer_aware:
-        return {**VLLM_UNIFIED_PIPELINES, **_unified_pipelines("vllm_python_034"),
-                "deepseek_v41": ("deepseek_v41", "deepseek_v41")}
-    return VLLM_UNIFIED_PIPELINES
+    return {family: pipeline for implementation in vllm_capture_profile(version)["python_pipelines"]
+            for family, pipeline in _unified_pipelines(implementation).items()}
+
+
+def vllm_rust_families(profile: dict) -> dict:
+    families = {}
+    for family, row in _REGISTRY["unified"].items():
+        config = row.get("vllm_rust")
+        if config is None:
+            continue
+        if profile["tokenizer_aware"]:
+            supported = not config.get("release_addition") or family in profile["rust_additions"]
+        else:
+            supported = bool(config.get("legacy_tool") or config.get("legacy_markers"))
+        if supported:
+            markers = row[config["marker_set"]] if "marker_set" in config else config.get("markers")
+            families[family] = {**config, "markers": markers or VLLM_RUST_DEFAULTS["markers"]}
+    return families
 
 
 def vllm_tokenizer_markers(family: str):

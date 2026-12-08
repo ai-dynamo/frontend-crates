@@ -3,18 +3,60 @@
 
 import json
 import os
+import re
 import subprocess
 import sys
 import tomllib
 from pathlib import Path
 
 import pytest
+import yaml
 
 SRC = Path(__file__).resolve().parents[1] / "src"
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
 import capture_vllm_rust_unified as capture
+from impls import parser_families_path, vllm_capture_profile, vllm_rust_families, vllm_unified_pipelines
+
+
+@pytest.mark.parametrize(("version", "features"), [("0.34.1", []), ("0.35.1", ["vllm_035"])])
+def test_vllm_release_profile(version, features):
+    profile = vllm_capture_profile(version)
+    assert profile["tokenizer_aware"]
+    assert profile["cargo_features"] == features
+    assert ("mistral_4" in vllm_rust_families(profile)) == bool(features)
+    assert vllm_unified_pipelines(version)["deepseek_v41"] == ("deepseek_v41", "deepseek_v41")
+
+
+def test_unknown_vllm_release_requires_registry_entry():
+    with pytest.raises(ValueError, match=r"Unsupported vLLM release '0\.99\.0'.*parser_families\.yaml"):
+        vllm_capture_profile("0.99.0")
+
+
+@pytest.mark.parametrize("version", ["0.34.0", "0.35.0"])
+def test_generated_rust_arms_follow_registry(version):
+    registry = yaml.safe_load(parser_families_path().read_text())
+    profile = registry["vllm_releases"][version.rsplit(".", 1)[0]]
+    source = capture.rust_main(version, "fn parse_into(&mut self, delta: DecodedText)")
+    for family, row in registry["unified"].items():
+        rust = row.get("vllm_rust")
+        if not rust:
+            continue
+        if rust.get("mode") == "harmony" or (rust.get("release_addition") and family not in profile["rust_additions"]):
+            assert f'"{family}" =>' not in source
+            continue
+        if "marker_set" in rust or "markers" in rust:
+            markers = row[rust["marker_set"]] if "marker_set" in rust else rust["markers"]
+            assert f'"{family}" => &{json.dumps(markers, ensure_ascii=False)}' in source
+        for state, prefix in rust.get("prompt", {}).items():
+            pattern = "_" if state == "default" else json.dumps(state)
+            assert f'("{family}", {pattern}) => {json.dumps(prefix)}' in source
+        arms = re.findall(rf'^        "{family}" =>.*(?:\n {{12,}}.*)*', source, re.MULTILINE)
+        for kind in ("unified", "reasoning", "tool"):
+            constructor = rust.get(kind)
+            if constructor:
+                assert any(f"::{constructor}::" in arm for arm in arms)
 
 
 @pytest.mark.parametrize("target_mode", ["local", "absolute", "relative"])

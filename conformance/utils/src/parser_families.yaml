@@ -200,6 +200,36 @@ markers:
     leak: ["<|start|>", "<|channel|>", "<|constrain|>", "<|message|>", "<|end|>", "<|return|>", "<|call|>"]
 
 # ---------------------------------------------------------------------------
+# Release lines share capture interfaces until the peer changes its API.
+vllm_releases:
+  "0.22": &vllm_legacy
+    python_pipelines: [vllm_python]
+    tokenizer_aware: false
+    cargo_features: []
+    rust_additions: []
+  "0.23": *vllm_legacy
+  "0.24": *vllm_legacy
+  "0.25": *vllm_legacy
+  "0.26": *vllm_legacy
+  "0.27": *vllm_legacy
+  "0.30": *vllm_legacy
+  "0.31": *vllm_legacy
+  "0.32": *vllm_legacy
+  "0.34": &vllm_tokenizer_aware
+    python_pipelines: [vllm_python, vllm_python_034]
+    tokenizer_aware: true
+    cargo_features: []
+    rust_additions: []
+  "0.35":
+    <<: *vllm_tokenizer_aware
+    cargo_features: [vllm_035]
+    rust_additions: [mistral_4]
+
+vllm_rust_defaults:
+  markers: [&vllm_rust_think "<think>", "</think>"]
+  legacy_reasoning: Qwen3ReasoningParser
+  prompt: {Reasoning: *vllm_rust_think}
+
 # UNIFIED conformance path (the "Unified (reasoning + tools)" tab).
 #
 # One row per CORPUS family — the name the corpus and golden spec use, which is
@@ -249,9 +279,18 @@ unified:
     tool_parser: beam
     golden_spec: beam.yaml
     leak_markers: ["<|start|>", "<|channel|>", "<|message|>", "<|call|>", "<rfl:parameter", "</rfl:parameter"]
+    vllm_rust:
+      unified: BeamUnifiedParser
+      template: beam_response_template.json
+      marker_set: vllm_034_tokenizer_markers
+      prompt:
+        Reasoning: "<|start|>assistant<|channel|>analysis<|message|>"
+        Response: "<|start|>assistant<|channel|>final<|message|>"
+        default: "<|start|>assistant"
   deepseek_v41:
     capture_pipelines:
       vllm_python: ["deepseek_v4", "deepseek_v4"]
+      vllm_python_034: ["deepseek_v41", "deepseek_v41"]
       sglang_python: ["deepseek-v41", "deepseekv41"]
       dynamo_v1: ["deepseek_v4", "deepseek_v4"]
     vllm_tokenizer_markers: &deepseek_peer_tokens ["<think>", "</think>", "<｜DSML｜tool_calls>", "</｜DSML｜tool_calls>", "<｜DSML｜invoke>", "</｜DSML｜invoke>", "</｜DSML｜parameter>"]
@@ -262,6 +301,7 @@ unified:
     tool_parser: deepseek_v41
     golden_spec: deepseek_v41.yaml
     leak_markers: ["<｜DSML｜", "</｜DSML｜"]
+    vllm_rust: {reasoning: DeepSeekV41ReasoningParser, tool: DeepSeekV41ToolParser, legacy_tool: DeepSeekV4ToolParser}
   deepseek_v4:
     capture_pipelines:
       vllm_python: ["deepseek_v4", "deepseek_v4"]
@@ -276,12 +316,13 @@ unified:
     tool_parser: deepseek_v4
     golden_spec: deepseek_v4.yaml
     leak_markers: ["<｜DSML｜", "</｜DSML｜"]
+    vllm_rust: {reasoning: DeepSeekV4ReasoningParser, tool: &vllm_deepseek_tool DeepSeekV4ToolParser, legacy_tool: *vllm_deepseek_tool}
   gemma4:
     capture_pipelines:
       vllm_python: ["gemma4", "gemma4"]
       sglang_python: ["gemma4", "gemma4"]
       dynamo_v1: ["gemma4", "gemma4"]
-    vllm_tokenizer_markers: ["<|channel>", "<channel|>", "<|tool_call>", "<tool_call|>", "<|turn>", "<|tool_response>"]
+    vllm_tokenizer_markers: [&vllm_gemma_reasoning "<|channel>", "<channel|>", "<|tool_call>", "<tool_call|>", "<|turn>", "<|tool_response>"]
     registry: gemma4
     native: true
     # Retained native capture qualified before the next family release.
@@ -290,6 +331,11 @@ unified:
     tool_parser: gemma4
     golden_spec: gemma4.yaml
     leak_markers: ["thought\n"]
+    vllm_rust:
+      unified: Gemma4UnifiedParser
+      marker_set: vllm_tokenizer_markers
+      legacy_markers: 2
+      prompt: {Reasoning: *vllm_gemma_reasoning}
   glm47:
     capture_pipelines:
       vllm_python: ["glm47", "glm47"]
@@ -304,6 +350,7 @@ unified:
     tool_parser: glm47
     golden_spec: glm47.yaml
     leak_markers: ["<tool_call>", "</tool_call>", "<arg_key>", "</arg_key>", "<arg_value>", "</arg_value>"]
+    vllm_rust: {reasoning: Glm47ReasoningParser, tool: &vllm_glm_tool Glm47MoeToolParser, legacy_tool: *vllm_glm_tool}
   kimi_k2:
     capture_pipelines:
       vllm_python: ["kimi_k2", "kimi_k2"]
@@ -318,12 +365,13 @@ unified:
     tool_parser: kimi_k2
     golden_spec: kimi.yaml
     leak_markers: []
+    vllm_rust: {reasoning: KimiK2ReasoningParser, tool: &vllm_kimi_tool KimiK2ToolParser, legacy_tool: *vllm_kimi_tool, legacy_special_tokens: true}
   kimi_k3:
     capture_pipelines:
       vllm_python: ["kimi_k3", "kimi_k3"]
       sglang_python: ["kimi_k3", "kimi_k3"]
       dynamo_v1: ["kimi_k3", "kimi_k3"]
-    vllm_tokenizer_markers: ["<|open|>think<|sep|>", "<|close|>think<|sep|>", "<|open|>response<|sep|>", "<|close|>response<|sep|>", "<|close|>message<|sep|>"]
+    vllm_tokenizer_markers: [&vllm_kimi_reasoning "<|open|>think<|sep|>", "<|close|>think<|sep|>", &vllm_kimi_response "<|open|>response<|sep|>", "<|close|>response<|sep|>", "<|close|>message<|sep|>"]
     registry: kimi_k3
     native: true
     # Retained native capture qualified before the next family release.
@@ -331,13 +379,17 @@ unified:
     reasoning_parser: kimi_k3
     tool_parser: kimi_k3
     golden_spec: kimi_k3.yaml
-    leak_markers: ["<|open|>", "<|close|>", "<|sep|>", "<|end_of_msg|>"]
+    leak_markers: &vllm_kimi_delimiters ["<|open|>", "<|close|>", "<|sep|>", "<|end_of_msg|>"]
+    vllm_rust:
+      unified: KimiK3UnifiedParser
+      markers: *vllm_kimi_delimiters
+      prompt: {Reasoning: *vllm_kimi_reasoning, Response: *vllm_kimi_response}
   minimax_m3:
     capture_pipelines:
       vllm_python: ["minimax_m3", "minimax_m3"]
       sglang_python: ["minimax-m3", "minimax-m3"]
       dynamo_v1: ["minimax_m3", "minimax_m3"]
-    vllm_tokenizer_markers: ["<mm:think>", "</mm:think>", "]<]minimax[>["]
+    vllm_tokenizer_markers: [&vllm_minimax_reasoning "<mm:think>", "</mm:think>", "]<]minimax[>["]
     registry: minimax_m3
     native: true
     reasoning_grammar: minimax_m3
@@ -345,10 +397,15 @@ unified:
     tool_parser: minimax_m3
     golden_spec: minimax_m3.yaml
     leak_markers: ["]<]minimax[>["]
+    vllm_rust:
+      reasoning: MiniMaxM3ReasoningParser
+      tool: MinimaxM3ToolParser
+      marker_set: vllm_tokenizer_markers
+      prompt: {Reasoning: *vllm_minimax_reasoning}
   # Mistral 4's native UnifiedParser. The `mistral` row below is the v1 parser
   # measured against Unified requests.
   mistral_4:
-    vllm_034_tokenizer_markers: ["[TOOL_CALLS]", "[ARGS]", "[CALL_ID]", "[THINK]", "[/THINK]"]
+    vllm_034_tokenizer_markers: ["[TOOL_CALLS]", "[ARGS]", "[CALL_ID]", &vllm_mistral_reasoning "[THINK]", "[/THINK]"]
     capture_pipelines:
       vllm_python_034: ["mistral", "mistral"]
       sglang_python: ["mistral", "mistral"]
@@ -361,8 +418,14 @@ unified:
     tool_parser: mistral
     golden_spec: mistral_4.yaml
     leak_markers: ["[TOOL_CALLS]", "[ARGS]", "[CALL_ID]", "[THINK]", "[/THINK]"]
+    vllm_rust:
+      reasoning: MistralReasoningParser
+      tool: MistralToolParser
+      marker_set: vllm_034_tokenizer_markers
+      prompt: {Reasoning: *vllm_mistral_reasoning}
+      release_addition: true
   muse_glimmer:
-    vllm_034_tokenizer_markers: ["<|start|>", "<|message|>", "<|eom|>", "<|eot|>"]
+    vllm_034_tokenizer_markers: &vllm_muse_tokens ["<|start|>", "<|message|>", "<|eom|>", "<|eot|>"]
     capture_pipelines:
       vllm_python_034: ["muse_glimmer", "muse_glimmer"]
       sglang_python: ["muse", "muse"]
@@ -391,6 +454,7 @@ unified:
     tool_parser: muse_glimmer
     golden_spec: muse_glimmer.yaml
     leak_markers: ["<atem:function_calls>", "</atem:function_calls>", "<atem:invoke", "</atem:invoke>", "<atem:parameter", "</atem:parameter>"]
+    vllm_rust: &vllm_muse_rust {unified: MuseUnifiedParser, marker_set: vllm_034_tokenizer_markers, reasoning_prefill: false}
   gpt_oss:
     vllm_034_tokenizer_markers: []
     scenario_exclusions:
@@ -518,8 +582,9 @@ unified:
     tool_parser: harmony
     golden_spec: gpt_oss.yaml
     leak_markers: []
+    vllm_rust: {mode: harmony, reasoning_prefill: false}
   muse_spark:
-    vllm_034_tokenizer_markers: ["<|start|>", "<|message|>", "<|eom|>", "<|eot|>"]
+    vllm_034_tokenizer_markers: *vllm_muse_tokens
     capture_pipelines:
       vllm_python_034: ["musespark", "musespark"]
       sglang_python: ["muse", "muse"]
@@ -531,6 +596,7 @@ unified:
     tool_parser: muse_spark
     golden_spec: muse_spark.yaml
     leak_markers: ["<atem:function_calls>", "</atem:function_calls>", "<atem:invoke", "</atem:invoke>", "<atem:parameter", "</atem:parameter>"]
+    vllm_rust: *vllm_muse_rust
   qwen3:
     capture_pipelines: &qwen_unified_pipelines
       vllm_python: ["qwen3", "qwen3_coder"]
@@ -545,6 +611,7 @@ unified:
     tool_parser: qwen3_coder
     golden_spec: qwen3.yaml
     leak_markers: &qwen_unified_leaks ["<tool_call>", "</tool_call>", "<function=", "</function>", "<parameter=", "</parameter>"]
+    vllm_rust: &vllm_qwen_rust {reasoning: Qwen3ReasoningParser, tool: &vllm_qwen_tool Qwen3CoderToolParser, legacy_tool: *vllm_qwen_tool}
   nemotron_v3:
     grammar: qwen3
     default_reasoning: true
@@ -561,6 +628,7 @@ unified:
     tool_parser: qwen3_coder
     golden_spec: nemotron_v3.yaml
     leak_markers: *qwen_unified_leaks
+    vllm_rust: {reasoning: NemotronV3ReasoningParser, tool: *vllm_qwen_tool, legacy_tool: *vllm_qwen_tool}
 
   deepseek_v3:
     registry: deepseek_v3
@@ -623,6 +691,7 @@ unified:
       - basic
       - hermes
     reasoning_grammar: think
+    vllm_rust: {reasoning: null, tool: HermesToolParser, marker_set: vllm_034_tokenizer_markers, reasoning_prefill: false}
   inkling:
     registry: inkling
     native: false
@@ -791,6 +860,7 @@ unified:
     leak_markers: []
     vllm_tokenizer_markers: *qwen_unified_tokens
     capture_pipelines: *qwen_unified_pipelines
+    vllm_rust: {<<: *vllm_qwen_rust, legacy_tool: null}
 
 # Report identities for recorded peer pipelines. `impl` groups the comparison slots.
 unified_peer_sources:
