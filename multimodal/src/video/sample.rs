@@ -78,7 +78,7 @@ pub fn glm_frame_indices(
 }
 
 /// `np.linspace(start, end, num, dtype=int)`: float64 steps, truncated.
-fn linspace(start: u64, end: u64, num: u64) -> Vec<u64> {
+pub(crate) fn linspace(start: u64, end: u64, num: u64) -> Vec<u64> {
     if num == 1 {
         return vec![start];
     }

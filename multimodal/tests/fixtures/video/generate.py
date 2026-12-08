@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
-"""Regenerate the video golden cases: `smart_resize.json` and
-`glm_frame_indices.txt`.
+"""Regenerate the video golden cases: `smart_resize.json`,
+`glm_frame_indices.txt` and `sglang_qwen_video.txt`.
 
 The expected sizes come from HF's own `smart_resize` in
 `Qwen3VLVideoProcessor`, executed verbatim: the function is cut out of the
@@ -18,12 +18,25 @@ With no argument the pinned file is downloaded.
 and the source frames SGLang's `glm_sample_frame_indices` (25c1c439) keeps,
 with `duration = frames / fps` as SGLang's caller passes it. SGLang must be
 importable.
+
+`sglang_qwen_video.txt` holds what SGLang's Qwen-VL `preprocess_video_sync`
+keeps from a clip and the size it resizes the kept frames to. Its constants
+and functions are cut out of the pinned SGLang file with `ast` and executed
+verbatim; a stub clip gives the frame count, rate and size, and a stub
+torchvision resize records the target size. Each `@` line gives the values
+that the lines below it use. A `pick frames fps:` line gives the kept frames,
+and a `size n height width:` line the size of `n` kept frames (a clip of `n`
+frames at 2 fps, which keeps all of them); `error` marks a clip that SGLang
+refuses. The file is downloaded unless a second argument gives a path to it.
 """
 
 import ast
 import json
+import logging
 import math
 import sys
+import time
+import types
 import urllib.request
 from pathlib import Path
 
@@ -32,6 +45,22 @@ SOURCE_URL = (
     "https://raw.githubusercontent.com/huggingface/transformers/"
     f"{SOURCE_SHA}/src/transformers/models/qwen3_vl/video_processing_qwen3_vl.py"
 )
+
+
+SGLANG_SHA = "168f85b3a1d85935da845cef2dd7fdd777329db1"  # SGLang v1.0.0
+SGLANG_URL = (
+    "https://raw.githubusercontent.com/sgl-project/sglang/"
+    f"{SGLANG_SHA}/python/sglang/srt/multimodal/qwen_vl_media_processing.py"
+)
+SGLANG_CONSTANTS = {
+    "IMAGE_FACTOR", "MIN_PIXELS", "MAX_PIXELS", "MAX_RATIO", "VIDEO_TOTAL_PIXELS",
+    "VIDEO_MIN_PIXELS", "VIDEO_MAX_PIXELS", "FRAME_FACTOR", "FPS", "FPS_MIN_FRAMES",
+    "FPS_MAX_FRAMES",
+}
+SGLANG_FUNCTIONS = {
+    "round_by_factor", "ceil_by_factor", "floor_by_factor", "smart_resize",
+    "smart_nframes", "preprocess_video_sync",
+}
 
 
 def load_smart_resize(text: str):
@@ -81,6 +110,111 @@ def write_glm_frame_indices() -> None:
     out = Path(__file__).with_name("glm_frame_indices.txt")
     out.write_text("\n".join(lines) + "\n")
     print(f"wrote {out} ({len(cases)} cases)")
+
+
+class StubFrames:
+    """A frame tensor's shape, which is all `preprocess_video_sync` reads."""
+
+    def __init__(self, shape):
+        self.shape = tuple(shape)
+
+    def permute(self, *dims):
+        return StubFrames(self.shape[d] for d in dims)
+
+
+class StubClip:
+    """Stands in for SGLang's `VideoDecoderWrapper`."""
+
+    def __init__(self, frames, fps, height, width):
+        self.frames, self.avg_fps, self.size = frames, fps, (height, width)
+
+    def __len__(self):
+        return self.frames
+
+    def get_frames_as_tensor(self, indices):
+        return StubFrames((len(indices), *self.size, 3))
+
+
+def stub_resize(video, size, **_):
+    if min(size) <= 0:
+        raise ValueError(f"torchvision refuses size {size}")
+    return StubFrames((*video.shape[:2], *size))
+
+
+def load_sglang_qwen_video(text: str, video_max_pixels=None):
+    """SGLang's constants and `preprocess_video_sync`, with `VIDEO_MAX_PIXELS`
+    set in the environment that the module reads at import."""
+    import numpy as np
+
+    tree = ast.parse(text)
+    body = [
+        n for n in tree.body
+        if (isinstance(n, ast.Assign) and n.targets[0].id in SGLANG_CONSTANTS)
+        or (isinstance(n, ast.FunctionDef) and n.name in SGLANG_FUNCTIONS)
+    ]
+    stub = types.SimpleNamespace
+    ns = {
+        "math": math, "np": np, "time": time,
+        "os": stub(environ={} if video_max_pixels is None
+                   else {"VIDEO_MAX_PIXELS": str(video_max_pixels)}),
+        "logger": logging.getLogger("sglang_qwen_video"),
+        "envs": stub(SGLANG_IMAGE_MAX_PIXELS=stub(get=lambda: 16384 * 28 * 28)),
+        "torch": stub(Tensor=StubFrames),
+        "torchvision": stub(transforms=stub(functional=stub(resize=stub_resize))),
+        "InterpolationMode": stub(BILINEAR="bilinear"),
+        "is_cpu": lambda: True,
+        "VideoDecoderWrapper": StubClip,
+    }
+    exec(compile(ast.Module(body, []), "qwen_vl_media_processing", "exec"), ns)  # noqa: S102
+    return ns
+
+
+def write_sglang_qwen_video(text: str) -> None:
+    fpss = [1.0, 2.0, 10.0, 23.976, 24000 / 1001, 24.0, 25.0, 29.97, 30000 / 1001,
+            30.0, 59.94, 60.0]
+    # Clip lengths: below the frame factor, around the 4-frame minimum, the
+    # 2.5 s clip at 23.976 fps that HF samples differently, and long enough to
+    # reach 768 frames.
+    frames = [0, 1, 2, 3, 4, 5, 7, 8, 9, 15, 16, 31, 32, 46, 59, 60, 61, 89, 90, 120,
+              299, 301, 600, 1200]
+    # A clip of 4 frames or fewer keeps the same frames at every fps.
+    picks = [(n, fps) for fps in fpss for n in frames if n > 4 or fps == fpss[0]]
+    # Sizes: inside the frame bounds, a tie at 14.5 factors, the total budget,
+    # below the minimum, 200:1 frames and past it.
+    sizes = [(240, 320), (320, 240), (480, 640), (406, 700), (720, 1280), (1080, 1920),
+             (2160, 3840), (4320, 7680), (28, 28), (10, 10), (1, 1), (100, 4000),
+             (20000, 100)]
+    sized = [(n, h, w) for n in [2, 4, 20, 64, 150, 300, 400, 768] for h, w in sizes]
+    # Refused before the frame count matters.
+    sized += [(4, 5, 1001), (4, 0, 320)]
+
+    lines = []
+    for video_max_pixels, cases in [(None, picks + sized), (4_000_000, sized)]:
+        ns = load_sglang_qwen_video(text, video_max_pixels)
+        values = [ns[k] for k in ("FPS", "FPS_MIN_FRAMES", "FPS_MAX_FRAMES", "FRAME_FACTOR",
+                                  "IMAGE_FACTOR", "VIDEO_MIN_PIXELS", "VIDEO_MAX_PIXELS",
+                                  "VIDEO_TOTAL_PIXELS")]
+        lines.append("@ " + " ".join(map(repr, values)))
+        for case in cases:
+            line, clip = (
+                (f"pick {case[0]} {case[1]!r}:", StubClip(*case, 240, 320))
+                if len(case) == 2
+                else (f"size {case[0]} {case[1]} {case[2]}:", StubClip(case[0], 2.0, *case[1:]))
+            )
+            try:
+                video, meta = ns["preprocess_video_sync"](clip)
+            except (ValueError, ZeroDivisionError):
+                lines.append(f"{line} error")
+                continue
+            picked = meta["frames_indices"].tolist()
+            if len(case) == 2:
+                lines.append(f"{line} {' '.join(map(str, picked))}")
+            else:
+                assert picked == list(range(case[0])), case
+                lines.append(f"{line} {video.shape[2]} {video.shape[3]}")
+    out = Path(__file__).with_name("sglang_qwen_video.txt")
+    out.write_text("\n".join(lines) + "\n")
+    print(f"wrote {out} ({len(lines)} lines)")
 
 
 def main() -> None:
@@ -155,6 +289,11 @@ def main() -> None:
         indent=1) + "\n")
     print(f"wrote {out}")
     write_glm_frame_indices()
+    if len(sys.argv) > 2:
+        sglang = Path(sys.argv[2]).read_text()
+    else:
+        sglang = urllib.request.urlopen(SGLANG_URL).read().decode()  # noqa: S310
+    write_sglang_qwen_video(sglang)
 
 
 if __name__ == "__main__":
