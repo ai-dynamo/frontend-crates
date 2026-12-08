@@ -4,6 +4,24 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+## [0.2.39](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-multimodal-v0.2.38...dynamo-multimodal-v0.2.39) - 2026-12-08
+
+### Features
+
+- *(multimodal)* Add LLaVA-NeXT image preprocessing (DIS-3638) ([#707](https://github.com/ai-dynamo/frontend-crates/pull/707))
+
+## [0.2.38](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-multimodal-v0.2.37...dynamo-multimodal-v0.2.38) - 2026-12-08
+
+### Features
+
+- *(multimodal)* Add Nemotron 3 Nano Omni image token accounting (DIS-3636) ([#712](https://github.com/ai-dynamo/frontend-crates/pull/712))
+
+## [0.2.37](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-multimodal-v0.2.36...dynamo-multimodal-v0.2.37) - 2026-12-07
+
+### Features
+
+- *(multimodal)* Serve Muse Spark video, audio and expanded spans (DIS-3639) ([#729](https://github.com/ai-dynamo/frontend-crates/pull/729))
+
 ## [0.2.36](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-multimodal-v0.2.35...dynamo-multimodal-v0.2.36) - 2026-12-07
 
 ### Features

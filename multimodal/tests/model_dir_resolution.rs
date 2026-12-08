@@ -485,6 +485,42 @@ fn phi3_v() -> Checkpoint {
     }
 }
 
+fn llava_next() -> Checkpoint {
+    // Trimmed from llava-hf/llava-v1.6-mistral-7b-hf.
+    let pinpoints = json!([[336, 672], [672, 336], [672, 672], [1008, 336], [336, 1008]]);
+    Checkpoint {
+        name: "llava_next",
+        files: vec![
+            (
+                "config.json",
+                json!({
+                    "image_grid_pinpoints": pinpoints, "image_token_index": 32000,
+                    "model_type": "llava_next",
+                    "vision_config": {
+                        "image_size": 336, "model_type": "clip_vision_model", "patch_size": 14
+                    },
+                    "vision_feature_layer": -2, "vision_feature_select_strategy": "default"
+                }),
+            ),
+            (
+                "preprocessor_config.json",
+                json!({
+                    "aspect_ratio_setting": "anyres", "crop_size": {"height": 336, "width": 336},
+                    "do_center_crop": true, "do_convert_rgb": true, "do_normalize": true,
+                    "do_pad": true, "do_rescale": true, "do_resize": true,
+                    "image_grid_pinpoints": pinpoints,
+                    "image_mean": [0.48145466, 0.4578275, 0.40821073],
+                    "image_processor_type": "LlavaNextImageProcessor",
+                    "image_std": [0.26862954, 0.26130258, 0.27577711],
+                    "processor_class": "LlavaNextProcessor", "resample": 3,
+                    "rescale_factor": 0.00392156862745098, "size": {"shortest_edge": 336}
+                }),
+            ),
+        ],
+        facts: (Rope1D, ImageProcessor, true, (32000, None, None, None)),
+    }
+}
+
 fn llama4() -> Checkpoint {
     // Trimmed from meta-llama/Llama-4-Scout-17B-16E-Instruct.
     let token = |id: i32, content: &str| json!({"id": id, "content": content});
@@ -566,7 +602,7 @@ fn gemma4() -> Checkpoint {
     }
 }
 
-fn checkpoints() -> [Checkpoint; 16] {
+fn checkpoints() -> [Checkpoint; 17] {
     [
         qwen25_vl(),
         qwen3_vl(),
@@ -581,6 +617,7 @@ fn checkpoints() -> [Checkpoint; 16] {
         muse_spark(),
         inkling(),
         llava(),
+        llava_next(),
         llama4(),
         phi3_v(),
         gemma4(),

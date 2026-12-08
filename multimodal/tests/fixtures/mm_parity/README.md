@@ -19,11 +19,13 @@ for each difference (see "The report").
 | `kimi-k2.5.json` | `KimiK25Processor` (remote code) of `moonshotai/Kimi-K2.5`, with each case's `media_proc_cfg` overrides | `hf` | Recorded on corpus images (transformers 5.19.0, Pillow 12.3.0, the checkpoint's PIL code). `moonshotai/Kimi-K2.6` ships byte-identical processor files and `tiktoken.model`, and its tokenizer gives the same ids for the table's prompts. |
 | `deepseek-v4.1-flash.json` | `prepare_vl_inputs` of `inference/image_processor.py` in `deepseek-ai/DeepSeek-V4.1-Flash`, the checkpoint's own code (transformers has no class for it), with each case's `vision_*` overrides | `hf` | Regenerated on corpus images. SGLang's `DeepseekV41ImageProcessor` (PIL backend) gives the same values on every case that both accept. |
 | `nemotron-3.5-super-vl.json` | `NemotronH_Omni_Reasoning_V3Processor`, the remote code of `nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-BF16` (`trust_remote_code`), with the image processor's `max_model_len` set to the case's `context_length` | `sglang` | SGLang's values of the 26 cases on the former inputs of `tests/fixtures/nemotron_vl/` (SGLang `a2ffd21469`) are byte-identical to that fixture. The other 7 cases use corpus images in place of generated ones, so their values are regenerated. `families/nemotron_vl.py` also writes `tests/fixtures/nemotron_vl/sizes.json`, the sizes-only SGLang requests and sweeps of `tests/nemotron_vl_planning.rs`. |
+| `nemotron-3-nano-omni.json` | `NemotronH_Nano_Omni_Reasoning_V3Processor`, the remote code of `nvidia/Nemotron-3-Nano-Omni-30B-A3B-Reasoning-BF16` (`trust_remote_code`), with the image processor's `max_model_len` set to the case's `context_length` | `vllm` | Recorded with vLLM 0.34.0, the release that Dynamo serves this model on, where the other tables use `4e3463c87`. The crate has no pixel path for vLLM's sizing, so the table records ids and offsets, and the replay plans from image sizes (`replay: metadata`). The FP8 and NVFP4 checkpoints have the same `config.json` geometry and tokenizer, so they resolve to the same spec; their HF processor is an InternVL tile path that vLLM does not run. The `sglang` and `llm-multimodal` columns are not run. The table `nano_omni` of `families/nemotron_vl.py` also writes `tests/fixtures/nemotron_vl/nano_omni_sizes.json`, vLLM's tiler on sizes alone, for `tests/nemotron_vl_planning.rs`. |
 | `qwen2-vl.json` | `Qwen2VLProcessor` of `Qwen/Qwen2-VL-2B-Instruct`, with each case's pixel bounds and its ids mapped (`ID_MAP`) | `hf` | Each digest is the SHA-256 of the former `tests/fixtures/qwen_vl/` golden file (transformers 5.12.1). `aten_upscale` uses `rgb_40x40.png` from `aten_multi`, so its pixel values are regenerated. |
 | `qwen3-omni.json` | `Qwen3OmniMoeProcessor` of `Qwen/Qwen3-Omni-30B-A3B-Instruct`, images only, with each case's pixel bounds | `hf` | Regenerated on corpus images at revision `26291f79` (transformers 5.19.0, Pillow 12.3.0, `torchvision` backend). The M-RoPE values come from the thinker's `get_rope_index` on the meta device. The table has only the `hf` column. |
 | `phi-3.5-vision.json` | The remote-code `Phi3VProcessor` of `microsoft/Phi-3.5-vision-instruct`, through `ADAPTERS["hf"]` | `hf` | Generated on corpus images (transformers 5.19.0, torch 2.14.1 on its AVX2 CPU dispatch). `microsoft/Phi-3-vision-128k-instruct` ships the same image processor code with 16 crops; the table's 16-crop cases cover that setting. |
 | `llava-1.5.json` | `LlavaProcessor` of `llava-hf/llava-1.5-7b-hf`, both image backends | `hf` | Generated on corpus images (transformers 5.19.0). `llava-hf/llava-1.5-13b-hf@5dda2880` ships the same `preprocessor_config.json`, `processor_config.json` and tokenizer files (equal SHA-256), so the table holds for it. |
 | `llama-4-scout.json` | `Llama4Processor` of `meta-llama/Llama-4-Scout-17B-16E-Instruct`, torchvision (its only backend), through `ADAPTERS["hf"]` | `hf` | Generated on corpus images (transformers 5.19.0, torch 2.14.1). The features are bfloat16. |
+| `llava-v1.6-mistral-7b.json` | `LlavaNextProcessor` of `llava-hf/llava-v1.6-mistral-7b-hf`, both image backends | `hf` | Generated on corpus images (transformers 5.19.0). `llava-hf/llava-v1.6-vicuna-7b-hf@c916e6cd` ships the same `preprocessor_config.json` and `processor_config.json` (equal SHA-256) and the same `config.json` knobs, so it resolves to the same spec; its tokenizer is another one, so the ids do not hold for it. `llava-hf/llava-v1.6-34b-hf@84e4488f` resolves to the same spec with `image_token_id` 64000. |
 | `mistral-large-4.json` | `PixtralProcessor` of `mistralai/Mistral-Large-4-1T-A52B`, both image backends | `hf` | Regenerated on corpus images from the former `tests/fixtures/pixtral/` cases (transformers 5.19.0). The HF adapter gives that fixture's values on its own inputs, except the EXIF image: `load_image` applies the orientation, which the former loader did not. The `vllm` column runs vLLM's HF `PixtralProcessor` path; vLLM's mistral-common mode, which gives other grids for some sizes, is not in the table. |
 | `gemma-4-31B-it.json` | `Gemma4Processor` of `google/gemma-4-31B-it`, both image backends, through `ADAPTERS["hf"]`, with each case's `max_soft_tokens` | `hf` | Generated on corpus images (transformers 5.19.0, torch 2.14.1). `google/gemma-4-31B`, `google/gemma-4-26B-A4B`, `google/gemma-4-26B-A4B-it`, `google/gemma-4-E2B`, `google/gemma-4-E4B` and their `-it` checkpoints ship the same `processor_config.json` (equal SHA-256) and the same image, start and end token ids in `config.json`, resolve to the same spec, and give the same HF values on all 59 cases. |
 | `gemma-4-12B.json` | `Gemma4UnifiedProcessor` of `google/gemma-4-12B`, torchvision (its only backend), through `ADAPTERS["hf"]`, with each case's `max_soft_tokens` | `hf` | Generated on corpus images (transformers 5.19.0, torch 2.14.1). The cases are those of `gemma-4-31B-it.json` without the PIL cases. `google/gemma-4-12B-it` ships the same `processor_config.json` (equal SHA-256) and token ids in `config.json`, resolves to the same spec, and gives the same HF values on all 49 cases. |
@@ -118,13 +120,17 @@ comparison:
   are the libraries of the driver's environment, where `hf` runs.
 - `target` (table): the column whose output the crate must equal, `hf` or a
   framework. `target_reason` says why, when it is not `hf`.
+- `replay` (table): `metadata` when the crate sizes the target's way only
+  from image sizes. The replay decodes each image for its size, then
+  expands the prompt with `layout_from_metadata`; it gives no features.
 - `frameworks` (table): per column, `version`, `source` (the code path run),
   `omits` (fields the framework does not compute) and `versions` (the
   libraries of the environment the column ran in).
 - `versions.pillow` of the target column: the Pillow release whose output the
   crate must equal. The crate follows only the releases in
   `image::PILLOW_VERSIONS`, and `tests/mm_parity.rs` fails on a table whose
-  target ran another release. For `decode.json`, the test reads its `pillow`.
+  target ran another release. A `replay: metadata` table gives no pixels, so
+  the test skips it. For `decode.json`, the test reads its `pillow`.
 - `frameworks` (case): one cell per column but `hf`:
   - `{"=": true}`: equal to the baseline on every recorded field;
   - `{"differs": [fields], <field>: <value>, ...}`: the framework's values of
@@ -177,7 +183,7 @@ environment or in the module's own conversion, stops the run.
 
 | Column | What runs |
 |---|---|
-| `hf` | `frameworks/hf.py`: `AutoProcessor` on the token ids decoded to text (or on the request's `text`, with no special tokens added), images from `load_image`, M-RoPE from Qwen2-VL's `get_rope_index` when `config.json` has an `mrope_section`, else `null` (1-D positions). The module stops on an M-RoPE checkpoint that is not Qwen2-VL. A batch padded to `[N, 3, H, W]` gives each image its crop of `image_sizes`, and the image end token closes its rows. A batch `[N, 3, H, W]` without sizes or grids gives each image its `[1, 3, H, W]` slice. |
+| `hf` | `frameworks/hf.py`: `AutoProcessor` on the token ids decoded to text (or on the request's `text`, with no special tokens added), images from `load_image`, M-RoPE from Qwen2-VL's `get_rope_index` when `config.json` has an `mrope_section`, else `null` (1-D positions). The module stops on an M-RoPE checkpoint that is not Qwen2-VL. A batch padded to `[N, 3, H, W]` gives each image its crop of `image_sizes`, and the image end token closes its rows. A batch `[N, 3, H, W]` without sizes or grids gives each image its `[1, 3, H, W]` slice. A family adapter passes its own `record` to `run`. |
 | `sglang` | `frameworks/sglang.py`: SGLang's `process_mm_data_async` on the CPU with PIL decode, the case's backend and `--mm-process-config` image overrides. `n/a` when SGLang's config loader (`get_config`) refuses the checkpoint. A family adapter passes its subclass of `SglangPath` to `run`. |
 | `vllm` | `frameworks/vllm.py` runs itself as a worker under `--vllm-python`: `MediaConnector.fetch_image` on the bytes, then `MULTIMODAL_REGISTRY.create_processor(...).apply` on the token prompt with per-request `mm_processor_kwargs` (`use_fast=False` selects `pil`), then the model class's `get_mrope_input_positions`, or `null` when `ModelConfig.uses_mrope` is false. By default vLLM sends `uint8` patches and normalizes in the ViT (`x * w + b`), which gives other `float32` values; the worker sets `mm_device_do_normalize=False` and `dtype="float32"` to compare the processor's values. It trusts remote code, makes one processor per `max_model_len`, gives an item of a batched field its batch axis, records the digest of an item's patch positions (Gemma 4's `pixel_position_ids`), and turns each placeholder id into the ids of `image_placeholder` when the config names one (Kimi-K3). |
 | `llm-multimodal` | `frameworks/llm_multimodal.py` runs the harness binary of `llm-mm-harness/` (see below) on the published crate `llm-multimodal = "=1.15.0"`: its model registry picks the spec from the checkpoint, `MediaConnector` decodes the bytes, the spec's vision processor gives the pixel values and grid, or one batch row and its `pixel_position_ids` per image (Gemma 4), and the spec's prompt replacements expand the ids. The crate has no position code, so the column omits `mrope`. |
@@ -260,7 +266,8 @@ no GPU.
 ```bash
 python multimodal/tests/fixtures/mm_parity/corpus.py --check
 cargo test -p dynamo-multimodal --lib image::decode_table
-# Each table: <family> is its module in families/, <checkpoint> the config,
+# Each table: <family> is its module in families/, or <module>:<table> for a
+# second table of a module (nemotron_vl:nano_omni); <checkpoint> the config,
 # processor and tokenizer files of the table's `model` at its `revision`.
 python multimodal/tests/fixtures/mm_parity/generate.py --family <family> --check \
     --model-dir <checkpoint> --vllm-python <python> --llm-mm-harness <binary>
@@ -275,7 +282,9 @@ example `CUDA_VISIBLE_DEVICES=""`).
 `--vllm-python` is the interpreter of an environment with vLLM `4e3463c87`
 (the per-commit wheel `vllm-0.34.0rc1.dev156+g4e3463c87`), transformers
 5.22.2, torch 2.14.0, torchvision 0.29.0, Pillow 13.0.0 and NumPy 2.3.5; no
-GPU is necessary. The `vllm` column's `versions` records them.
+GPU is necessary. The `vllm` column's `versions` records them. The `vllm`
+column of `nemotron-3-nano-omni.json` uses vLLM 0.34.0 (the release wheel)
+with the same libraries.
 
 `llm-mm-harness/` is the llm-multimodal worker, a binary crate with the
 dependency `llm-multimodal = { version = "=1.15.0", default-features = false }`.

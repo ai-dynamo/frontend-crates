@@ -103,7 +103,7 @@ impl ProcessorSpec {
             ),
             ProcessorSpec::KimiK3(spec) => (Rope1D, Family, ids(spec.image_token_id)),
             ProcessorSpec::KimiK25(spec) => (Rope1D, Family, ids(spec.image_token_id)),
-            ProcessorSpec::NemotronVl(spec) => (
+            ProcessorSpec::NemotronVl(spec) | ProcessorSpec::NemotronVlVllm(spec) => (
                 Rope1D,
                 Family,
                 MediaTokenIds {
@@ -131,6 +131,16 @@ impl ProcessorSpec {
                     ..ids(spec.image_token_id)
                 },
             ),
+            ProcessorSpec::MuseSparkOmni(spec) => (
+                Rope1D,
+                Family,
+                MediaTokenIds {
+                    video: spec.video.as_ref().map(|video| video.video_token_id),
+                    image_start: Some(spec.image.image_start_token_id),
+                    image_end: Some(spec.image.image_end_token_id),
+                    ..ids(spec.image.image_token_id)
+                },
+            ),
             ProcessorSpec::Inkling(spec) => (Rope1D, Family, ids(spec.image_token_id)),
             ProcessorSpec::Llava(spec) => (Rope1D, ImageProcessor, ids(spec.image_token_id)),
             ProcessorSpec::Phi3V(spec) => (Rope1D, Family, ids(spec.image_token_id)),
@@ -143,6 +153,7 @@ impl ProcessorSpec {
                     ..ids(spec.image_token_id)
                 },
             ),
+            ProcessorSpec::LlavaNext(spec) => (Rope1D, ImageProcessor, ids(spec.image_token_id)),
             ProcessorSpec::Llama4(spec) => (
                 Rope1D,
                 Family,
@@ -183,13 +194,16 @@ fn resampler(spec: &mut ProcessorSpec) -> Option<&mut Resampler> {
         ProcessorSpec::Pixtral(spec) => Some(&mut spec.resample),
         ProcessorSpec::Llava(spec) => Some(&mut spec.resample),
         ProcessorSpec::Gemma4(spec) => Some(&mut spec.resample),
+        ProcessorSpec::LlavaNext(spec) => Some(&mut spec.resample),
         ProcessorSpec::Glm5Next(_)
         | ProcessorSpec::KimiK3(_)
         | ProcessorSpec::KimiK25(_)
         | ProcessorSpec::Llama4(_)
         | ProcessorSpec::NemotronVl(_)
+        | ProcessorSpec::NemotronVlVllm(_)
         | ProcessorSpec::DeepseekV41(_)
         | ProcessorSpec::MuseSpark(_)
+        | ProcessorSpec::MuseSparkOmni(_)
         | ProcessorSpec::Inkling(_)
         | ProcessorSpec::Phi3V(_) => None,
         #[cfg(feature = "audio")]
