@@ -19,6 +19,7 @@ for each difference (see "The report").
 | `kimi-k2.5.json` | `KimiK25Processor` (remote code) of `moonshotai/Kimi-K2.5`, with each case's `media_proc_cfg` overrides | `hf` | Recorded on corpus images (transformers 5.19.0, Pillow 12.3.0, the checkpoint's PIL code). `moonshotai/Kimi-K2.6` ships byte-identical processor files and `tiktoken.model`, and its tokenizer gives the same ids for the table's prompts. |
 | `deepseek-v4.1-flash.json` | `prepare_vl_inputs` of `inference/image_processor.py` in `deepseek-ai/DeepSeek-V4.1-Flash`, the checkpoint's own code (transformers has no class for it), with each case's `vision_*` overrides | `hf` | Regenerated on corpus images. SGLang's `DeepseekV41ImageProcessor` (PIL backend) gives the same values on every case that both accept. |
 | `nemotron-3.5-super-vl.json` | `NemotronH_Omni_Reasoning_V3Processor`, the remote code of `nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-BF16` (`trust_remote_code`), with the image processor's `max_model_len` set to the case's `context_length` | `sglang` | SGLang's values of the 26 cases on the former inputs of `tests/fixtures/nemotron_vl/` (SGLang `a2ffd21469`) are byte-identical to that fixture. The other 7 cases use corpus images in place of generated ones, so their values are regenerated. `families/nemotron_vl.py` also writes `tests/fixtures/nemotron_vl/sizes.json`, the sizes-only SGLang requests and sweeps of `tests/nemotron_vl_planning.rs`. |
+| `nemotron-3-nano-omni.json` | `NemotronH_Nano_Omni_Reasoning_V3Processor`, the remote code of `nvidia/Nemotron-3-Nano-Omni-30B-A3B-Reasoning-BF16` (`trust_remote_code`), with the image processor's `max_model_len` set to the case's `context_length` | `vllm` | Recorded with vLLM 0.34.0, the release that Dynamo serves this model on, where the other tables use `4e3463c87`. The crate has no pixel path for vLLM's sizing, so the table records ids and offsets, and the replay plans from image sizes (`replay: metadata`). The FP8 and NVFP4 checkpoints have the same `config.json` geometry and tokenizer, so they resolve to the same spec; their HF processor is an InternVL tile path that vLLM does not run. The `sglang` and `llm-multimodal` columns are not run. The table `nano_omni` of `families/nemotron_vl.py` also writes `tests/fixtures/nemotron_vl/nano_omni_sizes.json`, vLLM's tiler on sizes alone, for `tests/nemotron_vl_planning.rs`. |
 | `qwen2-vl.json` | `Qwen2VLProcessor` of `Qwen/Qwen2-VL-2B-Instruct`, with each case's pixel bounds and its ids mapped (`ID_MAP`) | `hf` | Each digest is the SHA-256 of the former `tests/fixtures/qwen_vl/` golden file (transformers 5.12.1). `aten_upscale` uses `rgb_40x40.png` from `aten_multi`, so its pixel values are regenerated. |
 | `qwen3-omni.json` | `Qwen3OmniMoeProcessor` of `Qwen/Qwen3-Omni-30B-A3B-Instruct`, images only, with each case's pixel bounds | `hf` | Regenerated on corpus images at revision `26291f79` (transformers 5.19.0, Pillow 12.3.0, `torchvision` backend). The M-RoPE values come from the thinker's `get_rope_index` on the meta device. The table has only the `hf` column. |
 | `phi-3.5-vision.json` | The remote-code `Phi3VProcessor` of `microsoft/Phi-3.5-vision-instruct`, through `ADAPTERS["hf"]` | `hf` | Generated on corpus images (transformers 5.19.0, torch 2.14.1 on its AVX2 CPU dispatch). `microsoft/Phi-3-vision-128k-instruct` ships the same image processor code with 16 crops; the table's 16-crop cases cover that setting. |
@@ -115,13 +116,17 @@ comparison:
   are the libraries of the driver's environment, where `hf` runs.
 - `target` (table): the column whose output the crate must equal, `hf` or a
   framework. `target_reason` says why, when it is not `hf`.
+- `replay` (table): `metadata` when the crate sizes the target's way only
+  from image sizes. The replay decodes each image for its size, then
+  expands the prompt with `layout_from_metadata`; it gives no features.
 - `frameworks` (table): per column, `version`, `source` (the code path run),
   `omits` (fields the framework does not compute) and `versions` (the
   libraries of the environment the column ran in).
 - `versions.pillow` of the target column: the Pillow release whose output the
   crate must equal. The crate follows only the releases in
   `image::PILLOW_VERSIONS`, and `tests/mm_parity.rs` fails on a table whose
-  target ran another release. For `decode.json`, the test reads its `pillow`.
+  target ran another release. A `replay: metadata` table gives no pixels, so
+  the test skips it. For `decode.json`, the test reads its `pillow`.
 - `frameworks` (case): one cell per column but `hf`:
   - `{"=": true}`: equal to the baseline on every recorded field;
   - `{"differs": [fields], <field>: <value>, ...}`: the framework's values of
@@ -255,7 +260,8 @@ no GPU.
 ```bash
 python multimodal/tests/fixtures/mm_parity/corpus.py --check
 cargo test -p dynamo-multimodal --lib image::decode_table
-# Each table: <family> is its module in families/, <checkpoint> the config,
+# Each table: <family> is its module in families/, or <module>:<table> for a
+# second table of a module (nemotron_vl:nano_omni); <checkpoint> the config,
 # processor and tokenizer files of the table's `model` at its `revision`.
 python multimodal/tests/fixtures/mm_parity/generate.py --family <family> --check \
     --model-dir <checkpoint> --vllm-python <python> --llm-mm-harness <binary>
@@ -270,7 +276,9 @@ example `CUDA_VISIBLE_DEVICES=""`).
 `--vllm-python` is the interpreter of an environment with vLLM `4e3463c87`
 (the per-commit wheel `vllm-0.34.0rc1.dev156+g4e3463c87`), transformers
 5.22.2, torch 2.14.0, torchvision 0.29.0, Pillow 13.0.0 and NumPy 2.3.5; no
-GPU is necessary. The `vllm` column's `versions` records them.
+GPU is necessary. The `vllm` column's `versions` records them. The `vllm`
+column of `nemotron-3-nano-omni.json` uses vLLM 0.34.0 (the release wheel)
+with the same libraries.
 
 `llm-mm-harness/` is the llm-multimodal worker, a binary crate with the
 dependency `llm-multimodal = { version = "=1.15.0", default-features = false }`.

@@ -6,9 +6,12 @@
 // nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-BF16@fb0ee0bc6b3f70342afd8d84cb80dbadbaa8a1fe, with
 // its processing_nemotron_h_omni.py. Video math adapted from SGLang's nano_nemotron_vl.py,
 // internvl_utils.py and evs_core.py (Apache-2.0), pinned source
-// sgl-project/sglang@25c1c439424d0d781d409c462e944cf6197b250c.
+// sgl-project/sglang@25c1c439424d0d781d409c462e944cf6197b250c. The request budget of
+// `sizing = vllm` adapted from vLLM's transformers_utils/processors/nano_nemotron_vl.py
+// (Apache-2.0) at vllm-project/vllm@v0.34.0.
 
-//! Nemotron 3.5 Super VL (`nemotron_h_omni`) images and videos.
+//! Nemotron 3.5 Super VL (`nemotron_h_omni`) images and videos, and Nemotron 3
+//! Nano Omni (`NemotronH_Nano_Omni_Reasoning_V3`) images as vLLM sizes them.
 //!
 //! Each image becomes one dynamic-resolution tile, and its `<image>`
 //! placeholder expands to `<img>`, one `<image>` per feature token, `</img>`.
@@ -20,9 +23,9 @@
 //! `Unsupported`: engines call [`MmFamilyProcessor::process_items`]. Routers
 //! call `layout_from_metadata`, which is exact for the request; its `Feature`
 //! parts, like [`NemotronVlProcessor::plan_images`], hold the feature counts.
-//! `num_media_tokens` is `Unsupported` with `sglang` sizing, because an image's
-//! span depends on the request; with `hf` sizing it is the feature tokens and
-//! the two markers.
+//! `num_media_tokens` is `Unsupported` with `sglang` and `vllm` sizing, because
+//! an image's span depends on the request; with `hf` sizing it is the feature
+//! tokens and the two markers.
 //!
 //! A video's placeholder is `<image>` too, as the model sees it;
 //! [`MmFamilyProcessor::rewrite_prompt`] turns the chat template's `<video>`
@@ -55,7 +58,8 @@ pub enum NemotronVlSizing {
     Sglang,
     /// The HF remote-code image processor. Sizes and token counts only: its
     /// float resize kernel is not mirrored. vLLM shares the size formula but
-    /// adds a text-aware request budget, which this mode does not apply.
+    /// shrinks the images of a request to fit its budget, which this mode does
+    /// not do; [`NemotronVlProcessor::vllm`] does.
     Hf,
 }
 
@@ -75,7 +79,7 @@ pub struct NemotronVlSpec {
     pub min_num_patches: u32,
     pub max_num_patches: u32,
     /// SGLang: `--context-length`, or 8192 when unset. HF: the image
-    /// processor's `max_model_len`.
+    /// processor's `max_model_len`. vLLM: `--max-model-len`.
     pub max_model_len: u32,
     pub image_mean: [f32; 3],
     pub image_std: [f32; 3],
@@ -157,7 +161,7 @@ pub struct NemotronVlVideo<'a> {
     pub fps: f64,
 }
 
-/// Counts and layout for both references; pixels for `sizing = sglang`.
+/// Counts and layout for every reference; pixels for `sizing = sglang`.
 ///
 /// ```
 /// use dynamo_multimodal::processor::{ExpansionPart, MediaMetadata, Segment};
@@ -195,6 +199,7 @@ pub struct NemotronVlProcessor {
     spec: NemotronVlSpec,
     /// Per-channel u8 to normalized bfloat16 bits.
     lut: [[u16; 256]; 3],
+    vllm: bool,
 }
 
 impl NemotronVlProcessor {
@@ -260,12 +265,34 @@ impl NemotronVlProcessor {
         let lut = core::array::from_fn(|c| {
             normalize_lut(Resampler::Pil, spec.image_mean[c], spec.image_std[c]).map(bf16_bits)
         });
-        Ok(Self { spec, lut })
+        Ok(Self {
+            spec,
+            lut,
+            vllm: false,
+        })
+    }
+
+    /// vLLM's `DynamicResolutionImageTiler` on an `hf` spec without video:
+    /// HF's size formula, then up to 10 rounds that shrink the images of a
+    /// request toward `max_model_len - 4` tokens. Sizes and token counts only.
+    /// vLLM 0.34.0 counts no text in that budget, because its processor sees
+    /// dummy text; to mirror a budget that counts text, lower `max_model_len`
+    /// by the text tokens. A JSON spec selects it with `"sizing": "vllm"`.
+    pub fn vllm(spec: NemotronVlSpec) -> Result<Self> {
+        if spec.sizing != NemotronVlSizing::Hf || spec.video.is_some() {
+            return Err(MmError::unsupported(
+                "nemotron_vl: vllm sizing needs an hf spec without video",
+            ));
+        }
+        Ok(Self {
+            vllm: true,
+            ..Self::new(spec)?
+        })
     }
 
     /// One plan per image of a request, in prompt order; `sizes` are
     /// `(width, height)`. SGLang sizing reads the text length off `input_ids`;
-    /// HF sizing depends only on the number of images.
+    /// HF and vLLM sizing ignore `input_ids`.
     pub fn plan_images(
         &self,
         input_ids: &[i32],
@@ -281,7 +308,7 @@ impl NemotronVlProcessor {
         }
         match self.spec.sizing {
             NemotronVlSizing::Sglang => self.plan_sglang(input_ids, sizes),
-            NemotronVlSizing::Hf => self.plan_hf(sizes),
+            NemotronVlSizing::Hf => self.plan_tiler(sizes),
         }
     }
 
@@ -297,30 +324,64 @@ impl NemotronVlProcessor {
             .filter(|&&id| id != spec.image_token_id)
             .count();
         let budget = i64::from(spec.max_model_len) - text_tokens as i64;
-        let downsample = i64::from(spec.downsample_factor);
-        let mut max_patches = vec![i64::from(spec.max_num_patches); sizes.len()];
+        let first = u64::from(spec.max_num_patches);
+        self.rescale(
+            sizes,
+            budget * self.shuffle(),
+            first,
+            |width, height, max| self.plan_sglang_image(width, height, max),
+        )
+    }
+
+    /// Patches per feature token.
+    fn shuffle(&self) -> i64 {
+        i64::from(self.spec.downsample_factor).pow(2)
+    }
+
+    /// Plans the request with each image's patch limit, then shrinks the limits
+    /// toward `budget` patches for at most 10 rounds: SGLang's
+    /// `compute_budgeted_image_sizes` and vLLM's `compute_params`.
+    fn rescale(
+        &self,
+        sizes: &[(u32, u32)],
+        budget: i64,
+        first: u64,
+        plan: impl Fn(u32, u32, u64) -> Result<NemotronVlImagePlan>,
+    ) -> Result<Vec<NemotronVlImagePlan>> {
+        let min_patches = i64::from(self.spec.min_num_patches);
+        let patches =
+            |plan: &NemotronVlImagePlan| i64::from(plan.num_image_tokens) * self.shuffle();
+        let mut limits = vec![first; sizes.len()];
         let mut plans = Vec::new();
-        // SGLang stops after 10 rounds and serves the last sizes, over budget or not.
         for _ in 0..10 {
             plans = sizes
                 .iter()
-                .zip(&max_patches)
-                .map(|(&(width, height), &max)| self.plan_sglang_image(width, height, max as u64))
+                .zip(&limits)
+                .map(|(&(width, height), &limit)| plan(width, height, limit))
                 .collect::<Result<Vec<_>>>()?;
-            let total: i64 = plans
-                .iter()
-                .map(|plan| i64::from(plan.num_image_tokens))
-                .sum();
+            let total: i64 = plans.iter().map(patches).sum();
             if total <= budget {
-                break;
+                return Ok(plans);
             }
             // Negative when the text alone is longer than the context.
             let scale = budget as f64 / total as f64;
-            for (max, plan) in max_patches.iter_mut().zip(&plans) {
-                let patches = i64::from(plan.num_image_tokens) * downsample * downsample;
-                *max = ((patches as f64 * scale) as i64).max(i64::from(spec.min_num_patches));
+            let mut shrank = false;
+            for (limit, plan) in limits.iter_mut().zip(&plans) {
+                let scaled = ((patches(plan) as f64 * scale) as i64).max(min_patches) as u64;
+                shrank |= scaled < *limit;
+                *limit = scaled;
+            }
+            // vLLM gives every image the minimum once no limit shrinks.
+            if self.vllm && !shrank {
+                limits.fill(min_patches as u64);
             }
         }
+        if self.vllm {
+            return Err(MmError::invalid_input(
+                "nemotron_vl: vLLM finds no image sizes within the request budget in 10 rounds",
+            ));
+        }
+        // SGLang serves the last sizes, over budget or not.
         Ok(plans)
     }
 
@@ -357,24 +418,29 @@ impl NemotronVlProcessor {
         self.plan(w, h)
     }
 
-    /// `_preprocess`: every image of the call gets the same patch budget.
-    fn plan_hf(&self, sizes: &[(u32, u32)]) -> Result<Vec<NemotronVlImagePlan>> {
+    /// vLLM's `compute_params`. HF's `_preprocess` runs only its first round:
+    /// every image of the call gets the same patch budget.
+    fn plan_tiler(&self, sizes: &[(u32, u32)]) -> Result<Vec<NemotronVlImagePlan>> {
         let spec = &self.spec;
-        let downsample = i64::from(spec.downsample_factor);
         let min_patches = i64::from(spec.min_num_patches);
-        let mut budget = ((i64::from(spec.max_model_len) - 4) * downsample * downsample)
+        let budget = ((i64::from(spec.max_model_len) - 4) * self.shuffle())
             .max(min_patches.saturating_mul(sizes.len() as i64));
+        let mut first = budget;
         if spec.max_num_patches > 0 {
-            budget = budget.min(i64::from(spec.max_num_patches));
+            first = first.min(i64::from(spec.max_num_patches));
         }
-        let budget = budget.max(min_patches) as u64;
-        sizes
-            .iter()
-            .map(|&(width, height)| self.plan_hf_image(width, height, budget))
-            .collect()
+        let first = first.max(min_patches) as u64;
+        let plan = |width, height, limit| self.plan_hf_image(width, height, limit);
+        if self.vllm {
+            self.rescale(sizes, budget, first, plan)
+        } else {
+            (sizes.iter())
+                .map(|&(width, height)| plan(width, height, first))
+                .collect()
+        }
     }
 
-    /// `_compute_target_patches`.
+    /// `_compute_target_patches`, which is vLLM's `process_media`.
     fn plan_hf_image(&self, width: u32, height: u32, budget: u64) -> Result<NemotronVlImagePlan> {
         let spec = &self.spec;
         let downsample = u64::from(spec.downsample_factor);
@@ -390,7 +456,7 @@ impl NemotronVlProcessor {
         // Python divides by `h * w` in the upscale, or resizes to an empty tile.
         if w == 0 || h == 0 {
             return Err(MmError::invalid_input(
-                "nemotron_vl: the image is too thin for the HF processor's tile",
+                "nemotron_vl: the image is too thin for a dynamic-resolution tile",
             ));
         }
         if budget > min_patches && w * h < min_patches {
@@ -764,10 +830,12 @@ impl MmFamilyProcessor for NemotronVlProcessor {
 
     fn num_media_tokens(&self, media: &MediaMetadata) -> Result<usize> {
         match media {
-            MediaMetadata::Image { .. } if self.spec.sizing == NemotronVlSizing::Sglang => {
+            MediaMetadata::Image { .. }
+                if self.spec.sizing == NemotronVlSizing::Sglang || self.vllm =>
+            {
                 Err(MmError::unsupported(
-                    "nemotron_vl: with sglang sizing an image's span depends on the request; \
-                     use layout_from_metadata",
+                    "nemotron_vl: with sglang or vllm sizing an image's span depends on the \
+                     request; use layout_from_metadata",
                 ))
             }
             MediaMetadata::Image { width, height } => {
@@ -843,7 +911,8 @@ impl MmFamilyProcessor for NemotronVlProcessor {
     ) -> Result<Vec<ProcessedItem>> {
         if self.spec.sizing != NemotronVlSizing::Sglang {
             return Err(MmError::unsupported(
-                "nemotron_vl: hf sizing is metadata-only; pixel preprocessing needs sizing = sglang",
+                "nemotron_vl: hf and vllm sizing are metadata-only; pixel preprocessing needs \
+                 sizing = sglang",
             ));
         }
         let placeholders = input_ids
