@@ -52,13 +52,13 @@ impl QwenVlProcessor {
             sizing.resize(num_frames, h, w, &VideoPixelBudget::default())?
         };
         let (ps, tps) = (sizing.patch_size, sizing.temporal_patch_size);
+        let dim = |n: usize| {
+            u32::try_from(n)
+                .map_err(|_| MmError::invalid_input("qwen_vl: video patch grid out of range"))
+        };
         Ok(VideoPlan {
             size: (th, tw),
-            grid: [
-                num_frames.div_ceil(tps) as u32,
-                (th / ps) as u32,
-                (tw / ps) as u32,
-            ],
+            grid: [dim(num_frames.div_ceil(tps))?, dim(th / ps)?, dim(tw / ps)?],
             timestamps: frame_timestamps(frame_indices, fps, tps),
         })
     }
@@ -805,6 +805,30 @@ mod tests {
             message,
             "prompt has 0 media placeholder(s) but 1 media item(s)"
         );
+    }
+
+    #[test]
+    fn video_layout_refuses_a_patch_grid_beyond_u32() {
+        // The 2^57-pixel minimum grows one 128x1 frame to 2^32 patches wide.
+        let mut spec = QwenVlSpec {
+            merge_size: 1,
+            ..video_spec()
+        };
+        spec.video.as_mut().unwrap().processor =
+            Qwen3VlVideo::new(1, 1, 1, 1 << 57, 1 << 57).unwrap();
+        let video = QwenVlMedia::Video {
+            width: 128,
+            height: 1,
+            frame_indices: &[0],
+            fps: 1.0,
+        };
+        let Err(MmError::InvalidInput { message, .. }) = QwenVlProcessor::new(spec)
+            .unwrap()
+            .video_layout(&[2], &[video], &Bytes)
+        else {
+            panic!("expected InvalidInput");
+        };
+        assert_eq!(message, "qwen_vl: video patch grid out of range");
     }
 
     #[test]
