@@ -323,20 +323,20 @@ impl MmFamilyProcessor for KimiK3Processor {
         let rgb = match (channels, (nh, nw) == (h, w)) {
             (4, true) => Cow::Owned(composite(pixels, nh, nw, bg)),
             (4, false) => Cow::Owned(composite(
-                &resize::resize_rgba(pixels, h, w, nh, nw),
+                &resize::try_resize_rgba(pixels, h, w, nh, nw)?,
                 nh,
                 nw,
                 bg,
             )),
             (_, true) => Cow::Borrowed(pixels.as_slice()),
-            (_, false) => Cow::Owned(resize::resize_rgb(
+            (_, false) => Cow::Owned(resize::try_resize_rgb(
                 pixels,
                 h,
                 w,
                 nh,
                 nw,
                 Resample::Pil(Filter::Bicubic),
-            )),
+            )?),
         };
         self.navit
             .item(&rgb, &plan, width, height, "image_grid_thw")

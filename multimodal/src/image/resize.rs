@@ -324,8 +324,20 @@ pub(crate) fn try_resize_rgb(
 /// RGBA as premultiplied `RGBa` and divides back with truncation; an unchanged
 /// size returns a plain copy.
 pub fn resize_rgba(src: &[u8], h: usize, w: usize, out_h: usize, out_w: usize) -> Vec<u8> {
+    try_resize_rgba(src, h, w, out_h, out_w).expect("the resize buffers fit in memory")
+}
+
+/// [`resize_rgba`], or `LimitExceeded` when a buffer of the resize cannot be
+/// allocated.
+pub(crate) fn try_resize_rgba(
+    src: &[u8],
+    h: usize,
+    w: usize,
+    out_h: usize,
+    out_w: usize,
+) -> Result<Vec<u8>> {
     if (out_h, out_w) == (h, w) {
-        return src.to_vec();
+        return Ok(src.to_vec());
     }
     execution::in_pool(move || {
         let mut premultiplied = src.to_vec();
@@ -339,8 +351,7 @@ pub fn resize_rgba(src: &[u8], h: usize, w: usize, out_h: usize, out_w: usize) -
             }
         });
         let bicubic = FixedPoint::Pil(Filter::Bicubic);
-        let mut out = resize_passes::<4>(&premultiplied, h, w, out_h, out_w, bicubic)
-            .expect("the resize buffers fit in memory");
+        let mut out = resize_passes::<4>(&premultiplied, h, w, out_h, out_w, bicubic)?;
         execution::for_chunks_mut(&mut out, out_w * 4, |_, row| {
             for px in row.chunks_exact_mut(4) {
                 let alpha = u32::from(px[3]);
@@ -351,7 +362,7 @@ pub fn resize_rgba(src: &[u8], h: usize, w: usize, out_h: usize, out_w: usize) -
                 }
             }
         });
-        out
+        Ok(out)
     })
 }
 
