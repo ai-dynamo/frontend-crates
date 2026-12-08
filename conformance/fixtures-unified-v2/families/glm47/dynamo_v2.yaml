@@ -2538,12 +2538,12 @@ records:
           name: null
           arguments: </tool_call><tool_call>get_weather</tool_call> after"
           complete: false
-      - expected: []
       - expected:
         - kind: tool_call
           name: null
           arguments: '}'
           complete: true
+      - expected: []
   glm47_reference_type_intersection:
     case_key: UNIFIED.glm5-reference_type_intersection
     request: 9d436633af0c5f9e00fdb31d0abf3fc111ac6b9dca10f164ce44a383faa41c2d
@@ -9436,4 +9436,133 @@ records:
           name: null
           arguments: '}'
           complete: true
+      - expected: []
+  glm47_ambiguous_outer_close_eof_alternative:
+    case_key: UNIFIED.glm5-ambiguous_outer_close_eof_alternative
+    request: e1f42f4fdd9968ede04c252542bab4baacbe87e2d0b95080a46b3f9e772c4b35
+    output:
+      assembled:
+      - kind: tool_call
+        name: run
+        arguments: '{"cmd":"prefix"}'
+      - kind: text
+        text: ' first second'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: run
+          arguments: '{"cmd":"prefix'
+          complete: false
+      - expected: []
+      - expected: []
+      - expected: []
+      - expected:
+        - kind: tool_call
+          name: null
+          arguments: '"}'
+          complete: true
+        - kind: text
+          text: ' first second'
+  glm47_literal_nested_opener_closes_without_eof:
+    case_key: UNIFIED.glm5-literal_nested_opener_closes_without_eof
+    request: 0b62a18a22490140b0e57c58c293595288b61808166eaebab3191f7c782ad1b4
+    output:
+      assembled:
+      - kind: tool_call
+        name: run
+        arguments: '{"cmd":"prefix</tool_call><tool_call> after"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: run
+          arguments: '{"cmd":"prefix'
+          complete: false
+      - expected: []
+      - expected:
+        - kind: tool_call
+          name: null
+          arguments: </tool_call><tool_call> after"
+          complete: false
+      - expected:
+        - kind: tool_call
+          name: null
+          arguments: '}'
+          complete: true
+      - expected: []
+  glm47_missing_value_empty_key_leaves_inner_pair_unowned:
+    case_key: UNIFIED.glm5-missing_value_empty_key_leaves_inner_pair_unowned
+    request: 9c2eda1be37129c18403774ff25393c45b39db021d82ab4f6e1f3af5fd6fbc0e
+    output:
+      assembled:
+      - kind: tool_call
+        name: run
+        arguments: '{"cmd":"recovered"}'
+      chunks:
+      - expected: []
+      - expected: []
+      - expected:
+        - kind: tool_call
+          name: run
+          arguments: '{"cmd":"recovered"}'
+          complete: true
+      - expected: []
+  glm47_missing_value_empty_replacement:
+    case_key: UNIFIED.glm5-missing_value_empty_replacement
+    request: 06a261701eb6c41792efcde3900f76bf30f203607d4e5ab596c6bdab10196a85
+    output:
+      assembled: []
+      chunks:
+      - expected: []
+      - expected: []
+      - expected: []
+      - expected: []
+  glm47_missing_value_malformed_replacement:
+    case_key: UNIFIED.glm5-missing_value_malformed_replacement
+    request: 50b403511fd86f4fbc030c32066cd5589c041192a5a51f0e4e655ad37bd91800
+    output:
+      assembled: []
+      chunks:
+      - expected: []
+      - expected: []
+      - expected: []
+      - expected: []
+  glm47_missing_value_whitespace_owns_inner_pair:
+    case_key: UNIFIED.glm5-missing_value_whitespace_owns_inner_pair
+    request: 40b9395338903cd97e2111ac80f153c32953cd1a76c35c3779f7dbca2158edb4
+    output:
+      assembled: []
+      chunks:
+      - expected: []
+      - expected: []
+      - expected: []
+      - expected: []
+  glm47_missing_value_whitespace_replacement:
+    case_key: UNIFIED.glm5-missing_value_whitespace_replacement
+    request: b1ff93a242190efd5a432e93ed68b09ca7a1f82a4797aa9b7c6df72db624a5c4
+    output:
+      assembled: []
+      chunks:
+      - expected: []
+      - expected: []
+      - expected: []
+      - expected: []
+  glm47_unowned_empty_wrapper_cannot_hide_missing_value:
+    case_key: UNIFIED.glm5-unowned_empty_wrapper_cannot_hide_missing_value
+    request: 2b7851ac715b4352401b96b84fcbfa04f7d2e38bb157475e4156db6448dab027
+    output:
+      assembled: []
+      chunks:
+      - expected: []
+      - expected: []
+      - expected: []
+      - expected: []
+  glm47_unowned_malformed_wrapper_cannot_hide_missing_value:
+    case_key: UNIFIED.glm5-unowned_malformed_wrapper_cannot_hide_missing_value
+    request: a5a0bee68418f66b4eff1476de43c9e9ea30f150a24fcd51cbba6ee68cabb0ac
+    output:
+      assembled: []
+      chunks:
+      - expected: []
+      - expected: []
+      - expected: []
       - expected: []
