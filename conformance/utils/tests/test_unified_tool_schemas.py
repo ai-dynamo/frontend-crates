@@ -133,11 +133,15 @@ def _assert_golden_schemas(cases, tools):
                     continue
                 if case_id.startswith("UNIFIED.malformed_json_then_two_valid_calls.") and event["name"] == "bad":
                     family = G.unified_grammar_family(case_id.rsplit(".", 1)[1])
-                    assert family in {"kimi_k2", "mistral_4", "qwen3", "glm47", "deepseek_v4", "muse_glimmer", "muse_spark", "gpt_oss", "beam", "minimax_m3", "hermes", "deepseek_v3_2", "minimax_m2", "nemotron_nano", "qwen3_coder", "ergo"}
+                    assert family in {"kimi_k2", "mistral_4", "qwen3", "glm47", "deepseek_v4", "muse_glimmer", "muse_spark", "gpt_oss", "beam", "minimax_m3", "hermes", "deepseek_v3_2", "minimax_m2", "nemotron_nano", "qwen3_coder", "ergo", "solar_open2"}
                     assert event["arguments"] == ({} if family in {"kimi_k2", "mistral_4"} else {"value": '{"x":"unfinished'})
                     continue
                 if case_id.startswith("UNIFIED.mistral_name_before_marker.") and event["name"] == "":
                     # The malformed generation surfaces as a nameless call no schema offers.
+                    continue
+                if case_id.startswith("UNIFIED.solar_open2_unknown_tool_untyped_values."):
+                    # The request deliberately does not offer the called tool.
+                    assert event["name"] == "lookup_stock"
                     continue
                 if case_id.startswith("UNIFIED.mistral_non_object_arguments."):
                     # Non-object arguments pass through; no object schema can accept them.

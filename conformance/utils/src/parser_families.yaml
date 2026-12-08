@@ -176,6 +176,16 @@ markers:
   nemotron_nano:
     pairs: [["<tool_call>", "</tool_call>"]]
     leak: ["<function=", "</function", "<parameter=", "</parameter"]
+  # Solar Open2: `<|tool_call:start|>NAME\n<|tool_arg:start|>KEY<|tool_arg:value|>VALUE<|tool_arg:end|>\n<|tool_call:end|>`.
+  # A value runs from `<|tool_arg:value|>` to its own `<|tool_arg:end|>`, so call
+  # markers inside it are data (`I7`).
+  solar_open2:
+    pairs:
+      - ["<|think:start|>", "<|think:end|>"]
+      - ["<|tool_call:start|>", "<|tool_call:end|>"]
+      - ["<|tool_arg:start|>", "<|tool_arg:end|>"]
+    singletons: ["<|tool_arg:value|>"]
+    opaque: [{from: "<|tool_arg:value|>", to: "<|tool_arg:end|>"}]
   phi4:
     leak: ["functools["]
   # Pythonic output is a bare `[func(...)]` python list — no grammar markup exists to
@@ -561,6 +571,19 @@ unified:
     tool_parser: qwen3_coder
     golden_spec: nemotron_v3.yaml
     leak_markers: *qwen_unified_leaks
+  # Solar Open2's native UnifiedParser (v2 only: no Dynamo v1 parser and no peer
+  # capture pipeline). The prompt decides the starting state: Dynamo starts in
+  # Reasoning only when the rendered prompt ends with `<|think:start|>`.
+  solar_open2:
+    registry: solar_open2
+    native: true
+    # No structural-tag builder is registered yet. Guided JSON tool output is a
+    # separate parser request mode (as for Hermes), so it stays enabled.
+    spec: https://huggingface.co/nota-ai/Solar-Open2-250B-Nota-NVFP4/blob/3cc673335f4c2f41181e05a98fc2b8324d586a64/chat_template.jinja
+    reasoning_parser: solar_open2
+    tool_parser: solar_open2
+    golden_spec: solar_open2.yaml
+    leak_markers: ["<|think:start|>", "<|think:end|>", "<|tool_call:start|>", "<|tool_call:end|>", "<|tool_arg:start|>", "<|tool_arg:value|>", "<|tool_arg:end|>"]
 
   deepseek_v3:
     registry: deepseek_v3
@@ -870,6 +893,7 @@ unified_display:
     kimi: 'Single Family Test: Kimi K3 XTML'
     minimax_m3: 'Single Family Test: MiniMax M3 native recovery'
     mistral: 'Single Family Test: Mistral calls without an end marker'
+    solar: 'Single Family Test: Solar Open2 key/value calls'
     muse: 'Single Family Test: Muse-specific'
     muse_spark: 'Single Family Test: Muse Spark message phases'
     gpt_oss: 'Single Family Test: GPT-OSS Harmony'

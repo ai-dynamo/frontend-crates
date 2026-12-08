@@ -155,6 +155,10 @@ macro_rules! unified_family_tests {
             fn qwen3_coder() {
                 $runner("qwen3_coder");
             }
+            #[test]
+            fn solar_open2() {
+                $runner("solar_open2");
+            }
         }
     };
 }
@@ -232,6 +236,10 @@ macro_rules! native_family_tests {
             #[test]
             fn qwen3_coder() {
                 $runner("qwen3_coder");
+            }
+            #[test]
+            fn solar_open2() {
+                $runner("solar_open2");
             }
         }
     };

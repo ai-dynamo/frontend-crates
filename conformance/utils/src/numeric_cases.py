@@ -89,7 +89,9 @@ _STRING_FALLBACK_LABELS = {label for _, label, _, _, expected in NUMERIC_VARIANT
 _NUMERIC_GROUPS = {label: "7-14.string" if label in _STRING_FALLBACK_LABELS
                   else label.split(".", 1)[0] for _, label, *_ in NUMERIC_VARIANTS}
 SCHEMA_DIRECTED_FAMILIES = {"qwen3", "qwen3_coder", "minimax_m2", "glm47", "minimax_m3"}
-NUMERIC_SCHEMA_DIRECTED_FAMILIES = SCHEMA_DIRECTED_FAMILIES | {"beam", "nemotron_v3"}
+# Solar Open2 types literal values by the first non-null schema type, so it keeps the
+# integer/string union (like Qwen3) rather than narrowing it.
+NUMERIC_SCHEMA_DIRECTED_FAMILIES = SCHEMA_DIRECTED_FAMILIES | {"beam", "nemotron_v3", "solar_open2"}
 
 
 def numeric_group(label):
