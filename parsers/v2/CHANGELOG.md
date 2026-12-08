@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.10.19](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-parsers-v2-v0.10.18...dynamo-parsers-v2-v0.10.19) - 2026-12-08
+
+### Bug fixes
+
+- *(parsers)* Cap whitespace in Harmony tool arguments ([#733](https://github.com/ai-dynamo/frontend-crates/pull/733))
+
 ## [0.10.18](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-parsers-v2-v0.10.17...dynamo-parsers-v2-v0.10.18) - 2026-12-07
 
 ### Bug fixes
