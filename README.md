@@ -50,12 +50,7 @@ The root [`Cargo.lock`](./Cargo.lock) is committed for reproducible CI and demo-
 Each crate can still be built or tested directly:
 
 ```bash
-cargo build -p dynamo-protocols
-cargo build -p dynamo-tokenizers
-cargo build -p dynamo-parsers
-cargo build -p dynamo-renderer
-cargo build -p dynamo-multimodal
-cargo build -p dynamo-demo-server --release
+cargo build --locked -p dynamo-parsers-v2
 ```
 
 Repository hygiene checks:

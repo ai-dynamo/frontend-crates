@@ -38,6 +38,6 @@ Fix implementation failures against the reviewed contract. If a case exposes an 
 
 ## 3. Capture and hand off the report
 
-Recapture affected latest Dynamo v2 observations using the commands in [Prepare GOLDEN and refresh latest Dynamo v2 observations](../../../conformance/README.md#prepare-golden-and-refresh-latest-dynamo-v2-observations). Follow the [conformance README](../../../conformance/README.md#generate-the-latest-or-history-report) to generate the latest report locally and refresh `conformance/CONFORMANCE_v2.html` when requested. Historical backfills and v1 captures are outside this workflow. Do not commit generated reports unless specifically requested.
+[Recapture native Dynamo v2 Latest](../../../conformance/README.md#prepare-golden-and-refresh-latest-dynamo-v2-observations). [Regenerate the report](../../../conformance/README.md#generate-the-latest-or-history-report), refresh `conformance/CONFORMANCE_v2.html`, and inspect it over HTTP. Keep generated reports out of Git unless requested.
 
 Serve the report through the workspace's approved local HTTP route and provide its URL. Inspect every affected case in the GUI, including input, initialization, chunks, GOLDEN, and actual output. Check event order, argument fidelity, markup leaks, and missing observations. **Pause for humans to visually review the report.** Report the candidate revision, changed files, executed tests, microbenchmark setup and results, exclusions, and unresolved decisions. Distinguish completed checks from checks that were not run.
