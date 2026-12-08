@@ -98,7 +98,7 @@ they call and how they obtain the spec:
 
 ```rust
 pub trait MmFamilyProcessor: Send + Sync {
-    fn capabilities(&self) -> Capabilities; // query with supports(Modality)
+    fn capabilities(&self) -> Capabilities; // query with supports(Modality) and tensors()
     fn num_media_tokens(&self, media: &MediaMetadata) -> Result<usize>;
     fn process_item(&self, media: &DecodedMedia) -> Result<ProcessedItem>;
     fn process_items(&self, input_ids: &[i32], media: &[DecodedMedia])
@@ -134,28 +134,59 @@ pub fn processor_from_spec(json: &str)     -> Result<Box<dyn MmFamilyProcessor>>
 pub fn spec_from_hf_configs(config_json: &str, preprocessor_config_json: &str)
     -> Result<ProcessorSpec>;
 pub fn spec_from_model_dir(dir: &Path) -> Result<ProcessorSpec>;
+pub fn processor_sources(dir: &Path) -> Result<ProcessorSources>;
 
 // The resize kernel of the HF image processor class that a host loaded:
 pub fn image_processor_resampler(name: &str) -> Option<Resampler>;
+
+// What a host reads around the processor, and the kernel of the class it loaded:
+impl ProcessorSpec {
+    pub fn model_facts(&self) -> Result<ModelFacts>;
+    pub fn with_resampler(self, resample: Resampler) -> Result<Self>;
+}
 ```
 
-`spec_from_model_dir` reads `preprocessor_config.json`, or the nested
-transformers v5 `processor_config.json` when a checkpoint ships only that
-file (GLM-5.3-Flash). For GLM-5.3-Flash it gives the metadata-only
-`ProcessorSpec::Glm5Next`; `registry::glm5_next_pixel_spec(config_json,
-processor_config_json)` gives the image and video pixel spec from the same
-files (§6). For Qwen, `spec_from_hf_configs` resolves images
-only. Qwen3-Omni (`qwen3_omni_moe`) resolves to the same `QwenVlSpec`, with
-the token ids of `thinker_config`. The resolver accepts the audio knobs of
-its `preprocessor_config.json` and ignores them. A Mistral Large 4 directory
-resolves from `params.json` and `processor_config.json` to the HF
-`PixtralProcessor` pipeline; a mistral-common engine such as vLLM counts differently (§9).
-An Inkling directory needs only `config.json` (§11).
+`spec_from_model_dir` reads each part of the processor from the first file
+that holds it, in the order transformers v5 loads them, and so vLLM and
+SGLang (`processor_sources`):
+
+- image settings: the `image_processor` entry of `processor_config.json`,
+  else `preprocessor_config.json`;
+- video settings: the `video_processor` entry, else
+  `video_preprocessor_config.json`, else `preprocessor_config.json`;
+- the processor's own settings: the top level of `processor_config.json`.
+
+A null entry counts as missing, and keys never merge across files.
+`spec_from_hf_configs` takes one file: the nested `processor_config.json`
+when it has an `image_processor` or `video_processor` entry, else the flat
+`preprocessor_config.json`, which then gives the image settings only. For
+GLM-5.3-Flash it gives the metadata-only `ProcessorSpec::Glm5Next`;
+`registry::glm5_next_pixel_spec(config_json, processor_config_json)` gives
+the image and video pixel spec from the same file (§6), whose planner counts
+as `ProcessorSpec::Glm5Next` does. `spec_from_model_dir` gives that pixel
+spec, or `ProcessorSpec::Glm5Next` when the files lack the pixel knobs. A
+Mistral Large 4 directory resolves from `params.json` and the processor files to the HF
+`PixtralProcessor` pipeline; a mistral-common engine such as vLLM counts
+differently (§9). Qwen3-Omni (`qwen3_omni_moe`) resolves to the same
+`QwenVlSpec`, with the token ids of `thinker_config`. The resolver accepts the
+audio knobs of its `preprocessor_config.json` and ignores them.
+An Inkling directory needs only `config.json` (§11), and so does a
+DeepSeek-V4 or V4.1 directory without a processor file.
 
 A host that loads another image processor class than a default host, for
-example SGLang under `--image-processor-backend pil`, sets `resample` from
-`registry::image_processor_resampler` with the name of the loaded class.
+example SGLang under `--image-processor-backend pil`, calls
+`ProcessorSpec::with_resampler` with the kernel that
+`registry::image_processor_resampler` gives for the name of the loaded class.
 The class names are those of Transformers 5.4 and later.
+
+`ProcessorSpec::model_facts` gives what a host reads around the processor:
+the position scheme, the token ids of the expanded prompt, and the code that
+selects the resize kernel (the HF image processor class or the family). A
+host reads these instead of a table per family. The facts come from the spec
+alone, so a spec from a directory and the same spec as JSON give the same
+facts. `spec_from_model_dir` depends only on the directory, so an engine and
+a router that resolve the same directory get the same spec. `capabilities().tensors()` of
+the built processor tells whether it makes tensors or only counts tokens.
 
 ### 2.1 A router (e.g. dynamo) — accounting and routing, no pixel work
 
@@ -180,7 +211,9 @@ decoded media or a passthrough URL.
 
 | when | API | in → out |
 | --- | --- | --- |
+| boot, per model | `registry::spec_from_model_dir`, then `ProcessorSpec::model_facts` | config dir → `ProcessorSpec` and its `ModelFacts`; `Err` = model unsupported |
 | boot, per worker pool | `registry::build_processor` | spec pre-resolved by the engine's gate or config dir → `Box<dyn MmFamilyProcessor>` |
+| boot | `image::mirrors_pillow` | the engine's `PIL.__version__` → whether the crate gives the same pixels as that Pillow release (`image::PILLOW_VERSIONS`) |
 | per image without a supplied hash | `content_hash_bytes` | encoded bytes → SGLang's fallback `u64` identity |
 | per image | `MmFamilyProcessor::decode_image` | bytes + `DecodeLimits` → `DecodedMedia::Image`, or `DecodedMedia::ImageRgba` for a family that composites alpha after its resize (8-bit samples and 16-bit PNG, header-checked caps, family-specific EXIF and alpha policy) |
 | per image | `MmFamilyProcessor::process_item` | `DecodedMedia` → `ProcessedItem` (preserves modality, feature-token count, tensors, and optional geometry) |
@@ -273,7 +306,7 @@ The engine scatters the ViT's 12 output embeddings into positions `2..14`
 | per video, no rule | `Video::decode_sampled` | `num_frames` + limits → evenly spaced frames at source size (`sample_indices` gives the same indices for `decode`) |
 | one-shot | `video_decode::probe`, `decode_frames`, `decode_sampled` (+ `_from`) | the same on bytes or a `ByteSource`, each reading the container itself |
 | image-only backends | `frames::encode_jpeg_frames` | `VideoFrames` + JPEG quality → one JPEG per frame with its timestamp |
-| per video, Qwen3-VL, Qwen3.5, `qwen4_exp`, `qwen4_moe` | `process_item(DecodedMedia::Video)`, `layout_with_text`, `positions_with_features` | sampled frames, their source indices and fps, and a `TextEncoder` → features, grid, expanded prompt and M-RoPE; needs a `QwenVlSpec.video` |
+| per video, Qwen3-VL, Qwen3.5, `qwen4_exp`, `qwen4_moe` | `process_item(DecodedMedia::Video)`, `layout_with_text`, `positions_with_features`; `QwenVlProcessor::video_layout` from metadata | sampled frames, their source indices and fps, and a `TextEncoder` → features, grid, expanded prompt and M-RoPE; needs a `QwenVlSpec.video` |
 | per video, GLM-5.3-Flash | `video::sample::glm_frame_indices`, then `process_items` (several videos split the budget), `layout_with_text`, `positions_with_features` | source frame count and `VideoInfo::average_fps` → the frames to decode; those frames → features, grid, expanded prompt and M-RoPE; needs a `Glm5NextSpec.video` (§6) |
 | per video, Nemotron 3.5 Super VL | `rewrite_prompt`, `process_items`, `layout_with_text`; `NemotronVlProcessor::video_layout` from metadata | sampled frames, their source indices and fps, and a `TextEncoder` that can decode → features and expanded prompt (§8); needs a `NemotronVlSpec.video` |
 
@@ -399,7 +432,7 @@ Each item reproduces a specific Python behavior, most of them **bit-exactly**:
 
 | this crate | on-par Python API | parity |
 | --- | --- | --- |
-| `registry::spec_from_hf_configs` / `spec_from_model_dir` | `AutoProcessor.from_pretrained` (config parsing + processor selection) | selection semantics; unknown knobs → `Err`, never approximation. For Qwen3-VL, Qwen3.5, `qwen4_exp` and `qwen4_moe`, only `spec_from_model_dir` reads the video processor config, in transformers v5's order: the `video_processor` entry of `processor_config.json`, then `video_preprocessor_config.json` (HF's last fallback, the image `preprocessor_config.json`, is not read). A video config it cannot honor leaves `video` off (`capabilities()` reports no video) instead of failing the image spec |
+| `registry::spec_from_hf_configs` / `spec_from_model_dir` | `AutoProcessor.from_pretrained` (config parsing + processor selection) | selection semantics; unknown knobs → `Err`, never approximation. Both read the processor files in transformers v5's order (§2). For Qwen3-VL, Qwen3.5, `qwen4_exp` and `qwen4_moe` they also resolve the video processor config. A video config the crate cannot honor leaves `video` off (`capabilities()` reports no video) instead of failing the image spec |
 | `registry::processor_from_spec` | building the processor from already-resolved kwargs | selection semantics |
 | `MmFamilyProcessor::num_media_tokens` | `_get_num_multimodal_tokens(…)` | exact token counts from typed image/video/audio metadata, no pixel or feature-extraction work; for a family that sizes media by the whole request, the span of the item alone (§8) |
 | `image::resize::resize_rgb(Pil(_))` | `PIL.Image.resize` (LANCZOS/BICUBIC, u8) | **bitwise** (PIL's i32 fixed-point kernels, and Pillow 12.3's pass order: images taller than 100× their width shrink vertically first) |
@@ -426,6 +459,7 @@ Each item reproduces a specific Python behavior, most of them **bit-exactly**:
 | `image::resize::resize_rgb(AtenF32Bicubic)` | torchvision v1 `transforms.functional.resize(BICUBIC, antialias=True)` on a uint8 tensor (f32, then clamp and round) | **bitwise** against torch 2.14.1's AVX2 and AVX-512 CPU dispatch for outputs at least 2 pixels wide (a 45-size sweep of upscales and integer and non-integer downscales); torch's DEFAULT dispatch can differ by one |
 | `models::nemotron_vl::NemotronVlProcessor` with `sizing = sglang` | SGLang `NanoNemotronVLImageProcessor.process_mm_data_async` → `[1, 3, H, W]` bfloat16 features, expanded ids, item offsets (`feature_ranges`) | **bitwise** for a prompt given as token ids, including the request budget |
 | `models::nemotron_vl::NemotronVlProcessor` with `sizing = hf` | the checkpoint's `image_processing_nemotron_h_omni.py` `_preprocess` sizes and `num_tokens` | exact tile sizes and token counts; no pixel path |
+| `models::nemotron_vl::NemotronVlProcessor::vllm` (`sizing = vllm`) | vLLM 0.34.0 `DynamicResolutionImageTiler.compute_params` (`transformers_utils/processors/nano_nemotron_vl.py`) for Nemotron 3 Nano Omni | exact tile sizes and token counts for the whole request, from sizes alone; no pixel path |
 | `NemotronVlProcessor` video with `sizing = sglang` | SGLang `NanoNemotronVLImageProcessor.process_mm_data_async` with `video_data`, on the frames it sampled → `[frames, 3, H, W]` bfloat16, expanded ids, item offsets | **bitwise**, including the processor's EVS split of the `<image>` counts, which the engine changes after pruning (§8; SGLang 25c1c439 goldens in `tests/fixtures/nemotron_vl_video`) |
 | `NemotronVlProcessor` video with `sizing = hf` | the checkpoint's `processing_nemotron_h_omni.py` with `videos=` and `video_metadata` | exact frame size, token counts and expanded ids; no pixel path |
 | `models::qwen_vl::mrope_image_only` | `get_rope_index` (in transformers' Qwen model code; image-only branch, identical across Qwen generations) | exact, optional model-input preparation beyond strict `AutoProcessor` parity |
@@ -436,10 +470,12 @@ Each item reproduces a specific Python behavior, most of them **bit-exactly**:
 | `models::kimi_k25::KimiK25Processor::process_item` | the Kimi-K2.5 checkpoint's `KimiK25VisionProcessor.preprocess` → `pixel_values`, `grid_thws` | **bitwise** against Pillow 12.3 from the decoded pixels on (resize, pad, normalize, patchify) |
 | `models::pixtral::PixtralProcessor::process_item` | HF `PixtralProcessor` with `PixtralImageProcessor` / `PixtralImageProcessorPil` (transformers v5.19.0), on the CPU → `pixel_values`, `image_sizes` | **bitwise**, one item per image at its own size |
 | `models::pixtral::PixtralProcessor::grid` / `layout` | HF `get_resize_output_image_size` and `replace_image_token`; SGLang's one offset run per grid row | exact sizes, ids, and per-row feature ranges |
-| `models::muse_spark::MuseSparkProcessor` | SGLang `MuseSpark1xOmniMultimodalProcessor.process_mm_data_async` on the CPU (`find_resize_target`, Pillow Lanczos, the normalize table) → `[3, H, W]` f32 features, expanded ids, offsets | **bitwise** against Pillow 12.3, including CPython's tie order (`tests/fixtures/muse_spark`) |
+| `models::muse_spark::MuseSparkProcessor` | SGLang `MuseSpark1xOmniMultimodalProcessor.process_mm_data_async` on the CPU (`find_resize_target`, `_video_frames`, Pillow Lanczos, the normalize table) and `preprocess_audio` → `[3, H, W]` image, `[T, 3, H, W]` video and `[n]` audio f32 features, expanded ids, offsets | **bitwise** against Pillow 12.3, including CPython's tie order, and the video frame pick of PyTorch's AVX2 and AVX-512 CPU kernels (`tests/fixtures/muse_spark`) |
 | `models::inkling::InklingProcessor::process_item` | SGLang `InklingImageProcessor` (PIL decode, PIL Lanczos rescale, numba patchify) and its default sglang-mm kernel → `vision_patches_bthwc` | **bitwise** bfloat16, one item per image (§11) |
 | `models::llava::LlavaProcessor::process_item` / `layout` | HF `LlavaProcessor` with `CLIPImageProcessor` / `CLIPImageProcessorPil` (transformers v5.19.0), on the CPU → `pixel_values`, expanded ids | **bitwise**, one `[1, 3, H, W]` crop per image (§12) |
 | `models::llama4::Llama4Processor::process_item` / `layout` | HF `Llama4Processor` with `Llama4ImageProcessor` (transformers v5.19.0, torch 2.14.1) → bfloat16 `pixel_values`, expanded ids | **bitwise**, one `[tiles, 3, 336, 336]` item per image (§12) |
+| `models::phi3v::Phi3VProcessor::process_item` / `layout` | the remote-code `Phi3VProcessor` of Phi-3-Vision and Phi-3.5-Vision (transformers v5.19.0, torch 2.14.1) → `pixel_values`, `image_sizes`, expanded ids | **bitwise** against torch's AVX2 and AVX-512 CPU dispatch (§14) |
+| `models::llava_next::LlavaNextProcessor::process_item` / `num_media_tokens` | HF `LlavaNextProcessor` with `LlavaNextImageProcessor` / `LlavaNextImageProcessorPil` (transformers v5.19.0), on the CPU → `pixel_values`, `image_sizes`, expanded ids; `_get_num_multimodal_tokens` | **bitwise**, one `[1 + tiles, 3, H, W]` stack per image; counts from width and height alone (§15) |
 
 For workers that transpose EXIF, pair `dimensions_exif_transposed` for token
 accounting with `decode_rgb_exif_transposed` for pixels. Raw APIs remain
@@ -591,8 +627,9 @@ integer arithmetic, which is exact while the numerator stays below 2⁵³;
 larger products return `LimitExceeded` rather than risk a one-patch drift.
 
 The registry exposes **metadata-only** planning: `ProcessorSpec::Glm5Next` /
-`{"family": "glm5_next", ...}` take `image_token_id`, an optional
-`video_token_id`, and the six geometry knobs above; there are no serving
+`{"family": "glm5_next", ...}` take `image_token_id`, the optional
+`video_token_id`, `image_start_token_id` and `image_end_token_id`, and the six
+geometry knobs above; there are no serving
 defaults. `spec_from_hf_configs` selects this family for `glm5_next` and
 accepts either the flat image-processor object or the nested
 `processor_config.json` (`image_processor` / `video_processor` /
@@ -825,10 +862,13 @@ CUDA_VISIBLE_DEVICES="" python multimodal/tests/fixtures/mm_parity/generate.py \
     --family kimi_k25 [--check] --model-dir <moonshotai/Kimi-K2.5 dir> --frameworks hf
 ```
 
-## 8. Nemotron 3.5 Super VL images and videos
+## 8. Nemotron 3.5 Super VL and Nemotron 3 Nano Omni
 
 `models::nemotron_vl` serves `model_type = "nemotron_h_omni"`
-(NVIDIA-Nemotron-3.5-Super-VL-120B-A12B, BF16 and NVFP4). Each image becomes
+(NVIDIA-Nemotron-3.5-Super-VL-120B-A12B, BF16 and NVFP4), images and videos.
+It also serves the images of `model_type = "NemotronH_Nano_Omni_Reasoning_V3"`
+(Nemotron-3-Nano-Omni-30B-A3B-Reasoning, BF16, FP8 and NVFP4), as vLLM sizes
+them; "Nemotron 3 Nano Omni" below gives the details. Each image becomes
 one dynamic-resolution tile. Its `<image>` placeholder expands to `<img>`,
 one `<image>` per feature token, and `</img>`.
 
@@ -840,7 +880,8 @@ The spec field `sizing` names the reference to mirror:
 | `sizing` | reference | parity |
 | --- | --- | --- |
 | `sglang` | SGLang `NanoNemotronVLImageProcessor` on a prompt of token ids | **bitwise**, full pixel path: SGLang's size math and request budget, PIL bicubic on u8, the per-channel normalize table, planar `[1, 3, H, W]` bfloat16 (`TensorData::Bf16`), 1-D positions |
-| `hf` | `image_processing_nemotron_h_omni.py` in the checkpoint | exact tile sizes and token counts. `process_items` returns `Unsupported`, because the float32 antialias bicubic kernel is not mirrored. vLLM uses the same size formula but adds a text-aware request budget that this mode does not apply, so counts differ from a vLLM worker when text plus images exceed the context: for 3 x 1920x1080 at context 4096 with 10 text tokens, vLLM 0.28 gives 1344 tokens each (Dynamo's router pins it) and `hf` 2040 |
+| `hf` | `image_processing_nemotron_h_omni.py` in the checkpoint | exact tile sizes and token counts. `process_items` returns `Unsupported`, because the float32 antialias bicubic kernel is not mirrored. vLLM uses the same size formula, then shrinks the images of a request toward its budget, which this mode does not do: for 3 x 1920x1080 at `max_model_len` 4096, vLLM 0.34.0 gives 1323 tokens each and `hf` 2040 |
+| `vllm` | vLLM 0.34.0 `DynamicResolutionImageTiler`, for Nemotron 3 Nano Omni | exact tile sizes and token counts for the whole request, from sizes alone. `process_items` returns `Unsupported`. JSON only: the typed spec is `ProcessorSpec::NemotronVlVllm` with `sizing = hf`, which `NemotronVlProcessor::vllm` builds |
 
 `spec_from_model_dir` resolves the spec of the HF processor: `sizing = hf`,
 and `max_model_len` from the image-processor knobs. As transformers 5.19.0
@@ -853,8 +894,7 @@ sets two public fields before `build_processor`:
 `sizing = NemotronVlSizing::Sglang`, and `max_model_len` = SGLang's
 `--context-length`, or 8192 when the flag is not set (0 is refused). SGLang
 reads the geometry from `config.json`, so resolution refuses a checkpoint
-where `config.json` or a flat `preprocessor_config.json` disagrees with the
-knobs that HF loads.
+where `config.json` disagrees with the knobs that HF loads.
 
 The tile size depends on the whole request. With `sglang` sizing, the images
 share `max_model_len` minus the text tokens; each id that is not `<image>` is
@@ -957,6 +997,44 @@ of 4 aspect ratios, an odd frame count, one frame, no fps, SGLang with
 SGLang request (two frame sizes; one size with `video_target_num_patches`
 1024).
 
+Nemotron 3 Nano Omni. `spec_from_model_dir` resolves
+`model_type = "NemotronH_Nano_Omni_Reasoning_V3"` to `ProcessorSpec::NemotronVlVllm` with
+`video` unset: images only. vLLM reads the geometry from `config.json`
+(`patch_size`, `downsample_ratio`, `norm_mean`, `norm_std`, and
+`vision_config.args.min_num_patches` and `max_num_patches`). It never reads
+`preprocessor_config.json`. Resolution reads the same keys. It refuses a
+processor file that disagrees with them (`InvalidInput`), that names another
+`image_processor_type`, or that holds an unknown knob (`Unsupported`). The
+BF16 checkpoint ships a dynamic-resolution processor file, and the FP8 and
+NVFP4 checkpoints ship InternVL tile knobs (`image_size`, `max_num_tiles`,
+`use_thumbnail`). All three resolve to the same spec, and so does a directory
+without a processor file. Without
+`vision_config.args.min_num_patches`, vLLM takes its InternVL tile path, which
+is `Unsupported`. `max_model_len` is vLLM's default `--max-model-len`,
+`llm_config.max_position_embeddings` (262144). A consumer that starts vLLM
+with `--max-model-len` sets the field to the same value.
+`spec_from_hf_configs` returns `Unsupported`, as for Super VL.
+
+With `vllm` sizing, the images of a request share a budget of
+`(max_model_len - 4) * 4` patches, and at least `min_num_patches` per image.
+Each image first gets a limit of the whole budget, capped at
+`max_num_patches`, and HF's size formula. Then, for at most 10 rounds, vLLM
+scales the limit of each image by the budget over the total, with
+`min_num_patches` as the lowest limit. When no limit gets smaller in a round,
+each image gets `min_num_patches`. When no round fits the budget, vLLM raises,
+and the crate returns `InvalidInput`. A small image does not grow to its
+limit: in a request over the budget, `tiny_10x10.png` gets 1 token. An image
+too thin for a tile is `InvalidInput`, as with `hf` sizing. vLLM 0.34.0
+counts no text in the budget, because its processor sees dummy text in place
+of the prompt, so the crate ignores the text ids. To mirror a budget that
+counts text, as Dynamo's in-tree counter does, lower `max_model_len` by the
+text tokens: 3 x 1920x1080 at 4096 gives 1323 tokens each, and at 4086 (4096
+less 10 text tokens) 1344 each. `num_media_tokens` and `process_items` return
+`Unsupported`; a router calls `layout_from_metadata` or `plan_images`.
+vLLM's processor cache runs the processor only on the images that miss the
+cache (`_cached_apply_hf_processor`), so fewer images can share the budget.
+The crate mirrors a request where every image misses the cache.
+
 `tests/fixtures/mm_parity/families/nemotron_vl.py` records both references
 from the config, processor and tokenizer files of the checkpoint, with the
 library versions. It runs SGLang's processor on CPU, and the HF remote-code
@@ -974,6 +1052,18 @@ resolution, SGLang's requests from sizes alone (sizes below the minimum,
 identity, rounding ties, thin images, request budgets), the HF requests and
 digested random sweeps for both references, from
 `tests/fixtures/nemotron_vl/sizes.json`.
+
+`mm_parity` also replays `tests/fixtures/mm_parity/nemotron-3-nano-omni.json`
+against vLLM 0.34.0, from the image sizes (`replay: metadata`). For Nano
+Omni, `nemotron_vl_planning` covers spec resolution, vLLM's requests, the
+counts that Dynamo's in-tree counter pins, and digested random sweeps, from
+`tests/fixtures/nemotron_vl/nano_omni_sizes.json`. The table `nano_omni` of
+the same module records them from the BF16 checkpoint:
+
+```sh
+python multimodal/tests/fixtures/mm_parity/generate.py --family nemotron_vl:nano_omni \
+    --model-dir <checkpoint dir> --frameworks vllm --vllm-python <python> [--check]
+```
 
 ## 9. Mistral Large 4 (Pixtral) images
 
@@ -1034,10 +1124,12 @@ and the refusals against `tests/fixtures/pixtral/geometry.json`, which
 `tests/fixtures/mm_parity/generate.py --family pixtral` writes beside the
 table from the HF processor.
 
-## 10. Muse Spark Omni images
+## 10. Muse Spark Omni images, video and audio
 
-`models::muse_spark::MuseSparkProcessor` (`ProcessorSpec::MuseSpark`, JSON
-`"family": "muse_spark"`) mirrors SGLang's `MuseSpark1xOmniMultimodalProcessor`
+`models::muse_spark::MuseSparkProcessor` (`ProcessorSpec::MuseSpark` for images,
+`ProcessorSpec::MuseSparkOmni` with video or audio; JSON `"family": "muse_spark"`,
+with `video` and `audio` keys beside the image fields) mirrors SGLang's
+`MuseSpark1xOmniMultimodalProcessor`
 on the CPU. Transformers has no `MuseSparkProcessor`. Its
 `MuseGlimmerImageProcessor`, which the checkpoint names, sizes without the
 token minimum and with another fallback, so SGLang is the reference.
@@ -1059,22 +1151,66 @@ token minimum and with another fallback, so SGLang is the reference.
   replaces it with `<|image_start|>`, one `<|patch|>` per cell, and
   `<|image_end|>`; the `<|patch|>` run takes the embeddings. Positions are
   1-D. `num_media_tokens` is the span, `rows * cols + 2`.
+- **Video.** `MuseSparkVideoSpec::frame_indices` picks the frames to decode
+  as `_video_frames` does for a decoder: `fps` frames per second of the
+  source, at most `num_frames`, rounded down to a multiple of
+  `max(2, patch_temporal)` and never below it, spread by
+  `torch.linspace(...).long()` in f32; a shorter video repeats its last frame.
+  The pick matches PyTorch's AVX2 and AVX-512 CPU kernels; with
+  `ATEN_CPU_CAPABILITY=default`, PyTorch can pick a neighboring frame. Every frame takes the first frame's
+  grid, bounded by
+  `max_video_frame_tokens`, and the frames stack to `[T, 3, H, W]` f32. The
+  prompt's `<|video|>` becomes `<|vid_start|>`, then per clip of
+  `patch_temporal` frames a `<|vid_frame_separator|>` after the first, the
+  timestamp text of the clip's first frame and one `<|video|>` per cell, then
+  `<|vid_end|>`. The host encodes the timestamp text through
+  `layout_with_text`.
+- **Audio.** `process_item` takes PCM at 24 kHz, SGLang's `AUDIO_SAMPLE_RATE`,
+  and averages up to 4 channels to one mono `[n]` f32 waveform as torch's
+  `mean(dim=0)` does (a sum in channel order, then a division). Torch sums
+  more channels in another order, so more are `InvalidInput`. The item
+  takes `ceil(n / samples_per_token)` tokens. The prompt's `<|audio|>` becomes
+  `<|soft_audio_start|>`, one `<|audio|>` per token and `<|soft_audio_end|>`.
+- **Expanded spans.** A prompt that already holds an `<|image_start|>`,
+  `<|vid_start|>` or `<|soft_audio_start|>` span keeps it as sent when its
+  feature-token runs equal the item's, one run per image, clip or audio, as
+  SGLang's `_find_runs` checks. Any other span is `InvalidInput`.
 
-`spec_from_model_dir` reads what SGLang reads: the ids from `tokenizer.json`
-and the cell from `config.json` `vision_config`. The bounds and
-normalization are SGLang's (1 to 4096 tokens, mean and std 0.5). SGLang reads
-no image processor file for Muse, so neither does the resolver.
+`spec_from_model_dir` reads what SGLang reads: the ids from `tokenizer.json`,
+the cell and `patch_temporal` from `config.json` `vision_config`, and
+`fps`, `num_frames`, `max_video_frame_tokens` and `frame_timestamp_format`
+from the `video_processor` entry of `processor_config.json`, with
+`PreprocessConfig`'s defaults (2, 96, 144 and `Time: {s:.1f}s`) for a
+missing key. The image bounds and normalization are SGLang's (1 to 4096
+tokens, mean and std 0.5). SGLang reads no image processor file for Muse,
+so neither does the resolver. The spec takes no video when the tokenizer
+lacks a video id, or when `processor_config.json`, its `video_processor`
+entry or a video value is malformed. Images resolve in each case.
+`samples_per_token` is the
+product of `config.json` `audio_config.patch_sizes` (1920 when omitted), and
+the spec takes no audio when the tokenizer lacks one of the three audio ids.
+Video or audio is also off when one of its ids is past i32 or repeats the id
+of another modality. A checkpoint with neither resolves to
+`ProcessorSpec::MuseSpark`, and one with either to `ProcessorSpec::MuseSparkOmni`.
 `spec_from_hf_configs` refuses `muse_spark`: the two files lack the
 `<|image_start|>` and `<|image_end|>` ids.
 
-Video and audio are `Unsupported`, though SGLang serves both.
+The host resamples audio to 24 kHz before `process_item`, which refuses
+other rates, and `num_media_tokens` takes the 24 kHz sample count. SGLang's
+loaders decode to 24 kHz mono with FFmpeg (torchcodec, or PyAV for a
+container), so its `preprocess_audio` gets one channel. `audio::waveform`
+resamples with rubato, and FFmpeg's downmix weights each channel by its
+layout, so a host that resamples or downmixes another way gives other samples.
 
-Not implemented, each an `InvalidInput` where SGLang serves the request:
+`process_item` takes a video's frames as sent, in whole clips: the host
+decodes the frames `frame_indices` picks. SGLang samples a frame list that a
+host decoded itself a second time; this crate does not.
 
-- A prompt that already holds an expanded `<|image_start|>` span. SGLang
-  keeps the span.
-- SGLang's text placeholder `<image>` in a raw prompt. SGLang expands it;
-  the chat template never writes it (it escapes `<image>` in user text).
+Not implemented: SGLang's text placeholders `<image>`, `<video>` and `<audio>`
+in a raw prompt are `InvalidInput`. SGLang expands them; the chat template
+writes `<|patch|>`, `<|video|>` and `<|audio|>` instead, and escapes `<image>`
+in user text. A media token with no item is `InvalidInput` too, where SGLang
+leaves its text placeholder in the prompt.
 
 SGLang's optional GPU resize gives other pixel values. Pillow 12.1 and 13
 order the two Lanczos passes differently from Pillow 12.2 and 12.3, which
@@ -1094,6 +1230,26 @@ orders the two Lanczos passes differently):
 ```sh
 CUDA_VISIBLE_DEVICES="" python multimodal/tests/fixtures/muse_spark/generate.py [--check] \
     <amd/Muse-Spark-Open-816B-A42B-Quark-MXFP4 dir>
+```
+
+It also replays `video.json`, which `generate_video.py` records from SGLang's
+`_video_frames` (10 decoder inputs) and `preprocess_video` (3 drawn videos:
+features, clip timestamps and their text) with the checkpoint's
+`video_processor` values:
+
+```sh
+PYTHONPATH=<sglang>/python python multimodal/tests/fixtures/muse_spark/generate_video.py \
+    > multimodal/tests/fixtures/muse_spark/video.json
+```
+
+It also replays `audio.json`, which `generate_audio.py` records from SGLang's
+`preprocess_audio` (8 drawn waveforms, 1 to 4 channels) and its audio
+placeholder expansion and feature runs (6 prompts) with the checkpoint's
+tokenizer and `audio_config`:
+
+```sh
+PYTHONPATH=<sglang>/python python multimodal/tests/fixtures/muse_spark/generate_audio.py \
+    <checkpoint dir> > multimodal/tests/fixtures/muse_spark/audio.json
 ```
 
 ## 11. Inkling images
@@ -1149,7 +1305,8 @@ llava` with a `clip_vision_model` tower from `config.json` and the image
 processor file (`preprocessor_config.json`, or the nested transformers v5
 `processor_config.json`). The placeholder count comes from the model, as
 vLLM counts it. A `processor_config.json` count field that disagrees is
-refused, because the model rejects that count.
+refused, because the model rejects that count. A count field that the file
+omits takes its Transformers default.
 
 - **Decode.** `decode_image` is `decode_rgb_exif_transposed`: like
   transformers' `load_image`, it applies the EXIF orientation. An engine
@@ -1173,8 +1330,8 @@ The `mm_parity` test replays the 47 cases of
 `tests/fixtures/mm_parity/llava-1.5.json` (decode forms, sizes on both
 backends, two-image prompts, crop and size overrides, and refusals).
 
-Not implemented: `LlavaImageProcessor` (pad to a square first), other
-vision towers, and LLaVA-NeXT's tiles.
+Not implemented: `LlavaImageProcessor` (pad to a square first) and other
+vision towers. LLaVA-NeXT's tiles are in §15.
 
 ## 13. Llama 4 images
 
@@ -1204,7 +1361,80 @@ it, because its two files lack those ids.
 The `mm_parity` test replays the 38 cases of
 `tests/fixtures/mm_parity/llama-4-scout.json`.
 
-## 14. Roadmap
+## 14. Phi-3-Vision and Phi-3.5-Vision images
+
+`models::phi3v::Phi3VProcessor` (`ProcessorSpec::Phi3V`, JSON
+`"family": "phi3_v"`) mirrors the checkpoints' remote-code `Phi3VProcessor`.
+`spec_from_model_dir` resolves `model_type: phi3_v` from the image processor
+(`num_crops`: 4 for Phi-3.5-Vision, 16 for Phi-3-Vision) and from
+`tokenizer.json`, which gives `image_token_id`, the id of `<|image|>` (32044
+in both checkpoints). As in transformers v5, a non-null `image_processor`
+entry of `processor_config.json` wins over `preprocessor_config.json`.
+
+- **HD transform.** A tall image is transposed. The width becomes the most
+  whole 336-pixel tiles that keep the tile count within `num_crops`; the
+  height keeps the aspect ratio (truncated). PIL's bilinear filter resizes,
+  and white rows pad the height to whole tiles. The image is then transposed
+  back. A side that resizes to 0 pixels (3080x1) is `InvalidInput`, as in
+  the pixel paths of HF and vLLM. `num_media_tokens` also refuses such a size,
+  but HF's `calc_num_image_tokens_from_image_size` counts it.
+- **Pixels.** The CLIP mean and std normalize the image with `ToTensor`'s
+  rounding. The first crop is a 336x336 global view from torch's f32 bicubic
+  interpolate (A = -0.75), summed as torch's AVX2 and AVX-512 dispatch sums
+  it; the DEFAULT dispatch can move a value by one ulp. The tiles follow in
+  row order, and zero crops fill `[num_crops + 1, 3, 336, 336]`.
+- **Prompt.** The prompt tags image `k` as the id `-k`, in order. Each tag
+  expands to `(tiles + 1) * 144 + 1 + (tile rows + 1) * 12` copies of itself.
+  vLLM writes `image_token_id` at these positions instead of `-k`.
+
+The `mm_parity` test replays the 34 cases of
+`tests/fixtures/mm_parity/phi-3.5-vision.json`.
+
+Not implemented: a tag that repeats or comes out of order (`<|image_2|>`
+before `<|image_1|>`). The remote code accepts it, but a crate layout takes
+each item once, in prompt order, so it is `InvalidInput`.
+
+## 15. LLaVA-NeXT images
+
+`models::llava_next::LlavaNextProcessor` (`ProcessorSpec::LlavaNext`, JSON
+`"family": "llava_next"`) mirrors transformers' `LlavaNextProcessor` with
+`LlavaNextImageProcessor` or `LlavaNextImageProcessorPil` (v5.19.0) on the
+CPU. `spec_from_hf_configs` and `spec_from_model_dir` resolve `model_type:
+llava_next` as they resolve `llava` (§12), and also read
+`image_grid_pinpoints`. The model cuts its features into tiles with the
+pinpoints of `config.json` and the tile of `vision_config.image_size`, so
+a checkpoint whose processor tiles otherwise is refused.
+
+- **Decode.** As in §12: `decode_rgb_exif_transposed` applies the EXIF
+  orientation, like transformers' `load_image`.
+- **Pixels.** `select_best_resolution` picks the pinpoint that keeps the
+  most pixels of the image, then wastes the fewest. The image resizes into
+  it with its aspect ratio kept, is centered in zeros (an odd pixel of
+  padding goes after the image), and is cut into row-major tiles. The whole
+  image, squashed to one tile, comes first. `models::clip::ClipPipeline`
+  normalizes each tile, so `pixel_values` is `[1 + tiles, 3, 336, 336]`
+  per image. `image_sizes` is the decoded `[height, width]`. HF pads a
+  batch with zero tiles; the model drops them.
+- **Prompt.** Each `<image>` expands to one copy of itself per feature:
+  the base tile (576 at 336x336 with the `default` strategy), the tile grid
+  without the rows or columns that hold only padding, and one newline per
+  grid row. The count needs only the width and height, so
+  `num_media_tokens` gives it from `MediaMetadata`: 2,340 for an 800x600
+  image. On 4,900 sizes from 1 to 32,768 pixels a side, it equals HF's
+  `_get_num_multimodal_tokens` (transformers 5.19.0).
+
+The `mm_parity` test replays the 50 cases of
+`tests/fixtures/mm_parity/llava-v1.6-mistral-7b.json` (decode forms, sizes
+that pick each pinpoint on both backends, two-image prompts, and refusals).
+`llava-hf/llava-v1.6-vicuna-7b-hf` resolves to the same spec, and
+`llava-hf/llava-v1.6-34b-hf` to the same spec with `image_token_id` 64000.
+
+Not implemented: a request override of the size or the pinpoints, which
+changes HF's tiles but not its count, the `full` feature strategy, whose
+features `LlavaNextModel` cannot pack into tiles, and vision towers other
+than CLIP.
+
+## 16. Roadmap
 
 The crate implements and golden-tests the image pipeline end to end
 for `models::qwen_vl`, `models::glm5_next` and `models::pixtral`. For video
@@ -1237,8 +1467,10 @@ What remains:
    (§5), Kimi-K3 and Kimi-K2.5 have image preprocessing (§7),
    Mistral Large 4 has image preprocessing (§9), Inkling has image
    preprocessing (§11), Qwen3-Omni has image preprocessing through
-   `models::qwen_vl` (§2), LLaVA-1.5 has image preprocessing (§12), and
-   Llama 4 has image preprocessing (§13).
+   `models::qwen_vl` (§2), LLaVA-1.5 has image preprocessing (§12), Llama 4
+   has image preprocessing (§13), Phi-3-Vision and Phi-3.5-Vision have image
+   preprocessing (§14), and LLaVA-NeXT has image preprocessing and
+   metadata-only image counts (§15).
 
 ### Video and audio: planned layout
 

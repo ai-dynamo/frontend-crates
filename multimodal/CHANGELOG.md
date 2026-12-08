@@ -4,6 +4,48 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+## [0.2.39](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-multimodal-v0.2.38...dynamo-multimodal-v0.2.39) - 2026-12-08
+
+### Features
+
+- *(multimodal)* Add LLaVA-NeXT image preprocessing (DIS-3638) ([#707](https://github.com/ai-dynamo/frontend-crates/pull/707))
+
+## [0.2.38](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-multimodal-v0.2.37...dynamo-multimodal-v0.2.38) - 2026-12-08
+
+### Features
+
+- *(multimodal)* Add Nemotron 3 Nano Omni image token accounting (DIS-3636) ([#712](https://github.com/ai-dynamo/frontend-crates/pull/712))
+
+## [0.2.37](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-multimodal-v0.2.36...dynamo-multimodal-v0.2.37) - 2026-12-07
+
+### Features
+
+- *(multimodal)* Serve Muse Spark video, audio and expanded spans (DIS-3639) ([#729](https://github.com/ai-dynamo/frontend-crates/pull/729))
+
+## [0.2.36](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-multimodal-v0.2.35...dynamo-multimodal-v0.2.36) - 2026-12-07
+
+### Features
+
+- *(multimodal)* Add Phi-3 and Phi-3.5 Vision image preprocessing ([#708](https://github.com/ai-dynamo/frontend-crates/pull/708))
+
+## [0.2.35](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-multimodal-v0.2.34...dynamo-multimodal-v0.2.35) - 2026-12-07
+
+### Features
+
+- *(multimodal)* Add `ProcessorSpec::model_facts` ([#685](https://github.com/ai-dynamo/frontend-crates/pull/685))
+
+## [0.2.34](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-multimodal-v0.2.33...dynamo-multimodal-v0.2.34) - 2026-12-07
+
+### Features
+
+- *(multimodal)* Check the Pillow release of each parity table ([#684](https://github.com/ai-dynamo/frontend-crates/pull/684))
+
+## [0.2.33](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-multimodal-v0.2.32...dynamo-multimodal-v0.2.33) - 2026-12-07
+
+### Bug fixes
+
+- *(multimodal)* Read processor files in the transformers v5 order ([#709](https://github.com/ai-dynamo/frontend-crates/pull/709))
+
 ## [0.2.32](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-multimodal-v0.2.31...dynamo-multimodal-v0.2.32) - 2026-12-04
 
 ### Features

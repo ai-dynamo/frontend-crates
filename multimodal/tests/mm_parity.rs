@@ -13,6 +13,7 @@ mod common;
 use std::path::PathBuf;
 
 use dynamo_multimodal::image::decode::DecodeLimits;
+use dynamo_multimodal::image::{PILLOW_VERSIONS, mirrors_pillow};
 use dynamo_multimodal::processor::{
     DecodedMedia, MediaMetadata, PositionOutput, ProcessedItem, TensorData,
 };
@@ -36,6 +37,31 @@ fn tables_match_their_reference() {
             std::fs::write(dir.join(path.file_name().unwrap()), column.to_string()).unwrap();
         }
     }
+    assert!(failures.is_empty(), "\n{}", failures.join("\n"));
+}
+
+#[test]
+fn tables_name_a_mirrored_pillow() {
+    let mut paths = tables();
+    paths.push(common::mm_parity().join("decode.json"));
+    let failures: Vec<String> = paths
+        .iter()
+        .filter_map(|path| {
+            let table = common::read_json(path);
+            // A `replay: metadata` table compares no pixels.
+            if table["replay"] == "metadata" {
+                return None;
+            }
+            // `decode.json` holds Pillow's own output, so it has no target column.
+            let pillow = match table["target"].as_str() {
+                Some(target) => &table["frameworks"][target]["versions"]["pillow"],
+                None => &table["pillow"],
+            };
+            let name = path.file_name().unwrap().to_string_lossy();
+            (!pillow.as_str().is_some_and(mirrors_pillow))
+                .then(|| format!("{name}: pillow {pillow} is outside {PILLOW_VERSIONS:?}"))
+        })
+        .collect();
     assert!(failures.is_empty(), "\n{}", failures.join("\n"));
 }
 
@@ -201,10 +227,6 @@ fn replay(fixture: &Value, case: &Value) -> dynamo_multimodal::Result<Value> {
             family.decode_image(&bytes, &DecodeLimits::default())
         })
         .collect::<dynamo_multimodal::Result<Vec<_>>>()?;
-    let items = family.process_items(&input_ids, &media)?;
-    let layout = family.layout(&input_ids, &items)?;
-    let features: Vec<usize> = items.iter().map(|item| item.feature_token_count).collect();
-    let expanded = token_layout::apply_layout(&input_ids, &layout, &features, usize::MAX)?;
     let metadata: Vec<MediaMetadata> = (media.iter())
         .map(|media| {
             let (DecodedMedia::Image { height, width, .. }
@@ -218,6 +240,20 @@ fn replay(fixture: &Value, case: &Value) -> dynamo_multimodal::Result<Value> {
             }
         })
         .collect();
+    // `replay: metadata`: a sizing without a pixel path plans from image sizes alone.
+    if fixture["replay"] == "metadata" {
+        let layout = family.layout_from_metadata(&input_ids, &metadata)?;
+        let features: Vec<usize> = (common::layout_counts(&layout).into_iter())
+            .map(|(features, _)| features)
+            .collect();
+        let expanded = token_layout::apply_layout(&input_ids, &layout, &features, usize::MAX)?;
+        let positions = family.positions(expanded.input_ids.len(), &expanded.offsets, &[])?;
+        return Ok(summary(&expanded, &[], &positions));
+    }
+    let items = family.process_items(&input_ids, &media)?;
+    let layout = family.layout(&input_ids, &items)?;
+    let features: Vec<usize> = items.iter().map(|item| item.feature_token_count).collect();
+    let expanded = token_layout::apply_layout(&input_ids, &layout, &features, usize::MAX)?;
     // A router counts an item's whole span from its metadata alone. A family that
     // sizes media against the whole request refuses that and plans the request.
     let mut whole_request = false;

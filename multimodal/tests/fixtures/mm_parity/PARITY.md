@@ -18,8 +18,11 @@ included, and one for each known gap of the crate.
 | [Kimi-K3](parity/kimi-k3.md) | 66 | 9 | known gaps | same | features, n/a, accepts | cannot run |
 | [Llama-4-Scout-17B-16E-Instruct](parity/llama-4-scout.md) | 38 | 0 | same | - | - | - |
 | [llava-1.5-7b-hf](parity/llava-1.5.md) | 47 | 1 | known gaps | - | - | - |
+| [llava-v1.6-mistral-7b-hf](parity/llava-v1.6-mistral-7b.md) | 50 | 0 | same | - | - | - |
 | [Mistral-Large-4-1T-A52B](parity/mistral-large-4.md) | 41 | 3 | known gaps | cannot run | features, rejects | cannot run |
+| [Nemotron-3-Nano-Omni-30B-A3B-Reasoning-BF16](parity/nemotron-3-nano-omni.md) | 35 | 2 | ids, offsets, rejects, known gaps | - | ids, offsets, accepts, rejects | - |
 | [NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-BF16](parity/nemotron-3.5-super-vl.md) | 33 | 1 | features, shapes, ids, offsets, rejects | features, shapes, ids, offsets, accepts, rejects | features, shapes, ids, offsets, accepts, rejects | cannot run |
+| [Phi-3.5-vision-instruct](parity/phi-3.5-vision.md) | 34 | 0 | same | - | - | - |
 | [Qwen2-VL-2B-Instruct](parity/qwen2-vl.md) | 5 | 0 | same | same | same | omits mrope, features |
 | [Qwen3-Omni-30B-A3B-Instruct](parity/qwen3-omni.md) | 15 | 2 | known gaps | - | - | cannot run |
 

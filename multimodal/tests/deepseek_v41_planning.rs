@@ -7,7 +7,7 @@ use dynamo_multimodal::models::deepseek_v41::{
 };
 use dynamo_multimodal::processor::{DecodedMedia, MediaMetadata, MmFamilyProcessor, TensorData};
 use dynamo_multimodal::registry::{
-    ProcessorSpec, build_processor, processor_from_spec, spec_from_hf_configs,
+    ProcessorSpec, build_processor, processor_from_spec, spec_from_hf_configs, spec_from_model_dir,
 };
 use dynamo_multimodal::token_layout::apply_layout;
 
@@ -27,6 +27,21 @@ fn spec(config: &serde_json::Value) -> DeepseekV41Spec {
         panic!("expected DSV4.1 spec");
     };
     spec
+}
+
+/// deepseek-ai/DeepSeek-V4.1-Flash ships no processor file: SGLang reads
+/// only `config.json`.
+#[test]
+fn model_dir_resolution_needs_only_config_json() {
+    let dir = std::env::temp_dir().join(format!("mm-deepseek-v41-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("config.json"), config().to_string()).unwrap();
+    let resolved = spec_from_model_dir(&dir);
+    std::fs::remove_dir_all(&dir).unwrap();
+    let Ok(ProcessorSpec::DeepseekV41(resolved)) = resolved else {
+        panic!("expected DSV4.1 spec");
+    };
+    assert_eq!(format!("{resolved:?}"), format!("{:?}", spec(&config())));
 }
 
 #[test]
