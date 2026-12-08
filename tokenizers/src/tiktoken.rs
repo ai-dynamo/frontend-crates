@@ -4,6 +4,7 @@
 use std::collections::HashSet;
 use std::path::Path;
 
+use aho_corasick::{AhoCorasick, MatchKind};
 use base64::Engine as _;
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
@@ -39,16 +40,17 @@ pub(crate) struct TiktokenProfile {
     pub(crate) segment_cut: SegmentCut,
 }
 
-/// Where segment text is cut into pieces that are encoded separately. BPE does not merge
-/// across a cut.
+/// Where text is cut into pieces that are encoded separately. BPE does not merge across a
+/// cut.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SegmentCut {
-    /// The cuts of the Kimi reference tokenizer (see [`for_each_reference_piece`]).
+    /// The cuts of the Kimi reference tokenizer (see [`for_each_reference_piece`]), in
+    /// segmented encoding. Plain [`Encoder::encode`] hands its input to tiktoken whole.
     KimiReference,
-    /// Only the run cut of [`split_long_runs`]. The Qwen4 reference tokenizer hands each
-    /// segment to tiktoken whole, and tiktoken's time grows with the square of the
-    /// length of one piece its pattern matches, such as a run of letters. The ids differ
-    /// from the reference only where this cut applies.
+    /// Only the run cut of [`split_long_runs`], in segmented and in plain encoding. The
+    /// Qwen4 reference tokenizer hands each text to tiktoken whole, and tiktoken's time
+    /// grows with the square of the length of one piece its pattern matches, such as a
+    /// run of letters. The ids differ from the reference only where this cut applies.
     LongRuns,
 }
 
@@ -69,6 +71,28 @@ pub struct TikTokenTokenizer {
     special_token_ids: HashSet<u32>,
     special_tokens: Vec<String>,
     segment_cut: SegmentCut,
+    /// Finds the special tokens in text that recognizes them, for
+    /// [`split_long_runs_between_special_tokens`]. Set for [`SegmentCut::LongRuns`] when
+    /// the checkpoint has special tokens.
+    special_token_matcher: Option<AhoCorasick>,
+}
+
+/// An automaton that finds `special_tokens` in text, or `None` when there are none. Where
+/// two of them start at one position, it reports the longer.
+fn special_token_matcher(special_tokens: &[String]) -> Result<Option<AhoCorasick>> {
+    let tokens: Vec<&str> = special_tokens
+        .iter()
+        .map(String::as_str)
+        .filter(|token| !token.is_empty())
+        .collect();
+    if tokens.is_empty() {
+        return Ok(None);
+    }
+    AhoCorasick::builder()
+        .match_kind(MatchKind::LeftmostLongest)
+        .build(tokens)
+        .map(Some)
+        .map_err(|err| Error::msg(format!("Error building the special-token matcher: {err}")))
 }
 
 pub(crate) fn sorted_special_token_strings(special_tokens: &FxHashMap<String, u32>) -> Vec<String> {
@@ -102,6 +126,7 @@ impl TikTokenTokenizer {
             special_token_ids,
             special_tokens: special_token_strings,
             segment_cut: SegmentCut::KimiReference,
+            special_token_matcher: None,
         })
     }
 
@@ -125,6 +150,10 @@ impl TikTokenTokenizer {
             profile.num_reserved_special_tokens,
         )?;
         let special_token_strings = sorted_special_token_strings(&tokens);
+        let special_token_matcher = match profile.segment_cut {
+            SegmentCut::KimiReference => None,
+            SegmentCut::LongRuns => special_token_matcher(&special_token_strings)?,
+        };
 
         let bpe = CoreBPE::new(encoder, tokens, profile.pattern)
             .map_err(|err| Error::msg(format!("Error creating tiktoken BPE: {err}")))?;
@@ -134,6 +163,7 @@ impl TikTokenTokenizer {
             special_token_ids: skip_ids,
             special_tokens: special_token_strings,
             segment_cut: profile.segment_cut,
+            special_token_matcher,
         })
     }
 
@@ -150,7 +180,18 @@ impl TikTokenTokenizer {
 
 impl Encoder for TikTokenTokenizer {
     fn encode(&self, input: &str) -> Result<Encoding> {
-        let token_ids: Vec<u32> = self.bpe.encode_with_special_tokens(input);
+        let token_ids: Vec<u32> = match self.segment_cut {
+            SegmentCut::KimiReference => self.bpe.encode_with_special_tokens(input),
+            SegmentCut::LongRuns => {
+                let mut token_ids = Vec::new();
+                split_long_runs_between_special_tokens(
+                    input,
+                    self.special_token_matcher.as_ref(),
+                    &mut |piece| token_ids.extend(self.bpe.encode_with_special_tokens(piece)),
+                );
+                token_ids
+            }
+        };
         Ok(Encoding::Sp(token_ids))
     }
 
@@ -169,9 +210,16 @@ impl Encoder for TikTokenTokenizer {
                     token_ids.extend(self.bpe.encode_ordinary(piece));
                 }
             };
-            match self.segment_cut {
-                SegmentCut::KimiReference => for_each_reference_piece(segment.text, encode_piece),
-                SegmentCut::LongRuns => split_long_runs(segment.text, &mut encode_piece),
+            match (self.segment_cut, segment.allow_special) {
+                (SegmentCut::KimiReference, _) => {
+                    for_each_reference_piece(segment.text, encode_piece)
+                }
+                (SegmentCut::LongRuns, true) => split_long_runs_between_special_tokens(
+                    segment.text,
+                    self.special_token_matcher.as_ref(),
+                    &mut encode_piece,
+                ),
+                (SegmentCut::LongRuns, false) => split_long_runs(segment.text, &mut encode_piece),
             }
             if !segment.allow_special {
                 crate::reject_control_ids_in_ordinary_segment(
@@ -244,6 +292,57 @@ fn split_long_runs<'a>(chunk: &'a str, f: &mut impl FnMut(&'a str)) {
         }
     }
     f(&chunk[piece_start..]);
+}
+
+/// Whether [`split_long_runs`] cuts `text`.
+fn has_long_run(text: &str) -> bool {
+    // At most MAX_RUN_CHARS bytes means at most that many characters: no cut applies.
+    if text.len() <= MAX_RUN_CHARS {
+        return false;
+    }
+    let mut pieces = 0;
+    split_long_runs(text, &mut |_| pieces += 1);
+    pieces > 1
+}
+
+/// [`split_long_runs`] for text in which special tokens are recognized: calls `f` on
+/// `text` cut inside the ordinary text between two special tokens, where a run of that
+/// text would exceed [`MAX_RUN_CHARS`] characters.
+///
+/// A run is counted from the end of the special token before it. A cut therefore never
+/// falls inside a special token, and text split right after a special token gets the
+/// cuts of the whole text, which plain-text prefix caching
+/// ([`CachedTokenizer`](crate::CachedTokenizer)) relies on.
+fn split_long_runs_between_special_tokens<'a>(
+    text: &'a str,
+    special_tokens: Option<&AhoCorasick>,
+    f: &mut impl FnMut(&'a str),
+) {
+    // A run between special tokens is part of a run of the whole text.
+    if !has_long_run(text) {
+        f(text);
+        return;
+    }
+    let mut piece_start = 0;
+    let mut span_start = 0;
+    // Each special token ends a span of ordinary text; the end of the text ends the last.
+    let spans = special_tokens
+        .into_iter()
+        .flat_map(|matcher| matcher.find_iter(text))
+        .map(|special| (special.start(), special.end()))
+        .chain(std::iter::once((text.len(), text.len())));
+    for (span_end, next_span_start) in spans {
+        let mut cut = span_start;
+        split_long_runs(&text[span_start..span_end], &mut |piece: &'a str| {
+            cut += piece.len();
+            if cut < span_end {
+                f(&text[piece_start..cut]);
+                piece_start = cut;
+            }
+        });
+        span_start = next_span_start;
+    }
+    f(&text[piece_start..]);
 }
 
 impl Decoder for TikTokenTokenizer {
@@ -853,6 +952,134 @@ mod tests {
             chunked.extend(tokenizer.bpe.encode_ordinary(piece))
         });
         assert_ne!(chunked, whole);
+    }
+
+    /// The ids of `text` cut by [`split_long_runs`] alone, which counts a run through the
+    /// special tokens in it.
+    fn encode_cut_through_special_tokens(tokenizer: &TikTokenTokenizer, text: &str) -> Vec<u32> {
+        let mut ids = Vec::new();
+        split_long_runs(text, &mut |piece| {
+            ids.extend(tokenizer.bpe.encode_with_special_tokens(piece))
+        });
+        ids
+    }
+
+    /// One run of MAX_RUN_CHARS + 1 letters whose last three are `aaa`: cut after
+    /// MAX_RUN_CHARS characters it ends in `aa` and a lone `a` (ids 6, 0), whole in the
+    /// `aaa` merge (id 7). The `t` before them never merges, which keeps BPE fast.
+    fn run_one_past_the_limit() -> String {
+        "t".repeat(MAX_RUN_CHARS - 2) + "aaa"
+    }
+
+    /// The ids of the `t` of [`run_one_past_the_limit`] followed by `tail`.
+    fn run_ids(tail: &[u32]) -> Vec<u32> {
+        let mut ids = vec![5; MAX_RUN_CHARS - 2];
+        ids.extend_from_slice(tail);
+        ids
+    }
+
+    #[test]
+    fn test_qwen4_plain_encode_is_cut_inside_a_long_run() {
+        let dir = tempfile::tempdir().unwrap();
+        let tokenizer = create_qwen4_tokenizer(dir.path());
+
+        // Raw prompts reach the tokenizer through `encode`: it cuts a long run like an
+        // ordinary segment, where encoding the run whole would not.
+        let run = run_one_past_the_limit();
+        let cut = run_ids(&[6, 0]);
+        assert_eq!(tokenizer.encode(&run).unwrap().token_ids(), cut.as_slice());
+        assert_eq!(
+            tokenizer.bpe.encode_with_special_tokens(&run),
+            run_ids(&[7])
+        );
+        let batch = tokenizer.encode_batch(&[run.as_str(), "a"]).unwrap();
+        assert_eq!(batch[0].token_ids(), cut.as_slice());
+        assert_eq!(batch[1].token_ids(), &[0]);
+
+        // Text without a long run is not cut, however long it is.
+        let words = "aaa ".repeat(MAX_RUN_CHARS);
+        assert_eq!(
+            tokenizer.encode(&words).unwrap().token_ids(),
+            tokenizer.bpe.encode_with_special_tokens(&words).as_slice()
+        );
+    }
+
+    #[test]
+    fn test_qwen4_run_cut_keeps_special_tokens_whole() {
+        let dir = tempfile::tempdir().unwrap();
+        let tokenizer = create_qwen4_tokenizer(dir.path());
+
+        // Character MAX_RUN_CHARS of this text is the `t` of the control token `<t>`.
+        // Counted through the token, the run would be cut there and the token lost.
+        let text = format!("{}<t>{}", "t".repeat(MAX_RUN_CHARS - 1), "t".repeat(10));
+        let whole = tokenizer.bpe.encode_with_special_tokens(&text);
+        assert!(whole.contains(&9));
+        assert!(!encode_cut_through_special_tokens(&tokenizer, &text).contains(&9));
+        // Neither side of the token is a long run, so nothing is cut.
+        assert_eq!(
+            tokenizer.encode(&text).unwrap().token_ids(),
+            whole.as_slice()
+        );
+        let control = tokenizer
+            .encode_segments(&[EncodeSegment::control(&text)])
+            .unwrap();
+        assert_eq!(control.token_ids(), whole.as_slice());
+
+        // A run is counted from the end of the special token before it, so this one is
+        // cut before its last `a`. Counted through the token, the cut comes three
+        // characters earlier and leaves `aaa` whole.
+        let text = format!("<t>{}", run_one_past_the_limit());
+        let mut expected = vec![9];
+        expected.extend(run_ids(&[6, 0]));
+        assert_eq!(
+            tokenizer.encode(&text).unwrap().token_ids(),
+            expected.as_slice()
+        );
+        let control = tokenizer
+            .encode_segments(&[EncodeSegment::control(&text)])
+            .unwrap();
+        assert_eq!(control.token_ids(), expected.as_slice());
+        let mut through = vec![9];
+        through.extend(run_ids(&[7]));
+        assert_eq!(
+            encode_cut_through_special_tokens(&tokenizer, &text),
+            through
+        );
+
+        // In a data segment `<t>` is ordinary text and part of the run.
+        let data = tokenizer
+            .encode_segments(&[EncodeSegment::ordinary(&text)])
+            .unwrap();
+        let mut ordinary = vec![3, 5, 4];
+        ordinary.extend(run_ids(&[7]));
+        assert_eq!(data.token_ids(), ordinary.as_slice());
+    }
+
+    #[test]
+    fn test_qwen4_run_cut_keeps_special_tokens_cache_safe_boundaries() {
+        let dir = tempfile::tempdir().unwrap();
+        let tokenizer = create_qwen4_tokenizer(dir.path());
+
+        // Prefix caching encodes the text up to a special token and the rest separately.
+        // A run on either side of the token must be cut at the same place both ways.
+        let short = "t".repeat(100);
+        let long = run_one_past_the_limit();
+        assert_special_split_invariant(&tokenizer, &short, "<t>", &long);
+        assert_special_split_invariant(&tokenizer, &long, "<t>", &short);
+        assert_special_split_invariant(&tokenizer, &long, "<t>", &long);
+        let whole = tokenizer.encode(&format!("{short}<t>{long}")).unwrap();
+        let mut expected = vec![5; 100];
+        expected.push(9);
+        expected.extend(run_ids(&[6, 0]));
+        assert_eq!(whole.token_ids(), expected.as_slice());
+
+        // Counted through the token, the whole text is cut where its two parts are not.
+        let mut split = encode_cut_through_special_tokens(&tokenizer, &format!("{short}<t>"));
+        split.extend(encode_cut_through_special_tokens(&tokenizer, &long));
+        assert_ne!(
+            encode_cut_through_special_tokens(&tokenizer, &format!("{short}<t>{long}")),
+            split
+        );
     }
 
     #[test]

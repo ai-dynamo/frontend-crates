@@ -14,7 +14,8 @@
 //!
 //! Every conversation must render to the reference's segment list and reject what the
 //! reference rejects, and the tiktoken backend must turn those segments, and a set of
-//! plain texts, into the reference's token ids. The fastokens backend is held to the same
+//! plain texts, into the reference's token ids; a text in which special tokens are
+//! recognized must get the same ids from plain `encode`. The fastokens backend is held to the same
 //! ids when it can load the vocabulary. The Rust tokenizer cuts a run longer than 25,000
 //! characters, so the reference ids of such a run are taken piece by piece (`run_pieces`
 //! in the generator).
@@ -251,6 +252,18 @@ fn formatter_and_tokenizer_match_the_python_reference() {
                     first_id_difference(encoding.token_ids(), &expected)
                 )),
                 Err(error) => failures.push(format!("{label}: {error:#}")),
+            }
+            // Plain encoding recognizes special tokens, like a segment that allows them.
+            if allow_special {
+                checks += 1;
+                match tokenizer.encode(content) {
+                    Ok(encoding) if encoding.token_ids() == expected => {}
+                    Ok(encoding) => failures.push(format!(
+                        "{label} plain: {}",
+                        first_id_difference(encoding.token_ids(), &expected)
+                    )),
+                    Err(error) => failures.push(format!("{label} plain: {error:#}")),
+                }
             }
         }
     }
