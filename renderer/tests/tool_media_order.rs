@@ -625,13 +625,6 @@ fn assert_alignment(
 }
 
 #[test]
-fn glm_sorting_disabled_override_images_match_render_prompt() {
-    assert_eq!(GLM_TEMPLATE.matches("namespace(can_sort=true)").count(), 1);
-    let source = GLM_TEMPLATE.replace("namespace(can_sort=true)", "namespace(can_sort=false)");
-    assert_alignment(glm_formatter(&source).as_ref(), "<|image|>", "a", true);
-}
-
-#[test]
 fn kimi_k3_images_match_render_prompt() {
     let formatter = KimiK3Formatter::new(true);
     for first_id in ["a", "a<think>"] {
@@ -1294,6 +1287,7 @@ fn glm_raw_packed_results_retain_main_limitations() {
 
 #[test]
 fn glm_equivalent_sort_settings_preserve_their_behavior() {
+    assert_eq!(GLM_TEMPLATE.matches("namespace(can_sort=true)").count(), 1);
     // MiniJinja accepts lowercase and Python-style Boolean literals.
     for (initializer, enabled) in [
         ("true", true),
