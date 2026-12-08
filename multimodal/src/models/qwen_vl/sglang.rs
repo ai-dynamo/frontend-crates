@@ -139,6 +139,9 @@ impl SglangQwenVideoPreprocess {
     /// The `(height, width)` that SGLang resizes each of `num_frames` kept
     /// frames of `(height, width)` to, with `smart_resize`. Its frame maximum
     /// shrinks as `total_pixels` spreads over more frames, and can be fractional.
+    /// SGLang reads `height` and `width` from the decoded frames, so pass the
+    /// size that the worker's decoder returns, after any rotation it applies,
+    /// not the coded size from the container.
     ///
     /// Unlike HF's video resize, the bounds apply to one frame, and a side that
     /// floors to zero is not raised to `image_factor`: that size is an error
