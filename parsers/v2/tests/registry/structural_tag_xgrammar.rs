@@ -1075,6 +1075,66 @@ fn harmony_structured_output_bounds_whitespace_xgrammar() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
+#[test]
+#[ignore = "requires lean Python verifier, see tests/check_structural_tag_xgrammar.py"]
+fn harmony_auto_with_response_schema_bounds_tool_argument_whitespace_xgrammar() {
+    let tools = [Tool {
+        name: "record".into(),
+        description: None,
+        strict: Some(false),
+        parameters: json!({
+            "type": "object",
+            "properties": {"details": {
+                "type": "object",
+                "properties": {"note": {"type": "string"}},
+                "required": ["note"],
+                "additionalProperties": false
+            }},
+            "required": ["details"],
+            "additionalProperties": false
+        }),
+    }];
+    let response_schema = json!({
+        "type": "object",
+        "properties": {"ok": {"type": "boolean"}},
+        "required": ["ok"],
+        "additionalProperties": false
+    });
+    let grammar = structural_tag_builder_for_family("harmony")
+        .unwrap()
+        .build_with_options(
+            &StructuralTagContext {
+                tool_choice: StructuralTagToolChoice::Auto,
+                tools: &tools,
+                parallel_tool_calls: Some(false),
+                schema_mode: StructuralTagSchemaMode::Auto,
+                structured_output_schema: Some(&response_schema),
+                starts_in_reasoning: false,
+            },
+            &StructuralTagOptions {
+                reasoning_boundary: ReasoningBoundary::External,
+                ..Default::default()
+            },
+        )
+        .unwrap()
+        .unwrap();
+
+    let prefix = concat!(
+        "<|channel|>commentary to=functions.record<|constrain|>json<|message|>",
+        "{\"details\":{\"note\""
+    );
+    let suffix = format!(":\"before{}after\"}}}}", " ".repeat(17));
+    let at_limit = format!("{prefix}{}", " ".repeat(16));
+    let rejected_prefix = format!("{at_limit} ");
+    let results = run_xgrammar(vec![
+        json!({"id": "combined-tool-gap-16", "grammar": grammar, "input": format!("{at_limit}{suffix}")}),
+        json!({"id": "combined-tool-gap-17", "grammar": grammar, "input": format!("{rejected_prefix}{suffix}")}),
+    ]);
+    assert_eq!(results[0]["complete"], true, "{}", results[0]);
+    assert_eq!(results[1]["accepted"], false, "{}", results[1]);
+    assert_eq!(results[1]["rejected_prefix"], rejected_prefix);
+}
+
 fn assert_no_trigger_exclusion_conflict(node: &Value, family: &str) {
     match node {
         Value::Object(fields) => {
