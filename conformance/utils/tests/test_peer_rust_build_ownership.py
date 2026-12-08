@@ -38,12 +38,13 @@ def test_unknown_vllm_release_requires_registry_entry():
 def test_generated_rust_arms_follow_registry(version):
     registry = yaml.safe_load(parser_families_path().read_text())
     profile = registry["vllm_releases"][version.rsplit(".", 1)[0]]
+    release_additions = {family for config in registry["vllm_releases"].values() for family in config["rust_additions"]}
     source = capture.rust_main(version, "fn parse_into(&mut self, delta: DecodedText)")
     for family, row in registry["unified"].items():
         rust = row.get("vllm_rust")
         if not rust:
             continue
-        if rust.get("mode") == "harmony" or (rust.get("release_addition") and family not in profile["rust_additions"]):
+        if rust.get("mode") == "harmony" or (family in release_additions and family not in profile["rust_additions"]):
             assert f'"{family}" =>' not in source
             continue
         if "marker_set" in rust or "markers" in rust:

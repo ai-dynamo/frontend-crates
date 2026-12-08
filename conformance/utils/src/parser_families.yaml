@@ -423,7 +423,6 @@ unified:
       tool: MistralToolParser
       marker_set: vllm_034_tokenizer_markers
       prompt: {Reasoning: *vllm_mistral_reasoning}
-      release_addition: true
   muse_glimmer:
     vllm_034_tokenizer_markers: &vllm_muse_tokens ["<|start|>", "<|message|>", "<|eom|>", "<|eot|>"]
     capture_pipelines:

@@ -144,6 +144,7 @@ VLLM_TOKENIZER_MARKERS = {family: row["vllm_tokenizer_markers"]
 VLLM_RELEASES = _REGISTRY["vllm_releases"]
 VLLM_RUST_DEFAULTS = _REGISTRY["vllm_rust_defaults"]
 VLLM_RUST_FEATURES = sorted({feature for profile in VLLM_RELEASES.values() for feature in profile["cargo_features"]})
+VLLM_RUST_ADDITIONS = {family for profile in VLLM_RELEASES.values() for family in profile["rust_additions"]}
 
 
 def vllm_capture_profile(version: str) -> dict:
@@ -166,7 +167,7 @@ def vllm_rust_families(profile: dict) -> dict:
         if config is None:
             continue
         if profile["tokenizer_aware"]:
-            supported = not config.get("release_addition") or family in profile["rust_additions"]
+            supported = family not in VLLM_RUST_ADDITIONS or family in profile["rust_additions"]
         else:
             supported = bool(config.get("legacy_tool") or config.get("legacy_markers"))
         if supported:
