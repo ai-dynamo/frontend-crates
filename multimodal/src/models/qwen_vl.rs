@@ -656,18 +656,20 @@ pub fn smart_resize(
         )));
     }
     let f = factor as f64;
-    let mut h_bar = ((h / f).round_ties_even() * f) as usize;
-    let mut w_bar = ((w / f).round_ties_even() * f) as usize;
+    // HF multiplies by the integer factor; f64 cannot hold one past 2^53.
+    let by_factor = |k: f64| (k as usize).saturating_mul(factor);
+    let mut h_bar = by_factor((h / f).round_ties_even());
+    let mut w_bar = by_factor((w / f).round_ties_even());
     // Rounded metadata dimensions can have an area larger than usize::MAX.
     let pixels = h_bar as u128 * w_bar as u128;
     if pixels > max_pixels as u128 {
         let beta = (h * w / max_pixels as f64).sqrt();
-        h_bar = (((h / beta / f).floor() * f) as usize).max(factor);
-        w_bar = (((w / beta / f).floor() * f) as usize).max(factor);
+        h_bar = by_factor((h / beta / f).floor()).max(factor);
+        w_bar = by_factor((w / beta / f).floor()).max(factor);
     } else if pixels < min_pixels as u128 {
         let beta = (min_pixels as f64 / (h * w)).sqrt();
-        h_bar = ((h * beta / f).ceil() * f) as usize;
-        w_bar = ((w * beta / f).ceil() * f) as usize;
+        h_bar = by_factor((h * beta / f).ceil());
+        w_bar = by_factor((w * beta / f).ceil());
     }
     Ok((h_bar, w_bar))
 }
@@ -914,6 +916,42 @@ mod tests {
             width: 1,
         };
         assert!(is_overflow(proc.process_item(&decoded).err()));
+    }
+
+    #[test]
+    fn smart_resize_downscales_when_the_first_rounding_overflows() {
+        assert_eq!(
+            smart_resize(usize::MAX, usize::MAX, 2, 4, 4).unwrap(),
+            (2, 2)
+        );
+    }
+
+    #[cfg(target_pointer_width = "64")]
+    #[test]
+    fn a_resize_factor_past_f64_precision_keeps_one_token() {
+        // f64 rounds 134_217_729² down by one and 134_217_729 * 134_217_731 up by one.
+        for merge_size in [134_217_729, 134_217_731] {
+            let factor = 134_217_729 * merge_size;
+            assert_eq!(smart_resize(1, 1, factor, 1, 1).unwrap(), (factor, factor));
+            let proc = QwenVlProcessor::new(QwenVlSpec {
+                patch_size: 134_217_729,
+                merge_size,
+                temporal_patch_size: 1,
+                min_pixels: 1,
+                max_pixels: 1,
+                ..valid_spec()
+            })
+            .unwrap();
+            let image = MediaMetadata::Image {
+                width: 1,
+                height: 1,
+            };
+            assert_eq!(proc.num_media_tokens(&image).unwrap(), 1);
+            let layout = proc.layout_from_metadata(&[0], &[image]).unwrap();
+            let expanded =
+                crate::token_layout::apply_layout(&[0], &layout, &[1], usize::MAX).unwrap();
+            assert_eq!(expanded.input_ids, [0]);
+        }
     }
 
     #[test]
