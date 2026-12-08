@@ -30,7 +30,7 @@ use crate::image::resize::{self, Filter, Resample};
 use crate::models::moonvit::Navit;
 use crate::processor::{
     DecodedMedia, ExpansionPart, Geometry, MediaMetadata, MmFamilyProcessor, ProcessedItem,
-    Segment, TokenLayout,
+    TokenLayout,
 };
 use crate::{MmError, Result, execution, token_layout};
 
@@ -233,20 +233,15 @@ impl KimiK3Processor {
     /// `items` hold each image's feature tokens, source width and height.
     fn expand(&self, input_ids: &[i32], items: &[(usize, u32, u32)]) -> Result<TokenLayout> {
         let tokens = self.size_tokens()?;
-        let counts = items.iter().map(|item| item.0).collect::<Vec<_>>();
-        let mut layout =
-            token_layout::layout_by_placeholder(input_ids, self.spec.image_token_id, &counts)?;
-        for segment in &mut layout.segments {
-            if let Segment::Media {
-                item, expansion, ..
-            } = segment
-            {
-                let (_, width, height) = items[*item];
-                expansion.insert(0, ExpansionPart::Literal(tokens.header(width, height)));
-                expansion.push(ExpansionPart::Literal(tokens.end.clone()));
-            }
-        }
-        Ok(layout)
+        let image = self.spec.image_token_id;
+        token_layout::layout_by_placeholder_with(input_ids, image, items.len(), |item| {
+            let (n, width, height) = items[item];
+            Ok(vec![
+                ExpansionPart::Literal(tokens.header(width, height)),
+                ExpansionPart::Feature { id: image, n },
+                ExpansionPart::Literal(tokens.end.clone()),
+            ])
+        })
     }
 }
 
