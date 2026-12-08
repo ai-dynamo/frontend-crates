@@ -153,14 +153,14 @@ impl MmFamilyProcessor for DeepseekV41Processor {
         feature.resize(len, 0);
         let resized;
         let pixels = if (at.height, at.width) != (height, width) {
-            resized = resize::resize_rgb(
+            resized = resize::try_resize_rgb(
                 rgb,
                 height,
                 width,
                 at.height,
                 at.width,
                 Resample::Pil(Filter::Bicubic),
-            );
+            )?;
             &resized
         } else {
             rgb.as_slice()

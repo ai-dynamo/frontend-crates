@@ -19,6 +19,7 @@ IGNORED_FILTER = "not (" + "|".join([
     "binary_id(dynamo-parsers) & test(=tool_calling::parsers::tests::test_salesforce_llama_xlam_2_8b_fc_r_simple)",
     "binary_id(dynamo-parsers::jail) & test(=tests::test_jailed_stream_mistral_false_positive_then_tool_calls_marker)",
     "binary(glm47_schema_conformance) & test(=authored_schemas_accept_valid_and_reject_invalid_wires)",
+    "binary_id(dynamo-parsers-v2::glm47) & test(=glm47_schema_conformance::authored_schemas_accept_valid_and_reject_invalid_wires)",
     "binary_id(dynamo-parsers) & test(=tool_calling::structural_tag::tests::empty_xml_tool_compiles_and_terminates)",
     "binary_id(dynamo-parsers) & test(=tool_calling::structural_tag::tests::empty_xml_tool_rejects_argument_whitespace_loop)",
     "binary_id(dynamo-parsers) & test(=tool_calling::structural_tag::tests::native_empty_qwen_call_preserves_nonempty_framing)",

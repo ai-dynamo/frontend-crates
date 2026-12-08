@@ -36,6 +36,11 @@ name = "dynamo-demo-server"
 publish = false
 release = false
 
+[[package]]
+name = "dynamo-server"
+publish = false
+release = false
+
 # `dynamo-parsers-v2-py` is the PyO3/maturin binding used only by the conformance
 # harness. It is a cdylib (a Python extension module, useless as a crates.io
 # dependency) with no consumer outside this repo, and no PyPI publish job exists.

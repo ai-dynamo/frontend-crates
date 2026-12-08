@@ -9,12 +9,14 @@
 
 pub mod clip;
 pub mod deepseek_v41;
+pub mod gemma4;
 pub mod glm5_next;
 pub mod inkling;
 pub mod kimi_k25;
 pub mod kimi_k3;
 pub mod llama4;
 pub mod llava;
+pub mod llava_next;
 pub mod moonvit;
 pub mod muse_spark;
 pub mod nemotron_vl;

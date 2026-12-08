@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.10.18](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-parsers-v2-v0.10.17...dynamo-parsers-v2-v0.10.18) - 2026-12-07
+
+### Bug fixes
+
+- *(parsers-v2)* Keep the cause when the Harmony encoding is unavailable ([#745](https://github.com/ai-dynamo/frontend-crates/pull/745))
+
 ## [0.10.17](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-parsers-v2-v0.10.16...dynamo-parsers-v2-v0.10.17) - 2026-12-07
 
 ### Bug fixes
