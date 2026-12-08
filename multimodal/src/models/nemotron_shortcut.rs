@@ -18,13 +18,16 @@
 //! of `cols` placeholders, each closed by the break id but the last, which the
 //! end id closes. Only the placeholders take embeddings.
 
+mod video;
+pub use video::{FrameRule, NemotronShortcutVideoSpec, training_frames};
+
 use crate::image::area::resize_area_rgb_f32;
 use crate::image::decode::{DecodeLimits, decode_rgb_on_white};
 use crate::image::resize::ALLOCATION_FAILED;
-use crate::models::pixtral::row_layout;
+use crate::models::pixtral::{row_expansion, row_layout};
 use crate::processor::{
-    DecodedMedia, Geometry, MediaMetadata, MmFamilyProcessor, ProcessedItem, Tensor, TensorData,
-    TokenLayout,
+    Capabilities, DecodedMedia, ExpansionPart, Geometry, MediaMetadata, MmFamilyProcessor,
+    Modality, ProcessedItem, Segment, Tensor, TensorData, TextEncoder, TokenLayout,
 };
 use crate::{MmError, Result, execution};
 
@@ -45,9 +48,24 @@ pub struct NemotronShortcutSpec {
     pub longest_edge: u32,
     pub image_mean: [f32; 3],
     pub image_std: [f32; 3],
+    #[serde(default)]
+    pub video: Option<NemotronShortcutVideoSpec>,
 }
 
-/// Nemotron Shortcut image processor.
+/// One media item of a request, for [`NemotronShortcutProcessor::media_layout`].
+#[derive(Clone, Copy, Debug)]
+pub enum NemotronShortcutMedia<'a> {
+    Image {
+        width: u32,
+        height: u32,
+    },
+    /// The time label, in seconds, of each sampled frame.
+    Video {
+        timestamps: &'a [f64],
+    },
+}
+
+/// Nemotron Shortcut image and video processor.
 ///
 /// ```
 /// use dynamo_multimodal::{Result, registry, token_layout};
@@ -108,6 +126,20 @@ impl NemotronShortcutProcessor {
         if spec.image_mean.iter().any(|mean| !mean.is_finite()) {
             return invalid("image_mean values must be finite");
         }
+        if let Some(video) = &spec.video
+            && (video.video_token_id < 0
+                || [image, brk, end].contains(&video.video_token_id)
+                || video.temporal_patch_size == 0
+                || video.frame_size == 0
+                || video.frame_size % patch != 0
+                || !(0.0..1.0).contains(&video.pruning_rate))
+        {
+            return invalid(
+                "video needs a distinct nonnegative video_token_id, a positive \
+                 temporal_patch_size, a positive frame_size that is a multiple of \
+                 patch_size * spatial_merge_size, and a pruning_rate in [0, 1)",
+            );
+        }
         Ok(Self { spec, patch })
     }
 
@@ -152,6 +184,84 @@ impl NemotronShortcutProcessor {
         row_layout(input_ids, ids, grids)
     }
 
+    fn modality_of(&self, id: i32) -> Option<Modality> {
+        if id == self.spec.image_token_id {
+            Some(Modality::Image)
+        } else if self
+            .spec
+            .video
+            .as_ref()
+            .is_some_and(|v| v.video_token_id == id)
+        {
+            Some(Modality::Video)
+        } else {
+            None
+        }
+    }
+
+    /// Each placeholder of `input_ids` replaced by its item's expansion, in order.
+    fn expand_items(
+        &self,
+        input_ids: &[i32],
+        mut items: Vec<(Modality, Vec<ExpansionPart>)>,
+    ) -> Result<TokenLayout> {
+        let modalities = self.placeholder_modalities(input_ids)?;
+        if modalities.len() != items.len()
+            || (modalities.iter().zip(&items)).any(|(placeholder, (item, _))| placeholder != item)
+        {
+            return Err(MmError::invalid_input(
+                "nemotron_shortcut: the prompt placeholders do not match the media items",
+            ));
+        }
+        let mut segments = Vec::new();
+        let (mut start, mut item) = (0, 0);
+        for (pos, &id) in input_ids.iter().enumerate() {
+            if self.modality_of(id).is_some() {
+                if start < pos {
+                    segments.push(Segment::Text(start..pos));
+                }
+                let expansion = std::mem::take(&mut items[item].1);
+                segments.push(Segment::Media {
+                    item,
+                    src: pos..pos + 1,
+                    expansion,
+                });
+                (start, item) = (pos + 1, item + 1);
+            }
+        }
+        if start < input_ids.len() {
+            segments.push(Segment::Text(start..input_ids.len()));
+        }
+        Ok(TokenLayout { segments })
+    }
+
+    /// The layout of a request with videos, from metadata alone.
+    pub fn media_layout(
+        &self,
+        input_ids: &[i32],
+        media: &[NemotronShortcutMedia<'_>],
+        text: &dyn TextEncoder,
+    ) -> Result<TokenLayout> {
+        let spec = &self.spec;
+        let ids = [
+            spec.image_token_id,
+            spec.image_break_token_id,
+            spec.image_end_token_id,
+        ];
+        let items = (media.iter())
+            .map(|item| match *item {
+                NemotronShortcutMedia::Image { width, height } => {
+                    let (rows, cols) = self.grid(width, height)?;
+                    Ok((Modality::Image, row_expansion(ids, rows, cols)))
+                }
+                NemotronShortcutMedia::Video { timestamps } => {
+                    Ok((Modality::Video, self.video_expansion(timestamps, text)?))
+                }
+            })
+            .collect::<Result<Vec<_>>>()?;
+        self.expand_items(input_ids, items)
+    }
+
     /// Resize and normalize HWC u8 RGB to planar f32 `[3, th, tw]`.
     fn pixels(&self, rgb: &[u8], h: usize, w: usize, th: usize, tw: usize) -> Result<Vec<f32>> {
         let plane = th
@@ -184,6 +294,17 @@ impl NemotronShortcutProcessor {
 }
 
 impl MmFamilyProcessor for NemotronShortcutProcessor {
+    fn capabilities(&self) -> Capabilities {
+        Capabilities::new(true, self.spec.video.is_some(), false)
+    }
+
+    fn placeholder_modalities(&self, input_ids: &[i32]) -> Result<Vec<Modality>> {
+        Ok(input_ids
+            .iter()
+            .filter_map(|&id| self.modality_of(id))
+            .collect())
+    }
+
     fn decode_image(&self, data: &[u8], limits: &DecodeLimits) -> Result<DecodedMedia> {
         let (rgb, height, width) = decode_rgb_on_white(data, limits)?;
         Ok(DecodedMedia::Image { rgb, height, width })
@@ -208,6 +329,22 @@ impl MmFamilyProcessor for NemotronShortcutProcessor {
     }
 
     fn process_item(&self, media: &DecodedMedia) -> Result<ProcessedItem> {
+        if let DecodedMedia::Video {
+            rgb,
+            height,
+            width,
+            frame_indices,
+            fps,
+        } = media
+        {
+            if !fps.is_finite() || *fps <= 0.0 {
+                return Err(MmError::invalid_input(
+                    "nemotron_shortcut: a video needs its source fps",
+                ));
+            }
+            let timestamps: Vec<f64> = frame_indices.iter().map(|&i| i as f64 / fps).collect();
+            return self.process_video(rgb, (*height, *width), &timestamps);
+        }
         let DecodedMedia::Image { rgb, height, width } = media else {
             return Err(MmError::unsupported(
                 "nemotron_shortcut: expects an RGB image",
@@ -250,11 +387,40 @@ impl MmFamilyProcessor for NemotronShortcutProcessor {
             .map(|item| match item.geometry {
                 Some(Geometry::Grid([_, rows, cols])) => Ok((rows, cols)),
                 _ => Err(MmError::invalid_input(
-                    "nemotron_shortcut: item is missing its grid",
+                    "nemotron_shortcut: a video layout needs the host's text encoder; call \
+                     layout_with_text",
                 )),
             })
             .collect::<Result<Vec<_>>>()?;
         self.expand(input_ids, &grids)
+    }
+
+    fn layout_with_text(
+        &self,
+        input_ids: &[i32],
+        items: &[ProcessedItem],
+        text: &dyn TextEncoder,
+    ) -> Result<TokenLayout> {
+        let spec = &self.spec;
+        let ids = [
+            spec.image_token_id,
+            spec.image_break_token_id,
+            spec.image_end_token_id,
+        ];
+        let items = (items.iter())
+            .map(|item| match &item.geometry {
+                Some(Geometry::Grid([_, rows, cols])) => {
+                    Ok((Modality::Image, row_expansion(ids, *rows, *cols)))
+                }
+                Some(Geometry::TimedGrid { timestamps, .. }) => {
+                    Ok((Modality::Video, self.video_expansion(timestamps, text)?))
+                }
+                _ => Err(MmError::invalid_input(
+                    "nemotron_shortcut: item is missing its geometry",
+                )),
+            })
+            .collect::<Result<Vec<_>>>()?;
+        self.expand_items(input_ids, items)
     }
 }
 
@@ -272,6 +438,7 @@ mod tests {
             longest_edge: 2048,
             image_mean: [0.481_454_66, 0.457_827_5, 0.408_210_73],
             image_std: [0.268_629_54, 0.261_302_6, 0.275_777_1],
+            video: None,
         }
     }
 
