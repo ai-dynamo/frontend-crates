@@ -1,0 +1,350 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+//! Nemotron 3 Nano Omni video as vLLM 0.34.0 writes its prompt.
+//! `tests/fixtures/nemotron_vl_video/vllm_nano_omni.json` holds the tokens that
+//! Dynamo's copy of vLLM's video expansion (`mm_routing/nemotron.rs` at
+//! ai-dynamo/dynamo@f65c3df) put in place of each `<video>\n`, with a byte
+//! tokenizer: each text part is one id per byte, `1000 + byte`.
+//! `vllm_nano_omni_prompts.json` holds vLLM's own ids for chat prompts with the
+//! checkpoint's tokenizer, from `generate_vllm.py` there.
+
+mod common;
+
+use std::collections::HashMap;
+use std::path::Path;
+
+use dynamo_multimodal::models::nemotron_vl::{
+    NemotronVlProcessor, NemotronVlSizing, NemotronVlSpec, NemotronVlVideo, NemotronVlVideoSpec,
+};
+use dynamo_multimodal::processor::{MmFamilyProcessor, Modality, TextEncoder};
+use dynamo_multimodal::registry::ProcessorSpec;
+use dynamo_multimodal::token_layout::apply_layout;
+use dynamo_multimodal::{MmError, Result};
+use serde_json::json;
+
+const IMAGE: i32 = 18;
+
+struct Bytes;
+
+impl TextEncoder for Bytes {
+    fn encode(&self, text: &str) -> Result<Vec<i32>> {
+        Ok(text.bytes().map(|byte| 1000 + i32::from(byte)).collect())
+    }
+
+    fn decode(&self, ids: &[i32]) -> Result<String> {
+        Ok(String::from_utf8(ids.iter().map(|id| (id - 1000) as u8).collect()).unwrap())
+    }
+}
+
+/// The tokenizer's ids for each text the crate encodes, and the text of the
+/// prompt, as `generate_vllm.py` recorded them.
+struct Recorded<'a> {
+    prompt: (&'a [i32], &'a str),
+    texts: &'a HashMap<String, Vec<i32>>,
+}
+
+impl TextEncoder for Recorded<'_> {
+    fn encode(&self, text: &str) -> Result<Vec<i32>> {
+        let ids = self.texts.get(text);
+        Ok(ids
+            .unwrap_or_else(|| panic!("no recorded ids for {text:?}"))
+            .clone())
+    }
+
+    fn decode(&self, ids: &[i32]) -> Result<String> {
+        assert_eq!(ids, self.prompt.0);
+        Ok(self.prompt.1.to_owned())
+    }
+}
+
+fn ids(text: &str) -> Vec<i32> {
+    Bytes.encode(text).unwrap()
+}
+
+#[derive(serde::Deserialize)]
+struct Case {
+    name: String,
+    width: u32,
+    height: u32,
+    fps: f64,
+    frame_indices: Vec<u64>,
+    target_num_patches: u32,
+    maintain_aspect_ratio: bool,
+    temporal_patch_size: u32,
+    pruning_rate: f64,
+    target: String,
+    replacement: Vec<Part>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(untagged)]
+enum Part {
+    Text { text: String },
+    Ids { id: i32, n: usize },
+}
+
+/// The image settings that `spec_from_model_dir` resolves for the BF16 checkpoint.
+fn spec(video: NemotronVlVideoSpec) -> NemotronVlSpec {
+    let json = json!({
+        "family": "nemotron_vl", "sizing": "vllm", "max_model_len": 262144,
+        "image_token_id": IMAGE, "image_start_token_id": 19, "image_end_token_id": 20,
+        "patch_size": 16, "downsample_factor": 2,
+        "min_num_patches": 1024, "max_num_patches": 13312,
+        "image_mean": [0.48145466, 0.4578275, 0.40821073],
+        "image_std": [0.26862954, 0.26130258, 0.27577711]
+    });
+    match serde_json::from_value(json).unwrap() {
+        ProcessorSpec::NemotronVlVllm(spec) => NemotronVlSpec {
+            video: Some(video),
+            ..spec
+        },
+        other => panic!("{other:?}"),
+    }
+}
+
+fn video(temporal_patch_size: u32, maintain_aspect_ratio: bool, rate: f64) -> NemotronVlVideoSpec {
+    NemotronVlVideoSpec {
+        temporal_patch_size,
+        target_num_patches: 1024,
+        maintain_aspect_ratio,
+        image_size: 0,
+        pruning_rate: rate,
+        placeholder: "<video>".into(),
+    }
+}
+
+fn vllm(video: NemotronVlVideoSpec) -> NemotronVlProcessor {
+    NemotronVlProcessor::vllm(spec(video)).unwrap()
+}
+
+/// `prompt` with each video expanded, as a host calls the processor.
+fn expand(
+    processor: &NemotronVlProcessor,
+    prompt: &[i32],
+    videos: &[NemotronVlVideo<'_>],
+    text: &dyn TextEncoder,
+) -> Result<Vec<i32>> {
+    let modalities = vec![Modality::Video; videos.len()];
+    let rewritten = processor.rewrite_prompt(prompt, &modalities, text)?;
+    let ids = rewritten.expect("a video rewrites the prompt");
+    let layout = processor.video_layout(&ids, videos, text)?;
+    let counts: Vec<usize> = (common::layout_counts(&layout).iter())
+        .map(|&(features, _)| features)
+        .collect();
+    Ok(apply_layout(&ids, &layout, &counts, usize::MAX)?.input_ids)
+}
+
+#[test]
+fn video_tokens_match_the_vllm_routing_copy() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/nemotron_vl_video/vllm_nano_omni.json");
+    let cases: Vec<Case> =
+        serde_json::from_value(common::read_json(&path)["cases"].clone()).unwrap();
+    assert_eq!(cases.len(), 10);
+    for case in cases {
+        let processor = vllm(NemotronVlVideoSpec {
+            target_num_patches: case.target_num_patches,
+            ..video(
+                case.temporal_patch_size,
+                case.maintain_aspect_ratio,
+                case.pruning_rate,
+            )
+        });
+        let prompt = [ids("User: "), ids(&case.target), ids("Describe it.")].concat();
+        let mut expected = ids("User: ");
+        for part in &case.replacement {
+            match part {
+                Part::Text { text } => expected.extend(ids(text)),
+                Part::Ids { id, n } => expected.extend(std::iter::repeat_n(*id, *n)),
+            }
+        }
+        expected.extend(ids("Describe it."));
+        let video = NemotronVlVideo {
+            width: case.width,
+            height: case.height,
+            frame_indices: &case.frame_indices,
+            fps: case.fps,
+        };
+        assert_eq!(
+            expand(&processor, &prompt, &[video], &Bytes).unwrap(),
+            expected,
+            "{}",
+            case.name
+        );
+    }
+}
+
+/// 8 frames make 4 groups of 256 `<image>`. At rate 0.75 EVS keeps 256: vLLM
+/// writes them all in the first group, SGLang spreads them over the groups.
+#[test]
+fn vllm_writes_every_kept_token_in_the_first_group() {
+    let plan = |processor: &NemotronVlProcessor| processor.plan_video(512, 512, 8).unwrap();
+    assert_eq!(
+        plan(&vllm(video(2, true, 0.75))).group_tokens,
+        [256, 0, 0, 0]
+    );
+    let sglang = NemotronVlProcessor::new(NemotronVlSpec {
+        sizing: NemotronVlSizing::Sglang,
+        ..spec(video(2, true, 0.75))
+    })
+    .unwrap();
+    assert_eq!(plan(&sglang).group_tokens, [64, 64, 64, 64]);
+    // EVS keeps at least one whole group.
+    assert_eq!(
+        plan(&vllm(video(2, true, 0.9))).group_tokens,
+        [256, 0, 0, 0]
+    );
+    assert_eq!(plan(&vllm(video(2, true, 0.0))).group_tokens, [256; 4]);
+}
+
+#[derive(serde::Deserialize)]
+struct PromptCase {
+    name: String,
+    pruning_rate: f64,
+    videos: Vec<RecordedVideo>,
+    prompt_ids: Vec<i32>,
+    prompt_text: String,
+    texts: HashMap<String, Vec<i32>>,
+    vllm_ids: Option<Vec<(i32, usize)>>,
+}
+
+#[derive(serde::Deserialize)]
+struct RecordedVideo {
+    width: u32,
+    height: u32,
+    frame_indices: Vec<u64>,
+    fps: f64,
+}
+
+/// vLLM matches the ids of `<video>` (`video_only`) and, when a video has no
+/// match, replaces the text: the tokenizer merges `>` with the newlines after it.
+/// It fails when the text before a video merges with the video's first label.
+#[test]
+fn chat_prompts_match_vllm() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/nemotron_vl_video/vllm_nano_omni_prompts.json");
+    let fixture = common::read_json(&path);
+    let knob = |key: &str| &fixture["video"][key];
+    let settings = NemotronVlVideoSpec {
+        target_num_patches: knob("video_target_num_patches").as_u64().unwrap() as u32,
+        ..video(
+            knob("video_temporal_patch_size").as_u64().unwrap() as u32,
+            knob("video_maintain_aspect_ratio").as_bool().unwrap(),
+            0.0,
+        )
+    };
+    let cases: Vec<PromptCase> = serde_json::from_value(fixture["cases"].clone()).unwrap();
+    assert_eq!(cases.len(), 7);
+    for case in &cases {
+        let processor = vllm(NemotronVlVideoSpec {
+            pruning_rate: case.pruning_rate,
+            ..settings.clone()
+        });
+        let text = Recorded {
+            prompt: (&case.prompt_ids, &case.prompt_text),
+            texts: &case.texts,
+        };
+        let videos: Vec<_> = (case.videos.iter())
+            .map(|video| NemotronVlVideo {
+                width: video.width,
+                height: video.height,
+                frame_indices: &video.frame_indices,
+                fps: video.fps,
+            })
+            .collect();
+        let expanded = expand(&processor, &case.prompt_ids, &videos, &text);
+        let Some(runs) = &case.vllm_ids else {
+            assert!(
+                matches!(expanded, Err(MmError::InvalidInput { .. })),
+                "{}",
+                case.name
+            );
+            continue;
+        };
+        let expected: Vec<i32> = (runs.iter())
+            .flat_map(|&(id, n)| std::iter::repeat_n(id, n))
+            .collect();
+        assert_eq!(expanded.unwrap(), expected, "{}", case.name);
+    }
+}
+
+#[test]
+fn rewrite_takes_the_first_placeholder_ids_of_each_video() {
+    let processor = vllm(video(2, true, 0.0));
+    let rewrite = |prompt: &str, modalities: &[Modality]| {
+        (processor.rewrite_prompt(&ids(prompt), modalities, &Bytes)).unwrap()
+    };
+    let two = "a<video>\nb<video>\n";
+    assert_eq!(
+        rewrite(two, &[Modality::Video; 2]),
+        Some([ids("a"), vec![IMAGE], ids("\nb"), vec![IMAGE], ids("\n")].concat())
+    );
+    assert_eq!(
+        rewrite(two, &[Modality::Video]),
+        Some([ids("a"), vec![IMAGE], ids("\nb<video>\n")].concat())
+    );
+    assert_eq!(rewrite(two, &[Modality::Image]), None);
+    let unnamed = vllm(NemotronVlVideoSpec {
+        placeholder: String::new(),
+        ..video(2, true, 0.0)
+    });
+    assert!(matches!(
+        unnamed.rewrite_prompt(&ids("a\n"), &[Modality::Video], &Bytes),
+        Err(MmError::InvalidInput { .. })
+    ));
+    let square = NemotronVlVideo {
+        width: 512,
+        height: 512,
+        frame_indices: &[0, 1],
+        fps: 30.0,
+    };
+    assert!(matches!(
+        expand(&processor, &ids("a"), &[square], &Bytes),
+        Err(MmError::InvalidInput { .. })
+    ));
+}
+
+#[test]
+fn each_video_plans_alone_and_needs_its_fps() {
+    let processor = vllm(video(2, true, 0.0));
+    let frames = [0, 15, 30, 45];
+    let wide = NemotronVlVideo {
+        width: 640,
+        height: 360,
+        frame_indices: &frames,
+        fps: 30.0,
+    };
+    let square = NemotronVlVideo {
+        width: 512,
+        height: 512,
+        ..wide
+    };
+    // On a cold cache vLLM 0.34.0 fails here: it concatenates the frames of both.
+    let expanded = expand(
+        &processor,
+        &ids("<video>\n<video>\n"),
+        &[wide, square],
+        &Bytes,
+    )
+    .unwrap();
+    let images = expanded.iter().filter(|&&id| id == IMAGE).count();
+    assert_eq!(images, 2 * 252 + 2 * 256);
+    let no_fps = NemotronVlVideo { fps: 0.0, ..square };
+    assert!(matches!(
+        expand(&processor, &ids("<video>\n"), &[no_fps], &Bytes),
+        Err(MmError::InvalidInput { .. })
+    ));
+}
+
+#[test]
+fn vllm_refuses_video_without_a_frame_target() {
+    let refused = NemotronVlVideoSpec {
+        target_num_patches: 0,
+        ..video(2, true, 0.0)
+    };
+    assert!(matches!(
+        NemotronVlProcessor::vllm(spec(refused)),
+        Err(MmError::Unsupported { .. })
+    ));
+}

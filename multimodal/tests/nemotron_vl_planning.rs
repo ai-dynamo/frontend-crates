@@ -844,10 +844,12 @@ const NANO_CONFIG: &str = r#"{
     "norm_std": [0.26862954, 0.26130258, 0.27577711],
     "patch_size": 16, "use_thumbnail": true,
     "video_context_token": "<video>", "video_context_token_id": 131081,
+    "video_pruning_rate": 0.7,
     "vision_config": {
         "args": {"max_num_patches": 13312, "min_num_patches": 1024},
         "max_num_patches": 13312, "min_num_patches": 1024, "patch_size": 16,
-        "video_target_num_patches": 1024, "video_temporal_patch_size": 2
+        "video_maintain_aspect_ratio": true, "video_target_num_patches": 1024,
+        "video_temporal_patch_size": 2
     }
 }"#;
 // The BF16 checkpoint's preprocessor_config.json.
@@ -877,8 +879,23 @@ fn nano_parsed() -> [Value; 3] {
 
 fn nano_spec() -> NemotronVlSpec {
     match serde_json::from_value(nano_omni_fixture()["vllm_spec"].clone()).unwrap() {
-        ProcessorSpec::NemotronVlVllm(spec) => spec,
+        ProcessorSpec::NemotronVlVllm(spec) => NemotronVlSpec {
+            video: Some(nano_video()),
+            ..spec
+        },
         other => panic!("{other:?}"),
+    }
+}
+
+/// What vLLM reads from `vision_config`; the rate is its launch flag.
+fn nano_video() -> NemotronVlVideoSpec {
+    NemotronVlVideoSpec {
+        temporal_patch_size: 2,
+        target_num_patches: 1024,
+        maintain_aspect_ratio: true,
+        image_size: 0,
+        pruning_rate: 0.0,
+        placeholder: "<video>".into(),
     }
 }
 
@@ -953,6 +970,39 @@ fn nano_omni_resolves_without_a_processor_file() {
     assert_eq!(empty, vllm);
     let files = [("config.json", &config), ("tokenizer.json", &tokenizer)];
     assert_eq!(resolve_files("nano-no-file", &files).unwrap(), empty);
+}
+
+/// vLLM's video defaults: no aspect ratio, one frame per group, which the
+/// crate does not plan, and no frame target, which sizes frames by the image tile.
+#[test]
+fn nano_omni_video_takes_vllm_s_vision_config() {
+    let [config, pre, tokenizer] = nano_parsed();
+    let video = |knob: &str, value: Option<Value>| {
+        let mut config = config.clone();
+        let vision = config["vision_config"].as_object_mut().unwrap();
+        match value {
+            Some(value) => vision.insert(knob.into(), value),
+            None => vision.remove(knob),
+        };
+        resolve("nano-video", &config, &pre, &tokenizer)
+            .unwrap()
+            .video
+    };
+    assert_eq!(
+        video("video_maintain_aspect_ratio", None),
+        Some(NemotronVlVideoSpec {
+            maintain_aspect_ratio: false,
+            ..nano_video()
+        })
+    );
+    for (knob, value) in [
+        ("video_temporal_patch_size", None),
+        ("video_target_num_patches", None),
+        ("video_target_img_size", Some(json!(512))),
+        ("video_maintain_aspect_ratio", Some(json!("yes"))),
+    ] {
+        assert_eq!(video(knob, value), None, "{knob}");
+    }
 }
 
 #[test]
@@ -1074,13 +1124,13 @@ fn vllm_sizing_gives_dynamos_in_tree_counts() {
     assert_eq!(tokens(4086, &[(1920, 1080); 3]), [1344; 3]);
 }
 
-/// A router plans the whole request: `sizing = vllm` has no per-item count,
-/// no pixel path and no video.
+/// A router plans the whole request: `sizing = vllm` has no per-item count
+/// and no pixel path, and plans video only with the spec's video settings.
 #[test]
 fn vllm_sizing_plans_the_request_from_metadata() {
     let spec = nano_spec();
     let processor = NemotronVlProcessor::vllm(spec.clone()).unwrap();
-    assert!(!processor.capabilities().supports(Modality::Video));
+    assert!(processor.capabilities().supports(Modality::Video));
     let image = MediaMetadata::Image {
         width: 1920,
         height: 1080,
@@ -1102,25 +1152,23 @@ fn vllm_sizing_plans_the_request_from_metadata() {
         processor.process_items(&[IMAGE], &[pixels]),
         Err(MmError::Unsupported { .. })
     ));
+    let images_only = NemotronVlProcessor::vllm(NemotronVlSpec {
+        video: None,
+        ..spec.clone()
+    })
+    .unwrap();
+    assert!(!images_only.capabilities().supports(Modality::Video));
     assert!(matches!(
-        processor.plan_video(224, 224, 2),
+        images_only.plan_video(224, 224, 2),
         Err(MmError::Unsupported { .. })
     ));
-    for refused in [
-        NemotronVlSpec {
-            video: Some(video()),
-            ..spec.clone()
-        },
-        NemotronVlSpec {
+    assert!(matches!(
+        NemotronVlProcessor::vllm(NemotronVlSpec {
             sizing: NemotronVlSizing::Sglang,
             ..spec
-        },
-    ] {
-        assert!(matches!(
-            NemotronVlProcessor::vllm(refused),
-            Err(MmError::Unsupported { .. })
-        ));
-    }
+        }),
+        Err(MmError::Unsupported { .. })
+    ));
 }
 
 /// vLLM's tiler on random sizes and requests, digested as `generate.py` digests them.
