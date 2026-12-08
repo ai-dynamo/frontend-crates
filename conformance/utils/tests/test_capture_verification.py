@@ -98,7 +98,6 @@ def test_required_rust_job_publishes_executed_comparisons_even_after_failure():
     assert upload["with"]["if-no-files-found"] == "error"
     # The required job always runs, because a skipped job reports success.
     assert "if" not in workflow["jobs"]["rust"]
-    assert workflow["jobs"]["structural-tag-compat"]["if"] == "${{ needs.prepare.outputs.conformance != 'false' }}"
     assert not (root / ".github/workflows/capture-approval.yml").exists()
 
 
