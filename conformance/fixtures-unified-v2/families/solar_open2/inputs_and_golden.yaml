@@ -7261,7 +7261,7 @@ cases:
     - kind: tool_call
       name: schema_probe
       arguments:
-        value: '42'
+        value: 42
   arg_numeric_14_const_decimal:
     description: 'Integer-valued decimal/exponent fidelity: preserve mathematically integral numeric values, including large integers, negative exponents, and zero. Schema-directed grammars must permit an integer; already-typed grammars preserve native numbers. See numeric-failures.md. Input 42.0; expected 42.'
     policy:
@@ -7753,7 +7753,7 @@ cases:
     - kind: tool_call
       name: schema_probe
       arguments:
-        value: '42'
+        value: 42
   schema_intersection_anyOf:
     description: 'Schema probe intersection_anyOf: independently authored value 42 under {"allOf": [{"type": "integer"}, {"anyOf": [{"const": "auto"}, {"type": "integer"}]}]}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
     policy:
@@ -7809,7 +7809,8 @@ cases:
     - kind: tool_call
       name: schema_probe
       arguments:
-        value: '{"x":1}'
+        value:
+          x: 1
   schema_union_anyOf_array_reverse_string:
     description: 'Schema probe union_anyOf_array_reverse_string: independently authored value "auto" under {"anyOf": [{"type": "array"}, {"const": "auto"}]}. Native grammar preserves the intended JSON type; schema-driven grammars must infer it.'
     policy:
