@@ -337,6 +337,7 @@ fn rewrite_takes_the_first_placeholder_ids_of_each_video() {
         [ids("a"), vec![MARKER], ids("\nb<video>\n")].concat()
     );
     assert_eq!(rewrite(two, &[]), ids(two));
+    assert_eq!(rewrite("a\n", &[square]), ids("a\n"));
     assert!(matches!(
         processor.rewrite_prompt(&ids(two), &[Modality::Video], &Bytes),
         Err(MmError::Unsupported { .. })

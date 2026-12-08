@@ -937,7 +937,11 @@ impl NemotronVlProcessor {
         // vLLM encodes the prompt with each replacement's decoded text in place and
         // fails unless it finds each replacement's ids, so each span is encoded
         // between the replacements on either side of it.
-        let replacements = (frames.iter())
+        let targets = prompt
+            .matches(video.placeholder.as_str())
+            .take(videos)
+            .count();
+        let replacements = (frames.iter().take(targets))
             .map(|(tokens, timestamps)| self.vllm_replacement(tokens, timestamps, text))
             .collect::<Result<Vec<_>>>()?;
         let mut ids = Vec::with_capacity(input_ids.len());
