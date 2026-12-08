@@ -1,15 +1,15 @@
-capture_selection: {"family":"gemma4","implementation":"dynamo_v2","lineage":[{"family":"gemma4","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/gemma4/dynamo_v2-0.10.11.yaml","version":"0.10.11"},{"family":"gemma4","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/gemma4/dynamo_v2-0.10.12.yaml","version":"0.10.12"},{"family":"gemma4","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/gemma4/dynamo_v2-0.10.13.yaml","version":"0.10.13"},{"family":"gemma4","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/gemma4/dynamo_v2-0.10.14.yaml","version":"0.10.14"},{"family":"gemma4","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/gemma4/dynamo_v2-0.10.15.yaml","version":"0.10.15"},{"family":"gemma4","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/gemma4/dynamo_v2-0.10.16.yaml","version":"0.10.16"},{"family":"gemma4","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/gemma4/dynamo_v2-0.10.17.yaml","version":"0.10.17"},{"family":"gemma4","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/gemma4/dynamo_v2-0.10.18.yaml","version":"0.10.18"},{"family":"gemma4","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/gemma4/dynamo_v2-0.10.19.yaml","version":"0.10.19"},{"family":"gemma4","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/gemma4/dynamo_v2-0.10.7.yaml","version":"0.10.7"},{"family":"gemma4","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/gemma4/dynamo_v2-0.10.9.yaml","version":"0.10.9"}],"mode":"unified","payload_sha256":"0d6beedd47e96b5d6b1296625b4b15130ccf5e52fb7f99c8ba76db66745b9cb5","source":"conformance/fixtures-unified-v2/families/gemma4/dynamo_v2-0.10.19.yaml","surface":"unified","version":"0.10.19"}
+capture_selection: {"family":"gemma4","implementation":"dynamo_v2","lineage":[{"family":"gemma4","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/gemma4/dynamo_v2-0.10.11.yaml","version":"0.10.11"},{"family":"gemma4","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/gemma4/dynamo_v2-0.10.12.yaml","version":"0.10.12"},{"family":"gemma4","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/gemma4/dynamo_v2-0.10.13.yaml","version":"0.10.13"},{"family":"gemma4","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/gemma4/dynamo_v2-0.10.14.yaml","version":"0.10.14"},{"family":"gemma4","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/gemma4/dynamo_v2-0.10.15.yaml","version":"0.10.15"},{"family":"gemma4","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/gemma4/dynamo_v2-0.10.16.yaml","version":"0.10.16"},{"family":"gemma4","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/gemma4/dynamo_v2-0.10.17.yaml","version":"0.10.17"},{"family":"gemma4","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/gemma4/dynamo_v2-0.10.18.yaml","version":"0.10.18"},{"family":"gemma4","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/gemma4/dynamo_v2-0.10.19.yaml","version":"0.10.19"},{"family":"gemma4","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/gemma4/dynamo_v2-0.10.20.yaml","version":"0.10.20"},{"family":"gemma4","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/gemma4/dynamo_v2-0.10.7.yaml","version":"0.10.7"},{"family":"gemma4","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/gemma4/dynamo_v2-0.10.9.yaml","version":"0.10.9"}],"mode":"unified","payload_sha256":"a337c520f9ff56cd751e8d5cfdfa80cf2f82dd1c95db64d3832fe4d4ee617ac0","source":"conformance/fixtures-unified-v2/families/gemma4/dynamo_v2-0.10.20.yaml","surface":"unified","version":"0.10.20"}
 document:
   mode: unified
 schema_version: 3
 provenance:
   status: captured
-  origin: origin_94d64f036df1de4d
+  origin: origin_1d18224ec66bb23c
 origins:
-  origin_94d64f036df1de4d:
-    crate_version: 0.10.19
-    source_sha256: 286b564d54aee22f4a8bc82df813f7b84cb23575f21fdb4be674f3d645352a3c
-    git_commit: 8cc7038771b824e0becce23234eb99a03d945d94
+  origin_1d18224ec66bb23c:
+    crate_version: 0.10.20
+    source_sha256: 2ecd32a0bb3965e6b40a21f27f661524282c29707e7aa5385a871a61b523e62c
+    git_commit: abc56c22c31d36bf5082bde02ae13d0e29d8e23e
   origin_883f78c28b7d2088:
     crate_version: 0.10.7
     source_sha256: f619b8a811eb503baaf21c349ce337090f35340f22cc0e05a776dff1402e533f
@@ -25,7 +25,7 @@ contexts:
     record_metadata:
       parser_path: unified
 record_defaults:
-  member: conformance/fixtures-unified-v2/families/gemma4/dynamo_v2-0.10.19.yaml
+  member: conformance/fixtures-unified-v2/families/gemma4/dynamo_v2-0.10.20.yaml
   producer: producer_446828e67b23fad3
   context: context_cdf0b3c0134ec96f
 records:
