@@ -200,12 +200,18 @@ def record_crate(table, file):
                 "tests/mm_parity.rs fails; the column records the crate as it is", file=sys.stderr
             )
         crate = json.loads((Path(out) / file).read_text())
+    cells = crate["cases"]
+    version = crate["version"]
+    # The version is the crate's version when a cell last changed, so a release
+    # alone does not make `--crate --check` fail.
+    if all(case["frameworks"].get(CRATE) == cells[case["name"]] for case in table["cases"]):
+        version = table["frameworks"][CRATE]["version"]
     table["frameworks"][CRATE] = {
-        "version": crate["version"],
+        "version": version,
         "source": "tests/mm_parity.rs through the public API",
     }
     for case in table["cases"]:
-        case["frameworks"][CRATE] = crate["cases"][case["name"]]
+        case["frameworks"][CRATE] = cells[case["name"]]
     return table
 
 
