@@ -337,10 +337,10 @@ pub(crate) fn try_resize_rgba(
     out_w: usize,
 ) -> Result<Vec<u8>> {
     if (out_h, out_w) == (h, w) {
-        return Ok(src.to_vec());
+        return try_copy(src);
     }
     execution::in_pool(move || {
-        let mut premultiplied = src.to_vec();
+        let mut premultiplied = try_copy(src)?;
         execution::for_chunks_mut(&mut premultiplied, w * 4, |_, row| {
             for px in row.chunks_exact_mut(4) {
                 let alpha = u32::from(px[3]);
@@ -386,14 +386,16 @@ fn resize_passes<const C: usize>(
         }
         (true, false) => resample_horizontal::<C>(src, h, w, out_w, &coeffs(w, out_w)?),
         (false, true) => resample_vertical::<C>(src, w, out_h, &coeffs(h, out_h)?),
-        (false, false) => {
-            let mut out = Vec::new();
-            out.try_reserve_exact(src.len())
-                .map_err(|_| allocation_failed())?;
-            out.extend_from_slice(src);
-            Ok(out)
-        }
+        (false, false) => try_copy(src),
     }
+}
+
+fn try_copy(src: &[u8]) -> Result<Vec<u8>> {
+    let mut out = Vec::new();
+    out.try_reserve_exact(src.len())
+        .map_err(|_| allocation_failed())?;
+    out.extend_from_slice(src);
+    Ok(out)
 }
 
 #[derive(Clone, Copy)]
