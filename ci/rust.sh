@@ -99,6 +99,8 @@ fi
 run 'Multimodal features' cargo test -p dynamo-multimodal --all-targets --all-features --locked
 # The ignored video_decode tests need an NVIDIA GPU.
 run 'Multimodal ignored tests' cargo nextest run -p dynamo-multimodal --all-targets --all-features --locked --run-ignored only --no-tests=warn -E 'not test(/^video_decode::/)'
+run 'Multimodal feature doctests' cargo test -p dynamo-multimodal --doc --all-features --locked
+run 'Multimodal parity report' python3 multimodal/tests/fixtures/mm_parity/report.py --check
 run 'Parser recovery work bounds' cargo test --locked -p dynamo-parsers-v2 --features test-utils --test gemma4_native_recovery
 # nextest excludes doctests, so they need their own invocation.
 run 'Doctests' cargo test --workspace --doc --locked

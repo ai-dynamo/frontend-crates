@@ -4,6 +4,8 @@
 
 `moonshotai/Kimi-K3` at revision `f831ab6681`, 66 cases. Each framework runs each case from the image bytes. Its output is compared with the baseline (HF): `KimiK3Processor`, transformers 5.19.0, `KimiK3VisionProcessor` backend.
 
+Provenance: Each value is byte-identical to the former `tests/fixtures/kimi_k3/cases.json`, but for the cases of `transparent_56x56.gif`, `rgba_bitfields_56x56.bmp` and `truncated_96x80.png`, which are other files than the former ones, and for the case `gray16_40x30.png one patch`, which is new. Kimi-K3.1-Pro gives the same cases; `../../kimi_k3/generate.py` checks it.
+
 | framework | same as HF | differs | cannot run |
 | --- | ---: | ---: | ---: |
 | dynamo-multimodal | 57 | 9 | 0 |

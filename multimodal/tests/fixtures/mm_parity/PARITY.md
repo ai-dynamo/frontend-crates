@@ -1,8 +1,8 @@
 # Multimodal parity
 
 `report.py` writes this page and the pages in `parity/` from the `<model>.json`
-tables and the sentences in `notes/`. Do not edit them. README.md explains the
-tables.
+tables and the sentences in `notes/`. Do not edit them. `report.py --help`
+gives the format of `notes/`.
 
 Each model page compares SGLang, vLLM, llm-multimodal and this crate
 (`dynamo-multimodal`) with the checkpoint's own Hugging Face processor (HF),

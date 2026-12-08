@@ -4,6 +4,8 @@
 
 `Qwen/Qwen3-Omni-30B-A3B-Instruct` at revision `26291f7938`, 15 cases. Each framework runs each case from the image bytes. Its output is compared with the baseline (HF): `Qwen3OmniMoeProcessor`, transformers 5.19.0, `torchvision` backend.
 
+Provenance: Regenerated on corpus images at revision `26291f79` (transformers 5.19.0, Pillow 12.3.0, `torchvision` backend). The M-RoPE values come from the thinker's `get_rope_index` on the meta device. The table has no SGLang or vLLM column.
+
 | framework | same as HF | differs | cannot run |
 | --- | ---: | ---: | ---: |
 | dynamo-multimodal | 13 | 2 | 0 |

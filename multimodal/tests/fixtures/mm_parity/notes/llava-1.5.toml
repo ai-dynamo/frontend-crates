@@ -1,4 +1,5 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
-# One sentence for each difference from HF in llava-1.5.json. README.md, "The report",
+# One sentence for each difference from HF in llava-1.5.json. `report.py --help`
 # gives the format. A comment names the code that the sentence rests on.
+provenance = '''Generated on corpus images (transformers 5.19.0). `llava-hf/llava-1.5-13b-hf@5dda2880` ships the same `preprocessor_config.json`, `processor_config.json` and tokenizer files (equal SHA-256), so the table holds for it.'''

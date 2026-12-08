@@ -1,7 +1,8 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
-# One sentence for each difference from HF in nemotron-3-nano-omni.json. README.md, "The report",
+# One sentence for each difference from HF in nemotron-3-nano-omni.json. `report.py --help`
 # gives the format. A comment names the code that the sentence rests on.
+provenance = '''Recorded with vLLM 0.34.0, the release that Dynamo serves this model on, where the other tables use `4e3463c87`. The crate has no pixel path for vLLM's sizing, so the table records ids and offsets, and the replay plans from image sizes (`replay: metadata`). The FP8 and NVFP4 checkpoints have the same `config.json` geometry and tokenizer, so they resolve to the same spec; their HF processor is an InternVL tile path that vLLM does not run. The `sglang` and `llm-multimodal` columns are not run. The table `nano_omni` of `families/nemotron_vl.py` also writes `tests/fixtures/nemotron_vl/nano_omni_sizes.json`, vLLM's tiler on sizes alone, for `tests/nemotron_vl_planning.rs`.'''
 
 ["dynamo-multimodal"]
 # multimodal/README.md, the Nemotron section: the `sizing` field.

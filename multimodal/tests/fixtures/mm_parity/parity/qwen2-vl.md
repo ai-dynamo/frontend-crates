@@ -4,6 +4,8 @@
 
 `Qwen/Qwen2-VL-2B-Instruct` at revision `895c3a49bc`, 5 cases. Each framework runs each case from the image bytes. Its output is compared with the baseline (HF): `Qwen2VLProcessor`, transformers 5.19.0, `torchvision` backend.
 
+Provenance: Each digest is the SHA-256 of the former `tests/fixtures/qwen_vl/` golden file (transformers 5.12.1). `aten_upscale` uses `rgb_40x40.png` from `aten_multi`, so its pixel values are regenerated.
+
 | framework | same as HF | differs | cannot run |
 | --- | ---: | ---: | ---: |
 | dynamo-multimodal | 5 | 0 | 0 |

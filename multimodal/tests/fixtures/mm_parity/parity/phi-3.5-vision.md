@@ -4,6 +4,8 @@
 
 `microsoft/Phi-3.5-vision-instruct` at revision `12b77fb40b`, 34 cases. Each framework runs each case from the image bytes. Its output is compared with the baseline (HF): `Phi3VProcessor`, transformers 5.19.0, `Phi3VImageProcessor` backend.
 
+Provenance: Generated on corpus images (transformers 5.19.0, torch 2.14.1 on its AVX2 CPU dispatch). `microsoft/Phi-3-vision-128k-instruct` ships the same image processor code with 16 crops; the table's 16-crop cases cover that setting.
+
 | framework | same as HF | differs | cannot run |
 | --- | ---: | ---: | ---: |
 | dynamo-multimodal | 34 | 0 | 0 |

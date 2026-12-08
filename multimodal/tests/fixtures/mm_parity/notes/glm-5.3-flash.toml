@@ -1,10 +1,11 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
-# One sentence for each difference from HF in glm-5.3-flash.json. README.md, "The report",
+# One sentence for each difference from HF in glm-5.3-flash.json. `report.py --help`
 # gives the format. A comment names the code that the sentence rests on.
+provenance = '''SGLang's values of every case are byte-identical to `rust/sglang-processor/tests/fixtures/mm_parity/glm-5.3-flash.json` of SGLang PR #46563 at `916577f5`. `generate.py` reproduces them at SGLang `a2ffd21469`.'''
 
 ["dynamo-multimodal"]
-# image::decode::decode_rgb_smart; multimodal/README.md, the GLM section.
+# image::decode::decode_rgb_smart.
 features = "On an image with transparency, the crate puts the image over dark gray, light gray or white, chosen from the edge pixels, where HF's `load_image` drops alpha."
 mrope = "The crate gives M-RoPE positions by GLM-4V's rule, but the model reads 1-D positions, so these positions have no effect."
 

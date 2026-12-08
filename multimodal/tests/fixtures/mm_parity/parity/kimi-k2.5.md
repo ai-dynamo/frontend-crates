@@ -4,6 +4,8 @@
 
 `moonshotai/Kimi-K2.5` at revision `94b44e57fb`, 64 cases. Each framework runs each case from the image bytes. Its output is compared with the baseline (HF): `KimiK25Processor`, transformers 5.19.0, `KimiK25VisionProcessor` backend.
 
+Provenance: Recorded on corpus images (transformers 5.19.0, Pillow 12.3.0, the checkpoint's PIL code). `moonshotai/Kimi-K2.6` ships byte-identical processor files and `tiktoken.model`, and its tokenizer gives the same ids for the table's prompts.
+
 | framework | same as HF | differs | cannot run |
 | --- | ---: | ---: | ---: |
 | dynamo-multimodal | 64 | 0 | 0 |

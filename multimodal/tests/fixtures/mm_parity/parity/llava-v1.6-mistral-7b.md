@@ -4,6 +4,8 @@
 
 `llava-hf/llava-v1.6-mistral-7b-hf` at revision `2424fdd474`, 50 cases. Each framework runs each case from the image bytes. Its output is compared with the baseline (HF): `LlavaNextProcessor`, transformers 5.19.0, `torchvision` backend.
 
+Provenance: Generated on corpus images (transformers 5.19.0). `llava-hf/llava-v1.6-vicuna-7b-hf@c916e6cd` ships the same `preprocessor_config.json` and `processor_config.json` (equal SHA-256) and the same `config.json` knobs, so it resolves to the same spec; its tokenizer is another one, so the ids do not hold for it. `llava-hf/llava-v1.6-34b-hf@84e4488f` resolves to the same spec with `image_token_id` 64000.
+
 | framework | same as HF | differs | cannot run |
 | --- | ---: | ---: | ---: |
 | dynamo-multimodal | 50 | 0 | 0 |

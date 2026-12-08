@@ -4,6 +4,8 @@
 
 `mistralai/Mistral-Large-4-1T-A52B` at revision `af26e7869a`, 41 cases. Each framework runs each case from the image bytes. Its output is compared with the baseline (HF): `PixtralProcessor`, transformers 5.19.0, `torchvision` backend.
 
+Provenance: Regenerated on corpus images from the former `tests/fixtures/pixtral/` cases (transformers 5.19.0). The HF adapter gives that fixture's values on its own inputs, except the EXIF image: `load_image` applies the orientation, which the former loader did not. The `vllm` column runs vLLM's HF `PixtralProcessor` path; vLLM's mistral-common mode, which gives other grids for some sizes, is not in the table.
+
 | framework | same as HF | differs | cannot run |
 | --- | ---: | ---: | ---: |
 | dynamo-multimodal | 38 | 3 | 0 |

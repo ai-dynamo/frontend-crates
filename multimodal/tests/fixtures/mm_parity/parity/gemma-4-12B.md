@@ -4,6 +4,8 @@
 
 `google/gemma-4-12B` at revision `1a2c772939`, 49 cases. Each framework runs each case from the image bytes. Its output is compared with the baseline (HF): `Gemma4UnifiedProcessor`, transformers 5.19.0, `torchvision` backend.
 
+Provenance: Generated on corpus images (transformers 5.19.0, torch 2.14.1). The cases are those of `gemma-4-31B-it.json` without the PIL cases. `google/gemma-4-12B-it` ships the same `processor_config.json` (equal SHA-256) and token ids in `config.json`, resolves to the same spec, and gives the same HF values on all 49 cases.
+
 | framework | same as HF | differs | cannot run |
 | --- | ---: | ---: | ---: |
 | dynamo-multimodal | 49 | 0 | 0 |

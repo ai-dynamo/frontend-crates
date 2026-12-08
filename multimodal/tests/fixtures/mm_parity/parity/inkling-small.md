@@ -4,6 +4,8 @@
 
 `thinkingmachines/Inkling-Small` at revision `8cc5877b44`, 27 cases. Each framework runs each case from the image bytes. Its output is compared with the baseline (HF): `InklingProcessor`, transformers 5.19.0, `torchvision` backend.
 
+Provenance: Recorded at SGLang `a8f2d96a8f` (main). The `sglang` column runs the default sglang-mm kernel; its PIL and numba path (`SGLANG_INKLING_RS_MM_PREPROCESS=0`) gives the same table. The `vllm` and `llm-multimodal` columns are not run. `families/inkling.py` also writes `tests/fixtures/inkling/checkpoint.json` for `tests/inkling_planning.rs`. The `config.json` of `thinkingmachines/Inkling` differs only in `vision_config.decoder_dmodel`, which the resolver reads only as set or unset, so it resolves to the same spec.
+
 | framework | same as HF | differs | cannot run |
 | --- | ---: | ---: | ---: |
 | dynamo-multimodal | 2 | 25 | 0 |

@@ -4,6 +4,8 @@
 
 `deepseek-ai/DeepSeek-V4.1-Flash` at revision `314113f8a7`, 32 cases. Each framework runs each case from the image bytes. Its output is compared with the baseline (HF): `inference/image_processor.py prepare_vl_inputs`, transformers none: the checkpoint's own code at the table's revision, `PIL` backend.
 
+Provenance: Regenerated on corpus images. SGLang's `DeepseekV41ImageProcessor` (PIL backend) gives the same values on every case that both accept.
+
 | framework | same as HF | differs | cannot run |
 | --- | ---: | ---: | ---: |
 | dynamo-multimodal | 32 | 0 | 0 |
