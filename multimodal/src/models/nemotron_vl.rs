@@ -1204,8 +1204,6 @@ impl MmFamilyProcessor for NemotronVlProcessor {
     }
 }
 
-/// vLLM's replacement of a video, as [`NemotronVlProcessor::vllm_replacement`]
-/// writes it.
 struct VllmReplacement {
     /// The decoded `ids`, which vLLM writes into the prompt. Decoding can change a
     /// frame label: it drops the space before a token added with `lstrip`.

@@ -154,7 +154,6 @@ def record(model_dir, names):
                 ids += encode(label) + [markers[0]] + [markers[1]] * keep + [markers[2]]
             replacements.append(tokenizer.decode(ids))
             decoded.append([ids, replacements[-1]])
-        # Each span with the replacements on either side of it.
         for index, span in enumerate(spans):
             before = replacements[index - 1] if index else ""
             texts.append(before + span + (replacements[index] if index + 1 < len(spans) else ""))
