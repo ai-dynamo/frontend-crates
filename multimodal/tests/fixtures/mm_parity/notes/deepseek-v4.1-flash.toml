@@ -1,4 +1,5 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
-# One sentence for each difference from HF in deepseek-v4.1-flash.json. README.md, "The report",
+# One sentence for each difference from HF in deepseek-v4.1-flash.json. `report.py --help`
 # gives the format. A comment names the code that the sentence rests on.
+provenance = '''Regenerated on corpus images. SGLang's `DeepseekV41ImageProcessor` (PIL backend) gives the same values on every case that both accept.'''

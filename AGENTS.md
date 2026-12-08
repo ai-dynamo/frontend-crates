@@ -16,3 +16,14 @@
 - Every active Unified scenario owns one request and one GOLDEN assembled event list per family, and exactly one report column. Add a distinct case ID for a different input, initialization, schema, delivery schedule, or expected result. Do not add nested variants, multiple requests/oracles, reused IDs, or folded columns. Keep related names under a shared descriptive prefix; group 7 uses `7-tool-argument-*`. Python/browser/native loaders, cache admission, and runtime column validation must reject contract violations; keep their mutation controls passing. Multiple events and producer observations for one request remain valid.
 
 - Jobs that run only after merge, such as the main-only jobs in `release.yml` (including `reconcile-captures.yml`) or anything gated on `github.ref == 'refs/heads/main'`, never run in PR CI, so tests with a mocked producer don't prove they work. Before adding or changing one, or anything it reads (authored requests, the capture adapter, the inventory, the release selector, the capture harness), run its real command locally against current main data. Put in the PR description how many targets it found, how many were pending, which releases it built, and its wall time. Treat a long run as a bug, not a slow machine. Changing an authored request or the capture adapter invalidates the matching request or adapter hash in every saved receipt, so confirm the selector still builds only the newest release. #560 added `reconcile-captures` with mocked-producer tests only. Its first real run on main tried to rebuild 51 old v2 releases, ran 89 minutes, and failed, and it kept failing after almost every merge for about 10 days.
+
+## Multimodal (`multimodal/`)
+
+- Gate a new image path on a parity table. Its baseline is the checkpoint's own processor. The crate must equal `hf`, unless the serving engine serves other values; then say why in `TARGET_REASON`.
+- In `multimodal/tests/fixtures/mm_parity/`, `generate.py --help` gives the commands and the cell contract. Write the provenance of the new table in `notes/<model>.toml`. `report.py --help` gives the format of that file.
+- Cover each case class that applies: formats, alpha, EXIF, sizes, two images, request overrides, backends, rejections. Say in the PR why a class does not apply.
+- When the family has a second checkpoint, show in a family check that it gives the same spec and cases.
+- Stop for human review of the cases and the target before you write Rust.
+- Reuse the crate's decode, resize and layout stages. Add a stage only for a behavior that the baseline shows.
+- Never edit `expected` or a framework cell by hand.
+- Write each sentence in `multimodal/tests/fixtures/mm_parity/notes/` yourself, from the code it rests on.

@@ -4,6 +4,8 @@
 
 `llava-hf/llava-1.5-7b-hf` at revision `b234b804b1`, 47 cases. Each framework runs each case from the image bytes. Its output is compared with the baseline (HF): `LlavaProcessor`, transformers 5.19.0, `torchvision` backend.
 
+Provenance: Generated on corpus images (transformers 5.19.0). `llava-hf/llava-1.5-13b-hf@5dda2880` ships the same `preprocessor_config.json`, `processor_config.json` and tokenizer files (equal SHA-256), so the table holds for it.
+
 | framework | same as HF | differs | cannot run |
 | --- | ---: | ---: | ---: |
 | dynamo-multimodal | 46 | 1 | 0 |

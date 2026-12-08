@@ -1,7 +1,8 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
-# One sentence for each difference from HF in inkling-small.json. README.md, "The report",
+# One sentence for each difference from HF in inkling-small.json. `report.py --help`
 # gives the format. A comment names the code that the sentence rests on.
+provenance = '''Recorded at SGLang `a8f2d96a8f` (main). The `sglang` column runs the default sglang-mm kernel; its PIL and numba path (`SGLANG_INKLING_RS_MM_PREPROCESS=0`) gives the same table. The `vllm` and `llm-multimodal` columns are not run. `families/inkling.py` also writes `tests/fixtures/inkling/checkpoint.json` for `tests/inkling_planning.rs`. The `config.json` of `thinkingmachines/Inkling` differs only in `vision_config.decoder_dmodel`, which the resolver reads only as set or unset, so it resolves to the same spec.'''
 
 ["dynamo-multimodal"]
 # models::inkling; multimodal/README.md, the Inkling section.

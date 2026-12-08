@@ -4,6 +4,8 @@
 
 `zai-org/GLM-5.3-Flash` at revision `46a050bec1`, 26 cases. Each framework runs each case from the image bytes. Its output is compared with the baseline (HF): `Glm5NextProcessor`, transformers 5.19.0, `torchvision` backend.
 
+Provenance: SGLang's values of every case are byte-identical to `rust/sglang-processor/tests/fixtures/mm_parity/glm-5.3-flash.json` of SGLang PR #46563 at `916577f5`. `generate.py` reproduces them at SGLang `a2ffd21469`.
+
 | framework | same as HF | differs | cannot run |
 | --- | ---: | ---: | ---: |
 | dynamo-multimodal | 0 | 26 | 0 |

@@ -1,7 +1,8 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
-# One sentence for each difference from HF in kimi-k2.5.json. README.md, "The report",
+# One sentence for each difference from HF in kimi-k2.5.json. `report.py --help`
 # gives the format. A comment names the code that the sentence rests on.
+provenance = '''Recorded on corpus images (transformers 5.19.0, Pillow 12.3.0, the checkpoint's PIL code). `moonshotai/Kimi-K2.6` ships byte-identical processor files and `tiktoken.model`, and its tokenizer gives the same ids for the table's prompts.'''
 
 ["llm-multimodal"]
 # llm-mm-harness/src/main.rs loads tokenizer.json; the checkpoint ships tiktoken.model.

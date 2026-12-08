@@ -1,7 +1,12 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
-"""One module per framework column. Each has `run(request, args)`, which takes
-the request and returns the response of README.md's worker protocol."""
+"""One module per framework column. Each has `run(request, args)`; `record` in
+generate.py builds the request and reads the response.
+
+A module records `rejects` only from the framework's own decode and processor.
+Any other error, for example in an import or in the module's own conversion, stops
+the run. A framework that cannot select the case's `backend` runs the one it serves,
+and its `source` names it. A framework that cannot apply `image_kwargs` gives `n/a`."""
 
 import hashlib
 import json

@@ -1,7 +1,8 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
-# One sentence for each difference from HF in kimi-k3.json. README.md, "The report",
+# One sentence for each difference from HF in kimi-k3.json. `report.py --help`
 # gives the format. A comment names the code that the sentence rests on.
+provenance = '''Each value is byte-identical to the former `tests/fixtures/kimi_k3/cases.json`, but for the cases of `transparent_56x56.gif`, `rgba_bitfields_56x56.bmp` and `truncated_96x80.png`, which are other files than the former ones, and for the case `gray16_40x30.png one patch`, which is new. Kimi-K3.1-Pro gives the same cases; `../../kimi_k3/generate.py` checks it.'''
 
 [vllm]
 # vllm 4e3463c87: vllm/multimodal/image.py; the checkpoint's media_utils.ensure_media_type

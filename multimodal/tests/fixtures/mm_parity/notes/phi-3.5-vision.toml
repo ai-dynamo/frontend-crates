@@ -1,4 +1,5 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
-# One sentence for each difference from HF in phi-3.5-vision.json. README.md, "The report",
+# One sentence for each difference from HF in phi-3.5-vision.json. `report.py --help`
 # gives the format. A comment names the code that the sentence rests on.
+provenance = '''Generated on corpus images (transformers 5.19.0, torch 2.14.1 on its AVX2 CPU dispatch). `microsoft/Phi-3-vision-128k-instruct` ships the same image processor code with 16 crops; the table's 16-crop cases cover that setting.'''

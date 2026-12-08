@@ -4,6 +4,8 @@
 
 `meta-llama/Llama-4-Scout-17B-16E-Instruct` at revision `92f3b1597a`, 38 cases. Each framework runs each case from the image bytes. Its output is compared with the baseline (HF): `Llama4Processor`, transformers 5.19.0, `Llama4ImageProcessor` backend.
 
+Provenance: Generated on corpus images (transformers 5.19.0, torch 2.14.1). The features are bfloat16.
+
 | framework | same as HF | differs | cannot run |
 | --- | ---: | ---: | ---: |
 | dynamo-multimodal | 38 | 0 | 0 |

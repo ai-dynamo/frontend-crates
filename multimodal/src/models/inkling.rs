@@ -12,7 +12,8 @@
 //! normalized in f32, rounded to bfloat16, and repeated on a time axis of 2, so
 //! an image is one `[patches, 2, patch_size, patch_size, 3]` tensor and one
 //! token per patch.
-//! README section 11 compares it with transformers' `InklingImageProcessor`.
+//! The README's Inkling section compares it with transformers'
+//! `InklingImageProcessor`.
 
 use crate::image::resize::{scaled_dims, try_resize_lanczos_rgb};
 use crate::models::qwen_vl::bf16_bits;

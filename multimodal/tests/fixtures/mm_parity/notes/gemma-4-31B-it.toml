@@ -1,7 +1,8 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
-# One sentence for each difference from HF in gemma-4-31B-it.json. README.md, "The report",
+# One sentence for each difference from HF in gemma-4-31B-it.json. `report.py --help`
 # gives the format. A comment names the code that the sentence rests on.
+provenance = '''Generated on corpus images (transformers 5.19.0, torch 2.14.1). `google/gemma-4-31B`, `google/gemma-4-26B-A4B`, `google/gemma-4-26B-A4B-it`, `google/gemma-4-E2B`, `google/gemma-4-E4B` and their `-it` checkpoints ship the same `processor_config.json` (equal SHA-256) and the same image, start and end token ids in `config.json`, resolve to the same spec, and give the same HF values on all 59 cases.'''
 
 [vllm]
 # vllm 4e3463c87: vllm/multimodal/image.py pastes an image with alpha over (255, 255, 255).

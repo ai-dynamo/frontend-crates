@@ -5,9 +5,22 @@
 
     python multimodal/tests/fixtures/mm_parity/report.py [--check]
 
-Each difference from the baseline needs one sentence in notes/, and each
-sentence needs a difference. `--check` writes nothing and exits 1 when a page
-differs. It needs Python 3.11 or later, for `tomllib`.
+People write notes/<model>.toml; no script does. It holds a top-level
+`provenance` string (where the baseline values come from), then one section per
+column that differs from HF, the crate included. A key is a label that the page
+shows (`ids`, `offsets`, `grid`, `shapes`, `features`, `positions`, `mrope`,
+`omits <field>`, `rejects`, `accepts`, `n/a`, or several that have one cause,
+such as "shapes, ids"), and its value is one plain sentence:
+
+    provenance = '''Generated on corpus images (transformers 5.19.0).'''
+
+    ["dynamo-multimodal"]
+    mrope = "The crate gives ..."
+
+A known gap of the crate takes the `known_gap` sentence of the family's `CRATE`
+table. Each difference needs one sentence, and each sentence needs a difference.
+`--check` writes nothing and exits 1 when a page differs. It needs Python 3.11
+or later, for `tomllib`.
 """
 
 import argparse
@@ -41,8 +54,8 @@ INDEX = """\
 # Multimodal parity
 
 `report.py` writes this page and the pages in `parity/` from the `<model>.json`
-tables and the sentences in `notes/`. Do not edit them. README.md explains the
-tables.
+tables and the sentences in `notes/`. Do not edit them. `report.py --help`
+gives the format of `notes/`.
 
 Each model page compares SGLang, vLLM, llm-multimodal and this crate
 (`dynamo-multimodal`) with the checkpoint's own Hugging Face processor (HF),
@@ -223,6 +236,10 @@ def page(table, stem, notes, problems):
     """The model's page and its row of the index."""
     target, cases = table["target"], table["cases"]
     source = f"notes/{stem}.toml"
+    notes = dict(notes)
+    provenance = notes.pop("provenance", None)
+    if not isinstance(provenance, str) or not provenance.strip():
+        problems.append(f"{source}: no `provenance` string; say where the baseline values come from")
     columns = [CRATE, *(c for c in cases[0]["frameworks"] if c != CRATE)]
     found = {column: differences(table, column) for column in columns}
     title, baseline = table["model"].split("/")[-1], table["baseline"]
@@ -240,6 +257,8 @@ def page(table, stem, notes, problems):
             f"the baseline (HF): `{baseline['processor']}`, transformers "
             f"{table['frameworks']['hf']['version']}, `{baseline['backend']}` backend."
         ),
+        "",
+        f"Provenance: {provenance}",
         "",
         "| framework | same as HF | differs | cannot run |",
         "| --- | ---: | ---: | ---: |",
@@ -319,7 +338,7 @@ def render():
     for path in tables:
         notes_path = NOTES / f"{path.stem}.toml"
         if not notes_path.exists():
-            problems.append(f"notes/{path.stem}.toml: missing; README.md says what it holds")
+            problems.append(f"notes/{path.stem}.toml: missing; `report.py --help` gives its format")
         notes = tomllib.loads(notes_path.read_text()) if notes_path.exists() else {}
         table = json.loads(path.read_text())
         pages[PAGES / f"{path.stem}.md"], row = page(table, path.stem, notes, problems)
@@ -341,7 +360,9 @@ def render():
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     parser.add_argument("--check", action="store_true", help="compare, do not write")
     args = parser.parse_args()
     pages = render()

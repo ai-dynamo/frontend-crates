@@ -895,7 +895,7 @@ mod tests {
     }
 
     /// Routers must get the exact expanded token count from header metadata
-    /// alone — the §2.3 example: 100×76 → 112×84 → 6×8 grid → 12 tokens.
+    /// alone: 100×76 → 112×84 → 6×8 grid → 12 tokens.
     #[test]
     fn num_media_tokens_matches_process_item() {
         let proc = QwenVlProcessor::new(valid_spec()).unwrap();

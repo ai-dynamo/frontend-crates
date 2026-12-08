@@ -15,7 +15,8 @@
 //! GIF decode with Rust crates that are second implementations of what Pillow
 //! links:
 //! the forms known to differ are `Unsupported`, and a form that is not known
-//! would decode with other pixels and no error. See README section 7.
+//! would decode with other pixels and no error. The README's Kimi-K3 section
+//! gives the evidence.
 //!
 //! The expansion prints each image's source size as text
 //! (`<|media_begin|>image {w}x{h}<|media_content|>`, the pad run,

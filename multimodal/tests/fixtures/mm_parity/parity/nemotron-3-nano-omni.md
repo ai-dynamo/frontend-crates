@@ -4,6 +4,8 @@
 
 `nvidia/Nemotron-3-Nano-Omni-30B-A3B-Reasoning-BF16` at revision `e5e9932441`, 35 cases. Each framework runs each case from the image bytes. Its output is compared with the baseline (HF): `NemotronH_Nano_Omni_Reasoning_V3Processor`, transformers 5.19.0, `torchvision` backend.
 
+Provenance: Recorded with vLLM 0.34.0, the release that Dynamo serves this model on, where the other tables use `4e3463c87`. The crate has no pixel path for vLLM's sizing, so the table records ids and offsets, and the replay plans from image sizes (`replay: metadata`). The FP8 and NVFP4 checkpoints have the same `config.json` geometry and tokenizer, so they resolve to the same spec; their HF processor is an InternVL tile path that vLLM does not run. The `sglang` and `llm-multimodal` columns are not run. The table `nano_omni` of `families/nemotron_vl.py` also writes `tests/fixtures/nemotron_vl/nano_omni_sizes.json`, vLLM's tiler on sizes alone, for `tests/nemotron_vl_planning.rs`.
+
 | framework | same as HF | differs | cannot run |
 | --- | ---: | ---: | ---: |
 | dynamo-multimodal | 30 | 5 | 0 |

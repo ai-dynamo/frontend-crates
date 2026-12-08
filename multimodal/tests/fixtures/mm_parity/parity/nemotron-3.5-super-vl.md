@@ -4,6 +4,8 @@
 
 `nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-BF16` at revision `fb0ee0bc6b`, 33 cases. Each framework runs each case from the image bytes. Its output is compared with the baseline (HF): `NemotronH_Omni_Reasoning_V3Processor`, transformers 5.19.0, `torchvision` backend.
 
+Provenance: SGLang's values of the 26 cases on the former inputs of `tests/fixtures/nemotron_vl/` (SGLang `a2ffd21469`) are byte-identical to that fixture. The other 7 cases use corpus images in place of generated ones, so their values are regenerated. `families/nemotron_vl.py` also writes `tests/fixtures/nemotron_vl/sizes.json`, the sizes-only SGLang requests and sweeps of `tests/nemotron_vl_planning.rs`.
+
 | framework | same as HF | differs | cannot run |
 | --- | ---: | ---: | ---: |
 | dynamo-multimodal | 4 | 29 | 0 |

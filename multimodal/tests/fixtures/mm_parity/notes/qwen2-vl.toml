@@ -1,7 +1,8 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
-# One sentence for each difference from HF in qwen2-vl.json. README.md, "The report",
+# One sentence for each difference from HF in qwen2-vl.json. `report.py --help`
 # gives the format. A comment names the code that the sentence rests on.
+provenance = '''Each digest is the SHA-256 of the former `tests/fixtures/qwen_vl/` golden file (transformers 5.12.1). `aten_upscale` uses `rgb_40x40.png` from `aten_multi`, so its pixel values are regenerated.'''
 
 ["llm-multimodal"]
 "omits mrope" = "llm-multimodal has no position code, so it gives no M-RoPE fields."

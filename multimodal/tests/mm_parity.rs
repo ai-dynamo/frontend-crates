@@ -3,8 +3,9 @@
 // Adapted from sgl-project/sglang `rust/sglang-processor/tests/mm_parity.rs` (Apache-2.0).
 
 //! Every model table in `tests/fixtures/mm_parity/` replays through the public
-//! API as its `target` framework ran, bit for bit. `generate.py` there records
-//! the tables; its README has the cell contract. With `MM_PARITY_RECORD_CRATE`
+//! API as its `target` framework ran, bit for bit, apart from the cases that
+//! declare a `known_gap`. `generate.py` there records
+//! the tables; its docstring has the cell contract. With `MM_PARITY_RECORD_CRATE`
 //! set to a directory, the test writes the crate's column there for
 //! `generate.py --crate`.
 

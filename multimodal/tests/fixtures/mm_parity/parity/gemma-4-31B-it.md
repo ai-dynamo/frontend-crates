@@ -4,6 +4,8 @@
 
 `google/gemma-4-31B-it` at revision `842da3794e`, 59 cases. Each framework runs each case from the image bytes. Its output is compared with the baseline (HF): `Gemma4Processor`, transformers 5.19.0, `torchvision` backend.
 
+Provenance: Generated on corpus images (transformers 5.19.0, torch 2.14.1). `google/gemma-4-31B`, `google/gemma-4-26B-A4B`, `google/gemma-4-26B-A4B-it`, `google/gemma-4-E2B`, `google/gemma-4-E4B` and their `-it` checkpoints ship the same `processor_config.json` (equal SHA-256) and the same image, start and end token ids in `config.json`, resolve to the same spec, and give the same HF values on all 59 cases.
+
 | framework | same as HF | differs | cannot run |
 | --- | ---: | ---: | ---: |
 | dynamo-multimodal | 59 | 0 | 0 |

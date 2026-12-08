@@ -1,7 +1,8 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
-# One sentence for each difference from HF in qwen3-omni.json. README.md, "The report",
+# One sentence for each difference from HF in qwen3-omni.json. `report.py --help`
 # gives the format. A comment names the code that the sentence rests on.
+provenance = '''Regenerated on corpus images at revision `26291f79` (transformers 5.19.0, Pillow 12.3.0, `torchvision` backend). The M-RoPE values come from the thinker's `get_rope_index` on the meta device. The table has no SGLang or vLLM column.'''
 
 ["llm-multimodal"]
 # llm-mm-harness/src/main.rs loads tokenizer.json; the checkpoint ships vocab.json and merges.txt.

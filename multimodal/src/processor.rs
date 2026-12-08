@@ -11,8 +11,7 @@
 //! ([`crate::token_layout::apply_layout`]).
 //!
 //! The carriers are `#[non_exhaustive]` so new families, modalities, and
-//! position schemes are semver-minor additions; README §5 has the growth
-//! plan.
+//! position schemes are semver-minor additions.
 
 /// Typed tensor payload. Grows a variant per dtype actually produced by a
 /// family — not speculatively.
