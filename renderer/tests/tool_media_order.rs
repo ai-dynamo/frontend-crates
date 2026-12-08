@@ -1288,34 +1288,45 @@ fn glm_raw_packed_results_retain_main_limitations() {
 #[test]
 fn glm_equivalent_sort_settings_preserve_their_behavior() {
     assert_eq!(GLM_TEMPLATE.matches("namespace(can_sort=true)").count(), 1);
-    // MiniJinja accepts lowercase and Python-style Boolean literals.
+    // MiniJinja accepts Boolean aliases, grouping, and trailing call commas.
     for (initializer, enabled) in [
         ("true", true),
         ("True", true),
         ("false", false),
         ("False", false),
     ] {
-        let spaced = GLM_TEMPLATE.replace(
-            "namespace(can_sort=true)",
-            &format!("namespace(\n    can_sort = {initializer}\n)"),
-        );
-        let compact = GLM_TEMPLATE.replace(
+        let reference = glm_formatter(&GLM_TEMPLATE.replace(
             "namespace(can_sort=true)",
             &format!("namespace(can_sort={initializer})"),
-        );
-        let formatter = glm_formatter(&spaced);
-        let reference = glm_formatter(&compact);
-        for first_id in ["a", "a<think>"] {
-            for formatter in [formatter.as_ref(), reference.as_ref()] {
-                assert_alignment(formatter, "<|image|>", first_id, !enabled);
-            }
-            // Whitespace inside the assignment is template syntax, not output.
-            for arrival in PERMUTATIONS {
-                let body = RawRequest(request(first_id, arrival));
-                assert_eq!(
-                    formatter.render_prompt(&body).unwrap().as_str(),
-                    reference.render_prompt(&body).unwrap().as_str()
-                );
+        ));
+        for value in [
+            initializer.to_string(),
+            format!("{initializer},"),
+            format!("({initializer})"),
+            format!("({initializer}),"),
+            format!("(({initializer}))"),
+            format!("(({initializer})),"),
+        ] {
+            let compact = format!("namespace(can_sort={value})");
+            let spaced = compact
+                .replace('(', "(\n    ")
+                .replace(')', "\n)")
+                .replace('=', " = ");
+            for expression in [compact, spaced] {
+                let formatter =
+                    glm_formatter(&GLM_TEMPLATE.replace("namespace(can_sort=true)", &expression));
+                for first_id in ["a", "a<think>"] {
+                    assert_alignment(formatter.as_ref(), "<|image|>", first_id, !enabled);
+                    // Equivalent initializer syntax must not change prompt bytes.
+                    for arrival in PERMUTATIONS {
+                        let body = RawRequest(request(first_id, arrival));
+                        assert_eq!(
+                            formatter.render_prompt(&body).unwrap().as_str(),
+                            reference.render_prompt(&body).unwrap().as_str(),
+                            "initializer={expression:?}, id={first_id:?}, arrival={arrival:?}",
+                        );
+                    }
+                }
             }
         }
     }
