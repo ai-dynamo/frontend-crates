@@ -9,6 +9,7 @@
 
 pub mod clip;
 pub mod deepseek_v41;
+pub mod gemma4;
 pub mod glm5_next;
 pub mod inkling;
 pub mod kimi_k25;

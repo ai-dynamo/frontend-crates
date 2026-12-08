@@ -328,9 +328,10 @@ fn summary(
         "mrope_sha256": null,
         "mrope_delta": null,
     });
-    // Model kwargs such as `image_grid_thw`, by name: one value per item.
+    // Model kwargs such as `image_grid_thw`, by name: one value per item, and
+    // its digest for a kwarg too large to record (`image_position_ids`).
     for (name, _) in items.first().map_or(&[][..], |item| &item.aux[..]) {
-        summary[name] = (items.iter())
+        let values: Vec<&Vec<i64>> = (items.iter())
             .map(|item| {
                 let (_, tensor) = (item.aux.iter())
                     .find(|(aux, _)| aux == name)
@@ -338,9 +339,13 @@ fn summary(
                 let TensorData::I64(values) = &tensor.data else {
                     panic!("{name} is i64");
                 };
-                json!(values)
+                values
             })
             .collect();
+        summary[format!("{name}_sha256")] = (values.iter())
+            .map(|values| common::sha256_le(values.iter().map(|v| v.to_le_bytes())))
+            .collect();
+        summary[name] = json!(values);
     }
     if let PositionOutput::MRope { positions, delta } = positions {
         summary["mrope_sha256"] =

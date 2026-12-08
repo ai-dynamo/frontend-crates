@@ -39,13 +39,13 @@
 //!
 //! Audio and the InternVL tile path (`min_num_patches = 0`) are unsupported.
 
-use crate::image::resize::{Filter, Resample, resize_rgb};
+use crate::image::resize::{Filter, Resample, try_resize_rgb};
 use crate::models::qwen_vl::{Resampler, bf16_bits, normalize_lut};
 use crate::processor::{
     Capabilities, DecodedMedia, ExpansionPart, Geometry, MediaMetadata, MmFamilyProcessor,
-    Modality, ProcessedItem, Segment, Tensor, TensorData, TextEncoder, TokenLayout,
+    Modality, ProcessedItem, Tensor, TensorData, TextEncoder, TokenLayout,
 };
-use crate::token_layout::layout_by_placeholder;
+use crate::token_layout::layout_by_placeholder_with;
 use crate::{MmError, Result};
 
 /// The reference that decides tile sizes.
@@ -503,7 +503,7 @@ impl NemotronVlProcessor {
         let (out_h, out_w) = (plan.resized_height as usize, plan.resized_width as usize);
         let mut feature = feature_buffer(Some(3 * out_h * out_w))?;
         let out_size = (plan.resized_width, plan.resized_height);
-        self.append_pixels(rgb, size, out_size, &mut feature);
+        self.append_pixels(rgb, size, out_size, &mut feature)?;
         Ok(ProcessedItem {
             modality: Modality::Image,
             feature_token_count: plan.num_image_tokens as usize,
@@ -524,13 +524,13 @@ impl NemotronVlProcessor {
         (width, height): (u32, u32),
         (out_w, out_h): (u32, u32),
         feature: &mut Vec<u16>,
-    ) {
+    ) -> Result<()> {
         let (height, width) = (height as usize, width as usize);
         let (out_h, out_w) = (out_h as usize, out_w as usize);
         let resized;
         let tile = if (out_h, out_w) != (height, width) {
             let resample = Resample::Pil(Filter::Bicubic);
-            resized = resize_rgb(rgb, height, width, out_h, out_w, resample);
+            resized = try_resize_rgb(rgb, height, width, out_h, out_w, resample)?;
             resized.as_slice()
         } else {
             rgb
@@ -543,6 +543,7 @@ impl NemotronVlProcessor {
                     .map(|&value| lut[value as usize]),
             );
         }
+        Ok(())
     }
 
     fn video(&self) -> Result<&NemotronVlVideoSpec> {
@@ -726,7 +727,7 @@ impl NemotronVlProcessor {
         let shape = vec![num_frames, 3, out_h as usize, out_w as usize];
         let mut feature = feature_buffer(shape.iter().try_fold(1usize, |n, &d| n.checked_mul(d)))?;
         for frame in rgb.chunks_exact(frame_len) {
-            self.append_pixels(frame, (w, h), (out_w, out_h), &mut feature);
+            self.append_pixels(frame, (w, h), (out_w, out_h), &mut feature)?;
         }
         Ok(ProcessedItem {
             modality: Modality::Video,
@@ -799,23 +800,21 @@ impl NemotronVlProcessor {
         mut videos: Vec<Option<Vec<ExpansionPart>>>,
     ) -> Result<TokenLayout> {
         let spec = &self.spec;
-        let mut layout = layout_by_placeholder(input_ids, spec.image_token_id, counts)?;
-        for segment in &mut layout.segments {
-            if let Segment::Media {
-                item, expansion, ..
-            } = segment
-            {
-                match videos.get_mut(*item).and_then(Option::take) {
-                    Some(video) => *expansion = video,
-                    None => {
-                        expansion
-                            .insert(0, ExpansionPart::Literal(vec![spec.image_start_token_id]));
-                        expansion.push(ExpansionPart::Literal(vec![spec.image_end_token_id]));
-                    }
-                }
-            }
-        }
-        Ok(layout)
+        layout_by_placeholder_with(input_ids, spec.image_token_id, counts.len(), |item| {
+            Ok(videos
+                .get_mut(item)
+                .and_then(Option::take)
+                .unwrap_or_else(|| {
+                    vec![
+                        ExpansionPart::Literal(vec![spec.image_start_token_id]),
+                        ExpansionPart::Feature {
+                            id: spec.image_token_id,
+                            n: counts[item],
+                        },
+                        ExpansionPart::Literal(vec![spec.image_end_token_id]),
+                    ]
+                }))
+        })
     }
 }
 

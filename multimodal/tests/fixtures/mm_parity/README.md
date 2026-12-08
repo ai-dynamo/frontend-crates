@@ -27,6 +27,8 @@ for each difference (see "The report").
 | `llama-4-scout.json` | `Llama4Processor` of `meta-llama/Llama-4-Scout-17B-16E-Instruct`, torchvision (its only backend), through `ADAPTERS["hf"]` | `hf` | Generated on corpus images (transformers 5.19.0, torch 2.14.1). The features are bfloat16. |
 | `llava-v1.6-mistral-7b.json` | `LlavaNextProcessor` of `llava-hf/llava-v1.6-mistral-7b-hf`, both image backends | `hf` | Generated on corpus images (transformers 5.19.0). `llava-hf/llava-v1.6-vicuna-7b-hf@c916e6cd` ships the same `preprocessor_config.json` and `processor_config.json` (equal SHA-256) and the same `config.json` knobs, so it resolves to the same spec; its tokenizer is another one, so the ids do not hold for it. `llava-hf/llava-v1.6-34b-hf@84e4488f` resolves to the same spec with `image_token_id` 64000. |
 | `mistral-large-4.json` | `PixtralProcessor` of `mistralai/Mistral-Large-4-1T-A52B`, both image backends | `hf` | Regenerated on corpus images from the former `tests/fixtures/pixtral/` cases (transformers 5.19.0). The HF adapter gives that fixture's values on its own inputs, except the EXIF image: `load_image` applies the orientation, which the former loader did not. The `vllm` column runs vLLM's HF `PixtralProcessor` path; vLLM's mistral-common mode, which gives other grids for some sizes, is not in the table. |
+| `gemma-4-31B-it.json` | `Gemma4Processor` of `google/gemma-4-31B-it`, both image backends, through `ADAPTERS["hf"]`, with each case's `max_soft_tokens` | `hf` | Generated on corpus images (transformers 5.19.0, torch 2.14.1). `google/gemma-4-31B`, `google/gemma-4-26B-A4B`, `google/gemma-4-26B-A4B-it`, `google/gemma-4-E2B`, `google/gemma-4-E4B` and their `-it` checkpoints ship the same `processor_config.json` (equal SHA-256) and the same image, start and end token ids in `config.json`, resolve to the same spec, and give the same HF values on all 59 cases. |
+| `gemma-4-12B.json` | `Gemma4UnifiedProcessor` of `google/gemma-4-12B`, torchvision (its only backend), through `ADAPTERS["hf"]`, with each case's `max_soft_tokens` | `hf` | Generated on corpus images (transformers 5.19.0, torch 2.14.1). The cases are those of `gemma-4-31B-it.json` without the PIL cases. `google/gemma-4-12B-it` ships the same `processor_config.json` (equal SHA-256) and token ids in `config.json`, resolves to the same spec, and gives the same HF values on all 49 cases. |
 
 ## The image corpus
 
@@ -102,8 +104,9 @@ expansion), and `expected` or `error`. `expected` holds the core fields
 `num_input_ids`, `input_ids_sha256`, `offsets` (each item's one inclusive
 feature span) or `item_offsets` (all of its spans), `feature_shapes` and
 `feature_sha256`, and the family's named extras: model kwargs such as
-`image_grid_thw` or `image_sizes`, `feature_dtypes`, `mrope_sha256` and
-`mrope_delta`. Digests use the reference's byte order: `<i4` ids, `<f4`
+`image_grid_thw` or `image_sizes`, or `<kwarg>_sha256`, the digest of a
+kwarg too large to record, such as `image_position_ids_sha256`;
+`feature_dtypes`, `mrope_sha256` and `mrope_delta`. Digests use the reference's byte order: `<i4` ids, `<f4`
 features, `<i8` positions, bfloat16 bits as `<u2`. The replay compares only
 the fields that `expected` holds. `spec_shared` holds the spec fields of every
 case, such as a token table; the replay merges it into each case's `spec`.
@@ -182,8 +185,8 @@ environment or in the module's own conversion, stops the run.
 |---|---|
 | `hf` | `frameworks/hf.py`: `AutoProcessor` on the token ids decoded to text (or on the request's `text`, with no special tokens added), images from `load_image`, M-RoPE from Qwen2-VL's `get_rope_index` when `config.json` has an `mrope_section`, else `null` (1-D positions). The module stops on an M-RoPE checkpoint that is not Qwen2-VL. A batch padded to `[N, 3, H, W]` gives each image its crop of `image_sizes`, and the image end token closes its rows. A batch `[N, 3, H, W]` without sizes or grids gives each image its `[1, 3, H, W]` slice. A family adapter passes its own `record` to `run`. |
 | `sglang` | `frameworks/sglang.py`: SGLang's `process_mm_data_async` on the CPU with PIL decode, the case's backend and `--mm-process-config` image overrides. `n/a` when SGLang's config loader (`get_config`) refuses the checkpoint. A family adapter passes its subclass of `SglangPath` to `run`. |
-| `vllm` | `frameworks/vllm.py` runs itself as a worker under `--vllm-python`: `MediaConnector.fetch_image` on the bytes, then `MULTIMODAL_REGISTRY.create_processor(...).apply` on the token prompt with per-request `mm_processor_kwargs` (`use_fast=False` selects `pil`), then the model class's `get_mrope_input_positions`, or `null` when `ModelConfig.uses_mrope` is false. By default vLLM sends `uint8` patches and normalizes in the ViT (`x * w + b`), which gives other `float32` values; the worker sets `mm_device_do_normalize=False` and `dtype="float32"` to compare the processor's values. It trusts remote code, makes one processor per `max_model_len`, gives an item of a batched field its batch axis, and turns each placeholder id into the ids of `image_placeholder` when the config names one (Kimi-K3). |
-| `llm-multimodal` | `frameworks/llm_multimodal.py` runs the harness binary of `llm-mm-harness/` (see below) on the published crate `llm-multimodal = "=1.15.0"`: its model registry picks the spec from the checkpoint, `MediaConnector` decodes the bytes, the spec's vision processor gives the pixel values and grid, and the spec's prompt replacements expand the ids. The crate has no position code, so the column omits `mrope`. |
+| `vllm` | `frameworks/vllm.py` runs itself as a worker under `--vllm-python`: `MediaConnector.fetch_image` on the bytes, then `MULTIMODAL_REGISTRY.create_processor(...).apply` on the token prompt with per-request `mm_processor_kwargs` (`use_fast=False` selects `pil`), then the model class's `get_mrope_input_positions`, or `null` when `ModelConfig.uses_mrope` is false. By default vLLM sends `uint8` patches and normalizes in the ViT (`x * w + b`), which gives other `float32` values; the worker sets `mm_device_do_normalize=False` and `dtype="float32"` to compare the processor's values. It trusts remote code, makes one processor per `max_model_len`, gives an item of a batched field its batch axis, records the digest of an item's patch positions (Gemma 4's `pixel_position_ids`), and turns each placeholder id into the ids of `image_placeholder` when the config names one (Kimi-K3). |
+| `llm-multimodal` | `frameworks/llm_multimodal.py` runs the harness binary of `llm-mm-harness/` (see below) on the published crate `llm-multimodal = "=1.15.0"`: its model registry picks the spec from the checkpoint, `MediaConnector` decodes the bytes, the spec's vision processor gives the pixel values and grid, or one batch row and its `pixel_position_ids` per image (Gemma 4), and the spec's prompt replacements expand the ids. The crate has no position code, so the column omits `mrope`. |
 | `dynamo-multimodal` | `tests/mm_parity.rs` with `MM_PARITY_RECORD_CRATE=<dir>`: the crate's cell for each case, which `generate.py --crate` copies into the table. |
 
 Request (on stdin for a worker): `{family, model_dir, images_dir, cases:
@@ -202,7 +205,8 @@ source, omits, versions?, cases: {name: {"output": {...}} | {"rejects": ...} |
 environment; the driver records its own for a column that runs in its
 process. `output` holds `input_ids` (expanded, not hashed), `offsets` or
 `item_offsets`, `image_grid_thw` or `image_sizes`, `feature_shapes`,
-`feature_dtypes`, `feature_sha256`, `mrope_sha256` and `mrope_delta`. The
+`feature_dtypes`, `feature_sha256`, `mrope_sha256` and `mrope_delta`, and can
+hold a `<kwarg>_sha256` digest. The
 driver maps the ids back and hashes them, and keeps the fields in the family's
 `FIELDS` (by default `offsets`, `image_grid_thw`, the features and M-RoPE). A
 reason names the checkpoint `<model_dir>` and holds no object address
@@ -221,7 +225,8 @@ The sentences are in `notes/<model>.toml`, one file per table. People write
 them; no script does. A file has one section per column, the crate included,
 with one key per difference and one plain sentence as its value. A key is the
 label that the page shows: a field (`ids`, `offsets`, `grid`, `shapes`,
-`features`, `mrope`), `omits <field>`, `rejects`, `accepts` or `n/a`. One key
+`features`, `positions`, `mrope`), `omits <field>`, `rejects`, `accepts` or
+`n/a`. One key
 can name several labels that have one cause, for example
 `"shapes, ids, offsets"`. A known gap of the crate takes the `known_gap`
 sentence of the family's `CRATE` table.

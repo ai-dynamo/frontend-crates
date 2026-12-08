@@ -4,6 +4,18 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+## [0.2.41](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-multimodal-v0.2.40...dynamo-multimodal-v0.2.41) - 2026-12-08
+
+### Refactoring
+
+- *(multimodal)* Build each media expansion once ([#751](https://github.com/ai-dynamo/frontend-crates/pull/751))
+
+## [0.2.40](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-multimodal-v0.2.39...dynamo-multimodal-v0.2.40) - 2026-12-08
+
+### Features
+
+- *(multimodal)* Add Gemma 4 image preprocessing (DIS-3637) ([#747](https://github.com/ai-dynamo/frontend-crates/pull/747))
+
 ## [0.2.39](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-multimodal-v0.2.38...dynamo-multimodal-v0.2.39) - 2026-12-08
 
 ### Features

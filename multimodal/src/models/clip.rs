@@ -12,7 +12,7 @@
 
 use std::borrow::Cow;
 
-use crate::image::resize::resize_rgb;
+use crate::image::resize::try_resize_rgb;
 use crate::models::qwen_vl::{Resampler, normalize_lut};
 use crate::{MmError, Result, execution};
 
@@ -127,7 +127,14 @@ impl ClipPipeline {
         let resized = if (h, w) == (height, width) {
             Cow::Borrowed(rgb)
         } else {
-            Cow::Owned(resize_rgb(rgb, height, width, h, w, self.resample.into()))
+            Cow::Owned(try_resize_rgb(
+                rgb,
+                height,
+                width,
+                h,
+                w,
+                self.resample.into(),
+            )?)
         };
         let [crop_h, crop_w] = self.crop_size;
         let (src_y, dst_y, rows) = crop_axis(h, crop_h, self.resample);

@@ -476,6 +476,7 @@ Each item reproduces a specific Python behavior, most of them **bit-exactly**:
 | `models::llama4::Llama4Processor::process_item` / `layout` | HF `Llama4Processor` with `Llama4ImageProcessor` (transformers v5.19.0, torch 2.14.1) → bfloat16 `pixel_values`, expanded ids | **bitwise**, one `[tiles, 3, 336, 336]` item per image (§12) |
 | `models::phi3v::Phi3VProcessor::process_item` / `layout` | the remote-code `Phi3VProcessor` of Phi-3-Vision and Phi-3.5-Vision (transformers v5.19.0, torch 2.14.1) → `pixel_values`, `image_sizes`, expanded ids | **bitwise** against torch's AVX2 and AVX-512 CPU dispatch (§14) |
 | `models::llava_next::LlavaNextProcessor::process_item` / `num_media_tokens` | HF `LlavaNextProcessor` with `LlavaNextImageProcessor` / `LlavaNextImageProcessorPil` (transformers v5.19.0), on the CPU → `pixel_values`, `image_sizes`, expanded ids; `_get_num_multimodal_tokens` | **bitwise**, one `[1 + tiles, 3, H, W]` stack per image; counts from width and height alone (§15) |
+| `models::gemma4::Gemma4Processor::process_item` / `layout` | HF `Gemma4Processor` with `Gemma4ImageProcessor` / `Gemma4ImageProcessorPil`, and `Gemma4UnifiedProcessor` with `Gemma4UnifiedImageProcessor` (transformers v5.19.0, torch 2.14.1) → `pixel_values`, `image_position_ids`, expanded ids | **bitwise**, one `[1, rows, patch values]` item per image (§16) |
 
 For workers that transpose EXIF, pair `dimensions_exif_transposed` for token
 accounting with `decode_rgb_exif_transposed` for pixels. Raw APIs remain
@@ -1434,7 +1435,59 @@ changes HF's tiles but not its count, the `full` feature strategy, whose
 features `LlavaNextModel` cannot pack into tiles, and vision towers other
 than CLIP.
 
-## 16. Roadmap
+## 16. Gemma 4 images
+
+`models::gemma4::Gemma4Processor` (`ProcessorSpec::Gemma4`, JSON
+`"family": "gemma4"`) mirrors two transformers processors.
+`Gemma4Processor` (`model_type: gemma4`: Gemma 4 31B, 26B-A4B, E2B and E4B) uses
+`Gemma4ImageProcessor` (torchvision) or `Gemma4ImageProcessorPil`.
+`Gemma4UnifiedProcessor` (`model_type: gemma4_unified`: Gemma 4 12B) uses
+`Gemma4UnifiedImageProcessor`, which has only a torchvision backend.
+`spec_from_hf_configs` reads the image, start and end token ids from
+`config.json`. `spec_from_model_dir` reads them from the tokenizer, as
+`Gemma4Processor` does: the token strings from `tokenizer_config.json`, where
+a named `extra_special_tokens` entry comes first, and their ids from
+`tokenizer.json`. Both read the image processor from `processor_config.json`.
+Both refuse a `patch_size` or `pooling_kernel_size` that does not fit the
+`vision_config` of `config.json`, because the model cannot take those
+patches. The spec field `merge_patches` selects the unified layout.
+
+- **Canvas.** `max_soft_tokens` (70, 140, 280, 560 or 1120; another value is
+  `InvalidInput`, as in HF) sets the budget of `max_soft_tokens * 9`
+  16-pixel patches. The image keeps its aspect ratio and takes the largest
+  size whose sides are whole multiples of 48 pixels (`patch_size *
+  pooling_kernel_size`) and whose area fits the budget. A side that rounds
+  down to 0 becomes 48 pixels, and the other side takes the aspect ratio,
+  capped at `max_soft_tokens` windows. An image that is already at its
+  target size is not resized. The spec fixes the budget: a host that serves
+  another budget, such as vLLM's `--mm-processor-kwargs
+  '{"max_soft_tokens": 560}'`, builds the spec with that `max_soft_tokens`.
+- **Pixels.** On the torchvision backend, ATen's uint8 antialias bicubic
+  (`Resample::AtenU8`) resizes, and the rescale by 1/255 rounds in f32, as
+  torch multiplies a uint8 tensor. On the PIL backend, PIL's bicubic
+  resizes, and the rescale rounds in f64 and then casts to f32, as NumPy
+  does. Neither backend normalizes. The decode applies the EXIF orientation,
+  as `load_image` does.
+- **Patches.** The `gemma4` checkpoints give one `[1, max_soft_tokens * 9,
+  768]` item per image: 16x16 patches in row order, each patch's pixels in
+  HWC order, and zero rows after the last patch. The unified processor gives
+  one `[1, max_soft_tokens, 6912]` item: the same layout with 48x48
+  patches, which is what its `patches_merge` gives. The aux tensor
+  `image_position_ids` holds the `(x, y)` grid position of each patch, and
+  `-1` for a zero row. vLLM names it `pixel_position_ids`.
+- **Prompt.** Each `<|image|>` expands to `<|image>`, one `<|image|>` per
+  48-pixel window of the resized image, and `<image|>`. Only the
+  `<|image|>` positions take features. Positions are 1-D.
+
+The `mm_parity` test replays the 59 cases of
+`tests/fixtures/mm_parity/gemma-4-31B-it.json` and the 49 cases of
+`tests/fixtures/mm_parity/gemma-4-12B.json`.
+
+Not implemented: video and audio. The resolver accepts the
+`video_processor` and `feature_extractor` entries of
+`processor_config.json`, but the crate reads only the image processor.
+
+## 17. Roadmap
 
 The crate implements and golden-tests the image pipeline end to end
 for `models::qwen_vl`, `models::glm5_next` and `models::pixtral`. For video
@@ -1469,8 +1522,8 @@ What remains:
    preprocessing (§11), Qwen3-Omni has image preprocessing through
    `models::qwen_vl` (§2), LLaVA-1.5 has image preprocessing (§12), Llama 4
    has image preprocessing (§13), Phi-3-Vision and Phi-3.5-Vision have image
-   preprocessing (§14), and LLaVA-NeXT has image preprocessing and
-   metadata-only image counts (§15).
+   preprocessing (§14), LLaVA-NeXT has image preprocessing and
+   metadata-only image counts (§15), and Gemma 4 has image preprocessing (§16).
 
 ### Video and audio: planned layout
 

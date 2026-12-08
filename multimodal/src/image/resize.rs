@@ -6,6 +6,7 @@
 //! selects is part of its spec — they quantize or round differently, so their
 //! outputs are NOT interchangeable at the byte level.
 
+use super::try_filled;
 use crate::{MmError, Result, execution};
 
 /// PIL's `PRECISION_BITS` for 8-bit images: weights quantized to i32.
@@ -150,19 +151,10 @@ struct Coeffs {
     prec: u32,
 }
 
-fn allocation_failed() -> MmError {
-    MmError::limit_exceeded("resize: buffer allocation failed")
-}
+const ALLOCATION_FAILED: &str = "resize: buffer allocation failed";
 
-/// `len` copies of `value`; `LimitExceeded` when `len` overflowed or the
-/// allocation fails.
-fn try_filled<T: Clone>(len: Option<usize>, value: T) -> Result<Vec<T>> {
-    let len = len.ok_or_else(allocation_failed)?;
-    let mut out = Vec::new();
-    out.try_reserve_exact(len)
-        .map_err(|_| allocation_failed())?;
-    out.resize(len, value);
-    Ok(out)
+fn allocation_failed() -> MmError {
+    MmError::limit_exceeded(ALLOCATION_FAILED)
 }
 
 fn precompute_coeffs(in_size: usize, out_size: usize, resample: FixedPoint) -> Result<Coeffs> {
@@ -173,8 +165,8 @@ fn precompute_coeffs(in_size: usize, out_size: usize, resample: FixedPoint) -> R
     let ksize = support.ceil() as usize * 2 + 1;
     let ss = 1.0 / filterscale;
 
-    let mut kkf = try_filled(out_size.checked_mul(ksize), 0.0f64)?;
-    let mut bounds = try_filled(Some(out_size), (0usize, 0usize))?;
+    let mut kkf = try_filled(out_size.checked_mul(ksize), 0.0f64, ALLOCATION_FAILED)?;
+    let mut bounds = try_filled(Some(out_size), (0usize, 0usize), ALLOCATION_FAILED)?;
     for xx in 0..out_size {
         let center = (xx as f64 + 0.5) * scale;
         let mut xmin = (center - support + 0.5) as i32;
@@ -203,7 +195,7 @@ fn precompute_coeffs(in_size: usize, out_size: usize, resample: FixedPoint) -> R
 
     let prec = resample.precision(&kkf);
     let factor = (1i64 << prec) as f64;
-    let mut kk = try_filled(Some(kkf.len()), 0i32)?;
+    let mut kk = try_filled(Some(kkf.len()), 0i32, ALLOCATION_FAILED)?;
     for (k, &v) in kk.iter_mut().zip(&kkf) {
         *k = if v < 0.0 {
             (-0.5 + v * factor) as i32
@@ -237,7 +229,11 @@ fn resample_horizontal<const C: usize>(
     out_w: usize,
     c: &Coeffs,
 ) -> Result<Vec<u8>> {
-    let mut out = try_filled(h.checked_mul(out_w).and_then(|n| n.checked_mul(C)), 0u8)?;
+    let mut out = try_filled(
+        h.checked_mul(out_w).and_then(|n| n.checked_mul(C)),
+        0u8,
+        ALLOCATION_FAILED,
+    )?;
     execution::for_chunks_mut(&mut out, out_w * C, |y, row| {
         let src_row = &src[y * w * C..(y + 1) * w * C];
         for xx in 0..out_w {
@@ -264,7 +260,11 @@ fn resample_vertical<const C: usize>(
     out_h: usize,
     c: &Coeffs,
 ) -> Result<Vec<u8>> {
-    let mut out = try_filled(out_h.checked_mul(w).and_then(|n| n.checked_mul(C)), 0u8)?;
+    let mut out = try_filled(
+        out_h.checked_mul(w).and_then(|n| n.checked_mul(C)),
+        0u8,
+        ALLOCATION_FAILED,
+    )?;
     execution::for_chunks_mut(&mut out, w * C, |yy, row| {
         let (ymin, count) = c.bounds[yy];
         let k = &c.kk[yy * c.ksize..yy * c.ksize + count];
@@ -293,23 +293,30 @@ pub fn resize_rgb(
     out_w: usize,
     resample: Resample,
 ) -> Vec<u8> {
+    try_resize_rgb(src, h, w, out_h, out_w, resample).expect("the resize buffers fit in memory")
+}
+
+/// [`resize_rgb`], or `LimitExceeded` when a buffer of the resize cannot be
+/// allocated.
+pub(crate) fn try_resize_rgb(
+    src: &[u8],
+    h: usize,
+    w: usize,
+    out_h: usize,
+    out_w: usize,
+    resample: Resample,
+) -> Result<Vec<u8>> {
     execution::in_pool(move || {
+        let float = |filter, avx2| Ok(f32_resize(src, h, w, out_h, out_w, filter, avx2));
         let fixed = match resample {
             Resample::Pil(filter) => FixedPoint::Pil(filter),
             Resample::AtenU8 => FixedPoint::AtenU8(Filter::Bicubic),
             Resample::AtenU8Bilinear => FixedPoint::AtenU8(Filter::Bilinear),
-            Resample::AtenF32Bilinear => {
-                return f32_resize(src, h, w, out_h, out_w, F32Filter::Bilinear, false);
-            }
-            Resample::AtenF32BilinearAvx2 => {
-                return f32_resize(src, h, w, out_h, out_w, F32Filter::Bilinear, true);
-            }
-            Resample::AtenF32Bicubic => {
-                return f32_resize(src, h, w, out_h, out_w, F32Filter::Bicubic, true);
-            }
+            Resample::AtenF32Bilinear => return float(F32Filter::Bilinear, false),
+            Resample::AtenF32BilinearAvx2 => return float(F32Filter::Bilinear, true),
+            Resample::AtenF32Bicubic => return float(F32Filter::Bicubic, true),
         };
         resize_passes::<3>(src, h, w, out_h, out_w, fixed)
-            .expect("the resize buffers fit in memory")
     })
 }
 
@@ -317,11 +324,23 @@ pub fn resize_rgb(
 /// RGBA as premultiplied `RGBa` and divides back with truncation; an unchanged
 /// size returns a plain copy.
 pub fn resize_rgba(src: &[u8], h: usize, w: usize, out_h: usize, out_w: usize) -> Vec<u8> {
+    try_resize_rgba(src, h, w, out_h, out_w).expect("the resize buffers fit in memory")
+}
+
+/// [`resize_rgba`], or `LimitExceeded` when a buffer of the resize cannot be
+/// allocated.
+pub(crate) fn try_resize_rgba(
+    src: &[u8],
+    h: usize,
+    w: usize,
+    out_h: usize,
+    out_w: usize,
+) -> Result<Vec<u8>> {
     if (out_h, out_w) == (h, w) {
-        return src.to_vec();
+        return try_copy(src);
     }
     execution::in_pool(move || {
-        let mut premultiplied = src.to_vec();
+        let mut premultiplied = try_copy(src)?;
         execution::for_chunks_mut(&mut premultiplied, w * 4, |_, row| {
             for px in row.chunks_exact_mut(4) {
                 let alpha = u32::from(px[3]);
@@ -332,8 +351,7 @@ pub fn resize_rgba(src: &[u8], h: usize, w: usize, out_h: usize, out_w: usize) -
             }
         });
         let bicubic = FixedPoint::Pil(Filter::Bicubic);
-        let mut out = resize_passes::<4>(&premultiplied, h, w, out_h, out_w, bicubic)
-            .expect("the resize buffers fit in memory");
+        let mut out = resize_passes::<4>(&premultiplied, h, w, out_h, out_w, bicubic)?;
         execution::for_chunks_mut(&mut out, out_w * 4, |_, row| {
             for px in row.chunks_exact_mut(4) {
                 let alpha = u32::from(px[3]);
@@ -344,7 +362,7 @@ pub fn resize_rgba(src: &[u8], h: usize, w: usize, out_h: usize, out_w: usize) -
                 }
             }
         });
-        out
+        Ok(out)
     })
 }
 
@@ -368,14 +386,16 @@ fn resize_passes<const C: usize>(
         }
         (true, false) => resample_horizontal::<C>(src, h, w, out_w, &coeffs(w, out_w)?),
         (false, true) => resample_vertical::<C>(src, w, out_h, &coeffs(h, out_h)?),
-        (false, false) => {
-            let mut out = Vec::new();
-            out.try_reserve_exact(src.len())
-                .map_err(|_| allocation_failed())?;
-            out.extend_from_slice(src);
-            Ok(out)
-        }
+        (false, false) => try_copy(src),
     }
+}
+
+fn try_copy(src: &[u8]) -> Result<Vec<u8>> {
+    let mut out = Vec::new();
+    out.try_reserve_exact(src.len())
+        .map_err(|_| allocation_failed())?;
+    out.extend_from_slice(src);
+    Ok(out)
 }
 
 #[derive(Clone, Copy)]
@@ -565,8 +585,7 @@ pub(crate) fn try_resize_lanczos_rgb(
     out_h: usize,
     out_w: usize,
 ) -> Result<Vec<u8>> {
-    let lanczos = FixedPoint::Pil(Filter::Lanczos);
-    execution::in_pool(move || resize_passes::<3>(src, h, w, out_h, out_w, lanczos))
+    try_resize_rgb(src, h, w, out_h, out_w, Resample::Pil(Filter::Lanczos))
 }
 
 /// Long-edge rescale targeting `frac` of the long edge, optionally capped;

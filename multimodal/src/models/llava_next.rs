@@ -15,7 +15,7 @@
 use std::borrow::Cow;
 
 use crate::image::decode::{DecodeLimits, decode_rgb_exif_transposed};
-use crate::image::resize::resize_rgb;
+use crate::image::resize::try_resize_rgb;
 use crate::models::clip::{ClipPipeline, MAX_RESIZED_PIXELS};
 use crate::models::llava::FeatureSelect;
 use crate::models::qwen_vl::Resampler;
@@ -257,23 +257,23 @@ impl MmFamilyProcessor for LlavaNextProcessor {
         }
         let count = self.count(height, width)?;
         let tile = self.spec.shortest_edge as usize;
-        let resize = |out_h, out_w| {
-            if (out_h, out_w) == (height, width) {
+        let resize = |out_h, out_w| -> Result<Cow<'_, [u8]>> {
+            Ok(if (out_h, out_w) == (height, width) {
                 Cow::Borrowed(&rgb[..])
             } else {
-                Cow::Owned(resize_rgb(
+                Cow::Owned(try_resize_rgb(
                     rgb,
                     height,
                     width,
                     out_h,
                     out_w,
                     self.spec.resample.into(),
-                ))
-            }
+                )?)
+            })
         };
         let [best_h, best_w] = self.best_resolution(height, width);
         let (fit_h, fit_w) = fit_into(height, width, [best_h, best_w]);
-        let fitted = resize(fit_h, fit_w);
+        let fitted = resize(fit_h, fit_w)?;
         let mut canvas = vec![0u8; best_h * best_w * 3];
         let (top, left) = ((best_h - fit_h) / 2, (best_w - fit_w) / 2);
         for (y, row) in fitted.chunks_exact(fit_w * 3).enumerate() {
@@ -290,7 +290,7 @@ impl MmFamilyProcessor for LlavaNextProcessor {
         pixel_values.resize(tiles * plane, 0.0f32);
         let (base, grid) = pixel_values.split_at_mut(plane);
         self.clip
-            .pixel_values_into(&resize(tile, tile), tile, tile, base)?;
+            .pixel_values_into(&resize(tile, tile)?, tile, tile, base)?;
         let mut cut = vec![0u8; tile * tile * 3];
         for (index, out) in grid.chunks_exact_mut(plane).enumerate() {
             let (y0, x0) = (index / cols * tile, index % cols * tile);
