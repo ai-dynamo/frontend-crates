@@ -56,15 +56,14 @@ multimodal_checks() {
   run 'Multimodal ignored tests' cargo nextest run -p dynamo-multimodal --all-targets --all-features --locked --run-ignored only --no-tests=warn -E 'not test(/^video_decode::/)'
 }
 
-# ci/scope.sh selects this mode for a pull request that changes only dynamo-multimodal.
-# Keep it the dynamo-multimodal part of the steps below. It skips cargo deny and the dev-dependency check: a change to any of their inputs selects all.
+# Keep this mode the dynamo-multimodal part of the steps below. It skips cargo deny and the dev-dependency check: ci/scope.sh selects all when their inputs change.
 if [[ "$mode" == multimodal ]]; then
   run 'Unused dependencies' cargo machete multimodal
   run 'Formatting' cargo fmt -p dynamo-multimodal -- --check
   # A workspace build gives these tests the dependency features of the full run.
   run 'Multimodal tests' cargo nextest run --workspace --all-targets --locked -E 'package(dynamo-multimodal)'
+  run 'Doctests' cargo test --workspace --doc --locked
   multimodal_checks
-  run 'Doctests' cargo test -p dynamo-multimodal --doc --locked
   run 'Clippy' cargo clippy -p dynamo-multimodal --all-targets --all-features --locked -- -D warnings
   run 'Publishability' cargo publish -p dynamo-multimodal --dry-run --locked
   exit 0

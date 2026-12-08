@@ -488,19 +488,20 @@ def test_workflow_publishes_before_qualification_and_requires_every_lane():
     assert conversion < phase("catalog") < phase("publish") < phase("verify")
 
 
-@pytest.mark.parametrize("ref,pull_request,main,dependent,expected", [
-    ("refs/heads/pull-request/7", [["multimodal/src/lib.rs"]], [], False, "multimodal"),
-    ("refs/heads/pull-request/7", [["multimodal/src/lib.rs", "Cargo.lock"]], [], False, "all"),
-    ("refs/heads/pull-request/7", [["multimodal/Cargo.toml"]], [], False, "all"),
-    ("refs/heads/pull-request/7", [["parsers/v2/src/lib.rs"], ["multimodal/src/lib.rs"]], [], False, "all"),
-    ("refs/heads/pull-request/7", [["multimodal/src/lib.rs"]], [["parsers/v2/src/lib.rs"]], False, "multimodal"),
-    ("refs/heads/pull-request/7", [["multimodal/src/lib.rs"]], [], True, "all"),
-    ("refs/heads/pull-request/7", [[]], [], False, "all"),
-    ("refs/tags/pull-request/7", [["multimodal/src/lib.rs"]], [], False, "all"),
-    ("refs/heads/main", [["multimodal/src/lib.rs"]], [], False, "all"),
+@pytest.mark.parametrize("event,ref,pull_request,main,dependent,expected", [
+    ("push", "refs/heads/pull-request/7", [["multimodal/src/lib.rs"]], [], False, "multimodal"),
+    ("push", "refs/heads/pull-request/7", [["multimodal/src/lib.rs", "Cargo.lock"]], [], False, "all"),
+    ("push", "refs/heads/pull-request/7", [["multimodal/Cargo.toml"]], [], False, "all"),
+    ("push", "refs/heads/pull-request/7", [["parsers/v2/src/lib.rs"], ["multimodal/src/lib.rs"]], [], False, "all"),
+    ("push", "refs/heads/pull-request/7", [["multimodal/src/lib.rs"]], [["parsers/v2/src/lib.rs"]], False, "multimodal"),
+    ("push", "refs/heads/pull-request/7", [["multimodal/src/lib.rs"]], [], True, "all"),
+    ("push", "refs/heads/pull-request/7", [[]], [], False, "all"),
+    ("push", "refs/tags/pull-request/7", [["multimodal/src/lib.rs"]], [], False, "all"),
+    ("push", "refs/heads/main", [["multimodal/src/lib.rs"]], [], False, "all"),
+    ("workflow_dispatch", "refs/heads/pull-request/7", [["multimodal/src/lib.rs"]], [], False, "all"),
 ])
-def test_only_a_multimodal_only_pull_request_selects_the_multimodal_scope(tmp_path, ref, pull_request, main, dependent,
-                                                                         expected):
+def test_only_a_multimodal_only_pull_request_selects_the_multimodal_scope(tmp_path, event, ref, pull_request, main,
+                                                                         dependent, expected):
     root = Path(__file__).resolve().parents[3]
     # Cargo accepts any TOML spelling of the lockfile, so the dependent uses an uncommon one.
     dependencies = "['dynamo-multimodal']" if dependent else '[\n "dynamo-protocols",\n]'
@@ -515,6 +516,7 @@ def test_only_a_multimodal_only_pull_request_selects_the_multimodal_scope(tmp_pa
         (tmp_path / path).write_text(text)
     (tmp_path / "ci/scope.sh").chmod(0o755)
     environment = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1", "GITHUB_REF": ref,
+                   "GITHUB_EVENT_NAME": event,
                    "GIT_AUTHOR_NAME": "ci", "GIT_AUTHOR_EMAIL": "ci@invalid",
                    "GIT_COMMITTER_NAME": "ci", "GIT_COMMITTER_EMAIL": "ci@invalid"}
 

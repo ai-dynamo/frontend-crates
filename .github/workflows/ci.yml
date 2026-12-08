@@ -40,7 +40,6 @@ jobs:
         run: |
           matrix=$(python3 conformance/utils/src/ci_plan.py --matrix)
           printf 'matrix=%s\n' "$matrix" >> "$GITHUB_OUTPUT"
-      # A multimodal-only pull request skips the conformance and parser jobs.
       - name: Select CI scope
         id: scope
         run: printf 'scope=%s\n' "$(ci/scope.sh)" >> "$GITHUB_OUTPUT"

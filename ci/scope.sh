@@ -13,9 +13,10 @@ cd "$(dirname "$0")/.."
 # No conformance input or other workspace crate reads multimodal/.
 multimodal_only() {
   local files file mentions
+  # Only a mirror push is scoped, so a manual run tests everything.
   # A paths filter sees the mirror push diff, not the pull request diff, so diff from the merge base.
-  [[ "${GITHUB_REF:-}" =~ ^refs/heads/pull-request/[0-9]+$ ]] &&
-    files=$(git diff --no-renames --name-only origin/main...HEAD) && [[ -n "$files" ]] || return 1
+  [[ "${GITHUB_EVENT_NAME:-}" == push && "${GITHUB_REF:-}" =~ ^refs/heads/pull-request/[0-9]+$ ]] &&
+    files=$(git diff --no-renames --name-only origin/main...HEAD) || return 1
   while IFS= read -r file; do
     # Cargo unifies the dependency features of multimodal/Cargo.toml into the builds of the other crates.
     [[ "$file" == multimodal/* && "$file" != multimodal/Cargo.toml ]] || return 1

@@ -96,8 +96,7 @@ def test_required_rust_job_publishes_executed_comparisons_even_after_failure():
     assert upload["if"] == "${{ !cancelled() && steps.rust.outputs.capture_report_directory != '' }}"
     assert upload["with"]["path"] == "${{ steps.rust.outputs.capture_report_directory }}/*.json"
     assert upload["with"]["if-no-files-found"] == "error"
-    # The required job always runs, because a skipped job reports success. Only a
-    # multimodal-only pull request skips the grammar compatibility job.
+    # The required job always runs, because a skipped job reports success.
     assert "if" not in workflow["jobs"]["rust"]
     assert workflow["jobs"]["structural-tag-compat"]["if"] == "${{ needs.prepare.outputs.conformance != 'false' }}"
     assert not (root / ".github/workflows/capture-approval.yml").exists()
@@ -308,10 +307,10 @@ def test_rust_ci_retains_real_receipts_only_after_tests_start(tmp_path, fault, c
         assert [item["args"] for item in trace] == [
             ["machete", "multimodal"], ["fmt", "-p", "dynamo-multimodal", "--", "--check"],
             ["nextest", "run", "--workspace", "--all-targets", "--locked", "-E", "package(dynamo-multimodal)"],
+            ["test", "--workspace", "--doc", "--locked"],
             ["test", "-p", "dynamo-multimodal", "--all-targets", "--all-features", "--locked"],
             ["nextest", "run", "-p", "dynamo-multimodal", "--all-targets", "--all-features", "--locked", "--run-ignored", "only",
              "--no-tests=warn", "-E", "not test(/^video_decode::/)"],
-            ["test", "-p", "dynamo-multimodal", "--doc", "--locked"],
             ["clippy", "-p", "dynamo-multimodal", "--all-targets", "--all-features", "--locked", "--", "-D", "warnings"],
             ["publish", "-p", "dynamo-multimodal", "--dry-run", "--locked"],
         ]
