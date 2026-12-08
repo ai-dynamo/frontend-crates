@@ -57,6 +57,14 @@ use_repo(pip, "pypi", "pypi_xgrammar_0_2_7")
 
 # Cargo hygiene tools, pinned to their published release checksums.
 http_archive = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
+http_file = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_file")
+
+http_file(
+    name = "o200k_base_tiktoken",
+    urls = ["https://openaipublic.blob.core.windows.net/encodings/o200k_base.tiktoken"],
+    sha256 = "446a9538cb6c348e3516120d7c08b09f57c36495e2acfffe59a5bf8b0cfb1a2d",
+    downloaded_file_path = "o200k_base.tiktoken",
+)
 
 http_archive(
     name = "cargo_machete",

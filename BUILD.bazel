@@ -202,7 +202,13 @@ workspace_crate(
     # include_str! embeds conformance files at compile time.
     test_compile_data = {test: [":conformance_files"] for test in _CONFORMANCE_TESTS},
     test_data = [":conformance_files", ":unified_golden", "//tools/bazel:test_python"],
+    test_data_by_test = {
+        "unified_parity": ["@o200k_base_tiktoken//file"],
+    },
     test_env = _CONFORMANCE_ENV,
+    test_env_by_test = {
+        "unified_parity": {"TIKTOKEN_ENCODINGS_BASE": "../+http_file+o200k_base_tiktoken/file"},
+    },
 )
 
 # The Cargo job reruns one schema check with PYTHONOPTIMIZE=1 so asserts are stripped.
@@ -218,7 +224,13 @@ workspace_crate(
     test_args = ["structural_response_case_checks_the_schema_before_parsing"],
     test_compile_data = {"unified_parity": [":conformance_files"]},
     test_data = [":conformance_files", ":unified_golden", "//tools/bazel:test_python"],
+    test_data_by_test = {
+        "unified_parity": ["@o200k_base_tiktoken//file"],
+    },
     test_env = _CONFORMANCE_ENV | {"PYTHONOPTIMIZE": "1"},
+    test_env_by_test = {
+        "unified_parity": {"TIKTOKEN_ENCODINGS_BASE": "../+http_file+o200k_base_tiktoken/file"},
+    },
 )
 
 filegroup(

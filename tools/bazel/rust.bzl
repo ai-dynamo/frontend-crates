@@ -22,7 +22,9 @@ def workspace_crate(
         doc_test = True,
         test_args = [],
         test_env = {},
+        test_env_by_test = {},
         test_data = [],
+        test_data_by_test = {},
         compile_data = [],
         binaries = {},
         test_deps_exclude = {}):
@@ -168,9 +170,9 @@ def workspace_crate(
             proc_macro_deps = macros + test_macros,
             aliases = aliases_for_test(test),
             compile_data = fixtures + support + test_compile_data.get(test, []),
-            data = fixtures + test_data + [":" + child for child in children],
+            data = fixtures + test_data + test_data_by_test.get(test, []) + [":" + child for child in children],
             args = test_args,
-            env = test_env,
+            env = test_env | test_env_by_test.get(test, {}),
             rustc_env = environment | {"CARGO_BIN_EXE_" + child: "$(rootpath :" + child + ")" for child in children},
         )
 
