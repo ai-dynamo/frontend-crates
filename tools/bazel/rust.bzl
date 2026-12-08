@@ -135,8 +135,11 @@ def workspace_crate(
         rust_doc_test(
             name = name + "_doc_test",
             crate = library,
-            deps = deps_for_test("doc_test"),
+            deps = normal + deps_for_test("doc_test"),
             proc_macro_deps = test_macros,
+            # Doctest subprocesses need workspace rlibs from the runfiles root
+            # to resolve transitive workspace-crate metadata.
+            rustdoc_flags = ["-Ldependency=."],
         )
     shared = native.glob([path + "/tests/common/**/*.rs", path + "/tests/support/**/*.rs", path + "/tests/shared/**/*.rs"], allow_empty = True)
     roots = {}
