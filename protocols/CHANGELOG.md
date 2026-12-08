@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [11.1.0](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-protocols-v11.0.0...dynamo-protocols-v11.1.0) - 2026-12-05
+
+### Features
+
+- *(conformance)* Add an opt-in OpenPI viewer (DIS-3609) ([#719](https://github.com/ai-dynamo/frontend-crates/pull/719))
+
 ## [10.3.0](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-protocols-v10.2.0...dynamo-protocols-v10.3.0) - 2026-12-04
 
 ### Features

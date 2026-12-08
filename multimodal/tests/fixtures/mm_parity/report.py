@@ -33,6 +33,7 @@ SHORT = {
     "feature_sha256": "features",
     "mrope_sha256": "mrope",
     "mrope_delta": "mrope",
+    "image_position_ids_sha256": "positions",
     "error": "accepts",
 }
 MARKS = "¹²³⁴⁵⁶⁷⁸⁹"

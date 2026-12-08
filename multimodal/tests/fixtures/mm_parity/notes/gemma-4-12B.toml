@@ -1,0 +1,14 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+# One sentence for each difference from HF in gemma-4-12B.json. README.md, "The report",
+# gives the format. A comment names the code that the sentence rests on.
+
+[vllm]
+# vllm 4e3463c87: vllm/multimodal/image.py pastes an image with alpha over (255, 255, 255).
+features = "On an image with transparency, vLLM puts the image over white when it decodes, where HF's `load_image` drops alpha."
+
+["llm-multimodal"]
+"omits mrope" = "llm-multimodal has no position code, so it gives no M-RoPE fields; Gemma 4 has none."
+# llm-multimodal 1.15.0: src/vision/processors/gemma4.rs serves gemma4_unified with the gemma4 layout;
+# transformers image_processing_gemma4_unified.py patches_merge.
+"features, shapes, positions" = "llm-multimodal gives Gemma 4 12B the 16-pixel patches of Gemma 4 31B (`[1, 2520, 768]`), where HF's `Gemma4UnifiedImageProcessor` merges each 3x3 group into one 48-pixel patch (`[1, 280, 6912]`)."

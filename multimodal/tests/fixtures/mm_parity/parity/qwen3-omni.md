@@ -62,7 +62,7 @@ A cell lists the differences that are not in its column's note. A blank cell has
 | framework | version | libraries | source | omits |
 | --- | --- | --- | --- | --- |
 | HF | 5.19.0 | transformers 5.19.0, torch 2.14.1+cu130, torchvision 0.29.1+cu130, pillow 12.3.0, numpy 2.3.5 | AutoProcessor(text, images=load_image(bytes)), and the get_rope_index of Qwen3OmniMoeThinkerForConditionalGeneration on the meta device | - |
-| llm-multimodal | 1.15.0 | llm-multimodal 1.15.0, harness_sha256 b5ae4f91ba1c36009d85235f9cddd2d8f02eee00bd1a4be91c68675966925286 | llm-multimodal ModelRegistry (setup failed) | mrope_sha256, mrope_delta |
+| llm-multimodal | 1.15.0 | llm-multimodal 1.15.0, harness_sha256 6e1b5768a99780bdd2fa29fe6a065a9323b4a2ad2944f3c00cbb478f5a53d441 | llm-multimodal ModelRegistry (setup failed) | mrope_sha256, mrope_delta |
 | dynamo-multimodal | 0.2.25 | - | tests/mm_parity.rs through the public API | - |
 
 </details>

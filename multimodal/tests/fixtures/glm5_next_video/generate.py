@@ -252,6 +252,8 @@ def rust_spec(files):
     knobs = ("patch_size", "merge_size", "temporal_patch_size", "patch_expand_factor",
              "min_image_tokens", "max_image_tokens")
     return dict(family="glm5_next", image_token_id=IMAGE_TOKEN, video_token_id=VIDEO_TOKEN,
+                image_start_token_id=config["image_start_token_id"],
+                image_end_token_id=config["image_end_token_id"],
                 **{k: image[k] for k in knobs}, image_mean=image["image_mean"],
                 image_std=image["image_std"], resample="aten_u8",
                 video=dict(image_start_token_id=config["image_start_token_id"],

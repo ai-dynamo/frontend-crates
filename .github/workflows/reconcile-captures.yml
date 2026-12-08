@@ -91,7 +91,7 @@ jobs:
         env:
           CARGO_TARGET_DIR: ${{ runner.temp }}/capture-target
           TMPDIR: ${{ runner.temp }}
-        run: python3 conformance/utils/src/reconcile_dynamo_captures.py --work "$RUNNER_TEMP/capture-reconciliation" --workers 4
+        run: python3 conformance/utils/src/reconcile_dynamo_captures.py --work "$RUNNER_TEMP/capture-reconciliation"
 
       - name: Generate fresh publication token
         id: capture-pr-token
