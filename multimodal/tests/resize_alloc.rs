@@ -37,7 +37,7 @@ fn a_failed_resize_allocation_gives_limit_exceeded() {
         height,
         width,
     };
-    // Each cap admits the features and refuses a buffer of the resize.
+    // Each cap admits what comes before the resize and refuses one of its buffers.
     let cases = [
         // 1,935,360 feature bytes, and 2,880,000 between the passes.
         (
@@ -67,6 +67,24 @@ fn a_failed_resize_allocation_gives_limit_exceeded() {
                 "resample": "aten_u8"}"#,
             rgb(20_000, 100),
             8 << 20,
+        ),
+        // 688,128 feature bytes, and 24,000,000 in the f32 copy that INTER_AREA reads.
+        (
+            r#"{"family": "nemotron_shortcut", "image_token_id": 18,
+                "image_break_token_id": 20, "image_end_token_id": 19, "patch_size": 14,
+                "spatial_merge_size": 2, "longest_edge": 2048,
+                "image_mean": [0.5, 0.5, 0.5], "image_std": [0.5, 0.5, 0.5]}"#,
+            rgb(20_000, 100),
+            1 << 20,
+        ),
+        // 120,000 bytes in the f32 copy, and 150,528 in the INTER_AREA output.
+        (
+            r#"{"family": "nemotron_shortcut", "image_token_id": 18,
+                "image_break_token_id": 20, "image_end_token_id": 19, "patch_size": 14,
+                "spatial_merge_size": 2, "longest_edge": 2048,
+                "image_mean": [0.5, 0.5, 0.5], "image_std": [0.5, 0.5, 0.5]}"#,
+            rgb(100, 100),
+            130_000,
         ),
         // 2,408,448 feature bytes, and 3,376,128 between the passes.
         (

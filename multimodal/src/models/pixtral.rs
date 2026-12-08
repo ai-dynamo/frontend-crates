@@ -166,27 +166,39 @@ impl PixtralProcessor {
     }
 
     fn expand(&self, input_ids: &[i32], grids: &[(u32, u32)]) -> Result<TokenLayout> {
-        let image = self.spec.image_token_id;
-        layout_by_placeholder_with(input_ids, image, grids.len(), |item| {
-            let (rows, cols) = grids[item];
-            Ok((1..=rows)
-                .flat_map(|row| {
-                    let close = if row == rows {
-                        self.spec.image_end_token_id
-                    } else {
-                        self.spec.image_break_token_id
-                    };
-                    [
-                        ExpansionPart::Feature {
-                            id: image,
-                            n: cols as usize,
-                        },
-                        ExpansionPart::Literal(vec![close]),
-                    ]
-                })
-                .collect())
-        })
+        let spec = &self.spec;
+        let ids = [
+            spec.image_token_id,
+            spec.image_break_token_id,
+            spec.image_end_token_id,
+        ];
+        row_layout(input_ids, ids, grids)
     }
+}
+
+/// Each `ids[0]` placeholder of `input_ids` expanded to `rows` runs of `cols`
+/// image ids, each closed by the break id `ids[1]` but the last, which the
+/// end id `ids[2]` closes. `grids` holds each item's `(rows, cols)`.
+pub(crate) fn row_layout(
+    input_ids: &[i32],
+    ids: [i32; 3],
+    grids: &[(u32, u32)],
+) -> Result<TokenLayout> {
+    let [image, brk, end] = ids;
+    layout_by_placeholder_with(input_ids, image, grids.len(), |item| {
+        let (rows, cols) = grids[item];
+        Ok((1..=rows)
+            .flat_map(|row| {
+                [
+                    ExpansionPart::Feature {
+                        id: image,
+                        n: cols as usize,
+                    },
+                    ExpansionPart::Literal(vec![if row == rows { end } else { brk }]),
+                ]
+            })
+            .collect())
+    })
 }
 
 impl MmFamilyProcessor for PixtralProcessor {
