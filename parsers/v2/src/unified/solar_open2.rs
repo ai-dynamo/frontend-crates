@@ -18,8 +18,9 @@
 //! `<|think:start|>`, so serving starts the parser in `Reasoning`.
 
 use crate::tool_calling::scan::{
-    InvokeBoundary, InvokeBoundaryFactory, InvokeEmitter, ReasoningSpec, WrappedBlockScanner,
-    WrappedBlockSpec, marker_prefix_suffix_len, reorder_arguments,
+    GuidedInvokePrefix, GuidedInvokePrefixContext, InvokeBoundary, InvokeBoundaryFactory,
+    InvokeEmitter, ReasoningSpec, WrappedBlockScanner, WrappedBlockSpec, marker_prefix_suffix_len,
+    reorder_arguments,
 };
 use crate::tool_calling::traits::{Tool, ToolCallDelta};
 use crate::tool_calling::v1core::{ToolDefinition, type_raw_arguments};
@@ -36,29 +37,17 @@ const ARG_END: &str = "<|tool_arg:end|>";
 /// Finds the end of one call. Bytes between `<|tool_arg:value|>` and
 /// `<|tool_arg:end|>` are argument data, so call markers there do not end it.
 #[derive(Default)]
-struct SolarBoundary {
+struct SolarProgress {
     cursor: usize,
     in_value: bool,
     value_start: usize,
     value_spans: Vec<(usize, usize)>,
 }
 
-fn boundary() -> Box<dyn InvokeBoundary> {
-    Box::<SolarBoundary>::default()
-}
-
-impl InvokeBoundary for SolarBoundary {
-    fn block_is_invoke(&self) -> bool {
-        true
-    }
-
-    fn end_append(
-        &mut self,
-        candidate: &str,
-        _append: &str,
-        _flush: bool,
-        _tool_index: usize,
-    ) -> Option<usize> {
+impl SolarProgress {
+    /// The end of the call starting at byte zero, just past `<|tool_call:end|>`,
+    /// or where a new call opens before this one closed. Scans only new bytes.
+    fn end(&mut self, candidate: &str) -> Option<usize> {
         if self.cursor == 0 && candidate.starts_with(CALL_START) {
             self.cursor = CALL_START.len();
         }
@@ -98,9 +87,100 @@ impl InvokeBoundary for SolarBoundary {
             }
         }
     }
+}
+
+fn is_name_char(ch: char) -> bool {
+    ch.is_alphanumeric() || matches!(ch, '_' | '-' | '.')
+}
+
+/// Solar's call grammar: the native scan, plus the guided-decoding view of the
+/// same envelope (shaped like GLM 4.7's, whose name also follows the opener).
+#[derive(Default)]
+struct SolarBoundary {
+    native: SolarProgress,
+    guided: SolarProgress,
+}
+
+fn boundary() -> Box<dyn InvokeBoundary> {
+    Box::<SolarBoundary>::default()
+}
+
+impl InvokeBoundary for SolarBoundary {
+    fn block_is_invoke(&self) -> bool {
+        true
+    }
+
+    fn owns_guided_prefix(&self) -> bool {
+        true
+    }
+
+    fn guided_invoke_at(&self, text: &str) -> Option<(usize, usize)> {
+        text.find(CALL_START).map(|at| (at, CALL_START.len()))
+    }
+
+    fn is_guided_invoke_marker(&self, marker: &str) -> bool {
+        marker == CALL_START
+    }
+
+    /// Under guided decoding the payload is bare JSON. An envelope around JSON is
+    /// that payload; inside reasoning only the opener is stray markup; elsewhere a
+    /// complete native call is stripped whole, so its body never becomes text.
+    fn guided_prefix_append(
+        &mut self,
+        candidate: &str,
+        _append: &str,
+        context: GuidedInvokePrefixContext,
+    ) -> Option<GuidedInvokePrefix> {
+        let body = candidate.strip_prefix(CALL_START)?;
+        if body.trim_start().starts_with(['{', '[']) {
+            return Some(GuidedInvokePrefix::Match(CALL_START.len()));
+        }
+        // A stray header `<|tool_call:start|>NAME` directly followed by the JSON
+        // payload: the header is markup and the payload still dispatches.
+        let name_len = body
+            .find(|ch: char| !is_name_char(ch))
+            .unwrap_or(body.len());
+        match body[name_len..].chars().next() {
+            Some('{' | '[') if name_len > 0 => {
+                let header = CALL_START.len() + name_len;
+                return Some(if context.outside_reasoning {
+                    GuidedInvokePrefix::Match(header)
+                } else {
+                    GuidedInvokePrefix::Strip(header)
+                });
+            }
+            None => return Some(GuidedInvokePrefix::Pending),
+            _ => {}
+        }
+        if !context.outside_reasoning {
+            return Some(GuidedInvokePrefix::Strip(CALL_START.len()));
+        }
+        self.guided
+            .end(candidate)
+            .map(GuidedInvokePrefix::Strip)
+            .or(Some(GuidedInvokePrefix::Pending))
+    }
+
+    fn end_append(
+        &mut self,
+        candidate: &str,
+        _append: &str,
+        _flush: bool,
+        _tool_index: usize,
+    ) -> Option<usize> {
+        self.native.end(candidate)
+    }
 
     fn opens(&self, _text: &str, _at: usize) -> bool {
-        false
+        true
+    }
+
+    fn owns_prose_invoke(&self, text: &str, at: usize) -> bool {
+        let Some(body) = text[at..].strip_prefix(CALL_START) else {
+            return false;
+        };
+        let name = body.split(['\n', '<']).next().unwrap_or(body).trim();
+        !name.is_empty() && name.chars().all(is_name_char)
     }
 
     fn holdback(&self, text: &str) -> usize {
@@ -112,12 +192,13 @@ impl InvokeBoundary for SolarBoundary {
     }
 
     fn unclassified_tail(&self, candidate: &str) -> usize {
-        candidate.len().saturating_sub(self.cursor)
+        candidate.len().saturating_sub(self.native.cursor)
     }
 
     fn owns_value_byte(&self, _candidate: &str, at: usize) -> bool {
-        (self.in_value && at >= self.value_start)
-            || self
+        let native = &self.native;
+        (native.in_value && at >= native.value_start)
+            || native
                 .value_spans
                 .iter()
                 .any(|(start, end)| (*start..*end).contains(&at))
