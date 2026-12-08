@@ -184,21 +184,26 @@ pub(crate) fn row_layout(
     ids: [i32; 3],
     grids: &[(u32, u32)],
 ) -> Result<TokenLayout> {
-    let [image, brk, end] = ids;
-    layout_by_placeholder_with(input_ids, image, grids.len(), |item| {
+    layout_by_placeholder_with(input_ids, ids[0], grids.len(), |item| {
         let (rows, cols) = grids[item];
-        Ok((1..=rows)
-            .flat_map(|row| {
-                [
-                    ExpansionPart::Feature {
-                        id: image,
-                        n: cols as usize,
-                    },
-                    ExpansionPart::Literal(vec![if row == rows { end } else { brk }]),
-                ]
-            })
-            .collect())
+        Ok(row_expansion(ids, rows, cols))
     })
+}
+
+/// One image's `rows` runs of `cols` `ids[0]`, closed as in [`row_layout`].
+pub(crate) fn row_expansion(ids: [i32; 3], rows: u32, cols: u32) -> Vec<ExpansionPart> {
+    let [image, brk, end] = ids;
+    (1..=rows)
+        .flat_map(|row| {
+            [
+                ExpansionPart::Feature {
+                    id: image,
+                    n: cols as usize,
+                },
+                ExpansionPart::Literal(vec![if row == rows { end } else { brk }]),
+            ]
+        })
+        .collect()
 }
 
 impl MmFamilyProcessor for PixtralProcessor {
