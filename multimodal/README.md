@@ -308,7 +308,7 @@ The engine scatters the ViT's 12 output embeddings into positions `2..14`
 | image-only backends | `frames::encode_jpeg_frames` | `VideoFrames` + JPEG quality → one JPEG per frame with its timestamp |
 | per video, Qwen3-VL, Qwen3.5, `qwen4_exp`, `qwen4_moe` | `process_item(DecodedMedia::Video)`, `layout_with_text`, `positions_with_features`; `QwenVlProcessor::video_layout` from metadata | sampled frames, their source indices and fps, and a `TextEncoder` → features, grid, expanded prompt and M-RoPE; needs a `QwenVlSpec.video` |
 | per video, GLM-5.3-Flash | `video::sample::glm_frame_indices`, then `process_items` (several videos split the budget), `layout_with_text`, `positions_with_features` | source frame count and `VideoInfo::average_fps` → the frames to decode; those frames → features, grid, expanded prompt and M-RoPE; needs a `Glm5NextSpec.video` (§6) |
-| per video, Nemotron 3.5 Super VL | `rewrite_prompt`, `process_items`, `layout_with_text`; `NemotronVlProcessor::video_layout` from metadata | sampled frames, their source indices and fps, and a `TextEncoder` that can decode → features and expanded prompt (§8); needs a `NemotronVlSpec.video` |
+| per video, Nemotron 3.5 Super VL | `rewrite_prompt`, `process_items`, `layout_with_text`; `NemotronVlProcessor::rewrite_video_prompt` and `video_layout` from metadata | sampled frames, their source indices and fps, and a `TextEncoder` that can decode → features and expanded prompt (§8); needs a `NemotronVlSpec.video` |
 
 `fit` is optional: `None` keeps the selected frames at the source size;
 `FrameResize` is a fixed size, `models::qwen_vl::Qwen3VlVideoFit` the
@@ -914,18 +914,21 @@ image depends on the number of images in the call. As a result:
   `video_context_token` (`<video>`) as text, not as one token. The family
   replaces the first one per video with `<image>` and encodes the text
   between, as SGLang's text path does. `text` must implement `decode`.
-  With `vllm` sizing, it puts `VLLM_VIDEO_MARKER`, an id that no tokenizer
-  gives, at each video instead, so a literal `<image>` in the text stays text,
-  as in vLLM. It first replaces the first run of the ids of `<video>` for each
-  video, as vLLM does. When the prompt holds fewer runs, it takes the text
-  path, as vLLM does too. The tokenizer merges the newline after `<video>`
-  into its last id, so the text path is the usual one.
-  vLLM encodes the text before a video with the video's first label, which
-  starts with `Frame 1 sampled at`. When the two merge, as in `Look <video>`,
-  vLLM fails the request and the crate returns `InvalidInput`. The crate
-  encodes only that start of the label, not its timestamp. A token added to the
-  tokenizer that runs from the text before a video past that start can make the
-  crate and vLLM disagree, in either direction.
+  With `vllm` sizing, `rewrite_prompt` returns `Unsupported` for a video, and
+  the host calls `NemotronVlProcessor::rewrite_video_prompt(input_ids, videos,
+  text)` with the request's videos instead. It puts `VLLM_VIDEO_MARKER`, an id
+  that no tokenizer gives, at each video, so a literal `<image>` in the text
+  stays text, as in vLLM. It first replaces the first run of the ids of
+  `<video>` for each video, as vLLM does. When the prompt holds fewer runs, it
+  takes the text path, as vLLM does too. The tokenizer merges the newline after
+  `<video>` into its last id, so the text path is the usual one. vLLM encodes
+  the text before a video together with the video's first frame label, such as
+  `Frame 1 sampled at 0.00 seconds and frame 2 sampled at 0.03 seconds: `, and
+  so does the crate. When the two merge, as in `Look <video>`, vLLM fails the
+  request, unless the text holds a copy of the video's expansion, and the crate
+  returns `InvalidInput`. This assumes, as the
+  checkpoint's tokenizer has it, that no added token strips spaces or spans
+  `<img>`.
 - A router calls `layout_from_metadata`, which is exact for the request. The
   `Feature` part of each segment holds the feature count of that item, and
   `apply_layout` takes those counts. `NemotronVlProcessor::plan_images` gives
@@ -1114,10 +1117,10 @@ python multimodal/tests/fixtures/mm_parity/generate.py --family nemotron_vl:nano
 
 `tests/nemotron_omni_video.rs` replays two fixtures in
 `tests/fixtures/nemotron_vl_video`. `vllm_nano_omni_prompts.json` holds vLLM
-0.34.0's ids for 8 chat prompts, and its failure for a ninth, with the BF16 checkpoint's tokenizer (revision
+0.34.0's ids for 9 chat prompts, and its failures for 2 more, with the BF16 checkpoint's tokenizer (revision
 `e5e9932441`; the file records the sha256 of the config and tokenizer it read): a video alone,
 text after one newline and after a blank line, an odd frame count, two videos,
-whitespace before the video, a literal `<image>` in the text, a token added to the tokenizer, EVS on and off. `generate_vllm.py` records it on the CPU:
+whitespace before the video, a literal `<image>` in the text, tokens added to the tokenizer, EVS on and off. `generate_vllm.py` records it on the CPU:
 
 ```sh
 <vLLM 0.34.0 python> multimodal/tests/fixtures/nemotron_vl_video/generate_vllm.py <checkpoint dir>

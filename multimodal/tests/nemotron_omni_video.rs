@@ -127,9 +127,7 @@ fn expand(
     videos: &[NemotronVlVideo<'_>],
     text: &dyn TextEncoder,
 ) -> Result<Vec<i32>> {
-    let modalities = vec![Modality::Video; videos.len()];
-    let rewritten = processor.rewrite_prompt(prompt, &modalities, text)?;
-    let ids = rewritten.expect("a video rewrites the prompt");
+    let ids = processor.rewrite_video_prompt(prompt, videos, text)?;
     let layout = processor.video_layout(&ids, videos, text)?;
     let counts: Vec<usize> = (common::layout_counts(&layout).iter())
         .map(|&(features, _)| features)
@@ -223,7 +221,8 @@ struct RecordedVideo {
 /// match, replaces the text: the tokenizer merges `>` with the newlines after it.
 /// It fails when the text before a video merges with the video's first label.
 /// A literal `<image>` in the text stays text (`literal_image`). A token added to
-/// the tokenizer can split the text from the label (`added_frame_token`).
+/// the tokenizer can split the text from the label (`added_frame_token`,
+/// `timestamp_token`) or join the two (`crossing_token`, which fails).
 #[test]
 fn chat_prompts_match_vllm() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -239,7 +238,7 @@ fn chat_prompts_match_vllm() {
         )
     };
     let cases: Vec<PromptCase> = serde_json::from_value(fixture["cases"].clone()).unwrap();
-    assert_eq!(cases.len(), 9);
+    assert_eq!(cases.len(), 11);
     for case in &cases {
         let processor = vllm(NemotronVlVideoSpec {
             pruning_rate: case.pruning_rate,
@@ -276,24 +275,43 @@ fn chat_prompts_match_vllm() {
 #[test]
 fn rewrite_takes_the_first_placeholder_ids_of_each_video() {
     let processor = vllm(video(2, true, 0.0));
-    let rewrite = |prompt: &str, modalities: &[Modality]| {
-        (processor.rewrite_prompt(&ids(prompt), modalities, &Bytes)).unwrap()
+    let square = NemotronVlVideo {
+        width: 512,
+        height: 512,
+        frame_indices: &[0, 1],
+        fps: 30.0,
+    };
+    let rewrite = |prompt: &str, videos: &[NemotronVlVideo<'_>]| {
+        (processor.rewrite_video_prompt(&ids(prompt), videos, &Bytes)).unwrap()
     };
     let two = "a<video>\nb<video>\n";
     assert_eq!(
-        rewrite(two, &[Modality::Video; 2]),
-        Some([ids("a"), vec![MARKER], ids("\nb"), vec![MARKER], ids("\n")].concat())
+        rewrite(two, &[square, square]),
+        [ids("a"), vec![MARKER], ids("\nb"), vec![MARKER], ids("\n")].concat()
     );
     assert_eq!(
-        rewrite(two, &[Modality::Video]),
-        Some([ids("a"), vec![MARKER], ids("\nb<video>\n")].concat())
+        rewrite(two, &[square]),
+        [ids("a"), vec![MARKER], ids("\nb<video>\n")].concat()
     );
-    assert_eq!(rewrite(two, &[Modality::Image]), None);
+    assert_eq!(rewrite(two, &[]), ids(two));
     assert!(matches!(
-        processor.rewrite_prompt(&ids(two), &[Modality::Image, Modality::Video], &Bytes),
+        processor.rewrite_prompt(&ids(two), &[Modality::Video], &Bytes),
         Err(MmError::Unsupported { .. })
     ));
-    let marked = rewrite("a<video>\n", &[Modality::Video]).unwrap();
+    assert_eq!(
+        (processor.rewrite_prompt(&ids(two), &[Modality::Image], &Bytes)).unwrap(),
+        None
+    );
+    let no_video = NemotronVlProcessor::vllm(NemotronVlSpec {
+        video: None,
+        ..spec(video(2, true, 0.0))
+    })
+    .unwrap();
+    assert!(matches!(
+        no_video.rewrite_prompt(&ids(two), &[Modality::Video], &Bytes),
+        Err(MmError::Unsupported { .. })
+    ));
+    let marked = rewrite("a<video>\n", &[square]);
     assert!(matches!(
         processor.video_layout(&marked, &[], &Bytes),
         Err(MmError::InvalidInput { .. })
@@ -307,15 +325,9 @@ fn rewrite_takes_the_first_placeholder_ids_of_each_video() {
         ..video(2, true, 0.0)
     });
     assert!(matches!(
-        unnamed.rewrite_prompt(&ids("a\n"), &[Modality::Video], &Bytes),
+        unnamed.rewrite_video_prompt(&ids("a\n"), &[square], &Bytes),
         Err(MmError::InvalidInput { .. })
     ));
-    let square = NemotronVlVideo {
-        width: 512,
-        height: 512,
-        frame_indices: &[0, 1],
-        fps: 30.0,
-    };
     assert!(matches!(
         expand(&processor, &ids("a"), &[square], &Bytes),
         Err(MmError::InvalidInput { .. })

@@ -19,6 +19,7 @@ import hashlib
 import importlib.metadata
 import json
 import os
+import subprocess
 import sys
 
 import numpy as np
@@ -26,8 +27,6 @@ import numpy as np
 ROOT = os.path.dirname(os.path.abspath(__file__))
 BEFORE = "<|im_start|>system\n<|im_end|>\n<|im_start|>user\n"
 AFTER = "<|im_end|>\n<|im_start|>assistant\n<think>\n"
-# The start of each video's first frame label, which the crate encodes after the text before a video.
-LABEL = "Frame 1 sampled at"
 # name: (user text, videos as (width, height, frames, fps), pruning rate[, tokens to add to the tokenizer])
 CASES = {
     "text_after_newline": ("<video>\nDescribe it.", [(512, 512, 8, 30.0)], 0.75),
@@ -39,8 +38,13 @@ CASES = {
     "literal_image": ("<video>\nWhat does the literal <image> mean?", [(512, 512, 8, 30.0)], 0.75),
     # vLLM fails: " Frame" is one id, so the replacement is not found.
     "space_before_video": ("Look <video>\nDescribe it.", [(512, 512, 2, 30.0)], 0.0),
-    # A "Frame 1" token splits " Frame" off, so vLLM serves it. Last: it changes the shared tokenizer.
+    # Each case below adds a token to the tokenizer, in its own process: vLLM shares one tokenizer.
+    # "Frame 1" splits " Frame" off, so vLLM serves it.
     "added_frame_token": ("Look <video>\nDescribe it.", [(512, 512, 2, 30.0)], 0.0, ["Frame 1"]),
+    # The token runs into the first label's timestamp, and vLLM serves it.
+    "timestamp_token": ("Look <video>\nDescribe it.", [(512, 512, 2, 30.0)], 0.0, ["Frame 1 sampled at 0.00"]),
+    # vLLM fails: the token runs from the text into the label.
+    "crossing_token": ("Look <video>\nDescribe it.", [(512, 512, 2, 30.0)], 0.0, ["Look Frame 1 sampled at 0.00"]),
 }
 
 
@@ -74,7 +78,7 @@ def separators(indices, fps, temporal):
     return out
 
 
-def main(model_dir):
+def record(model_dir, names):
     os.environ["CUDA_VISIBLE_DEVICES"] = ""
     from vllm.config import ModelConfig
     from vllm.multimodal import MULTIMODAL_REGISTRY
@@ -87,7 +91,8 @@ def main(model_dir):
     }
     processors = {}
     cases = []
-    for name, (text, videos, rate, *added) in CASES.items():
+    for name in names:
+        text, videos, rate, *added = CASES[name]
         if rate not in processors:
             config = ModelConfig(
                 model=model_dir,
@@ -105,13 +110,16 @@ def main(model_dir):
         prompt_text = tokenizer.decode(prompt_ids)
         spans = prompt_text.split("<video>", len(videos))
         items, records = [], []
-        texts = ["<video>", LABEL, *spans, *(span + LABEL for span in spans[:-1])]
-        for width, height, frames, fps in videos:
+        texts = ["<video>", *spans]
+        for index, (width, height, frames, fps) in enumerate(videos):
             indices = list(range(frames))
             metadata = {"fps": fps, "frames_indices": indices, "total_num_frames": frames, "duration": frames / fps}
             items.append((np.zeros((frames, height, width, 3), np.uint8), metadata))
             records.append({"width": width, "height": height, "frame_indices": indices, "fps": fps})
-            texts += separators(indices, fps, video["video_temporal_patch_size"])
+            labels = separators(indices, fps, video["video_temporal_patch_size"])
+            texts += labels
+            if index + 1 < len(spans):
+                texts.append(spans[index] + labels[0])
         inputs = ProcessorInputs(prompt_ids, processor.info.parse_mm_data({"video": items}), hf_processor_mm_kwargs={})
         case = {
             "name": name,
@@ -128,17 +136,31 @@ def main(model_dir):
         except RuntimeError as error:
             case["vllm_error"] = str(error).splitlines()[0]
         cases.append(case)
-    record = {
+    return video, cases
+
+
+def main(model_dir):
+    stock = [name for name, case in CASES.items() if len(case) == 3]
+    video, cases = record(model_dir, stock)
+    for name in CASES:
+        if name not in stock:
+            child = [sys.executable, os.path.abspath(__file__), model_dir, name]
+            out = subprocess.run(child, check=True, capture_output=True, text=True).stdout
+            cases.append(json.loads(out.splitlines()[-1]))
+    fixture = {
         "source": f"vLLM {importlib.metadata.version('vllm')} MultiModalProcessor.apply on the token prompt",
         "sha256": {name: digest(os.path.join(model_dir, name)) for name in ("config.json", "tokenizer.json")},
         "video": video,
         "cases": cases,
     }
     # One case per line: the id lists are long.
-    head = json.dumps({key: record[key] for key in ("source", "sha256", "video")}, indent=1)[:-2]
+    head = json.dumps({key: fixture[key] for key in ("source", "sha256", "video")}, indent=1)[:-2]
     with open(os.path.join(ROOT, "vllm_nano_omni_prompts.json"), "w") as f:
         f.write(head + ',\n "cases": [\n' + ",\n".join(json.dumps(case) for case in cases) + "\n ]\n}\n")
 
 
 if __name__ == "__main__":
-    main(sys.argv[1])
+    if len(sys.argv) == 3:
+        print(json.dumps(record(sys.argv[1], [sys.argv[2]])[1][0]))
+    else:
+        main(sys.argv[1])
