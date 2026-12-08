@@ -165,6 +165,37 @@ fn array_items_follow_the_scalar_policy() {
     );
 }
 
+// An item keeps the text when the scalar policy does: the integer reading
+// breaks both branches, and only the string fits.
+#[test]
+fn array_items_keep_text_the_scalar_policy_keeps() {
+    let item = json!({"anyOf": [{"const": "42"}, {"type": "integer", "minimum": 100}]});
+    let schema = json!({
+        "type": "object",
+        "properties": {"value": item, "list": {"type": "array", "items": item}}
+    });
+    assert_eq!(
+        minimax_m3(schema, "<value>42</value><list><item>42</item></list>"),
+        json!({"value": "42", "list": ["42"]})
+    );
+}
+
+// A float whose digits exceed its f64 is not equal to the rounded constant,
+// so the text the schema admits stays a string.
+#[test]
+fn inexact_floats_do_not_match_float_literals() {
+    let raw = "1.00000000000000000001";
+    let schema = object(json!({"anyOf": [{"const": 1.0}, {"type": "string"}]}));
+    assert_eq!(glm47(schema.clone(), raw), json!({"value": raw}));
+    assert_eq!(
+        minimax_m3(schema, &format!("<value>{raw}</value>")),
+        json!({"value": raw})
+    );
+    let schema = object(json!({"anyOf": [{"enum": [1.5]}, {"type": "string"}]}));
+    // An equal spelling such as `1.50` still matches; arbitrary precision keeps it.
+    assert_eq!(glm47(schema, "1.50")["value"].as_f64(), Some(1.5));
+}
+
 // A string-only schema keeps text whose JSON reading it does not type, even
 // when its `enum` rejects the text.
 #[test]

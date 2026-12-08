@@ -342,8 +342,13 @@ impl<'a> SchemaFacts<'a> {
             && self.typed(schema, kind)?
         {
             json_typed = true;
+            // A float whose text has more digits than its f64 keeps would be
+            // emitted rounded, so no fit is proven for it.
+            let lossy = matches!(value, Value::Number(number)
+                if number.is_f64() && !same_decimal(trimmed, &number.to_string()));
             match self.fit(schema, Candidate::Json(value)) {
-                Fit::Fits => return Some(NativeText::Json(kind)),
+                Fit::Fits if !lossy => return Some(NativeText::Json(kind)),
+                Fit::Fits => unproven = Some(NativeText::Json(kind)),
                 Fit::Unproven => unproven = Some(NativeText::Json(kind)),
                 Fit::Rejects => {}
             }
@@ -1003,7 +1008,44 @@ fn compare_numbers(
 // checked on the rounded value would prove a fit the emitted digits break.
 fn exact_float(number: &serde_json::Number) -> Option<f64> {
     let float = number.as_f64()?;
-    (serde_json::Number::from_f64(float)?.to_string() == number.to_string()).then_some(float)
+    same_decimal(
+        &serde_json::Number::from_f64(float)?.to_string(),
+        &number.to_string(),
+    )
+    .then_some(float)
+}
+
+// Whether two JSON number spellings denote the same decimal value, so `1.50`
+// matches `1.5` and `1e2` matches `100`, but `1.00000000000000000001` does
+// not match `1.0`.
+fn same_decimal(left: &str, right: &str) -> bool {
+    // Sign, significant digits, and the power of ten of the last digit.
+    fn normalize(text: &str) -> Option<(bool, String, i64)> {
+        let (negative, text) = match text.strip_prefix('-') {
+            Some(rest) => (true, rest),
+            None => (false, text),
+        };
+        let (mantissa, exponent) = match text.find(['e', 'E']) {
+            Some(at) => (&text[..at], text[at + 1..].parse::<i64>().ok()?),
+            None => (text, 0),
+        };
+        let (whole, fraction) = mantissa.split_once('.').unwrap_or((mantissa, ""));
+        if whole.is_empty() || !(whole.bytes().chain(fraction.bytes())).all(|b| b.is_ascii_digit())
+        {
+            return None;
+        }
+        let digits = format!("{whole}{fraction}");
+        let digits = digits.trim_start_matches('0');
+        let trimmed = digits.trim_end_matches('0');
+        if trimmed.is_empty() {
+            return Some((false, String::new(), 0));
+        }
+        let scale = exponent
+            .checked_sub(i64::try_from(fraction.len()).ok()?)?
+            .checked_add(i64::try_from(digits.len() - trimmed.len()).ok()?)?;
+        Some((negative, trimmed.to_string(), scale))
+    }
+    matches!((normalize(left), normalize(right)), (Some(left), Some(right)) if left == right)
 }
 
 fn compare_integer_float(integer: i128, float: f64) -> Option<std::cmp::Ordering> {
@@ -1094,7 +1136,7 @@ fn all_equal<'v>(pairs: impl Iterator<Item = (&'v Value, &'v Value)>) -> Option<
 
 fn numbers_equal(left: &serde_json::Number, right: &serde_json::Number) -> Option<bool> {
     match (left.is_f64(), right.is_f64()) {
-        (true, true) => Some(left.as_f64() == right.as_f64()),
+        (true, true) => Some(exact_float(left)? == exact_float(right)?),
         (false, false) => match (exact_integer(left), exact_integer(right)) {
             (Some(left), Some(right)) => Some(left == right),
             // Beyond i128, an integer has a single JSON spelling. With arbitrary
@@ -1108,7 +1150,7 @@ fn numbers_equal(left: &serde_json::Number, right: &serde_json::Number) -> Optio
             } else {
                 (left, right)
             };
-            let float = float.as_f64()?;
+            let float = exact_float(float)?;
             if float.fract() != 0.0 {
                 return Some(false);
             }

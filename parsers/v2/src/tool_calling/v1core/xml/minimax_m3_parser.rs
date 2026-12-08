@@ -880,17 +880,27 @@ fn convert_array_item_scalar<'a>(
         };
     }
 
-    // An item every item schema types as JSON converts like a scalar parameter,
-    // so `<item>42</item>` and a bare `42` agree under `["string", "integer"]`.
-    if !item_schemas.is_empty()
-        && item_schemas.iter().all(|schema| {
-            matches!(
-                facts.native_text_type(schema, raw),
-                Some(NativeText::Json(_))
-            )
-        })
-    {
-        return convert_scalar_value_with_schemas(raw, item_schemas, scope);
+    // An item converts like a scalar parameter when every item schema agrees on
+    // the shared policy's answer, so `<item>42</item>` and a bare `42` agree:
+    // a JSON reading under `["string", "integer"]`, and the text when only a
+    // string fits.
+    let decisions: Vec<_> = item_schemas
+        .iter()
+        .map(|schema| facts.native_text_type(schema, raw))
+        .collect();
+    if !decisions.is_empty() {
+        if decisions
+            .iter()
+            .all(|decision| matches!(decision, Some(NativeText::Json(_))))
+        {
+            return convert_scalar_value_with_schemas(raw, item_schemas, scope);
+        }
+        if decisions
+            .iter()
+            .all(|decision| matches!(decision, Some(NativeText::String)))
+        {
+            return ParsedValue::from(Value::String(value));
+        }
     }
 
     // An array's anyOf/oneOf item schemas are alternatives, unlike the
@@ -1116,11 +1126,14 @@ mod tests {
             &string_root,
             &config,
         );
-        // The number fits its branch, so the item is typed like a scalar.
-        assert_eq!(
-            serde_json::to_string(&string_value).unwrap(),
+        // An f64 drops the `.5`, so the string the schema admits keeps the
+        // digits; with arbitrary precision the number is exact and fits.
+        let expected = if cfg!(feature = "arbitrary-precision") {
             "[9007199254740992.5]"
-        );
+        } else {
+            "[\"9007199254740992.5\"]"
+        };
+        assert_eq!(serde_json::to_string(&string_value).unwrap(), expected);
 
         let contradictory_items = json!({
             "type": "array",
