@@ -11,9 +11,6 @@ if [[ -e "$BAZEL_HOST_TMP_PROBE" ]]; then
     exit 1
 fi
 
-private_tmp=$(mktemp /tmp/frontend-crates-private-tmp.XXXXXX)
-rm -f "$private_tmp"
-
 if timeout 5 bash -c 'exec 3<>/dev/tcp/github.com/443' 2>/dev/null; then
     echo "linux-sandbox can reach the network" >&2
     exit 1

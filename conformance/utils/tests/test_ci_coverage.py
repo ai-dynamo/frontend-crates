@@ -900,9 +900,9 @@ def test_bazel_ci_requires_linux_sandbox_and_runs_the_isolation_canary(tmp_path)
         "#!/usr/bin/env bash\n"
         "printf '%s\\0' '--CALL--' \"$@\" >> \"$BAZEL_ARGS\"\n"
         "if [[ \"$*\" == *linux_sandbox_canary_test* ]]; then\n"
-        "  printf 'INFO: 1 processes\\nINFO: Elapsed time: 0.1s, Critical Path: 0.1s\\nBuild completed successfully\\nExecuted 1 out of 1 tests: 1 test passes.\\nlinux-sandbox isolation canary passed\\n'\n"
+        "  printf 'INFO: 1 processes: 1 linux-sandbox.\\nINFO: Elapsed time: 0.1s, Critical Path: 0.1s\\nBuild completed successfully\\nExecuted 1 out of 1 tests: 1 test passes.\\nlinux-sandbox isolation canary passed\\n'\n"
         "else\n"
-        "  printf 'INFO: 1 processes\\nINFO: Elapsed time: 1.0s, Critical Path: 0.1s\\nBuild completed successfully\\nExecuted 2 out of 5 tests: 2 tests pass.\\n'\n"
+        "  printf 'INFO: 1 processes: 1 linux-sandbox.\\nINFO: Elapsed time: 1.0s, Critical Path: 0.1s\\nBuild completed successfully\\nExecuted 2 out of 5 tests: 2 tests pass.\\n'\n"
         "fi\n"
     )
     bazel.chmod(0o755)
@@ -938,10 +938,50 @@ def test_bazel_ci_requires_linux_sandbox_and_runs_the_isolation_canary(tmp_path)
         assert "--experimental_use_hermetic_linux_sandbox" not in args
         assert not any(argument.startswith("--sandbox_block_path=") for argument in args)
     assert "//ci/bazel:linux_sandbox_canary_test" in calls[1]
+    assert "--nocache_test_results" in calls[1].split("\0")
     assert any(argument.startswith("--test_env=BAZEL_HOST_TMP_PROBE=") for argument in calls[1].split("\0"))
     summary = (tmp_path / "summary").read_text()
     assert "Ran 2 of 5 test targets; the remaining 3 were unaffected and reused cached results." in summary
     assert "### Linux sandbox isolation canary" in summary
+
+
+def test_bazel_ci_fails_when_linux_sandbox_falls_back_to_processwrapper(tmp_path):
+    root = Path(__file__).resolve().parents[3]
+    commands = tmp_path / "commands"
+    commands.mkdir()
+    sudo = commands / "sudo"
+    sudo.write_text("#!/usr/bin/env bash\nprintf '%s\\0' '--CALL--' \"$@\" >> \"$SUDO_ARGS\"\n")
+    sudo.chmod(0o755)
+    sysctl = commands / "sysctl"
+    sysctl.write_text("#!/usr/bin/env bash\nprintf '1\\n'\n")
+    sysctl.chmod(0o755)
+    bazel = commands / "bazel"
+    bazel.write_text(
+        "#!/usr/bin/env bash\n"
+        "printf 'INFO: 3 processes: 3 processwrapper-sandbox.\\n'\n"
+        "printf 'INFO: Elapsed time: 0.1s, Critical Path: 0.1s\\nBuild completed successfully\\nExecuted 1 out of 1 tests: 1 test passes.\\nlinux-sandbox isolation canary passed\\n'\n"
+    )
+    bazel.chmod(0o755)
+    runner_temp = tmp_path / "runner"
+    runner_temp.mkdir()
+    home = tmp_path / "home"
+    home.mkdir()
+    environment = {
+        **os.environ,
+        "PATH": f"{commands}{os.pathsep}{os.defpath}",
+        "GITHUB_ACTIONS": "true",
+        "GITHUB_WORKSPACE": str(root),
+        "GITHUB_EVENT_NAME": "push",
+        "GITHUB_REF": "refs/heads/pull-request/678",
+        "GITHUB_REPOSITORY": "ai-dynamo/frontend-crates",
+        "HOME": str(home),
+        "RUNNER_TEMP": str(runner_temp),
+        "GITHUB_STEP_SUMMARY": str(tmp_path / "summary"),
+        "SUDO_ARGS": str(tmp_path / "sudo-args"),
+    }
+    result = subprocess.run(["bash", str(root / "ci/bazel/ci.sh"), "test"], cwd=root,
+                            env=environment, capture_output=True, text=True)
+    assert result.returncode != 0, result.stdout + result.stderr
 
 
 def test_bazel_pr_run_prunes_old_action_cache_entries_and_keeps_hits(tmp_path):
