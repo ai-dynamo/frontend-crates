@@ -111,13 +111,13 @@ fi
 # These read git provenance or write the capture receipts the publication checks.
 conformance_tests=(-p dynamo-conformance-fixtures-v2 --test unified_render --test capture_cross_version --test unified_parity)
 run 'Conformance test build' cargo test --locked "${conformance_tests[@]}" --no-run
-run 'Conformance tests' cargo nextest run --locked "${conformance_tests[@]}" \
-  -E 'not binary(unified_parity) or test(/^unified_parser_matches_the_golden_oracle::/)'
 # Publish receipts after test failures, but never when an earlier check skipped the tests.
 tests_started=true
 if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
   printf 'capture_report_directory=%s\n' "$CONFORMANCE_CAPTURE_REPORT_DIR" >> "$GITHUB_OUTPUT"
 fi
+run 'Conformance tests' cargo nextest run --locked "${conformance_tests[@]}" \
+  -E 'not binary(unified_parity) or test(/^unified_parser_matches_the_golden_oracle::/)'
 # CI runs every ignored test except these. Add a new exception here with its reason.
 not_run=(
   # Other steps run these.
