@@ -9,7 +9,7 @@
 
 use std::path::{Path, PathBuf};
 
-use dynamo_multimodal::processor::{ExpansionPart, Segment, TokenLayout};
+use dynamo_multimodal::processor::{ExpansionPart, Segment, TextEncoder, TokenLayout};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
@@ -59,4 +59,56 @@ pub fn layout_counts(layout: &TokenLayout) -> Vec<(usize, usize)> {
             Segment::Text(_) => None,
         })
         .collect()
+}
+
+/// The Kimi-K3 tokenizer on the text its image expansion prints, from a
+/// `text_table`: the ids of the markers, `image `, `x`, and every 1 to 3 digit
+/// string. The tokenizer splits a number into groups of 3 digits from the
+/// left; `families/kimi_k3.py` checks that rule over 60000 sizes.
+#[derive(Default, serde::Deserialize)]
+pub struct KimiK3Text {
+    begin: Vec<i32>,
+    by: Vec<i32>,
+    content: Vec<i32>,
+    end: Vec<i32>,
+    digits: Vec<i32>,
+}
+
+impl KimiK3Text {
+    pub fn from_table(table: &Value) -> Self {
+        serde_json::from_value::<Option<Self>>(table.clone())
+            .unwrap()
+            .unwrap_or_default()
+    }
+
+    fn number(&self, number: &str) -> Vec<i32> {
+        (number.as_bytes().chunks(3))
+            .map(|group| {
+                let value: usize = std::str::from_utf8(group).unwrap().parse().unwrap();
+                self.digits[[0, 10, 110][group.len() - 1] + value]
+            })
+            .collect()
+    }
+}
+
+impl TextEncoder for KimiK3Text {
+    fn encode(&self, text: &str) -> dynamo_multimodal::Result<Vec<i32>> {
+        if text == "<|media_end|>" {
+            return Ok(self.end.clone());
+        }
+        let size = (text.strip_prefix("<|media_begin|>image "))
+            .and_then(|size| size.strip_suffix("<|media_content|>"))
+            .and_then(|size| size.split_once('x'));
+        let Some((width, height)) = size else {
+            panic!("no ids for {text:?}");
+        };
+        Ok([
+            self.begin.clone(),
+            self.number(width),
+            self.by.clone(),
+            self.number(height),
+            self.content.clone(),
+        ]
+        .concat())
+    }
 }

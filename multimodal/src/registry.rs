@@ -58,9 +58,9 @@ pub enum ProcessorSpec {
     Glm5NextImage(Glm5NextImageSpec),
     /// Inkling and Inkling-Small images as SGLang's `InklingImageProcessor` gives them.
     Inkling(InklingSpec),
-    /// Kimi-K3 and K3.1 images. The prompt expansion and its length need
-    /// `size_tokens`, which [`ProcessorSpec::with_text`] builds from the
-    /// model's tokenizer.
+    /// Kimi-K3 and K3.1 images. The prompt expansion prints each image's size,
+    /// which `layout_with_text` and `layout_from_metadata_with_text` encode
+    /// with the host's tokenizer.
     KimiK3(KimiK3Spec),
     /// Kimi-K2.5 and K2.6 images: the pad run alone, no size header.
     KimiK25(KimiK25Spec),
@@ -3692,7 +3692,6 @@ mod tests {
     #[test]
     fn kimi_k3_resolves_the_shipped_config_and_refuses_other_values() {
         let spec = kimi_spec(KIMI_K3_CONFIG, KIMI_K3_PREPROCESSOR).unwrap();
-        assert!(spec.size_tokens.is_none());
         assert!(build_processor(ProcessorSpec::KimiK3(spec.clone())).is_ok());
 
         let changed = |from: &str, to: &str| {

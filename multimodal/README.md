@@ -139,12 +139,10 @@ pub fn processor_sources(dir: &Path) -> Result<ProcessorSources>;
 // The resize kernel of the HF image processor class that a host loaded:
 pub fn image_processor_resampler(name: &str) -> Option<Resampler>;
 
-// What a host reads around the processor, the kernel of the class it loaded,
-// and the ids of the text that the expansion prints:
+// What a host reads around the processor, and the kernel of the class it loaded:
 impl ProcessorSpec {
     pub fn model_facts(&self) -> Result<ModelFacts>;
     pub fn with_resampler(self, resample: Resampler) -> Result<Self>;
-    pub fn with_text(self, text: &dyn TextEncoder) -> Result<Self>;
 }
 ```
 
@@ -195,17 +193,16 @@ the built processor tells whether it makes tensors or only counts tokens.
 | when | API | in → out |
 | --- | --- | --- |
 | boot, per model | `registry::spec_from_model_dir` | config dir (hub download is the router's concern) → `ProcessorSpec`; `Err` = model unsupported |
-| boot, per model | `ProcessorSpec::with_text` | `ProcessorSpec` + the model's `TextEncoder` → the spec with the ids of the text its expansion prints (Kimi-K3) |
 | boot, per model | `registry::build_processor` | `ProcessorSpec` → `Box<dyn MmFamilyProcessor>` |
 | per media part | `fetch::MediaFetcher::fetch` *(feature `fetch`)*, or the consumer's own protected fetcher | untrusted media source → raw bytes, under the SSRF policy and a byte cap |
 | per trusted media part | `fetch::fetch_bytes` *(feature `fetch`, stub)* | trusted media source → raw bytes once implemented; currently returns `MmError::Unsupported` |
 | per decoded image | `content_hash_canonical_image` | shape + dtype + RGB bytes → Dynamo-compatible identity |
 | per image part | `image::decode::dimensions` | bytes → `MediaMetadata::Image` dimensions — header probe, no pixel decode |
-| per media part | `MmFamilyProcessor::num_media_tokens` | typed lightweight metadata → the item's expanded token count: every id the item puts in the prompt, literal ids included (Kimi-K3 prints a size header around its pad run) |
+| per media part | `MmFamilyProcessor::num_media_tokens` | typed lightweight metadata → the item's expanded token count: every id the item puts in the prompt, literal ids included. Kimi-K3, whose expansion prints the image size, returns `Unsupported`: its span comes from `layout_from_metadata_with_text` |
 
 Token counts give the expanded prompt length for routing (a family that
 sizes media by the whole request needs `layout_from_metadata` for the exact
-length, §8); hashes drive
+length, §8, and Kimi-K3 needs `layout_from_metadata_with_text`, §7); hashes drive
 prefix-cache-affinity routing and travel downstream as `mm_hashes`. The engine
 uses supplied hashes unchanged, whether Dynamo derived them from canonical
 decoded media or a passthrough URL.
@@ -253,7 +250,7 @@ for (bytes, supplied_hash) in images {                  // fetched + capped by t
 }
 // The default maps `process_item`; a family that sizes media by the whole request overrides it.
 let items: Vec<ProcessedItem> = family.process_items(&input_ids, &media)?;
-let layout: TokenLayout = family.layout(&input_ids, &items)?;
+let layout: TokenLayout = family.layout_with_text(&input_ids, &items, &tokenizer)?;
 let feature_token_counts: Vec<usize> =
     items.iter().map(|item| item.feature_token_count).collect();
 let expanded: ExpandedPrompt =
@@ -738,20 +735,20 @@ with `image_grid_thw`; positions are 1-D.
 
 The expansion prints the source size as text:
 `<|media_begin|>image {W}x{H}<|media_content|>`, the pad run, `<|media_end|>`.
-The crate has no tokenizer, so the spec carries the ids of that text in
-`size_tokens`. `spec_from_hf_configs` leaves it empty: pixels and
-`KimiK3Processor::plan` work, and `layout`, `layout_from_metadata` and
-`num_media_tokens` return `Unsupported`. `ProcessorSpec::with_text` fills it
-from the host's `TextEncoder`: it encodes the markers and every 1 to 3 digit
-string, and checks the rule of the `SizeTokens` doc on two whole headers. Of a
-table passed as JSON instead, the crate checks only the shape.
+The crate has no tokenizer, so `layout_with_text` and
+`layout_from_metadata_with_text` encode each whole header and the end marker
+with the host's `TextEncoder`. A token of the tokenizer can span the parts of
+a header, so the crate never builds a header from its parts. Without the
+encoder, pixels and `KimiK3Processor::plan` work, and `layout`,
+`layout_from_metadata` and `num_media_tokens` return `Unsupported`.
 
 Three counts for one image (300x200: 96, 88, 88):
 
-- `num_media_tokens`: the whole expansion, header and end token included.
-- The `Feature` parts of `layout_from_metadata`: the pad run, which takes the
-  embeddings. Pass these counts to `apply_layout`. With decoded pixels this
-  is `ProcessedItem::feature_token_count`.
+- All parts of `layout_from_metadata_with_text`: the whole expansion, header
+  and end token included.
+- Its `Feature` parts: the pad run, which takes the embeddings. Pass these
+  counts to `apply_layout`. With decoded pixels this is
+  `ProcessedItem::feature_token_count`.
 - `feature_ranges`: the position of the pad run, which SGLang calls the item
   offset. `offsets` also cover the header and the end token.
 
@@ -857,7 +854,7 @@ three differences:
 - The shipped `in_patch_limit` is 16384, not 65536.
 - The chat template writes the markers around one `<|media_pad|>`, and the
   model repeats the pad, so the expansion is the pad run alone and needs no
-  token table. `num_media_tokens` is the pad count (300x200: 88).
+  tokenizer. `num_media_tokens` is the pad count (300x200: 88).
 
 `tests/mm_parity.rs` replays `tests/fixtures/mm_parity/kimi-k2.5.json`
 (64 cases, target `hf`). Regenerate or check with:

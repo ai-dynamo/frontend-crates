@@ -310,6 +310,18 @@ pub trait MmFamilyProcessor: Send + Sync {
         ))
     }
 
+    /// [`Self::layout_from_metadata`] for families whose expansion contains
+    /// text, such as an image's size, which `text` encodes. Hosts call this one.
+    fn layout_from_metadata_with_text(
+        &self,
+        input_ids: &[i32],
+        media: &[MediaMetadata],
+        text: &dyn TextEncoder,
+    ) -> crate::Result<TokenLayout> {
+        let _ = text;
+        self.layout_from_metadata(input_ids, media)
+    }
+
     /// Preprocess one decoded media item — the model's HF processor
     /// equivalent (resize/tile/normalize/patchify) — into tensors plus the
     /// geometry `layout`/`positions` will need.

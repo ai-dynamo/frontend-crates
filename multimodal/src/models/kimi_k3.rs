@@ -19,11 +19,10 @@
 //!
 //! The expansion prints each image's source size as text
 //! (`<|media_begin|>image {w}x{h}<|media_content|>`, the pad run,
-//! `<|media_end|>`), so the spec carries the token ids of that text; see
-//! [`SizeTokens`].
+//! `<|media_end|>`), which the host's [`TextEncoder`] encodes on each layout
+//! call.
 
 use std::borrow::Cow;
-use std::collections::HashSet;
 
 use crate::image::decode::{DecodeLimits, decode_native};
 use crate::image::resize::{self, Filter, Resample};
@@ -72,99 +71,23 @@ impl TransparentBgConfig {
     }
 }
 
-/// Token ids of the text around an image's pad run. The tokenizer splits a
-/// decimal number into groups of 3 digits from the left, and every 1 to 3
-/// digit string is one token, so the header is a lookup.
-///
-/// [`ProcessorSpec::with_text`] builds the table with the host's tokenizer
-/// and checks that rule on two headers. As JSON: `begin`
-/// (`<|media_begin|>image `), `by` (`x`), `content` (`<|media_content|>`),
-/// `end` (`<|media_end|>`) and `digits`, the ids of `0`..`9`, then
-/// `00`..`99`, then `000`..`999`; of a JSON table the crate checks only the
-/// shape.
-///
-/// [`ProcessorSpec::with_text`]: crate::registry::ProcessorSpec::with_text
-#[derive(Clone, Debug, PartialEq, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct SizeTokens {
-    begin: Vec<i32>,
-    by: Vec<i32>,
-    content: Vec<i32>,
-    end: Vec<i32>,
-    digits: Vec<i32>,
-}
+/// The text encoder of the layout calls that take none.
+struct NoText;
 
-const DIGIT_STRINGS: usize = 10 + 100 + 1000;
-
-impl SizeTokens {
-    /// The tokenizer's ids of two whole headers, whose sides have 4 to 7
-    /// digits, must match the table.
-    pub(crate) fn from_text(text: &dyn TextEncoder) -> Result<Self> {
-        let single = |token: &str| match text.encode(token)?.as_slice() {
-            &[id] => Ok(id),
-            ids => Err(MmError::invalid_input(format!(
-                "kimi_k3: the tokenizer encodes {token:?} to {} ids, expected 1",
-                ids.len()
-            ))),
-        };
-        let digits = (1..=3)
-            .flat_map(|width| (0..10usize.pow(width)).map(move |n| (n, width as usize)))
-            .map(|(n, width)| single(&format!("{n:0width$}")))
-            .collect::<Result<Vec<_>>>()?;
-        let tokens = Self {
-            begin: [vec![single("<|media_begin|>")?], text.encode("image ")?].concat(),
-            by: text.encode("x")?,
-            content: vec![single("<|media_content|>")?],
-            end: vec![single("<|media_end|>")?],
-            digits,
-        };
-        for (width, height) in [(1234, 12345), (123456, 1234567)] {
-            let header = text.encode(&format!(
-                "<|media_begin|>image {width}x{height}<|media_content|>"
-            ))?;
-            if header != tokens.header(width, height) {
-                return Err(MmError::invalid_input(
-                    "kimi_k3: the tokenizer's ids of a whole size header differ from the table of its markers, words and digit strings",
-                ));
-            }
-        }
-        Ok(tokens)
-    }
-
-    /// What holds for every table of this shape. A table without zero padding
-    /// repeats ids (`05` as `5`).
-    fn validate(&self) -> Result<()> {
-        let distinct = self.digits.iter().collect::<HashSet<_>>().len();
-        if self.digits.len() != DIGIT_STRINGS
-            || distinct != DIGIT_STRINGS
-            || [&self.begin, &self.by, &self.content, &self.end]
-                .iter()
-                .any(|ids| ids.is_empty())
-        {
-            return Err(MmError::invalid_input(
-                "kimi_k3 spec: size_tokens needs 1110 distinct digit ids and nonempty marker ids",
-            ));
-        }
-        Ok(())
-    }
-
-    fn header(&self, width: u32, height: u32) -> Vec<i32> {
-        let mut ids = self.begin.clone();
-        for (number, after) in [(width, &self.by), (height, &self.content)] {
-            for group in number.to_string().as_bytes().chunks(3) {
-                let value = group
-                    .iter()
-                    .fold(0, |value, digit| value * 10 + usize::from(digit - b'0'));
-                ids.push(self.digits[[0, 10, 110][group.len() - 1] + value]);
-            }
-            ids.extend(after);
-        }
-        ids
+impl TextEncoder for NoText {
+    fn encode(&self, _text: &str) -> Result<Vec<i32>> {
+        Err(needs_text())
     }
 }
 
-/// The `media_proc_cfg` image knobs, plus the pad token id and the size
-/// header's token table.
+fn needs_text() -> MmError {
+    MmError::unsupported(
+        "kimi_k3: the prompt expansion prints the image size and needs the tokenizer; \
+         call layout_with_text or layout_from_metadata_with_text",
+    )
+}
+
+/// The `media_proc_cfg` image knobs, plus the pad token id.
 #[derive(Clone, Debug, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct KimiK3Spec {
@@ -181,10 +104,6 @@ pub struct KimiK3Spec {
     /// Must be null: a fixed token count is not mirrored.
     #[serde(default)]
     pub fixed_output_tokens: Option<u64>,
-    /// Without it, pixels and [`KimiK3Processor::plan`] work, and the prompt
-    /// expansion and its length are `Unsupported`.
-    #[serde(default)]
-    pub size_tokens: Option<SizeTokens>,
 }
 
 impl KimiK3Spec {
@@ -212,9 +131,6 @@ impl KimiK3Spec {
                 "kimi_k3 spec: chessboard square size must be positive",
             ));
         }
-        self.size_tokens
-            .as_ref()
-            .map_or(Ok(()), SizeTokens::validate)?;
         Ok(navit)
     }
 }
@@ -259,25 +175,30 @@ impl KimiK3Processor {
         Ok((self.plan(width, height)?.num_tokens, width, height))
     }
 
-    fn size_tokens(&self) -> Result<&SizeTokens> {
-        self.spec.size_tokens.as_ref().ok_or_else(|| {
-            MmError::unsupported(
-                "kimi_k3: the prompt expansion prints the image size and needs size_tokens; \
-                 ProcessorSpec::with_text builds them",
-            )
-        })
-    }
-
     /// `items` hold each image's feature tokens, source width and height.
-    fn expand(&self, input_ids: &[i32], items: &[(usize, u32, u32)]) -> Result<TokenLayout> {
-        let tokens = self.size_tokens()?;
+    /// `text` encodes each whole header: a token of the tokenizer can span its
+    /// parts.
+    fn expand(
+        &self,
+        input_ids: &[i32],
+        items: &[(usize, u32, u32)],
+        text: &dyn TextEncoder,
+    ) -> Result<TokenLayout> {
         let image = self.spec.image_token_id;
         token_layout::layout_by_placeholder_with(input_ids, image, items.len(), |item| {
             let (n, width, height) = items[item];
+            let header = format!("<|media_begin|>image {width}x{height}<|media_content|>");
+            let end = text.encode("<|media_end|>")?;
+            // Control tokens encoded as plain text give other ids and no error.
+            if end.len() != 1 {
+                return Err(MmError::invalid_input(
+                    "kimi_k3: the TextEncoder must encode `<|media_end|>` to its token id",
+                ));
+            }
             Ok(vec![
-                ExpansionPart::Literal(tokens.header(width, height)),
+                ExpansionPart::Literal(text.encode(&header)?),
                 ExpansionPart::Feature { id: image, n },
-                ExpansionPart::Literal(tokens.end.clone()),
+                ExpansionPart::Literal(end),
             ])
         })
     }
@@ -311,13 +232,11 @@ impl MmFamilyProcessor for KimiK3Processor {
         })
     }
 
-    /// The whole expansion: the size header, the pad run and the end token.
+    /// The span includes the size header, which only
+    /// `layout_from_metadata_with_text` can encode.
     fn num_media_tokens(&self, media: &MediaMetadata) -> Result<usize> {
-        let (pads, width, height) = self.image(media)?;
-        let tokens = self.size_tokens()?;
-        (tokens.header(width, height).len() + tokens.end.len())
-            .checked_add(pads)
-            .ok_or_else(|| MmError::limit_exceeded("kimi_k3: prompt span exceeds usize"))
+        self.image(media)?;
+        Err(needs_text())
     }
 
     fn layout_from_metadata(
@@ -325,11 +244,20 @@ impl MmFamilyProcessor for KimiK3Processor {
         input_ids: &[i32],
         media: &[MediaMetadata],
     ) -> Result<TokenLayout> {
+        self.layout_from_metadata_with_text(input_ids, media, &NoText)
+    }
+
+    fn layout_from_metadata_with_text(
+        &self,
+        input_ids: &[i32],
+        media: &[MediaMetadata],
+        text: &dyn TextEncoder,
+    ) -> Result<TokenLayout> {
         let items = media
             .iter()
             .map(|item| self.image(item))
             .collect::<Result<Vec<_>>>()?;
-        self.expand(input_ids, &items)
+        self.expand(input_ids, &items, text)
     }
 
     fn process_item(&self, media: &DecodedMedia) -> Result<ProcessedItem> {
@@ -376,6 +304,15 @@ impl MmFamilyProcessor for KimiK3Processor {
     }
 
     fn layout(&self, input_ids: &[i32], items: &[ProcessedItem]) -> Result<TokenLayout> {
+        self.layout_with_text(input_ids, items, &NoText)
+    }
+
+    fn layout_with_text(
+        &self,
+        input_ids: &[i32],
+        items: &[ProcessedItem],
+        text: &dyn TextEncoder,
+    ) -> Result<TokenLayout> {
         let items = items
             .iter()
             .map(|item| match item.geometry {
@@ -387,7 +324,7 @@ impl MmFamilyProcessor for KimiK3Processor {
                 )),
             })
             .collect::<Result<Vec<_>>>()?;
-        self.expand(input_ids, &items)
+        self.expand(input_ids, &items, text)
     }
 }
 
@@ -414,7 +351,6 @@ mod tests {
             },
             transparent_bg_fill_stage: FillStage::AfterResize,
             fixed_output_tokens: None,
-            size_tokens: None,
         }
     }
 
@@ -477,18 +413,48 @@ mod tests {
         ));
     }
 
-    /// 300x200 expands to 7 header ids, 88 pads and the end token.
+    /// 300x200 expands to the encoder's ids of the whole header, 88 pads and
+    /// the end token.
     #[test]
-    fn num_media_tokens_is_the_prompt_span() {
+    fn layout_encodes_each_whole_header_with_the_host_tokenizer() {
+        struct Kimi;
+        impl TextEncoder for Kimi {
+            fn encode(&self, text: &str) -> Result<Vec<i32>> {
+                Ok(match text {
+                    // One id for `300x200`, as from a tokenizer with that token.
+                    "<|media_begin|>image 300x200<|media_content|>" => vec![0, 3, 9, 1],
+                    "<|media_end|>" => vec![2],
+                    _ => panic!("unexpected text {text:?}"),
+                })
+            }
+        }
+        /// Control tokens as plain text, one id per byte.
+        struct Plain;
+        impl TextEncoder for Plain {
+            fn encode(&self, text: &str) -> Result<Vec<i32>> {
+                Ok(text.bytes().map(i32::from).collect())
+            }
+        }
         let image = MediaMetadata::Image {
             width: 300,
             height: 200,
         };
-        let mut with_table = spec(512);
-        with_table.size_tokens = Some(size_tokens());
-        let family = KimiK3Processor::new(with_table).unwrap();
-        assert_eq!(family.plan(300, 200).unwrap().num_tokens, 88);
-        assert_eq!(family.num_media_tokens(&image).unwrap(), 96);
+        let family = KimiK3Processor::new(spec(512)).unwrap();
+        let layout = family
+            .layout_from_metadata_with_text(&[7, 163605, 8], &[image], &Kimi)
+            .unwrap();
+        let expanded =
+            token_layout::apply_layout(&[7, 163605, 8], &layout, &[88], usize::MAX).unwrap();
+        assert_eq!(
+            expanded.input_ids,
+            [&[7, 0, 3, 9, 1][..], &[163605; 88], &[2, 8]].concat()
+        );
+        assert_eq!(expanded.feature_ranges, vec![vec![5..93]]);
+        assert!(matches!(
+            family.layout_from_metadata_with_text(&[163605], &[image], &Plain),
+            Err(MmError::InvalidInput { .. })
+        ));
+
         for media in [
             MediaMetadata::Video {
                 width: 28,
@@ -550,147 +516,6 @@ mod tests {
             composite(&rgba, 2, 16, spec(512).transparent_bg_config),
             expected
         );
-    }
-
-    /// Markers, and digit string `k` of `0`..`9`, `00`..`99`, `000`..`999` as
-    /// id `100 + k`.
-    fn size_tokens() -> SizeTokens {
-        SizeTokens {
-            begin: vec![0, 3, 4],
-            by: vec![5],
-            content: vec![1],
-            end: vec![2],
-            digits: (100..1210).collect(),
-        }
-    }
-
-    #[test]
-    fn size_header_is_a_lookup_and_a_table_of_another_shape_is_refused() {
-        let tokens = size_tokens();
-        // "100", "05", "x", "7": groups of 3 from the left keep leading zeros.
-        assert_eq!(
-            tokens.header(10005, 7),
-            [0, 3, 4, 100 + 110 + 100, 100 + 10 + 5, 5, 100 + 7, 1]
-        );
-        assert_eq!(tokens.header(u32::MAX, 1).len(), 3 + 4 + 1 + 1 + 1);
-
-        // A table of another shape: short, built without zero padding (`05`
-        // gets the id of `5`), or with an empty marker.
-        let mut unpadded = tokens.digits.clone();
-        unpadded[10 + 5] = unpadded[5];
-        for broken in [
-            SizeTokens {
-                digits: tokens.digits[..1109].to_vec(),
-                ..tokens.clone()
-            },
-            SizeTokens {
-                digits: unpadded,
-                ..tokens.clone()
-            },
-            SizeTokens {
-                end: Vec::new(),
-                ..tokens.clone()
-            },
-        ] {
-            let mut spec = spec(512);
-            spec.size_tokens = Some(broken);
-            assert!(matches!(
-                KimiK3Processor::new(spec),
-                Err(MmError::InvalidInput { .. })
-            ));
-        }
-    }
-
-    /// The Kimi tokenizer's rule on the ids of [`size_tokens`]: markers,
-    /// `image`, a space, `x`, and digit runs in groups of 3, from the left
-    /// or, when `right` is set, from the right.
-    fn kimi(mut text: &str, right: bool) -> Result<Vec<i32>> {
-        let words = [
-            "<|media_begin|>",
-            "<|media_content|>",
-            "<|media_end|>",
-            "image",
-            " ",
-        ];
-        let mut ids = Vec::new();
-        while !text.is_empty() {
-            if let Some(id) = words.iter().position(|word| text.starts_with(word)) {
-                ids.push(id as i32);
-                text = &text[words[id].len()..];
-                continue;
-            }
-            if let Some(rest) = text.strip_prefix('x') {
-                ids.push(5);
-                text = rest;
-                continue;
-            }
-            let run = text.len() - text.trim_start_matches(|c: char| c.is_ascii_digit()).len();
-            if run == 0 {
-                return Err(MmError::invalid_input(format!("no ids for {text:?}")));
-            }
-            let mut start = 0;
-            let mut end = if right && !run.is_multiple_of(3) {
-                run % 3
-            } else {
-                run.min(3)
-            };
-            while start < run {
-                let group = &text[start..end];
-                ids.push(100 + [0, 10, 110][group.len() - 1] + group.parse::<i32>().unwrap());
-                (start, end) = (end, (end + 3).min(run));
-            }
-            text = &text[run..];
-        }
-        Ok(ids)
-    }
-
-    struct Text<F>(F);
-
-    impl<F: Fn(&str) -> Result<Vec<i32>>> TextEncoder for Text<F> {
-        fn encode(&self, text: &str) -> Result<Vec<i32>> {
-            (self.0)(text)
-        }
-    }
-
-    #[test]
-    fn with_text_builds_the_table_and_refuses_a_tokenizer_without_its_rule() {
-        let with = |text: &dyn TextEncoder| {
-            crate::registry::ProcessorSpec::KimiK3(spec(512)).with_text(text)
-        };
-        let Ok(crate::registry::ProcessorSpec::KimiK3(built)) =
-            with(&Text(|text: &str| kimi(text, false)))
-        else {
-            panic!("the Kimi rule builds a table");
-        };
-        assert_eq!(built.size_tokens, Some(size_tokens()));
-
-        // Groups from the right, a marker of 2 ids, one id per digit, a space
-        // before `<|media_content|>`, one id for 5 digits.
-        let refused: [&dyn TextEncoder; 5] = [
-            &Text(|text: &str| kimi(text, true)),
-            &Text(|text: &str| match text {
-                "<|media_end|>" => Ok(vec![2, 2]),
-                _ => kimi(text, false),
-            }),
-            &Text(|text: &str| match text.parse::<u32>() {
-                Ok(_) => Ok(text
-                    .bytes()
-                    .map(|digit| 100 + i32::from(digit - b'0'))
-                    .collect()),
-                Err(_) => kimi(text, false),
-            }),
-            &Text(|text: &str| match text.strip_suffix("<|media_content|>") {
-                Some(head) if !head.is_empty() => Ok([kimi(head, false)?, vec![4, 1]].concat()),
-                _ => kimi(text, false),
-            }),
-            &Text(|text: &str| match text.find("12345<") {
-                Some(at) => Ok([kimi(&text[..at], false)?, vec![99, 1]].concat()),
-                None => kimi(text, false),
-            }),
-        ];
-        for text in refused {
-            assert!(matches!(with(text), Err(MmError::InvalidInput { .. })));
-        }
     }
 
     #[test]
@@ -755,13 +580,7 @@ mod tests {
         white["transparent_bg_config"]["pattern"] = "white".into();
         let mut unknown = shipped.clone();
         unknown["resample"] = "nearest".into();
-        let tokens = size_tokens();
-        let mut nested_unknown = shipped.clone();
-        nested_unknown["size_tokens"] = serde_json::json!({
-            "begin": tokens.begin, "by": tokens.by, "content": tokens.content,
-            "end": tokens.end, "digits": tokens.digits, "pad": [1]
-        });
-        for spec in [before_resize, no_stage, white, unknown, nested_unknown] {
+        for spec in [before_resize, no_stage, white, unknown] {
             assert!(matches!(build(spec), Err(MmError::InvalidInput { .. })));
         }
         let mut fixed = shipped;

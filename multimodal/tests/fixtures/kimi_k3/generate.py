@@ -240,8 +240,8 @@ def sweep_sizes():
 
 
 def references(table):
-    """A table's `spec_shared` and cases with the two references' values only."""
-    return table["spec_shared"], [
+    """A table's `text_table` and cases with the two references' values only."""
+    return table["text_table"], [
         {**case, "frameworks": {"sglang": case["frameworks"]["sglang"]}} for case in table["cases"]
     ]
 
