@@ -308,7 +308,7 @@ baseline's result the same, so after such a change run every column again.
 
 ## Add an image preprocessor
 
-Follow `.agents/skills/mm-preprocessor-generator/SKILL.md`.
+Follow the `Multimodal` section of the root `AGENTS.md`.
 
 ## Credit
 

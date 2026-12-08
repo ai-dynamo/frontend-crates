@@ -511,7 +511,7 @@ Three layers, all pinned to bitwise-equality:
    and the crate must equal the output of the column that the table's
    `target` key names. `tests/fixtures/mm_parity/PARITY.md` links one page per
    model, which explains each difference in one sentence. To
-   add a family, follow `.agents/skills/mm-preprocessor-generator/SKILL.md`.
+   add a family, follow the `Multimodal` section of the root `AGENTS.md`.
    The decode stage has its own table: `tests/fixtures/mm_parity/decode.json`
    gives Pillow's output for each image of the shared corpus
    (`tests/fixtures/mm_parity/images/`) through each decode entry point, and
