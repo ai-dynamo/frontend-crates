@@ -87,8 +87,12 @@ impl SglangQwenVideoPreprocess {
     }
 
     /// The frames that SGLang keeps from a clip of `total_frames` frames at
-    /// `source_fps` (torchcodec's frame count and `average_fps`): `smart_nframes`,
-    /// then `np.unique(np.linspace(0, total_frames - 1, n, dtype=np.int64))`.
+    /// `source_fps`, as the worker's decoder reports them: torchcodec's frame
+    /// count and `average_fps`, or decord's frame count and `get_avg_fps()`
+    /// when torchcodec fails to import. The two decoders can report a different
+    /// fps for one variable-rate clip.
+    /// SGLang runs `smart_nframes`, then
+    /// `np.unique(np.linspace(0, total_frames - 1, n, dtype=np.int64))`.
     ///
     /// HF keeps `int(total_frames / source_fps * self.fps)` frames instead, so
     /// the two can keep a different number of frames from the same clip. A clip
