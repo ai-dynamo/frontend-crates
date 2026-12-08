@@ -1178,13 +1178,22 @@ pub fn spec_from_model_dir(dir: &std::path::Path) -> Result<ProcessorSpec> {
             ];
             // Gemma4Processor takes its tokens from the tokenizer, not from config.json.
             let added = NemotronTokenizer::<serde::de::IgnoredAny>::parse(&tokenizer()?)?;
+            // A named extra_special_tokens entry replaces the top-level marker, and
+            // either may be an AddedToken.
+            fn marker(value: &Value) -> Option<&str> {
+                value.as_str().or_else(|| value["content"].as_str())
+            }
             let token = |key: &str| {
-                let content = (tokenizer_config
-                    .as_ref()
-                    .and_then(|document| document[key].as_str()))
-                .ok_or_else(|| {
-                    MmError::invalid_input(format!("gemma4: tokenizer_config.json has no {key}"))
-                })?;
+                let content = (tokenizer_config.as_ref())
+                    .and_then(|document| {
+                        marker(&document["extra_special_tokens"][key])
+                            .or_else(|| marker(&document[key]))
+                    })
+                    .ok_or_else(|| {
+                        MmError::invalid_input(format!(
+                            "gemma4: tokenizer_config.json has no {key}"
+                        ))
+                    })?;
                 added.token_id(content)
             };
             let mut config = config.clone();
@@ -2843,14 +2852,19 @@ fn resolve_gemma4(
     }
     let knobs = sources.image_knobs()?;
     // AutoImageProcessor reads config.json, through AutoConfig, only when the
-    // image settings name no image_processor_type.
+    // image settings name no image_processor_type. An AutoImageProcessor entry
+    // there replaces the one in the image settings, and a null entry clears it.
+    let mut remote_image = remote(knobs, "AutoImageProcessor");
     let fallback = config
         .as_object()
         .filter(|_| named(knobs.get("image_processor_type")).is_none());
     if let Some(document) = fallback {
-        if let Some(class) =
-            remote(document, "AutoImageProcessor").or_else(|| remote(document, "AutoConfig"))
+        if let Some(entry) =
+            (document.get("auto_map")).and_then(|auto_map| auto_map.get("AutoImageProcessor"))
         {
+            remote_image = named(Some(entry));
+        }
+        if let Some(class) = remote(document, "AutoConfig") {
             return Err(MmError::unsupported(format!(
                 "gemma4: auto_map class {class} cannot be honored"
             )));
@@ -2865,11 +2879,16 @@ fn resolve_gemma4(
             )));
         }
     }
-    // The loop above owns each AutoProcessor entry; another entry selects
-    // nothing only when it is null.
-    let inactive = |value: &Value| {
+    if let Some(class) = remote_image {
+        return Err(MmError::unsupported(format!(
+            "gemma4: auto_map class {class} cannot be honored"
+        )));
+    }
+    // The checks above own the `owned` entries; another entry selects nothing
+    // only when it is null.
+    let inactive = |value: &Value, owned: &[&str]| {
         (value.as_object()).map_or(value.is_null(), |entries| {
-            (entries.iter()).all(|(key, value)| key == "AutoProcessor" || value.is_null())
+            (entries.iter()).all(|(key, value)| owned.contains(&key.as_str()) || value.is_null())
         })
     };
     for (knob, value) in knobs {
@@ -2880,7 +2899,7 @@ fn resolve_gemma4(
                     value.is_null()
                         || (value.as_str()).is_some_and(|name| image_processors.contains(&name))
                 }
-                "auto_map" => inactive(value),
+                "auto_map" => inactive(value, &["AutoProcessor", "AutoImageProcessor"]),
                 "patch_size"
                 | "pooling_kernel_size"
                 | "max_soft_tokens"
@@ -2903,7 +2922,7 @@ fn resolve_gemma4(
         let honored = match key.as_str() {
             "processor_class" | "image_processor" | "video_processor" | "feature_extractor"
             | "image_seq_length" | "audio_seq_length" | "audio_ms_per_token" => true,
-            "auto_map" => inactive(value),
+            "auto_map" => inactive(value, &["AutoProcessor"]),
             _ => value.is_null(),
         };
         if !honored {
@@ -2931,6 +2950,32 @@ fn resolve_gemma4(
         )
     })?;
     spec.resample = default_resampler(knobs);
+    // The vision tower takes patches only at the geometry of config.json
+    // vision_config; gemma4_unified takes each merged window of patches.
+    let vision = |key: &str, default: u64| match &config["vision_config"][key] {
+        Value::Null => Ok(default),
+        value => value.as_u64().ok_or_else(|| {
+            MmError::invalid_input(format!(
+                "gemma4: config.json vision_config.{key} = {value} is not a size"
+            ))
+        }),
+    };
+    let (patch, kernel) = (vision("patch_size", 16)?, vision("pooling_kernel_size", 3)?);
+    let (spec_patch, spec_kernel) = (
+        u64::from(spec.patch_size),
+        u64::from(spec.pooling_kernel_size),
+    );
+    let fits = if unified {
+        spec_patch * spec_kernel == patch * kernel
+    } else {
+        (spec_patch, spec_kernel) == (patch, kernel)
+    };
+    if !fits {
+        return Err(MmError::invalid_input(format!(
+            "gemma4: image processor patch_size {spec_patch} and pooling_kernel_size \
+             {spec_kernel} do not fit config.json vision_config ({patch}, {kernel})"
+        )));
+    }
     Gemma4Processor::new(spec.clone())?;
     Ok(spec)
 }
@@ -4113,10 +4158,28 @@ mod tests {
         let null_budget =
             GEMMA4_PROCESSOR.replace(r#""max_soft_tokens": 280"#, r#""max_soft_tokens": null"#);
         let no_boi = GEMMA4_CONFIG.replace(r#""boi_token_id": 255999,"#, "");
+        // The model's vision tower takes only patches of its own vision_config geometry.
+        let kernel_2 = |processor: &str| {
+            processor.replace(r#""pooling_kernel_size": 3"#, r#""pooling_kernel_size": 2"#)
+        };
+        let patch_14 = GEMMA4_PROCESSOR.replace(r#""patch_size": 16"#, r#""patch_size": 14"#);
+        let vision_kernel_2 =
+            GEMMA4_CONFIG.replace('}', r#", "vision_config": {"pooling_kernel_size": 2}}"#);
+        assert_eq!(
+            resolved(&vision_kernel_2, &kernel_2(GEMMA4_PROCESSOR)).unwrap(),
+            Gemma4Spec {
+                pooling_kernel_size: 2,
+                ..spec.clone()
+            }
+        );
         for (config, processor) in [
             (GEMMA4_CONFIG, off_budget.as_str()),
             (GEMMA4_CONFIG, null_budget.as_str()),
             (&no_boi, GEMMA4_PROCESSOR),
+            (GEMMA4_CONFIG, &kernel_2(GEMMA4_PROCESSOR)),
+            (GEMMA4_CONFIG, &patch_14),
+            (&unified_config, &kernel_2(&unified)),
+            (&vision_kernel_2, GEMMA4_PROCESSOR),
         ] {
             assert!(matches!(
                 resolved(config, processor),
@@ -4149,6 +4212,13 @@ mod tests {
             typed("Gemma4ImageProcessorPilFast"),
         );
         let fast_config = with(r#""image_processor_type": "Gemma4ImageProcessorFast""#);
+        let null_image = with(r#""auto_map": {"AutoImageProcessor": null}"#);
+        let nested_remote = |processor: &str| {
+            processor.replace(
+                r#""image_processor": {"#,
+                r#""image_processor": {"auto_map": {"AutoImageProcessor": "x.XImageProcessor"}, "#,
+            )
+        };
         let clip = with(r#""image_processor_type": "CLIPImageProcessor""#);
         for (config, processor, honored) in [
             (GEMMA4_CONFIG.to_owned(), untyped.as_str(), true),
@@ -4171,11 +4241,11 @@ mod tests {
                 untyped.as_str(),
                 true,
             ),
-            (
-                with(r#""auto_map": {"AutoImageProcessor": null}"#),
-                untyped.as_str(),
-                true,
-            ),
+            (null_image.clone(), untyped.as_str(), true),
+            // Without an image type, the model config's entry replaces the nested one.
+            (null_image.clone(), &nested_remote(&untyped), true),
+            (GEMMA4_CONFIG.to_owned(), &nested_remote(&untyped), false),
+            (null_image, &nested_remote(GEMMA4_PROCESSOR), false),
         ] {
             let resolved = gemma4(spec_from_hf_configs(&config, processor));
             if honored {
@@ -4377,12 +4447,29 @@ mod tests {
                 "{config}"
             );
         }
-        let video_boi = in_dir(
-            GEMMA4_CONFIG,
-            GEMMA4_PROCESSOR,
-            &json!({"boi_token": "<|video|>"}),
-        );
-        assert_eq!(video_boi.unwrap().boi_token_id, 258884);
+        // A named extra_special_tokens entry replaces the top-level marker; either
+        // may be an AddedToken. The list form names no marker.
+        let added = json!({"__type": "AddedToken", "content": "<|video|>"});
+        for (tokenizer, boi) in [
+            (json!({"boi_token": "<|video|>"}), 258884),
+            (
+                json!({"extra_special_tokens": {"boi_token": "<|video|>"}}),
+                258884,
+            ),
+            (
+                json!({"extra_special_tokens": {"boi_token": added}}),
+                258884,
+            ),
+            (json!({"boi_token": added}), 258884),
+            (
+                json!({"boi_token": null, "extra_special_tokens": {"boi_token": "<|video|>"}}),
+                258884,
+            ),
+            (json!({"extra_special_tokens": ["<|video|>"]}), 255999),
+        ] {
+            let resolved = in_dir(GEMMA4_CONFIG, GEMMA4_PROCESSOR, &tokenizer);
+            assert_eq!(resolved.unwrap().boi_token_id, boi, "{tokenizer}");
+        }
         assert!(matches!(
             in_dir(GEMMA4_CONFIG, GEMMA4_PROCESSOR, &json!({"boi_token": null})),
             Err(MmError::InvalidInput { .. })

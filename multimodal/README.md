@@ -1445,10 +1445,12 @@ than CLIP.
 `Gemma4UnifiedImageProcessor`, which has only a torchvision backend.
 `spec_from_hf_configs` reads the image, start and end token ids from
 `config.json`. `spec_from_model_dir` reads them from the tokenizer, as
-`Gemma4Processor` does: the token strings from `tokenizer_config.json` and
-their ids from `tokenizer.json`. Both read the image processor from
-`processor_config.json`. The spec field `merge_patches` selects the
-unified layout.
+`Gemma4Processor` does: the token strings from `tokenizer_config.json`, where
+a named `extra_special_tokens` entry comes first, and their ids from
+`tokenizer.json`. Both read the image processor from `processor_config.json`.
+Both refuse a `patch_size` or `pooling_kernel_size` that does not fit the
+`vision_config` of `config.json`, because the model cannot take those
+patches. The spec field `merge_patches` selects the unified layout.
 
 - **Canvas.** `max_soft_tokens` (70, 140, 280, 560 or 1120; another value is
   `InvalidInput`, as in HF) sets the budget of `max_soft_tokens * 9`
