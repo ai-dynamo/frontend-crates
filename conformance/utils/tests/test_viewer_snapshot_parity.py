@@ -15,6 +15,7 @@ import capture_sources
 import unified_archives
 import unified_history
 import migrate_capture_sources
+import normalized_yaml
 import viewer_catalog
 from fixture_test_support import native_snapshots, proof_catalog, snapshot_bytes, retained_source_bytes
 from viewer_codec import decode_typed, typed_equal
@@ -243,6 +244,8 @@ def _assert_routed_history_parity(source, site, published):
                                              if row["kind"] == "resolved-capture"])
     selections = {}
     for row in resources:
+        if row["version"] == normalized_yaml.NATIVE_LATEST_LABEL:
+            continue
         for family in row.get("families", [row.get("family")]):
             selections.setdefault((family, row["implementation"]), set()).add(row["version"])
     owners = unified_history.original_stores(source, selections)
@@ -250,11 +253,23 @@ def _assert_routed_history_parity(source, site, published):
     for resource in resources:
         bundle = decode_typed(json.loads(snapshot_bytes(site, resource))["value"])
         for family in resource.get("families", [resource.get("family")]):
+            records = bundle[family] if "families" in resource else bundle
+            if resource["version"] == normalized_yaml.NATIVE_LATEST_LABEL:
+                member = capture_sources.latest_path("unified", family, resource["implementation"])
+                assert Path(member).name == normalized_yaml.NATIVE_LATEST
+                path = source / member
+                input_path = path.with_name("inputs_and_golden.yaml")
+                authored = unified_history._parse_yaml_raw(input_path, input_path.read_bytes())
+                raw = unified_history._parse_yaml_raw(path, path.read_bytes())
+                snapshot = normalized_yaml.expand_snapshot(raw, authored)
+                expected = {case: {**wrapped, "member": member} for case, wrapped in snapshot["records"].items()}
+                assert typed_equal(records, expected), (family, resource["version"])
+                checked += len(records)
+                continue
             prefix, store, history, selected = unified_history.original_capture(owners, family, resource["implementation"], resource["version"])
             requested = f"{resource['implementation']}-{resource['version']}"
             expected = history.resolve(selected, view_capture_id=requested)
             snapshot = history.complete_snapshot(selected)
-            records = bundle[family] if "families" in resource else bundle
             assert set(records) == set(expected), (family, resource["version"])
             members = {case: wrapped["member"] for case, wrapped in snapshot["records"].items()}
             for case, value in expected.items():
@@ -327,7 +342,10 @@ def test_startup_publication_is_content_addressed_and_default_scoped(published_v
         assert not (site / "conformance" / path).exists()
     reference = catalog["metadata"]["selection_policy"]["unified"]["reference"]
     candidates = [candidate for candidate in catalog["sources"]["candidates"] if candidate["implementation"] == reference]
-    selected = max(candidates, key=lambda candidate: capture_release_sort_key(candidate["version"]))
+    selected = next((candidate for candidate in candidates
+                     if candidate["version"] == normalized_yaml.NATIVE_LATEST_LABEL), None)
+    if selected is None:
+        selected = max(candidates, key=lambda candidate: capture_release_sort_key(candidate["version"]))
     families = selected["native_unified_families" if reference == "dynamo_v2" else "capture_families"]
     defaults = [resource for resource in catalog["sources"]["unified"] if (resource["kind"] == "inputs-and-golden" and resource["family"] in families) or (resource["implementation"] == reference and resource["version"] == selected["version"])]
     default_packs = {}

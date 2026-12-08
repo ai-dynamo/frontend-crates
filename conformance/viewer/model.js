@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 import { canonicalArguments, sameValue, isMapping, mappingEntries, getField, hasField, setField, deleteField, mergeMappings, compareText, parseJson } from './values.js';
 
+export const NATIVE_LATEST = 'main';
+
 export const captureStatusLabels = {pass: 'Matches GOLDEN', documented: 'Documented differences', diverge: 'Different than GOLDEN',
   error: 'Parser errors', leak: 'Markup leaks', missing: 'Missing captures', unsupported: 'Unsupported cases',
   blocked: 'Blocked sources', expected: 'Expected errors', uncompared: 'GOLDEN unavailable'};
@@ -283,7 +285,7 @@ export function tabCandidates(catalog, tab, { golden = false } = {}) {
   const raw = catalog.sources.candidates.filter((item) => item.mode === mode || (tab.id === 'tab-toolcalling-batch' && item.mode === 'batch-on-stream'));
   const unique = new Map();
   for (const source of raw) {
-    if (typeof source.version !== 'string' || !unifiedCaptureVersionPattern.test(source.version)) throw new Error(`invalid capture version: ${source.version}`);
+    if (!(source.implementation === 'dynamo_v2' && source.version === NATIVE_LATEST) && (typeof source.version !== 'string' || !unifiedCaptureVersionPattern.test(source.version))) throw new Error(`invalid capture version: ${source.version}`);
     const version = policy.fold_patch_suffix ? source.version.replace(/\.patch\d+$/, '') : source.version;
     const identity = `${source.implementation}@${source.mode}@${version}`;
     if (!unique.has(identity)) unique.set(identity, { ...source, id: identity, version });
@@ -300,9 +302,9 @@ export function tabCandidates(catalog, tab, { golden = false } = {}) {
     source,
     control: { key, implementation: source.implementation, impl: source.engine || metadata.unified_capture_policy?.[source.implementation]?.engine || metadata.implementations.find((item) => item.key === source.implementation)?.engine || source.implementation,
       label, label_html: mode === 'unified' ? label : candidateLabelHtml(label), default_bucket: bucket,
-      version: source.version, parse_mode: mode === 'unified' ? (source.capture_mode || metadata.unified_capture_policy?.[source.implementation]?.mode || 'stream') : /\([^)]*stream/.test(label) ? 'stream' : /\([^)]*batch/.test(label) ? 'batch' : null,
+      version: source.version === NATIVE_LATEST ? null : source.version, parse_mode: mode === 'unified' ? (source.capture_mode || metadata.unified_capture_policy?.[source.implementation]?.mode || 'stream') : /\([^)]*stream/.test(label) ? 'stream' : /\([^)]*batch/.test(label) ? 'batch' : null,
       language: source.language || metadata.unified_capture_policy?.[source.implementation]?.language || null,
-      release_choice: source.release_choice,
+      release_choice: source.version === NATIVE_LATEST ? 'Latest' : source.release_choice,
       identities: source.family_versions ? raw.filter(item => item.implementation === source.implementation
         && (source.release_choice === 'Latest' ? Object.values(source.family_versions).includes(item.version) : item.version.split('.')[0] === source.release_choice.split('.')[0]))
         .map(item => `${item.implementation}@${item.version}`) : [],
@@ -318,6 +320,7 @@ export function tabCandidates(catalog, tab, { golden = false } = {}) {
     if (!reference) throw new Error('Unified reference history missing');
     const implementationOrder = [...new Set([...policy.implementation_order, ...sources.map(item => item.implementation)])];
     const labelFor = source => {
+      if (source.version === NATIVE_LATEST) return `main (${metadata.dynamo_v2_producer.crate_version})`;
       const capture = metadata.unified_capture_policy?.[source.implementation] || {};
       const producer = metadata.implementations.find(item => item.key === capture.producer);
       const engine = capture.engine || source.engine;
@@ -485,6 +488,12 @@ export function provenanceReleaseVersion(version) {
 export function compareVersions(left, right) {
   for (const value of [left, right]) {
     if (String(value).includes('+')) throw new Error(`invalid capture version: ${value}`);
+  }
+  if (left === NATIVE_LATEST || right === NATIVE_LATEST) {
+    if (left === right) return 0;
+    const release = left === NATIVE_LATEST ? right : left;
+    compareVersions(release, release);
+    return left === NATIVE_LATEST ? 1 : -1;
   }
   if ([left, right].some((value) => !String(value).includes('-') && /\.patch\d+$/.test(value))) return compareLegacyVersions(left, right);
   const key = (value) => {

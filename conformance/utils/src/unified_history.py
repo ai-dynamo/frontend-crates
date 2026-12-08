@@ -527,6 +527,7 @@ class Store:
     families: dict[str, Family]
     histories: dict[tuple[str, str], History]
     resources: dict[str, dict] = field(default_factory=dict)
+    native_latest: dict[str, dict] = field(default_factory=dict)
 
     def history_for_capture(self, family_name: str, implementation: str) -> History:
         key = (family_name, implementation)
@@ -2440,6 +2441,8 @@ def source_identity(relative: str) -> dict:
     """Classify a logical source filename without decoding historical YAML."""
     path = Path(relative)
     parts = path.parts
+    if len(parts) == 3 and parts[0] == "families" and path.name == normalized_yaml.NATIVE_LATEST:
+        return {"family": parts[1], "implementation": "dynamo_v2", "version": normalized_yaml.NATIVE_LATEST_LABEL, "kind": "native-latest"}
     match = CAPTURE_DIRECTORY_RE.fullmatch(path.stem)
     return {
         "family": parts[1] if len(parts) >= 3 and parts[0] == "families" else None,
@@ -2465,7 +2468,8 @@ def selected_materialization_store(root: Path, captures: list[str]) -> tuple[Sto
             versions = [row["version"] for row in rows if row["implementation"] == implementation]
             if not versions:
                 raise ValueError(f"no captures for {implementation}")
-            targets[implementation] = max(versions, key=_capture_release_sort_key)
+            if normalized_yaml.NATIVE_LATEST_LABEL not in versions:
+                targets[implementation] = max(versions, key=_capture_release_sort_key)
         resources, source_data = [], {}
         for name, data in capture_sources.authored_sources(checkout):
             source_data[name.removeprefix(capture_sources.STORE + "/")] = data
@@ -2510,7 +2514,7 @@ def selected_materialization_store(root: Path, captures: list[str]) -> tuple[Sto
         implementation, version = identity["implementation"], identity["version"]
         if identity["kind"] == "inputs-and-golden" or name.startswith(("executions/", "receipts/")):
             retained[name] = data
-        elif implementation in requested:
+        elif identity["kind"] == "history" and implementation in requested:
             key = _capture_release_sort_key(version)
             if implementation not in latest or key > _capture_release_sort_key(latest[implementation]):
                 latest[implementation] = version
@@ -2552,11 +2556,11 @@ def selected_store(root: Path, resources: list[dict], targets: dict[str, str], *
         source_index.update({row["path"]: row for row in json.loads(lineage_path.read_bytes())})
     chosen = []
     if preselected:
-        chosen.extend(resource for resource in resources if resource["kind"] == "history")
+        chosen.extend(resource for resource in resources if resource["kind"] in {"history", "native-latest"})
     for implementation, version in (() if preselected else targets.items()):
         families = {}
         for resource in resources:
-            if resource.get("implementation") != implementation:
+            if resource["kind"] != "history" or resource.get("implementation") != implementation:
                 continue
             if _capture_release_sort_key(resource["version"]) > _capture_release_sort_key(version):
                 continue
@@ -2611,12 +2615,16 @@ def selected_store(root: Path, resources: list[dict], targets: dict[str, str], *
             raw = documents[resource["path"]]
             authored_sources[resource["family"]] = raw
             families[resource["family"]] = _validate_family(root / resource["path"], normalized_yaml.expand_family(raw))
-    histories = {}
+    histories, native_latest = {}, {}
     for resource in local:
-        if resource["kind"] != "history":
+        if resource["kind"] not in {"history", "native-latest"}:
             continue
         name, implementation, version = resource["family"], resource["implementation"], resource["version"]
         path = root / resource["path"]
+        if path.name == normalized_yaml.NATIVE_LATEST:
+            document = normalized_yaml.expand_snapshot(documents[resource["path"]], authored_sources[name])
+            native_latest[name] = {key: row["value"] for key, row in document["records"].items()}
+            continue
         document = normalized_yaml.expand_snapshot(documents[resource["path"]], authored_sources[name])
         _validate_complete_snapshot(path, document, families[name], implementation, version)
         for record in document["records"].values():
@@ -2631,7 +2639,7 @@ def selected_store(root: Path, resources: list[dict], targets: dict[str, str], *
         histories[name, implementation] = History(families[name], implementation, {capture_id: capture}, path.parent,
                                                   {capture_id: path}, {capture_id: records}, {capture_id: members},
                                                   {capture_id: {key for key, row in document["records"].items() if row.get("suppress_inherited_from")}})
-    return Store(root, families, histories)
+    return Store(root, families, histories, native_latest=native_latest)
 
 
 def materialize_store(
@@ -2712,13 +2720,13 @@ def materialize_store(
                 _case_document(golden_metadata, family_name, case_key, case["golden"]),
             )
 
-    def add_capture_state(directory: str, history: History, state: dict) -> None:
-        family_name = history.family.name
+    def add_capture_state(directory: str, family: Family, implementation: str, state: dict) -> None:
+        family_name = family.name
         for case_id, change in sorted(state.items()):
-            case = history.family.cases[case_id]
+            case = family.cases[case_id]
             if directory == current_capture_id and (
                 case["lifecycle"] != "active"
-                or history.implementation == "dynamo_v2" and case["scenario"] in capture_stimulus.V1_SPLIT_SCENARIOS
+                or implementation == "dynamo_v2" and case["scenario"] in capture_stimulus.V1_SPLIT_SCENARIOS
             ):
                 continue
             # Captures retain their original labels as evidence. Current views
@@ -2736,13 +2744,16 @@ def materialize_store(
             if relative not in written:
                 add_document(directory, family_name, case_key, document)
 
+    for family_name, records in sorted(store.native_latest.items()):
+        add_capture_state("dynamo_v2-current", store.families[family_name], "dynamo_v2", records)
+
     capture_ids_by_implementation: dict[str, set[str]] = {}
     for (family_name, _implementation), history in sorted(store.histories.items()):
         capture_ids_by_implementation.setdefault(history.implementation, set()).update(
             history.captures
         )
         for capture_id, state in history.iter_resolved_snapshots(selected_capture_ids):
-            add_capture_state(capture_id, history, state)
+            add_capture_state(capture_id, history.family, history.implementation, state)
 
     # The YAML store remains sparse: a release with no changed family output has
     # no checkpoint file. Consumers still need a complete directory for the
@@ -2798,7 +2809,7 @@ def materialize_store(
                 if target_id == current_capture_id:
                     state = {case_id: change for case_id, change in state.items()
                              if history.family.cases[case_id]["lifecycle"] == "active"}
-                add_capture_state(target_id, history, state)
+                add_capture_state(target_id, history.family, history.implementation, state)
 
     _write_materialized_documents(documents)
 

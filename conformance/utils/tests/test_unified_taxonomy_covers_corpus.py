@@ -1421,11 +1421,8 @@ def test_latest_unified_captures_cover_the_current_corpus(authored_unified_store
     captured = set()
     root = UTILS.parent / "fixtures-unified-v2"
     latest, _ = unified_history.selected_materialization_store(root, ["latest:dynamo_v2"])
-    for (family, implementation), history in latest.histories.items():
-        if implementation != "dynamo_v2":
-            continue
-        selected = history.ordered_capture_ids()[-1]
-        for case_id in history.resolve(selected):
+    for family, records in latest.native_latest.items():
+        for case_id in records:
             case = store.families[family].cases[case_id]
             case_key = case["display_id"] or case["historical_ids"][0]
             captured.add((family, historical_unified_case_key(family, case_key)))
