@@ -19,7 +19,7 @@ use crate::{MmError, Result, execution};
 /// A bound on the resized image, which is far larger than the file for a thin
 /// image (1x3080 resizes to 336x1,034,880). It equals the largest image that
 /// Pillow decodes (`2 * Image.MAX_IMAGE_PIXELS`).
-const MAX_RESIZED_PIXELS: usize = 178_956_970;
+pub(crate) const MAX_RESIZED_PIXELS: usize = 178_956_970;
 
 pub struct ClipPipeline {
     shortest_edge: usize,
@@ -100,6 +100,24 @@ impl ClipPipeline {
     /// Normalized planar `[3, crop_height, crop_width]` pixel values of an HWC
     /// RGB image.
     pub fn pixel_values(&self, rgb: &[u8], height: usize, width: usize) -> Result<Vec<f32>> {
+        let [crop_h, crop_w] = self.crop_size;
+        let mut pixel_values = Vec::new();
+        pixel_values
+            .try_reserve_exact(3 * crop_h * crop_w)
+            .map_err(|_| MmError::limit_exceeded("clip: feature allocation failed"))?;
+        pixel_values.resize(3 * crop_h * crop_w, 0.0f32);
+        self.pixel_values_into(rgb, height, width, &mut pixel_values)?;
+        Ok(pixel_values)
+    }
+
+    /// [`Self::pixel_values`], written into `out` of `3 * crop_height * crop_width` values.
+    pub(crate) fn pixel_values_into(
+        &self,
+        rgb: &[u8],
+        height: usize,
+        width: usize,
+        out: &mut [f32],
+    ) -> Result<()> {
         if height.checked_mul(width).and_then(|n| n.checked_mul(3)) != Some(rgb.len()) {
             return Err(MmError::invalid_input(
                 "clip: rgb length does not match height * width * 3",
@@ -115,12 +133,7 @@ impl ClipPipeline {
         let (src_y, dst_y, rows) = crop_axis(h, crop_h, self.resample);
         let (src_x, dst_x, cols) = crop_axis(w, crop_w, self.resample);
         let plane = crop_h * crop_w;
-        let mut pixel_values = Vec::new();
-        pixel_values
-            .try_reserve_exact(3 * plane)
-            .map_err(|_| MmError::limit_exceeded("clip: feature allocation failed"))?;
-        pixel_values.resize(3 * plane, 0.0f32);
-        execution::for_chunks_mut(&mut pixel_values, plane, |c, channel| {
+        execution::for_chunks_mut(out, plane, |c, channel| {
             channel.fill(self.lut[c][0]);
             for y in 0..rows {
                 let src = ((src_y + y) * w + src_x) * 3 + c;
@@ -130,7 +143,7 @@ impl ClipPipeline {
                 }
             }
         });
-        Ok(pixel_values)
+        Ok(())
     }
 }
 

@@ -144,6 +144,7 @@ impl ProcessorSpec {
             ProcessorSpec::Inkling(spec) => (Rope1D, Family, ids(spec.image_token_id)),
             ProcessorSpec::Llava(spec) => (Rope1D, ImageProcessor, ids(spec.image_token_id)),
             ProcessorSpec::Phi3V(spec) => (Rope1D, Family, ids(spec.image_token_id)),
+            ProcessorSpec::LlavaNext(spec) => (Rope1D, ImageProcessor, ids(spec.image_token_id)),
             ProcessorSpec::Llama4(spec) => (
                 Rope1D,
                 Family,
@@ -183,6 +184,7 @@ fn resampler(spec: &mut ProcessorSpec) -> Option<&mut Resampler> {
         ProcessorSpec::Glm5NextImage(spec) => Some(&mut spec.resample),
         ProcessorSpec::Pixtral(spec) => Some(&mut spec.resample),
         ProcessorSpec::Llava(spec) => Some(&mut spec.resample),
+        ProcessorSpec::LlavaNext(spec) => Some(&mut spec.resample),
         ProcessorSpec::Glm5Next(_)
         | ProcessorSpec::KimiK3(_)
         | ProcessorSpec::KimiK25(_)
