@@ -627,6 +627,64 @@ impl<'a> SchemaFacts<'a> {
         })
     }
 
+    // The item schemas every element of an array must satisfy, when the array
+    // schemas only intersect them through `items`, `allOf` and `$ref`. None when
+    // an alternative, a negation, a condition, a tuple, or an array-wide
+    // constraint such as `uniqueItems` ties items to each other or to the
+    // whole array, so one item cannot be typed on its own.
+    pub(crate) fn intersected_item_schemas(
+        &mut self,
+        array_schemas: &[&'a Value],
+    ) -> Option<Vec<&'a Value>> {
+        const LINKED: [&str; 15] = [
+            "anyOf",
+            "oneOf",
+            "not",
+            "if",
+            "then",
+            "else",
+            "const",
+            "enum",
+            "uniqueItems",
+            "contains",
+            "prefixItems",
+            "additionalItems",
+            "unevaluatedItems",
+            "$dynamicRef",
+            "$recursiveRef",
+        ];
+        let mut items = Vec::new();
+        let mut pending: Vec<&'a Value> = array_schemas.to_vec();
+        while let Some(schema) = pending.pop() {
+            // The work budget also ends `$ref` cycles.
+            if self.remaining_work == 0 {
+                self.exhausted = true;
+                return None;
+            }
+            self.remaining_work -= 1;
+            let node = match schema {
+                Value::Bool(true) => continue,
+                Value::Object(node) => node,
+                _ => return None,
+            };
+            if LINKED.iter().any(|keyword| node.contains_key(*keyword)) {
+                return None;
+            }
+            match node.get("items") {
+                Some(Value::Array(_)) => return None,
+                Some(item) => items.push(item),
+                None => {}
+            }
+            if let Some(reference) = node.get("$ref") {
+                pending.push(self.scope.resolve(schema, reference.as_str()?)?);
+            }
+            if let Some(branches) = node.get("allOf") {
+                pending.extend(branches.as_array()?);
+            }
+        }
+        Some(items)
+    }
+
     // Array item unions are alternatives. Callers use this query when converting
     // a scalar item so one incompatible branch cannot veto a compatible branch.
     pub(crate) fn has_array_item_type(&mut self, schemas: &[&'a Value], expected: &str) -> bool {

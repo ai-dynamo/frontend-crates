@@ -199,6 +199,75 @@ fn intersected_item_schemas_keep_text_the_scalar_policy_keeps() {
     );
 }
 
+// Array `oneOf` branches keep their own `items`: the integer item would match
+// both branches, so only the text fits exactly one, as for the scalar.
+#[test]
+fn array_one_of_branches_keep_their_own_items() {
+    let schema = json!({
+        "type": "object",
+        "properties": {
+            "value": {"oneOf": [{"type": ["string", "integer"]}, {"type": "integer"}]},
+            "list": {"oneOf": [
+                {"type": "array", "items": {"type": ["string", "integer"]}},
+                {"type": "array", "items": {"type": "integer"}}
+            ]},
+            "either": {"anyOf": [
+                {"type": "array", "items": {"type": "integer"}},
+                {"type": "array", "items": {"type": "string"}}
+            ]}
+        }
+    });
+    // An item may not pick a different branch from its neighbours: `42` stays
+    // text because the string branch admits it, so the array fits that branch.
+    assert_eq!(
+        minimax_m3(
+            schema,
+            "<value>42</value><list><item>42</item></list><either><item>42</item><item>hello</item></either>"
+        ),
+        json!({"value": "42", "list": ["42"], "either": ["42", "hello"]})
+    );
+}
+
+// `uniqueItems` ties items to each other, so they keep their text rather than
+// becoming equal numbers; a plain item array types an object item like a
+// scalar.
+#[test]
+fn linked_items_keep_text_and_plain_items_take_objects() {
+    let schema = json!({
+        "type": "object",
+        "properties": {
+            "unique": {"type": "array", "uniqueItems": true, "items": {"type": ["string", "integer"]}},
+            "objects": {"type": "array", "items": {"type": ["string", "object"]}}
+        }
+    });
+    assert_eq!(
+        minimax_m3(
+            schema,
+            r#"<unique><item>42</item><item> 42 </item></unique><objects><item>{"x":1}</item></objects>"#
+        ),
+        json!({"unique": ["42", " 42 "], "objects": [{"x": 1}]})
+    );
+}
+
+// Without a declared item type, an item keeps its text, as an untyped scalar does.
+#[test]
+fn untyped_array_items_keep_text() {
+    let schema = json!({
+        "type": "object",
+        "properties": {
+            "bare": {"type": "array"},
+            "open": {"type": "array", "items": {}}
+        }
+    });
+    assert_eq!(
+        minimax_m3(
+            schema,
+            "<bare><item>42</item></bare><open><item>42</item></open>"
+        ),
+        json!({"bare": ["42"], "open": ["42"]})
+    );
+}
+
 // A float whose digits exceed its f64 is not equal to the rounded constant,
 // so the text the schema admits stays a string.
 #[test]

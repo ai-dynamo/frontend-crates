@@ -880,20 +880,25 @@ fn convert_array_item_scalar<'a>(
         };
     }
 
-    // An item converts like a scalar parameter with the intersection of its item
-    // schemas, so `<item>42</item>` and a bare `42` agree: a JSON reading under
-    // `["string", "integer"]`, and the text when only a string fits.
-    let decision = match item_schemas {
-        [] => None,
-        [schema] => facts.native_text_type(schema, raw),
-        _ => facts.native_text_type(&scope.compose("allOf", item_schemas), raw),
-    };
-    match decision {
-        Some(NativeText::Json(_)) => {
-            return convert_scalar_value_with_schemas(raw, item_schemas, scope);
+    // When every item must satisfy the same item schemas, an item converts like
+    // a scalar parameter with their intersection, so `<item>42</item>` and a
+    // bare `42` agree: a JSON reading under `["string", "integer"]`, and the
+    // text when only a string fits. Array alternatives and array-wide
+    // constraints tie items to each other, so those items keep the
+    // conversions below.
+    if let Some(items) = facts.intersected_item_schemas(array_schemas) {
+        let decision = match items.as_slice() {
+            [] => None,
+            [schema] => facts.native_text_type(schema, raw),
+            _ => facts.native_text_type(&scope.compose("allOf", &items), raw),
+        };
+        match decision {
+            Some(NativeText::Json(_)) => {
+                return convert_scalar_value_with_schemas(raw, &items, scope);
+            }
+            Some(NativeText::String) => return ParsedValue::from(Value::String(value)),
+            None => {}
         }
-        Some(NativeText::String) => return ParsedValue::from(Value::String(value)),
-        None => {}
     }
 
     // An array's anyOf/oneOf item schemas are alternatives, unlike the
