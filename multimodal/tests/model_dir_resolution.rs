@@ -8,6 +8,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use dynamo_multimodal::MmError;
+use dynamo_multimodal::models::nemotron_shortcut::NemotronShortcutSpec;
 use dynamo_multimodal::models::qwen_vl::Resampler;
 use dynamo_multimodal::models::step3_vl::Step3VlSizing;
 use dynamo_multimodal::processor::{DecodedMedia, MediaMetadata, PositionOutput};
@@ -288,6 +289,17 @@ fn pixtral() -> Checkpoint {
             .map(|name| (name, checkpoint[name].clone()))
             .into(),
         facts: (Rope1D, ImageProcessor, true, (10, None, None, Some(13))),
+    }
+}
+
+fn nemotron_shortcut() -> Checkpoint {
+    let checkpoint = &fixture("nemotron_shortcut/checkpoint.json")["checkpoint"];
+    Checkpoint {
+        name: "nemotron4",
+        files: ["config.json", "processor_config.json", "tokenizer.json"]
+            .map(|name| (name, checkpoint[name].clone()))
+            .into(),
+        facts: (Rope1D, Family, true, (18, None, None, Some(19))),
     }
 }
 
@@ -767,7 +779,7 @@ fn step3_checkpoints() -> [Checkpoint; 4] {
     ]
 }
 
-fn checkpoints() -> [Checkpoint; 19] {
+fn checkpoints() -> [Checkpoint; 20] {
     [
         qwen25_vl(),
         qwen3_vl(),
@@ -779,6 +791,7 @@ fn checkpoints() -> [Checkpoint; 19] {
         kimi_k25(),
         nemotron_vl(),
         pixtral(),
+        nemotron_shortcut(),
         muse_spark(),
         inkling(),
         inkling2(),
@@ -1149,4 +1162,43 @@ fn step3_vl_sizing_follows_the_checkpoint_processor() {
     let off = json!({"model_type": "step5_vl", "image_token_id": 128001, "vision_config": {"enable_patch": false}});
     let step5 = step3("step5_vl", STEP3_IDS, vec![("config.json", off)]);
     assert_eq!(sizing(&step5), (Step3VlSizing::Vllm, false));
+}
+
+#[test]
+fn nemotron_shortcut_resolves_its_tokenizer_ids_and_refuses_unhonored_knobs() {
+    let resolve = |edit: fn(&mut Checkpoint)| {
+        let mut checkpoint = nemotron_shortcut();
+        edit(&mut checkpoint);
+        spec_from_model_dir(&checkpoint.dir().0)
+    };
+    let spec = |result: dynamo_multimodal::Result<ProcessorSpec>| match result.unwrap() {
+        ProcessorSpec::NemotronShortcut(spec) => spec,
+        _ => panic!("expected a nemotron_shortcut spec"),
+    };
+    let expected: NemotronShortcutSpec = serde_json::from_value(json!({
+        "image_token_id": 18, "image_break_token_id": 20, "image_end_token_id": 19,
+        "patch_size": 14, "spatial_merge_size": 2, "longest_edge": 2048,
+        "image_mean": [0.48145466, 0.4578275, 0.40821073],
+        "image_std": [0.26862954, 0.26130258, 0.27577711]
+    }))
+    .unwrap();
+    assert_eq!(spec(resolve(|_| {})), expected);
+    // The processor passes its own patch size and the resize ignores `resample`.
+    let overridden = resolve(|c| {
+        c.files[1].1["image_processor"]["patch_size"] = json!(16);
+        c.files[1].1["image_processor"]["resample"] = json!(3);
+    });
+    assert_eq!(spec(overridden), expected);
+    let refused: [fn(&mut Checkpoint); 7] = [
+        |c| c.files[0].1["image_token_id"] = json!(17),
+        |c| c.files[0].1["spatial_merge_size"] = json!(1),
+        |c| c.files[1].1["processor_class"] = json!("PixtralProcessor"),
+        |c| c.files[1].1["image_token"] = json!("<missing>"),
+        |c| c.files[1].1["image_processor"]["do_normalize"] = json!(false),
+        |c| c.files[1].1["image_processor"]["rescale_factor"] = json!(0.5),
+        |c| c.files[1].1["image_processor"]["size"]["height"] = json!(224),
+    ];
+    for edit in refused {
+        assert!(resolve(edit).is_err());
+    }
 }

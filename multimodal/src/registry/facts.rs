@@ -122,6 +122,15 @@ impl ProcessorSpec {
                     ..ids(spec.image_token_id)
                 },
             ),
+            // Both backends resize with cv2 INTER_AREA, whatever class loads.
+            ProcessorSpec::NemotronShortcut(spec) => (
+                Rope1D,
+                Family,
+                MediaTokenIds {
+                    image_end: Some(spec.image_end_token_id),
+                    ..ids(spec.image_token_id)
+                },
+            ),
             ProcessorSpec::DeepseekV41(spec) => (Rope1D, Family, ids(spec.image_token_id)),
             ProcessorSpec::MuseSpark(spec) => (
                 Rope1D,
@@ -228,6 +237,7 @@ impl ProcessorSpec {
             ProcessorSpec::KimiK3(_)
             | ProcessorSpec::KimiK25(_)
             | ProcessorSpec::Pixtral(_)
+            | ProcessorSpec::NemotronShortcut(_)
             | ProcessorSpec::DeepseekV41(_)
             | ProcessorSpec::MuseSpark(_)
             | ProcessorSpec::Inkling(_)
@@ -270,6 +280,7 @@ fn resampler(spec: &mut ProcessorSpec) -> Option<&mut Resampler> {
         | ProcessorSpec::KimiK25(_)
         | ProcessorSpec::Llama4(_)
         | ProcessorSpec::NemotronVl(_)
+        | ProcessorSpec::NemotronShortcut(_)
         | ProcessorSpec::DeepseekV41(_)
         | ProcessorSpec::MuseSpark(_)
         | ProcessorSpec::MuseSparkOmni(_)
