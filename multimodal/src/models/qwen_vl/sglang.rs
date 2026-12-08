@@ -47,26 +47,42 @@ pub struct SglangQwenVideoPreprocess {
 const EXACT_F64: u64 = 1 << 53;
 
 impl SglangQwenVideoPreprocess {
-    /// Refuses a zero factor or bound, bounds out of order, an `fps` that is
-    /// not positive and finite, and pixel bounds above 2^53, where `f64` math
-    /// can differ from SGLang's integer math.
+    /// Refuses a zero factor, `min_frames` or `min_pixels`, bounds out of
+    /// order, an `fps` that is not positive and finite, and pixel bounds above
+    /// 2^53, where `f64` math can differ from SGLang's integer math.
+    /// `frame_indices` checks only the frame values, and `resize` only the
+    /// pixel values and `frame_factor`.
     pub fn validate(&self) -> Result<()> {
+        self.check_frames()?;
+        self.check_pixels()
+    }
+
+    fn check_frames(&self) -> Result<()> {
+        if self.frame_factor == 0
+            || self.min_frames == 0
+            || self.max_frames < self.min_frames
+            || !(self.fps.is_finite() && self.fps > 0.0)
+        {
+            return Err(self.invalid());
+        }
+        Ok(())
+    }
+
+    fn check_pixels(&self) -> Result<()> {
         let exact = |pixels: usize| pixels as u64 <= EXACT_F64;
         if self.image_factor == 0
             || self.frame_factor == 0
-            || self.min_frames == 0
-            || self.max_frames < self.min_frames
             || self.min_pixels == 0
             || self.max_pixels < self.min_pixels
-            || self.total_pixels == 0
             || !(exact(self.max_pixels) && exact(self.total_pixels))
-            || !(self.fps.is_finite() && self.fps > 0.0)
         {
-            return Err(MmError::invalid_input(format!(
-                "qwen_vl: invalid SGLang video values {self:?}"
-            )));
+            return Err(self.invalid());
         }
         Ok(())
+    }
+
+    fn invalid(&self) -> MmError {
+        MmError::invalid_input(format!("qwen_vl: invalid SGLang video values {self:?}"))
     }
 
     /// The frames that SGLang keeps from a clip of `total_frames` frames at
@@ -78,7 +94,7 @@ impl SglangQwenVideoPreprocess {
     /// with fewer than `frame_factor` frames is an error, as in SGLang, and so
     /// is a clip of more than 2^53 frames.
     pub fn frame_indices(&self, total_frames: u64, source_fps: f64) -> Result<Vec<u64>> {
-        self.validate()?;
+        self.check_frames()?;
         if !(source_fps.is_finite() && source_fps > 0.0) {
             return Err(MmError::invalid_input(format!(
                 "qwen_vl: SGLang video fps must be positive and finite, got {source_fps}"
@@ -101,7 +117,16 @@ impl SglangQwenVideoPreprocess {
                 "qwen_vl: SGLang keeps no frames from a video of {total_frames} frames"
             )));
         }
-        let mut indices = linspace(0, total_frames - 1, n);
+        let mut indices = Vec::new();
+        usize::try_from(n)
+            .ok()
+            .and_then(|len| indices.try_reserve_exact(len).ok())
+            .ok_or_else(|| {
+                MmError::limit_exceeded(format!(
+                    "qwen_vl: cannot allocate {n} SGLang frame indices"
+                ))
+            })?;
+        indices.extend(linspace(0, total_frames - 1, n));
         indices.dedup();
         Ok(indices)
     }
@@ -115,7 +140,7 @@ impl SglangQwenVideoPreprocess {
     /// here, and torchvision refuses it in SGLang. A frame of more than 2^53
     /// pixels is an error too.
     pub fn resize(&self, num_frames: usize, height: usize, width: usize) -> Result<(usize, usize)> {
-        self.validate()?;
+        self.check_pixels()?;
         if num_frames == 0 {
             return Err(MmError::invalid_input(
                 "qwen_vl: SGLang video has no frames to resize",
@@ -184,42 +209,66 @@ mod tests {
     };
 
     #[test]
-    fn rejects_invalid_values_and_frames() {
-        for bad in [
-            SglangQwenVideoPreprocess {
-                frame_factor: 0,
-                ..SGLANG
-            },
-            SglangQwenVideoPreprocess {
-                image_factor: 0,
-                ..SGLANG
-            },
+    fn frame_and_pixel_values_fail_their_own_step() {
+        let no_factor = SglangQwenVideoPreprocess {
+            frame_factor: 0,
+            ..SGLANG
+        };
+        assert!(no_factor.frame_indices(60, 30.0).is_err());
+        assert!(no_factor.resize(4, 240, 320).is_err());
+        let frames_only = [
             SglangQwenVideoPreprocess {
                 max_frames: 3,
-                ..SGLANG
-            },
-            SglangQwenVideoPreprocess {
-                max_pixels: 1,
-                ..SGLANG
-            },
-            SglangQwenVideoPreprocess {
-                total_pixels: 0,
-                ..SGLANG
-            },
-            SglangQwenVideoPreprocess {
-                total_pixels: EXACT_F64 as usize + 1,
                 ..SGLANG
             },
             SglangQwenVideoPreprocess {
                 fps: f64::NAN,
                 ..SGLANG
             },
-        ] {
+        ];
+        for bad in frames_only {
             assert!(bad.frame_indices(60, 30.0).is_err(), "{bad:?}");
+            assert_eq!(bad.resize(4, 240, 320).unwrap(), (280, 392), "{bad:?}");
+        }
+        let mut pixels_only = vec![
+            SglangQwenVideoPreprocess {
+                image_factor: 0,
+                ..SGLANG
+            },
+            SglangQwenVideoPreprocess {
+                max_pixels: 1,
+                ..SGLANG
+            },
+        ];
+        if let Ok(total_pixels) = usize::try_from(EXACT_F64 + 1) {
+            pixels_only.push(SglangQwenVideoPreprocess {
+                total_pixels,
+                ..SGLANG
+            });
+        }
+        for bad in pixels_only {
             assert!(bad.resize(4, 240, 320).is_err(), "{bad:?}");
+            assert_eq!(
+                bad.frame_indices(60, 30.0).unwrap(),
+                [0, 19, 39, 59],
+                "{bad:?}"
+            );
         }
         assert!(SGLANG.frame_indices(60, 0.0).is_err());
         assert!(SGLANG.frame_indices(EXACT_F64 + 1, 30.0).is_err());
         assert!(SGLANG.resize(0, 240, 320).is_err());
+    }
+
+    #[test]
+    fn frame_indices_that_cannot_be_allocated_exceed_the_limit() {
+        let sglang = SglangQwenVideoPreprocess {
+            max_frames: EXACT_F64,
+            ..SGLANG
+        };
+        let picked = sglang.frame_indices(EXACT_F64, 1.0);
+        assert!(
+            matches!(picked, Err(MmError::LimitExceeded { .. })),
+            "{picked:?}"
+        );
     }
 }

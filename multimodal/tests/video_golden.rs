@@ -124,5 +124,5 @@ fn sglang_qwen_video_matches_sglang() {
         };
         assert_eq!(got, want, "{line}");
     }
-    assert_eq!(table.lines().count(), 447);
+    assert_eq!(table.lines().count(), 554);
 }

@@ -189,7 +189,7 @@ def write_sglang_qwen_video(text: str) -> None:
     sized += [(4, 5, 1001), (4, 0, 320)]
 
     lines = []
-    for video_max_pixels, cases in [(None, picks + sized), (4_000_000, sized)]:
+    for video_max_pixels, cases in [(None, picks + sized), (4_000_000, sized), (0, sized)]:
         ns = load_sglang_qwen_video(text, video_max_pixels)
         values = [ns[k] for k in ("FPS", "FPS_MIN_FRAMES", "FPS_MAX_FRAMES", "FRAME_FACTOR",
                                   "IMAGE_FACTOR", "VIDEO_MIN_PIXELS", "VIDEO_MAX_PIXELS",
