@@ -75,4 +75,4 @@ CI also runs the pure-Rust crates through Bazel in the `bazel-rust` job. Bazel k
 bazelisk test //... --disk_cache=$HOME/.cache/frontend-crates-bazel/actions
 ```
 
-New `tests/*.rs` and `src/bin/*.rs` files are picked up without BUILD edits. After changing `Cargo.toml` or `Cargo.lock`, run `bazelisk build //... --lockfile_mode=update` and commit the updated `MODULE.bazel.lock`.
+New `tests/*.rs` and `src/bin/*.rs` files are picked up without BUILD edits. After changing `Cargo.toml` or `Cargo.lock`, run `bazelisk mod deps --lockfile_mode=update` and commit the updated `MODULE.bazel.lock`.

@@ -458,7 +458,7 @@ def test_workflow_publishes_before_qualification_and_requires_every_lane():
     for name in skipped_for_multimodal:
         assert jobs[name]["if"] == "${{ needs.prepare.outputs.conformance != 'false' }}", name
     for name, job in jobs.items():
-        if name not in {"conformance-table", "deploy-pages", "finalize-publication", "pages-build", "conformance-fixtures", "rust"}:
+        if name not in {"conformance-table", "deploy-pages", "finalize-publication", "pages-build", "conformance-fixtures", "rust", "structural-tag-compat"}:
             assert "if" not in job, name
     assert workflow["env"] == {"CONFORMANCE_INCLUDE_HISTORY": "true", "CONFORMANCE_COVERAGE": "exhaustive"}
     assert jobs["conformance-fixtures"]["needs"] == "prepare"
@@ -496,6 +496,7 @@ def test_workflow_publishes_before_qualification_and_requires_every_lane():
     (["multimodal/src/lib.rs"], "pull-request/123", "false"),
     (["multimodal/src/lib.rs", "protocols/src/lib.rs"], "pull-request/123", "true"),
     (["multimodal/src/lib.rs"], "main", "true"),
+    (["multimodal/Cargo.toml"], "pull-request/123", "true"),
 ])
 def test_bazel_scope_preserves_multimodal_pruning_and_outputs_rust(tmp_path, paths, ref_name, conformance):
     root = Path(__file__).resolve().parents[3]
@@ -517,12 +518,20 @@ def test_bazel_scope_preserves_multimodal_pruning_and_outputs_rust(tmp_path, pat
         target.write_text("changed again\n")
     subprocess.run(["git", "add", "."], cwd=repo, check=True)
     subprocess.run(["git", "commit", "-m", "change"], cwd=repo, check=True, capture_output=True)
+    (repo / "ci/bazel").mkdir(parents=True)
+    (repo / "ci/bazel/ci.sh").write_bytes((root / "ci/bazel/ci.sh").read_bytes())
+    scope = repo / "ci/scope.sh"
+    scope.write_bytes((root / "ci/scope.sh").read_bytes())
+    scope.chmod(0o755)
+    (repo / "Cargo.lock").write_text('name = "dynamo-multimodal"\n')
     output = tmp_path / "github-output"
-    result = subprocess.run(["bash", str(root / "ci/bazel/ci.sh"), "scope"], cwd=repo,
-                            env={**os.environ, "GITHUB_REF_NAME": ref_name, "GITHUB_OUTPUT": str(output)},
+    result = subprocess.run(["bash", "ci/bazel/ci.sh", "scope"], cwd=repo,
+                            env={**os.environ, "GITHUB_EVENT_NAME": "push", "GITHUB_REF": f"refs/heads/{ref_name}",
+                                 "GITHUB_OUTPUT": str(output)},
                             capture_output=True, text=True)
     assert result.returncode == 0, result.stdout + result.stderr
-    assert output.read_text().splitlines() == [f"conformance={conformance}", "rust=true"]
+    rust_mode = "multimodal" if conformance == "false" else "all"
+    assert output.read_text().splitlines() == [f"conformance={conformance}", "rust=true", f"rust_mode={rust_mode}"]
 
 
 def test_bazel_explicit_tests_match_cargo_test_targets():

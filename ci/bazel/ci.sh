@@ -73,15 +73,15 @@ plan() {
 }
 
 scope() {
-    local conformance=true files
-    if [[ "${GITHUB_REF_NAME:-}" == pull-request/* ]] &&
-        files=$(git diff --no-renames --name-only "$(git merge-base origin/main HEAD)" HEAD) &&
-        [[ -n "$files" ]] && ! grep -qv '^multimodal/' <<< "$files"; then
+    local conformance=true rust_mode
+    rust_mode=$("$(dirname "$0")/../scope.sh")
+    if [[ "$rust_mode" == multimodal ]]; then
         conformance=false
     fi
     {
         printf 'conformance=%s\n' "$conformance"
         printf 'rust=true\n'
+        printf 'rust_mode=%s\n' "$rust_mode"
     } >> "$GITHUB_OUTPUT"
 }
 

@@ -32,6 +32,7 @@ jobs:
       validation_matrix: ${{ steps.validation.outputs.matrix }}
       conformance: ${{ steps.scope.outputs.conformance }}
       rust: ${{ steps.scope.outputs.rust }}
+      rust_mode: ${{ steps.scope.outputs.rust_mode }}
     steps:
       - name: Checkout
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
@@ -49,6 +50,7 @@ jobs:
 
   structural-tag-compat:
     needs: prepare
+    if: ${{ needs.prepare.outputs.conformance != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -65,7 +67,9 @@ jobs:
         env:
           CONFORMANCE_GRAMMAR_PYTHON: /tmp/structural-tag-compat/bin/python
           CONFORMANCE_GRAMMAR_VERSION: "0.2.7"
-        run: cargo test --locked -p dynamo-parsers-v2 --test structural_tag_xgrammar -- --ignored --nocapture
+        run: |
+          cargo test --locked -p dynamo-parsers-v2 --test structural_tag_xgrammar -- --ignored --nocapture
+          cargo test --locked -p dynamo-parsers --lib -- --ignored _xgrammar --nocapture
 
   # Required by conformance-table; Bazel validates XGrammar 0.2.8, and
   # structural-tag-compat retains the XGrammar 0.2.7 compatibility contracts.
@@ -141,14 +145,11 @@ jobs:
           key: ${{ runner.os }}-workspace-v3-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
           restore-keys: ${{ runner.os }}-workspace-v3-
 
-      # A skipped job reports success, so the required job selects its scope here and always runs.
-      - name: Select Rust scope
-        id: scope
-        run: printf 'scope=%s\n' "$(ci/scope.sh)" >> "$GITHUB_OUTPUT"
-
       - name: Rust checks
         id: rust
-        run: ci/rust.sh ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 'full' || steps.scope.outputs.scope }}
+        env:
+          RUST_MODE: ${{ needs.prepare.outputs.rust_mode }}
+        run: ci/rust.sh "$RUST_MODE"
 
       - name: Retain executed capture comparisons
         if: ${{ !cancelled() && steps.rust.outputs.capture_report_directory != '' }}
@@ -159,7 +160,7 @@ jobs:
           retention-days: 7
           if-no-files-found: error
       - name: Run parser arbitrary-precision feature mode
-        if: ${{ steps.scope.outputs.scope != 'multimodal' }}
+        if: ${{ needs.prepare.outputs.rust_mode != 'multimodal' }}
         run: cargo test --locked -p dynamo-parsers-v2 --features arbitrary-precision --lib --test harmony_continuation_allocations
 
       - name: Save workspace compilation cache
