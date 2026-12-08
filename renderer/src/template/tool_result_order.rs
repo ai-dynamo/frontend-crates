@@ -17,8 +17,11 @@ use crate::OAIChatLikeRequest;
 pub(super) fn sorts_tool_results(source: &str) -> bool {
     // Recognize the enabled GLM block, not the name of an internal helper.
     // An override that initializes can_sort=false retains the guard references.
+    // MiniJinja accepts both lowercase and Python-style Boolean literals.
     let compact: String = source.split_whitespace().collect();
-    compact.contains("namespace(can_sort=true)") && compact.contains("ns_chk.can_sort")
+    let enabled = compact.contains("namespace(can_sort=true)")
+        || compact.contains("namespace(can_sort=True)");
+    enabled && compact.contains("ns_chk.can_sort")
 }
 
 enum Message<'a> {

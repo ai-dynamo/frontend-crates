@@ -1293,26 +1293,37 @@ fn glm_raw_packed_results_retain_main_limitations() {
 }
 
 #[test]
-fn glm_whitespace_equivalent_sort_settings_preserve_their_behavior() {
-    for enabled in [false, true] {
-        let initializer = if enabled { "true" } else { "false" };
-        let source = GLM_TEMPLATE.replace(
+fn glm_equivalent_sort_settings_preserve_their_behavior() {
+    // MiniJinja accepts lowercase and Python-style Boolean literals.
+    for (initializer, enabled) in [
+        ("true", true),
+        ("True", true),
+        ("false", false),
+        ("False", false),
+    ] {
+        let spaced = GLM_TEMPLATE.replace(
             "namespace(can_sort=true)",
             &format!("namespace(\n    can_sort = {initializer}\n)"),
         );
-        let formatter = glm_formatter(&source);
-        assert_alignment(formatter.as_ref(), "<|image|>", "a", !enabled);
-        // Whitespace inside the assignment is template syntax, not output.
         let compact = GLM_TEMPLATE.replace(
             "namespace(can_sort=true)",
             &format!("namespace(can_sort={initializer})"),
         );
+        let formatter = glm_formatter(&spaced);
         let reference = glm_formatter(&compact);
-        let body = RawRequest(request("a", [2, 1, 0]));
-        assert_eq!(
-            formatter.render_prompt(&body).unwrap().as_str(),
-            reference.render_prompt(&body).unwrap().as_str()
-        );
+        for first_id in ["a", "a<think>"] {
+            for formatter in [formatter.as_ref(), reference.as_ref()] {
+                assert_alignment(formatter, "<|image|>", first_id, !enabled);
+            }
+            // Whitespace inside the assignment is template syntax, not output.
+            for arrival in PERMUTATIONS {
+                let body = RawRequest(request(first_id, arrival));
+                assert_eq!(
+                    formatter.render_prompt(&body).unwrap().as_str(),
+                    reference.render_prompt(&body).unwrap().as_str()
+                );
+            }
+        }
     }
 }
 
