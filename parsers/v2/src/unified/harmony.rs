@@ -1412,7 +1412,8 @@ impl NativeUnified for HarmonyNative {
                     call.arguments = restore_guided_literals(&call.arguments);
                 }
                 crate::unified::UnifiedParserEvent::MessageStart(_)
-                | crate::unified::UnifiedParserEvent::MessageEnd => {}
+                | crate::unified::UnifiedParserEvent::MessageEnd
+                | crate::unified::UnifiedParserEvent::ToolCallAbandoned { .. } => {}
             }
         }
     }
