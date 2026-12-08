@@ -15,6 +15,8 @@
 //! `video_preprocessor_config.json`, not the image spec. With a
 //! [`QwenVlVideoSpec`], the processor also takes Qwen3-VL video.
 
+use std::borrow::Cow;
+
 use crate::image::resize;
 use crate::processor::{
     Capabilities, DecodedMedia, ExpansionPart, Geometry, MediaMetadata, MmFamilyProcessor,
@@ -51,6 +53,12 @@ pub struct QwenVlSpec {
     pub image_std: [f32; 3],
     #[serde(default)]
     pub resample: Resampler,
+    /// `<|vision_start|>` and `<|vision_end|>`, which the chat template puts
+    /// around each image placeholder, when the checkpoint names them.
+    #[serde(default)]
+    pub vision_start_token_id: Option<i32>,
+    #[serde(default)]
+    pub vision_end_token_id: Option<i32>,
     /// Video input (Qwen3-VL); `None` serves images only.
     #[serde(default)]
     pub video: Option<QwenVlVideoSpec>,
@@ -73,6 +81,31 @@ pub struct QwenVlVideoSpec {
     pub pre_resized: bool,
     pub image_mean: [f32; 3],
     pub image_std: [f32; 3],
+}
+
+/// One media item of a request, for [`QwenVlProcessor::video_layout`]: what
+/// `process_item` reads of it, without the pixels.
+#[derive(Clone, Copy, Debug)]
+pub enum QwenVlMedia<'a> {
+    Image {
+        width: u32,
+        height: u32,
+    },
+    /// The decoded frame size, each sampled frame's index in the source
+    /// video, and the source frame rate.
+    Video {
+        width: u32,
+        height: u32,
+        frame_indices: &'a [u64],
+        fps: f64,
+    },
+}
+
+/// What a prompt layout reads of one item: a video's grid and timestamps, or
+/// an image's feature count.
+enum ItemExpansion<'a> {
+    Count(usize),
+    Timed([u32; 3], Cow<'a, [f64]>),
 }
 
 /// The HF image processor the pipeline must match bit-exactly. Defaults to
@@ -120,6 +153,12 @@ pub(crate) fn normalize_lut(resample: Resampler, mean: f32, std: f32) -> [f32; 2
             core::array::from_fn(|v| (v as f32 - mean) / std)
         }
     }
+}
+
+/// `torch.Tensor.to(torch.bfloat16)` on a non-NaN f32: round to nearest even.
+pub(crate) fn bf16_bits(value: f32) -> u16 {
+    let bits = value.to_bits();
+    ((bits + 0x7FFF + ((bits >> 16) & 1)) >> 16) as u16
 }
 
 impl QwenVlProcessor {
@@ -179,6 +218,102 @@ impl QwenVlProcessor {
         let spec: QwenVlSpec = serde_json::from_str(json)
             .map_err(|error| MmError::invalid_input_with_source("invalid qwen_vl spec", error))?;
         Self::new(spec)
+    }
+
+    /// The prompt layout from each item's size and, for a video, its sampled
+    /// frames, without the pixels. It equals what `layout_with_text` gives for
+    /// the items `process_item` makes of the same decoded media, so a router
+    /// can expand a video prompt as the engine will.
+    pub fn video_layout(
+        &self,
+        input_ids: &[i32],
+        media: &[QwenVlMedia<'_>],
+        text: &dyn TextEncoder,
+    ) -> Result<TokenLayout> {
+        let items = media.iter().map(|item| {
+            let modality = match item {
+                QwenVlMedia::Image { .. } => Modality::Image,
+                QwenVlMedia::Video { .. } => Modality::Video,
+            };
+            let expansion = move || match *item {
+                QwenVlMedia::Image { width, height } => Ok(ItemExpansion::Count(
+                    self.num_media_tokens(&MediaMetadata::Image { width, height })?,
+                )),
+                QwenVlMedia::Video {
+                    width,
+                    height,
+                    frame_indices,
+                    fps,
+                } => {
+                    let plan =
+                        self.plan_video((height as usize, width as usize), frame_indices, fps)?;
+                    Ok(ItemExpansion::Timed(plan.grid, Cow::Owned(plan.timestamps)))
+                }
+            };
+            (modality, expansion)
+        });
+        self.layout_items(input_ids, items, text)
+    }
+
+    /// Each item gives its modality and a closure for its expansion, so every
+    /// placeholder kind is checked before any video is planned.
+    fn layout_items<'a, F>(
+        &self,
+        input_ids: &[i32],
+        mut items: impl ExactSizeIterator<Item = (Modality, F)> + Clone,
+        text: &dyn TextEncoder,
+    ) -> Result<TokenLayout>
+    where
+        F: FnOnce() -> Result<ItemExpansion<'a>>,
+    {
+        let modality_of = |id: i32| self.placeholder_modality(id);
+        let placeholders = input_ids.iter().filter_map(|&id| modality_of(id));
+        let found = placeholders.clone().count();
+        if found != items.len() {
+            return Err(MmError::invalid_input(format!(
+                "prompt has {found} media placeholder(s) but {} media item(s)",
+                items.len()
+            )));
+        }
+        if let Some((next, (modality, (item_modality, _)))) = (placeholders.zip(items.clone()))
+            .enumerate()
+            .find(|(_, (modality, (item_modality, _)))| modality != item_modality)
+        {
+            return Err(MmError::invalid_input(format!(
+                "media placeholder {next} is {modality:?} but its item is {item_modality:?}"
+            )));
+        }
+        let mut segments = Vec::new();
+        let mut text_start = 0;
+        let mut next = 0;
+        for (pos, &id) in input_ids.iter().enumerate() {
+            if modality_of(id).is_none() {
+                continue;
+            }
+            let Some((_, expansion)) = items.next() else {
+                break;
+            };
+            if text_start < pos {
+                segments.push(Segment::Text(text_start..pos));
+            }
+            let expansion = match expansion()? {
+                ItemExpansion::Timed(grid, timestamps) => {
+                    self.video_expansion(&grid, &timestamps, text)?
+                }
+                ItemExpansion::Count(n) => vec![ExpansionPart::Feature { id, n }],
+            };
+            segments.push(Segment::Media {
+                item: next,
+                src: pos..pos + 1,
+                expansion,
+            });
+            next += 1;
+            text_start = pos + 1;
+        }
+        if text_start < input_ids.len() {
+            segments.push(Segment::Text(text_start..input_ids.len()));
+        }
+        Ok(TokenLayout { segments })
     }
 
     fn factor(&self) -> usize {
@@ -394,55 +529,18 @@ impl MmFamilyProcessor for QwenVlProcessor {
         items: &[ProcessedItem],
         text: &dyn TextEncoder,
     ) -> Result<TokenLayout> {
-        let modality_of = |id: i32| self.placeholder_modality(id);
-        let found = input_ids
-            .iter()
-            .filter(|&&id| modality_of(id).is_some())
-            .count();
-        if found != items.len() {
-            return Err(MmError::invalid_input(format!(
-                "prompt has {found} media placeholder(s) but {} media item(s)",
-                items.len()
-            )));
-        }
-        let mut segments = Vec::new();
-        let mut text_start = 0;
-        let mut next = 0;
-        for (pos, &id) in input_ids.iter().enumerate() {
-            let Some(modality) = modality_of(id) else {
-                continue;
+        let items = items.iter().map(|item| {
+            let expansion = move || {
+                Ok(match &item.geometry {
+                    Some(Geometry::TimedGrid { grid, timestamps }) => {
+                        ItemExpansion::Timed(*grid, Cow::Borrowed(timestamps))
+                    }
+                    _ => ItemExpansion::Count(item.feature_token_count),
+                })
             };
-            let item = &items[next];
-            if item.modality != modality {
-                return Err(MmError::invalid_input(format!(
-                    "media placeholder {next} is {modality:?} but its item is {:?}",
-                    item.modality
-                )));
-            }
-            if text_start < pos {
-                segments.push(Segment::Text(text_start..pos));
-            }
-            let expansion = match &item.geometry {
-                Some(Geometry::TimedGrid { grid, timestamps }) => {
-                    self.video_expansion(grid, timestamps, text)?
-                }
-                _ => vec![ExpansionPart::Feature {
-                    id,
-                    n: item.feature_token_count,
-                }],
-            };
-            segments.push(Segment::Media {
-                item: next,
-                src: pos..pos + 1,
-                expansion,
-            });
-            next += 1;
-            text_start = pos + 1;
-        }
-        if text_start < input_ids.len() {
-            segments.push(Segment::Text(text_start..input_ids.len()));
-        }
-        Ok(TokenLayout { segments })
+            (item.modality, expansion)
+        });
+        self.layout_items(input_ids, items, text)
     }
 
     /// Each feature range is its own M-RoPE item: an image's one range, or one
@@ -633,6 +731,8 @@ mod tests {
             image_mean: [0.481_454_66, 0.457_827_5, 0.408_210_73],
             image_std: [0.268_629_54, 0.261_302_6, 0.275_777_1],
             resample: Resampler::AtenU8,
+            vision_start_token_id: None,
+            vision_end_token_id: None,
             video: None,
         }
     }
@@ -648,6 +748,8 @@ mod tests {
             image_mean: [0.0; 3],
             image_std: [1.0; 3],
             resample: Resampler::default(),
+            vision_start_token_id: None,
+            vision_end_token_id: None,
             video: None,
         }
     }
@@ -934,6 +1036,28 @@ mod tests {
             (0, 1, [2, 2, 2], 2),
         ] {
             assert!(mrope_image_only(3, &[MropeItem { start, end, grid }], merge).is_err());
+        }
+    }
+
+    #[test]
+    fn bf16_rounds_to_nearest_even() {
+        for (f32_bits, expected) in [
+            (0x3F80_8000, 0x3F80),
+            (0x3F81_8000, 0x3F82),
+            (0x3F80_8001, 0x3F81),
+            (0x3F80_7FFF, 0x3F80),
+            (0xBF80_8000, 0xBF80),
+            (0xBF81_8000, 0xBF82),
+            (0x0000_0000, 0x0000),
+            (0x8000_0000, 0x8000),
+            (0x3EAA_AAAB, 0x3EAB),
+            (0x7F7F_FFFF, 0x7F80),
+        ] {
+            assert_eq!(
+                bf16_bits(f32::from_bits(f32_bits)),
+                expected,
+                "{f32_bits:#x}"
+            );
         }
     }
 }

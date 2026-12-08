@@ -15,7 +15,9 @@ use uuid::Uuid;
 
 use crate::error::OpenAIError;
 
+mod allowed_tools;
 mod custom_tools;
+pub use allowed_tools::*;
 pub use custom_tools::*;
 
 // ---------------------------------------------------------------------------
@@ -1036,6 +1038,26 @@ impl<'de> Deserialize<'de> for ChatCompletionRequestSystemMessage {
     }
 }
 
+/// MiniMax-M3 `root` message: the top-priority system prompt.
+///
+/// Same fields as [`ChatCompletionRequestSystemMessage`] minus Kimi `tools`, so
+/// every value serializes to a shape the message deserializer accepts.
+/// `content` is required: root has no tools-only form.
+#[derive(Debug, Serialize, Deserialize, Clone, Builder, PartialEq, Default)]
+#[builder(name = "ChatCompletionRequestRootMessageArgs")]
+#[builder(pattern = "mutable")]
+#[builder(setter(into, strip_option), default)]
+#[builder(derive(Debug))]
+#[builder(build_fn(error = "OpenAIError"))]
+#[cfg_attr(feature = "protocol-schema", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "protocol-schema", schema(as = dynamo_protocols::chat::ChatCompletionRequestRootMessage))]
+pub struct ChatCompletionRequestRootMessage {
+    #[cfg_attr(feature = "protocol-schema", schema(value_type = crate::schema::ChatCompletionRequestSystemMessageContent))]
+    pub content: ChatCompletionRequestSystemMessageContent,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+}
+
 /// Assistant message with reasoning content support.
 ///
 /// Extends upstream `ChatCompletionRequestAssistantMessage` with:
@@ -1096,6 +1118,9 @@ pub struct ChatCompletionRequestAssistantMessage {
 pub enum ChatCompletionRequestMessage {
     #[cfg_attr(feature = "protocol-schema", schema(value_type = crate::schema::ChatCompletionRequestDeveloperMessage))]
     Developer(ChatCompletionRequestDeveloperMessage),
+    /// MiniMax-M3's top-priority system prompt. Kept distinct from `System` so
+    /// chat templates see `role: "root"`; its payload has no Kimi `tools`.
+    Root(ChatCompletionRequestRootMessage),
     System(ChatCompletionRequestSystemMessage),
     User(ChatCompletionRequestUserMessage),
     Assistant(ChatCompletionRequestAssistantMessage),
@@ -1138,6 +1163,7 @@ impl<'de> Deserialize<'de> for ChatCompletionRequestMessage {
         #[serde(rename_all = "lowercase")]
         enum Wire {
             Developer(ForbidToolsAndPartial<ChatCompletionRequestDeveloperMessage>),
+            Root(ForbidToolsAndPartial<ChatCompletionRequestRootMessage>),
             System(ForbidPartial<ChatCompletionRequestSystemMessage>),
             User(ForbidToolsAndPartial<ChatCompletionRequestUserMessage>),
             Assistant(ForbidTools<ChatCompletionRequestAssistantMessage>),
@@ -1169,6 +1195,15 @@ impl<'de> Deserialize<'de> for ChatCompletionRequestMessage {
                 reject_forbidden::<D::Error>(tools, "tools", "system", "developer")?;
                 reject_forbidden::<D::Error>(partial, "partial", "assistant", "developer")?;
                 ChatCompletionRequestMessage::Developer(message)
+            }
+            Wire::Root(ForbidToolsAndPartial {
+                tools,
+                partial,
+                message,
+            }) => {
+                reject_forbidden::<D::Error>(tools, "tools", "system", "root")?;
+                reject_forbidden::<D::Error>(partial, "partial", "assistant", "root")?;
+                ChatCompletionRequestMessage::Root(message)
             }
             Wire::System(ForbidPartial { partial, message }) => {
                 reject_forbidden::<D::Error>(partial, "partial", "assistant", "system")?;
@@ -1249,6 +1284,49 @@ pub struct ChatCompletionResponseMessage {
     /// Not part of the OpenAI spec, so it is omitted entirely when absent.
     #[serde(default, alias = "reasoning", skip_serializing_if = "Option::is_none")]
     pub reasoning_content: Option<String>,
+}
+
+fn deserialize_chat_stream<'de, D>(deserializer: D) -> Result<Option<bool>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    struct StreamVisitor;
+
+    impl<'de> serde::de::Visitor<'de> for StreamVisitor {
+        type Value = Option<bool>;
+
+        fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            formatter.write_str(r#"a boolean, "true", "false", or null"#)
+        }
+
+        fn visit_bool<E>(self, value: bool) -> Result<Self::Value, E> {
+            Ok(Some(value))
+        }
+
+        fn visit_str<E: serde::de::Error>(self, value: &str) -> Result<Self::Value, E> {
+            value
+                .parse::<bool>()
+                .map(Some)
+                .map_err(|_| E::invalid_value(serde::de::Unexpected::Str(value), &self))
+        }
+
+        fn visit_some<D: serde::Deserializer<'de>>(
+            self,
+            deserializer: D,
+        ) -> Result<Self::Value, D::Error> {
+            deserializer.deserialize_any(self)
+        }
+
+        fn visit_none<E>(self) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+
+        fn visit_unit<E>(self) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+    }
+
+    deserializer.deserialize_option(StreamVisitor)
 }
 
 fn deserialize_null_as_false<'de, D>(deserializer: D) -> Result<bool, D::Error>
@@ -1336,7 +1414,11 @@ pub struct CreateChatCompletionRequest {
     pub service_tier: Option<ServiceTier>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stop: Option<Stop>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "deserialize_chat_stream",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub stream: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stream_options: Option<ChatCompletionStreamOptions>,
@@ -1649,6 +1731,82 @@ pub struct CreateChatCompletionStreamResponse {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn chat_stream_accepts_booleans_and_lowercase_strings() {
+        use serde_json::json;
+
+        for (input, expected) in [
+            (json!(true), true),
+            (json!(false), false),
+            (json!("true"), true),
+            (json!("false"), false),
+        ] {
+            let request: CreateChatCompletionRequest =
+                serde_json::from_value(json!({"model": "m", "messages": [], "stream": input}))
+                    .unwrap();
+            assert_eq!(request.stream, Some(expected));
+            assert_eq!(
+                serde_json::to_value(request).unwrap()["stream"],
+                json!(expected)
+            );
+        }
+    }
+
+    #[test]
+    fn chat_stream_accepts_null_and_false_in_flattened_request() {
+        use serde_json::json;
+
+        #[derive(Deserialize)]
+        struct Request {
+            #[serde(flatten)]
+            inner: CreateChatCompletionRequest,
+        }
+
+        for (stream, expected) in [(json!(null), None), (json!("false"), Some(false))] {
+            let payload = json!({"model": "m", "messages": [], "stream": stream});
+            let request: Request = serde_json::from_value(payload).unwrap();
+            assert_eq!(request.inner.stream, expected);
+        }
+    }
+
+    #[test]
+    fn chat_stream_preserves_absence_and_rejects_other_values() {
+        use serde_json::json;
+
+        for payload in [
+            json!({"model": "m", "messages": []}),
+            json!({"model": "m", "messages": [], "stream": null}),
+        ] {
+            let request: CreateChatCompletionRequest = serde_json::from_value(payload).unwrap();
+            assert_eq!(request.stream, None);
+            assert!(
+                serde_json::to_value(request)
+                    .unwrap()
+                    .get("stream")
+                    .is_none()
+            );
+        }
+
+        for invalid in [
+            json!("TRUE"),
+            json!("False"),
+            json!("yes"),
+            json!(" true "),
+            json!(""),
+            json!("0"),
+            json!(0),
+            json!(1),
+            json!([]),
+            json!({}),
+        ] {
+            let payload = json!({"model": "m", "messages": [], "stream": invalid});
+            assert!(
+                serde_json::from_value::<CreateChatCompletionRequest>(payload).is_err(),
+                "{invalid}"
+            );
+        }
+    }
 
     #[test]
     fn stream_options_default_missing_and_null_flags_to_false() {
@@ -2604,6 +2762,54 @@ mod tests {
     }
 
     #[test]
+    fn root_message_round_trips_with_its_role() {
+        for wire in [
+            serde_json::json!({"role": "root", "content": "You are a helpful assistant."}),
+            serde_json::json!({
+                "role": "root",
+                "content": [{"type": "text", "text": "You are a helpful assistant."}],
+                "name": "policy",
+            }),
+        ] {
+            let parsed: ChatCompletionRequestMessage =
+                serde_json::from_value(wire.clone()).unwrap();
+            assert!(
+                matches!(parsed, ChatCompletionRequestMessage::Root(_)),
+                "{wire}"
+            );
+            assert_eq!(serde_json::to_value(&parsed).unwrap(), wire);
+        }
+
+        // Every Rust-built root message serializes to a shape that parses back.
+        let built: ChatCompletionRequestMessage = ChatCompletionRequestRootMessageArgs::default()
+            .content("policy")
+            .name("p")
+            .build()
+            .unwrap()
+            .into();
+        let wire = serde_json::to_value(&built).unwrap();
+        assert_eq!(
+            wire,
+            serde_json::json!({"role": "root", "content": "policy", "name": "p"})
+        );
+        assert_eq!(
+            serde_json::from_value::<ChatCompletionRequestMessage>(wire).unwrap(),
+            built
+        );
+    }
+
+    #[test]
+    fn message_rejects_unknown_role() {
+        let error = serde_json::from_value::<ChatCompletionRequestMessage>(
+            serde_json::json!({"role": "admin", "content": "hi"}),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("unknown variant `admin`"), "{error}");
+        assert!(error.contains("root"), "{error}");
+    }
+
+    #[test]
     fn message_rejects_tools_and_partial_on_wrong_roles() {
         let tools = serde_json::json!([{"name": "lookup"}]);
         for (label, message, needle) in [
@@ -2622,6 +2828,16 @@ mod tests {
                 "tools on developer",
                 serde_json::json!({"role": "developer", "content": "hi", "tools": tools}),
                 "`tools` is only accepted on system messages, not on role developer",
+            ),
+            (
+                "tools on root",
+                serde_json::json!({"role": "root", "content": "hi", "tools": tools}),
+                "`tools` is only accepted on system messages, not on role root",
+            ),
+            (
+                "partial on root",
+                serde_json::json!({"role": "root", "content": "hi", "partial": true}),
+                "`partial` is only accepted on assistant messages, not on role root",
             ),
             (
                 "partial on user",

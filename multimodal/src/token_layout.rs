@@ -192,11 +192,26 @@ pub fn layout_by_placeholder(
     placeholder_id: i32,
     counts: &[usize],
 ) -> Result<TokenLayout> {
+    layout_by_placeholder_with(ids, placeholder_id, counts.len(), |item| {
+        Ok(vec![ExpansionPart::Feature {
+            id: placeholder_id,
+            n: counts[item],
+        }])
+    })
+}
+
+/// [`layout_by_placeholder`] with the expansion of media item i from
+/// `expansion(i)`, which runs only once the placeholder count matches.
+pub fn layout_by_placeholder_with(
+    ids: &[i32],
+    placeholder_id: i32,
+    items: usize,
+    mut expansion: impl FnMut(usize) -> Result<Vec<ExpansionPart>>,
+) -> Result<TokenLayout> {
     let found = ids.iter().filter(|&&id| id == placeholder_id).count();
-    if found != counts.len() {
+    if found != items {
         return Err(MmError::invalid_input(format!(
-            "prompt has {found} media placeholder(s) but {} media item(s)",
-            counts.len()
+            "prompt has {found} media placeholder(s) but {items} media item(s)"
         )));
     }
     let mut segments = Vec::new();
@@ -210,10 +225,7 @@ pub fn layout_by_placeholder(
             segments.push(Segment::Media {
                 item,
                 src: pos..pos + 1,
-                expansion: vec![ExpansionPart::Feature {
-                    id: placeholder_id,
-                    n: counts[item],
-                }],
+                expansion: expansion(item)?,
             });
             item += 1;
             text_start = pos + 1;

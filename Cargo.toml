@@ -12,6 +12,7 @@ members = [
     "multimodal",
     "parsers/v2",
     "parsers/v2-py",
+    "server",
     "examples/dynamo-demo-server",
 ]
 
@@ -27,6 +28,7 @@ aho-corasick = "1"
 anyhow = "1"
 async-openai = { version = "0.42", default-features = false }
 async-stream = "0.3"
+async-trait = "0.1"
 axum = "0.8"
 base64 = "0.22"
 basetenkenizer = { version = "0.2.8", default-features = false }
@@ -40,19 +42,24 @@ chrono = { version = "0.4", default-features = false, features = [
 ] }
 clap = "4"
 derive_builder = "0.20"
-dynamo-parsers = { path = "parsers/v1", version = "11.0.15" }
-dynamo-protocols = { path = "protocols", version = "10.0.2" }
+dynamo-parsers = { path = "parsers/v1", version = "12.0.2" }
+dynamo-parsers-v2 = { path = "parsers/v2", version = "0.10.19" }
+dynamo-protocols = { path = "protocols", version = "11.1.0" }
 dynamo-decisions = { path = "decisions", version = "0.1.2" }
-dynamo-renderer = { path = "renderer", version = "10.6.0" }
+dynamo-renderer = { path = "renderer", version = "11.0.1" }
+dynamo-server = { path = "server", version = "0.1.0" }
 dynamo-tokenizers = { path = "tokenizers", version = "4.3.2" }
 either = { version = "1.13", features = ["serde"] }
 fastokens = "0.3.4"
 futures = "0.3"
 gif = "0.14"
 hf-hub = { version = "1.0", default-features = false, features = ["rustls-tls"] }
+http-body = "1"
+hyper-util = { version = "0.1.17", features = ["server-auto", "service", "tokio"] }
 indexmap = { version = "2", features = ["serde"] }
 # The image formats the Python (PIL) path commonly accepts. JPEG goes through
-# libjpeg-turbo (Pillow's own backend) so decoded pixels match it byte for byte.
+# libjpeg-turbo and WebP pixels through libwebp (Pillow's own backends) so
+# decoded pixels match it byte for byte.
 image = { version = "0.25", default-features = false, features = [
     "png",
     "webp",
@@ -60,6 +67,8 @@ image = { version = "0.25", default-features = false, features = [
     "bmp",
 ] }
 ipnet = "2"
+# Vendors libwebp 1.6.0, the version of the Pillow 12 wheels, built with cc.
+libwebp-sys = { version = "0.14.5", default-features = false }
 matroska-demuxer = "0.8"
 memchr = "2"
 minijinja = { version = "2.24.0" }
@@ -67,13 +76,18 @@ minijinja-contrib = { version = "2.24.0" }
 moka = { version = "0.12" }
 num-traits = "0.2"
 openai-harmony = "0.0.8"
+openengine = "0.2.2"
+parking_lot = "0.12"
 percent-encoding = "2.3"
 png = "0.18"
+prost-types = "0.14.4"
 pyo3 = { version = "0.22", features = ["extension-module"] }
 rayon = "1"
 regex = "1"
 rstest = "0.25"
 rustc-hash = "1.1"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-pemfile = "2"
 ruff-python-ast = { package = "rustpython-ruff_python_ast", version = "0.15.8" }
 ruff-python-parser = { package = "rustpython-ruff_python_parser", version = "0.15.8" }
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
@@ -84,12 +98,19 @@ tempfile = "3"
 thiserror = "2.0.17"
 tiktoken-rs = { version = "0.9", default-features = false }
 tokio = "1.48"
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+tokio-stream = "0.1"
 tokio-test = "0.4.4"
+tokio-util = "0.7"
 tokenizers = { version = "0.23.2", default-features = false }
+tonic = "0.14.6"
+tonic-health = "0.14.6"
+tower = "0.5"
 tracing = "0.1"
 # Built from source; SIMD is used when nasm is present and never changes output.
 turbojpeg = { version = "1.5", default-features = false, features = ["cmake"] }
 tracing-subscriber = "0.3"
+unicode-properties = { version = "0.1.5", default-features = false, features = ["general-category"] }
 url = "2.5"
 uuid = "1.18.1"
 xxhash-rust = { version = "0.8", features = ["xxh3"] }

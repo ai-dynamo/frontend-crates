@@ -9,30 +9,8 @@ license = "Apache-2.0"
 publish = false
 
 [dependencies]
-# Sibling crates from this repo.
-dynamo-protocols.workspace = true
-dynamo-parsers.workspace = true
-dynamo-renderer.workspace = true
-dynamo-tokenizers.workspace = true
-
-# Web framework
-axum.workspace = true
-tokio = { workspace = true, features = ["full"] }
-
-# Serialization
-serde = { workspace = true, features = ["derive"] }
-serde_json.workspace = true
-
-# SSE streaming
-futures.workspace = true
-async-stream.workspace = true
-
-# Utilities
-uuid = { workspace = true, features = ["v4"] }
-tracing.workspace = true
-tracing-subscriber = { workspace = true, features = ["env-filter"] }
-
-# CLI + HF Hub fetch (downloads tokenizer.json on demand via --model)
-clap = { workspace = true, features = ["derive", "env"] }
-hf-hub.workspace = true
+dynamo-server.workspace = true
 anyhow.workspace = true
+clap = { workspace = true, features = ["derive", "env"] }
+tokio = { workspace = true, features = ["full"] }
+tracing-subscriber = { workspace = true, features = ["env-filter"] }

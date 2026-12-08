@@ -17,8 +17,10 @@ recorded map, as a host encodes them through its tokenizer.
 The `CHECKPOINT_CASES` run each checkpoint's own processor
 (`AutoProcessor.from_pretrained`) and model class's `get_rope_index`. Their
 case.json names a `model_dir` instead of a spec: `models/<name>/` holds the
-checkpoint's `preprocessor_config.json` and `video_preprocessor_config.json`
-and its `config.json` cut to the keys `spec_from_model_dir` reads.
+checkpoint's processor files and its `config.json` cut to the keys
+`spec_from_model_dir` reads. Qwen4-35B-A3B's processor is the checkpoint's
+remote code, `Qwen4VLProcessor`: it takes the prompt as ids, with one pad per
+visual, and expands each pad in token space.
 
     python multimodal/tests/fixtures/qwen3_vl_video/generate.py
 """
@@ -33,7 +35,7 @@ import torchvision
 import transformers
 from huggingface_hub import hf_hub_download
 from torchvision.transforms.v2 import functional as tvF
-from transformers import AutoConfig, AutoProcessor, AutoTokenizer, Qwen3VLConfig
+from transformers import AutoProcessor, AutoTokenizer, Qwen3VLConfig
 from transformers.models.qwen2_vl.image_processing_qwen2_vl import Qwen2VLImageProcessor
 from transformers.models.qwen3_5.modeling_qwen3_5 import Qwen3_5Model
 from transformers.models.qwen3_vl.modeling_qwen3_vl import Qwen3VLModel
@@ -82,11 +84,17 @@ CASES = {
 }
 
 # name: (repo, revision, model class). Qwen3.8-Flash-Next is `qwen4_exp`.
+# Qwen4-35B-A3B is `qwen4_moe`, whose model class subclasses `Qwen4ExpModel`
+# unchanged in transformers; 5.19 has only the base class.
 CHECKPOINTS = {
     "qwen3_5": ("Qwen/Qwen3.5-0.8B", "2fc06364715b967f1860aea9cf38778875588b17", Qwen3_5Model),
     "qwen4_exp": ("Qwen/Qwen3.8-Flash-Next", "812d96e10a0dd82b69d749e68693698cf6c36daa",
                   Qwen4ExpModel),
+    "qwen4_moe": ("Qwen/Qwen4-35B-A3B", "849378c8db0d4537b7c6731738147378729d8920",
+                  Qwen4ExpModel),
 }
+# Processor files beyond the two every checkpoint ships.
+EXTRA_FILES = {"qwen4_moe": ("processor_config.json",)}
 CONFIG_KEYS = ("model_type", "image_token_id", "video_token_id", "vision_start_token_id",
                "vision_end_token_id")
 VISION_KEYS = ("patch_size", "temporal_patch_size")
@@ -172,7 +180,8 @@ def rope_model():
 def write_model_dir(name, repo, revision):
     model_dir = os.path.join(ROOT, "models", name)
     os.makedirs(model_dir, exist_ok=True)
-    for file in ("preprocessor_config.json", "video_preprocessor_config.json"):
+    for file in ("preprocessor_config.json", "video_preprocessor_config.json",
+                 *EXTRA_FILES.get(name, ())):
         with open(hf_hub_download(repo, file, revision=revision)) as f:
             text = f.read()
         with open(os.path.join(model_dir, file), "w") as f:
@@ -185,6 +194,10 @@ def write_model_dir(name, repo, revision):
         json.dump(trimmed, f, indent=1)
         f.write("\n")
     return f"models/{name}"
+
+
+def takes_ids(processor):
+    return type(processor).__name__ == "Qwen4VLProcessor"
 
 
 def generate(name, case, processor, video, model, source, tokenizer_ref):
@@ -218,9 +231,14 @@ def generate(name, case, processor, video, model, source, tokenizer_ref):
         media.append(dict(entry, frame_indices=indices, fps=fps))
 
     kwargs = dict(images=images) if images else {}
-    out = processor(text=[case["prompt"]], videos=videos, video_metadata=metadata,
-                    do_sample_frames=False, cap_pixels_per_frame=False, return_tensors="pt",
-                    **kwargs)
+    if takes_ids(processor):
+        prompt_ids = tokenizer.tokenize_segment(case["prompt"], allow_special=True)
+        kwargs["input_ids"] = [prompt_ids]
+    else:
+        prompt_ids = tokenizer.encode(case["prompt"], add_special_tokens=False)
+        kwargs["text"] = [case["prompt"]]
+    out = processor(videos=videos, video_metadata=metadata, do_sample_frames=False,
+                    cap_pixels_per_frame=False, return_tensors="pt", **kwargs)
     pixel_values_videos = out["pixel_values_videos"].numpy().astype(np.float32)
     assert np.array_equal(np.concatenate(features), pixel_values_videos), (
         f"{name}: the resized frames do not reproduce pixel_values_videos")
@@ -233,7 +251,7 @@ def generate(name, case, processor, video, model, source, tokenizer_ref):
 
     record = dict(
         **source, media=media,
-        prompt_ids=tokenizer.encode(case["prompt"], add_special_tokens=False),
+        prompt_ids=prompt_ids,
         timestamp_ids=timestamp_ids, input_ids=ids[0].tolist(),
         video_grids=out["video_grid_thw"].tolist(), mrope_delta=int(delta.reshape(-1)[0]),
         pixel_values_videos_blake3=digest(pixel_values_videos.astype("<f4")),
@@ -268,15 +286,16 @@ if __name__ == "__main__":
         generate(name, case, processor, video, rope_model(), dict(spec=spec),
                  f"{MODEL}@{REVISION}")
     for checkpoint, (repo, revision, model_class) in CHECKPOINTS.items():
-        processor = AutoProcessor.from_pretrained(repo, revision=revision)
-        assert type(processor) is Qwen3VLProcessor
+        processor = AutoProcessor.from_pretrained(repo, revision=revision,
+                                                  trust_remote_code=checkpoint == "qwen4_moe")
+        assert type(processor) is Qwen3VLProcessor or takes_ids(processor)
         assert type(processor.video_processor) is Qwen3VLVideoProcessor
         vp = processor.video_processor
         video = dict(patch_size=vp.patch_size, merge_size=vp.merge_size,
                      temporal_patch_size=vp.temporal_patch_size,
                      image_mean=vp.image_mean, image_std=vp.image_std)
         with torch.device("meta"):
-            model = model_class(AutoConfig.from_pretrained(repo, revision=revision))
+            model = model_class(model_class.config_class.from_pretrained(repo, revision=revision))
         source = dict(model_dir=write_model_dir(checkpoint, repo, revision))
         for name, case in CHECKPOINT_CASES.items():
             generate(f"{checkpoint}_{name}", case, processor, video, model, source,

@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
-// Composite, normalize and patchify code adapted from sgl-project/sglang PR
+// Composite code adapted from sgl-project/sglang PR
 // #34188 (`rust/sglang-mm/src/kimi_k3/mod.rs` at bd09a3d36c, Apache-2.0), by Kan Wu.
 
 //! Kimi-K3 and K3.1 (MoonViT) images, as the checkpoint's
@@ -11,8 +11,9 @@
 //! normalize, and patchify to `(n_patches, 3, ps, ps)`.
 //!
 //! Every stage after the decode is bit-exact. The decode is bit-exact for
-//! JPEG, where both sides run libjpeg-turbo. PNG, BMP, WebP and GIF decode
-//! with Rust crates that are second implementations of what Pillow links:
+//! JPEG and WebP, where both sides run libjpeg-turbo and libwebp. PNG, BMP and
+//! GIF decode with Rust crates that are second implementations of what Pillow
+//! links:
 //! the forms known to differ are `Unsupported`, and a form that is not known
 //! would decode with other pixels and no error. See README section 7.
 //!
@@ -26,14 +27,14 @@ use std::collections::HashSet;
 
 use crate::image::decode::{DecodeLimits, decode_native};
 use crate::image::resize::{self, Filter, Resample};
+use crate::models::moonvit::Navit;
 use crate::processor::{
     DecodedMedia, ExpansionPart, Geometry, MediaMetadata, MmFamilyProcessor, ProcessedItem,
-    Segment, Tensor, TensorData, TokenLayout,
+    TokenLayout,
 };
 use crate::{MmError, Result, execution, token_layout};
 
-/// f64 holds every integer below this exactly.
-const EXACT_F64: u64 = 1 << 53;
+pub use crate::models::moonvit::NavitPlan;
 
 /// The only `transparent_bg_config.pattern` the pipeline mirrors.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)]
@@ -151,28 +152,24 @@ pub struct KimiK3Spec {
 
 impl KimiK3Spec {
     pub(crate) fn validate(&self) -> Result<()> {
+        self.navit().map(drop)
+    }
+
+    fn navit(&self) -> Result<Navit> {
         if self.fixed_output_tokens.is_some() {
             return Err(MmError::unsupported(
                 "kimi_k3 spec: fixed_output_tokens is not mirrored",
             ));
         }
-        let max_side = u64::from(self.patch_limit_on_one_side) * u64::from(self.patch_size);
-        if self.patch_size == 0
-            || self.merge_kernel_size == 0
-            || !(1..=EXACT_F64).contains(&self.in_patch_limit)
-            || !(1..=EXACT_F64).contains(&max_side)
-        {
-            return Err(MmError::invalid_input(
-                "kimi_k3 spec: sizes and limits must be positive and below 2^53",
-            ));
-        }
-        if self.image_std.iter().any(|s| !s.is_finite() || *s == 0.0)
-            || self.image_mean.iter().any(|m| !m.is_finite())
-        {
-            return Err(MmError::invalid_input(
-                "kimi_k3 spec: image_mean must be finite and image_std finite and nonzero",
-            ));
-        }
+        let navit = Navit::new(
+            "kimi_k3",
+            self.patch_size,
+            self.merge_kernel_size,
+            self.in_patch_limit,
+            self.patch_limit_on_one_side,
+            self.image_mean,
+            self.image_std,
+        )?;
         if self.transparent_bg_config.chessboard_square_size == 0 {
             return Err(MmError::invalid_input(
                 "kimi_k3 spec: chessboard square size must be positive",
@@ -180,35 +177,14 @@ impl KimiK3Spec {
         }
         self.size_tokens
             .as_ref()
-            .map_or(Ok(()), SizeTokens::validate)
+            .map_or(Ok(()), SizeTokens::validate)?;
+        Ok(navit)
     }
-}
-
-/// `navit_resize_image`'s result.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct NavitPlan {
-    pub new_width: u64,
-    pub new_height: u64,
-    pub pad_width: u64,
-    pub pad_height: u64,
-    /// The feature tokens: the length of the pad run.
-    pub num_tokens: usize,
 }
 
 pub struct KimiK3Processor {
     spec: KimiK3Spec,
-    lut: [[f32; 256]; 3],
-}
-
-/// `media_utils.normalize`: numpy runs each in-place f32 op against the f64
-/// mean and inverse std in f64, then casts back.
-fn normalize_lut(mean: f64, std: f64) -> [f32; 256] {
-    let std_inv = 1.0 / std;
-    core::array::from_fn(|v| {
-        let x = (v as f64 / 255.0) as f32;
-        let x = (f64::from(x) - mean) as f32;
-        (f64::from(x) * std_inv) as f32
-    })
+    navit: Navit,
 }
 
 /// `fill_transparent_bg_with` on HWC RGBA: an f32 blend truncated to u8.
@@ -227,60 +203,15 @@ fn composite(rgba: &[u8], h: usize, w: usize, bg: TransparentBgConfig) -> Vec<u8
     out
 }
 
-fn side(value: usize) -> Result<u32> {
-    u32::try_from(value).map_err(|_| MmError::limit_exceeded("kimi_k3: image side exceeds u32"))
-}
-
 impl KimiK3Processor {
     pub fn new(spec: KimiK3Spec) -> Result<Self> {
-        spec.validate()?;
-        let lut = core::array::from_fn(|c| normalize_lut(spec.image_mean[c], spec.image_std[c]));
-        Ok(Self { spec, lut })
+        let navit = spec.navit()?;
+        Ok(Self { spec, navit })
     }
 
     /// `navit_resize_image` from the source size alone.
     pub fn plan(&self, width: u32, height: u32) -> Result<NavitPlan> {
-        if width == 0 || height == 0 {
-            return Err(MmError::invalid_input(
-                "kimi_k3: image dimensions must be positive",
-            ));
-        }
-        let s = &self.spec;
-        let (w, h, ps) = (u64::from(width), u64::from(height), u64::from(s.patch_size));
-        let max_side = u64::from(s.patch_limit_on_one_side) * ps;
-        // Python divides by the exact int product; an f64 product rounds first.
-        let cells = (w / ps).max(1) * (h / ps).max(1);
-        if cells > EXACT_F64 {
-            return Err(MmError::limit_exceeded(
-                "kimi_k3: image is too large for exact resize planning",
-            ));
-        }
-        let scale = 1f64
-            .min((s.in_patch_limit as f64 / cells as f64).sqrt())
-            .min(max_side as f64 / w as f64)
-            .min(max_side as f64 / h as f64);
-        let fit = |v: u64| ((v as f64 * scale) as u64).clamp(1, max_side);
-        let (new_width, new_height) = (fit(w), fit(h));
-        let factor = u64::from(s.merge_kernel_size) * ps;
-        let pad = |v: u64| (factor - v % factor) % factor;
-        let (pad_width, pad_height) = (pad(new_width), pad(new_height));
-        let rows = (new_height + pad_height) / factor;
-        let cols = (new_width + pad_width) / factor;
-        let limit = u64::from(s.patch_limit_on_one_side);
-        let merge = u64::from(s.merge_kernel_size);
-        if rows * merge > limit || cols * merge > limit {
-            return Err(MmError::invalid_input(
-                "kimi_k3: token grid exceeds patch_limit_on_one_side",
-            ));
-        }
-        Ok(NavitPlan {
-            new_width,
-            new_height,
-            pad_width,
-            pad_height,
-            num_tokens: usize::try_from(rows * cols)
-                .map_err(|_| MmError::limit_exceeded("kimi_k3: token count exceeds usize"))?,
-        })
+        self.navit.plan(width, height)
     }
 
     /// An image's feature tokens, source width and height.
@@ -299,56 +230,18 @@ impl KimiK3Processor {
         })
     }
 
-    /// Zero-pad to the grid, normalize, and emit patches in row-major order.
-    fn patchify(&self, rgb: &[u8], nh: usize, nw: usize, gh: usize, gw: usize) -> Result<Vec<f32>> {
-        let ps = self.spec.patch_size as usize;
-        let len = [gw, 3, ps, ps]
-            .iter()
-            .try_fold(gh, |len, &n| len.checked_mul(n))
-            .ok_or_else(|| MmError::limit_exceeded("kimi_k3: feature size overflows usize"))?;
-        let mut out = Vec::new();
-        out.try_reserve_exact(len)
-            .map_err(|_| MmError::limit_exceeded("kimi_k3: feature allocation failed"))?;
-        out.resize(len, 0f32);
-        let elems = 3 * ps * ps;
-        execution::for_chunks_mut(&mut out, gw * elems, |i, row| {
-            for (j, patch) in row.chunks_exact_mut(elems).enumerate() {
-                for (c, plane) in patch.chunks_exact_mut(ps * ps).enumerate() {
-                    for py in 0..ps {
-                        let y = i * ps + py;
-                        for px in 0..ps {
-                            let x = j * ps + px;
-                            let v = if y < nh && x < nw {
-                                rgb[(y * nw + x) * 3 + c]
-                            } else {
-                                0
-                            };
-                            plane[py * ps + px] = self.lut[c][usize::from(v)];
-                        }
-                    }
-                }
-            }
-        });
-        Ok(out)
-    }
-
     /// `items` hold each image's feature tokens, source width and height.
     fn expand(&self, input_ids: &[i32], items: &[(usize, u32, u32)]) -> Result<TokenLayout> {
         let tokens = self.size_tokens()?;
-        let counts = items.iter().map(|item| item.0).collect::<Vec<_>>();
-        let mut layout =
-            token_layout::layout_by_placeholder(input_ids, self.spec.image_token_id, &counts)?;
-        for segment in &mut layout.segments {
-            if let Segment::Media {
-                item, expansion, ..
-            } = segment
-            {
-                let (_, width, height) = items[*item];
-                expansion.insert(0, ExpansionPart::Literal(tokens.header(width, height)));
-                expansion.push(ExpansionPart::Literal(tokens.end.clone()));
-            }
-        }
-        Ok(layout)
+        let image = self.spec.image_token_id;
+        token_layout::layout_by_placeholder_with(input_ids, image, items.len(), |item| {
+            let (n, width, height) = items[item];
+            Ok(vec![
+                ExpansionPart::Literal(tokens.header(width, height)),
+                ExpansionPart::Feature { id: image, n },
+                ExpansionPart::Literal(tokens.end.clone()),
+            ])
+        })
     }
 }
 
@@ -357,11 +250,11 @@ impl MmFamilyProcessor for KimiK3Processor {
         let image = decode_native(data, limits)?;
         let (height, width) = (image.height, image.width);
         if !image.exact_resize {
-            let plan = self.plan(side(width)?, side(height)?)?;
+            let plan = self.plan(self.navit.side(width)?, self.navit.side(height)?)?;
             if (plan.new_width, plan.new_height) != (width as u64, height as u64) {
                 return Err(MmError::unsupported(
-                    "kimi_k3: a palette, 1-bit, L with tRNS or CMYK source that needs a resize \
-                     is not mirrored",
+                    "kimi_k3: a palette, 1-bit, L with tRNS, 16-bit gray or CMYK source that \
+                     needs a resize is not mirrored",
                 ));
             }
         }
@@ -418,48 +311,30 @@ impl MmFamilyProcessor for KimiK3Processor {
                 "kimi_k3: pixel length does not match height * width * channels",
             ));
         }
-        let (width, height) = (side(w)?, side(h)?);
+        let (width, height) = (self.navit.side(w)?, self.navit.side(h)?);
         let plan = self.plan(width, height)?;
         let (nh, nw) = (plan.new_height as usize, plan.new_width as usize);
         let bg = self.spec.transparent_bg_config;
         let rgb = match (channels, (nh, nw) == (h, w)) {
             (4, true) => Cow::Owned(composite(pixels, nh, nw, bg)),
             (4, false) => Cow::Owned(composite(
-                &resize::resize_rgba(pixels, h, w, nh, nw),
+                &resize::try_resize_rgba(pixels, h, w, nh, nw)?,
                 nh,
                 nw,
                 bg,
             )),
             (_, true) => Cow::Borrowed(pixels.as_slice()),
-            (_, false) => Cow::Owned(resize::resize_rgb(
+            (_, false) => Cow::Owned(resize::try_resize_rgb(
                 pixels,
                 h,
                 w,
                 nh,
                 nw,
                 Resample::Pil(Filter::Bicubic),
-            )),
+            )?),
         };
-        let ps = self.spec.patch_size as usize;
-        let gh = (nh + plan.pad_height as usize) / ps;
-        let gw = (nw + plan.pad_width as usize) / ps;
-        let grid = [1, gh as u32, gw as u32];
-        Ok(ProcessedItem {
-            modality: media.modality(),
-            feature_token_count: plan.num_tokens,
-            feature: Tensor {
-                shape: vec![gh * gw, 3, ps, ps],
-                data: TensorData::F32(self.patchify(&rgb, nh, nw, gh, gw)?),
-            },
-            aux: vec![(
-                "image_grid_thw".to_string(),
-                Tensor {
-                    shape: vec![3],
-                    data: TensorData::I64(grid.iter().map(|&g| i64::from(g)).collect()),
-                },
-            )],
-            geometry: Some(Geometry::SourceSize { width, height }),
-        })
+        self.navit
+            .item(&rgb, &plan, width, height, "image_grid_thw")
     }
 
     fn layout(&self, input_ids: &[i32], items: &[ProcessedItem]) -> Result<TokenLayout> {
@@ -481,6 +356,7 @@ impl MmFamilyProcessor for KimiK3Processor {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::models::moonvit::normalize_lut;
 
     fn spec(patch_limit_on_one_side: u32) -> KimiK3Spec {
         KimiK3Spec {

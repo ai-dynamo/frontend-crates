@@ -8,7 +8,7 @@
 
 use crate::MmError;
 use crate::image::decode::{DecodeLimits, decode_rgb_smart};
-use crate::image::resize::resize_rgb;
+use crate::image::resize::try_resize_rgb;
 use crate::models::glm5_next::video::{self, VideoStage};
 use crate::models::glm5_next::{Glm5NextProcessor, Glm5NextSpec};
 use crate::models::qwen_vl::{MropeItem, Resampler, mrope_image_only, normalize_lut};
@@ -379,7 +379,7 @@ impl Glm5NextImageProcessor {
         let (content_h, content_w) = (content(h, canvas_h), content(w, canvas_w));
         let resized;
         let content_rgb = if (content_h, content_w) != (h, w) {
-            resized = resize_rgb(rgb, h, w, content_h, content_w, self.spec.resample.into());
+            resized = try_resize_rgb(rgb, h, w, content_h, content_w, self.spec.resample.into())?;
             &resized
         } else {
             rgb

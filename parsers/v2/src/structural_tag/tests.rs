@@ -1034,3 +1034,214 @@ fn invalid_required_and_named_requests_fail() {
     };
     assert!(QWEN3_CODER.build(&named).is_err());
 }
+
+fn json_schema_formats(value: &Value) -> Vec<&Value> {
+    fn visit<'a>(value: &'a Value, result: &mut Vec<&'a Value>) {
+        match value {
+            Value::Object(fields) => {
+                if fields.get("type") == Some(&json!("json_schema")) {
+                    result.push(value);
+                }
+                for child in fields.values() {
+                    visit(child, result);
+                }
+            }
+            Value::Array(children) => {
+                for child in children {
+                    visit(child, result);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut result = Vec::new();
+    visit(value, &mut result);
+    result
+}
+
+#[test]
+fn v41_argument_exclusion_is_scoped_and_honors_the_opt_out() {
+    let tools = tools();
+    let response_schema = json!({"type": "string", "const": "literal </｜ marker"});
+    for (family, builder) in [
+        ("deepseek_v41", &DEEPSEEK_DSML_V41),
+        ("deepseek_v4", &DEEPSEEK_DSML),
+        ("qwen3_coder", &QWEN3_CODER),
+        ("glm47", &GLM47),
+    ] {
+        for choice in [
+            StructuralTagToolChoice::Auto,
+            StructuralTagToolChoice::Required,
+            StructuralTagToolChoice::Named("get_weather"),
+        ] {
+            for exclude_special_tokens in [None, Some(true), Some(false)] {
+                for starts_in_reasoning in [false, true] {
+                    let tag = builder
+                        .build_with_options(
+                            &StructuralTagContext {
+                                tools: &tools,
+                                tool_choice: choice,
+                                parallel_tool_calls: Some(false),
+                                schema_mode: StructuralTagSchemaMode::Strict,
+                                structured_output_schema: Some(&response_schema),
+                                starts_in_reasoning,
+                            },
+                            &StructuralTagOptions {
+                                exclude_special_tokens,
+                                ..Default::default()
+                            },
+                        )
+                        .unwrap()
+                        .unwrap();
+                    let schemas = json_schema_formats(&tag);
+                    assert!(!schemas.is_empty(), "{family}: {tag}");
+                    for schema in schemas {
+                        let guarded = family == "deepseek_v41"
+                            && exclude_special_tokens != Some(false)
+                            && schema["style"] == "deepseek_v4_1_xml";
+                        if guarded {
+                            assert_eq!(schema["excludes"], json!(["</｜"]));
+                        } else {
+                            assert!(schema.get("excludes").is_none(), "{family}: {schema}");
+                        }
+                        if schema["style"] == "json" {
+                            assert_eq!(schema["json_schema"], response_schema);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn v41_argument_exclusion_skips_length_bounded_schemas() {
+    let excludes = |parameters: Value| {
+        let tool = Tool {
+            name: "reply".to_string(),
+            description: None,
+            strict: Some(true),
+            parameters,
+        };
+        let tag = DEEPSEEK_DSML_V41
+            .build_with_options(
+                &StructuralTagContext {
+                    tools: std::slice::from_ref(&tool),
+                    tool_choice: StructuralTagToolChoice::Named("reply"),
+                    parallel_tool_calls: Some(false),
+                    schema_mode: StructuralTagSchemaMode::Strict,
+                    structured_output_schema: None,
+                    starts_in_reasoning: false,
+                },
+                &StructuralTagOptions::default(),
+            )
+            .unwrap()
+            .unwrap();
+        let schemas = json_schema_formats(&tag);
+        assert_eq!(schemas.len(), 1, "{tag}");
+        schemas[0].get("excludes").cloned()
+    };
+    let object = |properties: Value| json!({"type": "object", "properties": properties, "additionalProperties": false});
+
+    assert_eq!(
+        excludes(object(json!({"text": {"type": "string"}}))),
+        Some(json!(["</｜"]))
+    );
+    // A property named like the keyword is not a bound.
+    assert_eq!(
+        excludes(object(json!({"maxLength": {"type": "string"}}))),
+        Some(json!(["</｜"]))
+    );
+    assert_eq!(
+        excludes(object(json!({"text": {"type": "string", "maxLength": 80}}))),
+        None
+    );
+    let mut nested = object(json!({"item": {"$ref": "#/$defs/item"}}));
+    nested["$defs"] = json!({"item": object(json!({"title": {"type": "string", "minLength": 1}}))});
+    assert_eq!(excludes(nested), None);
+}
+
+#[test]
+fn kimi_k3_standalone_structured_output_wraps_native_response_envelope() {
+    let schema = json!({
+        "type": "object",
+        "properties": {"answer": {"type": "string"}},
+        "required": ["answer"],
+        "additionalProperties": false
+    });
+    let expected_response = json!({
+        "type": "sequence",
+        "elements": [
+            {
+                "type": "optional",
+                "content": {
+                    "type": "const_string",
+                    "value": "<|open|>response<|sep|>"
+                }
+            },
+            {
+                "type": "json_schema",
+                "json_schema": schema,
+                "style": "json"
+            },
+            {
+                "type": "optional",
+                "content": {
+                    "type": "const_string",
+                    "value": "<|close|>response<|sep|>"
+                }
+            },
+            {
+                "type": "optional",
+                "content": {
+                    "type": "const_string",
+                    "value": "<|close|>message<|sep|>"
+                }
+            }
+        ]
+    });
+
+    let offered_tools = tools();
+    let cases = [
+        (StructuralTagToolChoice::Auto, &[][..]),
+        (StructuralTagToolChoice::None, &[][..]),
+        (StructuralTagToolChoice::None, &offered_tools[..]),
+    ];
+
+    for (choice, request_tools) in cases {
+        let with_thinking =
+            build_with_structured_output(&KIMI_K3, choice, request_tools, None, true, &schema);
+        assert_eq!(with_thinking["format"]["type"], "sequence");
+        let elements = with_thinking["format"]["elements"].as_array().unwrap();
+        assert_eq!(elements.len(), 2);
+        assert_eq!(elements[0]["type"], "tag");
+        assert_eq!(elements[0]["begin"], "");
+        assert_eq!(elements[0]["end"], "<|close|>think<|sep|>");
+        assert_eq!(elements[0]["content"]["type"], "any_text");
+        assert_eq!(elements[1], expected_response);
+
+        let without_thinking =
+            build_with_structured_output(&KIMI_K3, choice, request_tools, None, false, &schema);
+        assert_eq!(without_thinking["format"], expected_response);
+
+        let external_boundary = KIMI_K3
+            .build_with_options(
+                &StructuralTagContext {
+                    tool_choice: choice,
+                    tools: request_tools,
+                    parallel_tool_calls: None,
+                    schema_mode: StructuralTagSchemaMode::Auto,
+                    structured_output_schema: Some(&schema),
+                    starts_in_reasoning: true,
+                },
+                &StructuralTagOptions {
+                    reasoning_boundary: ReasoningBoundary::External,
+                    tool_arguments_any_order: true,
+                    ..Default::default()
+                },
+            )
+            .expect("kimi_k3 external-boundary structured output should build")
+            .expect("kimi_k3 standalone structured output should emit a tag");
+        assert_eq!(external_boundary["format"], expected_response);
+    }
+}

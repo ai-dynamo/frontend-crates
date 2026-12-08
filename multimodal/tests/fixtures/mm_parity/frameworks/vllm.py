@@ -146,6 +146,9 @@ class VllmPath:
             output["image_grid_thw"] = [grid.data.tolist() for grid in grids]
         if items and all("image_sizes" in item for item in items):
             output["image_sizes"] = [item["image_sizes"].data.flatten().tolist() for item in items]
+        positions = [item.get("pixel_position_ids") for item in items]
+        if items and None not in positions:
+            output["image_position_ids_sha256"] = [sha256(p.data.numpy(), "<i8") for p in positions]
         if self.rope is not None:
             specs = [
                 MultiModalFeatureSpec(

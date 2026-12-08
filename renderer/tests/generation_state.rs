@@ -282,10 +282,9 @@ fn kimi_named_tools_and_response_schema_use_actual_channel() {
 }
 
 #[test]
-fn inkling_opens_an_assistant_without_selecting_a_channel() {
+fn inkling_leaves_the_assistant_header_to_the_model() {
     let mut request = user_request();
-    let prompt = check(&InklingFormatter, &request, GenerationState::Unopened);
-    assert!(prompt.as_str().ends_with("<|message_model|>"));
+    check(&InklingFormatter, &request, GenerationState::Unopened);
     request.generation_prompt = false;
     check(&InklingFormatter, &request, GenerationState::Unknown);
 }
