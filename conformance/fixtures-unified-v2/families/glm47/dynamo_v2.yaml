@@ -1,15 +1,15 @@
-capture_selection: {"family":"glm47","implementation":"dynamo_v2","lineage":[{"family":"glm47","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/glm47/dynamo_v2-0.10.11.yaml","version":"0.10.11"},{"family":"glm47","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/glm47/dynamo_v2-0.10.12.yaml","version":"0.10.12"},{"family":"glm47","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/glm47/dynamo_v2-0.10.13.yaml","version":"0.10.13"},{"family":"glm47","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/glm47/dynamo_v2-0.10.14.yaml","version":"0.10.14"},{"family":"glm47","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/glm47/dynamo_v2-0.10.15.yaml","version":"0.10.15"},{"family":"glm47","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/glm47/dynamo_v2-0.10.16.yaml","version":"0.10.16"},{"family":"glm47","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/glm47/dynamo_v2-0.10.17.yaml","version":"0.10.17"},{"family":"glm47","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/glm47/dynamo_v2-0.10.18.yaml","version":"0.10.18"},{"family":"glm47","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/glm47/dynamo_v2-0.10.19.yaml","version":"0.10.19"},{"family":"glm47","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/glm47/dynamo_v2-0.10.7.yaml","version":"0.10.7"},{"family":"glm47","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/glm47/dynamo_v2-0.10.9.yaml","version":"0.10.9"}],"mode":"unified","payload_sha256":"a7e39547aa115f94c7ac9cf6f69d5fa7e88dbcab07a13ea5e58c9263c8d57ff2","source":"conformance/fixtures-unified-v2/families/glm47/dynamo_v2-0.10.19.yaml","surface":"unified","version":"0.10.19"}
+capture_selection: {"family":"glm47","implementation":"dynamo_v2","lineage":[{"family":"glm47","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/glm47/dynamo_v2-0.10.11.yaml","version":"0.10.11"},{"family":"glm47","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/glm47/dynamo_v2-0.10.12.yaml","version":"0.10.12"},{"family":"glm47","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/glm47/dynamo_v2-0.10.13.yaml","version":"0.10.13"},{"family":"glm47","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/glm47/dynamo_v2-0.10.14.yaml","version":"0.10.14"},{"family":"glm47","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/glm47/dynamo_v2-0.10.15.yaml","version":"0.10.15"},{"family":"glm47","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/glm47/dynamo_v2-0.10.16.yaml","version":"0.10.16"},{"family":"glm47","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/glm47/dynamo_v2-0.10.17.yaml","version":"0.10.17"},{"family":"glm47","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/glm47/dynamo_v2-0.10.18.yaml","version":"0.10.18"},{"family":"glm47","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/glm47/dynamo_v2-0.10.19.yaml","version":"0.10.19"},{"family":"glm47","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/glm47/dynamo_v2-0.10.7.yaml","version":"0.10.7"},{"family":"glm47","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/glm47/dynamo_v2-0.10.9.yaml","version":"0.10.9"}],"mode":"unified","payload_sha256":"69e7fcc4e9505d538ebcad2273e8f4de8fcd1bee4475f53793fe4363954d1b17","source":"conformance/fixtures-unified-v2/families/glm47/dynamo_v2-0.10.19.yaml","surface":"unified","version":"0.10.19"}
 document:
   mode: unified
 schema_version: 3
 provenance:
   status: captured
-  origin: origin_c611b3b5ecf0fa5e
+  origin: origin_94d64f036df1de4d
 origins:
-  origin_c611b3b5ecf0fa5e:
+  origin_94d64f036df1de4d:
     crate_version: 0.10.19
-    source_sha256: f7d9a0db6bc27f89d77bad781585a049a2df6207cdc59ef56cfbba78ccee9b00
-    git_commit: 2332f852d12edbe6557496065cb41321a896bfed
+    source_sha256: 286b564d54aee22f4a8bc82df813f7b84cb23575f21fdb4be674f3d645352a3c
+    git_commit: 8cc7038771b824e0becce23234eb99a03d945d94
   origin_883f78c28b7d2088:
     crate_version: 0.10.7
     source_sha256: f619b8a811eb503baaf21c349ce337090f35340f22cc0e05a776dff1402e533f
@@ -48,7 +48,7 @@ contexts:
     mode: unified
     record_metadata:
       parser_path: unified
-  context_ceb4622e88416b3e:
+  context_cde88a4defd4137f:
     mode: unified
     record_metadata:
       parser_path: unified
@@ -158,8 +158,8 @@ contexts:
             - delta_text: ‹finish›
         provenance:
           crate_version: 0.10.19
-          source_sha256: f7d9a0db6bc27f89d77bad781585a049a2df6207cdc59ef56cfbba78ccee9b00
-          git_commit: 2332f852d12edbe6557496065cb41321a896bfed
+          source_sha256: 286b564d54aee22f4a8bc82df813f7b84cb23575f21fdb4be674f3d645352a3c
+          git_commit: 8cc7038771b824e0becce23234eb99a03d945d94
           implementation: dynamo_v2
           version: 0.10.19
           adapter_sha256: 336fc5f926297f4a860026da32ae67dbc43aae4cf8bf5ff35fb5155a0912ff28
@@ -301,6 +301,16 @@ contexts:
           crate_version: 0.10.19
           source_sha256: b23b1477f349806b289ad5f441ba0b4f2818b0e2f102bffaeaeb81b53326d1ca
           git_commit: 5692ff6bee0aeccc9cab9a68d26b007aa51bf2f1
+          implementation: dynamo_v2
+          version: 0.10.19
+          adapter_sha256: 336fc5f926297f4a860026da32ae67dbc43aae4cf8bf5ff35fb5155a0912ff28
+          job_sha256: ecaa6e173a14e572988f57d4f9d760c0d8afada5dcbefddae513fddbee6ec5d7
+        resolution: fresh_execution
+      - result_ref: b42c03c38ec09a88754dd4f588d0886fada4e45cbb0fac85fd8b9e88953e0ed7
+        provenance:
+          crate_version: 0.10.19
+          source_sha256: f7d9a0db6bc27f89d77bad781585a049a2df6207cdc59ef56cfbba78ccee9b00
+          git_commit: 2332f852d12edbe6557496065cb41321a896bfed
           implementation: dynamo_v2
           version: 0.10.19
           adapter_sha256: 336fc5f926297f4a860026da32ae67dbc43aae4cf8bf5ff35fb5155a0912ff28
@@ -2484,7 +2494,7 @@ records:
       - expected: []
   glm47_parameterless_call_shape_inside_argument:
     case_key: UNIFIED.glm5-parameterless_call_shape_inside_argument
-    context: context_ceb4622e88416b3e
+    context: context_cde88a4defd4137f
     request: df259a37fa01485d58e1f5509e33107a2fd40c601d3c01c76473df1e2f1cb384
     output:
       assembled:
