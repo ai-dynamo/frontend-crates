@@ -187,9 +187,11 @@ def write_sglang_qwen_video(text: str) -> None:
     sized = [(n, h, w) for n in [2, 4, 20, 64, 150, 300, 400, 768] for h, w in sizes]
     # Refused before the frame count matters.
     sized += [(4, 5, 1001), (4, 0, 320)]
+    # A zero budget gives every frame count the same size.
+    zero_budget = [(2, h, w) for h, w in sizes]
 
     lines = []
-    for video_max_pixels, cases in [(None, picks + sized), (4_000_000, sized), (0, sized)]:
+    for video_max_pixels, cases in [(None, picks + sized), (4_000_000, sized), (0, zero_budget)]:
         ns = load_sglang_qwen_video(text, video_max_pixels)
         values = [ns[k] for k in ("FPS", "FPS_MIN_FRAMES", "FPS_MAX_FRAMES", "FRAME_FACTOR",
                                   "IMAGE_FACTOR", "VIDEO_MIN_PIXELS", "VIDEO_MAX_PIXELS",

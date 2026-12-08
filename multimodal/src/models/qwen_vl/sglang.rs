@@ -38,7 +38,8 @@ pub struct SglangQwenVideoPreprocess {
     /// Upper bound on the pixels of one resized frame.
     pub max_pixels: usize,
     /// Pixel budget of the clip: each group of `frame_factor` kept frames
-    /// gets an even share, as one frame.
+    /// gets an even share, as one frame. A negative budget in SGLang gives the
+    /// same sizes as 0: pass 0 for it.
     pub total_pixels: usize,
 }
 
