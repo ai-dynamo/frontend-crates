@@ -26,6 +26,7 @@ import copy
 import re
 import shutil
 import sys
+from contextlib import ExitStack
 from functools import lru_cache
 from pathlib import Path
 
@@ -35,10 +36,13 @@ import yaml_fast
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from dynamo_version import compact_capture_origin, validate_capture_provenance  # noqa: E402
 from gen_unified_golden import build_cases  # noqa: E402
-from capture_stimulus import _without_synthetic_finish_step, capture_input  # noqa: E402
+from capture_stimulus import V1_SPLIT_SCENARIOS, _without_synthetic_finish_step, capture_input  # noqa: E402
 from unified_taxonomy import numbered_id  # noqa: E402
 import unified_history  # noqa: E402
 import capture_sources
+from dynamo_version import source_fingerprint
+import normalized_yaml
+from publish_current_capture import atomic_write, capture_lock
 from unified_tools import unified_tools
 
 CONF = Path(__file__).resolve().parents[2]   # <repo>/conformance
@@ -309,10 +313,114 @@ def append_authored_inputs():
     return owner(CONF / "fixtures-unified-v2", append)
 
 
+def native_latest_observations(feed):
+    if feed.get("capture_provenance", {}).get("source_sha256") != source_fingerprint(REPO):
+        raise ValueError("native latest capture feed differs from current parser source")
+    observations = {}
+    for row in feed["cases"]:
+        _key, family, scenario = _case_key(row["id"])
+        if row["family"] != family or row["parser_path"] != "unified":
+            raise ValueError(f"native capture family or route differs from its case: {row['id']}")
+        cases = observations.setdefault(family, {})
+        if scenario in cases:
+            raise ValueError(f"duplicate native latest case: {row['id']}")
+        request = _request_stimulus(row, keep_finish_chunk=_historical_finish_chunk(family, scenario))
+        if row.get("dynamo_error"):
+            outcome = {"error": {"code": "native_parser_error", "detail": row["dynamo_error"]}}
+        elif row.get("dynamo_unavailable"):
+            outcome = {"unavailable": row["dynamo_unavailable"]}
+        else:
+            outcome = {"value": {"assembled": row["dynamo"],
+                                 "chunks": [{"expected": chunk["dynamo"]} for chunk in row["chunks"]]}}
+        cases[scenario] = request, outcome
+    return observations
+
+
+def write_native_latest(feed, version):
+    root = CONF / "fixtures-unified-v2"
+    targets = {path.parent.name: path for path in (root / "families").glob(f"*/{normalized_yaml.NATIVE_LATEST}")}
+    observations = native_latest_observations(feed)
+    first_families = observations.keys() - targets.keys()
+    if not observations or (observations.keys() & targets.keys() and not targets.keys() <= observations.keys()):
+        raise ValueError("native Latest feed differs from the canonical family set")
+    registry_path = REPO / "conformance/utils/src/parser_families.yaml"
+    registry_bytes = None
+    if first_families:
+        registry_bytes = registry_path.read_bytes()
+        registry = yaml.safe_load(registry_bytes).get("unified", {})
+        if any(registry.get(family, {}).get("native") is not True for family in first_families):
+            raise ValueError("first latest capture requires a declared native family")
+        for family in first_families:
+            targets[family] = root / "families" / family / normalized_yaml.NATIVE_LATEST
+    selected = {family: targets[family] for family in observations}
+    payloads = {}
+    authored = {}
+    for family_name, target in sorted(selected.items()):
+        if family_name in first_families and (target.exists() or target.is_symlink()):
+            raise ValueError("first latest capture target already exists")
+        path = target.with_name(unified_history.FAMILY_DOCUMENT_NAME)
+        authored[path] = path.read_bytes()
+        storage = unified_history._parse_yaml_raw(path, authored[path])
+        family = unified_history._validate_family(path, normalized_yaml.expand_family(storage))
+        measured = observations[family_name]
+        records = {}
+        for case_id, case in family.cases.items():
+            if case["lifecycle"] != "active" or case["scenario"] in V1_SPLIT_SCENARIOS:
+                continue
+            captured = measured.pop(case["scenario"], None)
+            if captured is None:
+                raise ValueError(f"native Latest is missing {family_name}/{case_id}")
+            request, observation = captured
+            if not unified_history.typed_equal(request, case["request"]):
+                raise ValueError(f"native Latest request differs from authored case {family_name}/{case_id}")
+            if "value" in observation:
+                output = observation["value"]
+                schedule = _without_synthetic_finish_step(case["request"])
+                if len(output["chunks"]) != len(schedule["chunks"]) + 1:
+                    raise ValueError(f"native Latest has incomplete chunks for {family_name}/{case_id}")
+            records[case_id] = {"member": f"{capture_sources.STORE}/families/{family_name}/dynamo_v2-{version}.yaml",
+                "value": {"case_key": case["display_id"],
+                          "document": {"mode": MODE, "captured_with": {"dynamo_v2": version},
+                                       "record_metadata": {"parser_path": "unified"}},
+                          "stimulus": {"inline": request, "semantic_sha256": normalized_yaml.request_digest(request)},
+                          "observation": observation}}
+        if measured:
+            raise ValueError(f"native Latest contains unknown scenarios: {family_name}/{sorted(measured)}")
+        snapshot = {"schema_version": 2, "provenance": {"status": "legacy", "captured_with": {"dynamo_v2": version}},
+                    "document": {"mode": MODE}, "records": records}
+        unified_history._validate_complete_snapshot(target, snapshot, family, "dynamo_v2", version)
+        native = normalized_yaml.encode_snapshot(snapshot, storage)
+        for field in ("provenance", "origins", "producers"):
+            del native[field]
+        for record in [native["record_defaults"], *native["records"].values()]:
+            for field in ("member", "producer"):
+                record.pop(field, None)
+        data = unified_history.dump_yaml(native).encode()
+        if family_name in first_families or target.read_bytes() != data:
+            payloads[target] = data
+    with ExitStack() as locks:
+        for family in sorted(selected):
+            locks.enter_context(capture_lock(REPO, family, "dynamo_v2", "unified"))
+        locks.enter_context(unified_history._store_mutation_lock(root))
+        for path, data in authored.items():
+            if path.read_bytes() != data:
+                raise ValueError(f"authored cases changed during native Latest capture: {path}")
+        if registry_bytes is not None and registry_path.read_bytes() != registry_bytes:
+            raise ValueError("native family declarations changed during native Latest capture")
+        for family in first_families:
+            target = targets[family]
+            if target.exists() or target.is_symlink():
+                raise ValueError("first latest capture target already exists")
+        for target, data in payloads.items():
+            atomic_write(target, data)
+    return len(payloads)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--split-only-family", help="materialize authored input and GOLDEN only for a native: false family")
     parser.add_argument("--authored-inputs", action="store_true", help="append independently authored inputs and GOLDEN; preserve existing cases")
+    parser.add_argument("--native-latest", action="store_true", help="replace Dynamo v2 Latest from the Rust capture feed")
     args = parser.parse_args()
     if args.authored_inputs:
         print(f"updated {len(append_authored_inputs())} authored input documents")
@@ -321,6 +429,11 @@ def main():
         write_split_only_family(args.split_only_family)
         return
     feed = _load_rust_capture((BUILD / "unified_results.yaml").read_text())
+    if args.native_latest:
+        if feed["schema"] not in {"unified-native-latest/v1", "unified-results/v1"}:
+            raise ValueError("invalid native Latest capture feed schema")
+        print(f"updated {write_native_latest(feed, feed['capture_provenance']['crate_version'])} native Latest capture documents")
+        return
     provenance = validate_capture_provenance(REPO, feed.get("capture_provenance"))
     caps = {}
     for impl, fname in (

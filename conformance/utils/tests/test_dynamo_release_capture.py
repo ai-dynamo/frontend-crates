@@ -21,7 +21,7 @@ import capture_sources
 from capture_dynamo_versions import coverage_inventory, freeze_adapters, validate_adapter_binding, validate_frozen_adapters, validate_source_identity
 import gen_unified_golden as golden
 import unified_history
-from v1_capture_retention import selected_targets
+from replay_latest import PINNED_LATEST_V1
 import generation_workers
 from viewer_catalog import _index_unified_families
 from capture_stimulus import execution_outcome, select_peer_observation
@@ -172,20 +172,16 @@ def test_v1_history_covers_registered_families_and_refreshes_current_snapshots()
     # Published v1 probes consume text; model-bound admitted pieces have no v1 capture.
     batch_families = {family for family in families
                       if registry[family].get("input_mode") != "admitted_pieces"}
-    inventory = yaml.safe_load((ROOT / "conformance/dynamo-capture-inventory.yaml").read_text())
-    versions = {target["version"] for target in selected_targets(inventory["targets"]) if target["implementation"] == "dynamo_v1"}
     assert {"llama3_json", "qwen25"} <= legacy_families
-    assert len(versions) == 1
     implementations = {"dynamo_v1", "dynamo_v1_jail"}
     for path in (store / "families").glob("*/dynamo_v1*.yaml"):
         identity = unified_history.source_identity(path.relative_to(store).as_posix())
         if identity["implementation"] in implementations:
             assert int(identity["version"].split(".")[0]) < 11, path
-    newest, = versions
     current = capture_sources.current(ROOT)
     assert {(row["family"], row["implementation"], row["version"]) for row in current["captures"]
             if row["implementation"] in implementations} == {
-        (family, implementation, newest) for family in batch_families for implementation in implementations
+        (family, implementation, PINNED_LATEST_V1) for family in batch_families for implementation in implementations
     }
     for family in sorted(batch_families):
         authored = unified_history.load_yaml(store / "families" / family / "inputs_and_golden.yaml")
@@ -196,7 +192,7 @@ def test_v1_history_covers_registered_families_and_refreshes_current_snapshots()
             }
         for implementation in implementations:
             version, records = latest_records(ROOT, family, implementation, catalog=current)
-            assert version == newest
+            assert version == PINNED_LATEST_V1
             assert records.keys() == active.keys()
             for key, record in records.items():
                 assert typed_equal(record["capture_input"], active[key]["request"])

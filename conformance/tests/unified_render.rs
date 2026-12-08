@@ -1195,10 +1195,12 @@ fn compare_committed_dynamo_capture_for_family(
             root.display()
         );
     }
-    // Advancing the parser build does not relabel retained evidence. Compare the
-    // newest recorded snapshot with this build and reject changed live outputs.
-    let capture_dir = common::latest_recorded_capture_dir(root, "dynamo_v2-")
-        .expect("no committed dynamo_v2-<ver> capture dir");
+    let capture_dir = root.join(common::UNIFIED_DYNAMO_V2_CURRENT_CAPTURE);
+    assert!(
+        capture_dir.is_dir(),
+        "missing committed Dynamo v2 Latest capture directory: {}",
+        capture_dir.display()
+    );
 
     let input_dirs = shared_overlay_dirs(root, "inputs");
     let native_families: BTreeSet<String> = common::unified_families()
@@ -1361,7 +1363,7 @@ fn assert_dynamo_capture_matches(checked: usize, stale: &[String]) {
 #[test]
 fn plain_capture_records_reach_live_guard() {
     let root = std::env::temp_dir().join(format!("dynamo-plain-capture-{}", std::process::id()));
-    let base = root.join("dynamo_v2-0.6.0");
+    let base = root.join(common::UNIFIED_DYNAMO_V2_CURRENT_CAPTURE);
     std::fs::create_dir_all(root.join("dynamo_v2-0.5.0")).unwrap();
     std::fs::create_dir_all(root.join("dynamo_v2-999.0.0+historical")).unwrap();
     let write = |directory: &std::path::Path, key: &str, doc: &Value| {
@@ -1396,9 +1398,19 @@ fn plain_capture_records_reach_live_guard() {
         captures.insert(key, json!({"family":"gemma4","cases":{key:{
             "capture_input":stimulus,"assembled":[{"kind":"text","text":key}],"chunks":output_chunks}}}));
     }
-    write(&base, "old", &captures["old"]);
-    write(&base, "retained", &captures["retained"]);
-    write(&base, "added", &captures["added"]);
+    let release = root.join("dynamo_v2-0.6.0");
+    for (key, capture) in &captures {
+        write(&release, key, capture);
+    }
+    let failure = std::panic::catch_unwind(|| validate_committed_dynamo_capture(&root))
+        .expect_err("a release capture must not substitute for Latest");
+    assert!(
+        failure
+            .downcast_ref::<String>()
+            .unwrap()
+            .contains(&base.display().to_string())
+    );
+    std::fs::rename(&release, &base).unwrap();
     validate_committed_dynamo_capture(&root);
 
     std::fs::remove_file(base.join("gemma4/old.yaml")).unwrap();
@@ -1443,10 +1455,7 @@ fn current_plain_version_reaches_live_guard_and_binds_tools() {
     std::fs::create_dir_all(&root).unwrap();
     let provenance = common::dynamo_capture_provenance(Some("current"));
     assert!(provenance["label"].as_str().unwrap().contains("+source."));
-    let base = root.join(format!(
-        "dynamo_v2-{}",
-        provenance["crate_version"].as_str().unwrap()
-    ));
+    let base = root.join(common::UNIFIED_DYNAMO_V2_CURRENT_CAPTURE);
     let make = |key: &str, text: &str, assembled: Value| {
         let init = Init::default();
         let chunks = dynamo_chunks("gemma4", text, &init);

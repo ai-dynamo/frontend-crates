@@ -1,28 +1,6 @@
-capture_selection: {"family":"ergo","implementation":"dynamo_v2","lineage":[{"family":"ergo","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/ergo/dynamo_v2-0.10.14.yaml","version":"0.10.14"},{"family":"ergo","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/ergo/dynamo_v2-0.10.15.yaml","version":"0.10.15"}],"mode":"unified","payload_sha256":"9d55b88418622adc52f1d13da90730bf41cf24b140d3d00421b1afd0eca7f897","source":"conformance/fixtures-unified-v2/families/ergo/dynamo_v2-0.10.15.yaml","surface":"unified","version":"0.10.15"}
 document:
   mode: unified
 schema_version: 3
-provenance:
-  status: captured
-  origin: origin_bc61c86cb224f04c
-origins:
-  origin_bc61c86cb224f04c:
-    crate_version: 0.10.15
-    source_sha256: 967d4a2d685f9f908331c12533619b1aaaeb77bec2047018be408bf7e676df4a
-    git_commit: 82ce7e1e663d112bf8d81293f1e88765ced51c35
-  origin_60bdf226376b146e:
-    crate_version: 0.10.14
-    source_sha256: 15e8fd3d704718de13c0b3e230b88b7ce1b59c095c7de900854262dea07a8e11
-    git_commit: 4ab6f1e3af83ae5928afa2886b56229255b92ba5
-producers:
-  producer_6e3f6ef7475125a4:
-    captured_with:
-      dynamo_v2: 0.10.14
-    capture_origin: origin_60bdf226376b146e
-  producer_e582e2a5c7b5054d:
-    captured_with:
-      dynamo_v2: 0.10.15
-    capture_origin: origin_bc61c86cb224f04c
 contexts:
   context_cdf0b3c0134ec96f:
     mode: unified
@@ -49,8 +27,6 @@ contexts:
         starting_state: Response
         tool_output_mode: Native
 record_defaults:
-  member: conformance/fixtures-unified-v2/families/ergo/dynamo_v2-0.10.15.yaml
-  producer: producer_6e3f6ef7475125a4
   context: context_cdf0b3c0134ec96f
 records:
   arg_array_quoted_parameter_close:
@@ -430,7 +406,6 @@ records:
       - expected: []
   arg_numeric_overflow_siblings_finite:
     case_key: UNIFIED.7-tool-argument-numeric-precision-arg_numeric_overflow_siblings_finite
-    producer: producer_e582e2a5c7b5054d
     context: context_f6a442a46bddd914
     request: 2ce4e4312d4dcb6abffaea2c5886aa6a2d65937fefe6c97a5182fb214af0afeb
     output:
@@ -447,7 +422,6 @@ records:
       - expected: []
   arg_numeric_overflow_siblings_negative:
     case_key: UNIFIED.7-tool-argument-numeric-precision-arg_numeric_overflow_siblings_negative
-    producer: producer_e582e2a5c7b5054d
     context: context_f6a442a46bddd914
     request: 4023bbe3221ef4865c41cc36c51c9e4c255f18aa26e72f69fa9ffe64a93f0b50
     output:
@@ -464,7 +438,6 @@ records:
       - expected: []
   arg_numeric_overflow_siblings_positive:
     case_key: UNIFIED.7-tool-argument-numeric-precision-arg_numeric_overflow_siblings_positive
-    producer: producer_e582e2a5c7b5054d
     context: context_f6a442a46bddd914
     request: 055ba64fee6f64c7183beeaa79bf7622bdeb600a55aab50f65c12d2c8eab456a
     output:
@@ -689,7 +662,6 @@ records:
       - expected: []
   deepseek_v41_mixed_control_text_in_string:
     case_key: UNIFIED.7-tool-argument-text-preservation-deepseek_v41_mixed_control_text_in_string
-    producer: producer_e582e2a5c7b5054d
     context: context_f6a442a46bddd914
     request: a1c783b4962a63c33d94feb20b865848bd9ff6d8d40fab345155b9d329888642
     output:
@@ -993,7 +965,6 @@ records:
       - expected: []
   malformed_json_then_two_valid_calls:
     case_key: UNIFIED.5-malformed_json_then_two_valid_calls
-    producer: producer_e582e2a5c7b5054d
     context: context_f6a442a46bddd914
     request: 64c6152f55a722a289338787fd543d0cc1ace225888752010d55d70082ae6107
     output:
@@ -3300,7 +3271,6 @@ records:
       - expected: []
   tool_in_reason:
     case_key: UNIFIED.12-tool_in_reason
-    producer: producer_e582e2a5c7b5054d
     context: context_f6a442a46bddd914
     request: 08905cacc5fd12d3a6ad736e9d8b6f169bcc672acde3bc261c5a35256f59ff8c
     output:
@@ -3314,7 +3284,6 @@ records:
       - expected: []
   tool_in_reason_with_text:
     case_key: UNIFIED.12-tool_in_reason_with_text
-    producer: producer_e582e2a5c7b5054d
     context: context_f6a442a46bddd914
     request: 6ef44dac5a4d47226435698a76ebfdf5ad6fa73987df076c7d7c1491af7bf814
     output:

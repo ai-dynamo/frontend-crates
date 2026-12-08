@@ -5,15 +5,15 @@ import { test } from 'node:test';
 await test('native Latest uses each family current capture and preserves historical choices', async () => {
   const { default: assert } = await import('node:assert/strict');
   const { readFile } = await import('node:fs/promises');
-  const { tabCandidates, familyCaptureSource, selectedUnifiedFamilies, canonicalUnifiedEvents } = await import('./model.js');
+  const { NATIVE_LATEST, tabCandidates, familyCaptureSource, selectedUnifiedFamilies, canonicalUnifiedEvents } = await import('./model.js');
   const { parseYaml } = await import('./yaml_data.js');
   const { expandFamily, expandSnapshot } = await import('./normalization.js');
   const families = ['gpt_oss', 'ergo'];
   const captures = await Promise.all(families.map(async family => parseYaml(await readFile(
     new URL(`../fixtures-unified-v2/families/${family}/dynamo_v2.yaml`, import.meta.url), 'utf8'), { unified: true })));
-  const current = captures.map((capture, index) => ({ ...capture.capture_selection, family: families[index], implementation: 'dynamo_v2' }));
-  const candidates = current.map(row => ({ mode: 'unified', implementation: 'dynamo_v2', version: row.version,
-    capture_families: [row.family], native_unified_families: [row.family] }));
+  const current = families.map(family => ({ family, implementation: 'dynamo_v2', version: NATIVE_LATEST }));
+  const candidates = [NATIVE_LATEST, '0.10.15', '0.10.14'].map(version => ({ mode: 'unified', implementation: 'dynamo_v2', version,
+    capture_families: families, native_unified_families: families }));
   const inputs = parseYaml(await readFile(new URL('../fixtures-unified-v2/families/gpt_oss/inputs_and_golden.yaml', import.meta.url), 'utf8'), { unified: true });
   const expanded = await expandFamily(inputs);
   const id = 'gpt_oss_native_builtin_recipient_json';
@@ -22,20 +22,22 @@ await test('native Latest uses each family current capture and preserves histori
   for (const mode of ['latest', 'history']) {
     const catalog = {
       capture_generation: { mode, current },
-      metadata: { selection_policy: { unified: { reference: 'dynamo_v2', implementation_order: ['dynamo_v2'], historical_control_aliases: {}, golden_bucket: 'B' } },
+      metadata: { dynamo_v2_producer: { crate_version: '0.10.15' }, selection_policy: { unified: { reference: 'dynamo_v2', implementation_order: ['dynamo_v2'], historical_control_aliases: {}, golden_bucket: 'B' } },
         implementations: [], unified_capture_policy: {} },
       sources: { candidates, unified: families.map(family => ({ kind: 'inputs-and-golden', family })) },
     };
     const choices = tabCandidates(catalog, { mode: 'unified' });
     const latest = choices.find(item => item.control.key === 'dynamo');
     const source = familyCaptureSource(latest.source, 'gpt_oss');
-    assert.equal(source.version, captures[0].capture_selection.version);
-    assert.equal(familyCaptureSource(latest.source, 'ergo').version, captures[1].capture_selection.version);
+    assert.equal(source.version, NATIVE_LATEST);
+    assert.equal(familyCaptureSource(latest.source, 'ergo').version, NATIVE_LATEST);
+    assert.equal(latest.source.id, `dynamo_v2@unified@${NATIVE_LATEST}`);
+    assert.equal(latest.control.label, 'main (0.10.15)');
+    assert.equal(choices.filter(item => item.source.version === NATIVE_LATEST).length, 1);
     assert.deepEqual([...selectedUnifiedFamilies(catalog, [latest])].sort(), [...families].sort());
-    const observed = source.version === captures[0].capture_selection.version
-      ? snapshot.records[id].value.observation.value.assembled : [];
+    const observed = snapshot.records[id].value.observation.value.assembled;
     assert.deepEqual(canonicalUnifiedEvents(observed), canonicalUnifiedEvents(expanded.cases[id].golden.assembled));
-    if (mode === 'history') for (const candidate of candidates) {
+    if (mode === 'history') for (const candidate of candidates.filter(item => item.version !== NATIVE_LATEST)) {
       assert.ok(choices.some(item => item.control.key === `dynamo@${candidate.version}`));
     }
   }

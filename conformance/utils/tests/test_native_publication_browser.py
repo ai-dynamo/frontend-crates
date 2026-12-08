@@ -38,8 +38,9 @@ from test_capture_sources import native_publisher, split_evidence
 import capture_sources
 import unified_history
 import verify_publication_transport as transport
-from capture_versions import capture_release_sort_key
-from v1_capture_retention import selected_targets
+from normalized_yaml import NATIVE_LATEST_LABEL
+from fixture_test_support import latest_capture_version
+from replay_latest import PINNED_LATEST_V1
 
 # How long the delivery check may wait for a freshly deployed GitHub Pages site to
 # serve the new revision (main runs f9ea1b2e, 6252b6f4 and 7a2e8f96 saw HTTP 503
@@ -53,9 +54,7 @@ PAGES_PROPAGATION_SECONDS = 300.0
 @pytest.mark.parametrize("implementation", ["dynamo_v1", "dynamo_v1_jail"])
 def test_legacy_family_history_retains_pre_11_releases_and_current_11_snapshot(historical_published_viewer, family, implementation):
     catalog = _published_catalog(historical_published_viewer)
-    expected = next(target["version"] for target in selected_targets(
-        unified_history.load_yaml(ROOT / "conformance/dynamo-capture-inventory.yaml")["targets"])
-        if target["implementation"] == "dynamo_v1")
+    expected = PINNED_LATEST_V1
     current = {row["version"] for row in catalog["capture_generation"]["current"]
                if row["family"] == family and row["implementation"] == implementation}
     assert current == {expected}
@@ -170,7 +169,8 @@ def test_publication_delivery_matches_qualified_artifact(historical_published_vi
         catalog = runtime_catalog(site)
         producer = catalog["metadata"]["selection_policy"]["unified"]["reference"]
         candidates = [source for source in catalog["sources"]["candidates"] if source["implementation"] == producer]
-        current = max(candidates, key=lambda source: capture_release_sort_key(source["version"]))
+        version = latest_capture_version(source["version"] for source in candidates)
+        current = next(source for source in candidates if source["version"] == version)
         native = set(current["native_unified_families"])
         eligible = {source["version"] for source in candidates if not source.get("source_blocker")
                     and source.get("has_captured_results") is not False
@@ -237,6 +237,8 @@ def test_isolated_modes_select_and_download_without_the_history_source(
     metadata = copy.deepcopy(source_catalog["metadata"])
     metadata["tabs"] = [tab for tab in metadata["tabs"] if tab["suite"] == "unified"]
     metadata["source_hashes"] = {}
+    metadata["selection_policy"]["unified"]["reference"] = "vllm_rust"
+    metadata["unified_capture_policy"]["vllm_rust"]["engine"] = "dynamo"
     metadata["unified_presentation"]["authored_scenarios"] = ["text_only"]
     metadata["unified_presentation"]["scenario_families"] = {"text_only": ["gemma4"]}
     view = tmp_path / "view"
@@ -456,7 +458,7 @@ def test_recent_captures_are_embedded_and_older_captures_still_fetch(historical_
     selectable = {}
     for candidate in candidates:
         selectable.setdefault(candidate['implementation'], set()).add(candidate['version'])
-    latest = sorted([implementation, max(releases, key=capture_release_sort_key)]
+    latest = sorted([implementation, latest_capture_version(releases)]
                     for implementation, releases in selectable.items())
     server, requests = _server(prefix='/frontend-crates', root=historical_published_viewer)
     driver = _driver()
@@ -475,7 +477,7 @@ def test_recent_captures_are_embedded_and_older_captures_still_fetch(historical_
                 return window.__CONFORMANCE_PAGE.tabs.find(tab => tab.id === panel.id).candidates
                   .filter(item => keys.includes(item.key)).map(item => [item.identity, item.version]);
             """)
-            assert selected == [[choice, version]], (identity, selected)
+            assert selected == [[choice, None if version == NATIVE_LATEST_LABEL else version]], (identity, selected)
             assert_viewer_data_matches_history(historical_published_viewer, requests, [choice])
             assert sum(path.endswith('viewer-resolved-catalog.json.gz') for path in requests) == 1
             assert not driver.execute_script('return window.__conformanceError || null')

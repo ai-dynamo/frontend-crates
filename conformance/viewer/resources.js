@@ -3,7 +3,7 @@
 import { expandFamily, expandSnapshot } from './normalization.js';
 import { sha256, createWorkerParser, validateResource, resourceMetrics } from './data.js';
 import { canonicalJson, sameValue, getField, hasField, setField, deleteField, mergeMappings, mappingEntries, isMapping } from './values.js';
-import { familyCaptureSource, compareVersions, provenanceReleaseVersion, unifiedCaptureVersionPattern, selectedUnifiedFamilies, unifiedDisplayFamilyPredicate, selectedUnifiedSnapshot } from './model.js';
+import { NATIVE_LATEST, familyCaptureSource, compareVersions, provenanceReleaseVersion, unifiedCaptureVersionPattern, selectedUnifiedFamilies, unifiedDisplayFamilyPredicate, selectedUnifiedSnapshot } from './model.js';
 
 export function sourceReference(value, directory) {
   if (typeof value !== 'string' || !new RegExp(`^${directory}/[A-Za-z0-9][A-Za-z0-9_.+-]*\\.yaml$`).test(value)) throw new Error(`invalid ${directory} filename reference`);
@@ -239,6 +239,8 @@ async function validateExecutionProof(proof, inputDocument, provenance, implemen
 
 export async function validateUnifiedSnapshot(snapshot, inputDocument, resource) {
   const { path, implementation, version } = resource;
+  const native = version === NATIVE_LATEST;
+  if (native) return snapshot;
   const fields = ['schema_version', 'provenance', 'document', 'records'];
   keys(snapshot, fields, [...fields, 'execution_proof', 'historical_evidence', 'capture_selection'], path);
   if (snapshot.schema_version !== 2n && snapshot.schema_version !== 2) throw new Error(`${path} invalid Unified snapshot schema`);
@@ -421,8 +423,8 @@ export async function expandUnifiedExecution(document, executionManifest, resour
 
 export async function validateUnifiedCapture(document, inputDocument, resource, executionManifest = null) {
   const { path, implementation, version } = resource;
-  validateCaptureVersion(resource);
   if (Object.hasOwn(document, 'schema_version')) return validateUnifiedSnapshot(document, inputDocument, resource);
+  validateCaptureVersion(resource);
   if (Object.hasOwn(document, 'execution')) document = await expandUnifiedExecution(document, executionManifest, resource);
   return validateCapturePayload(document, inputDocument, resource);
 }
@@ -490,6 +492,7 @@ async function validateCapturePayload(document, inputDocument, resource) {
 const originalSourcesByPath = new WeakMap();
 
 export async function validateResolvedUnified(records, inputDocument, resource, originals) {
+  if (resource.version === NATIVE_LATEST) return records;
   validateCaptureVersion(resource);
   stringMapping(records, resource.path);
   let sourceByPath = originalSourcesByPath.get(originals);
@@ -653,7 +656,7 @@ export class FixtureResources {
           continue;
         }
         const selected = this.catalog.sources.unified
-          .filter(resource => resource.kind === 'history' && resource.family === family
+          .filter(resource => resource.kind === (descriptor.source.version === NATIVE_LATEST ? 'native-latest' : 'history') && resource.family === family
             && resource.implementation === descriptor.source.implementation
             && compareVersions(resource.version, descriptor.source.version) <= 0)
           .sort((left, right) => compareVersions(right.version, left.version))[0];
@@ -751,7 +754,7 @@ export class FixtureResources {
     const captureMode = this.catalog.metadata.unified_capture_policy?.[implementation]?.mode;
     if (!captureMode) throw new Error(`Unified capture mode missing for ${implementation}`);
     const file = this.catalog.sources.unified
-      .filter(item => item.kind === 'history' && item.family === family && item.implementation === implementation
+      .filter(item => item.kind === (version === NATIVE_LATEST ? 'native-latest' : 'history') && item.family === family && item.implementation === implementation
         && compareVersions(item.version, version) <= 0)
       .sort((left, right) => compareVersions(right.version, left.version))[0];
     if (!file) return { inputs: inputResult, records: new Map() };
@@ -767,7 +770,7 @@ export class FixtureResources {
     return cachedTask(this.captures, identity, async () => {
       const parsed = await this.yaml(file, null, true);
       const authored = (await this.yaml(input, null, true)).value;
-      const expanded = await expandSnapshot(parsed.value, authored);
+      const expanded = await expandSnapshot(parsed.value, authored, file.path);
       const document = await validateUnifiedSnapshot(expanded, inputDocument, file);
       return { ...file, document, bytes: parsed.sourceBytes };
     });
