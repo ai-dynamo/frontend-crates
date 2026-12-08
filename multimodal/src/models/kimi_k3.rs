@@ -185,22 +185,36 @@ impl KimiK3Processor {
         text: &dyn TextEncoder,
     ) -> Result<TokenLayout> {
         let image = self.spec.image_token_id;
+        let mut end_id = None;
         token_layout::layout_by_placeholder_with(input_ids, image, items.len(), |item| {
+            let end = match end_id {
+                Some(end) => end,
+                None => {
+                    control_id(text, "<|media_begin|>")?;
+                    control_id(text, "<|media_content|>")?;
+                    *end_id.insert(control_id(text, "<|media_end|>")?)
+                }
+            };
             let (n, width, height) = items[item];
             let header = format!("<|media_begin|>image {width}x{height}<|media_content|>");
-            let end = text.encode("<|media_end|>")?;
-            // Control tokens encoded as plain text give other ids and no error.
-            if end.len() != 1 {
-                return Err(MmError::invalid_input(
-                    "kimi_k3: the TextEncoder must encode `<|media_end|>` to its token id",
-                ));
-            }
             Ok(vec![
                 ExpansionPart::Literal(text.encode(&header)?),
                 ExpansionPart::Feature { id: image, n },
-                ExpansionPart::Literal(end),
+                ExpansionPart::Literal(vec![end]),
             ])
         })
+    }
+}
+
+/// The id of a control token. An encoder that reads control tokens as plain
+/// text gives other ids and no error.
+fn control_id(text: &dyn TextEncoder, token: &str) -> Result<i32> {
+    match text.encode(token)?.as_slice() {
+        [id] => Ok(*id),
+        ids => Err(MmError::invalid_input(format!(
+            "kimi_k3: the TextEncoder encodes `{token}` to {} ids, not one",
+            ids.len()
+        ))),
     }
 }
 
@@ -417,22 +431,29 @@ mod tests {
     /// the end token.
     #[test]
     fn layout_encodes_each_whole_header_with_the_host_tokenizer() {
-        struct Kimi;
+        /// Encodes `split` to two ids, as an encoder that reads it as plain
+        /// text does, and counts the control tokens it encodes.
+        #[derive(Default)]
+        struct Kimi {
+            split: &'static str,
+            controls: std::cell::Cell<usize>,
+        }
         impl TextEncoder for Kimi {
             fn encode(&self, text: &str) -> Result<Vec<i32>> {
-                Ok(match text {
+                let ids = match text {
                     // One id for `300x200`, as from a tokenizer with that token.
-                    "<|media_begin|>image 300x200<|media_content|>" => vec![0, 3, 9, 1],
+                    "<|media_begin|>image 300x200<|media_content|>" => return Ok(vec![0, 3, 9, 1]),
+                    "<|media_begin|>" => vec![0],
+                    "<|media_content|>" => vec![1],
                     "<|media_end|>" => vec![2],
                     _ => panic!("unexpected text {text:?}"),
+                };
+                self.controls.set(self.controls.get() + 1);
+                Ok(if text == self.split {
+                    vec![60, 124]
+                } else {
+                    ids
                 })
-            }
-        }
-        /// Control tokens as plain text, one id per byte.
-        struct Plain;
-        impl TextEncoder for Plain {
-            fn encode(&self, text: &str) -> Result<Vec<i32>> {
-                Ok(text.bytes().map(i32::from).collect())
             }
         }
         let image = MediaMetadata::Image {
@@ -440,20 +461,37 @@ mod tests {
             height: 200,
         };
         let family = KimiK3Processor::new(spec(512)).unwrap();
+        let prompt = [7, 163605, 8, 163605];
+        let kimi = Kimi::default();
         let layout = family
-            .layout_from_metadata_with_text(&[7, 163605, 8], &[image], &Kimi)
+            .layout_from_metadata_with_text(&prompt, &[image, image], &kimi)
             .unwrap();
-        let expanded =
-            token_layout::apply_layout(&[7, 163605, 8], &layout, &[88], usize::MAX).unwrap();
+        let expanded = token_layout::apply_layout(&prompt, &layout, &[88, 88], usize::MAX).unwrap();
+        let image_ids = [&[0, 3, 9, 1][..], &[163605; 88], &[2]].concat();
         assert_eq!(
             expanded.input_ids,
-            [&[7, 0, 3, 9, 1][..], &[163605; 88], &[2, 8]].concat()
+            [&[7][..], &image_ids, &[8], &image_ids].concat()
         );
-        assert_eq!(expanded.feature_ranges, vec![vec![5..93]]);
-        assert!(matches!(
-            family.layout_from_metadata_with_text(&[163605], &[image], &Plain),
-            Err(MmError::InvalidInput { .. })
-        ));
+        assert_eq!(expanded.feature_ranges, vec![vec![5..93], vec![99..187]]);
+        assert_eq!(kimi.controls.get(), 3, "once per layout call");
+        for split in ["<|media_begin|>", "<|media_content|>", "<|media_end|>"] {
+            assert!(matches!(
+                family.layout_from_metadata_with_text(
+                    &[163605],
+                    &[image],
+                    &Kimi {
+                        split,
+                        ..Kimi::default()
+                    }
+                ),
+                Err(MmError::InvalidInput { message, .. })
+                    if message == format!("kimi_k3: the TextEncoder encodes `{split}` to 2 ids, not one")
+            ));
+        }
+        // A prompt with no image encodes no text.
+        family
+            .layout_from_metadata_with_text(&[7, 8], &[], &NoText)
+            .unwrap();
 
         for media in [
             MediaMetadata::Video {

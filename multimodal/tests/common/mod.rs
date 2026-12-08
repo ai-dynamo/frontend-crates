@@ -93,8 +93,11 @@ impl KimiK3Text {
 
 impl TextEncoder for KimiK3Text {
     fn encode(&self, text: &str) -> dynamo_multimodal::Result<Vec<i32>> {
-        if text == "<|media_end|>" {
-            return Ok(self.end.clone());
+        match text {
+            "<|media_begin|>" => return Ok(self.begin[..1].to_vec()),
+            "<|media_content|>" => return Ok(self.content.clone()),
+            "<|media_end|>" => return Ok(self.end.clone()),
+            _ => {}
         }
         let size = (text.strip_prefix("<|media_begin|>image "))
             .and_then(|size| size.strip_suffix("<|media_content|>"))
