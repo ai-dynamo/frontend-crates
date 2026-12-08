@@ -15,7 +15,7 @@
 //! model, sizes with round instead of floor and has its own pixel pipeline;
 //! neither is implemented here.
 
-use crate::image::resize::resize_rgb;
+use crate::image::resize::try_resize_rgb;
 use crate::models::qwen_vl::{Resampler, normalize_lut};
 use crate::processor::{
     DecodedMedia, ExpansionPart, Geometry, MediaMetadata, MmFamilyProcessor, ProcessedItem,
@@ -245,7 +245,7 @@ impl MmFamilyProcessor for PixtralProcessor {
         pixel_values.resize(3 * plane, 0.0f32);
         let resized;
         let data = if (th, tw) != (h, w) {
-            resized = resize_rgb(rgb, h, w, th, tw, self.spec.resample.into());
+            resized = try_resize_rgb(rgb, h, w, th, tw, self.spec.resample.into())?;
             &resized
         } else {
             rgb.as_slice()

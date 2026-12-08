@@ -27,7 +27,7 @@
 //! so SGLang's processor is the reference. SGLang's raw `<image>` text
 //! placeholder is refused.
 
-use crate::image::resize::{Filter, Resample, resize_rgb};
+use crate::image::resize::{Filter, Resample, try_resize_rgb};
 use crate::models::qwen_vl::{Resampler, normalize_lut};
 use crate::processor::{
     Capabilities, DecodedMedia, ExpansionPart, Geometry, MediaMetadata, MmFamilyProcessor,
@@ -919,7 +919,8 @@ impl MuseSparkProcessor {
         pixel_values.resize(3 * plane * frames.len(), 0.0f32);
         let resize = |rgb: &[u8]| {
             ((th, tw) != (h, w))
-                .then(|| resize_rgb(rgb, h, w, th, tw, Resample::Pil(Filter::Lanczos)))
+                .then(|| try_resize_rgb(rgb, h, w, th, tw, Resample::Pil(Filter::Lanczos)))
+                .transpose()
         };
         let normalize = |rgb: &[u8], c: usize, channel: &mut [f32]| {
             for (value, pixel) in channel.iter_mut().zip(rgb.chunks_exact(3)) {
@@ -928,19 +929,24 @@ impl MuseSparkProcessor {
         };
         if let [rgb] = frames {
             // One job per channel keeps a lone image parallel.
-            let resized = resize(rgb);
+            let resized = resize(rgb)?;
             let rgb = resized.as_deref().unwrap_or(rgb);
             execution::for_chunks_mut(&mut pixel_values, plane, |c, channel| {
                 normalize(rgb, c, channel)
             });
         } else {
-            execution::for_chunks_mut(&mut pixel_values, 3 * plane, |frame, out| {
-                let resized = resize(frames[frame]);
-                let rgb = resized.as_deref().unwrap_or(frames[frame]);
-                for (c, channel) in out.chunks_exact_mut(plane).enumerate() {
-                    normalize(rgb, c, channel);
-                }
-            });
+            // One frame per thread at a time bounds the resized frames held at once.
+            let batch = execution::threads().min(frames.len());
+            let batches = pixel_values.chunks_mut(batch * 3 * plane);
+            for (out, frames) in batches.zip(frames.chunks(batch)) {
+                let resized = execution::try_map(frames, |rgb| resize(rgb))?;
+                execution::for_chunks_mut(out, 3 * plane, |frame, out| {
+                    let rgb = resized[frame].as_deref().unwrap_or(frames[frame]);
+                    for (c, channel) in out.chunks_exact_mut(plane).enumerate() {
+                        normalize(rgb, c, channel);
+                    }
+                });
+            }
         }
         Ok((pixel_values, th, tw))
     }

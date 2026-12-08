@@ -567,7 +567,58 @@ fn llama4() -> Checkpoint {
     }
 }
 
-fn checkpoints() -> [Checkpoint; 16] {
+fn gemma4() -> Checkpoint {
+    let token = |id: i32, content: &str| json!({"id": id, "content": content});
+    // Trimmed from google/gemma-4-31B-it.
+    Checkpoint {
+        name: "gemma4",
+        files: vec![
+            (
+                "config.json",
+                json!({
+                    "model_type": "gemma4", "image_token_id": 258880,
+                    "boi_token_id": 255999, "eoi_token_id": 258882, "video_token_id": 258884
+                }),
+            ),
+            (
+                "processor_config.json",
+                json!({
+                    "image_processor": {
+                        "do_convert_rgb": true, "do_normalize": false, "do_rescale": true,
+                        "do_resize": true, "image_mean": [0, 0, 0],
+                        "image_processor_type": "Gemma4ImageProcessor", "image_std": [1, 1, 1],
+                        "max_soft_tokens": 280, "patch_size": 16, "pooling_kernel_size": 3,
+                        "resample": 3, "rescale_factor": 0.00392156862745098
+                    },
+                    "image_seq_length": 280, "processor_class": "Gemma4Processor"
+                }),
+            ),
+            (
+                "tokenizer_config.json",
+                json!({
+                    "boi_token": "<|image>", "eoi_token": "<image|>", "image_token": "<|image|>",
+                    "processor_class": "Gemma4Processor"
+                }),
+            ),
+            (
+                "tokenizer.json",
+                json!({"added_tokens": [
+                    token(255999, "<|image>"),
+                    token(258880, "<|image|>"),
+                    token(258882, "<image|>"),
+                ]}),
+            ),
+        ],
+        facts: (
+            Rope1D,
+            ImageProcessor,
+            true,
+            (258880, None, Some(255999), Some(258882)),
+        ),
+    }
+}
+
+fn checkpoints() -> [Checkpoint; 17] {
     [
         qwen25_vl(),
         qwen3_vl(),
@@ -585,6 +636,7 @@ fn checkpoints() -> [Checkpoint; 16] {
         llava_next(),
         llama4(),
         phi3_v(),
+        gemma4(),
     ]
 }
 
