@@ -75,10 +75,15 @@ jobs:
               paths = subprocess.run(['git', 'diff', '--name-only', base, head], check=True, capture_output=True, text=True).stdout.splitlines()
               if any(not (path.startswith('conformance/fixtures-unified-v2/') or path == 'conformance/dynamo-capture-inventory.yaml') for path in paths):
                   raise SystemExit('Capture PR contains files outside capture ownership')
+              retained_paths = [path for path in paths if not (
+                  path.startswith('conformance/fixtures-unified-v2/families/')
+                  and path.rsplit('/', 1)[-1] in {'dynamo_v1.yaml', 'dynamo_v1_jail.yaml'}
+              )]
               patch = Path(os.environ['RUNNER_TEMP']) / 'pending-capture.patch'
-              patch.write_bytes(subprocess.run(['git', 'diff', '--binary', base, head], check=True, capture_output=True).stdout)
-              if patch.stat().st_size:
-                  subprocess.run(['git', 'apply', '--3way', str(patch)], check=True)
+              if retained_paths:
+                  patch.write_bytes(subprocess.run(['git', 'diff', '--binary', base, head, '--', *retained_paths], check=True, capture_output=True).stdout)
+                  if patch.stat().st_size:
+                      subprocess.run(['git', 'apply', '--3way', str(patch)], check=True)
           PY
 
       - name: Install Rust
