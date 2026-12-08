@@ -9,6 +9,7 @@
 #   tools/bazel/ci.sh plan   install Bazelisk; emit cache key, restore prefix, and paths
 #   tools/bazel/ci.sh scope  select CI scopes for pull-request mirror pushes
 #   tools/bazel/ci.sh prune-pr-cache <pr-number> [latest|all] maintain one entry for a PR
+#   tools/bazel/ci.sh prune-main-cache maintain three entries for the default branch
 #   tools/bazel/ci.sh affected [base] print test targets affected by local changes
 #   tools/bazel/ci.sh test   run every Bazel test and summarize action reuse
 set -euo pipefail
@@ -217,9 +218,24 @@ affected() {
 
 run_tests() {
     local log="$RUNNER_TEMP/bazel.log" status=0 cache_cutoff=""
-    local test_result_cache_args=()
+    local test_result_cache_args=() sandbox_args=() canary_tmp_probe="" userns_restriction="" workspace=""
     if [[ "${GITHUB_EVENT_NAME:-}" == schedule || "${GITHUB_EVENT_NAME:-}" == workflow_dispatch ]]; then
         test_result_cache_args+=(--nocache_test_results)
+    fi
+    if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
+        workspace=${GITHUB_WORKSPACE:?GITHUB_WORKSPACE is required}
+        userns_restriction=$(sysctl -n kernel.apparmor_restrict_unprivileged_userns)
+        [[ "$userns_restriction" == 0 || "$userns_restriction" == 1 ]] || {
+            echo "unexpected user namespace sysctl value: $userns_restriction" >&2
+            return 1
+        }
+        trap "sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=$userns_restriction" EXIT
+        sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+        sandbox_args+=(--spawn_strategy=linux-sandbox --experimental_use_hermetic_linux_sandbox
+            "--sandbox_block_path=$workspace")
+        canary_tmp_probe=$(mktemp /tmp/frontend-crates-bazel-host-tmp.XXXXXX)
+        trap "rm -f '$canary_tmp_probe'; sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=$userns_restriction" EXIT
+        printf 'host temporary directory sentinel\n' > "$canary_tmp_probe"
     fi
     if is_cache_push; then
         cache_cutoff=$(mktemp "$RUNNER_TEMP/bazel-cache-cutoff.XXXXXX")
@@ -229,7 +245,28 @@ run_tests() {
             --disk_cache="$CACHE_ROOT/actions" \
             --repository_cache="$CACHE_ROOT/repository" \
             --lockfile_mode=update \
-            --keep_going "${test_result_cache_args[@]}" 2>&1 | tee "$log" || status=$?
+            --keep_going "${sandbox_args[@]}" "${test_result_cache_args[@]}" 2>&1 | tee "$log" || status=$?
+    if [[ "${GITHUB_ACTIONS:-}" == true && "$status" == 0 ]]; then
+        local canary_log="$RUNNER_TEMP/bazel-sandbox-canary.log" canary_status=0
+        timeout --signal=INT --kill-after=2m "$TEST_BUDGET" \
+            bazel --nohome_rc --nosystem_rc test //ci/bazel:linux_sandbox_canary_test --config=ci \
+                --disk_cache="$CACHE_ROOT/actions" \
+                --repository_cache="$CACHE_ROOT/repository" \
+                --lockfile_mode=update \
+                --spawn_strategy=linux-sandbox --experimental_use_hermetic_linux_sandbox \
+                "--sandbox_block_path=$workspace" \
+                "--test_env=BAZEL_CANARY_CHECKOUT=$workspace" \
+                "--test_env=BAZEL_HOST_TMP_PROBE=$canary_tmp_probe" 2>&1 | tee "$canary_log" || canary_status=$?
+        {
+            echo "### Linux sandbox isolation canary"
+            echo '```'
+            grep -E '^INFO: ([0-9,]+ processes|Elapsed time|Build completed)|isolation canary passed' "$canary_log" || true
+            echo '```'
+        } >> "$GITHUB_STEP_SUMMARY"
+        if ((canary_status != 0)); then
+            status=$canary_status
+        fi
+    fi
     if [[ -n "$cache_cutoff" ]]; then
         prune_unused_cache_entries "$cache_cutoff"
     fi
@@ -277,13 +314,26 @@ prune_pr_cache() {
     done <<< "$cache_ids"
 }
 
+prune_main_cache() {
+    local repo cache_entries cache_ids cache_id
+    repo=${GITHUB_REPOSITORY:?GITHUB_REPOSITORY is required}
+    cache_entries=$(gh api --paginate "repos/${repo}/actions/caches?ref=refs/heads/main&per_page=100" \
+        --jq ".actions_caches[] | select((.key | startswith(\"bazel-${CACHE_VERSION}-\")) and (.key | contains(\"-main-\"))) | [.created_at, .id] | @tsv")
+    cache_ids=$(sort -r <<< "$cache_entries" | tail -n +4 | cut -f2)
+    while IFS= read -r cache_id; do
+        [[ -n "$cache_id" ]] || continue
+        gh api --method DELETE "repos/${repo}/actions/caches/${cache_id}"
+    done <<< "$cache_ids"
+}
+
 case "${1:-}" in
     install) install_bazelisk ;;
     plan) plan ;;
     previous-rust) previous_rust ;;
     prune-pr-cache) prune_pr_cache "${2:?PR number required}" "${3:-latest}" ;;
+    prune-main-cache) prune_main_cache ;;
     scope) scope ;;
     affected) affected "${2:-origin/main}" ;;
     test) run_tests ;;
-    *) echo "usage: $0 install|plan|previous-rust|scope|affected [base]|test" >&2; exit 2 ;;
+    *) echo "usage: $0 install|plan|previous-rust|prune-pr-cache <pr-number> [latest|all]|prune-main-cache|scope|affected [base]|test" >&2; exit 2 ;;
 esac

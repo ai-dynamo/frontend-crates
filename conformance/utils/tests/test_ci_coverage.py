@@ -749,6 +749,54 @@ def test_bazel_pr_cache_cleanup_rejects_invalid_scope_and_mode():
         assert result.returncode == 2
 
 
+def test_bazel_main_cache_cleanup_keeps_three_current_version_main_entries(tmp_path):
+    root = Path(__file__).resolve().parents[3]
+    commands = tmp_path / "commands"
+    commands.mkdir()
+    gh = commands / "gh"
+    gh.write_text(
+        "#!/usr/bin/env bash\n"
+        "printf '%s\\0' \"$@\" >> \"$GH_ARGS\"\n"
+        "if [[ \"$*\" == *'--paginate'* ]]; then\n"
+        "  query=''\n"
+        "  while (($#)); do if [[ $1 == --jq ]]; then query=$2; shift 2; else shift; fi; done\n"
+        "  printf '%s' \"$CACHE_RESPONSE\" | jq -r \"$query\"\n"
+        "else\n"
+        "  printf '%s\\n' \"${!#}\" >> \"$DELETED_CACHE_IDS\"\n"
+        "fi\n"
+    )
+    gh.chmod(0o755)
+    bazel_entries = [
+        {"id": 105, "key": "bazel-v3-Linux-9.3.2-lock-main-105", "created_at": "2026-12-08T10:00:00Z"},
+        {"id": 104, "key": "bazel-v3-Linux-9.3.2-lock-main-104", "created_at": "2026-12-08T09:00:00Z"},
+        {"id": 103, "key": "bazel-v3-Linux-9.3.2-lock-main-103", "created_at": "2026-12-08T08:00:00Z"},
+        {"id": 102, "key": "bazel-v3-Linux-9.3.2-lock-main-102", "created_at": "2026-12-08T07:00:00Z"},
+        {"id": 101, "key": "bazel-v3-Linux-9.3.2-lock-main-101", "created_at": "2026-12-08T06:00:00Z"},
+        {"id": 100, "key": "bazel-v2-Linux-9.3.2-lock-main-old", "created_at": "2026-12-08T05:00:00Z"},
+        {"id": 99, "key": "cargo-v3-Linux-main-old", "created_at": "2026-12-08T04:00:00Z"},
+        {"id": 98, "key": "bazel-v3-Linux-9.3.2-lock-pr-678-old", "created_at": "2026-12-08T03:00:00Z"},
+    ]
+    args_path = tmp_path / "gh-args"
+    deleted = tmp_path / "deleted-cache-ids"
+    environment = {
+        **os.environ,
+        "PATH": f"{commands}{os.pathsep}{os.defpath}",
+        "GH_ARGS": str(args_path),
+        "DELETED_CACHE_IDS": str(deleted),
+        "GITHUB_REPOSITORY": "ai-dynamo/frontend-crates",
+        "CACHE_RESPONSE": json.dumps({"actions_caches": bazel_entries}),
+    }
+    result = subprocess.run(["bash", str(root / "tools/bazel/ci.sh"), "prune-main-cache"], cwd=root,
+                            env=environment, capture_output=True, text=True)
+    assert result.returncode == 0, result.stdout + result.stderr
+    args = args_path.read_bytes().decode().split("\0")
+    assert "repos/ai-dynamo/frontend-crates/actions/caches?ref=refs/heads/main&per_page=100" in args
+    query = args[args.index("--jq") + 1]
+    assert 'startswith("bazel-v3-")' in query
+    assert 'contains("-main-")' in query
+    assert [line.rsplit("/", 1)[-1] for line in deleted.read_text().splitlines()] == ["102", "101"]
+
+
 def test_bazel_cache_workflow_restores_main_before_pr_and_keeps_cache_failures_nonfatal():
     root = Path(__file__).resolve().parents[3]
     workflow = yaml.safe_load((root / ".github/workflows/ci.yml").read_text())
@@ -776,9 +824,11 @@ def test_bazel_cache_workflow_restores_main_before_pr_and_keeps_cache_failures_n
     assert cleanup_job["permissions"] == {"actions": "write", "contents": "read"}
     checkout, prune = cleanup_job["steps"]
     assert checkout["with"] == {"ref": "${{ github.workflow_sha }}", "persist-credentials": "false"}
-    assert "pull-request/" in cleanup_job["if"]
+    assert "pull-request/" in cleanup_job["if"] and "main" in cleanup_job["if"]
     assert prune["env"]["GH_TOKEN"] == "${{ github.token }}"
     assert 'mode=all' in prune["run"] and 'mode=latest' in prune["run"]
+    assert 'HEAD_BRANCH" == main' in prune["run"]
+    assert "prune-main-cache" in prune["run"]
     assert prune["run"].strip().endswith('tools/bazel/ci.sh prune-pr-cache "$PR_NUMBER" "$mode"')
 
 
@@ -828,6 +878,66 @@ def test_bazel_scheduled_and_dispatched_tests_ignore_test_result_cache(tmp_path)
         assert ("--nocache_test_results" in arguments.read_text().splitlines()) is expected
         assert "Ran 2 of 5 test targets; the remaining 3 were unaffected and reused cached results." in (
             tmp_path / f"{event}-summary").read_text()
+
+
+def test_bazel_ci_requires_linux_sandbox_and_runs_the_isolation_canary(tmp_path):
+    root = Path(__file__).resolve().parents[3]
+    commands = tmp_path / "commands"
+    commands.mkdir()
+    sudo = commands / "sudo"
+    sudo.write_text("#!/usr/bin/env bash\nprintf '%s\\0' '--CALL--' \"$@\" >> \"$SUDO_ARGS\"\n")
+    sudo.chmod(0o755)
+    sysctl = commands / "sysctl"
+    sysctl.write_text("#!/usr/bin/env bash\nprintf '1\\n'\n")
+    sysctl.chmod(0o755)
+    bazel = commands / "bazel"
+    bazel.write_text(
+        "#!/usr/bin/env bash\n"
+        "printf '%s\\0' '--CALL--' \"$@\" >> \"$BAZEL_ARGS\"\n"
+        "if [[ \"$*\" == *linux_sandbox_canary_test* ]]; then\n"
+        "  printf 'INFO: 1 processes\\nINFO: Elapsed time: 0.1s, Critical Path: 0.1s\\nBuild completed successfully\\nExecuted 1 out of 1 tests: 1 test passes.\\nlinux-sandbox isolation canary passed\\n'\n"
+        "else\n"
+        "  printf 'INFO: 1 processes\\nINFO: Elapsed time: 1.0s, Critical Path: 0.1s\\nBuild completed successfully\\nExecuted 2 out of 5 tests: 2 tests pass.\\n'\n"
+        "fi\n"
+    )
+    bazel.chmod(0o755)
+    runner_temp = tmp_path / "runner"
+    runner_temp.mkdir()
+    args_path = tmp_path / "bazel-args"
+    environment = {
+        **os.environ,
+        "PATH": f"{commands}{os.pathsep}{os.defpath}",
+        "GITHUB_ACTIONS": "true",
+        "GITHUB_WORKSPACE": str(root),
+        "GITHUB_EVENT_NAME": "push",
+        "GITHUB_REF": "refs/heads/pull-request/678",
+        "GITHUB_REPOSITORY": "ai-dynamo/frontend-crates",
+        "RUNNER_TEMP": str(runner_temp),
+        "GITHUB_STEP_SUMMARY": str(tmp_path / "summary"),
+        "BAZEL_ARGS": str(args_path),
+        "SUDO_ARGS": str(tmp_path / "sudo-args"),
+    }
+    result = subprocess.run(["bash", str(root / "tools/bazel/ci.sh"), "test"], cwd=root,
+                            env=environment, capture_output=True, text=True)
+    assert result.returncode == 0, result.stdout + result.stderr
+    sudo_calls = (tmp_path / "sudo-args").read_bytes().decode().split("--CALL--\0")[1:]
+    assert [call.split("\0")[:-1] for call in sudo_calls] == [
+        ["sysctl", "-w", "kernel.apparmor_restrict_unprivileged_userns=0"],
+        ["sysctl", "-w", "kernel.apparmor_restrict_unprivileged_userns=1"],
+    ]
+    calls = args_path.read_bytes().decode().split("--CALL--\0")[1:]
+    assert len(calls) == 2
+    for call in calls:
+        args = call.split("\0")[:-1]
+        assert "--spawn_strategy=linux-sandbox" in args
+        assert "--experimental_use_hermetic_linux_sandbox" in args
+        assert f"--sandbox_block_path={root}" in args
+    assert "//ci/bazel:linux_sandbox_canary_test" in calls[1]
+    assert any(argument.startswith("--test_env=BAZEL_CANARY_CHECKOUT=") for argument in calls[1].split("\0"))
+    assert any(argument.startswith("--test_env=BAZEL_HOST_TMP_PROBE=") for argument in calls[1].split("\0"))
+    summary = (tmp_path / "summary").read_text()
+    assert "Ran 2 of 5 test targets; the remaining 3 were unaffected and reused cached results." in summary
+    assert "### Linux sandbox isolation canary" in summary
 
 
 def test_bazel_pr_run_prunes_old_action_cache_entries_and_keeps_hits(tmp_path):

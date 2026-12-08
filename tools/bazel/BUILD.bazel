@@ -1,12 +1,20 @@
 # Bazel package for the workspace Rust macro and CI helpers.
+load("@rules_shell//shell:sh_test.bzl", "sh_test")
 load(":python.bzl", "python_env")
 load(":rust.bzl", "toolchain_tool")
 
 exports_files([
     "requirements-xgrammar-0.2.7.txt",
     "requirements.txt",
+    "linux_sandbox_canary.sh",
     "tool_test.sh",
 ])
+
+sh_test(
+    name = "linux_sandbox_canary_test",
+    srcs = ["linux_sandbox_canary.sh"],
+    tags = ["manual"],
+)
 
 # `python3` for tests and build steps that run repository Python: PyYAML for
 # the conformance tooling and XGrammar for the structural-tag worker.

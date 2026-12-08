@@ -98,6 +98,10 @@ fi
 # script keeps what Bazel can't: native video libs, PyO3, non-default features,
 # git provenance, and the capture receipts. Formatting stays here because it
 # also covers files outside Bazel targets and takes seconds.
+if [[ "$mode" == full ]]; then
+  run 'Unused dependencies' cargo machete
+  run 'Dependency policy' cargo deny --all-features check bans licenses
+fi
 run 'Dev-dependency versions' python3 tools/check_dev_dependencies.py
 run 'Formatting' cargo fmt --all -- --check
 export CONFORMANCE_GOLDEN_ROOT="$runtime/unified-golden"
@@ -110,14 +114,28 @@ fi
 
 # These read git provenance or write the capture receipts the publication checks.
 conformance_tests=(-p dynamo-conformance-fixtures-v2 --test unified_render --test capture_cross_version --test unified_parity)
-run 'Conformance test build' cargo test --locked "${conformance_tests[@]}" --no-run
-# Publish receipts after test failures, but never when an earlier check skipped the tests.
-tests_started=true
-if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
-  printf 'capture_report_directory=%s\n' "$CONFORMANCE_CAPTURE_REPORT_DIR" >> "$GITHUB_OUTPUT"
+if [[ "$mode" == full ]]; then
+  run 'Structural-tag contracts' cargo test --locked -p dynamo-parsers-v2 --test structural_tag_xgrammar -- --ignored --nocapture
+  run 'Workspace test build' cargo test --workspace --all-targets --locked --no-run
+  # Publish receipts after test failures, but never when an earlier check skipped the tests.
+  tests_started=true
+  if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
+    printf 'capture_report_directory=%s\n' "$CONFORMANCE_CAPTURE_REPORT_DIR" >> "$GITHUB_OUTPUT"
+  fi
+  run 'Workspace tests' cargo nextest run --workspace --all-targets --locked
+  run 'Optimized Python grammar' env PYTHONOPTIMIZE=1 cargo test --workspace --locked --test unified_parity structural_response_case_checks_the_schema_before_parsing
+  run 'Parser recovery work bounds' cargo test --locked -p dynamo-parsers-v2 --features test-utils --test gemma4_native_recovery
+  run 'Protocol schema' cargo test -p dynamo-protocols --features protocol-schema --locked
+else
+  run 'Conformance test build' cargo test --locked "${conformance_tests[@]}" --no-run
+  # Publish receipts after test failures, but never when an earlier check skipped the tests.
+  tests_started=true
+  if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
+    printf 'capture_report_directory=%s\n' "$CONFORMANCE_CAPTURE_REPORT_DIR" >> "$GITHUB_OUTPUT"
+  fi
+  run 'Conformance tests' cargo nextest run --locked "${conformance_tests[@]}" \
+    -E 'not binary(unified_parity) or test(/^unified_parser_matches_the_golden_oracle::/)'
 fi
-run 'Conformance tests' cargo nextest run --locked "${conformance_tests[@]}" \
-  -E 'not binary(unified_parity) or test(/^unified_parser_matches_the_golden_oracle::/)'
 # CI runs every ignored test except these. Add a new exception here with its reason.
 not_run=(
   # Other steps run these.
@@ -148,8 +166,14 @@ not_run=(
 )
 run 'Ignored tests' cargo nextest run --workspace --all-targets --locked --run-ignored only --no-tests=warn -E "$(IFS='|'; echo "not (${not_run[*]})")"
 multimodal_checks
-run 'Doctests' cargo test --doc --locked -p dynamo-multimodal -p dynamo-parsers-v2-py
-# Bazel lints default features; these crates have the other features or aren't in Bazel.
-run 'Clippy' cargo clippy --all-targets --all-features --locked -p dynamo-multimodal -p dynamo-parsers-v2-py \
-  -p dynamo-decisions -p dynamo-parsers-v2 -- -D warnings
+if [[ "$mode" == full ]]; then
+  # nextest excludes doctests, so they need their own invocation.
+  run 'Doctests' cargo test --workspace --doc --locked
+  run 'Clippy' cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+else
+  run 'Doctests' cargo test --doc --locked -p dynamo-multimodal -p dynamo-parsers-v2-py
+  # Bazel lints default features; these crates have the other features or aren't in Bazel.
+  run 'Clippy' cargo clippy --all-targets --all-features --locked -p dynamo-multimodal -p dynamo-parsers-v2-py \
+    -p dynamo-decisions -p dynamo-parsers-v2 -- -D warnings
+fi
 run 'Publishability' cargo publish --workspace --dry-run --locked
