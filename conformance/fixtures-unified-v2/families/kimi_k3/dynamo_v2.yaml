@@ -9,6 +9,35 @@ contexts:
 record_defaults:
   context: context_cdf0b3c0134ec96f
 records:
+  kimi_k3_abandoned_argument_then_retry:
+    case_key: UNIFIED.kimi-abandoned_argument_then_retry
+    request: faf047302df2e6ab6e7b3b77d488d01c84dce57cad840a9f993f58b1407cdb49
+    output:
+      assembled:
+      - kind: reasoning
+        text: Thinking
+      - kind: text
+        text: Visible text
+      - kind: tool_call
+        name: bash
+        arguments: '{"command":"echo retry"}'
+      chunks:
+      - expected:
+        - kind: reasoning
+          text: Thinking
+        - kind: text
+          text: Visible text
+      - expected: []
+      - expected: []
+      - expected: []
+      - expected: []
+      - expected: []
+      - expected:
+        - kind: tool_call
+          name: bash
+          arguments: '{"command":"echo retry"}'
+          complete: true
+      - expected: []
   tool_only:
     case_key: UNIFIED.1-tool_only
     request: 078188d2aa011ade22ade119671104ca195aac6e64d44519dcd6eee04dfbe12c
@@ -2552,7 +2581,9 @@ records:
           name: null
           arguments: Par
           complete: false
-      - expected: []
+      - expected:
+        - kind: tool_call_abandoned
+          tool_index: 0
   truncated_tool_eof:
     case_key: UNIFIED.5-truncated_tool_eof
     request: a0af7ffeb2939090608113f3ac06aa11bdc0bb6a5ff624abbfefd75258a6c275
@@ -2588,7 +2619,9 @@ records:
           name: null
           arguments: Par
           complete: false
-      - expected: []
+      - expected:
+        - kind: tool_call_abandoned
+          tool_index: 0
   tool_no_close:
     case_key: UNIFIED.5-tool_no_close
     request: eab7687f7e03cc173489e0c99710d874a07cc7816e544ccec3824a80e0ab221c
@@ -2711,14 +2744,14 @@ records:
       - expected: []
       - expected: []
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
         - kind: tool_call
           name: get_weather
           arguments: '{}'
           complete: true
+      - expected: []
+      - expected: []
+      - expected: []
       - expected: []
   arg_unicode:
     case_key: UNIFIED.7-tool-argument-text-preservation-arg_unicode
@@ -2794,15 +2827,11 @@ records:
           name: null
           arguments: <|close|>call
           complete: false
+      - expected: []
       - expected:
         - kind: tool_call
           name: null
-          arguments: <|sep|>
-          complete: false
-      - expected:
-        - kind: tool_call
-          name: null
-          arguments: ' --oneline'
+          arguments: <|sep|> --oneline
           complete: false
       - expected: []
       - expected: []
@@ -3289,14 +3318,14 @@ records:
       - expected: []
       - expected: []
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
         - kind: tool_call
           name: null
           arguments: ',"note":null}'
           complete: true
+      - expected: []
+      - expected: []
+      - expected: []
       - expected: []
   kimi_k3_raw_json_arguments:
     case_key: UNIFIED.kimi-raw_json_arguments
@@ -3334,14 +3363,14 @@ records:
       - expected: []
       - expected: []
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
         - kind: tool_call
           name: null
           arguments: ''
           complete: true
+      - expected: []
+      - expected: []
+      - expected: []
       - expected: []
   kimi_k3_spaced_xtml_markers:
     case_key: UNIFIED.kimi-spaced_xtml_markers
@@ -3486,7 +3515,9 @@ records:
           name: run
           arguments: '{"cmd":"unfinished'
           complete: false
-      - expected: []
+      - expected:
+        - kind: tool_call_abandoned
+          tool_index: 0
   kimi_k3_guided_native_wrapper:
     case_key: UNIFIED.kimi-guided_native_wrapper
     request: a15f068422e00ec19da93b4951a3e3d4b3adadd8452917871e6a10d70690002d
@@ -3626,15 +3657,11 @@ records:
           name: null
           arguments: <|close|>call
           complete: false
+      - expected: []
       - expected:
         - kind: tool_call
           name: null
-          arguments: <|sep|>
-          complete: false
-      - expected:
-        - kind: tool_call
-          name: null
-          arguments: ' &amp; \"x\"\\\n '
+          arguments: '<|sep|> &amp; \"x\"\\\n '
           complete: false
       - expected: []
       - expected: []
@@ -3674,14 +3701,14 @@ records:
       - expected: []
       - expected: []
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
         - kind: tool_call
           name: get_weather
           arguments: '{"city":null}'
           complete: true
+      - expected: []
+      - expected: []
+      - expected: []
       - expected: []
   arg_string_null:
     case_key: UNIFIED.7-tool-argument-nullability-arg_string_null
@@ -3748,14 +3775,14 @@ records:
       - expected: []
       - expected: []
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
         - kind: tool_call
           name: get_weather
           arguments: '{"city":null}'
           complete: true
+      - expected: []
+      - expected: []
+      - expected: []
       - expected: []
   arg_json_null_const:
     case_key: UNIFIED.7-tool-argument-nullability-arg_json_null_const
@@ -3781,14 +3808,14 @@ records:
       - expected: []
       - expected: []
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
         - kind: tool_call
           name: get_weather
           arguments: '{"city":null}'
           complete: true
+      - expected: []
+      - expected: []
+      - expected: []
       - expected: []
   arg_json_null_nullable:
     case_key: UNIFIED.7-tool-argument-nullability-arg_json_null_nullable
@@ -3814,14 +3841,14 @@ records:
       - expected: []
       - expected: []
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
         - kind: tool_call
           name: get_weather
           arguments: '{"city":null}'
           complete: true
+      - expected: []
+      - expected: []
+      - expected: []
       - expected: []
   arg_json_null_oneof:
     case_key: UNIFIED.7-tool-argument-nullability-arg_json_null_oneof
@@ -3847,14 +3874,14 @@ records:
       - expected: []
       - expected: []
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
         - kind: tool_call
           name: get_weather
           arguments: '{"city":null}'
           complete: true
+      - expected: []
+      - expected: []
+      - expected: []
       - expected: []
   arg_string_null_const:
     case_key: UNIFIED.7-tool-argument-nullability-arg_string_null_const
@@ -4120,6 +4147,8 @@ records:
           arguments: '{"x":"unfinished'
           complete: false
       - expected:
+        - kind: tool_call_abandoned
+          tool_index: 0
         - kind: tool_call
           name: echo
           arguments: '{"value":"é"}'
@@ -4171,7 +4200,9 @@ records:
           name: null
           arguments: '` header is part of the explanation.'
           complete: false
-      - expected: []
+      - expected:
+        - kind: tool_call_abandoned
+          tool_index: 0
   native_quoted_control_in_response:
     case_key: UNIFIED.8-native_quoted_control_in_response
     request: f24245070acb75fcbf2aef47b2e93099ba408cebfbcb26d13c8e60ef57bdecb5
@@ -4458,14 +4489,14 @@ records:
       - expected: []
       - expected: []
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
         - kind: tool_call
           name: null
           arguments: ',"pointer":42}'
           complete: true
+      - expected: []
+      - expected: []
+      - expected: []
       - expected: []
   glm_ref_json_looking_strings:
     case_key: UNIFIED.7-tool-argument-schema-references-glm_ref_json_looking_strings
@@ -4610,14 +4641,14 @@ records:
       - expected: []
       - expected: []
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
         - kind: tool_call
           name: null
           arguments: ',"narrowed":42}'
           complete: true
+      - expected: []
+      - expected: []
+      - expected: []
       - expected: []
   glm_ref_object:
     case_key: UNIFIED.7-tool-argument-schema-references-glm_ref_object
@@ -4643,14 +4674,14 @@ records:
       - expected: []
       - expected: []
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
         - kind: tool_call
           name: capture_payload
           arguments: '{"payload":{"x":1}}'
           complete: true
+      - expected: []
+      - expected: []
+      - expected: []
       - expected: []
   unused_reference_graph_parameter_types:
     case_key: UNIFIED.7-tool-argument-schema-references-unused_reference_graph_parameter_types
@@ -4791,14 +4822,14 @@ records:
       - expected: []
       - expected: []
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
         - kind: tool_call
           name: capture_payload
           arguments: '{"count":42}'
           complete: true
+      - expected: []
+      - expected: []
+      - expected: []
       - expected: []
   schema_declared_array:
     case_key: UNIFIED.7-tool-argument-declared-types-declared_array
@@ -4824,14 +4855,14 @@ records:
       - expected: []
       - expected: []
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
         - kind: tool_call
           name: schema_probe
           arguments: '{"value":[1,2]}'
           complete: true
+      - expected: []
+      - expected: []
+      - expected: []
       - expected: []
   schema_declared_boolean:
     case_key: UNIFIED.7-tool-argument-declared-types-declared_boolean
@@ -4857,14 +4888,14 @@ records:
       - expected: []
       - expected: []
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
         - kind: tool_call
           name: schema_probe
           arguments: '{"value":true}'
           complete: true
+      - expected: []
+      - expected: []
+      - expected: []
       - expected: []
   schema_declared_integer:
     case_key: UNIFIED.7-tool-argument-declared-types-declared_integer
@@ -4890,14 +4921,14 @@ records:
       - expected: []
       - expected: []
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
         - kind: tool_call
           name: schema_probe
           arguments: '{"value":42}'
           complete: true
+      - expected: []
+      - expected: []
+      - expected: []
       - expected: []
   schema_declared_null:
     case_key: UNIFIED.7-tool-argument-declared-types-declared_null
@@ -4923,14 +4954,14 @@ records:
       - expected: []
       - expected: []
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
         - kind: tool_call
           name: schema_probe
           arguments: '{"value":null}'
           complete: true
+      - expected: []
+      - expected: []
+      - expected: []
       - expected: []
   schema_declared_number:
     case_key: UNIFIED.7-tool-argument-declared-types-declared_number
@@ -4956,14 +4987,14 @@ records:
       - expected: []
       - expected: []
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
         - kind: tool_call
           name: schema_probe
           arguments: '{"value":3.5}'
           complete: true
+      - expected: []
+      - expected: []
+      - expected: []
       - expected: []
   schema_declared_object:
     case_key: UNIFIED.7-tool-argument-declared-types-declared_object
@@ -4989,14 +5020,14 @@ records:
       - expected: []
       - expected: []
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
         - kind: tool_call
           name: schema_probe
           arguments: '{"value":{"x":1}}'
           complete: true
+      - expected: []
+      - expected: []
+      - expected: []
       - expected: []
   schema_declared_string:
     case_key: UNIFIED.7-tool-argument-declared-types-declared_string
@@ -5063,14 +5094,14 @@ records:
       - expected: []
       - expected: []
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
         - kind: tool_call
           name: schema_probe
           arguments: '{"value":42}'
           complete: true
+      - expected: []
+      - expected: []
+      - expected: []
       - expected: []
   schema_const_array_allof:
     case_key: UNIFIED.7-tool-argument-constants-const_array_allof
@@ -6777,14 +6808,14 @@ records:
       - expected: []
       - expected: []
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
         - kind: tool_call
           name: schema_probe
           arguments: '{"value":[1,2]}'
           complete: true
+      - expected: []
+      - expected: []
+      - expected: []
       - expected: []
   schema_union_anyof_array_string:
     case_key: UNIFIED.7-tool-argument-unions-and-intersections-union_anyOf_array_string
@@ -6851,14 +6882,14 @@ records:
       - expected: []
       - expected: []
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
         - kind: tool_call
           name: schema_probe
           arguments: '{"value":[1,2]}'
           complete: true
+      - expected: []
+      - expected: []
+      - expected: []
       - expected: []
   schema_union_anyof_boolean_reverse_string:
     case_key: UNIFIED.7-tool-argument-unions-and-intersections-union_anyOf_boolean_reverse_string
@@ -6925,14 +6956,14 @@ records:
       - expected: []
       - expected: []
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
         - kind: tool_call
           name: schema_probe
           arguments: '{"value":true}'
           complete: true
+      - expected: []
+      - expected: []
+      - expected: []
       - expected: []
   schema_union_anyof_boolean_string:
     case_key: UNIFIED.7-tool-argument-unions-and-intersections-union_anyOf_boolean_string
@@ -6999,14 +7030,14 @@ records:
       - expected: []
       - expected: []
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
         - kind: tool_call
           name: schema_probe
           arguments: '{"value":true}'
           complete: true
+      - expected: []
+      - expected: []
+      - expected: []
       - expected: []
   schema_union_anyof_integer_reverse_string:
     case_key: UNIFIED.7-tool-argument-unions-and-intersections-union_anyOf_integer_reverse_string
@@ -7073,14 +7104,14 @@ records:
       - expected: []
       - expected: []
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
         - kind: tool_call
           name: schema_probe
           arguments: '{"value":42}'
           complete: true
+      - expected: []
+      - expected: []
+      - expected: []
       - expected: []
   schema_union_anyof_integer_string:
     case_key: UNIFIED.7-tool-argument-unions-and-intersections-union_anyOf_integer_string
@@ -7147,14 +7178,14 @@ records:
       - expected: []
       - expected: []
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
         - kind: tool_call
           name: schema_probe
           arguments: '{"value":42}'
           complete: true
+      - expected: []
+      - expected: []
+      - expected: []
       - expected: []
   schema_union_anyof_null_reverse_string:
     case_key: UNIFIED.7-tool-argument-unions-and-intersections-union_anyOf_null_reverse_string
@@ -7221,14 +7252,14 @@ records:
       - expected: []
       - expected: []
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
         - kind: tool_call
           name: schema_probe
           arguments: '{"value":null}'
           complete: true
+      - expected: []
+      - expected: []
+      - expected: []
       - expected: []
   schema_union_anyof_null_string:
     case_key: UNIFIED.7-tool-argument-unions-and-intersections-union_anyOf_null_string
@@ -7295,14 +7326,14 @@ records:
       - expected: []
       - expected: []
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
         - kind: tool_call
           name: schema_probe
           arguments: '{"value":null}'
           complete: true
+      - expected: []
+      - expected: []
+      - expected: []
       - expected: []
   schema_union_anyof_number_reverse_string:
     case_key: UNIFIED.7-tool-argument-unions-and-intersections-union_anyOf_number_reverse_string
@@ -7369,14 +7400,14 @@ records:
       - expected: []
       - expected: []
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
         - kind: tool_call
           name: schema_probe
           arguments: '{"value":3.5}'
           complete: true
+      - expected: []
+      - expected: []
+      - expected: []
       - expected: []
   schema_union_anyof_number_string:
     case_key: UNIFIED.7-tool-argument-unions-and-intersections-union_anyOf_number_string
@@ -7443,14 +7474,14 @@ records:
       - expected: []
       - expected: []
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
         - kind: tool_call
           name: schema_probe
           arguments: '{"value":3.5}'
           complete: true
+      - expected: []
+      - expected: []
+      - expected: []
       - expected: []
   schema_union_anyof_object_reverse_string:
     case_key: UNIFIED.7-tool-argument-unions-and-intersections-union_anyOf_object_reverse_string
@@ -7517,14 +7548,14 @@ records:
       - expected: []
       - expected: []
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
         - kind: tool_call
           name: schema_probe
           arguments: '{"value":{"x":1}}'
           complete: true
+      - expected: []
+      - expected: []
+      - expected: []
       - expected: []
   schema_union_anyof_object_string:
     case_key: UNIFIED.7-tool-argument-unions-and-intersections-union_anyOf_object_string
@@ -7591,14 +7622,14 @@ records:
       - expected: []
       - expected: []
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
         - kind: tool_call
           name: schema_probe
           arguments: '{"value":{"x":1}}'
           complete: true
+      - expected: []
+      - expected: []
+      - expected: []
       - expected: []
   schema_union_oneof_array_reverse_string:
     case_key: UNIFIED.7-tool-argument-unions-and-intersections-union_oneOf_array_reverse_string
@@ -7665,14 +7696,14 @@ records:
       - expected: []
       - expected: []
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
         - kind: tool_call
           name: schema_probe
           arguments: '{"value":[1,2]}'
           complete: true
+      - expected: []
+      - expected: []
+      - expected: []
       - expected: []
   schema_union_oneof_array_string:
     case_key: UNIFIED.7-tool-argument-unions-and-intersections-union_oneOf_array_string
@@ -7739,14 +7770,14 @@ records:
       - expected: []
       - expected: []
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
         - kind: tool_call
           name: schema_probe
           arguments: '{"value":[1,2]}'
           complete: true
+      - expected: []
+      - expected: []
+      - expected: []
       - expected: []
   schema_union_oneof_boolean_reverse_string:
     case_key: UNIFIED.7-tool-argument-unions-and-intersections-union_oneOf_boolean_reverse_string
@@ -7813,14 +7844,14 @@ records:
       - expected: []
       - expected: []
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
         - kind: tool_call
           name: schema_probe
           arguments: '{"value":true}'
           complete: true
+      - expected: []
+      - expected: []
+      - expected: []
       - expected: []
   schema_union_oneof_boolean_string:
     case_key: UNIFIED.7-tool-argument-unions-and-intersections-union_oneOf_boolean_string
@@ -7887,14 +7918,14 @@ records:
       - expected: []
       - expected: []
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
         - kind: tool_call
           name: schema_probe
           arguments: '{"value":true}'
           complete: true
+      - expected: []
+      - expected: []
+      - expected: []
       - expected: []
   schema_union_oneof_integer_reverse_string:
     case_key: UNIFIED.7-tool-argument-unions-and-intersections-union_oneOf_integer_reverse_string
@@ -7961,14 +7992,14 @@ records:
       - expected: []
       - expected: []
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
         - kind: tool_call
           name: schema_probe
           arguments: '{"value":42}'
           complete: true
+      - expected: []
+      - expected: []
+      - expected: []
       - expected: []
   schema_union_oneof_integer_string:
     case_key: UNIFIED.7-tool-argument-unions-and-intersections-union_oneOf_integer_string
@@ -8035,14 +8066,14 @@ records:
       - expected: []
       - expected: []
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
         - kind: tool_call
           name: schema_probe
           arguments: '{"value":42}'
           complete: true
+      - expected: []
+      - expected: []
+      - expected: []
       - expected: []
   schema_union_oneof_null_reverse_string:
     case_key: UNIFIED.7-tool-argument-unions-and-intersections-union_oneOf_null_reverse_string
@@ -8109,14 +8140,14 @@ records:
       - expected: []
       - expected: []
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
         - kind: tool_call
           name: schema_probe
           arguments: '{"value":null}'
           complete: true
+      - expected: []
+      - expected: []
+      - expected: []
       - expected: []
   schema_union_oneof_null_string:
     case_key: UNIFIED.7-tool-argument-unions-and-intersections-union_oneOf_null_string
@@ -8183,14 +8214,14 @@ records:
       - expected: []
       - expected: []
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
         - kind: tool_call
           name: schema_probe
           arguments: '{"value":null}'
           complete: true
+      - expected: []
+      - expected: []
+      - expected: []
       - expected: []
   schema_union_oneof_number_reverse_string:
     case_key: UNIFIED.7-tool-argument-unions-and-intersections-union_oneOf_number_reverse_string
@@ -8257,14 +8288,14 @@ records:
       - expected: []
       - expected: []
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
         - kind: tool_call
           name: schema_probe
           arguments: '{"value":3.5}'
           complete: true
+      - expected: []
+      - expected: []
+      - expected: []
       - expected: []
   schema_union_oneof_number_string:
     case_key: UNIFIED.7-tool-argument-unions-and-intersections-union_oneOf_number_string
@@ -8331,14 +8362,14 @@ records:
       - expected: []
       - expected: []
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
         - kind: tool_call
           name: schema_probe
           arguments: '{"value":3.5}'
           complete: true
+      - expected: []
+      - expected: []
+      - expected: []
       - expected: []
   schema_union_oneof_object_reverse_string:
     case_key: UNIFIED.7-tool-argument-unions-and-intersections-union_oneOf_object_reverse_string
@@ -8405,14 +8436,14 @@ records:
       - expected: []
       - expected: []
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
         - kind: tool_call
           name: schema_probe
           arguments: '{"value":{"x":1}}'
           complete: true
+      - expected: []
+      - expected: []
+      - expected: []
       - expected: []
   schema_union_oneof_object_string:
     case_key: UNIFIED.7-tool-argument-unions-and-intersections-union_oneOf_object_string
@@ -8479,14 +8510,14 @@ records:
       - expected: []
       - expected: []
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
         - kind: tool_call
           name: schema_probe
           arguments: '{"value":{"x":1}}'
           complete: true
+      - expected: []
+      - expected: []
+      - expected: []
       - expected: []
   schema_escaped_ref_const:
     case_key: UNIFIED.7-tool-argument-schema-references-escaped_ref_const
@@ -8594,14 +8625,14 @@ records:
       - expected: []
       - expected: []
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
         - kind: tool_call
           name: schema_probe
           arguments: '{"value":42}'
           complete: true
+      - expected: []
+      - expected: []
+      - expected: []
       - expected: []
   schema_ref_union_anyof_integer:
     case_key: UNIFIED.7-tool-argument-schema-references-ref_union_anyOf_integer
@@ -8627,14 +8658,14 @@ records:
       - expected: []
       - expected: []
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
         - kind: tool_call
           name: schema_probe
           arguments: '{"value":-7}'
           complete: true
+      - expected: []
+      - expected: []
+      - expected: []
       - expected: []
   schema_ref_union_anyof_string:
     case_key: UNIFIED.7-tool-argument-schema-references-ref_union_anyOf_string
@@ -8701,14 +8732,14 @@ records:
       - expected: []
       - expected: []
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
         - kind: tool_call
           name: schema_probe
           arguments: '{"value":-7}'
           complete: true
+      - expected: []
+      - expected: []
+      - expected: []
       - expected: []
   schema_ref_union_oneof_string:
     case_key: UNIFIED.7-tool-argument-schema-references-ref_union_oneOf_string
@@ -8775,14 +8806,14 @@ records:
       - expected: []
       - expected: []
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
         - kind: tool_call
           name: schema_probe
           arguments: '{"value":42}'
           complete: true
+      - expected: []
+      - expected: []
+      - expected: []
       - expected: []
   schema_intersection_oneof:
     case_key: UNIFIED.7-tool-argument-unions-and-intersections-intersection_oneOf
@@ -8808,14 +8839,14 @@ records:
       - expected: []
       - expected: []
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
         - kind: tool_call
           name: schema_probe
           arguments: '{"value":42}'
           complete: true
+      - expected: []
+      - expected: []
+      - expected: []
       - expected: []
   schema_enum_integer:
     case_key: UNIFIED.7-tool-argument-declared-types-enum_integer
@@ -8841,14 +8872,14 @@ records:
       - expected: []
       - expected: []
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
         - kind: tool_call
           name: schema_probe
           arguments: '{"value":42}'
           complete: true
+      - expected: []
+      - expected: []
+      - expected: []
       - expected: []
   schema_enum_string:
     case_key: UNIFIED.7-tool-argument-declared-types-enum_string
@@ -8915,14 +8946,14 @@ records:
       - expected: []
       - expected: []
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
         - kind: tool_call
           name: schema_probe
           arguments: '{"value":null}'
           complete: true
+      - expected: []
+      - expected: []
+      - expected: []
       - expected: []
   schema_type_array_integer_null:
     case_key: UNIFIED.7-tool-argument-nullability-type_array_integer_null
@@ -8948,14 +8979,14 @@ records:
       - expected: []
       - expected: []
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
         - kind: tool_call
           name: schema_probe
           arguments: '{"value":42}'
           complete: true
+      - expected: []
+      - expected: []
+      - expected: []
       - expected: []
   schema_type_array_integer_null_null:
     case_key: UNIFIED.7-tool-argument-nullability-type_array_integer_null_null
@@ -8981,14 +9012,14 @@ records:
       - expected: []
       - expected: []
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
         - kind: tool_call
           name: schema_probe
           arguments: '{"value":null}'
           complete: true
+      - expected: []
+      - expected: []
+      - expected: []
       - expected: []
   schema_type_array_string_integer:
     case_key: UNIFIED.7-tool-argument-nullability-type_array_string_integer
@@ -9096,14 +9127,14 @@ records:
       - expected: []
       - expected: []
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
         - kind: tool_call
           name: schema_probe
           arguments: '{"value":null}'
           complete: true
+      - expected: []
+      - expected: []
+      - expected: []
       - expected: []
   schema_object_const_union:
     case_key: UNIFIED.7-tool-argument-unions-and-intersections-object_const_union
@@ -9419,14 +9450,14 @@ records:
       - expected: []
       - expected: []
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
         - kind: tool_call
           name: null
           arguments: ''
           complete: true
+      - expected: []
+      - expected: []
+      - expected: []
       - expected: []
   gpt_oss_quoted_truncated_tool_then_final:
     case_key: UNIFIED.5-tool_no_close_malformed_argument_then_visible_response
@@ -9467,6 +9498,8 @@ records:
       - expected: []
       - expected: []
       - expected:
+        - kind: tool_call_abandoned
+          tool_index: 0
         - kind: text
           text: Answer
   tool_body_whitespace:
@@ -9497,14 +9530,14 @@ records:
       - expected: []
       - expected: []
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
         - kind: tool_call
           name: null
           arguments: ''
           complete: true
+      - expected: []
+      - expected: []
+      - expected: []
       - expected: []
   adjacent_calls_partial_header:
     case_key: UNIFIED.2-adjacent_calls_partial_header
@@ -9735,14 +9768,14 @@ records:
       - expected: []
       - expected: []
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
         - kind: tool_call
           name: get_weather
           arguments: '{"value":42.0}'
           complete: true
+      - expected: []
+      - expected: []
+      - expected: []
       - expected: []
   arg_numeric_14_const_exponent:
     case_key: UNIFIED.7-tool-argument-numeric-precision-arg_numeric_14_const_exponent
@@ -9768,14 +9801,14 @@ records:
       - expected: []
       - expected: []
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
         - kind: tool_call
           name: get_weather
           arguments: '{"value":4.2e1}'
           complete: true
+      - expected: []
+      - expected: []
+      - expected: []
       - expected: []
   arg_numeric_14_enum_decimal:
     case_key: UNIFIED.7-tool-argument-numeric-precision-arg_numeric_14_enum_decimal
@@ -9801,14 +9834,14 @@ records:
       - expected: []
       - expected: []
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
         - kind: tool_call
           name: get_weather
           arguments: '{"value":42.0}'
           complete: true
+      - expected: []
+      - expected: []
+      - expected: []
       - expected: []
   arg_numeric_14_enum_exponent:
     case_key: UNIFIED.7-tool-argument-numeric-precision-arg_numeric_14_enum_exponent
@@ -9834,14 +9867,14 @@ records:
       - expected: []
       - expected: []
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
         - kind: tool_call
           name: get_weather
           arguments: '{"value":4.2e1}'
           complete: true
+      - expected: []
+      - expected: []
+      - expected: []
       - expected: []
   arg_numeric_14_large_decimal:
     case_key: UNIFIED.7-tool-argument-numeric-precision-arg_numeric_14_large_decimal
@@ -9867,14 +9900,14 @@ records:
       - expected: []
       - expected: []
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
         - kind: tool_call
           name: get_weather
           arguments: '{"value":9007199254740993.0}'
           complete: true
+      - expected: []
+      - expected: []
+      - expected: []
       - expected: []
   arg_numeric_14_large_exponent:
     case_key: UNIFIED.7-tool-argument-numeric-precision-arg_numeric_14_large_exponent
@@ -9900,14 +9933,14 @@ records:
       - expected: []
       - expected: []
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
         - kind: tool_call
           name: get_weather
           arguments: '{"value":9.007199254740993e15}'
           complete: true
+      - expected: []
+      - expected: []
+      - expected: []
       - expected: []
   arg_numeric_14_negative:
     case_key: UNIFIED.7-tool-argument-numeric-precision-arg_numeric_14_negative
@@ -9933,14 +9966,14 @@ records:
       - expected: []
       - expected: []
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
         - kind: tool_call
           name: get_weather
           arguments: '{"value":-4.2E+1}'
           complete: true
+      - expected: []
+      - expected: []
+      - expected: []
       - expected: []
   arg_numeric_14_negative_exponent:
     case_key: UNIFIED.7-tool-argument-numeric-precision-arg_numeric_14_negative_exponent
@@ -9966,14 +9999,14 @@ records:
       - expected: []
       - expected: []
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
         - kind: tool_call
           name: get_weather
           arguments: '{"value":4200e-2}'
           complete: true
+      - expected: []
+      - expected: []
+      - expected: []
       - expected: []
   arg_numeric_14_zero_underflow:
     case_key: UNIFIED.7-tool-argument-numeric-precision-arg_numeric_14_zero_underflow
@@ -9999,14 +10032,14 @@ records:
       - expected: []
       - expected: []
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
         - kind: tool_call
           name: get_weather
           arguments: '{"value":0.0e-400}'
           complete: true
+      - expected: []
+      - expected: []
+      - expected: []
       - expected: []
   arg_numeric_15_exponent:
     case_key: UNIFIED.7-tool-argument-numeric-precision-arg_numeric_15_exponent
@@ -10032,14 +10065,14 @@ records:
       - expected: []
       - expected: []
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
         - kind: tool_call
           name: get_weather
           arguments: '{"value":9.0071992547409925e15}'
           complete: true
+      - expected: []
+      - expected: []
+      - expected: []
       - expected: []
   arg_numeric_15_negative:
     case_key: UNIFIED.7-tool-argument-numeric-precision-arg_numeric_15_negative
@@ -10065,14 +10098,14 @@ records:
       - expected: []
       - expected: []
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
         - kind: tool_call
           name: get_weather
           arguments: '{"value":-9007199254740992.5}'
           complete: true
+      - expected: []
+      - expected: []
+      - expected: []
       - expected: []
   arg_numeric_15_ordinary:
     case_key: UNIFIED.7-tool-argument-numeric-precision-arg_numeric_15_ordinary
@@ -10098,14 +10131,14 @@ records:
       - expected: []
       - expected: []
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
         - kind: tool_call
           name: get_weather
           arguments: '{"value":42.5}'
           complete: true
+      - expected: []
+      - expected: []
+      - expected: []
       - expected: []
   arg_numeric_15_quarter:
     case_key: UNIFIED.7-tool-argument-numeric-precision-arg_numeric_15_quarter
@@ -10131,14 +10164,14 @@ records:
       - expected: []
       - expected: []
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
         - kind: tool_call
           name: get_weather
           arguments: '{"value":9007199254740993.25}'
           complete: true
+      - expected: []
+      - expected: []
+      - expected: []
       - expected: []
   arg_numeric_15_round_down:
     case_key: UNIFIED.7-tool-argument-numeric-precision-arg_numeric_15_round_down
@@ -10164,14 +10197,14 @@ records:
       - expected: []
       - expected: []
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
         - kind: tool_call
           name: get_weather
           arguments: '{"value":9007199254740992.5}'
           complete: true
+      - expected: []
+      - expected: []
+      - expected: []
       - expected: []
   arg_numeric_15_round_up:
     case_key: UNIFIED.7-tool-argument-numeric-precision-arg_numeric_15_round_up
@@ -10197,14 +10230,14 @@ records:
       - expected: []
       - expected: []
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
         - kind: tool_call
           name: get_weather
           arguments: '{"value":9007199254740993.1}'
           complete: true
+      - expected: []
+      - expected: []
+      - expected: []
       - expected: []
   arg_numeric_15_small:
     case_key: UNIFIED.7-tool-argument-numeric-precision-arg_numeric_15_small
@@ -10230,14 +10263,14 @@ records:
       - expected: []
       - expected: []
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
         - kind: tool_call
           name: get_weather
           arguments: '{"value":0.10000000000000000001}'
           complete: true
+      - expected: []
+      - expected: []
+      - expected: []
       - expected: []
   arg_numeric_nested_exact:
     case_key: UNIFIED.7-tool-argument-numeric-precision-arg_numeric_nested_exact
@@ -10274,14 +10307,14 @@ records:
       - expected: []
       - expected: []
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
         - kind: tool_call
           name: null
           arguments: ',"values":[9007199254740993,-9007199254740993]}'
           complete: true
+      - expected: []
+      - expected: []
+      - expected: []
       - expected: []
   dotted_name_minimal:
     case_key: UNIFIED.1-dotted_name_minimal
@@ -10300,14 +10333,14 @@ records:
       - expected: []
       - expected: []
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
         - kind: tool_call
           name: a.b
           arguments: '{}'
           complete: true
+      - expected: []
+      - expected: []
+      - expected: []
       - expected: []
   dotted_name_mixed_punctuation:
     case_key: UNIFIED.1-dotted_name_mixed_punctuation
@@ -10486,14 +10519,14 @@ records:
       - expected: []
       - expected: []
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
         - kind: tool_call
           name: record
           arguments: '{"value":["é \\\" </atem:parameter>"]}'
           complete: true
+      - expected: []
+      - expected: []
+      - expected: []
       - expected: []
   arg_object_quoted_parameter_close:
     case_key: UNIFIED.7-tool-argument-text-preservation-arg_object_quoted_parameter_close
@@ -10521,14 +10554,14 @@ records:
       - expected: []
       - expected: []
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
         - kind: tool_call
           name: record
           arguments: '{"value":{"s":"</atem:parameter>"}}'
           complete: true
+      - expected: []
+      - expected: []
+      - expected: []
       - expected: []
   arg_json_null_ref:
     case_key: UNIFIED.7-tool-argument-nullability-arg_json_null_ref
@@ -10554,14 +10587,14 @@ records:
       - expected: []
       - expected: []
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
         - kind: tool_call
           name: get_weather
           arguments: '{"city":null}'
           complete: true
+      - expected: []
+      - expected: []
+      - expected: []
       - expected: []
   arg_string_null_ref:
     case_key: UNIFIED.7-tool-argument-nullability-arg_string_null_ref
@@ -10645,14 +10678,14 @@ records:
       - expected: []
       - expected: []
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
         - kind: tool_call
           name: null
           arguments: ''
           complete: true
+      - expected: []
+      - expected: []
+      - expected: []
       - expected: []
   gpt_oss_invalid_tool_body_then_empty_call:
     case_key: UNIFIED.5-malformed_json_then_two_valid_calls_invalid_text_then_empty_call
@@ -10690,14 +10723,14 @@ records:
       - expected: []
       - expected: []
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
         - kind: tool_call
           name: get_weather
           arguments: '{}'
           complete: true
+      - expected: []
+      - expected: []
+      - expected: []
       - expected: []
   gpt_oss_invalid_tool_body_then_valid_call:
     case_key: UNIFIED.5-malformed_json_then_two_valid_calls_truncated_json_then_valid_call
@@ -10736,7 +10769,9 @@ records:
       - expected: []
       - expected: []
       - expected: []
-      - expected: []
+      - expected:
+        - kind: tool_call_abandoned
+          tool_index: 0
       - expected: []
       - expected: []
       - expected:
@@ -10783,9 +10818,6 @@ records:
       - expected: []
       - expected: []
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
         - kind: tool_call
           name: run
@@ -10814,6 +10846,9 @@ records:
           name: not_offered
           arguments: '{"x":2}'
           complete: true
+      - expected: []
+      - expected: []
+      - expected: []
       - expected: []
   gpt_oss_truncated_tool_resynchronizes_at_next_message:
     case_key: UNIFIED.5-tool_no_close_next_message_recovery
@@ -16868,14 +16903,14 @@ records:
       - expected: []
       - expected: []
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
         - kind: tool_call
           name: null
           arguments: ''
           complete: true
+      - expected: []
+      - expected: []
+      - expected: []
       - expected: []
   kimi_native_k3_json_count_content_chunk1024:
     case_key: UNIFIED.kimi-kimi_native_k3_json_count_content_chunk1024
@@ -16916,12 +16951,12 @@ records:
           name: null
           arguments: '"}'
           complete: false
-      - expected: []
       - expected:
         - kind: tool_call
           name: null
           arguments: ''
           complete: true
+      - expected: []
       - expected: []
   kimi_native_incremental_interfield_whitespace:
     case_key: UNIFIED.kimi-kimi_native_incremental_interfield_whitespace
@@ -20522,12 +20557,8 @@ records:
         - kind: tool_call
           name: null
           arguments: <|open|>response<|sep|>literal<|close|>response<|sep|>"}
-          complete: false
-      - expected:
-        - kind: tool_call
-          name: null
-          arguments: ''
           complete: true
+      - expected: []
       - expected: []
   kimi_k3_typed_response_marker_payload:
     case_key: UNIFIED.kimi-typed_response_marker_payload
@@ -21136,14 +21167,14 @@ records:
       - expected: []
       - expected: []
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
         - kind: tool_call
           name: null
           arguments: ',"retries":37}'
           complete: true
+      - expected: []
+      - expected: []
+      - expected: []
       - expected: []
   not_keyword_type_complement:
     case_key: UNIFIED.7-tool-argument-unions-and-intersections-not_keyword_type_complement
@@ -21250,14 +21281,14 @@ records:
       - expected: []
       - expected: []
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
         - kind: tool_call
           name: null
           arguments: ',"dry_run":false}'
           complete: true
+      - expected: []
+      - expected: []
+      - expected: []
       - expected: []
   schema_enum_inferred_integer:
     case_key: UNIFIED.7-tool-argument-declared-types-enum_inferred_integer
@@ -21770,12 +21801,12 @@ records:
         name: get_weather
         arguments: '{"city":"Paris"}'
       chunks:
+      - expected: []
       - expected:
         - kind: tool_call
           name: get_weather
           arguments: '{"city":"Paris"}'
           complete: true
-      - expected: []
   invoke_close_inside_open_parameter_then_empty_call:
     case_key: UNIFIED.5-invoke_close_inside_open_parameter_then_empty_call
     request: 0c0084a7c438ee01936ed1b7cf431640519959209343536dc8f9d7d76f2a746e
@@ -21785,12 +21816,12 @@ records:
         name: f
         arguments: '{}'
       chunks:
+      - expected: []
       - expected:
         - kind: tool_call
           name: f
           arguments: '{}'
           complete: true
-      - expected: []
   UNIFIED.40-native_quoted_reasoning_closer_default:
     case_key: UNIFIED.40-native_quoted_reasoning_closer_default
     request: 57274b1fcfb0c06ad41eed5c1978afa8aa801f21c53576e2e2d6637a19dbdc85
