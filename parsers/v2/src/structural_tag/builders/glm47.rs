@@ -35,6 +35,7 @@ static GLM47_FORMAT: TemplatedToolCallFormat = TemplatedToolCallFormat {
     first_tool_call_prefix: "",
     tool_call_separator: "",
     arguments_style: JsonSchemaStyle::GlmXml,
+    max_argument_whitespace: None,
     reasoning_begin: Some(THINK_BEGIN),
     reasoning_end: Some(THINK_END),
     reasoning_suffix: "",
