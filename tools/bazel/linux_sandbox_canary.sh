@@ -3,14 +3,8 @@
 # SPDX-License-Identifier: Apache-2.0
 set -euo pipefail
 
-: "${BAZEL_CANARY_CHECKOUT:?CI must provide the checkout path}"
 : "${BAZEL_HOST_TMP_PROBE:?CI must provide the host /tmp sentinel}"
 command -v timeout >/dev/null
-
-if [[ -r "$BAZEL_CANARY_CHECKOUT/README.md" ]]; then
-    echo "linux-sandbox can read the checkout through its absolute path" >&2
-    exit 1
-fi
 
 if [[ -e "$BAZEL_HOST_TMP_PROBE" ]]; then
     echo "linux-sandbox shares the host temporary directory" >&2

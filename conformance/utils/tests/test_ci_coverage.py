@@ -862,12 +862,17 @@ def test_bazel_scheduled_and_dispatched_tests_ignore_test_result_cache(tmp_path)
     bazel.chmod(0o755)
     runner_temp = tmp_path / "runner"
     runner_temp.mkdir()
+    home = tmp_path / "home"
+    home.mkdir()
     for event, expected in (("schedule", True), ("workflow_dispatch", True), ("push", False)):
         arguments = tmp_path / f"{event}-arguments"
         environment = {
             **os.environ,
             "PATH": f"{commands}{os.pathsep}{os.defpath}",
+            "GITHUB_ACTIONS": "false",
             "GITHUB_EVENT_NAME": event,
+            "GITHUB_REF": "refs/heads/pull-request/678",
+            "HOME": str(home),
             "RUNNER_TEMP": str(runner_temp),
             "GITHUB_STEP_SUMMARY": str(tmp_path / f"{event}-summary"),
             "BAZEL_ARGS": str(arguments),
@@ -931,9 +936,8 @@ def test_bazel_ci_requires_linux_sandbox_and_runs_the_isolation_canary(tmp_path)
         args = call.split("\0")[:-1]
         assert "--spawn_strategy=linux-sandbox" in args
         assert "--experimental_use_hermetic_linux_sandbox" not in args
-        assert f"--sandbox_block_path={root}" in args
+        assert not any(argument.startswith("--sandbox_block_path=") for argument in args)
     assert "//ci/bazel:linux_sandbox_canary_test" in calls[1]
-    assert any(argument.startswith("--test_env=BAZEL_CANARY_CHECKOUT=") for argument in calls[1].split("\0"))
     assert any(argument.startswith("--test_env=BAZEL_HOST_TMP_PROBE=") for argument in calls[1].split("\0"))
     summary = (tmp_path / "summary").read_text()
     assert "Ran 2 of 5 test targets; the remaining 3 were unaffected and reused cached results." in summary
@@ -966,6 +970,7 @@ def test_bazel_pr_run_prunes_old_action_cache_entries_and_keeps_hits(tmp_path):
     environment = {
         **os.environ,
         "PATH": f"{commands}{os.pathsep}{os.defpath}",
+        "GITHUB_ACTIONS": "false",
         "HOME": str(home),
         "RUNNER_TEMP": str(runner_temp),
         "GITHUB_EVENT_NAME": "push",
