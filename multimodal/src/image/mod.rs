@@ -7,6 +7,7 @@ use std::ops::RangeInclusive;
 
 use crate::{MmError, Result};
 
+pub mod area;
 pub mod decode;
 #[cfg(test)]
 mod decode_table;
