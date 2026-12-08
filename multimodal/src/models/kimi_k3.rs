@@ -176,8 +176,8 @@ impl KimiK3Processor {
     }
 
     /// `items` hold each image's feature tokens, source width and height.
-    /// `text` encodes each whole header: a token of the tokenizer can span its
-    /// parts.
+    /// `text` encodes each whole header: a token of the tokenizer can span the
+    /// size text, but not a control token.
     fn expand(
         &self,
         input_ids: &[i32],
@@ -185,20 +185,26 @@ impl KimiK3Processor {
         text: &dyn TextEncoder,
     ) -> Result<TokenLayout> {
         let image = self.spec.image_token_id;
-        let mut end_id = None;
+        let mut markers = None;
         token_layout::layout_by_placeholder_with(input_ids, image, items.len(), |item| {
-            let end = match end_id {
-                Some(end) => end,
-                None => {
-                    control_id(text, "<|media_begin|>")?;
-                    control_id(text, "<|media_content|>")?;
-                    *end_id.insert(control_id(text, "<|media_end|>")?)
-                }
+            let (begin, content, end) = match markers {
+                Some(found) => found,
+                None => *markers.insert((
+                    control_id(text, "<|media_begin|>")?,
+                    control_id(text, "<|media_content|>")?,
+                    control_id(text, "<|media_end|>")?,
+                )),
             };
             let (n, width, height) = items[item];
             let header = format!("<|media_begin|>image {width}x{height}<|media_content|>");
+            let ids = text.encode(&header)?;
+            if ids.first() != Some(&begin) || ids.last() != Some(&content) {
+                return Err(MmError::invalid_input(format!(
+                    "kimi_k3: the TextEncoder joins a control token of `{header}` with other text"
+                )));
+            }
             Ok(vec![
-                ExpansionPart::Literal(text.encode(&header)?),
+                ExpansionPart::Literal(ids),
                 ExpansionPart::Feature { id: image, n },
                 ExpansionPart::Literal(vec![end]),
             ])
@@ -432,17 +438,29 @@ mod tests {
     #[test]
     fn layout_encodes_each_whole_header_with_the_host_tokenizer() {
         /// Encodes `split` to two ids, as an encoder that reads it as plain
-        /// text does, and counts the control tokens it encodes.
-        #[derive(Default)]
+        /// text does, the 300x200 header to `header`, and counts the control
+        /// tokens it encodes.
         struct Kimi {
             split: &'static str,
+            header: &'static [i32],
             controls: std::cell::Cell<usize>,
+        }
+        impl Default for Kimi {
+            fn default() -> Self {
+                Self {
+                    split: "",
+                    // One id for `300x200`, as from a tokenizer with that token.
+                    header: &[0, 3, 9, 1],
+                    controls: Default::default(),
+                }
+            }
         }
         impl TextEncoder for Kimi {
             fn encode(&self, text: &str) -> Result<Vec<i32>> {
                 let ids = match text {
-                    // One id for `300x200`, as from a tokenizer with that token.
-                    "<|media_begin|>image 300x200<|media_content|>" => return Ok(vec![0, 3, 9, 1]),
+                    "<|media_begin|>image 300x200<|media_content|>" => {
+                        return Ok(self.header.to_vec());
+                    }
                     "<|media_begin|>" => vec![0],
                     "<|media_content|>" => vec![1],
                     "<|media_end|>" => vec![2],
@@ -486,6 +504,22 @@ mod tests {
                 ),
                 Err(MmError::InvalidInput { message, .. })
                     if message == format!("kimi_k3: the TextEncoder encodes `{split}` to 2 ids, not one")
+            ));
+        }
+        // Id 5 joins `<|media_begin|>image`; id 6 joins `300x200<|media_content|>`.
+        let joined: [&'static [i32]; 2] = [&[5, 9, 1], &[0, 3, 6]];
+        for header in joined {
+            assert!(matches!(
+                family.layout_from_metadata_with_text(
+                    &[163605],
+                    &[image],
+                    &Kimi {
+                        header,
+                        ..Kimi::default()
+                    }
+                ),
+                Err(MmError::InvalidInput { message, .. })
+                    if message == "kimi_k3: the TextEncoder joins a control token of `<|media_begin|>image 300x200<|media_content|>` with other text"
             ));
         }
         // A prompt with no image encodes no text.
