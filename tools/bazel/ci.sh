@@ -231,8 +231,7 @@ run_tests() {
         }
         trap "sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=$userns_restriction" EXIT
         sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-        sandbox_args+=(--spawn_strategy=linux-sandbox --experimental_use_hermetic_linux_sandbox
-            "--sandbox_block_path=$workspace")
+        sandbox_args+=(--spawn_strategy=linux-sandbox "--sandbox_block_path=$workspace")
         canary_tmp_probe=$(mktemp /tmp/frontend-crates-bazel-host-tmp.XXXXXX)
         trap "rm -f '$canary_tmp_probe'; sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=$userns_restriction" EXIT
         printf 'host temporary directory sentinel\n' > "$canary_tmp_probe"
@@ -253,7 +252,7 @@ run_tests() {
                 --disk_cache="$CACHE_ROOT/actions" \
                 --repository_cache="$CACHE_ROOT/repository" \
                 --lockfile_mode=update \
-                --spawn_strategy=linux-sandbox --experimental_use_hermetic_linux_sandbox \
+                --spawn_strategy=linux-sandbox \
                 "--sandbox_block_path=$workspace" \
                 "--test_env=BAZEL_CANARY_CHECKOUT=$workspace" \
                 "--test_env=BAZEL_HOST_TMP_PROBE=$canary_tmp_probe" 2>&1 | tee "$canary_log" || canary_status=$?
