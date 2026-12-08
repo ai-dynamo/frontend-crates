@@ -23,7 +23,9 @@ use crate::models::llava_next::{LlavaNextProcessor, LlavaNextSpec};
 use crate::models::muse_spark::{
     MuseSparkAudioSpec, MuseSparkOmniSpec, MuseSparkProcessor, MuseSparkSpec, MuseSparkVideoSpec,
 };
-use crate::models::nemotron_shortcut::{NemotronShortcutProcessor, NemotronShortcutSpec};
+use crate::models::nemotron_shortcut::{
+    NemotronShortcutProcessor, NemotronShortcutSpec, NemotronShortcutVideoSpec,
+};
 use crate::models::nemotron_vl::{
     NemotronVlBudget, NemotronVlMissingFps, NemotronVlProcessor, NemotronVlPrunedTokens,
     NemotronVlSpec, NemotronVlTileRule, NemotronVlVideoPrompt, NemotronVlVideoSpec,
@@ -3664,7 +3666,16 @@ fn resolve_nemotron_shortcut(
     if knobs["size"].as_object().map(Map::len) != Some(1) {
         return fail("image processor size must hold only longest_edge".into());
     }
-    Ok(NemotronShortcutSpec {
+    // A video config the crate cannot honor leaves video off; it must not fail the image spec.
+    let video = resolve_nemotron_shortcut_video(
+        config,
+        top,
+        &tokenizer.added_tokens,
+        patch_size,
+        spatial_merge_size,
+    );
+    let mut spec = NemotronShortcutSpec {
+        video: video.ok().flatten(),
         image_token_id: ids[0],
         image_break_token_id: ids[1],
         image_end_token_id: ids[2],
@@ -3673,7 +3684,69 @@ fn resolve_nemotron_shortcut(
         longest_edge,
         image_mean: rgb_knob("image processor", knobs, "image_mean")?,
         image_std: rgb_knob("image processor", knobs, "image_std")?,
-    })
+    };
+    if NemotronShortcutProcessor::new(spec.clone()).is_err() {
+        spec.video = None;
+    }
+    Ok(spec)
+}
+
+/// vLLM's video settings: `<nemo:video>` from `tokenizer.json`, the tubelet
+/// from `processor_config.json`, and square frames of `video_target_num_patches`
+/// (default 1024) from `config.json`. `None` without a video token; a
+/// `video_maintain_aspect_ratio` frame size is not supported.
+fn resolve_nemotron_shortcut_video(
+    config: &Value,
+    processor: &Map<String, Value>,
+    added_tokens: &[AddedToken],
+    patch_size: u32,
+    spatial_merge_size: u32,
+) -> Result<Option<NemotronShortcutVideoSpec>> {
+    let Some(video_token_id) = (added_tokens.iter())
+        .find(|token| token.content == "<nemo:video>")
+        .map(|token| token.id)
+    else {
+        return Ok(None);
+    };
+    let tubelet = processor
+        .get("video_temporal_patch_size")
+        .cloned()
+        .unwrap_or(json!(1));
+    if config
+        .get("video_temporal_patch_size")
+        .is_some_and(|t| *t != tubelet)
+    {
+        return Err(MmError::invalid_input(
+            "nemotron4: config.json and processor_config.json video_temporal_patch_size disagree",
+        ));
+    }
+    let temporal_patch_size = (tubelet.as_u64())
+        .and_then(|t| u32::try_from(t).ok())
+        .ok_or_else(|| MmError::invalid_input("nemotron4: invalid video_temporal_patch_size"))?;
+    if config
+        .get("video_maintain_aspect_ratio")
+        .is_some_and(|v| *v != json!(false))
+    {
+        return Ok(None);
+    }
+    let target = match config.get("video_target_num_patches") {
+        None => 1024,
+        Some(value) => (value.as_u64())
+            .ok_or_else(|| MmError::invalid_input("nemotron4: invalid video_target_num_patches"))?,
+    };
+    // vLLM `get_video_target_size_and_feature_size`: `isqrt(target)` patches rounded
+    // down to a multiple of the merge size, at least one merge.
+    let merge = u64::from(spatial_merge_size);
+    let side = (target.isqrt() / merge * merge).max(merge);
+    let frame_size = (u64::from(patch_size) * side)
+        .try_into()
+        .map_err(|_| MmError::invalid_input("nemotron4: video frame size overflows"))?;
+    Ok(Some(NemotronShortcutVideoSpec {
+        video_token_id,
+        temporal_patch_size,
+        frame_size,
+        pruning_rate: 0.0,
+    }))
 }
 
 /// `preprocessor_config.json` knobs that the LLaVA resolvers honor with one

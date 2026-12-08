@@ -127,6 +127,7 @@ impl ProcessorSpec {
                 Rope1D,
                 Family,
                 MediaTokenIds {
+                    video: spec.video.as_ref().map(|_| spec.image_token_id),
                     image_end: Some(spec.image_end_token_id),
                     ..ids(spec.image_token_id)
                 },
@@ -205,8 +206,9 @@ impl ProcessorSpec {
 
     /// The frame rule of the checkpoint's video processor. `Ok(None)` when the
     /// host picks the frames: a Qwen or GLM spec with `pre_sampled`, and Nemotron VL,
-    /// whose checkpoint holds no frame rule. `Ok(None)` also for Muse Spark
-    /// Omni, whose frames come from
+    /// whose checkpoint holds no frame rule. A Shortcut host can call
+    /// [`training_frames`](crate::models::nemotron_shortcut::training_frames).
+    /// `Ok(None)` also for Muse Spark Omni, whose frames come from
     /// [`MuseSparkVideoSpec::frame_indices`](crate::models::muse_spark::MuseSparkVideoSpec::frame_indices).
     /// `Err` for a spec that takes no video.
     pub fn frame_rule(&self) -> Result<Option<FrameRule>> {
@@ -230,6 +232,10 @@ impl ProcessorSpec {
                 spec.video.as_ref().ok_or_else(no_video)?;
                 None
             }
+            ProcessorSpec::NemotronShortcut(spec) => {
+                spec.video.as_ref().ok_or_else(no_video)?;
+                None
+            }
             ProcessorSpec::MuseSparkOmni(spec) => {
                 spec.video.as_ref().ok_or_else(no_video)?;
                 None
@@ -237,7 +243,6 @@ impl ProcessorSpec {
             ProcessorSpec::KimiK3(_)
             | ProcessorSpec::KimiK25(_)
             | ProcessorSpec::Pixtral(_)
-            | ProcessorSpec::NemotronShortcut(_)
             | ProcessorSpec::DeepseekV41(_)
             | ProcessorSpec::MuseSpark(_)
             | ProcessorSpec::Inkling(_)
