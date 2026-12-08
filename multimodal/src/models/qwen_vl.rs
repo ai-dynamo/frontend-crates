@@ -492,6 +492,23 @@ impl MmFamilyProcessor for QwenVlProcessor {
         Capabilities::new(true, self.spec.video.is_some(), false)
     }
 
+    /// Images only: a video's layout needs its sampled frames, its fps and a
+    /// text encoder, which [`QwenVlProcessor::video_layout`] takes.
+    fn layout_from_metadata(
+        &self,
+        input_ids: &[i32],
+        media: &[MediaMetadata],
+    ) -> Result<TokenLayout> {
+        let media = media
+            .iter()
+            .map(|item| match *item {
+                MediaMetadata::Image { width, height } => Ok(QwenVlMedia::Image { width, height }),
+                _ => Err(MmError::unsupported("qwen_vl: metadata covers images only")),
+            })
+            .collect::<Result<Vec<_>>>()?;
+        self.video_layout(input_ids, &media, &NoTextEncoder)
+    }
+
     fn process_item(&self, media: &DecodedMedia) -> Result<ProcessedItem> {
         match media {
             DecodedMedia::Image { rgb, height, width } => self.process_image(rgb, *height, *width),
@@ -916,6 +933,38 @@ mod tests {
             .unwrap();
         assert_eq!(item.feature_token_count, counted);
         assert_eq!(item.feature.shape, vec![48, 1176]);
+    }
+
+    /// One image under `min_pixels`, two inside the bounds and one over
+    /// `max_pixels`, with the counts of HF's `smart_resize`.
+    #[test]
+    fn layout_from_metadata_is_the_video_layout_image_path() {
+        let proc = QwenVlProcessor::new(valid_spec()).unwrap();
+        let sizes = [(30, 20), (100, 76), (1280, 720), (4000, 3000)];
+        let counts = [6, 12, 1196, 1230];
+        let ids = [7, 0, 8, 0, 0, 9, 0];
+        let metadata = sizes.map(|(width, height)| MediaMetadata::Image { width, height });
+        let items = sizes.map(|(width, height)| QwenVlMedia::Image { width, height });
+        let expand = |layout: TokenLayout| {
+            let expanded =
+                crate::token_layout::apply_layout(&ids, &layout, &counts, usize::MAX).unwrap();
+            (expanded.input_ids, expanded.offsets)
+        };
+        let from_metadata = expand(proc.layout_from_metadata(&ids, &metadata).unwrap());
+        let from_video_layout = expand(proc.video_layout(&ids, &items, &NoTextEncoder).unwrap());
+
+        let want = [
+            vec![7],
+            vec![0; 6],
+            vec![8],
+            vec![0; 1208],
+            vec![9],
+            vec![0; 1230],
+        ]
+        .concat();
+        assert_eq!(from_metadata.0, want);
+        assert_eq!(from_metadata.1, [(1, 6), (8, 19), (20, 1215), (1217, 2446)]);
+        assert_eq!(from_metadata, from_video_layout);
     }
 
     #[test]
