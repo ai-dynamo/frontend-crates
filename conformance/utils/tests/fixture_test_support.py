@@ -23,7 +23,6 @@ import tempfile
 from functools import lru_cache
 import migrate_capture_sources
 from verify_publication_transport import Decoder, read_index, runtime_catalog
-import tarfile
 from capture_versions import capture_release_sort_key
 from normalized_yaml import NATIVE_LATEST_LABEL
 from verify_publication_transport import runtime_catalog
@@ -386,20 +385,33 @@ def historical_source_bytes(root: Path, path: str) -> bytes:
             candidate = capture_sources.relative(dataset["root"]) + "/" + capture_sources.relative(path)
             if (root / candidate).is_file():
                 return capture_sources.read(root, candidate)
-    # The session fixture verifies all evidence once; each Raw check still hashes
-    # the selected bytes, without decompressing unrelated historical snapshots.
+    # The session fixture verifies the evidence inventory once. Reuse that
+    # member index, then let the shared reader verify the selected archive.
     inventory = capture_sources.verify(root)
+    source_root = root
     member_path = (path.removeprefix(capture_sources.STORE + "/")
                    if path.startswith(capture_sources.STORE + "/") else path.removeprefix("conformance/"))
-    matches = [(archive, member) for archive in inventory["files"]
-               for member in archive.get("members", []) if member["path"] in {path, member_path}]
-    if len(matches) != 1:
-        raise ValueError(f"original resource must have one retained owner: {path}")
-    archive, member = matches[0]
-    with tarfile.open(root / archive["path"]) as stream:
-        data = stream.extractfile(member["path"]).read()
-    assert len(data) == member["size"] and hashlib.sha256(data).hexdigest() == member["sha256"]
-    return data
+    if inventory["schema"] == 1:
+        matches = [(archive, member) for archive in inventory["files"]
+                   for member in archive.get("members", []) if member["path"] in {path, member_path}]
+        if len(matches) != 1:
+            raise ValueError(f"original resource must have one retained owner: {path}")
+        archive, member = matches[0]
+        archive_path = archive["path"]
+        if archive_path.startswith(capture_sources.STORE + "/"):
+            source_root = root / capture_sources.STORE
+            archive_path = archive_path.removeprefix(capture_sources.STORE + "/")
+        resource = {**member, "archive": {"path": archive_path,
+                                           **{key: archive[key] for key in ("sha256", "size")}}}
+    else:
+        source_root = root / capture_sources.STORE
+        resources = unified_archives.inventory(source_root)
+        matches = [resource for resource in resources
+                   if resource["path"] == member_path and "archive" in resource]
+        if len(matches) != 1:
+            raise ValueError(f"original resource must have one retained owner: {path}")
+        resource = matches[0]
+    return unified_archives.read_source(source_root, resource)
 
 
 def run_node_contract(filename: str, *arguments: str) -> str:

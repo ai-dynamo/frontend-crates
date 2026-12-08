@@ -28,7 +28,7 @@ import migrate_capture_sources
 import normalized_yaml
 import viewer_catalog
 from test_unified_history import _store, _write_capture, _change
-from fixture_test_support import publish, publisher_binary
+from fixture_test_support import historical_source_bytes, publish, publisher_binary
 from fixture_test_support import prepare_isolated_publication, copy_publication_modules
 
 
@@ -884,6 +884,43 @@ def test_capture_archives_have_portable_headers_and_stable_member_order():
     assert first[9] == 255
     with tarfile.open(fileobj=io.BytesIO(first), mode="r:gz") as archive:
         assert [member.name for member in archive] == ["a.yaml", "b.yaml"]
+
+
+def test_historical_source_bytes_reads_archived_capture_member(tmp_path):
+    root = tmp_path / "history"
+    store = root / sources.STORE
+    archive = store / "versions/dynamo-0.1.23.tar.gz"
+    archive.parent.mkdir(parents=True)
+    data = b"schema_version: 2\nrecords: {}\n"
+    archive.write_bytes(unified_archives.capture_archive_bytes({
+        "families/qwen3/dynamo_v2-0.1.23.yaml": data,
+    }))
+    (root / "conformance/fixtures-manifest.json").parent.mkdir(parents=True, exist_ok=True)
+    (root / "conformance/fixtures-manifest.json").write_bytes(b"{}\n")
+
+    assert historical_source_bytes(
+        root, "conformance/fixtures-unified-v2/families/qwen3/dynamo_v2-0.1.23.yaml"
+    ) == data
+
+
+def test_historical_source_bytes_reads_legacy_inventory_archive_under_store(tmp_path):
+    root = tmp_path / "history"
+    store = root / sources.STORE
+    archive = store / "versions/dynamo_v2-0.1.23.tar.gz"
+    archive.parent.mkdir(parents=True)
+    data = b"schema_version: 2\nrecords: {}\n"
+    archive.write_bytes(unified_archives.capture_archive_bytes({
+        "families/qwen3/dynamo_v2-0.1.23.yaml": data,
+    }))
+    inventory = {**sources.inventory(root), "source_revision": "a" * 40}
+    raw = sources.encoded(inventory)
+    (root / sources.INVENTORY).write_bytes(raw)
+    pin = {"schema": 1, "source_revision": "a" * 40, "inventory_sha256": sources.digest(raw)}
+
+    assert sources.verify(root, pin) == inventory
+    assert historical_source_bytes(
+        root, "conformance/fixtures-unified-v2/families/qwen3/dynamo_v2-0.1.23.yaml"
+    ) == data
 
 
 def test_selected_release_is_independent_of_inherited_producer_identity(split_evidence):
