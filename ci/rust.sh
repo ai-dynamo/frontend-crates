@@ -4,10 +4,10 @@
 set -euo pipefail
 mode=${1:-all}
 if [[ "$mode" == --help ]]; then
-  echo 'usage: ci/rust.sh [all|multimodal|full]'
+  echo 'usage: ci/rust.sh [all|multimodal]'
   exit 0
 fi
-[[ $# -le 1 && "$mode" =~ ^(all|multimodal|full)$ ]] || exit 2
+[[ $# -le 1 && "$mode" =~ ^(all|multimodal)$ ]] || exit 2
 cd "$(dirname "$0")/.."
 
 runtime=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/rust-ci.XXXXXX")
@@ -93,18 +93,6 @@ if [[ "$mode" == multimodal ]]; then
   run 'Publishability' cargo publish -p dynamo-multimodal --dry-run --locked
   exit 0
 fi
-if [[ "$mode" == full ]]; then
-  export CONFORMANCE_GOLDEN_ROOT="$runtime/unified-golden"
-  run 'Authored oracle preparation' python3 conformance/utils/src/gen_unified_golden.py --output "$CONFORMANCE_GOLDEN_ROOT"
-  tests_started=true
-  if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
-    printf 'capture_report_directory=%s\n' "$CONFORMANCE_CAPTURE_REPORT_DIR" >> "$GITHUB_OUTPUT"
-  fi
-  # Keep the old Cargo feature set available for scheduled qualification if the PR lane moves to Bazel.
-  run 'Full workspace tests' cargo nextest run --workspace --all-targets --locked
-  exit 0
-fi
-
 run 'Unused dependencies' cargo machete
 run 'Dependency policy' cargo deny --all-features check bans licenses
 run 'Dev-dependency versions' python3 ci/check_dev_dependencies.py
