@@ -1,15 +1,15 @@
-capture_selection: {"family":"qwen3_coder","implementation":"dynamo_v2","lineage":[{"family":"qwen3_coder","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/qwen3_coder/dynamo_v2-0.10.11.yaml","version":"0.10.11"},{"family":"qwen3_coder","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/qwen3_coder/dynamo_v2-0.10.12.yaml","version":"0.10.12"},{"family":"qwen3_coder","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/qwen3_coder/dynamo_v2-0.10.13.yaml","version":"0.10.13"},{"family":"qwen3_coder","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/qwen3_coder/dynamo_v2-0.10.14.yaml","version":"0.10.14"},{"family":"qwen3_coder","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/qwen3_coder/dynamo_v2-0.10.15.yaml","version":"0.10.15"},{"family":"qwen3_coder","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/qwen3_coder/dynamo_v2-0.10.16.yaml","version":"0.10.16"},{"family":"qwen3_coder","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/qwen3_coder/dynamo_v2-0.10.17.yaml","version":"0.10.17"},{"family":"qwen3_coder","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/qwen3_coder/dynamo_v2-0.10.18.yaml","version":"0.10.18"},{"family":"qwen3_coder","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/qwen3_coder/dynamo_v2-0.10.6.yaml","version":"0.10.6"},{"family":"qwen3_coder","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/qwen3_coder/dynamo_v2-0.10.7.yaml","version":"0.10.7"},{"family":"qwen3_coder","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/qwen3_coder/dynamo_v2-0.10.9.yaml","version":"0.10.9"}],"mode":"unified","payload_sha256":"2d2c3096743302ce08650a232336c779e21318e33d11e64c292d600a6e95eb67","source":"conformance/fixtures-unified-v2/families/qwen3_coder/dynamo_v2-0.10.18.yaml","surface":"unified","version":"0.10.18"}
+capture_selection: {"family":"qwen3_coder","implementation":"dynamo_v2","lineage":[{"family":"qwen3_coder","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/qwen3_coder/dynamo_v2-0.10.11.yaml","version":"0.10.11"},{"family":"qwen3_coder","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/qwen3_coder/dynamo_v2-0.10.12.yaml","version":"0.10.12"},{"family":"qwen3_coder","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/qwen3_coder/dynamo_v2-0.10.13.yaml","version":"0.10.13"},{"family":"qwen3_coder","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/qwen3_coder/dynamo_v2-0.10.14.yaml","version":"0.10.14"},{"family":"qwen3_coder","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/qwen3_coder/dynamo_v2-0.10.15.yaml","version":"0.10.15"},{"family":"qwen3_coder","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/qwen3_coder/dynamo_v2-0.10.16.yaml","version":"0.10.16"},{"family":"qwen3_coder","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/qwen3_coder/dynamo_v2-0.10.17.yaml","version":"0.10.17"},{"family":"qwen3_coder","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/qwen3_coder/dynamo_v2-0.10.18.yaml","version":"0.10.18"},{"family":"qwen3_coder","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/qwen3_coder/dynamo_v2-0.10.19.yaml","version":"0.10.19"},{"family":"qwen3_coder","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/qwen3_coder/dynamo_v2-0.10.6.yaml","version":"0.10.6"},{"family":"qwen3_coder","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/qwen3_coder/dynamo_v2-0.10.7.yaml","version":"0.10.7"},{"family":"qwen3_coder","implementation":"dynamo_v2","kind":"history","path":"conformance/fixtures-unified-v2/families/qwen3_coder/dynamo_v2-0.10.9.yaml","version":"0.10.9"}],"mode":"unified","payload_sha256":"1fdf805b064b0aed334b81c37e5d1b418d730d985e1f86ac91dfad4b363092cd","source":"conformance/fixtures-unified-v2/families/qwen3_coder/dynamo_v2-0.10.19.yaml","surface":"unified","version":"0.10.19"}
 document:
   mode: unified
 schema_version: 3
 provenance:
   status: captured
-  origin: origin_5841c9a74b9a247b
+  origin: origin_0a14b42868662285
 origins:
-  origin_5841c9a74b9a247b:
-    crate_version: 0.10.18
-    source_sha256: ea2a7103055af59ca9c7a21990253ad53b7713aadad6827e85e711fbf68a1c29
-    git_commit: 1c52f25eede976bf65fd2672e81e3d2c522b3bd8
+  origin_0a14b42868662285:
+    crate_version: 0.10.19
+    source_sha256: b23b1477f349806b289ad5f441ba0b4f2818b0e2f102bffaeaeb81b53326d1ca
+    git_commit: 5692ff6bee0aeccc9cab9a68d26b007aa51bf2f1
   origin_6bfdab078ceeecc5:
     crate_version: 0.10.6
     source_sha256: ceea4408160a3c17849525b03508ada3a6f7f54bb1a3d375675b6e4001fafc14
@@ -32,7 +32,7 @@ contexts:
     mode: unified
     record_metadata:
       parser_path: unified
-  context_cee9b67edec8092f:
+  context_6b9850dab6d3e378:
     mode: unified
     record_metadata:
       parser_path: unified
@@ -112,11 +112,11 @@ contexts:
 
                 </tool_call>'
         provenance:
-          crate_version: 0.10.18
-          source_sha256: ea2a7103055af59ca9c7a21990253ad53b7713aadad6827e85e711fbf68a1c29
-          git_commit: 1c52f25eede976bf65fd2672e81e3d2c522b3bd8
+          crate_version: 0.10.19
+          source_sha256: b23b1477f349806b289ad5f441ba0b4f2818b0e2f102bffaeaeb81b53326d1ca
+          git_commit: 5692ff6bee0aeccc9cab9a68d26b007aa51bf2f1
           implementation: dynamo_v2
-          version: 0.10.18
+          version: 0.10.19
           adapter_sha256: 336fc5f926297f4a860026da32ae67dbc43aae4cf8bf5ff35fb5155a0912ff28
           job_sha256: 8f795c3210a437e4abe9f35fa4df019bf9e62d0533d02d4c4bf446b448df1889
         resolution: fresh_execution
@@ -417,8 +417,18 @@ contexts:
           adapter_sha256: 336fc5f926297f4a860026da32ae67dbc43aae4cf8bf5ff35fb5155a0912ff28
           job_sha256: 8f795c3210a437e4abe9f35fa4df019bf9e62d0533d02d4c4bf446b448df1889
         resolution: fresh_execution
+      - result_ref: 6195a2558bc9a1d00f61bd16b4ed6177c4d1cf39021ea5432bf24e0932d29993
+        provenance:
+          crate_version: 0.10.18
+          source_sha256: ea2a7103055af59ca9c7a21990253ad53b7713aadad6827e85e711fbf68a1c29
+          git_commit: 1c52f25eede976bf65fd2672e81e3d2c522b3bd8
+          implementation: dynamo_v2
+          version: 0.10.18
+          adapter_sha256: 336fc5f926297f4a860026da32ae67dbc43aae4cf8bf5ff35fb5155a0912ff28
+          job_sha256: 8f795c3210a437e4abe9f35fa4df019bf9e62d0533d02d4c4bf446b448df1889
+        resolution: fresh_execution
 record_defaults:
-  member: conformance/fixtures-unified-v2/families/qwen3_coder/dynamo_v2-0.10.18.yaml
+  member: conformance/fixtures-unified-v2/families/qwen3_coder/dynamo_v2-0.10.19.yaml
   producer: producer_7fc319cb3947da5f
   context: context_cdf0b3c0134ec96f
 records:
@@ -1541,7 +1551,7 @@ records:
       - expected: []
   enum_contradicting_declared_type:
     case_key: UNIFIED.7-tool-argument-declared-types-enum_contradicting_declared_type
-    context: context_cee9b67edec8092f
+    context: context_6b9850dab6d3e378
     request: 35182c26d396b2a362752963a084e6f9a3e22ccdb79a7b6f16f21e980acb815a
     output:
       assembled:
