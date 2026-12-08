@@ -256,6 +256,9 @@ fn unified_delta_json(d: &dynamo_parsers_v2::UnifiedParserEvent) -> Value {
         dynamo_parsers_v2::UnifiedParserEvent::ToolCall(c) => {
             json!({"kind": "tool_call", "name": c.name, "arguments": c.arguments, "complete": c.complete})
         }
+        dynamo_parsers_v2::UnifiedParserEvent::ToolCallAbandoned { tool_index } => {
+            json!({"kind": "tool_call_abandoned", "tool_index": tool_index})
+        }
     }
 }
 

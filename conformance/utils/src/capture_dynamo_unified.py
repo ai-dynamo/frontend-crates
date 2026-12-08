@@ -95,6 +95,15 @@ def ergo_token_cfg(source: Path) -> list[str]:
     return [] if supported else ["conformance_no_ergo_tokens"]
 
 
+def legacy_tool_abandon_cfg(source: Path, lib: str) -> list[str]:
+    if "UnifiedParserEvent" not in lib:
+        return []
+    unified_sources = sorted((source / "src/unified").glob("*.rs"))
+    if any("ToolCallAbandoned" in path.read_text() for path in unified_sources):
+        return []
+    return ["conformance_legacy_tool_abandon"]
+
+
 def declares_request_init(source: Path) -> bool:
     # 0.10.16 moved the UnifiedParser trait from src/unified/mod.rs to src/unified/parser.rs.
     trait = re.compile(r"\btrait UnifiedParser\b")
@@ -111,6 +120,7 @@ def prepare(target: dict, work: Path, target_dir: Path) -> dict:
     lib = (source / "src/lib.rs").read_text()
     tool_traits = source / "src/tool_calling/traits.rs"
     flags = native_assembly_cfg(lib) + ergo_token_cfg(source)
+    flags.extend(legacy_tool_abandon_cfg(source, lib))
     if muse_guided_json_unsupported(source):
         flags.append("conformance_muse_guided_unsupported")
     if "create_unified_parser_for_family" not in lib:

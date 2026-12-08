@@ -385,6 +385,52 @@ mod tests {
     }
 
     #[test]
+    fn unsafe_root_union_is_checked_only_for_enforced_selected_tools() {
+        let mut tools = tools();
+        tools[1].parameters = json!({"type":"object", "oneOf":[
+            {"type":"object", "properties":{"city":{"type":"string"}}, "required":["city"]},
+            {"type":"object", "properties":{"city":{"const":"Paris"}}, "required":["city"]}
+        ]});
+        let original = tools[1].parameters.clone();
+        let specials = [1, 7, 8, 9, 10, 11, 248];
+        let auto = context(&tools, StructuralTagToolChoice::Auto);
+        let tag = build_ergo_structural_tag(&protocol(), &specials, &auto)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            tag["format"]["tags"][1]["content"]["elements"][1]["json_schema"],
+            json!({"type":"object"}),
+            "a nonstrict tool retains its generic object fallback"
+        );
+
+        let mut enforced = context(&tools, StructuralTagToolChoice::Auto);
+        enforced.schema_mode = StructuralTagSchemaMode::Strict;
+        assert!(build_ergo_structural_tag(&protocol(), &specials, &enforced).is_err());
+
+        tools[1].strict = Some(true);
+        assert!(
+            build_ergo_structural_tag(
+                &protocol(),
+                &specials,
+                &context(&tools, StructuralTagToolChoice::Auto)
+            )
+            .is_err()
+        );
+        let named = build_ergo_structural_tag(
+            &protocol(),
+            &specials,
+            &context(&tools, StructuralTagToolChoice::Named("get_weather")),
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(named["format"]["tags"].as_array().unwrap().len(), 1);
+        assert_eq!(
+            tools[1].parameters, original,
+            "tool selection and validation leave the caller's schema intact"
+        );
+    }
+
+    #[test]
     fn empty_and_nonstrict_schemas_keep_the_native_object_fallback() {
         let schemas = [
             (Value::Null, Some(true)),

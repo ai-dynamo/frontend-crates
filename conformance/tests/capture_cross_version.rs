@@ -32,6 +32,7 @@
 //! Non-default requests are then recorded as unavailable, never as default-mode data.
 //! Builds predating UnifiedParser instead use `--cfg conformance_split_only`.
 //! Builds without ToolCallDelta::complete also require `--cfg conformance_legacy_terminal`.
+//! Builds without `UnifiedParserEvent::ToolCallAbandoned` also require `--cfg conformance_legacy_tool_abandon`.
 //! Builds without the reasoning-aware structural-tag API use `--cfg conformance_no_structural_tag`.
 //! Builds without message-phase events use `--cfg conformance_legacy_message_phases`.
 //!
@@ -939,6 +940,10 @@ fn delta_to_yaml(d: &dynamo_parsers_v2::UnifiedParserEvent) -> serde_yaml::Value
             serde_json::json!({"kind": "text", "text": text})
         }
         dynamo_parsers_v2::UnifiedParserEvent::ToolCall(c) => tool_delta_json(c),
+        #[cfg(not(conformance_legacy_tool_abandon))]
+        dynamo_parsers_v2::UnifiedParserEvent::ToolCallAbandoned { tool_index } => {
+            serde_json::json!({"kind": "tool_call_abandoned", "tool_index": tool_index})
+        }
     };
     common::json_to_yaml_value(&v)
 }

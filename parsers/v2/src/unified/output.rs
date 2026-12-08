@@ -129,6 +129,12 @@ impl UnifiedParserOutput {
         self.events.push(UnifiedParserEvent::ToolCall(call));
     }
 
+    /// Mark a provisional tool call as abandoned during parser recovery.
+    pub fn push_abandoned_call(&mut self, tool_index: usize) {
+        self.events
+            .push(UnifiedParserEvent::ToolCallAbandoned { tool_index });
+    }
+
     /// Whether this advance committed nothing.
     pub fn is_empty(&self) -> bool {
         self.events.is_empty()
@@ -216,10 +222,15 @@ impl UnifiedParserOutput {
 pub fn tool_arguments_raw(deltas: &[UnifiedParserEvent]) -> BTreeMap<usize, String> {
     let mut raw: BTreeMap<usize, String> = BTreeMap::new();
     for delta in deltas {
-        if let UnifiedParserEvent::ToolCall(call) = delta {
-            raw.entry(call.tool_index)
+        match delta {
+            UnifiedParserEvent::ToolCall(call) => raw
+                .entry(call.tool_index)
                 .or_default()
-                .push_str(&call.arguments);
+                .push_str(&call.arguments),
+            UnifiedParserEvent::ToolCallAbandoned { tool_index } => {
+                raw.remove(tool_index);
+            }
+            _ => {}
         }
     }
     raw
@@ -263,6 +274,7 @@ pub fn assemble_with_tool_indices(
     // position so it stays where its FIRST delta landed.
     let mut out: Vec<(Option<usize>, UnifiedEvent)> = Vec::new();
     let mut calls: BTreeMap<usize, (usize, String, bool)> = BTreeMap::new();
+    let mut incomplete_positions = Vec::new();
     for delta in merged {
         match delta {
             UnifiedParserEvent::Reasoning(text) => {
@@ -273,6 +285,11 @@ pub fn assemble_with_tool_indices(
                 out.push((None, UnifiedEvent::MessageStart { phase }))
             }
             UnifiedParserEvent::MessageEnd => out.push((None, UnifiedEvent::MessageEnd)),
+            UnifiedParserEvent::ToolCallAbandoned { tool_index } => {
+                if let Some((position, _, _)) = calls.remove(&tool_index) {
+                    incomplete_positions.push(position);
+                }
+            }
             UnifiedParserEvent::ToolCall(call) => {
                 let (pos, raw, complete) = calls.entry(call.tool_index).or_insert_with(|| {
                     out.push((
@@ -296,7 +313,6 @@ pub fn assemble_with_tool_indices(
         }
     }
 
-    let mut incomplete_positions = Vec::new();
     for (pos, raw, complete) in calls.into_values() {
         if !complete {
             incomplete_positions.push(pos);
@@ -372,6 +388,9 @@ impl ToolParseResult {
                 UnifiedParserEvent::ToolCall(call) => out.calls.push(call),
                 // The legacy tool-only result has no Responses message-phase surface.
                 UnifiedParserEvent::MessageStart(_) | UnifiedParserEvent::MessageEnd => {}
+                UnifiedParserEvent::ToolCallAbandoned { tool_index } => {
+                    out.calls.retain(|call| call.tool_index != tool_index);
+                }
             }
         }
         out

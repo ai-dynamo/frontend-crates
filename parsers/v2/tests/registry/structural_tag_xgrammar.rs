@@ -687,6 +687,93 @@ fn run_xgrammar(requests: Vec<Value>) -> Vec<Value> {
 }
 
 #[test]
+fn ergo_strict_root_union_schemas_fail_closed() {
+    use dynamo_parsers_v2::structural_tag::ergo::build_ergo_structural_tag;
+    use dynamo_parsers_v2::unified::ergo::ErgoProtocol;
+
+    let protocol = ErgoProtocol {
+        interaction_open: 256,
+        interaction_close: 257,
+        reasoning_open: 258,
+        reasoning_close: 259,
+        tool_call_open: 260,
+        tool_call_close: 261,
+        eos: 262,
+    };
+    // XGrammar treats root oneOf as anyOf, and ignores siblings of root unions.
+    // Decline these non-finite roots before generation instead of widening them.
+    let schemas = [
+        (
+            "overlapping-one-of",
+            json!({"type":"object", "oneOf":[
+                {"type":"object", "properties":{"city":{"type":"string"}}, "required":["city"]},
+                {"type":"object", "properties":{"city":{"const":"Paris"}}, "required":["city"]}
+            ]}),
+        ),
+        (
+            "any-of-required-sibling",
+            json!({"type":"object", "required":["country"], "anyOf":[
+                {"type":"object", "properties":{"city":{"const":"Paris"}}, "required":["city"]},
+                {"type":"object", "properties":{"city":{"const":"Rome"}}, "required":["city"]}
+            ]}),
+        ),
+        (
+            "required-sibling-outside-root-ref",
+            json!({"type":"object", "$ref":"#/$defs/Args", "required":["country"],
+            "$defs":{"Args":{"type":"object", "anyOf":[
+                {"type":"object", "properties":{"city":{"const":"Paris"}}, "required":["city"]},
+                {"type":"object", "properties":{"city":{"const":"Rome"}}, "required":["city"]}
+            ]}}}),
+        ),
+    ];
+    let mut admitted = Vec::new();
+    for (label, parameters) in schemas {
+        for wrapper in ["direct", "local-ref"] {
+            let parameters = if wrapper == "local-ref" {
+                let mut wrapped = parameters.clone();
+                if label == "required-sibling-outside-root-ref" {
+                    wrapped["$ref"] = json!("#/$defs/Envelope/$defs/Args");
+                }
+                json!({"$ref":"#/$defs/Envelope", "$defs":{"Envelope":wrapped}})
+            } else {
+                parameters.clone()
+            };
+            let tools = [Tool {
+                name: "get_weather".into(),
+                description: None,
+                strict: Some(true),
+                parameters,
+            }];
+            for (choice_label, tool_choice) in [
+                ("named", StructuralTagToolChoice::Named("get_weather")),
+                ("required", StructuralTagToolChoice::Required),
+                ("auto", StructuralTagToolChoice::Auto),
+            ] {
+                let result = build_ergo_structural_tag(
+                    &protocol,
+                    &[256, 257, 258, 259, 260, 261, 262],
+                    &StructuralTagContext {
+                        tool_choice,
+                        tools: &tools,
+                        parallel_tool_calls: None,
+                        schema_mode: StructuralTagSchemaMode::Strict,
+                        structured_output_schema: None,
+                        starts_in_reasoning: false,
+                    },
+                );
+                if result.is_ok() {
+                    admitted.push(format!("{label}/{wrapper}/{choice_label}"));
+                }
+            }
+        }
+    }
+    assert!(
+        admitted.is_empty(),
+        "unsafe root schemas admitted: {admitted:?}"
+    );
+}
+
+#[test]
 #[ignore = "requires lean Python verifier; see tests/check_structural_tag_xgrammar.py"]
 fn ergo_strict_argument_enum_xgrammar() {
     use dynamo_parsers_v2::structural_tag::ergo::build_ergo_structural_tag;
@@ -776,6 +863,32 @@ fn ergo_strict_argument_enum_xgrammar() {
             ],
         ),
         (
+            "nested-property-unions",
+            json!({"type":"object", "properties":{
+                "city":{"oneOf":[{"const":"Paris"},{"type":"integer"}]},
+                "country":{"anyOf":[{"const":"France"},{"type":"null"}]}
+            }, "required":["city","country"], "additionalProperties":false}),
+            vec![
+                (
+                    "string-variants",
+                    json!({"city":"Paris","country":"France"}),
+                    true,
+                ),
+                ("other-variants", json!({"city":2,"country":null}), true),
+                (
+                    "wrong-city",
+                    json!({"city":"Rome","country":"France"}),
+                    false,
+                ),
+                (
+                    "wrong-country",
+                    json!({"city":"Paris","country":"Italy"}),
+                    false,
+                ),
+                ("scalar-root", json!("Paris"), false),
+            ],
+        ),
+        (
             "escaped-local-ref",
             json!({
                 "type":"object",
@@ -835,6 +948,43 @@ fn ergo_strict_argument_enum_xgrammar() {
                     json!({"city":"Paris", "count":2}),
                     false,
                 ),
+            ],
+        ),
+        (
+            "finite-enum-with-overlapping-one-of",
+            json!({"type":"object", "enum":[{"city":"Paris"},{"city":"Rome"},{}],
+            "oneOf":[
+                {"type":"object", "properties":{"city":{"type":"string"}}, "required":["city"]},
+                {"type":"object", "properties":{"city":{"const":"Paris"}}, "required":["city"]}
+            ]}),
+            vec![
+                ("single-matching-branch", json!({"city":"Rome"}), true),
+                ("two-matching-branches", json!({"city":"Paris"}), false),
+                ("empty-object", json!({}), false),
+                ("scalar-root", json!("Paris"), false),
+            ],
+        ),
+        (
+            "finite-enum-with-any-of-required-sibling",
+            json!({"type":"object", "required":["country"],
+            "enum":[{"city":"Paris"},{"city":"Paris","country":"France"}],
+            "anyOf":[
+                {"type":"object", "properties":{"city":{"const":"Paris"}}, "required":["city"]},
+                {"type":"object", "properties":{"city":{"const":"Rome"}}, "required":["city"]}
+            ]}),
+            vec![
+                (
+                    "matching-branch-with-sibling",
+                    json!({"city":"Paris","country":"France"}),
+                    true,
+                ),
+                ("missing-required-sibling", json!({"city":"Paris"}), false),
+                (
+                    "not-enumerated",
+                    json!({"city":"Rome","country":"Italy"}),
+                    false,
+                ),
+                ("scalar-root", json!("Paris"), false),
             ],
         ),
     ];

@@ -65,9 +65,11 @@ fn object_argument_schema(schema: &Value) -> Result<Value> {
     Ok(schema)
 }
 
-/// Follow only root-position backend branches. Nested property enums and scalar
-/// values remain untouched. Unsupported intersections, reference cycles and
-/// over-budget graphs fail before generation rather than widening the grammar.
+/// Follow only root-position backend branches. XGrammar 0.2.8 treats `oneOf`
+/// as `anyOf` and ignores assertion siblings of `anyOf` and `$ref`. Reject those
+/// languages unless the finite-value path above has validated and lowered them.
+/// Nested property schemas remain untouched. Unsupported intersections,
+/// reference cycles and over-budget graphs fail rather than widen the grammar.
 fn object_root_is_supported(
     root: &Value,
     node: &Value,
@@ -84,6 +86,7 @@ fn object_root_is_supported(
     if [
         "enum",
         "const",
+        "oneOf",
         "allOf",
         "not",
         "if",
@@ -104,6 +107,35 @@ fn object_root_is_supported(
         .is_some_and(|kind| kind.as_str() != Some("object"))
     {
         return false;
+    }
+    if let Some(selector) = ["$ref", "anyOf"]
+        .into_iter()
+        .find(|keyword| object.contains_key(*keyword))
+    {
+        // Neither backend branch grammar intersects sibling assertions such as
+        // `required` or `additionalProperties`. Wrapping a union in `$ref` must
+        // not bypass this check. Only the redundant object type, definitions,
+        // and annotations may accompany either selector.
+        if object.keys().any(|keyword| {
+            keyword != selector
+                && !matches!(
+                    keyword.as_str(),
+                    "type"
+                        | "$defs"
+                        | "definitions"
+                        | "$schema"
+                        | "$comment"
+                        | "title"
+                        | "description"
+                        | "default"
+                        | "examples"
+                        | "deprecated"
+                        | "readOnly"
+                        | "writeOnly"
+                )
+        }) {
+            return false;
+        }
     }
     let mut constrained = object.get("type").is_some();
     if let Some(reference) = object.get("$ref") {
@@ -126,19 +158,17 @@ fn object_root_is_supported(
         }
         constrained = true;
     }
-    for keyword in ["anyOf", "oneOf"] {
-        if let Some(branches) = object.get(keyword) {
-            let Some(branches) = branches.as_array().filter(|branches| !branches.is_empty()) else {
-                return false;
-            };
-            if !branches
-                .iter()
-                .all(|branch| object_root_is_supported(root, branch, depth + 1, remaining))
-            {
-                return false;
-            }
-            constrained = true;
+    if let Some(branches) = object.get("anyOf") {
+        let Some(branches) = branches.as_array().filter(|branches| !branches.is_empty()) else {
+            return false;
+        };
+        if !branches
+            .iter()
+            .all(|branch| object_root_is_supported(root, branch, depth + 1, remaining))
+        {
+            return false;
         }
+        constrained = true;
     }
     constrained
 }
@@ -451,19 +481,39 @@ mod tests {
     }
 
     #[test]
-    fn known_object_references_and_unions_remain_supported() {
+    fn known_object_references_and_plain_anyof_remain_supported() {
         let referenced = json!({"$defs":{"Args":{"type":"object",
             "properties":{"city":{"type":"string"}}}}, "$ref":"#/$defs/Args"});
         let mut expected = referenced.clone();
         expected["type"] = json!("object");
         assert_eq!(grammar_argument_schema(&referenced).unwrap(), expected);
-        for keyword in ["anyOf", "oneOf"] {
-            let mut schema = json!({"type":"object"});
-            schema[keyword] = json!([
-                {"type":"object","properties":{"city":{"type":"string"}},"required":["city"]},
-                {"type":"object","properties":{"count":{"type":"integer"}},"required":["count"]}
-            ]);
-            assert_eq!(grammar_argument_schema(&schema).unwrap(), schema);
+        let schema = json!({"type":"object", "anyOf":[
+            {"type":"object","properties":{"city":{"type":"string"}},"required":["city"]},
+            {"type":"object","properties":{"count":{"type":"integer"}},"required":["count"]}
+        ]});
+        assert_eq!(grammar_argument_schema(&schema).unwrap(), schema);
+    }
+
+    #[test]
+    fn root_anyof_rejects_assertion_siblings_including_through_references() {
+        for (keyword, value) in [
+            ("required", json!(["country"])),
+            ("properties", json!({"city":{"const":"Paris"}})),
+            ("additionalProperties", json!(false)),
+            ("minProperties", json!(2)),
+            ("maxProperties", json!(1)),
+            ("dependentRequired", json!({"city":["country"]})),
+            ("$ref", json!("#/$defs/Args")),
+        ] {
+            let mut schema = json!({"type":"object", "anyOf":[{"type":"object"}],
+                "$defs":{"Args":{"type":"object"}}});
+            schema[keyword] = value;
+            assert!(grammar_argument_schema(&schema).is_err(), "{schema}");
+            let referenced = json!({"$defs":{"Union":schema}, "$ref":"#/$defs/Union"});
+            assert!(
+                grammar_argument_schema(&referenced).is_err(),
+                "{referenced}"
+            );
         }
     }
 
