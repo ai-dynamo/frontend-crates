@@ -52,10 +52,16 @@ workspace_crate(
 )
 
 workspace_crate(
+    path = "server",
+    crate_name = "dynamo_server",
+    deps = [":protocols", ":parsers_v1", ":parsers_v2", ":renderer", ":tokenizers"],
+)
+
+workspace_crate(
     path = "examples/dynamo-demo-server",
     crate_name = "dynamo_demo_server",
     main_only = True,
-    deps = [":protocols", ":parsers_v1", ":renderer", ":tokenizers"],
+    deps = [":server"],
 )
 
 filegroup(
