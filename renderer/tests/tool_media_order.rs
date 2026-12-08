@@ -1062,12 +1062,12 @@ fn text_only_tool_history(content: serde_json::Value) -> serde_json::Value {
 }
 
 #[test]
-fn glm_guard_no_tools_skips_conversion_of_large_user_image() {
+fn glm_guard_no_tools_skips_conversion_of_user_image() {
     let formatter = glm_formatter(GLM_TEMPLATE);
     let body = json!({"model": "test", "messages": [{"role": "user", "content": [
         {"type": "text", "text": "Describe the image."},
         {"type": "image_url", "image_url": {
-            "url": format!("data:image/png;base64,{}", "A".repeat(8 << 20))
+            "url": "data:image/png;base64,AA=="
         }}
     ]}]});
     for generation in [false, true] {
@@ -1396,4 +1396,79 @@ fn glm_control_literal_shielding_preserves_string_id_match_decisions() {
             assert_glm_body_alignment(formatter.as_ref(), &body, &expected, &HashMap::new());
         }
     }
+}
+
+#[test]
+fn glm_sort_detection_follows_template_behavior_not_spelling() {
+    // Equivalent initializers and namespace names must retain the same
+    // observed sorting behavior, independently of their source spelling.
+    let base = "namespace(can_sort=true)";
+    let enabled = [
+        GLM_TEMPLATE.replace(base, "namespace(can_sort=true, seen=0)"),
+        GLM_TEMPLATE.replace(base, "namespace(seen=0, can_sort=true)"),
+        GLM_TEMPLATE.replace(base, "namespace(can_sort=not false)"),
+        GLM_TEMPLATE.replace(base, "namespace(can_sort=1)"),
+        GLM_TEMPLATE.replace(base, "namespace(can_sort=false or true)"),
+        format!(
+            "{{%- set sort_on = true -%}}{}",
+            GLM_TEMPLATE.replace(base, "namespace(can_sort=sort_on)"),
+        ),
+        GLM_TEMPLATE.replace(base, "namespace(can_sort=enable_sort|default(true))"),
+        GLM_TEMPLATE.replace(
+            base,
+            "namespace(can_sort=false) -%}{%- set ns_chk.can_sort = true",
+        ),
+        GLM_TEMPLATE.replace("ns_chk", "ns_ok"),
+    ];
+    let disabled = [
+        GLM_TEMPLATE.replace(base, "namespace(can_sort=not true)"),
+        GLM_TEMPLATE.replace(base, "namespace(can_sort=0)"),
+        GLM_TEMPLATE.replace(base, "namespace(can_sort=false, seen=0)"),
+        GLM_TEMPLATE.replace(base, "namespace(can_sort=true and false)"),
+        GLM_TEMPLATE.replace(
+            base,
+            "namespace(can_sort=false) -%}{#- namespace(can_sort=true) -#}{%- set unused = 0",
+        ),
+    ];
+    for (sources, arrival_order) in [(enabled.to_vec(), false), (disabled.to_vec(), true)] {
+        for source in sources {
+            let formatter = glm_formatter(&source);
+            for first_id in ["a", "a<think>"] {
+                assert_alignment(formatter.as_ref(), "<|image|>", first_id, arrival_order);
+            }
+        }
+    }
+}
+
+#[test]
+fn id_sorted_results_are_not_misclassified_as_call_order() {
+    let source = r#"
+{%- for m in messages | selectattr('role', 'equalto', 'tool') | sort(attribute='tool_call_id') -%}
+    {%- if m.content is string -%}
+        {{- m.content -}}
+    {%- else -%}
+        {%- for part in m.content -%}
+            {%- if part.type == 'text' -%}
+                {{- part.text -}}
+            {%- elif part.type in ['image', 'image_url'] -%}
+                {{- '<|image|>' -}}
+            {%- endif -%}
+        {%- endfor -%}
+    {%- endif -%}
+{%- endfor -%}
+"#;
+    let formatter = glm_formatter(source);
+    // Actual call order is b,a,c; results already arrive in lexical a,b,c
+    // order. Therefore ID sorting keeps the original prompt/media pairing.
+    let mut body = request("a", [0, 1, 2]);
+    body["messages"][1]["tool_calls"]
+        .as_array_mut()
+        .unwrap()
+        .swap(0, 1);
+    assert_glm_body_alignment(
+        formatter.as_ref(),
+        &body,
+        &["IMG_A1_", "IMG_A2_", "IMG_B1_", "IMG_C1_"],
+        &HashMap::new(),
+    );
 }

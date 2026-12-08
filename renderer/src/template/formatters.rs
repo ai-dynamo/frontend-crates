@@ -257,6 +257,80 @@ fn detect_tool_calls_arguments_string(
         .is_ok_and(|rendered| rendered.contains(arguments))
 }
 
+/// Detects a template that renders a run of tool results in call order instead
+/// of arrival order (GLM-5.3-Flash). Rendering the template, rather than
+/// matching its source, follows the ordering observed in the probe. Two
+/// different arrival orders distinguish call order from a fixed permutation;
+/// non-alphabetical call IDs and markers distinguish sorting by ID or content.
+fn detect_tool_result_sort(
+    env: &Environment,
+    template_name: &str,
+    tools: &Option<serde_json::Value>,
+    tok: &ProbeTokens,
+    arguments_string: bool,
+) -> bool {
+    const MARKERS: [&str; 3] = [
+        "\u{1}dynamo_tool_result_probe_m\u{1}",
+        "\u{1}dynamo_tool_result_probe_z\u{1}",
+        "\u{1}dynamo_tool_result_probe_a\u{1}",
+    ];
+    const CALL_IDS: [&str; 3] = ["call_probe_z", "call_probe_a", "call_probe_m"];
+    let Ok(template) = env.get_template(template_name) else {
+        return false;
+    };
+    let arguments = if arguments_string {
+        json!("{}")
+    } else {
+        json!({})
+    };
+    let renders_in_call_order = |as_parts: bool, arrival: [usize; 3]| {
+        let result = |i: usize| {
+            let content = if as_parts {
+                json!([{"type": "text", "text": MARKERS[i]}])
+            } else {
+                json!(MARKERS[i])
+            };
+            json!({"role": "tool", "tool_call_id": CALL_IDS[i], "content": content})
+        };
+        let calls: Vec<_> = (0..3)
+            .map(|i| {
+                json!({"id": CALL_IDS[i], "type": "function",
+                    "function": {"name": "probe", "arguments": arguments}})
+            })
+            .collect();
+        let ctx = context! {
+            messages => json!([
+                {"role": "user", "content": "u"},
+                {"role": "assistant", "content": "", "tool_calls": calls},
+                result(arrival[0]),
+                result(arrival[1]),
+                result(arrival[2]),
+            ]),
+            add_generation_prompt => true,
+            tools => tools,
+            bos_token => tok.bos,
+            eos_token => tok.eos,
+            unk_token => tok.unk,
+        };
+        let Ok(out) = template.render(&ctx) else {
+            return false;
+        };
+        let positions: Option<Vec<_>> = MARKERS
+            .iter()
+            .map(|marker| {
+                out.find(marker)
+                    .filter(|&pos| out.rfind(marker) == Some(pos))
+            })
+            .collect();
+        positions.is_some_and(|p| p.is_sorted())
+    };
+    [false, true].into_iter().any(|as_parts| {
+        [[1, 2, 0], [2, 0, 1]]
+            .into_iter()
+            .all(|arrival| renders_in_call_order(as_parts, arrival))
+    })
+}
+
 /// Detects whether a template renders a string `reasoning_content` but not the
 /// segment array (`segments[i]` precedes `tool_calls[i]`) that interleaved
 /// reasoning arrives as, so `render` should join the segments first.
@@ -1054,13 +1128,20 @@ impl HfTokenizerConfigJsonFormatter {
         };
         let default_template_handles_native_tools = handles_native_tools("default");
         let tool_use_template_handles_native_tools = handles_native_tools("tool_use");
-        let sorts_tool_results = |name| {
-            env.get_template(name).ok().is_some_and(|template| {
-                super::tool_result_order::sorts_tool_results(template.source())
-            })
-        };
-        let default_template_sorts_tool_results = sorts_tool_results("default");
-        let tool_use_template_sorts_tool_results = sorts_tool_results("tool_use");
+        let default_template_sorts_tool_results = detect_tool_result_sort(
+            &env,
+            "default",
+            &default_probe_tools,
+            &probe_tokens,
+            default_template_handles_tool_calls_arguments_string,
+        );
+        let tool_use_template_sorts_tool_results = detect_tool_result_sort(
+            &env,
+            "tool_use",
+            &tool_use_probe_tools,
+            &probe_tokens,
+            tool_use_template_handles_tool_calls_arguments_string,
+        );
 
         let default_preserves_think_literals_with_reasoning = default_template_handles_reasoning
             && preserves_think_literals_with_reasoning(
@@ -1128,6 +1209,85 @@ impl HfTokenizerConfigJsonFormatter {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tool_result_sort_probe_distinguishes_call_order_from_other_permutations() {
+        let common = concat!(
+            "{% macro emit_result(m) %}",
+            "{% if m.content is string %}{{ m.content }}",
+            "{% else %}{% for p in m.content %}{{ p.text }}{% endfor %}{% endif %}",
+            "{% endmacro %}",
+            "{% set results = messages | selectattr('role', 'equalto', 'tool') | list %}",
+        );
+        let tok = ProbeTokens {
+            bos: None,
+            eos: None,
+            unk: None,
+        };
+        for (label, body, expected) in [
+            (
+                "call order",
+                "{% for tc in messages[1].tool_calls %}{% for m in results %}\
+                 {% if m.tool_call_id == tc.id %}{{ emit_result(m) }}{% endif %}\
+                 {% endfor %}{% endfor %}",
+                true,
+            ),
+            (
+                "arrival order",
+                "{% for m in results %}{{ emit_result(m) }}{% endfor %}",
+                false,
+            ),
+            (
+                "reverse arrival",
+                "{% for m in results | reverse %}{{ emit_result(m) }}{% endfor %}",
+                false,
+            ),
+            (
+                "fixed last-first-second permutation",
+                "{% for i in [2, 0, 1] %}{{ emit_result(results[i]) }}{% endfor %}",
+                false,
+            ),
+            (
+                "lexical ID order",
+                "{% for m in results | sort(attribute='tool_call_id') %}\
+                 {{ emit_result(m) }}{% endfor %}",
+                false,
+            ),
+            (
+                "content order",
+                "{% for m in results | sort(attribute='content') %}{{ emit_result(m) }}{% endfor %}",
+                false,
+            ),
+            (
+                "repeated call-order output",
+                "{% for _ in range(2) %}{% for tc in messages[1].tool_calls %}\
+                 {% for m in results %}{% if m.tool_call_id == tc.id %}\
+                 {{ emit_result(m) }}{% endif %}{% endfor %}{% endfor %}{% endfor %}",
+                false,
+            ),
+        ] {
+            let source = format!("{common}{body}");
+            let mut env = JinjaEnvironment::default().env();
+            env.add_template_owned("default", source.clone()).unwrap();
+            env.add_template_owned("tool_use", source).unwrap();
+            let with_tools = Some(json!([{
+                "type": "function",
+                "function": {
+                    "name": "probe",
+                    "parameters": {"type": "object", "properties": {}}
+                }
+            }]));
+            for (name, tools) in [("default", None), ("tool_use", with_tools)] {
+                for arguments_string in [false, true] {
+                    assert_eq!(
+                        detect_tool_result_sort(&env, name, &tools, &tok, arguments_string),
+                        expected,
+                        "{label}, template={name}, arguments_string={arguments_string}",
+                    );
+                }
+            }
+        }
+    }
 
     /// Builds the same `default`-template env the production renderer uses
     /// (`JinjaEnvironment::default()`), with `src` registered as `default`.

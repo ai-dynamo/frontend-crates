@@ -13,39 +13,6 @@ use serde_json::Value;
 
 use crate::OAIChatLikeRequest;
 
-/// Whether a template contains GLM-5.3-Flash's tool-result sort block.
-pub(super) fn sorts_tool_results(source: &str) -> bool {
-    // Recognize the enabled GLM block, not the name of an internal helper.
-    // An override that initializes can_sort=false retains the guard references.
-    let compact: String = source.split_whitespace().collect();
-    compact.contains("ns_chk.can_sort")
-        && compact
-            .split("namespace(can_sort=")
-            .skip(1)
-            .any(enabled_sort_initializer)
-}
-
-/// Recognize a true Boolean literal, with optional grouping and a call comma.
-/// This deliberately does not evaluate arbitrary Jinja expressions.
-fn enabled_sort_initializer(source: &str) -> bool {
-    let groups = source.bytes().take_while(|&byte| byte == b'(').count();
-    // MiniJinja accepts both lowercase and Python-style Boolean literals.
-    let value = &source[groups..];
-    let Some(mut rest) = value
-        .strip_prefix("true")
-        .or_else(|| value.strip_prefix("True"))
-    else {
-        return false;
-    };
-    for _ in 0..groups {
-        let Some(after_group) = rest.strip_prefix(')') else {
-            return false;
-        };
-        rest = after_group;
-    }
-    rest.strip_prefix(',').unwrap_or(rest).starts_with(')')
-}
-
 enum Message<'a> {
     Assistant(Vec<Option<&'a str>>),
     Tool { id: Option<&'a str>, packed: bool },
