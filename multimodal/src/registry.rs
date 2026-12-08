@@ -1176,7 +1176,6 @@ pub fn spec_from_model_dir(dir: &std::path::Path) -> Result<ProcessorSpec> {
                 settings.and_then(Value::as_object),
                 tokenizer_config.as_ref().and_then(Value::as_object),
             ];
-            let mut spec = resolve_gemma4(&config, &sources, &selectors)?;
             // Gemma4Processor takes its tokens from the tokenizer, not from config.json.
             let added = NemotronTokenizer::<serde::de::IgnoredAny>::parse(&tokenizer()?)?;
             let token = |key: &str| {
@@ -1188,10 +1187,15 @@ pub fn spec_from_model_dir(dir: &std::path::Path) -> Result<ProcessorSpec> {
                 })?;
                 added.token_id(content)
             };
-            spec.image_token_id = token("image_token")?;
-            spec.boi_token_id = token("boi_token")?;
-            spec.eoi_token_id = token("eoi_token")?;
-            Ok(ProcessorSpec::Gemma4(spec))
+            let mut config = config.clone();
+            for (field, key) in [
+                ("image_token_id", "image_token"),
+                ("boi_token_id", "boi_token"),
+                ("eoi_token_id", "eoi_token"),
+            ] {
+                config[field] = json!(token(key)?);
+            }
+            resolve_gemma4(&config, &sources, &selectors).map(ProcessorSpec::Gemma4)
         }
         _ => spec_from_sources(&config, &processor_sources(dir)?),
     }
@@ -4360,6 +4364,19 @@ mod tests {
             in_dir(&boi_42, GEMMA4_PROCESSOR, &json!({})).unwrap(),
             expected
         );
+        let mut absent: Value = serde_json::from_str(GEMMA4_CONFIG).unwrap();
+        let mut null = absent.clone();
+        for key in ["image_token_id", "boi_token_id", "eoi_token_id"] {
+            absent.as_object_mut().unwrap().remove(key);
+            null[key] = Value::Null;
+        }
+        for config in [absent, null] {
+            assert_eq!(
+                in_dir(&config.to_string(), GEMMA4_PROCESSOR, &json!({})).unwrap(),
+                expected,
+                "{config}"
+            );
+        }
         let video_boi = in_dir(
             GEMMA4_CONFIG,
             GEMMA4_PROCESSOR,
