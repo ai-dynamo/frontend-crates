@@ -130,4 +130,3 @@ def test_v2_case_check_rejects_a_wrong_reading():
     # The integer reading matches both oneOf branches, so only the text is valid.
     assert _independent_value(case) == "42"
     assert _independent_value({**case, "value": 42}) != 42
-

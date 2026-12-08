@@ -636,7 +636,7 @@ impl<'a> SchemaFacts<'a> {
         &mut self,
         array_schemas: &[&'a Value],
     ) -> Option<Vec<&'a Value>> {
-        const LINKED: [&str; 15] = [
+        const LINKED: [&str; 14] = [
             "anyOf",
             "oneOf",
             "not",
@@ -645,7 +645,6 @@ impl<'a> SchemaFacts<'a> {
             "else",
             "const",
             "enum",
-            "uniqueItems",
             "contains",
             "prefixItems",
             "additionalItems",
@@ -667,7 +666,9 @@ impl<'a> SchemaFacts<'a> {
                 Value::Object(node) => node,
                 _ => return None,
             };
-            if LINKED.iter().any(|keyword| node.contains_key(*keyword)) {
+            if LINKED.iter().any(|keyword| node.contains_key(*keyword))
+                || node.get("uniqueItems") == Some(&Value::Bool(true))
+            {
                 return None;
             }
             match node.get("items") {
@@ -1054,8 +1055,8 @@ fn compare_numbers(
     match (left.is_f64(), right.is_f64()) {
         (true, true) => exact_float(left)?.partial_cmp(&exact_float(right)?),
         (false, false) => Some(exact_integer(left)?.cmp(&exact_integer(right)?)),
-        (false, true) => compare_integer_float(exact_integer(left)?, exact_float(right)?),
-        (true, false) => compare_integer_float(exact_integer(right)?, exact_float(left)?)
+        (false, true) => compare_integer_float(exact_integer(left)?, exact_integer_float(right)?),
+        (true, false) => compare_integer_float(exact_integer(right)?, exact_integer_float(left)?)
             .map(std::cmp::Ordering::reverse),
     }
 }
@@ -1070,6 +1071,21 @@ fn exact_float(number: &serde_json::Number) -> Option<f64> {
         &number.to_string(),
     )
     .then_some(float)
+}
+
+// A float compared with an integer, when its spelling is its f64.
+fn exact_integer_float(number: &serde_json::Number) -> Option<f64> {
+    let float = exact_float(number)?;
+    spells_its_f64(float, &number.to_string()).then_some(float)
+}
+
+// From 2^53 every f64 is an integer that its shortest spelling may not show:
+// `9223372036854776000.0` is stored as 9223372036854775808. Such a spelling
+// orders differently from its f64 against a nearby integer.
+fn spells_its_f64(float: f64, text: &str) -> bool {
+    float.abs() < 9_007_199_254_740_992.0
+        || (i128::MIN as f64..i128::MAX as f64).contains(&float)
+            && same_decimal(&(float as i128).to_string(), text)
 }
 
 // Whether any number token in the JSON text denotes a value its f64 does not.
@@ -1107,8 +1123,10 @@ fn has_lossy_number(json: &str) -> bool {
                 || token
                     .parse::<f64>()
                     .ok()
-                    .and_then(serde_json::Number::from_f64)
-                    .is_some_and(|number| same_decimal(token, &number.to_string()));
+                    .and_then(|float| Some((float, serde_json::Number::from_f64(float)?)))
+                    .is_some_and(|(float, number)| {
+                        same_decimal(token, &number.to_string()) && spells_its_f64(float, token)
+                    });
             if !exact {
                 return true;
             }

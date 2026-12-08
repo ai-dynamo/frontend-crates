@@ -249,6 +249,20 @@ fn linked_items_keep_text_and_plain_items_take_objects() {
     );
 }
 
+// `uniqueItems: false` constrains nothing, so items stay typed.
+#[test]
+fn unique_items_false_does_not_link_items() {
+    let schema = object(json!({
+        "type": "array",
+        "uniqueItems": false,
+        "items": {"type": ["string", "integer"]}
+    }));
+    assert_eq!(
+        minimax_m3(schema, "<value><item>42</item></value>"),
+        json!({"value": [42]})
+    );
+}
+
 // Without a declared item type, an item keeps its text, as an untyped scalar does.
 #[test]
 fn untyped_array_items_keep_text() {
@@ -304,6 +318,19 @@ fn string_only_schemas_keep_text() {
     assert_eq!(
         minimax_m3(schema, "<value>[]</value>"),
         json!({"value": "[]"})
+    );
+}
+
+// From 2^53 a float's spelling can differ from its f64: this text is stored
+// as 2^63, which meets the bound, but the number written exceeds it.
+#[test]
+fn large_floats_compare_by_their_written_value() {
+    let raw = "9223372036854776000.0";
+    let schema = object(json!({"type": ["string", "number"], "maximum": 9223372036854775808u64}));
+    assert_eq!(glm47(schema.clone(), raw), json!({"value": raw}));
+    assert_eq!(
+        minimax_m3(schema, &format!("<value>{raw}</value>")),
+        json!({"value": raw})
     );
 }
 
