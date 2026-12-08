@@ -459,13 +459,20 @@ impl Control for OpenEngineService {
                 .capacity
                 .total_kv_blocks
                 .is_some_and(|v| v > 0);
-        let used_kv_blocks = has_kv_cap.then_some(load.used_kv_blocks).flatten();
         let total_kv_blocks = has_kv_cap
             .then_some(
-                load.total_kv_blocks
-                    .or(self.state.info.capacity.total_kv_blocks),
+                load.total_kv_blocks.filter(|&v| v > 0).or(self
+                    .state
+                    .info
+                    .capacity
+                    .total_kv_blocks),
             )
             .flatten();
+        // When KV capacity is advertised, always pair total_kv_blocks with a bounded
+        // used_kv_blocks counter (defaulting to 0 at idle before the engine reports load)
+        // so OpenEngine clients like Dynamo's LPX backend accept the rank snapshot.
+        let used_kv_blocks =
+            total_kv_blocks.map(|total| load.used_kv_blocks.unwrap_or(0).min(total));
 
         let ranks = if include_per_rank {
             if load.ranks.is_empty() {
@@ -481,14 +488,21 @@ impl Control for OpenEngineService {
             } else {
                 load.ranks
                     .into_iter()
-                    .map(|r| pb::RankLoadInfo {
-                        data_parallel_rank: Some(r.data_parallel_rank),
-                        running_requests: Some(r.running_requests),
-                        queued_requests: Some(r.queued_requests),
-                        used_kv_blocks: has_kv_cap.then_some(r.used_kv_blocks).flatten(),
-                        total_kv_blocks: has_kv_cap.then_some(r.total_kv_blocks).flatten(),
-                        prefill_batch_size: r.prefill_batch_size,
-                        decode_batch_size: r.decode_batch_size,
+                    .map(|r| {
+                        let rank_total = has_kv_cap
+                            .then_some(r.total_kv_blocks.filter(|&v| v > 0).or(total_kv_blocks))
+                            .flatten();
+                        let rank_used =
+                            rank_total.map(|total| r.used_kv_blocks.unwrap_or(0).min(total));
+                        pb::RankLoadInfo {
+                            data_parallel_rank: Some(r.data_parallel_rank),
+                            running_requests: Some(r.running_requests),
+                            queued_requests: Some(r.queued_requests),
+                            used_kv_blocks: rank_used,
+                            total_kv_blocks: rank_total,
+                            prefill_batch_size: r.prefill_batch_size,
+                            decode_batch_size: r.decode_batch_size,
+                        }
                     })
                     .collect()
             }

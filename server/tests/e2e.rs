@@ -609,6 +609,24 @@ async fn engine_server_handle_scheduler_loop_kv_events_and_abort() {
         .unwrap();
     let addr = handle.http_addr().unwrap();
 
+    // Before the engine calls update_load(), GetLoad must still report valid paired
+    // (used_kv_blocks=0, total_kv_blocks=512) counters for rank 0 (required by Dynamo LPX).
+    let mut pre_ctrl = ControlClient::connect(format!("http://{addr}"))
+        .await
+        .unwrap();
+    let idle_load = pre_ctrl
+        .get_load(oe::GetLoadRequest {
+            include_per_rank: true,
+        })
+        .await
+        .unwrap()
+        .into_inner();
+    assert_eq!(idle_load.used_kv_blocks, Some(0));
+    assert_eq!(idle_load.total_kv_blocks, Some(512));
+    assert_eq!(idle_load.ranks.len(), 1);
+    assert_eq!(idle_load.ranks[0].used_kv_blocks, Some(0));
+    assert_eq!(idle_load.ranks[0].total_kv_blocks, Some(512));
+
     handle.publish_kv_events(
         0,
         vec![KvCacheEvent::BlockStored {
