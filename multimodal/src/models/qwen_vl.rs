@@ -330,9 +330,10 @@ impl QwenVlProcessor {
     }
 
     /// The ViT merges `merge_size²` patches per token.
-    fn tokens_per_image(&self, grid: &[u32; 3]) -> usize {
-        (grid[0] as usize * grid[1] as usize * grid[2] as usize)
-            / (self.spec.merge_size * self.spec.merge_size)
+    fn tokens_per_image(&self, grid: &[u32; 3]) -> Result<usize> {
+        let patches = u64::from(grid[0]) * u64::from(grid[1]) * u64::from(grid[2]);
+        usize::try_from(patches / (self.spec.merge_size as u64).pow(2))
+            .map_err(|_| MmError::limit_exceeded("qwen_vl: image token count exceeds usize"))
     }
 
     /// Floats per flattened patch: `C * tps * ps * ps`.
@@ -353,14 +354,15 @@ impl QwenVlProcessor {
             self.spec.min_pixels,
             self.spec.max_pixels,
         )?;
+        let grid = self.grid(th, tw)?;
+        let feature_token_count = self.tokens_per_image(&grid)?;
         let resized;
         let data = if (th, tw) != (h, w) {
-            resized = resize::resize_rgb(rgb, h, w, th, tw, self.spec.resample.into());
+            resized = resize::try_resize_rgb(rgb, h, w, th, tw, self.spec.resample.into())?;
             &resized
         } else {
             rgb
         };
-        let grid = self.grid(th, tw)?;
         let num_patches = grid[1] as usize * grid[2] as usize;
         let (ps, m, tps) = (
             self.spec.patch_size,
@@ -369,7 +371,7 @@ impl QwenVlProcessor {
         );
         Ok(ProcessedItem {
             modality: Modality::Image,
-            feature_token_count: self.tokens_per_image(&grid),
+            feature_token_count,
             feature: Tensor {
                 shape: vec![num_patches, self.patch_dim()],
                 data: TensorData::F32(patchify(
@@ -480,7 +482,7 @@ impl MmFamilyProcessor for QwenVlProcessor {
                     self.spec.min_pixels,
                     self.spec.max_pixels,
                 )?;
-                Ok(self.tokens_per_image(&self.grid(th, tw)?))
+                self.tokens_per_image(&self.grid(th, tw)?)
             }
             _ => Err(MmError::unsupported(
                 "qwen_vl: only image token accounting is supported",
@@ -885,6 +887,7 @@ mod tests {
 
     /// Patch 1 and merge 2^24 resize a 1x200 image to a 5_368_709_120 x
     /// 33_554_432 grid, whose height does not fit in u32.
+    #[cfg(target_pointer_width = "64")]
     #[test]
     fn num_media_tokens_refuses_a_grid_over_u32() {
         let proc = QwenVlProcessor::new(QwenVlSpec {
@@ -905,6 +908,12 @@ mod tests {
         };
         assert!(is_overflow(proc.num_media_tokens(&image).err()));
         assert!(is_overflow(proc.layout_from_metadata(&[0], &[image]).err()));
+        let decoded = DecodedMedia::Image {
+            rgb: vec![0u8; 200 * 3],
+            height: 200,
+            width: 1,
+        };
+        assert!(is_overflow(proc.process_item(&decoded).err()));
     }
 
     #[test]
