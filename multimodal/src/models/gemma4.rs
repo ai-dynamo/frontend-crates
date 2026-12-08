@@ -129,12 +129,11 @@ impl Gemma4Processor {
         }
         let (window, windows) = (self.window, self.spec.max_soft_tokens as usize);
         let target_px = windows * window * window;
-        let factor = int_quotient(target_px as u64, (height * width) as u64).sqrt();
+        let factor = int_quotient(target_px as u64, height as u64 * width as u64).sqrt();
         let fit = |side: usize| (factor * side as f64 / window as f64).floor() as usize * window;
         let (mut th, mut tw) = (fit(height), fit(width));
-        let max_side = windows * window;
         let ratio =
-            |a: usize, b: usize| ((a as f64 / b as f64).floor() as usize * window).min(max_side);
+            |a: usize, b: usize| ((a as f64 / b as f64).floor() as usize).min(windows) * window;
         match (th, tw) {
             (0, _) => (th, tw) = (window, ratio(width, height)),
             (_, 0) => (th, tw) = (ratio(height, width), window),
@@ -157,17 +156,22 @@ impl Gemma4Processor {
         Ok(th / self.window * (tw / self.window))
     }
 
-    fn expand(&self, input_ids: &[i32], tokens: &[usize]) -> Result<TokenLayout> {
+    fn expand(
+        &self,
+        input_ids: &[i32],
+        items: usize,
+        tokens: impl Fn(usize) -> Result<usize>,
+    ) -> Result<TokenLayout> {
         let spec = &self.spec;
-        layout_by_placeholder_with(input_ids, spec.image_token_id, tokens.len(), |item| {
-            vec![
+        layout_by_placeholder_with(input_ids, spec.image_token_id, items, |item| {
+            Ok(vec![
                 ExpansionPart::Literal(vec![spec.boi_token_id]),
                 ExpansionPart::Feature {
                     id: spec.image_token_id,
-                    n: tokens[item],
+                    n: tokens(item)?,
                 },
                 ExpansionPart::Literal(vec![spec.eoi_token_id]),
-            ]
+            ])
         })
     }
 }
@@ -190,11 +194,9 @@ impl MmFamilyProcessor for Gemma4Processor {
         input_ids: &[i32],
         media: &[MediaMetadata],
     ) -> Result<TokenLayout> {
-        let tokens = media
-            .iter()
-            .map(|item| self.soft_tokens(item))
-            .collect::<Result<Vec<_>>>()?;
-        self.expand(input_ids, &tokens)
+        self.expand(input_ids, media.len(), |item| {
+            self.soft_tokens(&media[item])
+        })
     }
 
     fn process_item(&self, media: &DecodedMedia) -> Result<ProcessedItem> {
@@ -268,8 +270,9 @@ impl MmFamilyProcessor for Gemma4Processor {
     }
 
     fn layout(&self, input_ids: &[i32], items: &[ProcessedItem]) -> Result<TokenLayout> {
-        let tokens: Vec<usize> = items.iter().map(|item| item.feature_token_count).collect();
-        self.expand(input_ids, &tokens)
+        self.expand(input_ids, items.len(), |item| {
+            Ok(items[item].feature_token_count)
+        })
     }
 }
 
@@ -322,6 +325,8 @@ mod tests {
             (280, 16384, 16384, 256),
             (70, 480, 336, 70),
             (140, 1073799580, 69029973, 138),
+            (280, 100_000, 100_000, 256),
+            (280, 1, 268_435_456, 280),
         ] {
             let processor = Gemma4Processor::new(spec(budget)).unwrap();
             let media = MediaMetadata::Image { width, height };
@@ -331,6 +336,22 @@ mod tests {
                 "{width}x{height} at {budget}"
             );
         }
+    }
+
+    #[test]
+    fn the_layout_counts_the_placeholders_before_it_sizes_an_image() {
+        let processor = Gemma4Processor::new(spec(280)).unwrap();
+        let unsized_image = [MediaMetadata::Image {
+            width: 0,
+            height: 0,
+        }];
+        let Err(error) = processor.layout_from_metadata(&[1, 2], &unsized_image) else {
+            panic!("a prompt without a placeholder has no layout");
+        };
+        assert_eq!(
+            error.to_string(),
+            "prompt has 0 media placeholder(s) but 1 media item(s)"
+        );
     }
 
     #[test]
