@@ -935,13 +935,18 @@ impl MuseSparkProcessor {
                 normalize(rgb, c, channel)
             });
         } else {
-            let resized = execution::try_map(frames, |rgb| resize(rgb))?;
-            execution::for_chunks_mut(&mut pixel_values, 3 * plane, |frame, out| {
-                let rgb = resized[frame].as_deref().unwrap_or(frames[frame]);
-                for (c, channel) in out.chunks_exact_mut(plane).enumerate() {
-                    normalize(rgb, c, channel);
-                }
-            });
+            // One frame per thread at a time bounds the resized frames held at once.
+            let batch = execution::threads().min(frames.len());
+            let batches = pixel_values.chunks_mut(batch * 3 * plane);
+            for (out, frames) in batches.zip(frames.chunks(batch)) {
+                let resized = execution::try_map(frames, |rgb| resize(rgb))?;
+                execution::for_chunks_mut(out, 3 * plane, |frame, out| {
+                    let rgb = resized[frame].as_deref().unwrap_or(frames[frame]);
+                    for (c, channel) in out.chunks_exact_mut(plane).enumerate() {
+                        normalize(rgb, c, channel);
+                    }
+                });
+            }
         }
         Ok((pixel_values, th, tw))
     }
