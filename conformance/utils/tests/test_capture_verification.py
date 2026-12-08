@@ -107,6 +107,69 @@ def test_required_rust_job_runs_full_checks_on_schedule_and_manual_dispatch():
     assert not (root / ".github/workflows/capture-approval.yml").exists()
 
 
+def test_rust_ci_full_mode_runs_the_pre_bazel_cargo_set_and_publishes_receipts(tmp_path):
+    root = Path(__file__).resolve().parents[3]
+    commands = tmp_path / "commands"
+    commands.mkdir()
+    cargo = commands / "cargo"
+    cargo.write_text(f"#!{sys.executable}\n" + textwrap.dedent("""\
+        import json
+        import os
+        import sys
+        from pathlib import Path
+
+        args = sys.argv[1:]
+        with open(os.environ["RUST_CI_TRACE"], "a") as trace:
+            trace.write(json.dumps(args) + "\\n")
+        if args == ["nextest", "run", "--workspace", "--all-targets", "--locked"]:
+            directory = Path(os.environ["CONFORMANCE_CAPTURE_REPORT_DIR"])
+            for row in json.loads(os.environ["RUST_CI_RECEIPTS"]):
+                (directory / row["name"]).write_text(json.dumps(row["document"]))
+    """))
+    cargo.chmod(0o755)
+    receipts = []
+    for suite, blocking in report_capture_verification.SUITES.items():
+        families = report_capture_verification.EXPECTED_FAMILIES if suite in report_capture_verification.FAMILY_SUITES else (None,)
+        for family in families:
+            document = {"schema": 1, "suite": suite, "checked": 1, "blocking": blocking, "differences": []}
+            if family is not None:
+                document["family"] = family
+            suffix = f".{family}" if family is not None else ""
+            receipts.append({"name": f"{suite}{suffix}.json", "document": document})
+    environment = {
+        **{key: value for key, value in os.environ.items()
+           if key not in {"GITHUB_SHA", "CONFORMANCE_CANDIDATE_TREE"}},
+        "PATH": f"{commands}{os.pathsep}{os.defpath}",
+        "RUNNER_TEMP": str(tmp_path),
+        "GITHUB_OUTPUT": str(tmp_path / "outputs"),
+        "GITHUB_STEP_SUMMARY": str(tmp_path / "summary"),
+        "RUST_CI_TRACE": str(tmp_path / "trace"),
+        "RUST_CI_RECEIPTS": json.dumps(receipts),
+        "CONFORMANCE_GRAMMAR_PYTHON": sys.executable,
+    }
+    result = subprocess.run([str(root / "tools/rust.sh"), "full"], cwd=root, env=environment,
+                            capture_output=True, text=True)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert [json.loads(line) for line in (tmp_path / "trace").read_text().splitlines()] == [
+        ["machete"],
+        ["deny", "--all-features", "check", "bans", "licenses"],
+        ["fmt", "--all", "--", "--check"],
+        ["test", "--locked", "-p", "dynamo-parsers-v2", "--test", "structural_tag_xgrammar", "--", "--ignored", "--nocapture"],
+        ["test", "--workspace", "--all-targets", "--locked", "--no-run"],
+        ["nextest", "run", "--workspace", "--all-targets", "--locked"],
+        ["test", "--workspace", "--locked", "--test", "unified_parity", "structural_response_case_checks_the_schema_before_parsing"],
+        ["test", "--locked", "-p", "dynamo-parsers-v2", "--features", "test-utils", "--test", "gemma4_native_recovery"],
+        ["test", "-p", "dynamo-protocols", "--features", "protocol-schema", "--locked"],
+        ["nextest", "run", "--workspace", "--all-targets", "--locked", "--run-ignored", "only", "--no-tests=warn", "-E", IGNORED_FILTER],
+        ["test", "-p", "dynamo-multimodal", "--all-targets", "--all-features", "--locked"],
+        ["nextest", "run", "-p", "dynamo-multimodal", "--all-targets", "--all-features", "--locked", "--run-ignored", "only", "--no-tests=warn", "-E", "not test(/^video_decode::/)"] ,
+        ["test", "--workspace", "--doc", "--locked"],
+        ["clippy", "--workspace", "--all-targets", "--all-features", "--locked", "--", "-D", "warnings"],
+        ["publish", "--workspace", "--dry-run", "--locked"],
+    ]
+    assert "Capture verification" in (tmp_path / "summary").read_text()
+
+
 def test_receipt_inventory_matches_native_unified_family_manifest():
     root = Path(__file__).resolve().parents[3]
     manifest = yaml.safe_load((root / "conformance/utils/src/parser_families.yaml").read_text())
