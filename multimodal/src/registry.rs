@@ -2215,10 +2215,11 @@ fn check_auto_processor_class(
     )
 }
 
-/// The class that `AutoProcessor` loads from `settings`, given in the order it reads them.
+/// The `processor_class` and the `auto_map` reference that `AutoProcessor` reads from
+/// `settings`, given in the order it reads them. With trust_remote_code, the reference wins.
 fn processor_class<'a>(
     settings: impl IntoIterator<Item = Result<Option<&'a Map<String, Value>>>>,
-) -> Result<Option<Value>> {
+) -> Result<(Option<&'a Value>, Option<&'a Value>)> {
     let (mut class, mut remote) = (None, None);
     for settings in settings.into_iter().filter_map(Result::transpose) {
         let selector = processor_selector(settings?);
@@ -2227,7 +2228,7 @@ fn processor_class<'a>(
             break;
         }
     }
-    Ok(remote.filter(|remote| !remote.is_null()).or(class).cloned())
+    Ok((class, remote.filter(|remote| !remote.is_null())))
 }
 
 /// The image processor config of Phi-3-Vision and Phi-3.5-Vision. The remote
@@ -2338,7 +2339,11 @@ fn check_llava_processor_class<'a>(
     };
     let model = std::iter::once_with(|| llava_auto_config(family, config).map(Value::as_object));
     match processor_class(files.into_iter().map(Ok).chain(model))? {
-        Some(class) if class != family.processor => Err(MmError::unsupported(format!(
+        (_, Some(remote)) => Err(MmError::unsupported(format!(
+            "{}: AutoProcessor {remote} cannot be honored",
+            family.model_type
+        ))),
+        (Some(class), None) if class != family.processor => Err(MmError::unsupported(format!(
             "{}: processor class {class} cannot be honored",
             family.model_type
         ))),
@@ -2381,7 +2386,8 @@ fn resolve_llava_fields<'a>(
         let pinned = (LLAVA_PINNED.iter().chain(classes.knobs)).find(|(name, _)| name == knob);
         let honored = match (pinned, knob.as_str()) {
             (Some((_, honored)), _) => honored(value),
-            (None, "image_processor_type") => image_class(value),
+            (None, "image_processor_type") => value.is_null() || image_class(value),
+            (None, "feature_extractor_type") => value.is_null() || value.is_string(),
             (None, "size" | "crop_size" | "image_mean" | "image_std" | "processor_class") => true,
             (None, _) => value.is_null(),
         };
@@ -2391,13 +2397,23 @@ fn resolve_llava_fields<'a>(
             )));
         }
     }
-    // `AutoImageProcessor` takes the class from `config.json` when the image settings omit it.
-    if !knobs.contains_key("image_processor_type") {
-        let model = llava_auto_config(classes, config)?;
-        match (
-            &model["image_processor_type"],
-            &model["auto_map"]["AutoImageProcessor"],
-        ) {
+    // `AutoImageProcessor` reads a null class as missing. It then takes the class from the
+    // legacy `feature_extractor_type`, else from `config.json`.
+    if knobs.get("image_processor_type").is_none_or(Value::is_null) {
+        let selected = match knobs.get("feature_extractor_type").and_then(Value::as_str) {
+            Some(legacy) => (
+                Value::from(legacy.replace("FeatureExtractor", "ImageProcessor")),
+                Value::Null,
+            ),
+            None => {
+                let model = llava_auto_config(classes, config)?;
+                (
+                    model["image_processor_type"].clone(),
+                    model["auto_map"]["AutoImageProcessor"].clone(),
+                )
+            }
+        };
+        match &selected {
             (class, Value::Null) if class.is_null() || image_class(class) => {}
             (class, Value::Null) | (_, class) => {
                 return Err(MmError::unsupported(format!(
@@ -2631,8 +2647,14 @@ fn resolve_llava_next(
     processor_file: bool,
 ) -> Result<LlavaNextSpec> {
     let (llava, knobs) = resolve_llava_fields(&LLAVA_NEXT, config, sources, processor_file)?;
-    let pinpoints = knobs.get("image_grid_pinpoints");
-    if pinpoints.is_none() || config.get("image_grid_pinpoints") != pinpoints {
+    // LlavaNextConfig and LlavaNextImageProcessor default to the same grid.
+    let effective = |pinpoints: Option<&Value>| {
+        (pinpoints.filter(|pinpoints| !pinpoints.is_null()).cloned()).unwrap_or_else(|| {
+            json!([[336, 672], [672, 336], [672, 672], [1008, 336], [336, 1008]])
+        })
+    };
+    let pinpoints = effective(knobs.get("image_grid_pinpoints"));
+    if effective(config.get("image_grid_pinpoints")) != pinpoints {
         return Err(MmError::unsupported(
             "llava_next: config.json and the image processor must give the same image_grid_pinpoints",
         ));
@@ -2642,13 +2664,12 @@ fn resolve_llava_next(
             "llava_next: vision_config.image_size must equal size.shortest_edge",
         ));
     }
-    let image_grid_pinpoints = serde_json::from_value(pinpoints.cloned().unwrap_or_default())
-        .map_err(|error| {
-            MmError::invalid_input_with_source(
-                "llava_next: image_grid_pinpoints must be [height, width] pairs",
-                error,
-            )
-        })?;
+    let image_grid_pinpoints = serde_json::from_value(pinpoints).map_err(|error| {
+        MmError::invalid_input_with_source(
+            "llava_next: image_grid_pinpoints must be [height, width] pairs",
+            error,
+        )
+    })?;
     let spec = LlavaNextSpec {
         image_token_id: llava.image_token_id,
         patch_size: llava.patch_size,
@@ -4301,6 +4322,144 @@ mod tests {
                 "1368".to_string(),
                 "1368".to_string(),
             ]
+        );
+    }
+
+    #[test]
+    fn llava_reads_a_null_or_legacy_image_class_as_transformers_does() {
+        let dir = std::env::temp_dir().join(format!(
+            "mm-registry-llava-null-image-class-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let image = |class: &str| {
+            LLAVA_NEXT_PREPROCESSOR.replace(
+                r#""image_processor_type": "LlavaNextImageProcessor""#,
+                class,
+            )
+        };
+        let null = image(r#""image_processor_type": null"#);
+        let legacy = image(r#""feature_extractor_type": "LlavaNextFeatureExtractor""#);
+        let alias_as_class = image(r#""image_processor_type": "LlavaNextFeatureExtractor""#);
+        let config = |class: &str| {
+            LLAVA_NEXT_CONFIG.replace(
+                r#""model_type": "llava_next""#,
+                &format!(r#""image_processor_type": {class}, "model_type": "llava_next""#),
+            )
+        };
+        let clip = config(r#""CLIPImageProcessor""#);
+        let mut outcomes = Vec::new();
+        for (config, image) in [
+            (LLAVA_NEXT_CONFIG.to_string(), &null),
+            (config(r#""LlavaNextImageProcessorPil""#), &null),
+            (clip.clone(), &legacy),
+            (clip, &null),
+            (LLAVA_NEXT_CONFIG.to_string(), &alias_as_class),
+        ] {
+            let processor = llava_next_saved(r#""processor_class": "LlavaNextProcessor", "#, image);
+            std::fs::write(dir.join("config.json"), &config).unwrap();
+            std::fs::write(dir.join("processor_config.json"), &processor).unwrap();
+            outcomes.push(outcome_for_64x48(spec_from_hf_configs(&config, &processor)));
+            outcomes.push(outcome_for_64x48(spec_from_model_dir(&dir)));
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+        // Transformers 5.19 gives 1368 tokens for the first three and fails on the last two.
+        let clip = r#"llava_next: image processor class "CLIPImageProcessor" cannot be honored"#;
+        let alias = r#"llava_next: preprocessor knob image_processor_type = "LlavaNextFeatureExtractor" cannot be honored"#;
+        assert_eq!(
+            outcomes,
+            [
+                "1368", "1368", "1368", "1368", "1368", "1368", clip, clip, alias, alias
+            ]
+        );
+    }
+
+    #[test]
+    fn llava_next_compares_the_default_of_an_omitted_pinpoint_grid() {
+        let dir = std::env::temp_dir().join(format!(
+            "mm-registry-llava-next-default-grid-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let grid = r#""image_grid_pinpoints": [[336, 672], [672, 336], [672, 672], [1008, 336], [336, 1008]],"#;
+        let with = |json: &str, value: &str| {
+            let edited = json.replace(grid, value);
+            assert_ne!(edited, json);
+            edited
+        };
+        let (config, image) = (LLAVA_NEXT_CONFIG, LLAVA_NEXT_PREPROCESSOR);
+        let mut outcomes = Vec::new();
+        for (config, image) in [
+            (with(config, ""), image.to_string()),
+            (config.to_string(), with(image, "")),
+            (with(config, ""), with(image, "")),
+            (
+                with(config, r#""image_grid_pinpoints": null,"#),
+                with(image, ""),
+            ),
+            (
+                with(
+                    config,
+                    r#""image_grid_pinpoints": [[336, 672], [672, 336]],"#,
+                ),
+                with(image, ""),
+            ),
+            (
+                config.to_string(),
+                with(image, r#""image_grid_pinpoints": null,"#),
+            ),
+        ] {
+            let processor =
+                llava_next_saved(r#""processor_class": "LlavaNextProcessor", "#, &image);
+            std::fs::write(dir.join("config.json"), &config).unwrap();
+            std::fs::write(dir.join("processor_config.json"), &processor).unwrap();
+            outcomes.push(outcome_for_64x48(spec_from_hf_configs(&config, &processor)));
+            outcomes.push(outcome_for_64x48(spec_from_model_dir(&dir)));
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+        // Transformers 5.19 fills an omitted grid, or a null one in config.json, with
+        // the same five pinpoints, and fails on a null grid in the image settings.
+        let other = "llava_next: config.json and the image processor must give the same \
+                     image_grid_pinpoints";
+        let null = "llava_next: preprocessor knob image_grid_pinpoints = null cannot be honored";
+        assert_eq!(
+            outcomes,
+            [
+                "1368", "1368", "1368", "1368", "1368", "1368", "1368", "1368", other, other, null,
+                null
+            ]
+        );
+    }
+
+    #[test]
+    fn llava_refuses_a_winning_auto_processor_reference() {
+        let dir = std::env::temp_dir().join(format!(
+            "mm-registry-llava-remote-processor-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let reference = r#""auto_map": {"AutoProcessor": "LlavaNextProcessor"}, "#;
+        let remote_config = LLAVA_NEXT_CONFIG.replacen('{', &format!("{{{reference}"), 1);
+        let class = r#""processor_class": "LlavaNextProcessor", "#;
+        let mut outcomes = Vec::new();
+        for (config, outer) in [
+            (remote_config.as_str(), String::new()),
+            (LLAVA_NEXT_CONFIG, format!("{reference}{class}")),
+            (remote_config.as_str(), class.to_string()),
+        ] {
+            let processor = llava_next_saved(&outer, LLAVA_NEXT_PREPROCESSOR);
+            std::fs::write(dir.join("config.json"), config).unwrap();
+            std::fs::write(dir.join("processor_config.json"), &processor).unwrap();
+            outcomes.push(outcome_for_64x48(spec_from_hf_configs(config, &processor)));
+            outcomes.push(outcome_for_64x48(spec_from_model_dir(&dir)));
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+        // Transformers 5.19 with trust_remote_code=True cannot import the reference; a
+        // processor_class read before config.json keeps config.json unread.
+        let refused = r#"llava_next: AutoProcessor "LlavaNextProcessor" cannot be honored"#;
+        assert_eq!(
+            outcomes,
+            [refused, refused, refused, refused, "1368", "1368"]
         );
     }
 

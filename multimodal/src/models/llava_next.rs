@@ -280,21 +280,25 @@ impl MmFamilyProcessor for LlavaNextProcessor {
             let start = ((top + y) * best_w + left) * 3;
             canvas[start..start + fit_w * 3].copy_from_slice(row);
         }
-        let tiles = 1 + (best_h / tile) * (best_w / tile);
+        let cols = best_w / tile;
+        let tiles = 1 + (best_h / tile) * cols;
+        let plane = 3 * tile * tile;
         let mut pixel_values = Vec::new();
         pixel_values
-            .try_reserve_exact(tiles * 3 * tile * tile)
+            .try_reserve_exact(tiles * plane)
             .map_err(|_| MmError::limit_exceeded("llava_next: feature allocation failed"))?;
-        pixel_values.extend(self.clip.pixel_values(&resize(tile, tile), tile, tile)?);
+        pixel_values.resize(tiles * plane, 0.0f32);
+        let (base, grid) = pixel_values.split_at_mut(plane);
+        self.clip
+            .pixel_values_into(&resize(tile, tile), tile, tile, base)?;
         let mut cut = vec![0u8; tile * tile * 3];
-        for y0 in (0..best_h).step_by(tile) {
-            for x0 in (0..best_w).step_by(tile) {
-                for (y, row) in cut.chunks_exact_mut(tile * 3).enumerate() {
-                    let start = ((y0 + y) * best_w + x0) * 3;
-                    row.copy_from_slice(&canvas[start..start + tile * 3]);
-                }
-                pixel_values.extend(self.clip.pixel_values(&cut, tile, tile)?);
+        for (index, out) in grid.chunks_exact_mut(plane).enumerate() {
+            let (y0, x0) = (index / cols * tile, index % cols * tile);
+            for (y, row) in cut.chunks_exact_mut(tile * 3).enumerate() {
+                let start = ((y0 + y) * best_w + x0) * 3;
+                row.copy_from_slice(&canvas[start..start + tile * 3]);
             }
+            self.clip.pixel_values_into(&cut, tile, tile, out)?;
         }
         Ok(ProcessedItem {
             modality: media.modality(),
