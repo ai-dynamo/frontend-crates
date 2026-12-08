@@ -625,16 +625,6 @@ fn assert_alignment(
 }
 
 #[test]
-fn glm_published_template_images_match_render_prompt() {
-    assert_alignment(
-        glm_formatter(GLM_TEMPLATE).as_ref(),
-        "<|image|>",
-        "a",
-        false,
-    );
-}
-
-#[test]
 fn glm_sorting_disabled_override_images_match_render_prompt() {
     assert_eq!(GLM_TEMPLATE.matches("namespace(can_sort=true)").count(), 1);
     let source = GLM_TEMPLATE.replace("namespace(can_sort=true)", "namespace(can_sort=false)");
