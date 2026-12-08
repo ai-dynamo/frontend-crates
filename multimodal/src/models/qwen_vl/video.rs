@@ -752,16 +752,6 @@ mod tests {
             images_only.process_item(&video(vec![0, 1], 2.0)),
             Err(MmError::Unsupported { .. })
         ));
-        let metadata = QwenVlMedia::Video {
-            width: 4,
-            height: 4,
-            frame_indices: &[0, 1],
-            fps: 2.0,
-        };
-        assert!(matches!(
-            images_only.video_layout(&[1], &[metadata], &Bytes),
-            Err(MmError::Unsupported { .. })
-        ));
 
         let proc = QwenVlProcessor::new(video_spec()).unwrap();
         assert!(proc.capabilities().supports(Modality::Video));
@@ -787,7 +777,7 @@ mod tests {
     }
 
     #[test]
-    fn video_layout_counts_placeholders_before_planning() {
+    fn video_layout_checks_placeholders_before_planning() {
         // Planning this video is Unsupported: the spec has no video processor.
         let images_only = QwenVlProcessor::new(tiny_spec()).unwrap();
         let video = QwenVlMedia::Video {
@@ -796,14 +786,17 @@ mod tests {
             frame_indices: &[0, 1],
             fps: 2.0,
         };
-        let Err(MmError::InvalidInput { message, .. }) =
-            images_only.video_layout(&[7], &[video], &Bytes)
-        else {
-            panic!("expected InvalidInput");
+        let message = |prompt: &[i32]| match images_only.video_layout(prompt, &[video], &Bytes) {
+            Err(MmError::InvalidInput { message, .. }) => message,
+            _ => panic!("expected InvalidInput"),
         };
         assert_eq!(
-            message,
+            message(&[7]),
             "prompt has 0 media placeholder(s) but 1 media item(s)"
+        );
+        assert_eq!(
+            message(&[1]),
+            "media placeholder 0 is Image but its item is Video"
         );
     }
 

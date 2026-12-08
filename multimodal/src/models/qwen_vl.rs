@@ -103,11 +103,6 @@ pub enum QwenVlMedia<'a> {
 
 /// What a prompt layout reads of one item: a video's grid and timestamps, or
 /// an image's feature count.
-struct LayoutItem<'a> {
-    modality: Modality,
-    expansion: ItemExpansion<'a>,
-}
-
 enum ItemExpansion<'a> {
     Count(usize),
     Timed([u32; 3], Cow<'a, [f64]>),
@@ -235,36 +230,44 @@ impl QwenVlProcessor {
         media: &[QwenVlMedia<'_>],
         text: &dyn TextEncoder,
     ) -> Result<TokenLayout> {
-        let items = (media.iter()).map(|item| match *item {
-            QwenVlMedia::Image { width, height } => Ok(LayoutItem {
-                modality: Modality::Image,
-                expansion: ItemExpansion::Count(
-                    self.num_media_tokens(&MediaMetadata::Image { width, height })?,
-                ),
-            }),
-            QwenVlMedia::Video {
-                width,
-                height,
-                frame_indices,
-                fps,
-            } => {
-                let plan =
-                    self.plan_video((height as usize, width as usize), frame_indices, fps)?;
-                Ok(LayoutItem {
-                    modality: Modality::Video,
-                    expansion: ItemExpansion::Timed(plan.grid, Cow::Owned(plan.timestamps)),
-                })
-            }
+        let items = media.iter().map(|item| {
+            let modality = match item {
+                QwenVlMedia::Image { .. } => Modality::Image,
+                QwenVlMedia::Video { .. } => Modality::Video,
+            };
+            let expansion = move || -> Result<ItemExpansion<'static>> {
+                match *item {
+                    QwenVlMedia::Image { width, height } => Ok(ItemExpansion::Count(
+                        self.num_media_tokens(&MediaMetadata::Image { width, height })?,
+                    )),
+                    QwenVlMedia::Video {
+                        width,
+                        height,
+                        frame_indices,
+                        fps,
+                    } => {
+                        let plan =
+                            self.plan_video((height as usize, width as usize), frame_indices, fps)?;
+                        Ok(ItemExpansion::Timed(plan.grid, Cow::Owned(plan.timestamps)))
+                    }
+                }
+            };
+            (modality, expansion)
         });
         self.layout_items(input_ids, items, text)
     }
 
-    fn layout_items<'a>(
+    /// Each item gives its modality and a closure for its expansion, so a
+    /// mismatched placeholder is refused before its video is planned.
+    fn layout_items<'a, F>(
         &self,
         input_ids: &[i32],
-        mut items: impl ExactSizeIterator<Item = Result<LayoutItem<'a>>>,
+        mut items: impl ExactSizeIterator<Item = (Modality, F)>,
         text: &dyn TextEncoder,
-    ) -> Result<TokenLayout> {
+    ) -> Result<TokenLayout>
+    where
+        F: FnOnce() -> Result<ItemExpansion<'a>>,
+    {
         let modality_of = |id: i32| self.placeholder_modality(id);
         let found = input_ids
             .iter()
@@ -283,19 +286,18 @@ impl QwenVlProcessor {
             let Some(modality) = modality_of(id) else {
                 continue;
             };
-            let Some(item) = items.next().transpose()? else {
+            let Some((item_modality, expansion)) = items.next() else {
                 break;
             };
-            if item.modality != modality {
+            if item_modality != modality {
                 return Err(MmError::invalid_input(format!(
-                    "media placeholder {next} is {modality:?} but its item is {:?}",
-                    item.modality
+                    "media placeholder {next} is {modality:?} but its item is {item_modality:?}"
                 )));
             }
             if text_start < pos {
                 segments.push(Segment::Text(text_start..pos));
             }
-            let expansion = match item.expansion {
+            let expansion = match expansion()? {
                 ItemExpansion::Timed(grid, timestamps) => {
                     self.video_expansion(&grid, &timestamps, text)?
                 }
@@ -528,16 +530,18 @@ impl MmFamilyProcessor for QwenVlProcessor {
         items: &[ProcessedItem],
         text: &dyn TextEncoder,
     ) -> Result<TokenLayout> {
-        let items = items.iter().map(|item| LayoutItem {
-            modality: item.modality,
-            expansion: match &item.geometry {
-                Some(Geometry::TimedGrid { grid, timestamps }) => {
-                    ItemExpansion::Timed(*grid, Cow::Borrowed(timestamps))
-                }
-                _ => ItemExpansion::Count(item.feature_token_count),
-            },
+        let items = items.iter().map(|item| {
+            let expansion = move || {
+                Ok(match &item.geometry {
+                    Some(Geometry::TimedGrid { grid, timestamps }) => {
+                        ItemExpansion::Timed(*grid, Cow::Borrowed(timestamps.as_slice()))
+                    }
+                    _ => ItemExpansion::Count(item.feature_token_count),
+                })
+            };
+            (item.modality, expansion)
         });
-        self.layout_items(input_ids, items.map(Ok), text)
+        self.layout_items(input_ids, items, text)
     }
 
     /// Each feature range is its own M-RoPE item: an image's one range, or one
