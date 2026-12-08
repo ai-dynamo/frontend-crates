@@ -218,12 +218,11 @@ affected() {
 
 run_tests() {
     local log="$RUNNER_TEMP/bazel.log" status=0 cache_cutoff=""
-    local test_result_cache_args=() sandbox_args=() canary_tmp_probe="" userns_restriction="" workspace=""
+    local test_result_cache_args=() sandbox_args=() canary_tmp_probe="" userns_restriction=""
     if [[ "${GITHUB_EVENT_NAME:-}" == schedule || "${GITHUB_EVENT_NAME:-}" == workflow_dispatch ]]; then
         test_result_cache_args+=(--nocache_test_results)
     fi
     if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
-        workspace=${GITHUB_WORKSPACE:?GITHUB_WORKSPACE is required}
         userns_restriction=$(sysctl -n kernel.apparmor_restrict_unprivileged_userns)
         [[ "$userns_restriction" == 0 || "$userns_restriction" == 1 ]] || {
             echo "unexpected user namespace sysctl value: $userns_restriction" >&2
@@ -231,7 +230,9 @@ run_tests() {
         }
         trap "sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=$userns_restriction" EXIT
         sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-        sandbox_args+=(--spawn_strategy=linux-sandbox "--sandbox_block_path=$workspace")
+        # Bazel stages declared source inputs as symlinks into the checkout, so
+        # blocking the whole checkout also blocks those inputs in linux-sandbox.
+        sandbox_args+=(--spawn_strategy=linux-sandbox)
         canary_tmp_probe=$(mktemp /tmp/frontend-crates-bazel-host-tmp.XXXXXX)
         trap "rm -f '$canary_tmp_probe'; sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=$userns_restriction" EXIT
         printf 'host temporary directory sentinel\n' > "$canary_tmp_probe"
@@ -253,8 +254,6 @@ run_tests() {
                 --repository_cache="$CACHE_ROOT/repository" \
                 --lockfile_mode=update \
                 --spawn_strategy=linux-sandbox \
-                "--sandbox_block_path=$workspace" \
-                "--test_env=BAZEL_CANARY_CHECKOUT=$workspace" \
                 "--test_env=BAZEL_HOST_TMP_PROBE=$canary_tmp_probe" 2>&1 | tee "$canary_log" || canary_status=$?
         {
             echo "### Linux sandbox isolation canary"
