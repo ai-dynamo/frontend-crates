@@ -77,6 +77,13 @@ pub(super) fn presort(messages: &mut Value) {
     *messages = reordered;
 }
 
+/// Whether the candidate call-order permutation would move any message.
+pub(super) fn needs_presort(messages: &Value) -> bool {
+    messages
+        .as_array()
+        .is_some_and(|messages| !json_order(messages).iter().copied().eq(0..messages.len()))
+}
+
 fn json_order(messages: &[Value]) -> Vec<usize> {
     order(
         &messages

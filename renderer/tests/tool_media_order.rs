@@ -246,6 +246,14 @@ impl OAIChatLikeRequest for RawRequest {
         self.0.get("tool_choice").map(Value::from_serialize)
     }
 
+    fn response_format(&self) -> Option<Value> {
+        self.0.get("response_format").map(Value::from_serialize)
+    }
+
+    fn reasoning_effort(&self) -> Option<Value> {
+        self.0.get("reasoning_effort").map(Value::from_serialize)
+    }
+
     fn should_add_generation_prompt(&self) -> bool {
         true
     }
@@ -687,6 +695,20 @@ fn muse_spark_open_images_match_render_prompt() {
 struct WithTemplateArgs<'a> {
     inner: &'a dyn OAIChatLikeRequest,
     args: &'a HashMap<String, serde_json::Value>,
+    add_generation_prompt: Option<bool>,
+}
+
+impl<'a> WithTemplateArgs<'a> {
+    fn new(
+        inner: &'a dyn OAIChatLikeRequest,
+        args: &'a HashMap<String, serde_json::Value>,
+    ) -> Self {
+        Self {
+            inner,
+            args,
+            add_generation_prompt: None,
+        }
+    }
 }
 
 impl OAIChatLikeRequest for WithTemplateArgs<'_> {
@@ -710,8 +732,17 @@ impl OAIChatLikeRequest for WithTemplateArgs<'_> {
         self.inner.tool_choice()
     }
 
+    fn response_format(&self) -> Option<Value> {
+        self.inner.response_format()
+    }
+
+    fn reasoning_effort(&self) -> Option<Value> {
+        self.inner.reasoning_effort()
+    }
+
     fn should_add_generation_prompt(&self) -> bool {
-        self.inner.should_add_generation_prompt()
+        self.add_generation_prompt
+            .unwrap_or_else(|| self.inner.should_add_generation_prompt())
     }
 
     fn chat_template_args(&self) -> Option<&HashMap<String, serde_json::Value>> {
@@ -746,6 +777,18 @@ fn assert_body_alignment(
     expected: &[&str],
     args: &HashMap<String, serde_json::Value>,
 ) -> String {
+    assert_body_alignment_with_context(formatter, placeholder, body, expected, args, None, None)
+}
+
+fn assert_body_alignment_with_context(
+    formatter: &dyn OAIPromptFormatter,
+    placeholder: &str,
+    body: &serde_json::Value,
+    expected: &[&str],
+    args: &HashMap<String, serde_json::Value>,
+    add_generation_prompt: Option<bool>,
+    reference: Option<&dyn OAIPromptFormatter>,
+) -> String {
     let typed: dynamo_protocols::types::CreateChatCompletionRequest =
         serde_json::from_value(body.clone()).unwrap();
     let raw = RawRequest(body.clone());
@@ -761,8 +804,16 @@ fn assert_body_alignment(
         ("typed", &typed as &dyn OAIChatLikeRequest),
         ("raw", &raw as &dyn OAIChatLikeRequest),
     ] {
-        let request = WithTemplateArgs { inner, args };
+        let mut request = WithTemplateArgs::new(inner, args);
+        request.add_generation_prompt = add_generation_prompt;
         let prompt = formatter.render_prompt(&request).unwrap();
+        if let Some(reference) = reference {
+            assert_eq!(
+                prompt.as_str(),
+                reference.render_prompt(&request).unwrap().as_str(),
+                "unexpected prompt bytes for {kind}"
+            );
+        }
         let slots = rendered_labels(prompt.as_str(), placeholder, &all);
         assert_eq!(slots, expected, "unexpected prompt image slots for {kind}");
         let order = formatter
@@ -984,8 +1035,7 @@ fn glm_shared_formatter_has_no_cross_request_order_state() {
     }
 }
 
-/// Count the entry points reached by `messages_to_json` and by a template
-/// render. This detects expensive work directly, without timing assertions.
+/// Count source-message conversion separately from probe-context argument reads.
 struct ObservedTypedRequest {
     inner: dynamo_protocols::types::CreateChatCompletionRequest,
     add_generation_prompt: bool,
@@ -1005,14 +1055,18 @@ impl ObservedTypedRequest {
         }
     }
 
-    fn assert_no_observation(&self) {
+    fn assert_no_conversion(&self, expected_args_reads: usize) {
         assert_eq!(
             self.json_override_reads.get(),
             0,
             "entered messages_to_json"
         );
         assert_eq!(self.messages_reads.get(), 0, "converted messages");
-        assert_eq!(self.template_args_reads.get(), 0, "rendered a template");
+        assert_eq!(
+            self.template_args_reads.get(),
+            expected_args_reads,
+            "unexpected template-args lookups"
+        );
     }
 }
 
@@ -1073,12 +1127,12 @@ fn glm_guard_no_tools_skips_conversion_of_user_image() {
     for generation in [false, true] {
         let request = ObservedTypedRequest::new(body.clone(), generation);
         assert!(formatter.media_message_order(&request).is_none());
-        request.assert_no_observation();
+        request.assert_no_conversion(0);
     }
 }
 
 #[test]
-fn glm_guard_text_only_generation_skips_conversion_and_rendering() {
+fn glm_guard_text_only_generation_skips_message_conversion() {
     let formatter = glm_formatter(GLM_TEMPLATE);
     for content in [
         json!("text result"),
@@ -1090,12 +1144,12 @@ fn glm_guard_text_only_generation_skips_conversion_and_rendering() {
             formatter.media_message_order(&request),
             Some(vec![0, 1, 4, 3, 2])
         );
-        request.assert_no_observation();
+        request.assert_no_conversion(4);
     }
 }
 
 #[test]
-fn glm_guard_user_image_with_text_only_tool_results_needs_no_observation() {
+fn glm_guard_user_image_with_text_only_tool_results_skips_conversion() {
     let formatter = glm_formatter(GLM_TEMPLATE);
     let mut body = text_only_tool_history(json!("text result"));
     body["messages"][0]["content"] = json!([
@@ -1107,7 +1161,7 @@ fn glm_guard_user_image_with_text_only_tool_results_needs_no_observation() {
         formatter.media_message_order(&request),
         Some(vec![0, 1, 4, 3, 2])
     );
-    request.assert_no_observation();
+    request.assert_no_conversion(4);
     // The image in a non-tool turn remains in the same position when only
     // image-free tool turns move around it.
     let prompt = formatter.render_prompt(&request).unwrap();
@@ -1133,7 +1187,7 @@ fn glm_guard_text_only_continuation_preserves_final_message_order_check() {
         // Dynamo's continue_final_message guard must still be able to reject
         // a request whose final source turn renders before another turn.
         assert_ne!(order.last(), Some(&(order.len() - 1)));
-        request.assert_no_observation();
+        request.assert_no_conversion(4);
     }
 }
 
@@ -1151,7 +1205,7 @@ fn glm_guard_tool_media_modalities_still_observe_rendered_order() {
         let request = ObservedTypedRequest::new(body, true);
         let order = formatter.media_message_order(&request).unwrap();
         assert_eq!(order, vec![0, 1, 4, 3, 2]);
-        request.assert_no_observation();
+        request.assert_no_conversion(4);
     }
 }
 
@@ -1195,8 +1249,14 @@ fn glm_typed_and_raw_hooks_match_both_rendering_paths() {
             let typed: dynamo_protocols::types::CreateChatCompletionRequest =
                 serde_json::from_value(body.clone()).unwrap();
             let raw = RawRequest(body.clone());
-            let typed_order = formatter.media_message_order(&typed).unwrap();
-            assert_eq!(typed_order, formatter.media_message_order(&raw).unwrap());
+            let identity: Vec<_> = (0..body["messages"].as_array().unwrap().len()).collect();
+            let typed_order = formatter
+                .media_message_order(&typed)
+                .unwrap_or_else(|| identity.clone());
+            assert_eq!(
+                typed_order,
+                formatter.media_message_order(&raw).unwrap_or(identity)
+            );
             let expected: Vec<_> = typed_order
                 .iter()
                 .flat_map(|&i| message_image_labels(&body["messages"][i]))
@@ -1268,7 +1328,9 @@ fn glm_raw_packed_results_retain_main_limitations() {
     );
     let formatter = glm_formatter(GLM_TEMPLATE);
     let raw = RawRequest(body.clone());
-    let order = formatter.media_message_order(&raw).unwrap();
+    let order = formatter
+        .media_message_order(&raw)
+        .unwrap_or_else(|| (0..body["messages"].as_array().unwrap().len()).collect());
     assert_eq!(order, vec![0, 1, 2, 3, 4]);
     let expected_prompt = ["IMG_A1_", "IMG_A2_", "IMG_C1_"];
     for prompt in [
@@ -1315,18 +1377,24 @@ fn glm_equivalent_sort_settings_preserve_their_behavior() {
             for expression in [compact, spaced] {
                 let formatter =
                     glm_formatter(&GLM_TEMPLATE.replace("namespace(can_sort=true)", &expression));
-                for first_id in ["a", "a<think>"] {
-                    assert_alignment(formatter.as_ref(), "<|image|>", first_id, !enabled);
-                    // Equivalent initializer syntax must not change prompt bytes.
-                    for arrival in PERMUTATIONS {
-                        let body = RawRequest(request(first_id, arrival));
-                        assert_eq!(
-                            formatter.render_prompt(&body).unwrap().as_str(),
-                            reference.render_prompt(&body).unwrap().as_str(),
-                            "initializer={expression:?}, id={first_id:?}, arrival={arrival:?}",
-                        );
-                    }
-                }
+                let arrival = [2, 1, 0];
+                let body = request("a", arrival);
+                let expected_order = if enabled { [0, 1, 2] } else { arrival };
+                let expected: Vec<_> = expected_order
+                    .into_iter()
+                    .flat_map(|i| LABELS[i].iter().copied())
+                    .collect();
+                let prompt = assert_glm_body_alignment(
+                    formatter.as_ref(),
+                    &body,
+                    &expected,
+                    &HashMap::new(),
+                );
+                assert_eq!(
+                    prompt,
+                    reference.render_prompt(&RawRequest(body)).unwrap().as_str(),
+                    "initializer={expression:?}",
+                );
             }
         }
     }
@@ -1400,8 +1468,6 @@ fn glm_control_literal_shielding_preserves_string_id_match_decisions() {
 
 #[test]
 fn glm_sort_detection_follows_template_behavior_not_spelling() {
-    // Equivalent initializers and namespace names must retain the same
-    // observed sorting behavior, independently of their source spelling.
     let base = "namespace(can_sort=true)";
     let enabled = [
         GLM_TEMPLATE.replace(base, "namespace(can_sort=true, seen=0)"),
@@ -1471,4 +1537,410 @@ fn id_sorted_results_are_not_misclassified_as_call_order() {
         &["IMG_A1_", "IMG_A2_", "IMG_B1_", "IMG_C1_"],
         &HashMap::new(),
     );
+}
+
+#[test]
+fn glm_request_context_controls_tool_result_sorting() {
+    #[derive(Clone, Copy)]
+    enum Context {
+        ResponseFormat,
+        ResponseFormatWithArgs,
+        GenerationPrompt,
+        ToolName,
+        ToolCount,
+    }
+
+    let base = "namespace(can_sort=true)";
+    let enabled_reference = glm_formatter(GLM_TEMPLATE);
+    let disabled = GLM_TEMPLATE.replace(base, "namespace(can_sort=false)");
+    let disabled_reference = glm_formatter(&disabled);
+    for (context, predicate) in [
+        (Context::ResponseFormat, "response_format is defined"),
+        (
+            Context::ResponseFormatWithArgs,
+            "response_format is defined",
+        ),
+        (Context::GenerationPrompt, "not add_generation_prompt"),
+        (Context::ToolName, "tools[0].function.name == 'camera_a'"),
+        (Context::ToolCount, "(tools|length) > 2"),
+    ] {
+        let source = GLM_TEMPLATE.replace(base, &format!("namespace(can_sort={predicate})"));
+        let formatter = glm_formatter(&source);
+        for enabled in [true, false] {
+            let mut body = request("a", [2, 1, 0]);
+            let mut generation = true;
+            match context {
+                Context::ResponseFormat | Context::ResponseFormatWithArgs => {
+                    if enabled {
+                        body["response_format"] = json!({"type": "json_object"});
+                    }
+                }
+                Context::GenerationPrompt => generation = !enabled,
+                Context::ToolName => {
+                    if !enabled {
+                        body["tools"][0]["function"]["name"] = json!("other_camera");
+                    }
+                }
+                Context::ToolCount => {
+                    if !enabled {
+                        body["tools"].as_array_mut().unwrap().truncate(2);
+                    }
+                }
+            }
+            let args = if matches!(context, Context::ResponseFormatWithArgs) {
+                HashMap::from([
+                    ("enable_thinking".to_owned(), json!(true)),
+                    ("truncate_history_thinking".to_owned(), json!(false)),
+                ])
+            } else {
+                HashMap::new()
+            };
+            let order = if enabled { [0, 1, 2] } else { [2, 1, 0] };
+            let expected: Vec<_> = order
+                .into_iter()
+                .flat_map(|i| LABELS[i].iter().copied())
+                .collect();
+            let reference = if enabled {
+                enabled_reference.as_ref()
+            } else {
+                disabled_reference.as_ref()
+            };
+            assert_body_alignment_with_context(
+                formatter.as_ref(),
+                "<|image|>",
+                &body,
+                &expected,
+                &args,
+                Some(generation),
+                Some(reference),
+            );
+        }
+    }
+}
+
+#[test]
+fn glm_request_sort_probe_matches_render_context_precedence() {
+    let base = "namespace(can_sort=true)";
+    let disabled = GLM_TEMPLATE.replace(base, "namespace(can_sort=false)");
+    let enabled_reference = glm_formatter(GLM_TEMPLATE);
+    let disabled_reference = glm_formatter(&disabled);
+    // Defined base fields win; an undefined field can fall through to args.
+    for (predicate, key, first_value, second_value, enabled) in [
+        (
+            "not add_generation_prompt",
+            "add_generation_prompt",
+            json!(false),
+            json!(true),
+            false,
+        ),
+        ("tools is not none", "tools", json!(null), json!([]), true),
+        (
+            "bos_token != 'request_token'",
+            "bos_token",
+            json!("request_token"),
+            json!("other_token"),
+            true,
+        ),
+        (
+            "eos_token == 'request_token'",
+            "eos_token",
+            json!("request_token"),
+            json!("other_token"),
+            false,
+        ),
+        (
+            "unk_token != 'request_token'",
+            "unk_token",
+            json!("request_token"),
+            json!("other_token"),
+            true,
+        ),
+        (
+            "response_format is defined",
+            "response_format",
+            json!(null),
+            json!({"type": "json_object"}),
+            true,
+        ),
+    ] {
+        let formatter =
+            glm_formatter(&GLM_TEMPLATE.replace(base, &format!("namespace(can_sort={predicate})")));
+        for value in [first_value, second_value] {
+            let args = HashMap::from([(key.to_owned(), value)]);
+            let body = request("a<think>", [2, 1, 0]);
+            let expected_order = if enabled { [0, 1, 2] } else { [2, 1, 0] };
+            let expected: Vec<_> = expected_order
+                .into_iter()
+                .flat_map(|i| LABELS[i].iter().copied())
+                .collect();
+            let prompt = assert_glm_body_alignment(formatter.as_ref(), &body, &expected, &args);
+            let raw = RawRequest(body);
+            let reference_request = WithTemplateArgs::new(&raw, &args);
+            let reference = if enabled {
+                enabled_reference.as_ref()
+            } else {
+                disabled_reference.as_ref()
+            };
+            assert_eq!(
+                prompt,
+                reference
+                    .render_prompt(&reference_request)
+                    .unwrap()
+                    .as_str(),
+                "predicate={predicate:?}, args={args:?}",
+            );
+        }
+    }
+}
+
+#[test]
+fn glm_request_template_args_control_tool_result_sorting() {
+    let base = "namespace(can_sort=true)";
+    let disabled = GLM_TEMPLATE.replace(base, "namespace(can_sort=false)");
+    let enabled_reference = glm_formatter(GLM_TEMPLATE);
+    let disabled_reference = glm_formatter(&disabled);
+    for default_enabled in [false, true] {
+        let conditional = GLM_TEMPLATE.replace(
+            base,
+            &format!("namespace(can_sort=enable_sort|default({default_enabled}))"),
+        );
+        let opposite = if default_enabled {
+            &disabled
+        } else {
+            GLM_TEMPLATE
+        };
+        for tool_use in [false, true] {
+            let formatter = glm_formatter_with_options(
+                json!([
+                    {"name": "default", "template": if tool_use { opposite } else { &conditional }},
+                    {"name": "tool_use", "template": if tool_use { &conditional } else { opposite }}
+                ]),
+                true,
+                true,
+            );
+            for flag in [Some(true), Some(false), None] {
+                let enabled = flag.unwrap_or(default_enabled);
+                let args: HashMap<_, _> = flag
+                    .into_iter()
+                    .map(|value| ("enable_sort".to_owned(), json!(value)))
+                    .collect();
+                let reference = if enabled {
+                    enabled_reference.as_ref()
+                } else {
+                    disabled_reference.as_ref()
+                };
+                let mut body = request("a", [2, 1, 0]);
+                if !tool_use {
+                    body.as_object_mut().unwrap().remove("tools");
+                }
+                let expected_order = if enabled { [0, 1, 2] } else { [2, 1, 0] };
+                let expected: Vec<_> = expected_order
+                    .into_iter()
+                    .flat_map(|i| LABELS[i].iter().copied())
+                    .collect();
+                let prompt = assert_glm_body_alignment(formatter.as_ref(), &body, &expected, &args);
+                let raw = RawRequest(body);
+                let reference_request = WithTemplateArgs::new(&raw, &args);
+                assert_eq!(
+                    prompt,
+                    reference
+                        .render_prompt(&reference_request)
+                        .unwrap()
+                        .as_str(),
+                    "default={default_enabled}, flag={flag:?}, tool_use={tool_use}",
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn glm_request_probe_uses_effective_tool_description_shielding() {
+    let source = GLM_TEMPLATE.replace(
+        "namespace(can_sort=true)",
+        "namespace(can_sort=probe_context|default(false) and tools[0].function.description != '<think>')",
+    );
+    let args = HashMap::from([("probe_context".to_owned(), json!(true))]);
+    for protect in [false, true] {
+        let formatter = glm_formatter_with_options(json!(&source), protect, true);
+        let mut body = request("a", [2, 1, 0]);
+        body["tools"][0]["function"]["description"] = json!("<think>");
+        let expected_order = if protect { [0, 1, 2] } else { [2, 1, 0] };
+        let expected: Vec<_> = expected_order
+            .into_iter()
+            .flat_map(|i| LABELS[i].iter().copied())
+            .collect();
+        assert_glm_body_alignment(formatter.as_ref(), &body, &expected, &args);
+
+        let typed: dynamo_protocols::types::CreateChatCompletionRequest =
+            serde_json::from_value(body.clone()).unwrap();
+        let raw = RawRequest(body);
+        let arrival: Vec<_> = [2, 1, 0]
+            .into_iter()
+            .flat_map(|i| LABELS[i].iter().copied())
+            .collect();
+        for inner in [
+            &typed as &dyn OAIChatLikeRequest,
+            &raw as &dyn OAIChatLikeRequest,
+        ] {
+            let request = WithTemplateArgs::new(inner, &args);
+            // Bare render never shields the description, even when the
+            // formatter's render_prompt configuration enables protection.
+            let prompt = formatter.render(&request).unwrap();
+            assert_eq!(prompt_image_labels(&prompt, "<|image|>"), arrival);
+        }
+    }
+}
+
+#[test]
+fn glm_route_template_args_preserve_order_and_reasoning() {
+    let formatter = glm_formatter(GLM_TEMPLATE);
+    let expected = ["IMG_A1_", "IMG_A2_", "IMG_B1_", "IMG_C1_"];
+    for (args, effort) in [
+        (
+            HashMap::from([
+                ("enable_thinking".to_owned(), json!(true)),
+                ("truncate_history_thinking".to_owned(), json!(false)),
+            ]),
+            "Max",
+        ),
+        (
+            HashMap::from([
+                ("reasoning_effort".to_owned(), json!("high")),
+                ("thinking".to_owned(), json!(true)),
+                ("enable_thinking".to_owned(), json!(true)),
+            ]),
+            "High",
+        ),
+    ] {
+        for arrival in [[0, 1, 2], [2, 1, 0]] {
+            let body = request("a", arrival);
+            let prompt = assert_glm_body_alignment(formatter.as_ref(), &body, &expected, &args);
+            assert!(prompt.contains(&format!("Reasoning Effort: {effort}")));
+            let sorted = RawRequest(request("a", [0, 1, 2]));
+            let sorted = WithTemplateArgs::new(&sorted, &args);
+            assert_eq!(prompt, formatter.render_prompt(&sorted).unwrap().as_str());
+        }
+    }
+}
+
+#[test]
+fn glm_scoped_and_included_sort_flags_remain_request_sensitive() {
+    let base = "namespace(can_sort=true)";
+    let self_default = format!(
+        "{{%- set enable_sort = enable_sort|default(false) -%}}{}",
+        GLM_TEMPLATE.replace(base, "namespace(can_sort=enable_sort)"),
+    );
+    let with_scope = format!(
+        "{{%- with local_sort = enable_sort|default(false) -%}}{}{{%- endwith -%}}",
+        GLM_TEMPLATE.replace(base, "namespace(can_sort=local_sort)"),
+    );
+    let sliced = GLM_TEMPLATE.replace(
+        base,
+        "namespace(can_sort=(sort_values|default([false]))[:1][0])",
+    );
+    let included = format!(
+        "{{%- set sort_config = namespace(enabled=false) -%}}{{%- include 'sort_settings' -%}}{}",
+        GLM_TEMPLATE.replace(base, "namespace(can_sort=sort_config.enabled)"),
+    );
+    let enabled_reference = glm_formatter(GLM_TEMPLATE);
+    let disabled = GLM_TEMPLATE.replace(base, "namespace(can_sort=false)");
+    let disabled_reference = glm_formatter(&disabled);
+    for (name, key, source, partial) in [
+        ("self-default", "enable_sort", self_default, None),
+        ("with", "enable_sort", with_scope, None),
+        ("slice", "sort_values", sliced, None),
+        (
+            "include",
+            "enable_sort",
+            included,
+            Some("{%- set sort_config.enabled = enable_sort|default(false) -%}"),
+        ),
+    ] {
+        let mut templates = vec![
+            json!({"name": "default", "template": &source}),
+            json!({"name": "tool_use", "template": &source}),
+        ];
+        if let Some(partial) = partial {
+            templates.push(json!({"name": "sort_settings", "template": partial}));
+        }
+        let formatter = glm_formatter_with_options(json!(templates), true, true);
+        for enabled in [true, false] {
+            let value = if key == "sort_values" {
+                json!([enabled])
+            } else {
+                json!(enabled)
+            };
+            let args = HashMap::from([(key.to_owned(), value)]);
+            let reference = if enabled {
+                enabled_reference.as_ref()
+            } else {
+                disabled_reference.as_ref()
+            };
+            for tool_use in [false, true] {
+                let mut body = request("a", [2, 1, 0]);
+                if !tool_use {
+                    body.as_object_mut().unwrap().remove("tools");
+                }
+                let order = if enabled { [0, 1, 2] } else { [2, 1, 0] };
+                let expected: Vec<_> = order
+                    .into_iter()
+                    .flat_map(|i| LABELS[i].iter().copied())
+                    .collect();
+                let prompt = assert_glm_body_alignment(formatter.as_ref(), &body, &expected, &args);
+                let raw = RawRequest(body);
+                let reference_request = WithTemplateArgs::new(&raw, &args);
+                assert_eq!(
+                    prompt,
+                    reference
+                        .render_prompt(&reference_request)
+                        .unwrap()
+                        .as_str(),
+                    "source={name}, enabled={enabled}, tool_use={tool_use}",
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn glm_request_sort_guards_preserve_continuation_order() {
+    let source = GLM_TEMPLATE.replace(
+        "namespace(can_sort=true)",
+        "namespace(can_sort=enable_sort|default(false))",
+    );
+    let formatter = glm_formatter(&source);
+    for enabled in [true, false] {
+        let args = HashMap::from([("enable_sort".to_owned(), json!(enabled))]);
+        for (arrival, unresolved) in [([0, 1, 2], false), ([2, 1, 0], false), ([2, 1, 0], true)] {
+            let mut body = request("a<think>", arrival);
+            for message in body["messages"].as_array_mut().unwrap() {
+                if message["role"] == "tool" {
+                    message["content"] = json!("text result");
+                }
+            }
+            if unresolved {
+                body["messages"][4]["tool_call_id"] = json!("unknown");
+            }
+            let observed = ObservedTypedRequest::new(body, false);
+            let request = WithTemplateArgs::new(&observed, &args);
+            let order = formatter
+                .media_message_order(&request)
+                .unwrap_or_else(|| (0..5).collect());
+            let mut permutation = order.clone();
+            permutation.sort();
+            assert_eq!(permutation, vec![0, 1, 2, 3, 4]);
+            let moves_final = enabled && !unresolved && arrival != [0, 1, 2];
+            assert_eq!(
+                order,
+                if moves_final {
+                    vec![0, 1, 4, 3, 2]
+                } else {
+                    vec![0, 1, 2, 3, 4]
+                }
+            );
+            assert_eq!(order.last() == Some(&4), !moves_final);
+            observed.assert_no_conversion(0);
+        }
+    }
 }

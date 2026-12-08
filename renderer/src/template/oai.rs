@@ -875,29 +875,143 @@ impl HfTokenizerConfigJsonFormatter {
         }
     }
 
-    fn render_with_token_policy(
-        &self,
-        req: &dyn OAIChatLikeRequest,
-        protect_literals: bool,
-    ) -> Result<crate::RenderedPrompt> {
-        let mixins = Value::from_dyn_object(self.mixins.clone());
+    fn protects_control_literals(&self) -> bool {
+        self.control_markers.is_harmony
+            || self.config.request_control_tokens_as_text.unwrap_or(true)
+    }
 
+    fn selected_template_tools(&self, req: &dyn OAIChatLikeRequest) -> (bool, Option<Value>) {
         let exclude = self.exclude_tools_when_tool_choice_none
             && req.tool_choice().as_ref().and_then(Value::as_str) == Some("none");
         let flat_tools = if exclude { None } else { req.tools() };
-        // Base variant selection on flat tools so changing representations cannot change it.
         let has_tools = flat_tools
             .as_ref()
             .and_then(|tools| tools.len())
             .is_some_and(|len| len > 0);
-        // Gate the native Responses view on template support. Flat Chat tools
-        // already preserve their explicit defer flags, as vLLM and SGLang do.
-        // Reuse the catalog already converted above when selecting capabilities.
         let tools = if !exclude && self.template_handles_native_tools(has_tools) {
             req.template_tools().or(flat_tools)
         } else {
             flat_tools
         };
+        (has_tools, tools)
+    }
+
+    /// Build probe and render contexts with the same composition and precedence.
+    fn template_context(
+        &self,
+        req: &dyn OAIChatLikeRequest,
+        messages: &serde_json::Value,
+        tools: Option<&serde_json::Value>,
+        response_format: Option<&serde_json::Value>,
+        effort_template: Option<super::effort::EffortTemplate>,
+    ) -> Result<Value> {
+        let mixins = Value::from_dyn_object(self.mixins.clone());
+        let ctx = context! {
+            messages => crate::python::template_value(messages),
+            tools => tools.map(crate::python::template_value),
+            response_format => response_format
+                .map(crate::python::template_value)
+                .unwrap_or(Value::UNDEFINED),
+            bos_token => self.config.bos_tok(),
+            eos_token => self.config.eos_tok(),
+            unk_token => self.config.unk_tok(),
+            add_generation_prompt => req.should_add_generation_prompt(),
+            ..mixins
+        };
+        // Preserve render's existing merge order for additional arguments.
+        let ctx = if let Some(args) = req.chat_template_args() {
+            let extra = crate::python::template_value(&serde_json::to_value(args)?);
+            context! { ..ctx, ..extra }
+        } else {
+            ctx
+        };
+        match effort_template {
+            Some(effort) => effort.context(req, ctx),
+            None => Ok(ctx),
+        }
+    }
+
+    fn request_sorts_tool_results(
+        &self,
+        req: &dyn OAIChatLikeRequest,
+        has_tools: bool,
+        protect_literals: bool,
+    ) -> Result<bool> {
+        let (name, arguments_string, effort) = if has_tools {
+            (
+                "tool_use",
+                self.tool_use_template_handles_tool_calls_arguments_string,
+                self.tool_use_effort_template,
+            )
+        } else {
+            (
+                "default",
+                self.default_template_handles_tool_calls_arguments_string,
+                self.default_effort_template,
+            )
+        };
+        let (_, tools) = self.selected_template_tools(req);
+        let mut tools = tools
+            .as_ref()
+            .map(crate::python::template_json)
+            .transpose()?;
+        let mut response_format = req
+            .response_format()
+            .as_ref()
+            .map(crate::python::template_json)
+            .transpose()?;
+        if protect_literals
+            && [&tools, &response_format]
+                .into_iter()
+                .flatten()
+                .any(|value| json_spells_marker(value, &self.control_markers, false))
+        {
+            let placeholder = {
+                let template = self.env.get_template(name)?;
+                let mut follows: Vec<&[u8]> = core_follows(template.source()).collect();
+                for value in [&tools, &response_format].into_iter().flatten() {
+                    json_core_follows(value, &mut follows);
+                }
+                for (key, value) in req.chat_template_args().into_iter().flatten() {
+                    follows.extend(core_follows(key));
+                    json_core_follows(value, &mut follows);
+                }
+                format!("__{PLACEHOLDER_CORE}{}_", free_core_suffix(&follows))
+            };
+            let mut literals = ControlLiterals::default();
+            for value in [&mut tools, &mut response_format].into_iter().flatten() {
+                shield_control_literals(
+                    value,
+                    &self.control_markers,
+                    false,
+                    &placeholder,
+                    &mut literals,
+                );
+            }
+        }
+        Ok(super::formatters::detect_tool_result_sort_with_context(
+            &self.env,
+            name,
+            arguments_string,
+            |messages| {
+                self.template_context(
+                    req,
+                    &messages,
+                    tools.as_ref(),
+                    response_format.as_ref(),
+                    effort,
+                )
+            },
+        ))
+    }
+
+    fn render_with_token_policy(
+        &self,
+        req: &dyn OAIChatLikeRequest,
+        protect_literals: bool,
+    ) -> Result<crate::RenderedPrompt> {
+        // Flat tools select the variant before its native tools representation.
+        let (has_tools, tools) = self.selected_template_tools(req);
         let add_generation_prompt = req.should_add_generation_prompt();
 
         tracing::trace!(
@@ -942,12 +1056,12 @@ impl HfTokenizerConfigJsonFormatter {
         };
 
         let mut messages_for_template = crate::messages_to_json(req)?;
-        let sorts_tool_results = if has_tools {
-            self.tool_use_template_sorts_tool_results
-        } else {
-            self.default_template_sorts_tool_results
-        };
-        if sorts_tool_results {
+        if messages_for_template
+            .as_array()
+            .is_some_and(|messages| messages.iter().any(|message| message["role"] == "tool"))
+            && super::tool_result_order::needs_presort(&messages_for_template)
+            && self.request_sorts_tool_results(req, has_tools, protect_literals)?
+        {
             super::tool_result_order::presort(&mut messages_for_template);
         }
 
@@ -1136,31 +1250,13 @@ impl HfTokenizerConfigJsonFormatter {
             join_reasoning_content_segments_in_messages(&mut messages_for_template);
         }
 
-        let ctx = context! {
-            messages => crate::python::template_value(&messages_for_template),
-            tools => tool_json.as_ref().map(crate::python::template_value),
-            response_format => response_format.as_ref()
-                .map(crate::python::template_value)
-                .unwrap_or(Value::UNDEFINED),
-            bos_token => self.config.bos_tok(),
-            eos_token => self.config.eos_tok(),
-            unk_token => self.config.unk_tok(),
-            add_generation_prompt => add_generation_prompt,
-            ..mixins
-        };
-
-        // Merge any additional args into the context last so they take precedence
-        let ctx = if let Some(args) = req.chat_template_args() {
-            let extra = crate::python::template_value(&serde_json::to_value(args)?);
-            context! { ..ctx, ..extra }
-        } else {
-            ctx
-        };
-
-        let ctx = match effort_template {
-            Some(effort) => effort.context(req, ctx)?,
-            None => ctx,
-        };
+        let ctx = self.template_context(
+            req,
+            &messages_for_template,
+            tool_json.as_ref(),
+            response_format.as_ref(),
+            effort_template,
+        )?;
         let rendered = tmpl.render(&ctx)?;
         if literals.values.is_empty() {
             return Ok(crate::RenderedPrompt::text(rendered));
@@ -1707,15 +1803,14 @@ impl OAIPromptFormatter for HfTokenizerConfigJsonFormatter {
     }
 
     fn media_message_order(&self, request: &dyn OAIChatLikeRequest) -> Option<Vec<usize>> {
-        let sorts = if self.renders_tool_use_template(request) {
-            self.tool_use_template_sorts_tool_results
-        } else {
-            self.default_template_sorts_tool_results
-        };
-        if !sorts {
+        let order = super::tool_result_order::media_order(request)?;
+        if order.iter().copied().eq(0..order.len()) {
             return None;
         }
-        super::tool_result_order::media_order(request)
+        let has_tools = self.renders_tool_use_template(request);
+        self.request_sorts_tool_results(request, has_tools, self.protects_control_literals())
+            .ok()?
+            .then_some(order)
     }
 
     fn supports_add_generation_prompt(&self) -> bool {
@@ -1732,9 +1827,7 @@ impl OAIPromptFormatter for HfTokenizerConfigJsonFormatter {
     fn render_prompt(&self, req: &dyn OAIChatLikeRequest) -> Result<crate::RenderedPrompt> {
         // Harmony request text always stays apart from the template's framing;
         // other templates keep it apart unless the config turns that off.
-        let protect_literals = self.control_markers.is_harmony
-            || self.config.request_control_tokens_as_text.unwrap_or(true);
-        self.render_with_token_policy(req, protect_literals)
+        self.render_with_token_policy(req, self.protects_control_literals())
     }
 }
 
@@ -1765,6 +1858,127 @@ mod tests {
         }))
         .unwrap();
         SysFormatter::new(ct, SysMixins::new(&[])).unwrap()
+    }
+
+    #[test]
+    fn sorting_probes_only_run_when_messages_would_move() {
+        struct Request {
+            inner: NvCreateChatCompletionRequest,
+            args: Option<std::collections::HashMap<String, serde_json::Value>>,
+        }
+        impl OAIChatLikeRequest for Request {
+            fn model(&self) -> String {
+                self.inner.model()
+            }
+            fn messages(&self) -> Value {
+                self.inner.messages()
+            }
+            fn typed_messages(&self) -> Option<&[Msg]> {
+                self.inner.typed_messages()
+            }
+            fn tools(&self) -> Option<Value> {
+                self.inner.tools()
+            }
+            fn should_add_generation_prompt(&self) -> bool {
+                true
+            }
+            fn chat_template_args(
+                &self,
+            ) -> Option<&std::collections::HashMap<String, serde_json::Value>> {
+                self.args.as_ref()
+            }
+        }
+        let stock = include_str!("../../tests/fixtures/chat_templates/glm_5_3_flash.jinja");
+        let conditional = stock.replace(
+            "namespace(can_sort=true)",
+            "namespace(can_sort=enable_sort|default(false))",
+        );
+        for (source, args, arrival, sorts, expected_probes) in [
+            (
+                stock,
+                json!({"enable_thinking": true, "truncate_history_thinking": false}),
+                [2, 1, 0],
+                true,
+                2,
+            ),
+            (stock, json!(null), [2, 1, 0], true, 2),
+            (stock, json!(null), [0, 1, 2], true, 0),
+            (
+                stock,
+                json!({"reasoning_effort": "high"}),
+                [0, 1, 2],
+                true,
+                0,
+            ),
+            (
+                &conditional,
+                json!({"enable_sort": true}),
+                [0, 1, 2],
+                true,
+                0,
+            ),
+            (
+                &conditional,
+                json!({"enable_sort": true}),
+                [2, 1, 0],
+                true,
+                2,
+            ),
+            (
+                &conditional,
+                json!({"enable_sort": false}),
+                [2, 1, 0],
+                false,
+                2,
+            ),
+        ] {
+            let formatter = formatter_for(source);
+            let mut messages = vec![
+                json!({"role": "user", "content": "u"}),
+                json!({"role": "assistant", "content": "", "tool_calls": (0..3).map(|i| {
+                    json!({"id": format!("call_{i}"), "type": "function",
+                        "function": {"name": "probe", "arguments": "{}"}})
+                }).collect::<Vec<_>>()}),
+            ];
+            messages.extend(arrival.map(|i| {
+                json!({"role": "tool", "tool_call_id": format!("call_{i}"),
+                    "content": format!("RESULT_{i}")})
+            }));
+            let request = Request {
+                inner: serde_json::from_value(json!({
+                    "model": "test", "messages": messages,
+                    "tools": [{"type": "function", "function": {"name": "probe",
+                        "parameters": {"type": "object", "properties": {}}}}]
+                }))
+                .unwrap(),
+                args: serde_json::from_value(args).unwrap(),
+            };
+            super::super::formatters::TOOL_SORT_PROBES.with(|count| count.set(0));
+            let order = formatter
+                .media_message_order(&request)
+                .unwrap_or_else(|| (0..5).collect());
+            let prompt = formatter.render_prompt(&request).unwrap();
+            let expected = if sorts { [0, 1, 2] } else { arrival };
+            let positions: Vec<_> = expected
+                .iter()
+                .map(|i| prompt.as_str().find(&format!("RESULT_{i}")).unwrap())
+                .collect();
+            assert!(
+                positions.is_sorted(),
+                "args={:?}, arrival={arrival:?}",
+                request.args
+            );
+            let actual: Vec<_> = order.into_iter().skip(2).map(|i| arrival[i - 2]).collect();
+            assert_eq!(actual, expected);
+            super::super::formatters::TOOL_SORT_PROBES.with(|count| {
+                assert_eq!(
+                    count.get(),
+                    expected_probes,
+                    "args={:?}, arrival={arrival:?}",
+                    request.args
+                );
+            });
+        }
     }
 
     #[test]

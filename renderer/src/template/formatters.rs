@@ -17,6 +17,11 @@ use either::Either;
 use minijinja::{Environment, Value, context};
 use serde_json::json;
 
+#[cfg(test)]
+thread_local! {
+    pub(super) static TOOL_SORT_PROBES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// Renders the `default` template with the given `messages` and
 /// `add_generation_prompt=false`, returning the output (empty string on any
 /// error). Shared probe used by the load-time template-capability detectors
@@ -257,11 +262,7 @@ fn detect_tool_calls_arguments_string(
         .is_ok_and(|rendered| rendered.contains(arguments))
 }
 
-/// Detects a template that renders a run of tool results in call order instead
-/// of arrival order (GLM-5.3-Flash). Rendering the template, rather than
-/// matching its source, follows the ordering observed in the probe. Two
-/// different arrival orders distinguish call order from a fixed permutation;
-/// non-alphabetical call IDs and markers distinguish sorting by ID or content.
+#[cfg(test)]
 fn detect_tool_result_sort(
     env: &Environment,
     template_name: &str,
@@ -269,6 +270,31 @@ fn detect_tool_result_sort(
     tok: &ProbeTokens,
     arguments_string: bool,
 ) -> bool {
+    detect_tool_result_sort_with_context(env, template_name, arguments_string, |messages| {
+        Ok(context! {
+            messages => messages,
+            add_generation_prompt => true,
+            tools => tools,
+            bos_token => tok.bos,
+            eos_token => tok.eos,
+            unk_token => tok.unk,
+        })
+    })
+}
+
+/// Detects a template that renders a run of tool results in call order instead
+/// of arrival order (GLM-5.3-Flash). Two different arrival orders distinguish
+/// call order from a fixed permutation; non-alphabetical call IDs and markers
+/// distinguish sorting by ID or content. The supplied context preserves request
+/// settings but replaces the conversation with the three-call sample.
+pub(super) fn detect_tool_result_sort_with_context(
+    env: &Environment,
+    template_name: &str,
+    arguments_string: bool,
+    make_context: impl Fn(serde_json::Value) -> anyhow::Result<Value>,
+) -> bool {
+    #[cfg(test)]
+    TOOL_SORT_PROBES.with(|count| count.set(count.get() + 1));
     const MARKERS: [&str; 3] = [
         "\u{1}dynamo_tool_result_probe_m\u{1}",
         "\u{1}dynamo_tool_result_probe_z\u{1}",
@@ -298,19 +324,14 @@ fn detect_tool_result_sort(
                     "function": {"name": "probe", "arguments": arguments}})
             })
             .collect();
-        let ctx = context! {
-            messages => json!([
-                {"role": "user", "content": "u"},
-                {"role": "assistant", "content": "", "tool_calls": calls},
-                result(arrival[0]),
-                result(arrival[1]),
-                result(arrival[2]),
-            ]),
-            add_generation_prompt => true,
-            tools => tools,
-            bos_token => tok.bos,
-            eos_token => tok.eos,
-            unk_token => tok.unk,
+        let Ok(ctx) = make_context(json!([
+            {"role": "user", "content": "u"},
+            {"role": "assistant", "content": "", "tool_calls": calls},
+            result(arrival[0]),
+            result(arrival[1]),
+            result(arrival[2]),
+        ])) else {
+            return false;
         };
         let Ok(out) = template.render(&ctx) else {
             return false;
@@ -1128,21 +1149,6 @@ impl HfTokenizerConfigJsonFormatter {
         };
         let default_template_handles_native_tools = handles_native_tools("default");
         let tool_use_template_handles_native_tools = handles_native_tools("tool_use");
-        let default_template_sorts_tool_results = detect_tool_result_sort(
-            &env,
-            "default",
-            &default_probe_tools,
-            &probe_tokens,
-            default_template_handles_tool_calls_arguments_string,
-        );
-        let tool_use_template_sorts_tool_results = detect_tool_result_sort(
-            &env,
-            "tool_use",
-            &tool_use_probe_tools,
-            &probe_tokens,
-            tool_use_template_handles_tool_calls_arguments_string,
-        );
-
         let default_preserves_think_literals_with_reasoning = default_template_handles_reasoning
             && preserves_think_literals_with_reasoning(
                 &env,
@@ -1178,8 +1184,6 @@ impl HfTokenizerConfigJsonFormatter {
             exclude_tools_when_tool_choice_none,
             default_template_handles_native_tools,
             tool_use_template_handles_native_tools,
-            default_template_sorts_tool_results,
-            tool_use_template_sorts_tool_results,
             default_template_handles_reasoning,
             tool_use_template_handles_reasoning,
             default_template_requires_reasoning_string,
