@@ -18,9 +18,10 @@ import capture_vllm_rust_unified as capture
 
 
 @pytest.mark.parametrize("target_mode", ["local", "absolute", "relative"])
-def test_interleaved_release_builds_execute_their_own_binary(tmp_path, monkeypatch, target_mode):
+@pytest.mark.parametrize(("first", "second"), [("0.25.1", "0.26.0"), ("0.34.1", "0.35.1")])
+def test_interleaved_release_builds_execute_their_own_binary(tmp_path, monkeypatch, target_mode, first, second):
     sources = {}
-    for version in ("0.25.1", "0.26.0"):
+    for version in (first, second):
         source = tmp_path / version / "rust"
         for name in ("parser", "tokenizer"):
             crate = source / "src" / name
@@ -28,6 +29,8 @@ def test_interleaved_release_builds_execute_their_own_binary(tmp_path, monkeypat
             (crate / "Cargo.toml").write_text(f'[package]\nname = "vllm-{name}"\nversion = "0.0.0"\n')
         (source / "Cargo.toml").write_text(
             '[workspace]\n[patch.crates-io]\npcre2 = { git = "https://example.com/pcre2", rev = "deadbeef" }\n'
+            'local-patch = { path = "vendor/local", features = ["test"], default-features = false }\n'
+            '[patch."https://example.com/empty"]\n'
             '[profile.dev]\npanic = "abort"\n'
         )
         unified = source / "src/parser/src/unified"
@@ -56,6 +59,10 @@ def test_interleaved_release_builds_execute_their_own_binary(tmp_path, monkeypat
             assert "profile" not in manifest
             source = Path(manifest["dependencies"]["vllm-parser"]["path"]).parents[1]
             version = source.parent.name
+            assert manifest["patch"]["crates-io"]["local-patch"] == {
+                "path": str(source / "vendor/local"), "features": ["test"], "default-features": False,
+            }
+            assert manifest["features"]["default"] == (["vllm_035"] if version == "0.35.1" else [])
             target = Path(os.environ.get("CARGO_TARGET_DIR", str(crate / "target")))
             if not target.is_absolute():
                 target = (crate / target).resolve()
@@ -68,16 +75,16 @@ def test_interleaved_release_builds_execute_their_own_binary(tmp_path, monkeypat
             )
             binary.chmod(0o700)
             built_paths.append(binary)
-            if version == "0.25.1":
+            if version == first:
                 # A second build finishes and runs after the first publication,
                 # before its caller spawns the executable. No timing is assumed.
-                second_results.append(json.loads(capture.build_and_run(sources["0.26.0"], '{"job": "second"}')))
+                second_results.append(json.loads(capture.build_and_run(sources[second], '{"job": "second"}')))
         return subprocess.CompletedProcess(command, 0, "", "")
 
     monkeypatch.setattr(capture.subprocess, "run", run)
-    first_result = json.loads(capture.build_and_run(sources["0.25.1"], '{"job": "first"}'))
-    assert first_result == {"version": "0.25.1", "job": {"job": "first"}}
-    assert second_results == [{"version": "0.26.0", "job": {"job": "second"}}]
+    first_result = json.loads(capture.build_and_run(sources[first], '{"job": "first"}'))
+    assert first_result == {"version": first, "job": {"job": "first"}}
+    assert second_results == [{"version": second, "job": {"job": "second"}}]
     assert len(set(built_paths)) == 2
     if target_mode != "local":
         assert built_paths[0].parent == built_paths[1].parent

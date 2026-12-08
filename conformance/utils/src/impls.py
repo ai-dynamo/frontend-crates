@@ -141,8 +141,20 @@ VLLM_TOKENIZER_MARKERS = {family: row["vllm_tokenizer_markers"]
                           for family, row in _REGISTRY["unified"].items()
                           if "vllm_tokenizer_markers" in row}
 
+@dataclass(frozen=True)
+class VllmCaptureProfile:
+    tokenizer_aware: bool = False
+    rust_035_api: bool = False
+
+
+def vllm_capture_profile(version: str) -> VllmCaptureProfile:
+    if version.startswith("0.35."):
+        return VllmCaptureProfile(tokenizer_aware=True, rust_035_api=True)
+    return VllmCaptureProfile(tokenizer_aware=version.startswith("0.34."))
+
+
 def vllm_unified_pipelines(version: str):
-    if version.startswith(("0.34.", "0.35.")):
+    if vllm_capture_profile(version).tokenizer_aware:
         return {**VLLM_UNIFIED_PIPELINES, **_unified_pipelines("vllm_python_034"),
                 "deepseek_v41": ("deepseek_v41", "deepseek_v41")}
     return VLLM_UNIFIED_PIPELINES

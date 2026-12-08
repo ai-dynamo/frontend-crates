@@ -27,13 +27,16 @@ import json
 import os
 import re
 import subprocess
-import yaml
 import sys
 import tempfile
+import tomllib
 from pathlib import Path
+
+import yaml
 
 from capture_stimulus import capture_input, capture_peer_results, unavailable_result, validate_family_scoped_cases
 from dynamo_version import git_subprocess_env
+from impls import vllm_capture_profile, vllm_tokenizer_markers
 from unified_tools import SCHEMA_PATH
 
 # Family parser wiring for the released 0.25.1 capture.
@@ -48,7 +51,7 @@ FAMILY_PARSERS = {
 }
 
 
-RELEASE_034_PARSERS = {
+TOKENIZER_AWARE_PARSERS = {
     **FAMILY_PARSERS,
     "beam": ("unified", None, None),
     "gpt_oss": ("harmony", None, None),
@@ -57,13 +60,10 @@ RELEASE_034_PARSERS = {
     "minimax_m3": ("combined", "MiniMaxM3ReasoningParser", "MinimaxM3ToolParser"),
     "muse_glimmer": ("unified", None, None),
     "muse_spark": ("unified", None, None),
+    "qwen3_coder": FAMILY_PARSERS["qwen3"],
 }
 BEAM_TEMPLATE = Path(__file__).with_name("beam_response_template.json")
 HARMONY_HARNESS = Path(__file__).with_name("vllm_rust_harmony_capture.rs")
-
-
-def uses_tokenizer_aware_harness(version: str) -> bool:
-    return version.startswith(("0.34.", "0.35."))
 
 
 def _unsupported_request(case: dict) -> tuple[str, str] | None:
@@ -319,7 +319,7 @@ fn main() {
 '''
 
 
-RELEASE_034_SETUP = r'''
+TOKENIZER_AWARE_SETUP = r'''
 fn tokenizer(family: &str) -> DynTokenizer {
     let tokens: &[&str] = match family {
         "gemma4" => &["<|channel>", "<channel|>", "<|tool_call>", "<tool_call|>", "<|turn>", "<|tool_response>"],
@@ -328,7 +328,7 @@ fn tokenizer(family: &str) -> DynTokenizer {
         "beam" => &["<|start|>", "<|channel|>", "<|message|>", "<|end|>", "<|call|>", "<|return|>", "<|constrain|>"],
         "minimax_m3" => &["<mm:think>", "</mm:think>", "]<]minimax[>["],
         "hermes" => &["<tool_call>", "</tool_call>"],
-        "mistral_4" => &["[TOOL_CALLS]", "[ARGS]", "[CALL_ID]", "[THINK]", "[/THINK]"],
+        "mistral_4" => &[__MISTRAL_4_MARKERS__],
         _ => &["<think>", "</think>"],
     };
     let mut tok = TestTokenizer::new();
@@ -456,10 +456,12 @@ def rust_main(version: str, unified_api: str) -> str:
         source = source.replace('"kind":"reasoning","text":t', '"kind":"reasoning","text":t.text')
         source = source.replace("p.parse_into(&case.input, &mut out)", "p.parse_into(DecodedText::unattributed(case.input.clone()), &mut out)")
         source = source.replace("ps.parse_into(ch, &mut co)", "ps.parse_into(DecodedText::unattributed(ch.clone()), &mut co)")
-    if uses_tokenizer_aware_harness(version):
+    if vllm_capture_profile(version).tokenizer_aware:
         start = source.index("fn make_parser(")
         end = source.index("/// Coalesce", start)
-        source = source[:start] + RELEASE_034_SETUP + source[end:]
+        mistral_markers = ", ".join(json.dumps(marker) for marker in vllm_tokenizer_markers("mistral_4"))
+        setup = TOKENIZER_AWARE_SETUP.replace("__MISTRAL_4_MARKERS__", mistral_markers)
+        source = source[:start] + setup + source[end:]
         source = source.replace(
             "let (mut p, parser) = make_parser(&case.family, &case.tools);",
             "let tokenizer = tokenizer(&case.family);\n"
@@ -476,6 +478,30 @@ def rust_main(version: str, unified_api: str) -> str:
     return source
 
 
+def workspace_patch_tables(workspace: Path) -> str:
+    # Cargo ignores dependency manifests' patches and resolves local paths
+    # against the manifest that declares them.
+    manifest = tomllib.loads((workspace / "Cargo.toml").read_text())
+    lines = []
+    for registry, crates in manifest.get("patch", {}).items():
+        lines.append(f"[patch.{json.dumps(registry, ensure_ascii=False)}]")
+        for name, spec in crates.items():
+            if isinstance(spec, str):
+                value = json.dumps(spec, ensure_ascii=False)
+            else:
+                if "path" in spec:
+                    spec = {**spec, "path": str((workspace / spec["path"]).resolve())}
+                fields = []
+                for key, field in spec.items():
+                    if not (isinstance(field, (str, bool))
+                            or isinstance(field, list) and all(isinstance(item, str) for item in field)):
+                        raise ValueError(f"Unsupported Cargo patch value: {registry}.{name}.{key}")
+                    fields.append(f"{json.dumps(key, ensure_ascii=False)} = {json.dumps(field, ensure_ascii=False)}")
+                value = "{ " + ", ".join(fields) + " }"
+            lines.append(f"{json.dumps(name, ensure_ascii=False)} = {value}")
+    return "\n".join(lines)
+
+
 def build_and_run(vllm_rust_source: Path, job_json: str, *, harmony=False) -> str:
     """Create a temp crate depending on the vLLM rust parser/tokenizer crates, build,
     and run it with the job on stdin. Returns the captured stdout JSON."""
@@ -485,15 +511,10 @@ def build_and_run(vllm_rust_source: Path, job_json: str, *, harmony=False) -> st
         if not p.exists():
             sys.exit(f"vLLM rust crate not found: {p}")
     version = _vllm_rust_version(vllm_rust_source, parser_crate)
-    default_features = '["vllm_035"]' if version.startswith("0.35.") else "[]"
+    profile = vllm_capture_profile(version)
+    default_features = '["vllm_035"]' if profile.rust_035_api else "[]"
     unified_api = (parser_crate / "src/unified/mod.rs").read_text()
-    workspace_manifest = (vllm_rust_source / "Cargo.toml").read_text()
-    # Cargo ignores patches from dependency manifests. Preserve the release's
-    # patches in the temporary workspace that owns dependency resolution.
-    workspace_patches = "\n".join(re.findall(
-        r"^\[patch\.[^\n]+\]\n[^\n]*(?:\n(?!\[)[^\n]*)*",
-        workspace_manifest, re.MULTILINE,
-    ))
+    workspace_patches = workspace_patch_tables(vllm_rust_source)
 
     with tempfile.TemporaryDirectory(prefix="vllm-rust-uni-") as td:
         crate = Path(td)
@@ -532,7 +553,7 @@ serde_json = "1"
 ''')
         harness = HARMONY_HARNESS.read_text() if harmony else rust_main(version, unified_api)
         (crate / "src/main.rs").write_text(harness)
-        if uses_tokenizer_aware_harness(version) and not harmony:
+        if profile.tokenizer_aware and not harmony:
             (crate / "src/beam_response_template.json").write_bytes(BEAM_TEMPLATE.read_bytes())
         subprocess.run(["cargo", "fmt"], cwd=crate, check=True, capture_output=True, text=True)
         build = subprocess.run(
@@ -557,17 +578,16 @@ def capture_job(vllm_rust_source, job):
     schema_bytes = SCHEMA_PATH.read_bytes()
     version = _vllm_rust_version(vllm_rust_source, vllm_rust_source / "src/parser")
 
-    tokenizer_aware = uses_tokenizer_aware_harness(version)
-    family_parsers = RELEASE_034_PARSERS if tokenizer_aware else FAMILY_PARSERS
-    if version.startswith("0.35."):
+    profile = vllm_capture_profile(version)
+    family_parsers = TOKENIZER_AWARE_PARSERS if profile.tokenizer_aware else FAMILY_PARSERS
+    if profile.rust_035_api:
         family_parsers = {
             **family_parsers,
             "mistral_4": ("combined", "MistralReasoningParser", "MistralToolParser"),
-            "qwen3_coder": family_parsers["qwen3"],
         }
 
     def unsupported_reason(case):
-        if tokenizer_aware:
+        if profile.tokenizer_aware:
             init = case.get("init") or {}
             family = case["family"]
             state = init.get("starting_state", "None")
@@ -600,7 +620,7 @@ def capture_job(vllm_rust_source, job):
         }
 
     def capture(cases):
-        harmony = tokenizer_aware and cases[0]["family"] == "gpt_oss"
+        harmony = profile.tokenizer_aware and cases[0]["family"] == "gpt_oss"
         feed.update(json.loads(build_and_run(vllm_rust_source, json.dumps({"cases": cases}), harmony=harmony)))
         return feed["results"]
 
