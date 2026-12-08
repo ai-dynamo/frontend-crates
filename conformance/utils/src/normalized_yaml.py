@@ -11,6 +11,8 @@ from collections import Counter
 from viewer_codec import canonical_typed, encode_typed, typed_equal
 
 SCHEMA = 3
+NATIVE_LATEST = "dynamo_v2.yaml"
+NATIVE_LATEST_LABEL = "main"
 PRODUCER_FIELDS = {"captured_with", "capture_origin"}
 
 
@@ -207,16 +209,19 @@ def encode_family(document, frozen_requests=()):
 def expand_snapshot(document, authored):
     if document.get("schema_version") != SCHEMA:
         return document
-    _fields(document, {"schema_version", "provenance", "document", "origins", "producers", "contexts", "record_defaults", "records"},
-            {"capture_selection", "execution_proof", "historical_evidence"})
+    native = "provenance" not in document
+    required = {"schema_version", "document", "contexts", "record_defaults", "records"}
+    if not native:
+        _fields(document, required | {"provenance", "origins", "producers"},
+                {"capture_selection", "execution_proof", "historical_evidence"})
     if type(document["schema_version"]) is not int:
         raise ValueError("invalid normalized capture schema")
     requests = expand_requests(authored)
-    origins = document["origins"]
-    provenance = copy.deepcopy(document["provenance"])
-    if "origin" in provenance:
+    origins = document.get("origins", {})
+    provenance = copy.deepcopy(document.get("provenance"))
+    if provenance is not None and "origin" in provenance:
         provenance["origin"] = _reference(origins, provenance["origin"])
-    defaults = _fields(document["record_defaults"], {"member", "producer", "context"})
+    defaults = _fields(document["record_defaults"], {"context"} if native else {"member", "producer", "context"})
     contexts = copy.deepcopy(document["contexts"])
     for context in contexts.values():
         if isinstance(context, dict):
@@ -229,7 +234,7 @@ def expand_snapshot(document, authored):
         states = set(stored) & {"output", "error", "unavailable"}
         if len(states) != 1:
             raise ValueError("normalized record needs exactly one observation")
-        producer = _reference(document["producers"], stored.get("producer", defaults["producer"]))
+        producer = {} if native else _reference(document["producers"], stored.get("producer", defaults["producer"]))
         if set(producer) - PRODUCER_FIELDS:
             raise ValueError("unknown normalized producer field")
         if "capture_origin" in producer and producer["capture_origin"] is not None:
@@ -244,19 +249,19 @@ def expand_snapshot(document, authored):
         state = next(iter(states))
         value = {"case_key": stored["case_key"], "document": {**context, **producer}, "stimulus": stimulus,
                  "observation": {"value" if state == "output" else state: copy.deepcopy(stored[state])}}
-        wrapped = {"member": stored.get("member", defaults["member"]), "value": value}
+        wrapped = {"value": value} if native else {"member": stored.get("member", defaults["member"]), "value": value}
         if "suppress_inherited_from" in stored:
             wrapped["suppress_inherited_from"] = stored["suppress_inherited_from"]
         records[identity] = wrapped
     return {**{key: copy.deepcopy(value) for key, value in document.items() if key not in {"origins", "producers", "contexts", "record_defaults", "records"}},
-            "schema_version": 2, "provenance": provenance, "records": records}
+            "schema_version": 2, **({} if native else {"provenance": provenance}), "records": records}
 
 
 def encode_snapshot(document, authored, *, result_refs=True):
     requests = expand_requests(authored)
     origins = {}; producers = {}; contexts = {}; records = {}
-    provenance = copy.deepcopy(document["provenance"])
-    if "origin" in provenance:
+    provenance = copy.deepcopy(document.get("provenance"))
+    if provenance is not None and "origin" in provenance:
         provenance["origin"] = _intern(origins, provenance["origin"], "origin_")
     for identity, wrapped in document["records"].items():
         value = wrapped["value"]; metadata = value["document"]
@@ -264,8 +269,11 @@ def encode_snapshot(document, authored, *, result_refs=True):
         if "capture_origin" in producer and producer["capture_origin"] is not None:
             producer["capture_origin"] = _intern(origins, producer["capture_origin"], "origin_")
         context = {key: copy.deepcopy(value) for key, value in metadata.items() if key not in PRODUCER_FIELDS}
-        stored = {"case_key": value["case_key"], "member": wrapped["member"],
-                  "producer": _intern(producers, producer, "producer_"), "context": _intern(contexts, context, "context_")}
+        stored = {"case_key": value["case_key"]}
+        if provenance is not None:
+            stored["member"] = wrapped["member"]
+            stored["producer"] = _intern(producers, producer, "producer_")
+        stored["context"] = _intern(contexts, context, "context_")
         stimulus = value["stimulus"]
         if set(stimulus) == {"inline", "semantic_sha256"} and stimulus["semantic_sha256"] == request_digest(stimulus["inline"]):
             digest = stimulus["semantic_sha256"]
@@ -282,12 +290,13 @@ def encode_snapshot(document, authored, *, result_refs=True):
     if result_refs:
         for context in contexts.values():
             _compact_result_refs(context)
-    defaults = {field: Counter(record[field] for record in records.values()).most_common(1)[0][0]
-                for field in ("member", "producer", "context")}
+    fields = ("context",) if provenance is None else ("member", "producer", "context")
+    defaults = {field: Counter(record[field] for record in records.values()).most_common(1)[0][0] for field in fields}
     for record in records.values():
         for field, value in defaults.items():
             if record[field] == value:
                 del record[field]
     return {**{key: copy.deepcopy(value) for key, value in document.items() if key not in {"schema_version", "provenance", "records"}},
-            "schema_version": SCHEMA, "provenance": provenance, "origins": origins, "producers": producers,
+            "schema_version": SCHEMA,
+            **({} if provenance is None else {"provenance": provenance, "origins": origins, "producers": producers}),
             "contexts": contexts, "record_defaults": defaults, "records": records}

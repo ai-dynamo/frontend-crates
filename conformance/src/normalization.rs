@@ -261,6 +261,13 @@ pub fn contexts<V: Value>(document: &V) -> Result<V> {
 /// Reconstruct complete per-record metadata; references are never deep-merged.
 pub fn metadata<V: Value>(document: &V, stored: &V, contexts: &V) -> Result<V> {
     let defaults = document.field("record_defaults")?;
+    let mut context = reference(
+        contexts,
+        stored.get("context").unwrap_or(defaults.field("context")?),
+    )?;
+    if document.get("provenance").is_none() {
+        return Ok(context);
+    }
     let origins = document.field("origins")?;
     let mut producer = reference(
         document.field("producers")?,
@@ -273,10 +280,6 @@ pub fn metadata<V: Value>(document: &V, stored: &V, contexts: &V) -> Result<V> {
         let origin = reference(origins, origin)?;
         producer.set("capture_origin", origin)?;
     }
-    let mut context = reference(
-        contexts,
-        stored.get("context").unwrap_or(defaults.field("context")?),
-    )?;
     if context.get("captured_with").is_some() || context.get("capture_origin").is_some() {
         return Err("normalized context repeats producer fields".into());
     }
@@ -291,53 +294,61 @@ pub fn snapshot<V: Value>(document: &V, authored: &V) -> Result<V> {
     if !is_normalized(document) {
         return Ok(document.clone());
     }
-    fields(
-        document,
-        &[
-            "schema_version",
-            "provenance",
-            "document",
-            "origins",
-            "producers",
-            "contexts",
-            "record_defaults",
-            "records",
-        ],
-        &[
-            "capture_selection",
-            "execution_proof",
-            "historical_evidence",
-        ],
-    )?;
+    let native = document.get("provenance").is_none();
+    if !native {
+        fields(
+            document,
+            &[
+                "schema_version",
+                "provenance",
+                "document",
+                "origins",
+                "producers",
+                "contexts",
+                "record_defaults",
+                "records",
+            ],
+            &[
+                "capture_selection",
+                "execution_proof",
+                "historical_evidence",
+            ],
+        )?;
+    }
     let library = requests(authored)?;
     let contexts = contexts(document)?;
-    let origins = document.field("origins")?;
-    let mut provenance = document.field("provenance")?.clone();
-    if let Some(origin) = provenance.get("origin") {
-        let origin = reference(origins, origin)?;
+    let mut provenance = document.get("provenance").cloned();
+    if let Some(provenance) = &mut provenance
+        && let Some(origin) = provenance.get("origin")
+    {
+        let origin = reference(document.field("origins")?, origin)?;
         provenance.set("origin", origin)?;
     }
     let defaults = document.field("record_defaults")?;
-    fields(defaults, &["member", "producer", "context"], &[])?;
+    if !native {
+        fields(defaults, &["member", "producer", "context"], &[])?;
+    }
     let mut records = V::object();
     for (identity, stored) in document.field("records")?.entries()? {
-        fields(
-            stored,
-            &["case_key"],
-            &[
-                "request",
-                "stimulus",
-                "output",
-                "error",
-                "unavailable",
-                "producer",
-                "context",
-                "member",
-                "suppress_inherited_from",
-            ],
-        )?;
-        if stored.get("request").is_some() == stored.get("stimulus").is_some() {
-            return Err("normalized record needs exactly one stimulus".into());
+        if !native {
+            fields(
+                stored,
+                &["case_key"],
+                &[
+                    "request",
+                    "stimulus",
+                    "output",
+                    "error",
+                    "unavailable",
+                    "producer",
+                    "context",
+                    "member",
+                    "suppress_inherited_from",
+                ],
+            )?;
+            if stored.get("request").is_some() == stored.get("stimulus").is_some() {
+                return Err("normalized record needs exactly one stimulus".into());
+            }
         }
         let states: Vec<_> = ["output", "error", "unavailable"]
             .into_iter()
@@ -368,16 +379,20 @@ pub fn snapshot<V: Value>(document: &V, authored: &V) -> Result<V> {
                 )])?,
             ),
         ])?;
-        let mut wrapped = object(&[
-            (
-                "member",
-                stored
-                    .get("member")
-                    .unwrap_or(defaults.field("member")?)
-                    .clone(),
-            ),
-            ("value", value),
-        ])?;
+        let mut wrapped = if native {
+            object(&[("value", value)])?
+        } else {
+            object(&[
+                (
+                    "member",
+                    stored
+                        .get("member")
+                        .unwrap_or(defaults.field("member")?)
+                        .clone(),
+                ),
+                ("value", value),
+            ])?
+        };
         if let Some(value) = stored.get("suppress_inherited_from") {
             wrapped.set("suppress_inherited_from", value.clone())?;
         }
@@ -398,7 +413,9 @@ pub fn snapshot<V: Value>(document: &V, authored: &V) -> Result<V> {
         }
     }
     result.set("schema_version", V::integer(2))?;
-    result.set("provenance", provenance)?;
+    if let Some(provenance) = provenance {
+        result.set("provenance", provenance)?;
+    }
     result.set("records", records)?;
     Ok(result)
 }

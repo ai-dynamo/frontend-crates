@@ -56,12 +56,16 @@ def normalize(root: Path, *, check: bool = False) -> dict:
                 expanded = normalized.expand_snapshot(compact, encoded)
                 if not typed_equal(capture, expanded):
                     raise ValueError(f"normalization changed a resolved capture: {path}")
-                selection = compact.pop(sources.SELECTION)
-                history._validate_complete_snapshot(path, {**expanded, sources.SELECTION: selection}, family,
-                                                   selection["implementation"], selection["version"])
-                body = history.dump_yaml(compact).encode()
-                selection["payload_sha256"] = sources.digest(body)
-                encoded_documents[path] = b"capture_selection: " + sources.encoded(selection).rstrip(b"\n") + b"\n" + body
+                if path.name == normalized.NATIVE_LATEST:
+                    body = history.dump_yaml(compact).encode()
+                else:
+                    selection = compact.pop(sources.SELECTION)
+                    history._validate_complete_snapshot(path, {**expanded, sources.SELECTION: selection}, family,
+                                                       selection["implementation"], selection["version"])
+                    body = history.dump_yaml(compact).encode()
+                    selection["payload_sha256"] = sources.digest(body)
+                    body = b"capture_selection: " + sources.encoded(selection).rstrip(b"\n") + b"\n" + body
+                encoded_documents[path] = body
             for path, data in encoded_documents.items():
                 old = path.read_bytes()
                 fingerprints[path] = hashlib.sha256(old).digest()

@@ -12,8 +12,9 @@ import re
 import subprocess
 import sys
 import tempfile
+from urllib.error import HTTPError
 from urllib.parse import urlencode
-from urllib.request import urlopen
+from urllib.request import Request, urlopen
 import uuid
 
 import dynamo_version
@@ -260,15 +261,26 @@ def baseline(python, environment):
                        env=baseline_environment, stdout=output, stderr=subprocess.STDOUT, check=True)
 
 
-def _replay_actions(path):
-    # The fixtures job has contents:read. These run and job records are public.
-    with urlopen(f"https://api.github.com/repos/{REPLAY_REPOSITORY}/actions/{path}", timeout=5) as response:
-        return json.load(response)
+def _replay_actions(path, actions_token):
+    request = Request(f"https://api.github.com/repos/{REPLAY_REPOSITORY}/actions/{path}")
+    if actions_token:
+        request.add_unredirected_header("Authorization", f"Bearer {actions_token}")
+    # One retry absorbs a transient timeout like the one in run 47181242403. An HTTP
+    # status, such as a 401 or a rate limit, is a real answer and is not retried.
+    for attempt in range(2):
+        try:
+            with urlopen(request, timeout=5) as response:
+                return json.load(response)
+        except HTTPError:
+            raise
+        except (HTTPException, OSError):
+            if attempt:
+                raise
 
 
-def _checked_replay_inputs(git, branch, tip):
+def _checked_replay_inputs(git, branch, tip, actions_token):
     query = urlencode({"branch": branch, "event": "push", "status": "completed", "per_page": 3})
-    for run in _replay_actions(f"workflows/ci.yml/runs?{query}")["workflow_runs"]:
+    for run in _replay_actions(f"workflows/ci.yml/runs?{query}", actions_token)["workflow_runs"]:
         base = run["head_sha"]
         if (run["path"] != REPLAY_WORKFLOW or run["event"] != "push" or run["head_branch"] != branch
                 or run["head_repository"]["full_name"] != REPLAY_REPOSITORY or run["status"] != "completed"
@@ -286,7 +298,7 @@ def _checked_replay_inputs(git, branch, tip):
         run_id, attempt = run["id"], run["run_attempt"]
         if type(run_id) is not int or type(attempt) is not int:
             continue
-        jobs = _replay_actions(f"runs/{run_id}/attempts/{attempt}/jobs?per_page=100")["jobs"]
+        jobs = _replay_actions(f"runs/{run_id}/attempts/{attempt}/jobs?per_page=100", actions_token)["jobs"]
         fixtures = [job for job in jobs if job["name"] == "conformance-fixtures"]
         if len(fixtures) == 1:
             job = fixtures[0]
@@ -296,7 +308,7 @@ def _checked_replay_inputs(git, branch, tip):
     return None
 
 
-def replay_skip_reason(environment):
+def replay_skip_reason(environment, *, actions_token=None):
     if environment.get("GITHUB_ACTIONS") != "true" or environment.get("GITHUB_REPOSITORY") != REPLAY_REPOSITORY:
         return None
     ref = environment.get("GITHUB_REF", "")
@@ -314,13 +326,15 @@ def replay_skip_reason(environment):
         if head != environment.get("GITHUB_SHA"):
             return None
         main = git("rev-parse", "--verify", "refs/remotes/origin/main^{commit}").stdout.strip()
-        return _checked_replay_inputs(git, "main", main) or _checked_replay_inputs(git, mirror[1], head)
+        return (_checked_replay_inputs(git, "main", main, actions_token)
+                or _checked_replay_inputs(git, mirror[1], head, actions_token))
     except (HTTPException, OSError, ValueError, KeyError, TypeError, subprocess.CalledProcessError) as error:
         print(f"Latest v1 replay will run because prior CI validation could not be checked: {error}", file=sys.stderr)
         return None
 
 
 def run_lane(lane, index=None, count=None, *, python=None, family=None, junit_xml=None):
+    actions_token = os.environ.pop("GH_TOKEN", None)
     environment = dict(os.environ)
     environment.pop(REPLAY_SKIP_REASON, None)
     junit_fallback = environment.get("CONFORMANCE_JUNIT_FALLBACK") == "true"
@@ -364,7 +378,7 @@ def run_lane(lane, index=None, count=None, *, python=None, family=None, junit_xm
             arguments.append("--no-loadscope-reorder")
     if lane == "fixtures":
         baseline(python, environment)
-        skip_reason = replay_skip_reason(environment)
+        skip_reason = replay_skip_reason(environment, actions_token=actions_token)
         if skip_reason:
             environment[REPLAY_SKIP_REASON] = skip_reason
             # The receipt must distinguish an intentional pytest skip from a pass.
