@@ -139,10 +139,12 @@ pub fn processor_sources(dir: &Path) -> Result<ProcessorSources>;
 // The resize kernel of the HF image processor class that a host loaded:
 pub fn image_processor_resampler(name: &str) -> Option<Resampler>;
 
-// What a host reads around the processor, and the kernel of the class it loaded:
+// What a host reads around the processor, the kernel of the class it loaded,
+// and the ids of the text that the expansion prints:
 impl ProcessorSpec {
     pub fn model_facts(&self) -> Result<ModelFacts>;
     pub fn with_resampler(self, resample: Resampler) -> Result<Self>;
+    pub fn with_text(self, text: &dyn TextEncoder) -> Result<Self>;
 }
 ```
 
@@ -193,6 +195,7 @@ the built processor tells whether it makes tensors or only counts tokens.
 | when | API | in → out |
 | --- | --- | --- |
 | boot, per model | `registry::spec_from_model_dir` | config dir (hub download is the router's concern) → `ProcessorSpec`; `Err` = model unsupported |
+| boot, per model | `ProcessorSpec::with_text` | `ProcessorSpec` + the model's `TextEncoder` → the spec with the ids of the text its expansion prints (Kimi-K3) |
 | boot, per model | `registry::build_processor` | `ProcessorSpec` → `Box<dyn MmFamilyProcessor>` |
 | per media part | `fetch::MediaFetcher::fetch` *(feature `fetch`)*, or the consumer's own protected fetcher | untrusted media source → raw bytes, under the SSRF policy and a byte cap |
 | per trusted media part | `fetch::fetch_bytes` *(feature `fetch`, stub)* | trusted media source → raw bytes once implemented; currently returns `MmError::Unsupported` |
@@ -738,9 +741,10 @@ The expansion prints the source size as text:
 The crate has no tokenizer, so the spec carries the ids of that text in
 `size_tokens`. `spec_from_hf_configs` leaves it empty: pixels and
 `KimiK3Processor::plan` work, and `layout`, `layout_from_metadata` and
-`num_media_tokens` return `Unsupported`. The consumer builds the table with
-the model's tokenizer, passes it as JSON, and must hold the table's rule
-itself (see the `SizeTokens` doc); the crate checks only the table's shape.
+`num_media_tokens` return `Unsupported`. `ProcessorSpec::with_text` fills it
+from the host's `TextEncoder`: it encodes the markers and every 1 to 3 digit
+string, and checks the rule of the `SizeTokens` doc on two whole headers. Of a
+table passed as JSON instead, the crate checks only the shape.
 
 Three counts for one image (300x200: 96, 88, 88):
 

@@ -59,7 +59,8 @@ pub enum ProcessorSpec {
     /// Inkling and Inkling-Small images as SGLang's `InklingImageProcessor` gives them.
     Inkling(InklingSpec),
     /// Kimi-K3 and K3.1 images. The prompt expansion and its length need
-    /// `size_tokens`, which the consumer fills from the model's tokenizer.
+    /// `size_tokens`, which [`ProcessorSpec::with_text`] builds from the
+    /// model's tokenizer.
     KimiK3(KimiK3Spec),
     /// Kimi-K2.5 and K2.6 images: the pad run alone, no size header.
     KimiK25(KimiK25Spec),

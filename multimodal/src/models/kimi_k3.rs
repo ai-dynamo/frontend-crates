@@ -30,7 +30,7 @@ use crate::image::resize::{self, Filter, Resample};
 use crate::models::moonvit::Navit;
 use crate::processor::{
     DecodedMedia, ExpansionPart, Geometry, MediaMetadata, MmFamilyProcessor, ProcessedItem,
-    TokenLayout,
+    TextEncoder, TokenLayout,
 };
 use crate::{MmError, Result, execution, token_layout};
 
@@ -76,12 +76,15 @@ impl TransparentBgConfig {
 /// decimal number into groups of 3 digits from the left, and every 1 to 3
 /// digit string is one token, so the header is a lookup.
 ///
-/// As JSON: `begin` (`<|media_begin|>image `), `by` (`x`), `content`
-/// (`<|media_content|>`), `end` (`<|media_end|>`) and `digits`, the ids of
-/// `0`..`9`, then `00`..`99`, then `000`..`999`. The consumer builds the table
-/// with the model's tokenizer and checks that rule; the crate can only check
-/// the table's shape.
-#[derive(Clone, Debug, serde::Deserialize)]
+/// [`ProcessorSpec::with_text`] builds the table with the host's tokenizer
+/// and checks that rule on two headers. As JSON: `begin`
+/// (`<|media_begin|>image `), `by` (`x`), `content` (`<|media_content|>`),
+/// `end` (`<|media_end|>`) and `digits`, the ids of `0`..`9`, then
+/// `00`..`99`, then `000`..`999`; of a JSON table the crate checks only the
+/// shape.
+///
+/// [`ProcessorSpec::with_text`]: crate::registry::ProcessorSpec::with_text
+#[derive(Clone, Debug, PartialEq, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SizeTokens {
     begin: Vec<i32>,
@@ -94,6 +97,40 @@ pub struct SizeTokens {
 const DIGIT_STRINGS: usize = 10 + 100 + 1000;
 
 impl SizeTokens {
+    /// The tokenizer's ids of two whole headers, whose sides have 4 to 7
+    /// digits, must match the table.
+    pub(crate) fn from_text(text: &dyn TextEncoder) -> Result<Self> {
+        let single = |token: &str| match text.encode(token)?.as_slice() {
+            &[id] => Ok(id),
+            ids => Err(MmError::invalid_input(format!(
+                "kimi_k3: the tokenizer encodes {token:?} to {} ids, expected 1",
+                ids.len()
+            ))),
+        };
+        let digits = (1..=3)
+            .flat_map(|width| (0..10usize.pow(width)).map(move |n| (n, width as usize)))
+            .map(|(n, width)| single(&format!("{n:0width$}")))
+            .collect::<Result<Vec<_>>>()?;
+        let tokens = Self {
+            begin: [vec![single("<|media_begin|>")?], text.encode("image ")?].concat(),
+            by: text.encode("x")?,
+            content: vec![single("<|media_content|>")?],
+            end: vec![single("<|media_end|>")?],
+            digits,
+        };
+        for (width, height) in [(1234, 12345), (123456, 1234567)] {
+            let header = text.encode(&format!(
+                "<|media_begin|>image {width}x{height}<|media_content|>"
+            ))?;
+            if header != tokens.header(width, height) {
+                return Err(MmError::invalid_input(
+                    "kimi_k3: the tokenizer's ids of a whole size header differ from the table of its markers, words and digit strings",
+                ));
+            }
+        }
+        Ok(tokens)
+    }
+
     /// What holds for every table of this shape. A table without zero padding
     /// repeats ids (`05` as `5`).
     fn validate(&self) -> Result<()> {
@@ -225,7 +262,8 @@ impl KimiK3Processor {
     fn size_tokens(&self) -> Result<&SizeTokens> {
         self.spec.size_tokens.as_ref().ok_or_else(|| {
             MmError::unsupported(
-                "kimi_k3: the prompt expansion prints the image size and needs size_tokens",
+                "kimi_k3: the prompt expansion prints the image size and needs size_tokens; \
+                 ProcessorSpec::with_text builds them",
             )
         })
     }
@@ -560,6 +598,98 @@ mod tests {
                 KimiK3Processor::new(spec),
                 Err(MmError::InvalidInput { .. })
             ));
+        }
+    }
+
+    /// The Kimi tokenizer's rule on the ids of [`size_tokens`]: markers,
+    /// `image`, a space, `x`, and digit runs in groups of 3, from the left
+    /// or, when `right` is set, from the right.
+    fn kimi(mut text: &str, right: bool) -> Result<Vec<i32>> {
+        let words = [
+            "<|media_begin|>",
+            "<|media_content|>",
+            "<|media_end|>",
+            "image",
+            " ",
+        ];
+        let mut ids = Vec::new();
+        while !text.is_empty() {
+            if let Some(id) = words.iter().position(|word| text.starts_with(word)) {
+                ids.push(id as i32);
+                text = &text[words[id].len()..];
+                continue;
+            }
+            if let Some(rest) = text.strip_prefix('x') {
+                ids.push(5);
+                text = rest;
+                continue;
+            }
+            let run = text.len() - text.trim_start_matches(|c: char| c.is_ascii_digit()).len();
+            if run == 0 {
+                return Err(MmError::invalid_input(format!("no ids for {text:?}")));
+            }
+            let mut start = 0;
+            let mut end = if right && !run.is_multiple_of(3) {
+                run % 3
+            } else {
+                run.min(3)
+            };
+            while start < run {
+                let group = &text[start..end];
+                ids.push(100 + [0, 10, 110][group.len() - 1] + group.parse::<i32>().unwrap());
+                (start, end) = (end, (end + 3).min(run));
+            }
+            text = &text[run..];
+        }
+        Ok(ids)
+    }
+
+    struct Text<F>(F);
+
+    impl<F: Fn(&str) -> Result<Vec<i32>>> TextEncoder for Text<F> {
+        fn encode(&self, text: &str) -> Result<Vec<i32>> {
+            (self.0)(text)
+        }
+    }
+
+    #[test]
+    fn with_text_builds_the_table_and_refuses_a_tokenizer_without_its_rule() {
+        let with = |text: &dyn TextEncoder| {
+            crate::registry::ProcessorSpec::KimiK3(spec(512)).with_text(text)
+        };
+        let Ok(crate::registry::ProcessorSpec::KimiK3(built)) =
+            with(&Text(|text: &str| kimi(text, false)))
+        else {
+            panic!("the Kimi rule builds a table");
+        };
+        assert_eq!(built.size_tokens, Some(size_tokens()));
+
+        // Groups from the right, a marker of 2 ids, one id per digit, a space
+        // before `<|media_content|>`, one id for 5 digits.
+        let refused: [&dyn TextEncoder; 5] = [
+            &Text(|text: &str| kimi(text, true)),
+            &Text(|text: &str| match text {
+                "<|media_end|>" => Ok(vec![2, 2]),
+                _ => kimi(text, false),
+            }),
+            &Text(|text: &str| match text.parse::<u32>() {
+                Ok(_) => Ok(text
+                    .bytes()
+                    .map(|digit| 100 + i32::from(digit - b'0'))
+                    .collect()),
+                Err(_) => kimi(text, false),
+            }),
+            &Text(|text: &str| match text.strip_suffix("<|media_content|>") {
+                Some(head) if !head.is_empty() => Ok([kimi(head, false)?, vec![4, 1]].concat()),
+                _ => kimi(text, false),
+            }),
+            &Text(|text: &str| match text.find("12345<") {
+                Some(at) => Ok([kimi(&text[..at], false)?, vec![99, 1]].concat()),
+                None => kimi(text, false),
+            }),
+        ];
+        for text in refused {
+            assert!(matches!(with(text), Err(MmError::InvalidInput { .. })));
         }
     }
 

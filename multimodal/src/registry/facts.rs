@@ -7,7 +7,9 @@
 
 use super::ProcessorSpec;
 use crate::models::glm5_next::Glm5NextImageSpec;
+use crate::models::kimi_k3::SizeTokens;
 use crate::models::qwen_vl::Resampler;
+use crate::processor::TextEncoder;
 use crate::{MmError, Result};
 
 /// What a host reads around the processor.
@@ -182,6 +184,16 @@ impl ProcessorSpec {
             MmError::unsupported("the spec has no resize kernel for the host to set")
         })?;
         *kernel = resample;
+        Ok(self)
+    }
+
+    /// This spec with the ids of the text that its prompt expansion prints,
+    /// from the host's tokenizer: Kimi-K3's size header. Every other family
+    /// keeps its spec: it prints no text, or encodes it on each layout call.
+    pub fn with_text(mut self, text: &dyn TextEncoder) -> Result<Self> {
+        if let ProcessorSpec::KimiK3(spec) = &mut self {
+            spec.size_tokens = Some(SizeTokens::from_text(text)?);
+        }
         Ok(self)
     }
 }

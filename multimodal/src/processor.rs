@@ -246,9 +246,10 @@ pub enum PositionOutput {
     MRope { positions: Vec<i64>, delta: i64 },
 }
 
-/// Token ids for literal text, without special tokens: text a layout inserts,
-/// such as video timestamps, or the spans of a rewritten prompt. The host
-/// supplies its tokenizer; a family never tokenizes on its own.
+/// Token ids for literal text, without special tokens added: text a layout
+/// inserts, such as video timestamps, or the spans of a rewritten prompt. A
+/// control token in the text, such as `<|media_begin|>`, encodes to its id.
+/// The host supplies its tokenizer; a family never tokenizes on its own.
 pub trait TextEncoder {
     fn encode(&self, text: &str) -> crate::Result<Vec<i32>>;
 

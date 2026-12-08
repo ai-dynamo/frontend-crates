@@ -13,8 +13,12 @@ mod common;
 use std::path::Path;
 
 use dynamo_multimodal::image::decode::DecodeLimits;
-use dynamo_multimodal::processor::{DecodedMedia, MediaMetadata, ProcessedItem, TensorData};
-use dynamo_multimodal::registry::{ProcessorSpec, processor_from_spec, spec_from_hf_configs};
+use dynamo_multimodal::processor::{
+    DecodedMedia, ExpansionPart, MediaMetadata, ProcessedItem, Segment, TensorData, TextEncoder,
+};
+use dynamo_multimodal::registry::{
+    ProcessorSpec, build_processor, processor_from_spec, spec_from_hf_configs,
+};
 use dynamo_multimodal::{MmError, token_layout};
 use serde_json::{Value, json};
 
@@ -314,4 +318,95 @@ fn plan_and_prompt_span_match_the_references_over_a_size_sweep() {
         );
     }
     assert_eq!((rows.len(), refused), (3283, 16));
+}
+
+/// The ids that the Kimi-K3 tokenizer gives each text that
+/// `ProcessorSpec::with_text` encodes: the digit table of `kimi-k3.json`,
+/// and the markers, the words and two whole size headers.
+struct KimiK3Text(Vec<i32>);
+
+impl TextEncoder for KimiK3Text {
+    fn encode(&self, text: &str) -> dynamo_multimodal::Result<Vec<i32>> {
+        Ok(match text {
+            "<|media_begin|>" => vec![163602],
+            "<|media_content|>" => vec![163603],
+            "<|media_end|>" => vec![163604],
+            "image " => vec![4017, 220],
+            "x" => vec![87],
+            "<|media_begin|>image 1234x12345<|media_content|>" => {
+                vec![163602, 4017, 220, 6694, 19, 87, 6694, 2899, 163603]
+            }
+            "<|media_begin|>image 123456x1234567<|media_content|>" => {
+                vec![163602, 4017, 220, 6694, 12972, 87, 6694, 12972, 22, 163603]
+            }
+            digits if digits.len() <= 3 && digits.bytes().all(|b| b.is_ascii_digit()) => {
+                vec![self.0[[0, 10, 110][digits.len() - 1] + digits.parse::<usize>().unwrap()]]
+            }
+            _ => panic!("no recorded ids for {text:?}"),
+        })
+    }
+}
+
+/// Each image's parts as Dynamo's frontend built them for KV routing in
+/// ai-dynamo/dynamo#20279 (f65c3df), where it encoded the size header with
+/// the checkpoint's tokenizer itself: `<|media_begin|>image `, the size ids,
+/// `<|media_content|>`, the pad run and `<|media_end|>`.
+#[test]
+fn with_text_lays_out_the_parts_the_dynamo_frontend_built() {
+    let table = common::table("kimi-k3.json");
+    let digits =
+        serde_json::from_value(table["spec_shared"]["size_tokens"]["digits"].clone()).unwrap();
+    let spec: ProcessorSpec = serde_json::from_value(table["cases"][0]["spec"].clone()).unwrap();
+    let family = build_processor(spec.with_text(&KimiK3Text(digits)).unwrap()).unwrap();
+    for (width, height, size, pads) in [
+        (1, 1, &[16, 87, 16][..], 1),
+        (13, 15, &[1718, 87, 1308][..], 1),
+        (28, 28, &[2688, 87, 2688][..], 1),
+        (100, 50, &[1570, 87, 1643][..], 8),
+        (300, 200, &[4031, 87, 1208][..], 88),
+        (448, 448, &[39799, 87, 39799][..], 256),
+        (640, 480, &[24057, 87, 19665][..], 414),
+        (1023, 767, &[8040, 18, 87, 43744][..], 1036),
+        (1024, 768, &[8040, 19, 87, 27955][..], 1036),
+        (1920, 1080, &[7506, 15, 87, 11886, 15][..], 2691),
+        (1080, 1920, &[11886, 15, 87, 7506, 15][..], 2691),
+        (15, 2048, &[1308, 87, 14922, 23][..], 74),
+        (16, 2048, &[1285, 87, 14922, 23][..], 74),
+        (3120, 1072, &[25555, 15, 87, 14235, 17][..], 4368),
+        (1072, 3120, &[14235, 17, 87, 25555, 15][..], 4368),
+        (4032, 3024, &[27154, 17, 87, 25401, 19][..], 15552),
+        (4097, 8193, &[23372, 22, 87, 32526, 18][..], 16562),
+        (1, 255, &[16, 87, 6723][..], 10),
+        (7300, 64, &[37546, 15, 87, 1803][..], 768),
+        (60, 9000, &[2205, 87, 11220, 15][..], 512),
+        (8192, 8192, &[32526, 17, 87, 32526, 17][..], 16384),
+        (9000, 4000, &[11220, 15, 87, 4774, 15][..], 16598),
+        (100000, 7, &[1570, 1476, 87, 22][..], 256),
+        (10005, 7, &[1570, 4556, 87, 22][..], 256),
+    ] {
+        let layout = family
+            .layout_from_metadata(
+                &[1000, 163605, 2000],
+                &[MediaMetadata::Image { width, height }],
+            )
+            .unwrap();
+        let parts: Vec<Value> = (layout.segments.into_iter())
+            .filter_map(|segment| match segment {
+                Segment::Media { expansion, .. } => Some(expansion),
+                _ => None,
+            })
+            .flatten()
+            .map(|part| match part {
+                ExpansionPart::Literal(ids) => json!(ids),
+                ExpansionPart::Feature { n, .. } => json!(n),
+                _ => panic!("unknown expansion part"),
+            })
+            .collect();
+        let header = [&[163602, 4017, 220][..], size, &[163603]].concat();
+        assert_eq!(
+            parts,
+            [json!(header), json!(pads), json!([163604])],
+            "{width}x{height}"
+        );
+    }
 }
