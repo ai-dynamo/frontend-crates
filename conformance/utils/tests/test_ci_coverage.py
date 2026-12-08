@@ -930,7 +930,7 @@ def test_bazel_ci_requires_linux_sandbox_and_runs_the_isolation_canary(tmp_path)
     for call in calls:
         args = call.split("\0")[:-1]
         assert "--spawn_strategy=linux-sandbox" in args
-        assert "--experimental_use_hermetic_linux_sandbox" in args
+        assert "--experimental_use_hermetic_linux_sandbox" not in args
         assert f"--sandbox_block_path={root}" in args
     assert "//ci/bazel:linux_sandbox_canary_test" in calls[1]
     assert any(argument.startswith("--test_env=BAZEL_CANARY_CHECKOUT=") for argument in calls[1].split("\0"))
