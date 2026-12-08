@@ -15,7 +15,10 @@ use crate::OAIChatLikeRequest;
 
 /// Whether a template contains GLM-5.3-Flash's tool-result sort block.
 pub(super) fn sorts_tool_results(source: &str) -> bool {
-    source.contains("ns_chk.can_sort") && source.contains("tc_id_exists")
+    // Recognize the enabled GLM block, not the name of an internal helper.
+    // An override that initializes can_sort=false retains the guard references.
+    let compact: String = source.split_whitespace().collect();
+    compact.contains("namespace(can_sort=true)") && compact.contains("ns_chk.can_sort")
 }
 
 enum Message<'a> {
@@ -61,7 +64,29 @@ pub(super) fn media_order(req: &dyn OAIChatLikeRequest) -> Option<Vec<usize>> {
     if !messages.iter().any(|message| message["role"] == "tool") {
         return None;
     }
-    Some(order(
+    Some(json_order(messages))
+}
+
+/// Apply the same source-message permutation used by media collection before
+/// shielding can change ID comparisons in the template. GLM then either sorts
+/// an already-sorted run or leaves that run in the same order.
+pub(super) fn presort(messages: &mut Value) {
+    let Some(messages) = messages.as_array_mut() else {
+        return;
+    };
+    let indices = json_order(messages);
+    if indices.iter().copied().eq(0..messages.len()) {
+        return;
+    }
+    let reordered = indices
+        .into_iter()
+        .map(|index| messages[index].take())
+        .collect();
+    *messages = reordered;
+}
+
+fn json_order(messages: &[Value]) -> Vec<usize> {
+    order(
         &messages
             .iter()
             .map(|message| match message["role"].as_str() {
@@ -83,7 +108,7 @@ pub(super) fn media_order(req: &dyn OAIChatLikeRequest) -> Option<Vec<usize>> {
                 _ => Message::Other,
             })
             .collect::<Vec<_>>(),
-    ))
+    )
 }
 
 fn non_empty(id: &str) -> Option<&str> {

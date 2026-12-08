@@ -942,6 +942,14 @@ impl HfTokenizerConfigJsonFormatter {
         };
 
         let mut messages_for_template = crate::messages_to_json(req)?;
+        let sorts_tool_results = if has_tools {
+            self.tool_use_template_sorts_tool_results
+        } else {
+            self.default_template_sorts_tool_results
+        };
+        if sorts_tool_results {
+            super::tool_result_order::presort(&mut messages_for_template);
+        }
 
         crate::reject_unsupported_partial_assistant(&messages_for_template)?;
         crate::reject_unsupported_message_tools(&messages_for_template, &[])?;

@@ -3,10 +3,11 @@
 
 //! Every image-capable formatter must render tool-result images in the order
 //! `media_message_order` reports, because Dynamo collects media in that order.
-//! Each case puts a text label before each image, so the label nearest each
-//! rendered placeholder identifies the image that fills it.
+//! Check the protected `render_prompt()` used for tokenization. Each case puts
+//! a text label before each image, so the label nearest each rendered
+//! placeholder identifies the image that fills it.
 
-use std::sync::Arc;
+use std::{cell::Cell, collections::HashMap, sync::Arc};
 
 use dynamo_renderer::deepseek::v41::DeepSeekV41Formatter;
 use dynamo_renderer::kimi_k3::KimiK3Formatter;
@@ -232,12 +233,19 @@ impl OAIChatLikeRequest for RawRequest {
     fn model(&self) -> String {
         "test".into()
     }
+
     fn messages(&self) -> Value {
-        Value::from_serialize(&self.0)
+        Value::from_serialize(&self.0["messages"])
     }
+
     fn tools(&self) -> Option<Value> {
-        Some(Value::from_serialize(tools()))
+        self.0.get("tools").map(Value::from_serialize)
     }
+
+    fn tool_choice(&self) -> Option<Value> {
+        self.0.get("tool_choice").map(Value::from_serialize)
+    }
+
     fn should_add_generation_prompt(&self) -> bool {
         true
     }
@@ -253,25 +261,24 @@ fn tools() -> serde_json::Value {
 }
 
 fn image_labels(message: &serde_json::Value) -> Vec<String> {
-    let parts = message["content"].as_array().cloned().unwrap_or_default();
-    parts
-        .windows(2)
-        .filter(|pair| pair[1]["type"] == "image_url")
-        .filter_map(|pair| pair[0]["text"].as_str().map(str::to_string))
+    message_image_labels(message)
+        .into_iter()
+        .map(str::to_owned)
         .collect()
 }
 
 /// The label rendered most recently before each placeholder.
-fn rendered_labels(prompt: &str, placeholder: &str, labels: &[String]) -> Vec<String> {
+fn rendered_labels<S: AsRef<str>>(prompt: &str, placeholder: &str, labels: &[S]) -> Vec<String> {
     let mut events: Vec<(usize, Option<&str>)> = prompt
         .match_indices(placeholder)
         .map(|(position, _)| (position, None))
         .collect();
     for label in labels {
+        let label = label.as_ref();
         events.extend(
             prompt
-                .match_indices(label.as_str())
-                .map(|(position, _)| (position, Some(label.as_str()))),
+                .match_indices(label)
+                .map(|(position, _)| (position, Some(label))),
         );
     }
     events.sort();
@@ -296,7 +303,7 @@ fn tool_result_images_render_in_media_message_order() {
                     json!({"model": "test", "messages": messages, "tools": tools()}),
                 )
                 .unwrap();
-            let raw = RawRequest(messages.clone());
+            let raw = RawRequest(json!({"messages": messages, "tools": tools()}));
             for (kind, request) in [
                 ("typed", &typed as &dyn OAIChatLikeRequest),
                 ("raw", &raw as &dyn OAIChatLikeRequest),
@@ -320,7 +327,7 @@ fn tool_result_images_render_in_media_message_order() {
                     .collect();
                 let all: Vec<String> = source.iter().flat_map(image_labels).collect();
                 // A rejected request renders no prompt, so no image can be misplaced.
-                let prompt = match family.formatter.render(request) {
+                let prompt = match family.formatter.render_prompt(request) {
                     Ok(prompt) => prompt,
                     Err(_) if case != "out_of_order" => continue,
                     Err(error) => {
@@ -331,7 +338,7 @@ fn tool_result_images_render_in_media_message_order() {
                         continue;
                     }
                 };
-                let actual = rendered_labels(&prompt, family.placeholder, &all);
+                let actual = rendered_labels(prompt.as_str(), family.placeholder, &all);
                 if actual != expected {
                     failures.push(format!(
                         "{} {case} {kind}: placeholders {actual:?}, media order {expected:?}",
@@ -443,7 +450,7 @@ fn glm_media_order_matches_template_on_generated_histories() {
                 messages.push(tool(id, &labels));
             }
         }
-        let request = RawRequest(json!(messages));
+        let request = RawRequest(json!({"messages": messages, "tools": tools()}));
         let order = family
             .formatter
             .media_message_order(&request)
@@ -454,9 +461,9 @@ fn glm_media_order_matches_template_on_generated_histories() {
             .collect();
         let all: Vec<String> = messages.iter().flat_map(image_labels).collect();
         reordered += usize::from(expected != all);
-        let prompt = family.formatter.render(&request).unwrap();
+        let prompt = family.formatter.render_prompt(&request).unwrap();
         assert_eq!(
-            rendered_labels(&prompt, family.placeholder, &all),
+            rendered_labels(prompt.as_str(), family.placeholder, &all),
             expected,
             "{}",
             serde_json::to_string(&messages).unwrap()
@@ -467,4 +474,930 @@ fn glm_media_order_matches_template_on_generated_histories() {
         reordered > 200,
         "only {reordered} histories reordered media"
     );
+}
+
+const GLM_TEMPLATE: &str = include_str!("fixtures/chat_templates/glm_5_3_flash.jinja");
+// Tokenizer configuration and the complete added-token list from the same
+// zai-org/GLM-5.3-Flash model as the checked-in published chat template:
+// eb9eb208eb0d988989d07a6a12d0fdeb5f52574a. The tokenizer vocabulary/model is
+// unnecessary here: only the declared spellings determine control shielding.
+const GLM_TOKENIZER_CONFIG: &str = include_str!("fixtures/tokenizers/glm_5_3_flash_config.json");
+const GLM_ADDED_TOKENS: &str = include_str!("fixtures/tokenizers/glm_5_3_flash_added_tokens.json");
+const PERMUTATIONS: [[usize; 3]; 6] = [
+    [0, 1, 2],
+    [0, 2, 1],
+    [1, 0, 2],
+    [1, 2, 0],
+    [2, 0, 1],
+    [2, 1, 0],
+];
+const LABELS: [&[&str]; 3] = [&["IMG_A1_", "IMG_A2_"], &["IMG_B1_"], &["IMG_C1_"]];
+
+fn glm_formatter(source: &str) -> Arc<dyn OAIPromptFormatter> {
+    glm_formatter_with_options(json!(source), true, true)
+}
+
+fn glm_formatter_with_options(
+    templates: serde_json::Value,
+    protect_control_literals: bool,
+    exclude_tools_when_none: bool,
+) -> Arc<dyn OAIPromptFormatter> {
+    let mut config: serde_json::Value = serde_json::from_str(GLM_TOKENIZER_CONFIG).unwrap();
+    config["chat_template"] = templates;
+    let config = serde_json::from_value::<ChatTemplate>(config)
+        .unwrap()
+        .with_tokenizer_json(GLM_ADDED_TOKENS)
+        .unwrap()
+        .with_request_control_tokens_as_text(protect_control_literals);
+    let PromptFormatter::OAI(formatter) =
+        PromptFormatter::from_parts(config, ContextMixins::new(&[]), exclude_tools_when_none)
+            .unwrap();
+    formatter
+}
+
+fn request(first_id: &str, arrival: [usize; 3]) -> serde_json::Value {
+    let ids = [first_id, "b", "c"];
+    let names = ["camera_a", "camera_b", "camera_c"];
+    let mut messages = vec![
+        json!({"role": "user", "content": "Compare the camera images."}),
+        json!({"role": "assistant", "content": "", "tool_calls": (0..3).map(|i| json!({
+            "id": ids[i], "type": "function", "function": {
+                "name": names[i], "arguments": "{}"
+            }
+        })).collect::<Vec<_>>()}),
+    ];
+    messages.extend(arrival.map(|i| {
+        let content: Vec<_> = LABELS[i]
+            .iter()
+            .flat_map(|label| {
+                [
+                    json!({"type": "text", "text": label}),
+                    json!({"type": "image_url", "image_url": {
+                        "url": format!("https://example.com/{label}.png")
+                    }}),
+                ]
+            })
+            .collect();
+        json!({"role": "tool", "tool_call_id": ids[i], "content": content})
+    }));
+    json!({"model": "test", "messages": messages, "tools": names.map(|name| json!({
+        "type": "function", "function": {"name": name, "parameters": {
+            "type": "object", "properties": {}
+        }}
+    }))})
+}
+
+/// The text label immediately before each actual template-generated image
+/// placeholder provides an oracle independent of the media-order hook.
+fn prompt_image_labels(prompt: &str, placeholder: &str) -> Vec<String> {
+    let labels: Vec<_> = LABELS
+        .iter()
+        .flat_map(|labels| labels.iter().copied())
+        .collect();
+    rendered_labels(prompt, placeholder, &labels)
+}
+
+fn assert_alignment(
+    formatter: &dyn OAIPromptFormatter,
+    placeholder: &str,
+    first_id: &str,
+    expected_arrival_order: bool,
+) {
+    let mut failures = Vec::new();
+    for arrival in PERMUTATIONS {
+        let body = request(first_id, arrival);
+        let typed: dynamo_protocols::types::CreateChatCompletionRequest =
+            serde_json::from_value(body.clone()).unwrap();
+        let raw = RawRequest(body.clone());
+        let messages = body["messages"].as_array().unwrap();
+        for (kind, request) in [
+            ("typed", &typed as &dyn OAIChatLikeRequest),
+            ("raw", &raw as &dyn OAIChatLikeRequest),
+        ] {
+            let prompt = formatter.render_prompt(request).unwrap();
+            let slots = prompt_image_labels(prompt.as_str(), placeholder);
+            // Ensure a drop/duplicate cannot make two empty lists pass.
+            let mut labels = slots.clone();
+            labels.sort();
+            assert_eq!(labels, vec!["IMG_A1_", "IMG_A2_", "IMG_B1_", "IMG_C1_"]);
+            let expected_order = if expected_arrival_order {
+                arrival
+            } else {
+                [0, 1, 2]
+            };
+            assert_eq!(
+                slots,
+                expected_order
+                    .into_iter()
+                    .flat_map(|i| LABELS[i].iter().copied())
+                    .collect::<Vec<_>>(),
+                "unexpected rendered message order"
+            );
+            let order = formatter
+                .media_message_order(request)
+                .unwrap_or_else(|| (0..messages.len()).collect());
+            let mut permutation = order.clone();
+            permutation.sort();
+            assert_eq!(permutation, (0..messages.len()).collect::<Vec<_>>());
+            // Match how Dynamo visits source messages and their image parts.
+            let images: Vec<_> = order
+                .iter()
+                .flat_map(|&i| messages[i]["content"].as_array().into_iter().flatten())
+                .filter(|part| part["type"] == "image_url")
+                .map(|part| {
+                    part["image_url"]["url"]
+                        .as_str()
+                        .unwrap()
+                        .strip_prefix("https://example.com/")
+                        .unwrap()
+                        .strip_suffix(".png")
+                        .unwrap()
+                })
+                .collect();
+            if slots != images {
+                failures.push(format!(
+                    "{kind}, id={first_id:?}, arrival={arrival:?}: prompt slots={slots:?}, supplied images={images:?}"
+                ));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn glm_published_template_images_match_render_prompt() {
+    assert_alignment(
+        glm_formatter(GLM_TEMPLATE).as_ref(),
+        "<|image|>",
+        "a",
+        false,
+    );
+}
+
+#[test]
+fn glm_control_token_call_id_images_match_render_prompt() {
+    assert_alignment(
+        glm_formatter(GLM_TEMPLATE).as_ref(),
+        "<|image|>",
+        "a<think>",
+        false,
+    );
+}
+
+#[test]
+fn glm_sorting_disabled_override_images_match_render_prompt() {
+    assert_eq!(GLM_TEMPLATE.matches("namespace(can_sort=true)").count(), 1);
+    let source = GLM_TEMPLATE.replace("namespace(can_sort=true)", "namespace(can_sort=false)");
+    assert_alignment(glm_formatter(&source).as_ref(), "<|image|>", "a", true);
+}
+
+#[test]
+fn kimi_k3_images_match_render_prompt() {
+    let formatter = KimiK3Formatter::new(true);
+    for first_id in ["a", "a<think>"] {
+        assert_alignment(&formatter, "<|media_pad|>", first_id, false);
+    }
+    assert_multi_round_alignment(&formatter, "<|media_pad|>", false);
+}
+
+fn assert_input_order_template(name: &str, source: &str, eos: &str, placeholder: &str) {
+    let config: ChatTemplate =
+        serde_json::from_value(json!({"chat_template": source, "eos_token": eos})).unwrap();
+    let PromptFormatter::OAI(formatter) =
+        PromptFormatter::from_parts(config, ContextMixins::new(&[]), true).unwrap();
+    for first_id in ["a", "a<think>"] {
+        assert_alignment(formatter.as_ref(), placeholder, first_id, true);
+    }
+    let body = multi_round_request();
+    let typed: dynamo_protocols::types::CreateChatCompletionRequest =
+        serde_json::from_value(body.clone()).unwrap();
+    let raw = RawRequest(body);
+    for request in [&typed as &dyn OAIChatLikeRequest, &raw] {
+        assert!(
+            formatter.media_message_order(request).is_none(),
+            "{name} must retain its own input-order behavior"
+        );
+    }
+    assert_multi_round_alignment(formatter.as_ref(), placeholder, true);
+}
+
+#[test]
+fn qwen3_6_images_match_render_prompt() {
+    assert_input_order_template(
+        "Qwen3.6",
+        include_str!("fixtures/chat_templates/qwen3_6.jinja"),
+        "<|im_end|>",
+        "<|image_pad|>",
+    );
+}
+
+#[test]
+fn minimax_m3_images_match_render_prompt() {
+    assert_input_order_template(
+        "MiniMax M3",
+        include_str!("fixtures/chat_templates/minimax_m3.jinja"),
+        "[e~[",
+        "<]image[>",
+    );
+}
+
+#[test]
+fn muse_spark_open_images_match_render_prompt() {
+    assert_input_order_template(
+        "Muse Spark Open",
+        include_str!("fixtures/muse_spark_open_deferred_tools.jinja"),
+        "<|eot|>",
+        "<|patch|>",
+    );
+}
+
+struct WithTemplateArgs<'a> {
+    inner: &'a dyn OAIChatLikeRequest,
+    args: &'a HashMap<String, serde_json::Value>,
+}
+
+impl OAIChatLikeRequest for WithTemplateArgs<'_> {
+    fn model(&self) -> String {
+        self.inner.model()
+    }
+
+    fn messages(&self) -> Value {
+        self.inner.messages()
+    }
+
+    fn typed_messages(&self) -> Option<&[dynamo_protocols::types::ChatCompletionRequestMessage]> {
+        self.inner.typed_messages()
+    }
+
+    fn tools(&self) -> Option<Value> {
+        self.inner.tools()
+    }
+
+    fn tool_choice(&self) -> Option<Value> {
+        self.inner.tool_choice()
+    }
+
+    fn should_add_generation_prompt(&self) -> bool {
+        self.inner.should_add_generation_prompt()
+    }
+
+    fn chat_template_args(&self) -> Option<&HashMap<String, serde_json::Value>> {
+        Some(self.args)
+    }
+}
+
+fn message_image_labels(message: &serde_json::Value) -> Vec<&str> {
+    message["content"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|part| part["type"] == "image_url")
+        .map(|part| {
+            part["image_url"]["url"]
+                .as_str()
+                .unwrap()
+                .strip_prefix("https://example.com/")
+                .unwrap()
+                .strip_suffix(".png")
+                .unwrap()
+        })
+        .collect()
+}
+
+/// Exercise each public request representation and ensure observation neither
+/// changes prompt bytes nor loses/repeats a source message or image.
+fn assert_body_alignment(
+    formatter: &dyn OAIPromptFormatter,
+    placeholder: &str,
+    body: &serde_json::Value,
+    expected: &[&str],
+    args: &HashMap<String, serde_json::Value>,
+) -> String {
+    let typed: dynamo_protocols::types::CreateChatCompletionRequest =
+        serde_json::from_value(body.clone()).unwrap();
+    let raw = RawRequest(body.clone());
+    let messages = body["messages"].as_array().unwrap();
+    let all: Vec<_> = messages.iter().flat_map(message_image_labels).collect();
+    let mut expected_inventory = expected.to_vec();
+    let mut inventory = all.clone();
+    expected_inventory.sort();
+    inventory.sort();
+    assert_eq!(expected_inventory, inventory);
+    let mut rendered = None;
+    for (kind, inner) in [
+        ("typed", &typed as &dyn OAIChatLikeRequest),
+        ("raw", &raw as &dyn OAIChatLikeRequest),
+    ] {
+        let request = WithTemplateArgs { inner, args };
+        let prompt = formatter.render_prompt(&request).unwrap();
+        let slots = rendered_labels(prompt.as_str(), placeholder, &all);
+        assert_eq!(slots, expected, "unexpected prompt image slots for {kind}");
+        let order = formatter
+            .media_message_order(&request)
+            .unwrap_or_else(|| (0..messages.len()).collect());
+        let mut permutation = order.clone();
+        permutation.sort();
+        assert_eq!(permutation, (0..messages.len()).collect::<Vec<_>>());
+        let images: Vec<_> = order
+            .iter()
+            .flat_map(|&i| message_image_labels(&messages[i]))
+            .collect();
+        assert_eq!(slots, images, "wrong image collection order for {kind}");
+        let after = formatter.render_prompt(&request).unwrap();
+        assert_eq!(
+            prompt.as_str(),
+            after.as_str(),
+            "observation changed prompt bytes"
+        );
+        rendered = Some(prompt.as_str().to_owned());
+    }
+    rendered.unwrap()
+}
+
+fn assert_glm_body_alignment(
+    formatter: &dyn OAIPromptFormatter,
+    body: &serde_json::Value,
+    expected: &[&str],
+    args: &HashMap<String, serde_json::Value>,
+) -> String {
+    assert_body_alignment(formatter, "<|image|>", body, expected, args)
+}
+
+#[test]
+fn glm_selected_template_variant_controls_image_order() {
+    let disabled = GLM_TEMPLATE.replace("namespace(can_sort=true)", "namespace(can_sort=false)");
+    for default_sorts in [false, true] {
+        for exclude_tools_when_none in [false, true] {
+            let templates = json!([
+                {"name": "default", "template": if default_sorts { GLM_TEMPLATE } else { &disabled }},
+                {"name": "tool_use", "template": if default_sorts { &disabled } else { GLM_TEMPLATE }}
+            ]);
+            let formatter = glm_formatter_with_options(templates, true, exclude_tools_when_none);
+            for has_tools in [false, true] {
+                for none in [false, true] {
+                    let mut body = request("a", [2, 1, 0]);
+                    if !has_tools {
+                        body.as_object_mut().unwrap().remove("tools");
+                    }
+                    if none {
+                        body["tool_choice"] = json!("none");
+                    }
+                    let uses_tool_variant = has_tools && !(none && exclude_tools_when_none);
+                    let sorts = default_sorts != uses_tool_variant;
+                    let expected = if sorts {
+                        ["IMG_A1_", "IMG_A2_", "IMG_B1_", "IMG_C1_"]
+                    } else {
+                        ["IMG_C1_", "IMG_B1_", "IMG_A1_", "IMG_A2_"]
+                    };
+                    assert_glm_body_alignment(
+                        formatter.as_ref(),
+                        &body,
+                        &expected,
+                        &HashMap::new(),
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn glm_control_literal_policy_controls_image_order() {
+    for protect in [false, true] {
+        let formatter = glm_formatter_with_options(json!(GLM_TEMPLATE), protect, true);
+        assert_alignment(formatter.as_ref(), "<|image|>", "a<think>", false);
+    }
+}
+
+#[test]
+fn glm_renamed_template_helper_keeps_image_order_and_prompt_bytes() {
+    // A private helper's name is not a contract for whether the template sorts.
+    let source = GLM_TEMPLATE.replace("tc_id_exists", "contains_call_id");
+    assert!(!source.contains("tc_id_exists"));
+    let original = glm_formatter(GLM_TEMPLATE);
+    let renamed = glm_formatter(&source);
+    for first_id in ["a", "a<think>"] {
+        for arrival in PERMUTATIONS {
+            let body = request(first_id, arrival);
+            let order = [0, 1, 2];
+            let expected: Vec<_> = order
+                .into_iter()
+                .flat_map(|i| LABELS[i].iter().copied())
+                .collect();
+            let before =
+                assert_glm_body_alignment(original.as_ref(), &body, &expected, &HashMap::new());
+            let after =
+                assert_glm_body_alignment(renamed.as_ref(), &body, &expected, &HashMap::new());
+            assert_eq!(before, after);
+        }
+    }
+}
+
+fn multi_round_request() -> serde_json::Value {
+    let mut first = request("a", [2, 1, 0]);
+    let mut second = request("a<think>", [2, 1, 0]);
+    // Distinct source identities and labels make cross-round swaps observable.
+    for message in second["messages"].as_array_mut().unwrap() {
+        if let Some(calls) = message["tool_calls"].as_array_mut() {
+            for call in calls {
+                call["id"] = json!(format!("round2_{}", call["id"].as_str().unwrap()));
+            }
+        }
+        if let Some(id) = message["tool_call_id"].as_str() {
+            message["tool_call_id"] = json!(format!("round2_{id}"));
+        }
+        if let Some(parts) = message["content"].as_array_mut() {
+            for part in parts {
+                if let Some(text) = part["text"].as_str() {
+                    part["text"] = json!(text.replace("IMG_", "ROUND2_"));
+                }
+                if let Some(url) = part["image_url"]["url"].as_str() {
+                    part["image_url"]["url"] = json!(url.replace("IMG_", "ROUND2_"));
+                }
+            }
+        }
+    }
+    let messages = first["messages"].as_array_mut().unwrap();
+    messages.push(json!({"role": "assistant", "content": "I inspected the first cameras."}));
+    messages.push(json!({"role": "user", "content": [
+        {"type": "text", "text": "USER_IMAGE_"},
+        {"type": "image_url", "image_url": {"url": "https://example.com/USER_IMAGE_.png"}}
+    ]}));
+    messages.extend(second["messages"].as_array().unwrap()[1..].iter().cloned());
+    first
+}
+
+fn assert_multi_round_alignment(
+    formatter: &dyn OAIPromptFormatter,
+    placeholder: &str,
+    expected_arrival_order: bool,
+) {
+    let expected = if expected_arrival_order {
+        [
+            "IMG_C1_",
+            "IMG_B1_",
+            "IMG_A1_",
+            "IMG_A2_",
+            "USER_IMAGE_",
+            "ROUND2_C1_",
+            "ROUND2_B1_",
+            "ROUND2_A1_",
+            "ROUND2_A2_",
+        ]
+    } else {
+        [
+            "IMG_A1_",
+            "IMG_A2_",
+            "IMG_B1_",
+            "IMG_C1_",
+            "USER_IMAGE_",
+            "ROUND2_A1_",
+            "ROUND2_A2_",
+            "ROUND2_B1_",
+            "ROUND2_C1_",
+        ]
+    };
+    assert_body_alignment(
+        formatter,
+        placeholder,
+        &multi_round_request(),
+        &expected,
+        &HashMap::from([("current_date".into(), json!("2026-12-04"))]),
+    );
+}
+
+#[test]
+fn glm_multiple_rounds_preserve_user_images_between_tool_runs() {
+    assert_glm_body_alignment(
+        glm_formatter(GLM_TEMPLATE).as_ref(),
+        &multi_round_request(),
+        &[
+            "IMG_A1_",
+            "IMG_A2_",
+            "IMG_B1_",
+            "IMG_C1_",
+            "USER_IMAGE_",
+            "ROUND2_A1_",
+            "ROUND2_A2_",
+            "ROUND2_B1_",
+            "ROUND2_C1_",
+        ],
+        &HashMap::new(),
+    );
+}
+
+#[test]
+fn glm_shared_formatter_has_no_cross_request_order_state() {
+    let formatter = glm_formatter(GLM_TEMPLATE);
+    let mut workers = Vec::new();
+    for i in 0..12 {
+        let formatter = formatter.clone();
+        workers.push(std::thread::spawn(move || {
+            for iteration in 0..8 {
+                let arrival = PERMUTATIONS[(i + iteration) % PERMUTATIONS.len()];
+                let first_id = if i % 2 == 0 { "a" } else { "a<think>" };
+                let body = request(first_id, arrival);
+                let order = [0, 1, 2];
+                let expected: Vec<_> = order
+                    .into_iter()
+                    .flat_map(|i| LABELS[i].iter().copied())
+                    .collect();
+                assert_glm_body_alignment(formatter.as_ref(), &body, &expected, &HashMap::new());
+            }
+        }));
+    }
+    for worker in workers {
+        worker.join().unwrap();
+    }
+}
+
+/// Count the entry points reached by `messages_to_json` and by a template
+/// render. This detects expensive work directly, without timing assertions.
+struct ObservedTypedRequest {
+    inner: dynamo_protocols::types::CreateChatCompletionRequest,
+    add_generation_prompt: bool,
+    json_override_reads: Cell<usize>,
+    messages_reads: Cell<usize>,
+    template_args_reads: Cell<usize>,
+}
+
+impl ObservedTypedRequest {
+    fn new(body: serde_json::Value, add_generation_prompt: bool) -> Self {
+        Self {
+            inner: serde_json::from_value(body).unwrap(),
+            add_generation_prompt,
+            json_override_reads: Cell::new(0),
+            messages_reads: Cell::new(0),
+            template_args_reads: Cell::new(0),
+        }
+    }
+
+    fn assert_no_observation(&self) {
+        assert_eq!(
+            self.json_override_reads.get(),
+            0,
+            "entered messages_to_json"
+        );
+        assert_eq!(self.messages_reads.get(), 0, "converted messages");
+        assert_eq!(self.template_args_reads.get(), 0, "rendered a template");
+    }
+}
+
+impl OAIChatLikeRequest for ObservedTypedRequest {
+    fn model(&self) -> String {
+        self.inner.model()
+    }
+
+    fn messages(&self) -> Value {
+        self.messages_reads.set(self.messages_reads.get() + 1);
+        self.inner.messages()
+    }
+
+    fn template_messages_json_override(&self) -> Option<serde_json::Value> {
+        self.json_override_reads
+            .set(self.json_override_reads.get() + 1);
+        None
+    }
+
+    fn typed_messages(&self) -> Option<&[dynamo_protocols::types::ChatCompletionRequestMessage]> {
+        self.inner.typed_messages()
+    }
+
+    fn tools(&self) -> Option<Value> {
+        self.inner.tools()
+    }
+
+    fn should_add_generation_prompt(&self) -> bool {
+        self.add_generation_prompt
+    }
+
+    fn chat_template_args(&self) -> Option<&HashMap<String, serde_json::Value>> {
+        self.template_args_reads
+            .set(self.template_args_reads.get() + 1);
+        None
+    }
+}
+
+fn text_only_tool_history(content: serde_json::Value) -> serde_json::Value {
+    let mut body = request("a", [2, 1, 0]);
+    for message in body["messages"].as_array_mut().unwrap() {
+        if message["role"] == "tool" {
+            message["content"] = content.clone();
+        }
+    }
+    body
+}
+
+#[test]
+fn glm_guard_no_tools_skips_conversion_of_large_user_image() {
+    let formatter = glm_formatter(GLM_TEMPLATE);
+    let body = json!({"model": "test", "messages": [{"role": "user", "content": [
+        {"type": "text", "text": "Describe the image."},
+        {"type": "image_url", "image_url": {
+            "url": format!("data:image/png;base64,{}", "A".repeat(8 << 20))
+        }}
+    ]}]});
+    for generation in [false, true] {
+        let request = ObservedTypedRequest::new(body.clone(), generation);
+        assert!(formatter.media_message_order(&request).is_none());
+        request.assert_no_observation();
+    }
+}
+
+#[test]
+fn glm_guard_text_only_generation_skips_conversion_and_rendering() {
+    let formatter = glm_formatter(GLM_TEMPLATE);
+    for content in [
+        json!("text result"),
+        json!([{"type": "text", "text": "text result"}]),
+        json!([]),
+    ] {
+        let request = ObservedTypedRequest::new(text_only_tool_history(content), true);
+        assert_eq!(
+            formatter.media_message_order(&request),
+            Some(vec![0, 1, 4, 3, 2])
+        );
+        request.assert_no_observation();
+    }
+}
+
+#[test]
+fn glm_guard_user_image_with_text_only_tool_results_needs_no_observation() {
+    let formatter = glm_formatter(GLM_TEMPLATE);
+    let mut body = text_only_tool_history(json!("text result"));
+    body["messages"][0]["content"] = json!([
+        {"type": "text", "text": "USER_IMAGE_"},
+        {"type": "image_url", "image_url": {"url": "https://example.com/USER_IMAGE_.png"}}
+    ]);
+    let request = ObservedTypedRequest::new(body, true);
+    assert_eq!(
+        formatter.media_message_order(&request),
+        Some(vec![0, 1, 4, 3, 2])
+    );
+    request.assert_no_observation();
+    // The image in a non-tool turn remains in the same position when only
+    // image-free tool turns move around it.
+    let prompt = formatter.render_prompt(&request).unwrap();
+    assert_eq!(prompt.as_str().matches("<|image|>").count(), 1);
+    assert!(
+        prompt
+            .as_str()
+            .contains("USER_IMAGE_<|begin_of_image|><|image|>")
+    );
+}
+
+#[test]
+fn glm_guard_text_only_continuation_preserves_final_message_order_check() {
+    let formatter = glm_formatter(GLM_TEMPLATE);
+    for content in [
+        json!("text result"),
+        json!([{"type": "text", "text": "text result"}]),
+        json!([]),
+    ] {
+        let request = ObservedTypedRequest::new(text_only_tool_history(content), false);
+        let order = formatter.media_message_order(&request).unwrap();
+        assert_eq!(order, vec![0, 1, 4, 3, 2]);
+        // Dynamo's continue_final_message guard must still be able to reject
+        // a request whose final source turn renders before another turn.
+        assert_ne!(order.last(), Some(&(order.len() - 1)));
+        request.assert_no_observation();
+    }
+}
+
+#[test]
+fn glm_guard_tool_media_modalities_still_observe_rendered_order() {
+    let formatter = glm_formatter(GLM_TEMPLATE);
+    for part in [
+        json!({"type": "image_url", "image_url": {"url": "https://example.com/image.png"}}),
+        json!({"type": "video_url", "video_url": {"url": "https://example.com/video.mp4"}}),
+        json!({"type": "audio_url", "audio_url": {"url": "https://example.com/audio.wav"}}),
+        json!({"type": "custom", "kind": "sensor", "fields": {"payload": "value"}}),
+    ] {
+        let mut body = text_only_tool_history(json!("text result"));
+        body["messages"][2]["content"] = json!([part]);
+        let request = ObservedTypedRequest::new(body, true);
+        let order = formatter.media_message_order(&request).unwrap();
+        assert_eq!(order, vec![0, 1, 4, 3, 2]);
+        request.assert_no_observation();
+    }
+}
+
+#[test]
+fn glm_ordinary_prompt_bytes_do_not_depend_on_result_arrival_order() {
+    let formatter = glm_formatter(GLM_TEMPLATE);
+    let sorted = request("a", [0, 1, 2]);
+    let sorted_typed: dynamo_protocols::types::CreateChatCompletionRequest =
+        serde_json::from_value(sorted.clone()).unwrap();
+    let sorted_raw = RawRequest(sorted);
+    for arrival in PERMUTATIONS {
+        let body = request("a", arrival);
+        let typed: dynamo_protocols::types::CreateChatCompletionRequest =
+            serde_json::from_value(body.clone()).unwrap();
+        let raw = RawRequest(body);
+        for (actual, already_sorted) in [
+            (
+                &typed as &dyn OAIChatLikeRequest,
+                &sorted_typed as &dyn OAIChatLikeRequest,
+            ),
+            (
+                &raw as &dyn OAIChatLikeRequest,
+                &sorted_raw as &dyn OAIChatLikeRequest,
+            ),
+        ] {
+            assert_eq!(
+                formatter.render_prompt(actual).unwrap().as_str(),
+                formatter.render_prompt(already_sorted).unwrap().as_str(),
+                "ordinary prompt changed for arrival={arrival:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn glm_typed_and_raw_hooks_match_both_rendering_paths() {
+    let formatter = glm_formatter(GLM_TEMPLATE);
+    for first_id in ["a", "a<think>"] {
+        for arrival in PERMUTATIONS {
+            let body = request(first_id, arrival);
+            let typed: dynamo_protocols::types::CreateChatCompletionRequest =
+                serde_json::from_value(body.clone()).unwrap();
+            let raw = RawRequest(body.clone());
+            let typed_order = formatter.media_message_order(&typed).unwrap();
+            assert_eq!(typed_order, formatter.media_message_order(&raw).unwrap());
+            let expected: Vec<_> = typed_order
+                .iter()
+                .flat_map(|&i| message_image_labels(&body["messages"][i]))
+                .collect();
+            for input in [
+                &typed as &dyn OAIChatLikeRequest,
+                &raw as &dyn OAIChatLikeRequest,
+            ] {
+                let bare = formatter.render(input).unwrap();
+                let protected = formatter.render_prompt(input).unwrap();
+                assert_eq!(prompt_image_labels(&bare, "<|image|>"), expected);
+                assert_eq!(
+                    prompt_image_labels(protected.as_str(), "<|image|>"),
+                    expected
+                );
+                // The template doesn't print the IDs, so their control-literal
+                // protection changes neither path's output once pre-sorted.
+                assert_eq!(bare, protected.as_str());
+            }
+        }
+    }
+}
+
+#[test]
+fn non_glm_template_preserves_result_arrival_order() {
+    let config: ChatTemplate = serde_json::from_value(json!({
+        "chat_template": include_str!("fixtures/chat_templates/qwen3_vl.jinja"),
+        "eos_token": "<|im_end|>"
+    }))
+    .unwrap();
+    let PromptFormatter::OAI(formatter) =
+        PromptFormatter::from_parts(config, ContextMixins::new(&[]), true).unwrap();
+    for arrival in PERMUTATIONS {
+        let body = request("a", arrival);
+        let typed: dynamo_protocols::types::CreateChatCompletionRequest =
+            serde_json::from_value(body.clone()).unwrap();
+        let raw = RawRequest(body);
+        let expected: Vec<_> = arrival
+            .into_iter()
+            .flat_map(|i| LABELS[i].iter().copied())
+            .collect();
+        for input in [
+            &typed as &dyn OAIChatLikeRequest,
+            &raw as &dyn OAIChatLikeRequest,
+        ] {
+            assert!(formatter.media_message_order(input).is_none());
+            let prompt = formatter.render_prompt(input).unwrap();
+            assert_eq!(
+                prompt_image_labels(prompt.as_str(), "<|image_pad|>"),
+                expected
+            );
+        }
+    }
+}
+
+#[test]
+fn glm_raw_packed_results_retain_main_limitations() {
+    // Packed tool outputs cannot be represented by typed Chat messages. They
+    // may be reordered *within* a message by Jinja, which a source-message
+    // permutation cannot express. This deliberately records main's limitation;
+    // the pre-sort fix must not pretend to solve it or introduce a new order.
+    let mut body = request("a", [2, 1, 0]);
+    body["messages"][3]["content"] = json!([{"id": "b", "output": "packed text result"}]);
+    assert!(
+        serde_json::from_value::<dynamo_protocols::types::CreateChatCompletionRequest>(
+            body.clone()
+        )
+        .is_err()
+    );
+    let formatter = glm_formatter(GLM_TEMPLATE);
+    let raw = RawRequest(body.clone());
+    let order = formatter.media_message_order(&raw).unwrap();
+    assert_eq!(order, vec![0, 1, 2, 3, 4]);
+    let expected_prompt = ["IMG_A1_", "IMG_A2_", "IMG_C1_"];
+    for prompt in [
+        formatter.render(&raw).unwrap(),
+        formatter.render_prompt(&raw).unwrap().as_str().to_owned(),
+    ] {
+        assert_eq!(prompt_image_labels(&prompt, "<|image|>"), expected_prompt);
+    }
+    let supplied: Vec<_> = order
+        .iter()
+        .flat_map(|&i| message_image_labels(&body["messages"][i]))
+        .collect();
+    assert_eq!(supplied, ["IMG_C1_", "IMG_A1_", "IMG_A2_"]);
+    assert_ne!(expected_prompt.as_slice(), supplied);
+}
+
+#[test]
+fn glm_whitespace_equivalent_sort_settings_preserve_their_behavior() {
+    for enabled in [false, true] {
+        let initializer = if enabled { "true" } else { "false" };
+        let source = GLM_TEMPLATE.replace(
+            "namespace(can_sort=true)",
+            &format!("namespace(\n    can_sort = {initializer}\n)"),
+        );
+        let formatter = glm_formatter(&source);
+        assert_alignment(formatter.as_ref(), "<|image|>", "a", !enabled);
+        // Whitespace inside the assignment is template syntax, not output.
+        let compact = GLM_TEMPLATE.replace(
+            "namespace(can_sort=true)",
+            &format!("namespace(can_sort={initializer})"),
+        );
+        let reference = glm_formatter(&compact);
+        let body = RawRequest(request("a", [2, 1, 0]));
+        assert_eq!(
+            formatter.render_prompt(&body).unwrap().as_str(),
+            reference.render_prompt(&body).unwrap().as_str()
+        );
+    }
+}
+
+#[test]
+fn glm_control_literal_shielding_preserves_string_id_match_decisions() {
+    // These are schema-valid string fields, including malformed histories.
+    // A marker/placeholder-looking *different* ID must never become a matching
+    // one as a side effect of shielding; missing/duplicate matches keep arrival
+    // order. Matching unique IDs, including marker prefixes, use call order.
+    let cases = [
+        (
+            ["a<think>", "b</think>", "c<|observation|>"],
+            ["a<think>", "b</think>", "c<|observation|>"],
+            true,
+        ),
+        (
+            ["<thi", "<tool_cal", "<|observatio"],
+            ["<thi", "<tool_cal", "<|observatio"],
+            true,
+        ),
+        (
+            ["a<|user|>", "a__DYNAMO_CONTROL_LITERAL_0_", "c"],
+            ["a<|user|>", "a__DYNAMO_CONTROL_LITERAL_0_", "c"],
+            true,
+        ),
+        (
+            ["<|assistant|>", "__DYNAMO_CONTROL_LITERALABCDEFGH_0_", "c"],
+            ["<|assistant|>", "__DYNAMO_CONTROL_LITERALABCDEFGH_0_", "c"],
+            true,
+        ),
+        (
+            ["a<|user|>", "b", "c"],
+            ["a__DYNAMO_CONTROL_LITERAL_0_", "b", "c"],
+            false,
+        ),
+        (
+            ["a<think>", "b", "c"],
+            ["a<think>", "b", "unknown<|observation|>"],
+            false,
+        ),
+        (["a<think>", "b", "c"], ["", "b", "c"], false),
+        (
+            ["duplicate<think>", "duplicate<think>", "c"],
+            ["duplicate<think>", "duplicate<think>", "c"],
+            false,
+        ),
+        (["a<think>", "b", "c"], ["b", "b", "c"], false),
+        (["", "b", "c"], ["", "b", "c"], false),
+    ];
+    let formatter = glm_formatter(GLM_TEMPLATE);
+    for (call_ids, result_ids, should_sort) in cases {
+        for arrival in [[2, 1, 0], [1, 2, 0]] {
+            let mut body = request("a", arrival);
+            for (i, id) in call_ids.into_iter().enumerate() {
+                body["messages"][1]["tool_calls"][i]["id"] = json!(id);
+            }
+            for (offset, i) in arrival.into_iter().enumerate() {
+                body["messages"][offset + 2]["tool_call_id"] = json!(result_ids[i]);
+            }
+            let expected_order = if should_sort { [0, 1, 2] } else { arrival };
+            let expected: Vec<_> = expected_order
+                .into_iter()
+                .flat_map(|i| LABELS[i].iter().copied())
+                .collect();
+            assert_glm_body_alignment(formatter.as_ref(), &body, &expected, &HashMap::new());
+        }
+    }
 }
