@@ -321,12 +321,12 @@ impl QwenVlProcessor {
     }
 
     /// Patch grid of the resized image, `[t, h, w]` with `t = 1` for a still.
-    fn grid(&self, resized_h: usize, resized_w: usize) -> [u32; 3] {
-        let (gh, gw) = (
-            resized_h / self.spec.patch_size,
-            resized_w / self.spec.patch_size,
-        );
-        [1, gh as u32, gw as u32]
+    fn grid(&self, resized_h: usize, resized_w: usize) -> Result<[u32; 3]> {
+        let side = |pixels: usize| {
+            u32::try_from(pixels / self.spec.patch_size)
+                .map_err(|_| MmError::invalid_input("qwen_vl: image patch grid exceeds u32"))
+        };
+        Ok([1, side(resized_h)?, side(resized_w)?])
     }
 
     /// The ViT merges `merge_size²` patches per token.
@@ -360,7 +360,7 @@ impl QwenVlProcessor {
         } else {
             rgb
         };
-        let grid = self.grid(th, tw);
+        let grid = self.grid(th, tw)?;
         let num_patches = grid[1] as usize * grid[2] as usize;
         let (ps, m, tps) = (
             self.spec.patch_size,
@@ -480,7 +480,7 @@ impl MmFamilyProcessor for QwenVlProcessor {
                     self.spec.min_pixels,
                     self.spec.max_pixels,
                 )?;
-                Ok(self.tokens_per_image(&self.grid(th, tw)))
+                Ok(self.tokens_per_image(&self.grid(th, tw)?))
             }
             _ => Err(MmError::unsupported(
                 "qwen_vl: only image token accounting is supported",
@@ -499,14 +499,17 @@ impl MmFamilyProcessor for QwenVlProcessor {
         input_ids: &[i32],
         media: &[MediaMetadata],
     ) -> Result<TokenLayout> {
-        let media = media
+        if media
             .iter()
-            .map(|item| match *item {
-                MediaMetadata::Image { width, height } => Ok(QwenVlMedia::Image { width, height }),
-                _ => Err(MmError::unsupported("qwen_vl: metadata covers images only")),
-            })
-            .collect::<Result<Vec<_>>>()?;
-        self.video_layout(input_ids, &media, &NoTextEncoder)
+            .any(|item| !matches!(item, MediaMetadata::Image { .. }))
+        {
+            return Err(MmError::unsupported("qwen_vl: metadata covers images only"));
+        }
+        let items = media.iter().map(|item| {
+            let expansion = move || Ok(ItemExpansion::Count(self.num_media_tokens(item)?));
+            (Modality::Image, expansion)
+        });
+        self.layout_items(input_ids, items, &NoTextEncoder)
     }
 
     fn process_item(&self, media: &DecodedMedia) -> Result<ProcessedItem> {
@@ -878,6 +881,30 @@ mod tests {
     fn smart_resize_thin_images_match_hf() {
         assert_eq!(smart_resize(10, 2000, 28, 3136, 3136).unwrap(), (28, 812));
         assert_eq!(smart_resize(28, 5600, 28, 3136, 3136).unwrap(), (28, 784));
+    }
+
+    /// Patch 1 and merge 2^24 resize a 1x200 image to a 5_368_709_120 x
+    /// 33_554_432 grid, whose height does not fit in u32.
+    #[test]
+    fn num_media_tokens_refuses_a_grid_over_u32() {
+        let proc = QwenVlProcessor::new(QwenVlSpec {
+            patch_size: 1,
+            merge_size: 1 << 24,
+            min_pixels: 1 << 57,
+            max_pixels: 1 << 57,
+            ..valid_spec()
+        })
+        .unwrap();
+        let image = MediaMetadata::Image {
+            width: 1,
+            height: 200,
+        };
+        let is_overflow = |error: Option<MmError>| {
+            matches!(error, Some(MmError::InvalidInput { message, .. })
+                if message == "qwen_vl: image patch grid exceeds u32")
+        };
+        assert!(is_overflow(proc.num_media_tokens(&image).err()));
+        assert!(is_overflow(proc.layout_from_metadata(&[0], &[image]).err()));
     }
 
     #[test]
