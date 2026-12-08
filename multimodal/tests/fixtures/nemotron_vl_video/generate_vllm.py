@@ -9,8 +9,9 @@ size. vLLM first looks for the ids of `<video>`. When a video has no match, it
 replaces the text and encodes the prompt again.
 
 `vllm_nano_omni_prompts.json` holds the sha256 of the config and tokenizer it
-read, the video settings of `config.json` and, for each case, the prompt ids and their text, each video, the tokenizer's ids for
-each text that the crate encodes, and vLLM's ids as `[id, count]` runs or its error.
+read, the video settings of `config.json` and, for each case, the prompt ids and their text, each video, the ids of each
+video's replacement and their text, the tokenizer's ids for each text that the crate encodes, and vLLM's ids as
+`[id, count]` runs or its error.
 
     <vLLM 0.34.0 python> generate_vllm.py <Nemotron-3-Nano-Omni-30B-A3B-Reasoning-BF16 dir, non-weight files>
 """
@@ -27,7 +28,7 @@ import numpy as np
 ROOT = os.path.dirname(os.path.abspath(__file__))
 BEFORE = "<|im_start|>system\n<|im_end|>\n<|im_start|>user\n"
 AFTER = "<|im_end|>\n<|im_start|>assistant\n<think>\n"
-# name: (user text, videos as (width, height, frames, fps), pruning rate[, tokens to add to the tokenizer])
+# name: (user text, videos as (width, height, frames, fps), pruning rate[, tokens to add, each a string or (string, options)])
 CASES = {
     "text_after_newline": ("<video>\nDescribe it.", [(512, 512, 8, 30.0)], 0.75),
     "video_only": ("<video>", [(512, 512, 8, 30.0)], 0.75),
@@ -60,6 +61,16 @@ CASES = {
     "image_start_token": ("<video>\nDescribe it.", [(512, 512, 4, 30.0)], 0.0, ["seconds: <img>"]),
     # vLLM fails: with EVS, a frame group with no tokens writes `<img></img>`, which the token joins.
     "empty_group_token": ("<video>\nDescribe it.", [(512, 512, 4, 30.0)], 0.75, ["<img></img>"]),
+    # vLLM writes the decoded replacement into the prompt, and decoding drops the space before a token
+    # added with `lstrip`: "Frame 1sampled". The label still encodes to its ids, so vLLM serves it.
+    "lstrip_token": ("<video>\nDescribe it.", [(512, 512, 2, 30.0)], 0.0, [("sampled", {"lstrip": True})]),
+    # vLLM fails: with `single_word`, "1sampled" does not take the token, so the label encodes to other ids.
+    "lstrip_word_token": (
+        "<video>\nDescribe it.",
+        [(512, 512, 2, 30.0)],
+        0.0,
+        [("sampled", {"lstrip": True, "single_word": True})],
+    ),
 }
 
 
@@ -120,12 +131,14 @@ def record(model_dir, names):
         processor = processors[rate]
         tokenizer = processor.info.get_tokenizer()
         if added:
-            tokenizer.add_tokens([AddedToken(token, normalized=False) for token in added[0]])
+            tokens = [(token, {}) if isinstance(token, str) else token for token in added[0]]
+            tokenizer.add_tokens([AddedToken(token, normalized=False, **options) for token, options in tokens])
         encode = lambda s: tokenizer.encode(s, add_special_tokens=False)
         prompt_ids = encode(BEFORE + text + AFTER)
         prompt_text = tokenizer.decode(prompt_ids)
         spans = prompt_text.split("<video>", len(videos))
-        items, records, replacements, heads = [], [], [], []
+        markers = [tokenizer.convert_tokens_to_ids(token) for token in ("<img>", "<image>", "</img>")]
+        items, records, replacements, decoded = [], [], [], []
         texts = ["<video>"]
         for width, height, frames, fps in videos:
             indices = list(range(frames))
@@ -136,12 +149,15 @@ def record(model_dir, names):
             texts += labels
             # One `<image>` for each group that keeps tokens: with EVS, vLLM keeps them all in the first.
             kept = [group == 0 or rate == 0.0 for group in range(len(labels))]
-            replacements.append("".join(f"{label}<img>{'<image>' * keep}</img>" for label, keep in zip(labels, kept)))
-            heads.append(labels[0] + "<img>")
-        # Each span with the replacement before it and the head of the one after it.
+            ids = []
+            for label, keep in zip(labels, kept):
+                ids += encode(label) + [markers[0]] + [markers[1]] * keep + [markers[2]]
+            replacements.append(tokenizer.decode(ids))
+            decoded.append([ids, replacements[-1]])
+        # Each span with the replacements on either side of it.
         for index, span in enumerate(spans):
             before = replacements[index - 1] if index else ""
-            texts.append(before + span + (heads[index] if index + 1 < len(spans) else ""))
+            texts.append(before + span + (replacements[index] if index + 1 < len(spans) else ""))
         inputs = ProcessorInputs(prompt_ids, processor.info.parse_mm_data({"video": items}), hf_processor_mm_kwargs={})
         case = {
             "name": name,
@@ -149,6 +165,7 @@ def record(model_dir, names):
             "videos": records,
             "prompt_ids": prompt_ids,
             "prompt_text": prompt_text,
+            "decoded": decoded,
             "texts": {s: encode(s) for s in texts},
         }
         if added:

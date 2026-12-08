@@ -67,9 +67,10 @@ impl TextEncoder for Bytes {
 }
 
 /// The tokenizer's ids for each text the crate encodes, and the text of the
-/// prompt, as `generate_vllm.py` recorded them.
+/// prompt and of each replacement, as `generate_vllm.py` recorded them.
 struct Recorded<'a> {
     prompt: (&'a [i32], &'a str),
+    decoded: &'a [(Vec<i32>, String)],
     texts: &'a HashMap<String, Vec<i32>>,
 }
 
@@ -82,8 +83,13 @@ impl TextEncoder for Recorded<'_> {
     }
 
     fn decode(&self, ids: &[i32]) -> Result<String> {
-        assert_eq!(ids, self.prompt.0);
-        Ok(self.prompt.1.to_owned())
+        if ids == self.prompt.0 {
+            return Ok(self.prompt.1.to_owned());
+        }
+        let (_, text) = (self.decoded.iter())
+            .find(|(recorded, _)| recorded == ids)
+            .unwrap_or_else(|| panic!("no recorded text for {ids:?}"));
+        Ok(text.clone())
     }
 }
 
@@ -231,6 +237,7 @@ struct PromptCase {
     videos: Vec<RecordedVideo>,
     prompt_ids: Vec<i32>,
     prompt_text: String,
+    decoded: Vec<(Vec<i32>, String)>,
     texts: HashMap<String, Vec<i32>>,
     vllm_ids: Option<Vec<(i32, usize)>>,
 }
@@ -253,7 +260,10 @@ struct RecordedVideo {
 /// builds the replacement from each label encoded alone, so it also fails when a
 /// token joins the text after a video with its `</img>` (`closing_token`) or
 /// crosses `</img>` or `<img>` in the replacement (`inner_token`,
-/// `image_start_token`, `empty_group_token`).
+/// `image_start_token`, `empty_group_token`). It writes the decoded replacement
+/// into the prompt: decoding drops the space before a token added with `lstrip`
+/// (`lstrip_token`), and vLLM fails when the decoded label then encodes to other
+/// ids (`lstrip_word_token`).
 #[test]
 fn chat_prompts_match_vllm() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -269,7 +279,7 @@ fn chat_prompts_match_vllm() {
         )
     };
     let cases: Vec<PromptCase> = serde_json::from_value(fixture["cases"].clone()).unwrap();
-    assert_eq!(cases.len(), 16);
+    assert_eq!(cases.len(), 18);
     for case in &cases {
         let processor = vllm(NemotronVlVideoSpec {
             pruning_rate: case.pruning_rate,
@@ -277,6 +287,7 @@ fn chat_prompts_match_vllm() {
         });
         let text = Recorded {
             prompt: (&case.prompt_ids, &case.prompt_text),
+            decoded: &case.decoded,
             texts: &case.texts,
         };
         let videos: Vec<_> = (case.videos.iter())
@@ -290,8 +301,9 @@ fn chat_prompts_match_vllm() {
         let expanded = expand(&processor, &case.prompt_ids, &videos, &text);
         let Some(runs) = &case.vllm_ids else {
             assert!(
-                matches!(expanded, Err(MmError::InvalidInput { .. })),
-                "{}",
+                matches!(&expanded, Err(MmError::InvalidInput { message, .. })
+                    if message.contains("does not hold a video's replacement")),
+                "{}: {expanded:?}",
                 case.name
             );
             continue;

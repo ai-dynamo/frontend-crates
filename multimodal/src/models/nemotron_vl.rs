@@ -718,35 +718,29 @@ impl NemotronVlProcessor {
         Ok(parts)
     }
 
-    /// vLLM's replacement of `video`, with one `<image>` for each frame group that
-    /// keeps tokens.
+    /// vLLM's replacement of a video with these `<image>` counts and frame
+    /// timestamps, with one `<image>` for each frame group that keeps tokens.
     fn vllm_replacement(
         &self,
-        video: &NemotronVlVideo<'_>,
+        group_tokens: &[u32],
+        timestamps: &[Option<f64>],
         text: &dyn TextEncoder,
     ) -> Result<VllmReplacement> {
         let spec = &self.spec;
         let group = self.video()?.temporal_patch_size as usize;
-        let plan = self.plan_video(video.width, video.height, video.frame_indices.len())?;
-        let timestamps = self.frame_timestamps(video.frame_indices, video.fps)?;
-        let mut replacement = VllmReplacement::default();
-        for (index, &n) in plan.group_tokens.iter().enumerate() {
-            let separator = group_separator(index, group, &timestamps);
-            replacement.ids.extend(text.encode(&separator)?);
-            replacement.ids.push(spec.image_start_token_id);
-            replacement.text.push_str(&separator);
-            replacement.text.push_str("<img>");
-            if index == 0 {
-                replacement.head_len = (replacement.text.len(), replacement.ids.len());
-            }
+        let mut ids = Vec::new();
+        for (index, &n) in group_tokens.iter().enumerate() {
+            ids.extend(text.encode(&group_separator(index, group, timestamps))?);
+            ids.push(spec.image_start_token_id);
             if n > 0 {
-                replacement.ids.push(spec.image_token_id);
-                replacement.text.push_str("<image>");
+                ids.push(spec.image_token_id);
             }
-            replacement.ids.push(spec.image_end_token_id);
-            replacement.text.push_str("</img>");
+            ids.push(spec.image_end_token_id);
         }
-        Ok(replacement)
+        Ok(VllmReplacement {
+            text: text.decode(&ids)?,
+            ids,
+        })
     }
 
     /// `process_mm_data_async` for one video: `[frames, 3, H, W]` bfloat16.
@@ -894,23 +888,29 @@ impl NemotronVlProcessor {
         videos: &[NemotronVlVideo<'_>],
         text: &dyn TextEncoder,
     ) -> Result<Vec<i32>> {
-        let replacements = if self.vllm {
+        let frames = if self.vllm {
             (videos.iter())
-                .map(|video| self.vllm_replacement(video, text))
+                .map(|video| {
+                    let plan =
+                        self.plan_video(video.width, video.height, video.frame_indices.len())?;
+                    let timestamps = self.frame_timestamps(video.frame_indices, video.fps)?;
+                    Ok((plan.group_tokens, timestamps))
+                })
                 .collect::<Result<Vec<_>>>()?
         } else {
             Vec::new()
         };
-        self.rewrite_videos(input_ids, videos.len(), &replacements, text)
+        self.rewrite_videos(input_ids, videos.len(), &frames, text)
     }
 
     /// Puts the video placeholder at the first `<video>` of each video.
-    /// `replacements[i]`, with `vllm` sizing, is video i's [`Self::vllm_replacement`].
+    /// `frames[i]`, with `vllm` sizing, is video i's `<image>` count for each
+    /// frame group and its frame timestamps.
     fn rewrite_videos(
         &self,
         input_ids: &[i32],
         videos: usize,
-        replacements: &[VllmReplacement],
+        frames: &[(Vec<u32>, Vec<Option<f64>>)],
         text: &dyn TextEncoder,
     ) -> Result<Vec<i32>> {
         let video = self.video()?;
@@ -934,16 +934,19 @@ impl NemotronVlProcessor {
             }
             return Ok(ids);
         }
-        // vLLM encodes the prompt with each replacement's text in place and fails
-        // unless it finds each replacement's ids, so each span is encoded between
-        // the replacement before it and the head of the one after it.
+        // vLLM encodes the prompt with each replacement's decoded text in place and
+        // fails unless it finds each replacement's ids, so each span is encoded
+        // between the replacements on either side of it.
+        let replacements = (frames.iter())
+            .map(|(tokens, timestamps)| self.vllm_replacement(tokens, timestamps, text))
+            .collect::<Result<Vec<_>>>()?;
         let mut ids = Vec::with_capacity(input_ids.len());
         let mut spans = spans.enumerate().peekable();
         while let Some((index, span)) = spans.next() {
             let before = index.checked_sub(1).map(|video| &replacements[video]);
             let after = replacements.get(index).filter(|_| spans.peek().is_some());
             let (before_text, before_ids) = before.map_or(("", &[][..]), VllmReplacement::whole);
-            let (after_text, after_ids) = after.map_or(("", &[][..]), VllmReplacement::head);
+            let (after_text, after_ids) = after.map_or(("", &[][..]), VllmReplacement::whole);
             let joined = text.encode(&format!("{before_text}{span}{after_text}"))?;
             let span_ids = (joined.strip_prefix(before_ids))
                 .and_then(|ids| ids.strip_suffix(after_ids))
@@ -1199,24 +1202,18 @@ impl MmFamilyProcessor for NemotronVlProcessor {
 
 /// vLLM's replacement of a video, as [`NemotronVlProcessor::vllm_replacement`]
 /// writes it.
-#[derive(Default)]
 struct VllmReplacement {
+    /// The decoded `ids`, which vLLM writes into the prompt. Decoding can change a
+    /// frame label: it drops the space before a token added with `lstrip`.
     text: String,
     /// vLLM's ids for the replacement, with one `<image>` for each frame group that
     /// keeps tokens: each frame label encoded alone, then the markers.
     ids: Vec<i32>,
-    /// The text length and id count through the first `<img>`.
-    head_len: (usize, usize),
 }
 
 impl VllmReplacement {
     fn whole(&self) -> (&str, &[i32]) {
         (&self.text, &self.ids)
-    }
-
-    /// The first frame label and `<img>`.
-    fn head(&self) -> (&str, &[i32]) {
-        (&self.text[..self.head_len.0], &self.ids[..self.head_len.1])
     }
 }
 
