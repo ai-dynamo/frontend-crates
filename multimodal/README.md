@@ -914,10 +914,12 @@ image depends on the number of images in the call. As a result:
   `video_context_token` (`<video>`) as text, not as one token. The family
   replaces the first one per video with `<image>` and encodes the text
   between, as SGLang's text path does. `text` must implement `decode`.
-  With `vllm` sizing, it first replaces the first run of the ids of `<video>`
-  for each video with `<image>`, as vLLM does. When the prompt holds fewer
-  runs, it takes the text path, as vLLM does too. The tokenizer merges the
-  newline after `<video>` into its last id, so the text path is the usual one.
+  With `vllm` sizing, it puts `VLLM_VIDEO_MARKER`, an id that no tokenizer
+  gives, at each video instead, so a literal `<image>` in the text stays text,
+  as in vLLM. It first replaces the first run of the ids of `<video>` for each
+  video, as vLLM does. When the prompt holds fewer runs, it takes the text
+  path, as vLLM does too. The tokenizer merges the newline after `<video>`
+  into its last id, so the text path is the usual one.
   vLLM encodes the text before a video with the video's first label, which
   starts with `Frame`. When the two merge, as in `Look <video>`, vLLM fails the
   request and the crate returns `InvalidInput`.
@@ -959,7 +961,8 @@ their source indices and the source fps. For `sizing = sglang`, pass the fps
 that SGLang reads, torchcodec's `average_fps`
 (`video_decode::VideoInfo::average_fps`): a small difference can change
 `int(1000 / fps)` and so every timestamp. In the prompt ids, a video's
-placeholder is `<image>`, one id per video, in place of the template's
+placeholder is `<image>`, one id per video (`VLLM_VIDEO_MARKER` with `vllm`
+sizing), in place of the template's
 `<video>` text, for which the tokenizer has no token. A request holds images
 or videos, not both. With `sizing = hf` it holds at most one video, because
 the HF processor expands only the first `<video>`. With `vllm` sizing, the
@@ -1049,8 +1052,8 @@ The crate mirrors a request where every image misses the cache.
 Nano Omni videos. vLLM reads the video knobs from `vision_config` in
 `config.json`: `video_target_num_patches` (1024 in the three checkpoints),
 `video_maintain_aspect_ratio` (true) and `video_temporal_patch_size` (2).
-Resolution reads the same keys, with vLLM's defaults: no aspect flag is false,
-and no temporal size is 1. It leaves `video` unset, and images still resolve,
+Resolution reads the same keys, with vLLM's defaults: no aspect flag, or a null
+one, is false, and no temporal size is 1. It leaves `video` unset, and images still resolve,
 when `video_target_img_size` is set, when `video_target_num_patches` is
 missing or 0, when a group holds one frame, or when a knob is malformed. vLLM
 does not read `video_prompt_version`.
@@ -1108,10 +1111,10 @@ python multimodal/tests/fixtures/mm_parity/generate.py --family nemotron_vl:nano
 
 `tests/nemotron_omni_video.rs` replays two fixtures in
 `tests/fixtures/nemotron_vl_video`. `vllm_nano_omni_prompts.json` holds vLLM
-0.34.0's ids for 6 chat prompts, and its failure for a seventh, with the BF16 checkpoint's tokenizer (revision
+0.34.0's ids for 7 chat prompts, and its failure for an eighth, with the BF16 checkpoint's tokenizer (revision
 `e5e9932441`; the file records the sha256 of the config and tokenizer it read): a video alone,
 text after one newline and after a blank line, an odd frame count, two videos,
-whitespace before the video, EVS on and off. `generate_vllm.py` records it on the CPU:
+whitespace before the video, a literal `<image>` in the text, EVS on and off. `generate_vllm.py` records it on the CPU:
 
 ```sh
 <vLLM 0.34.0 python> multimodal/tests/fixtures/nemotron_vl_video/generate_vllm.py <checkpoint dir>

@@ -16,6 +16,7 @@ use std::path::Path;
 
 use dynamo_multimodal::models::nemotron_vl::{
     NemotronVlProcessor, NemotronVlSizing, NemotronVlSpec, NemotronVlVideo, NemotronVlVideoSpec,
+    VLLM_VIDEO_MARKER,
 };
 use dynamo_multimodal::processor::{MmFamilyProcessor, Modality, TextEncoder};
 use dynamo_multimodal::registry::ProcessorSpec;
@@ -24,6 +25,7 @@ use dynamo_multimodal::{MmError, Result};
 use serde_json::json;
 
 const IMAGE: i32 = 18;
+const MARKER: i32 = VLLM_VIDEO_MARKER;
 
 struct Bytes;
 
@@ -220,6 +222,7 @@ struct RecordedVideo {
 /// vLLM matches the ids of `<video>` (`video_only`) and, when a video has no
 /// match, replaces the text: the tokenizer merges `>` with the newlines after it.
 /// It fails when the text before a video merges with the video's first label.
+/// A literal `<image>` in the text stays text (`literal_image`).
 #[test]
 fn chat_prompts_match_vllm() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -235,7 +238,7 @@ fn chat_prompts_match_vllm() {
         )
     };
     let cases: Vec<PromptCase> = serde_json::from_value(fixture["cases"].clone()).unwrap();
-    assert_eq!(cases.len(), 7);
+    assert_eq!(cases.len(), 8);
     for case in &cases {
         let processor = vllm(NemotronVlVideoSpec {
             pruning_rate: case.pruning_rate,
@@ -278,13 +281,26 @@ fn rewrite_takes_the_first_placeholder_ids_of_each_video() {
     let two = "a<video>\nb<video>\n";
     assert_eq!(
         rewrite(two, &[Modality::Video; 2]),
-        Some([ids("a"), vec![IMAGE], ids("\nb"), vec![IMAGE], ids("\n")].concat())
+        Some([ids("a"), vec![MARKER], ids("\nb"), vec![MARKER], ids("\n")].concat())
     );
     assert_eq!(
         rewrite(two, &[Modality::Video]),
-        Some([ids("a"), vec![IMAGE], ids("\nb<video>\n")].concat())
+        Some([ids("a"), vec![MARKER], ids("\nb<video>\n")].concat())
     );
     assert_eq!(rewrite(two, &[Modality::Image]), None);
+    assert!(matches!(
+        processor.rewrite_prompt(&ids(two), &[Modality::Image, Modality::Video], &Bytes),
+        Err(MmError::Unsupported { .. })
+    ));
+    let marked = rewrite("a<video>\n", &[Modality::Video]).unwrap();
+    assert!(matches!(
+        processor.video_layout(&marked, &[], &Bytes),
+        Err(MmError::InvalidInput { .. })
+    ));
+    assert!(matches!(
+        processor.layout(&marked, &[]),
+        Err(MmError::InvalidInput { .. })
+    ));
     let unnamed = vllm(NemotronVlVideoSpec {
         placeholder: String::new(),
         ..video(2, true, 0.0)

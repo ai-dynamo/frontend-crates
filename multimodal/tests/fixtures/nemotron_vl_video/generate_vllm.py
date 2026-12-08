@@ -34,6 +34,7 @@ CASES = {
     "portrait_odd": ("<video>\nWhat happens?", [(360, 640, 5, 23.976)], 0.0),
     "two_videos": ("<video>\n<video>\nCompare them.", [(640, 360, 4, 24.0), (640, 360, 6, 30.0)], 0.75),
     "tab_before_video": ("Look \t<video>\nDescribe it.", [(512, 512, 2, 30.0)], 0.0),
+    "literal_image": ("<video>\nWhat does the literal <image> mean?", [(512, 512, 8, 30.0)], 0.75),
     # vLLM fails: " Frame" is one id, so the replacement is not found.
     "space_before_video": ("Look <video>\nDescribe it.", [(512, 512, 2, 30.0)], 0.0),
 }

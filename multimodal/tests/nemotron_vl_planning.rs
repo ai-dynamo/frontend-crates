@@ -972,7 +972,7 @@ fn nano_omni_resolves_without_a_processor_file() {
     assert_eq!(resolve_files("nano-no-file", &files).unwrap(), empty);
 }
 
-/// vLLM's video defaults: no aspect ratio, one frame per group, which the
+/// vLLM's video defaults: no aspect ratio, also for a null flag, one frame per group, which the
 /// crate does not plan, and no frame target, which sizes frames by the image tile.
 #[test]
 fn nano_omni_video_takes_vllm_s_vision_config() {
@@ -988,13 +988,15 @@ fn nano_omni_video_takes_vllm_s_vision_config() {
             .unwrap()
             .video
     };
-    assert_eq!(
-        video("video_maintain_aspect_ratio", None),
-        Some(NemotronVlVideoSpec {
-            maintain_aspect_ratio: false,
-            ..nano_video()
-        })
-    );
+    for flag in [None, Some(Value::Null)] {
+        assert_eq!(
+            video("video_maintain_aspect_ratio", flag),
+            Some(NemotronVlVideoSpec {
+                maintain_aspect_ratio: false,
+                ..nano_video()
+            })
+        );
+    }
     for (knob, value) in [
         ("video_temporal_patch_size", None),
         ("video_target_num_patches", None),

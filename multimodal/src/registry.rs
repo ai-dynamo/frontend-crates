@@ -1809,7 +1809,7 @@ fn resolve_nano_omni_video(config: &Value) -> Option<NemotronVlVideoSpec> {
         temporal_patch_size: count(&vision["video_temporal_patch_size"])?,
         target_num_patches: count(&vision["video_target_num_patches"]).filter(|n| *n > 0)?,
         maintain_aspect_ratio: match vision.get("video_maintain_aspect_ratio") {
-            None => false,
+            None | Some(Value::Null) => false,
             Some(value) => value.as_bool()?,
         },
         image_size: 0,

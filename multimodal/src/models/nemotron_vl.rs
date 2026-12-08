@@ -29,7 +29,7 @@
 //!
 //! A video's placeholder is `<image>` too, as the model sees it;
 //! [`MmFamilyProcessor::rewrite_prompt`] turns the chat template's `<video>`
-//! into it. Each group
+//! into it, or into [`VLLM_VIDEO_MARKER`] with `vllm` sizing. Each group
 //! of `temporal_patch_size` frames expands to its frame label, `<img>`, its
 //! `<image>` run and `</img>`, with the groups joined by a newline. The host
 //! samples the frames. Labels are text, so a video layout needs the host's
@@ -108,7 +108,8 @@ pub struct NemotronVlVideoSpec {
     /// only the feature tokens that EVS keeps; HF writes them all.
     pub pruning_rate: f64,
     /// `video_context_token`: the chat template's video text, which is not one
-    /// token. [`MmFamilyProcessor::rewrite_prompt`] replaces it with `<image>`.
+    /// token. [`MmFamilyProcessor::rewrite_prompt`] replaces it with `<image>`,
+    /// or with [`VLLM_VIDEO_MARKER`] with `vllm` sizing.
     #[serde(default = "default_video_placeholder")]
     pub placeholder: String,
 }
@@ -117,6 +118,11 @@ pub struct NemotronVlVideoSpec {
 pub(crate) fn default_video_placeholder() -> String {
     "<video>".to_owned()
 }
+
+/// The id that [`MmFamilyProcessor::rewrite_prompt`] puts at each video with
+/// `vllm` sizing. No tokenizer gives a negative id, so a literal `<image>` in
+/// the text stays text, as in vLLM. The video layout replaces each marker.
+pub const VLLM_VIDEO_MARKER: i32 = -1;
 
 impl NemotronVlVideoSpec {
     pub(crate) fn validate(&self) -> Result<()> {
@@ -825,7 +831,23 @@ impl NemotronVlProcessor {
         mut videos: Vec<Option<Vec<ExpansionPart>>>,
     ) -> Result<TokenLayout> {
         let spec = &self.spec;
-        layout_by_placeholder_with(input_ids, spec.image_token_id, counts.len(), |item| {
+        let has_video = videos.iter().any(Option::is_some);
+        if self.vllm && has_video && videos.iter().any(Option::is_none) {
+            return Err(MmError::unsupported(
+                "nemotron_vl: a request with both images and videos is not supported",
+            ));
+        }
+        if self.vllm && !has_video && input_ids.contains(&VLLM_VIDEO_MARKER) {
+            return Err(MmError::invalid_input(
+                "nemotron_vl: the prompt holds a video marker but the request has no video",
+            ));
+        }
+        let placeholder = if has_video {
+            self.video_placeholder()
+        } else {
+            spec.image_token_id
+        };
+        layout_by_placeholder_with(input_ids, placeholder, counts.len(), |item| {
             Ok(videos
                 .get_mut(item)
                 .and_then(Option::take)
@@ -842,10 +864,19 @@ impl NemotronVlProcessor {
         })
     }
 
+    /// The id that [`MmFamilyProcessor::rewrite_prompt`] puts at each video.
+    fn video_placeholder(&self) -> i32 {
+        if self.vllm {
+            VLLM_VIDEO_MARKER
+        } else {
+            self.spec.image_token_id
+        }
+    }
+
     /// vLLM's first step: the first run of the ids of `<video>` for each video
-    /// becomes `<image>`. `None` when the prompt holds fewer runs: vLLM then
-    /// replaces the text. The template's `<video>\n` merges the newline into the
-    /// last id of `<video>`, so the text path is the usual one.
+    /// becomes [`VLLM_VIDEO_MARKER`]. `None` when the prompt holds fewer runs:
+    /// vLLM then replaces the text. The template's `<video>\n` merges the
+    /// newline into the last id of `<video>`, so the text path is the usual one.
     fn match_video_ids(
         &self,
         input_ids: &[i32],
@@ -859,19 +890,25 @@ impl NemotronVlProcessor {
                 "nemotron_vl: the video placeholder encodes to no ids",
             ));
         }
-        let mut ids = Vec::with_capacity(input_ids.len());
-        let (mut rest, mut found) = (input_ids, 0);
-        while let Some((&first, tail)) = rest.split_first() {
-            if found < videos && rest.starts_with(&target) {
-                ids.push(self.spec.image_token_id);
-                rest = &rest[target.len()..];
-                found += 1;
-            } else {
-                ids.push(first);
-                rest = tail;
-            }
+        let mut starts = Vec::with_capacity(videos);
+        let mut from = 0;
+        while starts.len() < videos {
+            let mut window = input_ids[from..].windows(target.len());
+            let Some(at) = window.position(|ids| ids == target) else {
+                return Ok(None);
+            };
+            starts.push(from + at);
+            from += at + target.len();
         }
-        Ok((found == videos).then_some(ids))
+        let mut ids = Vec::with_capacity(input_ids.len() - videos * (target.len() - 1));
+        let mut from = 0;
+        for start in starts {
+            ids.extend_from_slice(&input_ids[from..start]);
+            ids.push(VLLM_VIDEO_MARKER);
+            from = start + target.len();
+        }
+        ids.extend_from_slice(&input_ids[from..]);
+        Ok(Some(ids))
     }
 }
 
@@ -946,6 +983,11 @@ impl MmFamilyProcessor for NemotronVlProcessor {
         let Some(video) = self.spec.video.as_ref().filter(|_| videos > 0) else {
             return Ok(None);
         };
+        if self.vllm && modalities.contains(&Modality::Image) {
+            return Err(MmError::unsupported(
+                "nemotron_vl: a request with both images and videos is not supported",
+            ));
+        }
         if self.vllm
             && let Some(ids) = self.match_video_ids(input_ids, videos, &video.placeholder, text)?
         {
@@ -965,7 +1007,7 @@ impl MmFamilyProcessor for NemotronVlProcessor {
         let mut ids = Vec::with_capacity(input_ids.len());
         for (index, span) in spans.iter().enumerate() {
             if index > 0 {
-                ids.push(self.spec.image_token_id);
+                ids.push(self.video_placeholder());
             }
             if label.is_empty() || index + 1 == spans.len() {
                 ids.extend(text.encode(span)?);
