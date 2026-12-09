@@ -99,7 +99,8 @@ def workspace_crate(
             proc_macro_deps = test_macros,
             aliases = aliases_for_test("unit_test"),
             compile_data = fixtures + support + compile_data,
-            data = fixtures,
+            data = fixtures + test_data_by_test.get("unit_test", []),
+            env = test_env_by_test.get("unit_test", {}),
             rustc_env = environment,
         )
     if not suffix:
@@ -130,7 +131,8 @@ def workspace_crate(
                 proc_macro_deps = macros + test_macros,
                 aliases = crate_aliases() | test_aliases,
                 compile_data = fixtures + support + compile_data,
-                data = fixtures,
+                data = fixtures + test_data_by_test.get(binary_test_name, []),
+                env = test_env_by_test.get(binary_test_name, {}),
                 rustc_env = environment,
             )
     if doc_test and not main_only:
