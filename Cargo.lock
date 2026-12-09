@@ -1199,7 +1199,7 @@ dependencies = [
 
 [[package]]
 name = "dynamo-multimodal"
-version = "0.2.42"
+version = "0.2.43"
 dependencies = [
  "base64 0.22.1",
  "blake3",

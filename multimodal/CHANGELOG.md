@@ -4,6 +4,16 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+## [0.2.43](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-multimodal-v0.2.42...dynamo-multimodal-v0.2.43) - 2026-12-09
+
+### Documentation
+
+- Replace the multimodal skill with AGENTS.md rules ([#759](https://github.com/ai-dynamo/frontend-crates/pull/759))
+
+### Features
+
+- *(multimodal)* Lay out Qwen-VL images from metadata ([#765](https://github.com/ai-dynamo/frontend-crates/pull/765))
+
 ## [0.2.42](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-multimodal-v0.2.41...dynamo-multimodal-v0.2.42) - 2026-12-08
 
 ### Bug fixes
