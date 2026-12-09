@@ -896,7 +896,7 @@ impl HfTokenizerConfigJsonFormatter {
         (has_tools, tools)
     }
 
-    /// Build probe and render contexts with the same composition and precedence.
+    /// Build the effective request context used by the selected template.
     fn template_context(
         &self,
         req: &dyn OAIChatLikeRequest,
@@ -931,78 +931,12 @@ impl HfTokenizerConfigJsonFormatter {
         }
     }
 
-    fn request_sorts_tool_results(
-        &self,
-        req: &dyn OAIChatLikeRequest,
-        has_tools: bool,
-        protect_literals: bool,
-    ) -> Result<bool> {
-        let (name, arguments_string, effort) = if has_tools {
-            (
-                "tool_use",
-                self.tool_use_template_handles_tool_calls_arguments_string,
-                self.tool_use_effort_template,
-            )
+    fn template_may_reorder_tool_results(&self, has_tools: bool) -> bool {
+        if has_tools {
+            self.tool_use_template_may_reorder_tool_results
         } else {
-            (
-                "default",
-                self.default_template_handles_tool_calls_arguments_string,
-                self.default_effort_template,
-            )
-        };
-        let (_, tools) = self.selected_template_tools(req);
-        let mut tools = tools
-            .as_ref()
-            .map(crate::python::template_json)
-            .transpose()?;
-        let mut response_format = req
-            .response_format()
-            .as_ref()
-            .map(crate::python::template_json)
-            .transpose()?;
-        if protect_literals
-            && [&tools, &response_format]
-                .into_iter()
-                .flatten()
-                .any(|value| json_spells_marker(value, &self.control_markers, false))
-        {
-            let placeholder = {
-                let template = self.env.get_template(name)?;
-                let mut follows: Vec<&[u8]> = core_follows(template.source()).collect();
-                for value in [&tools, &response_format].into_iter().flatten() {
-                    json_core_follows(value, &mut follows);
-                }
-                for (key, value) in req.chat_template_args().into_iter().flatten() {
-                    follows.extend(core_follows(key));
-                    json_core_follows(value, &mut follows);
-                }
-                format!("__{PLACEHOLDER_CORE}{}_", free_core_suffix(&follows))
-            };
-            let mut literals = ControlLiterals::default();
-            for value in [&mut tools, &mut response_format].into_iter().flatten() {
-                shield_control_literals(
-                    value,
-                    &self.control_markers,
-                    false,
-                    &placeholder,
-                    &mut literals,
-                );
-            }
+            self.default_template_may_reorder_tool_results
         }
-        Ok(super::formatters::detect_tool_result_sort_with_context(
-            &self.env,
-            name,
-            arguments_string,
-            |messages| {
-                self.template_context(
-                    req,
-                    &messages,
-                    tools.as_ref(),
-                    response_format.as_ref(),
-                    effort,
-                )
-            },
-        ))
     }
 
     fn render_with_token_policy(
@@ -1059,8 +993,8 @@ impl HfTokenizerConfigJsonFormatter {
         if messages_for_template
             .as_array()
             .is_some_and(|messages| messages.iter().any(|message| message["role"] == "tool"))
+            && self.template_may_reorder_tool_results(has_tools)
             && super::tool_result_order::needs_presort(&messages_for_template)
-            && self.request_sorts_tool_results(req, has_tools, protect_literals)?
         {
             super::tool_result_order::presort(&mut messages_for_template);
         }
@@ -1808,8 +1742,12 @@ impl OAIPromptFormatter for HfTokenizerConfigJsonFormatter {
             return None;
         }
         let has_tools = self.renders_tool_use_template(request);
-        self.request_sorts_tool_results(request, has_tools, self.protects_control_literals())
-            .ok()?
+        // Text-only runs are included here for Dynamo's continuation guard:
+        // stock GLM can move the final result while rendering its own sort.
+        // Rendering only presorts media-bearing runs, so a non-sorting flagged
+        // template may conservatively reject a text-only continuation. There
+        // is no media in those runs for the two permutations to disagree on.
+        self.template_may_reorder_tool_results(has_tools)
             .then_some(order)
     }
 
@@ -1861,124 +1799,64 @@ mod tests {
     }
 
     #[test]
-    fn sorting_probes_only_run_when_messages_would_move() {
-        struct Request {
-            inner: NvCreateChatCompletionRequest,
-            args: Option<std::collections::HashMap<String, serde_json::Value>>,
-        }
+    fn media_order_uses_cached_template_policy_without_rendering_requests() {
+        struct Request(NvCreateChatCompletionRequest);
         impl OAIChatLikeRequest for Request {
             fn model(&self) -> String {
-                self.inner.model()
+                "metadata-only".to_owned()
             }
             fn messages(&self) -> Value {
-                self.inner.messages()
+                panic!("typed ordering must not serialize messages")
+            }
+            fn template_messages_json_override(&self) -> Option<serde_json::Value> {
+                panic!("typed ordering must not enter request conversion")
             }
             fn typed_messages(&self) -> Option<&[Msg]> {
-                self.inner.typed_messages()
+                self.0.typed_messages()
             }
             fn tools(&self) -> Option<Value> {
-                self.inner.tools()
+                None
             }
             fn should_add_generation_prompt(&self) -> bool {
                 true
             }
-            fn chat_template_args(
-                &self,
-            ) -> Option<&std::collections::HashMap<String, serde_json::Value>> {
-                self.args.as_ref()
+            fn chat_template_args(&self) -> Option<&HashMap<String, serde_json::Value>> {
+                panic!("ordering must not build a render context")
             }
         }
-        let stock = include_str!("../../tests/fixtures/chat_templates/glm_5_3_flash.jinja");
-        let conditional = stock.replace(
-            "namespace(can_sort=true)",
-            "namespace(can_sort=enable_sort|default(false))",
+        let formatter = formatter_for(
+            "{% for m in messages %}{% if m.role == 'tool' %}{{ m.tool_call_id }}{% endif %}{% endfor %}",
         );
-        for (source, args, arrival, sorts, expected_probes) in [
-            (
-                stock,
-                json!({"enable_thinking": true, "truncate_history_thinking": false}),
-                [2, 1, 0],
-                true,
-                2,
-            ),
-            (stock, json!(null), [2, 1, 0], true, 2),
-            (stock, json!(null), [0, 1, 2], true, 0),
-            (
-                stock,
-                json!({"reasoning_effort": "high"}),
-                [0, 1, 2],
-                true,
-                0,
-            ),
-            (
-                &conditional,
-                json!({"enable_sort": true}),
-                [0, 1, 2],
-                true,
-                0,
-            ),
-            (
-                &conditional,
-                json!({"enable_sort": true}),
-                [2, 1, 0],
-                true,
-                2,
-            ),
-            (
-                &conditional,
-                json!({"enable_sort": false}),
-                [2, 1, 0],
-                false,
-                2,
-            ),
+        for (arrival, media) in [
+            ([0, 1], false),
+            ([0, 1], true),
+            ([1, 0], false),
+            ([1, 0], true),
         ] {
-            let formatter = formatter_for(source);
+            let ids = ["a", "b"];
             let mut messages = vec![
                 json!({"role": "user", "content": "u"}),
-                json!({"role": "assistant", "content": "", "tool_calls": (0..3).map(|i| {
-                    json!({"id": format!("call_{i}"), "type": "function",
-                        "function": {"name": "probe", "arguments": "{}"}})
-                }).collect::<Vec<_>>()}),
+                json!({"role": "assistant", "content": "", "tool_calls": ids.map(|id| {
+                    json!({"id": id, "type": "function", "function": {"name": "camera", "arguments": "{}"}})
+                })}),
             ];
-            messages.extend(arrival.map(|i| {
-                json!({"role": "tool", "tool_call_id": format!("call_{i}"),
-                    "content": format!("RESULT_{i}")})
-            }));
-            let request = Request {
-                inner: serde_json::from_value(json!({
-                    "model": "test", "messages": messages,
-                    "tools": [{"type": "function", "function": {"name": "probe",
-                        "parameters": {"type": "object", "properties": {}}}}]
-                }))
-                .unwrap(),
-                args: serde_json::from_value(args).unwrap(),
-            };
-            super::super::formatters::TOOL_SORT_PROBES.with(|count| count.set(0));
-            let order = formatter
-                .media_message_order(&request)
-                .unwrap_or_else(|| (0..5).collect());
-            let prompt = formatter.render_prompt(&request).unwrap();
-            let expected = if sorts { [0, 1, 2] } else { arrival };
-            let positions: Vec<_> = expected
-                .iter()
-                .map(|i| prompt.as_str().find(&format!("RESULT_{i}")).unwrap())
-                .collect();
-            assert!(
-                positions.is_sorted(),
-                "args={:?}, arrival={arrival:?}",
-                request.args
+            messages.extend(arrival.map(|i| json!({
+                "role": "tool", "tool_call_id": ids[i], "content": if media {
+                    json!([{"type": "image_url", "image_url": {"url": "data:image/png;base64,AA=="}}])
+                } else { json!("text result") }
+            })));
+            let request = Request(
+                serde_json::from_value(json!({"model": "test", "messages": messages})).unwrap(),
             );
-            let actual: Vec<_> = order.into_iter().skip(2).map(|i| arrival[i - 2]).collect();
-            assert_eq!(actual, expected);
-            super::super::formatters::TOOL_SORT_PROBES.with(|count| {
-                assert_eq!(
-                    count.get(),
-                    expected_probes,
-                    "args={:?}, arrival={arrival:?}",
-                    request.args
-                );
-            });
+            assert_eq!(
+                formatter.media_message_order(&request),
+                (arrival == [1, 0]).then_some(vec![0, 1, 3, 2])
+            );
         }
+        let request = Request(serde_json::from_value(json!({
+            "model": "test", "messages": [{"role": "user", "content": [{"type": "image_url", "image_url": {"url": "data:image/png;base64,AA=="}}]}]
+        })).unwrap());
+        assert!(formatter.media_message_order(&request).is_none());
     }
 
     #[test]

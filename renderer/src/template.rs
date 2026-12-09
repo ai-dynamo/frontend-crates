@@ -305,6 +305,10 @@ struct HfTokenizerConfigJsonFormatter {
     /// A capable default must not opt an older tool-use variant into native tools.
     default_template_handles_native_tools: bool,
     tool_use_template_handles_native_tools: bool,
+    /// Load-time ID-read gate, tracked per selected variant. Eligible media
+    /// results are canonicalized before rendering when this flag is set.
+    default_template_may_reorder_tool_results: bool,
+    tool_use_template_may_reorder_tool_results: bool,
     /// True if the `default` template natively references `reasoning_content`.
     /// When true and rendering through `default`, skip injection — the template
     /// handles it. Tracked separately for `default` and `tool_use` because HF
