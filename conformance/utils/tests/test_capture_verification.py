@@ -213,6 +213,8 @@ def test_rust_ci_retains_real_receipts_only_after_tests_start(tmp_path, fault, c
         if tool == "sudo" and fault in {{"actions-sudo", "local-sudo", "false-actions"}}:
             sys.exit(100)
         if tool == "cargo":
+            if args[:1] == ["metadata"]:
+                print(json.dumps({{"workspace_root": "/", "packages": []}}))
             if fault == "test-build" and "--no-run" in args:
                 sys.exit(101)
             if args[:2] == ["nextest", "run"] and "--run-ignored" not in args:
@@ -277,7 +279,8 @@ def test_rust_ci_retains_real_receipts_only_after_tests_start(tmp_path, fault, c
     if fault == "success":
         cargo = [item for item in trace if item["tool"] == "cargo"]
         assert [item["args"] for item in cargo] == [
-            ["machete"], ["deny", "--all-features", "check", "bans", "licenses"], ["fmt", "--all", "--", "--check"],
+            ["machete"], ["deny", "--all-features", "check", "bans", "licenses"],
+            ["metadata", "--no-deps", "--format-version", "1", "--locked"], ["fmt", "--all", "--", "--check"],
             ["test", "--locked", "-p", "dynamo-parsers-v2", "--test", "structural_tag_xgrammar", "--", "--ignored", "--nocapture"],
             ["test", "--workspace", "--all-targets", "--locked", "--no-run"],
             ["nextest", "run", "--workspace", "--all-targets", "--locked"],
@@ -294,4 +297,4 @@ def test_rust_ci_retains_real_receipts_only_after_tests_start(tmp_path, fault, c
         ]
         optimized = next(item for item in cargo if "unified_parity" in item["args"])
         assert optimized["optimized"] == "1"
-        assert len({item["golden_root"] for item in cargo[3:]}) == 1
+        assert len({item["golden_root"] for item in cargo[4:]}) == 1

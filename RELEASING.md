@@ -15,6 +15,8 @@ If release-plz would generate a major-number change, the job fails and names eac
 
 The preview assumes squash merges whose commit message is the PR title with a blank body. After merge, the release job publishes whatever was merged.
 
+A published crate's dev-dependency on another crate in this workspace must have only a `path`, with no `version`. `cargo publish` keeps a dev-dependency that has a version, so a version that matches it must already be on crates.io. `release-plz release` does not order crates by dev-dependencies, so when both crates release in one run, the dependent crate can go first and fail. The `Dev-dependency versions` step in `ci/rust.sh` enforces this rule. A test that uses such a dev-dependency does not build from the published crate. If it is an integration test, keep its file out of the package: add it to `exclude`, or leave it out of `include` when the crate has one.
+
 ## What happens on every push to `main`
 
 1. The `release` workflow runs.
