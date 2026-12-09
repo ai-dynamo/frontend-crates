@@ -6479,7 +6479,7 @@ records:
       assembled:
       - kind: tool_call
         name: schema_probe
-        arguments: '{"value":"42"}'
+        arguments: '{"value":42}'
       chunks:
       - expected: []
       - expected: []
@@ -6499,7 +6499,7 @@ records:
       - expected:
         - kind: tool_call
           name: schema_probe
-          arguments: '{"value":"42"'
+          arguments: '{"value":42'
           complete: false
       - expected: []
       - expected: []
