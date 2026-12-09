@@ -40,8 +40,6 @@ const ARG_END: &str = "<|tool_arg:end|>";
 struct SolarProgress {
     cursor: usize,
     in_value: bool,
-    value_start: usize,
-    value_spans: Vec<(usize, usize)>,
 }
 
 impl SolarProgress {
@@ -58,14 +56,16 @@ impl SolarProgress {
                     self.cursor = candidate.len() - marker_prefix_suffix_len(tail, [ARG_END]);
                     return None;
                 };
-                self.value_spans.push((self.value_start, self.cursor + end));
                 self.cursor += end + ARG_END.len();
                 self.in_value = false;
                 continue;
             }
+            // Look for call markers only before the next value, so a call with
+            // many arguments in one chunk is scanned once, not once per argument.
             let value = tail.find(ARG_VALUE);
-            let close = tail.find(CALL_END);
-            let reopen = tail.find(CALL_START);
+            let before_value = &tail[..value.unwrap_or(tail.len())];
+            let close = before_value.find(CALL_END);
+            let reopen = before_value.find(CALL_START);
             let first = [value, close, reopen].into_iter().flatten().min();
             match first {
                 Some(at) if Some(at) == close => {
@@ -77,7 +77,6 @@ impl SolarProgress {
                 Some(at) => {
                     self.cursor += at + ARG_VALUE.len();
                     self.in_value = true;
-                    self.value_start = self.cursor;
                 }
                 None => {
                     self.cursor = candidate.len()
@@ -189,19 +188,6 @@ impl InvokeBoundary for SolarBoundary {
 
     fn resync(&mut self, _text: &str, _flush: bool, _tool_index: usize) -> Option<usize> {
         None
-    }
-
-    fn unclassified_tail(&self, candidate: &str) -> usize {
-        candidate.len().saturating_sub(self.native.cursor)
-    }
-
-    fn owns_value_byte(&self, _candidate: &str, at: usize) -> bool {
-        let native = &self.native;
-        (native.in_value && at >= native.value_start)
-            || native
-                .value_spans
-                .iter()
-                .any(|(start, end)| (*start..*end).contains(&at))
     }
 
     fn reset(&mut self) {

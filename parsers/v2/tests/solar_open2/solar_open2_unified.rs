@@ -185,6 +185,23 @@ fn unclosed_call_is_dropped() {
 }
 
 #[test]
+fn many_arguments_in_one_chunk_parse_together() {
+    let mut input = String::from("<|tool_call:start|>get_weather\n");
+    let mut expected = serde_json::Map::new();
+    for index in 0..2_000 {
+        input.push_str(&format!(
+            "<|tool_arg:start|>k{index}<|tool_arg:value|>v<|tool_arg:end|>\n"
+        ));
+        expected.insert(format!("k{index}"), json!("v"));
+    }
+    input.push_str("<|tool_call:end|>");
+    assert_eq!(
+        parse(&[&input], UnifiedParserStartingState::None).assembled(),
+        vec![call("get_weather", serde_json::Value::Object(expected))]
+    );
+}
+
+#[test]
 fn escaped_call_without_name_newline_is_dropped() {
     every_split(
         r#""<|tool_call:start|>lookup\n<|tool_arg:start|>q<|tool_arg:value|>x<|tool_arg:end|>\n<|tool_call:end|>" trailing"#,
