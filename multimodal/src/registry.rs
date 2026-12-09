@@ -826,7 +826,7 @@ fn resolve_inkling2(
     let image = sources.image_knobs()?;
     let tokenizer_config = read_optional_json(dir, "tokenizer_config.json")?.unwrap_or_default();
     let processor = Value::Object(sources.processor.clone());
-    // AutoProcessor reads `processor_class` in this order.
+    // The files that can name a class.
     let selectors = [
         &processor,
         sources.image.as_ref().unwrap_or(&Value::Null),
@@ -856,15 +856,19 @@ fn resolve_inkling2(
             "inkling2: image_processor_type {class} cannot be honored"
         )));
     }
-    // The outer class wins. Which fallback AutoProcessor reads depends on the
-    // files present, so all must agree; none leaves the class of the model type.
-    let deciding = if processor["processor_class"].is_null() {
-        &selectors[1..]
+    // AutoProcessor takes the first `processor_class`, from the image settings only with
+    // preprocessor_config.json and the video settings only without it.
+    let settings = if dir.join("preprocessor_config.json").is_file() {
+        selectors[1]
+    } else if dir.join("video_preprocessor_config.json").is_file() {
+        selectors[2]
     } else {
-        &selectors[..1]
+        &Value::Null
     };
-    if let Some(class) = (deciding.iter().map(|doc| &doc["processor_class"]))
-        .find(|class| !class.is_null() && **class != "Inkling2Processor")
+    if let Some(class) = ([&processor, settings, &tokenizer_config, config].iter())
+        .map(|doc| &doc["processor_class"])
+        .find(|class| !class.is_null())
+        .filter(|class| **class != "Inkling2Processor")
     {
         return Err(MmError::unsupported(format!(
             "inkling2: processor_class {class} cannot be honored"
@@ -923,6 +927,15 @@ fn resolve_inkling2(
             "inkling2: size {patch_height}x{patch_width} is not the {cell}x{cell} vision cell"
         )));
     }
+    // `Inkling2VisionConfig.num_channels`; the image processor emits RGB.
+    if vision
+        .get("num_channels")
+        .is_some_and(|channels| channels != 3)
+    {
+        return Err(MmError::invalid_input(
+            "inkling2: vision_config.num_channels is not 3",
+        ));
+    }
     if !tokenizer_config["fast_tokenizer_files"].is_null() {
         return Err(MmError::unsupported(
             "inkling2: fast_tokenizer_files cannot be honored",
@@ -930,7 +943,19 @@ fn resolve_inkling2(
     }
     // As `from_pretrained`: the `extra_special_tokens` object and the other string `*_token`
     // keys replace `model_specific_special_tokens`, which wins over AddedToken keys.
-    let extra = &tokenizer_config["extra_special_tokens"];
+    // transformers takes the deprecated `additional_special_tokens` when this is empty.
+    let empty = match &tokenizer_config["extra_special_tokens"] {
+        Value::Null | Value::Bool(false) => true,
+        Value::Number(number) => number.as_f64() == Some(0.0),
+        Value::String(text) => text.is_empty(),
+        Value::Array(list) => list.is_empty(),
+        Value::Object(map) => map.is_empty(),
+        Value::Bool(true) => false,
+    };
+    let extra = match empty {
+        true => &tokenizer_config["additional_special_tokens"],
+        false => &tokenizer_config["extra_special_tokens"],
+    };
     let top = &tokenizer_config["image_token"];
     let replaced = extra.as_object().is_some_and(|extra| !extra.is_empty())
         || (tokenizer_config.as_object().into_iter().flatten()).any(|(key, value)| {
@@ -947,7 +972,20 @@ fn resolve_inkling2(
                 ]
                 .contains(&key.as_str())
         });
+    // Without `added_tokens_decoder`, `from_pretrained` then merges special_tokens_map.json:
+    // its `extra_special_tokens` updates that map, and its `image_token` ranks below it.
+    let legacy = match tokenizer_config.get("added_tokens_decoder") {
+        None => read_optional_json(dir, "special_tokens_map.json")?.unwrap_or_default(),
+        Some(_) => Value::Null,
+    };
+    // It sets the map wholesale, which then holds no tokens of tokenizer_config.json.
+    if legacy.get("model_specific_special_tokens").is_some() {
+        return Err(MmError::unsupported(
+            "inkling2: model_specific_special_tokens in special_tokens_map.json cannot be honored",
+        ));
+    }
     let named = [
+        &legacy["extra_special_tokens"]["image_token"],
         &extra["image_token"],
         if top.is_string() { top } else { &Value::Null },
         if replaced {
@@ -955,12 +993,20 @@ fn resolve_inkling2(
         } else {
             &tokenizer_config["model_specific_special_tokens"]["image_token"]
         },
-        top,
+        // A legacy `image_token` replaces a tagged one before transformers converts it.
+        if legacy.get("image_token").is_none() {
+            top
+        } else {
+            &Value::Null
+        },
     ]
     .into_iter()
     .find_map(|value| {
         (value.as_str())
             .or_else(|| (value["content"].as_str()).filter(|_| value["__type"] == "AddedToken"))
+    })
+    .or_else(|| {
+        (legacy["image_token"].as_str()).or_else(|| legacy["image_token"]["content"].as_str())
     });
     let token = match (named, sources.processor.get("image_token")) {
         (Some(token), _) => token,
@@ -969,17 +1015,36 @@ fn resolve_inkling2(
             .as_str()
             .ok_or_else(|| MmError::invalid_input("inkling2: image_token is not a string"))?,
     };
-    // The processor repeats the marker as text. A vocabulary entry, a word boundary, a longer
-    // added token or `split_special_tokens` can merge the copies.
+    // The processor repeats the marker as text. A vocabulary entry, a word boundary, a
+    // normalizer, another token that holds it or `split_special_tokens` can merge the copies.
     let added = NemotronTokenizer::<serde::de::IgnoredAny>::parse(tokenizer)?;
     let image_token_id = added.token_id(token)?;
-    if tokenizer_config["split_special_tokens"] == true
-        || (added.added_tokens.iter()).any(|other| {
-            if other.content == token {
-                other.single_word
-            } else {
-                other.content.starts_with(token)
-            }
+    // transformers also adds each token that the tokenizer config names.
+    let named_tokens = [&tokenizer_config, &legacy]
+        .into_iter()
+        .flat_map(|doc| doc.as_object().into_iter().flatten())
+        .filter(|(key, _)| {
+            key.ends_with("_token") || key.ends_with("_tokens") || *key == "added_tokens_decoder"
+        })
+        .flat_map(|(key, value)| match value {
+            Value::Array(items) => items.iter().collect::<Vec<_>>(),
+            Value::Object(map) if !key.ends_with("_token") => map.values().collect(),
+            value => vec![value],
+        })
+        .filter_map(|value| {
+            let content = value.as_str().or_else(|| value["content"].as_str())?;
+            Some((content, value["single_word"] == true))
+        });
+    let mut tokens = (added.added_tokens.iter())
+        .map(|other| (other.content.as_str(), other.single_word))
+        .chain(named_tokens);
+    if added.normalizer.is_some()
+        || [&tokenizer_config, &legacy]
+            .iter()
+            .any(|doc| doc["split_special_tokens"] == true)
+        || tokens.any(|(content, flagged)| match content == token {
+            true => flagged,
+            false => content.contains(token),
         })
     {
         return Err(MmError::invalid_input(format!(
@@ -1744,6 +1809,8 @@ struct NemotronTokenizer<M> {
     added_tokens: Vec<AddedToken>,
     #[serde(default)]
     model: M,
+    #[serde(default)]
+    normalizer: Option<serde::de::IgnoredAny>,
 }
 
 impl<M: serde::de::DeserializeOwned + Default> NemotronTokenizer<M> {

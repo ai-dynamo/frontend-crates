@@ -1397,19 +1397,30 @@ reports counts only.
   or their aliases `native_patch_size` and `adapter_merge_size`, 20 × 2 when
   absent. It refuses an image processor class other than
   `Inkling2ImageProcessor` and its `Fast` alias, a missing class too, a
-  processor class other than `Inkling2Processor` (the class of
-  `processor_config.json`, else each fallback that `AutoProcessor` reads),
-  an `auto_map` class, `fast_tokenizer_files`, a `do_resize` other than
-  `false`, a `null` size, a size of 0, and a `size` with keys other than
-  `height` and `width`. As in `Inkling2Processor`, the placeholder is the
-  tokenizer's `image_token` (`extra_special_tokens`, a top-level string key of
-  `tokenizer_config.json`, `model_specific_special_tokens` when
-  `from_pretrained` keeps it, then a top-level AddedToken), else the `image_token` of
-  `processor_config.json`, else `<|unused_200054|>`. Its id is the added
-  token of `tokenizer.json`. The processor repeats the marker as text, and the
-  crate refuses four forms whose copies can merge: a vocabulary entry alone, a
-  `single_word` marker or a longer added token that starts with it in
-  `tokenizer.json`, and `split_special_tokens`. The model finds the
+  processor class other than `Inkling2Processor` (the first class that
+  `AutoProcessor` reads: `processor_config.json`, the image settings of a
+  standalone `preprocessor_config.json`, else those of
+  `video_preprocessor_config.json`, then `tokenizer_config.json` and
+  `config.json`), an `auto_map` class, `fast_tokenizer_files`,
+  `model_specific_special_tokens` in `special_tokens_map.json`, a
+  `do_resize` other than `false`, a `null` size, a size of 0, a `size` with
+  keys other than `height` and `width`, and a `vision_config.num_channels`
+  other than 3. As in `Inkling2Processor`, the placeholder is the
+  tokenizer's `image_token` (`extra_special_tokens` of
+  `special_tokens_map.json`, then of `tokenizer_config.json` or, when empty,
+  its `additional_special_tokens`, a top-level
+  string key of `tokenizer_config.json`, `model_specific_special_tokens`
+  when `from_pretrained` keeps it, then the `image_token` of
+  `special_tokens_map.json`, else a top-level AddedToken; transformers reads that file
+  only when `tokenizer_config.json` has no `added_tokens_decoder`), else the
+  `image_token` of `processor_config.json`, else `<|unused_200054|>`. Its id
+  is the added token of `tokenizer.json`. The processor repeats the marker as
+  text, and the crate refuses these forms whose copies can merge: a
+  vocabulary entry alone, a `single_word` marker, a normalizer in
+  `tokenizer.json`, another token that holds the marker (in `tokenizer.json`
+  or a token key of either tokenizer config file), and `split_special_tokens`
+  in either file. The model finds the
+
   image positions by the `image_token_id` of `config.json`, 200054 when
   absent, so the crate refuses another id. vLLM's `Inkling2MultiModalProcessor`
   reads none of these files: it fixes 40 × 40 cells and the id 200054, as

@@ -105,6 +105,9 @@ fn the_tokenizer_names_the_image_token_and_gives_its_id() {
     for tokenizer_config in [
         json!({"extra_special_tokens": {"image_token": "<|content_image|>"}}),
         json!({"extra_special_tokens": {"image_token": added_token}}),
+        json!({"additional_special_tokens": {"image_token": "<|content_image|>"}}),
+        json!({"extra_special_tokens": "", "additional_special_tokens": {"image_token": "<|content_image|>"}}),
+        json!({"extra_special_tokens": 0, "additional_special_tokens": {"image_token": "<|content_image|>"}}),
         json!({"image_token": added_token}),
         json!({"image_token": "<|unused_200054|>", "extra_special_tokens": {"image_token": "<|content_image|>"}}),
         json!({"model_specific_special_tokens": {"image_token": added_token}}),
@@ -130,6 +133,39 @@ fn the_tokenizer_names_the_image_token_and_gives_its_id() {
         files["tokenizer_config.json"] = tokenizer_config;
         assert_eq!(resolve(&files).unwrap(), table_spec());
     }
+    // `from_pretrained` reads special_tokens_map.json only without `added_tokens_decoder`.
+    files["tokenizer_config.json"] = json!({});
+    for special_tokens_map in [
+        json!({"image_token": "<|content_image|>"}),
+        json!({"image_token": {"content": "<|content_image|>"}}),
+        json!({"extra_special_tokens": {"image_token": "<|content_image|>"}}),
+    ] {
+        files["special_tokens_map.json"] = special_tokens_map;
+        assert!(matches!(resolve(&files), Err(MmError::InvalidInput { .. })));
+        files["config.json"]["image_token_id"] = json!(200005);
+        assert_eq!(resolve(&files).unwrap().image_token_id, 200005);
+        files["config.json"]
+            .as_object_mut()
+            .unwrap()
+            .remove("image_token_id");
+    }
+    files["tokenizer_config.json"] =
+        json!({"image_token": {"__type": "AddedToken", "content": "<|unused_200054|>"}});
+    files["special_tokens_map.json"] = json!({"image_token": "<|content_image|>"});
+    files["config.json"]["image_token_id"] = json!(200005);
+    assert_eq!(resolve(&files).unwrap().image_token_id, 200005);
+    files["config.json"]
+        .as_object_mut()
+        .unwrap()
+        .remove("image_token_id");
+    let mut cleared = files.clone();
+    cleared["special_tokens_map.json"] = json!({"image_token": null});
+    cleared["processor_config.json"]["image_token"] = json!("<|content_image|>");
+    cleared["config.json"]["image_token_id"] = json!(200005);
+    assert_eq!(resolve(&cleared).unwrap().image_token_id, 200005);
+    files["tokenizer_config.json"] =
+        json!({"added_tokens_decoder": {"2000540": {"content": "<|unused_200054|>"}}});
+    assert_eq!(resolve(&files).unwrap(), table_spec());
 }
 
 /// The vision tower packs square cells of `patch_size × spatial_merge_size`,
@@ -156,8 +192,9 @@ fn the_size_is_the_vision_cell() {
 }
 
 /// transformers loads `Inkling2Processor` and `Inkling2ImageProcessor` for
-/// these, at the default size. The outer processor class hides a nested one,
-/// and without any class `AutoProcessor` takes the class of the model type.
+/// these, at the default size. `AutoProcessor` reads a nested class only from a
+/// standalone preprocessor_config.json, and without any class it takes the class
+/// of the model type.
 #[test]
 fn accepts_what_transformers_also_loads() {
     for edit in [
@@ -177,6 +214,11 @@ fn accepts_what_transformers_also_loads() {
         |files| {
             let processor = files["processor_config.json"].as_object_mut().unwrap();
             processor.remove("processor_class");
+        },
+        |files| {
+            let processor = files["processor_config.json"].as_object_mut().unwrap();
+            processor.remove("processor_class");
+            processor["image_processor"]["processor_class"] = json!("CLIPProcessor");
         },
     ] {
         let mut files = checkpoint();
@@ -229,6 +271,13 @@ fn refuses_what_transformers_cannot_run_or_the_crate_cannot_honor() {
             files["config.json"]["processor_class"] = json!("CLIPProcessor");
         },
         |files| {
+            let processor = (files.as_object_mut().unwrap())
+                .remove("processor_config.json")
+                .unwrap();
+            files["preprocessor_config.json"] = processor["image_processor"].clone();
+            files["preprocessor_config.json"]["processor_class"] = json!("CLIPProcessor");
+        },
+        |files| {
             files["processor_config.json"]["image_processor"]["auto_map"] =
                 json!({"AutoImageProcessor": "custom_processor.Inkling2ImageProcessor"})
         },
@@ -251,6 +300,10 @@ fn refuses_what_transformers_cannot_run_or_the_crate_cannot_honor() {
                 json!({"auto_map": [null, "custom_tokenizer.InklingTokenizer"]})
         },
         |files| files["tokenizer_config.json"] = json!({"do_resize": true}),
+        |files| {
+            files["tokenizer_config.json"] = json!({});
+            files["special_tokens_map.json"] = json!({"model_specific_special_tokens": null});
+        },
     ] {
         assert!(matches!(refused(edit), MmError::Unsupported { .. }));
     }
@@ -295,6 +348,32 @@ fn refuses_what_transformers_cannot_run_or_the_crate_cannot_honor() {
         },
         |files| files["config.json"]["vision_config"] = json!({"native_patch_size": 16}),
         |files| files["config.json"]["vision_config"] = json!({"patch_size": 20.0}),
+        |files| files["config.json"]["vision_config"] = json!({"num_channels": 1}),
+        |files| {
+            files["tokenizer_config.json"] = json!({"added_tokens_decoder": {
+                "1": {"content": "<|unused_200054|><|unused_200054|>"}
+            }})
+        },
+        |files| {
+            files["tokenizer.json"]["added_tokens"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!({
+                    "id": 1,
+                    "content": "<|vision_start|><|unused_200054|><|unused_200054|>"
+                }))
+        },
+        |files| files["tokenizer.json"]["normalizer"] = json!({"type": "Prepend", "prepend": "X"}),
+        |files| {
+            files["tokenizer_config.json"] = json!({"extra_special_tokens": {
+                "content": "ordinary",
+                "other_token": "<|unused_200054|><|unused_200054|>"
+            }})
+        },
+        |files| {
+            files["tokenizer_config.json"] = json!({});
+            files["special_tokens_map.json"] = json!({"split_special_tokens": true});
+        },
         |files| files["config.json"]["image_token_id"] = json!(4),
         |files| files["config.json"]["image_token_id"] = Value::Null,
     ] {
@@ -316,4 +395,21 @@ fn one_processor_file_cannot_resolve_the_token_id() {
         error.to_string().contains("use spec_from_model_dir"),
         "{error}"
     );
+}
+
+/// `AutoProcessor` reads the image settings only from a file named
+/// preprocessor_config.json.
+#[test]
+fn a_directory_is_not_the_image_settings() {
+    let mut files = checkpoint();
+    let processor = files["processor_config.json"].as_object_mut().unwrap();
+    processor.remove("processor_class");
+    processor["image_processor"]["processor_class"] = json!("Inkling2Processor");
+    files["video_preprocessor_config.json"] = json!({"processor_class": "CLIPProcessor"});
+    let dir = ModelDir::new(&files);
+    std::fs::create_dir(dir.0.join("preprocessor_config.json")).unwrap();
+    assert!(matches!(
+        spec_from_model_dir(&dir.0),
+        Err(MmError::Unsupported { .. })
+    ));
 }
