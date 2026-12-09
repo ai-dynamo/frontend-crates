@@ -64,6 +64,7 @@ pub mod minimax_m3;
 pub mod mistral;
 pub mod muse_glimmer;
 pub mod muse_spark;
+mod nemotron_shortcut;
 pub mod qwen3;
 mod shared_input;
 pub mod solar_open2;
@@ -602,6 +603,14 @@ unified_registry! {
         d.compatible_tool_selectors.extend(["qwen3", "qwen3_coder"].map(str::to_owned));
         d.auto_selection = AutoSelection::RequiresToolSelector;
         d.structural_tag_builder = Some(&crate::structural_tag::builders::QWEN3_CODER);
+    }),
+    "nemotron_shortcut" => (nemotron_shortcut::nemotron_shortcut_unified, |d| {
+        d.thinking = thinking::ThinkingDecl::new(thinking::BOOL_SWITCH_KEYS, thinking::Thinking::On);
+        d.thinking.silent = thinking::SilentStart::InReasoning;
+        d.thinking.disabled_start = thinking::DisabledStart::Response;
+        // The native reader owns tool boundaries so it can use decoded token provenance.
+        d.native_tool_call_marker = Some("<tool_call>");
+        d.notify_model_eos = true;
     }),
     "minimax_m3" | "minimax-m3" => (minimax_m3::minimax_m3_unified, |d| {
         d.thinking = thinking::ThinkingDecl::new(thinking::MINIMAX_SWITCH_KEYS, thinking::Thinking::ModelDecides);

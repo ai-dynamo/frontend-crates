@@ -252,6 +252,15 @@ pub(crate) trait NativeUnified {
     fn restore_native_state(&mut self, starting_state: UnifiedParserStartingState);
 
     fn push_native(&mut self, delta: &str, output: &mut UnifiedParserOutput) -> Result<()>;
+
+    /// See [`UnifiedParser::parse_token_texts_into`]. The default parses the joined text.
+    fn push_token_texts_native(
+        &mut self,
+        token_texts: &[&str],
+        output: &mut UnifiedParserOutput,
+    ) -> Result<()> {
+        self.push_native(&token_texts.concat(), output)
+    }
     fn finish_native(&mut self, output: &mut UnifiedParserOutput) -> Result<()>;
 
     fn native_tool_completion(&self) -> Option<NativeToolCompletion> {
@@ -626,6 +635,18 @@ impl<N: NativeUnified + Send + 'static> UnifiedParser for GuidedRouted<N> {
             .expect("guided mode was checked above")
             .push_into(&guided_input, output)?;
         self.handoff_native(output)
+    }
+
+    fn parse_token_texts_into(
+        &mut self,
+        token_texts: &[&str],
+        output: &mut UnifiedParserOutput,
+    ) -> Result<()> {
+        if self.finished || self.native_fallback_active || self.guided.is_some() {
+            return self.parse_into(&token_texts.concat(), output);
+        }
+        self.started = true;
+        self.native.push_token_texts_native(token_texts, output)
     }
 
     fn parse_token_ids_into(
