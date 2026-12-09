@@ -27,12 +27,14 @@ members = {
 def declares_version(package, key):
     manifest = tomllib.loads(pathlib.Path(package["manifest_path"]).read_text())
     for table in [manifest, *manifest.get("target", {}).values()]:
-        entry = table.get("dev-dependencies", {}).get(key, {})
-        if isinstance(entry, dict) and entry.get("workspace"):
-            workspace = tomllib.loads((root / "Cargo.toml").read_text())["workspace"]
-            entry = workspace["dependencies"][key]
-        if isinstance(entry, str) or "version" in entry:
-            return True
+        # Editions before 2024 also accept the dev_dependencies spelling.
+        for name in ("dev-dependencies", "dev_dependencies"):
+            entry = table.get(name, {}).get(key, {})
+            if isinstance(entry, dict) and entry.get("workspace"):
+                root_manifest = tomllib.loads((root / "Cargo.toml").read_text())
+                entry = root_manifest["workspace"]["dependencies"][key]
+            if isinstance(entry, str) or "version" in entry:
+                return True
     return False
 
 
