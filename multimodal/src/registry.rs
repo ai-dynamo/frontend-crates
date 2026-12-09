@@ -1252,11 +1252,19 @@ fn resolve_inkling2(
             )
         })
         .chain(named_tokens);
+    // transformers refuses a value other than a boolean, and `true` splits the marker copies.
+    if !matches!(
+        tokenizer_key("split_special_tokens"),
+        None | Some(Value::Bool(false))
+    ) {
+        return Err(MmError::invalid_input(
+            "inkling2: split_special_tokens is not false",
+        ));
+    }
     // The processor repeats the marker as text. A vocabulary entry, a word boundary or strip
     // flag, a normalizer, another token that holds it or `split_special_tokens` can merge
     // the copies.
     if added.normalizer.is_some()
-        || tokenizer_key("split_special_tokens") == Some(&Value::Bool(true))
         || tokens.any(|(content, flagged)| match content == token {
             true => flagged,
             false => content.contains(token),

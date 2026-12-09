@@ -410,6 +410,12 @@ fn refuses_what_transformers_cannot_run_or_the_crate_cannot_honor() {
             })
         },
         |files| files["tokenizer_config.json"] = json!({"split_special_tokens": true}),
+        |files| files["tokenizer_config.json"] = json!({"split_special_tokens": "false"}),
+        |files| files["tokenizer_config.json"] = json!({"split_special_tokens": null}),
+        |files| {
+            files["tokenizer_config.json"] = json!({"split_special_tokens": false});
+            files["special_tokens_map.json"] = json!({"split_special_tokens": "false"});
+        },
         |files| {
             for added in files["tokenizer.json"]["added_tokens"]
                 .as_array_mut()
