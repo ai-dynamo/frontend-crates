@@ -13,6 +13,7 @@ use crate::models::glm5_next::{
     Glm5NextSpec, Glm5NextVideoSpec,
 };
 use crate::models::inkling::{InklingProcessor, InklingSpec};
+use crate::models::inkling2::{Inkling2Processor, Inkling2Spec};
 use crate::models::kimi_k3::{KimiK3Processor, KimiK3Spec};
 use crate::models::kimi_k25::{KimiK25Processor, KimiK25Spec};
 use crate::models::llama4::{Llama4Processor, Llama4Spec};
@@ -58,6 +59,9 @@ pub enum ProcessorSpec {
     Glm5NextImage(Glm5NextImageSpec),
     /// Inkling and Inkling-Small images as SGLang's `InklingImageProcessor` gives them.
     Inkling(InklingSpec),
+    /// Inkling 2 image counts as transformers' `Inkling2Processor` gives them;
+    /// pixel processing is unsupported.
+    Inkling2(Inkling2Spec),
     /// Kimi-K3 and K3.1 images. The prompt expansion prints each image's size,
     /// which `layout_with_text` and `layout_from_metadata_with_text` encode
     /// with the host's tokenizer.
@@ -120,6 +124,13 @@ impl TryFrom<Value> for ProcessorSpec {
                 }
                 serde_json::from_value(value).map(Self::Inkling)
             }
+            Some("inkling2") => {
+                // `Inkling2Spec` refuses unknown keys, the tag included.
+                if let Some(spec) = value.as_object_mut() {
+                    spec.remove("family");
+                }
+                serde_json::from_value(value).map(Self::Inkling2)
+            }
             Some("kimi_k3") => {
                 // `KimiK3Spec` refuses unknown keys, the tag included.
                 if let Some(spec) = value.as_object_mut() {
@@ -175,6 +186,7 @@ pub fn build_processor(
         ProcessorSpec::Glm5Next(spec) => Ok(Box::new(Glm5NextProcessor::new(spec)?)),
         ProcessorSpec::Glm5NextImage(spec) => Ok(Box::new(Glm5NextImageProcessor::new(spec)?)),
         ProcessorSpec::Inkling(spec) => Ok(Box::new(InklingProcessor::new(spec)?)),
+        ProcessorSpec::Inkling2(spec) => Ok(Box::new(Inkling2Processor::new(spec)?)),
         ProcessorSpec::KimiK3(spec) => Ok(Box::new(KimiK3Processor::new(spec)?)),
         ProcessorSpec::KimiK25(spec) => Ok(Box::new(KimiK25Processor::new(spec)?)),
         ProcessorSpec::NemotronVl(spec) => Ok(Box::new(NemotronVlProcessor::new(spec)?)),
@@ -341,6 +353,9 @@ fn spec_from_sources(config: &Value, sources: &ProcessorSources) -> Result<Proce
         Some("llama4") => Err(MmError::unsupported(
             "llama4 keeps its image token ids in tokenizer.json; use spec_from_model_dir",
         )),
+        Some(model_type @ ("inkling2" | "inkling2_loop")) => Err(MmError::unsupported(format!(
+            "{model_type} keeps its image token id in the tokenizer files; use spec_from_model_dir"
+        ))),
         Some("mistral_large4") => Err(MmError::unsupported(
             "mistral_large4: the [IMG_BREAK] and [IMG_END] ids are only in params.json; \
              use spec_from_model_dir on a directory that holds it",
@@ -798,6 +813,106 @@ fn resolve_inkling(config: &Value) -> Result<InklingSpec> {
     Ok(spec)
 }
 
+/// What transformers' `Inkling2Processor` runs with: the grid of the image
+/// processor's `size`, and the `tokenizer.json` id of the image token. The
+/// tokenizer's own `image_token` names that token, else `processor_config.json`
+/// does, else it is `<|unused_200054|>`. `config.json` gives only `model_type`.
+fn resolve_inkling2(
+    dir: &std::path::Path,
+    sources: &ProcessorSources,
+    tokenizer: &str,
+) -> Result<Inkling2Spec> {
+    let image = sources.image_knobs()?;
+    // Without a class, `AutoImageProcessor` takes one from `feature_extractor_type`,
+    // `auto_map` or `config.json`.
+    let class = image.get("image_processor_type").unwrap_or(&Value::Null);
+    if !matches!(
+        class.as_str(),
+        Some("Inkling2ImageProcessor" | "Inkling2ImageProcessorFast")
+    ) {
+        return Err(MmError::unsupported(format!(
+            "inkling2: image_processor_type {class} cannot be honored"
+        )));
+    }
+    for class in [
+        sources.processor.get("processor_class"),
+        image.get("processor_class"),
+    ] {
+        if let Some(class) = class.filter(|class| !class.is_null() && *class != "Inkling2Processor")
+        {
+            return Err(MmError::unsupported(format!(
+                "inkling2: processor_class {class} cannot be honored"
+            )));
+        }
+    }
+    // The crate mirrors no resize; transformers refuses one without `resample`.
+    if !matches!(
+        image.get("do_resize"),
+        None | Some(Value::Null | Value::Bool(false))
+    ) {
+        return Err(MmError::unsupported(
+            "inkling2: do_resize cannot be honored",
+        ));
+    }
+    let (patch_height, patch_width) = match image.get("size") {
+        // `Inkling2ImageProcessor.size`.
+        None => (40, 40),
+        Some(Value::Object(size)) if size.keys().all(|key| key == "height" || key == "width") => {
+            let side = |key: &str| {
+                (size.get(key).and_then(Value::as_u64))
+                    .and_then(|n| u32::try_from(n).ok())
+                    .filter(|n| *n > 0)
+                    .ok_or_else(|| {
+                        MmError::invalid_input(format!(
+                            "inkling2: size.{key} is not a positive u32"
+                        ))
+                    })
+            };
+            (side("height")?, side("width")?)
+        }
+        Some(size) => {
+            return Err(MmError::unsupported(format!(
+                "inkling2: size {size} cannot be honored"
+            )));
+        }
+    };
+    // An `extra_special_tokens` entry replaces the top-level key, and either
+    // may be an AddedToken.
+    let tokenizer_config = read_optional_json(dir, "tokenizer_config.json")?;
+    let named = (tokenizer_config.as_ref()).and_then(|config| {
+        [
+            &config["extra_special_tokens"]["image_token"],
+            &config["image_token"],
+        ]
+        .into_iter()
+        .find_map(|value| {
+            (value.as_str())
+                .or_else(|| (value["content"].as_str()).filter(|_| value["__type"] == "AddedToken"))
+        })
+    });
+    let token = match (named, sources.processor.get("image_token")) {
+        (Some(token), _) => token,
+        (None, None) => "<|unused_200054|>",
+        (None, Some(value)) => value
+            .as_str()
+            .ok_or_else(|| MmError::invalid_input("inkling2: image_token is not a string"))?,
+    };
+    // `convert_tokens_to_ids` reads the vocabulary when no added token matches.
+    let image_token_id =
+        match NemotronTokenizer::<serde::de::IgnoredAny>::parse(tokenizer)?.token_id(token) {
+            Ok(id) => id,
+            Err(error) => (NemotronTokenizer::<Value>::parse(tokenizer)?.model["vocab"][token]
+                .as_i64())
+            .and_then(|id| i32::try_from(id).ok())
+            .ok_or(error)?,
+        };
+    Ok(Inkling2Spec {
+        image_token_id,
+        patch_height,
+        patch_width,
+    })
+}
+
 /// `media_proc_cfg` knobs both Kimi image specs read. Each spec refuses
 /// the values its pipeline does not mirror.
 const KIMI_CONSUMED: &[&str] = &[
@@ -1069,8 +1184,10 @@ pub fn processor_sources(dir: &std::path::Path) -> Result<ProcessorSources> {
 /// `tokenizer.json` and, for video, the `video_processor` entry of
 /// `processor_config.json`, as SGLang's Muse processor does. An `inkling_mm_model`
 /// directory needs only `config.json`, and so does a DeepSeek-V4 or V4.1
-/// directory without a processor file. A `glm5_next` directory gives the pixel
-/// spec of [`glm5_next_pixel_spec`] when its files allow one, else the
+/// directory without a processor file. An `inkling2` or `inkling2_loop`
+/// directory reads the processor files, `tokenizer_config.json` for the name of
+/// the image token and `tokenizer.json` for its id. A `glm5_next` directory
+/// gives the pixel spec of [`glm5_next_pixel_spec`] when its files allow one, else the
 /// count-only planner. A `llava` or `llava_next` directory takes the
 /// placeholder count from `config.json` and refuses a `processor_config.json`
 /// field that disagrees. It also refuses the processor class that `AutoProcessor`
@@ -1101,6 +1218,10 @@ pub fn spec_from_model_dir(dir: &std::path::Path) -> Result<ProcessorSpec> {
             resolve_muse_spark(&config, &processor, &tokenizer()?)
         }
         Some("inkling_mm_model") => resolve_inkling(&config).map(ProcessorSpec::Inkling),
+        Some("inkling2" | "inkling2_loop") => {
+            resolve_inkling2(dir, &processor_sources(dir)?, &tokenizer()?)
+                .map(ProcessorSpec::Inkling2)
+        }
         Some("glm5_next") => {
             let sources = processor_sources(dir)?;
             let planner = resolve_glm5_next(&config, &sources)?;

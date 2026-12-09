@@ -1,0 +1,43 @@
+{
+  "config.json": {
+    "model_type": "inkling2_loop"
+  },
+  "processor_config.json": {
+    "image_processor": {
+      "do_convert_rgb": true,
+      "do_normalize": true,
+      "do_rescale": true,
+      "image_mean": [
+        0.5,
+        0.5,
+        0.5
+      ],
+      "image_processor_type": "Inkling2ImageProcessor",
+      "image_std": [
+        0.5,
+        0.5,
+        0.5
+      ],
+      "rescale_factor": 0.00392156862745098,
+      "size": {
+        "height": 40,
+        "width": 40
+      }
+    },
+    "image_token": "<|unused_200054|>",
+    "processor_class": "Inkling2Processor"
+  },
+  "tokenizer.json": {
+    "added_tokens": [
+      {
+        "id": 200054,
+        "content": "<|unused_200054|>",
+        "single_word": false,
+        "lstrip": false,
+        "rstrip": false,
+        "normalized": false,
+        "special": true
+      }
+    ]
+  }
+}
