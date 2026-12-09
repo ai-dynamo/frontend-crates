@@ -1383,6 +1383,12 @@ impl Init {
         use dynamo_parsers_v2::{InvalidGuidedPayloadPolicy, UnifiedParserInit};
         #[cfg(not(conformance_legacy_message_phases))]
         parser.preserve_message_phases(self.preserve_message_phases);
+        // A response schema constrains the answer to one JSON document, which is the
+        // request fact the serving layer passes as the response framing.
+        #[cfg(not(conformance_no_response_framing))]
+        if self.structural_tag.is_some() {
+            parser.set_response_framing(dynamo_parsers_v2::ResponseFraming::ConstrainedJson)?;
+        }
         parser.initialize_request(UnifiedParserInit {
             starting_state: self.starting_state(),
             tool_output_mode: self.output_mode(),

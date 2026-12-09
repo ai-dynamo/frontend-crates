@@ -74,6 +74,8 @@ The setting is read on first use of the shared prose quote tracker and cached fo
 
 Under the default policy, a quoted reasoning closer such as `"</think>"` can end reasoning, and a quoted complete tool call can emit a tool-call event. The quote characters themselves remain ordinary text. Quotes and markers inside an actual tool argument remain argument data under that family's grammar. The default matches the first-delimiter quote policy used by stock SGLang's Qwen3 and DeepSeek-R1 reasoning parsers; it does not establish full parser parity or guarantee training/serving token round trips.
 
+A request that constrains the answer to one JSON document (`response_format`, or guided JSON outside a tool call) changes this for that answer. Call `UnifiedParser::set_response_framing(ResponseFraming::ConstrainedJson)` before the first push. When the first visible answer text opens a JSON object or array, reasoning and tool markers inside that document's strings stay text. Reasoning before the document is parsed as described above, and so is everything after the document closes or after its first byte that is not JSON. A top-level JSON string or scalar is not a document. The default, `ResponseFraming::Lenient`, leaves this section's behavior unchanged. The setting is kept across `reset()`. GPT-OSS and Beam already keep markers inside a JSON message body and accept the setting unchanged.
+
 This setting belongs to v2 scanners. The v1 `BasicReasoningParser` already ends an open reasoning span at its closer despite surrounding prose quotes; this flag does not change v1 behavior.
 
 ## MiniMax M3 parameter progress

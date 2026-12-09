@@ -207,6 +207,26 @@ pub enum ArgumentFraming {
     SchemaConstrained,
 }
 
+/// How the request frames the visible answer. Apply with
+/// [`super::UnifiedParser::set_response_framing`] before the first push.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ResponseFraming {
+    /// Reasoning and tool markers in the answer are structural, including inside
+    /// quotation.
+    #[default]
+    Lenient,
+    /// The request constrains the answer to one JSON document (`response_format`, or
+    /// guided JSON outside a tool call). When the first visible text of the answer
+    /// (of each visible message, in a channel grammar) opens a JSON object or array,
+    /// that document owns its strings: a reasoning or tool marker inside one is
+    /// data. The parser's own reasoning boundary decides where the answer starts,
+    /// so a thought is never read as the document. The document ends where it
+    /// closes or at the first byte that is not JSON, and the rest is parsed as
+    /// usual. Matches serving with grammar-constrained output, where a marker
+    /// inside a string cannot be a control token.
+    ConstrainedJson,
+}
+
 /// Request-scoped native tool-call policy. Apply with
 /// [`super::UnifiedParser::set_tool_call_policy`] before the first push.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

@@ -5581,6 +5581,28 @@ requests:
     - 17
     - 26
     finish_step: true
+  908e81095edb3d1f93178a4aea2672e275100ceb9364c6af799d694b3cb65959:
+    input: '{"note":"</think>"}'
+    init:
+      starting_state: None
+      tool_output_mode: Native
+      named_tool: null
+      structural_tag:
+        schema:
+          type: object
+          properties:
+            note:
+              type: string
+          required:
+          - note
+          additionalProperties: false
+        rejected:
+        - '[]'
+        - '{"note":'
+        - '{"note":1}'
+        - '{}'
+        - '{"note":"x","analysis":"leaked"}'
+    tools: tools_9db8284c68087826
   92392160ba79eda5d0af431fb0e298efd09a29d658d31af6a5f36c24632f5129:
     init:
       starting_state: Reasoning
@@ -6397,6 +6419,28 @@ requests:
     - 8
     - 57
     finish_step: true
+  d07e2385cea2b2217b974b6456420e460a9cdcea683b16f659a60df5dc458432:
+    input: Plan.</think>{"note":"</think>"}
+    init:
+      starting_state: Reasoning
+      tool_output_mode: Native
+      named_tool: null
+      structural_tag:
+        schema:
+          type: object
+          properties:
+            note:
+              type: string
+          required:
+          - note
+          additionalProperties: false
+        rejected:
+        - Plan.</think>[]
+        - 'Plan.</think>{"note":'
+        - Plan.</think>{"note":1}
+        - Plan.</think>{}
+        - Plan.</think>{"note":"x","analysis":"leaked"}
+    tools: tools_9db8284c68087826
   d0e7390255493b48b717ef9297225be0c7950ec5a6907027bc6151e6d8a931b6:
     input: '<|tool_calls_section_begin|><|tool_call_begin|>functions.get_weather:0<|tool_call_argument_begin|>{"city": "Paris"}<|tool_call_end|><|tool_call_begin|>functions.get_weather:1<|tool_call_argument_begin|>{"city": "Paris"}<|tool_call_end|><|tool_calls_section_end|>'
     tools: tools_cbf47ccf5fd2ef00
@@ -12064,3 +12108,25 @@ cases:
     golden:
     - kind: reasoning
       text: Let me think, I should run this command "grep -v '
+  structured_response_reasoning_closer_in_string:
+    description: No-tools response_format schema whose JSON answer holds the family's own reasoning closer inside a string, with no thought before it. The closer is the string's value and stays in the response; reasoning is empty. A response schema constrains the answer to one JSON document, so a marker inside one of its strings is data. The real structural tag must accept the authored stream and every split and reject a wrong type, a missing or extra key and a non-object. Dynamo DYN-5961.
+    policy:
+    - P5
+    - I5
+    display_id: UNIFIED.36-structured_response_reasoning_closer_in_string
+    request: 908e81095edb3d1f93178a4aea2672e275100ceb9364c6af799d694b3cb65959
+    golden:
+    - kind: text
+      text: '{"note":"</think>"}'
+  structured_response_reasoning_closer_in_string_after_reasoning:
+    description: No-tools response_format schema whose JSON answer, after free reasoning, holds the family's own reasoning closer inside a string. The thought ends at its first closer; the second one is the string's value and stays in the response. A response schema constrains the answer to one JSON document, so a marker inside one of its strings is data. The real structural tag must accept the authored stream and every split and reject a wrong type, a missing or extra key and a non-object. Dynamo DYN-5961.
+    policy:
+    - P5
+    - I5
+    display_id: UNIFIED.36-structured_response_reasoning_closer_in_string_after_reasoning
+    request: d07e2385cea2b2217b974b6456420e460a9cdcea683b16f659a60df5dc458432
+    golden:
+    - kind: reasoning
+      text: Plan.
+    - kind: text
+      text: '{"note":"</think>"}'

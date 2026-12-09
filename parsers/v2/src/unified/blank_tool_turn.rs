@@ -39,8 +39,8 @@
 //! keep their output unchanged (see [`applies_to`]).
 
 use super::{
-    NativeToolCompletion, ReasoningPrefillState, ToolCallPolicy, UnifiedParser, UnifiedParserEvent,
-    UnifiedParserInit, UnifiedParserInputCapabilities, UnifiedParserOutput,
+    NativeToolCompletion, ReasoningPrefillState, ResponseFraming, ToolCallPolicy, UnifiedParser,
+    UnifiedParserEvent, UnifiedParserInit, UnifiedParserInputCapabilities, UnifiedParserOutput,
 };
 use crate::tool_calling::traits::Result;
 
@@ -150,6 +150,10 @@ impl UnifiedParser for BlankToolTurn {
 
     fn set_tool_call_policy(&mut self, policy: ToolCallPolicy) -> Result<()> {
         self.inner.set_tool_call_policy(policy)
+    }
+
+    fn set_response_framing(&mut self, framing: ResponseFraming) -> Result<()> {
+        self.inner.set_response_framing(framing)
     }
 
     /// Token-id ingestion (GPT-OSS Harmony) gets the same rule as text deltas.

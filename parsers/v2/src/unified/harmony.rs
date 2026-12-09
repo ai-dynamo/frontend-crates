@@ -19,8 +19,8 @@ use openai_harmony::chat::Role;
 use crate::tool_calling::arguments::{parsed_json_literal, raw_json_literal, valid_json_reader};
 use crate::tool_calling::traits::{Result, Tool, ToolCallDelta};
 use crate::unified::{
-    GuidedChannel, GuidedGrammar, GuidedReasoning, GuidedRouted, NativeUnified, UnifiedParser,
-    UnifiedParserInit, UnifiedParserInputCapabilities, UnifiedParserOutput,
+    GuidedChannel, GuidedGrammar, GuidedReasoning, GuidedRouted, NativeUnified, ResponseFraming,
+    UnifiedParser, UnifiedParserInit, UnifiedParserInputCapabilities, UnifiedParserOutput,
     UnifiedParserStartingState, UnifiedToolOutputMode,
 };
 
@@ -1284,6 +1284,10 @@ impl NativeUnified for HarmonyNative {
     fn preserve_special_tokens(&self) -> bool {
         true
     }
+
+    /// Accepted without a change: a Harmony message body that is a JSON document
+    /// already keeps the control markers inside its strings, whatever the request.
+    fn set_response_framing(&mut self, _framing: ResponseFraming) {}
 
     fn input_capabilities(&self) -> UnifiedParserInputCapabilities {
         UnifiedParserInputCapabilities {

@@ -49,10 +49,11 @@ use std::collections::HashSet;
 use std::sync::OnceLock;
 
 use crate::tool_calling::debug::is_truthy;
+use crate::tool_calling::json_prefix::{JsonPrefixState, is_json_whitespace};
 use crate::tool_calling::traits::{ToolCallDelta, ToolParseResult};
 use crate::unified::{
     GuidedChannel, GuidedChannelState, GuidedTurnScope, Kind, MalformedToolCall,
-    MalformedToolCallPolicy, ToolCallPolicy, UnifiedParserEvent,
+    MalformedToolCallPolicy, ResponseFraming, ToolCallPolicy, UnifiedParserEvent,
 };
 
 /// Declarative channel envelope for grammars whose messages are framed as
@@ -161,6 +162,116 @@ impl JsonBodyState {
     pub(crate) fn inside_string_at(mut self, buffer: &str, at: usize) -> bool {
         self.advance(&buffer[..at]);
         self.shape == Some(true) && self.in_string
+    }
+}
+
+/// The JSON document a request with [`ResponseFraming::ConstrainedJson`] answers with.
+///
+/// Unlike [`JsonBodyState`], which lets a channel body's shape decide, this is armed by
+/// the request: outside a channel envelope a quoted marker in an ordinary answer is
+/// structural, so the document's strings are kept only when the request constrains the
+/// answer to JSON. The owning state machine calls [`Self::scan`] on its unconsumed bytes
+/// only while it is in the visible answer (outside a thought and outside a tool call),
+/// so the family's own reasoning boundary decides where the answer starts.
+#[derive(Default)]
+pub(crate) struct JsonAnswer {
+    phase: JsonAnswerPhase,
+    json: JsonPrefixState,
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum JsonAnswerPhase {
+    /// The request does not constrain the answer, or this answer is settled.
+    #[default]
+    Off,
+    /// No visible answer text yet apart from blanks.
+    Waiting,
+    /// Inside the document.
+    Open,
+}
+
+pub(crate) enum JsonAnswerScan {
+    /// Nothing here belongs to a document; parse the bytes as usual.
+    Inactive,
+    /// The opener is the last byte so far; the next one decides.
+    Pending,
+    /// This many leading bytes are the document (and the blanks before it): visible
+    /// text, with every marker in them data.
+    Text(usize),
+}
+
+impl JsonAnswer {
+    /// Start a stream, or a new visible message of one: wait for the answer when the
+    /// request constrains it to JSON.
+    pub(crate) fn reset(&mut self, framing: ResponseFraming) {
+        *self = Self {
+            phase: match framing {
+                ResponseFraming::Lenient => JsonAnswerPhase::Off,
+                ResponseFraming::ConstrainedJson => JsonAnswerPhase::Waiting,
+            },
+            json: JsonPrefixState::default(),
+        };
+    }
+
+    /// Visible answer text left through the ordinary path. Once it holds anything
+    /// but blanks the answer has started without a document, at every chunking.
+    pub(crate) fn note_text(&mut self, text: &str) {
+        if self.phase == JsonAnswerPhase::Waiting
+            && !text.trim_matches(is_json_whitespace).is_empty()
+        {
+            self.phase = JsonAnswerPhase::Off;
+        }
+    }
+
+    /// Classify the unconsumed bytes of the visible answer.
+    pub(crate) fn scan(&mut self, text: &str, flush: bool) -> JsonAnswerScan {
+        let mut cursor = 0;
+        if self.phase == JsonAnswerPhase::Waiting {
+            let lead = text.len() - text.trim_start_matches(is_json_whitespace).len();
+            let mut rest = text[lead..].chars();
+            let opener = match rest.next() {
+                Some(opener @ ('{' | '[')) => opener,
+                // Blank so far, or a marker or prose: the ordinary path owns it and
+                // reports prose through `note_text`.
+                _ => return JsonAnswerScan::Inactive,
+            };
+            // The byte after the opener separates a document from markup that
+            // shares its first byte, such as a `[`-led control token. Until it
+            // arrives nothing is known, and at the end of the stream nothing follows.
+            let Some(next) = rest.next() else {
+                return if flush {
+                    JsonAnswerScan::Inactive
+                } else {
+                    JsonAnswerScan::Pending
+                };
+            };
+            let mut json = JsonPrefixState::new(opener);
+            json.consume(next);
+            if json.invalid {
+                return JsonAnswerScan::Inactive;
+            }
+            self.phase = JsonAnswerPhase::Open;
+            self.json = JsonPrefixState::new(opener);
+            cursor = lead + opener.len_utf8();
+        }
+        if self.phase != JsonAnswerPhase::Open {
+            return JsonAnswerScan::Inactive;
+        }
+        for (at, c) in text[cursor..].char_indices() {
+            self.json.consume(c);
+            if self.json.invalid {
+                // Not JSON: the document ends before this byte and the ordinary
+                // path reads it, markup included.
+                self.phase = JsonAnswerPhase::Off;
+                return JsonAnswerScan::Text(cursor + at);
+            }
+            if self.json.complete {
+                // Closed: whatever follows is parsed as usual.
+                self.phase = JsonAnswerPhase::Off;
+                return JsonAnswerScan::Text(cursor + at + c.len_utf8());
+            }
+        }
+        JsonAnswerScan::Text(text.len())
     }
 }
 
@@ -2170,6 +2281,9 @@ pub(crate) struct WrappedBlockScanner<E: InvokeEmitter> {
     /// so a prompt-consumed `role NAME` lead must be held, not emitted.
     header_slot: bool,
     policy: ToolCallPolicy,
+    response_framing: ResponseFraming,
+    /// The answer document of a JSON-constrained request (wrapped-block grammars).
+    json_answer: JsonAnswer,
     finish_at_eos: bool,
     dropped_incomplete_call: bool,
     #[cfg(test)]
@@ -2222,6 +2336,8 @@ impl<E: InvokeEmitter> WrappedBlockScanner<E> {
             env_json: JsonBodyState::default(),
             header_slot: true,
             policy: ToolCallPolicy::default(),
+            response_framing: ResponseFraming::default(),
+            json_answer: JsonAnswer::default(),
             finish_at_eos: false,
             dropped_incomplete_call: false,
             #[cfg(test)]
@@ -2279,6 +2395,14 @@ impl<E: InvokeEmitter> WrappedBlockScanner<E> {
         if let Some(boundary) = self.invoke_boundary.as_mut() {
             boundary.configure(policy);
         }
+    }
+
+    /// Request-scoped answer framing. Survives `reset`. A channel envelope already
+    /// reads a JSON-shaped body's strings as data, so only wrapped-block grammars
+    /// consult it.
+    pub(crate) fn set_response_framing(&mut self, framing: ResponseFraming) {
+        self.response_framing = framing;
+        self.json_answer.reset(framing);
     }
 
     /// Consume one template separator before native tool openers, retaining it
@@ -2521,6 +2645,7 @@ impl<E: InvokeEmitter> WrappedBlockScanner<E> {
         // reply that ended inside a string, it made the next reply's terminator
         // read as string data (or a quoted marker read as the terminator).
         self.env_json.reset();
+        self.json_answer.reset(self.response_framing);
         pending
     }
 
@@ -3700,6 +3825,26 @@ impl<E: InvokeEmitter> WrappedBlockScanner<E> {
             return self.drain_envelope(env, flush, out);
         }
         loop {
+            // A JSON-constrained request's answer document comes before every marker
+            // search: its strings are data. This runs only in the visible answer, so
+            // an open thought still ends at its own closer and nowhere else.
+            if !self.in_block
+                && !self.in_reasoning
+                && !self.anchored_invoke
+                && !self.suppress_normal_text
+            {
+                match self.json_answer.scan(&self.buffer, flush) {
+                    JsonAnswerScan::Pending => break,
+                    JsonAnswerScan::Text(length) if length > 0 => {
+                        push_run(out, Kind::Text, &self.buffer[..length]);
+                        self.prose.clear();
+                        self.consume_buffer_prefix(length);
+                        continue;
+                    }
+                    JsonAnswerScan::Text(_) | JsonAnswerScan::Inactive => {}
+                }
+            }
+
             if !self.in_block && !self.anchored_invoke && !self.special_token_markers {
                 let control = self.prose.classify(
                     &self.buffer,
@@ -3732,6 +3877,9 @@ impl<E: InvokeEmitter> WrappedBlockScanner<E> {
                     let prose = self.buffer[..length].to_owned();
                     self.consume_buffer_prefix(length);
                     self.prose.consume(&prose);
+                    if !self.in_reasoning && !self.suppress_normal_text {
+                        self.json_answer.note_text(&prose);
+                    }
                     if self.in_reasoning || !self.suppress_normal_text {
                         push_run(
                             out,
@@ -4012,6 +4160,7 @@ impl<E: InvokeEmitter> WrappedBlockScanner<E> {
                 if next_open.is_none_or(|open| pos < open) {
                     if !self.suppress_normal_text && pos > 0 {
                         push_run(out, Kind::Text, &self.buffer[..pos]);
+                        self.json_answer.note_text(&self.buffer[..pos]);
                     }
                     self.prose
                         .consume_recovery(&self.buffer[..pos], &self.spec.invoke_start);
@@ -4045,6 +4194,7 @@ impl<E: InvokeEmitter> WrappedBlockScanner<E> {
                 if emit_len > 0 {
                     if !self.suppress_normal_text {
                         push_run(out, Kind::Text, &self.buffer[..emit_len]);
+                        self.json_answer.note_text(&self.buffer[..emit_len]);
                     }
                     self.prose
                         .consume_recovery(&self.buffer[..emit_len], &self.spec.invoke_start);
@@ -4057,6 +4207,7 @@ impl<E: InvokeEmitter> WrappedBlockScanner<E> {
                 let emit_len = start - self.tool_separator_len_at(start);
                 if !self.suppress_normal_text {
                     push_run(out, Kind::Text, &self.buffer[..emit_len]);
+                    self.json_answer.note_text(&self.buffer[..emit_len]);
                 }
                 self.uncommitted_block
                     .push_str(&self.buffer[emit_len..start]);

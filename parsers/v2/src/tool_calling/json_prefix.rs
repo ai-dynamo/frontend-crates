@@ -61,7 +61,7 @@ enum JsonNumberState {
     Exponent,
 }
 
-fn is_json_whitespace(ch: char) -> bool {
+pub(crate) fn is_json_whitespace(ch: char) -> bool {
     matches!(ch, ' ' | '\t' | '\n' | '\r')
 }
 
