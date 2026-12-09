@@ -1,22 +1,22 @@
-capture_selection: {"family":"kimi_k3","implementation":"vllm_python_batch","lineage":[{"family":"kimi_k3","implementation":"vllm_python_batch","kind":"history","path":"conformance/fixtures-unified-v2/families/kimi_k3/vllm_python_batch-0.34.0.yaml","version":"0.34.0"}],"mode":"unified","payload_sha256":"d12bc3a260c32e94986898180e66725f0d1df2c84c5ba8d0efa19847308238e8","source":"conformance/fixtures-unified-v2/families/kimi_k3/vllm_python_batch-0.34.0.yaml","surface":"unified","version":"0.34.0"}
+capture_selection: {"family":"kimi_k3","implementation":"vllm_python_batch","lineage":[{"family":"kimi_k3","implementation":"vllm_python_batch","kind":"history","path":"conformance/fixtures-unified-v2/families/kimi_k3/vllm_python_batch-0.35.0.yaml","version":"0.35.0"}],"mode":"unified","payload_sha256":"9efbceeca38877c20776ef9ee4661c7e94643a773523eaa45dc7950d23eaa605","source":"conformance/fixtures-unified-v2/families/kimi_k3/vllm_python_batch-0.35.0.yaml","surface":"unified","version":"0.35.0"}
 document:
   mode: unified
 execution_proof:
   receipt:
     implementation: vllm_python_batch
-    version: 0.34.0
-    artifact_sha256: 79ca4b3cd74aec08c4bf476bdf0cb15735b605ae5368526a2faae1e30f044ca2
-    extracted_package_sha256: 94399d73419d728e3b83553c623fe36322de2d373b3b69da1cdd40946f0f8a97
+    version: 0.35.0
+    artifact_sha256: c1d271311e83a8272ef2b596f28f1145599dde26acdcc38046bb306fc762475b
+    extracted_package_sha256: fd4c619639c3680869921f0cc33c75aa731b3ef7061053b9cb7412299dea5729
     status: executed
     parser_apis:
       protocol: entrypoints.openai.chat_completion.protocol
       tools: tool_parsers
       reasoning: reasoning
       combined: parser.parser_manager
-    source_sha256: fc41bff0cb6b7bfdea1610bcd7ce35ffa04fb5236fc2e29fef4c9e46cfa839bb
-    adapter_sha256: f9490f34ccd65dccff0a63de9156e6e8164938facac2388304cfcc7cb8260fea
-    job_sha256: 51afd33454d214351cf87c4f9dd2a104c6589feee97092ce2ebbbd891b8747ec
-    results_sha256: bc3844660505fe7ae632aaadd98ba8521d180cd2e8ae2f5c5771a1b04c92c854
+    source_sha256: 2b3648d33ac4aee83528f50de1124a6f80917508a1601e01f90f1540457949ff
+    adapter_sha256: 3b97b15f5b42f11ddf83a0a6076c241364b557087cfcf402d192db55dc69bb02
+    job_sha256: 2b5cb11f82f56ac8dd6955ae49f8d53dc8398c7e81f096051198f37597391766
+    results_sha256: de6d1b675ec3c95bdc4c0c34c8cefe911220923b2f63e031582bdcd23f3a3953
   requests:
     tool_only: 078188d2aa011ade22ade119671104ca195aac6e64d44519dcd6eee04dfbe12c
     reason_only: d6d9bdc49636bd614ce3efa91b93b02b3aa1ebd51700812ddb92e6f8808e3e8d
@@ -349,42 +349,48 @@ execution_proof:
     UNIFIED.40-native_quoted_reasoning_closer_default: 57274b1fcfb0c06ad41eed5c1978afa8aa801f21c53576e2e2d6637a19dbdc85
     UNIFIED.40-native_raw_string_before_reasoning_closer: cf567b8bca649621a8d59694d4bd0b402418739c396a700c6e2b2b73addf66f3
     UNIFIED.8-native_quoted_complete_call_default: d8471dce6f394b73e61d21b80777a486ee315e7f68eb206a738e3b3d116bab7c
-    inch_mark_before_reasoning_closer: bc68e4471283173538680e3225ce976ae2bf52bf7e408fd1cad75d317f3c24cf
-    decade_apostrophe_before_reasoning_closer: 9c099212eee5561a30f5777f169885c0e24cb3c5e234506de38ad50ddfdd4f54
-    decade_apostrophe_before_reasoning_closer_mixed_quotes: 891e1f8cefb585241a7038316595f2094728f0cd0d61b043c959159db1512878
-    native_unquoted_reasoning_closer_in_sentence_then_closer: e5ce6b2401ba5511a928a64d27da98f07ed742187d79e3d6412d5dcccd43c683
-    native_unquoted_reasoning_closer_in_sentence: 1403705d4476e7dace309db89f5bd9114249a9625abb518b86111a0ee00a3798
-    native_reasoning_closer_in_quoted_sentence: 9af67b9fd8afdb77e93264629db3b816275f61aa4beb13e08a5f43eb6a280bc0
     closed_command_quote_before_reasoning_closer: c4ca192ed2d35af7016bd8d8ef025f477ed3b12c45a1ea70cc019a2f38113763
-    unclosed_command_quote_before_reasoning_closer: 3f68751af23d3fd6ea382eb412f418857e907ac3f94b886d168f995748e46019
-    unclosed_command_backtick_before_reasoning_closer: 3baf76662a4175b21cb8289995f3fcd461fc63187e9ff4d72fd0000a12583578
-    sql_fragment_before_reasoning_closer: d6f83a70c30fa58c08707aa97befdf84e4664eafbb5dcba4a33dcfb9a85dc25c
-    quoted_name_possessive_inline_closer: 8a08581310e7b27dd2696598ccc2d0c3834da764d9ebdad7c61be491d22b22e7
-    inch_mark_before_reasoning_closer_quoted_answer: a2b4b653616381809501a1dfffac2746f1d08407e4b646af9e70f673217818cd
-    unclosed_backtick_before_reasoning_closer: 41a7a933d4dc391577a409780263a6472d828854e1dfadf903d811979cbe8abd
+    decade_apostrophe_before_reasoning_closer: 9c099212eee5561a30f5777f169885c0e24cb3c5e234506de38ad50ddfdd4f54
     decade_apostrophe_before_reasoning_closer_leading_apostrophe: 08551a781962fdfe8cebf39d154ca51108f9a0258a6e756ea9e156e37f91e182
-    unclosed_command_backtick_before_reasoning_closer_later_backticks: 11592d96d9458b7910ca4ede20e81e7ef45bfff997482dfdef4634546d613f6f
+    decade_apostrophe_before_reasoning_closer_mixed_quotes: 891e1f8cefb585241a7038316595f2094728f0cd0d61b043c959159db1512878
+    inch_mark_before_reasoning_closer: bc68e4471283173538680e3225ce976ae2bf52bf7e408fd1cad75d317f3c24cf
+    inch_mark_before_reasoning_closer_quoted_answer: a2b4b653616381809501a1dfffac2746f1d08407e4b646af9e70f673217818cd
     mixed_quotes_before_reasoning_closer: f76427677498129dbf56d7ee7d75f5a538fb2baf16ae9393c8e24d67a3b96c93
-    native_quoted_reasoning_closer_then_answer: 7255ccedba3ec11073f94f799d71f645601bf2719b18ad871729ab4cca6178e7
+    native_quoted_control_then_call_progress: a637f7d5f8bdd8546395171c64ceb85f10e10479c252a47b7b8765ae2e9e6e84
+    kimi_k3_repeated_think_to_response_handoff: cf61df066ddce55d877e8fe1137b8d1fe8048d13ab0da4a68fb3a6c9becc7545
+    kimi_k3_orphan_response_reasoning_markers: 5a46b6791d2d3a519b243a461fa4e9a7052791e08aadbb7bdb32cca992f13390
+    kimi_k3_reasoning_recovery_orphan_response_markers: 5df68aa36a22fc95447e5db771e7dbfe08851a57b753f40a5c14d1428cbe2a01
+    kimi_k3_short_reasoning_close: e3f2418468aeddf58b8a7d9d4f7261438d358f438065a90674e6f527f372e2c4
     native_quoted_reasoning_closer_in_sentence: 3b4e567c33bcc47578dc7252916bf2408087ae23e082e91964fde979dda3b254
+    native_quoted_reasoning_closer_then_answer: 7255ccedba3ec11073f94f799d71f645601bf2719b18ad871729ab4cca6178e7
+    native_reasoning_closer_in_quoted_sentence: 9af67b9fd8afdb77e93264629db3b816275f61aa4beb13e08a5f43eb6a280bc0
+    native_unquoted_reasoning_closer_in_sentence: 1403705d4476e7dace309db89f5bd9114249a9625abb518b86111a0ee00a3798
+    native_unquoted_reasoning_closer_in_sentence_then_closer: e5ce6b2401ba5511a928a64d27da98f07ed742187d79e3d6412d5dcccd43c683
+    quoted_name_possessive_inline_closer: 8a08581310e7b27dd2696598ccc2d0c3834da764d9ebdad7c61be491d22b22e7
     reason_markup_in_arg_empty_span_then_text: e1caacf1be6b5e9790b29d48b33f7efc627fb54c89077135ef96db717b32a090
     reason_markup_in_arg_empty_span_then_text_with_path: 4c2944178b3c766d40212a44306c1aa9dfd6c984f40fc5c04a66c2d54b9a7d4d
-    native_quoted_control_then_call_progress: a637f7d5f8bdd8546395171c64ceb85f10e10479c252a47b7b8765ae2e9e6e84
+    sql_fragment_before_reasoning_closer: d6f83a70c30fa58c08707aa97befdf84e4664eafbb5dcba4a33dcfb9a85dc25c
+    unclosed_backtick_before_reasoning_closer: 41a7a933d4dc391577a409780263a6472d828854e1dfadf903d811979cbe8abd
+    unclosed_command_backtick_before_reasoning_closer: 3baf76662a4175b21cb8289995f3fcd461fc63187e9ff4d72fd0000a12583578
+    unclosed_command_backtick_before_reasoning_closer_later_backticks: 11592d96d9458b7910ca4ede20e81e7ef45bfff997482dfdef4634546d613f6f
+    unclosed_command_quote_before_reasoning_closer: 3f68751af23d3fd6ea382eb412f418857e907ac3f94b886d168f995748e46019
+    kimi_k3_repeated_think_to_response_handoff_split_markers: f8370b48ac2950925a501f1b7097faff9d7d140061bb9dde6cee44a1a279acb5
+    kimi_k3_short_reasoning_close_split_before_gt: 6b99775e36f025d7c79626b6b5102c587fb3d376c14086f0e4971022e51d99c2
 schema_version: 3
 provenance:
   status: captured
-  origin: origin_a9ebfc6a548e2d29
+  origin: origin_190af72b4fe9befc
 origins:
-  origin_a9ebfc6a548e2d29:
-    crate_version: 0.34.0
-    source_sha256: fc41bff0cb6b7bfdea1610bcd7ce35ffa04fb5236fc2e29fef4c9e46cfa839bb
-    adapter_sha256: f9490f34ccd65dccff0a63de9156e6e8164938facac2388304cfcc7cb8260fea
-    job_sha256: 51afd33454d214351cf87c4f9dd2a104c6589feee97092ce2ebbbd891b8747ec
+  origin_190af72b4fe9befc:
+    crate_version: 0.35.0
+    source_sha256: 2b3648d33ac4aee83528f50de1124a6f80917508a1601e01f90f1540457949ff
+    adapter_sha256: 3b97b15f5b42f11ddf83a0a6076c241364b557087cfcf402d192db55dc69bb02
+    job_sha256: 2b5cb11f82f56ac8dd6955ae49f8d53dc8398c7e81f096051198f37597391766
 producers:
-  producer_56c9d944f5a24f09:
+  producer_7872e1b4f792ee2a:
     captured_with:
-      vllm_python_batch: 0.34.0
-    capture_origin: origin_a9ebfc6a548e2d29
+      vllm_python_batch: 0.35.0
+    capture_origin: origin_190af72b4fe9befc
 contexts:
   context_707dc69eabc3a207:
     mode: unified
@@ -1377,8 +1383,8 @@ contexts:
         normal_text: ''
         calls: []
 record_defaults:
-  member: conformance/fixtures-unified-v2/families/kimi_k3/vllm_python_batch-0.34.0.yaml
-  producer: producer_56c9d944f5a24f09
+  member: conformance/fixtures-unified-v2/families/kimi_k3/vllm_python_batch-0.35.0.yaml
+  producer: producer_7872e1b4f792ee2a
   context: context_707dc69eabc3a207
 records:
   UNIFIED.40-native_quoted_reasoning_closer_default:
@@ -2390,6 +2396,12 @@ records:
       assembled:
       - kind: text
         text: done
+  kimi_k3_orphan_response_reasoning_markers:
+    case_key: kimi_k3_orphan_response_reasoning_markers
+    request: 5a46b6791d2d3a519b243a461fa4e9a7052791e08aadbb7bdb32cca992f13390
+    unavailable:
+      code: unsupported_request_mode
+      detail: Legacy batch API cannot apply this authored initialization or finish reason
   kimi_k3_raw_json_arguments:
     case_key: kimi_k3_raw_json_arguments
     context: context_f1021408c819491f
@@ -2406,6 +2418,36 @@ records:
       assembled:
       - kind: reasoning
         text: <|open|>tools<|sep|><|open|>call tool="run" index="1"<|sep|><|open|>json type="object"<|sep|>{"cmd":"unfinished
+  kimi_k3_reasoning_recovery_orphan_response_markers:
+    case_key: kimi_k3_reasoning_recovery_orphan_response_markers
+    request: 5df68aa36a22fc95447e5db771e7dbfe08851a57b753f40a5c14d1428cbe2a01
+    unavailable:
+      code: unsupported_request_mode
+      detail: Legacy batch API cannot apply this authored initialization or finish reason
+  kimi_k3_repeated_think_to_response_handoff:
+    case_key: kimi_k3_repeated_think_to_response_handoff
+    request: cf61df066ddce55d877e8fe1137b8d1fe8048d13ab0da4a68fb3a6c9becc7545
+    unavailable:
+      code: unsupported_request_mode
+      detail: Legacy batch API cannot apply this authored initialization or finish reason
+  kimi_k3_repeated_think_to_response_handoff_split_markers:
+    case_key: kimi_k3_repeated_think_to_response_handoff_split_markers
+    request: f8370b48ac2950925a501f1b7097faff9d7d140061bb9dde6cee44a1a279acb5
+    unavailable:
+      code: unsupported_request_mode
+      detail: Legacy batch API cannot apply this authored initialization or finish reason
+  kimi_k3_short_reasoning_close:
+    case_key: kimi_k3_short_reasoning_close
+    request: e3f2418468aeddf58b8a7d9d4f7261438d358f438065a90674e6f527f372e2c4
+    unavailable:
+      code: unsupported_request_mode
+      detail: Legacy batch API cannot apply this authored initialization or finish reason
+  kimi_k3_short_reasoning_close_split_before_gt:
+    case_key: kimi_k3_short_reasoning_close_split_before_gt
+    request: 6b99775e36f025d7c79626b6b5102c587fb3d376c14086f0e4971022e51d99c2
+    unavailable:
+      code: unsupported_request_mode
+      detail: Legacy batch API cannot apply this authored initialization or finish reason
   kimi_k3_spaced_xtml_markers:
     case_key: kimi_k3_spaced_xtml_markers
     context: context_b9c51a0a94514756

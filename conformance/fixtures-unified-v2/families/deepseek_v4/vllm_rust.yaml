@@ -1,64 +1,61 @@
-capture_selection: {"family":"deepseek_v4","implementation":"vllm_rust","lineage":[{"family":"deepseek_v4","implementation":"vllm_rust","kind":"history","path":"conformance/fixtures-unified-v2/families/deepseek_v4/vllm_rust-0.34.0.yaml","version":"0.34.0"}],"mode":"unified","payload_sha256":"63d8641448f2c2ca22b8f4dcdc2aa4a02dd406c25a87d62f2ba81fb2c0c698cd","source":"conformance/fixtures-unified-v2/families/deepseek_v4/vllm_rust-0.34.0.yaml","surface":"unified","version":"0.34.0"}
+capture_selection: {"family":"deepseek_v4","implementation":"vllm_rust","lineage":[{"family":"deepseek_v4","implementation":"vllm_rust","kind":"history","path":"conformance/fixtures-unified-v2/families/deepseek_v4/vllm_rust-0.35.0.yaml","version":"0.35.0"}],"mode":"unified","payload_sha256":"c54863220ebad4d5148faf1067423fc1aa50ca8e84be4f7878c0d23020cd53c7","source":"conformance/fixtures-unified-v2/families/deepseek_v4/vllm_rust-0.35.0.yaml","surface":"unified","version":"0.35.0"}
 document:
   mode: unified
 schema_version: 3
 provenance:
   status: legacy
   captured_with:
-    vllm_rust: 0.34.0
+    vllm_rust: 0.35.0
 origins: {}
 producers:
-  producer_508f6c456a3465a5:
+  producer_cc41a580e5cfb8b6:
     captured_with:
-      vllm_rust: 0.34.0
+      vllm_rust: 0.35.0
 contexts:
-  context_64a02e74c5bd1366:
+  context_a41b4bbce314e5a0:
     mode: unified
     record_metadata:
       vllm_rust_capture_provenance:
         implementation: vllm_rust
-        version: 0.34.0
-        git_commit: 62d4bc3c7e33b1b6c906e233e6af2d3506c482ca
+        version: 0.35.0
+        git_commit: 4cc0dd4cb95e7cbe783e2532778520cfda95b914
+        source_sha256: 99116bcfe05a3ebdc4f2c28a97e16f01cf2474966f2c2f420b0b99b54ffc92d9
+        adapter_sha256: 8ff71766bbc93d5866e99f43a5b00247d47ddf4276307dffa3b1c4064f2a1b4e
         status: executed
-        source_sha256: 90e17ff3474fa72c341c46e0a0bcb8bf282fd1ee4a7816581fcda19fb1b3f393
-        adapter_sha256: e93e9be80a046c8f247320c4d7cac7c3cd4544946cfbfacba344617ab1b21c9e
-        job_sha256: 4e3cb2739df889d6460cc6cbabe919c4bcf45e145bb808d5dbc18100b6eca62f
-        results_sha256: 458990f139fb2511291d15f096006a2216ef5cb3bd1960ce9e751c1b701800b2
-  context_8825bdc36ef61861:
+        job_sha256: 8179ae880fb74385c68d111995a81beeed5029926b467862f8e9dd7d00b4e118
+        results_sha256: aea2022aaf04ea91c16c6080f19582cf99926a96a1aada461ddac13d362560e4
+  context_05047739cfba7b46:
     mode: unified
     record_metadata:
       partial_chunks:
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
+      - expected:
+        - arguments: ''
+          kind: tool_call
+          name: get_weather
+        - arguments: '{"city": "'
+          kind: tool_call
+          name: null
+        - arguments: bad</｜DSML｜invoke><｜DSML｜invoke name=\"f\"></｜DSML｜invoke></｜DSML｜tool_calls>
+          kind: tool_call
+          name: null
       vllm_rust_capture_provenance:
         implementation: vllm_rust
-        version: 0.34.0
-        git_commit: 62d4bc3c7e33b1b6c906e233e6af2d3506c482ca
+        version: 0.35.0
+        git_commit: 4cc0dd4cb95e7cbe783e2532778520cfda95b914
+        source_sha256: 99116bcfe05a3ebdc4f2c28a97e16f01cf2474966f2c2f420b0b99b54ffc92d9
+        adapter_sha256: 8ff71766bbc93d5866e99f43a5b00247d47ddf4276307dffa3b1c4064f2a1b4e
         status: executed
-        source_sha256: 90e17ff3474fa72c341c46e0a0bcb8bf282fd1ee4a7816581fcda19fb1b3f393
-        adapter_sha256: e93e9be80a046c8f247320c4d7cac7c3cd4544946cfbfacba344617ab1b21c9e
-        job_sha256: 4e3cb2739df889d6460cc6cbabe919c4bcf45e145bb808d5dbc18100b6eca62f
-        results_sha256: 458990f139fb2511291d15f096006a2216ef5cb3bd1960ce9e751c1b701800b2
-  context_75554b8ccd63e7ee:
+        job_sha256: 8179ae880fb74385c68d111995a81beeed5029926b467862f8e9dd7d00b4e118
+        results_sha256: aea2022aaf04ea91c16c6080f19582cf99926a96a1aada461ddac13d362560e4
+  context_39972dc866d20908:
     mode: unified
     record_metadata:
       partial_chunks:
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected: []
       - expected:
-        - kind: reasoning
-          text: quoted
+        - arguments: ''
+          kind: tool_call
+          name: lookup
       - expected: []
       - expected: []
       - expected: []
@@ -73,60 +70,48 @@ contexts:
       - expected: []
       vllm_rust_capture_provenance:
         implementation: vllm_rust
-        version: 0.34.0
-        git_commit: 62d4bc3c7e33b1b6c906e233e6af2d3506c482ca
+        version: 0.35.0
+        git_commit: 4cc0dd4cb95e7cbe783e2532778520cfda95b914
+        source_sha256: 99116bcfe05a3ebdc4f2c28a97e16f01cf2474966f2c2f420b0b99b54ffc92d9
+        adapter_sha256: 8ff71766bbc93d5866e99f43a5b00247d47ddf4276307dffa3b1c4064f2a1b4e
         status: executed
-        source_sha256: 90e17ff3474fa72c341c46e0a0bcb8bf282fd1ee4a7816581fcda19fb1b3f393
-        adapter_sha256: e93e9be80a046c8f247320c4d7cac7c3cd4544946cfbfacba344617ab1b21c9e
-        job_sha256: 4e3cb2739df889d6460cc6cbabe919c4bcf45e145bb808d5dbc18100b6eca62f
-        results_sha256: 458990f139fb2511291d15f096006a2216ef5cb3bd1960ce9e751c1b701800b2
-  context_fa244767846ae9bd:
+        job_sha256: 8179ae880fb74385c68d111995a81beeed5029926b467862f8e9dd7d00b4e118
+        results_sha256: aea2022aaf04ea91c16c6080f19582cf99926a96a1aada461ddac13d362560e4
+  context_4f3c694951862cd0:
     mode: unified
     record_metadata:
       partial_chunks:
       - expected: []
+      - expected:
+        - arguments: ''
+          kind: tool_call
+          name: bad
+      - expected: []
+      - expected: []
+      - expected: []
+      - expected: []
+      - expected: []
+      - expected: []
+      - expected: []
+      - expected: []
       vllm_rust_capture_provenance:
         implementation: vllm_rust
-        version: 0.34.0
-        git_commit: 62d4bc3c7e33b1b6c906e233e6af2d3506c482ca
+        version: 0.35.0
+        git_commit: 4cc0dd4cb95e7cbe783e2532778520cfda95b914
+        source_sha256: 99116bcfe05a3ebdc4f2c28a97e16f01cf2474966f2c2f420b0b99b54ffc92d9
+        adapter_sha256: 8ff71766bbc93d5866e99f43a5b00247d47ddf4276307dffa3b1c4064f2a1b4e
         status: executed
-        source_sha256: 90e17ff3474fa72c341c46e0a0bcb8bf282fd1ee4a7816581fcda19fb1b3f393
-        adapter_sha256: e93e9be80a046c8f247320c4d7cac7c3cd4544946cfbfacba344617ab1b21c9e
-        job_sha256: 4e3cb2739df889d6460cc6cbabe919c4bcf45e145bb808d5dbc18100b6eca62f
-        results_sha256: 458990f139fb2511291d15f096006a2216ef5cb3bd1960ce9e751c1b701800b2
-  context_b21d9693ac65ef9c:
+        job_sha256: 8179ae880fb74385c68d111995a81beeed5029926b467862f8e9dd7d00b4e118
+        results_sha256: aea2022aaf04ea91c16c6080f19582cf99926a96a1aada461ddac13d362560e4
+  context_92a378acc28eab9d:
     mode: unified
     record_metadata:
       partial_chunks:
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      vllm_rust_capture_provenance:
-        implementation: vllm_rust
-        version: 0.34.0
-        git_commit: 62d4bc3c7e33b1b6c906e233e6af2d3506c482ca
-        status: executed
-        source_sha256: 90e17ff3474fa72c341c46e0a0bcb8bf282fd1ee4a7816581fcda19fb1b3f393
-        adapter_sha256: e93e9be80a046c8f247320c4d7cac7c3cd4544946cfbfacba344617ab1b21c9e
-        job_sha256: 4e3cb2739df889d6460cc6cbabe919c4bcf45e145bb808d5dbc18100b6eca62f
-        results_sha256: 458990f139fb2511291d15f096006a2216ef5cb3bd1960ce9e751c1b701800b2
-  context_71aed38d90a31ac0:
-    mode: unified
-    record_metadata:
-      partial_chunks:
-      - expected: []
-      - expected: []
+      - expected:
+        - arguments: ''
+          kind: tool_call
+          name: bad
       - expected: []
       - expected: []
       - expected: []
@@ -140,14 +125,14 @@ contexts:
       - expected: []
       vllm_rust_capture_provenance:
         implementation: vllm_rust
-        version: 0.34.0
-        git_commit: 62d4bc3c7e33b1b6c906e233e6af2d3506c482ca
+        version: 0.35.0
+        git_commit: 4cc0dd4cb95e7cbe783e2532778520cfda95b914
+        source_sha256: 99116bcfe05a3ebdc4f2c28a97e16f01cf2474966f2c2f420b0b99b54ffc92d9
+        adapter_sha256: 8ff71766bbc93d5866e99f43a5b00247d47ddf4276307dffa3b1c4064f2a1b4e
         status: executed
-        source_sha256: 90e17ff3474fa72c341c46e0a0bcb8bf282fd1ee4a7816581fcda19fb1b3f393
-        adapter_sha256: e93e9be80a046c8f247320c4d7cac7c3cd4544946cfbfacba344617ab1b21c9e
-        job_sha256: 4e3cb2739df889d6460cc6cbabe919c4bcf45e145bb808d5dbc18100b6eca62f
-        results_sha256: 458990f139fb2511291d15f096006a2216ef5cb3bd1960ce9e751c1b701800b2
-  context_3886802d03b80e0a:
+        job_sha256: 8179ae880fb74385c68d111995a81beeed5029926b467862f8e9dd7d00b4e118
+        results_sha256: aea2022aaf04ea91c16c6080f19582cf99926a96a1aada461ddac13d362560e4
+  context_597882909757f032:
     mode: unified
     record_metadata:
       partial_chunks:
@@ -156,14 +141,14 @@ contexts:
           text: '"'
       vllm_rust_capture_provenance:
         implementation: vllm_rust
-        version: 0.34.0
-        git_commit: 62d4bc3c7e33b1b6c906e233e6af2d3506c482ca
+        version: 0.35.0
+        git_commit: 4cc0dd4cb95e7cbe783e2532778520cfda95b914
+        source_sha256: 99116bcfe05a3ebdc4f2c28a97e16f01cf2474966f2c2f420b0b99b54ffc92d9
+        adapter_sha256: 8ff71766bbc93d5866e99f43a5b00247d47ddf4276307dffa3b1c4064f2a1b4e
         status: executed
-        source_sha256: 90e17ff3474fa72c341c46e0a0bcb8bf282fd1ee4a7816581fcda19fb1b3f393
-        adapter_sha256: e93e9be80a046c8f247320c4d7cac7c3cd4544946cfbfacba344617ab1b21c9e
-        job_sha256: 4e3cb2739df889d6460cc6cbabe919c4bcf45e145bb808d5dbc18100b6eca62f
-        results_sha256: 458990f139fb2511291d15f096006a2216ef5cb3bd1960ce9e751c1b701800b2
-  context_70a52a14364874b4:
+        job_sha256: 8179ae880fb74385c68d111995a81beeed5029926b467862f8e9dd7d00b4e118
+        results_sha256: aea2022aaf04ea91c16c6080f19582cf99926a96a1aada461ddac13d362560e4
+  context_b26bf8ff45903c91:
     mode: unified
     record_metadata:
       partial_chunks:
@@ -172,20 +157,29 @@ contexts:
           text: analyzing data
       - expected: []
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
+      - expected:
+        - arguments: ''
+          kind: tool_call
+          name: get_weather
+      - expected:
+        - arguments: '{"city": "'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: Par
+          kind: tool_call
+          name: null
       - expected: []
       vllm_rust_capture_provenance:
         implementation: vllm_rust
-        version: 0.34.0
-        git_commit: 62d4bc3c7e33b1b6c906e233e6af2d3506c482ca
+        version: 0.35.0
+        git_commit: 4cc0dd4cb95e7cbe783e2532778520cfda95b914
+        source_sha256: 99116bcfe05a3ebdc4f2c28a97e16f01cf2474966f2c2f420b0b99b54ffc92d9
+        adapter_sha256: 8ff71766bbc93d5866e99f43a5b00247d47ddf4276307dffa3b1c4064f2a1b4e
         status: executed
-        source_sha256: 90e17ff3474fa72c341c46e0a0bcb8bf282fd1ee4a7816581fcda19fb1b3f393
-        adapter_sha256: e93e9be80a046c8f247320c4d7cac7c3cd4544946cfbfacba344617ab1b21c9e
-        job_sha256: 4e3cb2739df889d6460cc6cbabe919c4bcf45e145bb808d5dbc18100b6eca62f
-        results_sha256: 458990f139fb2511291d15f096006a2216ef5cb3bd1960ce9e751c1b701800b2
-  context_c88dd94e38436029:
+        job_sha256: 8179ae880fb74385c68d111995a81beeed5029926b467862f8e9dd7d00b4e118
+        results_sha256: aea2022aaf04ea91c16c6080f19582cf99926a96a1aada461ddac13d362560e4
+  context_ca97b997a5648d6f:
     mode: unified
     record_metadata:
       partial_chunks:
@@ -194,33 +188,62 @@ contexts:
       - expected: []
       vllm_rust_capture_provenance:
         implementation: vllm_rust
-        version: 0.34.0
-        git_commit: 62d4bc3c7e33b1b6c906e233e6af2d3506c482ca
+        version: 0.35.0
+        git_commit: 4cc0dd4cb95e7cbe783e2532778520cfda95b914
+        source_sha256: 99116bcfe05a3ebdc4f2c28a97e16f01cf2474966f2c2f420b0b99b54ffc92d9
+        adapter_sha256: 8ff71766bbc93d5866e99f43a5b00247d47ddf4276307dffa3b1c4064f2a1b4e
         status: executed
-        source_sha256: 90e17ff3474fa72c341c46e0a0bcb8bf282fd1ee4a7816581fcda19fb1b3f393
-        adapter_sha256: e93e9be80a046c8f247320c4d7cac7c3cd4544946cfbfacba344617ab1b21c9e
-        job_sha256: 4e3cb2739df889d6460cc6cbabe919c4bcf45e145bb808d5dbc18100b6eca62f
-        results_sha256: 458990f139fb2511291d15f096006a2216ef5cb3bd1960ce9e751c1b701800b2
-  context_40d6f22c2577995b:
+        job_sha256: 8179ae880fb74385c68d111995a81beeed5029926b467862f8e9dd7d00b4e118
+        results_sha256: aea2022aaf04ea91c16c6080f19582cf99926a96a1aada461ddac13d362560e4
+  context_5aaacf28d47f61eb:
+    mode: unified
+    record_metadata:
+      partial_chunks:
+      - expected:
+        - arguments: ''
+          kind: tool_call
+          name: get_weather
+      vllm_rust_capture_provenance:
+        implementation: vllm_rust
+        version: 0.35.0
+        git_commit: 4cc0dd4cb95e7cbe783e2532778520cfda95b914
+        source_sha256: 99116bcfe05a3ebdc4f2c28a97e16f01cf2474966f2c2f420b0b99b54ffc92d9
+        adapter_sha256: 8ff71766bbc93d5866e99f43a5b00247d47ddf4276307dffa3b1c4064f2a1b4e
+        status: executed
+        job_sha256: 8179ae880fb74385c68d111995a81beeed5029926b467862f8e9dd7d00b4e118
+        results_sha256: aea2022aaf04ea91c16c6080f19582cf99926a96a1aada461ddac13d362560e4
+  context_9b10a7d41822ba5c:
     mode: unified
     record_metadata:
       partial_chunks:
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
+      - expected:
+        - arguments: ''
+          kind: tool_call
+          name: get_weather
+      - expected:
+        - arguments: '{"city": "'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: Paris
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '"'
+          kind: tool_call
+          name: null
       - expected: []
       vllm_rust_capture_provenance:
         implementation: vllm_rust
-        version: 0.34.0
-        git_commit: 62d4bc3c7e33b1b6c906e233e6af2d3506c482ca
+        version: 0.35.0
+        git_commit: 4cc0dd4cb95e7cbe783e2532778520cfda95b914
+        source_sha256: 99116bcfe05a3ebdc4f2c28a97e16f01cf2474966f2c2f420b0b99b54ffc92d9
+        adapter_sha256: 8ff71766bbc93d5866e99f43a5b00247d47ddf4276307dffa3b1c4064f2a1b4e
         status: executed
-        source_sha256: 90e17ff3474fa72c341c46e0a0bcb8bf282fd1ee4a7816581fcda19fb1b3f393
-        adapter_sha256: e93e9be80a046c8f247320c4d7cac7c3cd4544946cfbfacba344617ab1b21c9e
-        job_sha256: 4e3cb2739df889d6460cc6cbabe919c4bcf45e145bb808d5dbc18100b6eca62f
-        results_sha256: 458990f139fb2511291d15f096006a2216ef5cb3bd1960ce9e751c1b701800b2
-  context_15ee2b5103949a51:
+        job_sha256: 8179ae880fb74385c68d111995a81beeed5029926b467862f8e9dd7d00b4e118
+        results_sha256: aea2022aaf04ea91c16c6080f19582cf99926a96a1aada461ddac13d362560e4
+  context_563e615084b4f4c0:
     mode: unified
     record_metadata:
       partial_chunks:
@@ -230,23 +253,32 @@ contexts:
           text: ok
       - expected: []
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
+      - expected:
+        - arguments: ''
+          kind: tool_call
+          name: get_weather
+      - expected:
+        - arguments: '{"city": "'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: Par
+          kind: tool_call
+          name: null
       - expected: []
       vllm_rust_capture_provenance:
         implementation: vllm_rust
-        version: 0.34.0
-        git_commit: 62d4bc3c7e33b1b6c906e233e6af2d3506c482ca
+        version: 0.35.0
+        git_commit: 4cc0dd4cb95e7cbe783e2532778520cfda95b914
+        source_sha256: 99116bcfe05a3ebdc4f2c28a97e16f01cf2474966f2c2f420b0b99b54ffc92d9
+        adapter_sha256: 8ff71766bbc93d5866e99f43a5b00247d47ddf4276307dffa3b1c4064f2a1b4e
         status: executed
-        source_sha256: 90e17ff3474fa72c341c46e0a0bcb8bf282fd1ee4a7816581fcda19fb1b3f393
-        adapter_sha256: e93e9be80a046c8f247320c4d7cac7c3cd4544946cfbfacba344617ab1b21c9e
-        job_sha256: 4e3cb2739df889d6460cc6cbabe919c4bcf45e145bb808d5dbc18100b6eca62f
-        results_sha256: 458990f139fb2511291d15f096006a2216ef5cb3bd1960ce9e751c1b701800b2
+        job_sha256: 8179ae880fb74385c68d111995a81beeed5029926b467862f8e9dd7d00b4e118
+        results_sha256: aea2022aaf04ea91c16c6080f19582cf99926a96a1aada461ddac13d362560e4
 record_defaults:
-  member: conformance/fixtures-unified-v2/families/deepseek_v4/vllm_rust-0.34.0.yaml
-  producer: producer_508f6c456a3465a5
-  context: context_64a02e74c5bd1366
+  member: conformance/fixtures-unified-v2/families/deepseek_v4/vllm_rust-0.35.0.yaml
+  producer: producer_cc41a580e5cfb8b6
+  context: context_a41b4bbce314e5a0
 records:
   UNIFIED.40-native_quoted_reasoning_closer_default:
     case_key: UNIFIED.40-native_quoted_reasoning_closer_default
@@ -310,16 +342,22 @@ records:
           - é \" </atem:parameter>
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
+      - expected:
+        - arguments: ''
+          kind: tool_call
+          name: record
       - expected: []
       - expected: []
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
-          name: record
-          arguments: '{"value":["é \\\" </atem:parameter>"]}'
+        - arguments: '{"value": ["é \\\" </atem:parameter>"]'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   arg_json_null_anyof:
@@ -333,14 +371,20 @@ records:
           city: null
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
+      - expected:
+        - arguments: ''
+          kind: tool_call
+          name: get_weather
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
-          name: get_weather
-          arguments: '{"city":null}'
+        - arguments: '{"city": null'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   arg_json_null_const:
@@ -354,14 +398,20 @@ records:
           city: null
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
+      - expected:
+        - arguments: ''
+          kind: tool_call
+          name: get_weather
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
-          name: get_weather
-          arguments: '{"city":null}'
+        - arguments: '{"city": null'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   arg_json_null_nullable:
@@ -375,14 +425,20 @@ records:
           city: null
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
+      - expected:
+        - arguments: ''
+          kind: tool_call
+          name: get_weather
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
-          name: get_weather
-          arguments: '{"city":null}'
+        - arguments: '{"city": null'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   arg_json_null_oneof:
@@ -396,14 +452,20 @@ records:
           city: null
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
+      - expected:
+        - arguments: ''
+          kind: tool_call
+          name: get_weather
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
-          name: get_weather
-          arguments: '{"city":null}'
+        - arguments: '{"city": null'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   arg_json_null_ref:
@@ -417,23 +479,63 @@ records:
           city: null
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
+      - expected:
+        - arguments: ''
+          kind: tool_call
+          name: get_weather
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
-          name: get_weather
-          arguments: '{"city":null}'
+        - arguments: '{"city": null'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   arg_marker_in_string:
     case_key: arg_marker_in_string
-    context: context_8825bdc36ef61861
     request: 51ce3bd9a1f9ba25a082a2f0b4638aa3087d9df3b1af5c23b8bbfe10518c71a4
-    error:
-      code: peer_parser_error
-      detail: 'UnifiedParserError::Tool(ParsingFailed { message: "near \"<｜DSML｜invoke name=\\\"run\\\"><｜DSML｜parameter name=\\\"cmd\\\" string=\\\"true\\\">git log </｜DS\": " })'
+    output:
+      assembled:
+      - kind: tool_call
+        name: run
+        arguments:
+          cmd: git log </｜DSML｜invoke> --oneline
+      chunks:
+      - expected: []
+      - expected:
+        - arguments: ''
+          kind: tool_call
+          name: run
+      - expected:
+        - arguments: '{"cmd": "'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: 'git log '
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: </｜DSML｜invoke>
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: ' --oneline'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '"'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
+      - expected: []
+      - expected: []
   arg_null_mixed_labels:
     case_key: arg_null_mixed_labels
     request: c9221fef971c170c143d9d0ffd7ed94aff21dcec8d994bab7c4395282697e1e6
@@ -447,20 +549,38 @@ records:
           literal: 'null'
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
+      - expected:
+        - arguments: ''
+          kind: tool_call
+          name: set_labels
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
-          name: set_labels
-          arguments: '{"label":null,"note":null,"literal":"null"}'
+        - arguments: '{"label": null'
+          kind: tool_call
+          name: null
+      - expected: []
+      - expected: []
+      - expected:
+        - arguments: ', "note": null'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: ', "literal": "'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: 'null'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '"'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   arg_numeric_14_const_decimal:
@@ -471,17 +591,23 @@ records:
       - kind: tool_call
         name: get_weather
         arguments:
-          value: 42
+          value: 42.0
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
+      - expected:
+        - arguments: ''
+          kind: tool_call
+          name: get_weather
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
-          name: get_weather
-          arguments: '{"value":42}'
+        - arguments: '{"value": 42.0'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   arg_numeric_14_const_exponent:
@@ -492,17 +618,23 @@ records:
       - kind: tool_call
         name: get_weather
         arguments:
-          value: 42
+          value: 42.0
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
+      - expected:
+        - arguments: ''
+          kind: tool_call
+          name: get_weather
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
-          name: get_weather
-          arguments: '{"value":42}'
+        - arguments: '{"value": 4.2e1'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   arg_numeric_14_enum_decimal:
@@ -513,17 +645,23 @@ records:
       - kind: tool_call
         name: get_weather
         arguments:
-          value: 42
+          value: 42.0
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
+      - expected:
+        - arguments: ''
+          kind: tool_call
+          name: get_weather
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
-          name: get_weather
-          arguments: '{"value":42}'
+        - arguments: '{"value": 42.0'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   arg_numeric_14_enum_exponent:
@@ -534,17 +672,23 @@ records:
       - kind: tool_call
         name: get_weather
         arguments:
-          value: 42
+          value: 42.0
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
+      - expected:
+        - arguments: ''
+          kind: tool_call
+          name: get_weather
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
-          name: get_weather
-          arguments: '{"value":42}'
+        - arguments: '{"value": 4.2e1'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   arg_numeric_14_large_decimal:
@@ -555,17 +699,23 @@ records:
       - kind: tool_call
         name: get_weather
         arguments:
-          value: 9007199254740992
+          value: 9007199254740992.0
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
+      - expected:
+        - arguments: ''
+          kind: tool_call
+          name: get_weather
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
-          name: get_weather
-          arguments: '{"value":9007199254740992}'
+        - arguments: '{"value": 9007199254740993.0'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   arg_numeric_14_large_exponent:
@@ -576,17 +726,23 @@ records:
       - kind: tool_call
         name: get_weather
         arguments:
-          value: 9007199254740992
+          value: 9007199254740992.0
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
+      - expected:
+        - arguments: ''
+          kind: tool_call
+          name: get_weather
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
-          name: get_weather
-          arguments: '{"value":9007199254740992}'
+        - arguments: '{"value": 9.007199254740993e15'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   arg_numeric_14_negative:
@@ -597,17 +753,23 @@ records:
       - kind: tool_call
         name: get_weather
         arguments:
-          value: -42
+          value: -42.0
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
+      - expected:
+        - arguments: ''
+          kind: tool_call
+          name: get_weather
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
-          name: get_weather
-          arguments: '{"value":-42}'
+        - arguments: '{"value": -4.2E+1'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   arg_numeric_14_negative_exponent:
@@ -618,17 +780,23 @@ records:
       - kind: tool_call
         name: get_weather
         arguments:
-          value: 42
+          value: 42.0
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
+      - expected:
+        - arguments: ''
+          kind: tool_call
+          name: get_weather
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
-          name: get_weather
-          arguments: '{"value":42}'
+        - arguments: '{"value": 4200e-2'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   arg_numeric_14_zero_underflow:
@@ -639,17 +807,23 @@ records:
       - kind: tool_call
         name: get_weather
         arguments:
-          value: 0
+          value: 0.0
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
+      - expected:
+        - arguments: ''
+          kind: tool_call
+          name: get_weather
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
-          name: get_weather
-          arguments: '{"value":0}'
+        - arguments: '{"value": 0.0e-400'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   arg_numeric_15_exponent:
@@ -663,14 +837,20 @@ records:
           value: 9007199254740992.0
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
+      - expected:
+        - arguments: ''
+          kind: tool_call
+          name: get_weather
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
-          name: get_weather
-          arguments: '{"value":9007199254740992.0}'
+        - arguments: '{"value": 9.0071992547409925e15'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   arg_numeric_15_negative:
@@ -684,14 +864,20 @@ records:
           value: -9007199254740992.0
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
+      - expected:
+        - arguments: ''
+          kind: tool_call
+          name: get_weather
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
-          name: get_weather
-          arguments: '{"value":-9007199254740992.0}'
+        - arguments: '{"value": -9007199254740992.5'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   arg_numeric_15_ordinary:
@@ -705,14 +891,20 @@ records:
           value: 42.5
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
+      - expected:
+        - arguments: ''
+          kind: tool_call
+          name: get_weather
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
-          name: get_weather
-          arguments: '{"value":42.5}'
+        - arguments: '{"value": 42.5'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   arg_numeric_15_quarter:
@@ -726,14 +918,20 @@ records:
           value: 9007199254740994.0
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
+      - expected:
+        - arguments: ''
+          kind: tool_call
+          name: get_weather
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
-          name: get_weather
-          arguments: '{"value":9007199254740994.0}'
+        - arguments: '{"value": 9007199254740993.25'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   arg_numeric_15_round_down:
@@ -747,14 +945,20 @@ records:
           value: 9007199254740992.0
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
+      - expected:
+        - arguments: ''
+          kind: tool_call
+          name: get_weather
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
-          name: get_weather
-          arguments: '{"value":9007199254740992.0}'
+        - arguments: '{"value": 9007199254740992.5'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   arg_numeric_15_round_up:
@@ -768,14 +972,20 @@ records:
           value: 9007199254740994.0
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
+      - expected:
+        - arguments: ''
+          kind: tool_call
+          name: get_weather
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
-          name: get_weather
-          arguments: '{"value":9007199254740994.0}'
+        - arguments: '{"value": 9007199254740993.1'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   arg_numeric_15_small:
@@ -789,14 +999,20 @@ records:
           value: 0.1
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
+      - expected:
+        - arguments: ''
+          kind: tool_call
+          name: get_weather
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
-          name: get_weather
-          arguments: '{"value":0.1}'
+        - arguments: '{"value": 0.10000000000000000001'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   arg_numeric_nested_exact:
@@ -815,17 +1031,26 @@ records:
           - -9007199254740993
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
+      - expected:
+        - arguments: ''
+          kind: tool_call
+          name: inspect
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
-          name: inspect
-          arguments: '{"nested":{"fraction":9007199254740992.0,"tiny":0.0},"values":[9007199254740993,-9007199254740993]}'
+        - arguments: '{"nested": {"fraction":9007199254740992.5,"tiny":1e-400}'
+          kind: tool_call
+          name: null
+      - expected: []
+      - expected: []
+      - expected:
+        - arguments: ', "values": [9007199254740993,-9007199254740993]'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   arg_numeric_overflow_siblings_finite:
@@ -840,9 +1065,24 @@ records:
           value: 1.5
       chunks:
       - expected:
-        - kind: tool_call
+        - arguments: ''
+          kind: tool_call
           name: echo
-          arguments: '{"city":"Paris","value":1.5}'
+        - arguments: '{"city": "'
+          kind: tool_call
+          name: null
+        - arguments: Paris
+          kind: tool_call
+          name: null
+        - arguments: '"'
+          kind: tool_call
+          name: null
+        - arguments: ', "value": 1.5'
+          kind: tool_call
+          name: null
+        - arguments: '}'
+          kind: tool_call
+          name: null
   arg_numeric_overflow_siblings_negative:
     case_key: arg_numeric_overflow_siblings_negative
     request: 88a2633218736bb64997517f3b405bb77dfc95279a54812346d8173d73e89103
@@ -852,12 +1092,27 @@ records:
         name: echo
         arguments:
           city: Paris
-          value: "-1E+400"
+          value: -.inf
       chunks:
       - expected:
-        - kind: tool_call
+        - arguments: ''
+          kind: tool_call
           name: echo
-          arguments: '{"city":"Paris","value":"-1E+400"}'
+        - arguments: '{"city": "'
+          kind: tool_call
+          name: null
+        - arguments: Paris
+          kind: tool_call
+          name: null
+        - arguments: '"'
+          kind: tool_call
+          name: null
+        - arguments: ', "value": -1E+400'
+          kind: tool_call
+          name: null
+        - arguments: '}'
+          kind: tool_call
+          name: null
   arg_numeric_overflow_siblings_positive:
     case_key: arg_numeric_overflow_siblings_positive
     request: 0f4ae6a37f80f5eca6aea411bf9bca9ee88d1044370ab5d409e3fdd0c8e9f030
@@ -867,12 +1122,27 @@ records:
         name: echo
         arguments:
           city: Paris
-          value: "1e400"
+          value: .inf
       chunks:
       - expected:
-        - kind: tool_call
+        - arguments: ''
+          kind: tool_call
           name: echo
-          arguments: '{"city":"Paris","value":"1e400"}'
+        - arguments: '{"city": "'
+          kind: tool_call
+          name: null
+        - arguments: Paris
+          kind: tool_call
+          name: null
+        - arguments: '"'
+          kind: tool_call
+          name: null
+        - arguments: ', "value": 1e400'
+          kind: tool_call
+          name: null
+        - arguments: '}'
+          kind: tool_call
+          name: null
   arg_object_quoted_parameter_close:
     case_key: arg_object_quoted_parameter_close
     request: 65b68f503a8f4599175d6080d53f0cdcb6e91b43b1a887864a5cd4d6d9cb7bd0
@@ -885,16 +1155,22 @@ records:
             s: </atem:parameter>
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
+      - expected:
+        - arguments: ''
+          kind: tool_call
+          name: record
       - expected: []
       - expected: []
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
-          name: record
-          arguments: '{"value":{"s":"</atem:parameter>"}}'
+        - arguments: '{"value": {"s": "</atem:parameter>"}'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   arg_string_null:
@@ -908,14 +1184,26 @@ records:
           city: 'null'
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: ''
+          kind: tool_call
           name: get_weather
-          arguments: '{"city":"null"}'
+      - expected:
+        - arguments: '{"city": "'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: 'null'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '"'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   arg_string_null_const:
@@ -929,14 +1217,26 @@ records:
           city: 'null'
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: ''
+          kind: tool_call
           name: get_weather
-          arguments: '{"city":"null"}'
+      - expected:
+        - arguments: '{"city": "'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: 'null'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '"'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   arg_string_null_enum:
@@ -950,14 +1250,26 @@ records:
           city: 'null'
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: ''
+          kind: tool_call
           name: get_weather
-          arguments: '{"city":"null"}'
+      - expected:
+        - arguments: '{"city": "'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: 'null'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '"'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   arg_string_null_ref:
@@ -971,14 +1283,26 @@ records:
           city: 'null'
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: ''
+          kind: tool_call
           name: get_weather
-          arguments: '{"city":"null"}'
+      - expected:
+        - arguments: '{"city": "'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: 'null'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '"'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   arg_string_null_sibling_anyof:
@@ -992,14 +1316,26 @@ records:
           city: 'null'
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: ''
+          kind: tool_call
           name: get_weather
-          arguments: '{"city":"null"}'
+      - expected:
+        - arguments: '{"city": "'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: 'null'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '"'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   arg_string_null_sibling_oneof:
@@ -1013,14 +1349,26 @@ records:
           city: 'null'
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: ''
+          kind: tool_call
           name: get_weather
-          arguments: '{"city":"null"}'
+      - expected:
+        - arguments: '{"city": "'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: 'null'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '"'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   arg_string_null_union:
@@ -1034,14 +1382,26 @@ records:
           city: 'null'
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: ''
+          kind: tool_call
           name: get_weather
-          arguments: '{"city":"null"}'
+      - expected:
+        - arguments: '{"city": "'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: 'null'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '"'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   arg_string_null_untyped_branch:
@@ -1055,14 +1415,26 @@ records:
           city: 'null'
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: ''
+          kind: tool_call
           name: get_weather
-          arguments: '{"city":"null"}'
+      - expected:
+        - arguments: '{"city": "'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: 'null'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '"'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   arg_unicode:
@@ -1076,14 +1448,26 @@ records:
           city: São Paulo 東京
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: ''
+          kind: tool_call
           name: get_weather
-          arguments: '{"city":"São Paulo 東京"}'
+      - expected:
+        - arguments: '{"city": "'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: São Paulo 東京
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '"'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   blank_output_without_call:
@@ -1128,21 +1512,30 @@ records:
       - kind: tool_call
         name: capture_payload
         arguments:
-          amount: "21.5"
-          retries: "37"
+          amount: 21.5
+          retries: 37
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
+      - expected:
+        - arguments: ''
+          kind: tool_call
+          name: capture_payload
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
-          name: capture_payload
-          arguments: '{"amount":"21.5","retries":"37"}'
+        - arguments: '{"amount": 21.5'
+          kind: tool_call
+          name: null
+      - expected: []
+      - expected: []
+      - expected:
+        - arguments: ', "retries": 37'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   content_then_reason:
@@ -1192,14 +1585,26 @@ records:
           text: checking the forecast
       - expected: []
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: ''
+          kind: tool_call
           name: get_weather
-          arguments: '{"city":"Paris"}'
+      - expected:
+        - arguments: '{"city": "'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: Paris
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '"'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   decade_apostrophe_before_reasoning_closer:
@@ -1252,11 +1657,71 @@ records:
       - expected: []
   deepseek_v41_mixed_control_text_in_string:
     case_key: deepseek_v41_mixed_control_text_in_string
-    context: context_75554b8ccd63e7ee
     request: ea6ae376587011bb11a7758790e5023b84742e182b7fd2e34c2722ca6ff0ea98
-    error:
-      code: peer_parser_error
-      detail: 'UnifiedParserError::Tool(ParsingFailed { message: "near \"<｜DSML｜invoke name=\\\"f\\\"><｜DSML｜parameter name=\\\"x\\\" string=\\\"true\\\">  <｜DSML｜tool_cal\": " })'
+    output:
+      assembled:
+      - kind: tool_call
+        name: f
+        arguments: '{"x": " '
+      - kind: reasoning
+        text: quoted
+      chunks:
+      - expected: []
+      - expected:
+        - arguments: ''
+          kind: tool_call
+          name: f
+      - expected:
+        - arguments: '{"x": "'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: ' '
+          kind: tool_call
+          name: null
+      - expected: []
+      - expected:
+        - kind: reasoning
+          text: quoted
+      - expected: []
+      - expected:
+        - arguments: ' '
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: <｜DSML｜tool_calls>
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: ' '
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: </｜DSML｜tool_calls>
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: ' '
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: </｜DSML｜invoke>
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: ' &amp; \"x\"\\\n '
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '"'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
+      - expected: []
+      - expected: []
   dotted_name_minimal:
     case_key: dotted_name_minimal
     request: a2a13464cdeb2d275f48df7e707ed2e6fae20ad41d935279e1f69d826498f38e
@@ -1267,11 +1732,14 @@ records:
         arguments: {}
       chunks:
       - expected: []
-      - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: ''
+          kind: tool_call
           name: a.b
-          arguments: '{}'
+      - expected:
+        - arguments: '{}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   dotted_name_mixed_punctuation:
@@ -1285,14 +1753,26 @@ records:
           location: Beijing
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: ''
+          kind: tool_call
           name: my-tool.v2
-          arguments: '{"location":"Beijing"}'
+      - expected:
+        - arguments: '{"location": "'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: Beijing
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '"'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   dotted_name_multiple_segments:
@@ -1306,14 +1786,26 @@ records:
           location: Beijing
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: ''
+          kind: tool_call
           name: server.tools.weather
-          arguments: '{"location":"Beijing"}'
+      - expected:
+        - arguments: '{"location": "'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: Beijing
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '"'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   dotted_name_shared_prefix:
@@ -1327,14 +1819,26 @@ records:
           location: Beijing
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: ''
+          kind: tool_call
           name: server.weather
-          arguments: '{"location":"Beijing"}'
+      - expected:
+        - arguments: '{"location": "'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: Beijing
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '"'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
       - expected: []
@@ -1448,16 +1952,28 @@ records:
       - expected: []
       - expected: []
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
+      - expected:
+        - arguments: ''
+          kind: tool_call
+          name: get_weather
       - expected: []
       - expected:
-        - kind: tool_call
-          name: get_weather
-          arguments: '{"location":"NYC"}'
+        - arguments: '{"location": "'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: NYC
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '"'
+          kind: tool_call
+          name: null
+      - expected: []
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
       - expected: []
@@ -1478,16 +1994,28 @@ records:
           text: I will check the weather.
       - expected: []
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
+      - expected:
+        - arguments: ''
+          kind: tool_call
+          name: get_weather
       - expected: []
       - expected:
-        - kind: tool_call
-          name: get_weather
-          arguments: '{"location":"NYC"}'
+        - arguments: '{"location": "'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: NYC
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '"'
+          kind: tool_call
+          name: null
+      - expected: []
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
       - expected: []
@@ -1511,16 +2039,28 @@ records:
       - expected: []
       - expected: []
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
+      - expected:
+        - arguments: ''
+          kind: tool_call
+          name: get_weather
       - expected: []
       - expected:
-        - kind: tool_call
-          name: get_weather
-          arguments: '{"location":"NYC"}'
+        - arguments: '{"location": "'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: NYC
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '"'
+          kind: tool_call
+          name: null
+      - expected: []
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
       - expected: []
@@ -1547,16 +2087,28 @@ records:
             '
       - expected: []
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
+      - expected:
+        - arguments: ''
+          kind: tool_call
+          name: get_weather
       - expected: []
       - expected:
-        - kind: tool_call
-          name: get_weather
-          arguments: '{"location":"NYC"}'
+        - arguments: '{"location": "'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: NYC
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '"'
+          kind: tool_call
+          name: null
+      - expected: []
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
       - expected: []
@@ -1577,33 +2129,64 @@ records:
           text: I will check the weather.
       - expected: []
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
+      - expected:
+        - arguments: ''
+          kind: tool_call
+          name: get_weather
       - expected: []
       - expected:
-        - kind: tool_call
-          name: get_weather
-          arguments: '{"location":"NYC"}'
+        - arguments: '{"location": "'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: NYC
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '"'
+          kind: tool_call
+          name: null
+      - expected: []
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
       - expected: []
   dsml_unterminated_parameter_then_call:
     case_key: dsml_unterminated_parameter_then_call
-    context: context_fa244767846ae9bd
     request: b06b0ec19eef6394df2973e92c46d16ce08f91b060b782ce509f195d35336e0f
-    error:
-      code: peer_parser_error
-      detail: 'UnifiedParserError::Tool(ParsingFailed { message: "near \"<｜DSML｜invoke name=\\\"f\\\"><｜DSML｜parameter name=\\\"x\\\" string=\\\"true\\\">bad</｜DSML｜invoke\": " })'
+    output:
+      assembled:
+      - kind: tool_call
+        name: f
+        arguments:
+          x: bad</｜DSML｜invoke><｜DSML｜invoke name="get_weather"><｜DSML｜parameter name="city" string="true">Paris
+      chunks:
+      - expected:
+        - arguments: ''
+          kind: tool_call
+          name: f
+        - arguments: '{"x": "'
+          kind: tool_call
+          name: null
+        - arguments: bad</｜DSML｜invoke><｜DSML｜invoke name=\"get_weather\"><｜DSML｜parameter name=\"city\" string=\"true\">Paris
+          kind: tool_call
+          name: null
+        - arguments: '"'
+          kind: tool_call
+          name: null
+        - arguments: '}'
+          kind: tool_call
+          name: null
   dsml_unterminated_parameter_then_empty_call:
     case_key: dsml_unterminated_parameter_then_empty_call
-    context: context_fa244767846ae9bd
+    context: context_05047739cfba7b46
     request: d8b621a0dd49e49562dbc9f56b5c2aaf51ac7adb5ff80f98125ed8a137c23b15
     error:
       code: peer_parser_error
-      detail: 'UnifiedParserError::Tool(ParsingFailed { message: "near \"<｜DSML｜invoke name=\\\"get_weather\\\"><｜DSML｜parameter name=\\\"city\\\" string=\\\"true\\\">bad<\": " })'
+      detail: 'UnifiedParserError::Tool(IncompleteToolCall { parser: "DeepSeek DSML" })'
   dsml_whitespace_content_separator:
     case_key: dsml_whitespace_content_separator
     request: 2f2bd72f6f337cf778aa6f7e8991ec8d59f4551066539d4169653cd2b1c7af06
@@ -1627,16 +2210,28 @@ records:
             '
       - expected: []
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
+      - expected:
+        - arguments: ''
+          kind: tool_call
+          name: get_weather
       - expected: []
       - expected:
-        - kind: tool_call
-          name: get_weather
-          arguments: '{"location":"NYC"}'
+        - arguments: '{"location": "'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: NYC
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '"'
+          kind: tool_call
+          name: null
+      - expected: []
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
       - expected: []
@@ -1650,11 +2245,14 @@ records:
         arguments: {}
       chunks:
       - expected: []
-      - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: ''
+          kind: tool_call
           name: get_weather
-          arguments: '{}'
+      - expected:
+        - arguments: '{}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   enum_contradicting_declared_type:
@@ -1665,13 +2263,24 @@ records:
       - kind: tool_call
         name: capture_payload
         arguments:
-          metrics: '["temperature","humidity"]'
-          count: "5"
+          metrics:
+          - temperature
+          - humidity
+          count: 5
       chunks:
       - expected:
-        - kind: tool_call
+        - arguments: ''
+          kind: tool_call
           name: capture_payload
-          arguments: '{"metrics":"[\"temperature\",\"humidity\"]","count":"5"}'
+        - arguments: '{"metrics": ["temperature","humidity"]'
+          kind: tool_call
+          name: null
+        - arguments: ', "count": 5'
+          kind: tool_call
+          name: null
+        - arguments: '}'
+          kind: tool_call
+          name: null
   glm_ref_encoded_targets:
     case_key: glm_ref_encoded_targets
     request: 145a58d50a3db718c315336821735c4083768e7fff0f645137031f89119f4488
@@ -1680,25 +2289,37 @@ records:
       - kind: tool_call
         name: capture_payload
         arguments:
-          space: "42"
-          utf8_plus: "42"
-          pointer: "42"
+          space: 42
+          utf8_plus: 42
+          pointer: 42
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
+      - expected:
+        - arguments: ''
+          kind: tool_call
+          name: capture_payload
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
-          name: capture_payload
-          arguments: '{"space":"42","utf8_plus":"42","pointer":"42"}'
+        - arguments: '{"space": 42'
+          kind: tool_call
+          name: null
+      - expected: []
+      - expected: []
+      - expected:
+        - arguments: ', "utf8_plus": 42'
+          kind: tool_call
+          name: null
+      - expected: []
+      - expected: []
+      - expected:
+        - arguments: ', "pointer": 42'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   glm_ref_json_looking_strings:
@@ -1715,23 +2336,62 @@ records:
           inline_text: '{"x":1}'
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: ''
+          kind: tool_call
           name: capture_payload
-          arguments: '{"object_text":"{\"x\":1}","array_text":"[1,2]","quoted_text":"\"hello\"","inline_text":"{\"x\":1}"}'
+      - expected:
+        - arguments: '{"object_text": "'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '{\"x\":1}'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '"'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: ', "array_text": "'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '[1,2]'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '"'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: ', "quoted_text": "'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: \"hello\"
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '"'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: ', "inline_text": "'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '{\"x\":1}'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '"'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   glm_ref_object:
@@ -1746,14 +2406,20 @@ records:
             x: 1
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
+      - expected:
+        - arguments: ''
+          kind: tool_call
+          name: capture_payload
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
-          name: capture_payload
-          arguments: '{"payload":{"x":1}}'
+        - arguments: '{"payload": {"x":1}'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   glm_ref_scalar_types:
@@ -1767,49 +2433,64 @@ records:
           count: 42
           ratio: 3.5
           flag: true
-          narrowed: "42"
+          narrowed: 42
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
+      - expected:
+        - arguments: ''
+          kind: tool_call
+          name: capture_payload
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
-          name: capture_payload
-          arguments: '{"count":42,"ratio":3.5,"flag":true,"narrowed":"42"}'
+        - arguments: '{"count": 42'
+          kind: tool_call
+          name: null
+      - expected: []
+      - expected: []
+      - expected:
+        - arguments: ', "ratio": 3.5'
+          kind: tool_call
+          name: null
+      - expected: []
+      - expected: []
+      - expected:
+        - arguments: ', "flag": true'
+          kind: tool_call
+          name: null
+      - expected: []
+      - expected: []
+      - expected:
+        - arguments: ', "narrowed": 42'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   gpt_oss_control_marker_inside_argument_string:
     case_key: gpt_oss_control_marker_inside_argument_string
-    context: context_b21d9693ac65ef9c
+    context: context_39972dc866d20908
     request: b725a474004ca0c433cad804dd341702fccb4452784c170a9e705546d6356648
     error:
       code: peer_parser_error
-      detail: 'UnifiedParserError::Tool(ParsingFailed { message: "near \"<｜DSML｜invoke name=\\\"lookup\\\">{\\\"markers\\\": \\\"<\\\\uff5cDSML\\\\uff5ctool_calls><\\\\uff5cDSML\": " })'
+      detail: 'UnifiedParserError::Tool(ParsingFailed { message: "near \"{\\\"markers\\\": \\\"<\\\\uff5cDSML\\\\uff5ctool_calls><\\\\uff5cDSML\\\\uff5cinvoke name=\\\\\\\"lookup\\\\\\\"\": " })'
   gpt_oss_invalid_tool_body_then_empty_call:
     case_key: gpt_oss_invalid_tool_body_then_empty_call
-    context: context_8825bdc36ef61861
+    context: context_4f3c694951862cd0
     request: 45619059c8ae9a3d1310433a84fad9ec838d680fc674a050850d6c138ee7f5d6
     error:
       code: peer_parser_error
-      detail: 'UnifiedParserError::Tool(ParsingFailed { message: "near \"<｜DSML｜invoke name=\\\"bad\\\">not-json</｜DSML｜invoke></｜DSML｜tool_calls><｜DSML｜tool_c\": " })'
+      detail: 'UnifiedParserError::Tool(ParsingFailed { message: "near \"not-json</｜DSML｜invoke></｜DSML｜tool_calls><｜DSML｜tool_calls><｜DSML｜invoke name=\\\"\": " })'
   gpt_oss_invalid_tool_body_then_valid_call:
     case_key: gpt_oss_invalid_tool_body_then_valid_call
-    context: context_71aed38d90a31ac0
+    context: context_92a378acc28eab9d
     request: fe97817e54f2b00748cb6ef19a9cd70100e4f054e197ba6a5b02ba22d4fb7496
     error:
       code: peer_parser_error
-      detail: 'UnifiedParserError::Tool(ParsingFailed { message: "near \"<｜DSML｜invoke name=\\\"bad\\\">{\\\"city\\\":</｜DSML｜invoke></｜DSML｜tool_calls><｜DSML｜tool_c\": " })'
+      detail: 'UnifiedParserError::Tool(ParsingFailed { message: "near \"{\\\"city\\\":</｜DSML｜invoke></｜DSML｜tool_calls><｜DSML｜tool_calls><｜DSML｜invoke name=\\\"\": " })'
   gpt_oss_multiple_unknown_and_empty_tools:
     case_key: gpt_oss_multiple_unknown_and_empty_tools
     request: 7db2ea67f4e6ce4e2ab4fd37b6e2b5b160ad85af2a6ff8d20e959a8596981c25
@@ -1820,11 +2501,14 @@ records:
         arguments: {}
       chunks:
       - expected: []
-      - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: ''
+          kind: tool_call
           name: run
-          arguments: '{}'
+      - expected:
+        - arguments: '{}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
       - expected: []
@@ -1836,7 +2520,7 @@ records:
       - expected: []
   gpt_oss_quoted_call_header_then_visible_prose:
     case_key: gpt_oss_quoted_call_header_then_visible_prose
-    context: context_3886802d03b80e0a
+    context: context_597882909757f032
     request: 2a5e420c094c329cc7eca6ef571ea7e7cb610c34ca6b07eca6d88f3f15f141e9
     error:
       code: peer_parser_error
@@ -2178,14 +2862,26 @@ records:
         - kind: text
           text: 'Here you go: '
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: ''
+          kind: tool_call
           name: get_weather
-          arguments: '{"city":"Paris"}'
+      - expected:
+        - arguments: '{"city": "'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: Paris
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '"'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   local_schema_id_preserves_type:
@@ -2199,14 +2895,20 @@ records:
           count: 42
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
+      - expected:
+        - arguments: ''
+          kind: tool_call
+          name: capture_payload
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
-          name: capture_payload
-          arguments: '{"count":42}'
+        - arguments: '{"count": 42'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   malformed_json_then_two_valid_calls:
@@ -2220,9 +2922,15 @@ records:
           value: '{"x":"unfinished'
       chunks:
       - expected:
-        - kind: tool_call
+        - arguments: ''
+          kind: tool_call
           name: bad
-          arguments: '{"value":"{\"x\":\"unfinished"}'
+        - arguments: '{"value": "{\"x\":\"unfinished"'
+          kind: tool_call
+          name: null
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
   missing_inner_closers_then_valid_call:
     case_key: missing_inner_closers_then_valid_call
@@ -2235,9 +2943,21 @@ records:
           location: unfinished</｜DSML｜tool_calls><｜DSML｜tool_calls><｜DSML｜invoke name="get_weather"><｜DSML｜parameter name="location" string="true">Paris
       chunks:
       - expected:
-        - kind: tool_call
+        - arguments: ''
+          kind: tool_call
           name: get_weather
-          arguments: '{"location":"unfinished</｜DSML｜tool_calls><｜DSML｜tool_calls><｜DSML｜invoke name=\"get_weather\"><｜DSML｜parameter name=\"location\" string=\"true\">Paris"}'
+        - arguments: '{"location": "'
+          kind: tool_call
+          name: null
+        - arguments: unfinished</｜DSML｜tool_calls><｜DSML｜tool_calls><｜DSML｜invoke name=\"get_weather\"><｜DSML｜parameter name=\"location\" string=\"true\">Paris
+          kind: tool_call
+          name: null
+        - arguments: '"'
+          kind: tool_call
+          name: null
+        - arguments: '}'
+          kind: tool_call
+          name: null
   mixed_quotes_before_reasoning_closer:
     case_key: mixed_quotes_before_reasoning_closer
     request: 0fb1c9d4b222a6ab6afea7ab400bb1d263cdb021aa732c9447f6ad9787bb54f3
@@ -2269,14 +2989,26 @@ records:
           city: Paris
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: ''
+          kind: tool_call
           name: get_weather
-          arguments: '{"city":"Paris"}'
+      - expected:
+        - arguments: '{"city": "'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: Paris
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '"'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
       - expected: []
@@ -2461,21 +3193,36 @@ records:
       - kind: tool_call
         name: capture_payload
         arguments:
-          count: "-2500"
+          count: -2500
           text: "42"
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
+      - expected:
+        - arguments: ''
+          kind: tool_call
+          name: capture_payload
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
-          name: capture_payload
-          arguments: '{"count":"-2500","text":"42"}'
+        - arguments: '{"count": -2500'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: ', "text": "'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: "42"
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '"'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   nullable_reference_alias_literals:
@@ -2490,17 +3237,38 @@ records:
           enum_text: 'null'
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: ''
+          kind: tool_call
           name: capture_payload
-          arguments: '{"const_text":"null","enum_text":"null"}'
+      - expected:
+        - arguments: '{"const_text": "'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: 'null'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '"'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: ', "enum_text": "'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: 'null'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '"'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   orphan_close_after_prose:
@@ -2538,14 +3306,26 @@ records:
           text: checking weather
       - expected: []
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: ''
+          kind: tool_call
           name: get_weather
-          arguments: '{"city":"London"}'
+      - expected:
+        - arguments: '{"city": "'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: London
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '"'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   prefilled_reasoning_then_text:
@@ -2588,19 +3368,31 @@ records:
         - kind: text
           text: 'Here''s what I found: '
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: ''
+          kind: tool_call
           name: get_weather
-          arguments: '{"city":"Paris"}'
+      - expected:
+        - arguments: '{"city": "'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: Paris
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '"'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   prefilled_reasoning_truncated:
     case_key: prefilled_reasoning_truncated
-    context: context_70a52a14364874b4
+    context: context_b26bf8ff45903c91
     request: ff01fd4ef27d324ad1ee7d522b97276d14edecc20f9af92eefff8f68b9cd7883
     error:
       code: peer_parser_error
@@ -2628,14 +3420,26 @@ records:
           text: checking weather
       - expected: []
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: ''
+          kind: tool_call
           name: get_weather
-          arguments: '{"city":"Paris"}'
+      - expected:
+        - arguments: '{"city": "'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: Paris
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '"'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   prefilled_response_reasoning_markers_literal:
@@ -2791,9 +3595,21 @@ records:
             '
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: ''
+          kind: tool_call
           name: get_weather
-          arguments: '{"city":"Paris"}'
+        - arguments: '{"city": "'
+          kind: tool_call
+          name: null
+        - arguments: Paris
+          kind: tool_call
+          name: null
+        - arguments: '"'
+          kind: tool_call
+          name: null
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
   quoted_name_double_quote_nonpossessive_s_name:
     case_key: quoted_name_double_quote_nonpossessive_s_name
@@ -2942,9 +3758,21 @@ records:
             '
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: ''
+          kind: tool_call
           name: get_weather
-          arguments: '{"city":"Paris"}'
+        - arguments: '{"city": "'
+          kind: tool_call
+          name: null
+        - arguments: Paris
+          kind: tool_call
+          name: null
+        - arguments: '"'
+          kind: tool_call
+          name: null
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
   quoted_name_possessive_inline_closer:
     case_key: quoted_name_possessive_inline_closer
@@ -2973,14 +3801,20 @@ records:
           city: null
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
+      - expected:
+        - arguments: ''
+          kind: tool_call
+          name: get_weather
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
-          name: get_weather
-          arguments: '{"city":null}'
+        - arguments: '{"city": null'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   reason_after_tool:
@@ -3003,14 +3837,26 @@ records:
           text: Look it up.
       - expected: []
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: ''
+          kind: tool_call
           name: get_weather
-          arguments: '{"city":"Paris"}'
+      - expected:
+        - arguments: '{"city": "'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: Paris
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '"'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
       - expected:
@@ -3032,14 +3878,26 @@ records:
         text: mid
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: ''
+          kind: tool_call
           name: f
-          arguments: '{"x":"1"}'
+      - expected:
+        - arguments: '{"x": "'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: "1"
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '"'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
       - expected:
@@ -3074,14 +3932,26 @@ records:
           text: A
       - expected: []
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: ''
+          kind: tool_call
           name: f
-          arguments: '{"x":"1"}'
+      - expected:
+        - arguments: '{"x": "'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: "1"
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '"'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
       - expected:
@@ -3101,26 +3971,34 @@ records:
     request: 9a35114de9bd2d4c760d9cfe512ca493d2705f9aa15e86680443da559ad4ee3c
     output:
       assembled:
-      - kind: reasoning
-        text: reconsider
       - kind: tool_call
         name: log
-        arguments:
-          note: ''
+        arguments: '{"note": "'
+      - kind: reasoning
+        text: reconsider
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
+      - expected:
+        - arguments: ''
+          kind: tool_call
+          name: log
+      - expected:
+        - arguments: '{"note": "'
+          kind: tool_call
+          name: null
       - expected: []
       - expected:
         - kind: reasoning
           text: reconsider
       - expected: []
-      - expected: []
       - expected:
-        - kind: tool_call
-          name: log
-          arguments: '{"note":""}'
+        - arguments: '"'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   reason_markup_in_arg_empty_span_then_text:
@@ -3142,29 +4020,37 @@ records:
       assembled:
       - kind: text
         text: 'Logging now: '
-      - kind: reasoning
-        text: reconsider
       - kind: tool_call
         name: log
-        arguments:
-          note: ''
+        arguments: '{"note": "'
+      - kind: reasoning
+        text: reconsider
       chunks:
       - expected:
         - kind: text
           text: 'Logging now: '
       - expected: []
-      - expected: []
-      - expected: []
+      - expected:
+        - arguments: ''
+          kind: tool_call
+          name: log
+      - expected:
+        - arguments: '{"note": "'
+          kind: tool_call
+          name: null
       - expected: []
       - expected:
         - kind: reasoning
           text: reconsider
       - expected: []
-      - expected: []
       - expected:
-        - kind: tool_call
-          name: log
-          arguments: '{"note":""}'
+        - arguments: '"'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
       - expected: []
@@ -3219,14 +4105,26 @@ records:
           text: Check weather.
       - expected: []
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: ''
+          kind: tool_call
           name: get_weather
-          arguments: '{"city":"Paris"}'
+      - expected:
+        - arguments: '{"city": "'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: Paris
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '"'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   reason_tool_reason_tool_reason:
@@ -3249,14 +4147,26 @@ records:
           text: A
       - expected: []
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: ''
+          kind: tool_call
           name: f
-          arguments: '{"x":"1"}'
+      - expected:
+        - arguments: '{"x": "'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: "1"
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '"'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
       - expected:
@@ -3296,14 +4206,26 @@ records:
           text: A
       - expected: []
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: ''
+          kind: tool_call
           name: f
-          arguments: '{"x":"1"}'
+      - expected:
+        - arguments: '{"x": "'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: "1"
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '"'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
       - expected: []
@@ -3349,26 +4271,41 @@ records:
             - label: leaf
               children: []
           retries: 37
-          dry_run: 'false'
+          dry_run: false
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
+      - expected:
+        - arguments: ''
+          kind: tool_call
+          name: capture_payload
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
-          name: capture_payload
-          arguments: '{"category":{"label":"Garden Tools","children":[]},"tree":{"label":"root","children":[{"label":"leaf","children":[]}]},"retries":37,"dry_run":"false"}'
+        - arguments: '{"category": {"label":"Garden Tools","children":[]}'
+          kind: tool_call
+          name: null
+      - expected: []
+      - expected: []
+      - expected:
+        - arguments: ', "tree": {"label":"root","children":[{"label":"leaf","children":[]}]}'
+          kind: tool_call
+          name: null
+      - expected: []
+      - expected: []
+      - expected:
+        - arguments: ', "retries": 37'
+          kind: tool_call
+          name: null
+      - expected: []
+      - expected: []
+      - expected:
+        - arguments: ', "dry_run": false'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   retired__30_14:
@@ -3406,14 +4343,26 @@ records:
           value: '[1,2]'
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: ''
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"[1,2]"}'
+      - expected:
+        - arguments: '{"value": "'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '[1,2]'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '"'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   schema_const_array_bare:
@@ -3427,14 +4376,26 @@ records:
           value: '[1,2]'
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: ''
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"[1,2]"}'
+      - expected:
+        - arguments: '{"value": "'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '[1,2]'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '"'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   schema_const_array_ref:
@@ -3448,14 +4409,26 @@ records:
           value: '[1,2]'
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: ''
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"[1,2]"}'
+      - expected:
+        - arguments: '{"value": "'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '[1,2]'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '"'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   schema_const_array_typed:
@@ -3469,14 +4442,26 @@ records:
           value: '[1,2]'
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: ''
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"[1,2]"}'
+      - expected:
+        - arguments: '{"value": "'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '[1,2]'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '"'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   schema_const_boolean_allof:
@@ -3490,14 +4475,26 @@ records:
           value: 'true'
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: ''
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"true"}'
+      - expected:
+        - arguments: '{"value": "'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: 'true'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '"'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   schema_const_boolean_bare:
@@ -3511,14 +4508,26 @@ records:
           value: 'true'
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: ''
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"true"}'
+      - expected:
+        - arguments: '{"value": "'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: 'true'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '"'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   schema_const_boolean_ref:
@@ -3532,14 +4541,26 @@ records:
           value: 'true'
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: ''
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"true"}'
+      - expected:
+        - arguments: '{"value": "'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: 'true'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '"'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   schema_const_boolean_typed:
@@ -3553,14 +4574,26 @@ records:
           value: 'true'
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: ''
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"true"}'
+      - expected:
+        - arguments: '{"value": "'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: 'true'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '"'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   schema_const_entity_allof:
@@ -3574,14 +4607,26 @@ records:
           value: '&lt;'
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: ''
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"&lt;"}'
+      - expected:
+        - arguments: '{"value": "'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '&lt;'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '"'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   schema_const_entity_bare:
@@ -3595,14 +4640,26 @@ records:
           value: '&lt;'
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: ''
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"&lt;"}'
+      - expected:
+        - arguments: '{"value": "'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '&lt;'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '"'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   schema_const_entity_ref:
@@ -3616,14 +4673,26 @@ records:
           value: '&lt;'
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: ''
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"&lt;"}'
+      - expected:
+        - arguments: '{"value": "'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '&lt;'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '"'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   schema_const_entity_typed:
@@ -3637,14 +4706,26 @@ records:
           value: '&lt;'
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: ''
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"&lt;"}'
+      - expected:
+        - arguments: '{"value": "'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '&lt;'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '"'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   schema_const_null_allof:
@@ -3658,14 +4739,26 @@ records:
           value: 'null'
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: ''
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"null"}'
+      - expected:
+        - arguments: '{"value": "'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: 'null'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '"'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   schema_const_null_bare:
@@ -3679,14 +4772,26 @@ records:
           value: 'null'
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: ''
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"null"}'
+      - expected:
+        - arguments: '{"value": "'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: 'null'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '"'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   schema_const_null_ref:
@@ -3700,14 +4805,26 @@ records:
           value: 'null'
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: ''
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"null"}'
+      - expected:
+        - arguments: '{"value": "'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: 'null'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '"'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   schema_const_null_typed:
@@ -3721,14 +4838,26 @@ records:
           value: 'null'
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: ''
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"null"}'
+      - expected:
+        - arguments: '{"value": "'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: 'null'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '"'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   schema_const_number_allof:
@@ -3742,14 +4871,26 @@ records:
           value: "42"
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: ''
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"42"}'
+      - expected:
+        - arguments: '{"value": "'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: "42"
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '"'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   schema_const_number_bare:
@@ -3763,14 +4904,26 @@ records:
           value: "42"
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: ''
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"42"}'
+      - expected:
+        - arguments: '{"value": "'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: "42"
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '"'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   schema_const_number_ref:
@@ -3784,14 +4937,26 @@ records:
           value: "42"
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: ''
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"42"}'
+      - expected:
+        - arguments: '{"value": "'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: "42"
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '"'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   schema_const_number_typed:
@@ -3805,14 +4970,26 @@ records:
           value: "42"
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: ''
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"42"}'
+      - expected:
+        - arguments: '{"value": "'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: "42"
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '"'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   schema_const_numeric_bare:
@@ -3826,9 +5003,15 @@ records:
           value: 3
       chunks:
       - expected:
-        - kind: tool_call
+        - arguments: ''
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":3}'
+        - arguments: '{"value": 3'
+          kind: tool_call
+          name: null
+        - arguments: '}'
+          kind: tool_call
+          name: null
   schema_const_object_allof:
     case_key: schema_const_object_allof
     request: 67a840d088e7fa888c9ac2705144fae6060b3b559a55c996601466124bf7000a
@@ -3840,14 +5023,26 @@ records:
           value: '{"x":1}'
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: ''
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"{\"x\":1}"}'
+      - expected:
+        - arguments: '{"value": "'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '{\"x\":1}'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '"'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   schema_const_object_bare:
@@ -3861,14 +5056,26 @@ records:
           value: '{"x":1}'
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: ''
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"{\"x\":1}"}'
+      - expected:
+        - arguments: '{"value": "'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '{\"x\":1}'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '"'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   schema_const_object_ref:
@@ -3882,14 +5089,26 @@ records:
           value: '{"x":1}'
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: ''
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"{\"x\":1}"}'
+      - expected:
+        - arguments: '{"value": "'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '{\"x\":1}'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '"'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   schema_const_object_typed:
@@ -3903,14 +5122,26 @@ records:
           value: '{"x":1}'
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: ''
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"{\"x\":1}"}'
+      - expected:
+        - arguments: '{"value": "'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '{\"x\":1}'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '"'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   schema_const_plain_allof:
@@ -3924,14 +5155,26 @@ records:
           value: auto
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: ''
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"auto"}'
+      - expected:
+        - arguments: '{"value": "'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: auto
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '"'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   schema_const_plain_bare:
@@ -3945,14 +5188,26 @@ records:
           value: auto
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: ''
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"auto"}'
+      - expected:
+        - arguments: '{"value": "'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: auto
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '"'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   schema_const_plain_ref:
@@ -3966,14 +5221,26 @@ records:
           value: auto
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: ''
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"auto"}'
+      - expected:
+        - arguments: '{"value": "'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: auto
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '"'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   schema_const_plain_typed:
@@ -3987,14 +5254,26 @@ records:
           value: auto
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: ''
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"auto"}'
+      - expected:
+        - arguments: '{"value": "'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: auto
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '"'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   schema_const_quoted_allof:
@@ -4008,14 +5287,26 @@ records:
           value: '"hello"'
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: ''
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"\"hello\""}'
+      - expected:
+        - arguments: '{"value": "'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: \"hello\"
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '"'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   schema_const_quoted_bare:
@@ -4029,14 +5320,26 @@ records:
           value: '"hello"'
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: ''
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"\"hello\""}'
+      - expected:
+        - arguments: '{"value": "'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: \"hello\"
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '"'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   schema_const_quoted_ref:
@@ -4050,14 +5353,26 @@ records:
           value: '"hello"'
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: ''
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"\"hello\""}'
+      - expected:
+        - arguments: '{"value": "'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: \"hello\"
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '"'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   schema_const_quoted_typed:
@@ -4071,14 +5386,26 @@ records:
           value: '"hello"'
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: ''
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"\"hello\""}'
+      - expected:
+        - arguments: '{"value": "'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: \"hello\"
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '"'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   schema_const_space_allof:
@@ -4092,14 +5419,26 @@ records:
           value: '  spaced  '
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: ''
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"  spaced  "}'
+      - expected:
+        - arguments: '{"value": "'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '  spaced  '
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '"'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   schema_const_space_bare:
@@ -4113,14 +5452,26 @@ records:
           value: '  spaced  '
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: ''
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"  spaced  "}'
+      - expected:
+        - arguments: '{"value": "'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '  spaced  '
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '"'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   schema_const_space_ref:
@@ -4134,14 +5485,26 @@ records:
           value: '  spaced  '
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: ''
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"  spaced  "}'
+      - expected:
+        - arguments: '{"value": "'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '  spaced  '
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '"'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   schema_const_space_typed:
@@ -4155,14 +5518,26 @@ records:
           value: '  spaced  '
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: ''
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"  spaced  "}'
+      - expected:
+        - arguments: '{"value": "'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '  spaced  '
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '"'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   schema_const_unicode_allof:
@@ -4176,14 +5551,26 @@ records:
           value: café
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: ''
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"café"}'
+      - expected:
+        - arguments: '{"value": "'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: café
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '"'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   schema_const_unicode_bare:
@@ -4197,14 +5584,26 @@ records:
           value: café
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: ''
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"café"}'
+      - expected:
+        - arguments: '{"value": "'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: café
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '"'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   schema_const_unicode_ref:
@@ -4218,14 +5617,26 @@ records:
           value: café
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: ''
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"café"}'
+      - expected:
+        - arguments: '{"value": "'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: café
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '"'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   schema_const_unicode_typed:
@@ -4239,14 +5650,26 @@ records:
           value: café
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: ''
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"café"}'
+      - expected:
+        - arguments: '{"value": "'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: café
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '"'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   schema_declared_array:
@@ -4262,14 +5685,20 @@ records:
           - 2
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
+      - expected:
+        - arguments: ''
+          kind: tool_call
+          name: schema_probe
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
-          name: schema_probe
-          arguments: '{"value":[1,2]}'
+        - arguments: '{"value": [1,2]'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   schema_declared_boolean:
@@ -4283,14 +5712,20 @@ records:
           value: true
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
+      - expected:
+        - arguments: ''
+          kind: tool_call
+          name: schema_probe
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
-          name: schema_probe
-          arguments: '{"value":true}'
+        - arguments: '{"value": true'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   schema_declared_integer:
@@ -4304,14 +5739,20 @@ records:
           value: 42
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
+      - expected:
+        - arguments: ''
+          kind: tool_call
+          name: schema_probe
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
-          name: schema_probe
-          arguments: '{"value":42}'
+        - arguments: '{"value": 42'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   schema_declared_integer_boolean_number_order:
@@ -4325,9 +5766,15 @@ records:
           value: 1
       chunks:
       - expected:
-        - kind: tool_call
+        - arguments: ''
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":1}'
+        - arguments: '{"value": 1'
+          kind: tool_call
+          name: null
+        - arguments: '}'
+          kind: tool_call
+          name: null
   schema_declared_null:
     case_key: schema_declared_null
     request: 733c4e10751b6865e89196db0d6f2540f12ced75c510585f25593b01f3a8e614
@@ -4339,14 +5786,20 @@ records:
           value: null
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
+      - expected:
+        - arguments: ''
+          kind: tool_call
+          name: schema_probe
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
-          name: schema_probe
-          arguments: '{"value":null}'
+        - arguments: '{"value": null'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   schema_declared_number:
@@ -4360,14 +5813,20 @@ records:
           value: 3.5
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
+      - expected:
+        - arguments: ''
+          kind: tool_call
+          name: schema_probe
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
-          name: schema_probe
-          arguments: '{"value":3.5}'
+        - arguments: '{"value": 3.5'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   schema_declared_object:
@@ -4382,14 +5841,20 @@ records:
             x: 1
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
+      - expected:
+        - arguments: ''
+          kind: tool_call
+          name: schema_probe
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
-          name: schema_probe
-          arguments: '{"value":{"x":1}}'
+        - arguments: '{"value": {"x":1}'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   schema_declared_string:
@@ -4403,14 +5868,26 @@ records:
           value: plain
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: ''
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"plain"}'
+      - expected:
+        - arguments: '{"value": "'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: plain
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '"'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   schema_enum_const_narrowing:
@@ -4424,9 +5901,15 @@ records:
           value: 1
       chunks:
       - expected:
-        - kind: tool_call
+        - arguments: ''
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":1}'
+        - arguments: '{"value": 1'
+          kind: tool_call
+          name: null
+        - arguments: '}'
+          kind: tool_call
+          name: null
   schema_enum_inferred_integer:
     case_key: schema_enum_inferred_integer
     request: 28a74e7a60ac73141fe3e26d23c01025eef8fb8bb87c8b088ea563c472b12760
@@ -4438,9 +5921,15 @@ records:
           value: 2
       chunks:
       - expected:
-        - kind: tool_call
+        - arguments: ''
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":2}'
+        - arguments: '{"value": 2'
+          kind: tool_call
+          name: null
+        - arguments: '}'
+          kind: tool_call
+          name: null
   schema_enum_integer:
     case_key: schema_enum_integer
     request: 3c92f3df7778d7c8dd6a7c376152f8138eae75d095846d570294e3c0f7f62fce
@@ -4452,14 +5941,20 @@ records:
           value: 42
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
+      - expected:
+        - arguments: ''
+          kind: tool_call
+          name: schema_probe
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
-          name: schema_probe
-          arguments: '{"value":42}'
+        - arguments: '{"value": 42'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   schema_enum_string:
@@ -4473,14 +5968,26 @@ records:
           value: "42"
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: ''
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"42"}'
+      - expected:
+        - arguments: '{"value": "'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: "42"
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '"'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   schema_escaped_ref_const:
@@ -4494,14 +6001,26 @@ records:
           value: '"hello"'
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: ''
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"\"hello\""}'
+      - expected:
+        - arguments: '{"value": "'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: \"hello\"
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '"'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   schema_id_direct_integer:
@@ -4515,14 +6034,20 @@ records:
           value: 42
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
+      - expected:
+        - arguments: ''
+          kind: tool_call
+          name: schema_probe
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
-          name: schema_probe
-          arguments: '{"value":42}'
+        - arguments: '{"value": 42'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   schema_integer_const_ambiguous:
@@ -4536,14 +6061,26 @@ records:
           value: "42"
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: ''
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"42"}'
+      - expected:
+        - arguments: '{"value": "'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: "42"
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '"'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   schema_intersection_anyof:
@@ -4554,17 +6091,23 @@ records:
       - kind: tool_call
         name: schema_probe
         arguments:
-          value: "42"
+          value: 42
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
+      - expected:
+        - arguments: ''
+          kind: tool_call
+          name: schema_probe
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
-          name: schema_probe
-          arguments: '{"value":"42"}'
+        - arguments: '{"value": 42'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   schema_intersection_oneof:
@@ -4575,17 +6118,23 @@ records:
       - kind: tool_call
         name: schema_probe
         arguments:
-          value: "42"
+          value: 42
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
+      - expected:
+        - arguments: ''
+          kind: tool_call
+          name: schema_probe
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
-          name: schema_probe
-          arguments: '{"value":"42"}'
+        - arguments: '{"value": 42'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   schema_null_union_ambiguous:
@@ -4599,14 +6148,20 @@ records:
           value: null
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
+      - expected:
+        - arguments: ''
+          kind: tool_call
+          name: schema_probe
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
-          name: schema_probe
-          arguments: '{"value":null}'
+        - arguments: '{"value": null'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   schema_nullable_string:
@@ -4620,14 +6175,20 @@ records:
           value: null
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
+      - expected:
+        - arguments: ''
+          kind: tool_call
+          name: schema_probe
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
-          name: schema_probe
-          arguments: '{"value":null}'
+        - arguments: '{"value": null'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   schema_object_const_union:
@@ -4641,14 +6202,26 @@ records:
           value: '{"x":1}'
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: ''
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"{\"x\":1}"}'
+      - expected:
+        - arguments: '{"value": "'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '{\"x\":1}'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '"'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   schema_percent_ref_const:
@@ -4662,14 +6235,26 @@ records:
           value: "42"
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: ''
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"42"}'
+      - expected:
+        - arguments: '{"value": "'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: "42"
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '"'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   schema_ref_sibling_integer:
@@ -4680,17 +6265,23 @@ records:
       - kind: tool_call
         name: schema_probe
         arguments:
-          value: "42"
+          value: 42
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
+      - expected:
+        - arguments: ''
+          kind: tool_call
+          name: schema_probe
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
-          name: schema_probe
-          arguments: '{"value":"42"}'
+        - arguments: '{"value": 42'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   schema_ref_union_anyof_integer:
@@ -4701,17 +6292,23 @@ records:
       - kind: tool_call
         name: schema_probe
         arguments:
-          value: "-7"
+          value: -7
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
+      - expected:
+        - arguments: ''
+          kind: tool_call
+          name: schema_probe
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
-          name: schema_probe
-          arguments: '{"value":"-7"}'
+        - arguments: '{"value": -7'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   schema_ref_union_anyof_string:
@@ -4725,14 +6322,26 @@ records:
           value: auto
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: ''
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"auto"}'
+      - expected:
+        - arguments: '{"value": "'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: auto
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '"'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   schema_ref_union_oneof_integer:
@@ -4743,17 +6352,23 @@ records:
       - kind: tool_call
         name: schema_probe
         arguments:
-          value: "-7"
+          value: -7
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
+      - expected:
+        - arguments: ''
+          kind: tool_call
+          name: schema_probe
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
-          name: schema_probe
-          arguments: '{"value":"-7"}'
+        - arguments: '{"value": -7'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   schema_ref_union_oneof_string:
@@ -4767,14 +6382,26 @@ records:
           value: auto
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: ''
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"auto"}'
+      - expected:
+        - arguments: '{"value": "'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: auto
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '"'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   schema_type_array_integer_null:
@@ -4788,14 +6415,20 @@ records:
           value: 42
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
+      - expected:
+        - arguments: ''
+          kind: tool_call
+          name: schema_probe
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
-          name: schema_probe
-          arguments: '{"value":42}'
+        - arguments: '{"value": 42'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   schema_type_array_integer_null_null:
@@ -4809,14 +6442,20 @@ records:
           value: null
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
+      - expected:
+        - arguments: ''
+          kind: tool_call
+          name: schema_probe
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
-          name: schema_probe
-          arguments: '{"value":null}'
+        - arguments: '{"value": null'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   schema_type_array_string_integer:
@@ -4830,14 +6469,26 @@ records:
           value: "42"
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: ''
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"42"}'
+      - expected:
+        - arguments: '{"value": "'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: "42"
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '"'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   schema_union_anyof_array_reverse_string:
@@ -4851,14 +6502,26 @@ records:
           value: auto
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: ''
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"auto"}'
+      - expected:
+        - arguments: '{"value": "'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: auto
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '"'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   schema_union_anyof_array_reverse_typed:
@@ -4874,14 +6537,20 @@ records:
           - 2
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
+      - expected:
+        - arguments: ''
+          kind: tool_call
+          name: schema_probe
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
-          name: schema_probe
-          arguments: '{"value":[1,2]}'
+        - arguments: '{"value": [1,2]'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   schema_union_anyof_array_string:
@@ -4895,14 +6564,26 @@ records:
           value: auto
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: ''
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"auto"}'
+      - expected:
+        - arguments: '{"value": "'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: auto
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '"'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   schema_union_anyof_array_typed:
@@ -4913,17 +6594,25 @@ records:
       - kind: tool_call
         name: schema_probe
         arguments:
-          value: '[1,2]'
+          value:
+          - 1
+          - 2
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
+      - expected:
+        - arguments: ''
+          kind: tool_call
+          name: schema_probe
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
-          name: schema_probe
-          arguments: '{"value":"[1,2]"}'
+        - arguments: '{"value": [1,2]'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   schema_union_anyof_boolean_reverse_string:
@@ -4937,14 +6626,26 @@ records:
           value: auto
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: ''
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"auto"}'
+      - expected:
+        - arguments: '{"value": "'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: auto
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '"'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   schema_union_anyof_boolean_reverse_typed:
@@ -4958,14 +6659,20 @@ records:
           value: true
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
+      - expected:
+        - arguments: ''
+          kind: tool_call
+          name: schema_probe
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
-          name: schema_probe
-          arguments: '{"value":true}'
+        - arguments: '{"value": true'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   schema_union_anyof_boolean_string:
@@ -4979,14 +6686,26 @@ records:
           value: auto
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: ''
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"auto"}'
+      - expected:
+        - arguments: '{"value": "'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: auto
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '"'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   schema_union_anyof_boolean_typed:
@@ -4997,17 +6716,23 @@ records:
       - kind: tool_call
         name: schema_probe
         arguments:
-          value: 'true'
+          value: true
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
+      - expected:
+        - arguments: ''
+          kind: tool_call
+          name: schema_probe
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
-          name: schema_probe
-          arguments: '{"value":"true"}'
+        - arguments: '{"value": true'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   schema_union_anyof_integer_reverse_string:
@@ -5021,14 +6746,26 @@ records:
           value: auto
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: ''
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"auto"}'
+      - expected:
+        - arguments: '{"value": "'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: auto
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '"'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   schema_union_anyof_integer_reverse_typed:
@@ -5042,14 +6779,20 @@ records:
           value: 42
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
+      - expected:
+        - arguments: ''
+          kind: tool_call
+          name: schema_probe
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
-          name: schema_probe
-          arguments: '{"value":42}'
+        - arguments: '{"value": 42'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   schema_union_anyof_integer_string:
@@ -5063,14 +6806,26 @@ records:
           value: auto
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: ''
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"auto"}'
+      - expected:
+        - arguments: '{"value": "'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: auto
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '"'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   schema_union_anyof_integer_typed:
@@ -5081,17 +6836,23 @@ records:
       - kind: tool_call
         name: schema_probe
         arguments:
-          value: "42"
+          value: 42
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
+      - expected:
+        - arguments: ''
+          kind: tool_call
+          name: schema_probe
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
-          name: schema_probe
-          arguments: '{"value":"42"}'
+        - arguments: '{"value": 42'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   schema_union_anyof_null_reverse_string:
@@ -5105,14 +6866,26 @@ records:
           value: auto
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: ''
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"auto"}'
+      - expected:
+        - arguments: '{"value": "'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: auto
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '"'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   schema_union_anyof_null_reverse_typed:
@@ -5126,14 +6899,20 @@ records:
           value: null
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
+      - expected:
+        - arguments: ''
+          kind: tool_call
+          name: schema_probe
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
-          name: schema_probe
-          arguments: '{"value":null}'
+        - arguments: '{"value": null'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   schema_union_anyof_null_string:
@@ -5147,14 +6926,26 @@ records:
           value: auto
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: ''
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"auto"}'
+      - expected:
+        - arguments: '{"value": "'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: auto
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '"'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   schema_union_anyof_null_typed:
@@ -5168,14 +6959,20 @@ records:
           value: null
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
+      - expected:
+        - arguments: ''
+          kind: tool_call
+          name: schema_probe
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
-          name: schema_probe
-          arguments: '{"value":null}'
+        - arguments: '{"value": null'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   schema_union_anyof_number_reverse_string:
@@ -5189,14 +6986,26 @@ records:
           value: auto
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: ''
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"auto"}'
+      - expected:
+        - arguments: '{"value": "'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: auto
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '"'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   schema_union_anyof_number_reverse_typed:
@@ -5210,14 +7019,20 @@ records:
           value: 3.5
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
+      - expected:
+        - arguments: ''
+          kind: tool_call
+          name: schema_probe
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
-          name: schema_probe
-          arguments: '{"value":3.5}'
+        - arguments: '{"value": 3.5'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   schema_union_anyof_number_string:
@@ -5231,14 +7046,26 @@ records:
           value: auto
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: ''
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"auto"}'
+      - expected:
+        - arguments: '{"value": "'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: auto
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '"'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   schema_union_anyof_number_typed:
@@ -5249,17 +7076,23 @@ records:
       - kind: tool_call
         name: schema_probe
         arguments:
-          value: "3.5"
+          value: 3.5
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
+      - expected:
+        - arguments: ''
+          kind: tool_call
+          name: schema_probe
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
-          name: schema_probe
-          arguments: '{"value":"3.5"}'
+        - arguments: '{"value": 3.5'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   schema_union_anyof_object_reverse_string:
@@ -5273,14 +7106,26 @@ records:
           value: auto
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: ''
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"auto"}'
+      - expected:
+        - arguments: '{"value": "'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: auto
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '"'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   schema_union_anyof_object_reverse_typed:
@@ -5295,14 +7140,20 @@ records:
             x: 1
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
+      - expected:
+        - arguments: ''
+          kind: tool_call
+          name: schema_probe
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
-          name: schema_probe
-          arguments: '{"value":{"x":1}}'
+        - arguments: '{"value": {"x":1}'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   schema_union_anyof_object_string:
@@ -5316,14 +7167,26 @@ records:
           value: auto
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: ''
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"auto"}'
+      - expected:
+        - arguments: '{"value": "'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: auto
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '"'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   schema_union_anyof_object_typed:
@@ -5334,17 +7197,24 @@ records:
       - kind: tool_call
         name: schema_probe
         arguments:
-          value: '{"x":1}'
+          value:
+            x: 1
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
+      - expected:
+        - arguments: ''
+          kind: tool_call
+          name: schema_probe
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
-          name: schema_probe
-          arguments: '{"value":"{\"x\":1}"}'
+        - arguments: '{"value": {"x":1}'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   schema_union_oneof_array_reverse_string:
@@ -5358,14 +7228,26 @@ records:
           value: auto
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: ''
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"auto"}'
+      - expected:
+        - arguments: '{"value": "'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: auto
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '"'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   schema_union_oneof_array_reverse_typed:
@@ -5381,14 +7263,20 @@ records:
           - 2
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
+      - expected:
+        - arguments: ''
+          kind: tool_call
+          name: schema_probe
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
-          name: schema_probe
-          arguments: '{"value":[1,2]}'
+        - arguments: '{"value": [1,2]'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   schema_union_oneof_array_string:
@@ -5402,14 +7290,26 @@ records:
           value: auto
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: ''
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"auto"}'
+      - expected:
+        - arguments: '{"value": "'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: auto
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '"'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   schema_union_oneof_array_typed:
@@ -5420,17 +7320,25 @@ records:
       - kind: tool_call
         name: schema_probe
         arguments:
-          value: '[1,2]'
+          value:
+          - 1
+          - 2
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
+      - expected:
+        - arguments: ''
+          kind: tool_call
+          name: schema_probe
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
-          name: schema_probe
-          arguments: '{"value":"[1,2]"}'
+        - arguments: '{"value": [1,2]'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   schema_union_oneof_boolean_reverse_string:
@@ -5444,14 +7352,26 @@ records:
           value: auto
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: ''
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"auto"}'
+      - expected:
+        - arguments: '{"value": "'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: auto
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '"'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   schema_union_oneof_boolean_reverse_typed:
@@ -5465,14 +7385,20 @@ records:
           value: true
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
+      - expected:
+        - arguments: ''
+          kind: tool_call
+          name: schema_probe
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
-          name: schema_probe
-          arguments: '{"value":true}'
+        - arguments: '{"value": true'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   schema_union_oneof_boolean_string:
@@ -5486,14 +7412,26 @@ records:
           value: auto
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: ''
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"auto"}'
+      - expected:
+        - arguments: '{"value": "'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: auto
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '"'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   schema_union_oneof_boolean_typed:
@@ -5504,17 +7442,23 @@ records:
       - kind: tool_call
         name: schema_probe
         arguments:
-          value: 'true'
+          value: true
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
+      - expected:
+        - arguments: ''
+          kind: tool_call
+          name: schema_probe
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
-          name: schema_probe
-          arguments: '{"value":"true"}'
+        - arguments: '{"value": true'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   schema_union_oneof_integer_reverse_string:
@@ -5528,14 +7472,26 @@ records:
           value: auto
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: ''
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"auto"}'
+      - expected:
+        - arguments: '{"value": "'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: auto
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '"'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   schema_union_oneof_integer_reverse_typed:
@@ -5549,14 +7505,20 @@ records:
           value: 42
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
+      - expected:
+        - arguments: ''
+          kind: tool_call
+          name: schema_probe
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
-          name: schema_probe
-          arguments: '{"value":42}'
+        - arguments: '{"value": 42'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   schema_union_oneof_integer_string:
@@ -5570,14 +7532,26 @@ records:
           value: auto
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: ''
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"auto"}'
+      - expected:
+        - arguments: '{"value": "'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: auto
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '"'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   schema_union_oneof_integer_typed:
@@ -5588,17 +7562,23 @@ records:
       - kind: tool_call
         name: schema_probe
         arguments:
-          value: "42"
+          value: 42
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
+      - expected:
+        - arguments: ''
+          kind: tool_call
+          name: schema_probe
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
-          name: schema_probe
-          arguments: '{"value":"42"}'
+        - arguments: '{"value": 42'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   schema_union_oneof_null_reverse_string:
@@ -5612,14 +7592,26 @@ records:
           value: auto
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: ''
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"auto"}'
+      - expected:
+        - arguments: '{"value": "'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: auto
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '"'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   schema_union_oneof_null_reverse_typed:
@@ -5633,14 +7625,20 @@ records:
           value: null
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
+      - expected:
+        - arguments: ''
+          kind: tool_call
+          name: schema_probe
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
-          name: schema_probe
-          arguments: '{"value":null}'
+        - arguments: '{"value": null'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   schema_union_oneof_null_string:
@@ -5654,14 +7652,26 @@ records:
           value: auto
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: ''
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"auto"}'
+      - expected:
+        - arguments: '{"value": "'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: auto
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '"'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   schema_union_oneof_null_typed:
@@ -5675,14 +7685,20 @@ records:
           value: null
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
+      - expected:
+        - arguments: ''
+          kind: tool_call
+          name: schema_probe
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
-          name: schema_probe
-          arguments: '{"value":null}'
+        - arguments: '{"value": null'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   schema_union_oneof_number_reverse_string:
@@ -5696,14 +7712,26 @@ records:
           value: auto
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: ''
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"auto"}'
+      - expected:
+        - arguments: '{"value": "'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: auto
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '"'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   schema_union_oneof_number_reverse_typed:
@@ -5717,14 +7745,20 @@ records:
           value: 3.5
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
+      - expected:
+        - arguments: ''
+          kind: tool_call
+          name: schema_probe
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
-          name: schema_probe
-          arguments: '{"value":3.5}'
+        - arguments: '{"value": 3.5'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   schema_union_oneof_number_string:
@@ -5738,14 +7772,26 @@ records:
           value: auto
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: ''
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"auto"}'
+      - expected:
+        - arguments: '{"value": "'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: auto
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '"'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   schema_union_oneof_number_typed:
@@ -5756,17 +7802,23 @@ records:
       - kind: tool_call
         name: schema_probe
         arguments:
-          value: "3.5"
+          value: 3.5
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
+      - expected:
+        - arguments: ''
+          kind: tool_call
+          name: schema_probe
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
-          name: schema_probe
-          arguments: '{"value":"3.5"}'
+        - arguments: '{"value": 3.5'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   schema_union_oneof_object_reverse_string:
@@ -5780,14 +7832,26 @@ records:
           value: auto
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: ''
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"auto"}'
+      - expected:
+        - arguments: '{"value": "'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: auto
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '"'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   schema_union_oneof_object_reverse_typed:
@@ -5802,14 +7866,20 @@ records:
             x: 1
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
+      - expected:
+        - arguments: ''
+          kind: tool_call
+          name: schema_probe
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
-          name: schema_probe
-          arguments: '{"value":{"x":1}}'
+        - arguments: '{"value": {"x":1}'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   schema_union_oneof_object_string:
@@ -5823,14 +7893,26 @@ records:
           value: auto
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: ''
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"auto"}'
+      - expected:
+        - arguments: '{"value": "'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: auto
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '"'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   schema_union_oneof_object_typed:
@@ -5841,17 +7923,24 @@ records:
       - kind: tool_call
         name: schema_probe
         arguments:
-          value: '{"x":1}'
+          value:
+            x: 1
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
+      - expected:
+        - arguments: ''
+          kind: tool_call
+          name: schema_probe
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
-          name: schema_probe
-          arguments: '{"value":"{\"x\":1}"}'
+        - arguments: '{"value": {"x":1}'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   sql_fragment_before_reasoning_closer:
@@ -5892,14 +7981,26 @@ records:
         - kind: text
           text: 'On it: '
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: ''
+          kind: tool_call
           name: get_weather
-          arguments: '{"city":"Paris"}'
+      - expected:
+        - arguments: '{"city": "'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: Paris
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '"'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   text_between_calls:
@@ -5913,14 +8014,26 @@ records:
           x: "1"
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: ''
+          kind: tool_call
           name: f
-          arguments: '{"x":"1"}'
+      - expected:
+        - arguments: '{"x": "'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: "1"
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '"'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
       - expected: []
@@ -5968,14 +8081,26 @@ records:
           text: check A
       - expected: []
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: ''
+          kind: tool_call
           name: f
-          arguments: '{"x":"1"}'
+      - expected:
+        - arguments: '{"x": "'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: "1"
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '"'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
       - expected: []
@@ -6007,14 +8132,26 @@ records:
         - kind: text
           text: 'Before. '
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: ''
+          kind: tool_call
           name: get_weather
-          arguments: '{"city":"Paris"}'
+      - expected:
+        - arguments: '{"city": "'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: Paris
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '"'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
       - expected: []
@@ -6026,18 +8163,18 @@ records:
       detail: Parser-only replay supports serving stop or length termination.
   tool_block_never_closed_then_text:
     case_key: tool_block_never_closed_then_text
-    context: context_c88dd94e38436029
+    context: context_ca97b997a5648d6f
     request: e34f8d022ca2bbf28945fb9acd703f245593fabbe4381cde5a7b9352e2ec0f0b
     error:
       code: peer_parser_error
       detail: 'UnifiedParserError::Tool(ParsingFailed { message: "near \"still thinking about it\": " })'
   tool_body_whitespace:
     case_key: tool_body_whitespace
-    context: context_fa244767846ae9bd
+    context: context_5aaacf28d47f61eb
     request: e7587c0de83a726985004baf47f6181a419dc596b9d8332cd5eb9b1007767ba7
     error:
       code: peer_parser_error
-      detail: 'UnifiedParserError::Tool(ParsingFailed { message: "near \"<｜DSML｜invoke name=\\\"get_weather\\\"> \\n\\t{\\\"city\\\": \\\"Paris\\\"}\\t \\n</｜DSML｜invoke></｜DSML｜t\": " })'
+      detail: 'UnifiedParserError::Tool(ParsingFailed { message: "near \" \\n\\t{\\\"city\\\": \\\"Paris\\\"}\\t \\n</｜DSML｜invoke></｜DSML｜tool_calls>\": " })'
   tool_call_ids_unique:
     case_key: tool_call_ids_unique
     request: 0ff55e32231c9988cfc4fc8f06bfac3795a28692f579d5769a6452098b17788b
@@ -6049,9 +8186,21 @@ records:
           city: Paris
       chunks:
       - expected:
-        - kind: tool_call
+        - arguments: ''
+          kind: tool_call
           name: get_weather
-          arguments: '{"city":"Paris"}'
+        - arguments: '{"city": "'
+          kind: tool_call
+          name: null
+        - arguments: Paris
+          kind: tool_call
+          name: null
+        - arguments: '"'
+          kind: tool_call
+          name: null
+        - arguments: '}'
+          kind: tool_call
+          name: null
   tool_in_reason:
     case_key: tool_in_reason
     request: 71a0b665988d7607721b5feef95a2cfc0fbd6d8aaccba320b2d139e6d519b844
@@ -6152,7 +8301,7 @@ records:
       - expected: []
   tool_no_close:
     case_key: tool_no_close
-    context: context_40d6f22c2577995b
+    context: context_9b10a7d41822ba5c
     request: 0733b54a78cf111eae00cade0eb69a09bce1540046e314b7f24303702432c06d
     error:
       code: peer_parser_error
@@ -6168,14 +8317,26 @@ records:
           city: Paris
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: ''
+          kind: tool_call
           name: get_weather
-          arguments: '{"city":"Paris"}'
+      - expected:
+        - arguments: '{"city": "'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: Paris
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '"'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   trailing_text_after_tool:
@@ -6189,20 +8350,32 @@ records:
           city: Paris
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: ''
+          kind: tool_call
           name: get_weather
-          arguments: '{"city":"Paris"}'
+      - expected:
+        - arguments: '{"city": "'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: Paris
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '"'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
       - expected: []
   truncated_tool_eof:
     case_key: truncated_tool_eof
-    context: context_15ee2b5103949a51
+    context: context_563e615084b4f4c0
     request: 8a9eb3dc53c2c5ea2000c8218d352692daafd1b84befbfe4b937ef4e4de31e63
     error:
       code: peer_parser_error
@@ -6246,14 +8419,26 @@ records:
           x: "1"
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: ''
+          kind: tool_call
           name: f
-          arguments: '{"x":"1"}'
+      - expected:
+        - arguments: '{"x": "'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: "1"
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '"'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
       - expected: []
@@ -6274,14 +8459,26 @@ records:
           city: Paris
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: ''
+          kind: tool_call
           name: get_weather
-          arguments: '{"city":"Paris"}'
+      - expected:
+        - arguments: '{"city": "'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: Paris
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '"'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
       - expected: []
@@ -6395,20 +8592,38 @@ records:
           text: 'null'
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
+      - expected:
+        - arguments: ''
+          kind: tool_call
+          name: capture_payload
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
-          name: capture_payload
-          arguments: '{"count":42,"flag":false,"text":"null"}'
+        - arguments: '{"count": 42'
+          kind: tool_call
+          name: null
+      - expected: []
+      - expected: []
+      - expected:
+        - arguments: ', "flag": false'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: ', "text": "'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: 'null'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '"'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   xml_string_type_double_quoted_object:
@@ -6422,14 +8637,26 @@ records:
           value: '{"a":1}'
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: ''
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"{\"a\":1}"}'
+      - expected:
+        - arguments: '{"value": "'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '{\"a\":1}'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '"'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []
   xml_string_type_single_quoted_object:
@@ -6443,13 +8670,25 @@ records:
           value: '{''a'':1}'
       chunks:
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: ''
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"{''a'':1}"}'
+      - expected:
+        - arguments: '{"value": "'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '{''a'':1}'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '"'
+          kind: tool_call
+          name: null
+      - expected:
+        - arguments: '}'
+          kind: tool_call
+          name: null
       - expected: []
       - expected: []

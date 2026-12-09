@@ -1,39 +1,39 @@
-capture_selection: {"family":"kimi_k3","implementation":"vllm_python","lineage":[{"family":"kimi_k3","implementation":"vllm_python","kind":"history","path":"conformance/fixtures-unified-v2/families/kimi_k3/vllm_python-0.34.0.yaml","version":"0.34.0"}],"mode":"unified","payload_sha256":"23c684393887e1662b045e65757a88e7e8010415325fd54cb269a91f572428ad","source":"conformance/fixtures-unified-v2/families/kimi_k3/vllm_python-0.34.0.yaml","surface":"unified","version":"0.34.0"}
+capture_selection: {"family":"kimi_k3","implementation":"vllm_python","lineage":[{"family":"kimi_k3","implementation":"vllm_python","kind":"history","path":"conformance/fixtures-unified-v2/families/kimi_k3/vllm_python-0.35.0.yaml","version":"0.35.0"}],"mode":"unified","payload_sha256":"cde1defc95a7f2f9c06a8c0003bb1e0ba90e0e3290e5563f541d1730ca92e328","source":"conformance/fixtures-unified-v2/families/kimi_k3/vllm_python-0.35.0.yaml","surface":"unified","version":"0.35.0"}
 document:
   mode: unified
 schema_version: 3
 provenance:
   status: legacy
   captured_with:
-    vllm_python: 0.34.0
+    vllm_python: 0.35.0
 origins: {}
 producers:
-  producer_48a18b546ec28556:
+  producer_9cec5326e97d1818:
     captured_with:
-      vllm_python: 0.34.0
+      vllm_python: 0.35.0
 contexts:
-  context_5faafeac1cc77f1a:
+  context_8aee859b4f7d6b25:
     mode: unified
     record_metadata:
       vllm_capture_provenance:
         implementation: vllm_python
-        version: 0.34.0
-        artifact_sha256: 79ca4b3cd74aec08c4bf476bdf0cb15735b605ae5368526a2faae1e30f044ca2
-        extracted_package_sha256: 94399d73419d728e3b83553c623fe36322de2d373b3b69da1cdd40946f0f8a97
+        version: 0.35.0
+        artifact_sha256: c1d271311e83a8272ef2b596f28f1145599dde26acdcc38046bb306fc762475b
+        extracted_package_sha256: fd4c619639c3680869921f0cc33c75aa731b3ef7061053b9cb7412299dea5729
         status: executed
         parser_apis:
           protocol: entrypoints.openai.chat_completion.protocol
           tools: tool_parsers
           reasoning: reasoning
           combined: parser.parser_manager
-        source_sha256: fc41bff0cb6b7bfdea1610bcd7ce35ffa04fb5236fc2e29fef4c9e46cfa839bb
-        adapter_sha256: aa1bb58b98296504d9b08c3b3399e86f324041c9a4cc798f764c8be1272b3cda
-        job_sha256: f8d2b180fccea6f7833a4aa3bf1ff08aed2430c149a2059443a14f506546edf8
-        results_sha256: 8517373bb801e2087b3cdd97b010f07494f7e08f506472b50e31d65cc0d0f963
+        source_sha256: 2b3648d33ac4aee83528f50de1124a6f80917508a1601e01f90f1540457949ff
+        adapter_sha256: ae9adaeae664bfd729b5798c7cee29afcad9b1a3300831acc551dffd4b72a870
+        job_sha256: ca4033d8c920ff9663ee11daa29d5d27336a4b7d18f39ec88ed87b4b23e0e676
+        results_sha256: 93c39377c8cedcde64a42ecc20722c5250e5cdfdce2c81ccaa0cb6f1f797bb88
 record_defaults:
-  member: conformance/fixtures-unified-v2/families/kimi_k3/vllm_python-0.34.0.yaml
-  producer: producer_48a18b546ec28556
-  context: context_5faafeac1cc77f1a
+  member: conformance/fixtures-unified-v2/families/kimi_k3/vllm_python-0.35.0.yaml
+  producer: producer_9cec5326e97d1818
+  context: context_8aee859b4f7d6b25
 records:
   UNIFIED.40-native_quoted_reasoning_closer_default:
     case_key: UNIFIED.40-native_quoted_reasoning_closer_default
@@ -2136,20 +2136,32 @@ records:
       - expected: []
       - expected: []
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
+      - expected:
+        - kind: tool_call
+          name: get_weather
+          arguments: '{'
       - expected: []
       - expected: []
       - expected:
         - kind: tool_call
-          name: get_weather
-          arguments: '{"city": "Paris"}'
+          name: null
+          arguments: '"city": "'
+      - expected:
+        - kind: tool_call
+          name: null
+          arguments: Paris
+      - expected: []
+      - expected: []
+      - expected:
+        - kind: tool_call
+          name: null
+          arguments: '"'
+      - expected: []
+      - expected: []
+      - expected:
+        - kind: tool_call
+          name: null
+          arguments: '}'
       - expected: []
       - expected: []
       - expected: []
@@ -2678,20 +2690,32 @@ records:
       - expected: []
       - expected: []
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
+      - expected:
+        - kind: tool_call
+          name: get_weather
+          arguments: '{'
       - expected: []
       - expected: []
       - expected:
         - kind: tool_call
-          name: get_weather
-          arguments: '{"city": "Paris"}'
+          name: null
+          arguments: '"city": "'
+      - expected:
+        - kind: tool_call
+          name: null
+          arguments: Paris
+      - expected: []
+      - expected: []
+      - expected:
+        - kind: tool_call
+          name: null
+          arguments: '"'
+      - expected: []
+      - expected: []
+      - expected:
+        - kind: tool_call
+          name: null
+          arguments: '}'
       - expected: []
       - expected: []
       - expected: []
@@ -4329,10 +4353,10 @@ records:
       - expected: []
       - expected: []
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
+      - expected:
+        - kind: tool_call
+          name: f
+          arguments: '{'
       - expected: []
       - expected: []
       - expected: []
@@ -4341,8 +4365,14 @@ records:
       - expected: []
       - expected:
         - kind: tool_call
-          name: f
-          arguments: '{"x": [{"name": "get_weather", "arguments": {"city": "Rome"}}]}'
+          name: null
+          arguments: '"x": [{"name": "get_weather", "arguments": {"city": "Rome"}}]'
+      - expected: []
+      - expected: []
+      - expected:
+        - kind: tool_call
+          name: null
+          arguments: '}'
       - expected: []
       - expected: []
       - expected: []
@@ -4386,10 +4416,10 @@ records:
       - expected: []
       - expected: []
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
+      - expected:
+        - kind: tool_call
+          name: f
+          arguments: '{'
       - expected: []
       - expected: []
       - expected: []
@@ -4398,8 +4428,14 @@ records:
       - expected: []
       - expected:
         - kind: tool_call
-          name: f
-          arguments: '{"x": {"city": "Rome"}}'
+          name: null
+          arguments: '"x": {"city": "Rome"}'
+      - expected: []
+      - expected: []
+      - expected:
+        - kind: tool_call
+          name: null
+          arguments: '}'
       - expected: []
       - expected: []
       - expected: []
@@ -4442,20 +4478,32 @@ records:
       - expected: []
       - expected: []
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
+      - expected:
+        - kind: tool_call
+          name: f
+          arguments: '{'
       - expected: []
       - expected: []
       - expected:
         - kind: tool_call
-          name: f
-          arguments: '{"x": "[{\"name\":\"get_weather\",\"arguments\":{\"city\":\"Rome\"}}]"}'
+          name: null
+          arguments: '"x": "'
+      - expected:
+        - kind: tool_call
+          name: null
+          arguments: '[{\"name\":\"get_weather\",\"arguments\":{\"city\":\"Rome\"}}]'
+      - expected: []
+      - expected: []
+      - expected:
+        - kind: tool_call
+          name: null
+          arguments: '"'
+      - expected: []
+      - expected: []
+      - expected:
+        - kind: tool_call
+          name: null
+          arguments: '}'
       - expected: []
       - expected: []
       - expected: []
@@ -4501,10 +4549,10 @@ records:
       - expected: []
       - expected: []
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
+      - expected:
+        - kind: tool_call
+          name: f
+          arguments: '{'
       - expected: []
       - expected: []
       - expected: []
@@ -4513,8 +4561,14 @@ records:
       - expected: []
       - expected:
         - kind: tool_call
-          name: f
-          arguments: '{"x": [{"name": "get_weather", "arguments": {"city": "Rome"}}]}'
+          name: null
+          arguments: '"x": [{"name": "get_weather", "arguments": {"city": "Rome"}}]'
+      - expected: []
+      - expected: []
+      - expected:
+        - kind: tool_call
+          name: null
+          arguments: '}'
       - expected: []
       - expected: []
       - expected: []
@@ -4975,10 +5029,10 @@ records:
       - expected: []
       - expected: []
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
+      - expected:
+        - kind: tool_call
+          name: f
+          arguments: '{'
       - expected: []
       - expected: []
       - expected: []
@@ -4987,8 +5041,14 @@ records:
       - expected: []
       - expected:
         - kind: tool_call
-          name: f
-          arguments: '{"x": {"city": "Rome"}}'
+          name: null
+          arguments: '"x": {"city": "Rome"}'
+      - expected: []
+      - expected: []
+      - expected:
+        - kind: tool_call
+          name: null
+          arguments: '}'
       - expected: []
       - expected: []
       - expected: []
@@ -5127,20 +5187,32 @@ records:
       - expected: []
       - expected: []
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
+      - expected:
+        - kind: tool_call
+          name: get_weather
+          arguments: '{'
       - expected: []
       - expected: []
       - expected:
         - kind: tool_call
-          name: get_weather
-          arguments: '{"city": "Paris"}'
+          name: null
+          arguments: '"city": "'
+      - expected:
+        - kind: tool_call
+          name: null
+          arguments: Paris
+      - expected: []
+      - expected: []
+      - expected:
+        - kind: tool_call
+          name: null
+          arguments: '"'
+      - expected: []
+      - expected: []
+      - expected:
+        - kind: tool_call
+          name: null
+          arguments: '}'
       - expected: []
       - expected: []
       - expected: []
@@ -5600,6 +5672,18 @@ records:
         - kind: reasoning
           text: <|end_of_msg|>
       - expected: []
+  kimi_k3_orphan_response_reasoning_markers:
+    case_key: kimi_k3_orphan_response_reasoning_markers
+    request: 5a46b6791d2d3a519b243a461fa4e9a7052791e08aadbb7bdb32cca992f13390
+    output:
+      assembled:
+      - kind: text
+        text: .
+      chunks:
+      - expected:
+        - kind: text
+          text: closed<|close|>think<|sep|> again<|open|>response<|sep|>.
+      - expected: []
   kimi_k3_raw_json_arguments:
     case_key: kimi_k3_raw_json_arguments
     request: 4102ef0e24e4cec499ac55e80455d8b0fb10a6ff3e38cde831e11f9313380dce
@@ -5696,6 +5780,83 @@ records:
       - expected:
         - kind: reasoning
           text: '{"cmd":"unfinished'
+      - expected: []
+  kimi_k3_reasoning_recovery_orphan_response_markers:
+    case_key: kimi_k3_reasoning_recovery_orphan_response_markers
+    request: 5df68aa36a22fc95447e5db771e7dbfe08851a57b753f40a5c14d1428cbe2a01
+    output:
+      assembled:
+      - kind: reasoning
+        text: A
+      - kind: text
+        text: C
+      chunks:
+      - expected:
+        - kind: reasoning
+          text: A
+        - kind: text
+          text: C
+      - expected: []
+  kimi_k3_repeated_think_to_response_handoff:
+    case_key: kimi_k3_repeated_think_to_response_handoff
+    request: cf61df066ddce55d877e8fe1137b8d1fe8048d13ab0da4a68fb3a6c9becc7545
+    output:
+      assembled:
+      - kind: text
+        text: .
+      chunks:
+      - expected:
+        - kind: text
+          text: Answer. .<|close|>think<|sep|>
+      - expected:
+        - kind: text
+          text: .
+  kimi_k3_repeated_think_to_response_handoff_split_markers:
+    case_key: kimi_k3_repeated_think_to_response_handoff_split_markers
+    request: f8370b48ac2950925a501f1b7097faff9d7d140061bb9dde6cee44a1a279acb5
+    output:
+      assembled:
+      - kind: text
+        text: .
+      chunks:
+      - expected:
+        - kind: text
+          text: Answer. .
+      - expected:
+        - kind: text
+          text: <|close|>think<|sep|>
+      - expected:
+        - kind: text
+          text: .
+  kimi_k3_short_reasoning_close:
+    case_key: kimi_k3_short_reasoning_close
+    request: e3f2418468aeddf58b8a7d9d4f7261438d358f438065a90674e6f527f372e2c4
+    output:
+      assembled:
+      - kind: reasoning
+        text: plan<|close|>think><|open|>response<|sep|>answer
+      chunks:
+      - expected:
+        - kind: reasoning
+          text: plan<|close|>think><|open|>response<|sep|>answer
+      - expected: []
+  kimi_k3_short_reasoning_close_split_before_gt:
+    case_key: kimi_k3_short_reasoning_close_split_before_gt
+    request: 6b99775e36f025d7c79626b6b5102c587fb3d376c14086f0e4971022e51d99c2
+    output:
+      assembled:
+      - kind: reasoning
+        text: plan<|close|>think><|open|>response<|sep|>answer
+      chunks:
+      - expected:
+        - kind: reasoning
+          text: plan
+      - expected:
+        - kind: reasoning
+          text: <|close|>think>
+      - expected:
+        - kind: reasoning
+          text: <|open|>response<|sep|>answer
       - expected: []
   kimi_k3_spaced_xtml_markers:
     case_key: kimi_k3_spaced_xtml_markers
@@ -14144,20 +14305,32 @@ records:
       - expected: []
       - expected: []
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
+      - expected:
+        - kind: tool_call
+          name: get_weather
+          arguments: '{'
       - expected: []
       - expected: []
       - expected:
         - kind: tool_call
-          name: get_weather
-          arguments: '{"city": "Paris"}'
+          name: null
+          arguments: '"city": "'
+      - expected:
+        - kind: tool_call
+          name: null
+          arguments: Paris
+      - expected: []
+      - expected: []
+      - expected:
+        - kind: tool_call
+          name: null
+          arguments: '"'
+      - expected: []
+      - expected: []
+      - expected:
+        - kind: tool_call
+          name: null
+          arguments: '}'
       - expected: []
       - expected: []
       - expected: []
@@ -14177,11 +14350,14 @@ records:
       - expected:
         - kind: text
           text: 'The literal "<|open|>call" marker is part of the explanation. '
-      - expected: []
       - expected:
         - kind: tool_call
           name: run
-          arguments: '{"cmd": "Paris"}'
+          arguments: '{"cmd": "'
+      - expected:
+        - kind: tool_call
+          name: null
+          arguments: Paris"}
       - expected: []
   native_quoted_incomplete_header:
     case_key: native_quoted_incomplete_header
@@ -14199,11 +14375,20 @@ records:
       - expected: []
       - expected: []
       - expected: []
+      - expected:
+        - kind: tool_call
+          name: get_weather
+          arguments: '{'
       - expected: []
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
+      - expected:
+        - kind: tool_call
+          name: null
+          arguments: '"city": "'
+      - expected:
+        - kind: tool_call
+          name: null
+          arguments: '` header is part of the explanation.'
       - expected: []
   native_quoted_reasoning_closer_in_sentence:
     case_key: native_quoted_reasoning_closer_in_sentence
@@ -14321,20 +14506,32 @@ records:
       - expected: []
       - expected: []
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
+      - expected:
+        - kind: tool_call
+          name: get_weather
+          arguments: '{'
       - expected: []
       - expected: []
       - expected:
         - kind: tool_call
-          name: get_weather
-          arguments: '{"city": "Paris"}'
+          name: null
+          arguments: '"city": "'
+      - expected:
+        - kind: tool_call
+          name: null
+          arguments: Paris
+      - expected: []
+      - expected: []
+      - expected:
+        - kind: tool_call
+          name: null
+          arguments: '"'
+      - expected: []
+      - expected: []
+      - expected:
+        - kind: tool_call
+          name: null
+          arguments: '}'
       - expected: []
       - expected: []
       - expected: []
@@ -14558,20 +14755,32 @@ records:
       - expected: []
       - expected: []
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
+      - expected:
+        - kind: tool_call
+          name: get_weather
+          arguments: '{'
       - expected: []
       - expected: []
       - expected:
         - kind: tool_call
-          name: get_weather
-          arguments: '{"city": "London"}'
+          name: null
+          arguments: '"city": "'
+      - expected:
+        - kind: tool_call
+          name: null
+          arguments: London
+      - expected: []
+      - expected: []
+      - expected:
+        - kind: tool_call
+          name: null
+          arguments: '"'
+      - expected: []
+      - expected: []
+      - expected:
+        - kind: tool_call
+          name: null
+          arguments: '}'
       - expected: []
       - expected: []
       - expected: []
@@ -14636,20 +14845,32 @@ records:
       - expected: []
       - expected: []
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
+      - expected:
+        - kind: tool_call
+          name: get_weather
+          arguments: '{'
       - expected: []
       - expected: []
       - expected:
         - kind: tool_call
-          name: get_weather
-          arguments: '{"city": "Paris"}'
+          name: null
+          arguments: '"city": "'
+      - expected:
+        - kind: tool_call
+          name: null
+          arguments: Paris
+      - expected: []
+      - expected: []
+      - expected:
+        - kind: tool_call
+          name: null
+          arguments: '"'
+      - expected: []
+      - expected: []
+      - expected:
+        - kind: tool_call
+          name: null
+          arguments: '}'
       - expected: []
       - expected: []
       - expected: []
@@ -14661,6 +14882,9 @@ records:
       assembled:
       - kind: reasoning
         text: analyzing data
+      - kind: tool_call
+        name: get_weather
+        arguments: '{"city": "Par'
       chunks:
       - expected:
         - kind: reasoning
@@ -14673,11 +14897,20 @@ records:
       - expected: []
       - expected: []
       - expected: []
+      - expected:
+        - kind: tool_call
+          name: get_weather
+          arguments: '{'
       - expected: []
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
+      - expected:
+        - kind: tool_call
+          name: null
+          arguments: '"city": "'
+      - expected:
+        - kind: tool_call
+          name: null
+          arguments: Par
       - expected: []
   prefilled_reasoning_with_guided_json:
     case_key: prefilled_reasoning_with_guided_json
@@ -14722,20 +14955,32 @@ records:
       - expected: []
       - expected: []
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
+      - expected:
+        - kind: tool_call
+          name: get_weather
+          arguments: '{'
       - expected: []
       - expected: []
       - expected:
         - kind: tool_call
-          name: get_weather
-          arguments: '{"city": "Paris"}'
+          name: null
+          arguments: '"city": "'
+      - expected:
+        - kind: tool_call
+          name: null
+          arguments: Paris
+      - expected: []
+      - expected: []
+      - expected:
+        - kind: tool_call
+          name: null
+          arguments: '"'
+      - expected: []
+      - expected: []
+      - expected:
+        - kind: tool_call
+          name: null
+          arguments: '}'
       - expected: []
       - expected: []
       - expected: []
@@ -14777,20 +15022,32 @@ records:
       - expected: []
       - expected: []
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
+      - expected:
+        - kind: tool_call
+          name: get_weather
+          arguments: '{'
       - expected: []
       - expected: []
       - expected:
         - kind: tool_call
-          name: get_weather
-          arguments: '{"city": "Paris"}'
+          name: null
+          arguments: '"city": "'
+      - expected:
+        - kind: tool_call
+          name: null
+          arguments: Paris
+      - expected: []
+      - expected: []
+      - expected:
+        - kind: tool_call
+          name: null
+          arguments: '"'
+      - expected: []
+      - expected: []
+      - expected:
+        - kind: tool_call
+          name: null
+          arguments: '}'
       - expected: []
       - expected: []
       - expected: []
@@ -15263,20 +15520,32 @@ records:
       - expected: []
       - expected: []
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
+      - expected:
+        - kind: tool_call
+          name: get_weather
+          arguments: '{'
       - expected: []
       - expected: []
       - expected:
         - kind: tool_call
-          name: get_weather
-          arguments: '{"city": "Paris"}'
+          name: null
+          arguments: '"city": "'
+      - expected:
+        - kind: tool_call
+          name: null
+          arguments: Paris
+      - expected: []
+      - expected: []
+      - expected:
+        - kind: tool_call
+          name: null
+          arguments: '"'
+      - expected: []
+      - expected: []
+      - expected:
+        - kind: tool_call
+          name: null
+          arguments: '}'
       - expected: []
       - expected: []
       - expected: []
@@ -15368,20 +15637,32 @@ records:
       - expected: []
       - expected: []
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
+      - expected:
+        - kind: tool_call
+          name: g
+          arguments: '{'
       - expected: []
       - expected: []
       - expected:
         - kind: tool_call
-          name: g
-          arguments: '{"y": "2"}'
+          name: null
+          arguments: '"y": "'
+      - expected:
+        - kind: tool_call
+          name: null
+          arguments: "2"
+      - expected: []
+      - expected: []
+      - expected:
+        - kind: tool_call
+          name: null
+          arguments: '"'
+      - expected: []
+      - expected: []
+      - expected:
+        - kind: tool_call
+          name: null
+          arguments: '}'
       - expected: []
       - expected: []
       - expected: []
@@ -15412,49 +15693,58 @@ records:
       - expected: []
       - expected: []
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
         - kind: tool_call
           name: f
-          arguments: '{"x": "1"}'
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
+          arguments: '{'
       - expected: []
       - expected: []
       - expected:
         - kind: tool_call
-          name: g
-          arguments: '{"y": "2"}'
+          name: null
+          arguments: '"x": "'
+      - expected:
+        - kind: tool_call
+          name: null
+          arguments: "1"
+      - expected: []
+      - expected: []
+      - expected:
+        - kind: tool_call
+          name: null
+          arguments: '"'
+      - expected: []
+      - expected: []
+      - expected:
+        - kind: tool_call
+          name: null
+          arguments: '}'
+      - expected: []
+      - expected: []
+      - expected: []
+      - expected: []
+      - expected: []
+      - expected: []
+      - expected: []
+      - expected: []
+      - expected: []
+      - expected: []
+      - expected: []
+      - expected: []
+      - expected: []
+      - expected: []
+      - expected: []
+      - expected: []
+      - expected: []
+      - expected: []
+      - expected: []
+      - expected: []
+      - expected: []
+      - expected: []
+      - expected: []
+      - expected: []
+      - expected: []
+      - expected: []
       - expected: []
       - expected: []
       - expected: []
@@ -15713,20 +16003,32 @@ records:
       - expected: []
       - expected: []
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
+      - expected:
+        - kind: tool_call
+          name: get_weather
+          arguments: '{'
       - expected: []
       - expected: []
       - expected:
         - kind: tool_call
-          name: get_weather
-          arguments: '{"city": "Paris"}'
+          name: null
+          arguments: '"city": "'
+      - expected:
+        - kind: tool_call
+          name: null
+          arguments: Paris
+      - expected: []
+      - expected: []
+      - expected:
+        - kind: tool_call
+          name: null
+          arguments: '"'
+      - expected: []
+      - expected: []
+      - expected:
+        - kind: tool_call
+          name: null
+          arguments: '}'
       - expected: []
       - expected: []
       - expected: []
@@ -15757,49 +16059,58 @@ records:
       - expected: []
       - expected: []
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
       - expected:
         - kind: tool_call
           name: f
-          arguments: '{"x": "1"}'
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
+          arguments: '{'
       - expected: []
       - expected: []
       - expected:
         - kind: tool_call
-          name: g
-          arguments: '{"y": "2"}'
+          name: null
+          arguments: '"x": "'
+      - expected:
+        - kind: tool_call
+          name: null
+          arguments: "1"
+      - expected: []
+      - expected: []
+      - expected:
+        - kind: tool_call
+          name: null
+          arguments: '"'
+      - expected: []
+      - expected: []
+      - expected:
+        - kind: tool_call
+          name: null
+          arguments: '}'
+      - expected: []
+      - expected: []
+      - expected: []
+      - expected: []
+      - expected: []
+      - expected: []
+      - expected: []
+      - expected: []
+      - expected: []
+      - expected: []
+      - expected: []
+      - expected: []
+      - expected: []
+      - expected: []
+      - expected: []
+      - expected: []
+      - expected: []
+      - expected: []
+      - expected: []
+      - expected: []
+      - expected: []
+      - expected: []
+      - expected: []
+      - expected: []
+      - expected: []
+      - expected: []
       - expected: []
       - expected: []
       - expected: []
@@ -15839,20 +16150,32 @@ records:
       - expected: []
       - expected: []
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
+      - expected:
+        - kind: tool_call
+          name: f
+          arguments: '{'
       - expected: []
       - expected: []
       - expected:
         - kind: tool_call
-          name: f
-          arguments: '{"x": "1"}'
+          name: null
+          arguments: '"x": "'
+      - expected:
+        - kind: tool_call
+          name: null
+          arguments: "1"
+      - expected: []
+      - expected: []
+      - expected:
+        - kind: tool_call
+          name: null
+          arguments: '"'
+      - expected: []
+      - expected: []
+      - expected:
+        - kind: tool_call
+          name: null
+          arguments: '}'
       - expected: []
       - expected: []
       - expected: []
@@ -15887,10 +16210,7 @@ records:
       - expected: []
       - expected: []
       - expected: []
-      - expected:
-        - kind: tool_call
-          name: g
-          arguments: '{"y": "2"}'
+      - expected: []
       - expected: []
       - expected: []
       - expected: []
@@ -22644,20 +22964,32 @@ records:
       - expected: []
       - expected: []
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
+      - expected:
+        - kind: tool_call
+          name: f
+          arguments: '{'
       - expected: []
       - expected: []
       - expected:
         - kind: tool_call
-          name: f
-          arguments: '{"x": "1"}'
+          name: null
+          arguments: '"x": "'
+      - expected:
+        - kind: tool_call
+          name: null
+          arguments: "1"
+      - expected: []
+      - expected: []
+      - expected:
+        - kind: tool_call
+          name: null
+          arguments: '"'
+      - expected: []
+      - expected: []
+      - expected:
+        - kind: tool_call
+          name: null
+          arguments: '}'
       - expected: []
       - expected: []
       - expected: []
@@ -22692,10 +23024,7 @@ records:
       - expected: []
       - expected: []
       - expected: []
-      - expected:
-        - kind: tool_call
-          name: g
-          arguments: '{"y": "2"}'
+      - expected: []
       - expected: []
       - expected: []
       - expected: []
@@ -23249,11 +23578,20 @@ records:
       - expected: []
       - expected: []
       - expected: []
+      - expected:
+        - kind: tool_call
+          name: get_weather
+          arguments: '{'
       - expected: []
       - expected: []
-      - expected: []
-      - expected: []
-      - expected: []
+      - expected:
+        - kind: tool_call
+          name: null
+          arguments: '"city": "'
+      - expected:
+        - kind: tool_call
+          name: null
+          arguments: Par
       - expected: []
   two_adjacent_reason_spans:
     case_key: two_adjacent_reason_spans
