@@ -1391,16 +1391,24 @@ reports counts only.
   chat template puts before the placeholder stays in place.
 - **Spec.** `spec_from_model_dir` reads `size` from the image processor
   file (the nested `processor_config.json`, else `preprocessor_config.json`),
-  40 × 40 when absent. It refuses an image processor class other than
+  40 × 40 when absent. A `size` or `do_resize` in `tokenizer_config.json`
+  wins, as `ProcessorMixin` passes it to the image processor. The size must be the square cell of the vision tower:
+  `patch_size × spatial_merge_size` of `vision_config` in `config.json`,
+  or their aliases `native_patch_size` and `adapter_merge_size`, 20 × 2 when
+  absent. It refuses an image processor class other than
   `Inkling2ImageProcessor` and its `Fast` alias, a missing class too, a
-  `do_resize` other than `false`, a `null` size, a size of 0, and a
-  `size` with keys other than `height` and `width`. As in
-  `Inkling2Processor`, the placeholder is the tokenizer's `image_token`
-  (`extra_special_tokens` or a top-level key of `tokenizer_config.json`),
-  else the `image_token` of `processor_config.json`, else
-  `<|unused_200054|>`. Its id is the added token of `tokenizer.json`, else
-  the vocabulary entry. transformers ignores `image_token_id` in
-  `config.json`, and so does the crate. vLLM's `Inkling2MultiModalProcessor`
+  processor class other than `Inkling2Processor` (the class of
+  `processor_config.json`, else each fallback that `AutoProcessor` reads),
+  an `auto_map` class, `fast_tokenizer_files`, a `do_resize` other than
+  `false`, a `null` size, a size of 0, and a `size` with keys other than
+  `height` and `width`. As in `Inkling2Processor`, the placeholder is the
+  tokenizer's `image_token` (`extra_special_tokens`, a top-level string key of
+  `tokenizer_config.json`, `model_specific_special_tokens` when
+  `from_pretrained` keeps it, then a top-level AddedToken), else the `image_token` of
+  `processor_config.json`, else `<|unused_200054|>`. Its id is the added
+  token of `tokenizer.json`, else the vocabulary entry. The model finds the
+  image positions by the `image_token_id` of `config.json`, 200054 when
+  absent, so the crate refuses another id. vLLM's `Inkling2MultiModalProcessor`
   reads none of these files: it fixes 40 × 40 cells and the id 200054, as
   both checkpoints do. `spec_from_hf_configs` has no tokenizer file, so it returns
   `Unsupported`.

@@ -819,10 +819,29 @@ fn resolve_inkling(config: &Value) -> Result<InklingSpec> {
 /// does, else it is `<|unused_200054|>`. `config.json` gives only `model_type`.
 fn resolve_inkling2(
     dir: &std::path::Path,
+    config: &Value,
     sources: &ProcessorSources,
     tokenizer: &str,
 ) -> Result<Inkling2Spec> {
     let image = sources.image_knobs()?;
+    let tokenizer_config = read_optional_json(dir, "tokenizer_config.json")?.unwrap_or_default();
+    let processor = Value::Object(sources.processor.clone());
+    // AutoProcessor reads `processor_class` in this order.
+    let selectors = [
+        &processor,
+        sources.image.as_ref().unwrap_or(&Value::Null),
+        sources.video.as_ref().unwrap_or(&Value::Null),
+        &tokenizer_config,
+        config,
+    ];
+    // A caller that trusts remote code runs the `auto_map` classes instead.
+    if selectors.iter().any(|doc| {
+        (doc["auto_map"].as_object()).is_some_and(|map| map.values().any(|class| !class.is_null()))
+    }) {
+        return Err(MmError::unsupported(
+            "inkling2: an auto_map class cannot be honored",
+        ));
+    }
     // Without a class, `AutoImageProcessor` takes one from `feature_extractor_type`,
     // `auto_map` or `config.json`.
     let class = image.get("image_processor_type").unwrap_or(&Value::Null);
@@ -834,39 +853,48 @@ fn resolve_inkling2(
             "inkling2: image_processor_type {class} cannot be honored"
         )));
     }
-    for class in [
-        sources.processor.get("processor_class"),
-        image.get("processor_class"),
-    ] {
-        if let Some(class) = class.filter(|class| !class.is_null() && *class != "Inkling2Processor")
-        {
-            return Err(MmError::unsupported(format!(
-                "inkling2: processor_class {class} cannot be honored"
-            )));
-        }
+    // The outer class wins. Which fallback AutoProcessor reads depends on the
+    // files present, so all must agree; none leaves the class of the model type.
+    let deciding = if processor["processor_class"].is_null() {
+        &selectors[1..]
+    } else {
+        &selectors[..1]
+    };
+    if let Some(class) = (deciding.iter().map(|doc| &doc["processor_class"]))
+        .find(|class| !class.is_null() && **class != "Inkling2Processor")
+    {
+        return Err(MmError::unsupported(format!(
+            "inkling2: processor_class {class} cannot be honored"
+        )));
     }
+    // `ProcessorMixin` passes a tokenizer key over the image processor key of that name.
+    let image_kwarg = |key: &str| tokenizer_config.get(key).or_else(|| image.get(key));
     // The crate mirrors no resize; transformers refuses one without `resample`.
     if !matches!(
-        image.get("do_resize"),
+        image_kwarg("do_resize"),
         None | Some(Value::Null | Value::Bool(false))
     ) {
         return Err(MmError::unsupported(
             "inkling2: do_resize cannot be honored",
         ));
     }
-    let (patch_height, patch_width) = match image.get("size") {
+    let positive = |value: &Value, name: &str| {
+        (value.as_u64())
+            .and_then(|n| u32::try_from(n).ok())
+            .filter(|n| *n > 0)
+            .ok_or_else(|| {
+                MmError::invalid_input(format!("inkling2: {name} is not a positive u32"))
+            })
+    };
+    let (patch_height, patch_width) = match image_kwarg("size") {
         // `Inkling2ImageProcessor.size`.
         None => (40, 40),
         Some(Value::Object(size)) if size.keys().all(|key| key == "height" || key == "width") => {
             let side = |key: &str| {
-                (size.get(key).and_then(Value::as_u64))
-                    .and_then(|n| u32::try_from(n).ok())
-                    .filter(|n| *n > 0)
-                    .ok_or_else(|| {
-                        MmError::invalid_input(format!(
-                            "inkling2: size.{key} is not a positive u32"
-                        ))
-                    })
+                positive(
+                    size.get(key).unwrap_or(&Value::Null),
+                    &format!("size.{key}"),
+                )
             };
             (side("height")?, side("width")?)
         }
@@ -876,19 +904,60 @@ fn resolve_inkling2(
             )));
         }
     };
-    // An `extra_special_tokens` entry replaces the top-level key, and either
-    // may be an AddedToken.
-    let tokenizer_config = read_optional_json(dir, "tokenizer_config.json")?;
-    let named = (tokenizer_config.as_ref()).and_then(|config| {
-        [
-            &config["extra_special_tokens"]["image_token"],
-            &config["image_token"],
-        ]
-        .into_iter()
-        .find_map(|value| {
-            (value.as_str())
-                .or_else(|| (value["content"].as_str()).filter(|_| value["__type"] == "AddedToken"))
+    // `Inkling2VisionConfig` maps `native_patch_size` and `adapter_merge_size` onto
+    // `patch_size` and `spatial_merge_size`, and the alias wins.
+    let vision = &config["vision_config"];
+    let knob = |alias: &str, name: &str, default: u32| {
+        (vision.get(alias).or_else(|| vision.get(name))).map_or(Ok(default), |value| {
+            positive(value, &format!("vision_config.{name}"))
         })
+    };
+    let cell = u64::from(knob("native_patch_size", "patch_size", 20)?)
+        * u64::from(knob("adapter_merge_size", "spatial_merge_size", 2)?);
+    // The vision tower packs only square cells of this side.
+    if (u64::from(patch_height), u64::from(patch_width)) != (cell, cell) {
+        return Err(MmError::invalid_input(format!(
+            "inkling2: size {patch_height}x{patch_width} is not the {cell}x{cell} vision cell"
+        )));
+    }
+    if !tokenizer_config["fast_tokenizer_files"].is_null() {
+        return Err(MmError::unsupported(
+            "inkling2: fast_tokenizer_files cannot be honored",
+        ));
+    }
+    // As `from_pretrained`: the `extra_special_tokens` object and the other string `*_token`
+    // keys replace `model_specific_special_tokens`, which wins over AddedToken keys.
+    let extra = &tokenizer_config["extra_special_tokens"];
+    let top = &tokenizer_config["image_token"];
+    let replaced = extra.as_object().is_some_and(|extra| !extra.is_empty())
+        || (tokenizer_config.as_object().into_iter().flatten()).any(|(key, value)| {
+            key.ends_with("_token")
+                && value.is_string()
+                && ![
+                    "bos_token",
+                    "eos_token",
+                    "unk_token",
+                    "sep_token",
+                    "pad_token",
+                    "cls_token",
+                    "mask_token",
+                ]
+                .contains(&key.as_str())
+        });
+    let named = [
+        &extra["image_token"],
+        if top.is_string() { top } else { &Value::Null },
+        if replaced {
+            &Value::Null
+        } else {
+            &tokenizer_config["model_specific_special_tokens"]["image_token"]
+        },
+        top,
+    ]
+    .into_iter()
+    .find_map(|value| {
+        (value.as_str())
+            .or_else(|| (value["content"].as_str()).filter(|_| value["__type"] == "AddedToken"))
     });
     let token = match (named, sources.processor.get("image_token")) {
         (Some(token), _) => token,
@@ -906,6 +975,19 @@ fn resolve_inkling2(
             .and_then(|id| i32::try_from(id).ok())
             .ok_or(error)?,
         };
+    // The model finds the image positions by its own id.
+    let model_id = match config.get("image_token_id") {
+        // `Inkling2Config.image_token_id`.
+        None => 200054,
+        Some(id) => (id.as_i64())
+            .and_then(|id| i32::try_from(id).ok())
+            .ok_or_else(|| MmError::invalid_input("inkling2: image_token_id is not an i32"))?,
+    };
+    if image_token_id != model_id {
+        return Err(MmError::invalid_input(format!(
+            "inkling2: image token id {image_token_id} is not the image_token_id {model_id} of config.json"
+        )));
+    }
     Ok(Inkling2Spec {
         image_token_id,
         patch_height,
@@ -1219,7 +1301,7 @@ pub fn spec_from_model_dir(dir: &std::path::Path) -> Result<ProcessorSpec> {
         }
         Some("inkling_mm_model") => resolve_inkling(&config).map(ProcessorSpec::Inkling),
         Some("inkling2" | "inkling2_loop") => {
-            resolve_inkling2(dir, &processor_sources(dir)?, &tokenizer()?)
+            resolve_inkling2(dir, &config, &processor_sources(dir)?, &tokenizer()?)
                 .map(ProcessorSpec::Inkling2)
         }
         Some("glm5_next") => {

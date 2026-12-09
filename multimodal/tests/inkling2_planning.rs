@@ -101,20 +101,32 @@ fn the_tokenizer_names_the_image_token_and_gives_its_id() {
         .as_array_mut()
         .unwrap()
         .push(content_image);
+    files["config.json"]["image_token_id"] = json!(200005);
     let added_token = json!({"__type": "AddedToken", "content": "<|content_image|>"});
     for tokenizer_config in [
         json!({"extra_special_tokens": {"image_token": "<|content_image|>"}}),
         json!({"extra_special_tokens": {"image_token": added_token}}),
         json!({"image_token": added_token}),
         json!({"image_token": "<|unused_200054|>", "extra_special_tokens": {"image_token": "<|content_image|>"}}),
+        json!({"model_specific_special_tokens": {"image_token": added_token}}),
+        json!({"extra_special_tokens": null, "model_specific_special_tokens": {"image_token": "<|content_image|>"}}),
+        json!({"image_token": "<|content_image|>", "model_specific_special_tokens": {"image_token": "<|unused_200054|>"}}),
+        json!({"extra_special_tokens": {}, "model_specific_special_tokens": {"image_token": "<|content_image|>"}}),
+        json!({"image_token": {"__type": "AddedToken", "content": "<|unused_200054|>"}, "model_specific_special_tokens": {"image_token": "<|content_image|>"}}),
     ] {
         files["tokenizer_config.json"] = tokenizer_config;
         assert_eq!(resolve(&files).unwrap().image_token_id, 200005);
     }
+    files["config.json"]
+        .as_object_mut()
+        .unwrap()
+        .remove("image_token_id");
     for tokenizer_config in [
         json!({"image_token": {"content": "<|content_image|>"}}),
         json!({"image_token": null}),
         json!({"added_tokens_decoder": {"2000540": {"content": "<|unused_200054|>"}}}),
+        json!({"extra_special_tokens": {"endoftext": "<|endoftext|>"}, "model_specific_special_tokens": {"image_token": "<|content_image|>"}}),
+        json!({"audio_token": "<|endoftext|>", "model_specific_special_tokens": {"image_token": "<|content_image|>"}}),
     ] {
         files["tokenizer_config.json"] = tokenizer_config;
         assert_eq!(resolve(&files).unwrap(), table_spec());
@@ -126,27 +138,55 @@ fn the_tokenizer_names_the_image_token_and_gives_its_id() {
     assert_eq!(resolve(&files).unwrap(), table_spec());
 }
 
+/// The vision tower packs square cells of `patch_size × spatial_merge_size`,
+/// and the aliases that `config.json` writes win over those names. A `size`
+/// in `tokenizer_config.json` wins over the image processor's.
 #[test]
-fn a_non_square_size_keeps_height_and_width_apart() {
+fn the_size_is_the_vision_cell() {
     let mut files = checkpoint();
-    files["processor_config.json"]["image_processor"]["size"] = json!({"height": 20, "width": 80});
+    files["processor_config.json"]["image_processor"]["size"] = json!({"height": 32, "width": 32});
+    for vision_config in [
+        json!({"native_patch_size": 16}),
+        json!({"patch_size": 16}),
+        json!({"native_patch_size": 16, "patch_size": 20}),
+        json!({"patch_size": 8, "spatial_merge_size": 3, "adapter_merge_size": 4}),
+    ] {
+        files["config.json"]["vision_config"] = vision_config;
+        let spec = resolve(&files).unwrap();
+        assert_eq!((spec.patch_height, spec.patch_width), (32, 32));
+    }
+    files["processor_config.json"]["image_processor"]["size"] = json!({"height": 40, "width": 40});
+    files["tokenizer_config.json"] = json!({"size": {"height": 32, "width": 32}});
     let spec = resolve(&files).unwrap();
-    assert_eq!((spec.patch_height, spec.patch_width), (20, 80));
+    assert_eq!((spec.patch_height, spec.patch_width), (32, 32));
 }
 
-/// transformers loads `Inkling2ImageProcessor` for these, at its default size.
+/// transformers loads `Inkling2Processor` and `Inkling2ImageProcessor` for
+/// these, at the default size. The outer processor class hides a nested one,
+/// and without any class `AutoProcessor` takes the class of the model type.
 #[test]
 fn accepts_what_transformers_also_loads() {
     for edit in [
-        (|image: &mut Value| image["image_processor_type"] = json!("Inkling2ImageProcessorFast"))
-            as fn(&mut Value),
-        |image| {
+        (|files: &mut Value| {
+            files["processor_config.json"]["image_processor"]["image_processor_type"] =
+                json!("Inkling2ImageProcessorFast")
+        }) as fn(&mut Value),
+        |files| {
+            let image = &mut files["processor_config.json"]["image_processor"];
             image.as_object_mut().unwrap().remove("size");
         },
-        |image| image["do_resize"] = json!(false),
+        |files| files["processor_config.json"]["image_processor"]["do_resize"] = json!(false),
+        |files| {
+            files["processor_config.json"]["image_processor"]["processor_class"] =
+                json!("CLIPProcessor")
+        },
+        |files| {
+            let processor = files["processor_config.json"].as_object_mut().unwrap();
+            processor.remove("processor_class");
+        },
     ] {
         let mut files = checkpoint();
-        edit(&mut files["processor_config.json"]["image_processor"]);
+        edit(&mut files);
         assert_eq!(resolve(&files).unwrap(), table_spec());
     }
 }
@@ -180,6 +220,39 @@ fn refuses_what_transformers_cannot_run_or_the_crate_cannot_honor() {
             files["processor_config.json"]["image_processor"]["size"]["longest_edge"] = json!(100)
         },
         |files| files["processor_config.json"]["image_processor"]["size"] = json!(40),
+        |files| {
+            files["processor_config.json"]
+                .as_object_mut()
+                .unwrap()
+                .remove("processor_class");
+            files["tokenizer_config.json"] = json!({"processor_class": "CLIPProcessor"});
+        },
+        |files| {
+            files["processor_config.json"]
+                .as_object_mut()
+                .unwrap()
+                .remove("processor_class");
+            files["config.json"]["processor_class"] = json!("CLIPProcessor");
+        },
+        |files| {
+            files["processor_config.json"]["image_processor"]["auto_map"] =
+                json!({"AutoImageProcessor": "custom_processor.Inkling2ImageProcessor"})
+        },
+        |files| {
+            files["processor_config.json"]["auto_map"] =
+                json!({"AutoProcessor": "custom_processor.Inkling2Processor"})
+        },
+        |files| files["config.json"]["auto_map"] = json!({"AutoConfig": "custom.Inkling2Config"}),
+        |files| {
+            files["tokenizer_config.json"] =
+                json!({"auto_map": {"AutoTokenizer": ["custom.Inkling2Tokenizer", null]}})
+        },
+        |files| {
+            files["tokenizer_config.json"] =
+                json!({"fast_tokenizer_files": ["tokenizer.4.0.0.json"]})
+        },
+        |files| files["tokenizer_config.json"] = json!({"size": null}),
+        |files| files["tokenizer_config.json"] = json!({"do_resize": true}),
     ] {
         assert!(matches!(refused(edit), MmError::Unsupported { .. }));
     }
@@ -196,6 +269,15 @@ fn refuses_what_transformers_cannot_run_or_the_crate_cannot_honor() {
         |files| {
             files.as_object_mut().unwrap().remove("tokenizer.json");
         },
+        |files| {
+            files["processor_config.json"]["image_processor"]["size"] =
+                json!({"height": 20, "width": 40})
+        },
+        |files| files["tokenizer_config.json"] = json!({"size": {"height": 20, "width": 80}}),
+        |files| files["config.json"]["vision_config"] = json!({"native_patch_size": 16}),
+        |files| files["config.json"]["vision_config"] = json!({"patch_size": 20.0}),
+        |files| files["config.json"]["image_token_id"] = json!(4),
+        |files| files["config.json"]["image_token_id"] = Value::Null,
     ] {
         assert!(matches!(refused(edit), MmError::InvalidInput { .. }));
     }

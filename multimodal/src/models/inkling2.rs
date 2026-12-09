@@ -9,9 +9,10 @@
 
 use crate::image::decode::{DecodeLimits, decode_rgb_exif_transposed};
 use crate::processor::{
-    Capabilities, DecodedMedia, MediaMetadata, MmFamilyProcessor, ProcessedItem, TokenLayout,
+    Capabilities, DecodedMedia, ExpansionPart, MediaMetadata, MmFamilyProcessor, ProcessedItem,
+    TokenLayout,
 };
-use crate::token_layout::layout_by_placeholder;
+use crate::token_layout::layout_by_placeholder_with;
 use crate::{MmError, Result};
 
 /// Resolved processor params; [`crate::registry::spec_from_model_dir`] fills
@@ -91,10 +92,11 @@ impl MmFamilyProcessor for Inkling2Processor {
         input_ids: &[i32],
         media: &[MediaMetadata],
     ) -> Result<TokenLayout> {
-        let counts = (media.iter())
-            .map(|item| self.num_media_tokens(item))
-            .collect::<Result<Vec<_>>>()?;
-        layout_by_placeholder(input_ids, self.spec.image_token_id, &counts)
+        let id = self.spec.image_token_id;
+        layout_by_placeholder_with(input_ids, id, media.len(), |item| {
+            let n = self.num_media_tokens(&media[item])?;
+            Ok(vec![ExpansionPart::Feature { id, n }])
+        })
     }
 
     fn process_item(&self, _media: &DecodedMedia) -> Result<ProcessedItem> {
@@ -150,5 +152,21 @@ mod tests {
                 Err(MmError::InvalidInput { .. })
             ));
         }
+    }
+
+    /// The placeholder check runs before any count, so the empty image is never
+    /// counted.
+    #[test]
+    fn counts_wait_for_the_placeholder_check() {
+        let square = family(40, 40).unwrap();
+        let empty = MediaMetadata::Image {
+            width: 0,
+            height: 0,
+        };
+        assert!(matches!(
+            square.layout_from_metadata(&[1], &[empty]),
+            Err(MmError::InvalidInput { message, .. })
+                if message == "prompt has 0 media placeholder(s) but 1 media item(s)"
+        ));
     }
 }
