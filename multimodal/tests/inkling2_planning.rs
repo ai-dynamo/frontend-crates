@@ -320,8 +320,8 @@ fn refuses_what_transformers_cannot_run_or_the_crate_cannot_honor() {
                 json!({"auto_map": [null, "custom_tokenizer.InklingTokenizer"]})
         },
         |files| files["tokenizer_config.json"] = json!({"do_resize": true}),
-        |files| files["tokenizer_config.json"] = json!({"truncation": true, "max_length": 3}),
-        |files| files["tokenizer_config.json"] = json!({"padding": "max_length", "max_length": 8}),
+        |files| files["tokenizer_config.json"] = json!({"truncation": true}),
+        |files| files["tokenizer_config.json"] = json!({"padding": "max_length"}),
         |files| files["tokenizer_config.json"] = json!({"max_length": 4}),
         |files| files["tokenizer_config.json"] = json!({"max_length": false}),
         |files| files["tokenizer_config.json"] = json!({"tokenizer_truncation": {"max_length": 4}}),

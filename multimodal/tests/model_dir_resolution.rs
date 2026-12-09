@@ -24,12 +24,19 @@ struct ModelDir(std::path::PathBuf);
 impl ModelDir {
     fn new(files: &[(&str, Value)]) -> Self {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
-        let dir = std::env::temp_dir().join(format!(
-            "mm-resolve-model-dir-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        std::fs::create_dir_all(&dir).unwrap();
+        // `create_dir` fails on a directory that an earlier run with the same id left behind.
+        let dir = loop {
+            let dir = std::env::temp_dir().join(format!(
+                "mm-resolve-model-dir-{}-{}",
+                std::process::id(),
+                NEXT.fetch_add(1, Ordering::Relaxed)
+            ));
+            match std::fs::create_dir(&dir) {
+                Ok(()) => break dir,
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+                Err(error) => panic!("{error}"),
+            }
+        };
         for (name, json) in files {
             std::fs::write(dir.join(name), json.to_string()).unwrap();
         }
