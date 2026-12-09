@@ -303,34 +303,34 @@ Both publication modes emit byte-identical HTML for the same latest inputs and s
 
 ### Historical batch pipelines on Unified inputs
 
-Batch captures run reasoning extraction followed by batch tool extraction against the unchanged family-scoped Unified request. Dynamo v1 direct batch, Dynamo v1 batch + jail-buffer, vLLM Python batch, and SGLang Python batch use separate `dynamo_v1`, `dynamo_v1_jail`, `vllm_python_batch`, and `sglang_python_batch` histories. Where the published crate exposes `JailedStream`, the jail-buffer producer feeds each original chunk through the historical Dynamo v1 reasoning parser and that jail, then records the final fields; it does not rewrite or replace direct-batch history. Each complete snapshot retains source, adapter, and job identities; each observation is bound to the original input, initialization, tools, finish reason, and chunk schedule. Unchanged results are copied with the original source member and provenance. The GPT-OSS split-only family adds 159 active input/GOLDEN pairs for each Dynamo v1 batch identity; these are request-bound historical pipelines, not native Unified parser captures. Historical Unified observations remain unchanged; the separate legacy archive corpus is removed.
+Batch captures run reasoning extraction followed by batch tool extraction against the unchanged family-scoped Unified request. Dynamo v1 direct batch, Dynamo v1 batch + jail-buffer, vLLM Python batch, and SGLang Python batch use separate `dynamo_v1`, `dynamo_v1_jail`, `vllm_python_batch`, and `sglang_python_batch` histories. Where the published crate exposes `JailedStream`, the jail-buffer producer feeds each original chunk through the historical Dynamo v1 reasoning parser and that jail, then records the final fields; it does not rewrite or replace direct-batch history. Each complete snapshot retains source, adapter, and job identities; each observation is bound to the original input, initialization, tools, finish reason, and chunk schedule. Unchanged results are copied with the original source member and provenance. The GPT-OSS split-only family adds its active input/GOLDEN pairs for each Dynamo v1 batch identity; these are request-bound historical pipelines, not native Unified parser captures. Historical Unified observations remain unchanged; the separate legacy archive corpus is removed.
 
 The frozen inventory in [`all-capture-inventory.yaml`](all-capture-inventory.yaml) accounts for these releases and modes. Each mode keeps its own execution receipts and history.
 
 | Engine and parser mode | Frozen version coverage |
 |---|---|
-| Dynamo v1 direct batch | All 81 published stable releases. |
-| Dynamo v1 batch + jail-buffer | All 81 published stable releases; absent jail APIs are explicit unsupported capabilities. |
-| Dynamo v2 stream | All 67 published stable releases and the retained source labels `0.7.9` and `0.7.16`. |
-| vLLM Python batch and stream | All 99 published stable releases in each mode. |
-| SGLang Python batch and stream | All 150 published stable releases in each mode. |
-| vLLM Rust stream | All 99 release identities accounted for; absent Rust APIs are unsupported capabilities, and `0.0.1` has a source blocker. |
+| Dynamo v1 direct batch | All published stable releases. |
+| Dynamo v1 batch + jail-buffer | All published stable releases; absent jail APIs are explicit unsupported capabilities. |
+| Dynamo v2 stream | All published stable releases and the retained source labels `0.7.9` and `0.7.16`. |
+| vLLM Python batch and stream | All published stable releases in each mode. |
+| SGLang Python batch and stream | All published stable releases in each mode. |
+| vLLM Rust stream | All release identities accounted for; absent Rust APIs are unsupported capabilities, and `0.0.1` has a source blocker. |
 
-The accounting covers 828 version/mode selections and 5,212 active family/case pairs across 27 families: 4,315,536 combinations in total. Successful execution records can still disagree with authored GOLDEN.
+The accounting covers every version/mode selection and active family/case pair. Successful execution records can still disagree with authored GOLDEN.
 
-| Outcome | Combinations | Meaning |
-|---|---:|---|
-| Executed | 786,345 | The pipeline returned a recorded output. |
-| Parser error | 550 | A parser invocation returned an error or panicked. |
-| Unsupported capability | 3,523,429 | The family, request mode, or parser API is unavailable. These rows do not count as executions. |
-| Source/build blocker | 5,212 | vLLM Rust `0.0.1` has no matching upstream release tag in the frozen refs; execution evidence is blocked. |
-| Missing evidence | 0 | No combination lacks a recorded outcome or explicit blocker. |
+| Outcome | Meaning |
+|---|---|
+| Executed | The pipeline returned a recorded output. |
+| Parser error | A parser invocation returned an error or panicked. |
+| Unsupported capability | The family, request mode, or parser API is unavailable. These rows do not count as executions. |
+| Source/build blocker | vLLM Rust `0.0.1` has no matching upstream release tag in the frozen refs; execution evidence is blocked. |
+| Missing evidence | No combination lacks a recorded outcome or explicit blocker. |
 
 Both direct batch and batch + jail-buffer observations project final reasoning text, visible content, and ordered tool calls into final events. Those events are compared to the original ordered GOLDEN. Lost reasoning/content/tool interleaving is a mismatch even when every final field retains its text. The matrix, case popups, and Detailed table use the same selected captures against GOLDEN. Popups show the actual final fields and label batch rows “Order/chunk not applicable for batch”; batch observations contain no synthetic chunk emissions. JSON includes per-capture accounting and mismatch counts. Considered counts active family/case pairs checked against a version; attempted counts pipeline invocations, including parser exceptions. Captured counts successful final observations; unsupported modes/families, source blockers, and missing captures are separate.
 
 For crate builds exposing the ownership-aware APIs, Dynamo adapters pass `ReasoningOutput` segments through context-aware batch parsing or the contextual jail stream. `NormalTextSegment::Literal` preserves visible bytes without interpreting them again as protocol; `Protocol` retains native tool parsing. `capture_dynamo_unified_batch.py` compiler-probes the actual public types and methods before enabling `conformance_reasoning_context`, which is recorded in the producer compatibility flags. Older crates retain their historical flat-text pipeline under the same frozen requests, including its measured disagreements. Current Dynamo v1 batch and jail-buffer adapters retain each `batch_final` call argument as the parser's raw JSON string, preserving number spellings and key order. Historical captures keep their producer-specific typed observations and are never relabeled. Existing raw-text method signatures and response wire formats remain unchanged.
 
-The batch adapters execute native/default initialization with stop or length termination. Dynamo and SGLang also apply native Reasoning initialization through their public historical APIs. vLLM requests requiring an explicit initial reasoning state remain unsupported by this adapter. Verified recaptures retain the original observations and bind supplemental results to their producer receipts. Missing registrations and unsupported request modes remain explicit unavailable observations; parser exceptions retain their own observation code. Published Dynamo v1 `3.0.0` is included in both batch modes. Its 5,212 jail-buffer results report `unsupported_capture_mode` because that crate has no public `JailedStream`; no jail parser execution is claimed. The nonpublished Dynamo v1 `9.2.13` direct-batch and jail-buffer observations remain retained historical source blockers outside the frozen denominator.
+The batch adapters execute native/default initialization with stop or length termination. Dynamo and SGLang also apply native Reasoning initialization through their public historical APIs. vLLM requests requiring an explicit initial reasoning state remain unsupported by this adapter. Verified recaptures retain the original observations and bind supplemental results to their producer receipts. Missing registrations and unsupported request modes remain explicit unavailable observations; parser exceptions retain their own observation code. Published Dynamo v1 `3.0.0` is included in both batch modes. Its jail-buffer results report `unsupported_capture_mode` because that crate has no public `JailedStream`; no jail parser execution is claimed. The nonpublished Dynamo v1 `9.2.13` direct-batch and jail-buffer observations remain retained historical source blockers outside the frozen denominator.
 
 `capture_unified_job.build_job(..., mode="batch")` preserves the complete request and GOLDEN. Dynamo v1 direct batch uses `legacy_batch_probe.rs`; batch + jail-buffer uses `legacy_jail_probe.rs` against the version-matched historical crate and records the producer identity in each checkpoint. Its CLI accepts `--mode batch --family <family> --output <job.json>` to write the same bound job. `capture_unified_batch.py --engine vllm|sglang --jobs <family-job-directory> --output <owned-output-directory>` runs inside the matching immutable engine environment. The Rust `legacy_batch_probe.rs` is compiled against a checksum-verified historical `dynamo-parsers` crate and receives the shared registry's reasoning/tool parser names. `import_peer_unified.py` validates the embedded producer receipt and imports all exact-job results through the existing transactional history owner. Package with `package_fixtures.py --unified-only`, then refresh the viewer catalog with `viewer_catalog.py --unified-only` and inspect the maintained browser page.
 
