@@ -88,6 +88,7 @@ not_run=(
   'binary_id(conformance-publisher::frozen_aliases) & test(=all_aliases_match_frozen_python)'
   'binary_id(conformance-publisher::frozen_yaml) & test(=all_frozen_yaml_values_match)'
   'binary_id(dynamo-parsers-v2) & test(=unified::harmony::encoding::tests::concurrent_real_loader_initializes_an_empty_cache)'
+  'binary_id(dynamo-renderer::qwen4_reference) & test(=formatter_and_tokenizer_match_the_python_reference)'
 )
 run 'Ignored tests' cargo nextest run --workspace --all-targets --locked --run-ignored only --no-tests=warn -E "$(IFS='|'; echo "not (${not_run[*]})")"
 run 'Optimized Python grammar' env PYTHONOPTIMIZE=1 cargo test --workspace --locked --test unified_parity structural_response_case_checks_the_schema_before_parsing

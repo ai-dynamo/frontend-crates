@@ -19,10 +19,10 @@ use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
 use anyhow::{Context, Result};
-use serde::{Deserialize, Serialize as _};
+use serde::Deserialize;
 use serde_json::{Map, Value};
 
-use crate::python::PyJsonFormatter;
+use crate::python::json_dumps;
 use crate::{
     OAIChatLikeRequest, OAIPromptFormatter, PromptRenderError, RenderedPrompt, RenderedSegment,
 };
@@ -268,7 +268,7 @@ impl MistralFormatter {
             }
         }
 
-        Ok((!settings.is_empty()).then(|| python_json(&Value::Object(settings))))
+        Ok((!settings.is_empty()).then(|| json_dumps(&Value::Object(settings))))
     }
 }
 
@@ -344,17 +344,6 @@ fn image_first(content: &AggregatedContent) -> Cow<'_, AggregatedContent> {
 
 fn invalid(message: impl Into<String>) -> anyhow::Error {
     PromptRenderError::invalid_request(message).into()
-}
-
-/// `json.dumps(value, ensure_ascii=False)`.
-fn python_json(value: &Value) -> String {
-    let mut buf = Vec::new();
-    let mut serializer =
-        serde_json::Serializer::with_formatter(&mut buf, PyJsonFormatter::default());
-    value
-        .serialize(&mut serializer)
-        .expect("serializing a JSON value into a Vec cannot fail");
-    String::from_utf8(buf).expect("serde_json writes UTF-8")
 }
 
 #[derive(Default)]
@@ -588,7 +577,7 @@ fn tool_call_from_openai(call: &Value) -> Result<ToolCall> {
     let arguments = match function.get("arguments") {
         None | Some(Value::Null) => String::new(),
         Some(Value::String(arguments)) => arguments.clone(),
-        Some(other) => python_json(other),
+        Some(other) => json_dumps(other),
     };
     Ok(ToolCall {
         id: call.get("id").and_then(Value::as_str).map(str::to_string),
@@ -946,7 +935,7 @@ fn normalize_arguments(arguments: &str) -> String {
 fn encoded_arguments(arguments: &str) -> String {
     match normalized_argument_json(arguments) {
         Ok(value) => value,
-        Err(_) => python_json(&Value::String(arguments.to_string())),
+        Err(_) => json_dumps(&Value::String(arguments.to_string())),
     }
 }
 
@@ -994,7 +983,7 @@ fn render_tools(tools: Option<&Value>) -> Result<Option<String>> {
         tool.insert("function".to_string(), Value::Object(function));
         rendered.push(Value::Object(tool));
     }
-    Ok(Some(python_json(&Value::Array(rendered))))
+    Ok(Some(json_dumps(&Value::Array(rendered))))
 }
 
 /// The JSON schema a `response_format` asks for, following upstream vLLM's

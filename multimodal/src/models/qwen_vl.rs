@@ -24,8 +24,10 @@ use crate::processor::{
 };
 use crate::{MmError, Result, execution};
 
+mod sglang;
 mod video;
 
+pub use sglang::SglangQwenVideoPreprocess;
 #[cfg(feature = "video-decode")]
 pub use video::Qwen3VlVideoFit;
 pub use video::{Qwen3VlVideo, smart_video_resize};

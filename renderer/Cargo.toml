@@ -4,7 +4,7 @@
 [package]
 name = "dynamo-renderer"
 readme = "README.md"
-version = "11.1.0"
+version = "11.2.0"
 edition.workspace = true
 description = "Standalone OpenAI chat-template / prompt formatting (HF chat_template via minijinja)."
 authors.workspace = true
@@ -12,6 +12,8 @@ license = "Apache-2.0"
 homepage.workspace = true
 repository.workspace = true
 keywords = ["llm", "chat-template", "prompt", "jinja", "inference"]
+# This test needs dynamo-parsers-v2, a dev-dependency that cargo publish drops.
+exclude = ["tests/generation_state.rs"]
 
 [dependencies]
 # The chat-template engine bridges OpenAI request types (dynamo-protocols) with
@@ -34,5 +36,7 @@ minijinja = { workspace = true, features = ["loader", "loop_controls"] }
 minijinja-contrib = { workspace = true, features = ["pycompat"] }
 
 [dev-dependencies]
-dynamo-parsers-v2 = { path = "../parsers/v2", version = "0.10.21" }
+# No version: cargo publish drops this. A version must already be on crates.io,
+# but release-plz raises it with parsers-v2 and publishes this crate first.
+dynamo-parsers-v2 = { path = "../parsers/v2" }
 tempfile = { workspace = true }

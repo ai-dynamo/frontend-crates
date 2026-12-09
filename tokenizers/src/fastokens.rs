@@ -179,11 +179,14 @@ impl FastTikTokenTokenizer {
         let directory = Path::new(path)
             .parent()
             .ok_or_else(|| Error::msg("Cannot determine parent directory of tiktoken file"))?;
-        let pattern = tiktoken::detect_bpe_pattern(directory)?;
+        let profile = tiktoken::detect_tiktoken_profile(directory)?;
         let encoder = tiktoken::parse_tiktoken_file(path)?;
         let num_base_tokens = encoder.values().max().map_or(0, |&m| m + 1) as usize;
-        let tiktoken::AddedTokens { tokens, skip_ids } =
-            tiktoken::load_added_tokens(directory, num_base_tokens)?;
+        let tiktoken::AddedTokens { tokens, skip_ids } = tiktoken::load_added_tokens(
+            directory,
+            num_base_tokens,
+            profile.num_reserved_special_tokens,
+        )?;
 
         let ranks: Vec<(Vec<u8>, u32)> = encoder.into_iter().collect();
         let mut id_to_bytes: FxHashMap<u32, Vec<u8>> = ranks
@@ -199,7 +202,7 @@ impl FastTikTokenTokenizer {
         let added_ids = tokens.values().copied().collect();
 
         let config =
-            fastokens::tiktoken::TiktokenConfig::new(pattern, tokens.into_iter().collect());
+            fastokens::tiktoken::TiktokenConfig::new(profile.pattern, tokens.into_iter().collect());
         let inner = fastokens::Tokenizer::from_tiktoken_ranks(&ranks, config).map_err(|e| {
             Error::msg(format!(
                 "Error loading fastokens tiktoken tokenizer from {path}: {e}"

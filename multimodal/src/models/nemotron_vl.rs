@@ -237,11 +237,7 @@ impl NemotronVlProcessor {
                 "nemotron_vl: only downsample_factor = 2 is supported",
             ));
         }
-        if spec.sizing == NemotronVlSizing::Sglang && spec.max_model_len == 0 {
-            return Err(MmError::invalid_input(
-                "nemotron_vl: max_model_len must be positive; SGLang uses 8192 with no --context-length",
-            ));
-        }
+        check_context(spec.sizing, spec.max_model_len)?;
         if spec.sizing == NemotronVlSizing::Sglang && spec.min_num_patches == 0 {
             return Err(MmError::unsupported(
                 "nemotron_vl: min_num_patches = 0 selects SGLang's tile path, which is not implemented",
@@ -320,6 +316,17 @@ impl NemotronVlProcessor {
         input_ids: &[i32],
         sizes: &[(u32, u32)],
     ) -> Result<Vec<NemotronVlImagePlan>> {
+        self.plan_images_with_context(input_ids, sizes, self.spec.max_model_len)
+    }
+
+    /// [`Self::plan_images`] under `max_model_len` instead of the spec's.
+    pub fn plan_images_with_context(
+        &self,
+        input_ids: &[i32],
+        sizes: &[(u32, u32)],
+        max_model_len: u32,
+    ) -> Result<Vec<NemotronVlImagePlan>> {
+        check_context(self.spec.sizing, max_model_len)?;
         if sizes
             .iter()
             .any(|&(width, height)| width == 0 || height == 0)
@@ -329,23 +336,49 @@ impl NemotronVlProcessor {
             ));
         }
         match self.spec.sizing {
-            NemotronVlSizing::Sglang => self.plan_sglang(input_ids, sizes),
-            NemotronVlSizing::Hf => self.plan_tiler(sizes),
+            NemotronVlSizing::Sglang => self.plan_sglang(input_ids, sizes, max_model_len),
+            NemotronVlSizing::Hf => self.plan_tiler(sizes, max_model_len),
         }
     }
 
-    /// `compute_budgeted_image_sizes` under the processor's budget.
+    /// [`MmFamilyProcessor::layout_from_metadata`] under `max_model_len`
+    /// instead of the spec's.
+    pub fn layout_with_context(
+        &self,
+        input_ids: &[i32],
+        media: &[MediaMetadata],
+        max_model_len: u32,
+    ) -> Result<TokenLayout> {
+        let sizes = media
+            .iter()
+            .map(|item| match item {
+                MediaMetadata::Image { width, height } => Ok((*width, *height)),
+                _ => Err(MmError::unsupported(
+                    "nemotron_vl: metadata covers images only; for a video call video_layout",
+                )),
+            })
+            .collect::<Result<Vec<_>>>()?;
+        let counts: Vec<usize> = self
+            .plan_images_with_context(input_ids, &sizes, max_model_len)?
+            .iter()
+            .map(|plan| plan.num_image_tokens as usize)
+            .collect();
+        self.expand(input_ids, &counts, Vec::new())
+    }
+
+    /// `compute_budgeted_image_sizes` under `max_model_len`.
     fn plan_sglang(
         &self,
         input_ids: &[i32],
         sizes: &[(u32, u32)],
+        max_model_len: u32,
     ) -> Result<Vec<NemotronVlImagePlan>> {
         let spec = &self.spec;
         let text_tokens = input_ids
             .iter()
             .filter(|&&id| id != spec.image_token_id)
             .count();
-        let budget = i64::from(spec.max_model_len) - text_tokens as i64;
+        let budget = i64::from(max_model_len) - text_tokens as i64;
         let first = u64::from(spec.max_num_patches);
         self.rescale(
             sizes,
@@ -442,10 +475,14 @@ impl NemotronVlProcessor {
 
     /// vLLM's `compute_params`. HF's `_preprocess` runs only its first round:
     /// every image of the call gets the same patch budget.
-    fn plan_tiler(&self, sizes: &[(u32, u32)]) -> Result<Vec<NemotronVlImagePlan>> {
+    fn plan_tiler(
+        &self,
+        sizes: &[(u32, u32)],
+        max_model_len: u32,
+    ) -> Result<Vec<NemotronVlImagePlan>> {
         let spec = &self.spec;
         let min_patches = i64::from(spec.min_num_patches);
-        let budget = ((i64::from(spec.max_model_len) - 4) * self.shuffle())
+        let budget = ((i64::from(max_model_len) - 4) * self.shuffle())
             .max(min_patches.saturating_mul(sizes.len() as i64));
         let mut first = budget;
         if spec.max_num_patches > 0 {
@@ -1048,21 +1085,7 @@ impl MmFamilyProcessor for NemotronVlProcessor {
         input_ids: &[i32],
         media: &[MediaMetadata],
     ) -> Result<TokenLayout> {
-        let sizes = media
-            .iter()
-            .map(|item| match item {
-                MediaMetadata::Image { width, height } => Ok((*width, *height)),
-                _ => Err(MmError::unsupported(
-                    "nemotron_vl: metadata covers images only; for a video call video_layout",
-                )),
-            })
-            .collect::<Result<Vec<_>>>()?;
-        let counts: Vec<usize> = self
-            .plan_images(input_ids, &sizes)?
-            .iter()
-            .map(|plan| plan.num_image_tokens as usize)
-            .collect();
-        self.expand(input_ids, &counts, Vec::new())
+        self.layout_with_context(input_ids, media, self.spec.max_model_len)
     }
 
     fn process_item(&self, _media: &DecodedMedia) -> Result<ProcessedItem> {
@@ -1258,6 +1281,15 @@ fn feature_buffer(len: Option<usize>) -> Result<Vec<u16>> {
     len.and_then(|len| feature.try_reserve_exact(len).ok())
         .ok_or_else(|| MmError::limit_exceeded("nemotron_vl: feature allocation failed"))?;
     Ok(feature)
+}
+
+fn check_context(sizing: NemotronVlSizing, max_model_len: u32) -> Result<()> {
+    if sizing == NemotronVlSizing::Sglang && max_model_len == 0 {
+        return Err(MmError::invalid_input(
+            "nemotron_vl: max_model_len must be positive; SGLang uses 8192 with no --context-length",
+        ));
+    }
+    Ok(())
 }
 
 /// Python's `int / int` equals the f64 division only while both ints convert
