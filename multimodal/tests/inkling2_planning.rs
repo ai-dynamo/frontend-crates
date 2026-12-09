@@ -220,6 +220,14 @@ fn accepts_what_transformers_also_loads() {
             processor.remove("processor_class");
             processor["image_processor"]["processor_class"] = json!("CLIPProcessor");
         },
+        |files| {
+            files["processor_config.json"]["image_processor"]["auto_map"] =
+                json!({"AutoProcessor": "custom_processor.Inkling2Processor"})
+        },
+        |files| {
+            files["tokenizer_config.json"] = json!({"split_special_tokens": true});
+            files["special_tokens_map.json"] = json!({"split_special_tokens": false});
+        },
     ] {
         let mut files = checkpoint();
         edit(&mut files);
@@ -300,6 +308,23 @@ fn refuses_what_transformers_cannot_run_or_the_crate_cannot_honor() {
                 json!({"auto_map": [null, "custom_tokenizer.InklingTokenizer"]})
         },
         |files| files["tokenizer_config.json"] = json!({"do_resize": true}),
+        |files| files["tokenizer_config.json"] = json!({"truncation": true, "max_length": 3}),
+        |files| files["tokenizer_config.json"] = json!({"padding": "max_length", "max_length": 8}),
+        |files| files["tokenizer_config.json"] = json!({"max_length": 4}),
+        |files| files["tokenizer_config.json"] = json!({"max_length": false}),
+        |files| files["tokenizer_config.json"] = json!({"tokenizer_truncation": {"max_length": 4}}),
+        |files| {
+            files["tokenizer_config.json"] =
+                json!({"extra_special_tokens": {"padding": "max_length"}})
+        },
+        |files| {
+            files["tokenizer_config.json"] = json!({});
+            files["special_tokens_map.json"] = json!({"do_resize": true});
+        },
+        |files| files["tokenizer_config.json"] = json!({"padding": null}),
+        |files| {
+            files["tokenizer.json"]["truncation"] = json!({"max_length": 4, "strategy": "LongestFirst", "stride": 0, "direction": "Right"})
+        },
         |files| {
             files["tokenizer_config.json"] = json!({});
             files["special_tokens_map.json"] = json!({"model_specific_special_tokens": null});
@@ -325,6 +350,10 @@ fn refuses_what_transformers_cannot_run_or_the_crate_cannot_honor() {
                 json!({"height": 20, "width": 40})
         },
         |files| files["tokenizer_config.json"] = json!({"size": {"height": 20, "width": 80}}),
+        |files| {
+            files["tokenizer_config.json"] = json!({});
+            files["special_tokens_map.json"] = json!({"size": {"height": 40, "width": 40}});
+        },
         |files| {
             files["tokenizer.json"] = json!({
                 "added_tokens": [],

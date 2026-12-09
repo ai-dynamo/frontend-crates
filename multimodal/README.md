@@ -1401,7 +1401,10 @@ reports counts only.
   `AutoProcessor` reads: `processor_config.json`, the image settings of a
   standalone `preprocessor_config.json`, else those of
   `video_preprocessor_config.json`, then `tokenizer_config.json` and
-  `config.json`), an `auto_map` class, `fast_tokenizer_files`,
+  `config.json`), an `auto_map` class (an `AutoProcessor` key counts only in the
+  settings that `AutoProcessor` reads), `fast_tokenizer_files`, a `truncation`,
+  `padding` or `max_length` default of the tokenizer or of `tokenizer.json`, a
+  special token named like one of these,
   `model_specific_special_tokens` in `special_tokens_map.json`, a
   `do_resize` other than `false`, a `null` size, a size of 0, a `size` with
   keys other than `height` and `width`, and a `vision_config.num_channels`
@@ -1419,7 +1422,7 @@ reports counts only.
   vocabulary entry alone, a `single_word` marker, a normalizer in
   `tokenizer.json`, another token that holds the marker (in `tokenizer.json`
   or a token key of either tokenizer config file), and `split_special_tokens`
-  in either file. The model finds the
+  in the file that transformers takes. The model finds the
 
   image positions by the `image_token_id` of `config.json`, 200054 when
   absent, so the crate refuses another id. vLLM's `Inkling2MultiModalProcessor`

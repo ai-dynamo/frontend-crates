@@ -825,19 +825,85 @@ fn resolve_inkling2(
 ) -> Result<Inkling2Spec> {
     let image = sources.image_knobs()?;
     let tokenizer_config = read_optional_json(dir, "tokenizer_config.json")?.unwrap_or_default();
+    // Without `added_tokens_decoder`, `from_pretrained` also merges special_tokens_map.json,
+    // whose keys win over tokenizer_config.json.
+    let legacy = match tokenizer_config.get("added_tokens_decoder") {
+        None => read_optional_json(dir, "special_tokens_map.json")?.unwrap_or_default(),
+        Some(_) => Value::Null,
+    };
+    let tokenizer_key = |key: &str| legacy.get(key).or_else(|| tokenizer_config.get(key));
+    // It replaces the map that holds the named tokens of tokenizer_config.json.
+    if legacy.get("model_specific_special_tokens").is_some() {
+        return Err(MmError::unsupported(
+            "inkling2: model_specific_special_tokens in special_tokens_map.json cannot be honored",
+        ));
+    }
+    // `ProcessorMixin` passes these defaults to the call after the expansion; a `max_length`
+    // alone turns truncation on, and a `null` padding fails.
+    for key in [
+        "truncation",
+        "padding",
+        "max_length",
+        "tokenizer_truncation",
+        "tokenizer_padding",
+        "_json_truncation",
+        "_json_padding",
+    ] {
+        let inert = match (key, tokenizer_key(key)) {
+            (_, None) => true,
+            ("truncation", Some(value)) => {
+                value.is_null() || *value == false || *value == "do_not_truncate"
+            }
+            ("padding", Some(value)) => *value == false || *value == "do_not_pad",
+            (_, Some(value)) => value.is_null(),
+        };
+        if !inert {
+            return Err(MmError::unsupported(format!(
+                "inkling2: tokenizer {key} cannot be honored"
+            )));
+        }
+    }
+    // A named token becomes a tokenizer attribute, which `ProcessorMixin` prefers.
+    let kwargs = ["truncation", "padding", "max_length", "size", "do_resize"];
+    if [
+        &tokenizer_config["extra_special_tokens"],
+        &tokenizer_config["additional_special_tokens"],
+        &tokenizer_config["model_specific_special_tokens"],
+        &legacy["extra_special_tokens"],
+    ]
+    .iter()
+    .any(|map| kwargs.iter().any(|key| map.get(key).is_some()))
+    {
+        return Err(MmError::unsupported(
+            "inkling2: a special token named like a processor argument cannot be honored",
+        ));
+    }
+    // `from_pretrained` turns an object of that file into an AddedToken.
+    if legacy.get("size").is_some_and(Value::is_object) {
+        return Err(MmError::invalid_input(
+            "inkling2: size in special_tokens_map.json is an AddedToken",
+        ));
+    }
     let processor = Value::Object(sources.processor.clone());
-    // The files that can name a class.
-    let selectors = [
-        &processor,
-        sources.image.as_ref().unwrap_or(&Value::Null),
-        sources.video.as_ref().unwrap_or(&Value::Null),
-        &tokenizer_config,
-        config,
+    let image_settings = sources.image.as_ref().unwrap_or(&Value::Null);
+    let video_settings = sources.video.as_ref().unwrap_or(&Value::Null);
+    // AutoProcessor reads the image settings only from preprocessor_config.json, and the
+    // video settings only without it.
+    let image_file = dir.join("preprocessor_config.json").is_file();
+    let video_file = !image_file && dir.join("video_preprocessor_config.json").is_file();
+    let docs = [
+        (&processor, true),
+        (image_settings, image_file),
+        (video_settings, video_file),
+        (&tokenizer_config, true),
+        (config, true),
     ];
     // A caller that trusts remote code runs the `auto_map` classes instead. A list is the
-    // legacy `AutoTokenizer` form.
-    if selectors.iter().any(|doc| match &doc["auto_map"] {
-        Value::Object(map) => map.values().any(|class| !class.is_null()),
+    // legacy `AutoTokenizer` form; settings that AutoProcessor skips name no processor.
+    if docs.iter().any(|(doc, read)| match &doc["auto_map"] {
+        Value::Object(map) => {
+            (map.iter()).any(|(key, class)| !class.is_null() && (*read || key != "AutoProcessor"))
+        }
         Value::Array(classes) => classes.iter().any(|class| !class.is_null()),
         _ => false,
     }) {
@@ -856,15 +922,9 @@ fn resolve_inkling2(
             "inkling2: image_processor_type {class} cannot be honored"
         )));
     }
-    // AutoProcessor takes the first `processor_class`, from the image settings only with
-    // preprocessor_config.json and the video settings only without it.
-    let settings = if dir.join("preprocessor_config.json").is_file() {
-        selectors[1]
-    } else if dir.join("video_preprocessor_config.json").is_file() {
-        selectors[2]
-    } else {
-        &Value::Null
-    };
+    // AutoProcessor takes the first `processor_class`.
+    let settings =
+        (docs[1..3].iter().find(|(_, read)| *read)).map_or(&Value::Null, |(doc, _)| *doc);
     if let Some(class) = ([&processor, settings, &tokenizer_config, config].iter())
         .map(|doc| &doc["processor_class"])
         .find(|class| !class.is_null())
@@ -875,7 +935,7 @@ fn resolve_inkling2(
         )));
     }
     // `ProcessorMixin` passes a tokenizer key over the image processor key of that name.
-    let image_kwarg = |key: &str| tokenizer_config.get(key).or_else(|| image.get(key));
+    let image_kwarg = |key: &str| tokenizer_key(key).or_else(|| image.get(key));
     // The crate mirrors no resize; transformers refuses one without `resample`.
     if !matches!(
         image_kwarg("do_resize"),
@@ -972,18 +1032,6 @@ fn resolve_inkling2(
                 ]
                 .contains(&key.as_str())
         });
-    // Without `added_tokens_decoder`, `from_pretrained` then merges special_tokens_map.json:
-    // its `extra_special_tokens` updates that map, and its `image_token` ranks below it.
-    let legacy = match tokenizer_config.get("added_tokens_decoder") {
-        None => read_optional_json(dir, "special_tokens_map.json")?.unwrap_or_default(),
-        Some(_) => Value::Null,
-    };
-    // It sets the map wholesale, which then holds no tokens of tokenizer_config.json.
-    if legacy.get("model_specific_special_tokens").is_some() {
-        return Err(MmError::unsupported(
-            "inkling2: model_specific_special_tokens in special_tokens_map.json cannot be honored",
-        ));
-    }
     let named = [
         &legacy["extra_special_tokens"]["image_token"],
         &extra["image_token"],
@@ -1019,6 +1067,11 @@ fn resolve_inkling2(
     // normalizer, another token that holds it or `split_special_tokens` can merge the copies.
     let added = NemotronTokenizer::<serde::de::IgnoredAny>::parse(tokenizer)?;
     let image_token_id = added.token_id(token)?;
+    if added.truncation.is_some() || added.padding.is_some() {
+        return Err(MmError::unsupported(
+            "inkling2: truncation or padding in tokenizer.json cannot be honored",
+        ));
+    }
     // transformers also adds each token that the tokenizer config names.
     let named_tokens = [&tokenizer_config, &legacy]
         .into_iter()
@@ -1039,9 +1092,7 @@ fn resolve_inkling2(
         .map(|other| (other.content.as_str(), other.single_word))
         .chain(named_tokens);
     if added.normalizer.is_some()
-        || [&tokenizer_config, &legacy]
-            .iter()
-            .any(|doc| doc["split_special_tokens"] == true)
+        || tokenizer_key("split_special_tokens") == Some(&Value::Bool(true))
         || tokens.any(|(content, flagged)| match content == token {
             true => flagged,
             false => content.contains(token),
@@ -1811,6 +1862,10 @@ struct NemotronTokenizer<M> {
     model: M,
     #[serde(default)]
     normalizer: Option<serde::de::IgnoredAny>,
+    #[serde(default)]
+    truncation: Option<serde::de::IgnoredAny>,
+    #[serde(default)]
+    padding: Option<serde::de::IgnoredAny>,
 }
 
 impl<M: serde::de::DeserializeOwned + Default> NemotronTokenizer<M> {
