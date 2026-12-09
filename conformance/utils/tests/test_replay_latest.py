@@ -158,7 +158,7 @@ def test_latest_v1_replay_registry_matches_the_authored_corpus():
     rows = [row for row in catalog["captures"]
             if row["surface"] == "unified" and row["implementation"] in {"dynamo_v1", "dynamo_v1_jail"}]
     recorded = {row["family"] for row in rows}
-    assert len(recorded) == 27 and len(rows) == 54
+    assert len(recorded) == 28 and len(rows) == 56
     assert "ergo" not in recorded
     assert not recorded & replay_latest.V1_UNAVAILABLE_FAMILIES
 
