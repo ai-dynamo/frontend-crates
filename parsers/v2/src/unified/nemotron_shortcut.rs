@@ -46,8 +46,9 @@
 //!   after it, are each kept only when they hold visible text (a turn without calls
 //!   keeps all of it). Whitespace is held until that is decided, up to
 //!   `MAX_HELD_BLANK_BYTES`; past it, a whitespace run is visible content (after
-//!   `</function>` too), and so is a `<tool_call>` followed by such a run. The reference parser's streamed output differs, and
-//!   depends on its delta boundaries.
+//!   `</function>` too), and so is a `<tool_call>` followed by such a run. So a
+//!   longer blank run is kept where the reference parser drops it. The reference
+//!   parser's streamed output differs, and depends on its delta boundaries.
 //!
 //! Where the reference parser differs on malformed calls, this parser does not
 //! follow it: after a call missing its closers, it keeps a following complete call
@@ -69,7 +70,7 @@ use crate::tool_calling::arguments::schema::scope::RefScope;
 use crate::tool_calling::qwen3_coder::Qwen3Emitter;
 use crate::tool_calling::scan::marker_prefix_suffix_len;
 use crate::tool_calling::traits::{Result, Tool, ToolCallDelta};
-use crate::tool_calling::v1core::{ToolDefinition, type_qwen_arguments};
+use crate::tool_calling::v1core::{ToolDefinition, qwen_value_is_raw_string, type_qwen_arguments};
 use crate::unified::blank_tool_turn::MAX_HELD_BLANK_BYTES;
 use crate::unified::guided_channel::GuidedReasoning;
 use crate::unified::guided_payload::GuidedGrammar;
@@ -245,6 +246,8 @@ pub(crate) struct NemotronShortcutNative {
     /// Where the open string parameter starts in `streamed`, and how many bytes of
     /// its value were streamed.
     open: Option<(usize, usize)>,
+    /// Whether the parameter at this index (the open one) may stream, decided once.
+    eligible: Option<(usize, bool)>,
 }
 
 impl NemotronShortcutNative {
@@ -274,6 +277,7 @@ impl NemotronShortcutNative {
             streamed: String::new(),
             typed_params: 0,
             open: None,
+            eligible: None,
         }
     }
 
@@ -638,10 +642,15 @@ impl NemotronShortcutNative {
                 return Ok(());
             }
         }
+        // The open value streams only if final typing keeps every value as its text.
         if let Some(open) = &cur.open
-            && !open.key.is_empty()
-            && cur.params.iter().all(|(k, _)| *k != open.key)
-            && self.streams_as_string(&cur.name, &open.key)
+            && Self::open_streams(
+                &mut self.eligible,
+                &self.tools,
+                &cur.name,
+                &cur.params,
+                &open.key,
+            )
         {
             let done = match self.open {
                 Some((_, done)) => done,
@@ -674,28 +683,36 @@ impl NemotronShortcutNative {
         Ok(())
     }
 
+    /// Whether the open parameter `key` may stream, decided once per parameter.
+    fn open_streams(
+        eligible: &mut Option<(usize, bool)>,
+        tools: &[ToolDefinition],
+        name: &str,
+        params: &[(String, String)],
+        key: &str,
+    ) -> bool {
+        let at = params.len();
+        if let Some((index, cached)) = *eligible
+            && index == at
+        {
+            return cached;
+        }
+        // A discarded header (empty or repeated key) shares the index of the next
+        // parameter, so it is not cached.
+        if key.is_empty() || params.iter().any(|(k, _)| k == key) {
+            return false;
+        }
+        let streams = qwen_value_is_raw_string(name, key, tools);
+        *eligible = Some((at, streams));
+        streams
+    }
+
     /// Forget the call in progress; returns what was streamed of it.
     fn end_streamed(&mut self) -> String {
         self.typed_params = 0;
         self.open = None;
+        self.eligible = None;
         std::mem::take(&mut self.streamed)
-    }
-
-    /// A parameter whose typed value is its raw text, so its prefix can stream.
-    fn streams_as_string(&self, name: &str, key: &str) -> bool {
-        self.tools
-            .iter()
-            .find(|tool| tool.name == name)
-            .and_then(|tool| tool.parameters.as_ref())
-            .and_then(|parameters| parameters.get("properties")?.get(key))
-            .is_some_and(|schema| {
-                schema.get("type").and_then(serde_json::Value::as_str) == Some("string")
-                    && [
-                        "$ref", "allOf", "anyOf", "oneOf", "enum", "const", "nullable",
-                    ]
-                    .iter()
-                    .all(|k| schema.get(k).is_none())
-            })
     }
 }
 
@@ -1728,6 +1745,96 @@ mod tests {
         );
     }
 
+    /// A `string` parameter that final typing may not keep as text (here a schema past
+    /// the coercion depth limit, where `null` becomes JSON null) does not stream: the
+    /// call stays whole at every split.
+    #[test]
+    fn value_streams_only_when_final_typing_keeps_text() {
+        let mut schema = json!({"type": "string"});
+        for _ in 0..20 {
+            schema = json!({"not": schema});
+        }
+        let deep = Tool {
+            name: "f".into(),
+            description: None,
+            parameters: json!({"type": "object", "properties": {"x": {"type": "string", "not": schema}}}),
+            strict: None,
+        };
+        let input = "R</think><tool_call>\n<function=f>\n<parameter=x>\nnull\n</parameter>\n</function>\n</tool_call>";
+        let state = UnifiedParserStartingState::Reasoning;
+        let want = run(state, std::slice::from_ref(&deep), &[input], false);
+        assert_eq!(
+            want,
+            vec![
+                r("R"),
+                c(
+                    "f",
+                    serde_json::Value::Object(
+                        [("x".into(), serde_json::Value::Null)]
+                            .into_iter()
+                            .collect()
+                    )
+                )
+            ]
+        );
+        for (i, _) in input.char_indices().skip(1) {
+            let got = run(
+                state,
+                std::slice::from_ref(&deep),
+                &[&input[..i], &input[i..]],
+                false,
+            );
+            assert_eq!(got, want, "split at {i}");
+        }
+    }
+
+    /// Streaming eligibility agrees with final typing: an eligible parameter types
+    /// every value as its text.
+    #[test]
+    fn eligibility_matches_final_typing() {
+        let mut deep = json!({"type": "string"});
+        for _ in 0..20 {
+            deep = json!({"not": deep});
+        }
+        let schemas = [
+            (json!({"type": "string"}), true),
+            (json!({"type": "string", "nullable": true}), false),
+            (json!({"type": ["string", "null"]}), false),
+            (
+                json!({"anyOf": [{"type": "string"}, {"type": "integer"}]}),
+                false,
+            ),
+            (json!({"type": "integer"}), false),
+            (json!({}), false),
+            (json!({"type": "string", "not": deep}), false),
+        ];
+        for (schema, eligible) in schemas {
+            let tools = [ToolDefinition {
+                name: "f".into(),
+                parameters: Some(json!({"type": "object", "properties": {"x": schema}})),
+            }];
+            assert_eq!(
+                qwen_value_is_raw_string("f", "x", &tools),
+                eligible,
+                "{schema}"
+            );
+            if eligible {
+                for value in ["null", "42", "true", "{}", " x ", ""] {
+                    let typed =
+                        type_qwen_arguments("f", &[("x".into(), value.into())], &tools).unwrap();
+                    assert_eq!(typed, json!({"x": value}).to_string(), "{schema} {value}");
+                }
+            }
+        }
+        // An unknown tool or parameter never streams.
+        let tools = [ToolDefinition {
+            name: "f".into(),
+            parameters: None,
+        }];
+        assert!(!qwen_value_is_raw_string("g", "x", &tools));
+        assert!(!qwen_value_is_raw_string("f", "x", &tools));
+    }
+
     /// A call cut off after streaming stays incomplete; a repeated key streams once.
     #[test]
     fn streamed_call_cut_or_repeated() {
@@ -1740,6 +1847,17 @@ mod tests {
             .map(|d| d.arguments.as_str())
             .collect();
         assert_eq!(joined, r#"{"city":"Paris"}"#);
+        // The parameter after a discarded duplicate still streams before it closes.
+        let input = "R</think><tool_call>\n<function=write_file>\n<parameter=path>\nfirst\n</parameter>\n<parameter=path>\nduplicate\n</parameter>\n<parameter=content>\nnext line\n</parameter>\n</function>\n</tool_call>";
+        let close = input.find("\n</parameter>\n</function>").unwrap();
+        let deltas = char_deltas(&input[..close]);
+        let joined: String = deltas.iter().map(|d| d.arguments.as_str()).collect();
+        assert_eq!(joined, r#"{"path":"first","content":"next line"#);
+        let joined: String = char_deltas(input)
+            .iter()
+            .map(|d| d.arguments.as_str())
+            .collect();
+        assert_eq!(joined, r#"{"path":"first","content":"next line"}"#);
     }
 
     #[test]
