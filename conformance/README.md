@@ -149,7 +149,7 @@ Review `conformance/unified/golden_spec/<golden_spec>` using the filename declar
 python3 conformance/utils/src/explode_unified_fixtures.py --authored-inputs
 ```
 
-The append mode keeps existing GOLDEN and cannot bootstrap a new family. The native writer also requires an existing `dynamo_v2.yaml` target. Include the bootstrap and first capture in a new-family PR. Review generated specs and canonical inputs/GOLDEN before implementation. Author GOLDEN independently.
+The append mode keeps existing GOLDEN and cannot bootstrap a new family. The native writer creates the first `dynamo_v2.yaml` for a family the registry declares `native: true`; do not hand-write one. Include the bootstrap and first capture in a new-family PR. Review generated specs and canonical inputs/GOLDEN before implementation. Author GOLDEN independently.
 
 After implementation, use the maintained workflow to capture current Dynamo v2 output, package observations, validate the store, and run shared v2 checks:
 
