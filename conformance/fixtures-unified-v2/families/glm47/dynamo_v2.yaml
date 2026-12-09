@@ -6715,7 +6715,7 @@ records:
       assembled:
       - kind: tool_call
         name: schema_probe
-        arguments: '{"value":"42"}'
+        arguments: '{"value":42}'
       chunks:
       - expected: []
       - expected: []
@@ -6727,7 +6727,7 @@ records:
       - expected:
         - kind: tool_call
           name: schema_probe
-          arguments: '{"value":"42"'
+          arguments: '{"value":42'
           complete: false
       - expected:
         - kind: tool_call
@@ -6742,7 +6742,7 @@ records:
       assembled:
       - kind: tool_call
         name: schema_probe
-        arguments: '{"value":"42"}'
+        arguments: '{"value":42}'
       chunks:
       - expected: []
       - expected: []
@@ -6754,7 +6754,7 @@ records:
       - expected:
         - kind: tool_call
           name: schema_probe
-          arguments: '{"value":"42"'
+          arguments: '{"value":42'
           complete: false
       - expected:
         - kind: tool_call
@@ -6796,7 +6796,7 @@ records:
       assembled:
       - kind: tool_call
         name: schema_probe
-        arguments: '{"value":"{\"x\":1}"}'
+        arguments: '{"value":{"x":1}}'
       chunks:
       - expected: []
       - expected: []
@@ -6808,7 +6808,7 @@ records:
       - expected:
         - kind: tool_call
           name: schema_probe
-          arguments: '{"value":"{\"x\":1}"'
+          arguments: '{"value":{"x":1}'
           complete: false
       - expected:
         - kind: tool_call

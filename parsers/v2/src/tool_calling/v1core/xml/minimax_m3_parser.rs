@@ -1,15 +1,21 @@
 // SPDX-FileCopyrightText: Copyright (c) 2025-2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-use std::{borrow::Cow, collections::HashMap};
+use std::{
+    collections::HashMap,
+    ops::Deref,
+    rc::Rc,
+    sync::{Arc, OnceLock},
+};
 
 use serde_json::Value;
 
 use super::super::ToolDefinition;
 use super::super::config::MiniMaxM3ParserConfig;
 use crate::tool_calling::arguments::schema::literals_contradict_type;
+use crate::tool_calling::arguments::schema::scope::{Composed, RefScope, SchemaIndex};
 use crate::tool_calling::arguments::{
-    MAX_SCHEMA_DEPTH, ParsedObject, ParsedValue, SchemaFacts, coerce_integral_number,
+    MAX_SCHEMA_DEPTH, NativeText, ParsedObject, ParsedValue, SchemaFacts, coerce_integral_number,
     normalize_decimal_spelling, parsed_json_literal, raw_number_literal,
 };
 
@@ -28,54 +34,88 @@ fn parameter_start(config: &MiniMaxM3ParserConfig) -> String {
     format!("{}<", config.namespace_token)
 }
 
-/// Type a scanner-delimited invocation without interpreting argument text as
-/// outer framing. Return JSON in source order for append-only streaming deltas.
-pub(crate) fn parse_minimax_m3_invoke(
-    invoke: &str,
-    config: &MiniMaxM3ParserConfig,
-    tools: &[ToolDefinition],
-) -> anyhow::Result<Option<(String, String)>> {
-    let Some(header) = invoke.strip_prefix(&invoke_start(config)) else {
-        return Ok(None);
-    };
-    let Some(end) = header.find('>') else {
-        return Ok(None);
-    };
-    let Some(name) = parse_invoke_name(&header[..end]).filter(|name| !name.is_empty()) else {
-        return Ok(None);
-    };
-    let Some(body) = header[end + 1..].strip_suffix(&invoke_end(config)) else {
-        return Ok(None);
-    };
-    let mut parameters = parse_parameters(&name, body, config, Some(tools))?;
-    let mut arguments = String::from("{");
-    for (parameter, _) in parameter_values(
-        body,
-        config,
-        get_arguments_config(&name, Some(tools)).unwrap_or(&Value::Null),
-    ) {
-        if let Some(value) = parameters.remove(parameter) {
-            if arguments.len() > 1 {
-                arguments.push(',');
-            }
-            arguments.push_str(&serde_json::to_string(parameter)?);
-            arguments.push(':');
-            arguments.push_str(&serde_json::to_string(&value)?);
-        }
-    }
-    arguments.push('}');
-    Ok(Some((name, arguments)))
+// The tools of one parser, each with its schema index built on first use and
+// kept, so streamed tags and parameters do not walk the whole schema again.
+#[derive(Default)]
+pub(crate) struct M3Tools {
+    tools: Arc<[ToolDefinition]>,
+    indexes: Box<[OnceLock<Arc<SchemaIndex>>]>,
 }
 
-/// Appends `null` for omitted keys that are required and provably nullable (M3 omits null args).
-pub(crate) fn append_required_nulls(
-    name: &str,
-    arguments: String,
-    tools: &[ToolDefinition],
-) -> anyhow::Result<String> {
-    let Some(root) = get_arguments_config(name, Some(tools)) else {
-        return Ok(arguments);
-    };
+impl M3Tools {
+    pub(crate) fn new(tools: Arc<[ToolDefinition]>) -> Self {
+        let indexes = tools.iter().map(|_| OnceLock::new()).collect();
+        Self { tools, indexes }
+    }
+
+    fn scope(&self, name: &str) -> Option<Rc<RefScope<'_>>> {
+        let root = get_arguments_config(name, Some(&self.tools))?;
+        let position = self.tools.iter().position(|tool| tool.name == name)?;
+        let index = self.indexes[position].get_or_init(|| RefScope::new(root).index());
+        Some(Rc::new(RefScope::with_index(root, Arc::clone(index))))
+    }
+
+    /// Type a scanner-delimited invocation without interpreting argument text as
+    /// outer framing. Return JSON in source order for append-only streaming deltas.
+    pub(crate) fn parse_invoke(
+        &self,
+        invoke: &str,
+        config: &MiniMaxM3ParserConfig,
+    ) -> anyhow::Result<Option<(String, String)>> {
+        let Some(header) = invoke.strip_prefix(&invoke_start(config)) else {
+            return Ok(None);
+        };
+        let Some(end) = header.find('>') else {
+            return Ok(None);
+        };
+        let Some(name) = parse_invoke_name(&header[..end]).filter(|name| !name.is_empty()) else {
+            return Ok(None);
+        };
+        let Some(body) = header[end + 1..].strip_suffix(&invoke_end(config)) else {
+            return Ok(None);
+        };
+        let scope = self
+            .scope(&name)
+            .unwrap_or_else(|| Rc::new(RefScope::new(&NO_SCHEMA)));
+        let mut parameters = parse_parameters_in(body, config, &scope)?;
+        let mut arguments = String::from("{");
+        for (parameter, _) in parameter_values(body, config, &scope) {
+            if let Some(value) = parameters.remove(parameter) {
+                if arguments.len() > 1 {
+                    arguments.push(',');
+                }
+                arguments.push_str(&serde_json::to_string(parameter)?);
+                arguments.push(':');
+                arguments.push_str(&serde_json::to_string(&value)?);
+            }
+        }
+        arguments.push('}');
+        Ok(Some((name, arguments)))
+    }
+
+    /// Appends `null` for omitted keys that are required and provably nullable
+    /// (M3 omits null args).
+    pub(crate) fn append_required_nulls(
+        &self,
+        name: &str,
+        arguments: String,
+    ) -> anyhow::Result<String> {
+        match self.scope(name) {
+            Some(scope) => append_required_nulls_in(arguments, &scope),
+            None => Ok(arguments),
+        }
+    }
+
+    pub(crate) fn path_kind(&self, name: &str, path: &[String]) -> M3ParameterKind {
+        self.scope(name)
+            .map_or(M3ParameterKind::Buffered, |scope| path_kind(&scope, path))
+    }
+}
+
+static NO_SCHEMA: Value = Value::Null;
+
+fn append_required_nulls_in(arguments: String, scope: &Rc<RefScope<'_>>) -> anyhow::Result<String> {
+    let root = scope.root();
     let Some(required) = root.get("required").and_then(Value::as_array) else {
         return Ok(arguments);
     };
@@ -90,12 +130,11 @@ pub(crate) fn append_required_nulls(
         if present.contains_key(key) || missing.contains(&key) {
             continue;
         }
-        let Some(schema) = parameter_schema(root, key) else {
+        let Some(schema) = parameter_schema_in(scope, key) else {
             continue;
         };
-        let schema: &Value = &schema;
-        let mut walker = SchemaFacts::new(root);
-        if walker.permits_null(schema) == Some(true) && !walker.exhausted {
+        let mut walker = SchemaFacts::shared(scope);
+        if walker.permits_null(&schema) == Some(true) && !walker.exhausted {
             missing.push(key);
         }
     }
@@ -143,10 +182,10 @@ pub(crate) fn parse_invoke_name(tag_attrs: &str) -> Option<String> {
 fn parameter_values<'a>(
     body: &'a str,
     config: &MiniMaxM3ParserConfig,
-    root_schema: &Value,
+    scope: &Rc<RefScope<'_>>,
 ) -> Vec<(&'a str, &'a str)> {
     let parameter_start = parameter_start(config);
-    let close_tags = match_close_tags(body, &config.namespace_token, root_schema);
+    let close_tags = match_close_tags(body, &config.namespace_token, scope);
     let mut values = Vec::new();
     let mut cursor = 0;
     while let Some(start_rel) = body[cursor..].find(parameter_start.as_str()) {
@@ -181,39 +220,73 @@ fn parameter_values<'a>(
 }
 
 // Extracts MiniMax M3 parameter tags, where each parameter name is the tag name itself.
+#[cfg(test)]
 fn parse_parameters(
     function_name: &str,
     body: &str,
     config: &MiniMaxM3ParserConfig,
     tools: Option<&[ToolDefinition]>,
 ) -> anyhow::Result<ParsedObject> {
-    let root_schema = get_arguments_config(function_name, tools).unwrap_or(&Value::Null);
+    let root_schema = get_arguments_config(function_name, tools).unwrap_or(&NO_SCHEMA);
+    parse_parameters_in(body, config, &Rc::new(RefScope::new(root_schema)))
+}
+
+// One scope serves the whole call, so its `$id` resources are found once.
+fn parse_parameters_in(
+    body: &str,
+    config: &MiniMaxM3ParserConfig,
+    scope: &Rc<RefScope<'_>>,
+) -> anyhow::Result<ParsedObject> {
     let mut parameters = ParsedObject::new();
 
-    for (parameter_name, raw_value) in parameter_values(body, config, root_schema) {
-        let schema = parameter_schema(root_schema, parameter_name);
-        let value = parse_parameter_value(raw_value, schema.as_deref(), root_schema, config);
+    for (parameter_name, raw_value) in parameter_values(body, config, scope) {
+        let schema = parameter_schema_in(scope, parameter_name);
+        let value = parse_parameter_value(raw_value, schema.as_deref(), scope, config);
         insert_parameter(&mut parameters, parameter_name.to_string(), value);
     }
 
     Ok(parameters)
 }
 
-fn parameter_schema<'a>(root: &'a Value, name: &str) -> Option<Cow<'a, Value>> {
-    let (required, alternatives) = SchemaFacts::new(root).parameter_schemas(name);
+// A parameter's schema: one declaration borrowed from the tool schema, or
+// several composed into one.
+enum ParameterSchema<'s, 'a> {
+    Borrowed(&'a Value),
+    Composed(Composed<'s, 'a>),
+}
+
+impl Deref for ParameterSchema<'_, '_> {
+    type Target = Value;
+
+    fn deref(&self) -> &Value {
+        match self {
+            Self::Borrowed(schema) => schema,
+            Self::Composed(schema) => schema,
+        }
+    }
+}
+
+fn parameter_schema_in<'s, 'a>(
+    scope: &'s Rc<RefScope<'a>>,
+    name: &str,
+) -> Option<ParameterSchema<'s, 'a>> {
+    let root = scope.root();
+    let (required, alternatives) = SchemaFacts::shared(scope).parameter_schemas(name);
     if required.len() > 1 {
-        return Some(Cow::Owned(serde_json::json!({"allOf": required})));
+        return Some(ParameterSchema::Composed(scope.compose("allOf", &required)));
     }
     match (required.first(), alternatives.as_slice()) {
-        (Some(schema), _) => Some(Cow::Borrowed(*schema)),
+        (Some(schema), _) => Some(ParameterSchema::Borrowed(schema)),
         (None, []) => root
             .get("properties")
             .filter(|value| value.is_object())
             .unwrap_or(root)
             .get(name)
-            .map(Cow::Borrowed),
-        (None, [schema]) => Some(Cow::Borrowed(*schema)),
-        (None, _) => Some(Cow::Owned(serde_json::json!({"anyOf": alternatives}))),
+            .map(ParameterSchema::Borrowed),
+        (None, [schema]) => Some(ParameterSchema::Borrowed(schema)),
+        (None, _) => Some(ParameterSchema::Composed(
+            scope.compose("anyOf", &alternatives),
+        )),
     }
 }
 
@@ -285,50 +358,31 @@ pub(crate) enum M3ParameterKind {
 
 /// Use the value converter's schema lookup to classify raw tag ownership and
 /// whether a completed parameter is stable enough for append-only output.
-pub(crate) fn parameter_kind(
-    name: &str,
-    parameter: &str,
-    tools: &[ToolDefinition],
-) -> M3ParameterKind {
-    parameter_path_kind(name, &[parameter.to_string()], tools)
-}
-
-pub(crate) fn parameter_path_kind(
-    name: &str,
-    path: &[String],
-    tools: &[ToolDefinition],
-) -> M3ParameterKind {
-    let Some(root) = get_arguments_config(name, Some(tools)) else {
-        return M3ParameterKind::Buffered;
-    };
-    path_kind(root, path)
-}
-
-fn path_kind(root: &Value, path: &[String]) -> M3ParameterKind {
+fn path_kind(scope: &Rc<RefScope<'_>>, path: &[String]) -> M3ParameterKind {
     if path.len() > MAX_SCHEMA_DEPTH {
         return M3ParameterKind::Buffered;
     }
     let Some(first) = path.first() else {
         return M3ParameterKind::Buffered;
     };
-    let Some(schema) = parameter_schema(root, first) else {
+    let Some(schema) = parameter_schema_in(scope, first) else {
         return M3ParameterKind::Buffered;
     };
     if path.len() == 1 {
-        return schema_kind(root, &schema);
+        return schema_kind(scope, &schema);
     }
     // Nested tags only decide ownership: a tag owns its text exactly when the
     // nested parser treats it as a literal string, i.e. some child schema is one.
-    let mut schemas = vec![schema.as_ref()];
+    let mut schemas = vec![&*schema];
     for tag in &path[1..] {
-        schemas = child_schemas(root, &schemas, tag);
+        schemas = child_schemas(scope, &schemas, tag);
         if schemas.is_empty() {
             return M3ParameterKind::Buffered;
         }
     }
     if schemas
         .iter()
-        .any(|&schema| is_literal_string(Some(schema), root))
+        .any(|&schema| is_literal_string(Some(schema), scope))
     {
         M3ParameterKind::LiteralString
     } else {
@@ -336,8 +390,8 @@ fn path_kind(root: &Value, path: &[String]) -> M3ParameterKind {
     }
 }
 
-fn schema_kind(root: &Value, schema: &Value) -> M3ParameterKind {
-    let mut walker = SchemaFacts::new(root);
+fn schema_kind<'a>(scope: &Rc<RefScope<'a>>, schema: &'a Value) -> M3ParameterKind {
+    let mut walker = SchemaFacts::shared(scope);
     let string = walker.has_type(Some(schema), "string");
     let object = walker.has_type(Some(schema), "object");
     let array = walker.has_type(Some(schema), "array");
@@ -360,7 +414,7 @@ fn schema_kind(root: &Value, schema: &Value) -> M3ParameterKind {
 fn match_close_tags(
     body: &str,
     namespace_token: &str,
-    root_schema: &Value,
+    scope: &Rc<RefScope<'_>>,
 ) -> HashMap<usize, usize> {
     let mut open: HashMap<&str, Vec<usize>> = HashMap::new();
     let mut matched = HashMap::new();
@@ -388,10 +442,7 @@ fn match_close_tags(
                 let name = &tag[..name_end];
                 let value_start = cursor + name_end + 2;
                 path.push(name.to_string());
-                if matches!(
-                    path_kind(root_schema, &path),
-                    M3ParameterKind::LiteralString
-                ) {
+                if matches!(path_kind(scope, &path), M3ParameterKind::LiteralString) {
                     let close = format!("{namespace_token}</{name}>");
                     if let Some(at) = body[value_start..].find(&close) {
                         let at = value_start + at;
@@ -433,25 +484,25 @@ fn insert_parameter(parameters: &mut ParsedObject, key: String, value: ParsedVal
 }
 
 // Chooses scalar conversion or nested XML parsing based on whether the value contains M3 tags.
-fn parse_parameter_value(
+fn parse_parameter_value<'a>(
     raw: &str,
-    schema: Option<&Value>,
-    root_schema: &Value,
+    schema: Option<&'a Value>,
+    scope: &Rc<RefScope<'a>>,
     config: &MiniMaxM3ParserConfig,
 ) -> ParsedValue {
-    let mut walker = SchemaFacts::new(root_schema);
+    let mut walker = SchemaFacts::shared(scope);
     let literal_string = walker.has_type(schema, "string")
         && !walker.has_type(schema, "object")
         && !walker.has_type(schema, "array");
     if !literal_string && raw.contains(parameter_start(config).as_str()) {
-        parse_nested_minimax_xml(raw, schema, root_schema, config)
+        parse_nested_in(raw, schema, scope, config)
     } else {
-        convert_scalar_value(raw, schema, root_schema)
+        convert_scalar_value_in(raw, schema, scope)
     }
 }
 
-fn is_literal_string(schema: Option<&Value>, root_schema: &Value) -> bool {
-    let mut walker = SchemaFacts::new(root_schema);
+fn is_literal_string<'a>(schema: Option<&'a Value>, scope: &Rc<RefScope<'a>>) -> bool {
+    let mut walker = SchemaFacts::shared(scope);
     walker.has_type(schema, "string")
         && !walker.has_type(schema, "object")
         && !walker.has_type(schema, "array")
@@ -459,16 +510,26 @@ fn is_literal_string(schema: Option<&Value>, root_schema: &Value) -> bool {
 }
 
 // Parses nested parameter bodies such as arrays of `<item>` objects into JSON values.
+#[cfg(test)]
 fn parse_nested_minimax_xml(
     raw: &str,
     schema: Option<&Value>,
     root_schema: &Value,
     config: &MiniMaxM3ParserConfig,
 ) -> ParsedValue {
+    parse_nested_in(raw, schema, &Rc::new(RefScope::new(root_schema)), config)
+}
+
+fn parse_nested_in<'a>(
+    raw: &str,
+    schema: Option<&'a Value>,
+    scope: &Rc<RefScope<'a>>,
+    config: &MiniMaxM3ParserConfig,
+) -> ParsedValue {
     let chunks: Vec<&str> = raw.split(config.namespace_token.as_str()).collect();
     let leading_text = chunks.first().copied().unwrap_or_default();
     let root_value = if schema
-        .is_some_and(|schema| SchemaFacts::new(root_schema).may_describe_array(schema))
+        .is_some_and(|schema| SchemaFacts::shared(scope).may_describe_array(schema))
         && chunks
             .get(1)
             .is_some_and(|chunk| chunk.starts_with("<item>"))
@@ -488,7 +549,7 @@ fn parse_nested_minimax_xml(
             vec![leading_text.to_string()]
         },
         schema: schema.into_iter().collect(),
-        root_schema,
+        scope: Rc::clone(scope),
         array_parent_schemas: None,
     }];
 
@@ -500,7 +561,7 @@ fn parse_nested_minimax_xml(
             && item
                 .schema
                 .iter()
-                .any(|schema| is_literal_string(Some(schema), root_schema))
+                .any(|schema| is_literal_string(Some(schema), scope))
             && !chunk.starts_with(&format!("</{tag}>"))
         {
             item.append_text(&config.namespace_token);
@@ -534,11 +595,11 @@ fn parse_nested_minimax_xml(
                 continue;
             }
             let child_schemas = child_schemas(
-                root_schema,
+                scope,
                 &stack.last().expect("stack has current item").schema,
                 tag.as_str(),
             );
-            let child_value = if SchemaFacts::new(root_schema)
+            let child_value = if SchemaFacts::shared(scope)
                 .may_describe_array_constraints(&child_schemas)
                 && chunks
                     .get(chunk_index + 1)
@@ -566,14 +627,14 @@ fn parse_nested_minimax_xml(
                         && !closes_leaf
                         && !child_schemas
                             .iter()
-                            .any(|schema| is_literal_string(Some(schema), root_schema)))
+                            .any(|schema| is_literal_string(Some(schema), scope)))
                 {
                     Vec::new()
                 } else {
                     vec![trailing_text.to_string()]
                 },
                 schema: child_schemas,
-                root_schema,
+                scope: Rc::clone(scope),
                 array_parent_schemas,
             });
         } else if !chunk.trim().is_empty() {
@@ -623,7 +684,7 @@ struct StackItem<'a> {
     value: Option<StackValue>,
     texts: Vec<String>,
     schema: Vec<&'a Value>,
-    root_schema: &'a Value,
+    scope: Rc<RefScope<'a>>,
     array_parent_schemas: Option<Vec<&'a Value>>,
 }
 
@@ -634,9 +695,9 @@ impl<'a> StackItem<'a> {
             None => {
                 let text = self.texts.join("");
                 if let Some(parent_schemas) = &self.array_parent_schemas {
-                    convert_array_item_scalar(&text, parent_schemas, &self.schema, self.root_schema)
+                    convert_array_item_scalar(&text, parent_schemas, &self.schema, &self.scope)
                 } else {
-                    convert_scalar_value_with_schemas(&text, &self.schema, self.root_schema)
+                    convert_scalar_value_with_schemas(&text, &self.schema, &self.scope)
                 }
             }
             Some(StackValue::Object(mut map)) => {
@@ -677,13 +738,13 @@ impl<'a> StackItem<'a> {
             let item_schemas = self
                 .schema
                 .iter()
-                .flat_map(|schema| SchemaFacts::new(self.root_schema).array_items(schema))
+                .flat_map(|schema| SchemaFacts::shared(&self.scope).array_items(schema))
                 .collect::<Vec<_>>();
             values.push(convert_array_item_scalar(
                 text,
                 &self.schema,
                 &item_schemas,
-                self.root_schema,
+                &self.scope,
             ));
         } else {
             self.texts.push(text.to_string());
@@ -692,8 +753,8 @@ impl<'a> StackItem<'a> {
 }
 
 // `<item>` reads array items when the parents declare any; other tags read object members.
-fn child_schemas<'a>(root: &'a Value, parents: &[&'a Value], tag: &str) -> Vec<&'a Value> {
-    let mut schemas = SchemaFacts::new(root);
+fn child_schemas<'a>(scope: &Rc<RefScope<'a>>, parents: &[&'a Value], tag: &str) -> Vec<&'a Value> {
+    let mut schemas = SchemaFacts::shared(scope);
     if tag == "item" {
         let items = parents
             .iter()
@@ -725,8 +786,17 @@ fn get_arguments_config<'a>(
 
 // Converts a scalar XML text value into the schema-expected JSON type when possible.
 // Values are literal text: the chat template renders `{{ val }}` unescaped.
+#[cfg(test)]
 fn convert_scalar_value(raw: &str, schema: Option<&Value>, root_schema: &Value) -> ParsedValue {
-    let mut schemas = SchemaFacts::new(root_schema);
+    convert_scalar_value_in(raw, schema, &Rc::new(RefScope::new(root_schema)))
+}
+
+fn convert_scalar_value_in<'a>(
+    raw: &str,
+    schema: Option<&'a Value>,
+    scope: &Rc<RefScope<'a>>,
+) -> ParsedValue {
+    let mut schemas = SchemaFacts::shared(scope);
     let value = raw.to_string();
     let trimmed = value.trim();
 
@@ -746,13 +816,9 @@ fn convert_scalar_value(raw: &str, schema: Option<&Value>, root_schema: &Value) 
         };
     }
 
-    if (schemas.has_type(Some(schema), "string")
-        && !schemas.rejects_string_literal(schema, raw, true)
-        && (schemas.type_constraint(schema, "string", false) == Some(true)
-            || !["integer", "number", "boolean", "object", "array"]
-                .iter()
-                .any(|kind| schemas.type_constraint(schema, kind, false) == Some(true))))
-        || SchemaFacts::new(root_schema).has_explicit_type(&[schema], "enum")
+    // An admitted JSON value falls through to the typed conversions below.
+    if schemas.native_text_type(schema, raw) == Some(NativeText::String)
+        || SchemaFacts::shared(scope).has_explicit_type(&[schema], "enum")
     {
         return ParsedValue::from(Value::String(value));
     }
@@ -796,15 +862,15 @@ fn convert_scalar_value(raw: &str, schema: Option<&Value>, root_schema: &Value) 
     ParsedValue::from(Value::String(value))
 }
 
-fn convert_array_item_scalar(
+fn convert_array_item_scalar<'a>(
     raw: &str,
-    array_schemas: &[&Value],
-    item_schemas: &[&Value],
-    root_schema: &Value,
+    array_schemas: &[&'a Value],
+    item_schemas: &[&'a Value],
+    scope: &Rc<RefScope<'a>>,
 ) -> ParsedValue {
     let value = raw.to_string();
     let trimmed = value.trim();
-    let mut facts = SchemaFacts::new(root_schema);
+    let mut facts = SchemaFacts::shared(scope);
 
     if trimmed.eq_ignore_ascii_case("null") {
         return if facts.array_item_permits_null(array_schemas) {
@@ -812,6 +878,27 @@ fn convert_array_item_scalar(
         } else {
             ParsedValue::from(Value::String(value))
         };
+    }
+
+    // When every item must satisfy the same item schemas, an item converts like
+    // a scalar parameter with their intersection, so `<item>42</item>` and a
+    // bare `42` agree: a JSON reading under `["string", "integer"]`, and the
+    // text when only a string fits. Array alternatives and array-wide
+    // constraints tie items to each other, so those items keep the
+    // conversions below.
+    if let Some(items) = facts.intersected_item_schemas(array_schemas) {
+        let decision = match items.as_slice() {
+            [] => None,
+            [schema] => facts.native_text_type(schema, raw),
+            _ => facts.native_text_type(&scope.compose("allOf", &items), raw),
+        };
+        match decision {
+            Some(NativeText::Json(_)) => {
+                return convert_scalar_value_with_schemas(raw, &items, scope);
+            }
+            Some(NativeText::String) => return ParsedValue::from(Value::String(value)),
+            None => {}
+        }
     }
 
     // An array's anyOf/oneOf item schemas are alternatives, unlike the
@@ -839,22 +926,18 @@ fn convert_array_item_scalar(
         };
     }
 
-    convert_scalar_value_with_schemas(raw, item_schemas, root_schema)
+    convert_scalar_value_with_schemas(raw, item_schemas, scope)
 }
 
-fn convert_scalar_value_with_schemas(
+fn convert_scalar_value_with_schemas<'a>(
     raw: &str,
-    schemas: &[&Value],
-    root_schema: &Value,
+    schemas: &[&'a Value],
+    scope: &Rc<RefScope<'a>>,
 ) -> ParsedValue {
     match schemas {
-        [] => convert_scalar_value(raw, None, root_schema),
-        [schema] => convert_scalar_value(raw, Some(schema), root_schema),
-        _ => convert_scalar_value(
-            raw,
-            Some(&serde_json::json!({"allOf": schemas})),
-            root_schema,
-        ),
+        [] => convert_scalar_value_in(raw, None, scope),
+        [schema] => convert_scalar_value_in(raw, Some(schema), scope),
+        _ => convert_scalar_value_in(raw, Some(&scope.compose("allOf", schemas)), scope),
     }
 }
 
@@ -941,6 +1024,58 @@ mod tests {
     }
 
     #[test]
+    fn ambiguous_text_prefers_admitted_json_values() {
+        for (schema, raw, expected) in [
+            (json!({"type": ["string", "integer"]}), "42", "42"),
+            (json!({"type": ["string", "boolean"]}), "true", "true"),
+            // Not JSON values, so the string branch keeps the exact text.
+            (json!({"type": ["string", "integer"]}), "007", "\"007\""),
+            (json!({"type": ["string", "boolean"]}), "True", "\"True\""),
+            // The value must satisfy the literals, not only their types.
+            (
+                json!({"anyOf": [{"enum": [1, 2]}, {"type": "string"}]}),
+                "3",
+                "\"3\"",
+            ),
+            (
+                json!({"anyOf": [{"type": "string", "enum": ["auto"]}, {"type": "integer"}]}),
+                "42",
+                "42",
+            ),
+            (json!({"const": "42"}), "42", "\"42\""),
+            // JSON wins only when it provably fits.
+            (
+                json!({"oneOf": [{"type": ["string", "integer"]}, {"type": "integer"}]}),
+                "42",
+                "\"42\"",
+            ),
+            (
+                json!({"type": ["string", "integer"], "not": {"const": 42}}),
+                "42",
+                "\"42\"",
+            ),
+            (
+                json!({"anyOf": [{"const": 9007199254740992.0}, {"type": "string"}]}),
+                "9007199254740993",
+                "\"9007199254740993\"",
+            ),
+            (
+                json!({"type": ["string", "integer"], "minimum": 100}),
+                "42",
+                "\"42\"",
+            ),
+        ] {
+            assert_eq!(
+                convert_scalar_value(raw, Some(&schema), &schema)
+                    .json_text()
+                    .unwrap(),
+                expected,
+                "schema={schema}, raw={raw:?}"
+            );
+        }
+    }
+
+    #[test]
     fn array_item_union_coerces_a_scalar_when_one_branch_allows_it() {
         let config = MiniMaxM3ParserConfig::default();
         let input = format!(
@@ -989,10 +1124,14 @@ mod tests {
             &string_root,
             &config,
         );
-        assert_eq!(
-            serde_json::to_string(&string_value).unwrap(),
+        // An f64 drops the `.5`, so the string the schema admits keeps the
+        // digits; with arbitrary precision the number is exact and fits.
+        let expected = if cfg!(feature = "arbitrary-precision") {
+            "[9007199254740992.5]"
+        } else {
             "[\"9007199254740992.5\"]"
-        );
+        };
+        assert_eq!(serde_json::to_string(&string_value).unwrap(), expected);
 
         let contradictory_items = json!({
             "type": "array",
@@ -1836,10 +1975,10 @@ mod tests {
                 parameters: Some(parameters.clone()),
             }];
             let wire = format!("{TOK}<invoke name=\"search_logs\">{body}{TOK}</invoke>");
-            let (_, arguments) =
-                parse_minimax_m3_invoke(&wire, &MiniMaxM3ParserConfig::default(), &tools)
-                    .unwrap()
-                    .unwrap();
+            let (_, arguments) = M3Tools::new(tools.into())
+                .parse_invoke(&wire, &MiniMaxM3ParserConfig::default())
+                .unwrap()
+                .unwrap();
             let args: Value = serde_json::from_str(&arguments).unwrap();
             assert_eq!(args, expected);
         }
@@ -1871,10 +2010,10 @@ mod tests {
                 "{TOK}<invoke name=\"f\">{TOK}<payload>{body}{TOK}</payload>\
                  {TOK}<size>2{TOK}</size>{TOK}</invoke>"
             );
-            let (_, arguments) =
-                parse_minimax_m3_invoke(&wire, &MiniMaxM3ParserConfig::default(), &tools)
-                    .unwrap()
-                    .unwrap();
+            let (_, arguments) = M3Tools::new(tools.into())
+                .parse_invoke(&wire, &MiniMaxM3ParserConfig::default())
+                .unwrap()
+                .unwrap();
             let args: Value = serde_json::from_str(&arguments).unwrap();
             assert_eq!(args, json!({"payload": expected, "size": 2}));
         }
@@ -1957,16 +2096,19 @@ mod tests {
         );
 
         // Both string shapes own literal tags until the matching parameter closer.
-        let tools = vec![ToolDefinition {
-            name: "f".into(),
-            parameters: Some(parameters.clone()),
-        }];
+        let tools = M3Tools::new(
+            vec![ToolDefinition {
+                name: "f".into(),
+                parameters: Some(parameters.clone()),
+            }]
+            .into(),
+        );
         assert!(matches!(
-            parameter_kind("f", "plain", &tools),
+            tools.path_kind("f", &["plain".into()]),
             M3ParameterKind::LiteralString
         ));
         assert!(matches!(
-            parameter_kind("f", "text", &tools),
+            tools.path_kind("f", &["text".into()]),
             M3ParameterKind::LiteralString
         ));
     }
@@ -2138,7 +2280,7 @@ mod tests {
                     serde_json::json!({"type": "string"}),
                 ],
                 "2",
-                serde_json::json!("2"),
+                serde_json::json!(2),
             ),
             (
                 [

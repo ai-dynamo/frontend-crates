@@ -9878,7 +9878,7 @@ cases:
     - kind: tool_call
       name: schema_probe
       arguments:
-        value: '42'
+        value: 42
   schema_integer_const_ambiguous:
     policy:
     - I7
@@ -9892,7 +9892,7 @@ cases:
     - kind: tool_call
       name: schema_probe
       arguments:
-        value: '42'
+        value: 42
   schema_null_union_ambiguous:
     policy:
     - I7
@@ -9920,7 +9920,8 @@ cases:
     - kind: tool_call
       name: schema_probe
       arguments:
-        value: '{"x":1}'
+        value:
+          x: 1
   guided_json_native_parameter_array_before_payload:
     policy:
     - I3
