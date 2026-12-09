@@ -1441,7 +1441,14 @@ reports counts only.
   of an added token (in `tokenizer.json` or the `added_tokens_decoder` of
   `tokenizer_config.json`) that is not the id the tokenizer loads, a
   vocabulary piece or another added token with the marker's id, and an unknown
-  token or a byte fallback that can give the marker's id. A refused
+  token or a byte fallback that can give the marker's id. It also refuses a
+  value that transformers 5.27.0 cannot load or apply: a token setting that is
+  not a string or an AddedToken with boolean flags, a list or an object as an
+  image flag, a `do_convert_rgb` that is off, a `rescale_factor` that the
+  active rescale or normalization cannot use, normalization statistics other
+  than one number or one per channel, a zero `image_std`, a
+  `model_max_length` that is not a number, and an `auto_map` that is not an
+  object. A refused
   directory is unsupported (§2.1), so a router routes it on the text prefix.
 
 The `mm_parity` test replays the 31 cases of

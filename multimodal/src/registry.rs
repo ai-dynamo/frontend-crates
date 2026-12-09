@@ -893,6 +893,56 @@ fn resolve_inkling2(
         ));
     }
     let tokenizer_key = |key: &str| legacy.get(key).or_else(|| tokenizer_config.get(key));
+    // `from_pretrained` builds an AddedToken from a string or from an object with a string
+    // content and boolean flags; tokenizer_config.json must also tag the object.
+    let added_token = |value: &Value, tagged: bool| {
+        value.is_string()
+            || (value["content"].is_string()
+                && (!tagged || value["__type"] == "AddedToken")
+                && ["special", "single_word", "lstrip", "rstrip", "normalized"]
+                    .iter()
+                    .all(|flag| value.get(flag).is_none_or(Value::is_boolean)))
+    };
+    let loads = |doc: &Value, key: &str, value: &Value, tagged: bool| match key {
+        "added_tokens_decoder" => (value.as_object().into_iter().flatten())
+            .all(|(_, token)| token.is_object() && added_token(token, false)),
+        "eos_token" | "pad_token" => value.is_null() || added_token(value, tagged),
+        // tokenizer_config.json passes another `image_token` on as a plain argument.
+        "image_token" => {
+            !value.is_object()
+                || (tagged && value["__type"] != "AddedToken")
+                || added_token(value, tagged)
+        }
+        "additional_special_tokens" | "extra_special_tokens" => match value {
+            Value::Null => true,
+            Value::Array(tokens) => tokens.iter().all(|token| added_token(token, tagged)),
+            Value::Object(tokens) => {
+                (tagged || key == "extra_special_tokens")
+                    && tokens.values().all(|token| added_token(token, tagged))
+            }
+            // An empty `extra_special_tokens` gives way to `additional_special_tokens`.
+            value => {
+                tagged
+                    && key == "extra_special_tokens"
+                    && doc.get("additional_special_tokens").is_some()
+                    && (*value == false || *value == "" || value.as_f64() == Some(0.0))
+            }
+        },
+        "model_max_length" => value.is_null() || value.is_number(),
+        _ => true,
+    };
+    for (file, doc, tagged) in [
+        ("tokenizer_config.json", &tokenizer_config, true),
+        ("special_tokens_map.json", &legacy, false),
+    ] {
+        if let Some((key, _)) = (doc.as_object().into_iter().flatten())
+            .find(|(key, value)| !loads(doc, key, value, tagged))
+        {
+            return Err(MmError::invalid_input(format!(
+                "inkling2: {key} in {file} is not a type that transformers loads"
+            )));
+        }
+    }
     let processor = Value::Object(sources.processor.clone());
     // A key that resolution does not model can change the prompt tokens.
     for (file, keys, known) in [
@@ -980,6 +1030,16 @@ fn resolve_inkling2(
                 ]
                 .contains(&key.as_str())
         });
+    let specific = &tokenizer_config["model_specific_special_tokens"];
+    if !replaced
+        && !specific.is_null()
+        && !(specific.as_object())
+            .is_some_and(|tokens| tokens.values().all(|token| added_token(token, true)))
+    {
+        return Err(MmError::invalid_input(
+            "inkling2: model_specific_special_tokens is not a type that transformers loads",
+        ));
+    }
     // A named token becomes a tokenizer attribute. `ProcessorMixin` takes it over an init
     // key of that name, and ignores it without one.
     let kwargs = ["truncation", "padding", "max_length", "size", "do_resize"];
@@ -1018,14 +1078,14 @@ fn resolve_inkling2(
         (&tokenizer_config, true),
         (config, true),
     ];
-    // A caller that trusts remote code runs the `auto_map` classes instead. A list is the
-    // legacy `AutoTokenizer` form; settings that AutoProcessor skips name no processor.
-    if docs.iter().any(|(doc, read)| match &doc["auto_map"] {
-        Value::Object(map) => {
+    // A caller that trusts remote code runs the `auto_map` classes instead, and transformers
+    // fails on another type. Settings that AutoProcessor skips name no processor.
+    if docs.iter().any(|(doc, read)| match doc.get("auto_map") {
+        None => false,
+        Some(Value::Object(map)) => {
             (map.iter()).any(|(key, class)| !class.is_null() && (*read || key != "AutoProcessor"))
         }
-        Value::Array(classes) => classes.iter().any(|class| !class.is_null()),
-        _ => false,
+        Some(_) => true,
     }) {
         return Err(MmError::unsupported(
             "inkling2: an auto_map class cannot be honored",
@@ -1116,19 +1176,53 @@ fn resolve_inkling2(
             "inkling2: vision_config.num_channels is not 3",
         ));
     }
-    // The image processor normalizes three channels, with one statistic or one per channel.
-    let rgb = |value: &Value| {
-        value.is_number()
-            || (value.as_array())
-                .is_some_and(|list| list.len() == 3 && list.iter().all(Value::is_number))
+    // The image processor reads these flags by Python truth, and an absent flag is on. It
+    // caches the rescale and normalize arguments, so a list or an object there fails.
+    let flag = |key: &str| match image_kwarg(key) {
+        None => Some(true),
+        Some(Value::Null) => Some(false),
+        Some(Value::Bool(on)) => Some(*on),
+        Some(Value::Number(number)) => Some(number.as_f64() != Some(0.0)),
+        Some(Value::String(text)) => Some(!text.is_empty()),
+        Some(_) => None,
     };
-    if !matches!(image_kwarg("do_normalize"), Some(Value::Bool(false)))
-        && ["image_mean", "image_std"]
+    // Without the conversion, an image with alpha keeps four channels.
+    let [Some(rescale), Some(normalize), Some(true)] =
+        ["do_rescale", "do_normalize", "do_convert_rgb"].map(flag)
+    else {
+        return Err(MmError::invalid_input(
+            "inkling2: do_rescale, do_normalize or do_convert_rgb cannot be applied",
+        ));
+    };
+    let zero = |value: &Value| *value == false || value.as_f64() == Some(0.0);
+    let scalar = |value: &Value| !value.is_array() && !value.is_object();
+    // A rescale multiplies by the factor, and with normalization it divides by it.
+    let factor = match image_kwarg("rescale_factor") {
+        None => true,
+        Some(value @ (Value::Bool(_) | Value::Number(_))) => !(rescale && normalize && zero(value)),
+        Some(Value::Null | Value::String(_)) => !rescale,
+        Some(_) => false,
+    };
+    // Normalization takes one statistic or one per channel, and a zero deviation fails.
+    let statistic = |key: &str, value: &Value| match normalize {
+        true => {
+            (value.is_number()
+                || (value.as_array()).is_some_and(|list| {
+                    [1, 3].contains(&list.len()) && list.iter().all(Value::is_number)
+                }))
+                && !(key == "image_std"
+                    && (std::iter::once(value).chain(value.as_array().into_iter().flatten()))
+                        .any(zero))
+        }
+        false => scalar(value) || (value.as_array()).is_some_and(|list| list.iter().all(scalar)),
+    };
+    if !factor
+        || ["image_mean", "image_std"]
             .iter()
-            .any(|key| image_kwarg(key).is_some_and(|value| !rgb(value)))
+            .any(|key| image_kwarg(key).is_some_and(|value| !statistic(key, value)))
     {
         return Err(MmError::invalid_input(
-            "inkling2: image_mean or image_std is not one value or three",
+            "inkling2: rescale_factor, image_mean or image_std cannot be applied",
         ));
     }
     // `Inkling2Processor` fails on a null marker.

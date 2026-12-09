@@ -258,6 +258,23 @@ fn accepts_what_transformers_also_loads() {
             image["do_normalize"] = json!(false);
         },
         |files| files["processor_config.json"]["image_processor"]["image_std"] = json!(0.5),
+        |files| files["processor_config.json"]["image_processor"]["image_mean"] = json!([0.5]),
+        |files| {
+            let image = &mut files["processor_config.json"]["image_processor"];
+            image["image_mean"] = json!([0.5, 0.5]);
+            image["do_normalize"] = Value::Null;
+        },
+        |files| {
+            let image = &mut files["processor_config.json"]["image_processor"];
+            image["rescale_factor"] = json!(0);
+            image["do_normalize"] = json!(false);
+        },
+        |files| {
+            let image = &mut files["processor_config.json"]["image_processor"];
+            image["rescale_factor"] = Value::Null;
+            image["do_rescale"] = json!(false);
+        },
+        |files| files["tokenizer_config.json"] = json!({"eos_token": null, "model_max_length": 8}),
     ] {
         let mut files = checkpoint();
         edit(&mut files);
@@ -384,6 +401,8 @@ fn refuses_what_transformers_cannot_run_or_the_crate_cannot_honor() {
             files["tokenizer_config.json"] = json!({});
             files["special_tokens_map.json"] = json!({"model_specific_special_tokens": null});
         },
+        |files| files["tokenizer_config.json"] = json!({"auto_map": null}),
+        |files| files["processor_config.json"]["auto_map"] = json!([]),
     ] {
         assert!(matches!(refused(edit), MmError::Unsupported { .. }));
     }
@@ -474,6 +493,52 @@ fn refuses_what_transformers_cannot_run_or_the_crate_cannot_honor() {
         |files| files["tokenizer_config.json"] = json!({"added_tokens_decoder": []}),
         |files| files["config.json"]["image_token_id"] = json!(4),
         |files| files["config.json"]["image_token_id"] = Value::Null,
+        |files| files["processor_config.json"]["image_processor"]["rescale_factor"] = json!(0),
+        |files| files["processor_config.json"]["image_processor"]["rescale_factor"] = Value::Null,
+        |files| files["processor_config.json"]["image_processor"]["rescale_factor"] = json!("0.5"),
+        |files| {
+            let image = &mut files["processor_config.json"]["image_processor"];
+            image["rescale_factor"] = json!([0.5]);
+            image["do_rescale"] = json!(false);
+        },
+        |files| files["processor_config.json"]["image_processor"]["do_rescale"] = json!([]),
+        |files| files["processor_config.json"]["image_processor"]["do_convert_rgb"] = json!(false),
+        |files| {
+            files["processor_config.json"]["image_processor"]["image_std"] = json!([0.5, 0, 0.5])
+        },
+        |files| {
+            let image = &mut files["processor_config.json"]["image_processor"];
+            image["image_mean"] = json!({});
+            image["do_normalize"] = json!(false);
+        },
+        |files| {
+            files["tokenizer_config.json"] = json!({"added_tokens_decoder": {
+                "200054": {"content": "<|unused_200054|>", "special": "false"}
+            }})
+        },
+        |files| {
+            files["tokenizer_config.json"] = json!({"added_tokens_decoder": {
+                "200054": {"content": "<|unused_200054|>", "lstrip": null}
+            }})
+        },
+        |files| files["tokenizer_config.json"] = json!({"eos_token": 1}),
+        |files| files["tokenizer_config.json"] = json!({"pad_token": {"content": "<|endoftext|>"}}),
+        |files| files["tokenizer_config.json"] = json!({"additional_special_tokens": [1]}),
+        |files| files["tokenizer_config.json"] = json!({"extra_special_tokens": "x"}),
+        |files| files["tokenizer_config.json"] = json!({"model_max_length": "8"}),
+        |files| files["tokenizer_config.json"] = json!({"extra_special_tokens": 0}),
+        |files| {
+            files["tokenizer_config.json"] =
+                json!({"model_specific_special_tokens": {"image_token": 1}})
+        },
+        |files| {
+            files["tokenizer_config.json"] = json!({});
+            files["special_tokens_map.json"] = json!({"additional_special_tokens": {}});
+        },
+        |files| {
+            files["tokenizer_config.json"] = json!({});
+            files["special_tokens_map.json"] = json!({"image_token": {}});
+        },
     ] {
         assert!(matches!(refused(edit), MmError::InvalidInput { .. }));
     }
