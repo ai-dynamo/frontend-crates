@@ -45,6 +45,7 @@ if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
 fi
 run 'Unused dependencies' cargo machete
 run 'Dependency policy' cargo deny --all-features check bans licenses
+run 'Dev-dependency versions' python3 ci/check_dev_dependencies.py
 run 'Formatting' cargo fmt --all -- --check
 export CONFORMANCE_GOLDEN_ROOT="$runtime/unified-golden"
 run 'Authored oracle preparation' python3 conformance/utils/src/gen_unified_golden.py --output "$CONFORMANCE_GOLDEN_ROOT"
