@@ -2600,8 +2600,8 @@ def _assert_structural_quoted_json_call(family: str, case: dict) -> None:
     family = G.unified_grammar_family(family)
     # Serialized newlines are the two literal bytes backslash+n. Attribute and
     # JSON-string escapes instead make the native payload malformed.
-    if family in {"qwen3", "qwen3_coder", "glm47"}:
-        arguments = {"q": "x" if family == "glm47" else r"\nx\n"}
+    if family in {"qwen3", "qwen3_coder", "glm47", "hy_v4"}:
+        arguments = {"q": "x" if family in {"glm47", "hy_v4"} else r"\nx\n"}
     elif family in {"gemma4", "kimi_k2"}:
         arguments = {}
     else:
