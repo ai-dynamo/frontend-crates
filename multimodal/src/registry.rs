@@ -932,12 +932,34 @@ fn resolve_inkling2(
             )));
         }
     }
+    // A tokenizer class can install its own post-processor and special tokens.
+    let class = tokenizer_config.get("tokenizer_class");
+    if class.is_some_and(|class| *class != "PreTrainedTokenizerFast")
+        || config.get("tokenizer_class").is_some()
+    {
+        return Err(MmError::unsupported(
+            "inkling2: a tokenizer_class in config.json, or one other than PreTrainedTokenizerFast, cannot be honored",
+        ));
+    }
+    // transformers takes the deprecated `additional_special_tokens` when `extra_special_tokens`
+    // is empty.
+    let empty = match &tokenizer_config["extra_special_tokens"] {
+        Value::Null | Value::Bool(false) => true,
+        Value::Number(number) => number.as_f64() == Some(0.0),
+        Value::String(text) => text.is_empty(),
+        Value::Array(list) => list.is_empty(),
+        Value::Object(map) => map.is_empty(),
+        Value::Bool(true) => false,
+    };
+    let extra = match empty {
+        true => &tokenizer_config["additional_special_tokens"],
+        false => &tokenizer_config["extra_special_tokens"],
+    };
     // A named token becomes a tokenizer attribute. `ProcessorMixin` takes it over an init
     // key of that name, and ignores it without one.
     let kwargs = ["truncation", "padding", "max_length", "size", "do_resize"];
     if [
-        &tokenizer_config["extra_special_tokens"],
-        &tokenizer_config["additional_special_tokens"],
+        extra,
         &tokenizer_config["model_specific_special_tokens"],
         &legacy["extra_special_tokens"],
     ]
@@ -1084,19 +1106,6 @@ fn resolve_inkling2(
     }
     // As `from_pretrained`: the `extra_special_tokens` object and the other string `*_token`
     // keys replace `model_specific_special_tokens`, which wins over AddedToken keys.
-    // transformers takes the deprecated `additional_special_tokens` when this is empty.
-    let empty = match &tokenizer_config["extra_special_tokens"] {
-        Value::Null | Value::Bool(false) => true,
-        Value::Number(number) => number.as_f64() == Some(0.0),
-        Value::String(text) => text.is_empty(),
-        Value::Array(list) => list.is_empty(),
-        Value::Object(map) => map.is_empty(),
-        Value::Bool(true) => false,
-    };
-    let extra = match empty {
-        true => &tokenizer_config["additional_special_tokens"],
-        false => &tokenizer_config["extra_special_tokens"],
-    };
     let top = &tokenizer_config["image_token"];
     let replaced = extra.as_object().is_some_and(|extra| !extra.is_empty())
         || (tokenizer_config.as_object().into_iter().flatten()).any(|(key, value)| {

@@ -1433,7 +1433,9 @@ reports counts only.
   keys that both checkpoints hold or that it models (the `INKLING2_*_KEYS`
   lists of `registry.rs`) in `tokenizer_config.json`,
   `special_tokens_map.json` when transformers reads it, `processor_config.json`
-  and the image settings. It also refuses a `null` `image_token`, a named
+  and the image settings. It also refuses a `tokenizer_class` other than
+  `PreTrainedTokenizerFast` (a class can install its own post-processor), a
+  `null` `image_token`, a named
   special token other than `image_token` that is the marker, a
   `post_processor` other than `ByteLevel` in `tokenizer.json`, a declared id
   of an added token (in `tokenizer.json` or the `added_tokens_decoder` of
