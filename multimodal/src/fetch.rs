@@ -20,7 +20,12 @@
 //! Nothing here reads environment variables, the HTTP client included: the
 //! on-prem opt-ins and the proxy are plain [`FetchPolicy`] fields
 //! ([`FetchPolicy::with_internal_access`], [`FetchPolicy::proxy`]) that the
-//! consumer sets from its own configuration.
+//! consumer sets from its own configuration. The exception is the system TLS
+//! library, which reqwest prefers when `fetch-native-tls` or any other crate in
+//! the build turns on its `native-tls` or default features: OpenSSL on Linux
+//! reads `SSL_CERT_FILE` and `SSL_CERT_DIR`, and the macOS and Windows
+//! certificate checks can download missing intermediate certificates outside
+//! the fetch policy.
 
 /// Intended cap on any single resolved payload — HTTP, file, or base64.
 pub const MAX_FETCH_BYTES: u64 = 64 << 20;
