@@ -46,7 +46,7 @@ use std::path::{Path, PathBuf};
 use dynamo_parsers::{ReasoningParser, ReasoningParserType};
 use dynamo_parsers_v2::create_tool_parser_for_family;
 #[cfg(not(conformance_split_only))]
-use dynamo_parsers_v2::{REGISTERED_UNIFIED_FAMILIES, create_unified_parser_for_family};
+use dynamo_parsers_v2::create_unified_parser_for_family;
 use serde_json::{Value, json};
 
 mod common;
@@ -127,6 +127,7 @@ fn requires_request_init(init: &common::Init) -> bool {
         || !matches!(init.tool_output_mode.as_str(), "" | "Native")
         || init.named_tool.is_some()
         || init.structural_tag.is_some()
+        || init.model_context.is_some()
 }
 
 fn unavailable_init(init: &common::Init, native: bool, family: &str) -> bool {
@@ -567,15 +568,7 @@ fn capture_marks_legacy_terminal_metadata_unavailable() {
 }
 
 fn native_family_registered(family: &str) -> bool {
-    #[cfg(not(conformance_split_only))]
-    {
-        REGISTERED_UNIFIED_FAMILIES.contains(&family)
-    }
-    #[cfg(conformance_split_only)]
-    {
-        let _ = family;
-        false
-    }
+    capture::native_family_registered(family)
 }
 
 fn family_registered(family: &str) -> bool {
@@ -794,49 +787,44 @@ fn native_capture(
 fn capture_case_with_chunks(
     family: &str,
     input: &str,
-    chunks: &[String],
+    chunks: &[capture::InputChunk],
     init: &common::Init,
     tool_schemas: &[dynamo_parsers_v2::Tool],
 ) -> Result<Captured, CaptureFailure> {
+    capture::validate_chunks(init, chunks)?;
     #[cfg(not(conformance_split_only))]
-    let native_error = match create_unified_parser_for_family(family, tool_schemas) {
-        Ok(mut parser) => {
-            if cfg!(conformance_no_structural_tag) && init.structural_tag.is_some() {
-                return Err(CaptureFailure::Unavailable(
-                    "this build has no reasoning-aware structural-tag request API".into(),
-                ));
-            }
-            if unavailable_init(init, true, family) {
-                return Err(CaptureFailure::Unavailable(
-                    "this build cannot apply the requested initialization".into(),
-                ));
-            }
-            #[cfg(not(conformance_legacy_init))]
-            capture_step(
-                init.validate_capture(family, tool_schemas, chunks),
-                "structural tag",
-            )?;
-            return native_capture(&mut parser, chunks, init);
+    if native_family_registered(family) || init.model_context.is_some() {
+        if cfg!(conformance_no_structural_tag) && init.structural_tag.is_some()
+            || unavailable_init(init, true, family)
+        {
+            return Err(CaptureFailure::Unavailable(
+                "this build cannot apply the requested initialization".into(),
+            ));
         }
-        Err(error) if REGISTERED_UNIFIED_FAMILIES.contains(&family) => {
-            return Err(CaptureFailure::Error(format!(
-                "registered native parser construction: {error:#}"
-            )));
-        }
-        Err(error) => format!("{error:#}"),
-    };
-    #[cfg(conformance_split_only)]
-    let native_error = "this build predates UnifiedParser";
-    let (reasoning, tool) = parsers_for(family).ok_or_else(|| {
-        CaptureFailure::Unavailable(format!("no parser for {family}: {native_error}"))
-    })?;
+        let (_, rows) = capture::capture_request(family, init, tool_schemas, chunks)?;
+        let deltas: Vec<_> = rows.iter().flatten().cloned().collect();
+        return Ok((
+            rows.iter()
+                .map(|row| row.iter().map(delta_to_yaml).collect())
+                .collect(),
+            capture::assembled_native_capture(&deltas).0,
+        ));
+    }
+    if init.model_context.is_some() {
+        return Err(CaptureFailure::Unavailable(
+            "this build has no model-bound admitted-pieces API".into(),
+        ));
+    }
+    let (reasoning, tool) = parsers_for(family)
+        .ok_or_else(|| CaptureFailure::Unavailable(format!("no parser for {family}")))?;
     if unavailable_init(init, false, family) {
         return Err(CaptureFailure::Unavailable(
             "split capture cannot apply the requested initialization".into(),
         ));
     }
+    let text_chunks: Vec<_> = chunks.iter().map(|row| row.delta_text.clone()).collect();
     let (rows, assembled) =
-        split_path_capture_with_schedule(&reasoning, &tool, input, chunks, tool_schemas)?;
+        split_path_capture_with_schedule(&reasoning, &tool, input, &text_chunks, tool_schemas)?;
     let rows = rows
         .into_iter()
         .map(|row| {
@@ -1210,18 +1198,12 @@ fn capture_this_build_for_family(family_filter: &str) {
                 );
                 // EOF output is recorded separately; an authored schedule remains exact.
                 let chunks: Vec<_> = match recorded {
-                    Some(rows) => rows
-                        .into_iter()
-                        .map(|row| row.delta_text)
-                        .collect::<Vec<_>>(),
+                    Some(rows) => rows,
                     None => schedule
                         .into_iter()
-                        .chain(std::iter::once("‹finish›".to_string()))
+                        .chain(std::iter::once("‹finish›".into()))
                         .collect(),
-                }
-                .into_iter()
-                .map(|text| serde_json::json!({"delta_text":text}))
-                .collect();
+                };
                 let stimulus = serde_json::json!({
                     "input":input,
                     "init": init.applied(),
@@ -1420,23 +1402,17 @@ fn capture_family_jobs() {
         for case in job["cases"].as_array().expect("cases") {
             let request = &case["request"];
             let input = request["input"].as_str().expect("input");
-            let mut recorded = Vec::new();
-            let mut supported = true;
-            for row in request["chunks"].as_array().expect("chunks") {
-                if row
-                    .as_object()
-                    .expect("chunk")
-                    .keys()
-                    .any(|key| key != "delta_text")
-                {
-                    supported = false;
-                }
-                recorded.push(capture::InputChunk {
-                    delta_text: row["delta_text"].as_str().expect("chunk text").to_owned(),
-                });
-            }
-            let chunks = capture::replay_chunks(input, Some(&recorded));
+            let recorded: Result<Vec<capture::InputChunk>, _> =
+                serde_json::from_value(request["chunks"].clone());
             let init: common::Init = serde_json::from_value(request["init"].clone()).expect("init");
+            let supported = recorded.as_ref().is_ok_and(|rows| {
+                // EOF is display metadata, not a token chunk.
+                let rows = capture::replay_chunks(input, Some(rows));
+                capture::validate_chunks(&init, &rows).is_ok()
+            });
+            let chunks = recorded
+                .map(|rows| capture::replay_chunks(input, Some(&rows)))
+                .unwrap_or_default();
             let schemas = common::unified_tools_for_schemas(Some(&request["tools"]));
             let result = if !supported
                 || !matches!(
@@ -1444,7 +1420,7 @@ fn capture_family_jobs() {
                     Some("stop" | "length" | "tool_calls")
                 ) {
                 Err(CaptureFailure::Unavailable(
-                    "this text adapter cannot replay token or per-chunk finish metadata".into(),
+                    "this adapter cannot replay the requested chunk or finish metadata".into(),
                 ))
             } else {
                 match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -1483,4 +1459,71 @@ fn capture_family_jobs() {
         serde_json::to_vec(&families).expect("output JSON"),
     )
     .expect("write output");
+}
+
+#[test]
+fn family_jobs_preserve_model_context_and_admitted_chunk_identity() {
+    let request = json!({
+        "input":"held‹finish›�b",
+        "init": {"starting_state":"Reasoning","tool_output_mode":"Native","named_tool":null,
+            "model_context":{"kind":"ergo","input_mode":"admitted_pieces","parse_tool_calls":true,
+                "protocol":{"interaction_open":7,"interaction_close":248,"reasoning_open":8,
+                    "reasoning_close":9,"tool_call_open":10,"tool_call_close":11,"eos":1}}},
+        "tools":[],"finish_reason":"length",
+        "chunks":[
+            {"delta_text":"held","token_ids":[9],"admitted_pieces":["held"]},
+            {"delta_text":"‹finish›�b","token_ids":[1000,35791,1001,248],
+                "admitted_pieces":["‹finish›�","b","",null]},
+            {"delta_text":"‹finish›"}
+        ]
+    });
+    let scratch = std::env::temp_dir().join(format!("dynamo-token-jobs-{}", std::process::id()));
+    std::fs::create_dir_all(&scratch).unwrap();
+    let jobs = scratch.join("jobs.json");
+    let output = scratch.join("results.json");
+    std::fs::write(
+        &jobs,
+        serde_json::to_vec(&json!([
+            {"family":"ergo","cases":[{"id":"identity","request":request}]}
+        ]))
+        .unwrap(),
+    )
+    .unwrap();
+    let result = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "capture_family_jobs", "--nocapture"])
+        .env("XVER_JOBS", jobs)
+        .env("XVER_JSON_OUTPUT", &output)
+        .env(
+            "XVER_FAMILIES",
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("utils/src/parser_families.yaml"),
+        )
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let output: Value = serde_json::from_slice(&std::fs::read(output).unwrap()).unwrap();
+    let captured = &output["ergo"]["identity"];
+    assert_eq!(captured["capture_input"], request);
+    if cfg!(any(
+        conformance_no_ergo_tokens,
+        conformance_split_only,
+        conformance_legacy_init,
+        conformance_legacy_delta
+    )) {
+        assert!(captured["unavailable"].as_str().is_some(), "{captured}");
+        assert!(captured.get("assembled").is_none());
+    } else {
+        assert_eq!(captured["parser_path"], "unified");
+        assert_eq!(
+            captured["assembled"],
+            json!([
+                {"kind":"reasoning","text":"held"},{"kind":"text","text":"‹finish›�b"}
+            ])
+        );
+        assert_eq!(captured["chunks"].as_array().unwrap().len(), 3);
+    }
+    std::fs::remove_dir_all(scratch).unwrap();
 }

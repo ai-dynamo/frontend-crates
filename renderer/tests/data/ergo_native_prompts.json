@@ -1,0 +1,1777 @@
+{
+  "source_revision": "f27c133cb24dbfc9c139628b81582212ff533d83",
+  "source_file": "python/sglang/srt/entrypoints/openai/encoding_ergo.py",
+  "oracle": "Exact native f27 encoder with a segment-recording tokenizer; HTTP none/named filtering applied before encoding. Allowed-tools normalized requests retain the full prompt catalog separately from callable tools. No Rust formatter or model execution.",
+  "cases": [
+    {
+      "name": "default-system",
+      "request": {
+        "messages": [
+          {
+            "role": "user",
+            "content": "Hi"
+          }
+        ]
+      },
+      "segments": [
+        {
+          "text": "System",
+          "allow_special": false
+        },
+        {
+          "text": "<ctrl0>",
+          "allow_special": true
+        },
+        {
+          "text": "You are Ergo, a model built by Amazon. You are a helpful agent that is good at everything. Do not present yourself as a real human being; act as a helpful assistant.",
+          "allow_special": false
+        },
+        {
+          "text": "<ctrl100>",
+          "allow_special": true
+        },
+        {
+          "text": "\n",
+          "allow_special": false
+        },
+        {
+          "text": "User",
+          "allow_special": false
+        },
+        {
+          "text": "<ctrl0>",
+          "allow_special": true
+        },
+        {
+          "text": "Hi",
+          "allow_special": false
+        },
+        {
+          "text": "<ctrl100>",
+          "allow_special": true
+        },
+        {
+          "text": "\nAssistant",
+          "allow_special": false
+        },
+        {
+          "text": "<ctrl0>",
+          "allow_special": true
+        },
+        {
+          "text": "<ctrl1>",
+          "allow_special": true
+        }
+      ]
+    },
+    {
+      "name": "thinking-off",
+      "request": {
+        "messages": [
+          {
+            "role": "user",
+            "content": "Hi"
+          }
+        ],
+        "chat_template_args": {
+          "thinking": false
+        }
+      },
+      "segments": [
+        {
+          "text": "System",
+          "allow_special": false
+        },
+        {
+          "text": "<ctrl0>",
+          "allow_special": true
+        },
+        {
+          "text": "You are Ergo, a model built by Amazon. You are a helpful agent that is good at everything. Do not present yourself as a real human being; act as a helpful assistant.",
+          "allow_special": false
+        },
+        {
+          "text": "<ctrl100>",
+          "allow_special": true
+        },
+        {
+          "text": "\n",
+          "allow_special": false
+        },
+        {
+          "text": "User",
+          "allow_special": false
+        },
+        {
+          "text": "<ctrl0>",
+          "allow_special": true
+        },
+        {
+          "text": "Hi",
+          "allow_special": false
+        },
+        {
+          "text": "<ctrl100>",
+          "allow_special": true
+        },
+        {
+          "text": "\nAssistant",
+          "allow_special": false
+        },
+        {
+          "text": "<ctrl0>",
+          "allow_special": true
+        },
+        {
+          "text": "<ctrl1>",
+          "allow_special": true
+        },
+        {
+          "text": "<ctrl2>",
+          "allow_special": true
+        }
+      ]
+    },
+    {
+      "name": "thinking-null",
+      "request": {
+        "messages": [
+          {
+            "role": "user",
+            "content": "Hi"
+          }
+        ],
+        "chat_template_args": {
+          "thinking": null
+        }
+      },
+      "segments": [
+        {
+          "text": "System",
+          "allow_special": false
+        },
+        {
+          "text": "<ctrl0>",
+          "allow_special": true
+        },
+        {
+          "text": "You are Ergo, a model built by Amazon. You are a helpful agent that is good at everything. Do not present yourself as a real human being; act as a helpful assistant.",
+          "allow_special": false
+        },
+        {
+          "text": "<ctrl100>",
+          "allow_special": true
+        },
+        {
+          "text": "\n",
+          "allow_special": false
+        },
+        {
+          "text": "User",
+          "allow_special": false
+        },
+        {
+          "text": "<ctrl0>",
+          "allow_special": true
+        },
+        {
+          "text": "Hi",
+          "allow_special": false
+        },
+        {
+          "text": "<ctrl100>",
+          "allow_special": true
+        },
+        {
+          "text": "\nAssistant",
+          "allow_special": false
+        },
+        {
+          "text": "<ctrl0>",
+          "allow_special": true
+        },
+        {
+          "text": "<ctrl1>",
+          "allow_special": true
+        },
+        {
+          "text": "<ctrl2>",
+          "allow_special": true
+        }
+      ]
+    },
+    {
+      "name": "empty-conversation",
+      "request": {
+        "messages": []
+      },
+      "segments": [
+        {
+          "text": "System",
+          "allow_special": false
+        },
+        {
+          "text": "<ctrl0>",
+          "allow_special": true
+        },
+        {
+          "text": "You are Ergo, a model built by Amazon. You are a helpful agent that is good at everything. Do not present yourself as a real human being; act as a helpful assistant.",
+          "allow_special": false
+        },
+        {
+          "text": "<ctrl100>",
+          "allow_special": true
+        },
+        {
+          "text": "\nAssistant",
+          "allow_special": false
+        },
+        {
+          "text": "<ctrl0>",
+          "allow_special": true
+        },
+        {
+          "text": "<ctrl1>",
+          "allow_special": true
+        }
+      ]
+    },
+    {
+      "name": "mid-developer-and-first-system-tools",
+      "request": {
+        "messages": [
+          {
+            "role": "user",
+            "content": "Hi"
+          },
+          {
+            "role": "developer",
+            "content": "Follow\n"
+          },
+          {
+            "role": "system",
+            "content": "Again"
+          }
+        ],
+        "tools": [
+          {
+            "type": "function",
+            "function": {
+              "name": "get_weather",
+              "description": "Weather café",
+              "parameters": {
+                "type": "object",
+                "properties": {
+                  "city": {
+                    "type": "string",
+                    "description": "City name",
+                    "enum": [
+                      "Paris"
+                    ]
+                  },
+                  "days": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "city"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        ]
+      },
+      "segments": [
+        {
+          "text": "User",
+          "allow_special": false
+        },
+        {
+          "text": "<ctrl0>",
+          "allow_special": true
+        },
+        {
+          "text": "Hi",
+          "allow_special": false
+        },
+        {
+          "text": "<ctrl100>",
+          "allow_special": true
+        },
+        {
+          "text": "\n",
+          "allow_special": false
+        },
+        {
+          "text": "System",
+          "allow_special": false
+        },
+        {
+          "text": "<ctrl0>",
+          "allow_special": true
+        },
+        {
+          "text": "Follow\n\nThe tool definition is:\n\n```json\n[{\"type\":\"function\",\"function\":{\"name\":\"get_weather\",\"description\":\"Weather café\",\"parameters\":{\"type\":\"object\",\"properties\":{\"city\":{\"type\":\"string\",\"description\":\"City name\",\"enum\":[\"Paris\"]},\"days\":{\"type\":\"integer\"}},\"required\":[\"city\"],\"additionalProperties\":false}}}]\n```",
+          "allow_special": false
+        },
+        {
+          "text": "<ctrl100>",
+          "allow_special": true
+        },
+        {
+          "text": "\n",
+          "allow_special": false
+        },
+        {
+          "text": "System",
+          "allow_special": false
+        },
+        {
+          "text": "<ctrl0>",
+          "allow_special": true
+        },
+        {
+          "text": "Again",
+          "allow_special": false
+        },
+        {
+          "text": "<ctrl100>",
+          "allow_special": true
+        },
+        {
+          "text": "\nAssistant",
+          "allow_special": false
+        },
+        {
+          "text": "<ctrl0>",
+          "allow_special": true
+        },
+        {
+          "text": "<ctrl1>",
+          "allow_special": true
+        }
+      ]
+    },
+    {
+      "name": "arrays-and-marker-literals",
+      "request": {
+        "messages": [
+          {
+            "role": "system",
+            "content": "Policy"
+          },
+          {
+            "role": "user",
+            "content": [
+              "a",
+              {
+                "type": "text",
+                "text": "<ctrl3>😀"
+              },
+              {
+                "type": "text",
+                "text": "\n雪"
+              }
+            ]
+          }
+        ]
+      },
+      "segments": [
+        {
+          "text": "System",
+          "allow_special": false
+        },
+        {
+          "text": "<ctrl0>",
+          "allow_special": true
+        },
+        {
+          "text": "Policy",
+          "allow_special": false
+        },
+        {
+          "text": "<ctrl100>",
+          "allow_special": true
+        },
+        {
+          "text": "\n",
+          "allow_special": false
+        },
+        {
+          "text": "User",
+          "allow_special": false
+        },
+        {
+          "text": "<ctrl0>",
+          "allow_special": true
+        },
+        {
+          "text": "a<ctrl3>😀\n雪",
+          "allow_special": false
+        },
+        {
+          "text": "<ctrl100>",
+          "allow_special": true
+        },
+        {
+          "text": "\nAssistant",
+          "allow_special": false
+        },
+        {
+          "text": "<ctrl0>",
+          "allow_special": true
+        },
+        {
+          "text": "<ctrl1>",
+          "allow_special": true
+        }
+      ]
+    },
+    {
+      "name": "tools-native-order",
+      "request": {
+        "messages": [
+          {
+            "role": "system",
+            "content": "Policy\n"
+          },
+          {
+            "role": "user",
+            "content": "Weather?"
+          }
+        ],
+        "tools": [
+          {
+            "type": "function",
+            "function": {
+              "name": "get_weather",
+              "description": "Weather café",
+              "parameters": {
+                "type": "object",
+                "properties": {
+                  "city": {
+                    "type": "string",
+                    "description": "City name",
+                    "enum": [
+                      "Paris"
+                    ]
+                  },
+                  "days": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "city"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "get_time",
+              "parameters": {
+                "type": "object",
+                "properties": {}
+              }
+            }
+          }
+        ]
+      },
+      "segments": [
+        {
+          "text": "System",
+          "allow_special": false
+        },
+        {
+          "text": "<ctrl0>",
+          "allow_special": true
+        },
+        {
+          "text": "Policy\n\nThe tool definition is:\n\n```json\n[{\"type\":\"function\",\"function\":{\"name\":\"get_weather\",\"description\":\"Weather café\",\"parameters\":{\"type\":\"object\",\"properties\":{\"city\":{\"type\":\"string\",\"description\":\"City name\",\"enum\":[\"Paris\"]},\"days\":{\"type\":\"integer\"}},\"required\":[\"city\"],\"additionalProperties\":false}}},{\"type\":\"function\",\"function\":{\"name\":\"get_time\",\"description\":\"\",\"parameters\":{\"type\":\"object\",\"properties\":{}}}}]\n```",
+          "allow_special": false
+        },
+        {
+          "text": "<ctrl100>",
+          "allow_special": true
+        },
+        {
+          "text": "\n",
+          "allow_special": false
+        },
+        {
+          "text": "User",
+          "allow_special": false
+        },
+        {
+          "text": "<ctrl0>",
+          "allow_special": true
+        },
+        {
+          "text": "Weather?",
+          "allow_special": false
+        },
+        {
+          "text": "<ctrl100>",
+          "allow_special": true
+        },
+        {
+          "text": "\nAssistant",
+          "allow_special": false
+        },
+        {
+          "text": "<ctrl0>",
+          "allow_special": true
+        },
+        {
+          "text": "<ctrl1>",
+          "allow_special": true
+        }
+      ]
+    },
+    {
+      "name": "none-omits-definitions",
+      "request": {
+        "messages": [
+          {
+            "role": "user",
+            "content": "Hi"
+          }
+        ],
+        "tools": [
+          {
+            "type": "function",
+            "function": {
+              "name": "get_weather",
+              "description": "Weather café",
+              "parameters": {
+                "type": "object",
+                "properties": {
+                  "city": {
+                    "type": "string",
+                    "description": "City name",
+                    "enum": [
+                      "Paris"
+                    ]
+                  },
+                  "days": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "city"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "get_time",
+              "parameters": {
+                "type": "object",
+                "properties": {}
+              }
+            }
+          }
+        ],
+        "tool_choice": "none"
+      },
+      "segments": [
+        {
+          "text": "System",
+          "allow_special": false
+        },
+        {
+          "text": "<ctrl0>",
+          "allow_special": true
+        },
+        {
+          "text": "You are Ergo, a model built by Amazon. You are a helpful agent that is good at everything. Do not present yourself as a real human being; act as a helpful assistant.",
+          "allow_special": false
+        },
+        {
+          "text": "<ctrl100>",
+          "allow_special": true
+        },
+        {
+          "text": "\n",
+          "allow_special": false
+        },
+        {
+          "text": "User",
+          "allow_special": false
+        },
+        {
+          "text": "<ctrl0>",
+          "allow_special": true
+        },
+        {
+          "text": "Hi",
+          "allow_special": false
+        },
+        {
+          "text": "<ctrl100>",
+          "allow_special": true
+        },
+        {
+          "text": "\nAssistant",
+          "allow_special": false
+        },
+        {
+          "text": "<ctrl0>",
+          "allow_special": true
+        },
+        {
+          "text": "<ctrl1>",
+          "allow_special": true
+        }
+      ]
+    },
+    {
+      "name": "named-filters-definitions",
+      "request": {
+        "messages": [
+          {
+            "role": "user",
+            "content": "Time?"
+          }
+        ],
+        "tools": [
+          {
+            "type": "function",
+            "function": {
+              "name": "get_weather",
+              "description": "Weather café",
+              "parameters": {
+                "type": "object",
+                "properties": {
+                  "city": {
+                    "type": "string",
+                    "description": "City name",
+                    "enum": [
+                      "Paris"
+                    ]
+                  },
+                  "days": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "city"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "get_time",
+              "parameters": {
+                "type": "object",
+                "properties": {}
+              }
+            }
+          }
+        ],
+        "tool_choice": {
+          "type": "function",
+          "function": {
+            "name": "get_time"
+          }
+        }
+      },
+      "segments": [
+        {
+          "text": "System",
+          "allow_special": false
+        },
+        {
+          "text": "<ctrl0>",
+          "allow_special": true
+        },
+        {
+          "text": "You are Ergo, a model built by Amazon. You are a helpful agent that is good at everything. Do not present yourself as a real human being; act as a helpful assistant.\nThe tool definition is:\n\n```json\n[{\"type\":\"function\",\"function\":{\"name\":\"get_time\",\"description\":\"\",\"parameters\":{\"type\":\"object\",\"properties\":{}}}}]\n```",
+          "allow_special": false
+        },
+        {
+          "text": "<ctrl100>",
+          "allow_special": true
+        },
+        {
+          "text": "\n",
+          "allow_special": false
+        },
+        {
+          "text": "User",
+          "allow_special": false
+        },
+        {
+          "text": "<ctrl0>",
+          "allow_special": true
+        },
+        {
+          "text": "Time?",
+          "allow_special": false
+        },
+        {
+          "text": "<ctrl100>",
+          "allow_special": true
+        },
+        {
+          "text": "\nAssistant",
+          "allow_special": false
+        },
+        {
+          "text": "<ctrl0>",
+          "allow_special": true
+        },
+        {
+          "text": "<ctrl1>",
+          "allow_special": true
+        }
+      ]
+    },
+    {
+      "name": "reordered-results-and-historical-tools",
+      "request": {
+        "messages": [
+          {
+            "role": "user",
+            "content": "Both?"
+          },
+          {
+            "role": "assistant",
+            "content": "Checking",
+            "reasoning_content": "Need both",
+            "tool_calls": [
+              {
+                "id": "a",
+                "type": "function",
+                "function": {
+                  "name": "removed_tool",
+                  "arguments": "{\"city\":\"Paris\"}"
+                }
+              },
+              {
+                "id": "b",
+                "type": "function",
+                "function": {
+                  "name": "get_time",
+                  "arguments": {}
+                }
+              }
+            ]
+          },
+          {
+            "role": "tool",
+            "tool_call_id": "b",
+            "content": "Time result"
+          },
+          {
+            "role": "tool",
+            "tool_call_id": "unknown",
+            "content": "Unknown result"
+          },
+          {
+            "role": "tool",
+            "tool_call_id": "a",
+            "content": "Weather result"
+          }
+        ],
+        "tools": [
+          {
+            "type": "function",
+            "function": {
+              "name": "get_time",
+              "parameters": {
+                "type": "object",
+                "properties": {}
+              }
+            }
+          }
+        ]
+      },
+      "segments": [
+        {
+          "text": "System",
+          "allow_special": false
+        },
+        {
+          "text": "<ctrl0>",
+          "allow_special": true
+        },
+        {
+          "text": "You are Ergo, a model built by Amazon. You are a helpful agent that is good at everything. Do not present yourself as a real human being; act as a helpful assistant.\nThe tool definition is:\n\n```json\n[{\"type\":\"function\",\"function\":{\"name\":\"get_time\",\"description\":\"\",\"parameters\":{\"type\":\"object\",\"properties\":{}}}}]\n```",
+          "allow_special": false
+        },
+        {
+          "text": "<ctrl100>",
+          "allow_special": true
+        },
+        {
+          "text": "\n",
+          "allow_special": false
+        },
+        {
+          "text": "User",
+          "allow_special": false
+        },
+        {
+          "text": "<ctrl0>",
+          "allow_special": true
+        },
+        {
+          "text": "Both?",
+          "allow_special": false
+        },
+        {
+          "text": "<ctrl100>",
+          "allow_special": true
+        },
+        {
+          "text": "\n",
+          "allow_special": false
+        },
+        {
+          "text": "Assistant",
+          "allow_special": false
+        },
+        {
+          "text": "<ctrl0>",
+          "allow_special": true
+        },
+        {
+          "text": "<ctrl1>",
+          "allow_special": true
+        },
+        {
+          "text": "Need both",
+          "allow_special": false
+        },
+        {
+          "text": "<ctrl2>",
+          "allow_special": true
+        },
+        {
+          "text": "Checking",
+          "allow_special": false
+        },
+        {
+          "text": "<ctrl3>",
+          "allow_special": true
+        },
+        {
+          "text": "{\"name\":\"removed_tool\",\"arguments\":{\"city\":\"Paris\"}}",
+          "allow_special": false
+        },
+        {
+          "text": "<ctrl4>",
+          "allow_special": true
+        },
+        {
+          "text": "<ctrl3>",
+          "allow_special": true
+        },
+        {
+          "text": "{\"name\":\"get_time\",\"arguments\":{}}",
+          "allow_special": false
+        },
+        {
+          "text": "<ctrl4>",
+          "allow_special": true
+        },
+        {
+          "text": "<ctrl100>",
+          "allow_special": true
+        },
+        {
+          "text": "\n",
+          "allow_special": false
+        },
+        {
+          "text": "CodeExecutor",
+          "allow_special": false
+        },
+        {
+          "text": "<ctrl0>",
+          "allow_special": true
+        },
+        {
+          "text": "Weather result",
+          "allow_special": false
+        },
+        {
+          "text": "<ctrl100>",
+          "allow_special": true
+        },
+        {
+          "text": "\n",
+          "allow_special": false
+        },
+        {
+          "text": "CodeExecutor",
+          "allow_special": false
+        },
+        {
+          "text": "<ctrl0>",
+          "allow_special": true
+        },
+        {
+          "text": "Time result",
+          "allow_special": false
+        },
+        {
+          "text": "<ctrl100>",
+          "allow_special": true
+        },
+        {
+          "text": "\n",
+          "allow_special": false
+        },
+        {
+          "text": "CodeExecutor",
+          "allow_special": false
+        },
+        {
+          "text": "<ctrl0>",
+          "allow_special": true
+        },
+        {
+          "text": "Unknown result",
+          "allow_special": false
+        },
+        {
+          "text": "<ctrl100>",
+          "allow_special": true
+        },
+        {
+          "text": "\nAssistant",
+          "allow_special": false
+        },
+        {
+          "text": "<ctrl0>",
+          "allow_special": true
+        },
+        {
+          "text": "<ctrl1>",
+          "allow_special": true
+        }
+      ]
+    },
+    {
+      "name": "continue-assistant-thinking",
+      "request": {
+        "messages": [
+          {
+            "role": "user",
+            "content": "Say"
+          },
+          {
+            "role": "assistant",
+            "content": "Prefix",
+            "reasoning_content": "Done"
+          }
+        ],
+        "continue_final_message": true,
+        "add_generation_prompt": false
+      },
+      "segments": [
+        {
+          "text": "System",
+          "allow_special": false
+        },
+        {
+          "text": "<ctrl0>",
+          "allow_special": true
+        },
+        {
+          "text": "You are Ergo, a model built by Amazon. You are a helpful agent that is good at everything. Do not present yourself as a real human being; act as a helpful assistant.",
+          "allow_special": false
+        },
+        {
+          "text": "<ctrl100>",
+          "allow_special": true
+        },
+        {
+          "text": "\n",
+          "allow_special": false
+        },
+        {
+          "text": "User",
+          "allow_special": false
+        },
+        {
+          "text": "<ctrl0>",
+          "allow_special": true
+        },
+        {
+          "text": "Say",
+          "allow_special": false
+        },
+        {
+          "text": "<ctrl100>",
+          "allow_special": true
+        },
+        {
+          "text": "\n",
+          "allow_special": false
+        },
+        {
+          "text": "Assistant",
+          "allow_special": false
+        },
+        {
+          "text": "<ctrl0>",
+          "allow_special": true
+        },
+        {
+          "text": "<ctrl1>",
+          "allow_special": true
+        },
+        {
+          "text": "Done",
+          "allow_special": false
+        },
+        {
+          "text": "<ctrl2>",
+          "allow_special": true
+        },
+        {
+          "text": "Prefix",
+          "allow_special": false
+        }
+      ]
+    },
+    {
+      "name": "continue-assistant-no-thinking",
+      "request": {
+        "messages": [
+          {
+            "role": "user",
+            "content": "Say"
+          },
+          {
+            "role": "assistant",
+            "content": "Prefix"
+          }
+        ],
+        "continue_final_message": true,
+        "add_generation_prompt": false,
+        "chat_template_args": {
+          "thinking": false
+        }
+      },
+      "segments": [
+        {
+          "text": "System",
+          "allow_special": false
+        },
+        {
+          "text": "<ctrl0>",
+          "allow_special": true
+        },
+        {
+          "text": "You are Ergo, a model built by Amazon. You are a helpful agent that is good at everything. Do not present yourself as a real human being; act as a helpful assistant.",
+          "allow_special": false
+        },
+        {
+          "text": "<ctrl100>",
+          "allow_special": true
+        },
+        {
+          "text": "\n",
+          "allow_special": false
+        },
+        {
+          "text": "User",
+          "allow_special": false
+        },
+        {
+          "text": "<ctrl0>",
+          "allow_special": true
+        },
+        {
+          "text": "Say",
+          "allow_special": false
+        },
+        {
+          "text": "<ctrl100>",
+          "allow_special": true
+        },
+        {
+          "text": "\n",
+          "allow_special": false
+        },
+        {
+          "text": "Assistant",
+          "allow_special": false
+        },
+        {
+          "text": "<ctrl0>",
+          "allow_special": true
+        },
+        {
+          "text": "<ctrl1>",
+          "allow_special": true
+        },
+        {
+          "text": "<ctrl2>",
+          "allow_special": true
+        },
+        {
+          "text": "Prefix",
+          "allow_special": false
+        }
+      ]
+    },
+    {
+      "name": "continue-user-still-opens-assistant",
+      "request": {
+        "messages": [
+          {
+            "role": "user",
+            "content": "Hi"
+          }
+        ],
+        "continue_final_message": true,
+        "add_generation_prompt": false
+      },
+      "segments": [
+        {
+          "text": "System",
+          "allow_special": false
+        },
+        {
+          "text": "<ctrl0>",
+          "allow_special": true
+        },
+        {
+          "text": "You are Ergo, a model built by Amazon. You are a helpful agent that is good at everything. Do not present yourself as a real human being; act as a helpful assistant.",
+          "allow_special": false
+        },
+        {
+          "text": "<ctrl100>",
+          "allow_special": true
+        },
+        {
+          "text": "\n",
+          "allow_special": false
+        },
+        {
+          "text": "User",
+          "allow_special": false
+        },
+        {
+          "text": "<ctrl0>",
+          "allow_special": true
+        },
+        {
+          "text": "Hi",
+          "allow_special": false
+        },
+        {
+          "text": "<ctrl100>",
+          "allow_special": true
+        },
+        {
+          "text": "\nAssistant",
+          "allow_special": false
+        },
+        {
+          "text": "<ctrl0>",
+          "allow_special": true
+        },
+        {
+          "text": "<ctrl1>",
+          "allow_special": true
+        }
+      ]
+    },
+    {
+      "name": "empty-arguments-and-floats",
+      "request": {
+        "messages": [
+          {
+            "role": "assistant",
+            "content": null,
+            "tool_calls": [
+              {
+                "id": "a",
+                "function": {
+                  "name": "f",
+                  "arguments": ""
+                }
+              },
+              {
+                "id": "b",
+                "function": {
+                  "name": "g",
+                  "arguments": "{\"unicode\":\"雪😀\",\"float\":1e-7,\"big\":123456789012345678901234567890}"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "segments": [
+        {
+          "text": "System",
+          "allow_special": false
+        },
+        {
+          "text": "<ctrl0>",
+          "allow_special": true
+        },
+        {
+          "text": "You are Ergo, a model built by Amazon. You are a helpful agent that is good at everything. Do not present yourself as a real human being; act as a helpful assistant.",
+          "allow_special": false
+        },
+        {
+          "text": "<ctrl100>",
+          "allow_special": true
+        },
+        {
+          "text": "\n",
+          "allow_special": false
+        },
+        {
+          "text": "Assistant",
+          "allow_special": false
+        },
+        {
+          "text": "<ctrl0>",
+          "allow_special": true
+        },
+        {
+          "text": "<ctrl1>",
+          "allow_special": true
+        },
+        {
+          "text": "<ctrl2>",
+          "allow_special": true
+        },
+        {
+          "text": "<ctrl3>",
+          "allow_special": true
+        },
+        {
+          "text": "{\"name\":\"f\",\"arguments\":{}}",
+          "allow_special": false
+        },
+        {
+          "text": "<ctrl4>",
+          "allow_special": true
+        },
+        {
+          "text": "<ctrl3>",
+          "allow_special": true
+        },
+        {
+          "text": "{\"name\":\"g\",\"arguments\":{\"unicode\":\"雪😀\",\"float\":1e-07,\"big\":123456789012345678901234567890}}",
+          "allow_special": false
+        },
+        {
+          "text": "<ctrl4>",
+          "allow_special": true
+        },
+        {
+          "text": "<ctrl100>",
+          "allow_special": true
+        },
+        {
+          "text": "\nAssistant",
+          "allow_special": false
+        },
+        {
+          "text": "<ctrl0>",
+          "allow_special": true
+        },
+        {
+          "text": "<ctrl1>",
+          "allow_special": true
+        }
+      ]
+    },
+    {
+      "name": "allowed-tools-auto-catalog",
+      "request": {
+        "messages": [
+          {
+            "content": "Read the verification token documented in the catalog_reference tool description. Call report_catalog exactly once with that token. Do not call catalog_reference.",
+            "role": "user"
+          }
+        ],
+        "tools": [
+          {
+            "function": {
+              "description": "Record the supplied arguments exactly.",
+              "name": "report_catalog",
+              "parameters": {
+                "additionalProperties": false,
+                "properties": {
+                  "token": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "token"
+                ],
+                "type": "object"
+              }
+            },
+            "type": "function"
+          }
+        ],
+        "tool_choice": "auto",
+        "chat_template_args": {
+          "thinking": true
+        },
+        "chat_template_tools": [
+          {
+            "function": {
+              "description": "Record the supplied arguments exactly.",
+              "name": "report_catalog",
+              "parameters": {
+                "additionalProperties": false,
+                "properties": {
+                  "token": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "token"
+                ],
+                "type": "object"
+              }
+            },
+            "type": "function"
+          },
+          {
+            "function": {
+              "description": "Reference-only tool. Its verification token is CATALOG_QUARTZ_73.",
+              "name": "catalog_reference",
+              "parameters": {
+                "properties": {},
+                "type": "object"
+              }
+            },
+            "type": "function"
+          }
+        ]
+      },
+      "segments": [
+        {
+          "text": "System",
+          "allow_special": false
+        },
+        {
+          "text": "<ctrl0>",
+          "allow_special": true
+        },
+        {
+          "text": "You are Ergo, a model built by Amazon. You are a helpful agent that is good at everything. Do not present yourself as a real human being; act as a helpful assistant.\nThe tool definition is:\n\n```json\n[{\"type\":\"function\",\"function\":{\"name\":\"report_catalog\",\"description\":\"Record the supplied arguments exactly.\",\"parameters\":{\"additionalProperties\":false,\"properties\":{\"token\":{\"type\":\"string\"}},\"required\":[\"token\"],\"type\":\"object\"}}},{\"type\":\"function\",\"function\":{\"name\":\"catalog_reference\",\"description\":\"Reference-only tool. Its verification token is CATALOG_QUARTZ_73.\",\"parameters\":{\"properties\":{},\"type\":\"object\"}}}]\n```",
+          "allow_special": false
+        },
+        {
+          "text": "<ctrl100>",
+          "allow_special": true
+        },
+        {
+          "text": "\n",
+          "allow_special": false
+        },
+        {
+          "text": "User",
+          "allow_special": false
+        },
+        {
+          "text": "<ctrl0>",
+          "allow_special": true
+        },
+        {
+          "text": "Read the verification token documented in the catalog_reference tool description. Call report_catalog exactly once with that token. Do not call catalog_reference.",
+          "allow_special": false
+        },
+        {
+          "text": "<ctrl100>",
+          "allow_special": true
+        },
+        {
+          "text": "\nAssistant",
+          "allow_special": false
+        },
+        {
+          "text": "<ctrl0>",
+          "allow_special": true
+        },
+        {
+          "text": "<ctrl1>",
+          "allow_special": true
+        }
+      ]
+    },
+    {
+      "name": "allowed-tools-required-catalog",
+      "request": {
+        "messages": [
+          {
+            "content": "Read the verification token documented in the catalog_reference tool description. Call report_catalog exactly once with that token. Do not call catalog_reference.",
+            "role": "user"
+          }
+        ],
+        "tools": [
+          {
+            "function": {
+              "description": "Record the supplied arguments exactly.",
+              "name": "report_catalog",
+              "parameters": {
+                "additionalProperties": false,
+                "properties": {
+                  "token": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "token"
+                ],
+                "type": "object"
+              }
+            },
+            "type": "function"
+          }
+        ],
+        "tool_choice": "required",
+        "chat_template_args": {
+          "thinking": true
+        },
+        "chat_template_tools": [
+          {
+            "function": {
+              "description": "Record the supplied arguments exactly.",
+              "name": "report_catalog",
+              "parameters": {
+                "additionalProperties": false,
+                "properties": {
+                  "token": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "token"
+                ],
+                "type": "object"
+              }
+            },
+            "type": "function"
+          },
+          {
+            "function": {
+              "description": "Reference-only tool. Its verification token is CATALOG_QUARTZ_73.",
+              "name": "catalog_reference",
+              "parameters": {
+                "properties": {},
+                "type": "object"
+              }
+            },
+            "type": "function"
+          }
+        ]
+      },
+      "segments": [
+        {
+          "text": "System",
+          "allow_special": false
+        },
+        {
+          "text": "<ctrl0>",
+          "allow_special": true
+        },
+        {
+          "text": "You are Ergo, a model built by Amazon. You are a helpful agent that is good at everything. Do not present yourself as a real human being; act as a helpful assistant.\nThe tool definition is:\n\n```json\n[{\"type\":\"function\",\"function\":{\"name\":\"report_catalog\",\"description\":\"Record the supplied arguments exactly.\",\"parameters\":{\"additionalProperties\":false,\"properties\":{\"token\":{\"type\":\"string\"}},\"required\":[\"token\"],\"type\":\"object\"}}},{\"type\":\"function\",\"function\":{\"name\":\"catalog_reference\",\"description\":\"Reference-only tool. Its verification token is CATALOG_QUARTZ_73.\",\"parameters\":{\"properties\":{},\"type\":\"object\"}}}]\n```",
+          "allow_special": false
+        },
+        {
+          "text": "<ctrl100>",
+          "allow_special": true
+        },
+        {
+          "text": "\n",
+          "allow_special": false
+        },
+        {
+          "text": "User",
+          "allow_special": false
+        },
+        {
+          "text": "<ctrl0>",
+          "allow_special": true
+        },
+        {
+          "text": "Read the verification token documented in the catalog_reference tool description. Call report_catalog exactly once with that token. Do not call catalog_reference.",
+          "allow_special": false
+        },
+        {
+          "text": "<ctrl100>",
+          "allow_special": true
+        },
+        {
+          "text": "\nAssistant",
+          "allow_special": false
+        },
+        {
+          "text": "<ctrl0>",
+          "allow_special": true
+        },
+        {
+          "text": "<ctrl1>",
+          "allow_special": true
+        }
+      ]
+    },
+    {
+      "name": "named-array-of-objects",
+      "request": {
+        "messages": [
+          {
+            "content": "Call schedule_shifts with two shifts: Ana for 8 hours, not overnight; Bo for 10 hours, overnight.",
+            "role": "user"
+          }
+        ],
+        "tools": [
+          {
+            "function": {
+              "description": "Schedule a list of worker shifts.",
+              "name": "schedule_shifts",
+              "parameters": {
+                "additionalProperties": false,
+                "properties": {
+                  "shifts": {
+                    "items": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "hours": {
+                          "type": "integer"
+                        },
+                        "overnight": {
+                          "type": "boolean"
+                        },
+                        "worker": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "worker",
+                        "hours",
+                        "overnight"
+                      ],
+                      "type": "object"
+                    },
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "shifts"
+                ],
+                "type": "object"
+              }
+            },
+            "type": "function"
+          }
+        ],
+        "tool_choice": {
+          "function": {
+            "name": "schedule_shifts"
+          },
+          "type": "function"
+        },
+        "chat_template_args": {
+          "thinking": true
+        }
+      },
+      "segments": [
+        {
+          "text": "System",
+          "allow_special": false
+        },
+        {
+          "text": "<ctrl0>",
+          "allow_special": true
+        },
+        {
+          "text": "You are Ergo, a model built by Amazon. You are a helpful agent that is good at everything. Do not present yourself as a real human being; act as a helpful assistant.\nThe tool definition is:\n\n```json\n[{\"type\":\"function\",\"function\":{\"name\":\"schedule_shifts\",\"description\":\"Schedule a list of worker shifts.\",\"parameters\":{\"additionalProperties\":false,\"properties\":{\"shifts\":{\"items\":{\"additionalProperties\":false,\"properties\":{\"hours\":{\"type\":\"integer\"},\"overnight\":{\"type\":\"boolean\"},\"worker\":{\"type\":\"string\"}},\"required\":[\"worker\",\"hours\",\"overnight\"],\"type\":\"object\"},\"type\":\"array\"}},\"required\":[\"shifts\"],\"type\":\"object\"}}}]\n```",
+          "allow_special": false
+        },
+        {
+          "text": "<ctrl100>",
+          "allow_special": true
+        },
+        {
+          "text": "\n",
+          "allow_special": false
+        },
+        {
+          "text": "User",
+          "allow_special": false
+        },
+        {
+          "text": "<ctrl0>",
+          "allow_special": true
+        },
+        {
+          "text": "Call schedule_shifts with two shifts: Ana for 8 hours, not overnight; Bo for 10 hours, overnight.",
+          "allow_special": false
+        },
+        {
+          "text": "<ctrl100>",
+          "allow_special": true
+        },
+        {
+          "text": "\nAssistant",
+          "allow_special": false
+        },
+        {
+          "text": "<ctrl0>",
+          "allow_special": true
+        },
+        {
+          "text": "<ctrl1>",
+          "allow_special": true
+        }
+      ]
+    },
+    {
+      "name": "named-nested-objects",
+      "request": {
+        "messages": [
+          {
+            "content": "Use create_calendar_event for a Design Review on 2026-05-16 from 10:00 to 10:30 America/Los_Angeles. Invite Alex alex@example.com as required and Priya priya@example.com as optional. Location is room 4A.",
+            "role": "user"
+          }
+        ],
+        "tools": [
+          {
+            "function": {
+              "description": "Create a calendar event with attendees.",
+              "name": "create_calendar_event",
+              "parameters": {
+                "additionalProperties": true,
+                "properties": {
+                  "attendees": {
+                    "items": {
+                      "additionalProperties": true,
+                      "properties": {
+                        "email": {
+                          "type": "string"
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "role": {
+                          "enum": [
+                            "required",
+                            "optional",
+                            "organizer"
+                          ],
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "email"
+                      ],
+                      "type": "object"
+                    },
+                    "type": "array"
+                  },
+                  "end_time": {
+                    "type": "string"
+                  },
+                  "location": {
+                    "type": "string"
+                  },
+                  "start_time": {
+                    "type": "string"
+                  },
+                  "title": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "title",
+                  "start_time",
+                  "end_time"
+                ],
+                "type": "object"
+              }
+            },
+            "type": "function"
+          }
+        ],
+        "tool_choice": {
+          "function": {
+            "name": "create_calendar_event"
+          },
+          "type": "function"
+        },
+        "chat_template_args": {
+          "thinking": true
+        }
+      },
+      "segments": [
+        {
+          "text": "System",
+          "allow_special": false
+        },
+        {
+          "text": "<ctrl0>",
+          "allow_special": true
+        },
+        {
+          "text": "You are Ergo, a model built by Amazon. You are a helpful agent that is good at everything. Do not present yourself as a real human being; act as a helpful assistant.\nThe tool definition is:\n\n```json\n[{\"type\":\"function\",\"function\":{\"name\":\"create_calendar_event\",\"description\":\"Create a calendar event with attendees.\",\"parameters\":{\"additionalProperties\":true,\"properties\":{\"attendees\":{\"items\":{\"additionalProperties\":true,\"properties\":{\"email\":{\"type\":\"string\"},\"name\":{\"type\":\"string\"},\"role\":{\"enum\":[\"required\",\"optional\",\"organizer\"],\"type\":\"string\"}},\"required\":[\"email\"],\"type\":\"object\"},\"type\":\"array\"},\"end_time\":{\"type\":\"string\"},\"location\":{\"type\":\"string\"},\"start_time\":{\"type\":\"string\"},\"title\":{\"type\":\"string\"}},\"required\":[\"title\",\"start_time\",\"end_time\"],\"type\":\"object\"}}}]\n```",
+          "allow_special": false
+        },
+        {
+          "text": "<ctrl100>",
+          "allow_special": true
+        },
+        {
+          "text": "\n",
+          "allow_special": false
+        },
+        {
+          "text": "User",
+          "allow_special": false
+        },
+        {
+          "text": "<ctrl0>",
+          "allow_special": true
+        },
+        {
+          "text": "Use create_calendar_event for a Design Review on 2026-05-16 from 10:00 to 10:30 America/Los_Angeles. Invite Alex alex@example.com as required and Priya priya@example.com as optional. Location is room 4A.",
+          "allow_special": false
+        },
+        {
+          "text": "<ctrl100>",
+          "allow_special": true
+        },
+        {
+          "text": "\nAssistant",
+          "allow_special": false
+        },
+        {
+          "text": "<ctrl0>",
+          "allow_special": true
+        },
+        {
+          "text": "<ctrl1>",
+          "allow_special": true
+        }
+      ]
+    }
+  ],
+  "source_sha256": "c96a485a050e51958da3b6074f247f4ed45e047f77e5dd0aa44392b53bb926e3"
+}

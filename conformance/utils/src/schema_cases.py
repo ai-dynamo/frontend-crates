@@ -190,6 +190,11 @@ def native_call_wire(family: str, name: str, values: dict[str, Any], raw_values:
     """Render every registered family's native grammar, never parser output."""
     arguments = _json(values)
     call = _json({"name": name, "arguments": values})
+    if family == "ergo":
+        # This is the admitted text of a call. Ergo's typed input chunks carry
+        # the opening/closing CONTROL identities separately; printable marker
+        # spellings must never stand in for those token IDs.
+        return call
     if family == "deepseek_v3":
         return f"<｜tool▁calls▁begin｜><｜tool▁call▁begin｜>function<｜tool▁sep｜>{name}\n```json\n{arguments}\n```<｜tool▁call▁end｜><｜tool▁calls▁end｜>"
     if family == "deepseek_v3_1":

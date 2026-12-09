@@ -22,9 +22,11 @@ Materialized captures retain family, mode, captured_with, and cases fields.
 Run:  python3 conformance/utils/src/explode_unified_fixtures.py
 """
 import argparse
+import copy
 import re
 import shutil
 import sys
+from contextlib import ExitStack
 from functools import lru_cache
 from pathlib import Path
 
@@ -40,7 +42,7 @@ import unified_history  # noqa: E402
 import capture_sources
 from dynamo_version import source_fingerprint
 import normalized_yaml
-from publish_current_capture import atomic_write
+from publish_current_capture import atomic_write, capture_lock
 from unified_tools import unified_tools
 
 CONF = Path(__file__).resolve().parents[2]   # <repo>/conformance
@@ -228,7 +230,8 @@ def _split_only_cases(family, document):
             # The request schema stores an empty offered-tool set as [], matching
             # the legacy batch API's required slice without inventing a schema.
             "tools": case["tools"] if "tools" in case else unified_tools(),
-            "chunks": [{"delta_text": text} for text in case.get("input_chunks", [raw_input])],
+            "chunks": [copy.deepcopy(chunk) if isinstance(chunk, dict) else {"delta_text": chunk}
+                       for chunk in case.get("input_chunks", [raw_input])],
         }
         if case.get("finish_step"):
             request["chunks"].append({"delta_text": "‹finish›"})
@@ -337,11 +340,24 @@ def write_native_latest(feed, version):
     root = CONF / "fixtures-unified-v2"
     targets = {path.parent.name: path for path in (root / "families").glob(f"*/{normalized_yaml.NATIVE_LATEST}")}
     observations = native_latest_observations(feed)
-    if observations.keys() != targets.keys():
+    first_families = observations.keys() - targets.keys()
+    if not observations or (observations.keys() & targets.keys() and not targets.keys() <= observations.keys()):
         raise ValueError("native Latest feed differs from the canonical family set")
+    registry_path = REPO / "conformance/utils/src/parser_families.yaml"
+    registry_bytes = None
+    if first_families:
+        registry_bytes = registry_path.read_bytes()
+        registry = yaml.safe_load(registry_bytes).get("unified", {})
+        if any(registry.get(family, {}).get("native") is not True for family in first_families):
+            raise ValueError("first latest capture requires a declared native family")
+        for family in first_families:
+            targets[family] = root / "families" / family / normalized_yaml.NATIVE_LATEST
+    selected = {family: targets[family] for family in observations}
     payloads = {}
     authored = {}
-    for family_name, target in sorted(targets.items()):
+    for family_name, target in sorted(selected.items()):
+        if family_name in first_families and (target.exists() or target.is_symlink()):
+            raise ValueError("first latest capture target already exists")
         path = target.with_name(unified_history.FAMILY_DOCUMENT_NAME)
         authored[path] = path.read_bytes()
         storage = unified_history._parse_yaml_raw(path, authored[path])
@@ -380,13 +396,23 @@ def write_native_latest(feed, version):
             for field in ("member", "producer"):
                 record.pop(field, None)
         data = unified_history.dump_yaml(native).encode()
-        if target.read_bytes() != data:
+        if family_name in first_families or target.read_bytes() != data:
             payloads[target] = data
-    for path, data in authored.items():
-        if path.read_bytes() != data:
-            raise ValueError(f"authored cases changed during native Latest capture: {path}")
-    for target, data in payloads.items():
-        atomic_write(target, data)
+    with ExitStack() as locks:
+        for family in sorted(selected):
+            locks.enter_context(capture_lock(REPO, family, "dynamo_v2", "unified"))
+        locks.enter_context(unified_history._store_mutation_lock(root))
+        for path, data in authored.items():
+            if path.read_bytes() != data:
+                raise ValueError(f"authored cases changed during native Latest capture: {path}")
+        if registry_bytes is not None and registry_path.read_bytes() != registry_bytes:
+            raise ValueError("native family declarations changed during native Latest capture")
+        for family in first_families:
+            target = targets[family]
+            if target.exists() or target.is_symlink():
+                raise ValueError("first latest capture target already exists")
+        for target, data in payloads.items():
+            atomic_write(target, data)
     return len(payloads)
 
 
