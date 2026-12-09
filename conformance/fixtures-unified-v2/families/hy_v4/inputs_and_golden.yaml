@@ -6428,7 +6428,7 @@ cases:
     - kind: tool_call
       name: schema_probe
       arguments:
-        value: '42'
+        value: 42
   schema_intersection_anyof:
     scenario: schema_intersection_anyOf
     policy:
@@ -6485,7 +6485,8 @@ cases:
     - kind: tool_call
       name: schema_probe
       arguments:
-        value: '{"x":1}'
+        value:
+          x: 1
   schema_percent_ref_const:
     policy:
     - I7
@@ -6588,7 +6589,7 @@ cases:
     - kind: tool_call
       name: schema_probe
       arguments:
-        value: '42'
+        value: 42
   schema_union_anyof_array_reverse_string:
     scenario: schema_union_anyOf_array_reverse_string
     policy:

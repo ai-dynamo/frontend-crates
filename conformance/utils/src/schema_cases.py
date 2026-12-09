@@ -159,7 +159,7 @@ def schema_description(case: dict[str, Any]) -> str:
 # with the shared JSON-first policy: valid JSON for a non-string value the schema
 # admits wins over the string. `text_value` records that result where it differs
 # from the authored value. Beam's model builder reference types text the same way.
-JSON_FIRST_FAMILIES = ("qwen3", "qwen3_coder", "nemotron_nano", "beam", "glm47", "minimax_m3")
+JSON_FIRST_FAMILIES = ("qwen3", "qwen3_coder", "nemotron_nano", "beam", "glm47", "hy_v4", "minimax_m3")
 
 
 def schema_arguments(family: str, case: dict[str, Any]) -> dict[str, Any]:
