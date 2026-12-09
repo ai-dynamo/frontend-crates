@@ -813,6 +813,61 @@ fn resolve_inkling(config: &Value) -> Result<InklingSpec> {
     Ok(spec)
 }
 
+/// The keys of each Inkling 2 file that resolution models: those of both
+/// checkpoints and those that transformers reads for the image path.
+const INKLING2_TOKENIZER_KEYS: &[&str] = &[
+    "added_tokens_decoder",
+    "clean_up_tokenization_spaces",
+    "eos_token",
+    "extra_special_tokens",
+    "fix_mistral_regex",
+    "model_max_length",
+    "pad_token",
+    "response_template",
+    "tokenizer_class",
+    "additional_special_tokens",
+    "auto_map",
+    "do_resize",
+    "image_token",
+    "max_length",
+    "model_specific_special_tokens",
+    "padding",
+    "processor_class",
+    "size",
+    "split_special_tokens",
+    "truncation",
+];
+const INKLING2_LEGACY_KEYS: &[&str] = &[
+    "additional_special_tokens",
+    "eos_token",
+    "pad_token",
+    "do_resize",
+    "extra_special_tokens",
+    "image_token",
+    "size",
+    "split_special_tokens",
+];
+const INKLING2_PROCESSOR_KEYS: &[&str] = &[
+    "image_processor",
+    "image_token",
+    "processor_class",
+    "auto_map",
+];
+const INKLING2_IMAGE_KEYS: &[&str] = &[
+    "do_convert_rgb",
+    "do_normalize",
+    "do_rescale",
+    "image_mean",
+    "image_processor_type",
+    "image_std",
+    "rescale_factor",
+    "size",
+    "auto_map",
+    "do_resize",
+    "image_token",
+    "processor_class",
+];
+
 /// What transformers' `Inkling2Processor` runs with: the grid of the image
 /// processor's `size`, and the `tokenizer.json` id of the image token. The
 /// tokenizer's own `image_token` names that token, else `processor_config.json`
@@ -832,23 +887,37 @@ fn resolve_inkling2(
         Some(_) => Value::Null,
     };
     let tokenizer_key = |key: &str| legacy.get(key).or_else(|| tokenizer_config.get(key));
-    // It replaces the map that holds the named tokens of tokenizer_config.json.
-    if legacy.get("model_specific_special_tokens").is_some() {
-        return Err(MmError::unsupported(
-            "inkling2: model_specific_special_tokens in special_tokens_map.json cannot be honored",
-        ));
+    let processor = Value::Object(sources.processor.clone());
+    // A key that resolution does not model can change the prompt tokens.
+    for (file, keys, known) in [
+        (
+            "tokenizer_config.json",
+            tokenizer_config.as_object(),
+            INKLING2_TOKENIZER_KEYS,
+        ),
+        (
+            "special_tokens_map.json",
+            legacy.as_object(),
+            INKLING2_LEGACY_KEYS,
+        ),
+        (
+            "processor_config.json",
+            processor.as_object(),
+            INKLING2_PROCESSOR_KEYS,
+        ),
+        ("the image settings", Some(image), INKLING2_IMAGE_KEYS),
+    ] {
+        if let Some(key) =
+            (keys.into_iter().flat_map(Map::keys)).find(|key| !known.contains(&key.as_str()))
+        {
+            return Err(MmError::unsupported(format!(
+                "inkling2: {key} in {file} cannot be honored"
+            )));
+        }
     }
     // `ProcessorMixin` passes these defaults to the call after the expansion; a `max_length`
     // alone turns truncation on, and a `null` padding fails.
-    for key in [
-        "truncation",
-        "padding",
-        "max_length",
-        "tokenizer_truncation",
-        "tokenizer_padding",
-        "_json_truncation",
-        "_json_padding",
-    ] {
+    for key in ["truncation", "padding", "max_length"] {
         let inert = match (key, tokenizer_key(key)) {
             (_, None) => true,
             ("truncation", Some(value)) => {
@@ -863,7 +932,8 @@ fn resolve_inkling2(
             )));
         }
     }
-    // A named token becomes a tokenizer attribute, which `ProcessorMixin` prefers.
+    // A named token becomes a tokenizer attribute. `ProcessorMixin` takes it over an init
+    // key of that name, and ignores it without one.
     let kwargs = ["truncation", "padding", "max_length", "size", "do_resize"];
     if [
         &tokenizer_config["extra_special_tokens"],
@@ -872,7 +942,7 @@ fn resolve_inkling2(
         &legacy["extra_special_tokens"],
     ]
     .iter()
-    .any(|map| kwargs.iter().any(|key| map.get(key).is_some()))
+    .any(|map| (kwargs.iter()).any(|key| map.get(key).is_some() && tokenizer_key(key).is_some()))
     {
         return Err(MmError::unsupported(
             "inkling2: a special token named like a processor argument cannot be honored",
@@ -884,7 +954,6 @@ fn resolve_inkling2(
             "inkling2: size in special_tokens_map.json is an AddedToken",
         ));
     }
-    let processor = Value::Object(sources.processor.clone());
     let image_settings = sources.image.as_ref().unwrap_or(&Value::Null);
     let video_settings = sources.video.as_ref().unwrap_or(&Value::Null);
     // AutoProcessor reads the image settings only from preprocessor_config.json, and the
@@ -996,10 +1065,22 @@ fn resolve_inkling2(
             "inkling2: vision_config.num_channels is not 3",
         ));
     }
-    if !tokenizer_config["fast_tokenizer_files"].is_null() {
-        return Err(MmError::unsupported(
-            "inkling2: fast_tokenizer_files cannot be honored",
-        ));
+    // `Inkling2Processor` fails on a null marker.
+    let null_marker = |doc: &Value| {
+        doc.get("image_token").is_some_and(Value::is_null)
+            || [
+                "extra_special_tokens",
+                "additional_special_tokens",
+                "model_specific_special_tokens",
+            ]
+            .iter()
+            .any(|map| doc[*map].get("image_token").is_some_and(Value::is_null))
+    };
+    if [&tokenizer_config, &legacy, &processor]
+        .into_iter()
+        .any(null_marker)
+    {
+        return Err(MmError::invalid_input("inkling2: image_token is null"));
     }
     // As `from_pretrained`: the `extra_special_tokens` object and the other string `*_token`
     // keys replace `model_specific_special_tokens`, which wins over AddedToken keys.
@@ -1063,14 +1144,67 @@ fn resolve_inkling2(
             .as_str()
             .ok_or_else(|| MmError::invalid_input("inkling2: image_token is not a string"))?,
     };
-    // The processor repeats the marker as text. A vocabulary entry, a word boundary, a
-    // normalizer, another token that holds it or `split_special_tokens` can merge the copies.
-    let added = NemotronTokenizer::<serde::de::IgnoredAny>::parse(tokenizer)?;
+    // Another named token that is the marker puts image ids outside the images.
+    let is_marker =
+        |value: &Value| value.as_str().or_else(|| value["content"].as_str()) == Some(token);
+    if ([&tokenizer_config, &legacy].into_iter())
+        .flat_map(|doc| doc.as_object().into_iter().flatten())
+        .any(|(key, value)| match value {
+            Value::Object(map) if key.ends_with("special_tokens") => map
+                .iter()
+                .any(|(name, value)| name != "image_token" && is_marker(value)),
+            value => key.ends_with("_token") && key != "image_token" && is_marker(value),
+        })
+    {
+        return Err(MmError::unsupported(format!(
+            "inkling2: a special token other than image_token is {token}"
+        )));
+    }
+    let added = NemotronTokenizer::<Vocabulary>::parse(tokenizer)?;
     let image_token_id = added.token_id(token)?;
     if added.truncation.is_some() || added.padding.is_some() {
         return Err(MmError::unsupported(
             "inkling2: truncation or padding in tokenizer.json cannot be honored",
         ));
+    }
+    // A template post-processor adds tokens to the prompt.
+    if (added.post_processor.as_ref()).is_some_and(|processor| processor["type"] != "ByteLevel") {
+        return Err(MmError::unsupported(
+            "inkling2: post_processor in tokenizer.json cannot be honored",
+        ));
+    }
+    let loaded = loaded_ids(&added.model.vocab, &added.added_tokens);
+    let decoder = (tokenizer_config["added_tokens_decoder"]
+        .as_object()
+        .into_iter()
+        .flatten())
+    .map(|(id, token)| {
+        (
+            token["content"].as_str().unwrap_or_default(),
+            id.parse::<i64>().ok(),
+        )
+    });
+    if let Some((content, _)) = (added.added_tokens.iter())
+        .map(|row| (row.content.as_str(), Some(i64::from(row.id))))
+        .chain(decoder)
+        .find(|(content, id)| id.is_none() || loaded.get(content).map(|id| i64::from(*id)) != *id)
+    {
+        return Err(MmError::invalid_input(format!(
+            "inkling2: a declared id of {content} is not the id the tokenizer loads"
+        )));
+    }
+    // A vocabulary piece or another added token with the marker's id, or an unknown character
+    // that falls back to the marker, puts image ids outside the images.
+    let model = &added.model;
+    if (model.vocab.iter().map(|(piece, id)| (piece.as_str(), *id)))
+        .chain(loaded.iter().map(|(content, id)| (*content, *id)))
+        .any(|(piece, id)| i64::from(id) == i64::from(image_token_id) && piece != token)
+        || model.unk_token.as_deref() == Some(token)
+        || (model.byte_fallback && model.vocab.contains_key(token))
+    {
+        return Err(MmError::invalid_input(format!(
+            "inkling2: text other than the marker can take the image token id {image_token_id}"
+        )));
     }
     // transformers also adds each token that the tokenizer config names.
     let named_tokens = [&tokenizer_config, &legacy]
@@ -1086,11 +1220,24 @@ fn resolve_inkling2(
         })
         .filter_map(|value| {
             let content = value.as_str().or_else(|| value["content"].as_str())?;
-            Some((content, value["single_word"] == true))
+            Some((
+                content,
+                ["single_word", "lstrip", "rstrip"]
+                    .iter()
+                    .any(|flag| value[*flag] == true),
+            ))
         });
     let mut tokens = (added.added_tokens.iter())
-        .map(|other| (other.content.as_str(), other.single_word))
+        .map(|other| {
+            (
+                other.content.as_str(),
+                other.single_word || other.lstrip || other.rstrip,
+            )
+        })
         .chain(named_tokens);
+    // The processor repeats the marker as text. A vocabulary entry, a word boundary or strip
+    // flag, a normalizer, another token that holds it or `split_special_tokens` can merge
+    // the copies.
     if added.normalizer.is_some()
         || tokenizer_key("split_special_tokens") == Some(&Value::Bool(true))
         || tokens.any(|(content, flagged)| match content == token {
@@ -1851,6 +1998,48 @@ struct AddedToken {
     content: String,
     #[serde(default)]
     single_word: bool,
+    #[serde(default)]
+    lstrip: bool,
+    #[serde(default)]
+    rstrip: bool,
+}
+
+/// The vocabulary of a `tokenizer.json` model; a Unigram list fails to parse.
+#[derive(Default, serde::Deserialize)]
+struct Vocabulary {
+    #[serde(default)]
+    vocab: std::collections::HashMap<String, u32>,
+    #[serde(default)]
+    unk_token: Option<String>,
+    #[serde(default)]
+    byte_fallback: bool,
+}
+
+/// The ids that the tokenizers library (0.23) gives the added tokens on load. It
+/// ignores a declared id: a vocabulary entry keeps its id, and each new token
+/// takes the next id from the vocabulary size up.
+fn loaded_ids<'a>(
+    vocab: &std::collections::HashMap<String, u32>,
+    added: &'a [AddedToken],
+) -> std::collections::HashMap<&'a str, u32> {
+    let mut next = u32::try_from(vocab.len()).unwrap_or(u32::MAX);
+    let mut ids = std::collections::HashMap::new();
+    for token in added.iter().filter(|token| !token.content.is_empty()) {
+        let content = token.content.as_str();
+        if ids.contains_key(content) {
+            continue;
+        }
+        let id = match vocab.get(content) {
+            Some(id) => *id,
+            None => {
+                let id = next;
+                next = next.saturating_add(1);
+                id
+            }
+        };
+        ids.insert(content, id);
+    }
+    ids
 }
 
 /// The parts of a Nemotron `tokenizer.json` that resolution reads. The image
@@ -1866,6 +2055,8 @@ struct NemotronTokenizer<M> {
     truncation: Option<serde::de::IgnoredAny>,
     #[serde(default)]
     padding: Option<serde::de::IgnoredAny>,
+    #[serde(default)]
+    post_processor: Option<Value>,
 }
 
 impl<M: serde::de::DeserializeOwned + Default> NemotronTokenizer<M> {

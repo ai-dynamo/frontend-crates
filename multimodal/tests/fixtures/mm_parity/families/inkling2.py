@@ -112,7 +112,8 @@ def spec_shared(model_dir):
 def files(model_dir):
     """The files the crate's spec resolver reads: `config.json` cut to
     `model_type`, `processor_config.json`, and `tokenizer.json` cut to the
-    added image token."""
+    added image token, which its vocabulary holds so that the tokenizers
+    library loads it at its id."""
     config = json.loads((model_dir / "config.json").read_text())
     processor = json.loads((model_dir / "processor_config.json").read_text())
     tokenizer = json.loads((model_dir / "tokenizer.json").read_text())
@@ -120,6 +121,9 @@ def files(model_dir):
     checkpoint = {
         "config.json": {"model_type": config["model_type"]},
         "processor_config.json": processor,
-        "tokenizer.json": {"added_tokens": image},
+        "tokenizer.json": {
+            "added_tokens": image,
+            "model": {"type": "BPE", "vocab": {token["content"]: token["id"] for token in image}, "merges": []},
+        },
     }
     return {"../inkling2/checkpoint.json": json.dumps(checkpoint, indent=2) + "\n"}

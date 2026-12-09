@@ -1402,14 +1402,13 @@ reports counts only.
   standalone `preprocessor_config.json`, else those of
   `video_preprocessor_config.json`, then `tokenizer_config.json` and
   `config.json`), an `auto_map` class (an `AutoProcessor` key counts only in the
-  settings that `AutoProcessor` reads), `fast_tokenizer_files`, a `truncation`,
-  `padding` or `max_length` default of the tokenizer or of `tokenizer.json`, a
-  special token named like one of these,
-  `model_specific_special_tokens` in `special_tokens_map.json`, a
-  `do_resize` other than `false`, a `null` size, a size of 0, a `size` with
-  keys other than `height` and `width`, and a `vision_config.num_channels`
-  other than 3. As in `Inkling2Processor`, the placeholder is the
-  tokenizer's `image_token` (`extra_special_tokens` of
+  settings that `AutoProcessor` reads), a `truncation`, `padding` or
+  `max_length` default of the tokenizer or of `tokenizer.json`, a special token
+  named like one of these or like `size` or `do_resize` when the tokenizer
+  config also sets that key, a `do_resize` other than `false`, a `null` size, a
+  size of 0, a `size` with keys other than `height` and `width`, and a
+  `vision_config.num_channels` other than 3. As in `Inkling2Processor`, the
+  placeholder is the tokenizer's `image_token` (`extra_special_tokens` of
   `special_tokens_map.json`, then of `tokenizer_config.json` or, when empty,
   its `additional_special_tokens`, a top-level
   string key of `tokenizer_config.json`, `model_specific_special_tokens`
@@ -1417,18 +1416,31 @@ reports counts only.
   `special_tokens_map.json`, else a top-level AddedToken; transformers reads that file
   only when `tokenizer_config.json` has no `added_tokens_decoder`), else the
   `image_token` of `processor_config.json`, else `<|unused_200054|>`. Its id
-  is the added token of `tokenizer.json`. The processor repeats the marker as
-  text, and the crate refuses these forms whose copies can merge: a
-  vocabulary entry alone, a `single_word` marker, a normalizer in
+  is the id at which the tokenizers library loads it: a vocabulary entry keeps
+  its id, and a new added token takes the next free id. The processor repeats
+  the marker as text, and the crate refuses these forms whose copies can merge:
+  a vocabulary entry alone, a `single_word`, `lstrip` or `rstrip` marker, a
+  normalizer in
   `tokenizer.json`, another token that holds the marker (in `tokenizer.json`
   or a token key of either tokenizer config file), and `split_special_tokens`
-  in the file that transformers takes. The model finds the
-
-  image positions by the `image_token_id` of `config.json`, 200054 when
-  absent, so the crate refuses another id. vLLM's `Inkling2MultiModalProcessor`
-  reads none of these files: it fixes 40 × 40 cells and the id 200054, as
-  both checkpoints do. `spec_from_hf_configs` has no tokenizer file, so it returns
-  `Unsupported`.
+  in the file that transformers takes. The model finds the image positions by
+  the `image_token_id` of `config.json`, 200054 when absent, so the crate
+  refuses another id. vLLM's `Inkling2MultiModalProcessor` reads none of these
+  files: it fixes 40 × 40 cells and the id 200054, as both checkpoints do.
+  `spec_from_hf_configs` has no tokenizer file, so it returns `Unsupported`.
+- **Refusal.** A form that neither checkpoint uses can change the tokens in a
+  way that the crate does not model, so the crate refuses it. It takes only the
+  keys that both checkpoints hold or that it models (the `INKLING2_*_KEYS`
+  lists of `registry.rs`) in `tokenizer_config.json`,
+  `special_tokens_map.json` when transformers reads it, `processor_config.json`
+  and the image settings. It also refuses a `null` `image_token`, a named
+  special token other than `image_token` that is the marker, a
+  `post_processor` other than `ByteLevel` in `tokenizer.json`, a declared id
+  of an added token (in `tokenizer.json` or the `added_tokens_decoder` of
+  `tokenizer_config.json`) that is not the id the tokenizer loads, a
+  vocabulary piece or another added token with the marker's id, and an unknown
+  token or a byte fallback that can give the marker's id. A refused
+  directory is unsupported (§2.1), so a router routes it on the text prefix.
 
 The `mm_parity` test replays the 31 cases of
 `tests/fixtures/mm_parity/inkling-2-mini.json` from image sizes: decode

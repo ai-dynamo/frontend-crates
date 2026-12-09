@@ -35,7 +35,6 @@ fn inkling2(spec: ProcessorSpec) -> Inkling2Spec {
     }
 }
 
-/// A model directory under the temp dir, removed on drop.
 struct ModelDir(PathBuf);
 
 impl ModelDir {
@@ -58,6 +57,13 @@ impl Drop for ModelDir {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);
     }
+}
+
+/// A vocabulary entry makes the tokenizers library load the added token at `id`.
+fn add_token(files: &mut Value, id: u32, content: &str) {
+    let tokenizer = &mut files["tokenizer.json"];
+    (tokenizer["added_tokens"].as_array_mut().unwrap()).push(json!({"id": id, "content": content}));
+    tokenizer["model"]["vocab"][content] = json!(id);
 }
 
 fn resolve(files: &Value) -> dynamo_multimodal::Result<Inkling2Spec> {
@@ -95,11 +101,7 @@ fn a_flat_preprocessor_config_takes_the_default_placeholder() {
 #[test]
 fn the_tokenizer_names_the_image_token_and_gives_its_id() {
     let mut files = checkpoint();
-    let content_image = json!({"id": 200005, "content": "<|content_image|>"});
-    files["tokenizer.json"]["added_tokens"]
-        .as_array_mut()
-        .unwrap()
-        .push(content_image);
+    add_token(&mut files, 200005, "<|content_image|>");
     files["config.json"]["image_token_id"] = json!(200005);
     let added_token = json!({"__type": "AddedToken", "content": "<|content_image|>"});
     for tokenizer_config in [
@@ -125,10 +127,7 @@ fn the_tokenizer_names_the_image_token_and_gives_its_id() {
         .remove("image_token_id");
     for tokenizer_config in [
         json!({"image_token": {"content": "<|content_image|>"}}),
-        json!({"image_token": null}),
-        json!({"added_tokens_decoder": {"2000540": {"content": "<|unused_200054|>"}}}),
         json!({"extra_special_tokens": {"endoftext": "<|endoftext|>"}, "model_specific_special_tokens": {"image_token": "<|content_image|>"}}),
-        json!({"audio_token": "<|endoftext|>", "model_specific_special_tokens": {"image_token": "<|content_image|>"}}),
     ] {
         files["tokenizer_config.json"] = tokenizer_config;
         assert_eq!(resolve(&files).unwrap(), table_spec());
@@ -158,14 +157,6 @@ fn the_tokenizer_names_the_image_token_and_gives_its_id() {
         .as_object_mut()
         .unwrap()
         .remove("image_token_id");
-    let mut cleared = files.clone();
-    cleared["special_tokens_map.json"] = json!({"image_token": null});
-    cleared["processor_config.json"]["image_token"] = json!("<|content_image|>");
-    cleared["config.json"]["image_token_id"] = json!(200005);
-    assert_eq!(resolve(&cleared).unwrap().image_token_id, 200005);
-    files["tokenizer_config.json"] =
-        json!({"added_tokens_decoder": {"2000540": {"content": "<|unused_200054|>"}}});
-    assert_eq!(resolve(&files).unwrap(), table_spec());
 }
 
 /// The vision tower packs square cells of `patch_size × spatial_merge_size`,
@@ -227,6 +218,10 @@ fn accepts_what_transformers_also_loads() {
         |files| {
             files["tokenizer_config.json"] = json!({"split_special_tokens": true});
             files["special_tokens_map.json"] = json!({"split_special_tokens": false});
+        },
+        |files| {
+            files["tokenizer_config.json"] =
+                json!({"extra_special_tokens": {"padding": "max_length"}})
         },
     ] {
         let mut files = checkpoint();
@@ -315,12 +310,28 @@ fn refuses_what_transformers_cannot_run_or_the_crate_cannot_honor() {
         |files| files["tokenizer_config.json"] = json!({"tokenizer_truncation": {"max_length": 4}}),
         |files| {
             files["tokenizer_config.json"] =
-                json!({"extra_special_tokens": {"padding": "max_length"}})
+                json!({"padding": false, "extra_special_tokens": {"padding": "max_length"}})
         },
         |files| {
             files["tokenizer_config.json"] = json!({});
             files["special_tokens_map.json"] = json!({"do_resize": true});
         },
+        |files| files["tokenizer_config.json"] = json!({"audio_token": "<|endoftext|>"}),
+        |files| {
+            files["tokenizer_config.json"] = json!({});
+            files["special_tokens_map.json"] =
+                json!({"add_bos_token": true, "bos_token": "<|unused_200054|>"});
+        },
+        |files| files["tokenizer_config.json"] = json!({"eos_token": "<|unused_200054|>"}),
+        |files| {
+            files["tokenizer_config.json"] =
+                json!({"extra_special_tokens": {"content_image": "<|unused_200054|>"}})
+        },
+        |files| {
+            files["tokenizer.json"]["post_processor"] = json!({"type": "TemplateProcessing", "single": [], "pair": [], "special_tokens": {}})
+        },
+        |files| files["processor_config.json"]["chat_template"] = json!("{{ messages }}"),
+        |files| files["processor_config.json"]["image_processor"]["patch_size"] = json!(14),
         |files| files["tokenizer_config.json"] = json!({"padding": null}),
         |files| {
             files["tokenizer.json"]["truncation"] = json!({"max_length": 4, "strategy": "LongestFirst", "stride": 0, "direction": "Right"})
@@ -369,12 +380,7 @@ fn refuses_what_transformers_cannot_run_or_the_crate_cannot_honor() {
                 added["single_word"] = json!(true);
             }
         },
-        |files| {
-            files["tokenizer.json"]["added_tokens"]
-                .as_array_mut()
-                .unwrap()
-                .push(json!({"id": 1, "content": "<|unused_200054|><|unused_200054|>"}))
-        },
+        |files| add_token(files, 1, "<|unused_200054|><|unused_200054|>"),
         |files| files["config.json"]["vision_config"] = json!({"native_patch_size": 16}),
         |files| files["config.json"]["vision_config"] = json!({"patch_size": 20.0}),
         |files| files["config.json"]["vision_config"] = json!({"num_channels": 1}),
@@ -384,14 +390,13 @@ fn refuses_what_transformers_cannot_run_or_the_crate_cannot_honor() {
             }})
         },
         |files| {
-            files["tokenizer.json"]["added_tokens"]
-                .as_array_mut()
-                .unwrap()
-                .push(json!({
-                    "id": 1,
-                    "content": "<|vision_start|><|unused_200054|><|unused_200054|>"
-                }))
+            add_token(
+                files,
+                1,
+                "<|vision_start|><|unused_200054|><|unused_200054|>",
+            )
         },
+        |files| files["tokenizer.json"]["added_tokens"][0]["rstrip"] = json!(true),
         |files| files["tokenizer.json"]["normalizer"] = json!({"type": "Prepend", "prepend": "X"}),
         |files| {
             files["tokenizer_config.json"] = json!({"extra_special_tokens": {
@@ -403,11 +408,71 @@ fn refuses_what_transformers_cannot_run_or_the_crate_cannot_honor() {
             files["tokenizer_config.json"] = json!({});
             files["special_tokens_map.json"] = json!({"split_special_tokens": true});
         },
+        |files| files["tokenizer_config.json"] = json!({"image_token": null}),
+        |files| {
+            files["tokenizer_config.json"] =
+                json!({"model_specific_special_tokens": {"image_token": null}})
+        },
+        |files| {
+            files["tokenizer_config.json"] = json!({});
+            files["special_tokens_map.json"] = json!({"image_token": null});
+        },
+        |files| files["processor_config.json"]["image_token"] = Value::Null,
         |files| files["config.json"]["image_token_id"] = json!(4),
         |files| files["config.json"]["image_token_id"] = Value::Null,
     ] {
         assert!(matches!(refused(edit), MmError::InvalidInput { .. }));
     }
+}
+
+/// The tokenizers library ignores the id that an added token declares: a
+/// vocabulary entry keeps its id, and a new token takes the next free id.
+#[test]
+fn the_image_token_id_is_the_id_the_tokenizer_loads() {
+    for edit in [
+        (|files: &mut Value| {
+            files["tokenizer.json"]["model"]["vocab"]["<|unused_200054|>"] = json!(3)
+        }) as fn(&mut Value),
+        |files| {
+            let vocab = files["tokenizer.json"]["model"]["vocab"]
+                .as_object_mut()
+                .unwrap();
+            vocab.remove("<|unused_200054|>");
+        },
+        |files| files["tokenizer.json"]["model"]["vocab"]["<|vision_start|>"] = json!(200054),
+        |files| files["tokenizer.json"]["model"]["unk_token"] = json!("<|unused_200054|>"),
+        |files| files["tokenizer.json"]["model"]["byte_fallback"] = json!(true),
+        |files| {
+            let tokenizer = &mut files["tokenizer.json"];
+            tokenizer["model"]["vocab"]["<|unused_200054|>"] = json!(1);
+            tokenizer["added_tokens"][0]["id"] = json!(1);
+            let added = tokenizer["added_tokens"].as_array_mut().unwrap();
+            added.push(json!({"id": 1, "content": "ordinary"}));
+            files["config.json"]["image_token_id"] = json!(1);
+        },
+        |files| {
+            let added = files["tokenizer.json"]["added_tokens"]
+                .as_array_mut()
+                .unwrap();
+            added.push(json!({"id": 200055, "content": "<|content_image|>"}));
+        },
+        |files| {
+            files["tokenizer_config.json"] =
+                json!({"added_tokens_decoder": {"2000540": {"content": "<|unused_200054|>"}}})
+        },
+        |files| {
+            files["tokenizer_config.json"] =
+                json!({"added_tokens_decoder": {"200055": {"content": "<|content_image|>"}}})
+        },
+    ] {
+        let mut files = checkpoint();
+        edit(&mut files);
+        assert!(matches!(resolve(&files), Err(MmError::InvalidInput { .. })));
+    }
+    let mut files = checkpoint();
+    files["tokenizer_config.json"] =
+        json!({"added_tokens_decoder": {"200054": {"content": "<|unused_200054|>"}}});
+    assert_eq!(resolve(&files).unwrap(), table_spec());
 }
 
 /// The token id lives in the tokenizer files, which one processor file lacks.

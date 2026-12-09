@@ -38,6 +38,13 @@
         "normalized": false,
         "special": true
       }
-    ]
+    ],
+    "model": {
+      "type": "BPE",
+      "vocab": {
+        "<|unused_200054|>": 200054
+      },
+      "merges": []
+    }
   }
 }
