@@ -932,14 +932,18 @@ fn resolve_inkling2(
             )));
         }
     }
-    // A tokenizer class can install its own post-processor and special tokens.
-    let class = tokenizer_config.get("tokenizer_class");
-    if class.is_some_and(|class| *class != "PreTrainedTokenizerFast")
-        || config.get("tokenizer_class").is_some()
-    {
-        return Err(MmError::unsupported(
-            "inkling2: a tokenizer_class in config.json, or one other than PreTrainedTokenizerFast, cannot be honored",
-        ));
+    // A tokenizer class can install its own post-processor and special tokens. AutoTokenizer
+    // reads the class of config.json only when tokenizer_config.json has none.
+    let class = (tokenizer_config.get("tokenizer_class")).or_else(|| config.get("tokenizer_class"));
+    if let Some(class) = class.filter(|class| {
+        !matches!(
+            class.as_str(),
+            Some("PreTrainedTokenizerFast" | "TokenizersBackend")
+        )
+    }) {
+        return Err(MmError::unsupported(format!(
+            "inkling2: tokenizer_class {class} cannot be honored"
+        )));
     }
     // transformers takes the deprecated `additional_special_tokens` when `extra_special_tokens`
     // is empty.
@@ -955,12 +959,31 @@ fn resolve_inkling2(
         true => &tokenizer_config["additional_special_tokens"],
         false => &tokenizer_config["extra_special_tokens"],
     };
+    let replaced = extra.as_object().is_some_and(|extra| !extra.is_empty())
+        || (tokenizer_config.as_object().into_iter().flatten()).any(|(key, value)| {
+            key.ends_with("_token")
+                && value.is_string()
+                && ![
+                    "bos_token",
+                    "eos_token",
+                    "unk_token",
+                    "sep_token",
+                    "pad_token",
+                    "cls_token",
+                    "mask_token",
+                ]
+                .contains(&key.as_str())
+        });
     // A named token becomes a tokenizer attribute. `ProcessorMixin` takes it over an init
     // key of that name, and ignores it without one.
     let kwargs = ["truncation", "padding", "max_length", "size", "do_resize"];
     if [
         extra,
-        &tokenizer_config["model_specific_special_tokens"],
+        if replaced {
+            &Value::Null
+        } else {
+            &tokenizer_config["model_specific_special_tokens"]
+        },
         &legacy["extra_special_tokens"],
     ]
     .iter()
@@ -1107,21 +1130,6 @@ fn resolve_inkling2(
     // As `from_pretrained`: the `extra_special_tokens` object and the other string `*_token`
     // keys replace `model_specific_special_tokens`, which wins over AddedToken keys.
     let top = &tokenizer_config["image_token"];
-    let replaced = extra.as_object().is_some_and(|extra| !extra.is_empty())
-        || (tokenizer_config.as_object().into_iter().flatten()).any(|(key, value)| {
-            key.ends_with("_token")
-                && value.is_string()
-                && ![
-                    "bos_token",
-                    "eos_token",
-                    "unk_token",
-                    "sep_token",
-                    "pad_token",
-                    "cls_token",
-                    "mask_token",
-                ]
-                .contains(&key.as_str())
-        });
     let named = [
         &legacy["extra_special_tokens"]["image_token"],
         &extra["image_token"],

@@ -240,6 +240,18 @@ fn accepts_what_transformers_also_loads() {
         |files| {
             files["tokenizer_config.json"] = json!({"tokenizer_class": "PreTrainedTokenizerFast"})
         },
+        |files| {
+            files["tokenizer_config.json"] = json!({"tokenizer_class": "PreTrainedTokenizerFast"});
+            files["config.json"]["tokenizer_class"] = json!("BertTokenizer");
+        },
+        |files| files["tokenizer_config.json"] = json!({"tokenizer_class": "TokenizersBackend"}),
+        |files| {
+            files["tokenizer_config.json"] = json!({
+                "padding": false,
+                "extra_special_tokens": {"endoftext": "<|endoftext|>"},
+                "model_specific_special_tokens": {"padding": "max_length"}
+            })
+        },
     ] {
         let mut files = checkpoint();
         edit(&mut files);
@@ -336,6 +348,9 @@ fn refuses_what_transformers_cannot_run_or_the_crate_cannot_honor() {
         |files| files["tokenizer_config.json"] = json!({"audio_token": "<|endoftext|>"}),
         |files| files["tokenizer_config.json"] = json!({"tokenizer_class": "BertTokenizer"}),
         |files| files["config.json"]["tokenizer_class"] = json!("BertTokenizer"),
+        |files| {
+            files["tokenizer_config.json"] = json!({"padding": false, "model_specific_special_tokens": {"padding": "max_length"}})
+        },
         |files| {
             files["tokenizer_config.json"] =
                 json!({"padding": false, "additional_special_tokens": {"padding": "max_length"}})
