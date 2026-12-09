@@ -16,14 +16,6 @@ glm47: {}
 deepseek_v4: {}
 kimi_k2: {}
 nemotron_v3: {}
-nemotron_shortcut:
-  UNIFIED.12-default_reasoning_tool_without_closer:
-    golden:
-      note: "FIXME (v2 defect): a draft call in the thought ends the thought at the </think> inside its parameter value."
-      actual: "reasoning(\"Check.<tool_call>\\n<function=log>\\n<parameter=note>\\n<think>雪\")  |  text(\"\\n</parameter>\\n</function>\\n</tool_call>Then.\")"
-  UNIFIED.2-two_calls_empty_body_and_unoffered_names:
-    golden:
-      note: "FIXME (v2 defect): a parameterless call followed by a call to an unoffered tool stays text."
-      actual: "text(\"<tool_call>\\n<function=run>\\n\\n</function>\\n</tool_call><tool_call>\\n<function=not_offered>\\n<parameter=x>\\n2\\n</parameter>\\n</function>\\n</tool_call>\")"
+nemotron_shortcut: {}
 qwen3: {}
 minimax_m3: {}

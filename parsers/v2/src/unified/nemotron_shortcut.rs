@@ -23,7 +23,9 @@
 //! - A `<tool_call>` inside the thought ends it only when complete calls (with only
 //!   whitespace around them) finish the output: the model skipped `</think>`. A call
 //!   followed by more reasoning is a draft and stays reasoning, verbatim; so does a
-//!   `<tool_call>` not followed by `<function=`. Such runs are held until decided.
+//!   `<tool_call>` not followed by `<function=`. A `</think>` inside a parameter value
+//!   of such a call is data; one outside a value ends the thought. Such runs are held
+//!   until decided, and each push reads only their new bytes.
 //! - In content, only `<tool_call>` opens a call, and only when `<function=NAME>`
 //!   follows and is itself followed by `<parameter=` or `</function>`. Anything else
 //!   (a mention of the markup in prose, a bare `<function=`) is text, verbatim.
@@ -53,8 +55,8 @@
 //! unclosed `<parameter=` header ends at a block marker or a newline (the reference
 //! parser reads the rest into the key, as `city</tool_call>`).
 //!
-//! Without tools every byte after the thought is text. Values are typed by the shared
-//! Qwen typing (`type_qwen_arguments`). In content, a call streams once its header is
+//! Calls parse whether or not the request offers their tool. Values are typed by the
+//! shared Qwen typing (`type_qwen_arguments`). In content, a call streams once its header is
 //! confirmed: the name, each parameter when it ends, and a `string` parameter's value
 //! as its bytes are decided; the last delta completes it at `</function>`. A call in
 //! the thought is held until the run is decided, and then emitted whole.
@@ -134,6 +136,8 @@ struct CallCursor {
     at: usize,
     params: Vec<(String, String)>,
     open: Option<OpenValue>,
+    /// The first counted `</think>` skipped outside a value (read by the thought's runs).
+    thought_end: Option<usize>,
 }
 
 #[derive(Debug)]
@@ -222,6 +226,8 @@ pub(crate) struct NemotronShortcutNative {
     blank_overflow: bool,
     /// The call in progress, read so far.
     cursor: CallCursor,
+    /// Where classifying a `<tool_call>` run in the thought resumes.
+    run: RunScan,
     next_index: usize,
     /// Whitespace-only content held until the region it belongs to is decided.
     held: String,
@@ -253,6 +259,7 @@ impl NemotronShortcutNative {
             expect_close: false,
             blank_overflow: false,
             cursor: CallCursor::default(),
+            run: RunScan::default(),
             next_index: 0,
             held: String::new(),
             visible: false,
@@ -262,10 +269,6 @@ impl NemotronShortcutNative {
             typed_params: 0,
             open: None,
         }
-    }
-
-    fn calls_enabled(&self) -> bool {
-        !self.tools.is_empty()
     }
 
     fn prov(&self) -> Provenance<'_> {
@@ -290,6 +293,7 @@ impl NemotronShortcutNative {
         self.expect_close = false;
         self.blank_overflow = false;
         self.cursor = CallCursor::default();
+        self.run = RunScan::default();
         self.next_index = 0;
         self.visible = false;
         self.at_eos = false;
@@ -317,8 +321,9 @@ impl NemotronShortcutNative {
     }
 
     fn take(&mut self, n: usize) -> String {
-        // The cursor's offsets are in the buffer as it was.
+        // The cursor's and the run's offsets are in the buffer as it was.
         self.cursor = CallCursor::default();
+        self.run = RunScan::default();
         let rest = self.buf.split_off(n);
         self.base += n;
         while self.token_markers.front().is_some_and(|&p| p < self.base) {
@@ -368,22 +373,14 @@ impl NemotronShortcutNative {
             }
             return true;
         }
-        let prov = self.prov();
-        let end = prov.find(&self.buf, 0, END);
-        let call = if self.calls_enabled() {
-            prov.find(&self.buf, 0, CALL)
-        } else {
-            None
-        };
-        match (end, call) {
-            (Some(e), c) if c.is_none_or(|c| e < c) => {
-                emit_reasoning(out, self.take(e));
-                self.take(END.len());
-                self.phase = Phase::Content;
-                true
-            }
-            (_, Some(0)) => match classify_run(&self.buf, eof, &prov) {
-                Run::Pending => false,
+        if self.buf.starts_with(CALL) && self.prov().counts(0) {
+            let mut scan = std::mem::take(&mut self.run);
+            let mut cursor = std::mem::take(&mut self.cursor);
+            return match classify_run(&self.buf, eof, &self.prov(), &mut scan, &mut cursor) {
+                Run::Pending => {
+                    (self.run, self.cursor) = (scan, cursor);
+                    false
+                }
                 Run::Draft(n) => {
                     emit_reasoning(out, self.take(n));
                     true
@@ -392,7 +389,18 @@ impl NemotronShortcutNative {
                     self.phase = Phase::Content;
                     true
                 }
-            },
+            };
+        }
+        let prov = self.prov();
+        let end = prov.find(&self.buf, 0, END);
+        let call = prov.find(&self.buf, 0, CALL);
+        match (end, call) {
+            (Some(e), c) if c.is_none_or(|c| e < c) => {
+                emit_reasoning(out, self.take(e));
+                self.take(END.len());
+                self.phase = Phase::Content;
+                true
+            }
             (_, Some(c)) => {
                 emit_reasoning(out, self.take(c));
                 true
@@ -400,10 +408,8 @@ impl NemotronShortcutNative {
             (None, None) => {
                 let keep = if eof {
                     0
-                } else if self.calls_enabled() {
-                    prov.holdback(&self.buf, &[END, CALL])
                 } else {
-                    prov.holdback(&self.buf, &[END])
+                    prov.holdback(&self.buf, &[END, CALL])
                 };
                 let n = self.buf.len() - keep;
                 emit_reasoning(out, self.take(n));
@@ -416,11 +422,6 @@ impl NemotronShortcutNative {
     /// One decision after the thought; `true` when it made progress.
     fn step_content(&mut self, eof: bool, out: &mut UnifiedParserOutput) -> Result<bool> {
         if self.buf.is_empty() {
-            return Ok(false);
-        }
-        if !self.calls_enabled() {
-            let n = self.buf.len();
-            emit_text(out, self.take(n));
             return Ok(false);
         }
         if self.expect_close {
@@ -720,51 +721,144 @@ fn expect(s: &str, i: usize, marker: &str, eof: bool) -> Option<bool> {
     }
 }
 
-/// Classify a run that starts with `<tool_call>` inside the thought.
-fn classify_run(s: &str, eof: bool, prov: &Provenance) -> Run {
-    let mut i = 0;
+/// Where classifying a `<tool_call>` run in the thought resumes, so each push reads
+/// only new bytes. Offsets are in the buffer, whose start does not move while the run
+/// is pending.
+#[derive(Debug, Default)]
+struct RunScan {
+    /// Where the block ends that the next opener follows (0: the run's first block).
+    block: usize,
+    /// Once the block's header is confirmed: where its first `<function=` starts.
+    body: usize,
+    /// The function being read, or the end of the last complete one.
+    at: usize,
+    /// `at` is the end of a complete function.
+    between: bool,
+    /// The block's functions are read: the rest of it is scanned from `at`.
+    tail: bool,
+}
+
+/// Classify a run that starts with `<tool_call>` inside the thought, resuming where
+/// `scan` and `cur` (the function being read) stopped.
+fn classify_run(
+    s: &str,
+    eof: bool,
+    prov: &Provenance,
+    scan: &mut RunScan,
+    cur: &mut CallCursor,
+) -> Run {
     loop {
-        // Here: a block opener.
-        match prov.expect(s, i, CALL, eof) {
-            None => return Run::Pending,
-            Some(false) => return Run::Draft(i),
-            Some(true) => i += CALL.len(),
+        if scan.body == 0 {
+            // Here: a block opener.
+            let i = skip_ws(s, scan.block);
+            if i == s.len() {
+                scan.block = i;
+                return if eof { Run::Calls } else { Run::Pending };
+            }
+            match prov.expect(s, i, CALL, eof) {
+                None => return Run::Pending,
+                Some(false) => return Run::Draft(i),
+                Some(true) => {}
+            }
+            let a = i + CALL.len();
+            let j = skip_ws(s, a);
+            match expect(s, j, FUNC, eof) {
+                _ if j - a > MAX_HELD_BLANK_BYTES => return Run::Draft(a),
+                None => return Run::Pending,
+                Some(false) => return Run::Draft(a),
+                Some(true) => {}
+            }
+            // A header content would read as text makes a draft, as in content.
+            match read_header(s, j, eof) {
+                Err(Block::Text) => return Run::Draft(a),
+                Err(Block::Pending(_)) => return Run::Pending,
+                _ => {}
+            }
+            (scan.body, scan.at) = (j, j);
         }
-        let j = skip_ws(s, i);
-        match expect(s, j, FUNC, eof) {
-            _ if j - i > MAX_HELD_BLANK_BYTES => return Run::Draft(i),
-            None => return Run::Pending,
-            Some(false) => return Run::Draft(i),
-            Some(true) => {}
-        }
-        // A header content would read as text makes a draft, as in content.
-        match read_header(s, j, eof) {
-            Err(Block::Text) => return Run::Draft(i),
-            Err(Block::Pending(_)) => return Run::Pending,
-            _ => {}
-        }
-        // The block body runs to `</tool_call>`, or to a new `<tool_call>` right
-        // after `</function>`; `</think>` inside it makes the run a draft.
-        let mut from = j;
-        let next = loop {
-            let hit = [CLOSE, END, CALL]
-                .iter()
-                .filter_map(|m| prov.find(s, from, m).map(|p| (p, *m)))
-                .min();
-            match hit {
-                Some((k, CLOSE)) => break k + CLOSE.len(),
-                Some((k, END)) => return Run::Draft(k),
-                Some((k, _)) if s[j..k].trim_end().ends_with(FUNC_END) => break k,
-                Some((k, _)) => from = k + CALL.len(),
-                None if !eof => return Run::Pending,
-                None if s[j..].trim_end().ends_with(FUNC_END) => return Run::Calls,
-                None => return Run::Draft(s.len()),
+        // `</think>` inside a parameter value is data: read the functions that are
+        // complete calls first, and wait while one is undecided.
+        let next = 'block: {
+            while !scan.tail {
+                if scan.between {
+                    let f = skip_ws(s, scan.at);
+                    scan.at = f;
+                    match expect(s, f, FUNC, eof) {
+                        None => return Run::Pending,
+                        Some(true) => scan.between = false,
+                        // After complete functions: the block's closer, the next block or
+                        // the end. Text there makes the run a draft, as it ends a block
+                        // in content.
+                        Some(false) => match block_marker(s, f, eof, prov) {
+                            None => return Run::Pending,
+                            Some(true) if s[f..].starts_with(CLOSE) => {
+                                break 'block f + CLOSE.len();
+                            }
+                            Some(true) => break 'block f,
+                            Some(false) if f == s.len() => return Run::Calls,
+                            Some(false) => return Run::Draft(f),
+                        },
+                    }
+                }
+                let block = read_call(s, scan.at, eof, prov, cur);
+                // A `</think>` outside a value ends the thought, whatever follows.
+                if let Some(k) = cur.thought_end {
+                    return Run::Draft(k);
+                }
+                match block {
+                    Block::Pending(_) => return Run::Pending,
+                    Block::Call { consumed, .. } => (scan.at, scan.between) = (consumed, true),
+                    // A cut call: its closed values are data, an open one is not.
+                    Block::Cut { .. } => (scan.at, scan.tail) = (scan.at.max(cur.at), true),
+                    // A function content would read as text makes a draft.
+                    Block::Text if scan.at > scan.body => return Run::Draft(scan.at),
+                    _ => scan.tail = true,
+                }
+                *cur = CallCursor::default();
+            }
+            // A cut or malformed function: the rest of the block runs to `</tool_call>`,
+            // or to a new `<tool_call>` right after `</function>`; `</think>` there makes
+            // the run a draft.
+            let j = scan.body;
+            loop {
+                // One pass over the tags: each `<` is tested once.
+                let Some(k) = s[scan.at..].find('<').map(|r| scan.at + r) else {
+                    scan.at = s.len();
+                    if !eof {
+                        return Run::Pending;
+                    }
+                    return if s[j..].trim_end().ends_with(FUNC_END) {
+                        Run::Calls
+                    } else {
+                        Run::Draft(s.len())
+                    };
+                };
+                let rest = &s[k..];
+                match [CLOSE, END, CALL]
+                    .into_iter()
+                    .find(|m| rest.starts_with(m) && prov.counts(k))
+                {
+                    Some(CLOSE) => break k + CLOSE.len(),
+                    Some(END) => return Run::Draft(k),
+                    Some(_) if s[j..k].trim_end().ends_with(FUNC_END) => break k,
+                    Some(_) => scan.at = k + CALL.len(),
+                    None if !eof
+                        && [CLOSE, END, CALL]
+                            .iter()
+                            .any(|m| m.len() > rest.len() && m.starts_with(rest)) =>
+                    {
+                        // A marker may still start here.
+                        scan.at = k;
+                        return Run::Pending;
+                    }
+                    None => scan.at = k + 1,
+                }
             }
         };
-        i = skip_ws(s, next);
-        if i == s.len() {
-            return if eof { Run::Calls } else { Run::Pending };
-        }
+        *scan = RunScan {
+            block: next,
+            ..RunScan::default()
+        };
     }
 }
 
@@ -811,8 +905,10 @@ fn read_header(s: &str, i: usize, eof: bool) -> std::result::Result<(String, usi
             cut_or_text(eof)
         });
     };
-    let name = s[header..header + close].trim().trim_matches('"').trim();
-    if name.is_empty() || name.contains(['<', '\n']) {
+    // As before the `>` arrives: a `<` or newline in the header makes it text.
+    let raw = &s[header..header + close];
+    let name = raw.trim().trim_matches('"').trim();
+    if name.is_empty() || raw.contains(['<', '\n']) {
         return Err(Block::Text);
     }
     let p = skip_ws(s, header + close + 1);
@@ -857,6 +953,12 @@ fn read_call(s: &str, i: usize, eof: bool, prov: &Provenance, cur: &mut CallCurs
             }
             if !s[p..].starts_with(PARAM) {
                 // Stray text between parameters: skip it up to the next tag.
+                if !eof && s.len() - p < END.len() && END.starts_with(&s[p..]) {
+                    return Block::Pending(true);
+                }
+                if cur.thought_end.is_none() && s[p..].starts_with(END) && prov.counts(p) {
+                    cur.thought_end = Some(p);
+                }
                 let step = s[p..].chars().next().map_or(1, char::len_utf8);
                 match s[p + step..].find('<') {
                     Some(k) => cur.at = p + step + k,
@@ -1233,6 +1335,17 @@ mod tests {
             ("text after </function> keeps its whitespace", Reasoning, "R</think><tool_call>\n<function=get_weather>\n<parameter=city>\nParis\n</parameter>\n</function>  \n\nDone.".into(), vec![r("R"), paris(), t("  \n\nDone.")]),
             ("an opener as text after a call keeps the whitespace", Reasoning, format!("R</think>{W}\n<tool_call> was it."), vec![r("R"), paris(), t("\n<tool_call> was it.")]),
             ("two functions in one block", Reasoning, "R</think>Hi.\n<tool_call>\n<function=get_weather>\n<parameter=city>\nParis\n</parameter>\n</function>\n<function=get_weather>\n<parameter=city>\nLyon\n</parameter>\n</function>\n</tool_call>\nBye.".into(), vec![r("R"), t("Hi.\n"), paris(), lyon(), t("\nBye.")]),
+            ("</think> in a draft call's value is data", Reasoning, "Check.<tool_call>\n<function=get_weather>\n<parameter=city>\n<think>雪</think>\n</parameter>\n</function>\n</tool_call>Then.".into(), vec![r("Check.<tool_call>\n<function=get_weather>\n<parameter=city>\n<think>雪</think>\n</parameter>\n</function>\n</tool_call>Then.")]),
+            ("</think> in an unclosed draft value ends the thought", Reasoning, "Plan <tool_call>\n<function=get_weather>\n<parameter=city>\nP</think>A".into(), vec![r("Plan <tool_call>\n<function=get_weather>\n<parameter=city>\nP"), t("A")]),
+            ("</think> in an unfinished parameter header ends the thought", Reasoning, "<tool_call>\n<function=get_weather>\n<parameter=city</think>\n</function>\n</tool_call>Then.".into(), vec![r("<tool_call>\n<function=get_weather>\n<parameter=city"), t("\n</function>\n</tool_call>Then.")]),
+            ("newline in a function header is text", Reasoning, "R</think><tool_call>\n<function=get_weather\n>\n</function>\n</tool_call>".into(), vec![r("R"), t("<tool_call>\n<function=get_weather\n>\n</function>\n</tool_call>")]),
+            ("</think> in a cut call's closed value is data", Reasoning, "R<tool_call>\n<function=get_weather>\n<parameter=city>\nX</think>\n</parameter>".into(), vec![r("R<tool_call>\n<function=get_weather>\n<parameter=city>\nX</think>\n</parameter>")]),
+            ("text after a call in the thought, then more reasoning", Reasoning, "R<tool_call>\n<function=get_weather>\n</function>\nxyz</tool_call>Then.</think>A".into(), vec![r("R<tool_call>\n<function=get_weather>\n</function>\nxyz</tool_call>Then."), t("A")]),
+            ("a closed value's </think> is data, a later header's ends the thought", Reasoning, "R<tool_call>\n<function=get_weather>\n<parameter=city>\nX</think>\n</parameter>\n<parameter=b</think>Answer</function></tool_call>".into(), vec![r("R<tool_call>\n<function=get_weather>\n<parameter=city>\nX</think>\n</parameter>\n<parameter=b"), t("Answer</function></tool_call>")]),
+            ("rejected openers before a far closer", Reasoning, format!("R<tool_call>\n<function=get_weather>\n</function>x{}</tool_call>Then.", "<tool_call>".repeat(3)), vec![r(&format!("R<tool_call>\n<function=get_weather>\n</function>x{}</tool_call>Then.", "<tool_call>".repeat(3)))]),
+            ("text in a block after a call in the thought is a draft", Reasoning, "<tool_call><function=get_weather></function>still thinking</tool_call>".into(), vec![r("<tool_call><function=get_weather></function>still thinking</tool_call>")]),
+            ("a block opener ends a call missing its closers, and the next block is read", Reasoning, "<tool_call><function=get_weather><parameter=city>1</parameter><tool_call><function=get_weather><parameter=city>abc</think>def</parameter></function></tool_call>Then.".into(), vec![r("<tool_call><function=get_weather><parameter=city>1</parameter><tool_call><function=get_weather><parameter=city>abc</think>def</parameter></function></tool_call>Then.")]),
+            ("a malformed later function in a thought block is a draft", Reasoning, "<tool_call><function=get_weather></function><function=>note</tool_call>".into(), vec![r("<tool_call><function=get_weather></function><function=>note</tool_call>")]),
             ("multibyte text", Reasoning, "réfléchir 雪</think>回答 <tool_call> 雪".into(), vec![r("réfléchir 雪"), t("回答 <tool_call> 雪")]),
         ];
         for (name, state, input, want) in cases {
@@ -1384,6 +1497,53 @@ mod tests {
         );
     }
 
+    /// A run in the thought reads only new bytes too, across the block's functions.
+    #[test]
+    fn run_in_thought_reads_only_new_bytes() {
+        let mut parser = NemotronShortcutNative::new(&tools());
+        parser.clear(UnifiedParserStartingState::Reasoning);
+        let mut out = UnifiedParserOutput::default();
+        let head = "R<tool_call>\n<function=write_file>\n<parameter=content>\n";
+        parser.push_native(head, &mut out).unwrap();
+        for _ in 0..1000 {
+            parser.push_native("a<b ", &mut out).unwrap();
+            let open = parser.cursor.open.as_ref().unwrap();
+            assert_eq!(open.from, parser.buf.len());
+        }
+        let tail = "\n</parameter>\n</function>\n<function=get_weather>\n<parameter=city>\nParis\n</parameter>\n</function>\n</tool_call>";
+        parser.push_native(tail, &mut out).unwrap();
+        parser.finish_native(&mut out).unwrap();
+        assert_eq!(
+            out.assembled(),
+            vec![
+                r("R"),
+                c("write_file", json!({"content": "a<b ".repeat(1000)})),
+                paris()
+            ]
+        );
+    }
+
+    /// Whitespace after a call in the thought is read once too.
+    #[test]
+    fn run_tail_in_thought_reads_only_new_bytes() {
+        let mut parser = NemotronShortcutNative::new(&tools());
+        parser.clear(UnifiedParserStartingState::Reasoning);
+        let mut out = UnifiedParserOutput::default();
+        let head = "<tool_call>\n<function=get_weather>\n</function>";
+        parser.push_native(head, &mut out).unwrap();
+        for _ in 0..1000 {
+            parser.push_native(" ", &mut out).unwrap();
+            assert_eq!(parser.run.at, parser.buf.len());
+        }
+        parser.push_native("</tool_call>Then.", &mut out).unwrap();
+        parser.finish_native(&mut out).unwrap();
+        let tail = " ".repeat(1000);
+        assert_eq!(
+            out.assembled(),
+            vec![r(&format!("{head}{tail}</tool_call>Then."))]
+        );
+    }
+
     /// Reasoning streams past a draft header; only a call in content is pending.
     #[test]
     fn draft_header_streams_and_pending_call_is_in_content() {
@@ -1508,13 +1668,12 @@ mod tests {
     }
 
     #[test]
-    fn without_tools_markup_is_text() {
+    fn calls_parse_without_offered_tools() {
         let input = format!("R</think>{W}");
         assert_eq!(
             run(UnifiedParserStartingState::Reasoning, &[], &[&input], false),
-            vec![r("R"), t(W)]
+            vec![r("R"), paris()]
         );
-        // Inside the thought too: no tools, so no call can end it.
         let input = format!("R {W} more</think>A");
         assert_eq!(
             run(UnifiedParserStartingState::Reasoning, &[], &[&input], false),
