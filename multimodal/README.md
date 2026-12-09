@@ -198,11 +198,11 @@ the built processor tells whether it makes tensors or only counts tokens.
 | per trusted media part | `fetch::fetch_bytes` *(feature `fetch`, stub)* | trusted media source → raw bytes once implemented; currently returns `MmError::Unsupported` |
 | per decoded image | `content_hash_canonical_image` | shape + dtype + RGB bytes → Dynamo-compatible identity |
 | per image part | `image::decode::dimensions` | bytes → `MediaMetadata::Image` dimensions — header probe, no pixel decode |
-| per media part | `MmFamilyProcessor::num_media_tokens` | typed lightweight metadata → the item's expanded token count: every id the item puts in the prompt, literal ids included (Kimi-K3 prints a size header around its pad run) |
+| per media part | `MmFamilyProcessor::num_media_tokens` | typed lightweight metadata → the item's expanded token count: every id the item puts in the prompt, literal ids included. Kimi-K3, whose expansion prints the image size, returns `Unsupported`: its span comes from `layout_from_metadata_with_text` |
 
 Token counts give the expanded prompt length for routing (a family that
 sizes media by the whole request needs `layout_from_metadata` for the exact
-length, §8); hashes drive
+length, §8, and Kimi-K3 needs `layout_from_metadata_with_text`, §7); hashes drive
 prefix-cache-affinity routing and travel downstream as `mm_hashes`. The engine
 uses supplied hashes unchanged, whether Dynamo derived them from canonical
 decoded media or a passthrough URL.
@@ -250,7 +250,7 @@ for (bytes, supplied_hash) in images {                  // fetched + capped by t
 }
 // The default maps `process_item`; a family that sizes media by the whole request overrides it.
 let items: Vec<ProcessedItem> = family.process_items(&input_ids, &media)?;
-let layout: TokenLayout = family.layout(&input_ids, &items)?;
+let layout: TokenLayout = family.layout_with_text(&input_ids, &items, &tokenizer)?;
 let feature_token_counts: Vec<usize> =
     items.iter().map(|item| item.feature_token_count).collect();
 let expanded: ExpandedPrompt =
@@ -308,7 +308,7 @@ The engine scatters the ViT's 12 output embeddings into positions `2..14`
 | image-only backends | `frames::encode_jpeg_frames` | `VideoFrames` + JPEG quality → one JPEG per frame with its timestamp |
 | per video, Qwen3-VL, Qwen3.5, `qwen4_exp`, `qwen4_moe` | `process_item(DecodedMedia::Video)`, `layout_with_text`, `positions_with_features`; `QwenVlProcessor::video_layout` from metadata | sampled frames, their source indices and fps, and a `TextEncoder` → features, grid, expanded prompt and M-RoPE; needs a `QwenVlSpec.video` |
 | per video, GLM-5.3-Flash | `video::sample::glm_frame_indices`, then `process_items` (several videos split the budget), `layout_with_text`, `positions_with_features` | source frame count and `VideoInfo::average_fps` → the frames to decode; those frames → features, grid, expanded prompt and M-RoPE; needs a `Glm5NextSpec.video` (§6) |
-| per video, Nemotron 3.5 Super VL | `rewrite_prompt`, `process_items`, `layout_with_text`; `NemotronVlProcessor::video_layout` from metadata | sampled frames, their source indices and fps, and a `TextEncoder` that can decode → features and expanded prompt (§8); needs a `NemotronVlSpec.video` |
+| per video, Nemotron 3.5 Super VL | `rewrite_prompt`, `process_items`, `layout_with_text`; `NemotronVlProcessor::rewrite_video_prompt` and `video_layout` from metadata | sampled frames, their source indices and fps, and a `TextEncoder` that can decode → features and expanded prompt (§8); needs a `NemotronVlSpec.video` |
 
 `fit` is optional: `None` keeps the selected frames at the source size;
 `FrameResize` is a fixed size, `models::qwen_vl::Qwen3VlVideoFit` the
@@ -462,6 +462,7 @@ Each item reproduces a specific Python behavior, most of them **bit-exactly**:
 | `models::nemotron_vl::NemotronVlProcessor::vllm` (`sizing = vllm`) | vLLM 0.34.0 `DynamicResolutionImageTiler.compute_params` (`transformers_utils/processors/nano_nemotron_vl.py`) for Nemotron 3 Nano Omni | exact tile sizes and token counts for the whole request, from sizes alone; no pixel path |
 | `NemotronVlProcessor` video with `sizing = sglang` | SGLang `NanoNemotronVLImageProcessor.process_mm_data_async` with `video_data`, on the frames it sampled → `[frames, 3, H, W]` bfloat16, expanded ids, item offsets | **bitwise**, including the processor's EVS split of the `<image>` counts, which the engine changes after pruning (§8; SGLang 25c1c439 goldens in `tests/fixtures/nemotron_vl_video`) |
 | `NemotronVlProcessor` video with `sizing = hf` | the checkpoint's `processing_nemotron_h_omni.py` with `videos=` and `video_metadata` | exact frame size, token counts and expanded ids; no pixel path |
+| `NemotronVlProcessor::vllm` video | vLLM 0.34.0 Nano Omni video sizing and `get_video_replacement`, with EVS at `--video-pruning-rate` | exact frame size, token counts and expanded ids from sizes alone; no pixel path. vLLM 0.34.0 goldens for chat prompts with the checkpoint's tokenizer (`tests/fixtures/nemotron_vl_video/vllm_nano_omni_prompts.json`), and the layouts of Dynamo's copy of the rule (`vllm_nano_omni.json`) |
 | `models::qwen_vl::mrope_image_only` | `get_rope_index` (in transformers' Qwen model code; image-only branch, identical across Qwen generations) | exact, optional model-input preparation beyond strict `AutoProcessor` parity |
 | `image::resize::resize_rgba` | `PIL.Image.resize` on an RGBA or LA image (BICUBIC, u8) | **bitwise** against Pillow 12.3 (Pillow resizes premultiplied `RGBa` and divides back with truncation) |
 | `models::kimi_k3::KimiK3Processor::decode_image` | `PIL.Image.open(...)` and `load()`, then `convert("RGBA")` when the mode has alpha or a `transparency` entry and is not RGB, else `convert("RGB")` | no EXIF transpose. JPEG and WebP: same pixels (libjpeg-turbo and libwebp on both sides). PNG, BMP, GIF: no known difference on the forms the gate accepts; the 6 forms known to differ are an error, and an unknown one would decode with other pixels (§7) |
@@ -735,19 +736,20 @@ with `image_grid_thw`; positions are 1-D.
 
 The expansion prints the source size as text:
 `<|media_begin|>image {W}x{H}<|media_content|>`, the pad run, `<|media_end|>`.
-The crate has no tokenizer, so the spec carries the ids of that text in
-`size_tokens`. `spec_from_hf_configs` leaves it empty: pixels and
-`KimiK3Processor::plan` work, and `layout`, `layout_from_metadata` and
-`num_media_tokens` return `Unsupported`. The consumer builds the table with
-the model's tokenizer, passes it as JSON, and must hold the table's rule
-itself (see the `SizeTokens` doc); the crate checks only the table's shape.
+The crate has no tokenizer, so `layout_with_text` and
+`layout_from_metadata_with_text` encode each whole header and the end marker
+with the host's `TextEncoder`. A token of the tokenizer can span the parts of
+a header, so the crate never builds a header from its parts. Without the
+encoder, pixels and `KimiK3Processor::plan` work, and `layout`,
+`layout_from_metadata` and `num_media_tokens` return `Unsupported`.
 
 Three counts for one image (300x200: 96, 88, 88):
 
-- `num_media_tokens`: the whole expansion, header and end token included.
-- The `Feature` parts of `layout_from_metadata`: the pad run, which takes the
-  embeddings. Pass these counts to `apply_layout`. With decoded pixels this
-  is `ProcessedItem::feature_token_count`.
+- All parts of `layout_from_metadata_with_text`: the whole expansion, header
+  and end token included.
+- Its `Feature` parts: the pad run, which takes the embeddings. Pass these
+  counts to `apply_layout`. With decoded pixels this is
+  `ProcessedItem::feature_token_count`.
 - `feature_ranges`: the position of the pad run, which SGLang calls the item
   offset. `offsets` also cover the header and the end token.
 
@@ -853,7 +855,7 @@ three differences:
 - The shipped `in_patch_limit` is 16384, not 65536.
 - The chat template writes the markers around one `<|media_pad|>`, and the
   model repeats the pad, so the expansion is the pad run alone and needs no
-  token table. `num_media_tokens` is the pad count (300x200: 88).
+  tokenizer. `num_media_tokens` is the pad count (300x200: 88).
 
 `tests/mm_parity.rs` replays `tests/fixtures/mm_parity/kimi-k2.5.json`
 (64 cases, target `hf`). Regenerate or check with:
@@ -867,7 +869,7 @@ CUDA_VISIBLE_DEVICES="" python multimodal/tests/fixtures/mm_parity/generate.py \
 
 `models::nemotron_vl` serves `model_type = "nemotron_h_omni"`
 (NVIDIA-Nemotron-3.5-Super-VL-120B-A12B, BF16 and NVFP4), images and videos.
-It also serves the images of `model_type = "NemotronH_Nano_Omni_Reasoning_V3"`
+It also serves the images and videos of `model_type = "NemotronH_Nano_Omni_Reasoning_V3"`
 (Nemotron-3-Nano-Omni-30B-A3B-Reasoning, BF16, FP8 and NVFP4), as vLLM sizes
 them; "Nemotron 3 Nano Omni" below gives the details. Each image becomes
 one dynamic-resolution tile. Its `<image>` placeholder expands to `<img>`,
@@ -882,7 +884,7 @@ The spec field `sizing` names the reference to mirror:
 | --- | --- | --- |
 | `sglang` | SGLang `NanoNemotronVLImageProcessor` on a prompt of token ids | **bitwise**, full pixel path: SGLang's size math and request budget, PIL bicubic on u8, the per-channel normalize table, planar `[1, 3, H, W]` bfloat16 (`TensorData::Bf16`), 1-D positions |
 | `hf` | `image_processing_nemotron_h_omni.py` in the checkpoint | exact tile sizes and token counts. `process_items` returns `Unsupported`, because the float32 antialias bicubic kernel is not mirrored. vLLM uses the same size formula, then shrinks the images of a request toward its budget, which this mode does not do: for 3 x 1920x1080 at `max_model_len` 4096, vLLM 0.34.0 gives 1323 tokens each and `hf` 2040 |
-| `vllm` | vLLM 0.34.0 `DynamicResolutionImageTiler`, for Nemotron 3 Nano Omni | exact tile sizes and token counts for the whole request, from sizes alone. `process_items` returns `Unsupported`. JSON only: the typed spec is `ProcessorSpec::NemotronVlVllm` with `sizing = hf`, which `NemotronVlProcessor::vllm` builds |
+| `vllm` | vLLM 0.34.0 `DynamicResolutionImageTiler` and video sizing, for Nemotron 3 Nano Omni | exact tile sizes, token counts and video layouts for the whole request, from sizes alone. `process_items` returns `Unsupported`. JSON only: the typed spec is `ProcessorSpec::NemotronVlVllm` with `sizing = hf`, which `NemotronVlProcessor::vllm` builds |
 
 `spec_from_model_dir` resolves the spec of the HF processor: `sizing = hf`,
 and `max_model_len` from the image-processor knobs. As transformers 5.19.0
@@ -913,6 +915,26 @@ image depends on the number of images in the call. As a result:
   `video_context_token` (`<video>`) as text, not as one token. The family
   replaces the first one per video with `<image>` and encodes the text
   between, as SGLang's text path does. `text` must implement `decode`.
+  With `vllm` sizing, `rewrite_prompt` returns `Unsupported` for a video, and
+  the host calls `NemotronVlProcessor::rewrite_video_prompt(input_ids, videos,
+  text)` with the request's videos instead. It puts `VLLM_VIDEO_MARKER`, an id
+  that no tokenizer gives, at each video, so a literal `<image>` in the text
+  stays text, as in vLLM. It first replaces the first run of the ids of
+  `<video>` for each video, as vLLM does. When the prompt holds fewer runs, it
+  takes the text path, as vLLM does too. The tokenizer merges the newline after
+  `<video>` into its last id, so the text path is the usual one. vLLM builds
+  a video's replacement from ids: each frame label, such as `Frame 1 sampled at
+  0.00 seconds and frame 2 sampled at 0.03 seconds: `, encoded alone, then
+  `<img>`, the `<image>` run and `</img>`. On the text path it writes the
+  decoded replacement into the prompt, encodes the prompt whole, and fails
+  unless it finds each replacement's ids, in order. The crate decodes each
+  replacement too, encodes each span of text between the replacements on either
+  side of it, and checks both ends. Its replacements hold one `<image>` for each
+  frame group that keeps tokens. So a request fails in both when a token crosses
+  into, out of or inside a replacement, as in `Look <video>`, or when a decoded
+  label encodes to other ids, as with a token added with `lstrip` and
+  `single_word`. This assumes that no added token holds part of `<image>`, and
+  that the text holds no copy of a replacement with its whole `<image>` run.
 - A router calls `layout_from_metadata`, which is exact for the request. The
   `Feature` part of each segment holds the feature count of that item, and
   `apply_layout` takes those counts. `NemotronVlProcessor::plan_images` gives
@@ -951,17 +973,20 @@ their source indices and the source fps. For `sizing = sglang`, pass the fps
 that SGLang reads, torchcodec's `average_fps`
 (`video_decode::VideoInfo::average_fps`): a small difference can change
 `int(1000 / fps)` and so every timestamp. In the prompt ids, a video's
-placeholder is `<image>`, one id per video, in place of the template's
+placeholder is `<image>`, one id per video (`VLLM_VIDEO_MARKER` with `vllm`
+sizing), in place of the template's
 `<video>` text, for which the tokenizer has no token. A request holds images
 or videos, not both. With `sizing = hf` it holds at most one video, because
-the HF processor expands only the first `<video>`. With `sizing = sglang`
+the HF processor expands only the first `<video>`. With `vllm` sizing, the
+crate plans each video alone, as vLLM does. On a cold cache, vLLM 0.34.0 fails a
+request whose videos get different frame sizes, because it concatenates their frames. With `sizing = sglang`
 and `target_num_patches` above 0, its videos must share one frame size,
 because SGLang sizes every video by the first one. Each group of `temporal_patch_size` frames expands to a
 label such as `Frame 1 sampled at 0.00 seconds and frame 2 sampled at 0.63
 seconds: `, then `<img>`, the `<image>` run and `</img>`; groups are joined
 by a newline, and an odd last group has one frame. A timestamp is
 `index * int(1000 / fps) / 1000`. With fps 0, HF writes `Frame 1 and frame 2`
-and SGLang writes 0.00. The host's `TextEncoder` encodes each label with the
+and SGLang writes 0.00. vLLM raises, and `vllm` sizing returns `InvalidInput`. The host's `TextEncoder` encodes each label with the
 newline before it. The ids equal the references' when newlines surround the
 placeholder, as the chat template writes them.
 
@@ -999,8 +1024,8 @@ SGLang request (two frame sizes; one size with `video_target_num_patches`
 1024).
 
 Nemotron 3 Nano Omni. `spec_from_model_dir` resolves
-`model_type = "NemotronH_Nano_Omni_Reasoning_V3"` to `ProcessorSpec::NemotronVlVllm` with
-`video` unset: images only. vLLM reads the geometry from `config.json`
+`model_type = "NemotronH_Nano_Omni_Reasoning_V3"` to `ProcessorSpec::NemotronVlVllm`.
+vLLM reads the image geometry from `config.json`
 (`patch_size`, `downsample_ratio`, `norm_mean`, `norm_std`, and
 `vision_config.args.min_num_patches` and `max_num_patches`). It never reads
 `preprocessor_config.json`. Resolution reads the same keys. It refuses a
@@ -1036,6 +1061,36 @@ vLLM's processor cache runs the processor only on the images that miss the
 cache (`_cached_apply_hf_processor`), so fewer images can share the budget.
 The crate mirrors a request where every image misses the cache.
 
+Nano Omni videos. vLLM reads the video knobs from `vision_config` in
+`config.json`: `video_target_num_patches` (1024 in the three checkpoints),
+`video_maintain_aspect_ratio` (true) and `video_temporal_patch_size` (2).
+Resolution reads the same keys, with vLLM's defaults: no aspect flag, or a null
+one, is false, and no temporal size is 1. It leaves `video` unset, and images still resolve,
+when `video_target_img_size` is set, when `video_target_num_patches` is
+missing or 0, when a group holds one frame, or when a knob is malformed. vLLM
+does not read `video_prompt_version`.
+
+Each frame takes HF's size for `video_target_num_patches`. With the aspect
+flag, the patch grid keeps the aspect ratio (672x384 for 16:9, 252 tokens).
+Without it, the frame is square (512x512, 256 tokens). A group of
+`temporal_patch_size` frames (a tubelet) becomes one feature map of
+`(H / 32) * (W / 32)` tokens, so a video of `n` frames has
+`ceil(n / temporal_patch_size)` groups.
+
+vLLM prunes video tokens by its `--video-pruning-rate` `q` (EVS; off by
+default). With `q` above 0, it keeps `max(per_group, int(per_group * groups * (1 - q)))`
+tokens and writes all of them in the first group. Each other group keeps its label,
+`<img>` and `</img>`, with no `<image>`. For 8 frames of 512x512 with
+`temporal_patch_size` 2, there are 4 groups of 256 tokens. At `q` 0.75,
+vLLM keeps 256 and writes [256, 0, 0, 0], where SGLang's split writes
+[64, 64, 64, 64]. vLLM does not read the `video_pruning_rate` of
+`config.json` (0.7); SGLang reads it. So resolution sets `pruning_rate` to
+0, and a consumer sets `video.pruning_rate` to the flag of the server it
+routes to. `plan_video` gives the frame size and the count of each group from
+the video size alone, and `video_layout` gives the layout of the prompt ids. A
+request that sets vLLM's `use_audio_in_video` can also hold audio tokens after a
+video, which the crate does not mirror.
+
 `tests/fixtures/mm_parity/families/nemotron_vl.py` records both references
 from the config, processor and tokenizer files of the checkpoint, with the
 library versions. It runs SGLang's processor on CPU, and the HF remote-code
@@ -1065,6 +1120,22 @@ the same module records them from the BF16 checkpoint:
 python multimodal/tests/fixtures/mm_parity/generate.py --family nemotron_vl:nano_omni \
     --model-dir <checkpoint dir> --frameworks vllm --vllm-python <python> [--check]
 ```
+
+`tests/nemotron_omni_video.rs` replays two fixtures in
+`tests/fixtures/nemotron_vl_video`. `vllm_nano_omni_prompts.json` holds vLLM
+0.34.0's ids for 11 chat prompts, and its failures for 7 more, with the BF16 checkpoint's tokenizer (revision
+`e5e9932441`; the file records the sha256 of the config and tokenizer it read): a video alone,
+text after one newline and after a blank line, an odd frame count, two videos,
+whitespace before the video, a literal `<image>` in the text, a copy of a replacement in the text, tokens added to the tokenizer (two with `lstrip`), EVS on and off. `generate_vllm.py` records it on the CPU:
+
+```sh
+<vLLM 0.34.0 python> multimodal/tests/fixtures/nemotron_vl_video/generate_vllm.py <checkpoint dir>
+```
+
+`vllm_nano_omni.json` holds 9 video layouts from Dynamo's router, which copies
+vLLM's rule (`mm_routing/nemotron.rs` at ai-dynamo/dynamo f65c3df), with a byte
+tokenizer. They cover both aspect flags, EVS on and off, odd frame counts and
+`temporal_patch_size` 4.
 
 ## 9. Mistral Large 4 (Pixtral) images
 

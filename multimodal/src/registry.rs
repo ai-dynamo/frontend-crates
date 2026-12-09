@@ -58,14 +58,15 @@ pub enum ProcessorSpec {
     Glm5NextImage(Glm5NextImageSpec),
     /// Inkling and Inkling-Small images as SGLang's `InklingImageProcessor` gives them.
     Inkling(InklingSpec),
-    /// Kimi-K3 and K3.1 images. The prompt expansion and its length need
-    /// `size_tokens`, which the consumer fills from the model's tokenizer.
+    /// Kimi-K3 and K3.1 images. The prompt expansion prints each image's size,
+    /// which `layout_with_text` and `layout_from_metadata_with_text` encode
+    /// with the host's tokenizer.
     KimiK3(KimiK3Spec),
     /// Kimi-K2.5 and K2.6 images: the pad run alone, no size header.
     KimiK25(KimiK25Spec),
     /// Nemotron 3.5 Super VL images and videos; `sizing` names the mirrored reference.
     NemotronVl(NemotronVlSpec),
-    /// Nemotron 3 Nano Omni images as vLLM sizes them: [`NemotronVlProcessor::vllm`]
+    /// Nemotron 3 Nano Omni images and videos as vLLM sizes them: [`NemotronVlProcessor::vllm`]
     /// on an `hf` spec. JSON selects it with `nemotron_vl` and `"sizing": "vllm"`.
     NemotronVlVllm(NemotronVlSpec),
     /// HF `PixtralProcessor` image pipeline (Mistral Large 4).
@@ -1057,8 +1058,8 @@ pub fn processor_sources(dir: &std::path::Path) -> Result<ProcessorSources> {
 /// the crate cannot honor leaves it `None`. `nemotron_h_omni`, `llama4` and
 /// `phi3_v` also need `tokenizer.json`. `NemotronH_Nano_Omni_Reasoning_V3` also needs
 /// `tokenizer.json`, and resolves to [`ProcessorSpec::NemotronVlVllm`] at vLLM's default
-/// `--max-model-len`. It reads only the image settings it checks: the nested
-/// entry when `processor_config.json` parses and holds one, else
+/// `--max-model-len` and `--video-pruning-rate`. It reads only the image settings it
+/// checks: the nested entry when `processor_config.json` parses and holds one, else
 /// `preprocessor_config.json`, which may be absent. A `gemma4` or `gemma4_unified`
 /// directory also reads `tokenizer_config.json`, where `AutoProcessor` looks
 /// for the processor class after the processor files, and takes the image, start
@@ -1690,7 +1691,8 @@ fn resolve_nemotron_vl(
 const NANO_OMNI: &str = "NemotronH_Nano_Omni_Reasoning_V3";
 
 /// Knobs vLLM's tiler never reads: names, the InternVL tile path of the FP8
-/// and NVFP4 processor, the fixed budget of the BF16 one, and video.
+/// and NVFP4 processor, the fixed budget of the BF16 one, and video, which
+/// vLLM reads from `config.json`.
 const NANO_OMNI_INERT: &[&str] = &[
     "auto_map",
     "processor_class",
@@ -1790,8 +1792,32 @@ fn resolve_nemotron_nano_omni(
         image_mean: geometry.norm_mean,
         image_std: geometry.norm_std,
         sizing: NemotronVlSizing::Hf,
-        video: None,
+        video: resolve_nano_omni_video(config),
     })
+}
+
+/// vLLM's video settings from `vision_config` in `config.json`, or `None`, so
+/// video is off and images still resolve, when the crate cannot mirror them.
+/// The rate is 0, as for vLLM without `--video-pruning-rate`: vLLM reads that
+/// flag, not the `video_pruning_rate` of `config.json`, which SGLang reads.
+fn resolve_nano_omni_video(config: &Value) -> Option<NemotronVlVideoSpec> {
+    let vision = &config["vision_config"];
+    if !vision["video_target_img_size"].is_null() {
+        return None;
+    }
+    let count = |value: &Value| value.as_u64().and_then(|value| u32::try_from(value).ok());
+    Some(NemotronVlVideoSpec {
+        temporal_patch_size: count(&vision["video_temporal_patch_size"])?,
+        target_num_patches: count(&vision["video_target_num_patches"]).filter(|n| *n > 0)?,
+        maintain_aspect_ratio: match vision.get("video_maintain_aspect_ratio") {
+            None | Some(Value::Null) => false,
+            Some(value) => value.as_bool()?,
+        },
+        image_size: 0,
+        pruning_rate: 0.0,
+        placeholder: default_video_placeholder(),
+    })
+    .filter(|video| video.validate().is_ok())
 }
 
 /// `None`, so video is off and images still resolve, when a video knob is
@@ -3691,7 +3717,6 @@ mod tests {
     #[test]
     fn kimi_k3_resolves_the_shipped_config_and_refuses_other_values() {
         let spec = kimi_spec(KIMI_K3_CONFIG, KIMI_K3_PREPROCESSOR).unwrap();
-        assert!(spec.size_tokens.is_none());
         assert!(build_processor(ProcessorSpec::KimiK3(spec.clone())).is_ok());
 
         let changed = |from: &str, to: &str| {

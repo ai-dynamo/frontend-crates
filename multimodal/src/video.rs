@@ -159,6 +159,13 @@ impl VideoPixelBudget {
     }
 }
 
+/// The feature tokens that EVS keeps of a video of `groups` frame groups, each
+/// of `per_group` tokens, at pruning rate `rate`: vLLM's
+/// `compute_retained_tokens_count`. It never keeps less than one whole group.
+pub(crate) fn evs_retained_tokens(per_group: u64, groups: u64, rate: f64) -> u64 {
+    ((per_group.saturating_mul(groups) as f64 * (1.0 - rate)) as u64).max(per_group)
+}
+
 /// How many frames to sample from a video of `duration_secs` seconds holding
 /// `total_frames` frames.
 ///

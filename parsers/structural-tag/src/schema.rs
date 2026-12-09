@@ -40,6 +40,185 @@ use serde_json::Value;
 
 use crate::format::Format;
 
+// A validator must use the original JSON Schema reference spelling, before
+// canonicalize_local_refs rewrites it for a grammar backend.
+pub(crate) use local_validation::local_validator;
+#[cfg(test)]
+pub(crate) use local_validation::{MAX_SCHEMA_DEPTH, safe_to_validate};
+
+mod local_validation {
+    use serde_json::Value;
+    use std::collections::HashSet;
+
+    struct NoExternalSchemas;
+
+    pub(crate) const MAX_SCHEMA_DEPTH: usize = 64;
+    const MAX_SCHEMA_VISITS: usize = 4096;
+    const MAX_LOCAL_REFERENCE_LEN: usize = 4096;
+
+    /// JSON Schema validators can recurse without consuming instance data when a
+    /// local reference loops through applicators such as `allOf` or `not`. Reject
+    /// those graphs before invoking the validator. This is a bounded structural
+    /// guard, not a second schema evaluator: unknown reference scopes and graphs
+    /// beyond the budget are declined before validator construction.
+    struct SchemaGuard<'a> {
+        root: &'a Value,
+        remaining: usize,
+        active: HashSet<usize>,
+    }
+
+    impl<'a> SchemaGuard<'a> {
+        fn spend(&mut self) -> bool {
+            let Some(remaining) = self.remaining.checked_sub(1) else {
+                return false;
+            };
+            self.remaining = remaining;
+            true
+        }
+
+        fn visit(&mut self, schema: &'a Value, depth: usize) -> bool {
+            if depth > MAX_SCHEMA_DEPTH || !self.spend() {
+                return false;
+            }
+            let id = schema as *const Value as usize;
+            if !self.active.insert(id) {
+                return false;
+            }
+            let safe = self.visit_contents(schema, depth);
+            self.active.remove(&id);
+            safe
+        }
+
+        fn visit_contents(&mut self, schema: &'a Value, depth: usize) -> bool {
+            let object = match schema {
+                Value::Bool(_) => return true,
+                Value::Object(object) => object,
+                _ => return false,
+            };
+            // These keywords change how a reference resolves. Only document-local
+            // JSON Pointers with an unchanged scope are proved safe here.
+            if [
+                "$id",
+                "id",
+                "$anchor",
+                "$dynamicAnchor",
+                "$dynamicRef",
+                "$recursiveAnchor",
+                "$recursiveRef",
+            ]
+            .iter()
+            .any(|keyword| object.contains_key(*keyword))
+            {
+                return false;
+            }
+            for (keyword, value) in object {
+                if !self.spend() {
+                    return false;
+                }
+                let safe = match keyword.as_str() {
+                    "$ref" => {
+                        let Some(reference) = value.as_str() else {
+                            return false;
+                        };
+                        let Some(pointer) = reference.strip_prefix('#') else {
+                            return false;
+                        };
+                        if reference.len() > MAX_LOCAL_REFERENCE_LEN
+                            || (!pointer.is_empty() && !pointer.starts_with('/'))
+                            || pointer.contains('%')
+                        {
+                            return false;
+                        }
+                        let mut chars = pointer.chars();
+                        while let Some(character) = chars.next() {
+                            if character == '~' && !matches!(chars.next(), Some('0' | '1')) {
+                                return false;
+                            }
+                        }
+                        let Some(target) = self.root.pointer(pointer) else {
+                            return false;
+                        };
+                        self.visit(target, depth + 1)
+                    }
+                    "$defs" | "definitions" | "properties" | "patternProperties"
+                    | "dependentSchemas" => {
+                        let Some(children) = value.as_object() else {
+                            return false;
+                        };
+                        children.values().all(|child| self.visit(child, depth + 1))
+                    }
+                    "allOf" | "anyOf" | "oneOf" | "prefixItems" => {
+                        let Some(children) = value.as_array() else {
+                            return false;
+                        };
+                        children.iter().all(|child| self.visit(child, depth + 1))
+                    }
+                    "items" if value.is_array() => value
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .all(|child| self.visit(child, depth + 1)),
+                    "additionalProperties"
+                    | "unevaluatedProperties"
+                    | "propertyNames"
+                    | "items"
+                    | "additionalItems"
+                    | "contains"
+                    | "not"
+                    | "if"
+                    | "then"
+                    | "else"
+                    | "unevaluatedItems"
+                    | "contentSchema" => self.visit(value, depth + 1),
+                    "dependencies" => {
+                        let Some(children) = value.as_object() else {
+                            return false;
+                        };
+                        children.values().all(|child| {
+                            self.spend() && (child.is_array() || self.visit(child, depth + 1))
+                        })
+                    }
+                    _ => true,
+                };
+                if !safe {
+                    return false;
+                }
+            }
+            true
+        }
+    }
+
+    pub(crate) fn safe_to_validate(schema: &Value) -> bool {
+        SchemaGuard {
+            root: schema,
+            remaining: MAX_SCHEMA_VISITS,
+            active: HashSet::new(),
+        }
+        .visit(schema, 0)
+    }
+
+    impl jsonschema::Retrieve for NoExternalSchemas {
+        fn retrieve(
+            &self,
+            _uri: &jsonschema::Uri<String>,
+        ) -> Result<Value, Box<dyn std::error::Error + Send + Sync>> {
+            Err("external schemas are not retrieved during grammar construction".into())
+        }
+    }
+
+    /// Build a validator only for bounded, document-local schema graphs.
+    /// Invalid, cyclic, external, or scope-changing schemas are declined.
+    pub(crate) fn local_validator(schema: &Value) -> Option<jsonschema::Validator> {
+        if !safe_to_validate(schema) {
+            return None;
+        }
+        jsonschema::options()
+            .with_retriever(NoExternalSchemas)
+            .build(schema)
+            .ok()
+    }
+}
+
 /// Keys that hold reusable definitions, at the root or inside a subschema.
 const DEFINITION_KEYS: [&str; 2] = ["$defs", "definitions"];
 

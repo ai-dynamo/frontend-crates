@@ -85,6 +85,16 @@ def native_assembly_cfg(lib: str) -> list[str]:
     return [] if all(symbol in lib for symbol in required) else ["conformance_legacy_indexed_assembly"]
 
 
+def ergo_token_cfg(source: Path) -> list[str]:
+    """Old captured producers must report unsupported token input, not fail build."""
+    path = source / "src/unified/ergo.rs"
+    module = source / "src/unified/mod.rs"
+    required = ("pub fn from_decoded_pieces", "pub fn parse_token_piece_into")
+    supported = (module.is_file() and "pub mod ergo;" in module.read_text()
+                 and path.is_file() and all(symbol in path.read_text() for symbol in required))
+    return [] if supported else ["conformance_no_ergo_tokens"]
+
+
 def legacy_tool_abandon_cfg(source: Path, lib: str) -> list[str]:
     if "UnifiedParserEvent" not in lib:
         return []
@@ -109,7 +119,7 @@ def prepare(target: dict, work: Path, target_dir: Path) -> dict:
         raise ValueError("producer manifest differs from frozen version")
     lib = (source / "src/lib.rs").read_text()
     tool_traits = source / "src/tool_calling/traits.rs"
-    flags = native_assembly_cfg(lib)
+    flags = native_assembly_cfg(lib) + ergo_token_cfg(source)
     flags.extend(legacy_tool_abandon_cfg(source, lib))
     if muse_guided_json_unsupported(source):
         flags.append("conformance_muse_guided_unsupported")

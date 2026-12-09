@@ -95,6 +95,7 @@ const FORMATTERS: &[(&str, &str)] = &[
     ("KimiK3Formatter", "native: call order"),
     ("MistralFormatter", "native: call order"),
     ("DeepSeekV41Formatter", "native: call order"),
+    ("ErgoFormatter", "not applicable: rejects non-text content"),
     (
         "InklingFormatter",
         "not applicable: rejects images in tool results",
