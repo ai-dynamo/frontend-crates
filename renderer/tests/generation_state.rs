@@ -395,6 +395,35 @@ fn kimi_honors_top_level_effort_when_the_default_is_omitted() {
 }
 
 #[test]
+fn kimi_uses_the_configured_default_for_non_native_top_level_efforts() {
+    for formatter in [KimiK3Formatter::new(true), KimiK3Formatter::new_k31(true)] {
+        let mut request = user_request();
+        for emit in [true, false] {
+            request
+                .args
+                .insert("emit_default_thinking_effort".into(), json!(emit));
+            request.effort = None;
+            let default = formatter.render(&request).unwrap();
+            for effort in ["none", "minimal", "medium", "xhigh"] {
+                request.effort = Some(json!(effort));
+                assert_eq!(formatter.render(&request).unwrap(), default, "{effort}");
+            }
+        }
+        request.effort = Some(json!("medium"));
+        request
+            .args
+            .insert("reasoning_effort".into(), json!("medium"));
+        assert!(
+            formatter
+                .render(&request)
+                .unwrap_err()
+                .to_string()
+                .contains("thinking_effort=\"medium\"")
+        );
+    }
+}
+
+#[test]
 fn deepseek_v4_omits_only_the_default_effort_prefix() {
     let formatter = DeepSeekV4Formatter::new_thinking();
     let mut request = user_request();

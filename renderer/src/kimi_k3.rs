@@ -393,9 +393,16 @@ fn resolve_thinking_effort<'a>(
     request_effort: Option<&'a str>,
 ) -> Result<Option<&'a str>> {
     let default_effort = crate::emit_default_thinking_effort(args)?.then_some("max");
+    let template_effort = args
+        .and_then(|args| args.get("reasoning_effort"))
+        .and_then(Value::as_str);
+    let request_effort = match request_effort {
+        Some("none" | "minimal" | "medium" | "xhigh") => template_effort,
+        effort => effort,
+    };
     let effort = match args.and_then(|args| args.get("thinking_effort")) {
         Some(native) => native.as_str().or(request_effort),
-        None => request_effort.or_else(|| args?.get("reasoning_effort")?.as_str()),
+        None => request_effort.or(template_effort),
     };
     Ok(effort.or(default_effort))
 }
