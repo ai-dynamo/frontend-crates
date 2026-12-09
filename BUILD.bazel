@@ -6,6 +6,62 @@ load("@rules_shell//shell:sh_test.bzl", "sh_test")
 load("//tools/bazel:python.bzl", "python_output_dir")
 load("//tools/bazel:rust.bzl", "workspace_crate")
 
+_O200K_TEST_NAMES = [
+    "beam_original_fixtures",
+    "beam_reference_goldens",
+    "blank_tool_turn_vendor",
+    "dsml_roundtrip",
+    "e2e",
+    "generation_state",
+    "gemma4",
+    "gemma4_native_recovery",
+    "glm47",
+    "glm47_schema_conformance",
+    "glm47_structural_tag",
+    "gpt_oss",
+    "guided_streaming_contract",
+    "harmony_continuation_allocations",
+    "hermes",
+    "inkling_tml",
+    "jail",
+    "jail_guided_stream",
+    "jail_incremental",
+    "jail_interleave",
+    "kimi_k2",
+    "kimi_structural_tag",
+    "minimax_m2_literal",
+    "minimax_m3",
+    "mistral_4",
+    "muse_spark",
+    "nemotron_v3",
+    "plain_json",
+    "prose_quote_boundary",
+    "registry",
+    "shared",
+    "structural_tag_xgrammar",
+    "test_utils_gemma4_native_recovery",
+    "tool_media_order",
+    "unified_parity",
+    "unified_schema_roundtrip",
+    "unit_test",
+    "vendor_parser_example",
+    "vendor_registry",
+    "xgrammar_0_2_7_structural_tag_xgrammar",
+    "xgrammar_structural_tag_xgrammar",
+]
+_O200K_TEST_DATA = ["@o200k_base_tiktoken//file"]
+_O200K_TEST_ENV = {
+    "TIKTOKEN_ENCODINGS_BASE": "../+http_file+o200k_base_tiktoken/file",
+}
+_O200K_TEST_DATA_BY_TEST = {
+    test: _O200K_TEST_DATA
+    for test in _O200K_TEST_NAMES
+}
+_O200K_TEST_ENV_BY_TEST = {
+    test: _O200K_TEST_ENV
+    for test in _O200K_TEST_NAMES
+}
+
 # Keep in step with the [[test]] entries in parsers/v2/Cargo.toml.
 _V2_EXPLICIT_TESTS = {
     "structural_tag_xgrammar": "tests/registry/structural_tag_xgrammar.rs",
@@ -34,6 +90,8 @@ workspace_crate(
     # One libtest target holds about 1,100 cases; Cargo nextest schedules them
     # individually, so give the package more time than a leaf test.
     unit_size = "enormous",
+    test_data_by_test = _O200K_TEST_DATA_BY_TEST,
+    test_env_by_test = _O200K_TEST_ENV_BY_TEST,
 )
 
 workspace_crate(
@@ -48,6 +106,8 @@ workspace_crate(
         "glm47": [":glm47_schema_matrix", "parsers/v2/tests/glm47/glm47_v2_schema_cases.json"],
         "vendor_parser_example": ["parsers/v2/CUSTOM_PARSERS.md"],
     },
+    test_data_by_test = _O200K_TEST_DATA_BY_TEST,
+    test_env_by_test = _O200K_TEST_ENV_BY_TEST,
 )
 
 # Feature builds that the Cargo job runs with --features.
@@ -72,6 +132,8 @@ workspace_crate(
     tests = ["gemma4_native_recovery"],
     unit_test = False,
     doc_test = False,
+    test_data_by_test = _O200K_TEST_DATA_BY_TEST,
+    test_env_by_test = _O200K_TEST_ENV_BY_TEST,
 )
 
 # The ignored structural-tag contracts compare against XGrammar in a Python worker.
@@ -89,6 +151,8 @@ workspace_crate(
         "//tools/bazel:test_python",
     ],
     test_env = {"CONFORMANCE_GRAMMAR_PYTHON": "$(rootpath //tools/bazel:test_python)"},
+    test_data_by_test = _O200K_TEST_DATA_BY_TEST,
+    test_env_by_test = _O200K_TEST_ENV_BY_TEST,
 )
 
 # The same contracts against the oldest supported XGrammar.
@@ -109,6 +173,8 @@ workspace_crate(
         "CONFORMANCE_GRAMMAR_PYTHON": "$(rootpath //tools/bazel:xgrammar_0_2_7_python)",
         "CONFORMANCE_GRAMMAR_VERSION": "0.2.7",
     },
+    test_data_by_test = _O200K_TEST_DATA_BY_TEST,
+    test_env_by_test = _O200K_TEST_ENV_BY_TEST,
 )
 
 workspace_crate(
@@ -118,6 +184,8 @@ workspace_crate(
     dev_deps = [":parsers_v2"],
     # tool_media_order scans the formatter sources to check each one is classified.
     test_data = glob(["renderer/src/**/*.rs"]),
+    test_data_by_test = _O200K_TEST_DATA_BY_TEST,
+    test_env_by_test = _O200K_TEST_ENV_BY_TEST,
     test_deps_exclude = {
         "unit_test": [":parsers_v2"],
         "doc_test": [":parsers_v2"],
@@ -133,6 +201,8 @@ workspace_crate(
     path = "server",
     crate_name = "dynamo_server",
     deps = [":protocols", ":parsers_v1", ":parsers_v2", ":renderer", ":tokenizers"],
+    test_data_by_test = _O200K_TEST_DATA_BY_TEST,
+    test_env_by_test = _O200K_TEST_ENV_BY_TEST,
 )
 
 workspace_crate(
@@ -140,6 +210,8 @@ workspace_crate(
     crate_name = "dynamo_demo_server",
     main_only = True,
     deps = [":server"],
+    test_data_by_test = _O200K_TEST_DATA_BY_TEST,
+    test_env_by_test = _O200K_TEST_ENV_BY_TEST,
 )
 
 workspace_crate(
@@ -202,13 +274,9 @@ workspace_crate(
     # include_str! embeds conformance files at compile time.
     test_compile_data = {test: [":conformance_files"] for test in _CONFORMANCE_TESTS},
     test_data = [":conformance_files", ":unified_golden", "//tools/bazel:test_python"],
-    test_data_by_test = {
-        "unified_parity": ["@o200k_base_tiktoken//file"],
-    },
+    test_data_by_test = _O200K_TEST_DATA_BY_TEST,
     test_env = _CONFORMANCE_ENV,
-    test_env_by_test = {
-        "unified_parity": {"TIKTOKEN_ENCODINGS_BASE": "../+http_file+o200k_base_tiktoken/file"},
-    },
+    test_env_by_test = _O200K_TEST_ENV_BY_TEST,
 )
 
 # The Cargo job reruns one schema check with PYTHONOPTIMIZE=1 so asserts are stripped.
@@ -224,13 +292,9 @@ workspace_crate(
     test_args = ["structural_response_case_checks_the_schema_before_parsing"],
     test_compile_data = {"unified_parity": [":conformance_files"]},
     test_data = [":conformance_files", ":unified_golden", "//tools/bazel:test_python"],
-    test_data_by_test = {
-        "unified_parity": ["@o200k_base_tiktoken//file"],
-    },
+    test_data_by_test = _O200K_TEST_DATA_BY_TEST,
     test_env = _CONFORMANCE_ENV | {"PYTHONOPTIMIZE": "1"},
-    test_env_by_test = {
-        "unified_parity": {"TIKTOKEN_ENCODINGS_BASE": "../+http_file+o200k_base_tiktoken/file"},
-    },
+    test_env_by_test = _O200K_TEST_ENV_BY_TEST,
 )
 
 filegroup(
