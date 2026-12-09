@@ -9,6 +9,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use dynamo_multimodal::MmError;
 use dynamo_multimodal::models::qwen_vl::Resampler;
+use dynamo_multimodal::models::step3_vl::Step3VlSizing;
 use dynamo_multimodal::processor::{DecodedMedia, PositionOutput};
 use dynamo_multimodal::registry::PositionKind::{self, MRope, Rope1D};
 use dynamo_multimodal::registry::ResizeOwner::{self, Family, ImageProcessor};
@@ -677,6 +678,95 @@ fn hy_v4_vl() -> Checkpoint {
     }
 }
 
+/// The `<im_patch>`, `<im_start>`, `<im_end>`, `<patch_start>`, `<patch_end>` and
+/// `<patch_newline>` ids of stepfun-ai/step3, Step-3.7-Flash and Step-5-Preview.
+const STEP3_IDS: [i32; 6] = [128001, 128000, 128002, 128003, 128005, 128004];
+
+/// A Step3-VL family checkpoint, trimmed to `files` and the tokenizer's `ids`, with
+/// the vision geometry of the real checkpoints unless `config.json` sets it.
+fn step3(name: &'static str, ids: [i32; 6], mut files: Vec<(&'static str, Value)>) -> Checkpoint {
+    for (_, config) in files.iter_mut().filter(|(file, _)| *file == "config.json") {
+        let config = config.as_object_mut().unwrap();
+        config
+            .entry("understand_projector_stride")
+            .or_insert(json!(2));
+        let vision = config.entry("vision_config").or_insert(json!({}));
+        vision
+            .as_object_mut()
+            .unwrap()
+            .entry("patch_size")
+            .or_insert(json!(14));
+    }
+    let names = [
+        "<im_patch>",
+        "<im_start>",
+        "<im_end>",
+        "<patch_start>",
+        "<patch_end>",
+        "<patch_newline>",
+    ];
+    let added: Vec<Value> = (ids.iter().zip(names))
+        .map(|(id, content)| json!({"id": id, "content": content}))
+        .collect();
+    files.push(("tokenizer.json", json!({"added_tokens": added})));
+    Checkpoint {
+        name,
+        files,
+        facts: (Rope1D, Family, true, (ids[0], None, None, Some(ids[2]))),
+    }
+}
+
+fn step3_remote() -> Value {
+    json!({"auto_map": {"AutoProcessor": "processing_step3.Step3VLProcessor"}})
+}
+
+fn step3_checkpoints() -> [Checkpoint; 4] {
+    [
+        // stepfun-ai/step3: the class in processor_config.json.
+        step3(
+            "step3_vl",
+            STEP3_IDS,
+            vec![
+                (
+                    "config.json",
+                    json!({"model_type": "step3_vl", "image_token_id": 128001}),
+                ),
+                ("processor_config.json", step3_remote()),
+            ],
+        ),
+        // stepfun-ai/Step-3.7-Flash: the class in config.json.
+        step3(
+            "step3p7",
+            STEP3_IDS,
+            vec![(
+                "config.json",
+                json!({"model_type": "step3p7", "image_token_id": 128001, "auto_map": step3_remote()["auto_map"]}),
+            )],
+        ),
+        // stepfun-ai/Step-5-Preview ships no processor.
+        step3(
+            "step5_vl",
+            STEP3_IDS,
+            vec![(
+                "config.json",
+                json!({"model_type": "step5_vl", "image_token_id": 128001}),
+            )],
+        ),
+        // stepfun-ai/Step3-VL-10B: Qwen3's vocabulary.
+        step3(
+            "step_robotics",
+            [151679, 151680, 151681, 151689, 151690, 151691],
+            vec![
+                (
+                    "config.json",
+                    json!({"model_type": "step_robotics", "image_token_id": 151679}),
+                ),
+                ("processor_config.json", step3_remote()),
+            ],
+        ),
+    ]
+}
+
 fn checkpoints() -> [Checkpoint; 19] {
     [
         qwen25_vl(),
@@ -728,7 +818,7 @@ fn checked_facts(name: &str, spec: &ProcessorSpec) -> Facts {
 
 #[test]
 fn every_model_dir_family_gives_its_facts() {
-    for checkpoint in checkpoints() {
+    for checkpoint in checkpoints().into_iter().chain(step3_checkpoints()) {
         let spec = spec_from_model_dir(&checkpoint.dir().0).unwrap();
         let name = checkpoint.name;
         assert_eq!(checked_facts(name, &spec), checkpoint.facts, "{name}");
@@ -814,4 +904,149 @@ fn a_malformed_id_or_an_unknown_processor_knob_is_refused() {
         .push(("preprocessor_config.json", json!({"patch_size": 16})));
     let dir = spec_from_model_dir(&deepseek.dir().0);
     assert!(matches!(dir, Err(MmError::Unsupported { .. })));
+}
+
+#[test]
+fn step3_vl_refuses_a_checkpoint_its_processor_does_not_serve() {
+    let config = json!({"model_type": "step3_vl", "image_token_id": 128001});
+    let remote = |name| json!({"auto_map": {"AutoProcessor": name}});
+    for (config, processor) in [
+        (
+            config.clone(),
+            remote("processing_step3.Step3VLProcessorV2"),
+        ),
+        (
+            config.clone(),
+            remote("other_processing_step3.Step3VLProcessor"),
+        ),
+        (
+            config.clone(),
+            json!({"processor_class": 42, "auto_map": step3_remote()["auto_map"]}),
+        ),
+        (config, json!({"processor_class": "LlavaProcessor"})),
+        // Without the remote code, transformers serves step3p7 with Step3p7Processor.
+        (
+            json!({"model_type": "step3p7", "image_token_id": 128001}),
+            json!({}),
+        ),
+        // The checkpoint's processor cuts patches whatever the flag says.
+        (
+            json!({"model_type": "step3_vl", "image_token_id": 128001, "vision_config": {"enable_patch": false}}),
+            step3_remote(),
+        ),
+        (
+            json!({"model_type": "step5_vl", "image_token_id": 128001, "vision_config": {"enable_patch": null}}),
+            json!({}),
+        ),
+        (
+            json!({"model_type": "step3_vl", "image_token_id": 128002}),
+            step3_remote(),
+        ),
+        (json!({"model_type": "step3_vl"}), step3_remote()),
+        // The model sizes its features from the geometry; the processor hard-codes them.
+        (
+            json!({"model_type": "step3_vl", "image_token_id": 128001, "understand_projector_stride": 1}),
+            step3_remote(),
+        ),
+        (
+            json!({"model_type": "step3_vl", "image_token_id": 128001, "vision_config": {"patch_size": 16}}),
+            step3_remote(),
+        ),
+        // The config class keeps an explicit null, which the vision tower cannot use.
+        (
+            json!({"model_type": "step3_vl", "image_token_id": 128001, "vision_config": {"patch_size": null}}),
+            step3_remote(),
+        ),
+    ] {
+        let files = vec![
+            ("config.json", config.clone()),
+            ("processor_config.json", processor.clone()),
+        ];
+        let resolved = spec_from_model_dir(&step3("step3_vl", STEP3_IDS, files).dir().0);
+        assert!(
+            matches!(resolved, Err(MmError::Unsupported { .. })),
+            "{config} {processor}: {resolved:?}"
+        );
+    }
+    // AutoProcessor takes the class from the video settings when
+    // preprocessor_config.json is absent.
+    let mut flash = step3_checkpoints()[1].files.clone();
+    flash.push((
+        "video_preprocessor_config.json",
+        json!({"processor_class": "LlavaProcessor"}),
+    ));
+    let resolved = spec_from_model_dir(&step3("step3p7", STEP3_IDS, flash).dir().0);
+    assert!(
+        matches!(resolved, Err(MmError::Unsupported { .. })),
+        "{resolved:?}"
+    );
+    // AutoProcessor fails on a file it reads that is not a JSON object.
+    for settings in ["{", "[]", "null"] {
+        let flash = step3_checkpoints()[1].dir();
+        std::fs::write(flash.0.join("video_preprocessor_config.json"), settings).unwrap();
+        let resolved = spec_from_model_dir(&flash.0);
+        assert!(
+            matches!(resolved, Err(MmError::InvalidInput { .. })),
+            "{settings}: {resolved:?}"
+        );
+    }
+    let base = step3_checkpoints()[0].dir();
+    std::fs::write(base.0.join("tokenizer_config.json"), "[]").unwrap();
+    let resolved = spec_from_model_dir(&base.0);
+    assert!(
+        matches!(resolved, Err(MmError::InvalidInput { .. })),
+        "{resolved:?}"
+    );
+    // The ids are in tokenizer.json, which config.json alone does not give.
+    let resolved = spec_from_hf_configs(&json!({"model_type": "step5_vl"}).to_string(), "{}");
+    assert!(
+        matches!(&resolved, Err(MmError::Unsupported { message, .. }) if message.contains("tokenizer.json")),
+        "{resolved:?}"
+    );
+}
+
+#[test]
+fn step3_vl_sizing_follows_the_checkpoint_processor() {
+    let sizing = |checkpoint: &Checkpoint| match spec_from_model_dir(&checkpoint.dir().0) {
+        Ok(ProcessorSpec::Step3Vl(spec)) => (spec.sizing, spec.enable_patch),
+        other => panic!("{}: {other:?}", checkpoint.name),
+    };
+    let [base, flash, step5, robotics] = step3_checkpoints();
+    for checkpoint in [&base, &flash, &robotics] {
+        assert_eq!(sizing(checkpoint), (Step3VlSizing::Hf, true));
+    }
+    // No processor of its own: vLLM's port, which reads enable_patch.
+    assert_eq!(sizing(&step5), (Step3VlSizing::Vllm, true));
+    // A class in processor_config.json ends the search before the video file.
+    let named =
+        json!({"processor_class": "Step3VLProcessor", "auto_map": step3_remote()["auto_map"]});
+    let config = json!({"model_type": "step3_vl", "image_token_id": 128001});
+    let named = step3(
+        "step3_vl",
+        STEP3_IDS,
+        vec![("config.json", config), ("processor_config.json", named)],
+    )
+    .dir();
+    std::fs::write(named.0.join("video_preprocessor_config.json"), "{").unwrap();
+    let resolved = spec_from_model_dir(&named.0);
+    assert!(
+        matches!(&resolved, Ok(ProcessorSpec::Step3Vl(spec)) if spec.sizing == Step3VlSizing::Hf),
+        "{resolved:?}"
+    );
+    // transformers has no class of that name, so AutoProcessor finds no processor.
+    let bare = json!({"model_type": "step5_vl", "image_token_id": 128001, "processor_class": "Step3VLProcessor"});
+    let bare = step3("step5_vl", STEP3_IDS, vec![("config.json", bare)]);
+    assert_eq!(sizing(&bare), (Step3VlSizing::Vllm, true));
+    // The vision config classes default patch_size to 14.
+    let unset = step3_checkpoints()[0].dir();
+    let config = json!({"model_type": "step3_vl", "image_token_id": 128001, "understand_projector_stride": 2});
+    std::fs::write(unset.0.join("config.json"), config.to_string()).unwrap();
+    let resolved = spec_from_model_dir(&unset.0);
+    assert!(
+        matches!(&resolved, Ok(ProcessorSpec::Step3Vl(spec)) if spec.sizing == Step3VlSizing::Hf),
+        "{resolved:?}"
+    );
+    let off = json!({"model_type": "step5_vl", "image_token_id": 128001, "vision_config": {"enable_patch": false}});
+    let step5 = step3("step5_vl", STEP3_IDS, vec![("config.json", off)]);
+    assert_eq!(sizing(&step5), (Step3VlSizing::Vllm, false));
 }

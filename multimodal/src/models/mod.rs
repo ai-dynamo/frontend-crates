@@ -27,3 +27,4 @@ pub mod pixtral;
 #[cfg(feature = "audio")]
 pub mod qwen3_asr;
 pub mod qwen_vl;
+pub mod step3_vl;

@@ -488,6 +488,7 @@ Each item reproduces a specific Python behavior, most of them **bit-exactly**:
 | `models::gemma4::Gemma4Processor::process_item` / `layout` | HF `Gemma4Processor` with `Gemma4ImageProcessor` / `Gemma4ImageProcessorPil`, and `Gemma4UnifiedProcessor` with `Gemma4UnifiedImageProcessor` (transformers v5.19.0, torch 2.14.1) → `pixel_values`, `image_position_ids`, expanded ids | **bitwise**, one `[1, rows, patch values]` item per image (§16) |
 | `image::decode::decode_rgb_on_white` | vLLM 0.35.0 `convert_image_mode(ImageOps.exif_transpose(Image.open(...)), "RGB")`: Pillow's `convert("RGBA")`, then a paste over white | the pixels of `decode_rgb_exif_transposed` with alpha over white; where Pillow keeps another transparency entry than the image crate, the pixels of that entry are white. The forms known to differ from Pillow are `Unsupported` (§17) |
 | `models::hy_v4_vl::HyV4VlProcessor::process_item` / `layout` / `positions` | the HY4-VL image processor, prompt expansion and M-RoPE positions of vLLM 0.35.0, the engine that serves Hy4 → `pixel_values`, `image_grid_thw`, expanded ids, M-RoPE. transformers v5.27.0 `HYV4VLProcessor` is a reference column only: it differs in the alpha decode, a request's `size` and the PIL backend | **bitwise** against vLLM in 63 of the 71 cases of the HY4 parity table, one `[patches, 768]` item per image; the other 8 are `Unsupported` (§17) |
+| `models::step3_vl::Step3VlProcessor::process_item` / `layout` | `hf` sizing: the remote-code `Step3VLProcessor` of Step3-VL, Step3-VL-10B and Step-3.7-Flash (transformers v5.19.0, torch 2.14.1, Pillow 12.3.0); `vllm` sizing: vLLM 4e3463c87's port with Pillow 12.3.0, for Step-3.7-Flash, Step3-VL and Step-5 → `pixel_values`, `patch_pixel_values`, `num_patches`, `patch_newline_mask`, expanded ids | **bitwise** against torch's AVX2 CPU dispatch, one `[1, 3, 728, 728]` global view and its crops per image (§17) |
 
 For workers that transpose EXIF, pair `dimensions_exif_transposed` for token
 accounting with `decode_rgb_exif_transposed` for pixels. Raw APIs remain
@@ -1755,6 +1756,84 @@ The `mm_parity` test replays the 71 cases of
 
 Not implemented: video. vLLM 0.35.0, the engine that serves Hy4, refuses the HF
 video layout.
+## 17. Step3-VL images
+
+`models::step3_vl::Step3VlProcessor` (`ProcessorSpec::Step3Vl`, JSON
+`"family": "step3_vl"`) mirrors the remote-code `Step3VLProcessor`
+(`processing_step3.py`) of `stepfun-ai/step3`. `spec_from_model_dir`
+resolves the model types `step3_vl` (Step3-VL), `step3p7` (Step-3.7-Flash),
+`step5_vl` (Step-5) and `step_robotics` (Step3-VL-10B). The processor
+hard-codes its sizes and token counts, so the spec holds six token ids from
+`tokenizer.json`: `<im_patch>`, `<im_start>`, `<im_end>`,
+`<patch_start>`, `<patch_end>` and `<patch_newline>`. The checkpoints take
+images only.
+
+The spec's `sizing` selects the window rule. `hf` (the default) is the
+remote code's, which SGLang shares. `vllm` is vLLM's port: it differs only
+for a long side of exactly 728 (below), and it reads `enable_patch`, where
+`false` cuts no crops. The resolver gives a checkpoint with a processor
+reference `hf` sizing. Step-5-Preview names no processor, and vLLM runs it
+with its own port, so it gets `vllm` sizing and `vision_config.enable_patch`.
+So does a checkpoint that names only the class `Step3VLProcessor`, which
+transformers does not have.
+The resolver refuses a processor reference other than
+`processing_step3.Step3VLProcessor`, a processor class that is not a
+string, or that is not `Step3VLProcessor` when no reference is given, a
+`step3p7` checkpoint without the reference (transformers serves it with
+its own `Step3p7Processor`), a `vision_config.enable_patch` other than
+`true` with `hf` sizing (the remote code ignores the flag), a
+`vision_config.patch_size` other than 14 (its default) or a `step3_vl`
+`understand_projector_stride` other than 2 (the model sizes its features
+from them, while the processor hard-codes 169 and 81), and a
+`config.json` `image_token_id` that is missing or is not the
+`<im_patch>` id. A processor file that `AutoProcessor` reads and that is
+not a JSON object is `InvalidInput`.
+
+- **Decode.** `decode_rgb_exif_transposed` applies the EXIF orientation,
+  like transformers' `load_image`.
+- **Sizes.** An image whose short side is less than 32 pixels and whose
+  aspect ratio is more than 4 gets black padding at the right or the bottom
+  to a square. An image longer than 3024 pixels then shrinks with PIL's
+  bilinear filter to a long side of 3024, or 3023 when the scaled side
+  truncates. A long side of at most 728 gets no crops up to an aspect ratio
+  of 1.5, and crops of the short side above it.
+  With `vllm` sizing, this rule covers a long side below 728 only.
+  A longer image gets 504-pixel crops, or crops of the short side when that
+  is smaller and the aspect ratio is more than 4. PIL's bilinear filter
+  stretches each side longer than a crop to whole crops, with one more crop
+  when the remainder is more than a fifth of a crop as f64 computes it (220
+  pixels over 100-pixel crops gives 3); a shorter side stays.
+  The part of a crop past the edge is black.
+- **Pixels.** Each crop, and the whole image as the global view, is divided
+  by 255 and normalized with the CLIP mean and std in f32. Torch's antialias
+  bilinear interpolate then resizes the floats: each crop to 504x504, the
+  global view to 728x728. `pixel_values` is `[1, 3, 728, 728]`. The aux
+  tensors `patch_pixel_values` (`[crops, 3, 504, 504]`), `num_patches`
+  and `patch_newline_mask` (1 for each crop that a `<patch_newline>`
+  follows) hold the crops.
+- **Prompt.** Each `<im_patch>` expands to `<patch_start>`, 81
+  `<im_patch>` and `<patch_end>` for each crop in row order, with
+  `<patch_newline>` after each row but the last, then `<im_start>`, 169
+  `<im_patch>` and `<im_end>`. Only the `<im_patch>` positions take
+  features. Positions are 1-D. The count needs only the width and height, so
+  `num_media_tokens` gives it from `MediaMetadata`: 337 for an 800x600
+  image.
+
+The `mm_parity` test replays the 37 cases of
+`tests/fixtures/mm_parity/step3.json` with `hf` sizing, and the 20 cases of
+`tests/fixtures/mm_parity/step-3.7-flash.json` with `vllm` sizing. vLLM
+tests `long < 728` where the remote code tests `long <= 728`, so with `vllm`
+sizing an image whose long side is exactly 728 takes the rule of the longer
+sides: 728x728 gives 504 tokens with `vllm` sizing and 171 with `hf`. Above
+4:1 both rules take the short side as the window: 728x100 gives 835 tokens
+with both.
+
+Not implemented: a request override of `enable_patch`, which vLLM takes
+from `mm_processor_kwargs`; the spec holds one value per model. An image
+narrower than 32 pixels and longer than 13,377 pixels pads to a square of
+more than 178,956,970 pixels, and an image whose crops hold more than
+178,956,970 pixels (a 50000x32 image shrinks to 3024x1 and takes 3024 crops)
+is `LimitExceeded`; HF processes both.
 
 ## 18. Roadmap
 
@@ -1793,8 +1872,9 @@ What remains:
    `models::qwen_vl` (§2), LLaVA-1.5 has image preprocessing (§12), Llama 4
    has image preprocessing (§13), Phi-3-Vision and Phi-3.5-Vision have image
    preprocessing (§14), LLaVA-NeXT has image preprocessing and
-   metadata-only image counts (§15), Gemma 4 has image preprocessing (§16), and
-   HY4-VL has image preprocessing (§17).
+   metadata-only image counts (§15), Gemma 4 has image preprocessing (§16),
+   HY4-VL has image preprocessing (§17), and Step3-VL has image preprocessing
+   and metadata-only image counts (§17).
 
 ### Video and audio: planned layout
 

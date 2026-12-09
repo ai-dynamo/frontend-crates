@@ -32,6 +32,7 @@ use crate::models::pixtral::{PixtralProcessor, PixtralSpec};
 use crate::models::qwen_vl::{QWEN3_VL_FRAMES, QwenVlSpec, QwenVlVideoSpec, Resampler};
 #[cfg(feature = "audio")]
 use crate::models::qwen3_asr::{Qwen3AsrProcessor, Qwen3AsrSpec};
+use crate::models::step3_vl::{Step3VlProcessor, Step3VlSizing, Step3VlSpec};
 use crate::{MmError, Result};
 use serde_json::{Map, Value, json};
 
@@ -93,6 +94,9 @@ pub enum ProcessorSpec {
     LlavaNext(LlavaNextSpec),
     /// HY4-VL images: HF `HYV4VLProcessor`.
     HyV4Vl(HyV4VlSpec),
+    /// Step3-VL, Step3-VL-10B, Step-3.7-Flash and Step-5 images: the remote-code
+    /// `Step3VLProcessor`.
+    Step3Vl(Step3VlSpec),
 }
 
 // serde's internally tagged enum buffer treats arbitrary-precision decimals
@@ -168,6 +172,7 @@ impl TryFrom<Value> for ProcessorSpec {
             Some("gemma4") => serde_json::from_value(value).map(Self::Gemma4),
             Some("hy_v4_vl") => serde_json::from_value(value).map(Self::HyV4Vl),
             Some("llava_next") => serde_json::from_value(value).map(Self::LlavaNext),
+            Some("step3_vl") => serde_json::from_value(value).map(Self::Step3Vl),
             _ => Err(serde::de::Error::custom(
                 "unknown or missing processor family",
             )),
@@ -204,6 +209,7 @@ pub fn build_processor(
         ProcessorSpec::Gemma4(spec) => Ok(Box::new(Gemma4Processor::new(spec)?)),
         ProcessorSpec::HyV4Vl(spec) => Ok(Box::new(HyV4VlProcessor::new(spec)?)),
         ProcessorSpec::LlavaNext(spec) => Ok(Box::new(LlavaNextProcessor::new(spec)?)),
+        ProcessorSpec::Step3Vl(spec) => Ok(Box::new(Step3VlProcessor::new(spec)?)),
     }
 }
 
@@ -363,6 +369,9 @@ fn spec_from_sources(config: &Value, sources: &ProcessorSources) -> Result<Proce
         )),
         Some(model_type @ ("inkling2" | "inkling2_loop")) => Err(MmError::unsupported(format!(
             "{model_type} keeps its image token id in the tokenizer files; use spec_from_model_dir"
+        ))),
+        Some(model_type) if STEP3_VL.contains(&model_type) => Err(MmError::unsupported(format!(
+            "{model_type} keeps its image token ids in tokenizer.json; use spec_from_model_dir"
         ))),
         Some("mistral_large4") => Err(MmError::unsupported(
             "mistral_large4: the [IMG_BREAK] and [IMG_END] ids are only in params.json; \
@@ -2006,8 +2015,9 @@ pub fn processor_sources(dir: &std::path::Path) -> Result<ProcessorSources> {
 /// [`spec_from_hf_configs`] over a local model directory: `config.json` and
 /// the [`processor_sources`] of `dir`. A Qwen3-VL, Qwen3.5, `qwen4_exp` or
 /// `qwen4_moe` directory also resolves [`QwenVlSpec::video`]; a video config
-/// the crate cannot honor leaves it `None`. `nemotron_h_omni`, `llama4` and
-/// `phi3_v` also need `tokenizer.json`. `NemotronH_Nano_Omni_Reasoning_V3` also needs
+/// the crate cannot honor leaves it `None`. `nemotron_h_omni`, `llama4`, `phi3_v`
+/// and the Step3-VL family (`step3_vl`, `step3p7`, `step5_vl` and `step_robotics`)
+/// also need `tokenizer.json`. `NemotronH_Nano_Omni_Reasoning_V3` also needs
 /// `tokenizer.json`, and resolves to [`ProcessorSpec::NemotronVlVllm`] at vLLM's default
 /// `--max-model-len` and `--video-pruning-rate`. It reads only the image settings it
 /// checks: the nested entry when `processor_config.json` parses and holds one, else
@@ -2105,6 +2115,39 @@ pub fn spec_from_model_dir(dir: &std::path::Path) -> Result<ProcessorSpec> {
                 MmError::invalid_input_with_source("invalid tokenizer.json", error)
             })?;
             resolve_phi3_v(&processor_sources(dir)?, &tokenizer).map(ProcessorSpec::Phi3V)
+        }
+        Some(model_type) if STEP3_VL.contains(&model_type) => {
+            let sources = processor_sources(dir)?;
+            // Until a file names a class, AutoProcessor reads the image settings when
+            // preprocessor_config.json exists, and the video settings when it does not.
+            let settings = if processor_selector(&sources.processor).0.is_some() {
+                None
+            } else if dir.join("preprocessor_config.json").is_file() {
+                sources.image.as_ref()
+            } else if dir.join("video_preprocessor_config.json").is_file() {
+                // AutoProcessor fails on the unreadable file that `sources` skips.
+                if sources.video.is_none() {
+                    read_optional_json(dir, "video_preprocessor_config.json")?;
+                }
+                sources.video.as_ref()
+            } else {
+                None
+            };
+            // AutoProcessor fails on a file it reads that is not a JSON object.
+            fn object(value: &Value) -> Result<&Map<String, Value>> {
+                value.as_object().ok_or_else(|| {
+                    MmError::invalid_input("step3_vl: a processor file is not a JSON object")
+                })
+            }
+            let settings = settings.map(object).transpose()?;
+            let tokenizer_config = read_optional_json(dir, "tokenizer_config.json")?;
+            let selectors = [
+                Some(&sources.processor),
+                settings,
+                tokenizer_config.as_ref().map(object).transpose()?,
+                config.as_object(),
+            ];
+            resolve_step3_vl(&config, selectors, &tokenizer()?).map(ProcessorSpec::Step3Vl)
         }
         Some(model_type @ ("llava" | "llava_next")) => {
             let sources = processor_sources(dir)?;
@@ -3585,6 +3628,86 @@ fn resolve_phi3_v(sources: &ProcessorSources, tokenizer: &Value) -> Result<Phi3V
         )
     })?;
     Phi3VProcessor::new(spec.clone())?;
+    Ok(spec)
+}
+
+/// The model types of the checkpoints that run the remote-code `Step3VLProcessor`:
+/// Step3-VL, Step-3.7-Flash, Step-5 and Step3-VL-10B.
+const STEP3_VL: [&str; 4] = ["step3_vl", "step3p7", "step5_vl", "step_robotics"];
+
+/// The token ids of a Step3-VL family checkpoint. Its `Step3VLProcessor` hard-codes
+/// the sizes and counts and reads only the tokenizer. Without the remote-code
+/// reference, `AutoProcessor` finds no processor (transformers has no
+/// `Step3VLProcessor`), so such a checkpoint (Step-5-Preview) runs only on vLLM's
+/// port and takes `vllm` sizing, which also reads `vision_config.enable_patch`.
+/// The checkpoint's processor ignores that flag, so with `hf` sizing a checkpoint
+/// that turns the patches off is refused. A `step3p7` checkpoint without the
+/// reference loads transformers' own `Step3p7Processor`, so it is refused too.
+/// `selectors` are the settings that `AutoProcessor` reads, in its order.
+fn resolve_step3_vl(
+    config: &Value,
+    selectors: [Option<&Map<String, Value>>; 4],
+    tokenizer: &str,
+) -> Result<Step3VlSpec> {
+    let model_type = config["model_type"].as_str().unwrap_or_default();
+    let refuse = |what: String| Err(MmError::unsupported(format!("{model_type}: {what}")));
+    let sizing = match processor_class(selectors.into_iter().map(Ok))? {
+        (Some(class), _) if !class.is_string() => {
+            return refuse(format!("processor class {class} cannot be honored"));
+        }
+        (_, Some(remote)) if remote != "processing_step3.Step3VLProcessor" => {
+            return refuse(format!("AutoProcessor {remote} cannot be honored"));
+        }
+        (_, Some(_)) => Step3VlSizing::Hf,
+        (_, None) if model_type == "step3p7" => {
+            return refuse("transformers' Step3p7Processor cannot be honored".into());
+        }
+        (Some(class), None) if class != "Step3VLProcessor" => {
+            return refuse(format!("processor class {class} cannot be honored"));
+        }
+        (_, None) => Step3VlSizing::Vllm,
+    };
+    let enable_patch = match config["vision_config"].get("enable_patch") {
+        None | Some(Value::Bool(true)) => true,
+        Some(Value::Bool(false)) if sizing == Step3VlSizing::Vllm => false,
+        Some(other) => {
+            return refuse(format!(
+                "vision_config.enable_patch = {other} cannot be honored"
+            ));
+        }
+    };
+    // The model sizes its features from these keys (patch_size defaults to 14; only step3_vl's
+    // tower reads the stride, which defaults to 1), while the processor hard-codes 169 and 81.
+    let (patch_size, stride) = (
+        config["vision_config"].get("patch_size"),
+        &config["understand_projector_stride"],
+    );
+    if patch_size.is_some_and(|size| *size != 14) || (model_type == "step3_vl" && *stride != 2) {
+        return refuse(format!(
+            "vision_config.patch_size = {} with understand_projector_stride = {stride} cannot be honored",
+            patch_size.unwrap_or(&Value::from(14))
+        ));
+    }
+    let added = NemotronTokenizer::<serde::de::IgnoredAny>::parse(tokenizer)?;
+    let spec = Step3VlSpec {
+        image_token_id: added.token_id("<im_patch>")?,
+        image_start_token_id: added.token_id("<im_start>")?,
+        image_end_token_id: added.token_id("<im_end>")?,
+        patch_start_token_id: added.token_id("<patch_start>")?,
+        patch_end_token_id: added.token_id("<patch_end>")?,
+        patch_newline_token_id: added.token_id("<patch_newline>")?,
+        sizing,
+        enable_patch,
+    };
+    // The model writes the features at config.json's id; its default differs by checkpoint.
+    let declared = &config["image_token_id"];
+    if *declared != spec.image_token_id {
+        return refuse(format!(
+            "config.json image_token_id = {declared} is not the <im_patch> id {}",
+            spec.image_token_id
+        ));
+    }
+    Step3VlProcessor::new(spec.clone())?;
     Ok(spec)
 }
 
