@@ -45,8 +45,8 @@ The composite, normalize and patchify code in
 [SGLang PR #34188](https://github.com/sgl-project/sglang/pull/34188) at commit
 `bd09a3d36c2f306773e459bfe6d74c02045ac3a6`, authored by Kan Wu. The Kimi-K3
 adapters of `multimodal/tests/fixtures/mm_parity/families/kimi_k3.py` (the
-`KimiK3ImageProcessor` CPU path and the shared `size_tokens` in
-`spec_shared`) are adapted from SGLang's
+`KimiK3ImageProcessor` CPU path and the size header's `text_table`) are
+adapted from SGLang's
 `rust/sglang-processor/tests/scripts/generate_mm_parity.py` at commit
 `a2ffd214696ea7144d3c237133a15df3315d900b`. The image path mirrors the
 Kimi-K3 checkpoint's `kimi_k3_vision_processing.py` and `media_utils.py`.

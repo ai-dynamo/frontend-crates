@@ -109,7 +109,9 @@ kwarg too large to record, such as `image_position_ids_sha256`;
 `feature_dtypes`, `mrope_sha256` and `mrope_delta`. Digests use the reference's byte order: `<i4` ids, `<f4`
 features, `<i8` positions, bfloat16 bits as `<u2`. The replay compares only
 the fields that `expected` holds. `spec_shared` holds the spec fields of every
-case, such as a token table; the replay merges it into each case's `spec`.
+case; the replay merges it into each case's `spec`. `text_table`, a key that
+this crate adds, holds the tokenizer's ids of the text an expansion prints; the
+replay's text encoder reads it.
 
 Unlike SGLang's tables, `expected` holds the HF baseline, not the gate: the
 crate must equal the column that `target` names. These keys add the framework
