@@ -1717,9 +1717,7 @@ records:
 
           <parameter=note>
 
-          <think>雪'
-      - kind: text
-        text: '
+          <think>雪</think>
 
           </parameter>
 
@@ -1735,9 +1733,7 @@ records:
 
             <parameter=note>
 
-            <think>雪'
-        - kind: text
-          text: '
+            <think>雪</think>
 
             </parameter>
 
@@ -2132,101 +2128,43 @@ records:
     request: 1c9d42228b3bbafbcffa441421c7a9d0f7c642ee6f296a6afed582da598bebc4
     output:
       assembled:
-      - kind: text
-        text: '<tool_call>
-
-          <function=run>
-
-
-          </function>
-
-          </tool_call><tool_call>
-
-          <function=not_offered>
-
-          <parameter=x>
-
-          2
-
-          </parameter>
-
-          </function>
-
-          </tool_call>'
+      - kind: tool_call
+        name: run
+        arguments: '{}'
+      - kind: tool_call
+        name: not_offered
+        arguments: '{"x":"2"}'
       chunks:
+      - expected: []
+      - expected: []
+      - expected: []
+      - expected: []
       - expected:
-        - kind: text
-          text: <tool_call>
+        - kind: tool_call
+          name: run
+          arguments: '{}'
+          complete: true
+      - expected: []
+      - expected: []
+      - expected: []
+      - expected: []
+      - expected: []
+      - expected: []
       - expected:
-        - kind: text
-          text: '
-
-            '
+        - kind: tool_call
+          name: not_offered
+          arguments: '{'
+          complete: false
+      - expected: []
+      - expected: []
+      - expected: []
       - expected:
-        - kind: text
-          text: <function=run>
-      - expected:
-        - kind: text
-          text: '
-
-
-            '
-      - expected:
-        - kind: text
-          text: </function>
-      - expected:
-        - kind: text
-          text: '
-
-            '
-      - expected:
-        - kind: text
-          text: </tool_call>
-      - expected:
-        - kind: text
-          text: <tool_call>
-      - expected:
-        - kind: text
-          text: '
-
-            '
-      - expected:
-        - kind: text
-          text: <function=not_offered>
-      - expected:
-        - kind: text
-          text: '
-
-            '
-      - expected:
-        - kind: text
-          text: <parameter=x>
-      - expected:
-        - kind: text
-          text: '
-
-            2
-
-            '
-      - expected:
-        - kind: text
-          text: </parameter>
-      - expected:
-        - kind: text
-          text: '
-
-            '
-      - expected:
-        - kind: text
-          text: </function>
-      - expected:
-        - kind: text
-          text: '
-
-            '
-      - expected:
-        - kind: text
-          text: </tool_call>
+        - kind: tool_call
+          name: null
+          arguments: '"x":"2"}'
+          complete: true
+      - expected: []
+      - expected: []
       - expected: []
   gpt_oss_quoted_call_header_then_visible_prose:
     case_key: UNIFIED.8-native_quoted_control_in_response_json_string_then_prose
