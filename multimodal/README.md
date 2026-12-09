@@ -1447,8 +1447,12 @@ reports counts only.
   image flag, a `do_convert_rgb` that is off, a `rescale_factor` that the
   active rescale or normalization cannot use, normalization statistics other
   than one number or one per channel, a zero `image_std`, a
-  `model_max_length` that is not a number, and an `auto_map` that is not an
-  object. A refused
+  `model_max_length` that is not a number, an `auto_map` that is not an object
+  in `tokenizer_config.json` or not an object, a list or a string elsewhere,
+  a tokenizer file that is not an object, and a `tokenizer.json` with an
+  absent or non-boolean row flag, a merge outside the vocabulary, or a model,
+  pre-tokenizer, decoder or post-processor other than that of both
+  checkpoints. A refused
   directory is unsupported (§2.1), so a router routes it on the text prefix.
 
 The `mm_parity` test replays the 31 cases of

@@ -69,7 +69,15 @@ impl Drop for ModelDir {
 /// A vocabulary entry makes the tokenizers library load the added token at `id`.
 fn add_token(files: &mut Value, id: u32, content: &str) {
     let tokenizer = &mut files["tokenizer.json"];
-    (tokenizer["added_tokens"].as_array_mut().unwrap()).push(json!({"id": id, "content": content}));
+    (tokenizer["added_tokens"].as_array_mut().unwrap()).push(json!({
+        "id": id,
+        "content": content,
+        "single_word": false,
+        "lstrip": false,
+        "rstrip": false,
+        "normalized": false,
+        "special": true
+    }));
     tokenizer["model"]["vocab"][content] = json!(id);
 }
 
@@ -275,6 +283,14 @@ fn accepts_what_transformers_also_loads() {
             image["do_rescale"] = json!(false);
         },
         |files| files["tokenizer_config.json"] = json!({"eos_token": null, "model_max_length": 8}),
+        |files| {
+            files["tokenizer_config.json"] = json!({"eos_token": 1, "pad_token": {}});
+            files["special_tokens_map.json"] =
+                json!({"eos_token": "<|endoftext|>", "pad_token": "<|endoftext|>"});
+        },
+        |files| files["processor_config.json"]["auto_map"] = json!([]),
+        |files| files["processor_config.json"]["image_processor"]["auto_map"] = json!("x"),
+        |files| files["config.json"]["auto_map"] = json!([]),
     ] {
         let mut files = checkpoint();
         edit(&mut files);
@@ -402,7 +418,15 @@ fn refuses_what_transformers_cannot_run_or_the_crate_cannot_honor() {
             files["special_tokens_map.json"] = json!({"model_specific_special_tokens": null});
         },
         |files| files["tokenizer_config.json"] = json!({"auto_map": null}),
-        |files| files["processor_config.json"]["auto_map"] = json!([]),
+        |files| files["tokenizer_config.json"] = json!({"auto_map": []}),
+        |files| files["tokenizer.json"]["model"]["type"] = json!("WordPiece"),
+        |files| files["tokenizer.json"]["model"]["fuse_unk"] = json!(true),
+        |files| files["tokenizer.json"]["pre_tokenizer"] = json!({"type": "Whitespace"}),
+        |files| files["tokenizer.json"]["decoder"] = json!({"type": "BPEDecoder"}),
+        |files| files["tokenizer.json"]["post_processor"] = json!({"type": "ByteLevel"}),
+        |files| files["tokenizer.json"]["version"] = json!("2.0"),
+        |files| files["tokenizer.json"]["foo"] = json!(1),
+        |files| files["tokenizer_config.json"] = json!({"auto_map": [null, null]}),
     ] {
         assert!(matches!(refused(edit), MmError::Unsupported { .. }));
     }
@@ -527,6 +551,25 @@ fn refuses_what_transformers_cannot_run_or_the_crate_cannot_honor() {
         |files| files["tokenizer_config.json"] = json!({"extra_special_tokens": "x"}),
         |files| files["tokenizer_config.json"] = json!({"model_max_length": "8"}),
         |files| files["tokenizer_config.json"] = json!({"extra_special_tokens": 0}),
+        |files| files["tokenizer_config.json"] = json!([]),
+        |files| {
+            files["tokenizer_config.json"] = json!({});
+            files["special_tokens_map.json"] = json!([]);
+        },
+        |files| files["tokenizer.json"]["added_tokens"][0]["special"] = json!("false"),
+        |files| files["tokenizer.json"]["added_tokens"][0]["normalized"] = Value::Null,
+        |files| {
+            let row = files["tokenizer.json"]["added_tokens"][0]
+                .as_object_mut()
+                .unwrap();
+            row.remove("lstrip");
+        },
+        |files| {
+            files["tokenizer_config.json"] = json!({"extra_special_tokens": 0});
+            files["special_tokens_map.json"] =
+                json!({"additional_special_tokens": ["<|endoftext|>"]});
+        },
+        |files| files["tokenizer.json"]["model"]["merges"] = json!([["<|unused_200054|>", "x"]]),
         |files| {
             files["tokenizer_config.json"] =
                 json!({"model_specific_special_tokens": {"image_token": 1}})
