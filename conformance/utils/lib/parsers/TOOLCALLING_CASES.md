@@ -759,7 +759,7 @@ parenthetical names the originating incident. No separate
 
 ## Adding a new tool-call parser
 
-Author new coverage in `UNIFIED_CASES.md` and `gen_unified_golden.py`. Cover single and multiple calls, text preservation, malformed and truncated inputs, empty and typed arguments, reasoning boundaries, and grammar-specific forms. Run each applicable request against the frozen Dynamo version inventory. The taxonomy above documents retained historical tests; it is not the active authoring workflow.
+Author new coverage in `UNIFIED_CASES.md` and `gen_unified_golden.py`. Cover single and multiple calls, text preservation, malformed and truncated inputs, empty and typed arguments, reasoning boundaries, and grammar-specific forms. Recapture native Dynamo v2 Latest through the [capture workflow](../../../README.md#parser-behavior-changes-and-recorded-yaml), and follow the [capture rules](../../../../AGENTS.md#conformance-captures); don't back-capture older v2 releases. The taxonomy above documents retained historical tests; it is not the active authoring workflow.
 
 ## Shared schema conformance probes
 

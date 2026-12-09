@@ -333,6 +333,7 @@ async fn collect_unary(
             },
             finish_reason: Some(oai_finish),
             logprobs: None,
+            token_ids: None,
         }],
         usage: usage.map(|u| CompletionUsage {
             prompt_tokens: u.prompt_tokens,
@@ -386,6 +387,7 @@ fn make_chunk(
             },
             finish_reason,
             logprobs: None,
+            token_ids: None,
         }],
         usage,
         system_fingerprint: None,
