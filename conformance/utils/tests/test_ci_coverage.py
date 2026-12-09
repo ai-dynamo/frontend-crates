@@ -424,6 +424,29 @@ def test_qualification_matrix_installs_the_bundler_before_execution():
     assert "matrix.bundler" in steps[installation]["if"]
 
 
+def test_release_runs_full_cargo_checks_before_publishing_without_cache_restore():
+    root = Path(__file__).resolve().parents[3]
+    release = yaml.safe_load((root / ".github/workflows/release.yml").read_text())["jobs"]["release"]
+    ci_rust = yaml.safe_load((root / ".github/workflows/ci.yml").read_text())["jobs"]["rust"]
+    steps = release["steps"]
+    cargo_tools = next(step for step in steps if step.get("name") == "Install cargo tools")
+    rust_cargo_tools = next(step for step in ci_rust["steps"] if step.get("name") == "Install cargo tools")
+    full_cargo = next(step for step in steps if step.get("name") == "Full Cargo tests before publishing (no cache)")
+    bump = next(index for index, step in enumerate(steps)
+                if step.get("name") == "Bump versions for crates whose own files changed")
+    publish = next(index for index, step in enumerate(steps)
+                   if step.get("run", "").startswith("release-plz release"))
+    assert release["timeout-minutes"] == 60
+    assert cargo_tools["uses"] == rust_cargo_tools["uses"]
+    assert cargo_tools["with"] == rust_cargo_tools["with"]
+    assert release["env"] == ci_rust["env"]
+    assert full_cargo["run"] == "ci/rust.sh full"
+    full_cargo_index = steps.index(full_cargo)
+    assert full_cargo_index < bump < publish
+    assert full_cargo.get("continue-on-error") is not True
+    assert not any(step.get("uses", "").startswith("actions/cache/restore@") for step in steps)
+
+
 @pytest.mark.parametrize("include_history", [False, True])
 @pytest.mark.parametrize("scope", ["fixtures", "publication"])
 def test_browser_collection_declares_latest_and_history_dependencies(tmp_path, include_history, scope):
