@@ -324,7 +324,7 @@ The accounting covers every version/mode selection and active family/case pair. 
 | Parser error | A parser invocation returned an error or panicked. |
 | Unsupported capability | The family, request mode, or parser API is unavailable. These rows do not count as executions. |
 | Source/build blocker | vLLM Rust `0.0.1` has no matching upstream release tag in the frozen refs; execution evidence is blocked. |
-| Missing evidence | No combination lacks a recorded outcome or explicit blocker. |
+| Missing evidence | A combination with no recorded outcome and no explicit blocker. There should be none. |
 
 Both direct batch and batch + jail-buffer observations project final reasoning text, visible content, and ordered tool calls into final events. Those events are compared to the original ordered GOLDEN. Lost reasoning/content/tool interleaving is a mismatch even when every final field retains its text. The matrix, case popups, and Detailed table use the same selected captures against GOLDEN. Popups show the actual final fields and label batch rows “Order/chunk not applicable for batch”; batch observations contain no synthetic chunk emissions. JSON includes per-capture accounting and mismatch counts. Considered counts active family/case pairs checked against a version; attempted counts pipeline invocations, including parser exceptions. Captured counts successful final observations; unsupported modes/families, source blockers, and missing captures are separate.
 
