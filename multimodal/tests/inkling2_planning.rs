@@ -91,8 +91,7 @@ fn a_flat_preprocessor_config_takes_the_default_placeholder() {
 }
 
 /// `Inkling2Processor` takes the tokenizer's `image_token` before its own, and
-/// the tokenizer takes the id from `tokenizer.json`: an added token, else a
-/// vocabulary entry.
+/// the id is the added token of `tokenizer.json`.
 #[test]
 fn the_tokenizer_names_the_image_token_and_gives_its_id() {
     let mut files = checkpoint();
@@ -131,11 +130,6 @@ fn the_tokenizer_names_the_image_token_and_gives_its_id() {
         files["tokenizer_config.json"] = tokenizer_config;
         assert_eq!(resolve(&files).unwrap(), table_spec());
     }
-    files["tokenizer.json"] = json!({
-        "added_tokens": [],
-        "model": {"vocab": {"<|unused_200054|>": 200054}}
-    });
-    assert_eq!(resolve(&files).unwrap(), table_spec());
 }
 
 /// The vision tower packs square cells of `patch_size × spatial_merge_size`,
@@ -252,6 +246,10 @@ fn refuses_what_transformers_cannot_run_or_the_crate_cannot_honor() {
                 json!({"fast_tokenizer_files": ["tokenizer.4.0.0.json"]})
         },
         |files| files["tokenizer_config.json"] = json!({"size": null}),
+        |files| {
+            files["tokenizer_config.json"] =
+                json!({"auto_map": [null, "custom_tokenizer.InklingTokenizer"]})
+        },
         |files| files["tokenizer_config.json"] = json!({"do_resize": true}),
     ] {
         assert!(matches!(refused(edit), MmError::Unsupported { .. }));
@@ -274,6 +272,27 @@ fn refuses_what_transformers_cannot_run_or_the_crate_cannot_honor() {
                 json!({"height": 20, "width": 40})
         },
         |files| files["tokenizer_config.json"] = json!({"size": {"height": 20, "width": 80}}),
+        |files| {
+            files["tokenizer.json"] = json!({
+                "added_tokens": [],
+                "model": {"vocab": {"<|unused_200054|>": 200054}}
+            })
+        },
+        |files| files["tokenizer_config.json"] = json!({"split_special_tokens": true}),
+        |files| {
+            for added in files["tokenizer.json"]["added_tokens"]
+                .as_array_mut()
+                .unwrap()
+            {
+                added["single_word"] = json!(true);
+            }
+        },
+        |files| {
+            files["tokenizer.json"]["added_tokens"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!({"id": 1, "content": "<|unused_200054|><|unused_200054|>"}))
+        },
         |files| files["config.json"]["vision_config"] = json!({"native_patch_size": 16}),
         |files| files["config.json"]["vision_config"] = json!({"patch_size": 20.0}),
         |files| files["config.json"]["image_token_id"] = json!(4),

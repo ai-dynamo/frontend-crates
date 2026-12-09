@@ -834,9 +834,12 @@ fn resolve_inkling2(
         &tokenizer_config,
         config,
     ];
-    // A caller that trusts remote code runs the `auto_map` classes instead.
-    if selectors.iter().any(|doc| {
-        (doc["auto_map"].as_object()).is_some_and(|map| map.values().any(|class| !class.is_null()))
+    // A caller that trusts remote code runs the `auto_map` classes instead. A list is the
+    // legacy `AutoTokenizer` form.
+    if selectors.iter().any(|doc| match &doc["auto_map"] {
+        Value::Object(map) => map.values().any(|class| !class.is_null()),
+        Value::Array(classes) => classes.iter().any(|class| !class.is_null()),
+        _ => false,
     }) {
         return Err(MmError::unsupported(
             "inkling2: an auto_map class cannot be honored",
@@ -966,15 +969,23 @@ fn resolve_inkling2(
             .as_str()
             .ok_or_else(|| MmError::invalid_input("inkling2: image_token is not a string"))?,
     };
-    // `convert_tokens_to_ids` reads the vocabulary when no added token matches.
-    let image_token_id =
-        match NemotronTokenizer::<serde::de::IgnoredAny>::parse(tokenizer)?.token_id(token) {
-            Ok(id) => id,
-            Err(error) => (NemotronTokenizer::<Value>::parse(tokenizer)?.model["vocab"][token]
-                .as_i64())
-            .and_then(|id| i32::try_from(id).ok())
-            .ok_or(error)?,
-        };
+    // The processor repeats the marker as text. A vocabulary entry, a word boundary, a longer
+    // added token or `split_special_tokens` can merge the copies.
+    let added = NemotronTokenizer::<serde::de::IgnoredAny>::parse(tokenizer)?;
+    let image_token_id = added.token_id(token)?;
+    if tokenizer_config["split_special_tokens"] == true
+        || (added.added_tokens.iter()).any(|other| {
+            if other.content == token {
+                other.single_word
+            } else {
+                other.content.starts_with(token)
+            }
+        })
+    {
+        return Err(MmError::invalid_input(format!(
+            "inkling2: the copies of {token} can merge into other tokens"
+        )));
+    }
     // The model finds the image positions by its own id.
     let model_id = match config.get("image_token_id") {
         // `Inkling2Config.image_token_id`.
@@ -1722,6 +1733,8 @@ const NEMOTRON_VL_VIDEO: &[&str] = &["video_target_num_patches", "video_maintain
 struct AddedToken {
     id: i32,
     content: String,
+    #[serde(default)]
+    single_word: bool,
 }
 
 /// The parts of a Nemotron `tokenizer.json` that resolution reads. The image

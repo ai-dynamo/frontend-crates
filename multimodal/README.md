@@ -1406,7 +1406,10 @@ reports counts only.
   `tokenizer_config.json`, `model_specific_special_tokens` when
   `from_pretrained` keeps it, then a top-level AddedToken), else the `image_token` of
   `processor_config.json`, else `<|unused_200054|>`. Its id is the added
-  token of `tokenizer.json`, else the vocabulary entry. The model finds the
+  token of `tokenizer.json`. The processor repeats the marker as text, and the
+  crate refuses four forms whose copies can merge: a vocabulary entry alone, a
+  `single_word` marker or a longer added token that starts with it in
+  `tokenizer.json`, and `split_special_tokens`. The model finds the
   image positions by the `image_token_id` of `config.json`, 200054 when
   absent, so the crate refuses another id. vLLM's `Inkling2MultiModalProcessor`
   reads none of these files: it fixes 40 × 40 cells and the id 200054, as
