@@ -261,6 +261,10 @@ def history_request_contract(site, identities):
     implementations = {capture["implementation"] for capture in current}
     embedded_ids = {f"{implementation}@{latest_capture_version(capture['version'] for capture in current if capture['implementation'] == implementation)}"
                     for implementation in implementations}
+    # Native Latest embeds each family's current capture, which may span
+    # several crate versions. Other producers retain their existing routing.
+    embedded_ids.update(f"{capture['implementation']}@{capture['version']}"
+                        for capture in current if capture["implementation"] == "dynamo_v2")
     embedded_families = {resource["family"] for resource in embedded["sources"]["unified"]
                          if resource["kind"] == "inputs-and-golden"}
     candidates = catalog["sources"]["candidates"]
@@ -274,7 +278,8 @@ def history_request_contract(site, identities):
         if implementation == "dynamo":
             implementation = "dynamo_v2"
             identity = f"{implementation}@{version}"
-        grouped = implementation in {"dynamo_v1", "dynamo_v1_jail"} and (version == "Latest" or version.endswith(".x"))
+        grouped = ((implementation in {"dynamo_v1", "dynamo_v1_jail"} and (version == "Latest" or version.endswith(".x")))
+                   or (implementation == "dynamo_v2" and version == "Latest"))
         if grouped:
             family_versions = {}
             if version == "Latest":
@@ -290,8 +295,9 @@ def history_request_contract(site, identities):
                     unified_history._capture_release_sort_key(item["version"]),
                 )):
                     family_versions.update(dict.fromkeys(item["capture_families"], item["version"]))
-            families = {family for item in resources if item["kind"] == "inputs-and-golden"
-                        for family in item.get("families", [item.get("family")])}
+            families = (set(family_versions) if implementation == "dynamo_v2" else
+                        {family for item in resources if item["kind"] == "inputs-and-golden"
+                         for family in item.get("families", [item.get("family")])})
         else:
             candidate = next(item for item in candidates
                              if item["implementation"] == implementation and item["version"] == version)

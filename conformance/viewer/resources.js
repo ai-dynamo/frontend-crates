@@ -32,7 +32,7 @@ function component(value, where) {
   string(value, where);
   if (!value || ['.', '..'].includes(value) || /[/\\\0]/.test(value)) throw new Error(`${where} must be one safe path component`);
 }
-function request(value, where) {
+function request(value, where, family) {
   const fields = ['input', 'init', 'finish_reason', 'tools', 'chunks'];
   keys(value, fields, fields, where);
   string(value.input, `${where}.input`);
@@ -41,6 +41,35 @@ function request(value, where) {
   if (!Array.isArray(value.tools)) throw new Error(`${where}.tools must be a list`);
   if (!Array.isArray(value.chunks)) throw new Error(`${where}.chunks must be a list`);
   value.chunks.forEach((chunk) => mapping(chunk, `${where}.chunks`));
+  if (!hasField(value.init, 'model_context')) {
+    if (family === 'ergo') throw new Error(`${where} Ergo requests require model_context`);
+    if (value.chunks.some(chunk => hasField(chunk, 'admitted_pieces'))) throw new Error(`${where} admitted pieces require model_context`);
+    return;
+  }
+  const context = getField(value.init, 'model_context');
+  const contextFields = ['kind', 'input_mode', 'protocol', 'parse_tool_calls'];
+  keys(context, contextFields, contextFields, `${where}.init.model_context`);
+  if (context.kind !== 'ergo' || context.input_mode !== 'admitted_pieces' || typeof context.parse_tool_calls !== 'boolean') throw new Error(`${where} has invalid admitted-pieces model_context`);
+  const names = ['interaction_open', 'interaction_close', 'reasoning_open', 'reasoning_close', 'tool_call_open', 'tool_call_close', 'eos'];
+  keys(context.protocol, names, names, `${where}.protocol`);
+  // Typed JSON and YAML preserve integers as bigint, distinct from YAML floats.
+  const u32 = value => typeof value === 'bigint' && value >= 0n && value <= 0xffffffffn;
+  const ids = Object.values(context.protocol);
+  if (!ids.every(u32) || new Set(ids).size !== names.length) throw new Error(`${where} protocol needs seven distinct u32 control IDs`);
+  let input = '';
+  value.chunks.forEach((chunk, index) => {
+    if (index === value.chunks.length - 1 && sameValue(chunk, { delta_text: '‹finish›' })) return;
+    const fields = ['delta_text', 'token_ids', 'admitted_pieces'];
+    keys(chunk, fields, fields, `${where}.chunks[${index}]`);
+    string(chunk.delta_text, `${where}.chunks[${index}].delta_text`);
+    if (!Array.isArray(chunk.token_ids) || !Array.isArray(chunk.admitted_pieces) || !chunk.token_ids.length
+        || chunk.token_ids.length !== chunk.admitted_pieces.length || !chunk.token_ids.every(u32)
+        || !chunk.admitted_pieces.every(piece => piece === null || typeof piece === 'string')) throw new Error(`${where} token IDs and admitted pieces must be nonempty aligned arrays`);
+    const text = chunk.admitted_pieces.filter(piece => piece !== null).join('');
+    if (chunk.delta_text !== text) throw new Error(`${where} token chunk delta_text differs from admitted pieces`);
+    input += text;
+  });
+  if (input !== value.input) throw new Error(`${where} input differs from its admitted token chunks`);
 }
 
 export function canonicalUnifiedLabel(label, family, metadata) {
@@ -124,7 +153,8 @@ export function validateUnifiedInputs(document, family, path, aliasMetadata = nu
     if (value.lifecycle === 'active') {
       component(value.display_id, `${where}.display_id`);
       string(value.scenario, `${where}.scenario`);
-      request(value.request, `${where}.request`);
+      request(value.request, `${where}.request`, family);
+      if (hasField(value.request.init, 'model_context') && family !== 'ergo') throw new Error(`${where} Ergo model_context belongs only to the ergo family`);
       if (activeScenarios.has(value.scenario)) throw new Error(`${where} has duplicate active scenario ${value.scenario}`);
       activeScenarios.add(value.scenario);
       if (aliasMetadata?.canonical) {
@@ -138,7 +168,10 @@ export function validateUnifiedInputs(document, family, path, aliasMetadata = nu
         }
       }
       golden(value.golden, `${where}.golden`);
-    } else if (value.request !== null) request(value.request, `${where}.request`);
+    } else if (value.request !== null) {
+      request(value.request, `${where}.request`, family);
+      if (hasField(value.request.init, 'model_context') && family !== 'ergo') throw new Error(`${where} Ergo model_context belongs only to the ergo family`);
+    }
   }
   return document;
 }
@@ -171,16 +204,19 @@ function validateCaptureProvenance(provenance, implementation, version, where) {
   } else throw new Error(`${where} has invalid capture provenance status`);
 }
 
-async function validateStimulus(stimulus, input, where) {
+async function validateStimulus(stimulus, input, where, family) {
   mapping(stimulus, `${where}.stimulus`);
   const states = ['ref', 'inline', 'partial', 'error', 'unavailable'].filter((state) => Object.hasOwn(stimulus, state));
   if (states.length !== 1) throw new Error(`${where} must contain exactly one stimulus state`);
   keys(stimulus, states, [...states, 'semantic_sha256'], `${where}.stimulus`);
   if (states[0] === 'ref') {
     if (stimulus.ref !== 'current' || input.request === null) throw new Error(`${where} has invalid current stimulus reference`);
+    request(input.request, `${where}.stimulus.ref`, family);
+    if (hasField(input.request.init, 'model_context') && family !== 'ergo') throw new Error(`${where} Ergo model_context belongs only to the ergo family`);
     if (stimulus.semantic_sha256 !== undefined && stimulus.semantic_sha256 !== null && stimulus.semantic_sha256 !== await sha256(new TextEncoder().encode(canonicalJson(input.request)))) throw new Error(`${where} stimulus digest differs from the canonical request`);
   } else if (states[0] === 'inline') {
-    request(stimulus.inline, `${where}.stimulus.inline`);
+    request(stimulus.inline, `${where}.stimulus.inline`, family);
+    if (hasField(stimulus.inline.init, 'model_context') && family !== 'ergo') throw new Error(`${where} Ergo model_context belongs only to the ergo family`);
     if (stimulus.semantic_sha256 !== undefined && stimulus.semantic_sha256 !== null && stimulus.semantic_sha256 !== await sha256(new TextEncoder().encode(canonicalJson(stimulus.inline)))) throw new Error(`${where} stimulus digest differs from its inline request`);
   } else if (states[0] === 'partial') mapping(stimulus.partial, `${where}.stimulus.partial`);
   else string(getField(mapping(stimulus[states[0]], `${where}.stimulus.${states[0]}`), 'code'), `${where}.stimulus.${states[0]}.code`);
@@ -280,7 +316,7 @@ export async function validateUnifiedSnapshot(snapshot, inputDocument, resource)
     const value = record.value;
     keys(value, ['case_key', 'stimulus', 'observation', 'document'], ['case_key', 'stimulus', 'observation', 'document'], `${path}:${caseId}.value`);
     component(value.case_key, `${path}:${caseId}.case_key`);
-    await validateStimulus(value.stimulus, inputDocument.cases[caseId], `${path}:${caseId}`);
+    await validateStimulus(value.stimulus, inputDocument.cases[caseId], `${path}:${caseId}`, inputDocument.input_document?.family);
     mapping(value.document, `${path}:${caseId}.value.document`);
   }
   if (Object.hasOwn(snapshot, 'execution_proof')) {
@@ -462,7 +498,7 @@ async function validateChanges(changes, inputDocument, path) {
     if (!Object.keys(change).length) throw new Error(`${where} has empty change`);
     if (Object.hasOwn(change, 'case_key')) component(change.case_key, `${where}.case_key`);
     if (Object.hasOwn(change, 'stimulus')) {
-    await validateStimulus(change.stimulus, input, where);
+    await validateStimulus(change.stimulus, input, where, inputDocument.input_document?.family);
     }
     if (Object.hasOwn(change, 'observation')) {
     const observation = mapping(change.observation, `${where}.observation`);
@@ -617,12 +653,18 @@ export class FixtureResources {
     this.captures = new Map();
     this.inputResources = new Map();
     this.embedded = embeddedCatalog ? new FixtureResources(embeddedCatalog, store, parser) : null;
+    const current = embeddedCatalog?.capture_generation?.current || [];
     const latestVersions = new Map();
-    for (const capture of embeddedCatalog?.capture_generation?.current || []) {
+    for (const capture of current) {
       const prior = latestVersions.get(capture.implementation);
       if (!prior || compareVersions(capture.version, prior) > 0) latestVersions.set(capture.implementation, capture.version);
     }
     this.embeddedIdentities = new Set([...latestVersions].map(([implementation, version]) => `${implementation}@${version}`));
+    // Native Latest can contain a different current release for each family.
+    // Keep v1's historical-bundle routing separate from those native snapshots.
+    for (const capture of current.filter(item => item.implementation === 'dynamo_v2')) {
+      this.embeddedIdentities.add(`${capture.implementation}@${capture.version}`);
+    }
   }
 
   unifiedDependencies(descriptors) {

@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.10.21](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-parsers-v2-v0.10.20...dynamo-parsers-v2-v0.10.21) - 2026-12-09
+
+### Features
+
+- Add native Ergo tokenizer, renderer and parser support ([#717](https://github.com/ai-dynamo/frontend-crates/pull/717))
+
 ## [0.10.19](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-parsers-v2-v0.10.18...dynamo-parsers-v2-v0.10.19) - 2026-12-08
 
 ### Bug fixes

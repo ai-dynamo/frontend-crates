@@ -229,6 +229,7 @@ export async function unifiedPanel(catalog, reader, { selected = null, reference
       }
       const init = getField(request, 'init') || {};
       const chunks = request.chunks.map((chunk, index) => ({ delta_text: getField(chunk, 'delta_text', ''), finish_reason: null,
+        ...Object.fromEntries(mappingEntries(chunk).filter(([key]) => ['token_ids', 'admitted_pieces'].includes(key))),
         expected: Object.fromEntries(chosen.map(({ control }) => [control.key, results.get(control.key).chunks[index] || []])) }));
       // Recorder-only finish output must remain visible without changing the authored chunk schedule.
       const finish = chosen.some(({ control }) => results.get(control.key).syntheticFinish)
@@ -301,7 +302,7 @@ export function createSourceLink(baseUrl, publication = null, catalogRevision = 
 function requestIdentity(request) {
   return { input: getField(request, 'input', ''), init: getField(request, 'init') || { starting_state: 'None', tool_output_mode: 'Native', named_tool: null },
     finish_reason: getField(request, 'finish_reason') || 'stop', tools: getField(request, 'tools'),
-    chunks: (getField(request, 'chunks') || []).map((chunk) => Object.fromEntries(mappingEntries(chunk).filter(([key]) => ['delta_text', 'token_ids', 'finish_reason'].includes(key)))) };
+    chunks: (getField(request, 'chunks') || []).map((chunk) => Object.fromEntries(mappingEntries(chunk).filter(([key]) => ['delta_text', 'token_ids', 'admitted_pieces', 'finish_reason'].includes(key)))) };
 }
 
 function withoutSyntheticFinishStep(request) {

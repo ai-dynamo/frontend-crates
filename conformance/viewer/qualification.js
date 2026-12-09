@@ -702,8 +702,13 @@ async function checkRebaseContracts(tab, reader) {
       .filter(([, families]) => families.includes(row.family)).map(([scenario]) => scenario).sort();
     assert.deepEqual(actual, expected, `${row.family}: every applicable shared variant remains a leaf`);
   }
-  for (const scenario of ['default_reasoning_without_opener', 'default_reasoning_tool_without_closer']) {
-    assert.equal(columns.get(scenario).group_key, 'unified_gnemotron_v3');
+  // Ergo shares default reasoning, but not Nemotron's tool-in-reasoning behavior.
+  for (const [scenario, group, families] of [
+    ['default_reasoning_without_opener', 'unified_g10', ['ergo', 'nemotron_v3']],
+    ['default_reasoning_tool_without_closer', 'unified_gnemotron_v3', ['nemotron_v3']],
+  ]) {
+    assert.equal(columns.get(scenario).group_key, group);
+    assert.deepEqual([...catalog.metadata.unified_presentation.scenario_families[scenario]].sort(), families);
   }
   const groups = new Map(tab.column_groups.map(group => [group.key, group]));
   const argumentGroups = tab.column_groups.filter(group => group.key.startsWith('unified_g7_'));

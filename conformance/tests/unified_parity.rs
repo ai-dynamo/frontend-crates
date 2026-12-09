@@ -90,7 +90,7 @@ struct GoldenCase {
     description: String,
     input: String,
     #[serde(default)]
-    input_chunks: Option<Vec<String>>,
+    input_chunks: Option<Vec<capture::AuthoredChunk>>,
     #[serde(default)]
     tools: Option<serde_json::Value>,
     golden: Vec<UnifiedEvent>,
@@ -162,7 +162,7 @@ fn structural_response_case_checks_the_schema_before_parsing() {
             }
             families.push(file.family.clone());
             let tools = common::unified_tools_for_schemas(case.tools.as_ref());
-            let chunks = capture::input_chunks(&case.input, case.input_chunks.as_deref());
+            let chunks = capture::request_chunks(&case.input, case.input_chunks.as_deref());
             assert!(
                 events(&file.family, &chunks, &case.init, &tools).is_ok(),
                 "{id}"
@@ -175,13 +175,8 @@ fn structural_response_case_checks_the_schema_before_parsing() {
                     case.input.replace("<|return|>", "<|call|>"),
                 ] {
                     assert!(
-                        events(
-                            &file.family,
-                            std::slice::from_ref(&invalid),
-                            &case.init,
-                            &tools,
-                        )
-                        .is_err(),
+                        events(&file.family, &[invalid.clone().into()], &case.init, &tools,)
+                            .is_err(),
                         "{id}: accepted invalid stop sequence {invalid:?}"
                     );
                 }
@@ -219,12 +214,11 @@ fn tool_call_ids_unique_table_case_enforces_identity() {
     let mut checked = 0;
     for file in load_native_golden() {
         let case = &file.cases[&format!("UNIFIED.tool_call_ids_unique.{}", file.family)];
-        let chunks = capture::input_chunks(&case.input, case.input_chunks.as_deref());
+        let chunks = capture::request_chunks(&case.input, case.input_chunks.as_deref());
         let tools = common::unified_tools_for_schemas(case.tools.as_ref());
-        let mut parser = create_unified_parser_for_family(&file.family, &tools).unwrap();
-        case.init.apply(&mut parser, &file.family);
-        let rows = capture::native_capture(&mut parser, &chunks).unwrap();
-        capture::check_tool_call_ids(parser.as_ref(), &rows).unwrap();
+        let (parser, rows) =
+            capture::capture_request(&file.family, &case.init, &tools, &chunks).unwrap();
+        capture::check_tool_call_ids(parser.parser(), &rows).unwrap();
         assert_eq!(
             assemble(&rows.into_iter().flatten().collect::<Vec<_>>()),
             case.golden,
@@ -247,25 +241,39 @@ fn tool_call_ids_follow_family_contract_across_turns() {
         checked.insert(family);
         let case = &file.cases[&format!("UNIFIED.tool_call_ids_unique.{}", file.family)];
         let tools = common::unified_tools_for_schemas(case.tools.as_ref());
-        let mut parser = create_unified_parser_for_family(&file.family, &tools).unwrap();
+        let mut parser = capture::NativeParser::new(&file.family, &tools, &case.init).unwrap();
         let mut conversation_ids = BTreeSet::new();
         for turn in 0..3 {
             // Exercise both reset/reuse and a new request-local parser instance.
             if turn == 2 {
-                parser = create_unified_parser_for_family(&file.family, &tools).unwrap();
+                parser = capture::NativeParser::new(&file.family, &tools, &case.init).unwrap();
             }
-            case.init.apply(&mut parser, &file.family);
+            parser.initialize(&case.init).unwrap();
             let mut ids = BTreeMap::new();
             let mut rows = Vec::new();
-            let chunks: Vec<_> = case.input.chars().map(|ch| ch.to_string()).collect();
+            let chunks = if case.init.model_context.is_some() {
+                capture::token_schedules(&capture::request_chunks(
+                    &case.input,
+                    case.input_chunks.as_deref(),
+                ))
+                .into_iter()
+                .find(|(label, _)| label == "1-pieces")
+                .unwrap()
+                .1
+            } else {
+                chunk_every(&case.input, 1)
+            };
             for chunk in chunks.iter().map(Some).chain([None]) {
                 let events = match chunk {
                     Some(chunk) => parser.push(chunk).unwrap(),
-                    None => parser.finish().unwrap().events,
+                    None => parser.finish().unwrap(),
                 };
                 for event in &events {
                     if let UnifiedParserEvent::ToolCall(call) = event {
-                        let id = parser.tool_call_id(call.tool_index).map(str::to_owned);
+                        let id = parser
+                            .parser()
+                            .tool_call_id(call.tool_index)
+                            .map(str::to_owned);
                         let previous = ids.entry(call.tool_index).or_insert_with(|| id.clone());
                         assert_eq!(
                             previous, &id,
@@ -275,7 +283,7 @@ fn tool_call_ids_follow_family_contract_across_turns() {
                 }
                 for (&index, id) in &ids {
                     assert_eq!(
-                        parser.tool_call_id(index),
+                        parser.parser().tool_call_id(index),
                         id.as_deref(),
                         "{family}, turn={turn}: ID changed after another push/finish"
                     );
@@ -283,7 +291,7 @@ fn tool_call_ids_follow_family_contract_across_turns() {
                 rows.push(events);
             }
             assert_eq!(ids.len(), 2, "{family}, turn={turn}");
-            capture::check_tool_call_ids(parser.as_ref(), &rows).unwrap();
+            capture::check_tool_call_ids(parser.parser(), &rows).unwrap();
             assert_eq!(
                 assemble(&rows.into_iter().flatten().collect::<Vec<_>>()),
                 case.golden
@@ -314,14 +322,14 @@ fn tool_call_ids_follow_family_contract_across_turns() {
                     ),
                 }
             }
-            parser.reset();
+            parser.parser_mut().reset();
             assert_eq!(
-                parser.tool_call_id(0),
+                parser.parser().tool_call_id(0),
                 None,
                 "{family}: reset retained an ID"
             );
             assert_eq!(
-                parser.tool_call_id(1),
+                parser.parser().tool_call_id(1),
                 None,
                 "{family}: reset retained an ID"
             );
@@ -329,6 +337,7 @@ fn tool_call_ids_follow_family_contract_across_turns() {
     }
     let registered = REGISTERED_UNIFIED_FAMILIES
         .iter()
+        .chain(dynamo_parsers_v2::TOKEN_NATIVE_UNIFIED_FAMILIES.iter())
         .map(|family| canonical_unified_family(family).unwrap())
         .collect();
     assert_eq!(
@@ -362,7 +371,7 @@ fn id_validator_rejects_duplicate_k2_wire_ids_within_one_response() {
 
 fn events(
     family: &str,
-    chunks: &[String],
+    chunks: &[capture::InputChunk],
     init: &Init,
     tool_schemas: &[dynamo_parsers_v2::Tool],
 ) -> Result<Vec<UnifiedEvent>, String> {
@@ -371,20 +380,17 @@ fn events(
 
 fn events_and_raw(
     family: &str,
-    chunks: &[String],
+    chunks: &[capture::InputChunk],
     init: &Init,
     tool_schemas: &[dynamo_parsers_v2::Tool],
 ) -> Result<(Vec<UnifiedEvent>, std::collections::BTreeMap<usize, String>), String> {
-    let mut parser = create_unified_parser_for_family(family, tool_schemas)
-        .unwrap_or_else(|e| panic!("create unified parser for `{family}`: {e}"));
-    init.apply(&mut parser, family);
-    init.validate_capture(family, tool_schemas, chunks)
-        .map_err(|error| format!("{error:#}"))?;
-
-    let rows = capture::native_capture(&mut parser, chunks).map_err(|failure| match failure {
-        capture::CaptureFailure::Error(error) => error,
-        other => panic!("unexpected capture failure: {other:?}"),
-    })?;
+    let (_, rows) =
+        capture::capture_request(family, init, tool_schemas, chunks).map_err(|failure| {
+            match failure {
+                capture::CaptureFailure::Error(error)
+                | capture::CaptureFailure::Unavailable(error) => error,
+            }
+        })?;
     let deltas = rows.into_iter().flatten().collect::<Vec<_>>();
     let raw_arguments = dynamo_parsers_v2::tool_arguments_raw(&deltas);
     Ok((assemble(&deltas), raw_arguments))
@@ -444,7 +450,7 @@ fn unified_5_4_uses_unchanged_corpus_schemas_through_available_public_adapters()
             let mut parser = parser.unwrap();
             let mut result = ToolParseResult::default();
             for chunk in &chunks {
-                result.append(parser.push(chunk).unwrap());
+                result.append(parser.push(&chunk.delta_text).unwrap());
             }
             result.append(parser.finish().unwrap());
             let result = result.coalesce_calls();
@@ -486,26 +492,29 @@ fn render(result: &Result<Vec<UnifiedEvent>, String>) -> String {
 }
 
 /// Split into chunks of at most `n` chars (never mid-char).
-fn chunk_every(input: &str, n: usize) -> Vec<String> {
+fn chunk_every(input: &str, n: usize) -> Vec<capture::InputChunk> {
     input
         .chars()
         .collect::<Vec<_>>()
         .chunks(n)
-        .map(|c| c.iter().collect())
+        .map(|c| c.iter().collect::<String>().into())
         .collect()
 }
 
-fn splittings(input: &str) -> Vec<(String, Vec<String>)> {
+fn splittings(input: &str) -> Vec<(String, Vec<capture::InputChunk>)> {
     vec![
-        ("marker-aligned".into(), chunk_markers(input)),
-        ("whole".into(), vec![input.to_string()]),
+        (
+            "marker-aligned".into(),
+            chunk_markers(input).into_iter().map(Into::into).collect(),
+        ),
+        ("whole".into(), vec![input.into()]),
         ("1-char".into(), chunk_every(input, 1)),
         ("3-char".into(), chunk_every(input, 3)),
         ("7-char".into(), chunk_every(input, 7)),
     ]
 }
 
-fn extended_splittings(input: &str) -> Vec<(String, Vec<String>)> {
+fn extended_splittings(input: &str) -> Vec<(String, Vec<capture::InputChunk>)> {
     const MAX_TWO_PART: usize = 24;
     const RANDOM_SPLITS: u64 = 4;
     let bounds: Vec<usize> = (1..input.len())
@@ -523,7 +532,7 @@ fn extended_splittings(input: &str) -> Vec<(String, Vec<String>)> {
     }
     let markers = chunk_markers(input);
     for k in [2, 4, 8] {
-        let grouped = markers.chunks(k).map(|c| c.concat()).collect();
+        let grouped = markers.chunks(k).map(|c| c.concat().into()).collect();
         out.push((format!("marker-aligned-x{k}"), grouped));
     }
     if bounds.len() >= 2 {
@@ -543,13 +552,41 @@ fn extended_splittings(input: &str) -> Vec<(String, Vec<String>)> {
             let mut chunks = Vec::new();
             let mut start = 0;
             for end in cuts.into_iter().chain(std::iter::once(input.len())) {
-                chunks.push(input[start..end].to_string());
+                chunks.push(input[start..end].into());
                 start = end;
             }
             out.push((format!("random-{seed}"), chunks));
         }
     }
     out
+}
+
+/// Token schedules regroup the authored model identities and admitted pieces;
+/// text schedules retain the existing byte/character boundary checks.
+fn case_splittings(case: &GoldenCase, extended: bool) -> Vec<(String, Vec<capture::InputChunk>)> {
+    if case.init.model_context.is_some() {
+        return capture::token_schedules(&capture::request_chunks(
+            &case.input,
+            case.input_chunks.as_deref(),
+        ));
+    }
+    let mut schedules = splittings(&case.input);
+    if extended {
+        schedules.extend(extended_splittings(&case.input));
+    }
+    schedules
+}
+
+fn whole_chunks(case: &GoldenCase) -> Vec<capture::InputChunk> {
+    if case.init.model_context.is_some() {
+        let chunks = capture::request_chunks(&case.input, case.input_chunks.as_deref());
+        return capture::token_schedules(&chunks)
+            .into_iter()
+            .nth(1)
+            .unwrap()
+            .1;
+    }
+    vec![case.input.clone().into()]
 }
 
 /// Quote-looking strings must survive every possible two-chunk boundary,
@@ -580,6 +617,16 @@ fn string_quote_controls_survive_every_split_for_every_family() {
                 }],
                 "{id}: oracle must preserve the exact string"
             );
+            if case.init.model_context.is_some() {
+                for (schedule, chunks) in case_splittings(&case, true) {
+                    assert_eq!(
+                        events(&file.family, &chunks, &case.init, &tools).unwrap(),
+                        case.golden,
+                        "{id}: {schedule}"
+                    );
+                }
+                continue;
+            }
             for (schedule, chunks) in splittings(&case.input) {
                 assert_eq!(
                     events(&file.family, &chunks, &case.init, &tools).unwrap(),
@@ -605,6 +652,7 @@ fn string_quote_controls_survive_every_split_for_every_family() {
         covered,
         REGISTERED_UNIFIED_FAMILIES
             .iter()
+            .chain(dynamo_parsers_v2::TOKEN_NATIVE_UNIFIED_FAMILIES.iter())
             .map(|family| dynamo_parsers_v2::canonical_unified_family(family)
                 .unwrap()
                 .to_string())
@@ -626,7 +674,7 @@ fn reasoning_quote_workload_cases_keep_current_results_at_every_split() {
             // the measured quote policy and EOF recovery for every split.
             let baseline = events(
                 &file.family,
-                std::slice::from_ref(&case.input),
+                &[case.input.clone().into()],
                 &case.init,
                 &tools,
             );
@@ -715,7 +763,7 @@ fn unified_parser_matches_the_golden_oracle_for_family(family: &str) {
             let case_tools = common::unified_tools_for_schemas(case.tools.as_ref());
             let (got, raw_arguments) = match events_and_raw(
                 &file.family,
-                &capture::input_chunks(&case.input, case.input_chunks.as_deref()),
+                &capture::request_chunks(&case.input, case.input_chunks.as_deref()),
                 &case.init,
                 &case_tools,
             ) {
@@ -903,15 +951,8 @@ fn unified_parser_is_chunk_invariant() {
     for file in load_native_golden() {
         for (id, case) in &file.cases {
             let case_tools = common::unified_tools_for_schemas(case.tools.as_ref());
-            let baseline = events(
-                &file.family,
-                std::slice::from_ref(&case.input),
-                &case.init,
-                &case_tools,
-            );
-            let schedules = splittings(&case.input)
-                .into_iter()
-                .chain(extended_splittings(&case.input));
+            let baseline = events(&file.family, &whole_chunks(case), &case.init, &case_tools);
+            let schedules = case_splittings(case, true);
             for (label, chunks) in schedules {
                 let got = events(&file.family, &chunks, &case.init, &case_tools);
                 if got != baseline {
@@ -961,12 +1002,7 @@ fn unified_parser_is_chunk_invariant() {
 
 fn assert_delivery_lifecycle(family: &str, case: &GoldenCase, id: &str) {
     let tools = common::unified_tools_for_schemas(case.tools.as_ref());
-    let whole = events(
-        family,
-        std::slice::from_ref(&case.input),
-        &case.init,
-        &tools,
-    );
+    let whole = events(family, &[case.input.clone().into()], &case.init, &tools);
     assert_eq!(
         whole,
         Ok(case.golden.clone()),
@@ -995,7 +1031,7 @@ fn assert_delivery_lifecycle(family: &str, case: &GoldenCase, id: &str) {
     {
         let chunks = vec![
             case.input[..split].into(),
-            String::new(),
+            String::new().into(),
             case.input[split..].into(),
         ];
         assert_eq!(
@@ -1024,7 +1060,7 @@ fn assert_delivery_lifecycle(family: &str, case: &GoldenCase, id: &str) {
         }
     }
     let mut characters = chunk_every(&case.input, 1);
-    characters.push(String::new());
+    characters.push(String::new().into());
     assert_eq!(
         events(family, &characters, &case.init, &tools),
         whole,
@@ -1149,7 +1185,7 @@ fn gpt_oss_long_arguments_make_progress_before_handoff() {
                             }
                         } else {
                             for chunk in chunk_every(part, chunk_size) {
-                                output.extend(parser.push(&chunk).unwrap());
+                                output.extend(parser.push(&chunk.delta_text).unwrap());
                             }
                         }
                         output
@@ -1206,6 +1242,7 @@ fn reference_argument_and_dotted_name_cases_preserve_results_at_every_split() {
         "beam",
         "deepseek_v4",
         "deepseek_v41",
+        "ergo",
         "gemma4",
         "glm47",
         "gpt_oss",
@@ -1233,13 +1270,19 @@ fn reference_argument_and_dotted_name_cases_preserve_results_at_every_split() {
                 continue;
             }
             let tools = common::unified_tools_for_schemas(case.tools.as_ref());
-            let whole = events(
-                &file.family,
-                std::slice::from_ref(&case.input),
-                &case.init,
-                &tools,
-            );
+            let whole = events(&file.family, &whole_chunks(case), &case.init, &tools);
             assert!(whole.is_ok(), "{id}: {}", render(&whole));
+            if case.init.model_context.is_some() {
+                for (label, chunks) in case_splittings(case, true) {
+                    assert_eq!(
+                        events(&file.family, &chunks, &case.init, &tools),
+                        whole,
+                        "{id}: {label}"
+                    );
+                }
+                checked += 1;
+                continue;
+            }
             if id.contains(".dotted_name_") {
                 let characters = chunk_every(&case.input, 1);
                 assert_eq!(
@@ -1286,16 +1329,22 @@ fn unified_parser_has_stream_batch_parity() {
             let case_tools = common::unified_tools_for_schemas(case.tools.as_ref());
             let streamed = events(
                 &file.family,
-                &capture::input_chunks(&case.input, case.input_chunks.as_deref()),
+                &capture::request_chunks(&case.input, case.input_chunks.as_deref()),
                 &case.init,
                 &case_tools,
             );
-            let mut parser = create_unified_parser_for_family(&file.family, &case_tools).unwrap();
-            case.init.apply(&mut parser, id);
-
-            let batch = parser
-                .parse_complete(&case.input)
-                .map_err(|e| format!("native push: {e:#}"));
+            let batch = if case.init.model_context.is_some() {
+                // Ergo has no text parse_complete interface: one admitted chunk
+                // is the batch representation of the exact same model pieces.
+                events(&file.family, &whole_chunks(case), &case.init, &case_tools)
+            } else {
+                let mut parser =
+                    create_unified_parser_for_family(&file.family, &case_tools).unwrap();
+                case.init.apply(&mut parser, id);
+                parser
+                    .parse_complete(&case.input)
+                    .map_err(|e| format!("native push: {e:#}"))
+            };
             if batch != streamed {
                 match divergences::expected(&known, &file.family, id, Check::StreamBatch) {
                     Some(Expected::StreamBatch(expected))
@@ -1334,20 +1383,20 @@ fn unified_parser_has_stream_batch_parity() {
 }
 
 fn advance(
-    parser: &mut Box<dyn dynamo_parsers_v2::UnifiedParser>,
-    chunk: Option<&str>,
+    parser: &mut capture::NativeParser,
+    chunk: Option<&capture::InputChunk>,
     state: &mut Result<Vec<dynamo_parsers_v2::UnifiedParserEvent>, String>,
 ) {
     if let Ok(deltas) = state {
         let result = match chunk {
-            Some(chunk) => parser
-                .push(chunk)
-                .map_err(|e| format!("native push: {e:#}")),
-            None => parser
-                .finish()
-                .map(|out| out.events)
-                .map_err(|e| format!("native finish: {e:#}")),
-        };
+            Some(chunk) => parser.push(chunk),
+            None => parser.finish(),
+        }
+        .map_err(|failure| match failure {
+            capture::CaptureFailure::Error(error) | capture::CaptureFailure::Unavailable(error) => {
+                error
+            }
+        });
         match result {
             Ok(events) => deltas.extend(events),
             Err(error) => *state = Err(error),
@@ -1366,18 +1415,16 @@ fn unified_parsers_are_isolated_per_stream() {
                 continue;
             };
             let (ca, cb) = (
-                capture::input_chunks(&a.input, a.input_chunks.as_deref()),
-                capture::input_chunks(&b.input, b.input_chunks.as_deref()),
+                capture::request_chunks(&a.input, a.input_chunks.as_deref()),
+                capture::request_chunks(&b.input, b.input_chunks.as_deref()),
             );
             let tools_a = common::unified_tools_for_schemas(a.tools.as_ref());
             let tools_b = common::unified_tools_for_schemas(b.tools.as_ref());
             let solo_a = events(&file.family, &ca, &a.init, &tools_a);
             let solo_b = events(&file.family, &cb, &b.init, &tools_b);
 
-            let mut pa = create_unified_parser_for_family(&file.family, &tools_a).unwrap();
-            let mut pb = create_unified_parser_for_family(&file.family, &tools_b).unwrap();
-            a.init.apply(&mut pa, id_a);
-            b.init.apply(&mut pb, id_b);
+            let mut pa = capture::NativeParser::new(&file.family, &tools_a, &a.init).unwrap();
+            let mut pb = capture::NativeParser::new(&file.family, &tools_b, &b.init).unwrap();
 
             let (mut da, mut db) = (Ok(Vec::new()), Ok(Vec::new()));
             for i in 0..ca.len().max(cb.len()) {
@@ -1413,6 +1460,19 @@ fn registered_unified_families_all_create() {
             panic!("REGISTERED_UNIFIED_FAMILIES entry `{family}` does not create: {e}")
         });
     }
+    for file in load_native_golden().into_iter().filter(|file| {
+        dynamo_parsers_v2::TOKEN_NATIVE_UNIFIED_FAMILIES.contains(&file.family.as_str())
+    }) {
+        assert!(
+            !file.cases.is_empty(),
+            "model-bound native family lacks requests"
+        );
+        for (id, case) in file.cases {
+            let tools = common::unified_tools_for_schemas(case.tools.as_ref());
+            capture::NativeParser::new(&file.family, &tools, &case.init)
+                .unwrap_or_else(|e| panic!("{id}: model-bound constructor: {e:?}"));
+        }
+    }
     assert!(
         !load_native_golden().is_empty(),
         "no golden family maps to a registered unified parser"
@@ -1440,7 +1500,23 @@ fn manifest_and_parser_registry_agree_on_native_families() {
         })
         .collect();
     for (family, row) in common::unified_families() {
-        let constructs = create_unified_parser_for_family(&family, &[]).is_ok();
+        let constructs = if dynamo_parsers_v2::TOKEN_NATIVE_UNIFIED_FAMILIES
+            .contains(&family.as_str())
+        {
+            load_native_golden()
+                .into_iter()
+                .find(|file| file.family == family)
+                .is_some_and(|file| {
+                    !file.cases.is_empty()
+                        && file.cases.values().all(|case| {
+                            let tools = common::unified_tools_for_schemas(case.tools.as_ref());
+                            case.init.model_context.is_some()
+                                && capture::NativeParser::new(&family, &tools, &case.init).is_ok()
+                        })
+                })
+        } else {
+            create_unified_parser_for_family(&family, &[]).is_ok()
+        };
         if row.native && !constructs {
             wrong.push(format!(
                 "{family}: manifest says native, but create_unified_parser_for_family rejects it \
@@ -1465,7 +1541,10 @@ fn manifest_and_parser_registry_agree_on_native_families() {
     // added to `unified_registry!` with NO manifest row is invisible here, constructs
     // fine, and silently gets no golden coverage — the exact failure this guard exists
     // to prevent, one level up.
-    for registered in REGISTERED_UNIFIED_FAMILIES {
+    for registered in REGISTERED_UNIFIED_FAMILIES
+        .iter()
+        .chain(dynamo_parsers_v2::TOKEN_NATIVE_UNIFIED_FAMILIES.iter())
+    {
         let canonical =
             dynamo_parsers_v2::canonical_unified_family(registered).unwrap_or(registered);
         if !declared.contains(canonical) {
@@ -1573,7 +1652,7 @@ fn deepseek_tool_adapter_matches_both_native_golden_corpora() {
                 let mut result = ToolParseResult::default();
                 let mut failure = None;
                 for chunk in chunks {
-                    match parser.push(&chunk) {
+                    match parser.push(&chunk.delta_text) {
                         Ok(delta) => result.append(delta),
                         Err(error) => {
                             failure = Some(format!("native push: {error:#}"));

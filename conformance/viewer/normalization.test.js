@@ -120,3 +120,21 @@ await test('archived result references preserve full payloads and independent re
   unused.contexts.unused = { record_metadata: { verified_recaptures: [{ result_ref: 'bad' }] } };
   await assert.rejects(expandSnapshot(unused, fixture.authored));
 });
+
+await test('schema3 token normalization preserves context and exact admitted schedule', async () => {
+  const { expandRequests } = await import('./normalization.js');
+  const { canonicalJson } = await import('./values.js');
+  const { sha256 } = await import('./data.js');
+  const request = {input:'x',init:{model_context:{kind:'ergo',input_mode:'admitted_pieces',protocol:{interaction_open:0n,interaction_close:1n,reasoning_open:2n,reasoning_close:3n,tool_call_open:4n,tool_call_close:5n,eos:6n},parse_tool_calls:false}},finish_reason:'stop',tools:[],chunks:[{delta_text:'',token_ids:[0n,20n],admitted_pieces:[null,'']},{delta_text:'x',token_ids:[21n],admitted_pieces:['x']}]};
+  const identity = await sha256(new TextEncoder().encode(canonicalJson(request)));
+  const document = {schema_version:3n,family:'ergo',request_defaults:{init:{},finish_reason:'stop'},tools:{empty:[]},requests:{[identity]:{...structuredClone(request),tools:'empty'}},cases:{}};
+  assert(sameValue((await expandRequests(document))[identity],request));
+  for(const mutate of [
+    r=>{r.chunks[0].admitted_pieces=['',null];},
+    r=>{r.chunks[0].token_ids=[0n,22n];},
+    r=>{r.init.model_context.protocol.eos=7n;},
+  ]) {
+    const changed=structuredClone(document);mutate(changed.requests[identity]);
+    await assert.rejects(expandRequests(changed),/digest mismatch/);
+  }
+});

@@ -66,9 +66,9 @@ pub fn glm_frame_indices(
     }
     let kept = indices.len() as u64;
     if kept < extract {
-        indices = linspace(indices[0], indices[indices.len() - 1], extract);
+        indices = linspace(indices[0], indices[indices.len() - 1], extract).collect();
     } else if kept > extract {
-        indices = linspace(0, total_frames - 1, extract);
+        indices = linspace(0, total_frames - 1, extract).collect();
     }
     indices.dedup();
     if indices.len() % 2 == 1 {
@@ -78,20 +78,19 @@ pub fn glm_frame_indices(
 }
 
 /// `np.linspace(start, end, num, dtype=int)`: float64 steps, truncated.
-fn linspace(start: u64, end: u64, num: u64) -> Vec<u64> {
-    if num == 1 {
-        return vec![start];
-    }
-    let step = (end - start) as f64 / (num - 1) as f64;
-    (0..num)
-        .map(|i| {
-            if i == num - 1 {
-                end
-            } else {
-                (i as f64 * step + start as f64) as u64
-            }
-        })
-        .collect()
+pub(crate) fn linspace(start: u64, end: u64, num: u64) -> impl Iterator<Item = u64> {
+    let step = if num == 1 {
+        0.0
+    } else {
+        (end - start) as f64 / (num - 1) as f64
+    };
+    (0..num).map(move |i| {
+        if i == num - 1 && num > 1 {
+            end
+        } else {
+            (i as f64 * step + start as f64) as u64
+        }
+    })
 }
 
 #[cfg(test)]
@@ -130,7 +129,10 @@ mod tests {
         );
         // 1e12 boundaries: the walk stops past max_frames picks.
         let picked = glm_frame_indices(1_000_000_000_000, 1.0, 2.0, 2048).unwrap();
-        assert_eq!(picked, linspace(0, 999_999_999_999, 2048));
+        assert_eq!(
+            picked,
+            linspace(0, 999_999_999_999, 2048).collect::<Vec<_>>()
+        );
     }
 
     /// Equality with SGLang's `glm_sample_frame_indices` on 197 cases; the

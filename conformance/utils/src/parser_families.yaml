@@ -14,6 +14,7 @@
 #   dynamo_v2      Dynamo parser v2 family id           (None -> not implemented yet)
 #   preferred_input  tokens | text  (how the Dynamo v2 parser is best driven)
 families:
+  ergo:          {vllm_python: null,           vllm_rust: null,         sglang_python: null,        dynamo_v2: ergo,         preferred_input: tokens}
   deepseek_v3:    {vllm_python: deepseek_v3,    vllm_rust: deepseek_v3,  sglang_python: deepseekv3,  dynamo_v2: null,        preferred_input: text}
   deepseek_v3_1:  {vllm_python: deepseek_v31,   vllm_rust: deepseek_v31, sglang_python: deepseekv31, dynamo_v2: null,        preferred_input: text}
   deepseek_v3_2:  {vllm_python: deepseek_v32,   vllm_rust: deepseek_v32, sglang_python: deepseekv32, dynamo_v2: null,        preferred_input: text}
@@ -83,6 +84,8 @@ families:
 #                                        SINGLETON, which has no closer of its own, so
 #                                        the terminator is named explicitly.
 markers:
+  # Printable <ctrlN> spellings are ordinary text. Only explicit token IDs frame Ergo.
+  ergo: {}
   deepseek_v41:
     pairs: [["<｜DSML｜ calls>", "</｜DSML｜ calls>"]]
     leak: ["<｜DSML｜", "</｜DSML｜"]
@@ -223,6 +226,17 @@ markers:
 #                     `<tool_call>` cannot be spotted generically. Families whose markers
 #                     already contain `<|`/`|>` (kimi) need nothing here.
 unified:
+  ergo:
+    registry: ergo
+    input_mode: admitted_pieces
+    native: true
+    scenario_profile: native
+    reasoning_grammar: ergo_control
+    reasoning_parser: ergo
+    tool_parser: ergo
+    golden_spec: ergo.yaml
+    guided_tool_output: false
+    leak_markers: []
   beam:
     vllm_034_tokenizer_markers: ["<|start|>", "<|channel|>", "<|message|>", "<|end|>", "<|call|>", "<|return|>", "<|constrain|>"]
     # SGLang registers no Beam detectors; the harness reports the pair as unavailable.
@@ -821,6 +835,7 @@ unified_display:
   comparison_slot_engines: [dynamo, sglang, vllm]
   comparison_languages: [python, rust]
   group_labels:
+    ergo: 'Single Family Test: Ergo token protocol'
     v1_split: V1 parser cases
     1: TC Single call
     2: TC Multiple calls
@@ -861,7 +876,8 @@ unified_display:
     beam: 'Single Family Test: Beam-specific'
     dsml: 'DSML framing: DeepSeek V4 and V4.1 content-to-call separator'
   group_overrides:
-    default_reasoning_without_opener: nemotron_v3
+    # The opener-free reasoning case is shared by Ergo and Nemotron; its
+    # published numeric ID stays fixed while display uses the shared section.
     default_reasoning_tool_without_closer: nemotron_v3
     kimi_native_k2_count_content_chunk7: kimi_k2
     kimi_native_k2_count_content_chunk1024: kimi_k2

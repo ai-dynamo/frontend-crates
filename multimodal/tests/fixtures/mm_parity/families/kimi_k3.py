@@ -336,9 +336,9 @@ def run_vllm(request, args):
 ADAPTERS = {"hf": run_hf, "sglang": run_sglang, "vllm": run_vllm}
 
 
-def spec_shared(model_dir):
-    """The size header's token table (`KimiK3Spec::size_tokens`), checked
-    against the tokenizer over 60000 sizes."""
+def text_table(model_dir):
+    """The tokenizer's ids of the size header's parts, from which the Rust
+    tests compose each header, checked against the tokenizer over 60000 sizes."""
     encode = tokenizer(model_dir)
 
     def single(text):
@@ -358,11 +358,11 @@ def spec_shared(model_dir):
     for width, height in sizes:
         text = f"<|media_begin|>image {width}x{height}<|media_content|>"
         assert header(tokens, width, height) == encode(text), (width, height)
-    return {"size_tokens": tokens}
+    return tokens
 
 
 def header(tokens, width, height):
-    """`SizeTokens::header`: each number in 3-digit groups from the left."""
+    """Each number in 3-digit groups from the left, as the tokenizer splits it."""
 
     def number(value):
         text = str(value)

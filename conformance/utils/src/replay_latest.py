@@ -105,9 +105,12 @@ def compare_results(job, document, recorded, implementation, version, job_bytes)
 def replay(root, work, *, pin_test_release=False):
     store = root / capture_sources.STORE / "families"
     families = sorted(path.parent.name for path in store.glob("*/inputs_and_golden.yaml"))
-    registered = set(yaml.safe_load(parser_families_path().read_bytes())["unified"])
-    if set(families) != registered:
+    registered = yaml.safe_load(parser_families_path().read_bytes())["unified"]
+    if set(families) != set(registered):
         raise ValueError("Latest authored families differ from the registered corpus")
+    # Model-bound admitted pieces cannot run through the published v1 text API.
+    # Exclude that declared interface, never families with missing v1 evidence.
+    families = [family for family in families if registered[family].get("input_mode") != "admitted_pieces"]
     work.mkdir(parents=True, exist_ok=False)
     if pin_test_release:
         # Cargo runs under the temporary work directory, outside the checkout.
