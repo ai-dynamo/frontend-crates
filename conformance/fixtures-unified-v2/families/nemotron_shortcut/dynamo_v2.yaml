@@ -1038,14 +1038,18 @@ records:
       - expected:
         - kind: tool_call
           name: get_weather
-          arguments: '{'
+          arguments: '{"city":"'
           complete: false
-      - expected: []
+      - expected:
+        - kind: tool_call
+          name: null
+          arguments: 'null'
+          complete: false
       - expected: []
       - expected:
         - kind: tool_call
           name: null
-          arguments: '"city":"null"}'
+          arguments: '"}'
           complete: true
       - expected: []
       - expected: []
@@ -1088,14 +1092,18 @@ records:
       - expected:
         - kind: tool_call
           name: get_weather
-          arguments: '{'
+          arguments: '{"city":"'
           complete: false
-      - expected: []
+      - expected:
+        - kind: tool_call
+          name: null
+          arguments: 'null'
+          complete: false
       - expected: []
       - expected:
         - kind: tool_call
           name: null
-          arguments: '"city":"null"}'
+          arguments: '"}'
           complete: true
       - expected: []
       - expected: []
@@ -1163,14 +1171,18 @@ records:
       - expected:
         - kind: tool_call
           name: get_weather
-          arguments: '{'
+          arguments: '{"city":"'
           complete: false
-      - expected: []
+      - expected:
+        - kind: tool_call
+          name: null
+          arguments: 'null'
+          complete: false
       - expected: []
       - expected:
         - kind: tool_call
           name: null
-          arguments: '"city":"null"}'
+          arguments: '"}'
           complete: true
       - expected: []
       - expected: []
@@ -5556,15 +5568,19 @@ records:
       - expected:
         - kind: tool_call
           name: schema_probe
-          arguments: '{'
+          arguments: '{"value":"'
           complete: false
-      - expected: []
+      - expected:
+        - kind: tool_call
+          name: null
+          arguments: '[1,2]'
+          complete: false
       - expected: []
       - expected: []
       - expected:
         - kind: tool_call
           name: null
-          arguments: '"value":"[1,2]"}'
+          arguments: '"}'
           complete: true
       - expected: []
       - expected: []
@@ -5672,15 +5688,19 @@ records:
       - expected:
         - kind: tool_call
           name: schema_probe
-          arguments: '{'
+          arguments: '{"value":"'
           complete: false
-      - expected: []
+      - expected:
+        - kind: tool_call
+          name: null
+          arguments: 'true'
+          complete: false
       - expected: []
       - expected: []
       - expected:
         - kind: tool_call
           name: null
-          arguments: '"value":"true"}'
+          arguments: '"}'
           complete: true
       - expected: []
       - expected: []
@@ -5788,15 +5808,19 @@ records:
       - expected:
         - kind: tool_call
           name: schema_probe
-          arguments: '{'
+          arguments: '{"value":"'
           complete: false
-      - expected: []
+      - expected:
+        - kind: tool_call
+          name: null
+          arguments: '&lt;'
+          complete: false
       - expected: []
       - expected: []
       - expected:
         - kind: tool_call
           name: null
-          arguments: '"value":"&lt;"}'
+          arguments: '"}'
           complete: true
       - expected: []
       - expected: []
@@ -5904,15 +5928,19 @@ records:
       - expected:
         - kind: tool_call
           name: schema_probe
-          arguments: '{'
+          arguments: '{"value":"'
           complete: false
-      - expected: []
+      - expected:
+        - kind: tool_call
+          name: null
+          arguments: 'null'
+          complete: false
       - expected: []
       - expected: []
       - expected:
         - kind: tool_call
           name: null
-          arguments: '"value":"null"}'
+          arguments: '"}'
           complete: true
       - expected: []
       - expected: []
@@ -6020,15 +6048,19 @@ records:
       - expected:
         - kind: tool_call
           name: schema_probe
-          arguments: '{'
+          arguments: '{"value":"'
           complete: false
-      - expected: []
+      - expected:
+        - kind: tool_call
+          name: null
+          arguments: '42'
+          complete: false
       - expected: []
       - expected: []
       - expected:
         - kind: tool_call
           name: null
-          arguments: '"value":"42"}'
+          arguments: '"}'
           complete: true
       - expected: []
       - expected: []
@@ -6151,15 +6183,19 @@ records:
       - expected:
         - kind: tool_call
           name: schema_probe
-          arguments: '{'
+          arguments: '{"value":"'
           complete: false
-      - expected: []
+      - expected:
+        - kind: tool_call
+          name: null
+          arguments: '{\"x\":1}'
+          complete: false
       - expected: []
       - expected: []
       - expected:
         - kind: tool_call
           name: null
-          arguments: '"value":"{\"x\":1}"}'
+          arguments: '"}'
           complete: true
       - expected: []
       - expected: []
@@ -6267,15 +6303,19 @@ records:
       - expected:
         - kind: tool_call
           name: schema_probe
-          arguments: '{'
+          arguments: '{"value":"'
           complete: false
-      - expected: []
+      - expected:
+        - kind: tool_call
+          name: null
+          arguments: auto
+          complete: false
       - expected: []
       - expected: []
       - expected:
         - kind: tool_call
           name: null
-          arguments: '"value":"auto"}'
+          arguments: '"}'
           complete: true
       - expected: []
       - expected: []
@@ -6383,15 +6423,19 @@ records:
       - expected:
         - kind: tool_call
           name: schema_probe
-          arguments: '{'
+          arguments: '{"value":"'
           complete: false
-      - expected: []
+      - expected:
+        - kind: tool_call
+          name: null
+          arguments: \"hello\"
+          complete: false
       - expected: []
       - expected: []
       - expected:
         - kind: tool_call
           name: null
-          arguments: '"value":"\"hello\""}'
+          arguments: '"}'
           complete: true
       - expected: []
       - expected: []
@@ -6499,15 +6543,19 @@ records:
       - expected:
         - kind: tool_call
           name: schema_probe
-          arguments: '{'
+          arguments: '{"value":"'
           complete: false
-      - expected: []
+      - expected:
+        - kind: tool_call
+          name: null
+          arguments: '  spaced  '
+          complete: false
       - expected: []
       - expected: []
       - expected:
         - kind: tool_call
           name: null
-          arguments: '"value":"  spaced  "}'
+          arguments: '"}'
           complete: true
       - expected: []
       - expected: []
@@ -6615,15 +6663,19 @@ records:
       - expected:
         - kind: tool_call
           name: schema_probe
-          arguments: '{'
+          arguments: '{"value":"'
           complete: false
-      - expected: []
+      - expected:
+        - kind: tool_call
+          name: null
+          arguments: café
+          complete: false
       - expected: []
       - expected: []
       - expected:
         - kind: tool_call
           name: null
-          arguments: '"value":"café"}'
+          arguments: '"}'
           complete: true
       - expected: []
       - expected: []
@@ -6925,15 +6977,19 @@ records:
       - expected:
         - kind: tool_call
           name: schema_probe
-          arguments: '{'
+          arguments: '{"value":"'
           complete: false
-      - expected: []
+      - expected:
+        - kind: tool_call
+          name: null
+          arguments: '42'
+          complete: false
       - expected: []
       - expected: []
       - expected:
         - kind: tool_call
           name: null
-          arguments: '"value":"42"}'
+          arguments: '"}'
           complete: true
       - expected: []
       - expected: []
