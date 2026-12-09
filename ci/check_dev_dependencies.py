@@ -8,6 +8,7 @@ import json
 import pathlib
 import subprocess
 import sys
+import tomllib
 
 meta = json.loads(
     subprocess.run(
@@ -21,13 +22,30 @@ root = pathlib.Path(meta["workspace_root"])
 members = {
     str(pathlib.Path(package["manifest_path"]).parent) for package in meta["packages"]
 }
+
+
+def declares_version(package, key):
+    manifest = tomllib.loads(pathlib.Path(package["manifest_path"]).read_text())
+    for table in [manifest, *manifest.get("target", {}).values()]:
+        entry = table.get("dev-dependencies", {}).get(key, {})
+        if isinstance(entry, dict) and entry.get("workspace"):
+            workspace = tomllib.loads((root / "Cargo.toml").read_text())["workspace"]
+            entry = workspace["dependencies"][key]
+        if isinstance(entry, str) or "version" in entry:
+            return True
+    return False
+
+
 failed = False
 for package in meta["packages"]:
     if package["publish"] == []:
         continue
     for dep in package["dependencies"]:
-        # cargo metadata reports a dependency with only a path as req "*".
-        if dep["kind"] == "dev" and dep.get("path") in members and dep["req"] != "*":
+        if dep["kind"] != "dev" or dep.get("path") not in members:
+            continue
+        # cargo metadata reports both a path-only dependency and version "*" as req "*".
+        key = dep.get("rename") or dep["name"]
+        if dep["req"] != "*" or declares_version(package, key):
             manifest = pathlib.Path(package["manifest_path"]).relative_to(root)
             print(
                 f"::error file={manifest}::{package['name']} has a dev-dependency on "
