@@ -56,7 +56,11 @@ def _assert_required_resources(resources):
                if row["kind"] == "history" and row["implementation"] == "dynamo_v2"}
     required = {(family, version) for family, versions in HISTORY_CONTRACT["versions"].items() for version in versions}
     assert required <= present, f"missing pinned structural captures: {sorted(required - present)}"
-    families = scenario_families(SCENARIO)
+    # A family whose first required release is not published yet has no history to retain.
+    latest = max((version for _family, version in present), key=capture_release_sort_key)
+    unpublished = {family for family, first in HISTORY_CONTRACT["futureFromByFamily"].items()
+                   if capture_release_sort_key(first) > capture_release_sort_key(latest)}
+    families = scenario_families(SCENARIO) - unpublished
     assert families <= {family for family, _version in present}, "missing structural family evidence"
 
 
