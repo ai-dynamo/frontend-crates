@@ -1,0 +1,15 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+# One sentence for each difference from HF in hy4.json. README.md, "The report",
+# gives the format. A comment names the code that the sentence rests on.
+
+[vllm]
+# vllm 0.35.0: multimodal/image.py convert_image_mode converts an image with an alpha band or a
+# transparency entry to RGBA and pastes it over (255, 255, 255); transformers 5.27.0
+# image_utils.load_image converts to RGB, which drops the band, and image_transforms.convert_to_rgb
+# reads a mode I;16 transparency integer as red. transformers_utils/processors/hy_v4.py defines
+# HYV4VLImageProcessor on TorchvisionBackend only.
+features = "vLLM puts an image with an alpha band over white when it decodes, where HF's `load_image` drops the band, and it makes the tRNS gray of the 16-bit gray PNG white, where HF matches no pixel. vLLM's own image processor has no PIL backend, so the PIL cases get the torchvision values."
+# vllm 0.35.0: transformers_utils/processors/hy_v4.py HYV4VLImageProcessor._standardize_kwargs puts
+# min_pixels and max_pixels, which the checkpoint's image processor sets, into size after the request's size.
+"shapes, grid, ids, offsets, mrope" = "vLLM's image processor replaces the request's `size` with the checkpoint's `min_pixels` and `max_pixels`, so the pixel bounds of a request do not change the resize."

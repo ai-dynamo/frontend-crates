@@ -12,6 +12,7 @@ use crate::models::glm5_next::{
     Glm5NextGeometrySpec, Glm5NextImageProcessor, Glm5NextImageSpec, Glm5NextProcessor,
     Glm5NextSpec, Glm5NextVideoSpec,
 };
+use crate::models::hy_v4_vl::{HyV4VlProcessor, HyV4VlSpec, HyV4VlVideoSpec};
 use crate::models::inkling::{InklingProcessor, InklingSpec};
 use crate::models::inkling2::{Inkling2Processor, Inkling2Spec};
 use crate::models::kimi_k3::{KimiK3Processor, KimiK3Spec};
@@ -90,6 +91,8 @@ pub enum ProcessorSpec {
     Gemma4(Gemma4Spec),
     /// LLaVA-NeXT images: HF `LlavaNextProcessor`, CLIP tiles on a pinpoint grid.
     LlavaNext(LlavaNextSpec),
+    /// HY4-VL images and videos: HF `HYV4VLProcessor`.
+    HyV4Vl(HyV4VlSpec),
 }
 
 // serde's internally tagged enum buffer treats arbitrary-precision decimals
@@ -163,6 +166,7 @@ impl TryFrom<Value> for ProcessorSpec {
             Some("llama4") => serde_json::from_value(value).map(Self::Llama4),
             Some("phi3_v") => serde_json::from_value(value).map(Self::Phi3V),
             Some("gemma4") => serde_json::from_value(value).map(Self::Gemma4),
+            Some("hy_v4_vl") => serde_json::from_value(value).map(Self::HyV4Vl),
             Some("llava_next") => serde_json::from_value(value).map(Self::LlavaNext),
             _ => Err(serde::de::Error::custom(
                 "unknown or missing processor family",
@@ -198,6 +202,7 @@ pub fn build_processor(
         ProcessorSpec::Llama4(spec) => Ok(Box::new(Llama4Processor::new(spec)?)),
         ProcessorSpec::Phi3V(spec) => Ok(Box::new(Phi3VProcessor::new(spec)?)),
         ProcessorSpec::Gemma4(spec) => Ok(Box::new(Gemma4Processor::new(spec)?)),
+        ProcessorSpec::HyV4Vl(spec) => Ok(Box::new(HyV4VlProcessor::new(spec)?)),
         ProcessorSpec::LlavaNext(spec) => Ok(Box::new(LlavaNextProcessor::new(spec)?)),
     }
 }
@@ -226,6 +231,8 @@ pub fn image_processor_resampler(name: &str) -> Option<Resampler> {
         "Gemma4UnifiedImageProcessor" => Some(Resampler::AtenU8),
         "Glm5NextImageProcessor" => Some(Resampler::AtenU8),
         "Glm5NextImageProcessorPil" => Some(Resampler::Pil),
+        "HYV4VLImageProcessor" => Some(Resampler::AtenU8),
+        "HYV4VLImageProcessorPil" => Some(Resampler::Pil),
         "KimiK3VisionProcessor" => Some(Resampler::Pil),
         "LlavaNextImageProcessor" => Some(Resampler::AtenU8),
         "LlavaNextImageProcessorFast" => Some(Resampler::AtenU8),
@@ -322,6 +329,9 @@ fn spec_from_sources(config: &Value, sources: &ProcessorSources) -> Result<Proce
             sources,
             !sources.processor.is_empty(),
         )?)),
+        Some("hy_v4_vl" | "hy_v4_flash") => {
+            Ok(ProcessorSpec::HyV4Vl(resolve_hy_v4_vl(config, sources)?))
+        }
         Some("gemma4" | "gemma4_unified") => {
             // The one processor file: processor_config.json, else the flat image file.
             let file = if sources.processor.is_empty() {
@@ -4075,9 +4085,223 @@ fn resolve_gemma4(
     Ok(spec)
 }
 
+/// Knobs of the HY4-VL image and video processors with one honored value.
+/// The image resize is bicubic whatever `resample` says.
+const HY_V4_VL_PINNED: &[(&str, Predicate)] = &[
+    ("do_resize", |v| v.as_bool() == Some(true)),
+    ("do_rescale", |v| v.as_bool() == Some(true)),
+    ("do_normalize", |v| v.as_bool() == Some(true)),
+    ("do_convert_rgb", |v| v.as_bool() == Some(true)),
+    ("rescale_factor", |v| v.as_f64() == Some(1.0 / 255.0)),
+    ("temporal_patch_size", |v| v.as_u64() == Some(1)),
+    ("spatial_patch_size", |v| v.as_u64() == Some(1)),
+    // On another device, torchvision resizes with another kernel.
+    ("device", |v| v.is_null() || v.as_str() == Some("cpu")),
+];
+
+/// Knobs that the resolver reads, that choose the frames, which the host
+/// samples, or that the processor does not read.
+const HY_V4_VL_FREE: &[&str] = &[
+    "patch_size",
+    "merge_size",
+    "size",
+    "min_pixels",
+    "max_pixels",
+    "max_image_size",
+    "image_mean",
+    "image_std",
+    "resample",
+    "do_sample_frames",
+    "fps",
+    "num_frames",
+    "max_frames",
+    "min_frames",
+    "return_metadata",
+    "timestamp_token_per_frame",
+    "timestamp_token_reserve",
+    "video_max_image_size",
+];
+
+fn check_hy_v4_vl_knobs(
+    file: &str,
+    knobs: &Map<String, Value>,
+    class: (&str, Predicate),
+) -> Result<()> {
+    for (knob, value) in knobs {
+        let honored = match HY_V4_VL_PINNED
+            .iter()
+            .chain([&class])
+            .find(|(name, _)| name == knob)
+        {
+            Some((_, honored)) => honored(value),
+            None => HY_V4_VL_FREE.contains(&knob.as_str()) || value.is_null(),
+        };
+        if !honored {
+            return Err(MmError::unsupported(format!(
+                "hy_v4_vl: {file} knob {knob} = {value} cannot be honored"
+            )));
+        }
+    }
+    let Some(size) = knobs.get("size").filter(|size| !size.is_null()) else {
+        return Ok(());
+    };
+    let size = size.as_object().ok_or_else(|| {
+        MmError::invalid_input(format!("hy_v4_vl: {file} size must be an object"))
+    })?;
+    if let Some(key) = size
+        .keys()
+        .find(|key| !matches!(key.as_str(), "shortest_edge" | "longest_edge"))
+    {
+        return Err(MmError::unsupported(format!(
+            "hy_v4_vl: {file} size key {key} is not recognized"
+        )));
+    }
+    Ok(())
+}
+
+/// `hy_v4_vl` and `hy_v4_flash`: the ids from `config.json`, the knobs from
+/// the image processor and, when `config.json` names a video token, the video
+/// processor, with the defaults of `HYV4VLImageProcessor` and
+/// `HYV4VLVideoProcessor`. A video config the crate cannot honor leaves video
+/// off.
+fn resolve_hy_v4_vl(config: &Value, sources: &ProcessorSources) -> Result<HyV4VlSpec> {
+    for (key, value) in &sources.processor {
+        let honored = match key.as_str() {
+            "processor_class" => {
+                value.is_null()
+                    || matches!(
+                        value.as_str(),
+                        Some("HYV4VLProcessor" | "HYV4FlashProcessor")
+                    )
+            }
+            "image_processor" | "video_processor" => true,
+            _ => value.is_null(),
+        };
+        if !honored {
+            return Err(MmError::unsupported(format!(
+                "hy_v4_vl: processor_config.json {key} = {value} cannot be honored"
+            )));
+        }
+    }
+    let knobs = sources.image_knobs()?;
+    check_hy_v4_vl_knobs(
+        "image processor",
+        knobs,
+        ("image_processor_type", |v| {
+            matches!(
+                v.as_str(),
+                Some("HYV4VLImageProcessor" | "HYV4VLImageProcessorPil")
+            )
+        }),
+    )?;
+    // `HYV4VLImageProcessor.__init__`: min_pixels and max_pixels replace the bounds of
+    // `size`, and a `size` replaces the class default whole.
+    let size = knobs.get("size").filter(|size| !size.is_null());
+    let bound = |knob: &str, edge: &str, default: u64| {
+        (knobs.get(knob).filter(|value| !value.is_null()))
+            .or(size.map(|size| &size[edge]))
+            .cloned()
+            .unwrap_or_else(|| json!(default))
+    };
+    let knob = |name: &str, default: Value| knobs.get(name).cloned().unwrap_or(default);
+    let fields = json!({
+        "image_token_id": config["image_token_id"],
+        "image_start_token_id": config["image_start_token_id"],
+        "image_end_token_id": config["image_end_token_id"],
+        "patch_size": knob("patch_size", json!(16)),
+        "merge_size": knob("merge_size", json!(2)),
+        "min_pixels": bound("min_pixels", "shortest_edge", 512 * 512),
+        "max_pixels": bound("max_pixels", "longest_edge", 2048 * 2048),
+        "image_mean": knob("image_mean", json!([0.48145466, 0.4578275, 0.40821073])),
+        "image_std": knob("image_std", json!([0.26862954, 0.26130258, 0.27577711])),
+    });
+    let mut spec: HyV4VlSpec = serde_json::from_value(fields).map_err(|error| {
+        MmError::invalid_input_with_source(
+            "hy_v4_vl: config.json (image_token_id) or the image processor (patch_size, \
+             merge_size, size, image_mean, image_std) lacks a valid field",
+            error,
+        )
+    })?;
+    spec.resample = default_resampler(knobs);
+    // The vision tower takes patches only at the geometry of config.json vision_config.
+    let vision = &config["vision_config"];
+    let geometry = |key: &str, want: usize| match &vision[key] {
+        Value::Null => true,
+        value => value.as_u64() == Some(want as u64),
+    };
+    if !(geometry("patch_size", spec.patch_size)
+        && geometry("spatial_merge_size", spec.merge_size)
+        && geometry("temporal_patch_size", 1)
+        && geometry("spatial_patch_size", 1)
+        && geometry("cat_extra_token", 0))
+    {
+        return Err(MmError::unsupported(format!(
+            "hy_v4_vl: config.json vision_config {vision} does not take the image processor's patches"
+        )));
+    }
+    spec.video = config["video_token_id"]
+        .as_i64()
+        .zip(sources.video.as_ref())
+        .and_then(|(token, video)| resolve_hy_v4_vl_video(&spec, token, video).ok());
+    if HyV4VlProcessor::new(spec.clone()).is_err() {
+        spec.video = None;
+    }
+    Ok(spec)
+}
+
+fn resolve_hy_v4_vl_video(spec: &HyV4VlSpec, token: i64, video: &Value) -> Result<HyV4VlVideoSpec> {
+    let knobs = video
+        .as_object()
+        .ok_or_else(|| MmError::invalid_input("hy_v4_vl: the video processor is not an object"))?;
+    check_hy_v4_vl_knobs(
+        "video processor",
+        knobs,
+        ("video_processor_type", |v| {
+            v.as_str() == Some("HYV4VLVideoProcessor")
+        }),
+    )?;
+    let knob = |name: &str, default: Value| knobs.get(name).cloned().unwrap_or(default);
+    if knob("patch_size", json!(16)) != json!(spec.patch_size)
+        || knob("merge_size", json!(2)) != json!(spec.merge_size)
+    {
+        return Err(MmError::unsupported(
+            "hy_v4_vl: the video patch_size and merge_size must equal the image ones",
+        ));
+    }
+    let resample = match knob("resample", json!(3)).as_i64() {
+        Some(1) => "lanczos",
+        Some(2) => "bilinear",
+        Some(3) => "bicubic",
+        _ => {
+            return Err(MmError::unsupported(
+                "hy_v4_vl: video resample must be 1, 2 or 3",
+            ));
+        }
+    };
+    let longest = |name: &str, default: u64| {
+        knob(name, json!({"longest_edge": default}))["longest_edge"].clone()
+    };
+    let fields = json!({
+        "video_token_id": token,
+        "max_pixels": longest("size", 33554432),
+        "max_image_size": longest("max_image_size", 1024 * 1024),
+        "resample": resample,
+        "image_mean": knob("image_mean", json!([0.5, 0.5, 0.5])),
+        "image_std": knob("image_std", json!([0.5, 0.5, 0.5])),
+    });
+    serde_json::from_value(fields).map_err(|error| {
+        MmError::invalid_input_with_source(
+            "hy_v4_vl: the video processor (size, max_image_size, image_mean, image_std) \
+             lacks a valid field",
+            error,
+        )
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::models::hy_v4_vl::VideoResample;
     use crate::models::qwen_vl::Qwen3VlVideo;
 
     /// The shared reader ignores a repeated key that it does not read, as transformers takes
@@ -5177,6 +5401,235 @@ mod tests {
         {"id": 255999, "content": "<|image>"}, {"id": 258880, "content": "<|image|>"},
         {"id": 258882, "content": "<image|>"}, {"id": 258884, "content": "<|video|>"}
     ]}"#;
+
+    #[test]
+    fn hy_v4_vl_resolves_both_checkpoints_and_refuses_other_knobs() {
+        const HY4: [&str; 2] = [
+            include_str!("../tests/fixtures/hy_v4_vl_video/models/hy4/config.json"),
+            include_str!("../tests/fixtures/hy_v4_vl_video/models/hy4/processor_config.json"),
+        ];
+        const FLASH: [&str; 2] = [
+            include_str!("../tests/fixtures/hy_v4_vl_video/models/hy4_flash/config.json"),
+            include_str!("../tests/fixtures/hy_v4_vl_video/models/hy4_flash/processor_config.json"),
+        ];
+        let resolved = |config: &Value, processor: &Value| match spec_from_hf_configs(
+            &config.to_string(),
+            &processor.to_string(),
+        ) {
+            Ok(ProcessorSpec::HyV4Vl(spec)) => Ok(spec),
+            Ok(_) => panic!("expected an HY4-VL spec"),
+            Err(error) => Err(error),
+        };
+        let parse = |text: &str| serde_json::from_str::<Value>(text).unwrap();
+        let (config, processor) = (parse(HY4[0]), parse(HY4[1]));
+        let edited = |edit: fn(&mut Value)| {
+            let mut processor = processor.clone();
+            edit(&mut processor);
+            processor
+        };
+        let video = HyV4VlVideoSpec {
+            video_token_id: 120124,
+            max_pixels: 4_194_304,
+            max_image_size: 1_048_576,
+            resample: VideoResample::Lanczos,
+            image_mean: [0.5; 3],
+            image_std: [0.5; 3],
+        };
+        let spec = HyV4VlSpec {
+            image_token_id: 120120,
+            image_start_token_id: Some(120118),
+            image_end_token_id: Some(120119),
+            patch_size: 16,
+            merge_size: 2,
+            min_pixels: 4096,
+            max_pixels: 4_194_304,
+            image_mean: [0.5; 3],
+            image_std: [0.5; 3],
+            resample: Resampler::AtenU8,
+            video: Some(video.clone()),
+        };
+        assert_eq!(resolved(&config, &processor).unwrap(), spec);
+        assert_eq!(
+            resolved(&parse(FLASH[0]), &parse(FLASH[1])).unwrap(),
+            HyV4VlSpec {
+                video: Some(HyV4VlVideoSpec {
+                    max_pixels: 61_440_000,
+                    ..video.clone()
+                }),
+                ..spec.clone()
+            }
+        );
+        let mut no_video_token = config.clone();
+        no_video_token
+            .as_object_mut()
+            .unwrap()
+            .remove("video_token_id");
+        assert_eq!(
+            [
+                resolved(
+                    &config,
+                    &edited(|p| {
+                        p["image_processor"]["image_processor_type"] =
+                            json!("HYV4VLImageProcessorPil")
+                    })
+                ),
+                // `HYV4VLImageProcessor.__init__`: min_pixels and max_pixels replace size.
+                resolved(
+                    &config,
+                    &edited(|p| p["image_processor"]["max_pixels"] = json!(65536))
+                ),
+                resolved(
+                    &config,
+                    &edited(|p| {
+                        let image = p["image_processor"].as_object_mut().unwrap();
+                        image.remove("min_pixels");
+                        image.remove("max_pixels");
+                        image["size"] = json!({"shortest_edge": 1024, "longest_edge": 8192});
+                    })
+                ),
+                resolved(
+                    &config,
+                    &edited(|p| p["video_processor"]["resample"] = json!(3))
+                ),
+                resolved(
+                    &config,
+                    &edited(|p| p["video_processor"]["resample"] = json!(2))
+                ),
+                // A null knob falls back to `size`.
+                resolved(
+                    &config,
+                    &edited(|p| p["image_processor"]["min_pixels"] = Value::Null)
+                ),
+            ]
+            .map(Result::unwrap),
+            [
+                // Transformers 5 loads the torchvision class for a declared Pil class.
+                spec.clone(),
+                HyV4VlSpec {
+                    max_pixels: 65536,
+                    ..spec.clone()
+                },
+                HyV4VlSpec {
+                    min_pixels: 1024,
+                    max_pixels: 8192,
+                    ..spec.clone()
+                },
+                HyV4VlSpec {
+                    video: Some(HyV4VlVideoSpec {
+                        resample: VideoResample::Bicubic,
+                        ..video.clone()
+                    }),
+                    ..spec.clone()
+                },
+                HyV4VlSpec {
+                    video: Some(HyV4VlVideoSpec {
+                        resample: VideoResample::Bilinear,
+                        ..video.clone()
+                    }),
+                    ..spec.clone()
+                },
+                spec.clone(),
+            ]
+        );
+        // A video config the crate cannot honor leaves video off.
+        for (config, processor) in [
+            (
+                &config,
+                edited(|p| p["video_processor"]["resample"] = json!(0)),
+            ),
+            (
+                &config,
+                edited(|p| p["video_processor"]["patch_size"] = json!(14)),
+            ),
+            (
+                &config,
+                edited(|p| p["video_processor"]["size"]["longest_edge"] = json!(0)),
+            ),
+            (
+                &config,
+                edited(|p| p["video_processor"]["do_pad"] = json!(true)),
+            ),
+            (
+                &config,
+                edited(|p| p["video_processor"]["size"]["height"] = json!(64)),
+            ),
+            (
+                &config,
+                edited(|p| {
+                    p.as_object_mut().unwrap().remove("video_processor");
+                }),
+            ),
+            (&no_video_token, processor.clone()),
+        ] {
+            let spec_without_video = HyV4VlSpec {
+                video: None,
+                ..spec.clone()
+            };
+            assert_eq!(resolved(config, &processor).unwrap(), spec_without_video);
+        }
+        let mut patch_14 = config.clone();
+        patch_14["vision_config"]["patch_size"] = json!(14);
+        let mut temporal_2 = config.clone();
+        temporal_2["vision_config"]["temporal_patch_size"] = json!(2);
+        for (config, processor) in [
+            (
+                &config,
+                edited(|p| p["image_processor"]["do_normalize"] = json!(false)),
+            ),
+            (
+                &config,
+                edited(|p| p["image_processor"]["do_pad"] = json!(true)),
+            ),
+            (
+                &config,
+                edited(|p| p["image_processor"]["size"]["height"] = json!(64)),
+            ),
+            (
+                &config,
+                edited(|p| p["image_processor"]["temporal_patch_size"] = json!(2)),
+            ),
+            (
+                &config,
+                edited(|p| p["processor_class"] = json!("Qwen2VLProcessor")),
+            ),
+            (
+                &config,
+                edited(|p| p["chat_template"] = json!("{{ messages }}")),
+            ),
+            (&patch_14, processor.clone()),
+            (&temporal_2, processor.clone()),
+        ] {
+            assert!(
+                matches!(
+                    resolved(config, &processor),
+                    Err(MmError::Unsupported { .. })
+                ),
+                "{config} {processor} should refuse resolution"
+            );
+        }
+        let mut no_image_token = config.clone();
+        no_image_token
+            .as_object_mut()
+            .unwrap()
+            .remove("image_token_id");
+        // HF raises when a `size` lacks a bound that no knob replaces.
+        let partial_size = edited(|p| {
+            let image = p["image_processor"].as_object_mut().unwrap();
+            image.remove("min_pixels");
+            image["size"] = json!({"longest_edge": 4194304});
+        });
+        let scalar_size = edited(|p| p["image_processor"]["size"] = json!(64));
+        for (config, processor) in [
+            (&no_image_token, &processor),
+            (&config, &partial_size),
+            (&config, &scalar_size),
+        ] {
+            assert!(matches!(
+                resolved(config, processor),
+                Err(MmError::InvalidInput { .. })
+            ));
+        }
+    }
 
     #[test]
     fn gemma4_resolves_both_processors_and_refuses_other_knobs() {

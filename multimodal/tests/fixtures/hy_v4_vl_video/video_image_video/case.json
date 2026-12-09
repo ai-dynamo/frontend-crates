@@ -1,0 +1,191 @@
+{
+ "spec": {
+  "family": "hy_v4_vl",
+  "image_token_id": 120120,
+  "image_start_token_id": 120118,
+  "image_end_token_id": 120119,
+  "patch_size": 16,
+  "merge_size": 2,
+  "min_pixels": 4096,
+  "max_pixels": 4194304,
+  "image_mean": [
+   0.5,
+   0.5,
+   0.5
+  ],
+  "image_std": [
+   0.5,
+   0.5,
+   0.5
+  ],
+  "resample": "aten_u8",
+  "video": {
+   "video_token_id": 120124,
+   "max_pixels": 4194304,
+   "max_image_size": 1048576,
+   "resample": "lanczos",
+   "image_mean": [
+    0.5,
+    0.5,
+    0.5
+   ],
+   "image_std": [
+    0.5,
+    0.5,
+    0.5
+   ]
+  }
+ },
+ "media": [
+  {
+   "kind": "video",
+   "shape": [
+    3,
+    40,
+    64
+   ],
+   "seed": 1775,
+   "resized_blake3": "f10e8a97cab6da3cdfa3dc0f10a104e03245480fc0f50ab5fc9be98c937e50f0"
+  },
+  {
+   "kind": "image",
+   "shape": [
+    48,
+    80
+   ],
+   "seed": 2775
+  },
+  {
+   "kind": "video",
+   "shape": [
+    2,
+    32,
+    32
+   ],
+   "seed": 3775
+  }
+ ],
+ "prompt_ids": [
+  120000,
+  13251,
+  120001,
+  120039,
+  59785,
+  287,
+  62,
+  4138,
+  506,
+  25,
+  19369,
+  120025,
+  120000,
+  3717,
+  120001,
+  120122,
+  120124,
+  120123,
+  9828,
+  220,
+  120118,
+  120120,
+  120119,
+  303,
+  220,
+  120122,
+  120124,
+  120123,
+  46196,
+  13,
+  120025,
+  120000,
+  611,
+  10372,
+  120001,
+  120029
+ ],
+ "input_ids": [
+  120000,
+  13251,
+  120001,
+  120039,
+  59785,
+  287,
+  62,
+  4138,
+  506,
+  25,
+  19369,
+  120025,
+  120000,
+  3717,
+  120001,
+  120122,
+  120124,
+  120124,
+  120124,
+  120124,
+  120124,
+  120124,
+  120124,
+  120124,
+  120124,
+  120123,
+  9828,
+  220,
+  120118,
+  120120,
+  120120,
+  120120,
+  120120,
+  120120,
+  120120,
+  120119,
+  303,
+  220,
+  120122,
+  120124,
+  120124,
+  120124,
+  120124,
+  120123,
+  46196,
+  13,
+  120025,
+  120000,
+  611,
+  10372,
+  120001,
+  120029
+ ],
+ "image_grids": [
+  [
+   1,
+   4,
+   4
+  ]
+ ],
+ "video_grids": [
+  [
+   3,
+   2,
+   4
+  ],
+  [
+   2,
+   2,
+   2
+  ]
+ ],
+ "mrope_delta": -3,
+ "pixel_values_blake3": "8a843f037f2e50ac7ed0cdc6796c9758eea12ad7624427dfd3775c42d58db631",
+ "pixel_values_videos_blake3": "d7532282f05ee34859c667ba9ce8a5e27ce92aec073bdd224524a3c5ca661ccd",
+ "mrope_blake3": "b7a7d51b0cc11d51af66a38d1999c8c13a819f7d82f5bab5b42b30ee49ee18d5",
+ "provenance": {
+  "generator": "multimodal/tests/fixtures/hy_v4_vl_video/generate.py",
+  "tokenizer": "tencent/Hy4@d5189e504c89ca3bcf58a2d1b58e5a9f2ecdbe3d",
+  "transformers": "5.27.0",
+  "torch": "2.14.1+cu130",
+  "torchvision": "0.29.2+cu132",
+  "numpy": "2.3.5"
+ }
+}

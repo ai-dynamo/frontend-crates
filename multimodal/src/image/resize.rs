@@ -37,6 +37,9 @@ pub enum Resample {
     /// on a uint8 tensor (the AVX2, AVX-512 and aarch64 dispatch). The weights
     /// of `AtenU8` with PIL's `BILINEAR` filter.
     AtenU8Bilinear,
+    /// ATen's uint8 antialias Lanczos: torchvision v2 `resize(antialias=True)`
+    /// on a uint8 CPU tensor. The weights of `AtenU8` with PIL's `LANCZOS` filter.
+    AtenU8Lanczos,
     /// ATen's float32 antialias bilinear: torchvision v1 `resize` on a uint8
     /// tensor. Bitwise against torch's x86 DEFAULT CPU dispatch, which has no
     /// FMA, for outputs at least 2 pixels wide and downscales below
@@ -312,6 +315,7 @@ pub(crate) fn try_resize_rgb(
             Resample::Pil(filter) => FixedPoint::Pil(filter),
             Resample::AtenU8 => FixedPoint::AtenU8(Filter::Bicubic),
             Resample::AtenU8Bilinear => FixedPoint::AtenU8(Filter::Bilinear),
+            Resample::AtenU8Lanczos => FixedPoint::AtenU8(Filter::Lanczos),
             Resample::AtenF32Bilinear => return float(F32Filter::Bilinear, false),
             Resample::AtenF32BilinearAvx2 => return float(F32Filter::Bilinear, true),
             Resample::AtenF32Bicubic => return float(F32Filter::Bicubic, true),
@@ -917,6 +921,39 @@ mod tests {
                 .map(|i| ((i + 7).wrapping_mul(2_654_435_761) >> 20) as u8)
                 .collect();
             let out = resize_rgb(&src, h, w, out_h, out_w, Resample::AtenF32BilinearAvx2);
+            assert_eq!(
+                blake3::hash(&out).to_hex().as_str(),
+                digest,
+                "{h}x{w} to {out_h}x{out_w}"
+            );
+        }
+    }
+
+    /// Noise (seed 7): BLAKE3 of torchvision v2 `resize(LANCZOS, antialias=True)`
+    /// on the CHW uint8 tensor, torchvision 0.29.2 on the CPU.
+    #[test]
+    fn aten_u8_lanczos_matches_torchvision() {
+        let cases = [
+            (
+                40,
+                40,
+                84,
+                84,
+                "2e5048b3ed3eef213c77bd9b9348979b82d74b242c041bb8e1e61ba2df4a27b2",
+            ),
+            (
+                300,
+                400,
+                96,
+                128,
+                "67d5c646beb7f21e2eee10464b5c07468fa11c0102b1aa41c9520163cdf4f297",
+            ),
+        ];
+        for (h, w, out_h, out_w, digest) in cases {
+            let src: Vec<u8> = (0..(h * w * 3) as u64)
+                .map(|i| ((i + 7).wrapping_mul(2_654_435_761) >> 20) as u8)
+                .collect();
+            let out = resize_rgb(&src, h, w, out_h, out_w, Resample::AtenU8Lanczos);
             assert_eq!(
                 blake3::hash(&out).to_hex().as_str(),
                 digest,

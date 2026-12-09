@@ -1,0 +1,119 @@
+{
+ "model_dir": "models/hy4",
+ "media": [
+  {
+   "kind": "image",
+   "shape": [
+    48,
+    80
+   ],
+   "seed": 1517
+  },
+  {
+   "kind": "video",
+   "shape": [
+    2,
+    24,
+    40
+   ],
+   "seed": 2517,
+   "resized_blake3": "8e6005bdc058b655f645288bb2e8dc22431928f7bead5f64e3cd24c736ee4026"
+  }
+ ],
+ "prompt_ids": [
+  120000,
+  13251,
+  120001,
+  120039,
+  59785,
+  287,
+  62,
+  4138,
+  506,
+  25,
+  19369,
+  120025,
+  120000,
+  3717,
+  120001,
+  120118,
+  120120,
+  120119,
+  120122,
+  120124,
+  120123,
+  46196,
+  13,
+  120025,
+  120000,
+  611,
+  10372,
+  120001,
+  120029
+ ],
+ "input_ids": [
+  120000,
+  13251,
+  120001,
+  120039,
+  59785,
+  287,
+  62,
+  4138,
+  506,
+  25,
+  19369,
+  120025,
+  120000,
+  3717,
+  120001,
+  120118,
+  120120,
+  120120,
+  120120,
+  120120,
+  120120,
+  120120,
+  120119,
+  120122,
+  120124,
+  120124,
+  120124,
+  120124,
+  120123,
+  46196,
+  13,
+  120025,
+  120000,
+  611,
+  10372,
+  120001,
+  120029
+ ],
+ "image_grids": [
+  [
+   1,
+   4,
+   4
+  ]
+ ],
+ "video_grids": [
+  [
+   2,
+   2,
+   2
+  ]
+ ],
+ "mrope_delta": -3,
+ "pixel_values_blake3": "0174a153765bd8ac51ff1ec7e82abbaae618ab019d66d0b3bf964e51ae7001f6",
+ "pixel_values_videos_blake3": "11fe71d25f1a9a3ff10fecbf1db4dbabe139c64726d294d8b26cbeeed3c9964b",
+ "mrope_blake3": "52ba67917478fca29c9cabb8de2b1e50569ed1d7c651cdd6a5a56ca38075157e",
+ "provenance": {
+  "generator": "multimodal/tests/fixtures/hy_v4_vl_video/generate.py",
+  "tokenizer": "tencent/Hy4@d5189e504c89ca3bcf58a2d1b58e5a9f2ecdbe3d",
+  "transformers": "5.27.0",
+  "torch": "2.14.1+cu130",
+  "torchvision": "0.29.2+cu132",
+  "numpy": "2.3.5"
+ }
+}

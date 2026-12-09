@@ -486,6 +486,8 @@ Each item reproduces a specific Python behavior, most of them **bit-exactly**:
 | `models::phi3v::Phi3VProcessor::process_item` / `layout` | the remote-code `Phi3VProcessor` of Phi-3-Vision and Phi-3.5-Vision (transformers v5.19.0, torch 2.14.1) → `pixel_values`, `image_sizes`, expanded ids | **bitwise** against torch's AVX2 and AVX-512 CPU dispatch (§14) |
 | `models::llava_next::LlavaNextProcessor::process_item` / `num_media_tokens` | HF `LlavaNextProcessor` with `LlavaNextImageProcessor` / `LlavaNextImageProcessorPil` (transformers v5.19.0), on the CPU → `pixel_values`, `image_sizes`, expanded ids; `_get_num_multimodal_tokens` | **bitwise**, one `[1 + tiles, 3, H, W]` stack per image; counts from width and height alone (§15) |
 | `models::gemma4::Gemma4Processor::process_item` / `layout` | HF `Gemma4Processor` with `Gemma4ImageProcessor` / `Gemma4ImageProcessorPil`, and `Gemma4UnifiedProcessor` with `Gemma4UnifiedImageProcessor` (transformers v5.19.0, torch 2.14.1) → `pixel_values`, `image_position_ids`, expanded ids | **bitwise**, one `[1, rows, patch values]` item per image (§16) |
+| `image::decode::decode_rgb_transparency_on_white` | transformers `convert_to_rgb(load_image(...))`: `ImageOps.exif_transpose`, `convert("RGB")`, then the color that Pillow keeps in `info["transparency"]` over white | the pixels of `decode_rgb_exif_transposed`, with each pixel of that color white; for a GIF, the index of the last Graphic Control Extension before the image that sets one (§17) |
+| `models::hy_v4_vl::HyV4VlProcessor::process_item` / `layout` / `positions` | HF `HYV4VLProcessor` with `HYV4VLImageProcessor` / `HYV4VLImageProcessorPil` and `HYV4VLVideoProcessor`, and `HYV4VLModel.get_rope_index` (transformers v5.27.0, torch 2.14.1) → `pixel_values`, `pixel_values_videos`, the grids, expanded ids, M-RoPE | **bitwise**, one `[patches, 768]` item per image or video (§17) |
 
 For workers that transpose EXIF, pair `dimensions_exif_transposed` for token
 accounting with `decode_rgb_exif_transposed` for pixels. Raw APIs remain
@@ -1681,7 +1683,57 @@ Not implemented: video and audio. The resolver accepts the
 `video_processor` and `feature_extractor` entries of
 `processor_config.json`, but the crate reads only the image processor.
 
-## 17. Roadmap
+## 17. HY4-VL images and videos
+
+`models::hy_v4_vl::HyV4VlProcessor` (`ProcessorSpec::HyV4Vl`, JSON
+`"family": "hy_v4_vl"`) mirrors transformers' `HYV4VLProcessor` for
+`model_type: hy_v4_vl` (Hy4) and `hy_v4_flash` (Hy4-flash). The resolver reads
+the image, start, end and video token ids from `config.json`, and the image and
+video processors from `processor_config.json`. It refuses a `patch_size` or
+`merge_size` that does not fit the `vision_config` of `config.json`, and a
+temporal or spatial patch size other than 1. A video processor that the crate
+cannot honor leaves video off.
+
+- **Image size.** Qwen2-VL's `smart_resize` with 32-pixel cells
+  (`patch_size * merge_size`), between `min_pixels` and `max_pixels`. The image
+  processor's `min_pixels` and `max_pixels` replace its `size`, as in HF. An
+  aspect ratio over 200 is `InvalidInput`.
+- **Image pixels.** HF resizes with bicubic whatever `resample` says: ATen's
+  uint8 antialias bicubic (`Resample::AtenU8`) on the torchvision backend and
+  PIL's bicubic on the PIL backend. The decode is
+  `decode_rgb_transparency_on_white`: `load_image`, then the image processor's
+  `convert_to_rgb`, which paints white each pixel of the transparency color
+  that Pillow keeps after `convert("RGB")`.
+- **Video size.** `HYV4VLVideoProcessor.smart_resize`
+  (`HyV4VlProcessor::video_frame_size`): the most rows, then the most columns
+  of 32-pixel cells whose `frames * rows * (cols + 1)` tokens fit
+  `size.longest_edge / 1024` and whose frame fits `max_image_size`, with the
+  aspect ratio kept. A frame grows only to one cell.
+- **Video pixels.** `resample: 1` selects ATen's uint8 antialias Lanczos
+  (`Resample::AtenU8Lanczos`), which HF runs on the CPU, `resample: 2`
+  ATen's uint8 antialias bilinear (`Resample::AtenU8Bilinear`, the AVX2,
+  AVX-512 and aarch64 dispatch) and `resample: 3` bicubic. The host samples the frames.
+- **Patches.** One f32 item per image or video, `[frames * (H / 16) * (W / 16),
+  768]`: 16x16 patches in row order, each patch in CHW order. The aux tensor
+  `image_grid_thw` or `video_grid_thw` holds `[frames, H / 16, W / 16]`.
+- **Prompt.** Each image placeholder expands to `rows * (cols + 1)` copies of
+  itself, and each video placeholder to `frames * rows * (cols + 1)` copies.
+  The chat template puts the start and end tokens around each placeholder.
+- **Positions.** M-RoPE as `HYV4VLModel.get_rope_index` gives it: text
+  advances the three axes by one, and frame `f` of an item lays its tokens
+  from `base + f * max(rows, cols + 1)` on every axis, plus the row on the
+  height axis and the column on the width axis.
+
+The `mm_parity` test replays the 62 cases of
+`tests/fixtures/mm_parity/hy4.json` and of `hy4-flash.json`.
+`tests/hy_v4_vl_video_golden.rs` replays the 5 video cases of
+`tests/fixtures/hy_v4_vl_video`.
+
+Not implemented: the video layout of vLLM 0.35.0, which puts a
+`<t seconds>` timestamp and the image start and end tokens around the video
+tokens of each frame, and sizes the frames with its own `adaptive_resize`.
+
+## 18. Roadmap
 
 The crate implements and golden-tests the image pipeline end to end
 for `models::qwen_vl`, `models::glm5_next` and `models::pixtral`. For video
@@ -1718,7 +1770,8 @@ What remains:
    `models::qwen_vl` (§2), LLaVA-1.5 has image preprocessing (§12), Llama 4
    has image preprocessing (§13), Phi-3-Vision and Phi-3.5-Vision have image
    preprocessing (§14), LLaVA-NeXT has image preprocessing and
-   metadata-only image counts (§15), and Gemma 4 has image preprocessing (§16).
+   metadata-only image counts (§15), Gemma 4 has image preprocessing (§16), and
+   HY4-VL has image and video preprocessing (§17).
 
 ### Video and audio: planned layout
 
