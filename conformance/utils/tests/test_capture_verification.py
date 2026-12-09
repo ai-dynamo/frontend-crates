@@ -31,6 +31,7 @@ IGNORED_FILTER = "not (" + "|".join([
     "binary_id(conformance-publisher::frozen_aliases) & test(=all_aliases_match_frozen_python)",
     "binary_id(conformance-publisher::frozen_yaml) & test(=all_frozen_yaml_values_match)",
     "binary_id(dynamo-parsers-v2) & test(=unified::harmony::encoding::tests::concurrent_real_loader_initializes_an_empty_cache)",
+    "binary_id(dynamo-renderer::qwen4_reference) & test(=formatter_and_tokenizer_match_the_python_reference)",
 ]) + ")"
 
 

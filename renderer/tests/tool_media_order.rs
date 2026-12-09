@@ -11,6 +11,7 @@ use std::sync::Arc;
 use dynamo_renderer::deepseek::v41::DeepSeekV41Formatter;
 use dynamo_renderer::kimi_k3::KimiK3Formatter;
 use dynamo_renderer::mistral::MistralFormatter;
+use dynamo_renderer::qwen4::Qwen4Formatter;
 use dynamo_renderer::{
     ChatTemplate, ContextMixins, OAIChatLikeRequest, OAIPromptFormatter, PromptFormatter,
 };
@@ -95,6 +96,7 @@ const FORMATTERS: &[(&str, &str)] = &[
     ("KimiK3Formatter", "native: call order"),
     ("MistralFormatter", "native: call order"),
     ("DeepSeekV41Formatter", "native: call order"),
+    ("Qwen4Formatter", "native: call order"),
     ("ErgoFormatter", "not applicable: rejects non-text content"),
     (
         "InklingFormatter",
@@ -125,7 +127,7 @@ fn families() -> Vec<Family> {
         "reasoning_effort": {"type": "enum", "accepts_none": true, "default": "none", "values": ["none", "high"]},
         "json_schema": {"type": "json_schema", "accepts_none": false, "default": null}
     });
-    let native: [(&str, Arc<dyn OAIPromptFormatter>, &str, bool); 3] = [
+    let native: [(&str, Arc<dyn OAIPromptFormatter>, &str, bool); 4] = [
         (
             "kimi-k3",
             Arc::new(KimiK3Formatter::new(true)),
@@ -142,6 +144,12 @@ fn families() -> Vec<Family> {
             "deepseek-v4.1",
             Arc::new(DeepSeekV41Formatter),
             "<\u{ff5c}deepseek_image\u{ff5c}>",
+            true,
+        ),
+        (
+            "qwen4",
+            Arc::new(Qwen4Formatter::new(true)),
+            "<|image_pad|>",
             true,
         ),
     ];
