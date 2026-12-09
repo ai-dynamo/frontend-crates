@@ -94,7 +94,7 @@ impl QwenVlProcessor {
             Ok::<_, crate::MmError>(if (th, tw) == (h, w) {
                 frame.into()
             } else {
-                resize::resize_rgb(frame, h, w, th, tw, resize::Resample::AtenU8).into()
+                resize::try_resize_rgb(frame, h, w, th, tw, resize::Resample::AtenU8)?.into()
             })
         })?;
         let sizing = &video.processor;
@@ -132,8 +132,7 @@ impl QwenVlProcessor {
                 "qwen_vl: video item for a spec without video",
             ));
         };
-        let m = self.spec.merge_size;
-        let per_patch = grid[1] as usize * grid[2] as usize / (m * m);
+        let per_patch = self.tokens_per_image(&[1, grid[1], grid[2]])?;
         let mut parts = Vec::with_capacity(4 * timestamps.len());
         for seconds in timestamps {
             parts.push(ExpansionPart::Literal(
@@ -471,7 +470,7 @@ mod tests {
     use super::super::tests::tiny_spec;
     use super::super::{QwenVlMedia, QwenVlSpec, QwenVlVideoSpec};
     use super::*;
-    use crate::processor::{DecodedMedia, MmFamilyProcessor, Segment};
+    use crate::processor::{DecodedMedia, MediaMetadata, MmFamilyProcessor, Segment};
 
     /// Qwen3-VL-8B-Instruct's `video_preprocessor_config.json`, verbatim.
     const QWEN3_VL_8B_VIDEO_CONFIG: &str = r#"{
@@ -774,6 +773,21 @@ mod tests {
         let mut spec = video_spec();
         spec.video.as_mut().unwrap().processor = Qwen3VlVideo::new(2, 1, 2, 16, 1 << 20).unwrap();
         assert!(QwenVlProcessor::new(spec).is_err(), "merge sizes differ");
+    }
+
+    #[test]
+    fn layout_from_metadata_refuses_a_video() {
+        let proc = QwenVlProcessor::new(video_spec()).unwrap();
+        let video = MediaMetadata::Video {
+            width: 4,
+            height: 4,
+            num_frames: 2,
+        };
+        assert!(matches!(
+            proc.layout_from_metadata(&[2], &[video]),
+            Err(MmError::Unsupported { message, .. })
+                if message == "qwen_vl: metadata covers images only"
+        ));
     }
 
     #[test]

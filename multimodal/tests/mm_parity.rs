@@ -213,10 +213,12 @@ fn matches(case: &Value, outcome: dynamo_multimodal::Result<Value>) -> Result<()
 
 /// The fields `generate.py` records, computed through the public API.
 fn replay(fixture: &Value, case: &Value) -> dynamo_multimodal::Result<Value> {
-    // `spec_shared` holds the spec fields every case has, such as a token table.
+    // `spec_shared` holds the spec fields every case has.
     let mut spec = fixture.get("spec_shared").cloned().unwrap_or(json!({}));
     (spec.as_object_mut().unwrap()).extend(case["spec"].as_object().unwrap().clone());
     let family = processor_from_spec(&spec.to_string())?;
+    // `text_table`: the tokenizer's ids of the text an expansion prints.
+    let text = common::KimiK3Text::from_table(&fixture["text_table"]);
     let input_ids: Vec<i32> = (case["input_ids"].as_array().unwrap().iter())
         .map(|id| id.as_i64().unwrap() as i32)
         .collect();
@@ -242,7 +244,7 @@ fn replay(fixture: &Value, case: &Value) -> dynamo_multimodal::Result<Value> {
         .collect();
     // `replay: metadata`: a sizing without a pixel path plans from image sizes alone.
     if fixture["replay"] == "metadata" {
-        let layout = family.layout_from_metadata(&input_ids, &metadata)?;
+        let layout = family.layout_from_metadata_with_text(&input_ids, &metadata, &text)?;
         let features: Vec<usize> = (common::layout_counts(&layout).into_iter())
             .map(|(features, _)| features)
             .collect();
@@ -251,7 +253,7 @@ fn replay(fixture: &Value, case: &Value) -> dynamo_multimodal::Result<Value> {
         return Ok(summary(&expanded, &[], &positions));
     }
     let items = family.process_items(&input_ids, &media)?;
-    let layout = family.layout(&input_ids, &items)?;
+    let layout = family.layout_with_text(&input_ids, &items, &text)?;
     let features: Vec<usize> = items.iter().map(|item| item.feature_token_count).collect();
     let expanded = token_layout::apply_layout(&input_ids, &layout, &features, usize::MAX)?;
     // A router counts an item's whole span from its metadata alone. A family that
@@ -270,7 +272,7 @@ fn replay(fixture: &Value, case: &Value) -> dynamo_multimodal::Result<Value> {
         }
     }
     if whole_request {
-        let planned = family.layout_from_metadata(&input_ids, &metadata)?;
+        let planned = family.layout_from_metadata_with_text(&input_ids, &metadata, &text)?;
         let planned = token_layout::apply_layout(&input_ids, &planned, &features, usize::MAX)?;
         if planned.input_ids != expanded.input_ids
             || planned.feature_ranges != expanded.feature_ranges
