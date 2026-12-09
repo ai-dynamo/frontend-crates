@@ -562,6 +562,32 @@ pub(crate) fn type_qwen_arguments(
     Ok(json)
 }
 
+/// Whether [`type_qwen_arguments`] types every value of this parameter as its raw
+/// text (a JSON string), so a prefix of the value can stream before it ends.
+pub(crate) fn qwen_value_is_raw_string(name: &str, key: &str, tools: &[ToolDefinition]) -> bool {
+    // The schema `get_arguments_config` reads for `key`, without its warning for an
+    // unknown tool (this check repeats while a value arrives).
+    let Some(params) = tools
+        .iter()
+        .find(|tool| tool.name == name)
+        .and_then(|tool| tool.parameters.as_ref())
+    else {
+        return false;
+    };
+    let schema = match params.get("properties") {
+        Some(properties) => properties.get(key),
+        None => params.get(key),
+    };
+    // Mirrors `convert_prepared_param_value`: `null` stays text only when String is
+    // allowed and Null is not, and a direct `string` type is used only when allowed.
+    schema.is_some_and(|schema| {
+        let schema = SchemaCoercion::new(schema, params, &mut 4096);
+        schema.direct_type.as_deref() == Some("string")
+            && schema.allowed_types.contains(&SchemaType::String)
+            && !schema.allowed_types.contains(&SchemaType::Null)
+    })
+}
+
 /// Extract argument configuration for a function from the tool definitions.
 /// Returns bounded coercion hints for each parameter without expanding references.
 fn get_arguments_config(
