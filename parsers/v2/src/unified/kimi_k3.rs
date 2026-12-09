@@ -301,7 +301,8 @@ impl NativeArguments {
             } else if !active.started {
                 // Typed objects and arrays can be large, so stream them as soon as
                 // the value opens; scalars stay buffered until the argument closes.
-                if text[active.start..end].trim_start().starts_with(['{', '[']) {
+                Self::advance_whitespace(&text[..end], &mut active.released);
+                if text[active.released..end].starts_with(['{', '[']) {
                     output.push_str(if self.field_count == 0 { "{" } else { "," });
                     output.push_str(&serde_json::to_string(&active.key).expect("string encoding"));
                     output.push(':');
