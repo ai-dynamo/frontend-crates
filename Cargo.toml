@@ -48,7 +48,7 @@ dynamo-protocols = { path = "protocols", version = "11.2.0" }
 dynamo-decisions = { path = "decisions", version = "0.1.2" }
 dynamo-renderer = { path = "renderer", version = "11.2.0" }
 dynamo-server = { path = "server", version = "0.1.0" }
-dynamo-tokenizers = { path = "tokenizers", version = "4.5.0" }
+dynamo-tokenizers = { path = "tokenizers", version = "4.5.1" }
 either = { version = "1.13", features = ["serde"] }
 fastokens = "0.3.4"
 futures = "0.3"
