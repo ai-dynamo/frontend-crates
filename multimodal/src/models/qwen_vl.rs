@@ -15,6 +15,8 @@
 //! `video_preprocessor_config.json`, not the image spec. With a
 //! [`QwenVlVideoSpec`], the processor also takes Qwen3-VL video.
 
+use std::borrow::Cow;
+
 use crate::image::resize;
 use crate::processor::{
     Capabilities, DecodedMedia, ExpansionPart, Geometry, MediaMetadata, MmFamilyProcessor,
@@ -79,6 +81,31 @@ pub struct QwenVlVideoSpec {
     pub pre_resized: bool,
     pub image_mean: [f32; 3],
     pub image_std: [f32; 3],
+}
+
+/// One media item of a request, for [`QwenVlProcessor::video_layout`]: what
+/// `process_item` reads of it, without the pixels.
+#[derive(Clone, Copy, Debug)]
+pub enum QwenVlMedia<'a> {
+    Image {
+        width: u32,
+        height: u32,
+    },
+    /// The decoded frame size, each sampled frame's index in the source
+    /// video, and the source frame rate.
+    Video {
+        width: u32,
+        height: u32,
+        frame_indices: &'a [u64],
+        fps: f64,
+    },
+}
+
+/// What a prompt layout reads of one item: a video's grid and timestamps, or
+/// an image's feature count.
+enum ItemExpansion<'a> {
+    Count(usize),
+    Timed([u32; 3], Cow<'a, [f64]>),
 }
 
 /// The HF image processor the pipeline must match bit-exactly. Defaults to
@@ -193,23 +220,120 @@ impl QwenVlProcessor {
         Self::new(spec)
     }
 
+    /// The prompt layout from each item's size and, for a video, its sampled
+    /// frames, without the pixels. It equals what `layout_with_text` gives for
+    /// the items `process_item` makes of the same decoded media, so a router
+    /// can expand a video prompt as the engine will.
+    pub fn video_layout(
+        &self,
+        input_ids: &[i32],
+        media: &[QwenVlMedia<'_>],
+        text: &dyn TextEncoder,
+    ) -> Result<TokenLayout> {
+        let items = media.iter().map(|item| {
+            let modality = match item {
+                QwenVlMedia::Image { .. } => Modality::Image,
+                QwenVlMedia::Video { .. } => Modality::Video,
+            };
+            let expansion = move || match *item {
+                QwenVlMedia::Image { width, height } => Ok(ItemExpansion::Count(
+                    self.num_media_tokens(&MediaMetadata::Image { width, height })?,
+                )),
+                QwenVlMedia::Video {
+                    width,
+                    height,
+                    frame_indices,
+                    fps,
+                } => {
+                    let plan =
+                        self.plan_video((height as usize, width as usize), frame_indices, fps)?;
+                    Ok(ItemExpansion::Timed(plan.grid, Cow::Owned(plan.timestamps)))
+                }
+            };
+            (modality, expansion)
+        });
+        self.layout_items(input_ids, items, text)
+    }
+
+    /// Each item gives its modality and a closure for its expansion, so every
+    /// placeholder kind is checked before any video is planned.
+    fn layout_items<'a, F>(
+        &self,
+        input_ids: &[i32],
+        mut items: impl ExactSizeIterator<Item = (Modality, F)> + Clone,
+        text: &dyn TextEncoder,
+    ) -> Result<TokenLayout>
+    where
+        F: FnOnce() -> Result<ItemExpansion<'a>>,
+    {
+        let modality_of = |id: i32| self.placeholder_modality(id);
+        let placeholders = input_ids.iter().filter_map(|&id| modality_of(id));
+        let found = placeholders.clone().count();
+        if found != items.len() {
+            return Err(MmError::invalid_input(format!(
+                "prompt has {found} media placeholder(s) but {} media item(s)",
+                items.len()
+            )));
+        }
+        if let Some((next, (modality, (item_modality, _)))) = (placeholders.zip(items.clone()))
+            .enumerate()
+            .find(|(_, (modality, (item_modality, _)))| modality != item_modality)
+        {
+            return Err(MmError::invalid_input(format!(
+                "media placeholder {next} is {modality:?} but its item is {item_modality:?}"
+            )));
+        }
+        let mut segments = Vec::new();
+        let mut text_start = 0;
+        let mut next = 0;
+        for (pos, &id) in input_ids.iter().enumerate() {
+            if modality_of(id).is_none() {
+                continue;
+            }
+            let Some((_, expansion)) = items.next() else {
+                break;
+            };
+            if text_start < pos {
+                segments.push(Segment::Text(text_start..pos));
+            }
+            let expansion = match expansion()? {
+                ItemExpansion::Timed(grid, timestamps) => {
+                    self.video_expansion(&grid, &timestamps, text)?
+                }
+                ItemExpansion::Count(n) => vec![ExpansionPart::Feature { id, n }],
+            };
+            segments.push(Segment::Media {
+                item: next,
+                src: pos..pos + 1,
+                expansion,
+            });
+            next += 1;
+            text_start = pos + 1;
+        }
+        if text_start < input_ids.len() {
+            segments.push(Segment::Text(text_start..input_ids.len()));
+        }
+        Ok(TokenLayout { segments })
+    }
+
     fn factor(&self) -> usize {
         self.spec.patch_size * self.spec.merge_size
     }
 
     /// Patch grid of the resized image, `[t, h, w]` with `t = 1` for a still.
-    fn grid(&self, resized_h: usize, resized_w: usize) -> [u32; 3] {
-        let (gh, gw) = (
-            resized_h / self.spec.patch_size,
-            resized_w / self.spec.patch_size,
-        );
-        [1, gh as u32, gw as u32]
+    fn grid(&self, resized_h: usize, resized_w: usize) -> Result<[u32; 3]> {
+        let side = |pixels: usize| {
+            u32::try_from(pixels / self.spec.patch_size)
+                .map_err(|_| MmError::invalid_input("qwen_vl: image patch grid exceeds u32"))
+        };
+        Ok([1, side(resized_h)?, side(resized_w)?])
     }
 
     /// The ViT merges `merge_size²` patches per token.
-    fn tokens_per_image(&self, grid: &[u32; 3]) -> usize {
-        (grid[0] as usize * grid[1] as usize * grid[2] as usize)
-            / (self.spec.merge_size * self.spec.merge_size)
+    fn tokens_per_image(&self, grid: &[u32; 3]) -> Result<usize> {
+        let patches = u64::from(grid[0]) * u64::from(grid[1]) * u64::from(grid[2]);
+        usize::try_from(patches / (self.spec.merge_size as u64).pow(2))
+            .map_err(|_| MmError::limit_exceeded("qwen_vl: token count exceeds usize"))
     }
 
     /// Floats per flattened patch: `C * tps * ps * ps`.
@@ -230,14 +354,15 @@ impl QwenVlProcessor {
             self.spec.min_pixels,
             self.spec.max_pixels,
         )?;
+        let grid = self.grid(th, tw)?;
+        let feature_token_count = self.tokens_per_image(&grid)?;
         let resized;
         let data = if (th, tw) != (h, w) {
-            resized = resize::resize_rgb(rgb, h, w, th, tw, self.spec.resample.into());
+            resized = resize::try_resize_rgb(rgb, h, w, th, tw, self.spec.resample.into())?;
             &resized
         } else {
             rgb
         };
-        let grid = self.grid(th, tw);
         let num_patches = grid[1] as usize * grid[2] as usize;
         let (ps, m, tps) = (
             self.spec.patch_size,
@@ -246,7 +371,7 @@ impl QwenVlProcessor {
         );
         Ok(ProcessedItem {
             modality: Modality::Image,
-            feature_token_count: self.tokens_per_image(&grid),
+            feature_token_count,
             feature: Tensor {
                 shape: vec![num_patches, self.patch_dim()],
                 data: TensorData::F32(patchify(
@@ -357,7 +482,7 @@ impl MmFamilyProcessor for QwenVlProcessor {
                     self.spec.min_pixels,
                     self.spec.max_pixels,
                 )?;
-                Ok(self.tokens_per_image(&self.grid(th, tw)))
+                self.tokens_per_image(&self.grid(th, tw)?)
             }
             _ => Err(MmError::unsupported(
                 "qwen_vl: only image token accounting is supported",
@@ -367,6 +492,26 @@ impl MmFamilyProcessor for QwenVlProcessor {
 
     fn capabilities(&self) -> Capabilities {
         Capabilities::new(true, self.spec.video.is_some(), false)
+    }
+
+    /// Images only: a video's layout needs its sampled frames, its fps and a
+    /// text encoder, which [`QwenVlProcessor::video_layout`] takes.
+    fn layout_from_metadata(
+        &self,
+        input_ids: &[i32],
+        media: &[MediaMetadata],
+    ) -> Result<TokenLayout> {
+        if media
+            .iter()
+            .any(|item| !matches!(item, MediaMetadata::Image { .. }))
+        {
+            return Err(MmError::unsupported("qwen_vl: metadata covers images only"));
+        }
+        let items = media.iter().map(|item| {
+            let expansion = move || Ok(ItemExpansion::Count(self.num_media_tokens(item)?));
+            (Modality::Image, expansion)
+        });
+        self.layout_items(input_ids, items, &NoTextEncoder)
     }
 
     fn process_item(&self, media: &DecodedMedia) -> Result<ProcessedItem> {
@@ -406,55 +551,18 @@ impl MmFamilyProcessor for QwenVlProcessor {
         items: &[ProcessedItem],
         text: &dyn TextEncoder,
     ) -> Result<TokenLayout> {
-        let modality_of = |id: i32| self.placeholder_modality(id);
-        let found = input_ids
-            .iter()
-            .filter(|&&id| modality_of(id).is_some())
-            .count();
-        if found != items.len() {
-            return Err(MmError::invalid_input(format!(
-                "prompt has {found} media placeholder(s) but {} media item(s)",
-                items.len()
-            )));
-        }
-        let mut segments = Vec::new();
-        let mut text_start = 0;
-        let mut next = 0;
-        for (pos, &id) in input_ids.iter().enumerate() {
-            let Some(modality) = modality_of(id) else {
-                continue;
+        let items = items.iter().map(|item| {
+            let expansion = move || {
+                Ok(match &item.geometry {
+                    Some(Geometry::TimedGrid { grid, timestamps }) => {
+                        ItemExpansion::Timed(*grid, Cow::Borrowed(timestamps))
+                    }
+                    _ => ItemExpansion::Count(item.feature_token_count),
+                })
             };
-            let item = &items[next];
-            if item.modality != modality {
-                return Err(MmError::invalid_input(format!(
-                    "media placeholder {next} is {modality:?} but its item is {:?}",
-                    item.modality
-                )));
-            }
-            if text_start < pos {
-                segments.push(Segment::Text(text_start..pos));
-            }
-            let expansion = match &item.geometry {
-                Some(Geometry::TimedGrid { grid, timestamps }) => {
-                    self.video_expansion(grid, timestamps, text)?
-                }
-                _ => vec![ExpansionPart::Feature {
-                    id,
-                    n: item.feature_token_count,
-                }],
-            };
-            segments.push(Segment::Media {
-                item: next,
-                src: pos..pos + 1,
-                expansion,
-            });
-            next += 1;
-            text_start = pos + 1;
-        }
-        if text_start < input_ids.len() {
-            segments.push(Segment::Text(text_start..input_ids.len()));
-        }
-        Ok(TokenLayout { segments })
+            (item.modality, expansion)
+        });
+        self.layout_items(input_ids, items, text)
     }
 
     /// Each feature range is its own M-RoPE item: an image's one range, or one
@@ -548,18 +656,20 @@ pub fn smart_resize(
         )));
     }
     let f = factor as f64;
-    let mut h_bar = ((h / f).round_ties_even() * f) as usize;
-    let mut w_bar = ((w / f).round_ties_even() * f) as usize;
+    // HF multiplies by the integer factor; f64 cannot hold one past 2^53.
+    let by_factor = |k: f64| (k as usize).saturating_mul(factor);
+    let mut h_bar = by_factor((h / f).round_ties_even());
+    let mut w_bar = by_factor((w / f).round_ties_even());
     // Rounded metadata dimensions can have an area larger than usize::MAX.
     let pixels = h_bar as u128 * w_bar as u128;
     if pixels > max_pixels as u128 {
         let beta = (h * w / max_pixels as f64).sqrt();
-        h_bar = (((h / beta / f).floor() * f) as usize).max(factor);
-        w_bar = (((w / beta / f).floor() * f) as usize).max(factor);
+        h_bar = by_factor((h / beta / f).floor()).max(factor);
+        w_bar = by_factor((w / beta / f).floor()).max(factor);
     } else if pixels < min_pixels as u128 {
         let beta = (min_pixels as f64 / (h * w)).sqrt();
-        h_bar = ((h * beta / f).ceil() * f) as usize;
-        w_bar = ((w * beta / f).ceil() * f) as usize;
+        h_bar = by_factor((h * beta / f).ceil());
+        w_bar = by_factor((w * beta / f).ceil());
     }
     Ok((h_bar, w_bar))
 }
@@ -777,6 +887,73 @@ mod tests {
         assert_eq!(smart_resize(28, 5600, 28, 3136, 3136).unwrap(), (28, 784));
     }
 
+    /// Patch 1 and merge 2^24 resize a 1x200 image to a 5_368_709_120 x
+    /// 33_554_432 grid, whose height does not fit in u32.
+    #[cfg(target_pointer_width = "64")]
+    #[test]
+    fn num_media_tokens_refuses_a_grid_over_u32() {
+        let proc = QwenVlProcessor::new(QwenVlSpec {
+            patch_size: 1,
+            merge_size: 1 << 24,
+            min_pixels: 1 << 57,
+            max_pixels: 1 << 57,
+            ..valid_spec()
+        })
+        .unwrap();
+        let image = MediaMetadata::Image {
+            width: 1,
+            height: 200,
+        };
+        let is_overflow = |error: Option<MmError>| {
+            matches!(error, Some(MmError::InvalidInput { message, .. })
+                if message == "qwen_vl: image patch grid exceeds u32")
+        };
+        assert!(is_overflow(proc.num_media_tokens(&image).err()));
+        assert!(is_overflow(proc.layout_from_metadata(&[0], &[image]).err()));
+        let decoded = DecodedMedia::Image {
+            rgb: vec![0u8; 200 * 3],
+            height: 200,
+            width: 1,
+        };
+        assert!(is_overflow(proc.process_item(&decoded).err()));
+    }
+
+    #[test]
+    fn smart_resize_downscales_when_the_first_rounding_overflows() {
+        assert_eq!(
+            smart_resize(usize::MAX, usize::MAX, 2, 4, 4).unwrap(),
+            (2, 2)
+        );
+    }
+
+    #[cfg(target_pointer_width = "64")]
+    #[test]
+    fn a_resize_factor_past_f64_precision_keeps_one_token() {
+        // f64 rounds 134_217_729² down by one and 134_217_729 * 134_217_731 up by one.
+        for merge_size in [134_217_729, 134_217_731] {
+            let factor = 134_217_729 * merge_size;
+            assert_eq!(smart_resize(1, 1, factor, 1, 1).unwrap(), (factor, factor));
+            let proc = QwenVlProcessor::new(QwenVlSpec {
+                patch_size: 134_217_729,
+                merge_size,
+                temporal_patch_size: 1,
+                min_pixels: 1,
+                max_pixels: 1,
+                ..valid_spec()
+            })
+            .unwrap();
+            let image = MediaMetadata::Image {
+                width: 1,
+                height: 1,
+            };
+            assert_eq!(proc.num_media_tokens(&image).unwrap(), 1);
+            let layout = proc.layout_from_metadata(&[0], &[image]).unwrap();
+            let expanded =
+                crate::token_layout::apply_layout(&[0], &layout, &[1], usize::MAX).unwrap();
+            assert_eq!(expanded.input_ids, [0]);
+        }
+    }
+
     #[test]
     fn num_media_tokens_handles_large_dimensions() {
         let proc = QwenVlProcessor::new(QwenVlSpec {
@@ -830,6 +1007,38 @@ mod tests {
             .unwrap();
         assert_eq!(item.feature_token_count, counted);
         assert_eq!(item.feature.shape, vec![48, 1176]);
+    }
+
+    /// One image under `min_pixels`, two inside the bounds and one over
+    /// `max_pixels`, with the counts of HF's `smart_resize`.
+    #[test]
+    fn layout_from_metadata_is_the_video_layout_image_path() {
+        let proc = QwenVlProcessor::new(valid_spec()).unwrap();
+        let sizes = [(30, 20), (100, 76), (1280, 720), (4000, 3000)];
+        let counts = [6, 12, 1196, 1230];
+        let ids = [7, 0, 8, 0, 0, 9, 0];
+        let metadata = sizes.map(|(width, height)| MediaMetadata::Image { width, height });
+        let items = sizes.map(|(width, height)| QwenVlMedia::Image { width, height });
+        let expand = |layout: TokenLayout| {
+            let expanded =
+                crate::token_layout::apply_layout(&ids, &layout, &counts, usize::MAX).unwrap();
+            (expanded.input_ids, expanded.offsets)
+        };
+        let from_metadata = expand(proc.layout_from_metadata(&ids, &metadata).unwrap());
+        let from_video_layout = expand(proc.video_layout(&ids, &items, &NoTextEncoder).unwrap());
+
+        let want = [
+            vec![7],
+            vec![0; 6],
+            vec![8],
+            vec![0; 1208],
+            vec![9],
+            vec![0; 1230],
+        ]
+        .concat();
+        assert_eq!(from_metadata.0, want);
+        assert_eq!(from_metadata.1, [(1, 6), (8, 19), (20, 1215), (1217, 2446)]);
+        assert_eq!(from_metadata, from_video_layout);
     }
 
     #[test]

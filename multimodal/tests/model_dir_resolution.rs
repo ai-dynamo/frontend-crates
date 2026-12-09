@@ -485,6 +485,42 @@ fn phi3_v() -> Checkpoint {
     }
 }
 
+fn llava_next() -> Checkpoint {
+    // Trimmed from llava-hf/llava-v1.6-mistral-7b-hf.
+    let pinpoints = json!([[336, 672], [672, 336], [672, 672], [1008, 336], [336, 1008]]);
+    Checkpoint {
+        name: "llava_next",
+        files: vec![
+            (
+                "config.json",
+                json!({
+                    "image_grid_pinpoints": pinpoints, "image_token_index": 32000,
+                    "model_type": "llava_next",
+                    "vision_config": {
+                        "image_size": 336, "model_type": "clip_vision_model", "patch_size": 14
+                    },
+                    "vision_feature_layer": -2, "vision_feature_select_strategy": "default"
+                }),
+            ),
+            (
+                "preprocessor_config.json",
+                json!({
+                    "aspect_ratio_setting": "anyres", "crop_size": {"height": 336, "width": 336},
+                    "do_center_crop": true, "do_convert_rgb": true, "do_normalize": true,
+                    "do_pad": true, "do_rescale": true, "do_resize": true,
+                    "image_grid_pinpoints": pinpoints,
+                    "image_mean": [0.48145466, 0.4578275, 0.40821073],
+                    "image_processor_type": "LlavaNextImageProcessor",
+                    "image_std": [0.26862954, 0.26130258, 0.27577711],
+                    "processor_class": "LlavaNextProcessor", "resample": 3,
+                    "rescale_factor": 0.00392156862745098, "size": {"shortest_edge": 336}
+                }),
+            ),
+        ],
+        facts: (Rope1D, ImageProcessor, true, (32000, None, None, None)),
+    }
+}
+
 fn llama4() -> Checkpoint {
     // Trimmed from meta-llama/Llama-4-Scout-17B-16E-Instruct.
     let token = |id: i32, content: &str| json!({"id": id, "content": content});
@@ -531,7 +567,58 @@ fn llama4() -> Checkpoint {
     }
 }
 
-fn checkpoints() -> [Checkpoint; 15] {
+fn gemma4() -> Checkpoint {
+    let token = |id: i32, content: &str| json!({"id": id, "content": content});
+    // Trimmed from google/gemma-4-31B-it.
+    Checkpoint {
+        name: "gemma4",
+        files: vec![
+            (
+                "config.json",
+                json!({
+                    "model_type": "gemma4", "image_token_id": 258880,
+                    "boi_token_id": 255999, "eoi_token_id": 258882, "video_token_id": 258884
+                }),
+            ),
+            (
+                "processor_config.json",
+                json!({
+                    "image_processor": {
+                        "do_convert_rgb": true, "do_normalize": false, "do_rescale": true,
+                        "do_resize": true, "image_mean": [0, 0, 0],
+                        "image_processor_type": "Gemma4ImageProcessor", "image_std": [1, 1, 1],
+                        "max_soft_tokens": 280, "patch_size": 16, "pooling_kernel_size": 3,
+                        "resample": 3, "rescale_factor": 0.00392156862745098
+                    },
+                    "image_seq_length": 280, "processor_class": "Gemma4Processor"
+                }),
+            ),
+            (
+                "tokenizer_config.json",
+                json!({
+                    "boi_token": "<|image>", "eoi_token": "<image|>", "image_token": "<|image|>",
+                    "processor_class": "Gemma4Processor"
+                }),
+            ),
+            (
+                "tokenizer.json",
+                json!({"added_tokens": [
+                    token(255999, "<|image>"),
+                    token(258880, "<|image|>"),
+                    token(258882, "<image|>"),
+                ]}),
+            ),
+        ],
+        facts: (
+            Rope1D,
+            ImageProcessor,
+            true,
+            (258880, None, Some(255999), Some(258882)),
+        ),
+    }
+}
+
+fn checkpoints() -> [Checkpoint; 17] {
     [
         qwen25_vl(),
         qwen3_vl(),
@@ -546,8 +633,10 @@ fn checkpoints() -> [Checkpoint; 15] {
         muse_spark(),
         inkling(),
         llava(),
+        llava_next(),
         llama4(),
         phi3_v(),
+        gemma4(),
     ]
 }
 

@@ -14,7 +14,7 @@ use std::collections::HashMap;
 
 use dynamo_multimodal::MmError;
 use dynamo_multimodal::image::resize;
-use dynamo_multimodal::models::qwen_vl::QwenVlSpec;
+use dynamo_multimodal::models::qwen_vl::{QwenVlMedia, QwenVlProcessor, QwenVlSpec};
 use dynamo_multimodal::processor::{
     DecodedMedia, Modality, PositionOutput, ProcessedItem, TensorData, TextEncoder,
 };
@@ -172,13 +172,54 @@ fn video_pipeline_matches_golden_fixtures() {
             "{name}: pixel_values_videos"
         );
 
+        let text = Recorded(case.timestamp_ids);
         let layout = family
-            .layout_with_text(&case.prompt_ids, &items, &Recorded(case.timestamp_ids))
+            .layout_with_text(&case.prompt_ids, &items, &text)
             .unwrap();
         let counts: Vec<usize> = items.iter().map(|item| item.feature_token_count).collect();
         let expanded = token_layout::apply_layout(&case.prompt_ids, &layout, &counts, usize::MAX)
             .unwrap_or_else(|e| panic!("{name}: {e}"));
         assert_eq!(expanded.input_ids, case.input_ids, "{name}: input_ids");
+
+        let metadata: Vec<QwenVlMedia<'_>> = (case.media.iter())
+            .map(|media| match media {
+                Media::Image { shape: [h, w], .. } => QwenVlMedia::Image {
+                    width: *w as u32,
+                    height: *h as u32,
+                },
+                Media::Video {
+                    shape: [_, h, w],
+                    frame_indices,
+                    fps,
+                    ..
+                } => QwenVlMedia::Video {
+                    width: *w as u32,
+                    height: *h as u32,
+                    frame_indices,
+                    fps: *fps,
+                },
+            })
+            .collect();
+        let pixel_free = QwenVlProcessor::new(spec)
+            .unwrap()
+            .video_layout(&case.prompt_ids, &metadata, &text)
+            .unwrap_or_else(|e| panic!("{name}: {e}"));
+        let from_metadata =
+            token_layout::apply_layout(&case.prompt_ids, &pixel_free, &counts, usize::MAX)
+                .unwrap_or_else(|e| panic!("{name}: {e}"));
+        assert_eq!(
+            (
+                &from_metadata.input_ids,
+                &from_metadata.offsets,
+                &from_metadata.feature_ranges
+            ),
+            (
+                &expanded.input_ids,
+                &expanded.offsets,
+                &expanded.feature_ranges
+            ),
+            "{name}: video_layout"
+        );
 
         let PositionOutput::MRope { positions, delta } = family
             .positions_with_features(

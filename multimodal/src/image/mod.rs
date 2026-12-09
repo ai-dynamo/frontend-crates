@@ -5,6 +5,8 @@
 
 use std::ops::RangeInclusive;
 
+use crate::{MmError, Result};
+
 pub mod decode;
 #[cfg(test)]
 mod decode_table;
@@ -15,6 +17,21 @@ pub mod transforms;
 /// reproduces bit for bit. Pillow 12.1 and older, and 13.0, order the two passes
 /// of a resize by other rules, so they give other pixels for some images.
 pub const PILLOW_VERSIONS: RangeInclusive<(u32, u32)> = (12, 2)..=(12, 3);
+
+/// `len` copies of `value`; `LimitExceeded` with `failed` when `len` overflowed
+/// or the allocation fails.
+pub(crate) fn try_filled<T: Clone>(
+    len: Option<usize>,
+    value: T,
+    failed: &'static str,
+) -> Result<Vec<T>> {
+    let len = len.ok_or_else(|| MmError::limit_exceeded(failed))?;
+    let mut out = Vec::new();
+    out.try_reserve_exact(len)
+        .map_err(|_| MmError::limit_exceeded(failed))?;
+    out.resize(len, value);
+    Ok(out)
+}
 
 /// Whether the crate reproduces the Pillow of `version`, such as `PIL.__version__`.
 pub fn mirrors_pillow(version: &str) -> bool {

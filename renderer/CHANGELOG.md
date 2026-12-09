@@ -5,6 +5,17 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [11.1.0](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-renderer-v11.0.1...dynamo-renderer-v11.1.0) - 2026-12-09
+
+### Features
+
+- Add native Ergo tokenizer, renderer and parser support ([#717](https://github.com/ai-dynamo/frontend-crates/pull/717))
+
+### Chore
+
+- Release dynamo-parsers-v2 v0.10.19
+- Release dynamo-multimodal v0.2.37, dynamo-parsers-v2 v0.10.18
+
 ## [11.0.1](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-renderer-v11.0.0...dynamo-renderer-v11.0.1) - 2026-12-07
 
 ### Bug fixes

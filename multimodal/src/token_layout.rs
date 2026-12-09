@@ -192,11 +192,54 @@ pub fn layout_by_placeholder(
     placeholder_id: i32,
     counts: &[usize],
 ) -> Result<TokenLayout> {
-    let found = ids.iter().filter(|&&id| id == placeholder_id).count();
-    if found != counts.len() {
+    layout_by_placeholder_with(ids, placeholder_id, counts.len(), |item| {
+        Ok(vec![ExpansionPart::Feature {
+            id: placeholder_id,
+            n: counts[item],
+        }])
+    })
+}
+
+/// [`layout_by_placeholder`] with the expansion of media item i from
+/// `expansion(i)`, which runs only once the placeholder count matches.
+pub fn layout_by_placeholder_with(
+    ids: &[i32],
+    placeholder_id: i32,
+    items: usize,
+    expansion: impl FnMut(usize) -> Result<Vec<ExpansionPart>>,
+) -> Result<TokenLayout> {
+    layout_by_placeholder_reserving(ids, placeholder_id, placeholder_id, items, expansion)
+}
+
+/// [`layout_by_placeholder_with`] that also refuses `reserved_id` when it is
+/// not `placeholder_id`.
+pub(crate) fn layout_by_placeholder_reserving(
+    ids: &[i32],
+    placeholder_id: i32,
+    reserved_id: i32,
+    items: usize,
+    mut expansion: impl FnMut(usize) -> Result<Vec<ExpansionPart>>,
+) -> Result<TokenLayout> {
+    // Per-chunk u32 counts let the compiler count several ids per vector op; one
+    // pass gives both counts.
+    let (mut found, mut reserved) = (0usize, 0usize);
+    for chunk in ids.chunks(1 << 16) {
+        let (mut hits, mut held) = (0u32, 0u32);
+        for &id in chunk {
+            hits += u32::from(id == placeholder_id);
+            held += u32::from(id == reserved_id);
+        }
+        found += hits as usize;
+        reserved += held as usize;
+    }
+    if reserved_id != placeholder_id && reserved > 0 {
+        return Err(MmError::invalid_input(
+            "prompt holds a reserved id that is not its media placeholder",
+        ));
+    }
+    if found != items {
         return Err(MmError::invalid_input(format!(
-            "prompt has {found} media placeholder(s) but {} media item(s)",
-            counts.len()
+            "prompt has {found} media placeholder(s) but {items} media item(s)"
         )));
     }
     let mut segments = Vec::new();
@@ -210,10 +253,7 @@ pub fn layout_by_placeholder(
             segments.push(Segment::Media {
                 item,
                 src: pos..pos + 1,
-                expansion: vec![ExpansionPart::Feature {
-                    id: placeholder_id,
-                    n: counts[item],
-                }],
+                expansion: expansion(item)?,
             });
             item += 1;
             text_start = pos + 1;
@@ -250,6 +290,30 @@ mod tests {
     fn count_mismatch_errs() {
         assert!(expand(&[7, 1, 9], 1, &[2, 3]).is_err());
         assert!(expand(&[7, 1, 1, 9], 1, &[2]).is_err());
+    }
+
+    #[test]
+    fn reserved_id_errs_unless_it_is_the_placeholder() {
+        let e = expand(&[7, -2, 1, 9], 1, &[2]).unwrap();
+        assert_eq!(e.input_ids, vec![7, -2, 1, 1, 9]);
+        let reserving = |ids: &[i32], reserved| {
+            layout_by_placeholder_reserving(ids, 1, reserved, 1, |_| {
+                Ok(vec![ExpansionPart::Feature { id: 1, n: 2 }])
+            })
+        };
+        assert!(matches!(
+            reserving(&[7, -2, 1], -2),
+            Err(MmError::InvalidInput { .. })
+        ));
+        assert!(reserving(&[7, -2, 1], 1).is_ok());
+        let mut ids = vec![7; (1 << 16) + 2];
+        ids[0] = 1;
+        assert!(reserving(&ids, -2).is_ok());
+        ids[1 << 16] = -2;
+        assert!(matches!(
+            reserving(&ids, -2),
+            Err(MmError::InvalidInput { .. })
+        ));
     }
 
     #[test]

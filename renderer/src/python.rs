@@ -4,7 +4,12 @@
 //! Python value spellings. Reference encoders and HF chat templates render through
 //! Python, so the prompt text they produce uses Python's `json.dumps` and `str`.
 
-use std::io;
+use std::collections::HashMap;
+use std::{fmt, io};
+
+use serde::Deserialize;
+use serde::de::{MapAccess, Visitor};
+use serde_json::value::RawValue;
 
 use serde_json::ser::Formatter;
 use unicode_properties::{GeneralCategoryGroup, UnicodeGeneralCategory};
@@ -301,6 +306,124 @@ pub(crate) fn json_dumps(value: &serde_json::Value) -> String {
     String::from_utf8(buffer).expect("serde_json output is valid UTF-8")
 }
 
+/// Borrow JSON values before numeric conversion: Python preserves unbounded
+/// integers, while decimal/exponent forms still use its ordinary float formatting.
+pub(crate) fn normalized_json(
+    arguments: &str,
+    item_sep: &str,
+    key_sep: &str,
+) -> serde_json::Result<String> {
+    let value: &RawValue = serde_json::from_str(arguments)?;
+    let mut out = String::with_capacity(arguments.len());
+    write_argument_json(value, &mut out, item_sep, key_sep, 128)?;
+    Ok(out)
+}
+
+fn write_argument_json(
+    value: &RawValue,
+    out: &mut String,
+    item_sep: &str,
+    key_sep: &str,
+    remaining_depth: usize,
+) -> serde_json::Result<()> {
+    let raw = value.get();
+    // RawValue can borrow arbitrarily nested input; retain serde_json::Value's
+    // default depth bound before recursively formatting it.
+    if remaining_depth <= 1 && raw.starts_with(['{', '[']) {
+        return Err(<serde_json::Error as serde::de::Error>::custom(
+            "recursion limit exceeded",
+        ));
+    }
+    match raw.as_bytes()[0] {
+        b'{' => {
+            let object: ArgumentObject<'_> = serde_json::from_str(raw)?;
+            out.push('{');
+            for (index, (key, value)) in object.0.into_iter().enumerate() {
+                if index > 0 {
+                    out.push_str(item_sep);
+                }
+                out.push_str(&serde_json::to_string(&key)?);
+                out.push_str(key_sep);
+                write_argument_json(value, out, item_sep, key_sep, remaining_depth - 1)?;
+            }
+            out.push('}');
+        }
+        b'[' => {
+            let values: Vec<&RawValue> = serde_json::from_str(raw)?;
+            out.push('[');
+            for (index, value) in values.into_iter().enumerate() {
+                if index > 0 {
+                    out.push_str(item_sep);
+                }
+                write_argument_json(value, out, item_sep, key_sep, remaining_depth - 1)?;
+            }
+            out.push(']');
+        }
+        b'-' | b'0'..=b'9' if !raw.contains(['.', 'e', 'E']) => {
+            out.push_str(if raw == "-0" { "0" } else { raw });
+        }
+        b'-' | b'0'..=b'9' => {
+            // RawValue checked JSON syntax; round decimals like Python without
+            // relying on serde_json's optional float_roundtrip feature.
+            let number: f64 = raw
+                .parse()
+                .map_err(<serde_json::Error as serde::de::Error>::custom)?;
+            if !number.is_finite() {
+                // Keep serde_json's existing overflow category and location.
+                serde_json::from_str::<f64>(raw)?;
+                return Err(<serde_json::Error as serde::de::Error>::custom(
+                    "number out of range",
+                ));
+            }
+            out.push_str(&python_float_repr(number));
+        }
+        _ => {
+            let value: serde_json::Value = serde_json::from_str(raw)?;
+            out.push_str(&serde_json::to_string(&value)?);
+        }
+    }
+    Ok(())
+}
+
+/// A Python dict keeps a duplicate key's first position and last value.
+struct ArgumentObject<'a>(Vec<(String, &'a RawValue)>);
+
+impl<'de> Deserialize<'de> for ArgumentObject<'de> {
+    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        struct ObjectVisitor;
+
+        impl<'de> Visitor<'de> for ObjectVisitor {
+            type Value = ArgumentObject<'de>;
+
+            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                formatter.write_str("a JSON object")
+            }
+
+            fn visit_map<M>(self, mut map: M) -> std::result::Result<Self::Value, M::Error>
+            where
+                M: MapAccess<'de>,
+            {
+                let mut fields: Vec<(String, &'de RawValue)> = Vec::new();
+                let mut positions: HashMap<String, usize> = HashMap::new();
+                while let Some((key, value)) = map.next_entry::<String, &'de RawValue>()? {
+                    if let Some(&index) = positions.get(&key) {
+                        fields[index].1 = value;
+                    } else {
+                        positions.insert(key.clone(), fields.len());
+                        fields.push((key, value));
+                    }
+                }
+                Ok(ArgumentObject(fields))
+            }
+        }
+
+        deserializer.deserialize_map(ObjectVisitor)
+    }
+}
+
 /// Python's `str.isspace` for one character: Rust's `char::is_whitespace` plus
 /// U+001C..U+001F, which Python also counts as whitespace.
 pub(crate) fn is_python_space(c: char) -> bool {
@@ -433,6 +556,52 @@ mod tests {
         assert_eq!(template_json(template).unwrap(), json);
         let externally_serialized = minijinja::Value::from_serialize(&json);
         assert_eq!(template_json(externally_serialized).unwrap(), json);
+    }
+
+    #[test]
+    fn normalized_json_rounds_raw_decimals_like_python() {
+        // CPython 3.12 json.loads/json.dumps: decimal forms become binary64,
+        // while the sibling integer retains all of its original digits.
+        for (raw, expected) in [
+            ("9007199254740993.0", "9007199254740992.0"),
+            ("-9007199254740993.0", "-9007199254740992.0"),
+            ("9007199254740993e0", "9007199254740992.0"),
+            ("-9007199254740993e0", "-9007199254740992.0"),
+            ("-0.0", "-0.0"),
+            ("-0e0", "-0.0"),
+            ("1e-400", "0.0"),
+            ("-1e-400", "-0.0"),
+            ("2.4703282292062327e-324", "0.0"),
+            ("2.4703282292062328e-324", "5e-324"),
+            ("1.7976931348623157e308", "1.7976931348623157e+308"),
+        ] {
+            let input = format!(r#"{{"number":{raw},"integer":18446744073709551617}}"#);
+            for (item_sep, key_sep) in [(",", ":"), (", ", ": ")] {
+                let expected = format!(
+                    r#"{{"number"{key_sep}{expected}{item_sep}"integer"{key_sep}18446744073709551617}}"#
+                );
+                assert_eq!(
+                    normalized_json(&input, item_sep, key_sep).unwrap(),
+                    expected,
+                    "{raw} with separators {item_sep:?}, {key_sep:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn normalized_json_retains_overflow_errors_and_json_validation() {
+        for raw in ["1e400", "-1e400", "1.7976931348623159e308"] {
+            let expected = serde_json::from_str::<f64>(raw).unwrap_err();
+            for (item_sep, key_sep) in [(",", ":"), (", ", ": ")] {
+                let actual = normalized_json(raw, item_sep, key_sep).unwrap_err();
+                assert_eq!(actual.classify(), expected.classify(), "{raw}");
+                assert_eq!(actual.to_string(), expected.to_string(), "{raw}");
+            }
+        }
+        for raw in ["NaN", "Infinity", "01", "+1", "1e", "1.0 trailing", "-.5"] {
+            assert!(normalized_json(raw, ",", ":").is_err(), "{raw}");
+        }
     }
 
     #[test]

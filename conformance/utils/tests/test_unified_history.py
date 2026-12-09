@@ -688,10 +688,10 @@ def test_correcting_older_placeholder_preserves_later_observation(tmp_path, late
     }
 
 
-def _store(root: Path) -> Path:
+def _store(root: Path, *, implementation: str = "dynamo_v2") -> Path:
     _write_family(root)
-    _write_capture(root, "0.5.0", {"text_only": _change()})
-    _write_capture(root, "0.5.2", {})
+    _write_capture(root, "0.5.0", {"text_only": _change()}, implementation=implementation)
+    _write_capture(root, "0.5.2", {}, implementation=implementation)
     return root
 
 
@@ -2256,11 +2256,11 @@ def test_retained_kimi_sparse_history_preserves_observation_origins(history_sour
 @pytest.mark.parametrize("metadata_storage", ["inline", "fragment", "missing", "symlink", "wrapper_digest", "rehashed", "version", "ambiguous", "key"])
 def test_routed_sparse_history_keeps_requests_precedence_and_lazy_fragments(tmp_path, monkeypatch, metadata_storage):
     checkout = tmp_path / "checkout"
-    root = _store(checkout / "conformance/fixtures-unified-v2")
+    root = _store(checkout / "conformance/fixtures-unified-v2", implementation="vllm_rust")
     original = unified_history.load_store(root)
     authored = root / "families/gemma4/inputs_and_golden.yaml"
     authored_bytes = authored.read_bytes()
-    for path in authored.parent.glob("dynamo*.yaml"):
+    for path in authored.parent.glob("vllm_rust-*.yaml"):
         path.unlink()
     cache = tmp_path / "cache"
     cache.mkdir()
@@ -2270,8 +2270,8 @@ def test_routed_sparse_history_keeps_requests_precedence_and_lazy_fragments(tmp_
         retained = checkout / prefix / "conformance/fixtures-unified-v2/families/gemma4/inputs_and_golden.yaml"
         retained.parent.mkdir(parents=True, exist_ok=True)
         retained.write_bytes(authored_bytes)
-        history = original.histories["gemma4", "dynamo_v2"]
-        capture_id = f"dynamo_v2-{version}"
+        history = original.histories["gemma4", "vllm_rust"]
+        capture_id = f"vllm_rust-{version}"
         records = history.resolve(capture_id)
         records["text_only"]["stimulus"] = {"inline": _request(dataset)}
         wrapped = {case: {"value": record, "member": f"conformance/fixtures-unified-v2/families/gemma4/{capture_id}.yaml"}
@@ -2285,7 +2285,7 @@ def test_routed_sparse_history_keeps_requests_precedence_and_lazy_fragments(tmp_
             descriptor = {"id": dataset, "root": prefix, "checkpoints": []}
             datasets.append(descriptor)
         capture = history.captures[capture_id]
-        row = {"family": "gemma4", "implementation": "dynamo_v2", "version": version, "fragment": key}
+        row = {"family": "gemma4", "implementation": "vllm_rust", "version": version, "fragment": key}
         metadata = {"runtime_version": version, **{field: encode_typed(capture[field]) for field in ("provenance", "document")}}
         if metadata_storage == "inline":
             row["capture"] = metadata
@@ -2338,12 +2338,12 @@ def test_routed_sparse_history_keeps_requests_precedence_and_lazy_fragments(tmp_
             unified_history.load_store(root)
         return
     store = unified_history.load_store(root)
-    history = store.histories["gemma4", "dynamo_v2"]
-    assert history.resolve("dynamo_v2-0.5.0")["text_only"]["stimulus"]["inline"]["input"] == "base"
-    assert history.resolve("dynamo_v2-0.5.2")["text_only"]["stimulus"]["inline"]["input"] == "imported"
-    assert "/base/" in history.snapshot_members["dynamo_v2-0.5.0"]["text_only"]
-    selected, targets = unified_history.selected_materialization_store(root, ["dynamo_v2-0.5.1"])
-    assert targets == {"dynamo_v2": "0.5.1"}
+    history = store.histories["gemma4", "vllm_rust"]
+    assert history.resolve("vllm_rust-0.5.0")["text_only"]["stimulus"]["inline"]["input"] == "base"
+    assert history.resolve("vllm_rust-0.5.2")["text_only"]["stimulus"]["inline"]["input"] == "imported"
+    assert "/base/" in history.snapshot_members["vllm_rust-0.5.0"]["text_only"]
+    selected, targets = unified_history.selected_materialization_store(root, ["vllm_rust-0.5.1"])
+    assert targets == {"vllm_rust": "0.5.1"}
     assert set(selected.histories) == set(store.histories)
     @contextmanager
     def retained_view(_root, _history):
@@ -2365,4 +2365,4 @@ def test_routed_sparse_history_keeps_requests_precedence_and_lazy_fragments(tmp_
     row = datasets[-1]["checkpoints"][0]
     (cache / (row["fragment"] + ".json")).write_text('{}')
     with pytest.raises((ValueError, KeyError)):
-        history.resolve("dynamo_v2-0.5.0")
+        history.resolve("vllm_rust-0.5.0")

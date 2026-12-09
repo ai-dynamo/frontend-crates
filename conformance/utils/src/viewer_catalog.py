@@ -539,16 +539,20 @@ def _native_catalog_document_index(unified_root: Path, *, generation=None, worke
         raise ValueError("Unified sources changed during native catalog generation")
     if generation is not None:
         generation.track_sources(unified_root, identities)
-    snapshots = {}
+    snapshots, native_latest = {}, {}
     for row in result["snapshots"]:
         row = dict(row)
         identity = (row.pop("family"), row.pop("implementation"))
+        if row["version"] == normalized_yaml.NATIVE_LATEST_LABEL:
+            native_latest[identity[0]] = row
+            continue
         row["runtime_version"] = row["version"]
         row["version"] = unified_history._capture_release_sort_key(row["version"])
         snapshots.setdefault(identity, []).append(row)
     for rows in snapshots.values():
         rows.sort(key=lambda row: row["version"])
-    return result["inventory"], result["documents"], {"families": result["families"], "snapshots": snapshots}
+    return result["inventory"], result["documents"], {
+        "families": result["families"], "snapshots": snapshots, "native_latest": native_latest}
 
 
 def _archive_v1_families(candidate: dict, families: list[str], has_captured_results: bool) -> tuple[list[str], bool]:
@@ -565,14 +569,16 @@ def _catalog_document_index(unified_root: Path, *, generation=None) -> tuple[lis
     documents = {}
     families = {}
     snapshots = {}
+    native_latest = {}
 
     def collect(name: str, data: bytes, _archive: dict | None) -> None:
         document = yaml.safe_load(data)
         if not isinstance(document, dict):
             raise ValueError(f"Unified source must contain a mapping: {name}")
+        is_native = Path(name).name == normalized_yaml.NATIVE_LATEST
         source_schema = document.get("schema_version")
-        if source_schema == normalized_yaml.SCHEMA:
-            if "family" in document:
+        if is_native or source_schema == normalized_yaml.SCHEMA:
+            if not is_native and "family" in document:
                 document = normalized_yaml.expand_family(document)
             else:
                 authored_path = unified_root / Path(name).parent / "inputs_and_golden.yaml"
@@ -585,6 +591,9 @@ def _catalog_document_index(unified_root: Path, *, generation=None) -> tuple[lis
                                         if item.get("lifecycle", "active") != "retired"]
             families[parts[1]] = indexed["active_cases"]
         elif parts[0] == "families" and len(parts) == 3:
+            if is_native:
+                native_latest[parts[1]] = _record_snapshot_metadata({
+                    case: record["value"] for case, record in document["records"].items()})
             match = unified_history.CAPTURE_DIRECTORY_RE.fullmatch(Path(parts[2]).stem)
             if match:
                 implementation = match["implementation"]
@@ -614,7 +623,7 @@ def _catalog_document_index(unified_root: Path, *, generation=None) -> tuple[lis
         for row in rows:
             row.update(_snapshot_code_summary(row.pop("codes"), families[family]))
         rows.sort(key=lambda row: row["version"])
-    return inventory, documents, {"families": families, "snapshots": snapshots}
+    return inventory, documents, {"families": families, "snapshots": snapshots, "native_latest": native_latest}
 
 
 def _record_snapshot_metadata(records: dict) -> dict:
@@ -708,6 +717,12 @@ def _index_snapshot_families(candidates: list[dict], metadata: dict, *,
     for candidate in candidates:
         if candidate["mode"] != "unified":
             continue
+        if candidate["version"] == normalized_yaml.NATIVE_LATEST_LABEL:
+            native_latest = metadata["native_latest"]
+            families = sorted(native_latest)
+            candidate.update(capture_families=families, native_unified_families=families,
+                             has_captured_results=any(row["has_results"] for row in native_latest.values()))
+            continue
         version = unified_history._capture_release_sort_key(candidate["version"])
         implementation = candidate["implementation"]
         has_captured_results = False
@@ -755,7 +770,8 @@ def build_catalog(
 ) -> dict[str, Any]:
     root = Path(root).resolve()
     if (
-        capture_sources.is_current(root)
+        not (root / "conformance/capture-generation.json").is_file()
+        and capture_sources.is_current(root)
         and unified is None
         and manifest is None
     ):
@@ -798,7 +814,7 @@ def build_catalog(
         None,
     )
     snapshot_format = bool(
-        first_history
+        snapshot_metadata.get("native_latest") or first_history
         and document_index[first_history["path"]].get("schema_version") == 2
     )
     store = None
@@ -919,7 +935,7 @@ def unified_projection(catalog: dict) -> dict:
     legacy_candidate_identities = {}
     for candidate in catalog["sources"].get("candidates", []):
         mode = candidate["mode"]
-        if mode not in {"batch", "stream", "batch-on-stream", "unified"}:
+        if candidate["version"] == normalized_yaml.NATIVE_LATEST_LABEL or mode not in {"batch", "stream", "batch-on-stream", "unified"}:
             continue
         implementation = candidate["implementation"]
         version = candidate["version"]

@@ -28,6 +28,11 @@ from schema_cases import ARGUMENT_SECTIONS, CONFORMANCE_CASES, SCHEMA_GROUPS, XM
 from numeric_cases import NUMERIC_VARIANTS, OVERFLOW_SIBLING_VARIANTS
 
 UNIFIED_TAX = {
+    "ergo_control_identity_vs_literal": ("ergo", "control_identity_vs_literal"),
+    "ergo_admitted_stop_prefix": ("ergo", "admitted_stop_prefix"),
+    "ergo_control_releases_prior_reasoning": ("ergo", "control_releases_prior_reasoning"),
+    "ergo_disabled_tool_parsing": ("ergo", "disabled_tool_parsing"),
+    "ergo_admitted_replacement_character": ("ergo", "admitted_replacement_character"),
     "inch_mark_before_reasoning_closer": (40, "inch_mark_before_reasoning_closer"),
     "decade_apostrophe_before_reasoning_closer": (40, "decade_apostrophe_before_reasoning_closer"),
     "decade_apostrophe_before_reasoning_closer_mixed_quotes": (40, "decade_apostrophe_before_reasoning_closer_mixed_quotes"),
@@ -211,6 +216,7 @@ UNIFIED_TAX = {
     "kimi_k3_short_reasoning_close": ("kimi", "31"),
     "kimi_k3_repeated_think_to_response_handoff_split_markers": ("kimi", "32"),
     "kimi_k3_short_reasoning_close_split_before_gt": ("kimi", "33"),
+    "kimi_k3_abandoned_argument_then_retry": ("kimi", "34"),
     **{scenario: ("mistral", str(index)) for index, scenario in enumerate([
         "mistral_text_after_call_dropped", "mistral_reasoning_after_call_dropped",
         "mistral_call_inside_reasoning_ends_thought", "mistral_brace_fallback_calls",
@@ -635,6 +641,7 @@ def legacy_case_label(scenario):
 
 
 GROUP_DESCRIPTION_PREFIXES = {
+    "ergo": ("ergo_",),
     "v1_split": ("v1_split_",),
     "kimi": ("kimi_k3_",),
     "gemma": ("gemma4_",),

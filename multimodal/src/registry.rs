@@ -7,6 +7,7 @@
 //! spec (`{"family": ..., resolved processor params}`).
 
 use crate::models::deepseek_v41::{DeepseekV41GeometrySpec, DeepseekV41Processor, DeepseekV41Spec};
+use crate::models::gemma4::{Gemma4Processor, Gemma4Spec};
 use crate::models::glm5_next::{
     Glm5NextGeometrySpec, Glm5NextImageProcessor, Glm5NextImageSpec, Glm5NextProcessor,
     Glm5NextSpec, Glm5NextVideoSpec,
@@ -16,7 +17,10 @@ use crate::models::kimi_k3::{KimiK3Processor, KimiK3Spec};
 use crate::models::kimi_k25::{KimiK25Processor, KimiK25Spec};
 use crate::models::llama4::{Llama4Processor, Llama4Spec};
 use crate::models::llava::{LlavaProcessor, LlavaSpec};
-use crate::models::muse_spark::{MuseSparkProcessor, MuseSparkSpec};
+use crate::models::llava_next::{LlavaNextProcessor, LlavaNextSpec};
+use crate::models::muse_spark::{
+    MuseSparkAudioSpec, MuseSparkOmniSpec, MuseSparkProcessor, MuseSparkSpec, MuseSparkVideoSpec,
+};
 use crate::models::nemotron_vl::{
     NemotronVlProcessor, NemotronVlSizing, NemotronVlSpec, NemotronVlVideoSpec,
     default_video_placeholder,
@@ -54,23 +58,34 @@ pub enum ProcessorSpec {
     Glm5NextImage(Glm5NextImageSpec),
     /// Inkling and Inkling-Small images as SGLang's `InklingImageProcessor` gives them.
     Inkling(InklingSpec),
-    /// Kimi-K3 and K3.1 images. The prompt expansion and its length need
-    /// `size_tokens`, which the consumer fills from the model's tokenizer.
+    /// Kimi-K3 and K3.1 images. The prompt expansion prints each image's size,
+    /// which `layout_with_text` and `layout_from_metadata_with_text` encode
+    /// with the host's tokenizer.
     KimiK3(KimiK3Spec),
     /// Kimi-K2.5 and K2.6 images: the pad run alone, no size header.
     KimiK25(KimiK25Spec),
     /// Nemotron 3.5 Super VL images and videos; `sizing` names the mirrored reference.
     NemotronVl(NemotronVlSpec),
+    /// Nemotron 3 Nano Omni images and videos as vLLM sizes them: [`NemotronVlProcessor::vllm`]
+    /// on an `hf` spec. JSON selects it with `nemotron_vl` and `"sizing": "vllm"`.
+    NemotronVlVllm(NemotronVlSpec),
     /// HF `PixtralProcessor` image pipeline (Mistral Large 4).
     Pixtral(PixtralSpec),
     /// Muse Spark Omni images as SGLang's processor runs them.
     MuseSpark(MuseSparkSpec),
+    /// Muse Spark Omni images with video or audio, selected by `muse_spark`
+    /// specs with a `video` or `audio` key.
+    MuseSparkOmni(MuseSparkOmniSpec),
     /// LLaVA-1.5 images: HF `LlavaProcessor` with a CLIP image processor.
     Llava(LlavaSpec),
     /// Llama 4 images: HF `Llama4Processor` (torchvision backend).
     Llama4(Llama4Spec),
     /// Phi-3-Vision and Phi-3.5-Vision images: the remote-code `Phi3VProcessor`.
     Phi3V(Phi3VSpec),
+    /// Gemma 4 images: HF `Gemma4Processor` and `Gemma4UnifiedProcessor`.
+    Gemma4(Gemma4Spec),
+    /// LLaVA-NeXT images: HF `LlavaNextProcessor`, CLIP tiles on a pinpoint grid.
+    LlavaNext(LlavaNextSpec),
 }
 
 // serde's internally tagged enum buffer treats arbitrary-precision decimals
@@ -118,12 +133,26 @@ impl TryFrom<Value> for ProcessorSpec {
                 }
                 serde_json::from_value(value).map(Self::KimiK25)
             }
+            // vLLM's tiler is `hf` sizing plus a request budget, which the variant selects.
+            Some("nemotron_vl") if value["sizing"] == "vllm" => {
+                value["sizing"] = "hf".into();
+                serde_json::from_value(value).map(Self::NemotronVlVllm)
+            }
             Some("nemotron_vl") => serde_json::from_value(value).map(Self::NemotronVl),
             Some("pixtral") => serde_json::from_value(value).map(Self::Pixtral),
+            Some("muse_spark")
+                if ["video", "audio"]
+                    .iter()
+                    .any(|key| value.get(key).is_some()) =>
+            {
+                serde_json::from_value(value).map(Self::MuseSparkOmni)
+            }
             Some("muse_spark") => serde_json::from_value(value).map(Self::MuseSpark),
             Some("llava") => serde_json::from_value(value).map(Self::Llava),
             Some("llama4") => serde_json::from_value(value).map(Self::Llama4),
             Some("phi3_v") => serde_json::from_value(value).map(Self::Phi3V),
+            Some("gemma4") => serde_json::from_value(value).map(Self::Gemma4),
+            Some("llava_next") => serde_json::from_value(value).map(Self::LlavaNext),
             _ => Err(serde::de::Error::custom(
                 "unknown or missing processor family",
             )),
@@ -149,11 +178,15 @@ pub fn build_processor(
         ProcessorSpec::KimiK3(spec) => Ok(Box::new(KimiK3Processor::new(spec)?)),
         ProcessorSpec::KimiK25(spec) => Ok(Box::new(KimiK25Processor::new(spec)?)),
         ProcessorSpec::NemotronVl(spec) => Ok(Box::new(NemotronVlProcessor::new(spec)?)),
+        ProcessorSpec::NemotronVlVllm(spec) => Ok(Box::new(NemotronVlProcessor::vllm(spec)?)),
         ProcessorSpec::Pixtral(spec) => Ok(Box::new(PixtralProcessor::new(spec)?)),
         ProcessorSpec::MuseSpark(spec) => Ok(Box::new(MuseSparkProcessor::new(spec)?)),
+        ProcessorSpec::MuseSparkOmni(spec) => Ok(Box::new(MuseSparkProcessor::omni(spec)?)),
         ProcessorSpec::Llava(spec) => Ok(Box::new(LlavaProcessor::new(spec)?)),
         ProcessorSpec::Llama4(spec) => Ok(Box::new(Llama4Processor::new(spec)?)),
         ProcessorSpec::Phi3V(spec) => Ok(Box::new(Phi3VProcessor::new(spec)?)),
+        ProcessorSpec::Gemma4(spec) => Ok(Box::new(Gemma4Processor::new(spec)?)),
+        ProcessorSpec::LlavaNext(spec) => Ok(Box::new(LlavaNextProcessor::new(spec)?)),
     }
 }
 
@@ -176,9 +209,15 @@ pub fn image_processor_resampler(name: &str) -> Option<Resampler> {
         "CLIPImageProcessor" => Some(Resampler::AtenU8),
         "CLIPImageProcessorFast" => Some(Resampler::AtenU8),
         "CLIPImageProcessorPil" => Some(Resampler::Pil),
+        "Gemma4ImageProcessor" => Some(Resampler::AtenU8),
+        "Gemma4ImageProcessorPil" => Some(Resampler::Pil),
+        "Gemma4UnifiedImageProcessor" => Some(Resampler::AtenU8),
         "Glm5NextImageProcessor" => Some(Resampler::AtenU8),
         "Glm5NextImageProcessorPil" => Some(Resampler::Pil),
         "KimiK3VisionProcessor" => Some(Resampler::Pil),
+        "LlavaNextImageProcessor" => Some(Resampler::AtenU8),
+        "LlavaNextImageProcessorFast" => Some(Resampler::AtenU8),
+        "LlavaNextImageProcessorPil" => Some(Resampler::Pil),
         "PixtralImageProcessor" => Some(Resampler::AtenU8),
         "PixtralImageProcessorFast" => Some(Resampler::AtenU8),
         "PixtralImageProcessorPil" => Some(Resampler::Pil),
@@ -224,7 +263,14 @@ pub fn spec_from_hf_configs(
     let pre: Value = serde_json::from_str(preprocessor_config_json).map_err(|error| {
         MmError::invalid_input_with_source("invalid preprocessor_config.json", error)
     })?;
-    spec_from_sources(&config, &ProcessorSources::from_document(pre))
+    let sources = ProcessorSources::from_document(pre);
+    // AutoProcessor reads an image class only from preprocessor_config.json: a flat document.
+    let image = (sources.image.as_ref()).filter(|_| sources.processor.is_empty());
+    check_llava_processor_class(
+        &config,
+        [Some(&sources.processor), image.and_then(Value::as_object)],
+    )?;
+    spec_from_sources(&config, &sources)
 }
 
 fn spec_from_sources(config: &Value, sources: &ProcessorSources) -> Result<ProcessorSpec> {
@@ -259,13 +305,35 @@ fn spec_from_sources(config: &Value, sources: &ProcessorSources) -> Result<Proce
             Ok(ProcessorSpec::KimiK3(resolve_kimi_k3(config, sources)?))
         }
         Some("kimi_k25") => Ok(ProcessorSpec::KimiK25(resolve_kimi_k25(config, sources)?)),
-        Some("llava") => Ok(ProcessorSpec::Llava(resolve_llava(config, sources)?)),
+        Some("llava") => Ok(ProcessorSpec::Llava(resolve_llava(
+            config,
+            sources,
+            !sources.processor.is_empty(),
+        )?)),
+        Some("gemma4" | "gemma4_unified") => {
+            // The one processor file: processor_config.json, else the flat image file.
+            let file = if sources.processor.is_empty() {
+                sources.image.as_ref().and_then(Value::as_object)
+            } else {
+                Some(&sources.processor)
+            };
+            Ok(ProcessorSpec::Gemma4(resolve_gemma4(
+                config,
+                sources,
+                &[file],
+            )?))
+        }
         Some("phi3_v") => Err(MmError::unsupported(
             "phi3_v keeps its <|image|> id in tokenizer.json; use spec_from_model_dir",
         )),
-        Some("nemotron_h_omni") => Err(MmError::unsupported(
-            "nemotron_h_omni keeps its <img> and </img> ids in tokenizer.json; use spec_from_model_dir",
-        )),
+        Some("llava_next") => Ok(ProcessorSpec::LlavaNext(resolve_llava_next(
+            config,
+            sources,
+            !sources.processor.is_empty(),
+        )?)),
+        Some(model_type @ ("nemotron_h_omni" | NANO_OMNI)) => Err(MmError::unsupported(format!(
+            "{model_type} keeps its <img> and </img> ids in tokenizer.json; use spec_from_model_dir"
+        ))),
         Some("muse_spark") => Err(MmError::unsupported(
             "muse_spark keeps its <|image_start|> and <|image_end|> ids in tokenizer.json; use \
              spec_from_model_dir",
@@ -988,14 +1056,25 @@ pub fn processor_sources(dir: &std::path::Path) -> Result<ProcessorSources> {
 /// the [`processor_sources`] of `dir`. A Qwen3-VL, Qwen3.5, `qwen4_exp` or
 /// `qwen4_moe` directory also resolves [`QwenVlSpec::video`]; a video config
 /// the crate cannot honor leaves it `None`. `nemotron_h_omni`, `llama4` and
-/// `phi3_v` also need `tokenizer.json`. `muse_spark` reads only `config.json` and
-/// `tokenizer.json`, as SGLang's Muse processor does. An `inkling_mm_model`
+/// `phi3_v` also need `tokenizer.json`. `NemotronH_Nano_Omni_Reasoning_V3` also needs
+/// `tokenizer.json`, and resolves to [`ProcessorSpec::NemotronVlVllm`] at vLLM's default
+/// `--max-model-len` and `--video-pruning-rate`. It reads only the image settings it
+/// checks: the nested entry when `processor_config.json` parses and holds one, else
+/// `preprocessor_config.json`, which may be absent. A `gemma4` or `gemma4_unified`
+/// directory also reads `tokenizer_config.json`, where `AutoProcessor` looks
+/// for the processor class after the processor files, and takes the image, start
+/// and end ids from the tokenizer, as `Gemma4Processor` does. From one processor file,
+/// [`spec_from_hf_configs`] checks the class in that file and `config.json`.
+/// `muse_spark` reads `config.json`,
+/// `tokenizer.json` and, for video, the `video_processor` entry of
+/// `processor_config.json`, as SGLang's Muse processor does. An `inkling_mm_model`
 /// directory needs only `config.json`, and so does a DeepSeek-V4 or V4.1
 /// directory without a processor file. A `glm5_next` directory gives the pixel
 /// spec of [`glm5_next_pixel_spec`] when its files allow one, else the
-/// count-only planner. A `llava` directory takes the
+/// count-only planner. A `llava` or `llava_next` directory takes the
 /// placeholder count from `config.json` and refuses a `processor_config.json`
-/// field that disagrees.
+/// field that disagrees. It also refuses the processor class that `AutoProcessor`
+/// selects when that class belongs to another family.
 /// A directory without `config.json`, or with one that says `mistral_large4`,
 /// resolves from `params.json` (`vision_encoder`) when it holds one. That spec
 /// mirrors the HF `PixtralProcessor`, not an engine that runs mistral-common
@@ -1018,7 +1097,8 @@ pub fn spec_from_model_dir(dir: &std::path::Path) -> Result<ProcessorSpec> {
     };
     match config["model_type"].as_str() {
         Some("muse_spark") => {
-            resolve_muse_spark(&config, &tokenizer()?).map(ProcessorSpec::MuseSpark)
+            let processor = read_optional_json(dir, "processor_config.json");
+            resolve_muse_spark(&config, &processor, &tokenizer()?)
         }
         Some("inkling_mm_model") => resolve_inkling(&config).map(ProcessorSpec::Inkling),
         Some("glm5_next") => {
@@ -1028,6 +1108,27 @@ pub fn spec_from_model_dir(dir: &std::path::Path) -> Result<ProcessorSpec> {
                 ProcessorSpec::Glm5Next(planner),
                 ProcessorSpec::Glm5NextImage,
             ))
+        }
+        Some(NANO_OMNI) => {
+            // vLLM reads neither processor file, so a file that is not selected
+            // must not refuse the checkpoint.
+            let nested = (read_optional_json(dir, "processor_config.json")
+                .ok()
+                .flatten())
+            .and_then(|mut processor| processor.get_mut("image_processor").map(Value::take))
+            .filter(|image| !image.is_null());
+            let image = match nested {
+                Some(image) => image,
+                None => read_optional_json(dir, "preprocessor_config.json")?
+                    .unwrap_or_else(|| json!({})),
+            };
+            let knobs = image.as_object().ok_or_else(|| {
+                MmError::invalid_input(
+                    "no image processor object in preprocessor_config.json or processor_config.json",
+                )
+            })?;
+            resolve_nemotron_nano_omni(&config, knobs, &tokenizer()?)
+                .map(ProcessorSpec::NemotronVlVllm)
         }
         Some("nemotron_h_omni") => {
             resolve_nemotron_vl(&config, &processor_sources(dir)?, &tokenizer()?)
@@ -1044,6 +1145,67 @@ pub fn spec_from_model_dir(dir: &std::path::Path) -> Result<ProcessorSpec> {
                 MmError::invalid_input_with_source("invalid tokenizer.json", error)
             })?;
             resolve_phi3_v(&processor_sources(dir)?, &tokenizer).map(ProcessorSpec::Phi3V)
+        }
+        Some(model_type @ ("llava" | "llava_next")) => {
+            let sources = processor_sources(dir)?;
+            check_auto_processor_class(dir, &config, &sources)?;
+            let processor_file = dir.join("processor_config.json").is_file();
+            if model_type == "llava" {
+                resolve_llava(&config, &sources, processor_file).map(ProcessorSpec::Llava)
+            } else {
+                resolve_llava_next(&config, &sources, processor_file).map(ProcessorSpec::LlavaNext)
+            }
+        }
+        Some("gemma4" | "gemma4_unified") => {
+            let sources = processor_sources(dir)?;
+            // Gemma4Processor also loads its video processor, so an unreadable video file fails it.
+            if sources.video.is_none() {
+                read_optional_json(dir, "video_preprocessor_config.json")?;
+            }
+            // AutoProcessor reads the image settings only when preprocessor_config.json
+            // exists, and the video settings only when it does not.
+            let settings = if dir.join("preprocessor_config.json").exists() {
+                sources.image.as_ref()
+            } else if dir.join("video_preprocessor_config.json").exists() {
+                sources.video.as_ref()
+            } else {
+                None
+            };
+            let tokenizer_config = read_optional_json(dir, "tokenizer_config.json")?;
+            let selectors = [
+                Some(&sources.processor),
+                settings.and_then(Value::as_object),
+                tokenizer_config.as_ref().and_then(Value::as_object),
+            ];
+            // Gemma4Processor takes its tokens from the tokenizer, not from config.json.
+            let added = NemotronTokenizer::<serde::de::IgnoredAny>::parse(&tokenizer()?)?;
+            // A named extra_special_tokens entry replaces the top-level marker, and
+            // either may be an AddedToken.
+            fn marker(value: &Value) -> Option<&str> {
+                value.as_str().or_else(|| value["content"].as_str())
+            }
+            let token = |key: &str| {
+                let content = (tokenizer_config.as_ref())
+                    .and_then(|document| {
+                        marker(&document["extra_special_tokens"][key])
+                            .or_else(|| marker(&document[key]))
+                    })
+                    .ok_or_else(|| {
+                        MmError::invalid_input(format!(
+                            "gemma4: tokenizer_config.json has no {key}"
+                        ))
+                    })?;
+                added.token_id(content)
+            };
+            let mut config = config.clone();
+            for (field, key) in [
+                ("image_token_id", "image_token"),
+                ("boi_token_id", "boi_token"),
+                ("eoi_token_id", "eoi_token"),
+            ] {
+                config[field] = json!(token(key)?);
+            }
+            resolve_gemma4(&config, &sources, &selectors).map(ProcessorSpec::Gemma4)
         }
         _ => spec_from_sources(&config, &processor_sources(dir)?),
     }
@@ -1353,6 +1515,94 @@ const NEMOTRON_VL_INERT: &[&str] = &["auto_map", "processor_class"];
 /// Video knobs [`resolve_nemotron_vl_video`] reads.
 const NEMOTRON_VL_VIDEO: &[&str] = &["video_target_num_patches", "video_maintain_aspect_ratio"];
 
+#[derive(serde::Deserialize)]
+struct AddedToken {
+    id: i32,
+    content: String,
+}
+
+/// The parts of a Nemotron `tokenizer.json` that resolution reads. The image
+/// ids need only `added_tokens`; `M = IgnoredAny` skips the vocabulary.
+#[derive(serde::Deserialize)]
+struct NemotronTokenizer<M> {
+    added_tokens: Vec<AddedToken>,
+    #[serde(default)]
+    model: M,
+}
+
+impl<M: serde::de::DeserializeOwned + Default> NemotronTokenizer<M> {
+    fn parse(json: &str) -> Result<Self> {
+        serde_json::from_str(json)
+            .map_err(|error| MmError::invalid_input_with_source("invalid tokenizer.json", error))
+    }
+
+    fn token_id(&self, content: &str) -> Result<i32> {
+        (self.added_tokens.iter())
+            .find(|token| token.content == content)
+            .map(|token| token.id)
+            .ok_or_else(|| {
+                MmError::invalid_input(format!("tokenizer.json has no added token {content}"))
+            })
+    }
+
+    /// The `<image>`, `<img>` and `</img>` ids, which `config.json` must not contradict.
+    fn image_ids(&self, model_type: &str, config: &Value) -> Result<[i32; 3]> {
+        let token_id = |content: &str| self.token_id(content);
+        for (key, content) in [
+            ("img_context_token", "<image>"),
+            ("img_start_token", "<img>"),
+            ("img_end_token", "</img>"),
+        ] {
+            if config.get(key).is_some_and(|declared| declared != content) {
+                return Err(MmError::unsupported(format!(
+                    "{model_type}: config.json {key} = {} is not {content}",
+                    config[key]
+                )));
+            }
+        }
+        let image_token_id = token_id("<image>")?;
+        if (config.get("img_context_token_id"))
+            .is_some_and(|declared| !declared.is_null() && *declared != image_token_id)
+        {
+            return Err(MmError::invalid_input(format!(
+                "{model_type}: config.json img_context_token_id = {} but tokenizer.json maps \
+                 <image> to {image_token_id}",
+                config["img_context_token_id"]
+            )));
+        }
+        Ok([image_token_id, token_id("<img>")?, token_id("</img>")?])
+    }
+}
+
+/// Refuses a knob outside `known`, and a pinned knob with another value.
+fn check_nemotron_knobs(
+    model_type: &str,
+    knobs: &Map<String, Value>,
+    known: &[&str],
+    pinned: &[(&str, Predicate)],
+) -> Result<()> {
+    for (knob, value) in knobs {
+        if known.contains(&knob.as_str()) {
+            continue;
+        }
+        match pinned.iter().find(|(name, _)| name == knob) {
+            Some((_, honored)) if honored(value) => {}
+            Some(_) => {
+                return Err(MmError::unsupported(format!(
+                    "{model_type} preprocessor knob {knob} = {value} cannot be honored"
+                )));
+            }
+            None if value.is_null() => {}
+            None => {
+                return Err(MmError::unsupported(format!(
+                    "unrecognized {model_type} preprocessor knob {knob}"
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// The spec of the checkpoint's HF processor. SGLang reads the same geometry
 /// from `config.json`, so the files must agree.
 fn resolve_nemotron_vl(
@@ -1370,20 +1620,8 @@ fn resolve_nemotron_vl(
         norm_mean: [f32; 3],
         norm_std: [f32; 3],
     }
-    #[derive(serde::Deserialize)]
-    struct AddedToken {
-        id: i32,
-        content: String,
-    }
-    #[derive(serde::Deserialize)]
-    struct Tokenizer {
-        added_tokens: Vec<AddedToken>,
-        #[serde(default)]
-        model: Value,
-    }
 
-    let tokenizer: Tokenizer = serde_json::from_str(tokenizer_json)
-        .map_err(|error| MmError::invalid_input_with_source("invalid tokenizer.json", error))?;
+    let tokenizer = NemotronTokenizer::<Value>::parse(tokenizer_json)?;
     let pre = sources.image.as_ref().ok_or_else(|| {
         MmError::invalid_input(
             "nemotron_h_omni: no preprocessor_config.json or image_processor entry",
@@ -1392,29 +1630,8 @@ fn resolve_nemotron_vl(
     let knobs = pre
         .as_object()
         .ok_or_else(|| MmError::invalid_input("preprocessor_config.json is not an object"))?;
-    for (knob, value) in knobs {
-        let knob = knob.as_str();
-        if [NEMOTRON_VL_CONSUMED, NEMOTRON_VL_INERT, NEMOTRON_VL_VIDEO]
-            .iter()
-            .any(|knobs| knobs.contains(&knob))
-        {
-            continue;
-        }
-        match NEMOTRON_VL_PINNED.iter().find(|(name, _)| *name == knob) {
-            Some((_, honored)) if honored(value) => {}
-            Some(_) => {
-                return Err(MmError::unsupported(format!(
-                    "nemotron_h_omni preprocessor knob {knob} = {value} cannot be honored"
-                )));
-            }
-            None if value.is_null() => {}
-            None => {
-                return Err(MmError::unsupported(format!(
-                    "unrecognized nemotron_h_omni preprocessor knob {knob}"
-                )));
-            }
-        }
-    }
+    let known = [NEMOTRON_VL_CONSUMED, NEMOTRON_VL_INERT, NEMOTRON_VL_VIDEO].concat();
+    check_nemotron_knobs("nemotron_h_omni", knobs, &known, NEMOTRON_VL_PINNED)?;
     let knobs: Knobs = serde_json::from_value(pre.clone()).map_err(|error| {
         MmError::invalid_input_with_source("invalid nemotron_h_omni image processor knobs", error)
     })?;
@@ -1442,40 +1659,12 @@ fn resolve_nemotron_vl(
         }
     }
 
-    let token_id = |content: &str| {
-        (tokenizer.added_tokens.iter())
-            .find(|token| token.content == content)
-            .map(|token| token.id)
-            .ok_or_else(|| {
-                MmError::invalid_input(format!("tokenizer.json has no added token {content}"))
-            })
-    };
-    for (key, content) in [
-        ("img_context_token", "<image>"),
-        ("img_start_token", "<img>"),
-        ("img_end_token", "</img>"),
-    ] {
-        if config.get(key).is_some_and(|declared| declared != content) {
-            return Err(MmError::unsupported(format!(
-                "nemotron_h_omni: config.json {key} = {} is not {content}",
-                config[key]
-            )));
-        }
-    }
-    let image_token_id = token_id("<image>")?;
-    if (config.get("img_context_token_id"))
-        .is_some_and(|declared| !declared.is_null() && *declared != image_token_id)
-    {
-        return Err(MmError::invalid_input(format!(
-            "nemotron_h_omni: config.json img_context_token_id = {} but tokenizer.json maps \
-             <image> to {image_token_id}",
-            config["img_context_token_id"]
-        )));
-    }
+    let [image_token_id, image_start_token_id, image_end_token_id] =
+        tokenizer.image_ids("nemotron_h_omni", config)?;
     Ok(NemotronVlSpec {
         image_token_id,
-        image_start_token_id: token_id("<img>")?,
-        image_end_token_id: token_id("</img>")?,
+        image_start_token_id,
+        image_end_token_id,
         patch_size: knobs.patch_size,
         downsample_factor: 2,
         min_num_patches: knobs.min_num_patches,
@@ -1496,6 +1685,139 @@ fn resolve_nemotron_vl(
                     .is_some_and(|pieces| pieces.iter().any(|piece| piece[0] == text)))
         }),
     })
+}
+
+/// `model_type` of Nemotron 3 Nano Omni.
+const NANO_OMNI: &str = "NemotronH_Nano_Omni_Reasoning_V3";
+
+/// Knobs vLLM's tiler never reads: names, the InternVL tile path of the FP8
+/// and NVFP4 processor, the fixed budget of the BF16 one, and video, which
+/// vLLM reads from `config.json`.
+const NANO_OMNI_INERT: &[&str] = &[
+    "auto_map",
+    "processor_class",
+    "image_size",
+    "max_num_tiles",
+    "use_thumbnail",
+    "max_model_len",
+    "video_target_num_patches",
+    "video_maintain_aspect_ratio",
+];
+
+const NANO_OMNI_PINNED: &[(&str, Predicate)] = &[("image_processor_type", |v| {
+    v.as_str() == Some("NemotronH_Nano_Omni_Reasoning_V3ImageProcessor")
+})];
+
+/// The spec of vLLM's tiler: the geometry from `config.json`, which vLLM
+/// reads, and vLLM's default `--max-model-len`. vLLM never reads the processor
+/// file, so it only has to agree with `config.json`.
+fn resolve_nemotron_nano_omni(
+    config: &Value,
+    knobs: &Map<String, Value>,
+    tokenizer_json: &str,
+) -> Result<NemotronVlSpec> {
+    #[derive(serde::Deserialize)]
+    struct Geometry {
+        patch_size: u32,
+        downsample_ratio: f64,
+        min_num_patches: u32,
+        max_num_patches: u32,
+        norm_mean: [f32; 3],
+        norm_std: [f32; 3],
+    }
+
+    // `BaseNanoNemotronVLProcessor.__init__`.
+    let args = &config["vision_config"]["args"];
+    let geometry: Map<String, Value> = [
+        ("patch_size", &config["patch_size"]),
+        ("downsample_ratio", &config["downsample_ratio"]),
+        ("min_num_patches", &args["min_num_patches"]),
+        ("max_num_patches", &args["max_num_patches"]),
+        ("norm_mean", &config["norm_mean"]),
+        ("norm_std", &config["norm_std"]),
+    ]
+    .into_iter()
+    .map(|(knob, value)| (knob.to_owned(), value.clone()))
+    .collect();
+    let known: Vec<&str> = (geometry.keys().map(String::as_str))
+        .chain(NANO_OMNI_INERT.iter().copied())
+        .collect();
+    check_nemotron_knobs(NANO_OMNI, knobs, &known, NANO_OMNI_PINNED)?;
+    if args.get("min_num_patches").is_none() {
+        return Err(MmError::unsupported(format!(
+            "{NANO_OMNI}: without vision_config.args.min_num_patches vLLM takes the InternVL \
+             tile path, which is not implemented"
+        )));
+    }
+    for (knob, value) in &geometry {
+        if knobs.get(knob).is_some_and(|declared| declared != value) {
+            return Err(MmError::invalid_input(format!(
+                "{NANO_OMNI}: {knob} is {value} in config.json and {} in the processor config",
+                knobs[knob]
+            )));
+        }
+    }
+    let geometry: Geometry = serde_json::from_value(Value::Object(geometry)).map_err(|error| {
+        MmError::invalid_input_with_source(
+            format!("invalid {NANO_OMNI} config.json geometry"),
+            error,
+        )
+    })?;
+    if geometry.downsample_ratio != 0.5 {
+        return Err(MmError::unsupported(format!(
+            "{NANO_OMNI} downsample_ratio = {} cannot be honored",
+            geometry.downsample_ratio
+        )));
+    }
+    // vLLM derives its default `--max-model-len` from this key alone for these checkpoints.
+    let max_model_len = (config["llm_config"]["max_position_embeddings"].as_u64())
+        .and_then(|len| u32::try_from(len).ok())
+        .ok_or_else(|| {
+            MmError::invalid_input(format!(
+                "{NANO_OMNI}: config.json llm_config.max_position_embeddings is not a u32"
+            ))
+        })?;
+    let [image_token_id, image_start_token_id, image_end_token_id] =
+        NemotronTokenizer::<serde::de::IgnoredAny>::parse(tokenizer_json)?
+            .image_ids(NANO_OMNI, config)?;
+    Ok(NemotronVlSpec {
+        image_token_id,
+        image_start_token_id,
+        image_end_token_id,
+        patch_size: geometry.patch_size,
+        downsample_factor: 2,
+        min_num_patches: geometry.min_num_patches,
+        max_num_patches: geometry.max_num_patches,
+        max_model_len,
+        image_mean: geometry.norm_mean,
+        image_std: geometry.norm_std,
+        sizing: NemotronVlSizing::Hf,
+        video: resolve_nano_omni_video(config),
+    })
+}
+
+/// vLLM's video settings from `vision_config` in `config.json`, or `None`, so
+/// video is off and images still resolve, when the crate cannot mirror them.
+/// The rate is 0, as for vLLM without `--video-pruning-rate`: vLLM reads that
+/// flag, not the `video_pruning_rate` of `config.json`, which SGLang reads.
+fn resolve_nano_omni_video(config: &Value) -> Option<NemotronVlVideoSpec> {
+    let vision = &config["vision_config"];
+    if !vision["video_target_img_size"].is_null() {
+        return None;
+    }
+    let count = |value: &Value| value.as_u64().and_then(|value| u32::try_from(value).ok());
+    Some(NemotronVlVideoSpec {
+        temporal_patch_size: count(&vision["video_temporal_patch_size"])?,
+        target_num_patches: count(&vision["video_target_num_patches"]).filter(|n| *n > 0)?,
+        maintain_aspect_ratio: match vision.get("video_maintain_aspect_ratio") {
+            None | Some(Value::Null) => false,
+            Some(value) => value.as_bool()?,
+        },
+        image_size: 0,
+        pruning_rate: 0.0,
+        placeholder: default_video_placeholder(),
+    })
+    .filter(|video| video.validate().is_ok())
 }
 
 /// `None`, so video is off and images still resolve, when a video knob is
@@ -1543,18 +1865,37 @@ fn resolve_nemotron_vl_video(
     .filter(|video| video.validate().is_ok())
 }
 
-/// What SGLang's Muse processor reads for images: the ids from
-/// `tokenizer.json`, the cell from `config.json` `vision_config`, and its own
-/// `PreprocessConfig` bounds and normalization. It reads no image processor
-/// file, so neither does this.
-fn resolve_muse_spark(config: &Value, tokenizer_json: &str) -> Result<MuseSparkSpec> {
+/// What SGLang's Muse processor reads: the ids from `tokenizer.json`, the cell
+/// from `config.json` `vision_config`, its own `PreprocessConfig` bounds and
+/// normalization, and the `video_processor` values of `processor_config.json`.
+/// It reads no image processor file, so neither does this. Video or audio is
+/// off when the tokenizer lacks one of its ids, when an id is past i32 or
+/// repeats another modality's, or when one of its settings is malformed.
+/// Images resolve either way, to [`ProcessorSpec::MuseSpark`] when both are off.
+fn resolve_muse_spark(
+    config: &Value,
+    processor: &Result<Option<Value>>,
+    tokenizer_json: &str,
+) -> Result<ProcessorSpec> {
     use serde::de::{Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
 
-    /// In `MuseSparkSpec` field order.
-    const MARKERS: [&str; 3] = ["<|patch|>", "<|image_start|>", "<|image_end|>"];
+    /// The image ids in `MuseSparkSpec` field order, then the video ids in
+    /// `MuseSparkVideoSpec` and the audio ids in `MuseSparkAudioSpec` field order.
+    const MARKERS: [&str; 10] = [
+        "<|patch|>",
+        "<|image_start|>",
+        "<|image_end|>",
+        "<|video|>",
+        "<|vid_start|>",
+        "<|vid_end|>",
+        "<|vid_frame_separator|>",
+        "<|audio|>",
+        "<|soft_audio_start|>",
+        "<|soft_audio_end|>",
+    ];
     #[derive(serde::Deserialize)]
     struct AddedToken {
-        id: i32,
+        id: i64,
         content: String,
     }
     #[derive(serde::Deserialize)]
@@ -1569,12 +1910,12 @@ fn resolve_muse_spark(config: &Value, tokenizer_json: &str) -> Result<MuseSparkS
     }
     /// The `MARKERS` ids in `model.vocab`, read without keeping the other
     /// entries. A Unigram vocabulary lists each piece at its id.
-    struct VocabIds([Option<i32>; 3]);
+    struct VocabIds([Option<i64>; 10]);
     impl<'de> serde::Deserialize<'de> for VocabIds {
         fn deserialize<D: Deserializer<'de>>(
             deserializer: D,
         ) -> std::result::Result<Self, D::Error> {
-            deserializer.deserialize_any(VocabIds([None; 3]))
+            deserializer.deserialize_any(VocabIds([None; 10]))
         }
     }
     impl<'de> Visitor<'de> for VocabIds {
@@ -1646,16 +1987,21 @@ fn resolve_muse_spark(config: &Value, tokenizer_json: &str) -> Result<MuseSparkS
 
     let tokenizer: Tokenizer = serde_json::from_str(tokenizer_json)
         .map_err(|error| MmError::invalid_input_with_source("invalid tokenizer.json", error))?;
-    let token = |index: usize| {
-        let content = MARKERS[index];
+    let find = |index: usize| {
         (tokenizer.added_tokens.iter())
-            .find(|token| token.content == content)
+            .find(|token| token.content == MARKERS[index])
             .map(|token| token.id)
             // `convert_tokens_to_ids` then reads the base vocabulary.
             .or_else(|| tokenizer.model.as_ref()?.vocab.0[index])
-            .ok_or_else(|| {
-                MmError::invalid_input(format!("muse_spark: tokenizer.json lacks {content}"))
-            })
+            .and_then(|id| i32::try_from(id).ok())
+    };
+    let token = |index: usize| {
+        find(index).ok_or_else(|| {
+            MmError::invalid_input(format!(
+                "muse_spark: tokenizer.json lacks {}",
+                MARKERS[index]
+            ))
+        })
     };
     let vision = serde_json::from_value::<Option<Vision>>(config["vision_config"].clone())
         .map_err(|error| {
@@ -1665,7 +2011,7 @@ fn resolve_muse_spark(config: &Value, tokenizer_json: &str) -> Result<MuseSparkS
             )
         })?
         .unwrap_or_default();
-    Ok(MuseSparkSpec {
+    let image = MuseSparkSpec {
         image_token_id: token(0)?,
         image_start_token_id: token(1)?,
         image_end_token_id: token(2)?,
@@ -1675,6 +2021,109 @@ fn resolve_muse_spark(config: &Value, tokenizer_json: &str) -> Result<MuseSparkS
         max_image_tokens: 4096,
         image_mean: [0.5; 3],
         image_std: [0.5; 3],
+    };
+    let mut spec = MuseSparkOmniSpec {
+        image,
+        video: None,
+        audio: None,
+    };
+    spec.video = resolve_muse_spark_video(
+        [find(3), find(4), find(5), find(6)],
+        &config["vision_config"],
+        processor,
+    );
+    if MuseSparkProcessor::omni(spec.clone()).is_err() {
+        spec.video = None;
+    }
+    spec.audio = resolve_muse_spark_audio([find(7), find(8), find(9)], &config["audio_config"]);
+    if MuseSparkProcessor::omni(spec.clone()).is_err() {
+        spec.audio = None;
+    }
+    Ok(match spec {
+        MuseSparkOmniSpec {
+            image,
+            video: None,
+            audio: None,
+        } => ProcessorSpec::MuseSpark(image),
+        spec => ProcessorSpec::MuseSparkOmni(spec),
+    })
+}
+
+/// SGLang's audio values: the three audio ids, which a tokenizer may leave as
+/// reserved placeholders, and the product of `audio_config.patch_sizes`,
+/// `MuseSparkAudioConfig`'s `[16, 6, 5, 4]` when omitted.
+fn resolve_muse_spark_audio(
+    ids: [Option<i32>; 3],
+    audio_config: &Value,
+) -> Option<MuseSparkAudioSpec> {
+    let [audio_token_id, audio_start_token_id, audio_end_token_id] = ids;
+    let samples_per_token = match audio_config.get("patch_sizes") {
+        None | Some(Value::Null) => 16 * 6 * 5 * 4,
+        Some(sizes) => (sizes.as_array()?.iter()).try_fold(1u32, |product, size| {
+            product.checked_mul(u32::try_from(size.as_u64()?).ok()?)
+        })?,
+    };
+    Some(MuseSparkAudioSpec {
+        audio_token_id: audio_token_id?,
+        audio_start_token_id: audio_start_token_id?,
+        audio_end_token_id: audio_end_token_id?,
+        samples_per_token,
+    })
+}
+
+/// SGLang's `_load_video_processor_config` over `PreprocessConfig`'s defaults:
+/// `num_frames` 96, `max_video_frame_tokens` 144, `fps` 2 and
+/// `"Time: {s:.1f}s"` for a missing key, and `vision_config.patch_temporal`, 2
+/// when omitted.
+fn resolve_muse_spark_video(
+    ids: [Option<i32>; 4],
+    vision: &Value,
+    processor: &Result<Option<Value>>,
+) -> Option<MuseSparkVideoSpec> {
+    let [
+        video_token_id,
+        video_start_token_id,
+        video_end_token_id,
+        frame_separator_token_id,
+    ] = ids;
+    let missing = Map::new();
+    let video = match processor.as_ref().ok()? {
+        None => &missing,
+        Some(processor) => match processor.as_object()?.get("video_processor") {
+            None => &missing,
+            Some(video) => video.as_object()?,
+        },
+    };
+    let value = |key: &str| video.get(key);
+    let sampling_fps = match value("fps") {
+        None => Some(2.0),
+        Some(Value::Null) => None,
+        // A zero rate is falsy in SGLang, which then keeps every frame.
+        Some(fps) => Some(fps.as_f64()?).filter(|fps| *fps != 0.0),
+    };
+    Some(MuseSparkVideoSpec {
+        video_token_id: video_token_id?,
+        video_start_token_id: video_start_token_id?,
+        video_end_token_id: video_end_token_id?,
+        frame_separator_token_id: frame_separator_token_id?,
+        patch_temporal: match vision.get("patch_temporal") {
+            None => 2,
+            Some(patch_temporal) => u32::try_from(patch_temporal.as_u64()?).ok()?,
+        },
+        sampling_fps,
+        max_frames: match value("num_frames") {
+            None => 96,
+            Some(frames) => u32::try_from(frames.as_u64()?).ok()?,
+        },
+        max_tokens_per_frame: match value("max_video_frame_tokens") {
+            None => 144,
+            // SGLang bounds frames by `max_video_tokens` unless this is positive.
+            Some(tokens) => u32::try_from(tokens.as_i64()?.max(0)).ok()?,
+        },
+        timestamp_format: match value("frame_timestamp_format") {
+            None => "Time: {s:.1f}s".to_owned(),
+            Some(format) => format.as_str()?.to_owned(),
+        },
     })
 }
 
@@ -1815,9 +2264,9 @@ fn resolve_pixtral(
     Ok(spec)
 }
 
-/// `preprocessor_config.json` knobs that [`resolve_llava`] honors with one
-/// value: every CLIP stage on, PIL's BICUBIC (3), 1/255, and a CLIP class. A
-/// missing knob takes the CLIP class default, which is the honored value.
+/// `preprocessor_config.json` knobs that the LLaVA resolvers honor with one
+/// value: every CLIP stage on, PIL's BICUBIC (3) and 1/255. A missing knob
+/// takes the class default, which is the honored value.
 const LLAVA_PINNED: &[(&str, Predicate)] = &[
     ("do_resize", |v| v.as_bool() == Some(true)),
     ("do_center_crop", |v| v.as_bool() == Some(true)),
@@ -1828,13 +2277,6 @@ const LLAVA_PINNED: &[(&str, Predicate)] = &[
     }),
     ("resample", |v| v.as_i64() == Some(3)),
     ("rescale_factor", |v| v.as_f64() == Some(1.0 / 255.0)),
-    ("image_processor_type", |v| {
-        matches!(
-            v.as_str(),
-            Some("CLIPImageProcessor" | "CLIPImageProcessorFast" | "CLIPImageProcessorPil")
-        )
-    }),
-    ("processor_class", |v| v.as_str() == Some("LlavaProcessor")),
 ];
 
 /// The `auto_map` references that load the checkpoints' remote `Phi3VProcessor`.
@@ -1844,24 +2286,66 @@ const PHI3_V_PROCESSORS: &[&str] = &[
     "microsoft/Phi-3.5-vision-instruct--processing_phi3_v.Phi3VProcessor",
 ];
 
+fn processor_selector(settings: &Map<String, Value>) -> (Option<&Value>, Option<&Value>) {
+    (
+        settings
+            .get("processor_class")
+            .filter(|class| !class.is_null()),
+        (settings.get("auto_map")).and_then(|auto_map| auto_map.get("AutoProcessor")),
+    )
+}
+
+/// Transformers 5.19 `AutoProcessor` reads the image settings only when
+/// `preprocessor_config.json` exists, and the video settings only when it does not.
+fn check_auto_processor_class(
+    dir: &std::path::Path,
+    config: &Value,
+    sources: &ProcessorSources,
+) -> Result<()> {
+    let settings = if dir.join("preprocessor_config.json").is_file() {
+        sources.image.as_ref()
+    } else if dir.join("video_preprocessor_config.json").is_file() {
+        sources.video.as_ref()
+    } else {
+        None
+    };
+    let tokenizer = read_optional_json(dir, "tokenizer_config.json")?;
+    check_llava_processor_class(
+        config,
+        [
+            Some(&sources.processor),
+            settings.and_then(Value::as_object),
+            tokenizer.as_ref().and_then(Value::as_object),
+        ],
+    )
+}
+
+/// The `processor_class` and the `auto_map` reference that `AutoProcessor` reads from
+/// `settings`, given in the order it reads them. With trust_remote_code, the reference wins.
+fn processor_class<'a>(
+    settings: impl IntoIterator<Item = Result<Option<&'a Map<String, Value>>>>,
+) -> Result<(Option<&'a Value>, Option<&'a Value>)> {
+    let (mut class, mut remote) = (None, None);
+    for settings in settings.into_iter().filter_map(Result::transpose) {
+        let selector = processor_selector(settings?);
+        (class, remote) = (selector.0, selector.1.or(remote));
+        if class.is_some() {
+            break;
+        }
+    }
+    Ok((class, remote.filter(|remote| !remote.is_null())))
+}
+
 /// The image processor config of Phi-3-Vision and Phi-3.5-Vision. The remote
 /// code hard-codes 144 features per tile, so `num_img_tokens` must say 144.
 fn resolve_phi3_v(sources: &ProcessorSources, tokenizer: &Value) -> Result<Phi3VSpec> {
-    fn selector(settings: &Map<String, Value>) -> (Option<&Value>, Option<&Value>) {
-        (
-            settings
-                .get("processor_class")
-                .filter(|class| !class.is_null()),
-            (settings.get("auto_map")).and_then(|auto_map| auto_map.get("AutoProcessor")),
-        )
-    }
     // AutoProcessor with trust_remote_code: a null processor_config.json class falls
     // back to the image settings, whose auto_map entry replaces the outer one.
-    let (mut class, mut remote) = selector(&sources.processor);
+    let (mut class, mut remote) = processor_selector(&sources.processor);
     if class.is_none()
         && let Some(image) = sources.image.as_ref().and_then(Value::as_object)
     {
-        let fallback = selector(image);
+        let fallback = processor_selector(image);
         (class, remote) = (fallback.0, fallback.1.or(remote));
     }
     let remote = remote.filter(|remote| !remote.is_null());
@@ -1918,34 +2402,136 @@ fn resolve_phi3_v(sources: &ProcessorSources, tokenizer: &Value) -> Result<Phi3V
     Ok(spec)
 }
 
-/// LLaVA-1.5 (`model_type: llava`) with a CLIP vision tower. The placeholder
-/// count comes from the model, as vLLM counts it: the tower's patch size, its
-/// CLS and the model's strategy. `LlavaProcessor` counts with
-/// `processor_config.json` instead, so a value there that disagrees is
-/// refused: the model rejects that count.
-fn resolve_llava(config: &Value, sources: &ProcessorSources) -> Result<LlavaSpec> {
+/// The classes of one LLaVA family, and the image processor knobs it adds to
+/// CLIP's.
+struct LlavaClasses {
+    model_type: &'static str,
+    processor: &'static str,
+    /// Also honored with the suffix `Fast` or `Pil`.
+    image_processor: &'static str,
+    knobs: &'static [(&'static str, Predicate)],
+}
+
+const LLAVA: LlavaClasses = LlavaClasses {
+    model_type: "llava",
+    processor: "LlavaProcessor",
+    image_processor: "CLIPImageProcessor",
+    knobs: &[],
+};
+
+/// `do_pad` pads only the batch, on the tile axis.
+const LLAVA_NEXT: LlavaClasses = LlavaClasses {
+    model_type: "llava_next",
+    processor: "LlavaNextProcessor",
+    image_processor: "LlavaNextImageProcessor",
+    knobs: &[
+        ("do_pad", Value::is_boolean),
+        ("aspect_ratio_setting", |v| v.as_str() == Some("anyres")),
+        ("image_grid_pinpoints", Value::is_array),
+    ],
+};
+
+/// Refuses a LLaVA model whose `AutoProcessor` class belongs to another family.
+/// `files` are the settings that `AutoProcessor` reads before `config.json`, in its order.
+fn check_llava_processor_class<'a>(
+    config: &'a Value,
+    files: impl IntoIterator<Item = Option<&'a Map<String, Value>>>,
+) -> Result<()> {
+    let family = match config["model_type"].as_str() {
+        Some("llava") => &LLAVA,
+        Some("llava_next") => &LLAVA_NEXT,
+        _ => return Ok(()),
+    };
+    let model = std::iter::once_with(|| llava_auto_config(family, config).map(Value::as_object));
+    match processor_class(files.into_iter().map(Ok).chain(model))? {
+        (_, Some(remote)) => Err(MmError::unsupported(format!(
+            "{}: AutoProcessor {remote} cannot be honored",
+            family.model_type
+        ))),
+        (Some(class), None) if class != family.processor => Err(MmError::unsupported(format!(
+            "{}: processor class {class} cannot be honored",
+            family.model_type
+        ))),
+        _ => Ok(()),
+    }
+}
+
+/// `config.json` as `AutoConfig` loads it. Custom config code can set any
+/// class, so a LLaVA model that reads it is refused.
+fn llava_auto_config<'a>(family: &LlavaClasses, config: &'a Value) -> Result<&'a Value> {
+    match &config["auto_map"]["AutoConfig"] {
+        Value::Null => Ok(config),
+        class => Err(MmError::unsupported(format!(
+            "{}: config.json AutoConfig {class} cannot be honored",
+            family.model_type
+        ))),
+    }
+}
+
+/// The LLaVA fields of a checkpoint with a CLIP vision tower, and its image
+/// processor knobs. The placeholder count comes from the model, as vLLM
+/// counts it: the tower's patch size, its CLS and the model's strategy. The
+/// HF processor counts with `processor_config.json` instead, so a value there
+/// that disagrees is refused: the model rejects that count. The loaders check
+/// only the processor class that `AutoProcessor` selects.
+fn resolve_llava_fields<'a>(
+    classes: &LlavaClasses,
+    config: &Value,
+    sources: &'a ProcessorSources,
+    processor_file: bool,
+) -> Result<(LlavaSpec, &'a Map<String, Value>)> {
+    let family = classes.model_type;
     let knobs = sources.image_knobs()?;
+    let image_class = |value: &Value| {
+        (value.as_str())
+            .and_then(|name| name.strip_prefix(classes.image_processor))
+            .is_some_and(|suffix| matches!(suffix, "" | "Fast" | "Pil"))
+    };
     for (knob, value) in knobs {
-        let honored = match LLAVA_PINNED.iter().find(|(name, _)| name == knob) {
-            Some((_, honored)) => honored(value),
-            None => {
-                matches!(
-                    knob.as_str(),
-                    "size" | "crop_size" | "image_mean" | "image_std"
-                ) || value.is_null()
-            }
+        let pinned = (LLAVA_PINNED.iter().chain(classes.knobs)).find(|(name, _)| name == knob);
+        let honored = match (pinned, knob.as_str()) {
+            (Some((_, honored)), _) => honored(value),
+            (None, "image_processor_type") => value.is_null() || image_class(value),
+            (None, "feature_extractor_type") => value.is_null() || value.is_string(),
+            (None, "size" | "crop_size" | "image_mean" | "image_std" | "processor_class") => true,
+            (None, _) => value.is_null(),
         };
         if !honored {
             return Err(MmError::unsupported(format!(
-                "llava: preprocessor knob {knob} = {value} cannot be honored"
+                "{family}: preprocessor knob {knob} = {value} cannot be honored"
             )));
+        }
+    }
+    // `AutoImageProcessor` reads a null class as missing. It then takes the class from the
+    // legacy `feature_extractor_type`, else from `config.json`.
+    if knobs.get("image_processor_type").is_none_or(Value::is_null) {
+        let selected = match knobs.get("feature_extractor_type").and_then(Value::as_str) {
+            Some(legacy) => (
+                Value::from(legacy.replace("FeatureExtractor", "ImageProcessor")),
+                Value::Null,
+            ),
+            None => {
+                let model = llava_auto_config(classes, config)?;
+                (
+                    model["image_processor_type"].clone(),
+                    model["auto_map"]["AutoImageProcessor"].clone(),
+                )
+            }
+        };
+        match &selected {
+            (class, Value::Null) if class.is_null() || image_class(class) => {}
+            (class, Value::Null) | (_, class) => {
+                return Err(MmError::unsupported(format!(
+                    "{family}: image processor class {class} cannot be honored"
+                )));
+            }
         }
     }
     let vision = &config["vision_config"];
     if vision["model_type"] != "clip_vision_model" {
-        return Err(MmError::unsupported(
-            "llava: only a clip_vision_model vision tower is supported",
-        ));
+        return Err(MmError::unsupported(format!(
+            "{family}: only a clip_vision_model vision tower is supported"
+        )));
     }
     let counting = json!({
         "patch_size": vision["patch_size"],
@@ -1953,17 +2539,28 @@ fn resolve_llava(config: &Value, sources: &ProcessorSources) -> Result<LlavaSpec
             .unwrap_or(&json!("default")),
         "num_additional_image_tokens": 1,
     });
-    for (key, value) in &sources.processor {
-        let honored = match key.as_str() {
-            "image_processor" => true,
-            "processor_class" => value == "LlavaProcessor",
+    // A saved processor counts with the Transformers default of a setting it omits.
+    let defaults = [
+        ("patch_size", Value::Null),
+        ("vision_feature_select_strategy", Value::Null),
+        ("num_additional_image_tokens", json!(0)),
+    ];
+    let omitted = (defaults.iter())
+        .filter(|(key, _)| processor_file && !sources.processor.contains_key(*key))
+        .map(|(key, value)| (*key, value));
+    for (key, value) in (sources.processor.iter())
+        .map(|(key, value)| (key.as_str(), value))
+        .chain(omitted)
+    {
+        let honored = match key {
+            "image_processor" | "processor_class" => true,
             "image_token" => value == "<image>",
             key if counting.get(key).is_some() => *value == counting[key],
             _ => value.is_null(),
         };
         if !honored {
             return Err(MmError::unsupported(format!(
-                "llava: processor_config.json {key} = {value} cannot be honored"
+                "{family}: processor_config.json {key} = {value} cannot be honored"
             )));
         }
     }
@@ -1975,10 +2572,12 @@ fn resolve_llava(config: &Value, sources: &ProcessorSources) -> Result<LlavaSpec
     let shortest_edge = (knobs.get("size").and_then(Value::as_object))
         .filter(|size| size.len() == 1)
         .and_then(|size| size.get("shortest_edge"))
-        .ok_or_else(|| MmError::unsupported("llava: size must be {shortest_edge}"))?;
+        .ok_or_else(|| MmError::unsupported(format!("{family}: size must be {{shortest_edge}}")))?;
     let crop = (knobs.get("crop_size").and_then(Value::as_object))
         .filter(|crop| crop.len() == 2)
-        .ok_or_else(|| MmError::unsupported("llava: crop_size must be {height, width}"))?;
+        .ok_or_else(|| {
+            MmError::unsupported(format!("{family}: crop_size must be {{height, width}}"))
+        })?;
     let fields = json!({
         "image_token_id": config.get("image_token_index").or_else(|| config.get("image_token_id")),
         "patch_size": counting["patch_size"],
@@ -1991,12 +2590,23 @@ fn resolve_llava(config: &Value, sources: &ProcessorSources) -> Result<LlavaSpec
     });
     let mut spec: LlavaSpec = serde_json::from_value(fields).map_err(|error| {
         MmError::invalid_input_with_source(
-            "llava: config.json (image_token_index, vision_config.patch_size) or the image \
-             processor (size, crop_size, image_mean, image_std) lacks a valid field",
+            format!(
+                "{family}: config.json (image_token_index, vision_config.patch_size) or the image \
+                 processor (size, crop_size, image_mean, image_std) lacks a valid field"
+            ),
             error,
         )
     })?;
     spec.resample = default_resampler(knobs);
+    Ok((spec, knobs))
+}
+
+fn resolve_llava(
+    config: &Value,
+    sources: &ProcessorSources,
+    processor_file: bool,
+) -> Result<LlavaSpec> {
+    let (spec, _) = resolve_llava_fields(&LLAVA, config, sources, processor_file)?;
     LlavaProcessor::new(spec.clone())?;
     Ok(spec)
 }
@@ -2129,6 +2739,270 @@ fn resolve_llama4(
         ));
     }
     Llama4Processor::new(Llama4Spec::clone(&spec))?;
+    Ok(spec)
+}
+
+/// LLaVA-NeXT (`model_type: llava_next`): the fields of [`resolve_llava_fields`]
+/// and the image processor's grid pinpoints. The model unpads the tiles with
+/// its own pinpoints and tile (`vision_config.image_size`), so both must be the
+/// processor's.
+fn resolve_llava_next(
+    config: &Value,
+    sources: &ProcessorSources,
+    processor_file: bool,
+) -> Result<LlavaNextSpec> {
+    let (llava, knobs) = resolve_llava_fields(&LLAVA_NEXT, config, sources, processor_file)?;
+    // LlavaNextConfig and LlavaNextImageProcessor default to the same grid.
+    let effective = |pinpoints: Option<&Value>| {
+        (pinpoints.filter(|pinpoints| !pinpoints.is_null()).cloned()).unwrap_or_else(|| {
+            json!([[336, 672], [672, 336], [672, 672], [1008, 336], [336, 1008]])
+        })
+    };
+    let pinpoints = effective(knobs.get("image_grid_pinpoints"));
+    if effective(config.get("image_grid_pinpoints")) != pinpoints {
+        return Err(MmError::unsupported(
+            "llava_next: config.json and the image processor must give the same image_grid_pinpoints",
+        ));
+    }
+    if config["vision_config"]["image_size"] != llava.shortest_edge {
+        return Err(MmError::unsupported(
+            "llava_next: vision_config.image_size must equal size.shortest_edge",
+        ));
+    }
+    let image_grid_pinpoints = serde_json::from_value(pinpoints).map_err(|error| {
+        MmError::invalid_input_with_source(
+            "llava_next: image_grid_pinpoints must be [height, width] pairs",
+            error,
+        )
+    })?;
+    let spec = LlavaNextSpec {
+        image_token_id: llava.image_token_id,
+        patch_size: llava.patch_size,
+        num_additional_image_tokens: llava.num_additional_image_tokens,
+        vision_feature_select_strategy: llava.vision_feature_select_strategy,
+        shortest_edge: llava.shortest_edge,
+        crop_size: llava.crop_size,
+        image_grid_pinpoints,
+        image_mean: llava.image_mean,
+        image_std: llava.image_std,
+        resample: llava.resample,
+    };
+    LlavaNextProcessor::new(spec.clone())?;
+    Ok(spec)
+}
+
+/// Image processor knobs of Gemma 4 with one honored value. The others with a
+/// value are `patch_size`, `pooling_kernel_size` and `max_soft_tokens`, and
+/// `image_mean`, `image_std` and `image_seq_length`, which the image
+/// processor does not read with `do_normalize` off.
+const GEMMA4_PINNED: &[(&str, Predicate)] = &[
+    ("do_resize", |v| v.as_bool() == Some(true)),
+    ("do_rescale", |v| v.as_bool() == Some(true)),
+    ("do_normalize", |v| {
+        v.is_null() || v.as_bool() == Some(false)
+    }),
+    ("do_convert_rgb", |v| {
+        v.is_null() || v.as_bool() == Some(true)
+    }),
+    ("resample", |v| v.as_i64() == Some(3)),
+    ("rescale_factor", |v| v.as_f64() == Some(1.0 / 255.0)),
+];
+
+/// `gemma4` and `gemma4_unified`: the ids from `config.json`, the knobs from
+/// the image processor, with `Gemma4ImageProcessor`'s defaults.
+fn resolve_gemma4(
+    config: &Value,
+    sources: &ProcessorSources,
+    selectors: &[Option<&Map<String, Value>>],
+) -> Result<Gemma4Spec> {
+    let unified = config["model_type"] == "gemma4_unified";
+    let (processor, image_processors): (&str, &[&str]) = if unified {
+        (
+            "Gemma4UnifiedProcessor",
+            &[
+                "Gemma4UnifiedImageProcessor",
+                "Gemma4UnifiedImageProcessorFast",
+            ],
+        )
+    } else {
+        (
+            "Gemma4Processor",
+            &[
+                "Gemma4ImageProcessor",
+                "Gemma4ImageProcessorFast",
+                "Gemma4ImageProcessorPil",
+            ],
+        )
+    };
+    // AutoProcessor reads the documents up to the first that names a processor
+    // class. Each AutoProcessor entry among them replaces the earlier one, and a
+    // null entry clears it. It reads config.json last, through AutoConfig, which
+    // a remote config class replaces.
+    let named = |value: Option<&Value>| value.filter(|value| !value.is_null()).cloned();
+    let remote = |document: &Map<String, Value>, key: &str| {
+        named(
+            document
+                .get("auto_map")
+                .and_then(|auto_map| auto_map.get(key)),
+        )
+    };
+    let files = selectors
+        .iter()
+        .flatten()
+        .map(|document| (*document, false));
+    let mut remote_processor = None;
+    for (document, last) in files.chain(config.as_object().map(|document| (document, true))) {
+        if let Some(entry) =
+            (document.get("auto_map")).and_then(|auto_map| auto_map.get("AutoProcessor"))
+        {
+            remote_processor = named(Some(entry));
+        }
+        if let Some(class) = remote(document, "AutoConfig").filter(|_| last) {
+            return Err(MmError::unsupported(format!(
+                "gemma4: auto_map class {class} cannot be honored"
+            )));
+        }
+        if let Some(class) = named(document.get("processor_class")) {
+            if class != processor {
+                return Err(MmError::unsupported(format!(
+                    "gemma4: processor class {class} cannot be honored"
+                )));
+            }
+            break;
+        }
+    }
+    if let Some(class) = remote_processor {
+        return Err(MmError::unsupported(format!(
+            "gemma4: auto_map class {class} cannot be honored"
+        )));
+    }
+    let knobs = sources.image_knobs()?;
+    // AutoImageProcessor reads config.json, through AutoConfig, only when the
+    // image settings name no image_processor_type. An AutoImageProcessor entry
+    // there replaces the one in the image settings, and a null entry clears it.
+    let mut remote_image = remote(knobs, "AutoImageProcessor");
+    let fallback = config
+        .as_object()
+        .filter(|_| named(knobs.get("image_processor_type")).is_none());
+    if let Some(document) = fallback {
+        if let Some(entry) =
+            (document.get("auto_map")).and_then(|auto_map| auto_map.get("AutoImageProcessor"))
+        {
+            remote_image = named(Some(entry));
+        }
+        if let Some(class) = remote(document, "AutoConfig") {
+            return Err(MmError::unsupported(format!(
+                "gemma4: auto_map class {class} cannot be honored"
+            )));
+        }
+        if let Some(class) = named(document.get("image_processor_type")).filter(|class| {
+            !class
+                .as_str()
+                .is_some_and(|name| image_processors.contains(&name))
+        }) {
+            return Err(MmError::unsupported(format!(
+                "gemma4: image processor class {class} cannot be honored"
+            )));
+        }
+    }
+    if let Some(class) = remote_image {
+        return Err(MmError::unsupported(format!(
+            "gemma4: auto_map class {class} cannot be honored"
+        )));
+    }
+    // The checks above own the `owned` entries; another entry selects nothing
+    // only when it is null.
+    let inactive = |value: &Value, owned: &[&str]| {
+        (value.as_object()).map_or(value.is_null(), |entries| {
+            (entries.iter()).all(|(key, value)| owned.contains(&key.as_str()) || value.is_null())
+        })
+    };
+    for (knob, value) in knobs {
+        let honored = match GEMMA4_PINNED.iter().find(|(name, _)| name == knob) {
+            Some((_, honored)) => honored(value),
+            None => match knob.as_str() {
+                "image_processor_type" => {
+                    value.is_null()
+                        || (value.as_str()).is_some_and(|name| image_processors.contains(&name))
+                }
+                "auto_map" => inactive(value, &["AutoProcessor", "AutoImageProcessor"]),
+                "patch_size"
+                | "pooling_kernel_size"
+                | "max_soft_tokens"
+                | "image_mean"
+                | "image_std"
+                | "image_seq_length"
+                | "processor_class" => true,
+                _ => value.is_null(),
+            },
+        };
+        if !honored {
+            return Err(MmError::unsupported(format!(
+                "gemma4: image processor knob {knob} = {value} cannot be honored"
+            )));
+        }
+    }
+    // The prompt takes each image's own count, so `image_seq_length` is unread,
+    // as are the video and audio settings.
+    for (key, value) in &sources.processor {
+        let honored = match key.as_str() {
+            "processor_class" | "image_processor" | "video_processor" | "feature_extractor"
+            | "image_seq_length" | "audio_seq_length" | "audio_ms_per_token" => true,
+            "auto_map" => inactive(value, &["AutoProcessor"]),
+            _ => value.is_null(),
+        };
+        if !honored {
+            return Err(MmError::unsupported(format!(
+                "gemma4: processor_config.json {key} = {value} cannot be honored"
+            )));
+        }
+    }
+    let knob =
+        |name: &str, default: u32| knobs.get(name).cloned().unwrap_or_else(|| json!(default));
+    let fields = json!({
+        "image_token_id": config["image_token_id"],
+        "boi_token_id": config["boi_token_id"],
+        "eoi_token_id": config["eoi_token_id"],
+        "patch_size": knob("patch_size", 16),
+        "pooling_kernel_size": knob("pooling_kernel_size", 3),
+        "max_soft_tokens": knob("max_soft_tokens", 280),
+        "merge_patches": unified,
+    });
+    let mut spec: Gemma4Spec = serde_json::from_value(fields).map_err(|error| {
+        MmError::invalid_input_with_source(
+            "gemma4: config.json (image_token_id, boi_token_id, eoi_token_id) or the image \
+             processor (patch_size, pooling_kernel_size, max_soft_tokens) lacks a valid field",
+            error,
+        )
+    })?;
+    spec.resample = default_resampler(knobs);
+    // The vision tower takes patches only at the geometry of config.json
+    // vision_config; gemma4_unified takes each merged window of patches.
+    let vision = |key: &str, default: u64| match &config["vision_config"][key] {
+        Value::Null => Ok(default),
+        value => value.as_u64().ok_or_else(|| {
+            MmError::invalid_input(format!(
+                "gemma4: config.json vision_config.{key} = {value} is not a size"
+            ))
+        }),
+    };
+    let (patch, kernel) = (vision("patch_size", 16)?, vision("pooling_kernel_size", 3)?);
+    let (spec_patch, spec_kernel) = (
+        u64::from(spec.patch_size),
+        u64::from(spec.pooling_kernel_size),
+    );
+    let fits = if unified {
+        spec_patch * spec_kernel == patch * kernel
+    } else {
+        (spec_patch, spec_kernel) == (patch, kernel)
+    };
+    if !fits {
+        return Err(MmError::invalid_input(format!(
+            "gemma4: image processor patch_size {spec_patch} and pooling_kernel_size \
+             {spec_kernel} do not fit config.json vision_config ({patch}, {kernel})"
+        )));
+    }
+    Gemma4Processor::new(spec.clone())?;
     Ok(spec)
 }
 
@@ -2843,7 +3717,6 @@ mod tests {
     #[test]
     fn kimi_k3_resolves_the_shipped_config_and_refuses_other_values() {
         let spec = kimi_spec(KIMI_K3_CONFIG, KIMI_K3_PREPROCESSOR).unwrap();
-        assert!(spec.size_tokens.is_none());
         assert!(build_processor(ProcessorSpec::KimiK3(spec.clone())).is_ok());
 
         let changed = |from: &str, to: &str| {
@@ -3200,6 +4073,435 @@ mod tests {
         assert!(matches!(bilinear, Err(MmError::Unsupported { .. })));
     }
 
+    // Trimmed from google/gemma-4-31B-it.
+    const GEMMA4_CONFIG: &str = r#"{"model_type": "gemma4", "image_token_id": 258880,
+        "boi_token_id": 255999, "eoi_token_id": 258882, "video_token_id": 258884}"#;
+    const GEMMA4_PROCESSOR: &str = r#"{
+        "audio_ms_per_token": 40, "audio_seq_length": 750,
+        "feature_extractor": {"feature_extractor_type": "Gemma4AudioFeatureExtractor"},
+        "image_processor": {"do_convert_rgb": true, "do_normalize": false, "do_rescale": true,
+            "do_resize": true, "image_mean": [0, 0, 0],
+            "image_processor_type": "Gemma4ImageProcessor", "image_seq_length": 280,
+            "image_std": [1, 1, 1], "max_soft_tokens": 280, "patch_size": 16,
+            "pooling_kernel_size": 3, "resample": 3, "rescale_factor": 0.00392156862745098},
+        "image_seq_length": 280, "processor_class": "Gemma4Processor",
+        "video_processor": {"video_processor_type": "Gemma4VideoProcessor"}
+    }"#;
+    const GEMMA4_TOKENIZER: &str = r#"{"added_tokens": [
+        {"id": 255999, "content": "<|image>"}, {"id": 258880, "content": "<|image|>"},
+        {"id": 258882, "content": "<image|>"}, {"id": 258884, "content": "<|video|>"}
+    ]}"#;
+
+    #[test]
+    fn gemma4_resolves_both_processors_and_refuses_other_knobs() {
+        let spec = Gemma4Spec {
+            image_token_id: 258880,
+            boi_token_id: 255999,
+            eoi_token_id: 258882,
+            patch_size: 16,
+            pooling_kernel_size: 3,
+            max_soft_tokens: 280,
+            merge_patches: false,
+            resample: Resampler::AtenU8,
+        };
+        let resolved = |config: &str, processor: &str| match spec_from_hf_configs(config, processor)
+        {
+            Ok(ProcessorSpec::Gemma4(spec)) => Ok(spec),
+            Ok(_) => panic!("expected a Gemma 4 spec"),
+            Err(error) => Err(error),
+        };
+        assert_eq!(resolved(GEMMA4_CONFIG, GEMMA4_PROCESSOR).unwrap(), spec);
+        let pil =
+            GEMMA4_PROCESSOR.replace(r#""Gemma4ImageProcessor""#, r#""Gemma4ImageProcessorPil""#);
+        let budget =
+            GEMMA4_PROCESSOR.replace(r#""max_soft_tokens": 280"#, r#""max_soft_tokens": 1120"#);
+        let unified_config = GEMMA4_CONFIG.replace(r#""gemma4""#, r#""gemma4_unified""#);
+        let unified = GEMMA4_PROCESSOR
+            .replace(
+                r#""Gemma4ImageProcessor""#,
+                r#""Gemma4UnifiedImageProcessor""#,
+            )
+            .replace(r#""Gemma4Processor""#, r#""Gemma4UnifiedProcessor""#);
+        assert_eq!(
+            [
+                resolved(GEMMA4_CONFIG, &pil).unwrap(),
+                resolved(GEMMA4_CONFIG, &budget).unwrap(),
+                resolved(&unified_config, &unified).unwrap(),
+            ],
+            [
+                // Transformers 5 loads the torchvision class for a declared Pil class.
+                spec.clone(),
+                Gemma4Spec {
+                    max_soft_tokens: 1120,
+                    ..spec.clone()
+                },
+                Gemma4Spec {
+                    merge_patches: true,
+                    ..spec.clone()
+                },
+            ]
+        );
+        for (config, processor) in [
+            (
+                GEMMA4_CONFIG,
+                GEMMA4_PROCESSOR.replace(r#""do_normalize": false"#, r#""do_normalize": true"#),
+            ),
+            (
+                GEMMA4_CONFIG,
+                GEMMA4_PROCESSOR.replace(r#""resample": 3"#, r#""resample": 2"#),
+            ),
+            (
+                GEMMA4_CONFIG,
+                GEMMA4_PROCESSOR.replace(
+                    r#""do_resize": true,"#,
+                    r#""do_resize": true, "do_pan_and_scan": true,"#,
+                ),
+            ),
+            (
+                GEMMA4_CONFIG,
+                GEMMA4_PROCESSOR.replace(
+                    r#""image_seq_length": 280, "processor_class""#,
+                    r#""image_token": "<img>", "processor_class""#,
+                ),
+            ),
+            (
+                unified_config.as_str(),
+                pil.replace(r#""Gemma4Processor""#, r#""Gemma4UnifiedProcessor""#),
+            ),
+            (GEMMA4_CONFIG, unified.clone()),
+        ] {
+            assert!(
+                matches!(
+                    resolved(config, &processor),
+                    Err(MmError::Unsupported { .. })
+                ),
+                "{config} {processor} should refuse resolution"
+            );
+        }
+        let off_budget =
+            GEMMA4_PROCESSOR.replace(r#""max_soft_tokens": 280"#, r#""max_soft_tokens": 300"#);
+        let null_budget =
+            GEMMA4_PROCESSOR.replace(r#""max_soft_tokens": 280"#, r#""max_soft_tokens": null"#);
+        let no_boi = GEMMA4_CONFIG.replace(r#""boi_token_id": 255999,"#, "");
+        // The model's vision tower takes only patches of its own vision_config geometry.
+        let kernel_2 = |processor: &str| {
+            processor.replace(r#""pooling_kernel_size": 3"#, r#""pooling_kernel_size": 2"#)
+        };
+        let patch_14 = GEMMA4_PROCESSOR.replace(r#""patch_size": 16"#, r#""patch_size": 14"#);
+        let vision_kernel_2 =
+            GEMMA4_CONFIG.replace('}', r#", "vision_config": {"pooling_kernel_size": 2}}"#);
+        assert_eq!(
+            resolved(&vision_kernel_2, &kernel_2(GEMMA4_PROCESSOR)).unwrap(),
+            Gemma4Spec {
+                pooling_kernel_size: 2,
+                ..spec.clone()
+            }
+        );
+        for (config, processor) in [
+            (GEMMA4_CONFIG, off_budget.as_str()),
+            (GEMMA4_CONFIG, null_budget.as_str()),
+            (&no_boi, GEMMA4_PROCESSOR),
+            (GEMMA4_CONFIG, &kernel_2(GEMMA4_PROCESSOR)),
+            (GEMMA4_CONFIG, &patch_14),
+            (&unified_config, &kernel_2(&unified)),
+            (&vision_kernel_2, GEMMA4_PROCESSOR),
+        ] {
+            assert!(matches!(
+                resolved(config, processor),
+                Err(MmError::InvalidInput { .. })
+            ));
+        }
+    }
+
+    #[test]
+    fn gemma4_reads_the_image_class_from_config_only_without_an_image_type() {
+        let gemma4 = |result: Result<ProcessorSpec>| match result {
+            Ok(ProcessorSpec::Gemma4(spec)) => Ok(spec),
+            Ok(_) => panic!("expected a Gemma 4 spec"),
+            Err(error) => Err(error),
+        };
+        let expected = gemma4(spec_from_hf_configs(GEMMA4_CONFIG, GEMMA4_PROCESSOR)).unwrap();
+        let untyped =
+            GEMMA4_PROCESSOR.replace(r#""image_processor_type": "Gemma4ImageProcessor","#, "");
+        let null_type = GEMMA4_PROCESSOR.replace(
+            r#""image_processor_type": "Gemma4ImageProcessor""#,
+            r#""image_processor_type": null"#,
+        );
+        let with = |extra: &str| GEMMA4_CONFIG.replace('}', &format!(", {extra}}}"));
+        let remote_image = with(r#""auto_map": {"AutoImageProcessor": "x.XImageProcessor"}"#);
+        let typed = |class: &str| {
+            GEMMA4_PROCESSOR.replace(r#""Gemma4ImageProcessor""#, &format!(r#""{class}""#))
+        };
+        let (fast, pil_fast) = (
+            typed("Gemma4ImageProcessorFast"),
+            typed("Gemma4ImageProcessorPilFast"),
+        );
+        let fast_config = with(r#""image_processor_type": "Gemma4ImageProcessorFast""#);
+        let null_image = with(r#""auto_map": {"AutoImageProcessor": null}"#);
+        let nested_remote = |processor: &str| {
+            processor.replace(
+                r#""image_processor": {"#,
+                r#""image_processor": {"auto_map": {"AutoImageProcessor": "x.XImageProcessor"}, "#,
+            )
+        };
+        let clip = with(r#""image_processor_type": "CLIPImageProcessor""#);
+        for (config, processor, honored) in [
+            (GEMMA4_CONFIG.to_owned(), untyped.as_str(), true),
+            (GEMMA4_CONFIG.to_owned(), fast.as_str(), true),
+            (GEMMA4_CONFIG.to_owned(), pil_fast.as_str(), false),
+            (fast_config, untyped.as_str(), true),
+            (remote_image.clone(), GEMMA4_PROCESSOR, true),
+            (remote_image, untyped.as_str(), false),
+            (
+                with(r#""auto_map": {"AutoConfig": "x.XConfig"}"#),
+                untyped.as_str(),
+                false,
+            ),
+            (clip.clone(), GEMMA4_PROCESSOR, true),
+            (clip.clone(), untyped.as_str(), false),
+            (GEMMA4_CONFIG.to_owned(), null_type.as_str(), true),
+            (clip, null_type.as_str(), false),
+            (
+                with(r#""image_processor_type": "Gemma4ImageProcessor""#),
+                untyped.as_str(),
+                true,
+            ),
+            (null_image.clone(), untyped.as_str(), true),
+            // Without an image type, the model config's entry replaces the nested one.
+            (null_image.clone(), &nested_remote(&untyped), true),
+            (GEMMA4_CONFIG.to_owned(), &nested_remote(&untyped), false),
+            (null_image, &nested_remote(GEMMA4_PROCESSOR), false),
+        ] {
+            let resolved = gemma4(spec_from_hf_configs(&config, processor));
+            if honored {
+                assert_eq!(resolved.unwrap(), expected, "{config} {processor}");
+            } else {
+                assert!(
+                    matches!(resolved, Err(MmError::Unsupported { .. })),
+                    "{config} {processor}"
+                );
+            }
+        }
+        let null_maps = [
+            GEMMA4_PROCESSOR.replacen('{', r#"{"auto_map": {"AutoProcessor": null}, "#, 1),
+            GEMMA4_PROCESSOR.replace(
+                r#""image_processor": {"#,
+                r#""image_processor": {"auto_map": {"AutoImageProcessor": null}, "#,
+            ),
+        ];
+        for processor in null_maps {
+            let resolved = gemma4(spec_from_hf_configs(GEMMA4_CONFIG, &processor));
+            assert_eq!(resolved.unwrap(), expected, "{processor}");
+        }
+    }
+
+    #[test]
+    fn gemma4_takes_the_processor_class_in_autoprocessor_order() {
+        let gemma4 = |result: Result<ProcessorSpec>| match result {
+            Ok(ProcessorSpec::Gemma4(spec)) => Ok(spec),
+            Ok(_) => panic!("expected a Gemma 4 spec"),
+            Err(error) => Err(error),
+        };
+        let expected = gemma4(spec_from_hf_configs(GEMMA4_CONFIG, GEMMA4_PROCESSOR)).unwrap();
+        let classless = GEMMA4_PROCESSOR.replace(r#""processor_class": "Gemma4Processor","#, "");
+        let llava_config = GEMMA4_CONFIG.replace('}', r#", "processor_class": "LlavaProcessor"}"#);
+        let custom_config = GEMMA4_CONFIG.replace(
+            '}',
+            r#", "auto_map": {"AutoConfig": "configuration_x.XConfig"}}"#,
+        );
+        let flat = |class: &str| {
+            let processor: Value = serde_json::from_str(GEMMA4_PROCESSOR).unwrap();
+            let mut image = processor["image_processor"].clone();
+            image["processor_class"] = json!(class);
+            image.to_string()
+        };
+        for (config, processor, honored) in [
+            (GEMMA4_CONFIG, flat("Gemma4Processor"), true),
+            (GEMMA4_CONFIG, flat("LlavaProcessor"), false),
+            (llava_config.as_str(), GEMMA4_PROCESSOR.to_owned(), true),
+            (llava_config.as_str(), classless.clone(), false),
+            (custom_config.as_str(), GEMMA4_PROCESSOR.to_owned(), true),
+            (custom_config.as_str(), classless.clone(), false),
+        ] {
+            let resolved = gemma4(spec_from_hf_configs(config, &processor));
+            if honored {
+                assert_eq!(resolved.unwrap(), expected, "{config} {processor}");
+            } else {
+                assert!(
+                    matches!(resolved, Err(MmError::Unsupported { .. })),
+                    "{config} {processor}"
+                );
+            }
+        }
+        let dir = std::env::temp_dir().join(format!("mm-registry-gemma4-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("tokenizer.json"), GEMMA4_TOKENIZER).unwrap();
+        let in_dir = |config: &str, processor: &str, tokenizer: &Value| {
+            let mut tokenizer = tokenizer.clone();
+            for (key, token) in [
+                ("image_token", "<|image|>"),
+                ("boi_token", "<|image>"),
+                ("eoi_token", "<image|>"),
+            ] {
+                (tokenizer.as_object_mut().unwrap())
+                    .entry(key)
+                    .or_insert(json!(token));
+            }
+            std::fs::write(dir.join("config.json"), config).unwrap();
+            std::fs::write(dir.join("processor_config.json"), processor).unwrap();
+            std::fs::write(dir.join("tokenizer_config.json"), tokenizer.to_string()).unwrap();
+            gemma4(spec_from_model_dir(&dir))
+        };
+        // Without preprocessor_config.json, AutoProcessor skips the nested image settings.
+        let nested = |class: &str| {
+            let marker = format!(r#""image_processor": {{"processor_class": "{class}", "#);
+            classless.replace(r#""image_processor": {"#, &marker)
+        };
+        let remote_config = GEMMA4_CONFIG.replace(
+            '}',
+            r#", "auto_map": {"AutoProcessor": "processing_x.XProcessor"}}"#,
+        );
+        let class = |name: &str| json!({"processor_class": name});
+        let remote = json!({"auto_map": {"AutoProcessor": "processing_x.XProcessor"}});
+        let classless_with = |entry: &str| {
+            let auto_map = format!(r#"{{"auto_map": {{"AutoProcessor": {entry}}}, "#);
+            classless.replacen('{', &auto_map, 1)
+        };
+        let class_with = |entry: Value| json!({"processor_class": "Gemma4Processor", "auto_map": {"AutoProcessor": entry}});
+        for (config, processor, tokenizer, honored) in [
+            (
+                llava_config.as_str(),
+                classless.clone(),
+                class("Gemma4Processor"),
+                true,
+            ),
+            (
+                llava_config.as_str(),
+                classless.clone(),
+                class("LlavaProcessor"),
+                false,
+            ),
+            (
+                GEMMA4_CONFIG,
+                nested("LlavaProcessor"),
+                class("Gemma4Processor"),
+                true,
+            ),
+            (
+                GEMMA4_CONFIG,
+                nested("Gemma4Processor"),
+                class("LlavaProcessor"),
+                false,
+            ),
+            (
+                GEMMA4_CONFIG,
+                GEMMA4_PROCESSOR.to_owned(),
+                remote.clone(),
+                true,
+            ),
+            (GEMMA4_CONFIG, classless.clone(), remote, false),
+            (remote_config.as_str(), classless.clone(), json!({}), false),
+            (
+                custom_config.as_str(),
+                classless.clone(),
+                class("Gemma4Processor"),
+                true,
+            ),
+            (custom_config.as_str(), classless.clone(), json!({}), false),
+            (
+                GEMMA4_CONFIG,
+                classless_with(r#""processing_x.XProcessor""#),
+                class_with(Value::Null),
+                true,
+            ),
+            (
+                GEMMA4_CONFIG,
+                classless_with(r#""processing_x.XProcessor""#),
+                class("Gemma4Processor"),
+                false,
+            ),
+            (
+                GEMMA4_CONFIG,
+                classless_with("null"),
+                class_with(json!("processing_x.XProcessor")),
+                false,
+            ),
+        ] {
+            let resolved = in_dir(config, &processor, &tokenizer);
+            if honored {
+                assert_eq!(
+                    resolved.unwrap(),
+                    expected,
+                    "{config} {processor} {tokenizer}"
+                );
+            } else {
+                assert!(
+                    matches!(resolved, Err(MmError::Unsupported { .. })),
+                    "{config} {processor} {tokenizer}"
+                );
+            }
+        }
+        // Without nested video settings, the video processor reads the standalone file.
+        let mut no_video: Value = serde_json::from_str(GEMMA4_PROCESSOR).unwrap();
+        no_video.as_object_mut().unwrap().remove("video_processor");
+        std::fs::write(dir.join("video_preprocessor_config.json"), "{not json").unwrap();
+        assert!(matches!(
+            in_dir(GEMMA4_CONFIG, &no_video.to_string(), &json!({})),
+            Err(MmError::InvalidInput { .. })
+        ));
+        assert_eq!(
+            in_dir(GEMMA4_CONFIG, GEMMA4_PROCESSOR, &json!({})).unwrap(),
+            expected
+        );
+        // Gemma4Processor takes its tokens from the tokenizer, not from config.json.
+        let boi_42 = GEMMA4_CONFIG.replace("255999", "42");
+        assert_eq!(
+            in_dir(&boi_42, GEMMA4_PROCESSOR, &json!({})).unwrap(),
+            expected
+        );
+        let mut absent: Value = serde_json::from_str(GEMMA4_CONFIG).unwrap();
+        let mut null = absent.clone();
+        for key in ["image_token_id", "boi_token_id", "eoi_token_id"] {
+            absent.as_object_mut().unwrap().remove(key);
+            null[key] = Value::Null;
+        }
+        for config in [absent, null] {
+            assert_eq!(
+                in_dir(&config.to_string(), GEMMA4_PROCESSOR, &json!({})).unwrap(),
+                expected,
+                "{config}"
+            );
+        }
+        // A named extra_special_tokens entry replaces the top-level marker; either
+        // may be an AddedToken. The list form names no marker.
+        let added = json!({"__type": "AddedToken", "content": "<|video|>"});
+        for (tokenizer, boi) in [
+            (json!({"boi_token": "<|video|>"}), 258884),
+            (
+                json!({"extra_special_tokens": {"boi_token": "<|video|>"}}),
+                258884,
+            ),
+            (
+                json!({"extra_special_tokens": {"boi_token": added}}),
+                258884,
+            ),
+            (json!({"boi_token": added}), 258884),
+            (
+                json!({"boi_token": null, "extra_special_tokens": {"boi_token": "<|video|>"}}),
+                258884,
+            ),
+            (json!({"extra_special_tokens": ["<|video|>"]}), 255999),
+        ] {
+            let resolved = in_dir(GEMMA4_CONFIG, GEMMA4_PROCESSOR, &tokenizer);
+            assert_eq!(resolved.unwrap().boi_token_id, boi, "{tokenizer}");
+        }
+        assert!(matches!(
+            in_dir(GEMMA4_CONFIG, GEMMA4_PROCESSOR, &json!({"boi_token": null})),
+            Err(MmError::InvalidInput { .. })
+        ));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     // microsoft/Phi-3.5-vision-instruct's preprocessor_config.json.
     const PHI35_PREPROCESSOR: &str = r#"{
         "auto_map": {"AutoImageProcessor": "processing_phi3_v.Phi3VImageProcessor",
@@ -3341,5 +4643,622 @@ mod tests {
             Err(MmError::InvalidInput { .. })
         ));
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    // Trimmed from llava-hf/llava-v1.6-mistral-7b-hf.
+    const LLAVA_NEXT_CONFIG: &str = r#"{
+        "image_grid_pinpoints": [[336, 672], [672, 336], [672, 672], [1008, 336], [336, 1008]],
+        "image_token_index": 32000, "model_type": "llava_next",
+        "vision_config": {"image_size": 336, "model_type": "clip_vision_model", "patch_size": 14},
+        "vision_feature_layer": -2, "vision_feature_select_strategy": "default"
+    }"#;
+    const LLAVA_NEXT_PREPROCESSOR: &str = r#"{
+        "aspect_ratio_setting": "anyres", "crop_size": {"height": 336, "width": 336},
+        "do_center_crop": true, "do_convert_rgb": true, "do_normalize": true,
+        "do_pad": true, "do_rescale": true, "do_resize": true,
+        "image_grid_pinpoints": [[336, 672], [672, 336], [672, 672], [1008, 336], [336, 1008]],
+        "image_mean": [0.48145466, 0.4578275, 0.40821073],
+        "image_processor_type": "LlavaNextImageProcessor",
+        "image_std": [0.26862954, 0.26130258, 0.27577711],
+        "processor_class": "LlavaNextProcessor", "resample": 3,
+        "rescale_factor": 0.00392156862745098, "size": {"shortest_edge": 336}
+    }"#;
+
+    /// A transformers v5 save of the llava-v1.6-mistral-7b-hf processor.
+    fn llava_next_saved(outer: &str, image: &str) -> String {
+        format!(
+            r#"{{{outer}"image_processor": {image}, "num_additional_image_tokens": 1,
+                "patch_size": 14, "vision_feature_select_strategy": "default",
+                "image_token": "<image>"}}"#
+        )
+    }
+
+    fn tokens_for_64x48(spec: Result<ProcessorSpec>) -> Result<usize> {
+        build_processor(spec?)?.num_media_tokens(&crate::processor::MediaMetadata::Image {
+            width: 64,
+            height: 48,
+        })
+    }
+
+    #[test]
+    fn llava_next_resolves_the_pinpoints_and_refuses_a_model_that_tiles_otherwise() {
+        let spec = LlavaNextSpec {
+            image_token_id: 32000,
+            patch_size: 14,
+            num_additional_image_tokens: 1,
+            vision_feature_select_strategy: crate::models::llava::FeatureSelect::Default,
+            shortest_edge: 336,
+            crop_size: [336, 336],
+            image_grid_pinpoints: vec![
+                [336, 672],
+                [672, 336],
+                [672, 672],
+                [1008, 336],
+                [336, 1008],
+            ],
+            image_mean: [0.481_454_66, 0.457_827_5, 0.408_210_73],
+            image_std: [0.268_629_54, 0.261_302_6, 0.275_777_1],
+            resample: Resampler::AtenU8,
+        };
+        let resolved = |config: &str, pre: &str| match spec_from_hf_configs(config, pre) {
+            Ok(ProcessorSpec::LlavaNext(spec)) => Ok(spec),
+            Ok(_) => panic!("expected a LLaVA-NeXT spec"),
+            Err(error) => Err(error),
+        };
+        assert_eq!(
+            resolved(LLAVA_NEXT_CONFIG, LLAVA_NEXT_PREPROCESSOR).unwrap(),
+            spec
+        );
+        // llava-hf/llava-v1.6-34b-hf: another image id, and do_pad left at its default.
+        let yi = LLAVA_NEXT_CONFIG.replace("32000", "64000");
+        let no_pad = LLAVA_NEXT_PREPROCESSOR.replace(r#""do_pad": true, "#, "");
+        assert_eq!(
+            resolved(&yi, &no_pad).unwrap(),
+            LlavaNextSpec {
+                image_token_id: 64000,
+                ..spec.clone()
+            }
+        );
+        let pil = LLAVA_NEXT_PREPROCESSOR.replace(
+            r#""LlavaNextImageProcessor""#,
+            r#""LlavaNextImageProcessorPil""#,
+        );
+        assert_eq!(resolved(LLAVA_NEXT_CONFIG, &pil).unwrap(), spec);
+        for (from, to) in [
+            (r#""anyres""#, r#""pad""#),
+            (r#""LlavaNextImageProcessor""#, r#""CLIPImageProcessor""#),
+            (r#""LlavaNextProcessor""#, r#""LlavaProcessor""#),
+            (r#""do_center_crop": true"#, r#""do_center_crop": false"#),
+            (r#"[1008, 336], [336, 1008]]"#, r#"[1008, 336]]"#),
+        ] {
+            let pre = LLAVA_NEXT_PREPROCESSOR.replace(from, to);
+            assert_ne!(pre, LLAVA_NEXT_PREPROCESSOR);
+            assert!(
+                matches!(
+                    resolved(LLAVA_NEXT_CONFIG, &pre),
+                    Err(MmError::Unsupported { .. })
+                ),
+                "{to:?} should refuse resolution"
+            );
+        }
+        for (from, to) in [
+            (r#""image_size": 336"#, r#""image_size": 224"#),
+            (r#"[1008, 336], [336, 1008]]"#, r#"[1008, 336]]"#),
+        ] {
+            let config = LLAVA_NEXT_CONFIG.replace(from, to);
+            assert_ne!(config, LLAVA_NEXT_CONFIG);
+            assert!(matches!(
+                resolved(&config, LLAVA_NEXT_PREPROCESSOR),
+                Err(MmError::Unsupported { .. })
+            ));
+        }
+        let full = |json: &str| json.replace(r#""default""#, r#""full""#);
+        assert!(matches!(
+            resolved(
+                &full(LLAVA_NEXT_CONFIG),
+                &full(&llava_next_saved("", LLAVA_NEXT_PREPROCESSOR))
+            ),
+            Err(MmError::Unsupported { message, .. })
+                if message == "llava_next spec: vision_feature_select_strategy must be default"
+        ));
+        // Both files agree on a pinpoint that is not whole tiles.
+        let odd = |json: &str| json.replace("[336, 1008]]", "[336, 1000]]");
+        assert!(matches!(
+            resolved(&odd(LLAVA_NEXT_CONFIG), &odd(LLAVA_NEXT_PREPROCESSOR)),
+            Err(MmError::InvalidInput { .. })
+        ));
+
+        // A directory: the flat processor_config.json of the checkpoint must
+        // agree with the model's count.
+        let dir =
+            std::env::temp_dir().join(format!("mm-registry-llava-next-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("config.json"), LLAVA_NEXT_CONFIG).unwrap();
+        std::fs::write(
+            dir.join("preprocessor_config.json"),
+            LLAVA_NEXT_PREPROCESSOR,
+        )
+        .unwrap();
+        let processor = r#"{"image_token": "<image>", "num_additional_image_tokens": 1,
+            "patch_size": 14, "processor_class": "LlavaNextProcessor",
+            "vision_feature_select_strategy": "default"}"#;
+        std::fs::write(dir.join("processor_config.json"), processor).unwrap();
+        let agrees = spec_from_model_dir(&dir);
+        std::fs::write(
+            dir.join("processor_config.json"),
+            processor.replace("LlavaNextProcessor", "LlavaProcessor"),
+        )
+        .unwrap();
+        let other_class = spec_from_model_dir(&dir);
+        // transformers v5's order: a non-null nested image processor wins, so
+        // the flat file need not parse; a null one falls back to the flat file.
+        std::fs::write(dir.join("preprocessor_config.json"), "{").unwrap();
+        std::fs::write(
+            dir.join("processor_config.json"),
+            processor.replacen(
+                '{',
+                &format!(r#"{{"image_processor": {LLAVA_NEXT_PREPROCESSOR}, "#),
+                1,
+            ),
+        )
+        .unwrap();
+        let malformed_flat = spec_from_model_dir(&dir);
+        std::fs::write(
+            dir.join("preprocessor_config.json"),
+            LLAVA_NEXT_PREPROCESSOR,
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("processor_config.json"),
+            processor.replacen('{', r#"{"image_processor": null, "#, 1),
+        )
+        .unwrap();
+        let null_nested = spec_from_model_dir(&dir);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(matches!(agrees, Ok(ProcessorSpec::LlavaNext(resolved)) if resolved == spec));
+        assert!(matches!(other_class, Err(MmError::Unsupported { .. })));
+        assert!(
+            matches!(malformed_flat, Ok(ProcessorSpec::LlavaNext(resolved)) if resolved == spec)
+        );
+        assert!(matches!(null_nested, Ok(ProcessorSpec::LlavaNext(resolved)) if resolved == spec));
+    }
+
+    #[test]
+    fn llava_dirs_take_the_auto_processor_class_in_transformers_order() {
+        // For a 64 x 48 image, Transformers 5.19 gives 576 tokens with LlavaProcessor.
+        let dir = std::env::temp_dir().join(format!(
+            "mm-registry-llava-processor-class-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let image =
+            LLAVA_NEXT_PREPROCESSOR.replace(r#""processor_class": "LlavaNextProcessor", "#, "");
+        let tokens = |config: &str, image: &str, tokenizer_class: &str| -> Result<usize> {
+            std::fs::write(dir.join("config.json"), config).unwrap();
+            std::fs::write(
+                dir.join("processor_config.json"),
+                llava_next_saved("", image),
+            )
+            .unwrap();
+            std::fs::write(
+                dir.join("tokenizer_config.json"),
+                format!(r#"{{"processor_class": {tokenizer_class}}}"#),
+            )
+            .unwrap();
+            build_processor(spec_from_model_dir(&dir)?)?.num_media_tokens(
+                &crate::processor::MediaMetadata::Image {
+                    width: 64,
+                    height: 48,
+                },
+            )
+        };
+        let refused = |result: Result<usize>, expected: &str| match result {
+            Err(MmError::Unsupported { message, .. }) => message == expected,
+            _ => false,
+        };
+        let llava_next = r#"llava_next: processor class "LlavaProcessor" cannot be honored"#;
+        let llava_config =
+            LLAVA_NEXT_CONFIG.replacen('{', r#"{"processor_class": "LlavaProcessor", "#, 1);
+        assert!(refused(
+            tokens(LLAVA_NEXT_CONFIG, &image, r#""LlavaProcessor""#),
+            llava_next
+        ));
+        assert_eq!(
+            tokens(LLAVA_NEXT_CONFIG, &image, r#""LlavaNextProcessor""#).unwrap(),
+            1368
+        );
+        assert!(refused(tokens(&llava_config, &image, "null"), llava_next));
+        assert_eq!(
+            tokens(&llava_config, &image, r#""LlavaNextProcessor""#).unwrap(),
+            1368
+        );
+        // Without preprocessor_config.json, the class of the nested image settings is skipped.
+        assert!(refused(
+            tokens(
+                LLAVA_NEXT_CONFIG,
+                LLAVA_NEXT_PREPROCESSOR,
+                r#""LlavaProcessor""#
+            ),
+            llava_next
+        ));
+        std::fs::write(
+            dir.join("preprocessor_config.json"),
+            LLAVA_NEXT_PREPROCESSOR,
+        )
+        .unwrap();
+        assert_eq!(
+            tokens(
+                LLAVA_NEXT_CONFIG,
+                LLAVA_NEXT_PREPROCESSOR,
+                r#""LlavaProcessor""#
+            )
+            .unwrap(),
+            1368
+        );
+        std::fs::remove_file(dir.join("preprocessor_config.json")).unwrap();
+        let llava_image =
+            LLAVA_PREPROCESSOR.replace(r#""processor_class": "LlavaProcessor", "#, "");
+        assert_eq!(
+            tokens(LLAVA_CONFIG, &llava_image, r#""LlavaProcessor""#).unwrap(),
+            576
+        );
+        assert!(refused(
+            tokens(LLAVA_CONFIG, &llava_image, r#""LlavaNextProcessor""#),
+            r#"llava: processor class "LlavaNextProcessor" cannot be honored"#
+        ));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn llava_configs_take_the_auto_processor_class_in_transformers_order() {
+        let llava_config =
+            LLAVA_NEXT_CONFIG.replacen('{', r#"{"processor_class": "LlavaProcessor", "#, 1);
+        // Transformers 5.19 reads a nested image class only beside preprocessor_config.json.
+        assert!(matches!(
+            tokens_for_64x48(spec_from_hf_configs(
+                &llava_config,
+                &llava_next_saved("", LLAVA_NEXT_PREPROCESSOR)
+            )),
+            Err(MmError::Unsupported { message, .. })
+                if message == r#"llava_next: processor class "LlavaProcessor" cannot be honored"#
+        ));
+        let outer = llava_next_saved(
+            r#""processor_class": "LlavaNextProcessor", "#,
+            LLAVA_NEXT_PREPROCESSOR,
+        );
+        assert_eq!(
+            tokens_for_64x48(spec_from_hf_configs(&llava_config, &outer)).unwrap(),
+            1368
+        );
+        assert_eq!(
+            tokens_for_64x48(spec_from_hf_configs(&llava_config, LLAVA_NEXT_PREPROCESSOR)).unwrap(),
+            1368
+        );
+    }
+
+    #[test]
+    fn llava_processors_count_an_omitted_setting_at_its_transformers_default() {
+        let dir =
+            std::env::temp_dir().join(format!("mm-registry-llava-defaults-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("config.json"), LLAVA_NEXT_CONFIG).unwrap();
+        let saved = llava_next_saved(
+            r#""processor_class": "LlavaNextProcessor", "#,
+            LLAVA_NEXT_PREPROCESSOR,
+        );
+        let mut refusals = Vec::new();
+        for omitted in [
+            r#""num_additional_image_tokens": 1,"#,
+            r#""patch_size": 14,"#,
+            r#""vision_feature_select_strategy": "default","#,
+        ] {
+            let processor = saved.replace(omitted, "");
+            assert_ne!(processor, saved);
+            std::fs::write(dir.join("processor_config.json"), &processor).unwrap();
+            for result in [
+                spec_from_hf_configs(LLAVA_NEXT_CONFIG, &processor),
+                spec_from_model_dir(&dir),
+            ] {
+                refusals.push(match result {
+                    Err(MmError::Unsupported { message, .. }) => message,
+                    other => format!("{other:?}"),
+                });
+            }
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+        let refused = |setting: &str| {
+            format!("llava_next: processor_config.json {setting} cannot be honored")
+        };
+        assert_eq!(
+            refusals,
+            [
+                refused("num_additional_image_tokens = 0"),
+                refused("num_additional_image_tokens = 0"),
+                refused("patch_size = null"),
+                refused("patch_size = null"),
+                refused("vision_feature_select_strategy = null"),
+                refused("vision_feature_select_strategy = null"),
+            ]
+        );
+    }
+
+    #[test]
+    fn llava_checks_only_the_processor_class_that_auto_processor_selects() {
+        let dir = std::env::temp_dir().join(format!(
+            "mm-registry-llava-selected-class-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("config.json"), LLAVA_NEXT_CONFIG).unwrap();
+        let shadowed = LLAVA_NEXT_PREPROCESSOR.replace("LlavaNextProcessor", "LlavaProcessor");
+        let outer = llava_next_saved(r#""processor_class": "LlavaNextProcessor", "#, &shadowed);
+        std::fs::write(dir.join("processor_config.json"), &outer).unwrap();
+        let outer_dir = tokens_for_64x48(spec_from_model_dir(&dir));
+        let null_outer = llava_next_saved(r#""processor_class": null, "#, &shadowed);
+        std::fs::write(dir.join("processor_config.json"), null_outer).unwrap();
+        std::fs::write(
+            dir.join("tokenizer_config.json"),
+            r#"{"processor_class": "LlavaNextProcessor"}"#,
+        )
+        .unwrap();
+        let tokenizer_dir = tokens_for_64x48(spec_from_model_dir(&dir));
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(outer_dir.unwrap(), 1368);
+        assert_eq!(tokenizer_dir.unwrap(), 1368);
+        assert_eq!(
+            tokens_for_64x48(spec_from_hf_configs(LLAVA_NEXT_CONFIG, &outer)).unwrap(),
+            1368
+        );
+    }
+
+    fn outcome_for_64x48(spec: Result<ProcessorSpec>) -> String {
+        match tokens_for_64x48(spec) {
+            Ok(tokens) => tokens.to_string(),
+            Err(MmError::Unsupported { message, .. }) => message,
+            Err(other) => format!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn llava_takes_the_image_processor_class_from_config_json_when_the_settings_omit_it() {
+        let dir = std::env::temp_dir().join(format!(
+            "mm-registry-llava-image-class-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let outer = r#""processor_class": "LlavaNextProcessor", "#;
+        let untyped = LLAVA_NEXT_PREPROCESSOR
+            .replace(r#""image_processor_type": "LlavaNextImageProcessor","#, "");
+        let config = |selector: &str| {
+            LLAVA_NEXT_CONFIG.replace(
+                r#""model_type": "llava_next""#,
+                &format!(r#"{selector}, "model_type": "llava_next""#),
+            )
+        };
+        let clip = config(r#""image_processor_type": "CLIPImageProcessor""#);
+        let mut outcomes = Vec::new();
+        for (config, image) in [
+            (clip.clone(), untyped.as_str()),
+            (
+                config(r#""auto_map": {"AutoImageProcessor": "x.XImageProcessor"}"#),
+                &untyped,
+            ),
+            (
+                config(r#""image_processor_type": "LlavaNextImageProcessorPil""#),
+                &untyped,
+            ),
+            (clip, LLAVA_NEXT_PREPROCESSOR),
+        ] {
+            let processor = llava_next_saved(outer, image);
+            std::fs::write(dir.join("config.json"), &config).unwrap();
+            std::fs::write(dir.join("processor_config.json"), &processor).unwrap();
+            outcomes.push(outcome_for_64x48(spec_from_hf_configs(&config, &processor)));
+            outcomes.push(outcome_for_64x48(spec_from_model_dir(&dir)));
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+        let refused =
+            |class: &str| format!("llava_next: image processor class {class:?} cannot be honored");
+        assert_eq!(
+            outcomes,
+            [
+                refused("CLIPImageProcessor"),
+                refused("CLIPImageProcessor"),
+                refused("x.XImageProcessor"),
+                refused("x.XImageProcessor"),
+                "1368".to_string(),
+                "1368".to_string(),
+                "1368".to_string(),
+                "1368".to_string(),
+            ]
+        );
+    }
+
+    #[test]
+    fn llava_reads_a_null_or_legacy_image_class_as_transformers_does() {
+        let dir = std::env::temp_dir().join(format!(
+            "mm-registry-llava-null-image-class-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let image = |class: &str| {
+            LLAVA_NEXT_PREPROCESSOR.replace(
+                r#""image_processor_type": "LlavaNextImageProcessor""#,
+                class,
+            )
+        };
+        let null = image(r#""image_processor_type": null"#);
+        let legacy = image(r#""feature_extractor_type": "LlavaNextFeatureExtractor""#);
+        let alias_as_class = image(r#""image_processor_type": "LlavaNextFeatureExtractor""#);
+        let config = |class: &str| {
+            LLAVA_NEXT_CONFIG.replace(
+                r#""model_type": "llava_next""#,
+                &format!(r#""image_processor_type": {class}, "model_type": "llava_next""#),
+            )
+        };
+        let clip = config(r#""CLIPImageProcessor""#);
+        let mut outcomes = Vec::new();
+        for (config, image) in [
+            (LLAVA_NEXT_CONFIG.to_string(), &null),
+            (config(r#""LlavaNextImageProcessorPil""#), &null),
+            (clip.clone(), &legacy),
+            (clip, &null),
+            (LLAVA_NEXT_CONFIG.to_string(), &alias_as_class),
+        ] {
+            let processor = llava_next_saved(r#""processor_class": "LlavaNextProcessor", "#, image);
+            std::fs::write(dir.join("config.json"), &config).unwrap();
+            std::fs::write(dir.join("processor_config.json"), &processor).unwrap();
+            outcomes.push(outcome_for_64x48(spec_from_hf_configs(&config, &processor)));
+            outcomes.push(outcome_for_64x48(spec_from_model_dir(&dir)));
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+        // Transformers 5.19 gives 1368 tokens for the first three and fails on the last two.
+        let clip = r#"llava_next: image processor class "CLIPImageProcessor" cannot be honored"#;
+        let alias = r#"llava_next: preprocessor knob image_processor_type = "LlavaNextFeatureExtractor" cannot be honored"#;
+        assert_eq!(
+            outcomes,
+            [
+                "1368", "1368", "1368", "1368", "1368", "1368", clip, clip, alias, alias
+            ]
+        );
+    }
+
+    #[test]
+    fn llava_next_compares_the_default_of_an_omitted_pinpoint_grid() {
+        let dir = std::env::temp_dir().join(format!(
+            "mm-registry-llava-next-default-grid-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let grid = r#""image_grid_pinpoints": [[336, 672], [672, 336], [672, 672], [1008, 336], [336, 1008]],"#;
+        let with = |json: &str, value: &str| {
+            let edited = json.replace(grid, value);
+            assert_ne!(edited, json);
+            edited
+        };
+        let (config, image) = (LLAVA_NEXT_CONFIG, LLAVA_NEXT_PREPROCESSOR);
+        let mut outcomes = Vec::new();
+        for (config, image) in [
+            (with(config, ""), image.to_string()),
+            (config.to_string(), with(image, "")),
+            (with(config, ""), with(image, "")),
+            (
+                with(config, r#""image_grid_pinpoints": null,"#),
+                with(image, ""),
+            ),
+            (
+                with(
+                    config,
+                    r#""image_grid_pinpoints": [[336, 672], [672, 336]],"#,
+                ),
+                with(image, ""),
+            ),
+            (
+                config.to_string(),
+                with(image, r#""image_grid_pinpoints": null,"#),
+            ),
+        ] {
+            let processor =
+                llava_next_saved(r#""processor_class": "LlavaNextProcessor", "#, &image);
+            std::fs::write(dir.join("config.json"), &config).unwrap();
+            std::fs::write(dir.join("processor_config.json"), &processor).unwrap();
+            outcomes.push(outcome_for_64x48(spec_from_hf_configs(&config, &processor)));
+            outcomes.push(outcome_for_64x48(spec_from_model_dir(&dir)));
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+        // Transformers 5.19 fills an omitted grid, or a null one in config.json, with
+        // the same five pinpoints, and fails on a null grid in the image settings.
+        let other = "llava_next: config.json and the image processor must give the same \
+                     image_grid_pinpoints";
+        let null = "llava_next: preprocessor knob image_grid_pinpoints = null cannot be honored";
+        assert_eq!(
+            outcomes,
+            [
+                "1368", "1368", "1368", "1368", "1368", "1368", "1368", "1368", other, other, null,
+                null
+            ]
+        );
+    }
+
+    #[test]
+    fn llava_refuses_a_winning_auto_processor_reference() {
+        let dir = std::env::temp_dir().join(format!(
+            "mm-registry-llava-remote-processor-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let reference = r#""auto_map": {"AutoProcessor": "LlavaNextProcessor"}, "#;
+        let remote_config = LLAVA_NEXT_CONFIG.replacen('{', &format!("{{{reference}"), 1);
+        let class = r#""processor_class": "LlavaNextProcessor", "#;
+        let mut outcomes = Vec::new();
+        for (config, outer) in [
+            (remote_config.as_str(), String::new()),
+            (LLAVA_NEXT_CONFIG, format!("{reference}{class}")),
+            (remote_config.as_str(), class.to_string()),
+        ] {
+            let processor = llava_next_saved(&outer, LLAVA_NEXT_PREPROCESSOR);
+            std::fs::write(dir.join("config.json"), config).unwrap();
+            std::fs::write(dir.join("processor_config.json"), &processor).unwrap();
+            outcomes.push(outcome_for_64x48(spec_from_hf_configs(config, &processor)));
+            outcomes.push(outcome_for_64x48(spec_from_model_dir(&dir)));
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+        // Transformers 5.19 with trust_remote_code=True cannot import the reference; a
+        // processor_class read before config.json keeps config.json unread.
+        let refused = r#"llava_next: AutoProcessor "LlavaNextProcessor" cannot be honored"#;
+        assert_eq!(
+            outcomes,
+            [refused, refused, refused, refused, "1368", "1368"]
+        );
+    }
+
+    #[test]
+    fn llava_refuses_custom_config_code_when_auto_processor_reaches_config_json() {
+        let dir = std::env::temp_dir().join(format!(
+            "mm-registry-llava-auto-config-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let config = LLAVA_NEXT_CONFIG.replace(
+            r#""model_type": "llava_next""#,
+            r#""auto_map": {"AutoConfig": "configuration_x.XConfig"}, "model_type": "llava_next""#,
+        );
+        std::fs::write(dir.join("config.json"), &config).unwrap();
+        let mut outcomes = Vec::new();
+        for outer in ["", r#""processor_class": "LlavaNextProcessor", "#] {
+            let processor = llava_next_saved(outer, LLAVA_NEXT_PREPROCESSOR);
+            std::fs::write(dir.join("processor_config.json"), &processor).unwrap();
+            outcomes.push(outcome_for_64x48(spec_from_hf_configs(&config, &processor)));
+            outcomes.push(outcome_for_64x48(spec_from_model_dir(&dir)));
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+        let refused =
+            r#"llava_next: config.json AutoConfig "configuration_x.XConfig" cannot be honored"#;
+        assert_eq!(outcomes, [refused, refused, "1368", "1368"]);
+    }
+
+    #[test]
+    fn llava_counts_an_empty_processor_config_at_its_transformers_defaults() {
+        let dir = std::env::temp_dir().join(format!(
+            "mm-registry-llava-empty-processor-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("config.json"), LLAVA_NEXT_CONFIG).unwrap();
+        std::fs::write(
+            dir.join("preprocessor_config.json"),
+            LLAVA_NEXT_PREPROCESSOR,
+        )
+        .unwrap();
+        let without = outcome_for_64x48(spec_from_model_dir(&dir));
+        std::fs::write(dir.join("processor_config.json"), "{}").unwrap();
+        let empty = outcome_for_64x48(spec_from_model_dir(&dir));
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(
+            [without, empty],
+            [
+                "1368",
+                "llava_next: processor_config.json patch_size = null cannot be honored"
+            ]
+        );
     }
 }
