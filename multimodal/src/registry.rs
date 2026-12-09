@@ -886,6 +886,12 @@ fn resolve_inkling2(
         None => read_optional_json(dir, "special_tokens_map.json")?.unwrap_or_default(),
         Some(_) => Value::Null,
     };
+    // transformers reads a present `added_tokens_decoder` as an object and fails on another type.
+    if (tokenizer_config.get("added_tokens_decoder")).is_some_and(|decoder| !decoder.is_object()) {
+        return Err(MmError::invalid_input(
+            "inkling2: added_tokens_decoder is not an object",
+        ));
+    }
     let tokenizer_key = |key: &str| legacy.get(key).or_else(|| tokenizer_config.get(key));
     let processor = Value::Object(sources.processor.clone());
     // A key that resolution does not model can change the prompt tokens.
@@ -1108,6 +1114,21 @@ fn resolve_inkling2(
     {
         return Err(MmError::invalid_input(
             "inkling2: vision_config.num_channels is not 3",
+        ));
+    }
+    // The image processor normalizes three channels, with one statistic or one per channel.
+    let rgb = |value: &Value| {
+        value.is_number()
+            || (value.as_array())
+                .is_some_and(|list| list.len() == 3 && list.iter().all(Value::is_number))
+    };
+    if !matches!(image_kwarg("do_normalize"), Some(Value::Bool(false)))
+        && ["image_mean", "image_std"]
+            .iter()
+            .any(|key| image_kwarg(key).is_some_and(|value| !rgb(value)))
+    {
+        return Err(MmError::invalid_input(
+            "inkling2: image_mean or image_std is not one value or three",
         ));
     }
     // `Inkling2Processor` fails on a null marker.

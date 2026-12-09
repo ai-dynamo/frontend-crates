@@ -252,6 +252,12 @@ fn accepts_what_transformers_also_loads() {
                 "model_specific_special_tokens": {"padding": "max_length"}
             })
         },
+        |files| {
+            let image = &mut files["processor_config.json"]["image_processor"];
+            image["image_mean"] = json!([0.5, 0.5]);
+            image["do_normalize"] = json!(false);
+        },
+        |files| files["processor_config.json"]["image_processor"]["image_std"] = json!(0.5),
     ] {
         let mut files = checkpoint();
         edit(&mut files);
@@ -462,6 +468,10 @@ fn refuses_what_transformers_cannot_run_or_the_crate_cannot_honor() {
             files["special_tokens_map.json"] = json!({"image_token": null});
         },
         |files| files["processor_config.json"]["image_token"] = Value::Null,
+        |files| files["processor_config.json"]["image_processor"]["image_mean"] = json!([0.5, 0.5]),
+        |files| files["processor_config.json"]["image_processor"]["image_std"] = json!([0.5, 0.5]),
+        |files| files["tokenizer_config.json"] = json!({"added_tokens_decoder": null}),
+        |files| files["tokenizer_config.json"] = json!({"added_tokens_decoder": []}),
         |files| files["config.json"]["image_token_id"] = json!(4),
         |files| files["config.json"]["image_token_id"] = Value::Null,
     ] {
