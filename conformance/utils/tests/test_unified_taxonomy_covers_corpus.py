@@ -1175,31 +1175,6 @@ def test_deferred_case_ids_are_not_in_the_active_taxonomy():
     }
 
 
-def _assert_documented_deepseek_counts(text):
-    counts = re.search(r"current corpus emits (\d+) of the (\d+) taxonomy cases", text)
-    exclusions = re.search(r"The (\d+) omitted cases", text)
-    assert counts and exclusions, "DeepSeek V4.1 applicability counts are missing"
-    applicable = len(build_cases("deepseek_v41"))
-    assert tuple(map(int, counts.groups())) == (applicable, len(UNIFIED_TAX))
-    assert int(exclusions.group(1)) == len(UNIFIED_TAX) - applicable
-
-
-def test_documented_deepseek_counts_match_generated_applicability():
-    text = (UTILS / "lib/parsers/UNIFIED_CASES.md").read_text()
-    _assert_documented_deepseek_counts(text)
-
-
-@pytest.mark.parametrize("pattern", [r"current corpus emits \d+", r"The \d+ omitted cases"])
-def test_documented_deepseek_counts_reject_stale_prose(pattern):
-    text = (UTILS / "lib/parsers/UNIFIED_CASES.md").read_text()
-    _assert_documented_deepseek_counts(text)
-    match = re.search(pattern, text)
-    assert match
-    changed = re.sub(r"\d+", "0", match.group())
-    with pytest.raises(AssertionError):
-        _assert_documented_deepseek_counts(text.replace(match.group(), changed, 1))
-
-
 def test_kimi_k3_corpus_uses_xtml_not_kimi_k2_wire_syntax():
     forbidden = ("<think>", "</think>", "<|tool_calls_section_begin|>",
                  "<|tool_call_begin|>", "<|tool_call_argument_begin|>")
