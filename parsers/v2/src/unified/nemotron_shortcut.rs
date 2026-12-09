@@ -61,8 +61,11 @@
 //! as its bytes are decided; the last delta completes it at `</function>`. A call in
 //! the thought is held until the run is decided, and then emitted whole.
 
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, HashSet, VecDeque};
 
+use serde_json::Value;
+
+use crate::tool_calling::arguments::schema::scope::RefScope;
 use crate::tool_calling::qwen3_coder::Qwen3Emitter;
 use crate::tool_calling::scan::marker_prefix_suffix_len;
 use crate::tool_calling::traits::{Result, Tool, ToolCallDelta};
@@ -247,7 +250,10 @@ pub(crate) struct NemotronShortcutNative {
 impl NemotronShortcutNative {
     fn new(tools: &[Tool]) -> Self {
         Self {
-            tools: tools.iter().map(ToolDefinition::from).collect(),
+            tools: tools
+                .iter()
+                .map(|tool| with_root_properties(tool.into()))
+                .collect(),
             guided: qwen3_think_scanner(tools, true),
             phase: Phase::Reasoning,
             buf: String::new(),
@@ -691,6 +697,75 @@ impl NemotronShortcutNative {
                     .all(|k| schema.get(k).is_none())
             })
     }
+}
+
+/// The reference parser's schema typing: a parameter declared in the root's `allOf`,
+/// `anyOf` or `oneOf` branches, or behind a local `$ref`, is typed like one of the
+/// root's `properties`; a name declared more than once there allows each
+/// declaration's types. Top-level properties only; the walk visits each schema once.
+/// The root's own `properties` are kept as they are, so a `$ref` into them keeps its
+/// target (shortcut: the reference parser also merges a root property's other
+/// declarations; upgrade if a schema declares one name both ways).
+fn with_root_properties(mut tool: ToolDefinition) -> ToolDefinition {
+    const COMBINATORS: [&str; 3] = ["allOf", "anyOf", "oneOf"];
+    let Some(params) = tool.parameters.as_ref().filter(|params| {
+        params.get("$ref").is_some() || COMBINATORS.iter().any(|k| params.get(k).is_some())
+    }) else {
+        return tool;
+    };
+    let own = params.get("properties").and_then(Value::as_object);
+    let scope = RefScope::new(params);
+    let mut declared: BTreeMap<&String, Vec<&Value>> = BTreeMap::new();
+    let mut seen = HashSet::new();
+    let mut stack = vec![params];
+    while let Some(node) = stack.pop() {
+        // A branch with its own `$id` resolves references elsewhere: its declarations
+        // are not copied out of it.
+        let other_resource = !std::ptr::eq(node, params) && node.get("$id").is_some();
+        if !node.is_object() || other_resource || !seen.insert(std::ptr::from_ref(node)) {
+            continue;
+        }
+        for (name, schema) in node
+            .get("properties")
+            .and_then(Value::as_object)
+            .into_iter()
+            .flatten()
+            .filter(|(name, _)| own.is_none_or(|own| !own.contains_key(*name)))
+        {
+            // Each schema object is visited once, so a declaration is never repeated.
+            declared.entry(name).or_default().push(schema);
+        }
+        for key in COMBINATORS {
+            stack.extend(
+                node.get(key)
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten(),
+            );
+        }
+        if let Some(target) = node
+            .get("$ref")
+            .and_then(Value::as_str)
+            .and_then(|reference| scope.resolve(node, reference))
+        {
+            stack.push(target);
+        }
+    }
+    if declared.is_empty() {
+        return tool;
+    }
+    let mut properties = own.cloned().unwrap_or_default();
+    properties.extend(declared.into_iter().map(|(name, schemas)| {
+        let schema = match schemas.as_slice() {
+            [schema] => (*schema).clone(),
+            _ => serde_json::json!({ "anyOf": schemas }),
+        };
+        (name.clone(), schema)
+    }));
+    if let Some(params) = tool.parameters.as_mut().and_then(Value::as_object_mut) {
+        params.insert("properties".into(), Value::Object(properties));
+    }
+    tool
 }
 
 fn emit_reasoning(out: &mut UnifiedParserOutput, text: String) {
@@ -1678,6 +1753,93 @@ mod tests {
         assert_eq!(
             run(UnifiedParserStartingState::Reasoning, &[], &[&input], false),
             vec![r(&format!("R {W} more")), t("A")]
+        );
+    }
+
+    /// Parameters declared in root combinators or behind a root `$ref` are typed.
+    #[test]
+    fn root_combinator_and_ref_parameters_are_typed() {
+        let tool = |parameters| Tool {
+            name: "edit".into(),
+            description: None,
+            parameters,
+            strict: None,
+        };
+        let call = |params: &str| {
+            format!("R</think><tool_call>\n<function=edit>\n{params}</function>\n</tool_call>")
+        };
+        let p = |k: &str, v: &str| format!("<parameter={k}>\n{v}\n</parameter>\n");
+        let combinators = tool(json!({
+            "type": "object",
+            "allOf": [{"$ref": "#/$defs/Base"}, {"properties": {"count": {"type": "integer"}}}],
+            "anyOf": [{"properties": {"mode": {"type": "integer"}}}, {"properties": {"mode": {"type": "boolean"}}}],
+            "$defs": {"Base": {"properties": {"path": {"type": "string"}, "opts": {"type": "object"}}}}
+        }));
+        let input = call(
+            &[
+                p("path", "a.py"),
+                p("opts", r#"{"x": 1}"#),
+                p("count", "3"),
+                p("mode", "true"),
+            ]
+            .concat(),
+        );
+        assert_eq!(
+            run(
+                UnifiedParserStartingState::Reasoning,
+                &[combinators],
+                &[&input],
+                false
+            ),
+            vec![
+                r("R"),
+                c(
+                    "edit",
+                    json!({"path": "a.py", "opts": {"x": 1}, "count": 3, "mode": true})
+                )
+            ]
+        );
+        // A recursive model: the walk ends, and the parameter is still typed.
+        let recursive = tool(json!({
+            "$ref": "#/$defs/Node",
+            "$defs": {"Node": {"allOf": [{"$ref": "#/$defs/Node"}], "properties": {"n": {"type": "integer"}}}}
+        }));
+        assert_eq!(
+            run(
+                UnifiedParserStartingState::Reasoning,
+                &[recursive],
+                &[&call(&p("n", "3"))],
+                false
+            ),
+            vec![r("R"), c("edit", json!({"n": 3}))]
+        );
+        // A description is not a reference.
+        let described = tool(json!({
+            "description": "#",
+            "allOf": [{"properties": {"n": {"type": "integer"}}}]
+        }));
+        assert_eq!(
+            run(
+                UnifiedParserStartingState::Reasoning,
+                &[described],
+                &[&call(&p("n", "3"))],
+                false
+            ),
+            vec![r("R"), c("edit", json!({"n": 3}))]
+        );
+        // A reference into the root's properties keeps its original target.
+        let into_properties = tool(json!({
+            "properties": {"x": {"type": "string"}, "y": {"$ref": "#/properties/x"}},
+            "allOf": [{"properties": {"x": {"type": "integer"}}}]
+        }));
+        assert_eq!(
+            run(
+                UnifiedParserStartingState::Reasoning,
+                &[into_properties],
+                &[&call(&p("y", "42"))],
+                false
+            ),
+            vec![r("R"), c("edit", json!({"y": "42"}))]
         );
     }
 
