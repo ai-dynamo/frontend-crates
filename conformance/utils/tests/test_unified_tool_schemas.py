@@ -60,11 +60,15 @@ def test_schema_guard_null_type():
     ({"x": True}, {"type": ["null", "object"], "properties": {"x": {"type": "integer"}}}),
     ([1.5], {"type": ["null", "array"], "items": {"type": "integer"}}),
     (None, {"type": ["null", "unsupported"]}),
-    (None, {"type": ["null", "integer"], "minimum": 0}),
+    (-1, {"type": ["null", "integer"], "minimum": 0}),
 ])
 def test_schema_guard_rejects_nested_values_and_unsupported_constraints(value, schema):
     with pytest.raises(AssertionError):
         _assert_value(value, schema)
+
+
+def test_schema_guard_numeric_bounds_constrain_numbers_only():
+    _assert_value(None, {"type": ["null", "integer"], "minimum": 0})
 
 
 @pytest.mark.parametrize("schema, valid, invalid", [

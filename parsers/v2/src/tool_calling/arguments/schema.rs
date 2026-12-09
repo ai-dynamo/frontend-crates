@@ -1123,10 +1123,8 @@ fn has_lossy_number(json: &str) -> bool {
                 || token
                     .parse::<f64>()
                     .ok()
-                    .and_then(|float| Some((float, serde_json::Number::from_f64(float)?)))
-                    .is_some_and(|(float, number)| {
-                        same_decimal(token, &number.to_string()) && spells_its_f64(float, token)
-                    });
+                    .and_then(serde_json::Number::from_f64)
+                    .is_some_and(|number| same_decimal(token, &number.to_string()));
             if !exact {
                 return true;
             }
@@ -1194,7 +1192,7 @@ fn compare_integer_float(integer: i128, float: f64) -> Option<std::cmp::Ordering
 fn multiple_of(value: &serde_json::Number, divisor: &serde_json::Number) -> Option<bool> {
     let integral = |number: &serde_json::Number| {
         if number.is_f64() {
-            let float = exact_float(number)?;
+            let float = exact_integer_float(number)?;
             (float.fract() == 0.0 && float.abs() < i128::MAX as f64).then_some(float as i128)
         } else {
             exact_integer(number)
@@ -1272,7 +1270,7 @@ fn numbers_equal(left: &serde_json::Number, right: &serde_json::Number) -> Optio
             } else {
                 (left, right)
             };
-            let float = exact_float(float)?;
+            let float = exact_integer_float(float)?;
             if float.fract() != 0.0 {
                 return Some(false);
             }
@@ -1857,17 +1855,6 @@ mod native_text_tests {
                 json!(9007199254740992.0),
                 false,
             ),
-            (json!(u64::MAX), json!(18446744073709551615.0), false),
-            (
-                parsed("18446744073709551616"),
-                json!(18446744073709551616.0),
-                true,
-            ),
-            (
-                parsed("-170141183460469231731687303715884105728"),
-                json!(-(2f64.powi(127))),
-                true,
-            ),
             (json!(1), json!(1.5), false),
             (json!(1.5), json!(1.5), true),
             (json!({"n": [1]}), json!({"n": [1.0]}), true),
@@ -1875,6 +1862,30 @@ mod native_text_tests {
         ] {
             assert_eq!(json_equal(&left, &right), Some(equal), "{left} {right}");
             assert_eq!(json_equal(&right, &left), Some(equal), "{right} {left}");
+        }
+        // From 2^53 a float's shortest spelling need not be its value, so it
+        // equals an integer only when it spells that integer exactly. Without
+        // arbitrary precision an integer beyond 64 bits is itself an f64.
+        let beyond_u64 = if cfg!(feature = "arbitrary-precision") {
+            None
+        } else {
+            Some(true)
+        };
+        for (left, right, equal) in [
+            (json!(u64::MAX), json!(18446744073709551615.0), None),
+            (
+                parsed("18446744073709551616"),
+                json!(18446744073709551616.0),
+                beyond_u64,
+            ),
+            (
+                parsed("-170141183460469231731687303715884105728"),
+                json!(-(2f64.powi(127))),
+                beyond_u64,
+            ),
+        ] {
+            assert_eq!(json_equal(&left, &right), equal, "{left} {right}");
+            assert_eq!(json_equal(&right, &left), equal, "{right} {left}");
         }
     }
 

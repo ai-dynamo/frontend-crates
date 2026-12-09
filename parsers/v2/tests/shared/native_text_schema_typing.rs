@@ -334,6 +334,36 @@ fn large_floats_compare_by_their_written_value() {
     );
 }
 
+// The same holds for `multipleOf` and for equality inside a literal: the
+// written values leave remainder 192 and differ from the constant.
+#[test]
+fn large_floats_match_literals_and_multiples_by_their_written_value() {
+    let raw = "9223372036854776000.0";
+    let schema = object(json!({"type": ["string", "number"], "multipleOf": 1024}));
+    assert_eq!(glm47(schema.clone(), raw), json!({"value": raw}));
+    assert_eq!(
+        minimax_m3(schema, &format!("<value>{raw}</value>")),
+        json!({"value": raw})
+    );
+    let raw = r#"{"n":9223372036854776000.0}"#;
+    let schema = object(json!({"anyOf": [
+        {"const": {"n": 9223372036854775808u64}},
+        {"type": "string"}
+    ]}));
+    assert_eq!(glm47(schema, raw), json!({"value": raw}));
+}
+
+// A float whose f64 is not exactly its spelling, such as `1e30`, is still
+// emitted as written, so it types as a number.
+#[test]
+fn large_floats_without_literals_stay_numbers() {
+    let schema = object(json!({"type": ["string", "number"]}));
+    let value = glm47(schema.clone(), "1e30")["value"].clone();
+    assert!(value.is_number(), "{value}");
+    let value = minimax_m3(schema, "<value>1e30</value>")["value"].clone();
+    assert!(value.is_number(), "{value}");
+}
+
 // Numeric bounds decide which branch of a union admits the number.
 #[test]
 fn numeric_bounds_select_the_union_branch() {
