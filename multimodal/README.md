@@ -1795,7 +1795,9 @@ a boolean, a `vision_config.patch_size` other than 14 (its default) or a
 `step3_vl` `understand_projector_stride` other than 2 (the model sizes
 its features from them, while the processor hard-codes 169 and 81), and
 a `config.json` `image_token_id` that is missing or is not the
-`<im_patch>` id. A processor file that `AutoProcessor` reads and that is
+`<im_patch>` id, and an added token that holds one of the six image
+markers (the worker tokenizes the expanded markers, so such a token
+merges them). A processor file that `AutoProcessor` reads and that is
 not a JSON object is `InvalidInput`. `build_processor` refuses
 `enable_patch = false` with `hf` sizing, because the remote code ignores
 the flag.

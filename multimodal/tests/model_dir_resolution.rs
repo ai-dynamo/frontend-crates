@@ -998,6 +998,20 @@ fn step3_vl_refuses_a_checkpoint_its_processor_does_not_serve() {
         matches!(&resolved, Err(MmError::Unsupported { message, .. }) if message.contains("tokenizer.json")),
         "{resolved:?}"
     );
+    // The worker tokenizes the expanded markers, so this token would merge two of them.
+    let mut merged = step3_checkpoints()[0].files.clone();
+    for (_, tokenizer) in merged
+        .iter_mut()
+        .filter(|(file, _)| *file == "tokenizer.json")
+    {
+        let added = tokenizer["added_tokens"].as_array_mut().unwrap();
+        added.push(json!({"id": 128100, "content": "<im_patch><im_patch>"}));
+    }
+    let resolved = spec_from_model_dir(&ModelDir::new(&merged).0);
+    assert!(
+        matches!(&resolved, Err(MmError::Unsupported { message, .. }) if message.contains("image marker")),
+        "{resolved:?}"
+    );
 }
 
 #[test]
@@ -1050,7 +1064,7 @@ fn step3_vl_sizing_follows_the_checkpoint_processor() {
     }
     // No processor of its own: vLLM's port, which reads enable_patch.
     assert_eq!(sizing(&step5), (Step3VlSizing::Vllm, true));
-    // A class in processor_config.json ends the search before the video file.
+    // A class in processor_config.json ends the search before the image and video files.
     let named =
         json!({"processor_class": "Step3VLProcessor", "auto_map": step3_remote()["auto_map"]});
     let config = json!({"model_type": "step3_vl", "image_token_id": 128001});
@@ -1061,9 +1075,18 @@ fn step3_vl_sizing_follows_the_checkpoint_processor() {
     )
     .dir();
     std::fs::write(named.0.join("video_preprocessor_config.json"), "{").unwrap();
+    std::fs::write(named.0.join("preprocessor_config.json"), "{").unwrap();
     let resolved = spec_from_model_dir(&named.0);
     assert!(
         matches!(&resolved, Ok(ProcessorSpec::Step3Vl(spec)) if spec.sizing == Step3VlSizing::Hf),
+        "{resolved:?}"
+    );
+    // Without a class, AutoProcessor reads the image file and fails on it.
+    let remote = step3_checkpoints()[0].dir();
+    std::fs::write(remote.0.join("preprocessor_config.json"), "{").unwrap();
+    let resolved = spec_from_model_dir(&remote.0);
+    assert!(
+        matches!(&resolved, Err(MmError::InvalidInput { .. })),
         "{resolved:?}"
     );
     // transformers has no class of that name, so AutoProcessor finds no processor.

@@ -2117,7 +2117,22 @@ pub fn spec_from_model_dir(dir: &std::path::Path) -> Result<ProcessorSpec> {
             resolve_phi3_v(&processor_sources(dir)?, &tokenizer).map(ProcessorSpec::Phi3V)
         }
         Some(model_type) if STEP3_VL.contains(&model_type) => {
-            let sources = processor_sources(dir)?;
+            let sources = match processor_sources(dir) {
+                Ok(sources) => sources,
+                // AutoProcessor reads no other file once processor_config.json names a class.
+                Err(error) => match read_optional_json(dir, "processor_config.json")? {
+                    Some(Value::Object(processor))
+                        if processor_selector(&processor).0.is_some() =>
+                    {
+                        ProcessorSources {
+                            processor,
+                            image: None,
+                            video: None,
+                        }
+                    }
+                    _ => return Err(error),
+                },
+            };
             // Until a file names a class, AutoProcessor reads the image settings when
             // preprocessor_config.json exists, and the video settings when it does not.
             let settings = if processor_selector(&sources.processor).0.is_some() {
@@ -3634,6 +3649,14 @@ fn resolve_phi3_v(sources: &ProcessorSources, tokenizer: &Value) -> Result<Phi3V
 /// The model types of the checkpoints that run the remote-code `Step3VLProcessor`:
 /// Step3-VL, Step-3.7-Flash, Step-5 and Step3-VL-10B.
 const STEP3_VL: [&str; 4] = ["step3_vl", "step3p7", "step5_vl", "step_robotics"];
+const STEP3_MARKERS: [&str; 6] = [
+    "<im_patch>",
+    "<im_start>",
+    "<im_end>",
+    "<patch_start>",
+    "<patch_end>",
+    "<patch_newline>",
+];
 
 /// The token ids of a Step3-VL family checkpoint. Its `Step3VLProcessor` hard-codes
 /// the sizes and counts and reads only the tokenizer. Without the remote-code
@@ -3690,13 +3713,26 @@ fn resolve_step3_vl(
         ));
     }
     let added = NemotronTokenizer::<serde::de::IgnoredAny>::parse(tokenizer)?;
+    // The worker tokenizes the expanded markers, so a longer added token that holds one merges them.
+    if let Some(token) = (added.added_tokens.iter()).find(|token| {
+        !STEP3_MARKERS.contains(&token.content.as_str())
+            && STEP3_MARKERS
+                .iter()
+                .any(|marker| token.content.contains(marker))
+    }) {
+        return refuse(format!(
+            "added token {:?}, which holds an image marker, cannot be honored",
+            token.content
+        ));
+    }
+    let [image, start, end, patch_start, patch_end, patch_newline] = STEP3_MARKERS;
     let spec = Step3VlSpec {
-        image_token_id: added.token_id("<im_patch>")?,
-        image_start_token_id: added.token_id("<im_start>")?,
-        image_end_token_id: added.token_id("<im_end>")?,
-        patch_start_token_id: added.token_id("<patch_start>")?,
-        patch_end_token_id: added.token_id("<patch_end>")?,
-        patch_newline_token_id: added.token_id("<patch_newline>")?,
+        image_token_id: added.token_id(image)?,
+        image_start_token_id: added.token_id(start)?,
+        image_end_token_id: added.token_id(end)?,
+        patch_start_token_id: added.token_id(patch_start)?,
+        patch_end_token_id: added.token_id(patch_end)?,
+        patch_newline_token_id: added.token_id(patch_newline)?,
         sizing,
         enable_patch,
     };
