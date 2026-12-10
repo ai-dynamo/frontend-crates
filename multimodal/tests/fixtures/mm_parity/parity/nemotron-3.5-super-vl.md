@@ -17,8 +17,8 @@ The crate gives the same result as SGLang in 32 of 33 cases; 1 case is a known g
 
 | framework | difference | cases | why |
 | --- | --- | --- | --- |
-| dynamo-multimodal | features | all 27 | In the `sizing = sglang` mode that this table checks, the crate resizes 8-bit pixels with PIL's bicubic and gives bfloat16, where HF resizes in float32 with torch's antialiased bicubic. |
-| dynamo-multimodal | shapes, ids, offsets | 16 of 28 | In that mode, the crate sizes all images together against the context less the text, where HF sizes each image alone; the `sizing = hf` mode gives HF's sizes and token counts. |
+| dynamo-multimodal | features | all 27 | With `tile_rule = native_round`, which this table checks, the crate resizes 8-bit pixels with PIL's bicubic and gives bfloat16, where HF resizes in float32 with torch's antialiased bicubic. |
+| dynamo-multimodal | shapes, ids, offsets | 16 of 28 | With `tile_rule = native_round` and `request_budget = text_aware`, the crate rounds the native patch grid half to even and sizes all images together against the context less the text, where HF sizes each image alone; `closest_patch` with `per_image` gives HF's sizes and token counts. |
 | dynamo-multimodal | rejects | 2 of 30 | The crate refuses a prompt whose `<image>` count differs from the image count, which HF's processor does not check. |
 | SGLang | features | all 27 | SGLang resizes 8-bit pixels with PIL's bicubic and sends bfloat16, where HF resizes in float32 with torch's antialiased bicubic and keeps float32. |
 | SGLang | shapes, ids, offsets | 16 of 28 | SGLang picks the tile sizes by its own formula and sizes all images together against the context less the text, where HF sizes each image alone. |

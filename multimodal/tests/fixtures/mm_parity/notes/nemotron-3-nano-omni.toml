@@ -4,8 +4,9 @@
 # gives the format. A comment names the code that the sentence rests on.
 
 ["dynamo-multimodal"]
-# multimodal/README.md, the Nemotron section: the `sizing` field.
-"ids, offsets" = "With `sizing = vllm`, the crate shrinks all images together toward the context less 4 tokens, as vLLM does, where HF sizes each image alone against the whole context."
+# multimodal/src/models/nemotron_vl.rs: `plan_tiler` and `rescale` under `NemotronVlBudget::Strict`,
+# which registry.rs `resolve_nemotron_nano_omni` sets.
+"ids, offsets" = "With `request_budget = strict`, the crate shrinks all images together toward the context less 4 tokens, but to no less than `min_num_patches / 4` tokens per image, where HF gives each image the same patch limit and shrinks no image for the others."
 rejects = "The crate refuses a prompt whose `<image>` count differs from the image count, which HF's processor does not check."
 
 [vllm]

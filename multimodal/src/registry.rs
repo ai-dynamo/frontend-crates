@@ -52,7 +52,7 @@ pub enum ProcessorSpec {
     #[cfg(feature = "audio")]
     Qwen3Asr(Qwen3AsrSpec),
     /// DeepSeek-V4.1 images: metadata-only accounting and layout, and the
-    /// pixel path of SGLang's processor.
+    /// pixel path of the checkpoint's `inference/image_processor.py`.
     DeepseekV41(DeepseekV41Spec),
     /// Metadata-only GLM-5.3-Flash image accounting and layout; pixel
     /// processing and video layout are unsupported.
@@ -60,7 +60,8 @@ pub enum ProcessorSpec {
     /// Full GLM image and video pipeline, selected by `glm5_next` specs with
     /// pixel knobs; [`glm5_next_pixel_spec`] resolves it from a checkpoint.
     Glm5NextImage(Glm5NextImageSpec),
-    /// Inkling and Inkling-Small images as SGLang's `InklingImageProcessor` gives them.
+    /// Inkling and Inkling-Small images: a Lanczos rescale of the long edge, no
+    /// EXIF transpose, and bfloat16 patches. Parity reference: SGLang a8f2d96a8f.
     Inkling(InklingSpec),
     /// Inkling 2 image counts as transformers' `Inkling2Processor` gives them;
     /// pixel processing is unsupported.
@@ -76,7 +77,9 @@ pub enum ProcessorSpec {
     NemotronVl(NemotronVlSpec),
     /// HF `PixtralProcessor` image pipeline (Mistral Large 4).
     Pixtral(PixtralSpec),
-    /// Muse Spark Omni images as SGLang's processor runs them.
+    /// Muse Spark Omni images: one token per pixel cell, Pillow's Lanczos resize
+    /// and planar f32 pixels. Parity reference: SGLang `muse_spark_omni.py` blob
+    /// `bef644bb`.
     MuseSpark(MuseSparkSpec),
     /// Muse Spark Omni images with video or audio, selected by `muse_spark`
     /// specs with a `video` or `audio` key.
@@ -408,9 +411,9 @@ fn resolve_deepseek_v41(config: &Value, pre: &Value) -> Result<DeepseekV41Spec> 
     let knobs = pre
         .as_object()
         .ok_or_else(|| MmError::invalid_input("preprocessor_config.json is not an object"))?;
-    // This family mirrors the checkpoint-config-driven SGLang processor, not
-    // a pixel pipeline selected by preprocessor_config.json. Refuse overrides
-    // rather than silently applying unrelated resize/crop arithmetic.
+    // The family reads its geometry only from config.json, so it refuses every
+    // set knob but `processor_class` instead of applying unrelated resize or crop
+    // arithmetic.
     for (name, value) in knobs {
         if name != "processor_class" && !value.is_null() {
             return Err(MmError::unsupported(format!(
@@ -512,8 +515,8 @@ const GLM5_NEXT_PIXEL_PINNED: &[(&str, Predicate)] = &[
     ("resample", |v| v.as_u64() == Some(3)),
 ];
 
-/// `Glm5NextVideoProcessor` knobs with one honored value. SGLang samples
-/// frames itself, so HF's `max_duration` cap must stay off.
+/// `Glm5NextVideoProcessor` knobs with one honored value. The host samples
+/// the frames, so HF's `max_duration` cap must stay off.
 const GLM5_NEXT_VIDEO_PINNED: &[(&str, Predicate)] = &[
     ("video_processor_type", |v| {
         v.as_str() == Some("Glm5NextVideoProcessor")
@@ -521,7 +524,7 @@ const GLM5_NEXT_VIDEO_PINNED: &[(&str, Predicate)] = &[
     ("max_duration", |v| v.is_null() || v.as_f64() == Some(0.0)),
 ];
 
-/// Video knobs SGLang's GLM processor never reads: it samples frames itself,
+/// Video knobs that the video path never reads: the host samples the frames,
 /// and `max_image_size` is a sentinel.
 const GLM5_NEXT_VIDEO_INERT: &[&str] = &["num_frames", "max_image_size", "return_metadata"];
 
@@ -686,8 +689,7 @@ fn resolve_glm5_next_video(
             .and_then(|id| i32::try_from(id).ok())
             .ok_or_else(|| MmError::invalid_input(format!("config.json needs an i32 {field}")))
     };
-    // GLM-5.3-Flash's block omits `max_frames`, so the class value applies, as
-    // SGLang reads it from the processor.
+    // GLM-5.3-Flash's block omits `max_frames`, so the class default applies.
     let max_frames = match knobs.get("max_frames") {
         None | Some(Value::Null) => 2048,
         Some(value) => (value.as_u64())
@@ -802,9 +804,9 @@ fn glm5_next_pixels(
     Ok(spec)
 }
 
-/// SGLang's `InklingMultimodalProcessor` reads only `config.json`; the other
-/// values are the defaults of its `InklingImageProcessor`, so the
-/// checkpoint's processor file plays no part.
+/// Reads only `config.json`; the other values are fixed defaults, so the
+/// checkpoint's processor file plays no part. Parity reference: SGLang
+/// a8f2d96a8f, `InklingMultimodalProcessor` and `InklingImageProcessor`.
 fn resolve_inkling(config: &Value) -> Result<InklingSpec> {
     let vision = &config["vision_config"];
     if vision["decoder_dmodel"].is_null() {
@@ -821,7 +823,8 @@ fn resolve_inkling(config: &Value) -> Result<InklingSpec> {
                 MmError::invalid_input("inkling_mm_model: vision_config.patch_size is not a u32")
             })?,
     };
-    // SGLang's `IMAGE_TOKEN_ID`, the renderer's placeholder.
+    // The renderer's placeholder, a negative id that no tokenizer gives.
+    // Parity reference: SGLang's `IMAGE_TOKEN_ID`.
     let image_token_id = match &config["image_token_id"] {
         Value::Null => -101,
         value => (value.as_i64())
@@ -3135,13 +3138,14 @@ fn resolve_nemotron_vl_video(
     .filter(|video| video.validate().is_ok())
 }
 
-/// What SGLang's Muse processor reads: the ids from `tokenizer.json`, the cell
-/// from `config.json` `vision_config`, its own `PreprocessConfig` bounds and
-/// normalization, and the `video_processor` values of `processor_config.json`.
-/// It reads no image processor file, so neither does this. Video or audio is
-/// off when the tokenizer lacks one of its ids, when an id is past i32 or
-/// repeats another modality's, or when one of its settings is malformed.
+/// Reads the ids from `tokenizer.json`, the cell from `config.json`
+/// `vision_config`, and the `video_processor` values of `processor_config.json`.
+/// The image bounds and normalization are fixed, and no image processor file is
+/// read. Video or audio is off when the tokenizer lacks one of its ids, when an
+/// id is past i32 or repeats another modality's, or when one of its settings is
+/// malformed.
 /// Images resolve either way, to [`ProcessorSpec::MuseSpark`] when both are off.
+/// Parity reference: SGLang `muse_spark_omni.py` blob `bef644bb`.
 fn resolve_muse_spark(
     config: &Value,
     processor: &Result<Option<Value>>,
@@ -3319,7 +3323,7 @@ fn resolve_muse_spark(
     })
 }
 
-/// SGLang's audio values: the three audio ids, which a tokenizer may leave as
+/// The audio values: the three audio ids, which a tokenizer may leave as
 /// reserved placeholders, and the product of `audio_config.patch_sizes`,
 /// `MuseSparkAudioConfig`'s `[16, 6, 5, 4]` when omitted.
 fn resolve_muse_spark_audio(
@@ -3341,10 +3345,10 @@ fn resolve_muse_spark_audio(
     })
 }
 
-/// SGLang's `_load_video_processor_config` over `PreprocessConfig`'s defaults:
-/// `num_frames` 96, `max_video_frame_tokens` 144, `fps` 2 and
-/// `"Time: {s:.1f}s"` for a missing key, and `vision_config.patch_temporal`, 2
-/// when omitted.
+/// The `video_processor` values over fixed defaults: `num_frames` 96,
+/// `max_video_frame_tokens` 144, `fps` 2 and `"Time: {s:.1f}s"` for a missing
+/// key, and `vision_config.patch_temporal`, 2 when omitted. Parity reference:
+/// SGLang's `_load_video_processor_config` over `PreprocessConfig`.
 fn resolve_muse_spark_video(
     ids: [Option<i32>; 4],
     vision: &Value,
@@ -3368,7 +3372,7 @@ fn resolve_muse_spark_video(
     let sampling_fps = match value("fps") {
         None => Some(2.0),
         Some(Value::Null) => None,
-        // A zero rate is falsy in SGLang, which then keeps every frame.
+        // A zero rate means no rate: the count starts from every frame.
         Some(fps) => Some(fps.as_f64()?).filter(|fps| *fps != 0.0),
     };
     Some(MuseSparkVideoSpec {
@@ -3387,7 +3391,7 @@ fn resolve_muse_spark_video(
         },
         max_tokens_per_frame: match value("max_video_frame_tokens") {
             None => 144,
-            // SGLang bounds frames by `max_video_tokens` unless this is positive.
+            // 0 or less becomes 0, which bounds frames by `MAX_VIDEO_TOKENS` instead.
             Some(tokens) => u32::try_from(tokens.as_i64()?.max(0)).ok()?,
         },
         timestamp_format: match value("frame_timestamp_format") {
@@ -3885,10 +3889,10 @@ fn auto_config<'a>(model_type: &str, config: &'a Value) -> Result<&'a Value> {
 }
 
 /// The LLaVA fields of a checkpoint with a CLIP vision tower, and its image
-/// processor knobs. The placeholder count comes from the model, as vLLM
-/// counts it: the tower's patch size, its CLS and the model's strategy. The
-/// HF processor counts with `processor_config.json` instead, so a value there
-/// that disagrees is refused: the model rejects that count. The loaders check
+/// processor knobs. The placeholder count comes from the model config: the
+/// tower's patch size, its CLS and the model's strategy. The HF processor
+/// counts with `processor_config.json` instead, so a value there that
+/// disagrees is refused: the model rejects that count. The loaders check
 /// only the processor class that `AutoProcessor` selects.
 fn resolve_llava_fields<'a>(
     classes: &LlavaClasses,

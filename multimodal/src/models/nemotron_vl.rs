@@ -17,7 +17,7 @@
 //! placeholder expands to `<img>`, one `<image>` per feature token, `</img>`.
 //! The spec selects each rule by a field: [`NemotronVlTileRule`] sets the tile
 //! size and the resize kernel, and [`NemotronVlBudget`] sets how the images of
-//! a request share the context. [`NemotronVlProcessor::new`] lists the covered profiles.
+//! a request share the context. The crate README lists the covered profiles.
 //!
 //! The tile size depends on the whole request, so `process_item` is
 //! `Unsupported`: engines call [`MmFamilyProcessor::process_items`]. Routers
@@ -293,17 +293,8 @@ pub struct NemotronVlProcessor {
 }
 
 impl NemotronVlProcessor {
-    /// Refuses a spec outside the profiles that a parity table covers:
-    ///
-    /// | parity reference | `tile_rule` | `request_budget` | `pruned_tokens` | `missing_fps` | `prompt` |
-    /// | --- | --- | --- | --- | --- | --- |
-    /// | the checkpoint's HF remote code | `closest_patch` | `per_image` | any | `omit` | `split_spans` |
-    /// | SGLang 25c1c439 | `native_round` | `text_aware` | `spread` | `zero` | `split_spans` |
-    /// | vLLM 0.34.0 | `closest_patch` | `strict` | `first_group` | `refuse` | `inline_replacement` |
-    ///
-    /// A spec without video needs only a covered `tile_rule` and `request_budget`.
-    /// With `pruning_rate` 0, `pruned_tokens` can take any value.
-    /// With `request_budget = per_image`, video `pruning_rate` must be 0.
+    /// Refuses a field combination that no parity reference covers. The crate
+    /// README lists the covered profiles.
     pub fn new(spec: NemotronVlSpec) -> Result<Self> {
         if [
             spec.image_token_id,

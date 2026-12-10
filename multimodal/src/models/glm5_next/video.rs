@@ -1,12 +1,11 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-//! GLM-5.3-Flash video as SGLang's GLM processor runs it: one canvas for the
-//! clip, every frame stretched to it by torchvision v1's bicubic resize
-//! (SGLang's `resize_mode` "resize"), then
-//! `Glm5NextVideoProcessor`'s normalize and patch order, and
-//! `Glm5NextProcessor`'s expansion of each temporal group into image tokens and
-//! a timestamp.
+//! GLM-5.3-Flash video: one canvas for the clip, every frame stretched to it by
+//! torchvision v1's bicubic resize, then `Glm5NextVideoProcessor`'s normalize
+//! and patch order, and `Glm5NextProcessor`'s expansion of each temporal group
+//! into image tokens and a timestamp. Parity reference: SGLang 25c1c439 with
+//! `resize_mode` "resize".
 
 use super::{Glm5NextVideoSpec, plan_video_grid};
 use crate::image::resize::{Resample, resize_rgb};
@@ -23,8 +22,8 @@ pub(super) struct VideoStage<'a> {
     pub(super) image_token_id: i32,
 }
 
-/// `videos` is the request's video count: SGLang gives each video an equal
-/// share of `max_image_tokens` when there are several.
+/// `videos` is the request's video count: with several, each video gets an
+/// equal share of `max_image_tokens`.
 pub(super) fn process(
     stage: &VideoStage<'_>,
     rgb: &[u8],

@@ -154,7 +154,7 @@ fn video(temporal_patch_size: u32, maintain_aspect_ratio: bool, rate: f64) -> Ne
     }
 }
 
-fn vllm(video: NemotronVlVideoSpec) -> NemotronVlProcessor {
+fn inline_processor(video: NemotronVlVideoSpec) -> NemotronVlProcessor {
     NemotronVlProcessor::new(spec(video)).unwrap()
 }
 
@@ -180,7 +180,7 @@ fn video_tokens_match_the_vllm_routing_copy() {
         serde_json::from_value(common::read_json(&path)["cases"].clone()).unwrap();
     assert_eq!(cases.len(), 9);
     for case in cases {
-        let processor = vllm(NemotronVlVideoSpec {
+        let processor = inline_processor(NemotronVlVideoSpec {
             target_num_patches: case.target_num_patches,
             ..video(
                 case.temporal_patch_size,
@@ -212,16 +212,16 @@ fn video_tokens_match_the_vllm_routing_copy() {
     }
 }
 
-/// 8 frames make 4 groups of 256 `<image>`. At rate 0.75 EVS keeps 256: vLLM
-/// writes them all in the first group, SGLang spreads them over the groups.
+/// 8 frames make 4 groups of 256 `<image>`. At rate 0.75 EVS keeps 256:
+/// `first_group` puts them all in the first group, and `spread` spreads them over the groups.
 #[test]
-fn vllm_writes_every_kept_token_in_the_first_group() {
+fn first_group_and_spread_place_the_kept_tokens() {
     let plan = |processor: &NemotronVlProcessor| processor.plan_video(512, 512, 8).unwrap();
     assert_eq!(
-        plan(&vllm(video(2, true, 0.75))).group_tokens,
+        plan(&inline_processor(video(2, true, 0.75))).group_tokens,
         [256, 0, 0, 0]
     );
-    let sglang = NemotronVlProcessor::new(NemotronVlSpec {
+    let spread = NemotronVlProcessor::new(NemotronVlSpec {
         tile_rule: NemotronVlTileRule::NativeRound,
         request_budget: NemotronVlBudget::TextAware,
         ..spec(NemotronVlVideoSpec {
@@ -232,13 +232,16 @@ fn vllm_writes_every_kept_token_in_the_first_group() {
         })
     })
     .unwrap();
-    assert_eq!(plan(&sglang).group_tokens, [64, 64, 64, 64]);
+    assert_eq!(plan(&spread).group_tokens, [64, 64, 64, 64]);
     // EVS keeps at least one whole group.
     assert_eq!(
-        plan(&vllm(video(2, true, 0.9))).group_tokens,
+        plan(&inline_processor(video(2, true, 0.9))).group_tokens,
         [256, 0, 0, 0]
     );
-    assert_eq!(plan(&vllm(video(2, true, 0.0))).group_tokens, [256; 4]);
+    assert_eq!(
+        plan(&inline_processor(video(2, true, 0.0))).group_tokens,
+        [256; 4]
+    );
 }
 
 #[derive(serde::Deserialize)]
@@ -292,7 +295,7 @@ fn chat_prompts_match_vllm() {
     let cases: Vec<PromptCase> = serde_json::from_value(fixture["cases"].clone()).unwrap();
     assert_eq!(cases.len(), 18);
     for case in &cases {
-        let processor = vllm(NemotronVlVideoSpec {
+        let processor = inline_processor(NemotronVlVideoSpec {
             pruning_rate: case.pruning_rate,
             ..settings.clone()
         });
@@ -328,7 +331,7 @@ fn chat_prompts_match_vllm() {
 
 #[test]
 fn rewrite_takes_the_first_placeholder_ids_of_each_video() {
-    let processor = vllm(video(2, true, 0.0));
+    let processor = inline_processor(video(2, true, 0.0));
     let square = NemotronVlVideo {
         width: 512,
         height: 512,
@@ -376,7 +379,7 @@ fn rewrite_takes_the_first_placeholder_ids_of_each_video() {
         processor.layout(&marked, &[]),
         Err(MmError::InvalidInput { .. })
     ));
-    let unnamed = vllm(NemotronVlVideoSpec {
+    let unnamed = inline_processor(NemotronVlVideoSpec {
         placeholder: String::new(),
         ..video(2, true, 0.0)
     });
@@ -392,7 +395,7 @@ fn rewrite_takes_the_first_placeholder_ids_of_each_video() {
 
 #[test]
 fn each_video_plans_alone_and_needs_its_fps() {
-    let processor = vllm(video(2, true, 0.0));
+    let processor = inline_processor(video(2, true, 0.0));
     let frames = [0, 15, 30, 45];
     let wide = NemotronVlVideo {
         width: 640,
@@ -423,7 +426,7 @@ fn each_video_plans_alone_and_needs_its_fps() {
 }
 
 #[test]
-fn vllm_refuses_video_without_a_frame_target() {
+fn strict_budget_refuses_video_without_a_frame_target() {
     let refused = NemotronVlVideoSpec {
         target_num_patches: 0,
         ..video(2, true, 0.0)

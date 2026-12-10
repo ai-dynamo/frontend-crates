@@ -140,7 +140,7 @@ fn parsed() -> [Value; 3] {
 }
 
 #[test]
-fn model_dir_resolves_the_hf_spec_and_sglang_differs_in_four_fields() {
+fn model_dir_resolves_the_per_image_spec_and_text_aware_differs_in_four_fields() {
     let fixture = sizes_fixture();
     let [config, pre, tokenizer] = parsed();
     let spec = resolve("hf", &config, &pre, &tokenizer).unwrap();
@@ -241,7 +241,7 @@ fn model_dir_reads_the_processor_file_that_transformers_loads() {
 
 /// SGLang's `internvl_utils.py`: two values that no fixture holds, and `sglang_requests`.
 #[test]
-fn sglang_sizes_at_the_edges_of_the_budget() {
+fn text_aware_sizes_at_the_edges_of_the_budget() {
     let mut spec = sizes_fixture()["sglang_spec"].clone();
     // 3 text ids would leave the 1024 tokens the image needs; the fourth shrinks it.
     let plans = planner(&spec, 1027).plan_images(&[IMAGE, TEXT, TEXT, TEXT, TEXT], &[(1024, 1024)]);
@@ -563,7 +563,7 @@ fn sweeps_match_both_references() {
 /// SGLang's processor on blank images (`sglang_cases`): what a router computes
 /// from the sizes alone, with `layout_from_metadata` and `apply_layout`.
 #[test]
-fn sglang_cases_match_from_sizes() {
+fn text_aware_cases_match_from_sizes() {
     let mut failures = Vec::new();
     for case in sizes_fixture()["sglang_cases"].as_array().unwrap() {
         let input_ids: Vec<i32> = (case["input_ids"].as_array().unwrap().iter())
@@ -1001,7 +1001,7 @@ fn nano_video() -> NemotronVlVideoSpec {
 /// vLLM reads the geometry from config.json and never reads
 /// preprocessor_config.json, which holds InternVL tile knobs in FP8 and NVFP4.
 #[test]
-fn nano_omni_model_dir_resolves_the_vllm_spec() {
+fn nano_omni_model_dir_resolves_the_strict_budget_spec() {
     let [config, pre, tokenizer] = nano_parsed();
     let spec = resolve("nano", &config, &pre, &tokenizer).unwrap();
     let vllm = nano_spec();
@@ -1177,7 +1177,7 @@ fn nano_omni_refuses_what_vllm_would_size_another_way() {
 
 /// `compute_params` of vLLM 0.34.0's tiler on images that have only a size.
 #[test]
-fn vllm_requests_match_vllm() {
+fn strict_budget_requests_match_vllm() {
     let fixture = nano_omni_fixture();
     for request in fixture["vllm_requests"].as_array().unwrap() {
         let planner = planner(
@@ -1198,7 +1198,7 @@ fn vllm_requests_match_vllm() {
 
 /// The counts that Dynamo's in-tree Nano Omni counter pins; vLLM 0.34.0 gives them too.
 #[test]
-fn vllm_sizing_gives_dynamos_in_tree_counts() {
+fn strict_budget_gives_dynamos_in_tree_counts() {
     let spec = nano_omni_fixture()["vllm_spec"].clone();
     let tokens = |max_model_len, sizes: &[(u32, u32)]| -> Vec<u32> {
         let plans = planner(&spec, max_model_len).plan_images(&[], sizes);
@@ -1275,7 +1275,7 @@ fn context_per_call_matches_a_rebuilt_spec() {
 /// A router plans the whole request: `request_budget = strict` has no per-item
 /// count and no pixel path, and plans video only with the spec's video settings.
 #[test]
-fn vllm_sizing_plans_the_request_from_metadata() {
+fn strict_budget_plans_the_request_from_metadata() {
     let spec = nano_spec();
     let processor = NemotronVlProcessor::new(spec.clone()).unwrap();
     assert!(processor.capabilities().supports(Modality::Video));
@@ -1321,7 +1321,7 @@ fn vllm_sizing_plans_the_request_from_metadata() {
 
 /// vLLM's tiler on random sizes and requests, digested as `generate.py` digests them.
 #[test]
-fn vllm_sweeps_match_vllm() {
+fn strict_budget_sweeps_match_vllm() {
     let fixture = nano_omni_fixture();
     let spec = &fixture["vllm_spec"];
     let lone = planner(spec, spec["max_model_len"].as_u64().unwrap());

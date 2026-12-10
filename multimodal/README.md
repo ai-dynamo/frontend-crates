@@ -216,7 +216,7 @@ decoded media or a passthrough URL.
 | boot, per model | `registry::spec_from_model_dir`, then `ProcessorSpec::model_facts` | config dir → `ProcessorSpec` and its `ModelFacts`; `Err` = model unsupported |
 | boot, per worker pool | `registry::build_processor` | spec pre-resolved by the engine's gate or config dir → `Box<dyn MmFamilyProcessor>` |
 | boot | `image::mirrors_pillow` | the engine's `PIL.__version__` → whether the crate gives the same pixels as that Pillow release (`image::PILLOW_VERSIONS`) |
-| per image without a supplied hash | `content_hash_bytes` | encoded bytes → SGLang's fallback `u64` identity |
+| per image without a supplied hash | `content_hash_bytes` | encoded bytes → a `u64` identity of the image |
 | per image | `MmFamilyProcessor::decode_image` | bytes + `DecodeLimits` → `DecodedMedia::Image`, or `DecodedMedia::ImageRgba` for a family that composites alpha after its resize (8-bit samples and 16-bit PNG, header-checked caps, family-specific EXIF and alpha policy) |
 | per image | `MmFamilyProcessor::process_item` | `DecodedMedia` → `ProcessedItem` (preserves modality, feature-token count, tensors, and optional geometry) |
 | per request, in place of the per-image call | `MmFamilyProcessor::process_items` | unexpanded input_ids + every `DecodedMedia` of the request → `ProcessedItem`s. The same result for most families; a family that sizes media by the whole request needs it and refuses `process_item` (§8) |
@@ -673,8 +673,8 @@ return `Unsupported`.
 **Video.** `Glm5NextImageProcessor` takes video when `Glm5NextSpec.video` holds
 the `video_processor` knobs (`fps`, `max_frames`, the six geometry knobs with
 a budget for the whole clip, `image_mean`, `image_std`) and the
-`<|begin_of_image|>` / `<|end_of_image|>` ids. It mirrors SGLang's GLM
-processor, the engine that consumes it:
+`<|begin_of_image|>` / `<|end_of_image|>` ids. The video path follows these
+rules:
 
 - `video::sample::plan_frames(&rule, total_frames, fps, duration)`, with the
   `FrameRule::GlmWalk` that `ProcessorSpec::frame_rule` gives, picks the
@@ -700,12 +700,12 @@ processor, the engine that consumes it:
   the frame count; each frame is stretched to it with torchvision v1's float
   bicubic (`Resample::AtenF32Bicubic`), normalized, and patchified two frames
   per temporal group into `pixel_values_videos` and `video_grid_thw`. It
-  refuses a clip when HF's video processor, which SGLang runs on the resized
-  frames, plans a different canvas from them.
+  refuses a clip when HF's video processor, run on the resized frames, plans a
+  different canvas from them.
   `process_items` gives each of a request's videos `max_image_tokens / count`;
   `process_item` refuses a video, because its size depends on the request.
   A cache of processed video items must therefore key on that count too.
-  SGLang's per-request `max_tokens_per_frame` and `max_image_tokens` are not
+  The per-request `max_tokens_per_frame` and `max_image_tokens` are not
   inputs here: the spec values apply, so a host refuses a request that sets
   them. Through `FrameRule::limit`, a request's `fps` replaces the frame
   rule's rate and its `max_frames` can only lower the rule's cap.
@@ -1244,11 +1244,12 @@ table from the HF processor.
 
 `models::muse_spark::MuseSparkProcessor` (`ProcessorSpec::MuseSpark` for images,
 `ProcessorSpec::MuseSparkOmni` with video or audio; JSON `"family": "muse_spark"`,
-with `video` and `audio` keys beside the image fields) mirrors SGLang's
-`MuseSpark1xOmniMultimodalProcessor`
-on the CPU. Transformers has no `MuseSparkProcessor`. Its
+with `video` and `audio` keys beside the image fields) follows the rules
+below. Transformers has no `MuseSparkProcessor`. Its
 `MuseGlimmerImageProcessor`, which the checkpoint names, sizes without the
-token minimum and with another fallback, so SGLang is the reference.
+token minimum and with another fallback. Parity reference: SGLang's
+`MuseSpark1xOmniMultimodalProcessor` on the CPU (`muse_spark_omni.py` blob
+`bef644bb`).
 
 - **Size.** One token per `patch_size * merge_size` (28) pixel cell. The
   ideal grid is the image in cells, scaled at its aspect ratio into
@@ -1259,10 +1260,10 @@ token minimum and with another fallback, so SGLang is the reference.
   decided by CPython's iteration order of the `set` that holds them, which
   `grid` reproduces.
 - **Pixels.** `decode_image` is the trait default (PIL `convert("RGB")`, no
-  EXIF transpose, as SGLang's loader). `process_item` resizes with Pillow's
+  EXIF transpose). `process_item` resizes with Pillow's
   Lanczos (`image::resize`), normalizes `(v / 255 - mean) / std` in f32, and
-  returns planar `[3, H, W]` f32 with no model kwargs. Both SGLang image
-  backends resize with Lanczos.
+  returns planar `[3, H, W]` f32 with no model kwargs. Parity reference:
+  SGLang's two image backends, which both resize with Lanczos.
 - **Prompt.** The chat template writes one `<|patch|>` per image. The layout
   replaces it with `<|image_start|>`, one `<|patch|>` per cell, and
   `<|image_end|>`; the `<|patch|>` run takes the embeddings. Positions are
@@ -1281,7 +1282,7 @@ token minimum and with another fallback, so SGLang is the reference.
   timestamp text of the clip's first frame and one `<|video|>` per cell, then
   `<|vid_end|>`. The host encodes the timestamp text through
   `layout_with_text`.
-- **Audio.** `process_item` takes PCM at 24 kHz, SGLang's `AUDIO_SAMPLE_RATE`,
+- **Audio.** `process_item` takes PCM at 24 kHz (`MuseSparkAudioSpec::SAMPLE_RATE`),
   and averages up to 4 channels to one mono `[n]` f32 waveform as torch's
   `mean(dim=0)` does (a sum in channel order, then a division). Torch sums
   more channels in another order, so more are `InvalidInput`. The item
@@ -1292,15 +1293,14 @@ token minimum and with another fallback, so SGLang is the reference.
   feature-token runs equal the item's, one run per image, clip or audio, as
   SGLang's `_find_runs` checks. Any other span is `InvalidInput`.
 
-`spec_from_model_dir` reads what SGLang reads: the ids from `tokenizer.json`,
+`spec_from_model_dir` reads the ids from `tokenizer.json`,
 the cell and `patch_temporal` from `config.json` `vision_config`, and
 `fps`, `num_frames`, `max_video_frame_tokens` and `frame_timestamp_format`
 from the `video_processor` entry of `processor_config.json`, with
 `PreprocessConfig`'s defaults (2, 96, 144 and `Time: {s:.1f}s`) for a
-missing key. The image bounds and normalization are SGLang's (1 to 4096
-tokens, mean and std 0.5). SGLang reads no image processor file for Muse,
-so neither does the resolver. The spec takes no video when the tokenizer
-lacks a video id, or when `processor_config.json`, its `video_processor`
+missing key. The image bounds and normalization are fixed (1 to 4096
+tokens, mean and std 0.5). The resolver reads no image processor file. The
+spec takes no video when the tokenizer lacks a video id, or when `processor_config.json`, its `video_processor`
 entry or a video value is malformed. Images resolve in each case.
 `samples_per_token` is the
 product of `config.json` `audio_config.patch_sizes` (1920 when omitted), and
@@ -1322,11 +1322,12 @@ layout, so a host that resamples or downmixes another way gives other samples.
 decodes the frames `frame_indices` picks. SGLang samples a frame list that a
 host decoded itself a second time; this crate does not.
 
-Not implemented: SGLang's text placeholders `<image>`, `<video>` and `<audio>`
-in a raw prompt are `InvalidInput`. SGLang expands them; the chat template
-writes `<|patch|>`, `<|video|>` and `<|audio|>` instead, and escapes `<image>`
-in user text. A media token with no item is `InvalidInput` too, where SGLang
-leaves its text placeholder in the prompt.
+Not implemented: the text placeholders `<image>`, `<video>` and `<audio>`
+in a raw prompt stay text, so their media items are `InvalidInput`. SGLang
+expands them; the chat template writes `<|patch|>`, `<|video|>` and
+`<|audio|>` instead, and escapes `<image>` in user text. A media token with no
+item is `InvalidInput` too, where SGLang leaves its text placeholder in the
+prompt.
 
 SGLang's optional GPU resize gives other pixel values. Pillow 12.1 and 13
 order the two Lanczos passes differently from Pillow 12.2 and 12.3, which
@@ -1371,11 +1372,11 @@ PYTHONPATH=<sglang>/python python multimodal/tests/fixtures/muse_spark/generate_
 ## 11. Inkling images
 
 `models::inkling::InklingProcessor` (`ProcessorSpec::Inkling`, JSON
-`"family": "inkling"`) mirrors SGLang's `InklingImageProcessor`
+`"family": "inkling"`) serves `inkling_mm_model`: Inkling and Inkling-Small.
+Inkling 2 has another processor, which this family does not mirror. Parity
+reference: SGLang a8f2d96a8f, `InklingImageProcessor`
 (`python/sglang/srt/multimodal/inkling/image_processing.py`) and its default
-sglang-mm kernel, which give the same values. It serves `inkling_mm_model`:
-Inkling and Inkling-Small. Inkling 2 has another processor, which this
-family does not mirror.
+sglang-mm kernel, which give the same values.
 
 - **Size.** The long edge grows by `rescale_image_frac` (2), to at most
   `rescale_image_max_upscaled_long_edge` (2048) pixels. An image that is
@@ -1386,17 +1387,17 @@ family does not mirror.
   `ceil(h / patch_size)` rows and `w / patch_size + 1` columns, so the last
   column always holds pad. Each value is `(x / 255 - mean) / std` in f32,
   rounded to bfloat16; a pad position takes `x / 255 = -1 / 255`. The
-  feature is `[patches, 2, patch_size, patch_size, 3]` bfloat16, because
-  SGLang repeats each patch on a time axis of 2 for the model's hMLP.
+  feature is `[patches, 2, patch_size, patch_size, 3]` bfloat16: each patch
+  repeats on a time axis of 2 for the model's hMLP.
 - **Prompt.** Each placeholder becomes a run of one placeholder per patch,
   with no literal ids. Positions are 1-D.
-- **Spec.** SGLang's processor reads only `config.json`:
+- **Spec.** The resolver reads only `config.json`:
   `vision_config.patch_size` (16 when absent, `InklingVisionConfig`'s
-  default) and `image_token_id` (-101 when absent, the placeholder of
-  SGLang's Inkling renderer). A `vision_config` without `decoder_dmodel`
-  takes no images, which is `Unsupported`. The rescale knobs, the mean and
-  the std are the defaults of SGLang's `InklingImageProcessor`; the
-  checkpoint's `processor_config.json` plays no part.
+  default) and `image_token_id` (-101 when absent: the renderer's
+  placeholder, a negative id that no tokenizer gives). A `vision_config`
+  without `decoder_dmodel` takes no images, which is `Unsupported`. The rescale knobs, the mean and
+  the std are fixed defaults; the checkpoint's `processor_config.json` plays
+  no part.
 
 transformers' `InklingImageProcessor` gives other values: its default does
 not rescale, the checkpoint's `resample: 3` selects bicubic for a rescale,
@@ -1897,8 +1898,8 @@ frames into tensors yet:
   through libvpx when NVDEC cannot (both loaded at runtime; 64-bit Linux).
   `decode_frames` keeps the frames the caller names and resizes each to the
   size a `video_decode::Fit` gives. The decoder itself knows no model.
-- `video`: per-request options. `VideoOptions` (`fps`, `max_frames`,
-  `num_frames`, vLLM's `media_io_kwargs.video` keys) and `resolve_num_frames`
+- `video`: per-request options. `VideoOptions` (the request keys `fps`,
+  `max_frames` and `num_frames`) and `resolve_num_frames`
   give the frame count, and `video::sample::plan_frames` gives the frames of a
   model's `FrameRule`; `VideoPixelBudget` (`total_pixels`,
   `max_pixels_per_frame`, specific to this crate) carries pixel budgets.
@@ -1938,9 +1939,9 @@ or the existing JSON spec with `audio_token_id`, `audio_start_id` and
 `audio::decode::decode_wav_pcm16` with `audio-decode` before processing.
 
 The profile rejects clips longer than 30 seconds. For accepted clips, it pads
-to 30 seconds and counts `ceil(samples / 160)` valid frames, following SGLang's
-Python processor. Hugging Face `AutoProcessor` with `padding=True` can count
-`floor(samples / 160)` frames for a single clip. For example, 160,096 samples
+to 30 seconds and counts `ceil(samples / 160)` valid frames. Parity reference:
+SGLang's Python processor. Hugging Face `AutoProcessor` with `padding=True` can
+count `floor(samples / 160)` frames for a single clip. For example, 160,096 samples
 give 131 audio tokens with this profile and 130 with that AutoProcessor path.
 
 As in [#607](https://github.com/ai-dynamo/frontend-crates/issues/607), metadata
