@@ -3,6 +3,13 @@
 # One sentence for each difference from HF in hy4.json. README.md, "The report",
 # gives the format. A comment names the code that the sentence rests on.
 
+["dynamo-multimodal"]
+# multimodal/src/image/decode/transparency.rs decode_rgb_on_white: vLLM's convert_image_mode. The
+# TARGET of families/hy_v4_vl.py gives every case the torchvision resample (Resampler::AtenU8).
+features = "The crate follows vLLM: it puts an image with an alpha band over white, makes the tRNS gray of the 16-bit gray PNG white, and gives the PIL cases the torchvision values."
+# families/hy_v4_vl.py case(): a request's size gives the crate the checkpoint's min_pixels and max_pixels.
+"shapes, grid, ids, offsets, mrope" = "The crate follows vLLM, which replaces a request's `size` with the checkpoint's `min_pixels` and `max_pixels`, so the pixel bounds of a request do not change the resize."
+
 [vllm]
 # vllm 0.35.0: multimodal/image.py convert_image_mode converts an image with an alpha band or a
 # transparency entry to RGBA and pastes it over (255, 255, 255); transformers 5.27.0

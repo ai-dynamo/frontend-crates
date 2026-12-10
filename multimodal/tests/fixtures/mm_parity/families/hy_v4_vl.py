@@ -3,6 +3,8 @@
 """HY4-VL (`hy_v4_vl`) images: one case per decode form at the shipped pixel
 bounds, sizes from one pixel to the aspect ratio limit of 200, request pixel
 bounds, two images, the PIL backend, and the inputs both sides refuse. The
+crate follows vLLM, which ignores a request's `size` and the PIL backend, so
+those cases give the crate the checkpoint's bounds and the torchvision resize. The
 prompt is the chat template's. An image is its `[h * w, 768]` slice of
 `pixel_values` and takes `rows * (cols + 1)` placeholders: each merged row
 ends with a newline token. The baseline's M-RoPE is `HYV4VLModel.get_rope_index`
@@ -21,7 +23,11 @@ from transformers.models.hy_v4_vl import HYV4VLModel
 from frameworks import hf, reason, sha256, worker
 
 FILE = "hy4.json"
-TARGET = "hf"
+TARGET = "vllm"
+TARGET_REASON = (
+    "vLLM 0.35.0 is the only engine that serves Hy4. It puts an image with alpha over white, "
+    "replaces a request's size with the checkpoint's pixel bounds, and has no PIL backend."
+)
 ID_MAP = {}
 
 FORMATS = [
@@ -87,6 +93,8 @@ BOUNDS = [
     ("wide_300x24.png max_pixels 4096", "wide_300x24.png", (1024, 4096)),
     ("rgb_96x80.png min_pixels 262144", "rgb_96x80.png", (262144, 4194304)),
 ]
+# The min_pixels and max_pixels keys, which vLLM also honors.
+KEY_BOUNDS = [("large_800x600.jpg pixel keys 65536", "large_800x600.jpg", (4096, 65536))]
 PIL = [
     "rgb_333x251.jpg",
     "rgba_80x60.png",
@@ -155,18 +163,23 @@ def cases(model_dir, load=hf.processor):
     size = load(model_dir, "torchvision").image_processor.size
     shipped = (size.shortest_edge, size.longest_edge)
 
-    def case(name, images, backend="torchvision", bounds=None):
+    def case(name, images, backend="torchvision", bounds=None, keys=False):
         min_pixels, max_pixels = bounds or shipped
-        kwargs = {"size": {"shortest_edge": min_pixels, "longest_edge": max_pixels}}
+        kwargs = (
+            {"min_pixels": min_pixels, "max_pixels": max_pixels}
+            if keys
+            else {"size": {"shortest_edge": min_pixels, "longest_edge": max_pixels}}
+        )
+        honored = keys or TARGET == "hf"
         return {
             "name": name,
             "images": images,
             "backend": backend,
             "image_kwargs": {} if bounds is None else kwargs,
             "spec": {
-                "min_pixels": min_pixels,
-                "max_pixels": max_pixels,
-                "resample": "pil" if backend == "pil" else "aten_u8",
+                "min_pixels": min_pixels if honored else shipped[0],
+                "max_pixels": max_pixels if honored else shipped[1],
+                "resample": "pil" if backend == "pil" and TARGET == "hf" else "aten_u8",
             },
             "input_ids": tokenizer.encode(prompt(len(images)), add_special_tokens=False),
         }
@@ -176,6 +189,8 @@ def cases(model_dir, load=hf.processor):
     yield case(*MULTI)
     for name, image, bounds in BOUNDS:
         yield case(name, [image], bounds=bounds)
+    for name, image, bounds in KEY_BOUNDS:
+        yield case(name, [image], bounds=bounds, keys=True)
     for name in PIL:
         yield case(f"{name} pil", [name], "pil")
     yield case(*PIL_MULTI, "pil")

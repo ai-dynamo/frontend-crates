@@ -14,7 +14,7 @@
 
 use std::borrow::Cow;
 
-use crate::image::decode::{DecodeLimits, decode_rgb_transparency_on_white};
+use crate::image::decode::{DecodeLimits, decode_rgb_on_white};
 use crate::image::resize::try_resize_rgb;
 use crate::models::qwen_vl::{
     MropeItem, Resampler, mrope_image_only, normalize_lut, patchify, smart_resize,
@@ -93,6 +93,11 @@ impl HyV4VlProcessor {
                 "hy_v4_vl spec: image_mean must be finite and image_std finite and positive",
             ));
         }
+        if spec.resample != Resampler::AtenU8 {
+            return Err(MmError::invalid_input(
+                "hy_v4_vl spec: resample must be aten_u8, the torchvision kernel of vLLM",
+            ));
+        }
         let lut = core::array::from_fn(|c| {
             normalize_lut(spec.resample, spec.image_mean[c], spec.image_std[c])
         });
@@ -111,17 +116,24 @@ impl HyV4VlProcessor {
     }
 
     fn image_size(&self, height: usize, width: usize) -> Result<(usize, usize)> {
-        smart_resize(
+        let (th, tw) = smart_resize(
             height,
             width,
             self.cell(),
             self.spec.min_pixels,
             self.spec.max_pixels,
-        )
+        )?;
+        if th
+            .checked_mul(tw)
+            .is_none_or(|pixels| pixels > self.spec.max_pixels)
+        {
+            return Err(MmError::invalid_input(
+                "hy_v4_vl: image aspect ratio and patch rounding exceed max_pixels",
+            ));
+        }
+        Ok((th, tw))
     }
 
-    /// Resize the `h` x `w` image to `th` x `tw` and patchify it:
-    /// `[(th / ps) * (tw / ps), 3 * ps * ps]`.
     fn item(
         &self,
         rgb: &[u8],
@@ -203,9 +215,8 @@ impl HyV4VlProcessor {
 }
 
 impl MmFamilyProcessor for HyV4VlProcessor {
-    /// `load_image`, then the image processor's `convert_to_rgb`.
     fn decode_image(&self, data: &[u8], limits: &DecodeLimits) -> Result<DecodedMedia> {
-        let (rgb, height, width) = decode_rgb_transparency_on_white(data, limits)?;
+        let (rgb, height, width) = decode_rgb_on_white(data, limits)?;
         Ok(DecodedMedia::Image { rgb, height, width })
     }
 
@@ -443,11 +454,31 @@ mod tests {
                 image_std: [0.5, 0.0, 0.5],
                 ..base.clone()
             },
+            HyV4VlSpec {
+                resample: Resampler::Pil,
+                ..base.clone()
+            },
         ] {
             assert!(matches!(
                 HyV4VlProcessor::new(spec),
                 Err(MmError::InvalidInput { .. })
             ));
         }
+    }
+
+    #[test]
+    fn image_size_refuses_patch_rounding_past_max_pixels() {
+        let processor = HyV4VlProcessor::new(HyV4VlSpec {
+            min_pixels: 1024,
+            max_pixels: 4096,
+            ..spec()
+        })
+        .unwrap();
+        assert_eq!(processor.image_size(64, 64).unwrap(), (64, 64));
+        // vLLM's smart_resize scales 16x3000 up to min_pixels: 32 x 448 > 4096.
+        assert!(matches!(
+            processor.image_size(16, 3000),
+            Err(MmError::InvalidInput { .. })
+        ));
     }
 }

@@ -2122,14 +2122,37 @@ pub fn spec_from_model_dir(dir: &std::path::Path) -> Result<ProcessorSpec> {
             let spec = resolve_hy_v4_vl(&config, &sources)?;
             let tokenizer_config =
                 read_optional_json(dir, "tokenizer_config.json")?.unwrap_or_default();
+            // transformers loads the versioned tokenizer that `fast_tokenizer_files` names.
+            let versioned = &tokenizer_config["fast_tokenizer_files"];
+            if !versioned.is_null() {
+                return Err(MmError::unsupported(format!(
+                    "hy_v4_vl: tokenizer_config.json fast_tokenizer_files {versioned} cannot be honored"
+                )));
+            }
             // transformers reads special_tokens_map.json only without an added_tokens_decoder.
             let legacy = match tokenizer_config.get("added_tokens_decoder") {
                 None => read_optional_json(dir, "special_tokens_map.json")?,
                 Some(_) => None,
             };
             let token = hy_v4_vl_image_token(&tokenizer_config, legacy.as_ref())?;
-            let added = NemotronTokenizer::<serde::de::IgnoredAny>::parse(&tokenizer()?)?;
-            let id = added.token_id(&token)?;
+            let tokenizer = NemotronTokenizer::<Value>::parse(&tokenizer()?)?;
+            let id = tokenizer.token_id(&token)?;
+            // The tokenizer encodes the token by its `model.vocab` entry when it has one,
+            // the last one in a Unigram list.
+            let vocab = &tokenizer.model["vocab"];
+            let entry = match vocab.as_array() {
+                Some(pieces) => (pieces.iter())
+                    .rposition(|piece| piece[0] == token)
+                    .map(|at| json!(at)),
+                None => vocab.get(&token).cloned(),
+            };
+            if let Some(vocab) = entry
+                && vocab.as_i64() != Some(id.into())
+            {
+                return Err(MmError::invalid_input(format!(
+                    "hy_v4_vl: tokenizer.json maps {token} to {id} in added_tokens and to {vocab} in model.vocab"
+                )));
+            }
             if id != spec.image_token_id {
                 return Err(MmError::invalid_input(format!(
                     "hy_v4_vl: config.json image_token_id = {} but tokenizer.json maps {token} to {id}",
@@ -3533,17 +3556,23 @@ const LLAVA_NEXT: LlavaClasses = LlavaClasses {
     ],
 };
 
-/// Refuses a LLaVA or HY4-VL model whose `AutoProcessor` class belongs to another family.
-/// `files` are the settings that `AutoProcessor` reads before `config.json`, in its order.
+/// The `AutoProcessor` class of each model type whose loaders check it.
+const PROCESSOR_CLASSES: &[(&str, &str)] = &[
+    (LLAVA.model_type, LLAVA.processor),
+    (LLAVA_NEXT.model_type, LLAVA_NEXT.processor),
+    ("hy_v4_vl", "HYV4VLProcessor"),
+];
+
+/// Refuses a model of [`PROCESSOR_CLASSES`] whose `AutoProcessor` class belongs to another
+/// family. `files` are the settings that `AutoProcessor` reads before `config.json`, in its order.
 fn check_processor_class<'a>(
     config: &'a Value,
     files: impl IntoIterator<Item = Option<&'a Map<String, Value>>>,
 ) -> Result<()> {
-    let (model_type, processor) = match config["model_type"].as_str() {
-        Some("llava") => (LLAVA.model_type, LLAVA.processor),
-        Some("llava_next") => (LLAVA_NEXT.model_type, LLAVA_NEXT.processor),
-        Some("hy_v4_vl") => ("hy_v4_vl", "HYV4VLProcessor"),
-        _ => return Ok(()),
+    let Some(&(model_type, processor)) = (PROCESSOR_CLASSES.iter())
+        .find(|(model_type, _)| config["model_type"].as_str() == Some(model_type))
+    else {
+        return Ok(());
     };
     let model = std::iter::once_with(|| auto_config(model_type, config).map(Value::as_object));
     match processor_class(files.into_iter().map(Ok).chain(model))? {
@@ -4106,8 +4135,7 @@ fn resolve_gemma4(
     Ok(spec)
 }
 
-/// Knobs of the HY4-VL image processor with one honored value. The image
-/// resize is bicubic whatever `resample` says.
+/// Knobs of the HY4-VL image processor with one honored value.
 const HY_V4_VL_PINNED: &[(&str, Predicate)] = &[
     ("do_resize", |v| v.as_bool() == Some(true)),
     ("do_rescale", |v| v.as_bool() == Some(true)),
@@ -4116,6 +4144,8 @@ const HY_V4_VL_PINNED: &[(&str, Predicate)] = &[
     ("rescale_factor", |v| v.as_f64() == Some(1.0 / 255.0)),
     ("temporal_patch_size", |v| v.as_u64() == Some(1)),
     ("spatial_patch_size", |v| v.as_u64() == Some(1)),
+    // vLLM resizes LANCZOS as BICUBIC.
+    ("resample", |v| matches!(v.as_u64(), Some(1 | 3))),
     // On another device, torchvision resizes with another kernel.
     ("device", |v| v.is_null() || v.as_str() == Some("cpu")),
     // `AutoImageProcessor` reads a null class as missing.
@@ -4125,7 +4155,9 @@ const HY_V4_VL_PINNED: &[(&str, Predicate)] = &[
 ];
 
 /// Knobs that the resolver reads, or that the image processor does not read.
+/// `check_processor_class` checks a flat file's `processor_class`.
 const HY_V4_VL_FREE: &[&str] = &[
+    "processor_class",
     "patch_size",
     "merge_size",
     "size",
@@ -4134,7 +4166,6 @@ const HY_V4_VL_FREE: &[&str] = &[
     "max_image_size",
     "image_mean",
     "image_std",
-    "resample",
     "do_sample_frames",
     "fps",
     "num_frames",
@@ -4236,6 +4267,7 @@ fn hy_v4_vl_image_token(config: &Value, legacy: Option<&Value>) -> Result<String
 /// the knobs of the image processor, with the defaults of `HYV4VLImageProcessor`.
 /// The video processor is not read.
 fn resolve_hy_v4_vl(config: &Value, sources: &ProcessorSources) -> Result<HyV4VlSpec> {
+    let config = auto_config("hy_v4_vl", config)?;
     // transformers loads the versioned config that `configuration_files` names for its version.
     let versioned = &config["configuration_files"];
     if !versioned.is_null() {
@@ -4258,10 +4290,9 @@ fn resolve_hy_v4_vl(config: &Value, sources: &ProcessorSources) -> Result<HyV4Vl
     check_hy_v4_vl_knobs(knobs)?;
     // `AutoImageProcessor` takes a class that the settings omit from `config.json`.
     if knobs.get("image_processor_type").is_none_or(Value::is_null) {
-        let model = auto_config("hy_v4_vl", config)?;
         match (
-            &model["image_processor_type"],
-            &model["auto_map"]["AutoImageProcessor"],
+            &config["image_processor_type"],
+            &config["auto_map"]["AutoImageProcessor"],
         ) {
             (class, Value::Null) if class.is_null() || hy_v4_vl_image_class(class) => {}
             (class, Value::Null) | (_, class) => {
@@ -4302,6 +4333,28 @@ fn resolve_hy_v4_vl(config: &Value, sources: &ProcessorSources) -> Result<HyV4Vl
         )
     })?;
     spec.resample = default_resampler(knobs);
+    // The text embedding has `vocab_size` rows: a larger id fails the model. `HYV4VLConfig`
+    // fills a missing text_config key from the top level, then from `HYV4Config`.
+    let ids = [
+        Some(spec.image_token_id),
+        spec.image_start_token_id,
+        spec.image_end_token_id,
+    ];
+    let vocab = match (config["text_config"].get("vocab_size")).or(config.get("vocab_size")) {
+        None => 120832,
+        Some(size) => size.as_u64().ok_or_else(|| {
+            MmError::invalid_input(format!(
+                "hy_v4_vl: config.json vocab_size {size} is not a size"
+            ))
+        })?,
+    };
+    if let Some(id) =
+        (ids.into_iter().flatten()).find(|&id| u64::try_from(id).map_or(true, |id| id >= vocab))
+    {
+        return Err(MmError::invalid_input(format!(
+            "hy_v4_vl: token id {id} is outside vocab_size {vocab}"
+        )));
+    }
     // The vision tower takes patches only at the geometry of config.json vision_config.
     // `HYV4VLVisionConfig` defaults patch_size, spatial_merge_size and num_channels; it
     // defines no other key here.
@@ -5583,6 +5636,51 @@ mod tests {
         }
     }
 
+    /// transformers 5.27 loads a versioned tokenizer file, and encodes an added token by its
+    /// `model.vocab` entry.
+    #[test]
+    fn hy_v4_vl_dirs_refuse_a_tokenizer_that_transformers_reads_otherwise() {
+        let dir = std::env::temp_dir().join(format!(
+            "mm-registry-hy4-tokenizer-files-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("config.json"), HY4_CONFIG).unwrap();
+        std::fs::write(dir.join("processor_config.json"), HY4_PROCESSOR).unwrap();
+        let resolve = |tokenizer_config: Value, tokenizer: &Value| {
+            std::fs::write(
+                dir.join("tokenizer_config.json"),
+                tokenizer_config.to_string(),
+            )
+            .unwrap();
+            std::fs::write(dir.join("tokenizer.json"), tokenizer.to_string()).unwrap();
+            spec_from_model_dir(&dir)
+        };
+        let added: Value = serde_json::from_str(&hy4_tokenizer()).unwrap();
+        let mut conflict = added.clone();
+        conflict["model"]["vocab"][HY4_IMAGE_TOKEN] = json!(120000);
+        let mut agrees = added.clone();
+        agrees["model"]["vocab"][HY4_IMAGE_TOKEN] = json!(120120);
+        // A Unigram vocab gives each piece the id of its position.
+        let mut unigram = added.clone();
+        unigram["model"]["vocab"] = json!([["<unk>", 0.0], [HY4_IMAGE_TOKEN, 0.0]]);
+        let image_token = json!({"image_token": HY4_IMAGE_TOKEN});
+        let mut versioned = image_token.clone();
+        versioned["fast_tokenizer_files"] = json!(["tokenizer.5.0.0.json"]);
+        let results = [
+            resolve(versioned, &added),
+            resolve(image_token.clone(), &conflict),
+            resolve(image_token.clone(), &unigram),
+            resolve(image_token, &agrees),
+        ];
+        std::fs::remove_dir_all(&dir).unwrap();
+        let [versioned, conflict, unigram, agrees] = results;
+        assert!(matches!(versioned, Err(MmError::Unsupported { .. })));
+        assert!(matches!(conflict, Err(MmError::InvalidInput { .. })));
+        assert!(matches!(unigram, Err(MmError::InvalidInput { .. })));
+        assert!(matches!(agrees, Ok(ProcessorSpec::HyV4Vl(_))));
+    }
+
     #[test]
     fn hy_v4_vl_resolves_hy4_and_refuses_other_knobs() {
         let resolved = |config: &Value, processor: &Value| match spec_from_hf_configs(
@@ -5681,6 +5779,12 @@ mod tests {
                     &config,
                     &edited(|p| p["image_processor"]["min_pixels"] = Value::Null)
                 ),
+                // A flat preprocessor_config.json names the processor class.
+                resolved(&config, &{
+                    let mut flat = processor["image_processor"].clone();
+                    flat["processor_class"] = json!("HYV4VLProcessor");
+                    flat
+                }),
             ]
             .map(Result::unwrap),
             [
@@ -5698,8 +5802,12 @@ mod tests {
                     ..spec.clone()
                 },
                 spec.clone(),
+                spec.clone(),
             ]
         );
+        // vLLM resizes LANCZOS as BICUBIC.
+        let bicubic = edited(|p| p["image_processor"]["resample"] = json!(3));
+        assert_eq!(resolved(&config, &bicubic).unwrap(), spec);
         // The crate reads no video processor.
         for processor in [
             edited(|p| p["video_processor"]["resample"] = json!(0)),
@@ -5726,6 +5834,8 @@ mod tests {
         channels_4["vision_config"]["num_channels"] = json!(4);
         let mut versioned = config.clone();
         versioned["configuration_files"] = json!(["config.5.0.0.json"]);
+        let mut custom_config = config.clone();
+        custom_config["auto_map"] = json!({"AutoConfig": "configuration_x.XConfig"});
         let classless = edited(|p| {
             p.as_object_mut().unwrap().remove("processor_class");
         });
@@ -5745,6 +5855,14 @@ mod tests {
             (
                 &config,
                 edited(|p| p["image_processor"]["temporal_patch_size"] = json!(2)),
+            ),
+            (
+                &config,
+                edited(|p| p["image_processor"]["resample"] = json!(2)),
+            ),
+            (
+                &config,
+                edited(|p| p["image_processor"]["resample"] = Value::Null),
             ),
             (
                 &config,
@@ -5773,6 +5891,7 @@ mod tests {
             (&remote_image_class, untyped.clone()),
             (&channels_4, processor.clone()),
             (&versioned, processor.clone()),
+            (&custom_config, processor.clone()),
         ] {
             assert!(
                 matches!(
@@ -5792,7 +5911,22 @@ mod tests {
             image["size"] = json!({"longest_edge": 4194304});
         });
         let scalar_size = edited(|p| p["image_processor"]["size"] = json!(64));
+        // The text embedding of 120120 rows has no row for the image id.
+        let mut vocab_120120 = config.clone();
+        vocab_120120["text_config"]["vocab_size"] = json!(120120);
+        let mut vocab_120121 = config.clone();
+        vocab_120121["text_config"]["vocab_size"] = json!(120121);
+        let mut top_vocab_120120 = config.clone();
+        top_vocab_120120["vocab_size"] = json!(120120);
+        // `HYV4VLConfig` takes the nested value first and refuses a null one.
+        let mut null_vocab = config.clone();
+        null_vocab["text_config"]["vocab_size"] = Value::Null;
+        null_vocab["vocab_size"] = json!(120832);
+        assert_eq!(resolved(&vocab_120121, &processor).unwrap(), spec);
         for (config, processor) in [
+            (&vocab_120120, &processor),
+            (&top_vocab_120120, &processor),
+            (&null_vocab, &processor),
             (&null_image_token, &processor),
             (&config, &partial_size),
             (&config, &scalar_size),

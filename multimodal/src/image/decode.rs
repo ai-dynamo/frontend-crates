@@ -8,7 +8,7 @@ mod webp;
 
 pub(crate) use native::decode_native;
 pub use smart::decode_rgb_smart;
-pub use transparency::decode_rgb_transparency_on_white;
+pub use transparency::decode_rgb_on_white;
 
 use crate::{MmError, Result};
 use image::metadata::Orientation;

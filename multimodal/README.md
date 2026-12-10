@@ -1686,33 +1686,45 @@ Not implemented: video and audio. The resolver accepts the
 ## 17. HY4-VL images
 
 `models::hy_v4_vl::HyV4VlProcessor` (`ProcessorSpec::HyV4Vl`, JSON
-`"family": "hy_v4_vl"`) mirrors transformers' `HYV4VLProcessor` for the images
-of `model_type: hy_v4_vl` (Hy4). The resolver reads the image, start and end
+`"family": "hy_v4_vl"`) mirrors the image processor of vLLM 0.35.0, the engine
+that serves Hy4, for the images of `model_type: hy_v4_vl`. transformers'
+`HYV4VLProcessor` differs from it in the alpha decode, a request's `size` and
+the PIL backend. The resolver reads the image, start and end
 token ids from `config.json`, and the image processor from
 `processor_config.json`. A missing image token id takes the `HYV4VLConfig`
 default, 120120. It refuses a `patch_size` or `merge_size` that does not fit
 the `vision_config` of `config.json`, where a missing key is 16 or 2 as in
 `HYV4VLVisionConfig`, a `num_channels` other than 3, and a temporal or spatial
-patch size other than 1. It refuses a non-null `configuration_files` entry, because
-transformers can load another config file in place of `config.json`. It also refuses a processor class
+patch size other than 1, and a token id at or above the text vocabulary size,
+which `HYV4VLConfig` takes from `text_config`, then from the top level. It refuses an `AutoConfig` reference and a non-null `configuration_files`
+entry, because transformers can then load another config in place of
+`config.json`. It also refuses a processor class
 other than `HYV4VLProcessor`, and a remote `AutoProcessor` reference, in the
 files that `AutoProcessor` reads, and an image processor class other than
 `HYV4VLImageProcessor` (`Pil` or `Fast` included), which `AutoImageProcessor`
 takes from `config.json` when the image processor does not name one. A model
 directory also needs `tokenizer.json`: the image token that `HYV4VLProcessor`
-takes from the tokenizer must have the `config.json` id. The resolver does not
-read the video processor.
+takes from the tokenizer must have the `config.json` id, in `added_tokens` and
+in `model.vocab`, and `tokenizer_config.json` must not name versioned
+tokenizer files. The resolver does not read the video processor.
 
 - **Image size.** Qwen2-VL's `smart_resize` with 32-pixel cells
   (`patch_size * merge_size`), between `min_pixels` and `max_pixels`. The image
-  processor's `min_pixels` and `max_pixels` replace its `size`, as in HF. An
-  aspect ratio over 200 is `InvalidInput`.
-- **Image pixels.** HF resizes with bicubic whatever `resample` says: ATen's
-  uint8 antialias bicubic (`Resample::AtenU8`) on the torchvision backend and
-  PIL's bicubic on the PIL backend. The decode is
-  `decode_rgb_transparency_on_white`: `load_image`, then the image processor's
-  `convert_to_rgb`, which paints white each pixel of the transparency color
-  that Pillow keeps after `convert("RGB")`.
+  processor's `min_pixels` and `max_pixels` replace its `size`. vLLM also
+  replaces a request's `size` with them, and honors a request's `min_pixels`
+  and `max_pixels`. An aspect ratio over 200 is `InvalidInput`, and so is a
+  size whose area patch rounding takes past `max_pixels`, as in vLLM.
+- **Image pixels.** vLLM resizes with ATen's uint8 antialias bicubic
+  (`Resample::AtenU8`) and has no PIL backend. A `resample` of 1 (LANCZOS)
+  gives 3 (BICUBIC); the resolver refuses any other value. The
+  decode is `decode_rgb_on_white`, vLLM's `convert_image_mode`: Pillow's
+  `convert("RGBA")`, then a paste over white. For a palette tRNS chunk that
+  ends in a newline byte, a gray tRNS sample of 8 bits or fewer, and a GIF
+  whose extensions the decoder reads otherwise, Pillow keeps another
+  transparency entry than the image crate, so the decode paints that entry's
+  pixels white. It refuses a key color that another palette entry shares, a
+  black key when an index can pass the palette, and a tRNS chunk after IDAT,
+  because Pillow reads them otherwise.
 - **Patches.** One f32 item per image, `[(H / 16) * (W / 16), 768]`: 16x16
   patches in row order, each patch in CHW order. The aux tensor
   `image_grid_thw` holds `[1, H / 16, W / 16]`.
@@ -1724,7 +1736,7 @@ read the video processor.
   every axis, plus the row on the height axis and the column on the width
   axis. The next text starts at `base + max(rows, cols + 1)`.
 
-The `mm_parity` test replays the 62 cases of
+The `mm_parity` test replays the 63 cases of
 `tests/fixtures/mm_parity/hy4.json`.
 
 Not implemented: video. vLLM 0.35.0, the engine that serves Hy4, refuses the HF
