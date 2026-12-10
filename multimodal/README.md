@@ -1695,7 +1695,8 @@ token ids from `config.json`, and the image processor from
 default: 120118 for the start, 120119 for the end and 120120 for the image. It refuses a `patch_size` or `merge_size` that does not fit
 the `vision_config` of `config.json`, where a missing key is 16 or 2 as in
 `HYV4VLVisionConfig`, a `num_channels` other than 3, and a temporal or spatial
-patch size other than 1, and a token id at or above the text vocabulary size,
+patch size other than 1, a `use_image_newline_token` other than true, and a
+token id at or above the text vocabulary size,
 which `HYV4VLConfig` takes from `text_config`, then from the top level. It refuses an `AutoConfig` reference and a non-null `configuration_files`
 entry, because transformers can then load another config in place of
 `config.json`. It also refuses a processor class

@@ -4469,6 +4469,14 @@ fn resolve_hy_v4_vl(config: &Value, sources: &ProcessorSources) -> Result<HyV4Vl
             "hy_v4_vl: config.json vision_config {vision} does not take the image processor's patches"
         )));
     }
+    // Without the newline token, each image row has `cols` tokens, not `cols + 1`.
+    if let Some(newline) = vision.get("use_image_newline_token")
+        && newline != true
+    {
+        return Err(MmError::unsupported(format!(
+            "hy_v4_vl: config.json vision_config use_image_newline_token {newline} cannot be honored"
+        )));
+    }
     Ok(spec)
 }
 
@@ -6073,6 +6081,11 @@ mod tests {
         remote_image_class["auto_map"] = json!({"AutoImageProcessor": "image_x.XImageProcessor"});
         let mut channels_4 = config.clone();
         channels_4["vision_config"]["num_channels"] = json!(4);
+        let mut newline = config.clone();
+        newline["vision_config"]["use_image_newline_token"] = json!(true);
+        assert_eq!(resolved(&newline, &processor).unwrap(), spec);
+        let mut no_newline = config.clone();
+        no_newline["vision_config"]["use_image_newline_token"] = json!(false);
         let mut versioned = config.clone();
         versioned["configuration_files"] = json!(["config.5.0.0.json"]);
         let mut custom_config = config.clone();
@@ -6131,6 +6144,7 @@ mod tests {
             (&qwen_image_class, untyped.clone()),
             (&remote_image_class, untyped.clone()),
             (&channels_4, processor.clone()),
+            (&no_newline, processor.clone()),
             (&versioned, processor.clone()),
             (&custom_config, processor.clone()),
         ] {
