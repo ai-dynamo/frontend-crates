@@ -189,6 +189,11 @@ export async function unifiedPanel(catalog, reader, { selected = null, reference
         const isDynamo = control.impl === 'dynamo';
         if (!capturesFamily(source, family)) {
           failure = { unavailable: `No parser for ${family}` };
+        } else if (!capture && source.release_choice === 'Latest'
+          && metadata.unified_capture_policy?.[source.implementation]?.no_parser_families?.includes(family)) {
+          // Declared `v1_parser: false`: same result as a recorded placeholder, without the file.
+          failure = { unavailable: { code: 'unsupported_family', detail: 'No registered reasoning + batch tool parser for this family' },
+            unavailable_code: metadata.unavailable_categories?.unsupported_family || 'unsupported_family' };
         } else if (!capture) {
           failure = source.family_versions ? { unavailable: source.release_choice === 'Latest' ? 'No current capture' : 'No capture for this major', unavailable_code: 'missing_capture' } : missingCapture;
         }

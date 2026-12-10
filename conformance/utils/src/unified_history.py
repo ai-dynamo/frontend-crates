@@ -1732,6 +1732,10 @@ def refresh_current_snapshots(checkout: Path, store: Store, *,
     for name, family in store.families.items():
         selected = []
         for implementation in implementations:
+            # A family declared `v1_parser: false` has no v1 Latest file; readers
+            # synthesize its unsupported cells instead.
+            if name in impls.V1_UNAVAILABLE_FAMILIES and implementation in ("dynamo_v1", "dynamo_v1_jail"):
+                continue
             history = store.histories.get((name, implementation))
             if history is None:
                 continue

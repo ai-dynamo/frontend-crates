@@ -43,6 +43,8 @@ Each historical major picks the newest measured stable release per family and mo
 
 Latest v1 uses the same authored Unified requests and independent GOLDEN as native v2. Applicability follows the native grammar and request, including families with no v2 parser. The direct-batch and jail-buffer modes retain separate final fields, raw arguments, parser errors, and unsupported outcomes; batch observations have no synthetic chunk deltas. Missing records and producer build failures fail verification. GOLDEN disagreements remain visible.
 
+A family whose published v1 crate registers no reasoning + batch tool parser declares `v1_parser: false` in `parser_families.yaml` and commits no `dynamo_v1*.yaml`. The viewer shows its Latest v1 cells as the unsupported result the probe would record, and the replay still runs every authored case through the published crate and fails unless each one is `unsupported_family`. A committed Latest for a declared family also fails. The declaration is the only exemption: any other family without a v1 Latest is missing evidence.
+
 `test_latest_v1_replay_matches_committed_yaml` runs on pushes to `main` and pull-request mirrors unless a mirror verifies a completed successful fixture job with identical replay inputs. In that case, the mirror records an intentional skip, so a green fixtures job can rely on the earlier replay result with the same test coverage. Pushes to `main` always run the full replay. To run it directly against the checksum-pinned published release selected by the versionless YAML:
 
 ```bash
