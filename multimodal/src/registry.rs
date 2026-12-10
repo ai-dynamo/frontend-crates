@@ -2162,7 +2162,7 @@ pub fn spec_from_model_dir(dir: &std::path::Path) -> Result<ProcessorSpec> {
                 tokenizer_config.as_ref().map(object).transpose()?,
                 config.as_object(),
             ];
-            let mut added = NemotronTokenizer::<serde::de::IgnoredAny>::parse(&tokenizer()?)?;
+            let mut added = NemotronTokenizer::<Value>::parse(&tokenizer()?)?;
             // transformers adds added_tokens_decoder, and its version may load a
             // fast_tokenizer_files entry in place of tokenizer.json, which the crate reads.
             if let Some(tokenizer_config) = &tokenizer_config {
@@ -3694,7 +3694,7 @@ const STEP3_MARKERS: [&str; 6] = [
 fn resolve_step3_vl(
     config: &Value,
     selectors: [Option<&Map<String, Value>>; 4],
-    added: NemotronTokenizer<serde::de::IgnoredAny>,
+    added: NemotronTokenizer<Value>,
 ) -> Result<Step3VlSpec> {
     let model_type = config["model_type"].as_str().unwrap_or_default();
     let refuse = |what: String| Err(MmError::unsupported(format!("{model_type}: {what}")));
@@ -3759,6 +3759,23 @@ fn resolve_step3_vl(
             "the tokenizer files give {} two ids",
             token.content
         ));
+    }
+    // The base vocabulary decides the id of a marker that it holds.
+    let vocab = &added.model["vocab"];
+    let base = |marker: &str| {
+        vocab.get(marker).and_then(Value::as_i64).or_else(|| {
+            let pieces = vocab.as_array()?.iter();
+            (pieces.map(|piece| piece.get(0).and_then(Value::as_str)))
+                .position(|piece| piece == Some(marker))
+                .map(|index| index as i64)
+        })
+    };
+    if let Some(marker) = (STEP3_MARKERS.iter().zip(ids)).find_map(|(marker, id)| {
+        base(marker)
+            .filter(|base| *base != i64::from(id))
+            .map(|_| marker)
+    }) {
+        return refuse(format!("the tokenizer files give {marker} two ids"));
     }
     let [image, start, end, patch_start, patch_end, patch_newline] = ids;
     let spec = Step3VlSpec {

@@ -1026,6 +1026,25 @@ fn step3_vl_refuses_a_checkpoint_its_processor_does_not_serve() {
             "{resolved:?}"
         );
     }
+    // The base vocabulary decides the id of a marker that it holds.
+    for (vocab, honored) in [
+        (json!({"<im_patch>": 127999}), false),
+        (json!({"<im_patch>": 128001}), true),
+    ] {
+        let mut files = step3_checkpoints()[0].files.clone();
+        for (_, tokenizer) in files
+            .iter_mut()
+            .filter(|(file, _)| *file == "tokenizer.json")
+        {
+            tokenizer["model"] = json!({"type": "BPE", "vocab": vocab.clone()});
+        }
+        let resolved = spec_from_model_dir(&ModelDir::new(&files).0);
+        let refused = matches!(&resolved, Err(MmError::Unsupported { .. }));
+        assert!(
+            if honored { resolved.is_ok() } else { refused },
+            "{resolved:?}"
+        );
+    }
     // The published checkpoints repeat the markers there with the same ids.
     let mut files = step3_checkpoints()[0].files.clone();
     let same = json!({"added_tokens_decoder": {"128001": {"content": "<im_patch>"}}, "fast_tokenizer_files": []});
