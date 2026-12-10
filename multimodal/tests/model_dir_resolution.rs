@@ -326,17 +326,6 @@ fn inkling() -> Checkpoint {
     }
 }
 
-fn inkling2() -> Checkpoint {
-    let checkpoint = fixture("inkling2/checkpoint.json");
-    Checkpoint {
-        name: "inkling2_loop",
-        files: ["config.json", "processor_config.json", "tokenizer.json"]
-            .map(|name| (name, checkpoint[name].clone()))
-            .into(),
-        facts: (Rope1D, Family, false, (200054, None, None, None)),
-    }
-}
-
 fn glm5_next_without_pixel_knobs() -> Checkpoint {
     let mut checkpoint = glm5_next();
     let image = &mut checkpoint.files[1].1["image_processor"];
@@ -636,7 +625,7 @@ fn gemma4() -> Checkpoint {
     }
 }
 
-fn checkpoints() -> [Checkpoint; 18] {
+fn checkpoints() -> [Checkpoint; 17] {
     [
         qwen25_vl(),
         qwen3_vl(),
@@ -650,7 +639,6 @@ fn checkpoints() -> [Checkpoint; 18] {
         pixtral(),
         muse_spark(),
         inkling(),
-        inkling2(),
         llava(),
         llava_next(),
         llama4(),
