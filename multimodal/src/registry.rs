@@ -3698,6 +3698,19 @@ fn resolve_step3_vl(
 ) -> Result<Step3VlSpec> {
     let model_type = config["model_type"].as_str().unwrap_or_default();
     let refuse = |what: String| Err(MmError::unsupported(format!("{model_type}: {what}")));
+    // The remote config code can pick any processor or rewrite any setting read here.
+    let stock_config = match model_type {
+        "step3_vl" => "configuration_step3.Step3VLConfig",
+        "step3p7" => "configuration_step3p7.Step3p7Config",
+        "step_robotics" => "configuration_step_vl.StepRoboticsConfig",
+        _ => "",
+    };
+    let auto_config = &config["auto_map"]["AutoConfig"];
+    if !auto_config.is_null() && auto_config != stock_config {
+        return refuse(format!(
+            "config.json AutoConfig {auto_config} cannot be honored"
+        ));
+    }
     let sizing = match processor_class(selectors.into_iter().map(Ok))? {
         (Some(class), _) if !class.is_string() => {
             return refuse(format!("processor class {class} cannot be honored"));
@@ -3760,22 +3773,16 @@ fn resolve_step3_vl(
             token.content
         ));
     }
-    // The base vocabulary decides the id of a marker that it holds.
+    // With a marker in the base vocabulary, transformers 5.19 encodes it as plain text.
     let vocab = &added.model["vocab"];
-    let base = |marker: &str| {
-        vocab.get(marker).and_then(Value::as_i64).or_else(|| {
-            let pieces = vocab.as_array()?.iter();
-            (pieces.map(|piece| piece.get(0).and_then(Value::as_str)))
-                .position(|piece| piece == Some(marker))
-                .map(|index| index as i64)
-        })
-    };
-    if let Some(marker) = (STEP3_MARKERS.iter().zip(ids)).find_map(|(marker, id)| {
-        base(marker)
-            .filter(|base| *base != i64::from(id))
-            .map(|_| marker)
+    let pieces = vocab.as_array().into_iter().flatten();
+    if let Some(marker) = STEP3_MARKERS.iter().find(|marker| {
+        vocab.get(**marker).is_some()
+            || (pieces.clone()).any(|piece| piece.get(0).and_then(Value::as_str) == Some(**marker))
     }) {
-        return refuse(format!("the tokenizer files give {marker} two ids"));
+        return refuse(format!(
+            "{marker} in the tokenizer.json vocabulary cannot be honored"
+        ));
     }
     let [image, start, end, patch_start, patch_end, patch_newline] = ids;
     let spec = Step3VlSpec {

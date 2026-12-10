@@ -1802,14 +1802,18 @@ its features from them, while the processor hard-codes 169 and 81), and
 a `config.json` `image_token_id` that is missing or is not the
 `<im_patch>` id, an added token that holds one of the six image markers
 (the worker tokenizes the expanded markers, so such a token merges
-them), and a second id for a marker. It reads the added tokens and the
-base vocabulary of `tokenizer.json` and the `added_tokens_decoder` of
-`tokenizer_config.json`, and it refuses a `fast_tokenizer_files` list,
-because the worker's transformers version can load one of those files in
-place of `tokenizer.json`. A processor file that `AutoProcessor` reads
-and that is not a JSON object is `InvalidInput`. `build_processor`
-refuses `enable_patch = false` with `hf` sizing, because the remote code
-ignores the flag.
+them), a second id for a marker, and a marker in the base vocabulary of
+`tokenizer.json` (transformers 5.19 then encodes it as plain text). It
+reads the added tokens of `tokenizer.json` and the
+`added_tokens_decoder` of `tokenizer_config.json`, and it refuses a
+`fast_tokenizer_files` list, because the worker's transformers version
+can load one of those files in place of `tokenizer.json`. It refuses a
+`config.json` `AutoConfig` other than the class of the published
+checkpoint, because `AutoConfig` runs that remote code, which can pick
+any processor or rewrite any setting that the resolver reads. A
+processor file that `AutoProcessor` reads and that is not a JSON object
+is `InvalidInput`. `build_processor` refuses `enable_patch = false` with
+`hf` sizing, because the remote code ignores the flag.
 
 - **Decode.** `decode_rgb_exif_transposed` applies the EXIF orientation,
   like transformers' `load_image`.

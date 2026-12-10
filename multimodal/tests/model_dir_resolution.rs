@@ -729,7 +729,7 @@ fn step3_checkpoints() -> [Checkpoint; 4] {
             vec![
                 (
                     "config.json",
-                    json!({"model_type": "step3_vl", "image_token_id": 128001}),
+                    json!({"model_type": "step3_vl", "image_token_id": 128001, "auto_map": {"AutoConfig": "configuration_step3.Step3VLConfig"}}),
                 ),
                 ("processor_config.json", step3_remote()),
             ],
@@ -740,7 +740,7 @@ fn step3_checkpoints() -> [Checkpoint; 4] {
             STEP3_IDS,
             vec![(
                 "config.json",
-                json!({"model_type": "step3p7", "image_token_id": 128001, "auto_map": step3_remote()["auto_map"]}),
+                json!({"model_type": "step3p7", "image_token_id": 128001, "auto_map": {"AutoConfig": "configuration_step3p7.Step3p7Config", "AutoProcessor": "processing_step3.Step3VLProcessor"}}),
             )],
         ),
         // stepfun-ai/Step-5-Preview ships no processor.
@@ -759,7 +759,7 @@ fn step3_checkpoints() -> [Checkpoint; 4] {
             vec![
                 (
                     "config.json",
-                    json!({"model_type": "step_robotics", "image_token_id": 151679}),
+                    json!({"model_type": "step_robotics", "image_token_id": 151679, "auto_map": {"AutoConfig": "configuration_step_vl.StepRoboticsConfig"}}),
                 ),
                 ("processor_config.json", step3_remote()),
             ],
@@ -924,6 +924,15 @@ fn step3_vl_refuses_a_checkpoint_its_processor_does_not_serve() {
             json!({"processor_class": 42, "auto_map": step3_remote()["auto_map"]}),
         ),
         (config, json!({"processor_class": "LlavaProcessor"})),
+        // AutoConfig runs remote code, which can pick any processor.
+        (
+            json!({"model_type": "step3_vl", "image_token_id": 128001, "auto_map": {"AutoConfig": "custom_step3.CustomStep3Config"}}),
+            step3_remote(),
+        ),
+        (
+            json!({"model_type": "step5_vl", "image_token_id": 128001, "auto_map": {"AutoConfig": "configuration_step3.Step3VLConfig"}}),
+            json!({}),
+        ),
         // Without the remote code, transformers serves step3p7 with Step3p7Processor.
         (
             json!({"model_type": "step3p7", "image_token_id": 128001}),
@@ -1026,11 +1035,8 @@ fn step3_vl_refuses_a_checkpoint_its_processor_does_not_serve() {
             "{resolved:?}"
         );
     }
-    // The base vocabulary decides the id of a marker that it holds.
-    for (vocab, honored) in [
-        (json!({"<im_patch>": 127999}), false),
-        (json!({"<im_patch>": 128001}), true),
-    ] {
+    // With a marker in the base vocabulary, transformers 5.19 encodes it as plain text.
+    for vocab in [json!({"<im_patch>": 127999}), json!({"<im_patch>": 128001})] {
         let mut files = step3_checkpoints()[0].files.clone();
         for (_, tokenizer) in files
             .iter_mut()
@@ -1039,10 +1045,9 @@ fn step3_vl_refuses_a_checkpoint_its_processor_does_not_serve() {
             tokenizer["model"] = json!({"type": "BPE", "vocab": vocab.clone()});
         }
         let resolved = spec_from_model_dir(&ModelDir::new(&files).0);
-        let refused = matches!(&resolved, Err(MmError::Unsupported { .. }));
         assert!(
-            if honored { resolved.is_ok() } else { refused },
-            "{resolved:?}"
+            matches!(&resolved, Err(MmError::Unsupported { .. })),
+            "{vocab}: {resolved:?}"
         );
     }
     // The published checkpoints repeat the markers there with the same ids.
