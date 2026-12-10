@@ -3,6 +3,7 @@
 
 use serde::Serialize;
 
+use super::thinking::{GrammarScope, OutputStart, Thinking, ThinkingDecl};
 use super::{Tool, UnifiedParser, UnifiedParserFactory, UnifiedParserStartingState};
 use crate::structural_tag::StructuralTagBuilder;
 
@@ -37,18 +38,6 @@ impl RequiredVocabularyToken {
             legacy_parser: None,
         }
     }
-}
-
-/// How request thinking controls affect parsing of emitted reasoning.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-#[non_exhaustive]
-pub enum ReasoningControl {
-    #[default]
-    Request,
-    AlwaysParse,
-    OptInUnlessToolSelected,
-    DeepSeek,
 }
 
 /// Native grammar inspection used by hosts that reconcile backend completion evidence.
@@ -138,17 +127,12 @@ pub struct UnifiedParserDescriptor {
     pub token_prompt_prefix: Option<TokenPromptPrefix>,
 
     // Reasoning and rendered prompt.
-    /// Policy for enabling and parsing reasoning; Request in both constructors.
-    pub reasoning_control: ReasoningControl,
+    /// Request controls and parser startup policy for reasoning.
+    pub thinking: ThinkingDecl,
     /// Whether reasoning is required; false in both constructors.
     pub reasoning_mandatory: bool,
-    /// When the host resolves reasoning as disabled, override the inferred stream or batch starting state to `Response`.
-    /// Native tool parsing still applies; the host still owns `UnifiedParserInit.starting_state`, and this flag only tells it which state to pick.
-    pub force_response_start_when_reasoning_disabled: bool,
     /// Native reasoning markers; None in new and a think-marker pair in builtin.
     pub reasoning_markers: Option<(&'static str, &'static str)>,
-    /// Whether streaming starts in reasoning without prompt evidence; false in both constructors.
-    pub implicit_stream_reasoning: bool,
     /// Prompt format used to infer the starting channel; NoPrefill in new and Think in builtin.
     pub prompt_style: super::prefill::PromptStyle,
     /// How a prompt's trailing reasoning marker determines whether reasoning remains open; Unspecified in both constructors.
@@ -290,11 +274,9 @@ impl UnifiedParserDescriptor {
             token_prompt_prefix: None,
 
             // Reasoning and rendered prompt.
-            reasoning_control: ReasoningControl::Request,
+            thinking: ThinkingDecl::default(),
             reasoning_mandatory: false,
-            force_response_start_when_reasoning_disabled: false,
             reasoning_markers: None,
-            implicit_stream_reasoning: false,
             prompt_style: super::prefill::PromptStyle::NoPrefill,
             prompt_closure: super::prefill::PromptClosure::Unspecified,
 
@@ -402,11 +384,30 @@ impl UnifiedParserDescriptor {
         &self,
         prompt_opened_reasoning: bool,
     ) -> UnifiedParserStartingState {
-        if prompt_opened_reasoning || self.implicit_stream_reasoning {
-            UnifiedParserStartingState::Reasoning
-        } else {
-            UnifiedParserStartingState::None
-        }
+        self.start(
+            &super::prefill::ParserPromptState {
+                reasoning: prompt_opened_reasoning,
+                ..Default::default()
+            },
+            Thinking::ModelDecides,
+            None,
+            GrammarScope::None,
+            false,
+        )
+        .parser
+    }
+
+    /// Resolve parser state and grammar timing after the renderer reports its actual behavior.
+    pub fn start(
+        &self,
+        prompt: &super::prefill::ParserPromptState,
+        thinking: Thinking,
+        applied_thinking: Option<bool>,
+        grammar: GrammarScope,
+        matching_tool: bool,
+    ) -> OutputStart {
+        self.thinking
+            .start(prompt, thinking, applied_thinking, grammar, matching_tool)
     }
 
     /// Infer parser initialization from raw batch output when no rendered prompt is available.

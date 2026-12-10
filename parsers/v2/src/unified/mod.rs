@@ -69,6 +69,7 @@ mod shared_input;
 pub mod solar_open2;
 #[cfg(test)]
 mod streaming_checkpoints;
+pub mod thinking;
 
 use crate::tool_calling::json_prefix::JsonPrefixState;
 
@@ -94,8 +95,11 @@ pub mod prefill;
 mod registration;
 pub use registration::{
     AutoSelection, BatchPrefill, ForcedToolGuidance, Guidance, NativeGrammar, NativeToolBoundary,
-    ReasoningControl, RequiredVocabularyToken, TokenPromptPrefix, UnifiedParserDescriptor,
-    UnifiedParserRegistration,
+    RequiredVocabularyToken, TokenPromptPrefix, UnifiedParserDescriptor, UnifiedParserRegistration,
+};
+pub use thinking::{
+    DisabledStart, GrammarScope, KeyRead, OutputStart, ReasoningWhenOff, SilentStart, SwitchKey,
+    Thinking, ThinkingDecl, ThinkingError, ThinkingRequest,
 };
 mod parser;
 pub use parser::{UnifiedParser, UnifiedParserContinuation, UnifiedParserExt};
@@ -539,19 +543,21 @@ macro_rules! unified_registry {
 
 unified_registry! {
     "deepseek_v4" | "deepseek-v4" | "deepseekv4" => (deepseek_v4::deepseek_v4_unified, |d| {
-        d.reasoning_control = registration::ReasoningControl::DeepSeek;
+        d.thinking = thinking::ThinkingDecl::new(thinking::DEEPSEEK_SWITCH_KEYS, thinking::Thinking::On);
         d.native_tool_call_marker = Some("<｜DSML｜tool_calls>");
         d.structural_tag_builder = Some(&crate::structural_tag::builders::DEEPSEEK_DSML);
     }),
     "deepseek_v41" => (deepseek_v41::deepseek_v41_unified, |d| {
         d.legacy_backend_completion = true;
-        d.reasoning_control = registration::ReasoningControl::DeepSeek;
+        d.thinking = thinking::ThinkingDecl::new(thinking::DEEPSEEK_SWITCH_KEYS, thinking::Thinking::On);
+        d.thinking.forward_open_reasoning = true;
         d.native_tool_call_marker = Some("<｜DSML｜ calls>");
         d.structural_tag_builder = Some(&crate::structural_tag::builders::DEEPSEEK_DSML_V41);
     }),
     "gemma4" | "gemma-4" => (gemma4::gemma4_unified, |d| {
-        d.reasoning_control = registration::ReasoningControl::OptInUnlessToolSelected;
-        d.force_response_start_when_reasoning_disabled = true;
+        d.thinking = thinking::ThinkingDecl::new(thinking::BOOL_SWITCH_KEYS, thinking::Thinking::Off);
+        d.thinking.reasoning_when_off = thinking::ReasoningWhenOff::WithMatchingTool;
+        d.thinking.disabled_start = thinking::DisabledStart::Response;
         d.prompt_style = prefill::PromptStyle::PartialThought;
         d.reasoning_markers = Some(("<|channel>", "<channel|>"));
         d.marker_free_batch_response = false;
@@ -559,13 +565,16 @@ unified_registry! {
     }),
     "glm47" | "glm45" => (glm47::glm47_unified, |d| {
         d.native_grammar = NativeGrammar::GlmXml;
-        d.reasoning_control = registration::ReasoningControl::AlwaysParse;
+        d.thinking = thinking::ThinkingDecl::new(thinking::BOOL_SWITCH_KEYS, thinking::Thinking::On);
+        d.thinking.reasoning_when_off = thinking::ReasoningWhenOff::AlwaysParse;
         d.prompt_closure = prefill::PromptClosure::ClosedWhenPresent;
         d.native_tool_call_marker = Some("<tool_call>");
         d.structural_tag_builder = Some(&crate::structural_tag::builders::GLM47);
     }),
     "hermes" => (hermes::hermes_unified, |_| {}),
     "solar_open2" => (solar_open2::solar_open2_unified, |d| {
+        d.thinking = thinking::ThinkingDecl::new(thinking::SOLAR_SWITCH_KEYS, thinking::Thinking::On);
+        d.thinking.effort_levels = Some(&["medium", "high"]);
         d.preserve_special_tokens = false;
         d.prompt_style = prefill::PromptStyle::Marker;
         d.prompt_closure = prefill::PromptClosure::ClosedWhenPresent;
@@ -575,6 +584,7 @@ unified_registry! {
         d.native_tool_call_marker = Some(solar_open2::CALL_START);
     }),
     "qwen3" | "qwen3_coder" => (qwen3::qwen3_unified, |d| {
+        d.thinking = thinking::ThinkingDecl::new(thinking::BOOL_SWITCH_KEYS, thinking::Thinking::On);
         d.native_tool_boundary = Some(crate::tool_calling::qwen3_coder::native_tool_boundary);
         d.auto_without_tool_selectors.push("qwen3_coder".into());
         d.native_grammar = NativeGrammar::QwenXml;
@@ -583,17 +593,21 @@ unified_registry! {
         d.structural_tag_builder = Some(&crate::structural_tag::builders::QWEN3_CODER);
     }),
     "nemotron_v3" | "nemotron3" => (qwen3::nemotron_v3_unified, |d| {
+        d.thinking = thinking::ThinkingDecl::new(thinking::BOOL_SWITCH_KEYS, thinking::Thinking::On);
         d.native_tool_boundary = Some(crate::tool_calling::qwen3_coder::native_tool_boundary);
         d.native_grammar = NativeGrammar::QwenXml;
         d.native_tool_call_marker = Some("<tool_call>");
-        d.implicit_stream_reasoning = true;
-        d.force_response_start_when_reasoning_disabled = true;
+        d.thinking.silent = thinking::SilentStart::InReasoning;
+        d.thinking.disabled_start = thinking::DisabledStart::Response;
         d.compatible_tool_selectors.extend(["qwen3", "qwen3_coder"].map(str::to_owned));
         d.auto_selection = AutoSelection::RequiresToolSelector;
         d.structural_tag_builder = Some(&crate::structural_tag::builders::QWEN3_CODER);
     }),
     "minimax_m3" | "minimax-m3" => (minimax_m3::minimax_m3_unified, |d| {
-        d.force_response_start_when_reasoning_disabled = true;
+        d.thinking = thinking::ThinkingDecl::new(thinking::MINIMAX_SWITCH_KEYS, thinking::Thinking::ModelDecides);
+        d.thinking.forward_open_reasoning = true;
+        d.thinking.disable_for_constrained_generation = true;
+        d.thinking.disabled_start = thinking::DisabledStart::Response;
         d.prompt_style = prefill::PromptStyle::Marker;
         d.prompt_closure = prefill::PromptClosure::OpenUnlessClosed;
         d.reasoning_markers = Some(("<mm:think>", "</mm:think>"));
@@ -615,12 +629,13 @@ unified_registry! {
         d.deprecation_note = Some("Muse Spark Open is a different parser: `muse_spark_open`".into());
     }),
     "muse_spark" | "muse_spark_open" => (muse_spark::muse_spark_unified, |d| {
+        d.thinking = thinking::ThinkingDecl::new(&[], thinking::Thinking::On);
+        d.thinking.reasoning_when_off = thinking::ReasoningWhenOff::AlwaysParse;
         d.native_response_prefix = Some(|output| (output.trim_start(), "to="));
         d.guidance.forced_tool_choice = ForcedToolGuidance::RequireTagForForced;
         d.guidance.from_reasoning_selector = true;
         d.guidance.owns_reasoning_boundary = true;
         d.preserve_message_phases = true;
-        d.reasoning_control = registration::ReasoningControl::AlwaysParse;
         d.reasoning_markers = None;
         d.batch_prefill = BatchPrefill::MarkerPair;
         d.batch_markers = Some(("<|start|>", "<|eom|>"));
@@ -629,10 +644,11 @@ unified_registry! {
         d.structural_tag_builder = Some(&crate::structural_tag::builders::MUSE_SPARK);
     }),
     "beam" => (beam::beam_unified, |d| {
+        d.thinking = thinking::ThinkingDecl::new(&[], thinking::Thinking::On);
+        d.thinking.reasoning_when_off = thinking::ReasoningWhenOff::AlwaysParse;
         d.guidance.forced_tool_choice = ForcedToolGuidance::Native;
         d.errors_are_fatal = true;
         d.reasoning_mandatory = true;
-        d.reasoning_control = registration::ReasoningControl::AlwaysParse;
         d.guidance.argument_framing = Some(ArgumentFraming::SchemaConstrained);
         d.guidance.reject_malformed_calls = true;
         d.guidance.eos_completes_calls = true;
@@ -644,11 +660,16 @@ unified_registry! {
         d.structural_tag_builder = Some(&crate::structural_tag::builders::BEAM);
     }),
     "kimi_k2" | "kimi_k25" => (kimi_k2::kimi_k2_unified, |d| {
+        d.thinking = thinking::ThinkingDecl::new(thinking::BOOL_SWITCH_KEYS, thinking::Thinking::ModelDecides);
         d.guidance.forced_tool_choice = ForcedToolGuidance::PreferTagForForced;
         d.native_tool_call_marker = Some("<|tool_call_begin|>");
         d.structural_tag_builder = Some(&crate::structural_tag::builders::KIMI_K2);
     }),
     "kimi_k3" | "kimi-k3" => (kimi_k3::kimi_k3_unified, |d| {
+        d.thinking = thinking::ThinkingDecl::new(thinking::BOOL_SWITCH_KEYS, thinking::Thinking::On);
+        d.thinking.forward_open_reasoning = true;
+        d.thinking.materialize_default = true;
+        d.thinking.disable_for_named_tool = true;
         d.guidance.forced_tool_choice = ForcedToolGuidance::PreferTagForNamed;
         d.prompt_style = prefill::PromptStyle::NamedChannels;
         d.reasoning_markers = None;
@@ -658,7 +679,8 @@ unified_registry! {
     }),
     "mistral_4" => (mistral::mistral_unified, |d| {
         d.native_response_prefix = Some(|output| (output.trim_start_matches([' ', '\r', '\n', '\t']), "[THINK]"));
-        d.reasoning_control = registration::ReasoningControl::AlwaysParse;
+        d.thinking = thinking::ThinkingDecl::new(thinking::EFFORT_SWITCH_KEYS, thinking::Thinking::Off);
+        d.thinking.reasoning_when_off = thinking::ReasoningWhenOff::AlwaysParse;
         d.reasoning_markers = Some(("[THINK]", "[/THINK]"));
         d.marker_free_batch_response = false;
         let legacy_selector = "mistral";
@@ -672,10 +694,11 @@ unified_registry! {
         d.guidance.mistral_lark = true;
     }),
     "gpt_oss" | "harmony" => (harmony::gpt_oss_unified, |d| {
+        d.thinking = thinking::ThinkingDecl::new(&[], thinking::Thinking::On);
+        d.thinking.reasoning_when_off = thinking::ReasoningWhenOff::AlwaysParse;
         d.continuation = true;
         d.token_prompt_prefix = Some(harmony::TOKEN_PROMPT_PREFIX);
         d.guidance.frames_structured_output = true;
-        d.reasoning_control = registration::ReasoningControl::AlwaysParse;
         d.prompt_style = prefill::PromptStyle::Harmony;
         d.reasoning_markers = None;
         d.batch_prefill = BatchPrefill::ModelOpensChannels;

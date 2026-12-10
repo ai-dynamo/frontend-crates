@@ -35,10 +35,37 @@ fn lists_builtin_descriptors() {
     assert_eq!(ergo["text_input"], false);
     assert_eq!(ergo["token_id_input"], true);
     assert_eq!(ergo["preserve_special_tokens"], true);
+    assert_eq!(find("gemma4")["thinking"]["default"], "off");
+    assert_eq!(find("gemma4")["thinking"]["disabled_start"], "response");
+    assert_eq!(find("nemotron_v3")["thinking"]["silent"], "in_reasoning");
+    assert_eq!(find("minimax_m3")["thinking"]["default"], "model_decides");
     assert_eq!(
-        find("gemma4")["force_response_start_when_reasoning_disabled"],
+        find("minimax_m3")["thinking"]["disable_for_constrained_generation"],
         true
     );
+    assert_eq!(find("deepseek_v4")["thinking"]["default"], "on");
+    assert_eq!(find("glm47")["thinking"]["default"], "on");
+    assert_eq!(find("kimi_k3")["thinking"]["disable_for_named_tool"], true);
+    assert_eq!(find("kimi_k2")["thinking"]["materialize_default"], true);
+    assert_eq!(find("kimi_k3")["thinking"]["materialize_default"], true);
+    assert_eq!(
+        find("deepseek_v4")["thinking"]["forward_open_reasoning"],
+        false
+    );
+    assert_eq!(
+        find("deepseek_v41")["thinking"]["forward_open_reasoning"],
+        true
+    );
+    assert_eq!(
+        find("deepseek_v4")["thinking"]["materialize_default"],
+        false
+    );
+    assert_eq!(
+        find("mistral_4")["thinking"]["keys"][0]["name"],
+        "reasoning_effort"
+    );
+    assert_eq!(find("gpt_oss")["thinking"]["default"], "on");
+    assert_eq!(ergo["thinking"]["default"], "model_decides");
     assert!(parsers.iter().all(|entry| entry["source"] == "builtin"));
 }
 
@@ -76,9 +103,7 @@ fn cli_serializes_every_effective_descriptor_field() {
         "discard_native_flush_calls_on_truncation",
         "errors_are_fatal",
         "family",
-        "force_response_start_when_reasoning_disabled",
         "guidance",
-        "implicit_stream_reasoning",
         "legacy_backend_completion",
         "legacy_configuration_selectors",
         "marker_free_batch_response",
@@ -91,12 +116,12 @@ fn cli_serializes_every_effective_descriptor_field() {
         "preserve_special_tokens",
         "prompt_closure",
         "prompt_style",
-        "reasoning_control",
         "reasoning_mandatory",
         "reasoning_markers",
         "required_tokens",
         "source",
         "text_input",
+        "thinking",
         "token_id_input",
     ]
     .into_iter()
