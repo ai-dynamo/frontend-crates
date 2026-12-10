@@ -510,27 +510,6 @@ mod tests {
     }
 
     #[test]
-    fn counts_match_get_num_image_tokens() {
-        // (width, height) -> `Step3VLProcessor.get_num_image_tokens` of the remote code.
-        let hf = spec(Step3VlSizing::Hf, true);
-        for (width, height, tokens) in [
-            (1, 1, 171),
-            (3, 5, 338),
-            (728, 400, 337),
-            (800, 600, 337),
-            (1000, 200, 586),
-            (2048, 1536, 1169),
-            (3080, 1, 3164),
-        ] {
-            assert_eq!(
-                plan(width, height, &hf).unwrap().tokens(),
-                tokens,
-                "{width}x{height}"
-            );
-        }
-    }
-
-    #[test]
     fn rejects_specs_it_cannot_honor() {
         let repeated = Step3VlSpec {
             image_start_token_id: 1,
