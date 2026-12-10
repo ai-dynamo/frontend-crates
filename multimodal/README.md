@@ -307,7 +307,7 @@ The engine scatters the ViT's 12 output embeddings into positions `2..14`
 | one-shot | `video_decode::probe`, `decode_frames`, `decode_sampled` (+ `_from`) | the same on bytes or a `ByteSource`, each reading the container itself |
 | image-only backends | `frames::encode_jpeg_frames` | `VideoFrames` + JPEG quality → one JPEG per frame with its timestamp |
 | per video, Qwen3-VL, Qwen3.5, `qwen4_exp`, `qwen4_moe` | `process_item(DecodedMedia::Video)`, `layout_with_text`, `positions_with_features`; `QwenVlProcessor::video_layout` from metadata | sampled frames, their source indices and fps, and a `TextEncoder` → features, grid, expanded prompt and M-RoPE; needs a `QwenVlSpec.video` |
-| per video, a model with a frame rule | `ProcessorSpec::frame_rule`, `FrameRule::limit`, then `video::sample::plan_frames` | the model's rule (Qwen3-VL: `QWEN3_VL_FRAMES`; GLM-5.3-Flash: `FrameRule::GlmWalk`; `None` for a video model whose processor has none), the request's `VideoOptions` (`fps` replaces the rule's rate; `max_frames` can only lower its cap; `num_frames` sets the count, except under the GLM walk), and the source frame count and fps from the decoder (`VideoInfo::frame_count`, `VideoInfo::average_fps`) → the source frames to decode |
+| per video, a model with a frame rule | `ProcessorSpec::frame_rule`, `FrameRule::limit`, then `video::sample::plan_frames` | the model's rule (Qwen3-VL: `QWEN3_VL_FRAMES`, or `None` when the checkpoint sets `do_sample_frames: false`; GLM-5.3-Flash: `FrameRule::GlmWalk`; `None` for a video model whose processor has none), the request's `VideoOptions` (`fps` replaces the rule's rate, or only lowers it under `RequestFps::AtMost`; `max_frames` can only lower its cap; `num_frames` sets the count, except under the GLM walk), and the source frame count and fps from the decoder (`VideoInfo::frame_count`, `VideoInfo::average_fps`) → the source frames to decode |
 | per video, GLM-5.3-Flash | `plan_frames` (the row above), then `process_items` (several videos split the budget), `layout_with_text`, `positions_with_features` | the decoded frames → features, grid, expanded prompt and M-RoPE; needs a `Glm5NextSpec.video` (§6) |
 | per video, a pre-resize that keeps an even frame count | `plan_frames` with `CountRule::FloorToFactor(2)` and `Rounding::TruncF64Unique`, then `models::qwen_vl::VideoPreResize::resize` | the kept frame count and the decoded frame size (after any rotation, not the coded size) → the size that the frames get before the Qwen3-VL processor sizes them again |
 | per video, Nemotron 3.5 Super VL | `rewrite_prompt`, `process_items`, `layout_with_text`; `NemotronVlProcessor::rewrite_video_prompt` and `video_layout` from metadata | sampled frames, their source indices and fps, and a `TextEncoder` that can decode → features and expanded prompt (§8); needs a `NemotronVlSpec.video` |
@@ -674,8 +674,9 @@ processor, the engine that consumes it:
   source frames to decode: one per `1 / (spec.fps * step_divisor)` seconds
   of source time, refilled by `np.linspace`, deduplicated, and the last
   repeated to an even count. The rule has transformers' values: `step_divisor`
-  1, and `SparseClip::KeepAll` for a clip with fewer frames than the count.
-  SGLang's walk is `SparseClip::Walk`. SGLang takes `total_frames` and `fps` from torchcodec, so with
+  1, `SparseClip::KeepAll` for a clip with fewer frames than the count, and
+  `RequestFps::Replace` for a request `fps`. SGLang's walk is
+  `SparseClip::Walk` with `RequestFps::AtMost`. SGLang takes `total_frames` and `fps` from torchcodec, so with
   this crate's decoder pass `VideoInfo::frame_count` and
   `VideoInfo::average_fps` (not `VideoInfo::fps`), and give
   `DecodedMedia::Video` the same `fps`.

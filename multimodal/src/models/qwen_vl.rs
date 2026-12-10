@@ -81,6 +81,10 @@ pub struct QwenVlVideoSpec {
     /// a multiple of `patch_size * merge_size`.
     #[serde(default)]
     pub pre_resized: bool,
+    /// The host samples the frames, as HF does with `do_sample_frames=False`,
+    /// so the spec has no frame rule.
+    #[serde(default)]
+    pub pre_sampled: bool,
     pub image_mean: [f32; 3],
     pub image_std: [f32; 3],
 }

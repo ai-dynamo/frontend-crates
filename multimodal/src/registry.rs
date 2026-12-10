@@ -1487,6 +1487,7 @@ fn resolve_qwen_video(config: &Value, pre: &Value) -> Result<QwenVlVideoSpec> {
             MmError::invalid_input_with_source("invalid video_preprocessor_config.json", error)
         })?,
         pre_resized: false,
+        pre_sampled: pre["do_sample_frames"] == false,
         image_mean: rgb_knob("video preprocessor", &knobs, "image_mean")?,
         image_std: rgb_knob("video preprocessor", &knobs, "image_std")?,
     })
@@ -3577,6 +3578,10 @@ mod tests {
                 );
                 assert_eq!((video.image_mean, video.image_std), ([0.5; 3], [0.5; 3]));
                 assert!(!video.pre_resized);
+                assert_eq!(
+                    video.pre_sampled,
+                    file.contains(r#""do_sample_frames": false"#)
+                );
             }
         }
         let qwen35 = config("qwen3_5", [248057, 248053, 248054]);

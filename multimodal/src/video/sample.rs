@@ -91,6 +91,7 @@ pub struct GlmWalk {
     pub max_frames: u32,
     pub step_divisor: u32,
     pub sparse_clip: SparseClip,
+    pub request_fps: RequestFps,
 }
 
 /// What [`GlmWalk`] keeps of a clip with fewer frames than its count.
@@ -103,6 +104,18 @@ pub enum SparseClip {
     /// whole second, so it can drop the frames after it. Parity reference:
     /// SGLang 25c1c439.
     Walk,
+}
+
+/// What a request `fps` does to the rate of a [`GlmWalk`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum RequestFps {
+    /// The request rate replaces the rule's. Parity reference: transformers
+    /// 528c2671 and vLLM 04493a5.
+    Replace,
+    /// The lower of the two rates applies, so a request cannot raise the
+    /// rule's rate. Parity reference: SGLang 25c1c439.
+    AtMost,
 }
 
 impl FrameRule {
@@ -130,9 +143,10 @@ impl FrameRule {
         Ok(())
     }
 
-    /// The rule under a request's `options`: `fps` replaces the rule's rate,
-    /// `max_frames` lowers the rule's cap but never raises it, and `num_frames`
-    /// sets [`UniformFrames::num_frames`]. The GLM walk sets its own count, so
+    /// The rule under a request's `options`: `fps` replaces the rule's rate
+    /// (under [`RequestFps::AtMost`], only a lower rate applies), `max_frames`
+    /// lowers the rule's cap but never raises it, and `num_frames` sets
+    /// [`UniformFrames::num_frames`]. The GLM walk sets its own count, so
     /// `num_frames` is an error there.
     pub fn limit(&self, options: &VideoOptions) -> Result<Self> {
         self.validate()?;
@@ -152,7 +166,10 @@ impl FrameRule {
                 ));
             }
             FrameRule::GlmWalk(rule) => FrameRule::GlmWalk(GlmWalk {
-                fps: options.fps.unwrap_or(rule.fps),
+                fps: options.fps.map_or(rule.fps, |fps| match rule.request_fps {
+                    RequestFps::Replace => fps,
+                    RequestFps::AtMost => fps.min(rule.fps),
+                }),
                 max_frames: options.max_frames.map_or(rule.max_frames, |max| {
                     u32::try_from(max).unwrap_or(u32::MAX).min(rule.max_frames)
                 }),
@@ -209,7 +226,6 @@ pub fn plan_frames(rule: &FrameRule, total_frames: u64, source_fps: f64) -> Resu
     }
 }
 
-/// An empty list with room for `len` frame indices.
 fn reserve(len: u64) -> Result<Vec<u64>> {
     let mut indices = Vec::new();
     usize::try_from(len)
@@ -405,6 +421,7 @@ mod tests {
             max_frames,
             step_divisor: 1,
             sparse_clip: SparseClip::KeepAll,
+            request_fps: RequestFps::Replace,
         })
     }
 
@@ -449,6 +466,7 @@ mod tests {
                 max_frames: 2048,
                 step_divisor: 0,
                 sparse_clip: SparseClip::KeepAll,
+                request_fps: RequestFps::Replace,
             }),
         ] {
             assert!(plan_frames(&rule, 60, 30.0).is_err(), "{rule:?}");
@@ -539,6 +557,28 @@ mod tests {
     }
 
     #[test]
+    fn a_request_rate_follows_request_fps() {
+        let at_most = |fps| {
+            FrameRule::GlmWalk(GlmWalk {
+                fps,
+                max_frames: 2048,
+                step_divisor: 1,
+                sparse_clip: SparseClip::KeepAll,
+                request_fps: RequestFps::AtMost,
+            })
+        };
+        let request = |fps| VideoOptions {
+            fps: Some(fps),
+            ..VideoOptions::default()
+        };
+        assert_eq!(at_most(2.0).limit(&request(1.0)).unwrap(), at_most(1.0));
+        // 10 s at 30 fps: a 4 fps request keeps 20 frames under the 2 fps rule.
+        let frames = |rule: FrameRule| plan_frames(&rule.limit(&request(4.0)).unwrap(), 300, 30.0);
+        assert_eq!(frames(at_most(2.0)).unwrap().len(), 20);
+        assert_eq!(frames(walk(2.0, 2048)).unwrap().len(), 40);
+    }
+
+    #[test]
     fn a_requested_count_ignores_the_bounds_or_rounds_to_the_factor() {
         let count = |num_frames, count| {
             let rule = FrameRule::Uniform(UniformFrames {
@@ -577,6 +617,7 @@ mod tests {
             max_frames: 2048,
             step_divisor: 2,
             sparse_clip: SparseClip::KeepAll,
+            request_fps: RequestFps::Replace,
         });
         assert_eq!(
             plan_frames(&quarter, 90, 30.0).unwrap(),
@@ -606,6 +647,7 @@ mod tests {
             max_frames: 2048,
             step_divisor: 1,
             sparse_clip: SparseClip::Walk,
+            request_fps: RequestFps::Replace,
         });
         assert_eq!(plan_frames(&walk_only, 5, 3.1).unwrap(), [0, 1, 2, 3]);
     }
@@ -653,6 +695,7 @@ mod tests {
                     "walk" => SparseClip::Walk,
                     other => panic!("unknown sparse_clip {other}"),
                 },
+                request_fps: RequestFps::Replace,
             });
             let picked =
                 plan_frames(&rule, case[0].parse().unwrap(), case[1].parse().unwrap()).unwrap();

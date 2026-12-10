@@ -484,6 +484,8 @@ mod tests {
     use super::super::{QwenVlMedia, QwenVlSpec, QwenVlVideoSpec};
     use super::*;
     use crate::processor::{DecodedMedia, MediaMetadata, MmFamilyProcessor, Segment};
+    use crate::registry::ProcessorSpec;
+    use crate::video::sample::FrameRule;
 
     /// Qwen3-VL-8B-Instruct's `video_preprocessor_config.json`, verbatim.
     const QWEN3_VL_8B_VIDEO_CONFIG: &str = r#"{
@@ -724,6 +726,15 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_spec_without_frame_sampling_has_no_frame_rule() {
+        let mut spec = video_spec();
+        let rule = |spec: &QwenVlSpec| ProcessorSpec::QwenVl(spec.clone()).frame_rule().unwrap();
+        assert_eq!(rule(&spec), Some(FrameRule::Uniform(QWEN3_VL_FRAMES)));
+        spec.video.as_mut().unwrap().pre_sampled = true;
+        assert_eq!(rule(&spec), None);
+    }
+
     fn video_spec() -> QwenVlSpec {
         QwenVlSpec {
             video: Some(QwenVlVideoSpec {
@@ -732,6 +743,7 @@ mod tests {
                 vision_end_token_id: 4,
                 processor: Qwen3VlVideo::new(2, 2, 2, 16, 1 << 20).unwrap(),
                 pre_resized: false,
+                pre_sampled: false,
                 image_mean: [0.0; 3],
                 image_std: [1.0; 3],
             }),

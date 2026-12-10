@@ -8,7 +8,7 @@
 use super::ProcessorSpec;
 use crate::models::glm5_next::Glm5NextImageSpec;
 use crate::models::qwen_vl::{QWEN3_VL_FRAMES, Resampler};
-use crate::video::sample::{FrameRule, GlmWalk, SparseClip};
+use crate::video::sample::{FrameRule, GlmWalk, RequestFps, SparseClip};
 use crate::{MmError, Result};
 
 /// What a host reads around the processor.
@@ -176,18 +176,18 @@ impl ProcessorSpec {
         })
     }
 
-    /// The frame rule of the checkpoint's video processor. `Ok(None)` for a
-    /// video spec without one: Nemotron VL, whose checkpoint holds no frame
-    /// rule, so the host picks the frames, and Muse Spark Omni, whose frames
-    /// come from
+    /// The frame rule of the checkpoint's video processor. `Ok(None)` when the
+    /// host picks the frames: a Qwen spec with `pre_sampled`, and Nemotron VL,
+    /// whose checkpoint holds no frame rule. `Ok(None)` also for Muse Spark
+    /// Omni, whose frames come from
     /// [`MuseSparkVideoSpec::frame_indices`](crate::models::muse_spark::MuseSparkVideoSpec::frame_indices).
     /// `Err` for a spec that takes no video.
     pub fn frame_rule(&self) -> Result<Option<FrameRule>> {
         let no_video = || MmError::unsupported("the spec takes no video");
         Ok(match self {
             ProcessorSpec::QwenVl(spec) => {
-                spec.video.as_ref().ok_or_else(no_video)?;
-                Some(FrameRule::Uniform(QWEN3_VL_FRAMES))
+                let video = spec.video.as_ref().ok_or_else(no_video)?;
+                (!video.pre_sampled).then_some(FrameRule::Uniform(QWEN3_VL_FRAMES))
             }
             ProcessorSpec::Glm5Next(planner)
             | ProcessorSpec::Glm5NextImage(Glm5NextImageSpec { planner, .. }) => {
@@ -197,6 +197,7 @@ impl ProcessorSpec {
                     max_frames: video.max_frames,
                     step_divisor: 1,
                     sparse_clip: SparseClip::KeepAll,
+                    request_fps: RequestFps::Replace,
                 }))
             }
             ProcessorSpec::NemotronVl(spec) | ProcessorSpec::NemotronVlVllm(spec) => {
