@@ -1448,9 +1448,11 @@ reports counts only.
   active rescale or normalization cannot use, normalization statistics other
   than one number or one per channel, a zero `image_std`, a
   `model_max_length` that is not a number, an `auto_map` that is not an object
-  in `tokenizer_config.json` or not an object, a list or a string elsewhere,
-  a tokenizer file that is not an object, and a `tokenizer.json` with an
-  absent or non-boolean row flag, a merge outside the vocabulary, or a model,
+  in `tokenizer_config.json`, an `auto_map` elsewhere that is not an object, a
+  list or a string or that lists the class key of the loader that reads it, a
+  tokenizer file that is not an object, an `added_tokens.json` that
+  transformers reads, and a `tokenizer.json` with an absent or non-boolean row
+  flag, no vocabulary or merge list, a merge outside the vocabulary, or a model,
   pre-tokenizer, decoder or post-processor other than that of both
   checkpoints. A refused
   directory is unsupported (§2.1), so a router routes it on the text prefix.

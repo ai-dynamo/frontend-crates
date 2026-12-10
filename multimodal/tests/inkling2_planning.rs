@@ -291,6 +291,8 @@ fn accepts_what_transformers_also_loads() {
         |files| files["processor_config.json"]["auto_map"] = json!([]),
         |files| files["processor_config.json"]["image_processor"]["auto_map"] = json!("x"),
         |files| files["config.json"]["auto_map"] = json!([]),
+        |files| files["config.json"]["auto_map"] = json!("AutoProcessor"),
+        |files| files["processor_config.json"]["auto_map"] = json!(["AutoImageProcessor"]),
     ] {
         let mut files = checkpoint();
         edit(&mut files);
@@ -427,6 +429,16 @@ fn refuses_what_transformers_cannot_run_or_the_crate_cannot_honor() {
         |files| files["tokenizer.json"]["version"] = json!("2.0"),
         |files| files["tokenizer.json"]["foo"] = json!(1),
         |files| files["tokenizer_config.json"] = json!({"auto_map": [null, null]}),
+        |files| files["processor_config.json"]["auto_map"] = json!(["AutoProcessor"]),
+        |files| files["config.json"]["auto_map"] = json!(["AutoConfig"]),
+        |files| {
+            files["processor_config.json"]["image_processor"]["auto_map"] =
+                json!("AutoImageProcessor")
+        },
+        |files| {
+            files["tokenizer_config.json"] = json!({});
+            files["added_tokens.json"] = json!({});
+        },
     ] {
         assert!(matches!(refused(edit), MmError::Unsupported { .. }));
     }
@@ -477,11 +489,6 @@ fn refuses_what_transformers_cannot_run_or_the_crate_cannot_honor() {
         |files| files["config.json"]["vision_config"] = json!({"native_patch_size": 16}),
         |files| files["config.json"]["vision_config"] = json!({"patch_size": 20.0}),
         |files| files["config.json"]["vision_config"] = json!({"num_channels": 1}),
-        |files| {
-            files["tokenizer_config.json"] = json!({"added_tokens_decoder": {
-                "1": {"content": "<|unused_200054|><|unused_200054|>"}
-            }})
-        },
         |files| {
             add_token(
                 files,
@@ -571,6 +578,15 @@ fn refuses_what_transformers_cannot_run_or_the_crate_cannot_honor() {
         },
         |files| files["tokenizer.json"]["model"]["merges"] = json!([["<|unused_200054|>", "x"]]),
         |files| {
+            let model = files["tokenizer.json"]["model"].as_object_mut().unwrap();
+            model.remove("merges");
+        },
+        |files| {
+            files["tokenizer_config.json"] = json!({"additional_special_tokens": "x"});
+            files["special_tokens_map.json"] =
+                json!({"additional_special_tokens": ["<|endoftext|>"]});
+        },
+        |files| {
             files["tokenizer_config.json"] =
                 json!({"model_specific_special_tokens": {"image_token": 1}})
         },
@@ -609,14 +625,14 @@ fn the_image_token_id_is_the_id_the_tokenizer_loads() {
             tokenizer["model"]["vocab"]["<|unused_200054|>"] = json!(1);
             tokenizer["added_tokens"][0]["id"] = json!(1);
             let added = tokenizer["added_tokens"].as_array_mut().unwrap();
-            added.push(json!({"id": 1, "content": "ordinary"}));
+            added.push(json!({"id": 1, "content": "ordinary", "single_word": false, "lstrip": false, "rstrip": false, "normalized": false, "special": true}));
             files["config.json"]["image_token_id"] = json!(1);
         },
         |files| {
             let added = files["tokenizer.json"]["added_tokens"]
                 .as_array_mut()
                 .unwrap();
-            added.push(json!({"id": 200055, "content": "<|content_image|>"}));
+            added.push(json!({"id": 200055, "content": "<|content_image|>", "single_word": false, "lstrip": false, "rstrip": false, "normalized": false, "special": true}));
         },
         |files| {
             files["tokenizer_config.json"] =

@@ -903,6 +903,16 @@ fn resolve_inkling2(
         None => read_optional_json(dir, "special_tokens_map.json")?,
         Some(_) => None,
     };
+    // On that path transformers also reads added_tokens.json, which neither checkpoint has.
+    if (tokenizer_config.as_ref())
+        .and_then(|doc| doc.get("added_tokens_decoder"))
+        .is_none()
+        && dir.join("added_tokens.json").is_file()
+    {
+        return Err(MmError::unsupported(
+            "inkling2: added_tokens.json cannot be honored",
+        ));
+    }
     // transformers reads each tokenizer file that it loads as an object.
     for (file, doc) in [
         ("tokenizer_config.json", &tokenizer_config),
@@ -964,9 +974,12 @@ fn resolve_inkling2(
         "model_max_length" => value.is_null() || value.is_number(),
         _ => true,
     };
-    // A key of special_tokens_map.json replaces the one of tokenizer_config.json.
+    // A key of special_tokens_map.json replaces the one of tokenizer_config.json, but
+    // transformers still loads the replaced `additional_special_tokens`.
     let winners = (tokenizer_config.as_object().into_iter().flatten())
-        .filter(|(key, _)| legacy.get(key.as_str()).is_none())
+        .filter(|(key, _)| {
+            *key == "additional_special_tokens" || legacy.get(key.as_str()).is_none()
+        })
         .map(|(key, value)| ("tokenizer_config.json", key, value, true))
         .chain(
             (legacy.as_object().into_iter().flatten())
@@ -1115,15 +1128,32 @@ fn resolve_inkling2(
         (config, true),
     ];
     // A caller that trusts remote code runs the `auto_map` classes instead. AutoTokenizer
-    // fails on a list without a first class; the other loaders only test membership, so a list
-    // or a string there names no class. Settings that AutoProcessor skips name no processor.
+    // fails on a list without a first class. The other loaders test whether a list or a string
+    // holds their class key, and fail when it does. Settings that AutoProcessor skips name no
+    // processor.
+    let selector = |doc: &Value| {
+        [
+            (&processor, "AutoProcessor"),
+            (image_settings, "AutoImageProcessor"),
+            (video_settings, "AutoVideoProcessor"),
+            (config, "AutoConfig"),
+        ]
+        .into_iter()
+        .find(|(owner, _)| std::ptr::eq(*owner, doc))
+        .map(|(_, key)| key)
+    };
     if docs.iter().any(|(doc, read)| {
         let tokenizer = std::ptr::eq(*doc, &tokenizer_config);
         match doc.get("auto_map") {
             None => false,
             Some(Value::Object(map)) => (map.iter())
                 .any(|(key, class)| !class.is_null() && (*read || key != "AutoProcessor")),
-            Some(Value::Array(_) | Value::String(_)) => tokenizer,
+            Some(Value::Array(names)) => {
+                tokenizer || selector(doc).is_some_and(|key| names.iter().any(|name| *name == key))
+            }
+            Some(Value::String(names)) => {
+                tokenizer || selector(doc).is_some_and(|key| names.contains(key))
+            }
             Some(_) => true,
         }
     }) {
@@ -1332,8 +1362,14 @@ fn resolve_inkling2(
             "inkling2: a special token other than image_token is {token}"
         )));
     }
-    let added = NemotronTokenizer::<Vocabulary>::parse(tokenizer)?;
-    let image_token_id = added.token_id(token)?;
+    let added: Inkling2Tokenizer = serde_json::from_str(tokenizer)
+        .map_err(|error| MmError::invalid_input_with_source("invalid tokenizer.json", error))?;
+    let image_token_id = (added.added_tokens.iter())
+        .find(|row| row.content == token)
+        .map(|row| row.id)
+        .ok_or_else(|| {
+            MmError::invalid_input(format!("tokenizer.json has no added token {token}"))
+        })?;
     if added.truncation.is_some() || added.padding.is_some() {
         return Err(MmError::unsupported(
             "inkling2: truncation or padding in tokenizer.json cannot be honored",
@@ -2235,6 +2271,35 @@ const NEMOTRON_VL_VIDEO: &[&str] = &["video_target_num_patches", "video_maintain
 struct AddedToken {
     id: i32,
     content: String,
+}
+
+/// An Inkling 2 `tokenizer.json`, read apart from the shared reader so that the
+/// fields it checks do not change how the other families parse theirs.
+#[derive(serde::Deserialize)]
+struct Inkling2Tokenizer {
+    added_tokens: Vec<Inkling2Row>,
+    #[serde(default)]
+    model: Vocabulary,
+    #[serde(default)]
+    normalizer: Option<serde::de::IgnoredAny>,
+    #[serde(default)]
+    truncation: Option<serde::de::IgnoredAny>,
+    #[serde(default)]
+    padding: Option<serde::de::IgnoredAny>,
+    #[serde(default)]
+    post_processor: Option<Value>,
+    #[serde(default)]
+    pre_tokenizer: Option<Value>,
+    #[serde(default)]
+    decoder: Option<Value>,
+    #[serde(default, deserialize_with = "present")]
+    version: Option<Value>,
+}
+
+#[derive(serde::Deserialize)]
+struct Inkling2Row {
+    id: i32,
+    content: String,
     #[serde(default, deserialize_with = "flag")]
     single_word: Option<bool>,
     #[serde(default, deserialize_with = "flag")]
@@ -2250,13 +2315,11 @@ struct AddedToken {
 /// The vocabulary of a `tokenizer.json` model; a Unigram list fails to parse.
 #[derive(Default, serde::Deserialize)]
 struct Vocabulary {
-    #[serde(default)]
     vocab: std::collections::HashMap<String, u32>,
     #[serde(default)]
     unk_token: Option<String>,
     #[serde(default)]
     byte_fallback: bool,
-    #[serde(default)]
     merges: Vec<Merge>,
     #[serde(rename = "type", default, deserialize_with = "present")]
     kind: Option<Value>,
@@ -2299,7 +2362,7 @@ fn flag<'de, D: serde::Deserializer<'de>>(
 /// takes the next id from the vocabulary size up.
 fn loaded_ids<'a>(
     vocab: &std::collections::HashMap<String, u32>,
-    added: &'a [AddedToken],
+    added: &'a [Inkling2Row],
 ) -> std::collections::HashMap<&'a str, u32> {
     let mut next = u32::try_from(vocab.len()).unwrap_or(u32::MAX);
     let mut ids = std::collections::HashMap::new();
@@ -2328,20 +2391,6 @@ struct NemotronTokenizer<M> {
     added_tokens: Vec<AddedToken>,
     #[serde(default)]
     model: M,
-    #[serde(default)]
-    normalizer: Option<serde::de::IgnoredAny>,
-    #[serde(default)]
-    truncation: Option<serde::de::IgnoredAny>,
-    #[serde(default)]
-    padding: Option<serde::de::IgnoredAny>,
-    #[serde(default)]
-    post_processor: Option<Value>,
-    #[serde(default)]
-    pre_tokenizer: Option<Value>,
-    #[serde(default)]
-    decoder: Option<Value>,
-    #[serde(default, deserialize_with = "present")]
-    version: Option<Value>,
 }
 
 impl<M: serde::de::DeserializeOwned + Default> NemotronTokenizer<M> {
@@ -3824,6 +3873,15 @@ fn resolve_gemma4(
 mod tests {
     use super::*;
     use crate::models::qwen_vl::Qwen3VlVideo;
+
+    /// The shared reader ignores a repeated key that it does not read, as transformers takes
+    /// the last one.
+    #[test]
+    fn the_shared_tokenizer_reader_ignores_repeated_unread_keys() {
+        let json = r#"{"added_tokens": [{"id": 0, "content": "a", "special": true, "special": true}],
+            "decoder": null, "decoder": {}, "version": "1.0", "version": "1.0"}"#;
+        assert!(NemotronTokenizer::<serde::de::IgnoredAny>::parse(json).is_ok());
+    }
 
     // Trimmed from Qwen/Qwen2.5-VL-7B-Instruct.
     const QWEN25_CONFIG: &str = r#"{
