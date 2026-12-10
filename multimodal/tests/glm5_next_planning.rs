@@ -420,10 +420,12 @@ fn pixel_knobs_gate_only_the_pixel_spec() {
 #[test]
 fn a_video_block_without_frame_sampling_has_no_frame_rule() {
     let mut pre: serde_json::Value = serde_json::from_str(GLM53_PROCESSOR_CONFIG).unwrap();
-    pre["video_processor"]["do_sample_frames"] = false.into();
-    let spec = glm_spec(GLM53_CONFIG, &pre.to_string()).unwrap();
-    assert!(spec.video.as_ref().unwrap().pre_sampled);
-    assert_eq!(ProcessorSpec::Glm5Next(spec).frame_rule().unwrap(), None);
+    for off in [false.into(), serde_json::Value::Null] {
+        pre["video_processor"]["do_sample_frames"] = off;
+        let spec = glm_spec(GLM53_CONFIG, &pre.to_string()).unwrap();
+        assert!(spec.video.as_ref().unwrap().pre_sampled);
+        assert_eq!(ProcessorSpec::Glm5Next(spec).frame_rule().unwrap(), None);
+    }
     let spec = glm_spec(GLM53_CONFIG, GLM53_PROCESSOR_CONFIG).unwrap();
     assert!(
         ProcessorSpec::Glm5Next(spec)

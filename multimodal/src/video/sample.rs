@@ -32,7 +32,7 @@ pub struct UniformFrames {
     pub max_frames: u64,
     /// A frame count that replaces `fps` and `min_frames`, as a request's
     /// `num_frames` does. [`CountRule`] says how it becomes the count. A count
-    /// above `max_frames` is `LimitExceeded`.
+    /// above `max_frames`, before or after that rounding, is `LimitExceeded`.
     pub num_frames: Option<u64>,
     pub count: CountRule,
     pub rounding: Rounding,
@@ -147,7 +147,7 @@ impl FrameRule {
     /// The rule under a request's `options`: `fps` changes the rule's rate as
     /// `request_fps` says, `max_frames` lowers the rule's cap but never raises
     /// it, and `num_frames` sets [`UniformFrames::num_frames`]. The GLM walk
-    /// has no count to set, so `num_frames` is an error there.
+    /// has no count to set and ignores `num_frames`, as HF's GLM processor does.
     pub fn limit(&self, options: &VideoOptions, request_fps: RequestFps) -> Result<Self> {
         self.validate()?;
         options.validate()?;
@@ -166,11 +166,6 @@ impl FrameRule {
                 num_frames: options.num_frames.or(rule.num_frames),
                 ..rule
             }),
-            FrameRule::GlmWalk(_) if options.num_frames.is_some() => {
-                return Err(MmError::invalid_input(
-                    "the GLM walk sets its own frame count and takes no video num_frames",
-                ));
-            }
             FrameRule::GlmWalk(rule) => FrameRule::GlmWalk(GlmWalk {
                 fps: rate(rule.fps),
                 max_frames: options.max_frames.map_or(rule.max_frames, |max| {
@@ -259,18 +254,22 @@ fn reserve(len: u64) -> Result<Vec<u64>> {
 impl UniformFrames {
     fn frame_count(&self, total_frames: u64, duration: f64) -> Result<u64> {
         if let Some(n) = self.num_frames {
-            if n > self.max_frames {
+            let rounded = match self.count {
+                CountRule::Trunc => n,
+                CountRule::FloorToFactor(factor) => {
+                    ((n as f64 / factor as f64).round_ties_even() as u64).saturating_mul(factor)
+                }
+            };
+            let count = n.max(rounded);
+            if count > self.max_frames {
                 return Err(MmError::limit_exceeded(format!(
-                    "{n} video frames exceed the cap of {}",
+                    "{count} video frames exceed the cap of {}",
                     self.max_frames
                 )));
             }
-            let CountRule::FloorToFactor(factor) = self.count else {
-                return Ok(n);
-            };
-            let quotient = (n as f64 / factor as f64).round_ties_even();
-            let rounded = (quotient as u64).saturating_mul(factor);
-            if !(factor..=total_frames).contains(&rounded) {
+            if let CountRule::FloorToFactor(factor) = self.count
+                && !(factor..=total_frames).contains(&rounded)
+            {
                 return Err(MmError::invalid_input(format!(
                     "{n} video frames round to {rounded}, outside {factor}..={total_frames}"
                 )));
@@ -597,10 +596,11 @@ mod tests {
                 ..QWEN3_VL_FRAMES
             })
         );
-        assert!(
+        assert_eq!(
             walk(2.0, 2048)
                 .limit(&options(None, None, Some(8)), RequestFps::Replace)
-                .is_err()
+                .unwrap(),
+            walk(2.0, 2048)
         );
         assert!(
             ODD_ROUND
@@ -651,6 +651,16 @@ mod tests {
         assert!(count(u64::MAX - 1, CountRule::FloorToFactor(u64::MAX)).is_err());
         assert!(matches!(
             count(769, CountRule::Trunc),
+            Err(MmError::LimitExceeded { .. })
+        ));
+        let rounded_past_the_cap = FrameRule::Uniform(UniformFrames {
+            max_frames: 7,
+            num_frames: Some(7),
+            count: CountRule::FloorToFactor(2),
+            ..QWEN3_VL_FRAMES
+        });
+        assert!(matches!(
+            plan_frames(&rounded_past_the_cap, 60, 30.0, None),
             Err(MmError::LimitExceeded { .. })
         ));
     }

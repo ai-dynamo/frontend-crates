@@ -663,8 +663,10 @@ fn resolve_glm5_next_video(
             .and_then(|n| u32::try_from(n).ok())
             .ok_or_else(|| MmError::invalid_input("glm5_next video max_frames must be a u32"))?,
     };
+    // HF tests the flag for truth, so `null` keeps every frame, as `false` does.
     let pre_sampled = match knobs.get("do_sample_frames") {
-        None | Some(Value::Null) => false,
+        None => false,
+        Some(Value::Null) => true,
         Some(Value::Bool(sample)) => !sample,
         Some(value) => {
             return Err(MmError::invalid_input(format!(
