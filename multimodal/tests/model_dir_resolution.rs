@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use dynamo_multimodal::MmError;
 use dynamo_multimodal::models::qwen_vl::Resampler;
 use dynamo_multimodal::models::step3_vl::Step3VlSizing;
-use dynamo_multimodal::processor::{DecodedMedia, PositionOutput};
+use dynamo_multimodal::processor::{DecodedMedia, MediaMetadata, PositionOutput};
 use dynamo_multimodal::registry::PositionKind::{self, MRope, Rope1D};
 use dynamo_multimodal::registry::ResizeOwner::{self, Family, ImageProcessor};
 use dynamo_multimodal::registry::{
@@ -1003,6 +1003,26 @@ fn step3_vl_refuses_a_checkpoint_its_processor_does_not_serve() {
         matches!(&resolved, Err(MmError::Unsupported { message, .. }) if message.contains("tokenizer.json")),
         "{resolved:?}"
     );
+}
+
+#[test]
+fn a_vllm_host_sets_vllm_sizing() {
+    let [_, flash, ..] = step3_checkpoints();
+    let mut spec = spec_from_model_dir(&flash.dir().0).unwrap();
+    let image = MediaMetadata::Image {
+        width: 728,
+        height: 728,
+    };
+    let tokens = |spec: &ProcessorSpec| {
+        (build_processor(spec.clone()).unwrap())
+            .num_media_tokens(&image)
+            .unwrap()
+    };
+    assert_eq!(tokens(&spec), 171);
+    if let ProcessorSpec::Step3Vl(step3) = &mut spec {
+        step3.sizing = Step3VlSizing::Vllm;
+    }
+    assert_eq!(tokens(&spec), 504);
 }
 
 #[test]

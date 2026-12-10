@@ -83,7 +83,6 @@ SIZES = [
 ]
 # Two placeholders side by side: no crops, then two.
 MULTI = ("two images", ["rgb_96x80.png", "large_800x600.jpg"])
-# A truncated file and bytes that are no image.
 REJECTED = ["truncated_96x80.png", "garbage.bin"]
 CRATE = {name: {"rust_error": "InvalidInput"} for name in REJECTED}
 SOURCE = "the checkpoint's remote-code Step3VLProcessor(text, images=load_image(bytes))"

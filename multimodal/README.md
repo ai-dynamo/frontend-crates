@@ -1775,7 +1775,16 @@ for a long side of exactly 728 (below), and it reads `enable_patch`, where
 reference `hf` sizing. Step-5-Preview names no processor, and vLLM runs it
 with its own port, so it gets `vllm` sizing and `vision_config.enable_patch`.
 So does a checkpoint that names only the class `Step3VLProcessor`, which
-transformers does not have.
+transformers does not have. vLLM serves every Step3 checkpoint with its own
+port, so a host that serves on vLLM sets `vllm` sizing on the resolved spec:
+
+```rust
+let mut spec = registry::spec_from_model_dir(dir)?;
+if let ProcessorSpec::Step3Vl(step3) = &mut spec {
+    step3.sizing = Step3VlSizing::Vllm;
+}
+```
+
 The resolver refuses a processor reference other than
 `processing_step3.Step3VLProcessor`, a processor class that is not a
 string, or that is not `Step3VLProcessor` when no reference is given, a
