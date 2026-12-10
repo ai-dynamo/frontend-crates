@@ -103,7 +103,11 @@ def compare_results(job, document, recorded, implementation, version, job_bytes)
 
 
 def compare_unsupported(job, document, implementation, version, job_bytes):
-    """A family declared `v1_parser: false` must stay unsupported in every case."""
+    """A family declared `v1_parser: false` must stay unsupported in every case.
+
+    The probe runs the family's declared v1 pipelines, so this proves those stay
+    unsupported, not that the crate registers no parser for the grammar.
+    """
     validate_execution(document, job, job_bytes, implementation, version)
     if not job["cases"]:
         raise ValueError("Latest authored requests are empty")

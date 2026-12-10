@@ -220,10 +220,10 @@ markers:
 #   reasoning_parser  v1 reasoning parser used by the SPLIT path
 #   tool_parser       v2 tool parser used by the SPLIT path
 #   golden_spec       filename under conformance/unified/golden_spec/
-#   v1_parser         false = the published v1 crate registers no reasoning + batch tool
-#                     parser for this family. It commits no `dynamo_v1*.yaml`; Latest v1
-#                     cells are synthesized as `unsupported_family`, and the Latest v1
-#                     replay re-proves that every case is unsupported. Omit otherwise.
+#   v1_parser         false = no v1 parser to capture: the family declares no `dynamo_v1`
+#                     pipeline and commits no `dynamo_v1*.yaml`. Latest v1 cells are
+#                     synthesized as `unsupported_family`; the Latest v1 replay checks that
+#                     its declared v1 pipelines still return that for every case. Omit otherwise.
 #   leak_markers      markup that is invisible to the SHARED leak list, so it must be
 #                     enumerated per family. gemma4's channel opener leaves `thought\n`;
 #                     qwen3's tool envelope has no `<|...|>` sentinels, so a leaked

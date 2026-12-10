@@ -121,8 +121,8 @@ UNIFIED_MARKER_FAMILIES = {
 }
 
 
-# Families the published v1 crate has no reasoning + batch tool parser for. They
-# commit no v1 Latest snapshot; readers synthesize `unsupported_family` cells.
+# Families declared `v1_parser: false`: no v1 parser to capture. They commit no v1
+# Latest snapshot; readers synthesize `unsupported_family` cells.
 V1_UNAVAILABLE_FAMILIES = frozenset(
     family for family, row in _REGISTRY["unified"].items() if row.get("v1_parser") is False
 )

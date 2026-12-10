@@ -177,6 +177,7 @@ def test_v1_history_covers_registered_families_and_refreshes_current_snapshots()
     assert no_parser and no_parser <= batch_families
     for family in no_parser:
         assert not list((store / "families" / family).glob("dynamo_v1*.yaml")), family
+        assert "dynamo_v1" not in registry[family].get("capture_pipelines", {}), family
     batch_families -= no_parser
     assert {"llama3_json", "qwen25"} <= legacy_families
     implementations = {"dynamo_v1", "dynamo_v1_jail"}
