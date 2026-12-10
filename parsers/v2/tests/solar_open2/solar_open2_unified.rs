@@ -239,7 +239,15 @@ fn malformed_call_does_not_hide_the_next_one() {
 /// so a literal `<|think:end|>` in an argument value is data, not the boundary.
 #[test]
 fn guided_native_call_in_reasoning_owns_its_argument_markers() {
-    let input = "think <|tool_call:start|>ping\n<|tool_arg:start|>city<|tool_arg:value|><|think:end|>{\"city\":\"Seoul\"}\n<|tool_arg:end|>\n<|tool_call:end|> STILL_REASONING<|think:end|>{\"city\":\"Paris\"}";
+    for header in ["ping", "ping ", " ping\t"] {
+        let input = format!(
+            "think <|tool_call:start|>{header}\n<|tool_arg:start|>city<|tool_arg:value|><|think:end|>{{\"city\":\"Seoul\"}}\n<|tool_arg:end|>\n<|tool_call:end|> STILL_REASONING<|think:end|>{{\"city\":\"Paris\"}}"
+        );
+        guided_reasoning_case(&input);
+    }
+}
+
+fn guided_reasoning_case(input: &str) {
     for policy in [
         InvalidGuidedPayloadPolicy::StreamBestEffort,
         InvalidGuidedPayloadPolicy::RecoverAsText,
@@ -270,6 +278,19 @@ fn argument_without_separator_drops_the_call() {
         "<|tool_call:start|>ping\n<|tool_arg:start|>country<|tool_arg:end|>\n<|tool_arg:start|>city<|tool_arg:value|>Seoul<|tool_arg:end|>\n<|tool_call:end|>",
         UnifiedParserStartingState::None,
         &[],
+    );
+}
+
+/// Another marker inside a key ends that key, so a later separator does not
+/// open a value that swallows the call's closer and the next call.
+#[test]
+fn marker_inside_a_key_does_not_hide_the_next_call() {
+    every_split(
+        &format!(
+            "<|tool_call:start|>ping\n<|tool_arg:start|>country<|think:end|><|tool_arg:value|>bad<|tool_call:end|>\n{SEOUL}"
+        ),
+        UnifiedParserStartingState::None,
+        &[call("get_weather", json!({"city": "Seoul", "days": 3}))],
     );
 }
 

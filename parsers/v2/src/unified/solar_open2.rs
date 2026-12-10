@@ -113,6 +113,10 @@ impl SolarProgress {
                 self.cursor += at;
                 return None;
             } else {
+                // Any other marker inside a key makes that key malformed.
+                if self.within == Within::Key {
+                    self.within = Within::Call;
+                }
                 "<|".len()
             };
             self.cursor += at + step;
@@ -122,6 +126,23 @@ impl SolarProgress {
 
 fn is_name_char(ch: char) -> bool {
     ch.is_alphanumeric() || matches!(ch, '_' | '-' | '.')
+}
+
+/// Whether `body` (the bytes after `<|tool_call:start|>`) starts with a call's
+/// name line: a name, optionally padded with spaces or tabs, then `\n`. `None`
+/// while the line has not ended and could still become one.
+fn name_line(body: &str) -> Option<bool> {
+    let (line, ended) = match body.split_once('\n') {
+        Some((line, _)) => (line, true),
+        None => (body, false),
+    };
+    let padded = |ch: char| matches!(ch, ' ' | '\t');
+    let name = line.trim_start_matches(padded);
+    let name_len = name.find(|ch| !is_name_char(ch)).unwrap_or(name.len());
+    if !name[name_len..].chars().all(padded) {
+        return Some(false);
+    }
+    if ended { Some(name_len > 0) } else { None }
 }
 
 /// Solar's call grammar: the native scan, plus the guided-decoding view of the
@@ -183,13 +204,16 @@ impl InvokeBoundary for SolarBoundary {
                 });
             }
             None => return Some(GuidedInvokePrefix::Pending),
-            // Inside reasoning only a real call header, `NAME\n`, is a native
-            // call; a narrated bare opener is stray markup in the thought.
-            Some('\n') if name_len > 0 => {}
-            _ if !context.outside_reasoning => {
-                return Some(GuidedInvokePrefix::Strip(CALL_START.len()));
-            }
             _ => {}
+        }
+        // Inside reasoning only a real call header, a name line as `split_call`
+        // reads it, is a native call; a narrated bare opener is stray markup.
+        if !context.outside_reasoning {
+            match name_line(body) {
+                None => return Some(GuidedInvokePrefix::Pending),
+                Some(false) => return Some(GuidedInvokePrefix::Strip(CALL_START.len())),
+                Some(true) => {}
+            }
         }
         self.guided
             .end(candidate)
