@@ -349,6 +349,14 @@ fn accepts_what_transformers_also_loads() {
                 json!({"AutoImageProcessor": "custom.ImageProcessor"})
         },
         |files| {
+            files["config.json"]["vision_config"]["auto_map"] =
+                json!({"AutoModel": "missing.Inkling2VisionModel"})
+        },
+        |files| {
+            files["config.json"]["model_type"] = json!("inkling2");
+            files["config.json"]["vision_config"]["model_type"] = Value::Null;
+        },
+        |files| {
             files["video_preprocessor_config.json"] =
                 json!({"auto_map": {"AutoVideoProcessor": "custom.VideoProcessor"}})
         },
@@ -538,6 +546,14 @@ fn refuses_what_transformers_cannot_run_or_the_crate_cannot_honor() {
         |files| files["config.json"]["vision_config"]["model_type"] = json!("vit"),
         |files| files["config.json"]["vision_config"]["auto_map"] = json!({"AutoModel": null}),
         |files| files["config.json"]["vision_config"]["auto_map"] = json!(["AutoModel"]),
+        |files| {
+            files["config.json"]["model_type"] = json!("inkling2");
+            files["config.json"]["vision_config"]["model_type"] = json!([]);
+        },
+        |files| {
+            files["config.json"]["model_type"] = json!("inkling2");
+            files["config.json"]["vision_config"]["model_type"] = json!({});
+        },
         |files| {
             let processor = files["processor_config.json"].as_object_mut().unwrap();
             processor.remove("processor_class");

@@ -1338,20 +1338,26 @@ fn resolve_inkling2(
         )));
     }
     // Inkling 2 Loop builds its vision tower with `AutoModel.from_config`, which takes the class
-    // that `vision_config.model_type` names and reads the `AutoModel` key of its `auto_map`.
-    // `inkling2` always builds `Inkling2VisionModel`.
+    // that `vision_config.model_type` names and reads the `AutoModel` key of its `auto_map`
+    // without remote code. `inkling2` always builds `Inkling2VisionModel`. Weight loading
+    // hashes the type.
     let tower = &config["vision_config"];
-    if config["model_type"] == "inkling2_loop"
-        && (tower.get("model_type")).is_some_and(|kind| kind != "inkling2_vision")
-            | (tower.get("auto_map")).is_some_and(|map| match map {
-                Value::Object(map) => map.contains_key("AutoModel"),
-                Value::Array(names) => names.iter().any(|name| name == "AutoModel"),
-                Value::String(names) => names.contains("AutoModel"),
-                _ => true,
-            })
-    {
+    let kind = tower.get("model_type");
+    let stock = match config["model_type"] == "inkling2_loop" {
+        true => {
+            kind.is_none_or(|kind| kind == "inkling2_vision")
+                && (tower.get("auto_map")).is_none_or(|map| match map {
+                    Value::Object(map) => map.get("AutoModel").is_none_or(Value::is_string),
+                    Value::Array(names) => !names.iter().any(|name| name == "AutoModel"),
+                    Value::String(names) => !names.contains("AutoModel"),
+                    _ => false,
+                })
+        }
+        false => kind.is_none_or(|kind| !kind.is_array() && !kind.is_object()),
+    };
+    if !stock {
         return Err(MmError::unsupported(
-            "inkling2: the Inkling 2 Loop vision tower cannot be honored",
+            "inkling2: the vision tower cannot be honored",
         ));
     }
     // `Inkling2VisionConfig` maps `native_patch_size` and `adapter_merge_size` onto
