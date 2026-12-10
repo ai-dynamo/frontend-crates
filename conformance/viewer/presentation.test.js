@@ -393,7 +393,7 @@ for (const implementation of ['dynamo_v1', 'dynamo_v1_jail']) {
   assert.equal(toolOnlyCell(panel, firstFamily).tooltip.candidates.find(item => item.key === key).version, '10.0.1');
 }
 
-// A family declared `v1_parser: false` has no v1 Latest file. Its cells read as the
+// A family declared unavailable in v1 has no v1 Latest file. Its cells read as the
 // recorded unsupported placeholder would, while an undeclared absence stays missing.
 for (const implementation of ['dynamo_v1', 'dynamo_v1_jail']) {
   const fixture = coverageFixture([[firstFamily], [sharedFamily]]);

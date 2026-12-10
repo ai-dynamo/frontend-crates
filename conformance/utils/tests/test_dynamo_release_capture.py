@@ -20,6 +20,7 @@ import capture_dynamo_unified_batch
 import capture_sources
 from capture_dynamo_versions import coverage_inventory, freeze_adapters, validate_adapter_binding, validate_frozen_adapters, validate_source_identity
 import gen_unified_golden as golden
+from impls import V1_UNAVAILABLE_FAMILIES
 import unified_history
 from replay_latest import PINNED_LATEST_V1
 import generation_workers
@@ -173,14 +174,16 @@ def test_v1_history_covers_registered_families_and_refreshes_current_snapshots()
     batch_families = {family for family in families
                       if registry[family].get("input_mode") != "admitted_pieces"}
     # Declared no-parser families commit no v1 Latest; the replay re-proves them.
-    no_parser = {family for family in families if registry[family].get("v1_parser") is False}
+    no_parser = V1_UNAVAILABLE_FAMILIES
     assert no_parser and no_parser <= batch_families
+    implementations = {"dynamo_v1", "dynamo_v1_jail"}
     for family in no_parser:
-        assert not list((store / "families" / family).glob("dynamo_v1*.yaml")), family
+        for implementation in implementations:
+            latest = store / "families" / family / f"{implementation}.yaml"
+            assert not latest.exists(), latest
         assert "dynamo_v1" not in registry[family].get("capture_pipelines", {}), family
     batch_families -= no_parser
     assert {"llama3_json", "qwen25"} <= legacy_families
-    implementations = {"dynamo_v1", "dynamo_v1_jail"}
     for path in (store / "families").glob("*/dynamo_v1*.yaml"):
         identity = unified_history.source_identity(path.relative_to(store).as_posix())
         if identity["implementation"] in implementations:

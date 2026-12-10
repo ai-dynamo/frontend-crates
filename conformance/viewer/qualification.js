@@ -815,7 +815,7 @@ async function checkDottedNameContracts(tab, loadedKeys, reader) {
           assert.equal(Object.hasOwn(other.block, 'events'), false);
         } else if (descriptor.source.release_choice === 'Latest'
           && catalog.metadata.unified_capture_policy[descriptor.source.implementation]?.no_parser_families?.includes(family)) {
-          // Declared `v1_parser: false`: no Latest file, a synthesized unsupported cell.
+          // Declared unavailable in v1: no Latest file, a synthesized unsupported cell.
           assert.equal(getField(other.block.unavailable, 'code'), 'unsupported_family', `${family}/${scenario}/${other.key}: declared unsupported`);
           assert.equal(other.block.unavailable_code, catalog.metadata.unavailable_categories?.unsupported_family || 'unsupported_family');
           assert.equal(Object.hasOwn(other.block, 'events'), false);

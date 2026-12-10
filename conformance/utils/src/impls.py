@@ -121,11 +121,9 @@ UNIFIED_MARKER_FAMILIES = {
 }
 
 
-# Families declared `v1_parser: false`: no v1 parser to capture. They commit no v1
-# Latest snapshot; readers synthesize `unsupported_family` cells.
-V1_UNAVAILABLE_FAMILIES = frozenset(
-    family for family, row in _REGISTRY["unified"].items() if row.get("v1_parser") is False
-)
+# These families have no v1 parser to capture. Keep this Latest policy out of
+# parser_families.yaml, whose bytes are part of the frozen v2 adapter digest.
+V1_UNAVAILABLE_FAMILIES: frozenset[str] = frozenset({"beam", "mistral_4", "muse_glimmer", "muse_spark"})
 
 
 def unified_grammar_family(family: str) -> str:

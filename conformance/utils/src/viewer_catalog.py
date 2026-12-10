@@ -314,7 +314,7 @@ def _source_metadata(root: Path = ROOT) -> dict[str, Any]:
                     for (key, version), reason in BATCH_SOURCE_BLOCKERS.items()
                     if key == implementation
                 },
-                # Declared `v1_parser: false`: Latest has no file and the cell is synthesized.
+                # Declared unavailable in v1: Latest has no file and the cell is synthesized.
                 "no_parser_families": sorted(V1_UNAVAILABLE_FAMILIES)
                 if implementation in ("dynamo_v1", "dynamo_v1_jail")
                 else [],

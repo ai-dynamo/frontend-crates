@@ -220,10 +220,6 @@ markers:
 #   reasoning_parser  v1 reasoning parser used by the SPLIT path
 #   tool_parser       v2 tool parser used by the SPLIT path
 #   golden_spec       filename under conformance/unified/golden_spec/
-#   v1_parser         false = no v1 parser to capture: the family declares no `dynamo_v1`
-#                     pipeline and commits no `dynamo_v1*.yaml`. Latest v1 cells are
-#                     synthesized as `unsupported_family`; the Latest v1 replay checks that
-#                     its declared v1 pipelines still return that for every case. Omit otherwise.
 #   leak_markers      markup that is invisible to the SHARED leak list, so it must be
 #                     enumerated per family. gemma4's channel opener leaves `thought\n`;
 #                     qwen3's tool envelope has no `<|...|>` sentinels, so a leaked
@@ -252,7 +248,6 @@ unified:
     reasoning_parser: beam
     tool_parser: beam
     golden_spec: beam.yaml
-    v1_parser: false
     leak_markers: ["<|start|>", "<|channel|>", "<|message|>", "<|call|>", "<rfl:parameter", "</rfl:parameter"]
   deepseek_v41:
     capture_pipelines:
@@ -365,7 +360,6 @@ unified:
     reasoning_parser: mistral
     tool_parser: mistral
     golden_spec: mistral_4.yaml
-    v1_parser: false
     leak_markers: ["[TOOL_CALLS]", "[ARGS]", "[CALL_ID]", "[THINK]", "[/THINK]"]
   muse_glimmer:
     vllm_034_tokenizer_markers: ["<|start|>", "<|message|>", "<|eom|>", "<|eot|>"]
@@ -396,7 +390,6 @@ unified:
     reasoning_parser: muse_glimmer
     tool_parser: muse_glimmer
     golden_spec: muse_glimmer.yaml
-    v1_parser: false
     leak_markers: ["<atem:function_calls>", "</atem:function_calls>", "<atem:invoke", "</atem:invoke>", "<atem:parameter", "</atem:parameter>"]
   gpt_oss:
     vllm_034_tokenizer_markers: []
@@ -537,7 +530,6 @@ unified:
     reasoning_parser: muse_glimmer
     tool_parser: muse_spark
     golden_spec: muse_spark.yaml
-    v1_parser: false
     leak_markers: ["<atem:function_calls>", "</atem:function_calls>", "<atem:invoke", "</atem:invoke>", "<atem:parameter", "</atem:parameter>"]
   qwen3:
     capture_pipelines: &qwen_unified_pipelines

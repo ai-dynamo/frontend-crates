@@ -196,7 +196,7 @@ export async function unifiedPanel(catalog, reader, { selected = null, reference
         if (!capturesFamily(source, family)) {
           failure = { unavailable: `No parser for ${family}` };
         } else if (declared) {
-          // Declared `v1_parser: false`: same result as a recorded placeholder, without the file.
+          // A family declared unavailable in v1 has no Latest capture file.
           failure = { unavailable: { code: 'unsupported_family', detail: 'No registered reasoning + batch tool parser for this family' },
             unavailable_code: metadata.unavailable_categories?.unsupported_family || 'unsupported_family' };
         } else if (!capture) {

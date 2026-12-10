@@ -218,7 +218,7 @@ def test_latest_v1_replay_rejects_a_latest_for_a_declared_no_parser_family(tmp_p
         pytest.fail("A declared no-parser family with a Latest must fail before producer launch")
 
     monkeypatch.setattr(replay_latest.batch, "capture_jobs", launch)
-    with pytest.raises(ValueError, match="declared v1_parser: false"):
+    with pytest.raises(ValueError, match="declared unavailable in v1"):
         replay_latest.replay(root, tmp_path / "declared-with-latest", pin_test_release=True)
 
 

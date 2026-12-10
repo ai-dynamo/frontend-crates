@@ -103,10 +103,9 @@ def compare_results(job, document, recorded, implementation, version, job_bytes)
 
 
 def compare_unsupported(job, document, implementation, version, job_bytes):
-    """A family declared `v1_parser: false` must stay unsupported in every case.
+    """A family declared unavailable in v1 must stay unsupported in every case.
 
-    The probe runs the family's declared v1 pipelines, so this proves those stay
-    unsupported, not that the crate registers no parser for the grammar.
+    The probe checks only the family's configured v1 pipelines.
     """
     validate_execution(document, job, job_bytes, implementation, version)
     if not job["cases"]:
@@ -115,7 +114,7 @@ def compare_unsupported(job, document, implementation, version, job_bytes):
         outcome = execution_outcome(document["results"][case["id"]], "batch")
         if outcome != ("unsupported_capability", "unsupported_family"):
             raise ValueError(
-                f"{case['id']}: {job['family']} is declared v1_parser: false but the "
+                f"{case['id']}: {job['family']} is declared unavailable in v1 but the "
                 f"published v1 crate returned {outcome}"
             )
     return {"unsupported_capability": len(job["cases"])}
@@ -149,7 +148,7 @@ def replay(root, work, *, pin_test_release=False):
                 # Declared, not inferred: the replay below re-proves the declaration.
                 if any(row["surface"] == "unified" and row["family"] == family
                        and row["implementation"] == implementation for row in catalog["captures"]):
-                    raise ValueError(f"{family} is declared v1_parser: false but has a {implementation} Latest")
+                    raise ValueError(f"{family} is declared unavailable in v1 but has a {implementation} Latest")
                 continue
             version, records = latest_records(root, family, implementation, catalog=catalog)
             versions.add(version)
