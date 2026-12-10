@@ -12,6 +12,7 @@ pub mod deepseek_v41;
 pub mod gemma4;
 pub mod glm5_next;
 pub mod inkling;
+pub mod inkling2;
 pub mod kimi_k25;
 pub mod kimi_k3;
 pub mod llama4;

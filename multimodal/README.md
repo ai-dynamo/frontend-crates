@@ -172,7 +172,8 @@ differently (§9). Qwen3-Omni (`qwen3_omni_moe`) resolves to the same
 `QwenVlSpec`, with the token ids of `thinker_config`. The resolver accepts the
 audio knobs of its `preprocessor_config.json` and ignores them.
 An Inkling directory needs only `config.json` (§11), and so does a
-DeepSeek-V4 or V4.1 directory without a processor file.
+DeepSeek-V4 or V4.1 directory without a processor file. An Inkling 2
+directory also needs `tokenizer.json` for the id of its image token (§11.1).
 
 A host that loads another image processor class than a default host, for
 example SGLang under `--image-processor-backend pil`, calls
@@ -479,6 +480,7 @@ Each item reproduces a specific Python behavior, most of them **bit-exactly**:
 | `models::pixtral::PixtralProcessor::grid` / `layout` | HF `get_resize_output_image_size` and `replace_image_token`; SGLang's one offset run per grid row | exact sizes, ids, and per-row feature ranges |
 | `models::muse_spark::MuseSparkProcessor` | SGLang `MuseSpark1xOmniMultimodalProcessor.process_mm_data_async` on the CPU (`find_resize_target`, `_video_frames`, Pillow Lanczos, the normalize table) and `preprocess_audio` → `[3, H, W]` image, `[T, 3, H, W]` video and `[n]` audio f32 features, expanded ids, offsets | **bitwise** against Pillow 12.3, including CPython's tie order, and the video frame pick of PyTorch's AVX2 and AVX-512 CPU kernels (`tests/fixtures/muse_spark`) |
 | `models::inkling::InklingProcessor::process_item` | SGLang `InklingImageProcessor` (PIL decode, PIL Lanczos rescale, numba patchify) and its default sglang-mm kernel → `vision_patches_bthwc` | **bitwise** bfloat16, one item per image (§11) |
+| `models::inkling2::Inkling2Processor::decode_image` / `num_media_tokens` / `layout_from_metadata` | transformers `Inkling2Processor` (v5.27.0) after `load_image`: `image_grid_thw` and the expanded image placeholders | exact token counts and offsets from the EXIF-oriented image size; no pixel path (§11.1) |
 | `models::llava::LlavaProcessor::process_item` / `layout` | HF `LlavaProcessor` with `CLIPImageProcessor` / `CLIPImageProcessorPil` (transformers v5.19.0), on the CPU → `pixel_values`, expanded ids | **bitwise**, one `[1, 3, H, W]` crop per image (§12) |
 | `models::llama4::Llama4Processor::process_item` / `layout` | HF `Llama4Processor` with `Llama4ImageProcessor` (transformers v5.19.0, torch 2.14.1) → bfloat16 `pixel_values`, expanded ids | **bitwise**, one `[tiles, 3, 336, 336]` item per image (§12) |
 | `models::phi3v::Phi3VProcessor::process_item` / `layout` | the remote-code `Phi3VProcessor` of Phi-3-Vision and Phi-3.5-Vision (transformers v5.19.0, torch 2.14.1) → `pixel_values`, `image_sizes`, expanded ids | **bitwise** against torch's AVX2 and AVX-512 CPU dispatch (§14) |
@@ -1388,6 +1390,105 @@ and above the 2048-pixel cap, two images, and two refusals.
 `tests/fixtures/inkling/checkpoint.json`, which
 `tests/fixtures/mm_parity/generate.py --family inkling` writes beside the
 table.
+
+### 11.1 Inkling 2 images
+
+`models::inkling2::Inkling2Processor` (`ProcessorSpec::Inkling2`, JSON
+`"family": "inkling2"`) gives the image token counts of transformers'
+`Inkling2Processor` (v5.27.0) for `model_type` `inkling2` and
+`inkling2_loop`: Inkling-2-Mini and Inkling-2-Small. It has no pixel path:
+`process_item` and `layout` return `Unsupported`, and `capabilities()`
+reports counts only.
+
+- **Count.** `Inkling2ImageProcessor` pads the image to a grid of `size`
+  cells and cuts one patch per cell, so an image of `h × w` pixels takes
+  `ceil(h / size.height) × ceil(w / size.width)` tokens.
+- **Decode.** `decode_image` applies the EXIF orientation, as transformers'
+  `load_image` does. The orientation changes the count only when the cells
+  are not square; both checkpoints have 40 × 40 cells.
+- **Prompt.** `layout_from_metadata` replaces each image placeholder with a
+  run of one placeholder per patch. The `<|content_image|>` token that the
+  chat template puts before the placeholder stays in place.
+- **Spec.** `spec_from_model_dir` reads `size` from the image processor
+  file (the nested `processor_config.json`, else `preprocessor_config.json`),
+  40 × 40 when absent. A `size` or `do_resize` in `tokenizer_config.json`
+  wins, as `ProcessorMixin` passes it to the image processor. The size must be the square cell of the vision tower:
+  `patch_size × spatial_merge_size` of `vision_config` in `config.json`,
+  or their aliases `native_patch_size` and `adapter_merge_size`, 20 × 2 when
+  absent. It refuses an image processor class other than
+  `Inkling2ImageProcessor` and its `Fast` alias, a missing class too, a
+  processor class other than `Inkling2Processor` (the first class that
+  `AutoProcessor` reads: `processor_config.json`, the image settings of a
+  standalone `preprocessor_config.json`, else those of
+  `video_preprocessor_config.json`, then `tokenizer_config.json` and
+  `config.json`), an `auto_map` class (an `AutoProcessor` key counts only in the
+  settings that `AutoProcessor` reads), a `truncation`, `padding` or
+  `max_length` default of the tokenizer or of `tokenizer.json`, a special token
+  named like one of these or like `size` or `do_resize` when the tokenizer
+  config also sets that key, a `do_resize` other than `false`, a `null` size, a
+  size of 0, a `size` with keys other than `height` and `width`, and a
+  `vision_config.num_channels` other than 3. As in `Inkling2Processor`, the
+  placeholder is the tokenizer's `image_token` (`extra_special_tokens` of
+  `special_tokens_map.json`, then of `tokenizer_config.json` or, when empty,
+  its `additional_special_tokens`, a top-level
+  string key of `tokenizer_config.json`, `model_specific_special_tokens`
+  when `from_pretrained` keeps it, then the `image_token` of
+  `special_tokens_map.json`, else a top-level AddedToken; transformers reads that file
+  only when `tokenizer_config.json` has no `added_tokens_decoder`), else the
+  `image_token` of `processor_config.json`, else `<|unused_200054|>`. Its id
+  is the id at which the tokenizers library loads it: a vocabulary entry keeps
+  its id, and a new added token takes the next free id. The processor repeats
+  the marker as text, and the crate refuses these forms whose copies can merge:
+  a vocabulary entry alone, a `single_word`, `lstrip` or `rstrip` marker, a
+  normalizer in
+  `tokenizer.json`, another token that holds the marker (in `tokenizer.json`
+  or a token key of either tokenizer config file), and `split_special_tokens`
+  in the file that transformers takes. The model finds the image positions by
+  the `image_token_id` of `config.json`, 200054 when absent, so the crate
+  refuses another id. vLLM's `Inkling2MultiModalProcessor` reads none of these
+  files: it fixes 40 × 40 cells and the id 200054, as both checkpoints do.
+  `spec_from_hf_configs` has no tokenizer file, so it returns `Unsupported`.
+- **Refusal.** A form that neither checkpoint uses can change the tokens in a
+  way that the crate does not model, so the crate refuses it. It takes only the
+  keys that both checkpoints hold or that it models (the `INKLING2_*_KEYS`
+  lists of `registry.rs`) in `tokenizer_config.json`,
+  `special_tokens_map.json` when transformers reads it, `processor_config.json`
+  and the image settings. It also refuses a `tokenizer_class` other than
+  `PreTrainedTokenizerFast` (a class can install its own post-processor), a
+  `null` `image_token`, a named
+  special token other than `image_token` that is the marker, a
+  `post_processor` other than `ByteLevel` in `tokenizer.json`, a declared id
+  of an added token (in `tokenizer.json` or the `added_tokens_decoder` of
+  `tokenizer_config.json`) that is not the id the tokenizer loads, a
+  vocabulary piece or another added token with the marker's id, and an unknown
+  token or a byte fallback that can give the marker's id. It also refuses a
+  value that transformers 5.27.0 cannot load or apply: a token setting that is
+  not a string or an AddedToken with boolean flags, a list or an object as an
+  image flag, a `do_convert_rgb` that is off, a `rescale_factor` that the
+  active rescale or normalization cannot use, normalization statistics other
+  than one number or one per channel, a zero `image_std`, a
+  `model_max_length` that is not a number, an `auto_map` that is not an object
+  in `tokenizer_config.json`, an `auto_map` elsewhere that is not an object, a
+  list or a string or that lists the class key of the loader that reads it, a
+  tokenizer file that is not an object, an `added_tokens.json` that
+  transformers reads, and a `tokenizer.json` with an absent or non-boolean row
+  flag, no vocabulary or merge list, a merge outside the vocabulary, or a model,
+  pre-tokenizer, decoder or post-processor other than that of both
+  checkpoints. In `config.json` it refuses a `text_config.model_type` other
+  than the text model's own type (`inkling2_loop_text` or `inkling2_text`),
+  because the type selects how `from_pretrained` converts the weights and the
+  crate cannot see the weight format. It also refuses a
+  `vision_config.text_hidden_size` other than the text width, and an image id
+  that is not below `text_config.vocab_size` (201024 when absent). A refused
+  directory is unsupported (§2.1), so a router routes it on the text prefix.
+
+The `mm_parity` test replays the 31 cases of
+`tests/fixtures/mm_parity/inkling-2-mini.json` from image sizes: decode
+forms, sizes, a `size` override with and without an EXIF turn, two images,
+and two refusals. `tests/inkling2_planning.rs` checks the resolver against
+`tests/fixtures/inkling2/checkpoint.json`, which
+`tests/fixtures/mm_parity/generate.py --family inkling2 --frameworks hf`
+writes beside the table.
 
 ## 12. LLaVA-1.5 images
 

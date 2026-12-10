@@ -24,12 +24,19 @@ struct ModelDir(std::path::PathBuf);
 impl ModelDir {
     fn new(files: &[(&str, Value)]) -> Self {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
-        let dir = std::env::temp_dir().join(format!(
-            "mm-resolve-model-dir-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        std::fs::create_dir_all(&dir).unwrap();
+        // `create_dir` fails on a directory that an earlier run with the same id left behind.
+        let dir = loop {
+            let dir = std::env::temp_dir().join(format!(
+                "mm-resolve-model-dir-{}-{}",
+                std::process::id(),
+                NEXT.fetch_add(1, Ordering::Relaxed)
+            ));
+            match std::fs::create_dir(&dir) {
+                Ok(()) => break dir,
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+                Err(error) => panic!("{error}"),
+            }
+        };
         for (name, json) in files {
             std::fs::write(dir.join(name), json.to_string()).unwrap();
         }
@@ -316,6 +323,17 @@ fn inkling() -> Checkpoint {
             .into(),
         // SGLang's placeholder when config.json names no image_token_id.
         facts: (Rope1D, Family, true, (-101, None, None, None)),
+    }
+}
+
+fn inkling2() -> Checkpoint {
+    let checkpoint = fixture("inkling2/checkpoint.json");
+    Checkpoint {
+        name: "inkling2_loop",
+        files: ["config.json", "processor_config.json", "tokenizer.json"]
+            .map(|name| (name, checkpoint[name].clone()))
+            .into(),
+        facts: (Rope1D, Family, false, (200054, None, None, None)),
     }
 }
 
@@ -618,7 +636,7 @@ fn gemma4() -> Checkpoint {
     }
 }
 
-fn checkpoints() -> [Checkpoint; 17] {
+fn checkpoints() -> [Checkpoint; 18] {
     [
         qwen25_vl(),
         qwen3_vl(),
@@ -632,6 +650,7 @@ fn checkpoints() -> [Checkpoint; 17] {
         pixtral(),
         muse_spark(),
         inkling(),
+        inkling2(),
         llava(),
         llava_next(),
         llama4(),
