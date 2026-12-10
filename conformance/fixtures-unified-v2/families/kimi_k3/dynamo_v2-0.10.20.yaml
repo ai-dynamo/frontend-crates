@@ -1,0 +1,6399 @@
+parent: dynamo_v2-0.10.19
+execution: executions/kimi_k3--dynamo_v2-0.10.20.yaml
+changes:
+  arg_array_quoted_parameter_close:
+    observation:
+      value:
+        assembled:
+        - arguments: '{"value":["é \\\" </atem:parameter>"]}'
+          kind: tool_call
+          name: record
+        chunks:
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected:
+          - arguments: '{"value":["é \\\" </atem:parameter>"]}'
+            complete: true
+            kind: tool_call
+            name: record
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+  arg_json_null_anyof:
+    observation:
+      value:
+        assembled:
+        - arguments: '{"city":null}'
+          kind: tool_call
+          name: get_weather
+        chunks:
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected:
+          - arguments: '{"city":null}'
+            complete: true
+            kind: tool_call
+            name: get_weather
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+  arg_json_null_const:
+    observation:
+      value:
+        assembled:
+        - arguments: '{"city":null}'
+          kind: tool_call
+          name: get_weather
+        chunks:
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected:
+          - arguments: '{"city":null}'
+            complete: true
+            kind: tool_call
+            name: get_weather
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+  arg_json_null_nullable:
+    observation:
+      value:
+        assembled:
+        - arguments: '{"city":null}'
+          kind: tool_call
+          name: get_weather
+        chunks:
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected:
+          - arguments: '{"city":null}'
+            complete: true
+            kind: tool_call
+            name: get_weather
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+  arg_json_null_oneof:
+    observation:
+      value:
+        assembled:
+        - arguments: '{"city":null}'
+          kind: tool_call
+          name: get_weather
+        chunks:
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected:
+          - arguments: '{"city":null}'
+            complete: true
+            kind: tool_call
+            name: get_weather
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+  arg_json_null_ref:
+    observation:
+      value:
+        assembled:
+        - arguments: '{"city":null}'
+          kind: tool_call
+          name: get_weather
+        chunks:
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected:
+          - arguments: '{"city":null}'
+            complete: true
+            kind: tool_call
+            name: get_weather
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+  arg_marker_in_string:
+    observation:
+      value:
+        assembled:
+        - arguments: '{"cmd":"git log <|close|>call<|sep|> --oneline"}'
+          kind: tool_call
+          name: run
+        chunks:
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected:
+          - arguments: '{"cmd":"'
+            complete: false
+            kind: tool_call
+            name: run
+        - expected:
+          - arguments: 'git log '
+            complete: false
+            kind: tool_call
+            name: null
+        - expected: []
+        - expected:
+          - arguments: <|close|>call
+            complete: false
+            kind: tool_call
+            name: null
+        - expected: []
+        - expected:
+          - arguments: <|sep|> --oneline
+            complete: false
+            kind: tool_call
+            name: null
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected:
+          - arguments: '"}'
+            complete: true
+            kind: tool_call
+            name: null
+        - expected: []
+  arg_numeric_14_const_decimal:
+    observation:
+      value:
+        assembled:
+        - arguments: '{"value":42.0}'
+          kind: tool_call
+          name: get_weather
+        chunks:
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected:
+          - arguments: '{"value":42.0}'
+            complete: true
+            kind: tool_call
+            name: get_weather
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+  arg_numeric_14_const_exponent:
+    observation:
+      value:
+        assembled:
+        - arguments: '{"value":4.2e1}'
+          kind: tool_call
+          name: get_weather
+        chunks:
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected:
+          - arguments: '{"value":4.2e1}'
+            complete: true
+            kind: tool_call
+            name: get_weather
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+  arg_numeric_14_enum_decimal:
+    observation:
+      value:
+        assembled:
+        - arguments: '{"value":42.0}'
+          kind: tool_call
+          name: get_weather
+        chunks:
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected:
+          - arguments: '{"value":42.0}'
+            complete: true
+            kind: tool_call
+            name: get_weather
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+  arg_numeric_14_enum_exponent:
+    observation:
+      value:
+        assembled:
+        - arguments: '{"value":4.2e1}'
+          kind: tool_call
+          name: get_weather
+        chunks:
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected:
+          - arguments: '{"value":4.2e1}'
+            complete: true
+            kind: tool_call
+            name: get_weather
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+  arg_numeric_14_large_decimal:
+    observation:
+      value:
+        assembled:
+        - arguments: '{"value":9007199254740993.0}'
+          kind: tool_call
+          name: get_weather
+        chunks:
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected:
+          - arguments: '{"value":9007199254740993.0}'
+            complete: true
+            kind: tool_call
+            name: get_weather
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+  arg_numeric_14_large_exponent:
+    observation:
+      value:
+        assembled:
+        - arguments: '{"value":9.007199254740993e15}'
+          kind: tool_call
+          name: get_weather
+        chunks:
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected:
+          - arguments: '{"value":9.007199254740993e15}'
+            complete: true
+            kind: tool_call
+            name: get_weather
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+  arg_numeric_14_negative:
+    observation:
+      value:
+        assembled:
+        - arguments: '{"value":-4.2E+1}'
+          kind: tool_call
+          name: get_weather
+        chunks:
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected:
+          - arguments: '{"value":-4.2E+1}'
+            complete: true
+            kind: tool_call
+            name: get_weather
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+  arg_numeric_14_negative_exponent:
+    observation:
+      value:
+        assembled:
+        - arguments: '{"value":4200e-2}'
+          kind: tool_call
+          name: get_weather
+        chunks:
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected:
+          - arguments: '{"value":4200e-2}'
+            complete: true
+            kind: tool_call
+            name: get_weather
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+  arg_numeric_14_zero_underflow:
+    observation:
+      value:
+        assembled:
+        - arguments: '{"value":0.0e-400}'
+          kind: tool_call
+          name: get_weather
+        chunks:
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected:
+          - arguments: '{"value":0.0e-400}'
+            complete: true
+            kind: tool_call
+            name: get_weather
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+  arg_numeric_15_exponent:
+    observation:
+      value:
+        assembled:
+        - arguments: '{"value":9.0071992547409925e15}'
+          kind: tool_call
+          name: get_weather
+        chunks:
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected:
+          - arguments: '{"value":9.0071992547409925e15}'
+            complete: true
+            kind: tool_call
+            name: get_weather
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+  arg_numeric_15_negative:
+    observation:
+      value:
+        assembled:
+        - arguments: '{"value":-9007199254740992.5}'
+          kind: tool_call
+          name: get_weather
+        chunks:
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected:
+          - arguments: '{"value":-9007199254740992.5}'
+            complete: true
+            kind: tool_call
+            name: get_weather
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+  arg_numeric_15_ordinary:
+    observation:
+      value:
+        assembled:
+        - arguments: '{"value":42.5}'
+          kind: tool_call
+          name: get_weather
+        chunks:
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected:
+          - arguments: '{"value":42.5}'
+            complete: true
+            kind: tool_call
+            name: get_weather
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+  arg_numeric_15_quarter:
+    observation:
+      value:
+        assembled:
+        - arguments: '{"value":9007199254740993.25}'
+          kind: tool_call
+          name: get_weather
+        chunks:
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected:
+          - arguments: '{"value":9007199254740993.25}'
+            complete: true
+            kind: tool_call
+            name: get_weather
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+  arg_numeric_15_round_down:
+    observation:
+      value:
+        assembled:
+        - arguments: '{"value":9007199254740992.5}'
+          kind: tool_call
+          name: get_weather
+        chunks:
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected:
+          - arguments: '{"value":9007199254740992.5}'
+            complete: true
+            kind: tool_call
+            name: get_weather
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+  arg_numeric_15_round_up:
+    observation:
+      value:
+        assembled:
+        - arguments: '{"value":9007199254740993.1}'
+          kind: tool_call
+          name: get_weather
+        chunks:
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected:
+          - arguments: '{"value":9007199254740993.1}'
+            complete: true
+            kind: tool_call
+            name: get_weather
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+  arg_numeric_15_small:
+    observation:
+      value:
+        assembled:
+        - arguments: '{"value":0.10000000000000000001}'
+          kind: tool_call
+          name: get_weather
+        chunks:
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected:
+          - arguments: '{"value":0.10000000000000000001}'
+            complete: true
+            kind: tool_call
+            name: get_weather
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+  arg_numeric_nested_exact:
+    observation:
+      value:
+        assembled:
+        - arguments: '{"nested":{"fraction":9007199254740992.5,"tiny":1e-400},"values":[9007199254740993,-9007199254740993]}'
+          kind: tool_call
+          name: inspect
+        chunks:
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected:
+          - arguments: '{"nested":{"fraction":9007199254740992.5,"tiny":1e-400}'
+            complete: false
+            kind: tool_call
+            name: inspect
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected:
+          - arguments: ',"values":[9007199254740993,-9007199254740993]}'
+            complete: true
+            kind: tool_call
+            name: null
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+  arg_object_quoted_parameter_close:
+    observation:
+      value:
+        assembled:
+        - arguments: '{"value":{"s":"</atem:parameter>"}}'
+          kind: tool_call
+          name: record
+        chunks:
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected:
+          - arguments: '{"value":{"s":"</atem:parameter>"}}'
+            complete: true
+            kind: tool_call
+            name: record
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+  conditional_schema_number_types:
+    observation:
+      value:
+        assembled:
+        - arguments: '{"amount":21.5,"retries":37}'
+          kind: tool_call
+          name: capture_payload
+        chunks:
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected:
+          - arguments: '{"amount":21.5'
+            complete: false
+            kind: tool_call
+            name: capture_payload
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected:
+          - arguments: ',"retries":37}'
+            complete: true
+            kind: tool_call
+            name: null
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+  deepseek_v41_mixed_control_text_in_string:
+    observation:
+      value:
+        assembled:
+        - arguments: '{"x":" <|open|>think<|sep|>quoted<|close|>think<|sep|> <|open|>tools<|sep|> <|close|>tools<|sep|> <|close|>call<|sep|> &amp; \"x\"\\\n "}'
+          kind: tool_call
+          name: f
+        chunks:
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected:
+          - arguments: '{"x":"'
+            complete: false
+            kind: tool_call
+            name: f
+        - expected:
+          - arguments: ' '
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: <|open|>
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: think
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: <|sep|>
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: quoted
+            complete: false
+            kind: tool_call
+            name: null
+        - expected: []
+        - expected:
+          - arguments: <|close|>think
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: <|sep|>
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: ' '
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: <|open|>
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: tools
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: <|sep|>
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: ' '
+            complete: false
+            kind: tool_call
+            name: null
+        - expected: []
+        - expected:
+          - arguments: <|close|>tools
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: <|sep|>
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: ' '
+            complete: false
+            kind: tool_call
+            name: null
+        - expected: []
+        - expected:
+          - arguments: <|close|>call
+            complete: false
+            kind: tool_call
+            name: null
+        - expected: []
+        - expected:
+          - arguments: '<|sep|> &amp; \"x\"\\\n '
+            complete: false
+            kind: tool_call
+            name: null
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected:
+          - arguments: '"}'
+            complete: true
+            kind: tool_call
+            name: null
+        - expected: []
+  dotted_name_minimal:
+    observation:
+      value:
+        assembled:
+        - arguments: '{}'
+          kind: tool_call
+          name: a.b
+        chunks:
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected:
+          - arguments: '{}'
+            complete: true
+            kind: tool_call
+            name: a.b
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+  empty_args:
+    observation:
+      value:
+        assembled:
+        - arguments: '{}'
+          kind: tool_call
+          name: get_weather
+        chunks:
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected:
+          - arguments: '{}'
+            complete: true
+            kind: tool_call
+            name: get_weather
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+  glm_ref_encoded_targets:
+    observation:
+      value:
+        assembled:
+        - arguments: '{"space":42,"utf8_plus":42,"pointer":42}'
+          kind: tool_call
+          name: capture_payload
+        chunks:
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected:
+          - arguments: '{"space":42'
+            complete: false
+            kind: tool_call
+            name: capture_payload
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected:
+          - arguments: ',"utf8_plus":42'
+            complete: false
+            kind: tool_call
+            name: null
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected:
+          - arguments: ',"pointer":42}'
+            complete: true
+            kind: tool_call
+            name: null
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+  glm_ref_object:
+    observation:
+      value:
+        assembled:
+        - arguments: '{"payload":{"x":1}}'
+          kind: tool_call
+          name: capture_payload
+        chunks:
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected:
+          - arguments: '{"payload":{"x":1}}'
+            complete: true
+            kind: tool_call
+            name: capture_payload
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+  glm_ref_scalar_types:
+    observation:
+      value:
+        assembled:
+        - arguments: '{"count":42,"ratio":3.5,"flag":true,"narrowed":42}'
+          kind: tool_call
+          name: capture_payload
+        chunks:
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected:
+          - arguments: '{"count":42'
+            complete: false
+            kind: tool_call
+            name: capture_payload
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected:
+          - arguments: ',"ratio":3.5'
+            complete: false
+            kind: tool_call
+            name: null
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected:
+          - arguments: ',"flag":true'
+            complete: false
+            kind: tool_call
+            name: null
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected:
+          - arguments: ',"narrowed":42}'
+            complete: true
+            kind: tool_call
+            name: null
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+  gpt_oss_control_marker_inside_argument_string:
+    observation:
+      value:
+        assembled:
+        - arguments: '{"markers": "<|open|><|sep|><|close|><|end_of_msg|>"}'
+          kind: tool_call
+          name: lookup
+        chunks:
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected:
+          - arguments: '{"markers": "'
+            complete: false
+            kind: tool_call
+            name: lookup
+        - expected: []
+        - expected:
+          - arguments: <|open|>
+            complete: false
+            kind: tool_call
+            name: null
+        - expected: []
+        - expected: []
+        - expected:
+          - arguments: <|sep|><|close|><|end_of_msg|>"}
+            complete: false
+            kind: tool_call
+            name: null
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected:
+          - arguments: ''
+            complete: true
+            kind: tool_call
+            name: null
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+  gpt_oss_invalid_tool_body_then_empty_call:
+    observation:
+      value:
+        assembled:
+        - arguments: '{}'
+          kind: tool_call
+          name: get_weather
+        chunks:
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected:
+          - arguments: '{}'
+            complete: true
+            kind: tool_call
+            name: get_weather
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+  gpt_oss_invalid_tool_body_then_valid_call:
+    observation:
+      value:
+        assembled:
+        - arguments: '{"city":"Paris"}'
+          kind: tool_call
+          name: get_weather
+        chunks:
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected:
+          - arguments: '{"city":'
+            complete: false
+            kind: tool_call
+            name: bad
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected:
+          - kind: tool_call_abandoned
+            tool_index: 0
+        - expected: []
+        - expected: []
+        - expected:
+          - arguments: '{"city":"'
+            complete: false
+            kind: tool_call
+            name: get_weather
+        - expected:
+          - arguments: Paris
+            complete: false
+            kind: tool_call
+            name: null
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected:
+          - arguments: '"}'
+            complete: true
+            kind: tool_call
+            name: null
+        - expected: []
+  gpt_oss_multiple_unknown_and_empty_tools:
+    observation:
+      value:
+        assembled:
+        - arguments: '{}'
+          kind: tool_call
+          name: run
+        - arguments: '{"x":2}'
+          kind: tool_call
+          name: not_offered
+        chunks:
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected:
+          - arguments: '{}'
+            complete: true
+            kind: tool_call
+            name: run
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected:
+          - arguments: '{"x":2}'
+            complete: true
+            kind: tool_call
+            name: not_offered
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+  gpt_oss_quoted_message_header_literal:
+    observation:
+      value:
+        assembled:
+        - arguments: '{"q": "<|close|>call<|sep|><|open|>response<|sep|>literal<|close|>response<|sep|>"}'
+          kind: tool_call
+          name: lookup
+        chunks:
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected:
+          - arguments: '{"q": "'
+            complete: false
+            kind: tool_call
+            name: lookup
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected:
+          - arguments: <|close|>call<|sep|><|open|>response<|sep|>literal<|close|>response<|sep|>"}
+            complete: false
+            kind: tool_call
+            name: null
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected:
+          - arguments: ''
+            complete: true
+            kind: tool_call
+            name: null
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+  gpt_oss_quoted_truncated_tool_then_final:
+    observation:
+      value:
+        assembled:
+        - kind: text
+          text: Answer
+        chunks:
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected:
+          - arguments: '{"q":"abc'
+            complete: false
+            kind: tool_call
+            name: lookup
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected:
+          - kind: tool_call_abandoned
+            tool_index: 0
+          - kind: text
+            text: Answer
+  invoke_close_inside_open_parameter_then_call:
+    observation:
+      value:
+        assembled:
+        - arguments: '{"city":"Paris"}'
+          kind: tool_call
+          name: get_weather
+        chunks:
+        - expected: []
+        - expected:
+          - arguments: '{"city":"Paris"}'
+            complete: true
+            kind: tool_call
+            name: get_weather
+  invoke_close_inside_open_parameter_then_empty_call:
+    observation:
+      value:
+        assembled:
+        - arguments: '{}'
+          kind: tool_call
+          name: f
+        chunks:
+        - expected: []
+        - expected:
+          - arguments: '{}'
+            complete: true
+            kind: tool_call
+            name: f
+  kimi_k3_abandoned_argument_then_retry:
+    case_key: kimi_k3_abandoned_argument_then_retry
+    stimulus:
+      ref: current
+      semantic_sha256: faf047302df2e6ab6e7b3b77d488d01c84dce57cad840a9f993f58b1407cdb49
+    observation:
+      value:
+        assembled:
+        - kind: reasoning
+          text: Thinking
+        - kind: text
+          text: Visible text
+        - arguments: '{"command":"echo retry"}'
+          kind: tool_call
+          name: bash
+        chunks:
+        - expected:
+          - kind: reasoning
+            text: Thinking
+          - kind: text
+            text: Visible text
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected:
+          - arguments: '{"command":"echo retry"}'
+            complete: true
+            kind: tool_call
+            name: bash
+        - expected: []
+  kimi_k3_json_missing_close_literal_response:
+    observation:
+      value:
+        assembled:
+        - arguments: '{"q": "<|open|>response<|sep|>literal<|close|>response<|sep|>"}'
+          kind: tool_call
+          name: lookup
+        chunks:
+        - expected: []
+        - expected:
+          - arguments: '{"q": "'
+            complete: false
+            kind: tool_call
+            name: lookup
+        - expected:
+          - arguments: <|open|>response<|sep|>literal<|close|>response<|sep|>"}
+            complete: true
+            kind: tool_call
+            name: null
+        - expected: []
+        - expected: []
+  kimi_k3_raw_json_arguments:
+    observation:
+      value:
+        assembled:
+        - arguments: '{"cmd":"literal <|close|>call<|sep|>","options":{"retries":2}}'
+          kind: tool_call
+          name: run
+        chunks:
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected:
+          - arguments: '{"cmd":"literal '
+            complete: false
+            kind: tool_call
+            name: run
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected:
+          - arguments: <|close|>call<|sep|>","options":{"retries":2}}
+            complete: false
+            kind: tool_call
+            name: null
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected:
+          - arguments: ''
+            complete: true
+            kind: tool_call
+            name: null
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+  kimi_k3_raw_json_eof:
+    observation:
+      value:
+        assembled: []
+        chunks:
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected:
+          - arguments: '{"cmd":"unfinished'
+            complete: false
+            kind: tool_call
+            name: run
+        - expected:
+          - kind: tool_call_abandoned
+            tool_index: 0
+  kimi_k3_typed_argument_values:
+    observation:
+      value:
+        assembled:
+        - arguments: '{"cmd":"echo ok","count":2,"force":true,"options":{"cwd":"/tmp"},"tags":["a","b"],"note":null}'
+          kind: tool_call
+          name: run
+        chunks:
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected:
+          - arguments: '{"cmd":"'
+            complete: false
+            kind: tool_call
+            name: run
+        - expected:
+          - arguments: echo ok
+            complete: false
+            kind: tool_call
+            name: null
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected:
+          - arguments: '"'
+            complete: false
+            kind: tool_call
+            name: null
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected:
+          - arguments: ',"count":2'
+            complete: false
+            kind: tool_call
+            name: null
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected:
+          - arguments: ',"force":true'
+            complete: false
+            kind: tool_call
+            name: null
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected:
+          - arguments: ',"options":{"cwd":"/tmp"}'
+            complete: false
+            kind: tool_call
+            name: null
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected:
+          - arguments: ',"tags":["a","b"]'
+            complete: false
+            kind: tool_call
+            name: null
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected:
+          - arguments: ',"note":null}'
+            complete: true
+            kind: tool_call
+            name: null
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+  kimi_native_k3_json_count_content_chunk1024:
+    observation:
+      value:
+        assembled:
+        - arguments: '{"count":7,"content":"qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq"}'
+          kind: tool_call
+          name: write_file
+        chunks:
+        - expected:
+          - arguments: '{"count":7,"content":"qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq'
+            complete: false
+            kind: tool_call
+            name: write_file
+        - expected:
+          - arguments: qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: '"}'
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: ''
+            complete: true
+            kind: tool_call
+            name: null
+        - expected: []
+        - expected: []
+  kimi_native_k3_json_count_content_chunk7:
+    observation:
+      value:
+        assembled:
+        - arguments: '{"count":7,"content":"qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq"}'
+          kind: tool_call
+          name: write_file
+        chunks:
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected:
+          - arguments: '{"cou'
+            complete: false
+            kind: tool_call
+            name: write_file
+        - expected:
+          - arguments: nt":7,"
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: content
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: '":"qqqq'
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qqqqqqq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: qq
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - arguments: '"}'
+            complete: false
+            kind: tool_call
+            name: null
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected:
+          - arguments: ''
+            complete: true
+            kind: tool_call
+            name: null
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+  local_schema_id_preserves_type:
+    observation:
+      value:
+        assembled:
+        - arguments: '{"count":42}'
+          kind: tool_call
+          name: capture_payload
+        chunks:
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected:
+          - arguments: '{"count":42}'
+            complete: true
+            kind: tool_call
+            name: capture_payload
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+  malformed_json_then_two_valid_calls:
+    observation:
+      value:
+        assembled:
+        - arguments: '{"value":"é"}'
+          kind: tool_call
+          name: echo
+        - arguments: '{"value":"Café"}'
+          kind: tool_call
+          name: echo
+        chunks:
+        - expected:
+          - arguments: '{"x":"unfinished'
+            complete: false
+            kind: tool_call
+            name: bad
+        - expected:
+          - kind: tool_call_abandoned
+            tool_index: 0
+          - arguments: '{"value":"é"}'
+            complete: true
+            kind: tool_call
+            name: echo
+          - arguments: '{"value":"Café"}'
+            complete: true
+            kind: tool_call
+            name: echo
+  native_quoted_incomplete_header:
+    observation:
+      value:
+        assembled:
+        - kind: text
+          text: The literal `
+        chunks:
+        - expected:
+          - kind: text
+            text: The literal `
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected:
+          - arguments: '{"city":"'
+            complete: false
+            kind: tool_call
+            name: get_weather
+        - expected:
+          - arguments: '` header is part of the explanation.'
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - kind: tool_call_abandoned
+            tool_index: 0
+  prefilled_reasoning_truncated:
+    observation:
+      value:
+        assembled:
+        - kind: reasoning
+          text: analyzing data
+        chunks:
+        - expected:
+          - kind: reasoning
+            text: analyzing data
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected:
+          - arguments: '{"city":"'
+            complete: false
+            kind: tool_call
+            name: get_weather
+        - expected:
+          - arguments: Par
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - kind: tool_call_abandoned
+            tool_index: 0
+  qwen_string_null:
+    observation:
+      value:
+        assembled:
+        - arguments: '{"city":null}'
+          kind: tool_call
+          name: get_weather
+        chunks:
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected:
+          - arguments: '{"city":null}'
+            complete: true
+            kind: tool_call
+            name: get_weather
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+  reference_object_recursive_and_composed_types:
+    observation:
+      value:
+        assembled:
+        - arguments: '{"category":{"label":"Garden Tools","children":[]},"tree":{"label":"root","children":[{"label":"leaf","children":[]}]},"retries":37,"dry_run":false}'
+          kind: tool_call
+          name: capture_payload
+        chunks:
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected:
+          - arguments: '{"category":{"label":"Garden Tools","children":[]}'
+            complete: false
+            kind: tool_call
+            name: capture_payload
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected:
+          - arguments: ',"tree":{"label":"root","children":[{"label":"leaf","children":[]}]}'
+            complete: false
+            kind: tool_call
+            name: null
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected:
+          - arguments: ',"retries":37'
+            complete: false
+            kind: tool_call
+            name: null
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected:
+          - arguments: ',"dry_run":false}'
+            complete: true
+            kind: tool_call
+            name: null
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+  schema_declared_array:
+    observation:
+      value:
+        assembled:
+        - arguments: '{"value":[1,2]}'
+          kind: tool_call
+          name: schema_probe
+        chunks:
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected:
+          - arguments: '{"value":[1,2]}'
+            complete: true
+            kind: tool_call
+            name: schema_probe
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+  schema_declared_boolean:
+    observation:
+      value:
+        assembled:
+        - arguments: '{"value":true}'
+          kind: tool_call
+          name: schema_probe
+        chunks:
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected:
+          - arguments: '{"value":true}'
+            complete: true
+            kind: tool_call
+            name: schema_probe
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+  schema_declared_integer:
+    observation:
+      value:
+        assembled:
+        - arguments: '{"value":42}'
+          kind: tool_call
+          name: schema_probe
+        chunks:
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected:
+          - arguments: '{"value":42}'
+            complete: true
+            kind: tool_call
+            name: schema_probe
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+  schema_declared_null:
+    observation:
+      value:
+        assembled:
+        - arguments: '{"value":null}'
+          kind: tool_call
+          name: schema_probe
+        chunks:
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected:
+          - arguments: '{"value":null}'
+            complete: true
+            kind: tool_call
+            name: schema_probe
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+  schema_declared_number:
+    observation:
+      value:
+        assembled:
+        - arguments: '{"value":3.5}'
+          kind: tool_call
+          name: schema_probe
+        chunks:
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected:
+          - arguments: '{"value":3.5}'
+            complete: true
+            kind: tool_call
+            name: schema_probe
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+  schema_declared_object:
+    observation:
+      value:
+        assembled:
+        - arguments: '{"value":{"x":1}}'
+          kind: tool_call
+          name: schema_probe
+        chunks:
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected:
+          - arguments: '{"value":{"x":1}}'
+            complete: true
+            kind: tool_call
+            name: schema_probe
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+  schema_enum_integer:
+    observation:
+      value:
+        assembled:
+        - arguments: '{"value":42}'
+          kind: tool_call
+          name: schema_probe
+        chunks:
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected:
+          - arguments: '{"value":42}'
+            complete: true
+            kind: tool_call
+            name: schema_probe
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+  schema_id_direct_integer:
+    observation:
+      value:
+        assembled:
+        - arguments: '{"value":42}'
+          kind: tool_call
+          name: schema_probe
+        chunks:
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected:
+          - arguments: '{"value":42}'
+            complete: true
+            kind: tool_call
+            name: schema_probe
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+  schema_intersection_anyof:
+    observation:
+      value:
+        assembled:
+        - arguments: '{"value":42}'
+          kind: tool_call
+          name: schema_probe
+        chunks:
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected:
+          - arguments: '{"value":42}'
+            complete: true
+            kind: tool_call
+            name: schema_probe
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+  schema_intersection_oneof:
+    observation:
+      value:
+        assembled:
+        - arguments: '{"value":42}'
+          kind: tool_call
+          name: schema_probe
+        chunks:
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected:
+          - arguments: '{"value":42}'
+            complete: true
+            kind: tool_call
+            name: schema_probe
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+  schema_null_union_ambiguous:
+    observation:
+      value:
+        assembled:
+        - arguments: '{"value":null}'
+          kind: tool_call
+          name: schema_probe
+        chunks:
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected:
+          - arguments: '{"value":null}'
+            complete: true
+            kind: tool_call
+            name: schema_probe
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+  schema_nullable_string:
+    observation:
+      value:
+        assembled:
+        - arguments: '{"value":null}'
+          kind: tool_call
+          name: schema_probe
+        chunks:
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected:
+          - arguments: '{"value":null}'
+            complete: true
+            kind: tool_call
+            name: schema_probe
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+  schema_ref_sibling_integer:
+    observation:
+      value:
+        assembled:
+        - arguments: '{"value":42}'
+          kind: tool_call
+          name: schema_probe
+        chunks:
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected:
+          - arguments: '{"value":42}'
+            complete: true
+            kind: tool_call
+            name: schema_probe
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+  schema_ref_union_anyof_integer:
+    observation:
+      value:
+        assembled:
+        - arguments: '{"value":-7}'
+          kind: tool_call
+          name: schema_probe
+        chunks:
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected:
+          - arguments: '{"value":-7}'
+            complete: true
+            kind: tool_call
+            name: schema_probe
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+  schema_ref_union_oneof_integer:
+    observation:
+      value:
+        assembled:
+        - arguments: '{"value":-7}'
+          kind: tool_call
+          name: schema_probe
+        chunks:
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected:
+          - arguments: '{"value":-7}'
+            complete: true
+            kind: tool_call
+            name: schema_probe
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+  schema_type_array_integer_null:
+    observation:
+      value:
+        assembled:
+        - arguments: '{"value":42}'
+          kind: tool_call
+          name: schema_probe
+        chunks:
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected:
+          - arguments: '{"value":42}'
+            complete: true
+            kind: tool_call
+            name: schema_probe
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+  schema_type_array_integer_null_null:
+    observation:
+      value:
+        assembled:
+        - arguments: '{"value":null}'
+          kind: tool_call
+          name: schema_probe
+        chunks:
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected:
+          - arguments: '{"value":null}'
+            complete: true
+            kind: tool_call
+            name: schema_probe
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+  schema_union_anyof_array_reverse_typed:
+    observation:
+      value:
+        assembled:
+        - arguments: '{"value":[1,2]}'
+          kind: tool_call
+          name: schema_probe
+        chunks:
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected:
+          - arguments: '{"value":[1,2]}'
+            complete: true
+            kind: tool_call
+            name: schema_probe
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+  schema_union_anyof_array_typed:
+    observation:
+      value:
+        assembled:
+        - arguments: '{"value":[1,2]}'
+          kind: tool_call
+          name: schema_probe
+        chunks:
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected:
+          - arguments: '{"value":[1,2]}'
+            complete: true
+            kind: tool_call
+            name: schema_probe
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+  schema_union_anyof_boolean_reverse_typed:
+    observation:
+      value:
+        assembled:
+        - arguments: '{"value":true}'
+          kind: tool_call
+          name: schema_probe
+        chunks:
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected:
+          - arguments: '{"value":true}'
+            complete: true
+            kind: tool_call
+            name: schema_probe
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+  schema_union_anyof_boolean_typed:
+    observation:
+      value:
+        assembled:
+        - arguments: '{"value":true}'
+          kind: tool_call
+          name: schema_probe
+        chunks:
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected:
+          - arguments: '{"value":true}'
+            complete: true
+            kind: tool_call
+            name: schema_probe
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+  schema_union_anyof_integer_reverse_typed:
+    observation:
+      value:
+        assembled:
+        - arguments: '{"value":42}'
+          kind: tool_call
+          name: schema_probe
+        chunks:
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected:
+          - arguments: '{"value":42}'
+            complete: true
+            kind: tool_call
+            name: schema_probe
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+  schema_union_anyof_integer_typed:
+    observation:
+      value:
+        assembled:
+        - arguments: '{"value":42}'
+          kind: tool_call
+          name: schema_probe
+        chunks:
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected:
+          - arguments: '{"value":42}'
+            complete: true
+            kind: tool_call
+            name: schema_probe
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+  schema_union_anyof_null_reverse_typed:
+    observation:
+      value:
+        assembled:
+        - arguments: '{"value":null}'
+          kind: tool_call
+          name: schema_probe
+        chunks:
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected:
+          - arguments: '{"value":null}'
+            complete: true
+            kind: tool_call
+            name: schema_probe
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+  schema_union_anyof_null_typed:
+    observation:
+      value:
+        assembled:
+        - arguments: '{"value":null}'
+          kind: tool_call
+          name: schema_probe
+        chunks:
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected:
+          - arguments: '{"value":null}'
+            complete: true
+            kind: tool_call
+            name: schema_probe
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+  schema_union_anyof_number_reverse_typed:
+    observation:
+      value:
+        assembled:
+        - arguments: '{"value":3.5}'
+          kind: tool_call
+          name: schema_probe
+        chunks:
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected:
+          - arguments: '{"value":3.5}'
+            complete: true
+            kind: tool_call
+            name: schema_probe
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+  schema_union_anyof_number_typed:
+    observation:
+      value:
+        assembled:
+        - arguments: '{"value":3.5}'
+          kind: tool_call
+          name: schema_probe
+        chunks:
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected:
+          - arguments: '{"value":3.5}'
+            complete: true
+            kind: tool_call
+            name: schema_probe
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+  schema_union_anyof_object_reverse_typed:
+    observation:
+      value:
+        assembled:
+        - arguments: '{"value":{"x":1}}'
+          kind: tool_call
+          name: schema_probe
+        chunks:
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected:
+          - arguments: '{"value":{"x":1}}'
+            complete: true
+            kind: tool_call
+            name: schema_probe
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+  schema_union_anyof_object_typed:
+    observation:
+      value:
+        assembled:
+        - arguments: '{"value":{"x":1}}'
+          kind: tool_call
+          name: schema_probe
+        chunks:
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected:
+          - arguments: '{"value":{"x":1}}'
+            complete: true
+            kind: tool_call
+            name: schema_probe
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+  schema_union_oneof_array_reverse_typed:
+    observation:
+      value:
+        assembled:
+        - arguments: '{"value":[1,2]}'
+          kind: tool_call
+          name: schema_probe
+        chunks:
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected:
+          - arguments: '{"value":[1,2]}'
+            complete: true
+            kind: tool_call
+            name: schema_probe
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+  schema_union_oneof_array_typed:
+    observation:
+      value:
+        assembled:
+        - arguments: '{"value":[1,2]}'
+          kind: tool_call
+          name: schema_probe
+        chunks:
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected:
+          - arguments: '{"value":[1,2]}'
+            complete: true
+            kind: tool_call
+            name: schema_probe
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+  schema_union_oneof_boolean_reverse_typed:
+    observation:
+      value:
+        assembled:
+        - arguments: '{"value":true}'
+          kind: tool_call
+          name: schema_probe
+        chunks:
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected:
+          - arguments: '{"value":true}'
+            complete: true
+            kind: tool_call
+            name: schema_probe
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+  schema_union_oneof_boolean_typed:
+    observation:
+      value:
+        assembled:
+        - arguments: '{"value":true}'
+          kind: tool_call
+          name: schema_probe
+        chunks:
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected:
+          - arguments: '{"value":true}'
+            complete: true
+            kind: tool_call
+            name: schema_probe
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+  schema_union_oneof_integer_reverse_typed:
+    observation:
+      value:
+        assembled:
+        - arguments: '{"value":42}'
+          kind: tool_call
+          name: schema_probe
+        chunks:
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected:
+          - arguments: '{"value":42}'
+            complete: true
+            kind: tool_call
+            name: schema_probe
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+  schema_union_oneof_integer_typed:
+    observation:
+      value:
+        assembled:
+        - arguments: '{"value":42}'
+          kind: tool_call
+          name: schema_probe
+        chunks:
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected:
+          - arguments: '{"value":42}'
+            complete: true
+            kind: tool_call
+            name: schema_probe
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+  schema_union_oneof_null_reverse_typed:
+    observation:
+      value:
+        assembled:
+        - arguments: '{"value":null}'
+          kind: tool_call
+          name: schema_probe
+        chunks:
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected:
+          - arguments: '{"value":null}'
+            complete: true
+            kind: tool_call
+            name: schema_probe
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+  schema_union_oneof_null_typed:
+    observation:
+      value:
+        assembled:
+        - arguments: '{"value":null}'
+          kind: tool_call
+          name: schema_probe
+        chunks:
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected:
+          - arguments: '{"value":null}'
+            complete: true
+            kind: tool_call
+            name: schema_probe
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+  schema_union_oneof_number_reverse_typed:
+    observation:
+      value:
+        assembled:
+        - arguments: '{"value":3.5}'
+          kind: tool_call
+          name: schema_probe
+        chunks:
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected:
+          - arguments: '{"value":3.5}'
+            complete: true
+            kind: tool_call
+            name: schema_probe
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+  schema_union_oneof_number_typed:
+    observation:
+      value:
+        assembled:
+        - arguments: '{"value":3.5}'
+          kind: tool_call
+          name: schema_probe
+        chunks:
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected:
+          - arguments: '{"value":3.5}'
+            complete: true
+            kind: tool_call
+            name: schema_probe
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+  schema_union_oneof_object_reverse_typed:
+    observation:
+      value:
+        assembled:
+        - arguments: '{"value":{"x":1}}'
+          kind: tool_call
+          name: schema_probe
+        chunks:
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected:
+          - arguments: '{"value":{"x":1}}'
+            complete: true
+            kind: tool_call
+            name: schema_probe
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+  schema_union_oneof_object_typed:
+    observation:
+      value:
+        assembled:
+        - arguments: '{"value":{"x":1}}'
+          kind: tool_call
+          name: schema_probe
+        chunks:
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected:
+          - arguments: '{"value":{"x":1}}'
+            complete: true
+            kind: tool_call
+            name: schema_probe
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+  structured_response_after_reasoning:
+    observation:
+      error:
+        code: legacy_unclassified
+        detail: 'structural tag: structural-tag verifier: python3: can''t open file ''/home/runner/work/_temp/capture-reconciliation/run/producers/dynamo_v2-0.10.20/utils/src/check_structural_tag.py'': [Errno 2] No such file or directory
+
+          '
+  tool_body_whitespace:
+    observation:
+      value:
+        assembled:
+        - arguments: '{"city":"Paris"}'
+          kind: tool_call
+          name: get_weather
+        chunks:
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected:
+          - arguments: '{"city":"Paris"}'
+            complete: false
+            kind: tool_call
+            name: get_weather
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected:
+          - arguments: ''
+            complete: true
+            kind: tool_call
+            name: null
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+  truncated_tool_eof:
+    observation:
+      value:
+        assembled:
+        - kind: reasoning
+          text: ok
+        chunks:
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected:
+          - kind: reasoning
+            text: ok
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected:
+          - arguments: '{"city":"'
+            complete: false
+            kind: tool_call
+            name: get_weather
+        - expected:
+          - arguments: Par
+            complete: false
+            kind: tool_call
+            name: null
+        - expected:
+          - kind: tool_call_abandoned
+            tool_index: 0

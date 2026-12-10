@@ -1,0 +1,10 @@
+parent: dynamo_v2-0.10.19
+execution: executions/glm47--dynamo_v2-0.10.20.yaml
+changes:
+  structured_response_after_reasoning:
+    observation:
+      error:
+        code: legacy_unclassified
+        detail: 'structural tag: structural-tag verifier: python3: can''t open file ''/home/runner/work/_temp/capture-reconciliation/run/producers/dynamo_v2-0.10.20/utils/src/check_structural_tag.py'': [Errno 2] No such file or directory
+
+          '

@@ -1,0 +1,14 @@
+adapter_sha256: e15f6f0bf5a7ca0d99afbf942a3791b7799e0af4a97e5817f90d5dbee74fa9cd
+artifact_sha256: 91c6c35ef02bee0fcbbbf6c3b42e97010aa6cc5d9180557852057b25df5cd84c
+extracted_package_sha256: dbbe725df77617d0056f054e5615969f0e02c60491cc6ef9230ec5c17b0958da
+implementation: dynamo_sglang_python
+job_sha256: eb9ce27b0a2b0cf67c8dfabbb368f1b1bceee083768133f229e44f39d6bd16a4
+parser_apis:
+  processor: frontend.sglang_prepost
+results_sha256: e36d88cbd64f3b950220e7f1290b74250ea872b4fb5eb1d51ffb09a06e7940d1
+runtime:
+  image_id: sha256:0512a344b1b69288c630dfe4ade46434da807d10b733dfcb8128b2c9493e070f
+  sglang_version: 0.5.21
+source_sha256: 5bfa1a8ab404742e7de68812ddbab9effbaeacc89f85553076391d0848d1aafd
+status: executed
+version: 1.6.2

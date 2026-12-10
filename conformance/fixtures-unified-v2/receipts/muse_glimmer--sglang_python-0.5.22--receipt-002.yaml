@@ -1,0 +1,13 @@
+adapter_sha256: 19750076b26825207d437a7e9f31ed4cb931a52d4c0f2707d64dce70b613489c
+artifact_sha256: 3505e3744366201296f94d244b3e7d3b0bb91b69726dc15e994070adb338ea2f
+extracted_package_sha256: bdafc8c44dd27afa6771e98283a0683ad40217b7d37539398a88eb6882444660
+implementation: sglang_python
+job_sha256: 6462e0ac9b7f5cdb649cde39b8850896808a94b400a4481f3ac1146a909ecbfa
+parser_apis:
+  protocol: srt.entrypoints.openai.protocol
+  reasoning: srt.parser.reasoning_parser
+  tools: srt.function_call.function_call_parser
+results_sha256: b737129e04004574832111a71b33038bdc7949758f0632f3afe18bc744502765
+source_sha256: 351c0ed292b4ec15f4a36a0dbac4cfbb1565fd7c0b285e01d503a73ce01ca8c0
+status: executed
+version: 0.5.22

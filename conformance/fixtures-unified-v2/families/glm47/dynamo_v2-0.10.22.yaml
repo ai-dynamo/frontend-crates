@@ -1,0 +1,88 @@
+parent: dynamo_v2-0.10.20
+execution: executions/glm47--dynamo_v2-0.10.22.yaml
+changes:
+  schema_integer_const_ambiguous:
+    observation:
+      value:
+        assembled:
+        - arguments: '{"value":42}'
+          kind: tool_call
+          name: schema_probe
+        chunks:
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected:
+          - arguments: '{"value":42'
+            complete: false
+            kind: tool_call
+            name: schema_probe
+        - expected:
+          - arguments: '}'
+            complete: true
+            kind: tool_call
+            name: null
+        - expected: []
+  schema_object_const_union:
+    observation:
+      value:
+        assembled:
+        - arguments: '{"value":{"x":1}}'
+          kind: tool_call
+          name: schema_probe
+        chunks:
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected:
+          - arguments: '{"value":{"x":1}'
+            complete: false
+            kind: tool_call
+            name: schema_probe
+        - expected:
+          - arguments: '}'
+            complete: true
+            kind: tool_call
+            name: null
+        - expected: []
+  schema_type_array_string_integer:
+    observation:
+      value:
+        assembled:
+        - arguments: '{"value":42}'
+          kind: tool_call
+          name: schema_probe
+        chunks:
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected: []
+        - expected:
+          - arguments: '{"value":42'
+            complete: false
+            kind: tool_call
+            name: schema_probe
+        - expected:
+          - arguments: '}'
+            complete: true
+            kind: tool_call
+            name: null
+        - expected: []
+  structured_response_after_reasoning:
+    observation:
+      unavailable:
+        code: unsupported_request_mode
+        detail: 'structural tag: structural-tag verifier: python3: can''t open file ''/home/runner/work/_temp/capture-reconciliation/run/producers/dynamo_v2-0.10.22/utils/src/check_structural_tag.py'': [Errno 2] No such file or directory
+
+          '

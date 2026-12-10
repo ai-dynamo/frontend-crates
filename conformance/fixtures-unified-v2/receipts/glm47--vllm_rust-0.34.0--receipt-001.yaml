@@ -1,0 +1,8 @@
+adapter_sha256: e93e9be80a046c8f247320c4d7cac7c3cd4544946cfbfacba344617ab1b21c9e
+git_commit: 62d4bc3c7e33b1b6c906e233e6af2d3506c482ca
+implementation: vllm_rust
+job_sha256: 64ae308c23c9833d8d4b154d562e968a1edbeb0ea43f3eb9de21ed913e45dbf7
+results_sha256: 1e86591541ef6690f6b43ea9f504ce590757abca0cc28680a737e11bae5cacac
+source_sha256: 90e17ff3474fa72c341c46e0a0bcb8bf282fd1ee4a7816581fcda19fb1b3f393
+status: executed
+version: 0.34.0

@@ -1,0 +1,4077 @@
+schema_version: 1
+family: mistral_4
+implementation: dynamo_v2
+version: 0.10.16
+checkpoint:
+  document:
+    mode: unified
+  document_overrides:
+    adjacent_calls_partial_header:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    arg_array_quoted_parameter_close:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    arg_json_null:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    arg_json_null_anyof:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    arg_json_null_const:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    arg_json_null_nullable:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    arg_json_null_oneof:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    arg_json_null_ref:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    arg_marker_in_string:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    arg_null_mixed_labels:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    arg_numeric_14_const_decimal:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    arg_numeric_14_const_exponent:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    arg_numeric_14_enum_decimal:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    arg_numeric_14_enum_exponent:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    arg_numeric_14_large_decimal:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    arg_numeric_14_large_exponent:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    arg_numeric_14_negative:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    arg_numeric_14_negative_exponent:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    arg_numeric_14_zero_underflow:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    arg_numeric_15_exponent:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    arg_numeric_15_negative:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    arg_numeric_15_ordinary:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    arg_numeric_15_quarter:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    arg_numeric_15_round_down:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    arg_numeric_15_round_up:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    arg_numeric_15_small:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    arg_numeric_nested_exact:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    arg_numeric_overflow_siblings_finite:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    arg_numeric_overflow_siblings_negative:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    arg_numeric_overflow_siblings_positive:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    arg_object_quoted_parameter_close:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    arg_string_null:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    arg_string_null_const:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    arg_string_null_enum:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    arg_string_null_ref:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    arg_string_null_sibling_anyof:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    arg_string_null_sibling_oneof:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    arg_string_null_union:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    arg_string_null_untyped_branch:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    arg_unicode:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    blank_output_without_call:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    conditional_schema_number_types:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    content_then_reason:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    content_then_reason_then_tool:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    deepseek_v41_mixed_control_text_in_string:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    dotted_name_minimal:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    dotted_name_mixed_punctuation:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    dotted_name_multiple_segments:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    dotted_name_shared_prefix:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    empty_args:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    enum_contradicting_declared_type:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    glm_ref_encoded_targets:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    glm_ref_json_looking_strings:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    glm_ref_object:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    glm_ref_scalar_types:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    gpt_oss_control_marker_inside_argument_string:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    gpt_oss_invalid_tool_body_then_empty_call:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    gpt_oss_invalid_tool_body_then_valid_call:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    gpt_oss_multiple_unknown_and_empty_tools:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    gpt_oss_quoted_message_header_literal:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    interstitial_text:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    local_schema_id_preserves_type:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    malformed_json_then_two_valid_calls:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    mistral_brace_fallback_calls:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    mistral_call_id_stripped:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    mistral_call_id_variants:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    mistral_call_inside_reasoning_ends_thought:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    mistral_closed_string_marker_before_recovery:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    mistral_closed_string_marker_before_truncation:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    mistral_duplicate_think_opener_stripped:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    mistral_empty_thoughts_emit_nothing:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    mistral_escaped_call_in_unclosed_string:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    mistral_json_escapes_and_lookalikes:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    mistral_json_reply_after_reasoning:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    mistral_malformed_body_ends_at_next_call:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    mistral_many_mixed_form_calls:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    mistral_marker_lookalikes_stay_text:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    mistral_markers_split_across_chunks:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    mistral_name_before_marker:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    mistral_name_without_arguments:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    mistral_non_object_arguments:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    mistral_pre_v11_array_not_a_call:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    mistral_quoted_marker_is_structural:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    mistral_quoted_tool_marker_in_answer:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    mistral_quoted_tool_marker_then_call:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    mistral_reasoning_after_call_dropped:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    mistral_reasoning_between_calls_dropped:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    mistral_reasoning_trailing_whitespace_stripped:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    mistral_stray_separator_after_args:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    mistral_text_after_call_dropped:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    mistral_text_between_calls_dropped:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    mistral_truncated_inside_args_marker:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    mistral_truncated_second_call_dropped:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    mistral_unclosed_string_marker_at_eof:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    mistral_whitespace_between_markers:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    mistral_whitespace_only_arguments:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    native_unmatched_quote_then_call:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    not_keyword_type_complement:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    nullable_reference_alias_literals:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    orphan_close_after_prose:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    prefilled_reasoning_redundant_opener:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    prefilled_reasoning_then_text:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    prefilled_reasoning_then_text_then_tool:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    prefilled_reasoning_truncated:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    prefilled_reasoning_with_tool:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    prefilled_response_reasoning_markers_literal:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    reason_markup_in_arg:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    reason_only:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    reason_then_content:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    reason_then_tool:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    reason_unterminated:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    reference_object_recursive_and_composed_types:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    schema_const_array_allof:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    schema_const_array_bare:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    schema_const_array_ref:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    schema_const_array_typed:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    schema_const_boolean_allof:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    schema_const_boolean_bare:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    schema_const_boolean_ref:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    schema_const_boolean_typed:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    schema_const_entity_allof:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    schema_const_entity_bare:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    schema_const_entity_ref:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    schema_const_entity_typed:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    schema_const_null_allof:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    schema_const_null_bare:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    schema_const_null_ref:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    schema_const_null_typed:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    schema_const_number_allof:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    schema_const_number_bare:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    schema_const_number_ref:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    schema_const_number_typed:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    schema_const_numeric_bare:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    schema_const_object_allof:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    schema_const_object_bare:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    schema_const_object_ref:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    schema_const_object_typed:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    schema_const_plain_allof:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    schema_const_plain_bare:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    schema_const_plain_ref:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    schema_const_plain_typed:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    schema_const_quoted_allof:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    schema_const_quoted_bare:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    schema_const_quoted_ref:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    schema_const_quoted_typed:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    schema_const_space_allof:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    schema_const_space_bare:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    schema_const_space_ref:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    schema_const_space_typed:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    schema_const_unicode_allof:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    schema_const_unicode_bare:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    schema_const_unicode_ref:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    schema_const_unicode_typed:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    schema_declared_array:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    schema_declared_boolean:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    schema_declared_integer:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    schema_declared_integer_boolean_number_order:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    schema_declared_null:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    schema_declared_number:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    schema_declared_object:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    schema_declared_string:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    schema_enum_const_narrowing:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    schema_enum_inferred_integer:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    schema_enum_integer:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    schema_enum_string:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    schema_escaped_ref_const:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    schema_id_direct_integer:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    schema_integer_const_ambiguous:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    schema_intersection_anyof:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    schema_intersection_oneof:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    schema_null_union_ambiguous:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    schema_nullable_string:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    schema_object_const_union:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    schema_percent_ref_const:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    schema_ref_sibling_integer:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    schema_ref_union_anyof_integer:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    schema_ref_union_anyof_string:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    schema_ref_union_oneof_integer:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    schema_ref_union_oneof_string:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    schema_type_array_integer_null:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    schema_type_array_integer_null_null:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    schema_type_array_string_integer:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    schema_union_anyof_array_reverse_string:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    schema_union_anyof_array_reverse_typed:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    schema_union_anyof_array_string:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    schema_union_anyof_array_typed:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    schema_union_anyof_boolean_reverse_string:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    schema_union_anyof_boolean_reverse_typed:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    schema_union_anyof_boolean_string:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    schema_union_anyof_boolean_typed:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    schema_union_anyof_integer_reverse_string:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    schema_union_anyof_integer_reverse_typed:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    schema_union_anyof_integer_string:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    schema_union_anyof_integer_typed:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    schema_union_anyof_null_reverse_string:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    schema_union_anyof_null_reverse_typed:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    schema_union_anyof_null_string:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    schema_union_anyof_null_typed:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    schema_union_anyof_number_reverse_string:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    schema_union_anyof_number_reverse_typed:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    schema_union_anyof_number_string:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    schema_union_anyof_number_typed:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    schema_union_anyof_object_reverse_string:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    schema_union_anyof_object_reverse_typed:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    schema_union_anyof_object_string:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    schema_union_anyof_object_typed:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    schema_union_oneof_array_reverse_string:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    schema_union_oneof_array_reverse_typed:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    schema_union_oneof_array_string:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    schema_union_oneof_array_typed:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    schema_union_oneof_boolean_reverse_string:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    schema_union_oneof_boolean_reverse_typed:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    schema_union_oneof_boolean_string:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    schema_union_oneof_boolean_typed:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    schema_union_oneof_integer_reverse_string:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    schema_union_oneof_integer_reverse_typed:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    schema_union_oneof_integer_string:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    schema_union_oneof_integer_typed:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    schema_union_oneof_null_reverse_string:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    schema_union_oneof_null_reverse_typed:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    schema_union_oneof_null_string:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    schema_union_oneof_null_typed:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    schema_union_oneof_number_reverse_string:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    schema_union_oneof_number_reverse_typed:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    schema_union_oneof_number_string:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    schema_union_oneof_number_typed:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    schema_union_oneof_object_reverse_string:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    schema_union_oneof_object_reverse_typed:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    schema_union_oneof_object_string:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    schema_union_oneof_object_typed:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    text_before_tool:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    text_only:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    three_calls_partial_header:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    tool_block_never_closed_then_text:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    tool_body_whitespace:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    tool_call_ids_unique:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    tool_markup_only_emits_nothing:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    tool_only:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    truncated_tool_eof:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    two_adjacent_reason_spans:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    two_calls:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    two_calls_same_name:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    two_reason_spans:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    unused_reference_graph_parameter_types:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    xml_string_type_double_quoted_object:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+    xml_string_type_single_quoted_object:
+      capture_provenance:
+        captured_with:
+          dynamo_v2: 0.10.16
+        capture_origin:
+          crate_version: 0.10.16
+          source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+          adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+          job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+          git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+        inherited_from: null
+  provenance:
+    status: captured
+    origin:
+      crate_version: 0.10.16
+      source_sha256: 00eb5b19c36526528f5ff28c56a1912f8abc6d77333eb871d44e6c71679111cd
+      adapter_sha256: ed72738b88d455d131e4a45b827b6c215a04abde1d44100e61350bb4bc06c4ef
+      job_sha256: 807fdba0ffe939209170344ea49cec4b34bf28ce6914e808db1e5d66e8ea4afa
+      git_commit: 84e918b213828183533810d4e81e6b1423f16dff
+cases:
+- UNIFIED.40-native_quoted_reasoning_closer_default
+- UNIFIED.40-native_raw_string_before_reasoning_closer
+- UNIFIED.8-native_quoted_complete_call_default
+- adjacent_calls_partial_header
+- arg_array_quoted_parameter_close
+- arg_json_null
+- arg_json_null_anyof
+- arg_json_null_const
+- arg_json_null_nullable
+- arg_json_null_oneof
+- arg_json_null_ref
+- arg_marker_in_string
+- arg_null_mixed_labels
+- arg_numeric_14_const_decimal
+- arg_numeric_14_const_exponent
+- arg_numeric_14_enum_decimal
+- arg_numeric_14_enum_exponent
+- arg_numeric_14_large_decimal
+- arg_numeric_14_large_exponent
+- arg_numeric_14_negative
+- arg_numeric_14_negative_exponent
+- arg_numeric_14_zero_underflow
+- arg_numeric_15_exponent
+- arg_numeric_15_negative
+- arg_numeric_15_ordinary
+- arg_numeric_15_quarter
+- arg_numeric_15_round_down
+- arg_numeric_15_round_up
+- arg_numeric_15_small
+- arg_numeric_nested_exact
+- arg_numeric_overflow_siblings_finite
+- arg_numeric_overflow_siblings_negative
+- arg_numeric_overflow_siblings_positive
+- arg_object_quoted_parameter_close
+- arg_string_null
+- arg_string_null_const
+- arg_string_null_enum
+- arg_string_null_ref
+- arg_string_null_sibling_anyof
+- arg_string_null_sibling_oneof
+- arg_string_null_union
+- arg_string_null_untyped_branch
+- arg_unicode
+- blank_output_without_call
+- closed_command_quote_before_reasoning_closer
+- conditional_schema_number_types
+- content_then_reason
+- content_then_reason_then_tool
+- decade_apostrophe_before_reasoning_closer
+- decade_apostrophe_before_reasoning_closer_leading_apostrophe
+- decade_apostrophe_before_reasoning_closer_mixed_quotes
+- deepseek_v41_mixed_control_text_in_string
+- dotted_name_minimal
+- dotted_name_mixed_punctuation
+- dotted_name_multiple_segments
+- dotted_name_shared_prefix
+- empty_args
+- enum_contradicting_declared_type
+- glm_ref_encoded_targets
+- glm_ref_json_looking_strings
+- glm_ref_object
+- glm_ref_scalar_types
+- gpt_oss_control_marker_inside_argument_string
+- gpt_oss_invalid_tool_body_then_empty_call
+- gpt_oss_invalid_tool_body_then_valid_call
+- gpt_oss_multiple_unknown_and_empty_tools
+- gpt_oss_quoted_message_header_literal
+- inch_mark_before_reasoning_closer
+- inch_mark_before_reasoning_closer_quoted_answer
+- interstitial_text
+- local_schema_id_preserves_type
+- malformed_json_then_two_valid_calls
+- mistral_brace_fallback_calls
+- mistral_call_id_stripped
+- mistral_call_id_variants
+- mistral_call_inside_reasoning_ends_thought
+- mistral_closed_string_marker_before_recovery
+- mistral_closed_string_marker_before_truncation
+- mistral_duplicate_think_opener_stripped
+- mistral_empty_thoughts_emit_nothing
+- mistral_escaped_call_in_unclosed_string
+- mistral_json_escapes_and_lookalikes
+- mistral_json_reply_after_reasoning
+- mistral_malformed_body_ends_at_next_call
+- mistral_many_mixed_form_calls
+- mistral_marker_lookalikes_stay_text
+- mistral_markers_split_across_chunks
+- mistral_name_before_marker
+- mistral_name_without_arguments
+- mistral_non_object_arguments
+- mistral_pre_v11_array_not_a_call
+- mistral_quoted_marker_is_structural
+- mistral_quoted_tool_marker_in_answer
+- mistral_quoted_tool_marker_then_call
+- mistral_reasoning_after_call_dropped
+- mistral_reasoning_between_calls_dropped
+- mistral_reasoning_trailing_whitespace_stripped
+- mistral_stray_separator_after_args
+- mistral_text_after_call_dropped
+- mistral_text_between_calls_dropped
+- mistral_truncated_inside_args_marker
+- mistral_truncated_second_call_dropped
+- mistral_unclosed_string_marker_at_eof
+- mistral_whitespace_between_markers
+- mistral_whitespace_only_arguments
+- mixed_quotes_before_reasoning_closer
+- native_quoted_reasoning_closer_in_sentence
+- native_quoted_reasoning_closer_then_answer
+- native_reasoning_closer_in_quoted_sentence
+- native_unmatched_quote_then_call
+- native_unquoted_reasoning_closer_in_sentence
+- native_unquoted_reasoning_closer_in_sentence_then_closer
+- not_keyword_type_complement
+- nullable_reference_alias_literals
+- orphan_close_after_prose
+- prefilled_reasoning_redundant_opener
+- prefilled_reasoning_then_text
+- prefilled_reasoning_then_text_then_tool
+- prefilled_reasoning_truncated
+- prefilled_reasoning_with_tool
+- prefilled_response_reasoning_markers_literal
+- quoted_name_possessive_inline_closer
+- reason_markup_in_arg
+- reason_markup_in_arg_empty_span_then_text
+- reason_markup_in_arg_empty_span_then_text_with_path
+- reason_only
+- reason_then_content
+- reason_then_tool
+- reason_unterminated
+- reference_object_recursive_and_composed_types
+- schema_const_array_allof
+- schema_const_array_bare
+- schema_const_array_ref
+- schema_const_array_typed
+- schema_const_boolean_allof
+- schema_const_boolean_bare
+- schema_const_boolean_ref
+- schema_const_boolean_typed
+- schema_const_entity_allof
+- schema_const_entity_bare
+- schema_const_entity_ref
+- schema_const_entity_typed
+- schema_const_null_allof
+- schema_const_null_bare
+- schema_const_null_ref
+- schema_const_null_typed
+- schema_const_number_allof
+- schema_const_number_bare
+- schema_const_number_ref
+- schema_const_number_typed
+- schema_const_numeric_bare
+- schema_const_object_allof
+- schema_const_object_bare
+- schema_const_object_ref
+- schema_const_object_typed
+- schema_const_plain_allof
+- schema_const_plain_bare
+- schema_const_plain_ref
+- schema_const_plain_typed
+- schema_const_quoted_allof
+- schema_const_quoted_bare
+- schema_const_quoted_ref
+- schema_const_quoted_typed
+- schema_const_space_allof
+- schema_const_space_bare
+- schema_const_space_ref
+- schema_const_space_typed
+- schema_const_unicode_allof
+- schema_const_unicode_bare
+- schema_const_unicode_ref
+- schema_const_unicode_typed
+- schema_declared_array
+- schema_declared_boolean
+- schema_declared_integer
+- schema_declared_integer_boolean_number_order
+- schema_declared_null
+- schema_declared_number
+- schema_declared_object
+- schema_declared_string
+- schema_enum_const_narrowing
+- schema_enum_inferred_integer
+- schema_enum_integer
+- schema_enum_string
+- schema_escaped_ref_const
+- schema_id_direct_integer
+- schema_integer_const_ambiguous
+- schema_intersection_anyof
+- schema_intersection_oneof
+- schema_null_union_ambiguous
+- schema_nullable_string
+- schema_object_const_union
+- schema_percent_ref_const
+- schema_ref_sibling_integer
+- schema_ref_union_anyof_integer
+- schema_ref_union_anyof_string
+- schema_ref_union_oneof_integer
+- schema_ref_union_oneof_string
+- schema_type_array_integer_null
+- schema_type_array_integer_null_null
+- schema_type_array_string_integer
+- schema_union_anyof_array_reverse_string
+- schema_union_anyof_array_reverse_typed
+- schema_union_anyof_array_string
+- schema_union_anyof_array_typed
+- schema_union_anyof_boolean_reverse_string
+- schema_union_anyof_boolean_reverse_typed
+- schema_union_anyof_boolean_string
+- schema_union_anyof_boolean_typed
+- schema_union_anyof_integer_reverse_string
+- schema_union_anyof_integer_reverse_typed
+- schema_union_anyof_integer_string
+- schema_union_anyof_integer_typed
+- schema_union_anyof_null_reverse_string
+- schema_union_anyof_null_reverse_typed
+- schema_union_anyof_null_string
+- schema_union_anyof_null_typed
+- schema_union_anyof_number_reverse_string
+- schema_union_anyof_number_reverse_typed
+- schema_union_anyof_number_string
+- schema_union_anyof_number_typed
+- schema_union_anyof_object_reverse_string
+- schema_union_anyof_object_reverse_typed
+- schema_union_anyof_object_string
+- schema_union_anyof_object_typed
+- schema_union_oneof_array_reverse_string
+- schema_union_oneof_array_reverse_typed
+- schema_union_oneof_array_string
+- schema_union_oneof_array_typed
+- schema_union_oneof_boolean_reverse_string
+- schema_union_oneof_boolean_reverse_typed
+- schema_union_oneof_boolean_string
+- schema_union_oneof_boolean_typed
+- schema_union_oneof_integer_reverse_string
+- schema_union_oneof_integer_reverse_typed
+- schema_union_oneof_integer_string
+- schema_union_oneof_integer_typed
+- schema_union_oneof_null_reverse_string
+- schema_union_oneof_null_reverse_typed
+- schema_union_oneof_null_string
+- schema_union_oneof_null_typed
+- schema_union_oneof_number_reverse_string
+- schema_union_oneof_number_reverse_typed
+- schema_union_oneof_number_string
+- schema_union_oneof_number_typed
+- schema_union_oneof_object_reverse_string
+- schema_union_oneof_object_reverse_typed
+- schema_union_oneof_object_string
+- schema_union_oneof_object_typed
+- sql_fragment_before_reasoning_closer
+- text_before_tool
+- text_only
+- three_calls_partial_header
+- tool_block_never_closed_then_text
+- tool_body_whitespace
+- tool_call_ids_unique
+- tool_markup_only_emits_nothing
+- tool_only
+- truncated_tool_eof
+- two_adjacent_reason_spans
+- two_calls
+- two_calls_same_name
+- two_reason_spans
+- unclosed_backtick_before_reasoning_closer
+- unclosed_command_backtick_before_reasoning_closer
+- unclosed_command_backtick_before_reasoning_closer_later_backticks
+- unclosed_command_quote_before_reasoning_closer
+- unused_reference_graph_parameter_types
+- xml_string_type_double_quoted_object
+- xml_string_type_single_quoted_object
+defaults:
+  parser_path: unified
+  init:
+    named_tool: null
+    tool_output_mode: Native
+  dynamo_v2_capture_provenance: receipts/mistral_4--dynamo_v2-0.10.16--receipt-001.yaml
+exceptions:
+  UNIFIED.40-native_quoted_reasoning_closer_default:
+    init:
+      starting_state: Reasoning
+  UNIFIED.40-native_raw_string_before_reasoning_closer:
+    init:
+      starting_state: Reasoning
+  UNIFIED.8-native_quoted_complete_call_default:
+    init:
+      starting_state: Response
+  adjacent_calls_partial_header:
+    init:
+      starting_state: None
+  arg_array_quoted_parameter_close:
+    init:
+      starting_state: None
+  arg_json_null:
+    init:
+      starting_state: None
+  arg_json_null_anyof:
+    init:
+      starting_state: None
+  arg_json_null_const:
+    init:
+      starting_state: None
+  arg_json_null_nullable:
+    init:
+      starting_state: None
+  arg_json_null_oneof:
+    init:
+      starting_state: None
+  arg_json_null_ref:
+    init:
+      starting_state: None
+  arg_marker_in_string:
+    init:
+      starting_state: None
+  arg_null_mixed_labels:
+    init:
+      starting_state: None
+  arg_numeric_14_const_decimal:
+    init:
+      starting_state: None
+  arg_numeric_14_const_exponent:
+    init:
+      starting_state: None
+  arg_numeric_14_enum_decimal:
+    init:
+      starting_state: None
+  arg_numeric_14_enum_exponent:
+    init:
+      starting_state: None
+  arg_numeric_14_large_decimal:
+    init:
+      starting_state: None
+  arg_numeric_14_large_exponent:
+    init:
+      starting_state: None
+  arg_numeric_14_negative:
+    init:
+      starting_state: None
+  arg_numeric_14_negative_exponent:
+    init:
+      starting_state: None
+  arg_numeric_14_zero_underflow:
+    init:
+      starting_state: None
+  arg_numeric_15_exponent:
+    init:
+      starting_state: None
+  arg_numeric_15_negative:
+    init:
+      starting_state: None
+  arg_numeric_15_ordinary:
+    init:
+      starting_state: None
+  arg_numeric_15_quarter:
+    init:
+      starting_state: None
+  arg_numeric_15_round_down:
+    init:
+      starting_state: None
+  arg_numeric_15_round_up:
+    init:
+      starting_state: None
+  arg_numeric_15_small:
+    init:
+      starting_state: None
+  arg_numeric_nested_exact:
+    init:
+      starting_state: None
+  arg_numeric_overflow_siblings_finite:
+    init:
+      starting_state: None
+  arg_numeric_overflow_siblings_negative:
+    init:
+      starting_state: None
+  arg_numeric_overflow_siblings_positive:
+    init:
+      starting_state: None
+  arg_object_quoted_parameter_close:
+    init:
+      starting_state: None
+  arg_string_null:
+    init:
+      starting_state: None
+  arg_string_null_const:
+    init:
+      starting_state: None
+  arg_string_null_enum:
+    init:
+      starting_state: None
+  arg_string_null_ref:
+    init:
+      starting_state: None
+  arg_string_null_sibling_anyof:
+    init:
+      starting_state: None
+  arg_string_null_sibling_oneof:
+    init:
+      starting_state: None
+  arg_string_null_union:
+    init:
+      starting_state: None
+  arg_string_null_untyped_branch:
+    init:
+      starting_state: None
+  arg_unicode:
+    init:
+      starting_state: None
+  blank_output_without_call:
+    init:
+      starting_state: None
+  closed_command_quote_before_reasoning_closer:
+    init:
+      starting_state: Reasoning
+  conditional_schema_number_types:
+    init:
+      starting_state: None
+  content_then_reason:
+    init:
+      starting_state: None
+  content_then_reason_then_tool:
+    init:
+      starting_state: None
+  decade_apostrophe_before_reasoning_closer:
+    init:
+      starting_state: Reasoning
+  decade_apostrophe_before_reasoning_closer_leading_apostrophe:
+    init:
+      starting_state: Reasoning
+  decade_apostrophe_before_reasoning_closer_mixed_quotes:
+    init:
+      starting_state: Reasoning
+  deepseek_v41_mixed_control_text_in_string:
+    init:
+      starting_state: None
+  dotted_name_minimal:
+    init:
+      starting_state: None
+  dotted_name_mixed_punctuation:
+    init:
+      starting_state: None
+  dotted_name_multiple_segments:
+    init:
+      starting_state: None
+  dotted_name_shared_prefix:
+    init:
+      starting_state: None
+  empty_args:
+    init:
+      starting_state: None
+  enum_contradicting_declared_type:
+    init:
+      starting_state: None
+  glm_ref_encoded_targets:
+    init:
+      starting_state: None
+  glm_ref_json_looking_strings:
+    init:
+      starting_state: None
+  glm_ref_object:
+    init:
+      starting_state: None
+  glm_ref_scalar_types:
+    init:
+      starting_state: None
+  gpt_oss_control_marker_inside_argument_string:
+    init:
+      starting_state: None
+  gpt_oss_invalid_tool_body_then_empty_call:
+    init:
+      starting_state: None
+  gpt_oss_invalid_tool_body_then_valid_call:
+    init:
+      starting_state: None
+  gpt_oss_multiple_unknown_and_empty_tools:
+    init:
+      starting_state: None
+  gpt_oss_quoted_message_header_literal:
+    init:
+      starting_state: None
+  inch_mark_before_reasoning_closer:
+    init:
+      starting_state: Reasoning
+  inch_mark_before_reasoning_closer_quoted_answer:
+    init:
+      starting_state: Reasoning
+  interstitial_text:
+    init:
+      starting_state: None
+  local_schema_id_preserves_type:
+    init:
+      starting_state: None
+  malformed_json_then_two_valid_calls:
+    init:
+      starting_state: None
+  mistral_brace_fallback_calls:
+    init:
+      starting_state: None
+  mistral_call_id_stripped:
+    init:
+      starting_state: None
+  mistral_call_id_variants:
+    init:
+      starting_state: None
+  mistral_call_inside_reasoning_ends_thought:
+    init:
+      starting_state: None
+  mistral_closed_string_marker_before_recovery:
+    init:
+      starting_state: None
+  mistral_closed_string_marker_before_truncation:
+    init:
+      starting_state: None
+  mistral_duplicate_think_opener_stripped:
+    init:
+      starting_state: None
+  mistral_empty_thoughts_emit_nothing:
+    init:
+      starting_state: None
+  mistral_escaped_call_in_unclosed_string:
+    init:
+      starting_state: None
+  mistral_json_escapes_and_lookalikes:
+    init:
+      starting_state: None
+  mistral_json_reply_after_reasoning:
+    init:
+      starting_state: None
+  mistral_malformed_body_ends_at_next_call:
+    init:
+      starting_state: None
+  mistral_many_mixed_form_calls:
+    init:
+      starting_state: None
+  mistral_marker_lookalikes_stay_text:
+    init:
+      starting_state: None
+  mistral_markers_split_across_chunks:
+    init:
+      starting_state: None
+  mistral_name_before_marker:
+    init:
+      starting_state: None
+  mistral_name_without_arguments:
+    init:
+      starting_state: None
+  mistral_non_object_arguments:
+    init:
+      starting_state: None
+  mistral_pre_v11_array_not_a_call:
+    init:
+      starting_state: None
+  mistral_quoted_marker_is_structural:
+    init:
+      starting_state: None
+  mistral_quoted_tool_marker_in_answer:
+    init:
+      starting_state: None
+  mistral_quoted_tool_marker_then_call:
+    init:
+      starting_state: None
+  mistral_reasoning_after_call_dropped:
+    init:
+      starting_state: None
+  mistral_reasoning_between_calls_dropped:
+    init:
+      starting_state: None
+  mistral_reasoning_trailing_whitespace_stripped:
+    init:
+      starting_state: None
+  mistral_stray_separator_after_args:
+    init:
+      starting_state: None
+  mistral_text_after_call_dropped:
+    init:
+      starting_state: None
+  mistral_text_between_calls_dropped:
+    init:
+      starting_state: None
+  mistral_truncated_inside_args_marker:
+    init:
+      starting_state: None
+  mistral_truncated_second_call_dropped:
+    init:
+      starting_state: None
+  mistral_unclosed_string_marker_at_eof:
+    init:
+      starting_state: None
+  mistral_whitespace_between_markers:
+    init:
+      starting_state: None
+  mistral_whitespace_only_arguments:
+    init:
+      starting_state: None
+  mixed_quotes_before_reasoning_closer:
+    init:
+      starting_state: Reasoning
+  native_quoted_reasoning_closer_in_sentence:
+    init:
+      starting_state: Reasoning
+  native_quoted_reasoning_closer_then_answer:
+    init:
+      starting_state: Reasoning
+  native_reasoning_closer_in_quoted_sentence:
+    init:
+      starting_state: Reasoning
+  native_unmatched_quote_then_call:
+    init:
+      starting_state: Response
+  native_unquoted_reasoning_closer_in_sentence:
+    init:
+      starting_state: Reasoning
+  native_unquoted_reasoning_closer_in_sentence_then_closer:
+    init:
+      starting_state: Reasoning
+  not_keyword_type_complement:
+    init:
+      starting_state: None
+  nullable_reference_alias_literals:
+    init:
+      starting_state: None
+  orphan_close_after_prose:
+    init:
+      starting_state: None
+  prefilled_reasoning_redundant_opener:
+    init:
+      starting_state: Reasoning
+  prefilled_reasoning_then_text:
+    init:
+      starting_state: Reasoning
+  prefilled_reasoning_then_text_then_tool:
+    init:
+      starting_state: Reasoning
+  prefilled_reasoning_truncated:
+    init:
+      starting_state: Reasoning
+  prefilled_reasoning_with_tool:
+    init:
+      starting_state: Reasoning
+  prefilled_response_reasoning_markers_literal:
+    init:
+      starting_state: Response
+  quoted_name_possessive_inline_closer:
+    init:
+      starting_state: Reasoning
+  reason_markup_in_arg:
+    init:
+      starting_state: None
+  reason_markup_in_arg_empty_span_then_text:
+    init:
+      starting_state: Response
+  reason_markup_in_arg_empty_span_then_text_with_path:
+    init:
+      starting_state: Response
+  reason_only:
+    init:
+      starting_state: None
+  reason_then_content:
+    init:
+      starting_state: None
+  reason_then_tool:
+    init:
+      starting_state: None
+  reason_unterminated:
+    init:
+      starting_state: None
+  reference_object_recursive_and_composed_types:
+    init:
+      starting_state: None
+  schema_const_array_allof:
+    init:
+      starting_state: None
+  schema_const_array_bare:
+    init:
+      starting_state: None
+  schema_const_array_ref:
+    init:
+      starting_state: None
+  schema_const_array_typed:
+    init:
+      starting_state: None
+  schema_const_boolean_allof:
+    init:
+      starting_state: None
+  schema_const_boolean_bare:
+    init:
+      starting_state: None
+  schema_const_boolean_ref:
+    init:
+      starting_state: None
+  schema_const_boolean_typed:
+    init:
+      starting_state: None
+  schema_const_entity_allof:
+    init:
+      starting_state: None
+  schema_const_entity_bare:
+    init:
+      starting_state: None
+  schema_const_entity_ref:
+    init:
+      starting_state: None
+  schema_const_entity_typed:
+    init:
+      starting_state: None
+  schema_const_null_allof:
+    init:
+      starting_state: None
+  schema_const_null_bare:
+    init:
+      starting_state: None
+  schema_const_null_ref:
+    init:
+      starting_state: None
+  schema_const_null_typed:
+    init:
+      starting_state: None
+  schema_const_number_allof:
+    init:
+      starting_state: None
+  schema_const_number_bare:
+    init:
+      starting_state: None
+  schema_const_number_ref:
+    init:
+      starting_state: None
+  schema_const_number_typed:
+    init:
+      starting_state: None
+  schema_const_numeric_bare:
+    init:
+      starting_state: None
+  schema_const_object_allof:
+    init:
+      starting_state: None
+  schema_const_object_bare:
+    init:
+      starting_state: None
+  schema_const_object_ref:
+    init:
+      starting_state: None
+  schema_const_object_typed:
+    init:
+      starting_state: None
+  schema_const_plain_allof:
+    init:
+      starting_state: None
+  schema_const_plain_bare:
+    init:
+      starting_state: None
+  schema_const_plain_ref:
+    init:
+      starting_state: None
+  schema_const_plain_typed:
+    init:
+      starting_state: None
+  schema_const_quoted_allof:
+    init:
+      starting_state: None
+  schema_const_quoted_bare:
+    init:
+      starting_state: None
+  schema_const_quoted_ref:
+    init:
+      starting_state: None
+  schema_const_quoted_typed:
+    init:
+      starting_state: None
+  schema_const_space_allof:
+    init:
+      starting_state: None
+  schema_const_space_bare:
+    init:
+      starting_state: None
+  schema_const_space_ref:
+    init:
+      starting_state: None
+  schema_const_space_typed:
+    init:
+      starting_state: None
+  schema_const_unicode_allof:
+    init:
+      starting_state: None
+  schema_const_unicode_bare:
+    init:
+      starting_state: None
+  schema_const_unicode_ref:
+    init:
+      starting_state: None
+  schema_const_unicode_typed:
+    init:
+      starting_state: None
+  schema_declared_array:
+    init:
+      starting_state: None
+  schema_declared_boolean:
+    init:
+      starting_state: None
+  schema_declared_integer:
+    init:
+      starting_state: None
+  schema_declared_integer_boolean_number_order:
+    init:
+      starting_state: None
+  schema_declared_null:
+    init:
+      starting_state: None
+  schema_declared_number:
+    init:
+      starting_state: None
+  schema_declared_object:
+    init:
+      starting_state: None
+  schema_declared_string:
+    init:
+      starting_state: None
+  schema_enum_const_narrowing:
+    init:
+      starting_state: None
+  schema_enum_inferred_integer:
+    init:
+      starting_state: None
+  schema_enum_integer:
+    init:
+      starting_state: None
+  schema_enum_string:
+    init:
+      starting_state: None
+  schema_escaped_ref_const:
+    init:
+      starting_state: None
+  schema_id_direct_integer:
+    init:
+      starting_state: None
+  schema_integer_const_ambiguous:
+    init:
+      starting_state: None
+  schema_intersection_anyof:
+    init:
+      starting_state: None
+  schema_intersection_oneof:
+    init:
+      starting_state: None
+  schema_null_union_ambiguous:
+    init:
+      starting_state: None
+  schema_nullable_string:
+    init:
+      starting_state: None
+  schema_object_const_union:
+    init:
+      starting_state: None
+  schema_percent_ref_const:
+    init:
+      starting_state: None
+  schema_ref_sibling_integer:
+    init:
+      starting_state: None
+  schema_ref_union_anyof_integer:
+    init:
+      starting_state: None
+  schema_ref_union_anyof_string:
+    init:
+      starting_state: None
+  schema_ref_union_oneof_integer:
+    init:
+      starting_state: None
+  schema_ref_union_oneof_string:
+    init:
+      starting_state: None
+  schema_type_array_integer_null:
+    init:
+      starting_state: None
+  schema_type_array_integer_null_null:
+    init:
+      starting_state: None
+  schema_type_array_string_integer:
+    init:
+      starting_state: None
+  schema_union_anyof_array_reverse_string:
+    init:
+      starting_state: None
+  schema_union_anyof_array_reverse_typed:
+    init:
+      starting_state: None
+  schema_union_anyof_array_string:
+    init:
+      starting_state: None
+  schema_union_anyof_array_typed:
+    init:
+      starting_state: None
+  schema_union_anyof_boolean_reverse_string:
+    init:
+      starting_state: None
+  schema_union_anyof_boolean_reverse_typed:
+    init:
+      starting_state: None
+  schema_union_anyof_boolean_string:
+    init:
+      starting_state: None
+  schema_union_anyof_boolean_typed:
+    init:
+      starting_state: None
+  schema_union_anyof_integer_reverse_string:
+    init:
+      starting_state: None
+  schema_union_anyof_integer_reverse_typed:
+    init:
+      starting_state: None
+  schema_union_anyof_integer_string:
+    init:
+      starting_state: None
+  schema_union_anyof_integer_typed:
+    init:
+      starting_state: None
+  schema_union_anyof_null_reverse_string:
+    init:
+      starting_state: None
+  schema_union_anyof_null_reverse_typed:
+    init:
+      starting_state: None
+  schema_union_anyof_null_string:
+    init:
+      starting_state: None
+  schema_union_anyof_null_typed:
+    init:
+      starting_state: None
+  schema_union_anyof_number_reverse_string:
+    init:
+      starting_state: None
+  schema_union_anyof_number_reverse_typed:
+    init:
+      starting_state: None
+  schema_union_anyof_number_string:
+    init:
+      starting_state: None
+  schema_union_anyof_number_typed:
+    init:
+      starting_state: None
+  schema_union_anyof_object_reverse_string:
+    init:
+      starting_state: None
+  schema_union_anyof_object_reverse_typed:
+    init:
+      starting_state: None
+  schema_union_anyof_object_string:
+    init:
+      starting_state: None
+  schema_union_anyof_object_typed:
+    init:
+      starting_state: None
+  schema_union_oneof_array_reverse_string:
+    init:
+      starting_state: None
+  schema_union_oneof_array_reverse_typed:
+    init:
+      starting_state: None
+  schema_union_oneof_array_string:
+    init:
+      starting_state: None
+  schema_union_oneof_array_typed:
+    init:
+      starting_state: None
+  schema_union_oneof_boolean_reverse_string:
+    init:
+      starting_state: None
+  schema_union_oneof_boolean_reverse_typed:
+    init:
+      starting_state: None
+  schema_union_oneof_boolean_string:
+    init:
+      starting_state: None
+  schema_union_oneof_boolean_typed:
+    init:
+      starting_state: None
+  schema_union_oneof_integer_reverse_string:
+    init:
+      starting_state: None
+  schema_union_oneof_integer_reverse_typed:
+    init:
+      starting_state: None
+  schema_union_oneof_integer_string:
+    init:
+      starting_state: None
+  schema_union_oneof_integer_typed:
+    init:
+      starting_state: None
+  schema_union_oneof_null_reverse_string:
+    init:
+      starting_state: None
+  schema_union_oneof_null_reverse_typed:
+    init:
+      starting_state: None
+  schema_union_oneof_null_string:
+    init:
+      starting_state: None
+  schema_union_oneof_null_typed:
+    init:
+      starting_state: None
+  schema_union_oneof_number_reverse_string:
+    init:
+      starting_state: None
+  schema_union_oneof_number_reverse_typed:
+    init:
+      starting_state: None
+  schema_union_oneof_number_string:
+    init:
+      starting_state: None
+  schema_union_oneof_number_typed:
+    init:
+      starting_state: None
+  schema_union_oneof_object_reverse_string:
+    init:
+      starting_state: None
+  schema_union_oneof_object_reverse_typed:
+    init:
+      starting_state: None
+  schema_union_oneof_object_string:
+    init:
+      starting_state: None
+  schema_union_oneof_object_typed:
+    init:
+      starting_state: None
+  sql_fragment_before_reasoning_closer:
+    init:
+      starting_state: Reasoning
+  text_before_tool:
+    init:
+      starting_state: None
+  text_only:
+    init:
+      starting_state: None
+  three_calls_partial_header:
+    init:
+      starting_state: None
+  tool_block_never_closed_then_text:
+    init:
+      starting_state: None
+  tool_body_whitespace:
+    init:
+      starting_state: None
+  tool_call_ids_unique:
+    init:
+      starting_state: None
+  tool_markup_only_emits_nothing:
+    init:
+      starting_state: None
+  tool_only:
+    init:
+      starting_state: None
+  truncated_tool_eof:
+    init:
+      starting_state: None
+  two_adjacent_reason_spans:
+    init:
+      starting_state: None
+  two_calls:
+    init:
+      starting_state: None
+  two_calls_same_name:
+    init:
+      starting_state: None
+  two_reason_spans:
+    init:
+      starting_state: None
+  unclosed_backtick_before_reasoning_closer:
+    init:
+      starting_state: Reasoning
+  unclosed_command_backtick_before_reasoning_closer:
+    init:
+      starting_state: Reasoning
+  unclosed_command_backtick_before_reasoning_closer_later_backticks:
+    init:
+      starting_state: Reasoning
+  unclosed_command_quote_before_reasoning_closer:
+    init:
+      starting_state: Reasoning
+  unused_reference_graph_parameter_types:
+    init:
+      starting_state: None
+  xml_string_type_double_quoted_object:
+    init:
+      starting_state: None
+  xml_string_type_single_quoted_object:
+    init:
+      starting_state: None
+receipts:
+  receipts/mistral_4--dynamo_v2-0.10.16--receipt-001.yaml:
+  - UNIFIED.40-native_quoted_reasoning_closer_default
+  - UNIFIED.40-native_raw_string_before_reasoning_closer
+  - UNIFIED.8-native_quoted_complete_call_default
+  - adjacent_calls_partial_header
+  - arg_array_quoted_parameter_close
+  - arg_json_null
+  - arg_json_null_anyof
+  - arg_json_null_const
+  - arg_json_null_nullable
+  - arg_json_null_oneof
+  - arg_json_null_ref
+  - arg_marker_in_string
+  - arg_null_mixed_labels
+  - arg_numeric_14_const_decimal
+  - arg_numeric_14_const_exponent
+  - arg_numeric_14_enum_decimal
+  - arg_numeric_14_enum_exponent
+  - arg_numeric_14_large_decimal
+  - arg_numeric_14_large_exponent
+  - arg_numeric_14_negative
+  - arg_numeric_14_negative_exponent
+  - arg_numeric_14_zero_underflow
+  - arg_numeric_15_exponent
+  - arg_numeric_15_negative
+  - arg_numeric_15_ordinary
+  - arg_numeric_15_quarter
+  - arg_numeric_15_round_down
+  - arg_numeric_15_round_up
+  - arg_numeric_15_small
+  - arg_numeric_nested_exact
+  - arg_numeric_overflow_siblings_finite
+  - arg_numeric_overflow_siblings_negative
+  - arg_numeric_overflow_siblings_positive
+  - arg_object_quoted_parameter_close
+  - arg_string_null
+  - arg_string_null_const
+  - arg_string_null_enum
+  - arg_string_null_ref
+  - arg_string_null_sibling_anyof
+  - arg_string_null_sibling_oneof
+  - arg_string_null_union
+  - arg_string_null_untyped_branch
+  - arg_unicode
+  - blank_output_without_call
+  - closed_command_quote_before_reasoning_closer
+  - conditional_schema_number_types
+  - content_then_reason
+  - content_then_reason_then_tool
+  - decade_apostrophe_before_reasoning_closer
+  - decade_apostrophe_before_reasoning_closer_leading_apostrophe
+  - decade_apostrophe_before_reasoning_closer_mixed_quotes
+  - deepseek_v41_mixed_control_text_in_string
+  - dotted_name_minimal
+  - dotted_name_mixed_punctuation
+  - dotted_name_multiple_segments
+  - dotted_name_shared_prefix
+  - empty_args
+  - enum_contradicting_declared_type
+  - glm_ref_encoded_targets
+  - glm_ref_json_looking_strings
+  - glm_ref_object
+  - glm_ref_scalar_types
+  - gpt_oss_control_marker_inside_argument_string
+  - gpt_oss_invalid_tool_body_then_empty_call
+  - gpt_oss_invalid_tool_body_then_valid_call
+  - gpt_oss_multiple_unknown_and_empty_tools
+  - gpt_oss_quoted_message_header_literal
+  - inch_mark_before_reasoning_closer
+  - inch_mark_before_reasoning_closer_quoted_answer
+  - interstitial_text
+  - local_schema_id_preserves_type
+  - malformed_json_then_two_valid_calls
+  - mistral_brace_fallback_calls
+  - mistral_call_id_stripped
+  - mistral_call_id_variants
+  - mistral_call_inside_reasoning_ends_thought
+  - mistral_closed_string_marker_before_recovery
+  - mistral_closed_string_marker_before_truncation
+  - mistral_duplicate_think_opener_stripped
+  - mistral_empty_thoughts_emit_nothing
+  - mistral_escaped_call_in_unclosed_string
+  - mistral_json_escapes_and_lookalikes
+  - mistral_json_reply_after_reasoning
+  - mistral_malformed_body_ends_at_next_call
+  - mistral_many_mixed_form_calls
+  - mistral_marker_lookalikes_stay_text
+  - mistral_markers_split_across_chunks
+  - mistral_name_before_marker
+  - mistral_name_without_arguments
+  - mistral_non_object_arguments
+  - mistral_pre_v11_array_not_a_call
+  - mistral_quoted_marker_is_structural
+  - mistral_quoted_tool_marker_in_answer
+  - mistral_quoted_tool_marker_then_call
+  - mistral_reasoning_after_call_dropped
+  - mistral_reasoning_between_calls_dropped
+  - mistral_reasoning_trailing_whitespace_stripped
+  - mistral_stray_separator_after_args
+  - mistral_text_after_call_dropped
+  - mistral_text_between_calls_dropped
+  - mistral_truncated_inside_args_marker
+  - mistral_truncated_second_call_dropped
+  - mistral_unclosed_string_marker_at_eof
+  - mistral_whitespace_between_markers
+  - mistral_whitespace_only_arguments
+  - mixed_quotes_before_reasoning_closer
+  - native_quoted_reasoning_closer_in_sentence
+  - native_quoted_reasoning_closer_then_answer
+  - native_reasoning_closer_in_quoted_sentence
+  - native_unmatched_quote_then_call
+  - native_unquoted_reasoning_closer_in_sentence
+  - native_unquoted_reasoning_closer_in_sentence_then_closer
+  - not_keyword_type_complement
+  - nullable_reference_alias_literals
+  - orphan_close_after_prose
+  - prefilled_reasoning_redundant_opener
+  - prefilled_reasoning_then_text
+  - prefilled_reasoning_then_text_then_tool
+  - prefilled_reasoning_truncated
+  - prefilled_reasoning_with_tool
+  - prefilled_response_reasoning_markers_literal
+  - quoted_name_possessive_inline_closer
+  - reason_markup_in_arg
+  - reason_markup_in_arg_empty_span_then_text
+  - reason_markup_in_arg_empty_span_then_text_with_path
+  - reason_only
+  - reason_then_content
+  - reason_then_tool
+  - reason_unterminated
+  - reference_object_recursive_and_composed_types
+  - schema_const_array_allof
+  - schema_const_array_bare
+  - schema_const_array_ref
+  - schema_const_array_typed
+  - schema_const_boolean_allof
+  - schema_const_boolean_bare
+  - schema_const_boolean_ref
+  - schema_const_boolean_typed
+  - schema_const_entity_allof
+  - schema_const_entity_bare
+  - schema_const_entity_ref
+  - schema_const_entity_typed
+  - schema_const_null_allof
+  - schema_const_null_bare
+  - schema_const_null_ref
+  - schema_const_null_typed
+  - schema_const_number_allof
+  - schema_const_number_bare
+  - schema_const_number_ref
+  - schema_const_number_typed
+  - schema_const_numeric_bare
+  - schema_const_object_allof
+  - schema_const_object_bare
+  - schema_const_object_ref
+  - schema_const_object_typed
+  - schema_const_plain_allof
+  - schema_const_plain_bare
+  - schema_const_plain_ref
+  - schema_const_plain_typed
+  - schema_const_quoted_allof
+  - schema_const_quoted_bare
+  - schema_const_quoted_ref
+  - schema_const_quoted_typed
+  - schema_const_space_allof
+  - schema_const_space_bare
+  - schema_const_space_ref
+  - schema_const_space_typed
+  - schema_const_unicode_allof
+  - schema_const_unicode_bare
+  - schema_const_unicode_ref
+  - schema_const_unicode_typed
+  - schema_declared_array
+  - schema_declared_boolean
+  - schema_declared_integer
+  - schema_declared_integer_boolean_number_order
+  - schema_declared_null
+  - schema_declared_number
+  - schema_declared_object
+  - schema_declared_string
+  - schema_enum_const_narrowing
+  - schema_enum_inferred_integer
+  - schema_enum_integer
+  - schema_enum_string
+  - schema_escaped_ref_const
+  - schema_id_direct_integer
+  - schema_integer_const_ambiguous
+  - schema_intersection_anyof
+  - schema_intersection_oneof
+  - schema_null_union_ambiguous
+  - schema_nullable_string
+  - schema_object_const_union
+  - schema_percent_ref_const
+  - schema_ref_sibling_integer
+  - schema_ref_union_anyof_integer
+  - schema_ref_union_anyof_string
+  - schema_ref_union_oneof_integer
+  - schema_ref_union_oneof_string
+  - schema_type_array_integer_null
+  - schema_type_array_integer_null_null
+  - schema_type_array_string_integer
+  - schema_union_anyof_array_reverse_string
+  - schema_union_anyof_array_reverse_typed
+  - schema_union_anyof_array_string
+  - schema_union_anyof_array_typed
+  - schema_union_anyof_boolean_reverse_string
+  - schema_union_anyof_boolean_reverse_typed
+  - schema_union_anyof_boolean_string
+  - schema_union_anyof_boolean_typed
+  - schema_union_anyof_integer_reverse_string
+  - schema_union_anyof_integer_reverse_typed
+  - schema_union_anyof_integer_string
+  - schema_union_anyof_integer_typed
+  - schema_union_anyof_null_reverse_string
+  - schema_union_anyof_null_reverse_typed
+  - schema_union_anyof_null_string
+  - schema_union_anyof_null_typed
+  - schema_union_anyof_number_reverse_string
+  - schema_union_anyof_number_reverse_typed
+  - schema_union_anyof_number_string
+  - schema_union_anyof_number_typed
+  - schema_union_anyof_object_reverse_string
+  - schema_union_anyof_object_reverse_typed
+  - schema_union_anyof_object_string
+  - schema_union_anyof_object_typed
+  - schema_union_oneof_array_reverse_string
+  - schema_union_oneof_array_reverse_typed
+  - schema_union_oneof_array_string
+  - schema_union_oneof_array_typed
+  - schema_union_oneof_boolean_reverse_string
+  - schema_union_oneof_boolean_reverse_typed
+  - schema_union_oneof_boolean_string
+  - schema_union_oneof_boolean_typed
+  - schema_union_oneof_integer_reverse_string
+  - schema_union_oneof_integer_reverse_typed
+  - schema_union_oneof_integer_string
+  - schema_union_oneof_integer_typed
+  - schema_union_oneof_null_reverse_string
+  - schema_union_oneof_null_reverse_typed
+  - schema_union_oneof_null_string
+  - schema_union_oneof_null_typed
+  - schema_union_oneof_number_reverse_string
+  - schema_union_oneof_number_reverse_typed
+  - schema_union_oneof_number_string
+  - schema_union_oneof_number_typed
+  - schema_union_oneof_object_reverse_string
+  - schema_union_oneof_object_reverse_typed
+  - schema_union_oneof_object_string
+  - schema_union_oneof_object_typed
+  - sql_fragment_before_reasoning_closer
+  - text_before_tool
+  - text_only
+  - three_calls_partial_header
+  - tool_block_never_closed_then_text
+  - tool_body_whitespace
+  - tool_call_ids_unique
+  - tool_markup_only_emits_nothing
+  - tool_only
+  - truncated_tool_eof
+  - two_adjacent_reason_spans
+  - two_calls
+  - two_calls_same_name
+  - two_reason_spans
+  - unclosed_backtick_before_reasoning_closer
+  - unclosed_command_backtick_before_reasoning_closer
+  - unclosed_command_backtick_before_reasoning_closer_later_backticks
+  - unclosed_command_quote_before_reasoning_closer
+  - unused_reference_graph_parameter_types
+  - xml_string_type_double_quoted_object
+  - xml_string_type_single_quoted_object

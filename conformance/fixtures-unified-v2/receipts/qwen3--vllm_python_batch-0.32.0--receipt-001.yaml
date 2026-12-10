@@ -1,0 +1,14 @@
+adapter_sha256: d603d3272b669d9188ee0129be75afea7f03ecefa5d87060a02a4d10f3528e62
+artifact_sha256: d2c957d5eee3d0985012151315ddc62cbe0cd368fc96a5fc3510438d9dddf2ad
+extracted_package_sha256: c15d1b085ccd33160aedf3f24fa064a66f2c25683827ef592d13165f307d8793
+implementation: vllm_python_batch
+job_sha256: 8799741622e6a31787121728fb2d5d349011931f1f7cbb8a7d7535ca40bf5470
+parser_apis:
+  combined: parser.parser_manager
+  protocol: entrypoints.openai.chat_completion.protocol
+  reasoning: reasoning
+  tools: tool_parsers
+results_sha256: be73d984771862e0492a149a4c1ad6ab020ef29eb96d0e8b4ed8dd8d124ea245
+source_sha256: 89d3c33d4a786b6e2ff175facd886f0336e0d5b6b1f08d02c3bf70d05a062c1a
+status: executed
+version: 0.32.0

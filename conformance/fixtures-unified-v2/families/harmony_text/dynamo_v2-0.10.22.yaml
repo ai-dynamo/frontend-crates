@@ -1,0 +1,17 @@
+parent: dynamo_v2-0.10.20
+execution: executions/harmony_text--dynamo_v2-0.10.22.yaml
+changes:
+  arg_numeric_14_large_decimal:
+    observation:
+      value:
+        assembled:
+        - arguments: '{"value":9007199254740992.0}'
+          kind: tool_call
+          name: get_weather
+        chunks:
+        - expected:
+          - arguments: '{"value":9007199254740993.0}'
+            complete: true
+            kind: tool_call
+            name: get_weather
+        - expected: []
