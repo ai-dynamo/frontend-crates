@@ -216,6 +216,7 @@ fn replay(fixture: &Value, case: &Value) -> dynamo_multimodal::Result<Value> {
     // `spec_shared` holds the spec fields every case has.
     let mut spec = fixture.get("spec_shared").cloned().unwrap_or(json!({}));
     (spec.as_object_mut().unwrap()).extend(case["spec"].as_object().unwrap().clone());
+    let spec = common::nemotron_vl_spec(&spec);
     let family = processor_from_spec(&spec.to_string())?;
     // `text_table`: the tokenizer's ids of the text an expansion prints.
     let text = common::KimiK3Text::from_table(&fixture["text_table"]);

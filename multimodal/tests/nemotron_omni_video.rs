@@ -15,8 +15,9 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use dynamo_multimodal::models::nemotron_vl::{
-    NemotronVlProcessor, NemotronVlSizing, NemotronVlSpec, NemotronVlVideo, NemotronVlVideoSpec,
-    VLLM_VIDEO_MARKER,
+    NemotronVlBudget, NemotronVlMissingFps, NemotronVlProcessor, NemotronVlPrunedTokens,
+    NemotronVlSpec, NemotronVlTileRule, NemotronVlVideo, NemotronVlVideoPrompt,
+    NemotronVlVideoSpec, VIDEO_SLOT_MARKER,
 };
 use dynamo_multimodal::processor::{MmFamilyProcessor, Modality, TextEncoder};
 use dynamo_multimodal::registry::ProcessorSpec;
@@ -25,7 +26,7 @@ use dynamo_multimodal::{MmError, Result};
 use serde_json::json;
 
 const IMAGE: i32 = 18;
-const MARKER: i32 = VLLM_VIDEO_MARKER;
+const MARKER: i32 = VIDEO_SLOT_MARKER;
 
 /// A byte tokenizer with the checkpoint's `<image>`, `<img>` and `</img>`.
 struct Bytes;
@@ -122,7 +123,8 @@ enum Part {
 /// The image settings that `spec_from_model_dir` resolves for the BF16 checkpoint.
 fn spec(video: NemotronVlVideoSpec) -> NemotronVlSpec {
     let json = json!({
-        "family": "nemotron_vl", "sizing": "vllm", "max_model_len": 262144,
+        "family": "nemotron_vl", "tile_rule": "closest_patch", "request_budget": "strict",
+        "max_model_len": 262144,
         "image_token_id": IMAGE, "image_start_token_id": 19, "image_end_token_id": 20,
         "patch_size": 16, "downsample_factor": 2,
         "min_num_patches": 1024, "max_num_patches": 13312,
@@ -130,7 +132,7 @@ fn spec(video: NemotronVlVideoSpec) -> NemotronVlSpec {
         "image_std": [0.26862954, 0.26130258, 0.27577711]
     });
     match serde_json::from_value(json).unwrap() {
-        ProcessorSpec::NemotronVlVllm(spec) => NemotronVlSpec {
+        ProcessorSpec::NemotronVl(spec) => NemotronVlSpec {
             video: Some(video),
             ..spec
         },
@@ -145,12 +147,15 @@ fn video(temporal_patch_size: u32, maintain_aspect_ratio: bool, rate: f64) -> Ne
         maintain_aspect_ratio,
         image_size: 0,
         pruning_rate: rate,
+        pruned_tokens: NemotronVlPrunedTokens::FirstGroup,
+        missing_fps: NemotronVlMissingFps::Refuse,
         placeholder: "<video>".into(),
+        prompt: NemotronVlVideoPrompt::InlineReplacement,
     }
 }
 
 fn vllm(video: NemotronVlVideoSpec) -> NemotronVlProcessor {
-    NemotronVlProcessor::vllm(spec(video)).unwrap()
+    NemotronVlProcessor::new(spec(video)).unwrap()
 }
 
 fn expand(
@@ -217,8 +222,14 @@ fn vllm_writes_every_kept_token_in_the_first_group() {
         [256, 0, 0, 0]
     );
     let sglang = NemotronVlProcessor::new(NemotronVlSpec {
-        sizing: NemotronVlSizing::Sglang,
-        ..spec(video(2, true, 0.75))
+        tile_rule: NemotronVlTileRule::NativeRound,
+        request_budget: NemotronVlBudget::TextAware,
+        ..spec(NemotronVlVideoSpec {
+            pruned_tokens: NemotronVlPrunedTokens::Spread,
+            missing_fps: NemotronVlMissingFps::Zero,
+            prompt: NemotronVlVideoPrompt::SplitSpans,
+            ..video(2, true, 0.75)
+        })
     })
     .unwrap();
     assert_eq!(plan(&sglang).group_tokens, [64, 64, 64, 64]);
@@ -346,15 +357,16 @@ fn rewrite_takes_the_first_placeholder_ids_of_each_video() {
         (processor.rewrite_prompt(&ids(two), &[Modality::Image], &Bytes)).unwrap(),
         None
     );
-    let no_video = NemotronVlProcessor::vllm(NemotronVlSpec {
+    // Without a video spec there is no video prompt rule, so the prompt stays.
+    let no_video = NemotronVlProcessor::new(NemotronVlSpec {
         video: None,
         ..spec(video(2, true, 0.0))
     })
     .unwrap();
-    assert!(matches!(
-        no_video.rewrite_prompt(&ids(two), &[Modality::Video], &Bytes),
-        Err(MmError::Unsupported { .. })
-    ));
+    assert_eq!(
+        (no_video.rewrite_prompt(&ids(two), &[Modality::Video], &Bytes)).unwrap(),
+        None
+    );
     let marked = rewrite("a<video>\n", &[square]);
     assert!(matches!(
         processor.video_layout(&marked, &[], &Bytes),
@@ -417,7 +429,7 @@ fn vllm_refuses_video_without_a_frame_target() {
         ..video(2, true, 0.0)
     };
     assert!(matches!(
-        NemotronVlProcessor::vllm(spec(refused)),
+        NemotronVlProcessor::new(spec(refused)),
         Err(MmError::Unsupported { .. })
     ));
 }

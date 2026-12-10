@@ -7,11 +7,14 @@
 //! bfloat16 features) and the checkpoint's remote-code processor for
 //! `sizing = hf` (ids and frame size; the crate has no HF pixel path).
 
+mod common;
+
 use std::collections::HashMap;
 
 use dynamo_multimodal::MmError;
 use dynamo_multimodal::models::nemotron_vl::{
-    NemotronVlProcessor, NemotronVlSizing, NemotronVlSpec, NemotronVlVideo,
+    NemotronVlBudget, NemotronVlMissingFps, NemotronVlProcessor, NemotronVlSpec,
+    NemotronVlTileRule, NemotronVlVideo, NemotronVlVideoSpec,
 };
 use dynamo_multimodal::processor::{
     DecodedMedia, MmFamilyProcessor, Modality, ProcessedItem, TensorData, TextEncoder,
@@ -111,7 +114,7 @@ fn video_matches_golden_fixtures() {
     for name in CASES {
         let json = std::fs::read(root.join(name).join("case.json")).unwrap();
         let case: Case = serde_json::from_slice(&json).unwrap();
-        let spec: NemotronVlSpec = serde_json::from_value(case.spec.clone()).unwrap();
+        let spec = common::parse_nemotron_vl_spec(&case.spec);
         let processor = NemotronVlProcessor::new(spec.clone()).unwrap();
         assert!(processor.capabilities().supports(Modality::Video));
         let text = Recorded(case.label_ids.clone());
@@ -158,15 +161,15 @@ fn video_matches_golden_fixtures() {
                 fps: media.fps,
             })
             .collect();
-        match spec.sizing {
-            NemotronVlSizing::Hf => {
+        match spec.tile_rule {
+            NemotronVlTileRule::ClosestPatch => {
                 assert_eq!(case.feature_dtype, "float32", "{name}");
                 assert!(matches!(
                     processor.process_items(&case.prompt_ids, &media),
                     Err(MmError::Unsupported { .. })
                 ));
             }
-            NemotronVlSizing::Sglang => {
+            NemotronVlTileRule::NativeRound => {
                 assert_eq!(case.feature_dtype, "bfloat16", "{name}");
                 let items = processor
                     .process_items(&case.prompt_ids, &media)
@@ -197,7 +200,7 @@ fn refuses_malformed_video_requests() {
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/nemotron_vl_video");
     let json = std::fs::read(root.join("sglang_wide/case.json")).unwrap();
     let case: Case = serde_json::from_slice(&json).unwrap();
-    let spec: NemotronVlSpec = serde_json::from_value(case.spec).unwrap();
+    let spec = common::parse_nemotron_vl_spec(&case.spec);
     let processor = NemotronVlProcessor::new(spec.clone()).unwrap();
     let video = |rgb: Vec<u8>, fps: f64| DecodedMedia::Video {
         rgb,
@@ -293,7 +296,13 @@ fn refuses_malformed_video_requests() {
         Err(MmError::Unsupported { .. })
     ));
     let hf = NemotronVlProcessor::new(NemotronVlSpec {
-        sizing: NemotronVlSizing::Hf,
+        tile_rule: NemotronVlTileRule::ClosestPatch,
+        request_budget: NemotronVlBudget::PerImage,
+        video: Some(NemotronVlVideoSpec {
+            pruning_rate: 0.0,
+            missing_fps: NemotronVlMissingFps::Omit,
+            ..spec.video.clone().unwrap()
+        }),
         ..spec.clone()
     })
     .unwrap();

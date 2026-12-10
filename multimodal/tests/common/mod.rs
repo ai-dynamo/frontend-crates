@@ -9,8 +9,10 @@
 
 use std::path::{Path, PathBuf};
 
+use dynamo_multimodal::models::nemotron_vl::NemotronVlSpec;
 use dynamo_multimodal::processor::{ExpansionPart, Segment, TextEncoder, TokenLayout};
-use serde_json::Value;
+use dynamo_multimodal::registry::ProcessorSpec;
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 pub fn mm_parity() -> PathBuf {
@@ -31,6 +33,50 @@ pub fn read_json(path: &Path) -> Value {
     let text =
         std::fs::read_to_string(path).unwrap_or_else(|error| panic!("{}: {error}", path.display()));
     serde_json::from_str(&text).unwrap_or_else(|error| panic!("{}: {error}", path.display()))
+}
+
+/// A Nemotron VL fixture spec with its `sizing` provenance key replaced by the
+/// rule fields of that profile. `hf` also sets the video `pruning_rate` to 0,
+/// because the HF processor writes every token.
+pub fn nemotron_vl_spec(spec: &Value) -> Value {
+    let mut spec = spec.clone();
+    let Some(sizing) = spec.as_object_mut().and_then(|spec| spec.remove("sizing")) else {
+        return spec;
+    };
+    let (tile_rule, request_budget, video) = match sizing.as_str() {
+        Some("hf") => (
+            "closest_patch",
+            "per_image",
+            json!({"pruning_rate": 0.0, "missing_fps": "omit", "prompt": "split_spans"}),
+        ),
+        Some("sglang") => (
+            "native_round",
+            "text_aware",
+            json!({"pruned_tokens": "spread", "missing_fps": "zero", "prompt": "split_spans"}),
+        ),
+        Some("vllm") => (
+            "closest_patch",
+            "strict",
+            json!({"pruned_tokens": "first_group", "missing_fps": "refuse", "prompt": "inline_replacement"}),
+        ),
+        _ => panic!("unknown sizing {sizing}"),
+    };
+    spec["tile_rule"] = tile_rule.into();
+    spec["request_budget"] = request_budget.into();
+    if let (Some(fields), Value::Object(video)) =
+        (spec.get_mut("video").and_then(Value::as_object_mut), video)
+    {
+        fields.extend(video);
+    }
+    spec
+}
+
+/// [`nemotron_vl_spec`] parsed by the registry, which removes the `family` tag.
+pub fn parse_nemotron_vl_spec(spec: &Value) -> NemotronVlSpec {
+    match serde_json::from_value(nemotron_vl_spec(spec)).unwrap() {
+        ProcessorSpec::NemotronVl(spec) => spec,
+        other => panic!("{other:?}"),
+    }
 }
 
 pub fn sha256(bytes: &[u8]) -> String {

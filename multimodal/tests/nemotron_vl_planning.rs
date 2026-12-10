@@ -14,7 +14,9 @@ mod common;
 use std::path::Path;
 
 use dynamo_multimodal::models::nemotron_vl::{
-    NemotronVlImagePlan, NemotronVlProcessor, NemotronVlSizing, NemotronVlSpec, NemotronVlVideoSpec,
+    NemotronVlBudget, NemotronVlImagePlan, NemotronVlMissingFps, NemotronVlProcessor,
+    NemotronVlPrunedTokens, NemotronVlSpec, NemotronVlTileRule, NemotronVlVideoPrompt,
+    NemotronVlVideoSpec,
 };
 use dynamo_multimodal::processor::{
     DecodedMedia, MediaMetadata, MmFamilyProcessor, Modality, TextEncoder,
@@ -78,14 +80,12 @@ fn sizes_fixture() -> Value {
 }
 
 fn planner(spec: &Value, max_model_len: u64) -> NemotronVlProcessor {
-    let mut spec = spec.clone();
+    let mut spec = common::nemotron_vl_spec(spec);
     spec["max_model_len"] = max_model_len.into();
     match serde_json::from_value(spec).unwrap() {
-        ProcessorSpec::NemotronVl(spec) => NemotronVlProcessor::new(spec),
-        ProcessorSpec::NemotronVlVllm(spec) => NemotronVlProcessor::vllm(spec),
+        ProcessorSpec::NemotronVl(spec) => NemotronVlProcessor::new(spec).unwrap(),
         other => panic!("{other:?}"),
     }
-    .unwrap()
 }
 
 fn resolve(name: &str, config: &Value, pre: &Value, tokenizer: &Value) -> Result<NemotronVlSpec> {
@@ -108,7 +108,7 @@ fn resolve_files(name: &str, files: &[(&str, &Value)]) -> Result<NemotronVlSpec>
     let spec = spec_from_model_dir(&dir);
     std::fs::remove_dir_all(&dir).unwrap();
     spec.map(|spec| match spec {
-        ProcessorSpec::NemotronVl(spec) | ProcessorSpec::NemotronVlVllm(spec) => spec,
+        ProcessorSpec::NemotronVl(spec) => spec,
         _ => panic!("expected a Nemotron VL spec"),
     })
 }
@@ -119,8 +119,11 @@ fn video() -> NemotronVlVideoSpec {
         target_num_patches: 1024,
         maintain_aspect_ratio: true,
         image_size: 224,
-        pruning_rate: 0.7,
+        pruning_rate: 0.0,
+        pruned_tokens: NemotronVlPrunedTokens::Spread,
+        missing_fps: NemotronVlMissingFps::Omit,
         placeholder: "<video>".into(),
+        prompt: NemotronVlVideoPrompt::SplitSpans,
     }
 }
 
@@ -128,7 +131,7 @@ fn video() -> NemotronVlVideoSpec {
 fn with_video(spec: &Value, video: NemotronVlVideoSpec) -> NemotronVlSpec {
     NemotronVlSpec {
         video: Some(video),
-        ..serde_json::from_value(spec.clone()).unwrap()
+        ..common::parse_nemotron_vl_spec(spec)
     }
 }
 
@@ -137,20 +140,23 @@ fn parsed() -> [Value; 3] {
 }
 
 #[test]
-fn model_dir_resolves_the_hf_spec_and_sglang_differs_in_three_fields() {
+fn model_dir_resolves_the_hf_spec_and_sglang_differs_in_four_fields() {
     let fixture = sizes_fixture();
     let [config, pre, tokenizer] = parsed();
     let spec = resolve("hf", &config, &pre, &tokenizer).unwrap();
     assert_eq!(spec, with_video(&fixture["hf_spec"], video()));
 
     // What SGLang's processor resolved under `--context-length 16384`: config.json
-    // has no `video_target_num_patches`.
+    // has no `video_target_num_patches`, and its `video_pruning_rate` is 0.7.
     let sglang_video = NemotronVlVideoSpec {
         target_num_patches: 0,
+        pruning_rate: 0.7,
+        missing_fps: NemotronVlMissingFps::Zero,
         ..video()
     };
     let sglang = NemotronVlSpec {
-        sizing: NemotronVlSizing::Sglang,
+        tile_rule: NemotronVlTileRule::NativeRound,
+        request_budget: NemotronVlBudget::TextAware,
         max_model_len: 16384,
         video: Some(sglang_video.clone()),
         ..spec.clone()
@@ -334,21 +340,22 @@ fn video_knobs_never_fail_images() {
     assert_eq!(image_size(neither.clone()), 512);
     assert_eq!(images(&neither), images(&spec));
     // SGLang defaults a missing temporal size to 1 and would pair frames differently.
-    let edits: [fn(&mut Value); 6] = [
+    let edits: [fn(&mut Value); 3] = [
         |c| {
             let vision = c["vision_config"].as_object_mut().unwrap();
             vision.remove("video_temporal_patch_size");
         },
         |c| c["vision_config"]["video_temporal_patch_size"] = json!(3),
         |c| c["vision_config"]["image_size"] = json!("224"),
-        |c| c["video_pruning_rate"] = Value::Null,
-        |c| c["video_pruning_rate"] = json!(1.0),
-        |c| c["video_pruning_rate"] = json!(-0.1),
     ];
     for edit in edits {
         let resolved = vision(&edit);
         assert_eq!(resolved, images(&spec));
         assert!(build_processor(ProcessorSpec::NemotronVl(resolved)).is_ok());
+    }
+    // The HF processor writes every token, so the resolver never reads the rate.
+    for rate in [Value::Null, json!(1.0), json!(-0.1)] {
+        assert_eq!(vision(&|c| c["video_pruning_rate"] = rate.clone()), spec);
     }
     // Both files agree on 1-frame groups, which the processor refuses.
     let mut one = config.clone();
@@ -567,7 +574,7 @@ fn sglang_cases_match_from_sizes() {
             .collect();
         let sizes: Vec<(u32, u32)> = serde_json::from_value(case["images"].clone()).unwrap();
         match (
-            from_sizes(&case["spec"], &input_ids, &sizes),
+            from_sizes(&common::nemotron_vl_spec(&case["spec"]), &input_ids, &sizes),
             case.get("error"),
         ) {
             (Ok(actual), None) if actual == case["expected"] => {}
@@ -628,7 +635,8 @@ fn from_sizes(spec: &Value, input_ids: &[i32], sizes: &[(u32, u32)]) -> Result<V
 #[test]
 fn hf_sizing_is_metadata_only_and_other_modalities_are_unsupported() {
     let fixture = sizes_fixture();
-    let hf = processor_from_spec(&fixture["hf_spec"].to_string()).unwrap();
+    let spec = |name: &str| common::nemotron_vl_spec(&fixture[name]).to_string();
+    let hf = processor_from_spec(&spec("hf_spec")).unwrap();
     let image = DecodedMedia::Image {
         rgb: vec![0; 64 * 32 * 3],
         height: 32,
@@ -644,7 +652,7 @@ fn hf_sizing_is_metadata_only_and_other_modalities_are_unsupported() {
     };
     assert!(hf.layout_from_metadata(&[IMAGE], &[metadata]).is_ok());
 
-    let sglang = processor_from_spec(&fixture["sglang_spec"].to_string()).unwrap();
+    let sglang = processor_from_spec(&spec("sglang_spec")).unwrap();
     // One image alone has no request to size it by, so both sizings refuse it.
     for family in [&hf, &sglang] {
         let Err(MmError::Unsupported { message, .. }) = family.process_item(&image) else {
@@ -677,7 +685,7 @@ fn hf_sizing_is_metadata_only_and_other_modalities_are_unsupported() {
 
 #[test]
 fn rejects_invalid_specs_sizes_and_buffers() {
-    let spec = sizes_fixture()["sglang_spec"].clone();
+    let spec = common::nemotron_vl_spec(&sizes_fixture()["sglang_spec"]);
     let with = |field: &str, value: Value| {
         let mut spec = spec.clone();
         spec[field] = value;
@@ -699,7 +707,6 @@ fn rejects_invalid_specs_sizes_and_buffers() {
         ("max_model_len", json!(0)),
         ("image_end_token_id", json!(-1)),
         ("image_std", json!([0.0, 1.0, 1.0])),
-        ("sizing", json!("trtllm")),
     ] {
         assert!(
             matches!(with(field, value), Err(MmError::InvalidInput { .. })),
@@ -746,6 +753,94 @@ fn rejects_invalid_specs_sizes_and_buffers() {
         family.layout_from_metadata(&[IMAGE], &[huge]),
         Err(MmError::LimitExceeded { .. })
     ));
+}
+
+/// The fixtures' `sizing` key is provenance; a spec with it is refused, so it
+/// never gets the default profile.
+#[test]
+fn refuses_the_sizing_key() {
+    let fixture = sizes_fixture();
+    let Err(error @ MmError::InvalidInput { .. }) =
+        processor_from_spec(&fixture["hf_spec"].to_string())
+    else {
+        panic!("a spec with sizing must be refused");
+    };
+    assert_eq!(
+        std::error::Error::source(&error).unwrap().to_string(),
+        "unknown field `sizing`, expected one of `image_token_id`, `image_start_token_id`, \
+         `image_end_token_id`, `patch_size`, `downsample_factor`, `min_num_patches`, \
+         `max_num_patches`, `max_model_len`, `image_mean`, `image_std`, `tile_rule`, \
+         `request_budget`, `video`"
+    );
+    // Without `sizing` and the rule fields, a spec is the HF profile.
+    let mut bare = fixture["hf_spec"].clone();
+    bare.as_object_mut().unwrap().remove("sizing");
+    let [bare, hf] = [&bare, &fixture["hf_spec"]].map(common::parse_nemotron_vl_spec);
+    assert_eq!(bare, hf);
+}
+
+#[test]
+fn refuses_profiles_that_no_parity_table_covers() {
+    let fixture = sizes_fixture();
+    let sglang = with_video(
+        &fixture["sglang_spec"],
+        NemotronVlVideoSpec {
+            pruning_rate: 0.7,
+            missing_fps: NemotronVlMissingFps::Zero,
+            ..video()
+        },
+    );
+    let hf = with_video(&fixture["hf_spec"], video());
+    let video_with = |spec: &NemotronVlSpec, edit: &dyn Fn(&mut NemotronVlVideoSpec)| {
+        let mut spec = spec.clone();
+        edit(spec.video.as_mut().unwrap());
+        spec
+    };
+    let uncovered = [
+        NemotronVlSpec {
+            tile_rule: NemotronVlTileRule::ClosestPatch,
+            ..sglang.clone()
+        },
+        NemotronVlSpec {
+            request_budget: NemotronVlBudget::Strict,
+            video: None,
+            ..sglang.clone()
+        },
+        NemotronVlSpec {
+            request_budget: NemotronVlBudget::PerImage,
+            video: None,
+            ..sglang.clone()
+        },
+        video_with(&sglang, &|video| {
+            video.missing_fps = NemotronVlMissingFps::Refuse
+        }),
+        video_with(&sglang, &|video| {
+            video.pruned_tokens = NemotronVlPrunedTokens::FirstGroup
+        }),
+        video_with(&hf, &|video| {
+            video.prompt = NemotronVlVideoPrompt::InlineReplacement
+        }),
+        video_with(&hf, &|video| video.missing_fps = NemotronVlMissingFps::Zero),
+    ];
+    for spec in uncovered {
+        let Err(MmError::Unsupported { message, .. }) = NemotronVlProcessor::new(spec.clone())
+        else {
+            panic!("{spec:?} must be refused");
+        };
+        assert!(message.contains("tile_rule, request_budget"), "{message}");
+    }
+    // The HF processor writes every token.
+    let pruned = video_with(&hf, &|video| video.pruning_rate = 0.7);
+    let Err(MmError::Unsupported { message, .. }) = NemotronVlProcessor::new(pruned) else {
+        panic!("per_image with pruning must be refused");
+    };
+    assert!(message.contains("pruning_rate"), "{message}");
+    // Without pruning, `pruned_tokens` places no token.
+    let unpruned = video_with(&sglang, &|video| {
+        video.pruning_rate = 0.0;
+        video.pruned_tokens = NemotronVlPrunedTokens::FirstGroup;
+    });
+    assert!(NemotronVlProcessor::new(unpruned).is_ok());
 }
 
 #[test]
@@ -878,8 +973,9 @@ fn nano_parsed() -> [Value; 3] {
 }
 
 fn nano_spec() -> NemotronVlSpec {
-    match serde_json::from_value(nano_omni_fixture()["vllm_spec"].clone()).unwrap() {
-        ProcessorSpec::NemotronVlVllm(spec) => NemotronVlSpec {
+    let spec = common::nemotron_vl_spec(&nano_omni_fixture()["vllm_spec"]);
+    match serde_json::from_value(spec).unwrap() {
+        ProcessorSpec::NemotronVl(spec) => NemotronVlSpec {
             video: Some(nano_video()),
             ..spec
         },
@@ -895,7 +991,10 @@ fn nano_video() -> NemotronVlVideoSpec {
         maintain_aspect_ratio: true,
         image_size: 0,
         pruning_rate: 0.0,
+        pruned_tokens: NemotronVlPrunedTokens::FirstGroup,
+        missing_fps: NemotronVlMissingFps::Refuse,
         placeholder: "<video>".into(),
+        prompt: NemotronVlVideoPrompt::InlineReplacement,
     }
 }
 
@@ -954,7 +1053,7 @@ fn nano_omni_reads_only_the_selected_image_settings() {
         ("bad preprocessor_config.json", bad_flat_file),
     ] {
         match resolved {
-            Ok(ProcessorSpec::NemotronVlVllm(spec)) => assert_eq!(spec, vllm, "{name}"),
+            Ok(ProcessorSpec::NemotronVl(spec)) => assert_eq!(spec, vllm, "{name}"),
             other => panic!("{name}: {other:?}"),
         }
     }
@@ -1173,12 +1272,12 @@ fn context_per_call_matches_a_rebuilt_spec() {
     ));
 }
 
-/// A router plans the whole request: `sizing = vllm` has no per-item count
-/// and no pixel path, and plans video only with the spec's video settings.
+/// A router plans the whole request: `request_budget = strict` has no per-item
+/// count and no pixel path, and plans video only with the spec's video settings.
 #[test]
 fn vllm_sizing_plans_the_request_from_metadata() {
     let spec = nano_spec();
-    let processor = NemotronVlProcessor::vllm(spec.clone()).unwrap();
+    let processor = NemotronVlProcessor::new(spec.clone()).unwrap();
     assert!(processor.capabilities().supports(Modality::Video));
     let image = MediaMetadata::Image {
         width: 1920,
@@ -1201,7 +1300,7 @@ fn vllm_sizing_plans_the_request_from_metadata() {
         processor.process_items(&[IMAGE], &[pixels]),
         Err(MmError::Unsupported { .. })
     ));
-    let images_only = NemotronVlProcessor::vllm(NemotronVlSpec {
+    let images_only = NemotronVlProcessor::new(NemotronVlSpec {
         video: None,
         ..spec.clone()
     })
@@ -1212,8 +1311,8 @@ fn vllm_sizing_plans_the_request_from_metadata() {
         Err(MmError::Unsupported { .. })
     ));
     assert!(matches!(
-        NemotronVlProcessor::vllm(NemotronVlSpec {
-            sizing: NemotronVlSizing::Sglang,
+        NemotronVlProcessor::new(NemotronVlSpec {
+            tile_rule: NemotronVlTileRule::NativeRound,
             ..spec
         }),
         Err(MmError::Unsupported { .. })
