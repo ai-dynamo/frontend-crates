@@ -7,7 +7,8 @@
 
 use super::ProcessorSpec;
 use crate::models::glm5_next::Glm5NextImageSpec;
-use crate::models::qwen_vl::Resampler;
+use crate::models::qwen_vl::{QWEN3_VL_FRAMES, Resampler};
+use crate::video::sample::{FrameRule, GlmWalk, SparseClip};
 use crate::{MmError, Result};
 
 /// What a host reads around the processor.
@@ -172,6 +173,53 @@ impl ProcessorSpec {
             positions,
             token_ids,
             resize,
+        })
+    }
+
+    /// The frame rule of the checkpoint's video processor. `Ok(None)` when the
+    /// host picks the frames: a Qwen or GLM spec with `pre_sampled`, and Nemotron VL,
+    /// whose checkpoint holds no frame rule. `Ok(None)` also for Muse Spark
+    /// Omni, whose frames come from
+    /// [`MuseSparkVideoSpec::frame_indices`](crate::models::muse_spark::MuseSparkVideoSpec::frame_indices).
+    /// `Err` for a spec that takes no video.
+    pub fn frame_rule(&self) -> Result<Option<FrameRule>> {
+        let no_video = || MmError::unsupported("the spec takes no video");
+        Ok(match self {
+            ProcessorSpec::QwenVl(spec) => {
+                let video = spec.video.as_ref().ok_or_else(no_video)?;
+                (!video.pre_sampled).then_some(FrameRule::Uniform(QWEN3_VL_FRAMES))
+            }
+            ProcessorSpec::Glm5Next(planner)
+            | ProcessorSpec::Glm5NextImage(Glm5NextImageSpec { planner, .. }) => {
+                let video = planner.video.as_ref().ok_or_else(no_video)?;
+                (!video.pre_sampled).then_some(FrameRule::GlmWalk(GlmWalk {
+                    fps: video.fps,
+                    max_frames: video.max_frames,
+                    step_divisor: 1,
+                    sparse_clip: SparseClip::KeepAll,
+                }))
+            }
+            ProcessorSpec::NemotronVl(spec) | ProcessorSpec::NemotronVlVllm(spec) => {
+                spec.video.as_ref().ok_or_else(no_video)?;
+                None
+            }
+            ProcessorSpec::MuseSparkOmni(spec) => {
+                spec.video.as_ref().ok_or_else(no_video)?;
+                None
+            }
+            ProcessorSpec::KimiK3(_)
+            | ProcessorSpec::KimiK25(_)
+            | ProcessorSpec::Pixtral(_)
+            | ProcessorSpec::DeepseekV41(_)
+            | ProcessorSpec::MuseSpark(_)
+            | ProcessorSpec::Inkling(_)
+            | ProcessorSpec::Llava(_)
+            | ProcessorSpec::Phi3V(_)
+            | ProcessorSpec::Gemma4(_)
+            | ProcessorSpec::LlavaNext(_)
+            | ProcessorSpec::Llama4(_) => return Err(no_video()),
+            #[cfg(feature = "audio")]
+            ProcessorSpec::Qwen3Asr(_) => return Err(no_video()),
         })
     }
 

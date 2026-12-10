@@ -27,7 +27,7 @@ use crate::models::nemotron_vl::{
 };
 use crate::models::phi3v::{Phi3VProcessor, Phi3VSpec};
 use crate::models::pixtral::{PixtralProcessor, PixtralSpec};
-use crate::models::qwen_vl::{QwenVlSpec, QwenVlVideoSpec, Resampler};
+use crate::models::qwen_vl::{QWEN3_VL_FRAMES, QwenVlSpec, QwenVlVideoSpec, Resampler};
 #[cfg(feature = "audio")]
 use crate::models::qwen3_asr::{Qwen3AsrProcessor, Qwen3AsrSpec};
 use crate::{MmError, Result};
@@ -38,8 +38,8 @@ pub use facts::{MediaTokenIds, ModelFacts, PositionKind, ResizeOwner};
 
 /// Resolved parameters of one family processor, one variant per family.
 /// Built directly or deserialized via [`processor_from_spec`], where the
-/// `family` key selects the variant. [`ProcessorSpec::model_facts`] gives
-/// what a host reads around the processor.
+/// `family` key selects the variant. [`ProcessorSpec::model_facts`] and
+/// [`ProcessorSpec::frame_rule`] give what a host reads around the processor.
 #[derive(Clone, Debug, serde::Deserialize)]
 #[serde(try_from = "Value")]
 #[non_exhaustive]
@@ -492,12 +492,7 @@ const GLM5_NEXT_VIDEO_PINNED: &[(&str, Predicate)] = &[
 
 /// Video knobs SGLang's GLM processor never reads: it samples frames itself,
 /// and `max_image_size` is a sentinel.
-const GLM5_NEXT_VIDEO_INERT: &[&str] = &[
-    "do_sample_frames",
-    "num_frames",
-    "max_image_size",
-    "return_metadata",
-];
+const GLM5_NEXT_VIDEO_INERT: &[&str] = &["num_frames", "max_image_size", "return_metadata"];
 
 fn glm5_next_mean_std(knobs: &serde_json::Map<String, Value>) -> Result<([f32; 3], [f32; 3])> {
     let read = |name: &str| {
@@ -618,7 +613,14 @@ fn resolve_glm5_next_video(
     for (knob, value) in knobs {
         let knob = knob.as_str();
         if GLM5_NEXT_GEOMETRY.contains(&knob)
-            || ["image_mean", "image_std", "fps", "max_frames"].contains(&knob)
+            || [
+                "image_mean",
+                "image_std",
+                "fps",
+                "max_frames",
+                "do_sample_frames",
+            ]
+            .contains(&knob)
         {
             continue;
         }
@@ -661,12 +663,24 @@ fn resolve_glm5_next_video(
             .and_then(|n| u32::try_from(n).ok())
             .ok_or_else(|| MmError::invalid_input("glm5_next video max_frames must be a u32"))?,
     };
+    // HF tests the flag for truth, so `null` keeps every frame, as `false` does.
+    let pre_sampled = match knobs.get("do_sample_frames") {
+        None => false,
+        Some(Value::Null) => true,
+        Some(Value::Bool(sample)) => !sample,
+        Some(value) => {
+            return Err(MmError::invalid_input(format!(
+                "glm5_next video do_sample_frames = {value} is not a boolean"
+            )));
+        }
+    };
     let spec = Glm5NextVideoSpec {
         image_start_token_id: token_id("image_start_token_id")?,
         image_end_token_id: token_id("image_end_token_id")?,
         fps: (knobs.get("fps").and_then(Value::as_f64))
             .ok_or_else(|| MmError::invalid_input("glm5_next video processor needs an fps"))?,
         max_frames,
+        pre_sampled,
         geometry,
         image_mean,
         image_std,
@@ -1427,10 +1441,14 @@ const QWEN_VIDEO_CONSUMED: &[&str] = &[
 /// The frame sampling knobs `save_pretrained` writes, at the defaults of
 /// transformers' `Qwen3VLVideoProcessor`.
 const QWEN_VIDEO_SAMPLING: &[(&str, Predicate)] = &[
-    ("do_sample_frames", Value::is_boolean),
-    ("fps", |v| v.as_f64() == Some(2.0)),
-    ("min_frames", |v| v.as_u64() == Some(4)),
-    ("max_frames", |v| v.as_u64() == Some(768)),
+    ("do_sample_frames", |v| v.is_boolean() || v.is_null()),
+    ("fps", |v| v.as_f64() == Some(QWEN3_VL_FRAMES.fps)),
+    ("min_frames", |v| {
+        v.as_u64() == Some(QWEN3_VL_FRAMES.min_frames)
+    }),
+    ("max_frames", |v| {
+        v.as_u64() == Some(QWEN3_VL_FRAMES.max_frames)
+    }),
     ("num_frames", Value::is_null),
     ("video_metadata", Value::is_null),
     ("return_metadata", |v| v.as_bool() == Some(false)),
@@ -1483,6 +1501,11 @@ fn resolve_qwen_video(config: &Value, pre: &Value) -> Result<QwenVlVideoSpec> {
             MmError::invalid_input_with_source("invalid video_preprocessor_config.json", error)
         })?,
         pre_resized: false,
+        // HF tests the flag for truth, so `null` keeps every frame, as `false` does.
+        pre_sampled: matches!(
+            pre.get("do_sample_frames"),
+            Some(Value::Bool(false) | Value::Null)
+        ),
         image_mean: rgb_knob("video preprocessor", &knobs, "image_mean")?,
         image_std: rgb_knob("video preprocessor", &knobs, "image_std")?,
     })
@@ -3546,6 +3569,8 @@ mod tests {
                 r#""do_sample_frames": false"#,
             )
             .replacen('{', r#"{"num_frames": null, "video_metadata": null,"#, 1);
+        let saved_with_null_flag = (QWEN35_SAVED_VIDEO_PREPROCESSOR)
+            .replace(r#""do_sample_frames": true"#, r#""do_sample_frames": null"#);
         for (model_type, ids) in [
             ("qwen3_vl", [151656, 151652, 151653]),
             ("qwen3_vl_moe", [151656, 151652, 151653]),
@@ -3557,6 +3582,7 @@ mod tests {
                 QWEN35_VIDEO_PREPROCESSOR,
                 QWEN35_SAVED_VIDEO_PREPROCESSOR,
                 &saved_with_nulls,
+                &saved_with_null_flag,
             ] {
                 let video = resolve(&config(model_type, ids), file).unwrap().unwrap();
                 assert_eq!(
@@ -3573,6 +3599,11 @@ mod tests {
                 );
                 assert_eq!((video.image_mean, video.image_std), ([0.5; 3], [0.5; 3]));
                 assert!(!video.pre_resized);
+                assert_eq!(
+                    video.pre_sampled,
+                    file.contains(r#""do_sample_frames": false"#)
+                        || file.contains(r#""do_sample_frames": null"#)
+                );
             }
         }
         let qwen35 = config("qwen3_5", [248057, 248053, 248054]);
