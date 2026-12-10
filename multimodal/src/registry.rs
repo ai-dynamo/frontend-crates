@@ -958,10 +958,12 @@ fn resolve_inkling2(
         }
         "additional_special_tokens" | "extra_special_tokens" => match value {
             Value::Null => true,
-            Value::Array(tokens) => tokens.iter().all(|token| added_token(token, tagged)),
+            // The merge builds only the objects of an `extra_special_tokens` list.
+            Value::Array(tokens) => (tokens.iter())
+                .all(|token| added_token(token, tagged || key == "additional_special_tokens")),
             Value::Object(tokens) => {
                 (tagged || key == "extra_special_tokens")
-                    && tokens.values().all(|token| added_token(token, tagged))
+                    && tokens.values().all(|token| added_token(token, true))
             }
             // An empty `extra_special_tokens` gives way to `additional_special_tokens` of its file.
             value => {
@@ -974,15 +976,82 @@ fn resolve_inkling2(
         "model_max_length" => value.is_null() || value.is_number(),
         _ => true,
     };
-    // A key of special_tokens_map.json replaces the one of tokenizer_config.json, but
-    // transformers still loads the replaced `additional_special_tokens`.
+    // transformers takes the deprecated `additional_special_tokens` when `extra_special_tokens`
+    // is empty.
+    let empty = match &tokenizer_config["extra_special_tokens"] {
+        Value::Null | Value::Bool(false) => true,
+        Value::Number(number) => number.as_f64() == Some(0.0),
+        Value::String(text) => text.is_empty(),
+        Value::Array(list) => list.is_empty(),
+        Value::Object(map) => map.is_empty(),
+        Value::Bool(true) => false,
+    };
+    // `from_pretrained` moves the deprecated list of tokenizer_config.json to
+    // `extra_special_tokens` when that is empty. After the merge, `__init__` moves the
+    // remaining list only when no `extra_special_tokens` remains; a dict does not remain.
+    let early = empty && additional;
+    let remains = match legacy.get("extra_special_tokens") {
+        Some(extra) => !extra.is_object(),
+        None => (tokenizer_config.get(match early {
+            true => "additional_special_tokens",
+            false => "extra_special_tokens",
+        }))
+        .is_some_and(|extra| !extra.is_object()),
+    };
+    // `convert_added_tokens` builds each tagged object that stays in the kwargs, and the
+    // merge builds each object value of special_tokens_map.json but `extra_special_tokens`.
+    let builds = |value: &Value| {
+        let mut stack = vec![value];
+        while let Some(value) = stack.pop() {
+            match value {
+                Value::Object(_) if value["__type"] == "AddedToken" => {
+                    if !added_token(value, true) {
+                        return false;
+                    }
+                }
+                Value::Object(map) => stack.extend(map.values()),
+                Value::Array(items) => stack.extend(items),
+                _ => {}
+            }
+        }
+        true
+    };
+    let stays = (tokenizer_config.as_object().into_iter().flatten())
+        .filter(|(key, _)| legacy.get(key.as_str()).is_none())
+        .map(|(key, value)| ("tokenizer_config.json", key, value, builds(value)))
+        .chain(
+            (legacy.as_object().into_iter().flatten()).map(|(key, value)| {
+                let built = match value.is_object() && key != "extra_special_tokens" {
+                    true => added_token(value, false),
+                    false => builds(value),
+                };
+                ("special_tokens_map.json", key, value, built)
+            }),
+        );
+    for (file, key, _, built) in stays {
+        if !built {
+            return Err(MmError::invalid_input(format!(
+                "inkling2: {key} in {file} is not a type that transformers loads"
+            )));
+        }
+    }
+    // A key of special_tokens_map.json replaces the one of tokenizer_config.json. The merge
+    // appends to a truthy `extra_special_tokens` with `list()`.
     let winners = (tokenizer_config.as_object().into_iter().flatten())
-        .filter(|(key, _)| {
-            *key == "additional_special_tokens" || legacy.get(key.as_str()).is_none()
+        .filter(|(key, _)| match key.as_str() {
+            "additional_special_tokens" => match early {
+                true => (legacy.get("extra_special_tokens")).is_none_or(Value::is_array),
+                false => !remains && legacy.get(key.as_str()).is_none(),
+            },
+            "extra_special_tokens" => {
+                (legacy.get(key.as_str())).is_none_or(|extra| extra.is_array() && !empty)
+            }
+            key => legacy.get(key).is_none(),
         })
         .map(|(key, value)| ("tokenizer_config.json", key, value, true))
         .chain(
             (legacy.as_object().into_iter().flatten())
+                .filter(|(key, _)| *key != "additional_special_tokens" || !remains)
                 .map(|(key, value)| ("special_tokens_map.json", key, value, false)),
         );
     for (file, key, value, tagged) in winners {
@@ -1050,16 +1119,6 @@ fn resolve_inkling2(
             "inkling2: tokenizer_class {class} cannot be honored"
         )));
     }
-    // transformers takes the deprecated `additional_special_tokens` when `extra_special_tokens`
-    // is empty.
-    let empty = match &tokenizer_config["extra_special_tokens"] {
-        Value::Null | Value::Bool(false) => true,
-        Value::Number(number) => number.as_f64() == Some(0.0),
-        Value::String(text) => text.is_empty(),
-        Value::Array(list) => list.is_empty(),
-        Value::Object(map) => map.is_empty(),
-        Value::Bool(true) => false,
-    };
     let extra = match empty {
         true => &tokenizer_config["additional_special_tokens"],
         false => &tokenizer_config["extra_special_tokens"],
@@ -1116,44 +1175,65 @@ fn resolve_inkling2(
     }
     let image_settings = sources.image.as_ref().unwrap_or(&Value::Null);
     let video_settings = sources.video.as_ref().unwrap_or(&Value::Null);
-    // AutoProcessor reads the image settings only from preprocessor_config.json, and the
-    // video settings only without it.
+    // AutoProcessor reads the image settings only from preprocessor_config.json, the video
+    // settings only without it, and each later file only while no earlier one names a class.
     let image_file = dir.join("preprocessor_config.json").is_file();
     let video_file = !image_file && dir.join("video_preprocessor_config.json").is_file();
-    let docs = [
-        (&processor, true),
-        (image_settings, image_file),
-        (video_settings, video_file),
-        (&tokenizer_config, true),
-        (config, true),
-    ];
-    // A caller that trusts remote code runs the `auto_map` classes instead. AutoTokenizer
-    // fails on a list without a first class. The other loaders test whether a list or a string
-    // holds their class key, and fail when it does. Settings that AutoProcessor skips name no
-    // processor.
-    let selector = |doc: &Value| {
-        [
-            (&processor, "AutoProcessor"),
-            (image_settings, "AutoImageProcessor"),
-            (video_settings, "AutoVideoProcessor"),
-            (config, "AutoConfig"),
-        ]
-        .into_iter()
-        .find(|(owner, _)| std::ptr::eq(*owner, doc))
-        .map(|(_, key)| key)
+    let settings = match (image_file, video_file) {
+        (true, _) => image_settings,
+        (_, true) => video_settings,
+        _ => &Value::Null,
     };
-    if docs.iter().any(|(doc, read)| {
+    let unnamed = |docs: &[&Value]| docs.iter().all(|doc| doc["processor_class"].is_null());
+    let image_keys: &[&str] = match image_file && unnamed(&[&processor]) {
+        true => &["AutoImageProcessor", "AutoProcessor"],
+        false => &["AutoImageProcessor"],
+    };
+    let config_keys: &[&str] = match unnamed(&[&processor, settings, &tokenizer_config]) {
+        true => &["AutoConfig", "AutoProcessor"],
+        false => &["AutoConfig"],
+    };
+    // Each loader's class keys in the file that it reads; AutoTokenizer fails on a list without
+    // a first class. Inkling2Processor loads no video processor.
+    let docs: [(&Value, bool, &[&str]); 5] = [
+        (&processor, true, &["AutoProcessor"]),
+        (image_settings, image_file, image_keys),
+        (
+            if video_file && unnamed(&[&processor]) {
+                video_settings
+            } else {
+                &Value::Null
+            },
+            video_file,
+            &["AutoProcessor"],
+        ),
+        (&tokenizer_config, true, &[]),
+        (config, true, config_keys),
+    ];
+    if video_file
+        && unnamed(&[&processor])
+        && !read_optional_json(dir, "video_preprocessor_config.json")?
+            .is_some_and(|doc| doc.is_object())
+    {
+        return Err(MmError::invalid_input(
+            "inkling2: video_preprocessor_config.json is not an object",
+        ));
+    }
+    // A caller that trusts remote code runs the `auto_map` classes instead. The loaders test
+    // whether a list or a string holds their class key, and fail when it does. AutoConfig also
+    // fails on a null class.
+    if docs.iter().any(|(doc, read, keys)| {
         let tokenizer = std::ptr::eq(*doc, &tokenizer_config);
         match doc.get("auto_map") {
             None => false,
-            Some(Value::Object(map)) => (map.iter())
-                .any(|(key, class)| !class.is_null() && (*read || key != "AutoProcessor")),
+            Some(Value::Object(map)) => (map.iter()).any(|(key, class)| {
+                (!class.is_null() && (*read || key != "AutoProcessor"))
+                    || (std::ptr::eq(*doc, config) && key == "AutoConfig")
+            }),
             Some(Value::Array(names)) => {
-                tokenizer || selector(doc).is_some_and(|key| names.iter().any(|name| *name == key))
+                tokenizer || keys.iter().any(|key| names.iter().any(|name| name == key))
             }
-            Some(Value::String(names)) => {
-                tokenizer || selector(doc).is_some_and(|key| names.contains(key))
-            }
+            Some(Value::String(names)) => tokenizer || keys.iter().any(|key| names.contains(key)),
             Some(_) => true,
         }
     }) {
@@ -1173,8 +1253,6 @@ fn resolve_inkling2(
         )));
     }
     // AutoProcessor takes the first `processor_class`.
-    let settings =
-        (docs[1..3].iter().find(|(_, read)| *read)).map_or(&Value::Null, |(doc, _)| *doc);
     if let Some(class) = ([&processor, settings, &tokenizer_config, config].iter())
         .map(|doc| &doc["processor_class"])
         .find(|class| !class.is_null())
@@ -1221,6 +1299,15 @@ fn resolve_inkling2(
             )));
         }
     };
+    // `Inkling2Config` builds each sub-config from an object or from null.
+    if let Some(key) = ["text_config", "vision_config"]
+        .into_iter()
+        .find(|key| !(config[*key].is_object() || config[*key].is_null()))
+    {
+        return Err(MmError::invalid_input(format!(
+            "inkling2: {key} is not an object or null"
+        )));
+    }
     // `Inkling2VisionConfig` maps `native_patch_size` and `adapter_merge_size` onto
     // `patch_size` and `spatial_merge_size`, and the alias wins.
     let vision = &config["vision_config"];

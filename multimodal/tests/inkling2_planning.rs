@@ -293,6 +293,42 @@ fn accepts_what_transformers_also_loads() {
         |files| files["config.json"]["auto_map"] = json!([]),
         |files| files["config.json"]["auto_map"] = json!("AutoProcessor"),
         |files| files["processor_config.json"]["auto_map"] = json!(["AutoImageProcessor"]),
+        |files| {
+            files["video_preprocessor_config.json"] = json!({"auto_map": ["AutoVideoProcessor"]})
+        },
+        |files| files["video_preprocessor_config.json"] = json!({"auto_map": null}),
+        |files| {
+            let processor = files["processor_config.json"].as_object_mut().unwrap();
+            processor.remove("processor_class");
+            files["tokenizer_config.json"]["processor_class"] = json!("Inkling2Processor");
+            files["config.json"]["auto_map"] = json!(["AutoProcessor"]);
+        },
+        |files| {
+            files["tokenizer_config.json"] = json!({
+                "extra_special_tokens": {"endoftext": "<|endoftext|>"},
+                "additional_special_tokens": "x"
+            });
+            files["special_tokens_map.json"] =
+                json!({"additional_special_tokens": ["<|endoftext|>"]});
+        },
+        |files| {
+            files["tokenizer_config.json"] =
+                json!({"additional_special_tokens": ["<|endoftext|>"]});
+            files["special_tokens_map.json"] = json!({"additional_special_tokens": "x"});
+        },
+        |files| files["config.json"]["vision_config"] = Value::Null,
+        |files| files["video_preprocessor_config.json"] = json!([]),
+        |files| {
+            files["tokenizer_config.json"] = json!({
+                "extra_special_tokens": ["<|endoftext|>"],
+                "additional_special_tokens": "x"
+            });
+            files["special_tokens_map.json"] = json!({});
+        },
+        |files| {
+            files["tokenizer_config.json"] = json!({"additional_special_tokens": 12});
+            files["special_tokens_map.json"] = json!({"extra_special_tokens": null});
+        },
     ] {
         let mut files = checkpoint();
         edit(&mut files);
@@ -439,6 +475,25 @@ fn refuses_what_transformers_cannot_run_or_the_crate_cannot_honor() {
             files["tokenizer_config.json"] = json!({});
             files["added_tokens.json"] = json!({});
         },
+        |files| {
+            let processor = files["processor_config.json"].as_object_mut().unwrap();
+            processor.remove("processor_class");
+            files["video_preprocessor_config.json"] = json!({"auto_map": ["AutoProcessor"]});
+        },
+        |files| {
+            let processor = files["processor_config.json"].as_object_mut().unwrap();
+            processor.remove("processor_class");
+            let mut image = processor.remove("image_processor").unwrap();
+            image["auto_map"] = json!(["AutoProcessor"]);
+            files["preprocessor_config.json"] = image;
+        },
+        |files| {
+            let processor = files["processor_config.json"].as_object_mut().unwrap();
+            processor.remove("processor_class");
+            files["config.json"]["processor_class"] = json!("Inkling2Processor");
+            files["config.json"]["auto_map"] = json!(["AutoProcessor"]);
+        },
+        |files| files["config.json"]["auto_map"] = json!({"AutoConfig": null}),
     ] {
         assert!(matches!(refused(edit), MmError::Unsupported { .. }));
     }
@@ -597,6 +652,37 @@ fn refuses_what_transformers_cannot_run_or_the_crate_cannot_honor() {
         |files| {
             files["tokenizer_config.json"] = json!({});
             files["special_tokens_map.json"] = json!({"image_token": {}});
+        },
+        |files| {
+            files["tokenizer_config.json"] = json!({
+                "extra_special_tokens": {"endoftext": "<|endoftext|>"},
+                "additional_special_tokens": "x"
+            });
+            files["special_tokens_map.json"] = json!({});
+        },
+        |files| files["config.json"]["vision_config"] = json!([]),
+        |files| files["config.json"]["text_config"] = json!("x"),
+        |files| {
+            files["tokenizer_config.json"] = json!({"extra_special_tokens": 5});
+            files["special_tokens_map.json"] = json!({"extra_special_tokens": ["<|endoftext|>"]});
+        },
+        |files| {
+            files["tokenizer_config.json"] = json!({
+                "extra_special_tokens": ["<|endoftext|>"],
+                "additional_special_tokens": [{"__type": "AddedToken", "content": 7}]
+            });
+            files["special_tokens_map.json"] = json!({});
+        },
+        |files| {
+            files["tokenizer_config.json"] =
+                json!({"extra_special_tokens": {"endoftext": "<|endoftext|>"}});
+            files["special_tokens_map.json"] =
+                json!({"additional_special_tokens": [{"content": "<|endoftext|>"}]});
+        },
+        |files| {
+            let processor = files["processor_config.json"].as_object_mut().unwrap();
+            processor.remove("processor_class");
+            files["video_preprocessor_config.json"] = json!([]);
         },
     ] {
         assert!(matches!(refused(edit), MmError::InvalidInput { .. }));
