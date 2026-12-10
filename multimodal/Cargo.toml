@@ -25,8 +25,8 @@ default = ["parallel"]
 # same module are still stubs.
 fetch = ["dep:base64", "dep:ipnet", "dep:reqwest", "dep:tokio", "dep:url", "reqwest/rustls-tls"]
 # `fetch` on the system TLS library instead of rustls; it wins when both are on.
-# Under `fetch` alone, reqwest still picks the system library when any crate in
-# the build turns on its native-tls or defaults.
+# `fetch` alone follows reqwest's default: the system library when any crate in
+# the build turns on its native-tls or defaults, unless a crate turns on http3.
 fetch-native-tls = ["dep:base64", "dep:ipnet", "dep:reqwest", "dep:tokio", "dep:url", "reqwest/native-tls"]
 # Links rayon; kernels still run inline until `execution::init_pool` arms the
 # crate-owned pool at runtime. Opt out (`default-features = false`) to drop
