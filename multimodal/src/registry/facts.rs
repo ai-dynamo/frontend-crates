@@ -228,7 +228,8 @@ impl ProcessorSpec {
             | ProcessorSpec::Phi3V(_)
             | ProcessorSpec::Gemma4(_)
             | ProcessorSpec::LlavaNext(_)
-            | ProcessorSpec::Llama4(_) => return Err(no_video()),
+            | ProcessorSpec::Llama4(_)
+            | ProcessorSpec::HyV4Vl(_) => return Err(no_video()),
             #[cfg(feature = "audio")]
             ProcessorSpec::Qwen3Asr(_) => return Err(no_video()),
         })
