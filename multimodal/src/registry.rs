@@ -913,6 +913,17 @@ fn resolve_inkling2(
             "inkling2: added_tokens.json cannot be honored",
         ));
     }
+    // transformers loads the versioned config that `configuration_files` names for its own
+    // version, which the resolver cannot know.
+    if (config.get("configuration_files")).is_some_and(|files| {
+        files
+            .as_array()
+            .is_none_or(|files| files.iter().any(|file| *file != "config.json"))
+    }) {
+        return Err(MmError::unsupported(
+            "inkling2: configuration_files cannot be honored",
+        ));
+    }
     // transformers reads each tokenizer file that it loads as an object.
     for (file, doc) in [
         ("tokenizer_config.json", &tokenizer_config),
@@ -1185,31 +1196,7 @@ fn resolve_inkling2(
         _ => &Value::Null,
     };
     let unnamed = |docs: &[&Value]| docs.iter().all(|doc| doc["processor_class"].is_null());
-    let image_keys: &[&str] = match image_file && unnamed(&[&processor]) {
-        true => &["AutoImageProcessor", "AutoProcessor"],
-        false => &["AutoImageProcessor"],
-    };
-    let config_keys: &[&str] = match unnamed(&[&processor, settings, &tokenizer_config]) {
-        true => &["AutoConfig", "AutoProcessor"],
-        false => &["AutoConfig"],
-    };
-    // Each loader's class keys in the file that it reads; AutoTokenizer fails on a list without
-    // a first class. Inkling2Processor loads no video processor.
-    let docs: [(&Value, bool, &[&str]); 5] = [
-        (&processor, true, &["AutoProcessor"]),
-        (image_settings, image_file, image_keys),
-        (
-            if video_file && unnamed(&[&processor]) {
-                video_settings
-            } else {
-                &Value::Null
-            },
-            video_file,
-            &["AutoProcessor"],
-        ),
-        (&tokenizer_config, true, &[]),
-        (config, true, config_keys),
-    ];
+    let reads = |earlier: &[&Value]| unnamed(earlier).then_some("AutoProcessor");
     if video_file
         && unnamed(&[&processor])
         && !read_optional_json(dir, "video_preprocessor_config.json")?
@@ -1219,24 +1206,68 @@ fn resolve_inkling2(
             "inkling2: video_preprocessor_config.json is not an object",
         ));
     }
+    // The class keys that each loader reads from each file. Inkling2Processor loads no video
+    // processor, and AutoTokenizer reads config.json only without a tokenizer class.
+    let docs: [(&Value, Vec<&str>); 5] = [
+        (&processor, vec!["AutoProcessor"]),
+        (
+            image_settings,
+            (["AutoImageProcessor"].into_iter())
+                .chain(reads(&[&processor]).filter(|_| image_file))
+                .collect(),
+        ),
+        (
+            video_settings,
+            (reads(&[&processor]).filter(|_| video_file).into_iter()).collect(),
+        ),
+        (
+            &tokenizer_config,
+            (["AutoTokenizer"].into_iter())
+                .chain(reads(&[&processor, settings]))
+                .collect(),
+        ),
+        (
+            config,
+            (["AutoConfig"].into_iter())
+                .chain(reads(&[&processor, settings, &tokenizer_config]))
+                .chain(
+                    tokenizer_config["tokenizer_class"]
+                        .is_null()
+                        .then_some("AutoTokenizer"),
+                )
+                .collect(),
+        ),
+    ];
     // A caller that trusts remote code runs the `auto_map` classes instead. The loaders test
-    // whether a list or a string holds their class key, and fail when it does. AutoConfig also
-    // fails on a null class.
-    if docs.iter().any(|(doc, read, keys)| {
+    // whether a list or a string holds their class key, and fail when it does. AutoTokenizer
+    // fails on a list without a first class, and AutoConfig on a null class. The last file
+    // that AutoProcessor reads with the key gives its class.
+    let mut processor_class = &Value::Null;
+    let mut refused = false;
+    for (doc, keys) in &docs {
         let tokenizer = std::ptr::eq(*doc, &tokenizer_config);
-        match doc.get("auto_map") {
+        refused |= match doc.get("auto_map") {
             None => false,
-            Some(Value::Object(map)) => (map.iter()).any(|(key, class)| {
-                (!class.is_null() && (*read || key != "AutoProcessor"))
-                    || (std::ptr::eq(*doc, config) && key == "AutoConfig")
-            }),
+            Some(Value::Object(map)) => {
+                if let Some(class) = map
+                    .get("AutoProcessor")
+                    .filter(|_| keys.contains(&"AutoProcessor"))
+                {
+                    processor_class = class;
+                }
+                (keys.iter().filter(|key| **key != "AutoProcessor")).any(|key| {
+                    map.get(*key)
+                        .is_some_and(|class| !class.is_null() || *key == "AutoConfig")
+                })
+            }
             Some(Value::Array(names)) => {
                 tokenizer || keys.iter().any(|key| names.iter().any(|name| name == key))
             }
             Some(Value::String(names)) => tokenizer || keys.iter().any(|key| names.contains(key)),
-            Some(_) => true,
-        }
-    }) {
+            Some(_) => !keys.is_empty(),
+        };
+    }
+    if refused || !processor_class.is_null() {
         return Err(MmError::unsupported(
             "inkling2: an auto_map class cannot be honored",
         ));

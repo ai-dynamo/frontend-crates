@@ -329,6 +329,25 @@ fn accepts_what_transformers_also_loads() {
             files["tokenizer_config.json"] = json!({"additional_special_tokens": 12});
             files["special_tokens_map.json"] = json!({"extra_special_tokens": null});
         },
+        |files| {
+            files["config.json"]["auto_map"] =
+                json!({"AutoProcessor": "missing.NonInklingProcessor"})
+        },
+        |files| {
+            files["video_preprocessor_config.json"] =
+                json!({"auto_map": {"AutoVideoProcessor": "custom.VideoProcessor"}})
+        },
+        |files| {
+            let processor = files["processor_config.json"].as_object_mut().unwrap();
+            processor.remove("processor_class");
+            processor.insert(
+                "auto_map".into(),
+                json!({"AutoProcessor": "custom.Processor"}),
+            );
+            let mut image = processor.remove("image_processor").unwrap();
+            image["auto_map"] = json!({"AutoProcessor": null});
+            files["preprocessor_config.json"] = image;
+        },
     ] {
         let mut files = checkpoint();
         edit(&mut files);
@@ -494,6 +513,15 @@ fn refuses_what_transformers_cannot_run_or_the_crate_cannot_honor() {
             files["config.json"]["auto_map"] = json!(["AutoProcessor"]);
         },
         |files| files["config.json"]["auto_map"] = json!({"AutoConfig": null}),
+        |files| files["config.json"]["configuration_files"] = json!(["config.5.0.0.json"]),
+        |files| {
+            let processor = files["processor_config.json"].as_object_mut().unwrap();
+            processor.remove("processor_class");
+            processor.insert(
+                "auto_map".into(),
+                json!({"AutoProcessor": "custom.Processor"}),
+            );
+        },
     ] {
         assert!(matches!(refused(edit), MmError::Unsupported { .. }));
     }
