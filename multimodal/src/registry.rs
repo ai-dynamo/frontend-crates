@@ -27,7 +27,7 @@ use crate::models::nemotron_vl::{
 };
 use crate::models::phi3v::{Phi3VProcessor, Phi3VSpec};
 use crate::models::pixtral::{PixtralProcessor, PixtralSpec};
-use crate::models::qwen_vl::{QwenVlSpec, QwenVlVideoSpec, Resampler};
+use crate::models::qwen_vl::{QWEN3_VL_FRAMES, QwenVlSpec, QwenVlVideoSpec, Resampler};
 #[cfg(feature = "audio")]
 use crate::models::qwen3_asr::{Qwen3AsrProcessor, Qwen3AsrSpec};
 use crate::{MmError, Result};
@@ -38,8 +38,8 @@ pub use facts::{MediaTokenIds, ModelFacts, PositionKind, ResizeOwner};
 
 /// Resolved parameters of one family processor, one variant per family.
 /// Built directly or deserialized via [`processor_from_spec`], where the
-/// `family` key selects the variant. [`ProcessorSpec::model_facts`] gives
-/// what a host reads around the processor.
+/// `family` key selects the variant. [`ProcessorSpec::model_facts`] and
+/// [`ProcessorSpec::frame_rule`] give what a host reads around the processor.
 #[derive(Clone, Debug, serde::Deserialize)]
 #[serde(try_from = "Value")]
 #[non_exhaustive]
@@ -1428,9 +1428,13 @@ const QWEN_VIDEO_CONSUMED: &[&str] = &[
 /// transformers' `Qwen3VLVideoProcessor`.
 const QWEN_VIDEO_SAMPLING: &[(&str, Predicate)] = &[
     ("do_sample_frames", Value::is_boolean),
-    ("fps", |v| v.as_f64() == Some(2.0)),
-    ("min_frames", |v| v.as_u64() == Some(4)),
-    ("max_frames", |v| v.as_u64() == Some(768)),
+    ("fps", |v| v.as_f64() == Some(QWEN3_VL_FRAMES.fps)),
+    ("min_frames", |v| {
+        v.as_u64() == Some(QWEN3_VL_FRAMES.min_frames)
+    }),
+    ("max_frames", |v| {
+        v.as_u64() == Some(QWEN3_VL_FRAMES.max_frames)
+    }),
     ("num_frames", Value::is_null),
     ("video_metadata", Value::is_null),
     ("return_metadata", |v| v.as_bool() == Some(false)),

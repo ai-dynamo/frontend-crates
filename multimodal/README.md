@@ -78,7 +78,7 @@ prompt length (token costs)         │
 | `image/` | decode (8-bit samples and 16-bit PNG, PIL-matching), header-only dimension probe, bit-exact resize kernels, transforms |
 | `fetch` *(feature)* | `MediaFetcher`: protected fetcher for untrusted http(s)/data: URLs. Also a planned trusted-source helper (`fetch_bytes*`: data:/base64/file/http, `requests`-parity proxy semantics) that is still a stub returning `MmError::Unsupported` and is not for untrusted request URLs |
 | `video_decode` *(feature)* | `Video` (open once: `info`, `decode`, `decode_sampled`) and the one-shot `probe`, `decode_frames`, `decode_sampled`: MP4 / WebM / Matroska to the RGB frames a caller names, through NVDEC or libvpx, each frame resized by a `Fit` as it is decoded (§2.4) |
-| `video` | per-request video inputs: `VideoOptions` (`fps`, `max_frames`, `num_frames`) → `resolve_num_frames`; `VideoPixelBudget` |
+| `video` | per-request video inputs: `VideoOptions` (`fps`, `max_frames`, `num_frames`) → `resolve_num_frames`; `VideoPixelBudget`; `video::sample`: a model's `FrameRule` → `plan_frames` |
 | `frames` | `VideoFrames`, what a decoder hands over (RGB + timestamps), and `encode_jpeg_frames` for a backend that takes images but not video |
 | `audio/` *(feature)* | transport-independent PCM, bounded waveform/feature planning, configurable CPU kernels |
 | `token_layout` | validating placeholder expansion of the *already tokenized* prompt |
@@ -307,8 +307,9 @@ The engine scatters the ViT's 12 output embeddings into positions `2..14`
 | one-shot | `video_decode::probe`, `decode_frames`, `decode_sampled` (+ `_from`) | the same on bytes or a `ByteSource`, each reading the container itself |
 | image-only backends | `frames::encode_jpeg_frames` | `VideoFrames` + JPEG quality → one JPEG per frame with its timestamp |
 | per video, Qwen3-VL, Qwen3.5, `qwen4_exp`, `qwen4_moe` | `process_item(DecodedMedia::Video)`, `layout_with_text`, `positions_with_features`; `QwenVlProcessor::video_layout` from metadata | sampled frames, their source indices and fps, and a `TextEncoder` → features, grid, expanded prompt and M-RoPE; needs a `QwenVlSpec.video` |
-| per video, Qwen-VL on SGLang's default processor | `models::qwen_vl::SglangQwenVideoPreprocess::frame_indices`, then `resize` | SGLang's constants, and the source frame count and fps from the worker's decoder (torchcodec's `average_fps`, or decord's `get_avg_fps()` when torchcodec fails to import) → the frames SGLang keeps; their count and the frame size that the worker's decoder returns (after any rotation it applies, not the coded size) → the size SGLang resizes them to before the processor in the row above sizes them again |
-| per video, GLM-5.3-Flash | `video::sample::glm_frame_indices`, then `process_items` (several videos split the budget), `layout_with_text`, `positions_with_features` | source frame count and `VideoInfo::average_fps` → the frames to decode; those frames → features, grid, expanded prompt and M-RoPE; needs a `Glm5NextSpec.video` (§6) |
+| per video, a model with a frame rule | `ProcessorSpec::frame_rule`, `FrameRule::limit`, then `video::sample::plan_frames` | the model's rule (Qwen3-VL: `QWEN3_VL_FRAMES`; GLM-5.3-Flash: `FrameRule::GlmWalk`), the request's `VideoOptions` (`fps` replaces the rule's rate; `max_frames` can only lower its cap), and the source frame count and fps from the decoder (`VideoInfo::frame_count`, `VideoInfo::average_fps`) → the source frames to decode |
+| per video, GLM-5.3-Flash | `plan_frames` (the row above), then `process_items` (several videos split the budget), `layout_with_text`, `positions_with_features` | the decoded frames → features, grid, expanded prompt and M-RoPE; needs a `Glm5NextSpec.video` (§6) |
+| per video, a pre-resize that keeps an even frame count | `plan_frames` with `CountRule::FloorToFactor(2)` and `Rounding::TruncF64Unique`, then `models::qwen_vl::VideoPreResize::resize` | the kept frame count and the decoded frame size (after any rotation, not the coded size) → the size that the frames get before the Qwen3-VL processor sizes them again |
 | per video, Nemotron 3.5 Super VL | `rewrite_prompt`, `process_items`, `layout_with_text`; `NemotronVlProcessor::rewrite_video_prompt` and `video_layout` from metadata | sampled frames, their source indices and fps, and a `TextEncoder` that can decode → features and expanded prompt (§8); needs a `NemotronVlSpec.video` |
 
 `fit` is optional: `None` keeps the selected frames at the source size;
@@ -338,17 +339,17 @@ one holds its GPU 0 memory until a newer one pushes it out of the list, a new
 decoder cannot be created, or the process exits.
 
 ```rust
-use dynamo_multimodal::models::qwen_vl::{Qwen3VlVideo, Qwen3VlVideoFit};
-use dynamo_multimodal::video::resolve_num_frames;
-use dynamo_multimodal::video_decode::{self, Video, VideoDecodeLimits};
+use dynamo_multimodal::models::qwen_vl::{QWEN3_VL_FRAMES, Qwen3VlVideo, Qwen3VlVideoFit};
+use dynamo_multimodal::video::sample::{FrameRule, plan_frames};
+use dynamo_multimodal::video_decode::{Video, VideoDecodeLimits};
 
 let model: Qwen3VlVideo = serde_json::from_str(&video_preprocessor_config_json)?; // boot
+let rule = FrameRule::Uniform(QWEN3_VL_FRAMES);                  // or ProcessorSpec::frame_rule()
 let limits = VideoDecodeLimits::default();
 
 let video = Video::open(&bytes, &limits)?;                                        // per request
 let info = video.info();
-let n = resolve_num_frames(&options, info.duration, info.frame_count)?;
-let indices = video_decode::sample_indices(info.frame_count, n)?; // evenly spaced, or the model's own rule
+let indices = plan_frames(&rule.limit(&options)?, info.frame_count, info.average_fps)?;
 let fit = Qwen3VlVideoFit { video: &model, budget };        // `budget`: the request's VideoPixelBudget
 let frames = video.decode(&indices, Some(&fit), &limits)?;
 // frames.frame(i) is Some(RGB) at frames.width() x frames.height(); frames.timestamps()[i] its time
@@ -456,8 +457,9 @@ Each item reproduces a specific Python behavior, most of them **bit-exactly**:
 | `models::qwen_vl::QwenVlProcessor::process_item` | HF `Qwen2VLImageProcessor(Fast)` / `Qwen2VLImageProcessorPil` `__call__` → `pixel_values`, `image_grid_thw` | **bitwise** |
 | `models::qwen_vl::smart_resize` | HF/SGLang `smart_resize` (incl. Python banker's rounding) | exact, including thin-image clamping |
 | `models::glm5_next::plan_image_grid` | `Glm5NextImageProcessor` `smart_resize` + `_preprocess` grid (transformers v5.19.0) | exact canvas, patch grid, and merged token count from dimensions alone |
-| `models::qwen_vl::SglangQwenVideoPreprocess` | SGLang's default Qwen-VL processor: `preprocess_video_sync` (`smart_nframes`, `np.unique(np.linspace(..., dtype=np.int64))`, then `smart_resize` under the clip budget), which runs before `Qwen3VLVideoProcessor` | exact kept frames and frame size (SGLang 1.0.0 goldens in `tests/fixtures/video/sglang_qwen_video.txt`) |
-| `video::sample::glm_frame_indices`, `models::glm5_next::plan_video_grid`, `Glm5NextImageProcessor` video | SGLang's GLM processor (`glm_sample_frame_indices`, the canvas pre-resize, then `Glm5NextVideoProcessor` and `Glm5NextProcessor`) | **bitwise** sampled frames, grids, `pixel_values_videos`, ids, feature spans and M-RoPE (SGLang 25c1c439 goldens in `tests/fixtures/glm5_next_video`, which also record where HF differs) |
+| `video::sample::plan_frames` with `QWEN3_VL_FRAMES` | HF `Qwen3VLVideoProcessor.sample_frames` at its class defaults | exact frame indices (transformers 528c2671 goldens in `tests/fixtures/video/qwen3_vl_frames.txt`) |
+| `video::sample::plan_frames` with `FloorToFactor(2)` and `TruncF64Unique`, then `models::qwen_vl::VideoPreResize` | a pre-resize before `Qwen3VLVideoProcessor`: `smart_nframes`, `np.unique(np.linspace(..., dtype=np.int64))`, then `smart_resize` under the clip budget | exact kept frames and frame size (SGLang 1.0.0 `preprocess_video_sync` goldens in `tests/fixtures/video/even_frames_pre_resize.txt`) |
+| `video::sample::plan_frames` with `FrameRule::GlmWalk`, `models::glm5_next::plan_video_grid`, `Glm5NextImageProcessor` video | SGLang's GLM processor (`glm_sample_frame_indices`, the canvas pre-resize, then `Glm5NextVideoProcessor` and `Glm5NextProcessor`) | **bitwise** sampled frames, grids, `pixel_values_videos`, ids, feature spans and M-RoPE (SGLang 25c1c439 goldens in `tests/fixtures/glm5_next_video`, which also record where HF differs) |
 | `image::resize::resize_rgb(AtenF32Bicubic)` | torchvision v1 `transforms.functional.resize(BICUBIC, antialias=True)` on a uint8 tensor (f32, then clamp and round) | **bitwise** against torch 2.14.1's AVX2 and AVX-512 CPU dispatch for outputs at least 2 pixels wide (a 45-size sweep of upscales and integer and non-integer downscales); torch's DEFAULT dispatch can differ by one |
 | `models::nemotron_vl::NemotronVlProcessor` with `sizing = sglang` | SGLang `NanoNemotronVLImageProcessor.process_mm_data_async` → `[1, 3, H, W]` bfloat16 features, expanded ids, item offsets (`feature_ranges`) | **bitwise** for a prompt given as token ids, including the request budget |
 | `models::nemotron_vl::NemotronVlProcessor` with `sizing = hf` | the checkpoint's `image_processing_nemotron_h_omni.py` `_preprocess` sizes and `num_tokens` | exact tile sizes and token counts; no pixel path |
@@ -667,10 +669,11 @@ a budget for the whole clip, `image_mean`, `image_std`) and the
 `<|begin_of_image|>` / `<|end_of_image|>` ids. It mirrors SGLang's GLM
 processor, the engine that consumes it:
 
-- `video::sample::glm_frame_indices(total_frames, fps, spec.fps, max_frames)`
-  gives the source frames to decode: one per `1 / spec.fps` seconds of source
-  time, refilled by `np.linspace`, deduplicated, and the last repeated to an
-  even count. SGLang takes `total_frames` and `fps` from torchcodec, so with
+- `video::sample::plan_frames(&rule, total_frames, fps)`, with the
+  `FrameRule::GlmWalk` that `ProcessorSpec::frame_rule` gives, picks the
+  source frames to decode: one per `1 / spec.fps` seconds of source time,
+  refilled by `np.linspace`, deduplicated, and the last repeated to an even
+  count. SGLang takes `total_frames` and `fps` from torchcodec, so with
   this crate's decoder pass `VideoInfo::frame_count` and
   `VideoInfo::average_fps` (not `VideoInfo::fps`), and give
   `DecodedMedia::Video` the same `fps`.
@@ -683,9 +686,10 @@ processor, the engine that consumes it:
   `process_items` gives each of a request's videos `max_image_tokens / count`;
   `process_item` refuses a video, because its size depends on the request.
   A cache of processed video items must therefore key on that count too.
-  SGLang's per-request `fps`, `max_frames`, `max_tokens_per_frame` and
-  `max_image_tokens` are not inputs here: the spec values apply, so a host
-  refuses a request that sets them.
+  SGLang's per-request `max_tokens_per_frame` and `max_image_tokens` are not
+  inputs here: the spec values apply, so a host refuses a request that sets
+  them. Through `FrameRule::limit`, a request's `fps` replaces the frame
+  rule's rate and its `max_frames` can only lower the rule's cap.
 - `layout_with_text` replaces `<|video|>` with, per group,
   `<|begin_of_image|>`, `<|image|>` × `grid_h * grid_w / merge²`,
   `<|end_of_image|>` and the host-encoded `"{t:.1f} seconds"`, where `t` is
@@ -1574,7 +1578,8 @@ frames into tensors yet:
   size a `video_decode::Fit` gives. The decoder itself knows no model.
 - `video`: per-request options. `VideoOptions` (`fps`, `max_frames`,
   `num_frames`, vLLM's `media_io_kwargs.video` keys) and `resolve_num_frames`
-  give the frame count; `VideoPixelBudget` (`total_pixels`,
+  give the frame count, and `video::sample::plan_frames` gives the frames of a
+  model's `FrameRule`; `VideoPixelBudget` (`total_pixels`,
   `max_pixels_per_frame`, specific to this crate) carries pixel budgets.
 - `models::qwen_vl::Qwen3VlVideo`: Qwen3-VL video sizing, read from the
   model's `video_preprocessor_config.json` (`Qwen3VLVideoProcessor`, or

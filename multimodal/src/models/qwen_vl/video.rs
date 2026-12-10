@@ -12,7 +12,19 @@ use crate::processor::{
     ExpansionPart, Geometry, Modality, ProcessedItem, Tensor, TensorData, TextEncoder,
 };
 use crate::video::VideoPixelBudget;
+use crate::video::sample::{CountRule, Rounding, UniformFrames};
 use crate::{MmError, Result};
+
+/// The frames that HF's `Qwen3VLVideoProcessor.sample_frames` keeps at its
+/// class defaults. The registry resolves video only for a checkpoint that keeps
+/// them.
+pub const QWEN3_VL_FRAMES: UniformFrames = UniformFrames {
+    fps: 2.0,
+    min_frames: 4,
+    max_frames: 768,
+    count: CountRule::Trunc,
+    rounding: Rounding::RoundF64,
+};
 
 impl QwenVlProcessor {
     /// The frame size, `[t, h, w]` grid and temporal-patch timestamps that

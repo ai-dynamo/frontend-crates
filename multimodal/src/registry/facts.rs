@@ -7,7 +7,8 @@
 
 use super::ProcessorSpec;
 use crate::models::glm5_next::Glm5NextImageSpec;
-use crate::models::qwen_vl::Resampler;
+use crate::models::qwen_vl::{QWEN3_VL_FRAMES, Resampler};
+use crate::video::sample::{FrameRule, GlmWalk};
 use crate::{MmError, Result};
 
 /// What a host reads around the processor.
@@ -173,6 +174,44 @@ impl ProcessorSpec {
             token_ids,
             resize,
         })
+    }
+
+    /// The frame rule of the checkpoint's video processor, for a spec that
+    /// takes video. `None` when the processor keeps the frames it is given, and
+    /// for Muse Spark Omni, whose frames come from
+    /// [`MuseSparkVideoSpec::frame_indices`](crate::models::muse_spark::MuseSparkVideoSpec::frame_indices).
+    pub fn frame_rule(&self) -> Option<FrameRule> {
+        match self {
+            ProcessorSpec::QwenVl(spec) => spec
+                .video
+                .as_ref()
+                .map(|_| FrameRule::Uniform(QWEN3_VL_FRAMES)),
+            ProcessorSpec::Glm5Next(planner)
+            | ProcessorSpec::Glm5NextImage(Glm5NextImageSpec { planner, .. }) => {
+                planner.video.as_ref().map(|video| {
+                    FrameRule::GlmWalk(GlmWalk {
+                        fps: video.fps,
+                        max_frames: video.max_frames,
+                    })
+                })
+            }
+            ProcessorSpec::KimiK3(_)
+            | ProcessorSpec::KimiK25(_)
+            | ProcessorSpec::NemotronVl(_)
+            | ProcessorSpec::NemotronVlVllm(_)
+            | ProcessorSpec::Pixtral(_)
+            | ProcessorSpec::DeepseekV41(_)
+            | ProcessorSpec::MuseSpark(_)
+            | ProcessorSpec::MuseSparkOmni(_)
+            | ProcessorSpec::Inkling(_)
+            | ProcessorSpec::Llava(_)
+            | ProcessorSpec::Phi3V(_)
+            | ProcessorSpec::Gemma4(_)
+            | ProcessorSpec::LlavaNext(_)
+            | ProcessorSpec::Llama4(_) => None,
+            #[cfg(feature = "audio")]
+            ProcessorSpec::Qwen3Asr(_) => None,
+        }
     }
 
     /// This spec with the kernel of the image processor class that the host

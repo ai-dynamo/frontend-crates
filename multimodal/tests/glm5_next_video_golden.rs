@@ -18,7 +18,7 @@ use dynamo_multimodal::registry::{
     ProcessorSpec, build_processor, glm5_next_pixel_spec, spec_from_hf_configs,
 };
 use dynamo_multimodal::token_layout;
-use dynamo_multimodal::video::sample::glm_frame_indices;
+use dynamo_multimodal::video::sample::plan_frames;
 
 /// Per case, the fields where SGLang differs from HF. SGLang resizes the
 /// frames itself (stretched to the canvas, uint8 bicubic) before HF's
@@ -140,12 +140,11 @@ fn video_pipeline_matches_sglang() {
         assert_eq!(planner, want.planner, "{name}: resolved planner");
         let pixels = glm5_next_pixel_spec(&config, &pre).unwrap();
         assert_eq!(pixels, want, "{name}: resolved pixel spec");
-        let family = build_processor(ProcessorSpec::Glm5NextImage(pixels)).unwrap();
-        let video = &case.spec["video"];
-        let (target_fps, max_frames) = (
-            video["fps"].as_f64().unwrap(),
-            video["max_frames"].as_u64().unwrap() as u32,
-        );
+        let spec = ProcessorSpec::Glm5NextImage(pixels);
+        let rule = spec
+            .frame_rule()
+            .expect("a glm5_next spec with video has a frame rule");
+        let family = build_processor(spec).unwrap();
 
         let mut media = Vec::new();
         let mut sampled = Vec::new();
@@ -165,8 +164,7 @@ fn video_pipeline_matches_sglang() {
                     fps,
                 } => {
                     let source = noise(t * h * w * 3, *seed);
-                    let indices =
-                        glm_frame_indices(*t as u64, *fps, target_fps, max_frames).unwrap();
+                    let indices = plan_frames(&rule, *t as u64, *fps).unwrap();
                     let frame = h * w * 3;
                     let rgb = (indices.iter())
                         .flat_map(|&i| &source[i as usize * frame..][..frame])
