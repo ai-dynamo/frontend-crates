@@ -21,7 +21,7 @@ import capture_sources
 from capture_dynamo_versions import coverage_inventory, freeze_adapters, validate_adapter_binding, validate_frozen_adapters, validate_source_identity
 import gen_unified_golden as golden
 import unified_history
-from v1_capture_retention import selected_targets
+from replay_latest import PINNED_LATEST_V1
 import generation_workers
 from viewer_catalog import _index_unified_families
 from capture_stimulus import execution_outcome, select_peer_observation
@@ -29,6 +29,7 @@ from replay_latest import latest_records
 from viewer_codec import typed_equal
 from capture_unified_job import build_job
 from import_peer_unified import digest, import_capture, import_captures, import_capture_groups
+from conformance.utils.tests import MODEL_CONTRACTS
 from conformance.utils.tests.test_unified_history import _change, _request, _write_capture, _write_family
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -168,22 +169,21 @@ def test_v1_history_covers_registered_families_and_refreshes_current_snapshots()
     }
     families = {path.parent.name for path in (store / "families").glob("*/inputs_and_golden.yaml")}
     assert families == set(registry)
-    inventory = yaml.safe_load((ROOT / "conformance/dynamo-capture-inventory.yaml").read_text())
-    versions = {target["version"] for target in selected_targets(inventory["targets"]) if target["implementation"] == "dynamo_v1"}
+    # Published v1 probes consume text; model-bound admitted pieces have no v1 capture.
+    batch_families = {family for family in families
+                      if registry[family].get("input_mode") != "admitted_pieces"}
     assert {"llama3_json", "qwen25"} <= legacy_families
-    assert len(versions) == 1
     implementations = {"dynamo_v1", "dynamo_v1_jail"}
     for path in (store / "families").glob("*/dynamo_v1*.yaml"):
         identity = unified_history.source_identity(path.relative_to(store).as_posix())
         if identity["implementation"] in implementations:
             assert int(identity["version"].split(".")[0]) < 11, path
-    newest, = versions
     current = capture_sources.current(ROOT)
     assert {(row["family"], row["implementation"], row["version"]) for row in current["captures"]
             if row["implementation"] in implementations} == {
-        (family, implementation, newest) for family in families for implementation in implementations
+        (family, implementation, PINNED_LATEST_V1) for family in batch_families for implementation in implementations
     }
-    for family in sorted(families):
+    for family in sorted(batch_families):
         authored = unified_history.load_yaml(store / "families" / family / "inputs_and_golden.yaml")
         active = {key: case for key, case in authored["cases"].items() if case["lifecycle"] == "active"}
         if family in legacy_families:
@@ -192,7 +192,7 @@ def test_v1_history_covers_registered_families_and_refreshes_current_snapshots()
             }
         for implementation in implementations:
             version, records = latest_records(ROOT, family, implementation, catalog=current)
-            assert version == newest
+            assert version == PINNED_LATEST_V1
             assert records.keys() == active.keys()
             for key, record in records.items():
                 assert typed_equal(record["capture_input"], active[key]["request"])
@@ -553,7 +553,11 @@ def test_parallel_store_emission_matches_serial_bytes(v2_capture, tmp_path):
 def test_structural_tool_recovery_agrees_with_shared_corpus_policy(family):
     cases = golden.build_cases(family)
     call = {"kind": "tool_call", "name": "get_weather", "arguments": {"city": "Paris"}}
-    if golden._MANIFEST[family].get("shared_scenarios"):
+    if family == "ergo":
+        # CONTROL call framing inside reasoning is data until its reasoning closer.
+        expected = MODEL_CONTRACTS["ergoRetainedNativeExamples"]["tool_in_reason"]
+        expected_with_text = MODEL_CONTRACTS["ergoRetainedNativeExamples"]["tool_in_reason_with_text"]
+    elif golden._MANIFEST[family].get("shared_scenarios"):
         expected = [
             {"kind": "reasoning", "text": "I should check. "}, call,
             {"kind": "reasoning", "text": " now answer"},

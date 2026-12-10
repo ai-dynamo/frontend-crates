@@ -8,6 +8,7 @@
 //!
 //! Reference: DeepSeek-V4-Pro/encoding/encoding_dsv4.py
 
+use crate::python::json_dumps;
 use crate::{GenerationState, RenderedPrompt};
 use anyhow::{Context, Result};
 use serde_json::Value as JsonValue;
@@ -17,7 +18,7 @@ use super::common::{
     NormalizeNonText, REASONING_EFFORT_HIGH, REASONING_EFFORT_MAX, RESPONSE_FORMAT_TEMPLATE,
     TOOL_CALLS_BLOCK_NAME, TOOLS_TEMPLATE, drop_thinking_messages, encode_arguments_to_dsml,
     find_last_user_index, merge_tool_messages, normalize_message_contents, reasoning_text,
-    render_tools, sort_tool_results_by_call_order, task_token, to_json,
+    render_tools, sort_tool_results_by_call_order, task_token,
 };
 pub use super::common::{ReasoningEffort, ThinkingMode, tokens};
 
@@ -100,7 +101,7 @@ impl Encoding {
                 let content = value
                     .as_str()
                     .map(str::to_owned)
-                    .unwrap_or_else(|| to_json(value));
+                    .unwrap_or_else(|| json_dumps(value));
                 format!(
                     "<｜DSML｜ parameter name=\"{name}\" string=\"{}\">{content}</｜DSML｜ parameter>",
                     value.is_string()
@@ -182,7 +183,7 @@ fn render_message(
             if let Some(response_format) = msg.get("response_format") {
                 prompt.push_str("\n\n");
                 prompt.push_str(
-                    &RESPONSE_FORMAT_TEMPLATE.replace("{schema}", &to_json(response_format)),
+                    &RESPONSE_FORMAT_TEMPLATE.replace("{schema}", &json_dumps(response_format)),
                 );
             }
         }
@@ -208,7 +209,7 @@ fn render_message(
             if let Some(response_format) = msg.get("response_format") {
                 prompt.push_str("\n\n");
                 prompt.push_str(
-                    &RESPONSE_FORMAT_TEMPLATE.replace("{schema}", &to_json(response_format)),
+                    &RESPONSE_FORMAT_TEMPLATE.replace("{schema}", &json_dumps(response_format)),
                 );
             }
         }
@@ -405,7 +406,7 @@ fn render_tool_result_content(prompt: &mut String, content: &JsonValue) -> Resul
             }
         }
         JsonValue::Null => {}
-        _ => prompt.push_str(&to_json(content)),
+        _ => prompt.push_str(&json_dumps(content)),
     }
     Ok(())
 }
@@ -798,20 +799,15 @@ mod tests {
         );
     }
 
-    /// Bug: `to_json` tracks in-string state via `prev_char != '\\'` which
-    /// mis-handles consecutive backslashes. A value containing `\\` (one literal
-    /// backslash in JSON) makes the helper think the closing `"` is escaped,
-    /// so it stops inserting Python-compatible spaces after subsequent `:`/`,`.
-    ///
     /// Python `json.dumps({"path": "\\", "count": 5}, ensure_ascii=False)`
     /// emits `{"path": "\\", "count": 5}` — space after every `:` and `,`.
     #[test]
-    fn test_to_json_preserves_spacing_past_escaped_backslash() {
+    fn test_json_dumps_preserves_spacing_past_escaped_backslash() {
         let v = json!({"path": "\\", "count": 5});
-        let got = to_json(&v);
+        let got = json_dumps(&v);
         assert_eq!(
             got, r#"{"path": "\\", "count": 5}"#,
-            "to_json must match Python's json.dumps formatting past an escaped backslash"
+            "json_dumps must match Python's json.dumps formatting past an escaped backslash"
         );
     }
 

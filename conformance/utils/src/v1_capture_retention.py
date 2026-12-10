@@ -20,20 +20,23 @@ IMPLEMENTATIONS = {"dynamo_v1", "dynamo_v1_jail"}
 POLICY = "archive the latest captured v1 release for each 3.x through 10.x major with parent sources; use only the independent versionless current capture for the latest v1 release"
 
 
+def newest_stable_target(targets, implementation, *, minimum=None):
+    eligible = [target for target in targets if target["implementation"] == implementation
+                and target["source_kind"] == "crate" and not target.get("yanked", False)
+                and not Version(target["version"]).is_prerelease
+                and (minimum is None or Version(target["version"]) >= minimum)]
+    return max(eligible, key=lambda target: Version(target["version"]), default=None)
+
+
 def selected_targets(targets, versions=None):
-    eligible = [target for target in targets if target["source_kind"] == "crate"
-                and not target.get("yanked", False) and not Version(target["version"]).is_prerelease]
-    modern = [target for target in eligible if target["implementation"] == "dynamo_v1"
-              and Version(target["version"]) >= Version("11.0.0")]
-    newest = max((Version(target["version"]) for target in modern), default=None)
-    selected = [target for target in (targets if versions else eligible)
-                if target["implementation"] != "dynamo_v1"
-                or target in modern and Version(target["version"]) == newest]
     if versions:
-        selected = [target for target in selected if target["version"] in versions]
+        selected = [target for target in targets if target["version"] in versions]
         if set(versions) - {target["version"] for target in selected}:
-            raise ValueError("requested release is absent or superseded by the latest-v1 retention policy")
-    return selected
+            raise ValueError("requested release is absent")
+        return selected
+    # v1 retains its pinned current observation. Only v2 recaptures automatically.
+    newest = newest_stable_target(targets, "dynamo_v2")
+    return [] if newest is None else [newest]
 
 
 def retain(root: Path, *, latest: str | None = None) -> dict:

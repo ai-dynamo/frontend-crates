@@ -26,7 +26,7 @@ mod video;
 pub use image::{Glm5NextImageProcessor, Glm5NextImageSpec};
 
 use crate::processor::{
-    DecodedMedia, MediaMetadata, MmFamilyProcessor, ProcessedItem, TokenLayout,
+    Capabilities, DecodedMedia, MediaMetadata, MmFamilyProcessor, ProcessedItem, TokenLayout,
 };
 use crate::{MmError, Result};
 
@@ -57,6 +57,12 @@ pub struct Glm5NextSpec {
     /// are refused: their worker-side expansion reuses `image_token_id`.
     #[serde(default)]
     pub video_token_id: Option<i32>,
+    /// `<|begin_of_image|>` and `<|end_of_image|>`, which the chat template
+    /// puts around each image placeholder, when the checkpoint names them.
+    #[serde(default)]
+    pub image_start_token_id: Option<i32>,
+    #[serde(default)]
+    pub image_end_token_id: Option<i32>,
     #[serde(flatten)]
     pub geometry: Glm5NextGeometrySpec,
     /// The video processor, when the checkpoint ships one. Its pixel path
@@ -75,6 +81,10 @@ pub struct Glm5NextVideoSpec {
     /// Sampled frames per second of source time.
     pub fps: f64,
     pub max_frames: u32,
+    /// The host samples the frames, as HF does with `do_sample_frames=False`,
+    /// so the spec has no frame rule.
+    #[serde(default)]
+    pub pre_sampled: bool,
     #[serde(flatten)]
     pub geometry: Glm5NextGeometrySpec,
     pub image_mean: [f32; 3],
@@ -164,6 +174,10 @@ impl Glm5NextProcessor {
 }
 
 impl MmFamilyProcessor for Glm5NextProcessor {
+    fn capabilities(&self) -> Capabilities {
+        Capabilities::default().counts_only()
+    }
+
     fn num_media_tokens(&self, media: &MediaMetadata) -> Result<usize> {
         match media {
             MediaMetadata::Image { width, height } => {
@@ -559,6 +573,8 @@ mod tests {
         let spec = Glm5NextSpec {
             image_token_id: 154854,
             video_token_id: Some(154855),
+            image_start_token_id: None,
+            image_end_token_id: None,
             geometry: glm53_flash(),
             video: None,
         };
@@ -638,6 +654,8 @@ mod tests {
             planner: Glm5NextSpec {
                 image_token_id: 154854,
                 video_token_id: None,
+                image_start_token_id: None,
+                image_end_token_id: None,
                 geometry: glm53_flash(),
                 video: None,
             },

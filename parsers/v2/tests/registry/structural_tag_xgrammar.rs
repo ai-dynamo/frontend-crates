@@ -686,6 +686,385 @@ fn run_xgrammar(requests: Vec<Value>) -> Vec<Value> {
     results
 }
 
+#[test]
+fn ergo_strict_root_union_schemas_fail_closed() {
+    use dynamo_parsers_v2::structural_tag::ergo::build_ergo_structural_tag;
+    use dynamo_parsers_v2::unified::ergo::ErgoProtocol;
+
+    let protocol = ErgoProtocol {
+        interaction_open: 256,
+        interaction_close: 257,
+        reasoning_open: 258,
+        reasoning_close: 259,
+        tool_call_open: 260,
+        tool_call_close: 261,
+        eos: 262,
+    };
+    // XGrammar treats root oneOf as anyOf, and ignores siblings of root unions.
+    // Decline these non-finite roots before generation instead of widening them.
+    let schemas = [
+        (
+            "overlapping-one-of",
+            json!({"type":"object", "oneOf":[
+                {"type":"object", "properties":{"city":{"type":"string"}}, "required":["city"]},
+                {"type":"object", "properties":{"city":{"const":"Paris"}}, "required":["city"]}
+            ]}),
+        ),
+        (
+            "any-of-required-sibling",
+            json!({"type":"object", "required":["country"], "anyOf":[
+                {"type":"object", "properties":{"city":{"const":"Paris"}}, "required":["city"]},
+                {"type":"object", "properties":{"city":{"const":"Rome"}}, "required":["city"]}
+            ]}),
+        ),
+        (
+            "required-sibling-outside-root-ref",
+            json!({"type":"object", "$ref":"#/$defs/Args", "required":["country"],
+            "$defs":{"Args":{"type":"object", "anyOf":[
+                {"type":"object", "properties":{"city":{"const":"Paris"}}, "required":["city"]},
+                {"type":"object", "properties":{"city":{"const":"Rome"}}, "required":["city"]}
+            ]}}}),
+        ),
+    ];
+    let mut admitted = Vec::new();
+    for (label, parameters) in schemas {
+        for wrapper in ["direct", "local-ref"] {
+            let parameters = if wrapper == "local-ref" {
+                let mut wrapped = parameters.clone();
+                if label == "required-sibling-outside-root-ref" {
+                    wrapped["$ref"] = json!("#/$defs/Envelope/$defs/Args");
+                }
+                json!({"$ref":"#/$defs/Envelope", "$defs":{"Envelope":wrapped}})
+            } else {
+                parameters.clone()
+            };
+            let tools = [Tool {
+                name: "get_weather".into(),
+                description: None,
+                strict: Some(true),
+                parameters,
+            }];
+            for (choice_label, tool_choice) in [
+                ("named", StructuralTagToolChoice::Named("get_weather")),
+                ("required", StructuralTagToolChoice::Required),
+                ("auto", StructuralTagToolChoice::Auto),
+            ] {
+                let result = build_ergo_structural_tag(
+                    &protocol,
+                    &[256, 257, 258, 259, 260, 261, 262],
+                    &StructuralTagContext {
+                        tool_choice,
+                        tools: &tools,
+                        parallel_tool_calls: None,
+                        schema_mode: StructuralTagSchemaMode::Strict,
+                        structured_output_schema: None,
+                        starts_in_reasoning: false,
+                    },
+                );
+                if result.is_ok() {
+                    admitted.push(format!("{label}/{wrapper}/{choice_label}"));
+                }
+            }
+        }
+    }
+    assert!(
+        admitted.is_empty(),
+        "unsafe root schemas admitted: {admitted:?}"
+    );
+}
+
+#[test]
+#[ignore = "requires lean Python verifier; see tests/check_structural_tag_xgrammar.py"]
+fn ergo_strict_argument_enum_xgrammar() {
+    use dynamo_parsers_v2::structural_tag::ergo::build_ergo_structural_tag;
+    use dynamo_parsers_v2::unified::ergo::{ErgoParser, ErgoProtocol};
+    use dynamo_parsers_v2::{UnifiedParser, UnifiedParserOutput};
+
+    // CONTROL identities are distinct from the byte vocabulary's ordinary text.
+    let protocol = ErgoProtocol {
+        interaction_open: 256,
+        interaction_close: 257,
+        reasoning_open: 258,
+        reasoning_close: 259,
+        tool_call_open: 260,
+        tool_call_close: 261,
+        eos: 262,
+    };
+    // Expectations come from each declared schema, independently of the builder.
+    // Root arguments must be objects; nested scalar and mixed enums remain valid.
+    let schemas = [
+        (
+            "reported-mixed-enum",
+            json!({"type":"object", "additionalProperties":false, "enum":["Paris",{}]}),
+            vec![
+                ("object", json!({}), true),
+                ("scalar", json!("Paris"), false),
+                ("array", json!([]), false),
+                ("null", json!(null), false),
+            ],
+        ),
+        (
+            "finite-enum-sibling-constraints",
+            json!({
+                "type":"object",
+                "properties":{"city":{"type":"string", "enum":["Paris"]}},
+                "required":["city"],
+                "additionalProperties":false,
+                "enum":["Paris",{}, {"city":"Paris"}, {"city":"Paris", "other":1}]
+            }),
+            vec![
+                ("valid-object", json!({"city":"Paris"}), true),
+                ("missing-required", json!({}), false),
+                ("extra-property", json!({"city":"Paris", "other":1}), false),
+                ("scalar", json!("Paris"), false),
+                ("wrong-city", json!({"city":"Rome"}), false),
+            ],
+        ),
+        (
+            "object-const",
+            json!({"type":"object", "const":{"city":"Paris"}}),
+            vec![
+                ("matching-object", json!({"city":"Paris"}), true),
+                ("different-object", json!({"city":"Rome"}), false),
+                ("empty-object", json!({}), false),
+                ("scalar", json!("Paris"), false),
+            ],
+        ),
+        (
+            "nested-scalar-enum",
+            json!({
+                "type":"object",
+                "properties":{"city":{"enum":["Paris","Tokyo"]}},
+                "required":["city"],
+                "additionalProperties":false
+            }),
+            vec![
+                ("first-value", json!({"city":"Paris"}), true),
+                ("second-value", json!({"city":"Tokyo"}), true),
+                ("wrong-value", json!({"city":"Rome"}), false),
+                ("scalar-root", json!("Paris"), false),
+            ],
+        ),
+        (
+            "nested-mixed-enum",
+            json!({
+                "type":"object",
+                "properties":{"value":{"enum":["Paris",{},null]}},
+                "required":["value"],
+                "additionalProperties":false
+            }),
+            vec![
+                ("string-value", json!({"value":"Paris"}), true),
+                ("object-value", json!({"value":{}}), true),
+                ("null-value", json!({"value":null}), true),
+                ("wrong-string", json!({"value":"Rome"}), false),
+                ("array-value", json!({"value":[]}), false),
+                ("scalar-root", json!("Paris"), false),
+            ],
+        ),
+        (
+            "nested-property-unions",
+            json!({"type":"object", "properties":{
+                "city":{"oneOf":[{"const":"Paris"},{"type":"integer"}]},
+                "country":{"anyOf":[{"const":"France"},{"type":"null"}]}
+            }, "required":["city","country"], "additionalProperties":false}),
+            vec![
+                (
+                    "string-variants",
+                    json!({"city":"Paris","country":"France"}),
+                    true,
+                ),
+                ("other-variants", json!({"city":2,"country":null}), true),
+                (
+                    "wrong-city",
+                    json!({"city":"Rome","country":"France"}),
+                    false,
+                ),
+                (
+                    "wrong-country",
+                    json!({"city":"Paris","country":"Italy"}),
+                    false,
+                ),
+                ("scalar-root", json!("Paris"), false),
+            ],
+        ),
+        (
+            "escaped-local-ref",
+            json!({
+                "type":"object",
+                "properties":{"city":{"$ref":"#/$defs/registry~1Model~0v1%20name"}},
+                "required":["city"],
+                "additionalProperties":false,
+                "$defs":{"registry/Model~v1 name":{"const":"Paris"}}
+            }),
+            vec![
+                ("matching-city", json!({"city":"Paris"}), true),
+                ("wrong-city", json!({"city":"Rome"}), false),
+                ("scalar-root", json!("Paris"), false),
+            ],
+        ),
+        (
+            "root-local-ref",
+            json!({
+                "$ref":"#/$defs/Args",
+                "$defs":{"Args":{
+                    "type":"object",
+                    "properties":{"city":{"const":"Paris"}},
+                    "required":["city"],
+                    "additionalProperties":false
+                }}
+            }),
+            vec![
+                ("matching-object", json!({"city":"Paris"}), true),
+                ("wrong-city", json!({"city":"Rome"}), false),
+                ("missing-required", json!({}), false),
+                ("scalar-root", json!("Paris"), false),
+            ],
+        ),
+        (
+            "all-object-any-of",
+            json!({"anyOf":[
+                {
+                    "type":"object",
+                    "properties":{"city":{"const":"Paris"}},
+                    "required":["city"],
+                    "additionalProperties":false
+                },
+                {
+                    "type":"object",
+                    "properties":{"count":{"type":"integer"}},
+                    "required":["count"],
+                    "additionalProperties":false
+                }
+            ]}),
+            vec![
+                ("city-variant", json!({"city":"Paris"}), true),
+                ("count-variant", json!({"count":2}), true),
+                ("empty-object", json!({}), false),
+                ("scalar-root", json!("Paris"), false),
+                ("wrong-count-type", json!({"count":"2"}), false),
+                (
+                    "combined-variants",
+                    json!({"city":"Paris", "count":2}),
+                    false,
+                ),
+            ],
+        ),
+        (
+            "finite-enum-with-overlapping-one-of",
+            json!({"type":"object", "enum":[{"city":"Paris"},{"city":"Rome"},{}],
+            "oneOf":[
+                {"type":"object", "properties":{"city":{"type":"string"}}, "required":["city"]},
+                {"type":"object", "properties":{"city":{"const":"Paris"}}, "required":["city"]}
+            ]}),
+            vec![
+                ("single-matching-branch", json!({"city":"Rome"}), true),
+                ("two-matching-branches", json!({"city":"Paris"}), false),
+                ("empty-object", json!({}), false),
+                ("scalar-root", json!("Paris"), false),
+            ],
+        ),
+        (
+            "finite-enum-with-any-of-required-sibling",
+            json!({"type":"object", "required":["country"],
+            "enum":[{"city":"Paris"},{"city":"Paris","country":"France"}],
+            "anyOf":[
+                {"type":"object", "properties":{"city":{"const":"Paris"}}, "required":["city"]},
+                {"type":"object", "properties":{"city":{"const":"Rome"}}, "required":["city"]}
+            ]}),
+            vec![
+                (
+                    "matching-branch-with-sibling",
+                    json!({"city":"Paris","country":"France"}),
+                    true,
+                ),
+                ("missing-required-sibling", json!({"city":"Paris"}), false),
+                (
+                    "not-enumerated",
+                    json!({"city":"Rome","country":"Italy"}),
+                    false,
+                ),
+                ("scalar-root", json!("Paris"), false),
+            ],
+        ),
+    ];
+    let mut requests = Vec::new();
+    let mut expected = Vec::new();
+    for (schema_label, parameters, samples) in schemas {
+        let tools = [Tool {
+            name: "get_weather".into(),
+            description: None,
+            strict: Some(true),
+            parameters,
+        }];
+        for (choice_label, tool_choice) in [
+            ("named", StructuralTagToolChoice::Named("get_weather")),
+            ("required", StructuralTagToolChoice::Required),
+            ("auto", StructuralTagToolChoice::Auto),
+        ] {
+            let grammar = build_ergo_structural_tag(
+                &protocol,
+                &[256, 257, 258, 259, 260, 261, 262],
+                &StructuralTagContext {
+                    tool_choice,
+                    tools: &tools,
+                    parallel_tool_calls: None,
+                    schema_mode: StructuralTagSchemaMode::Strict,
+                    structured_output_schema: None,
+                    starts_in_reasoning: false,
+                },
+            )
+            .unwrap()
+            .unwrap();
+            for (sample_label, arguments, valid) in &samples {
+                let id = format!(
+                    "ergo/strict-argument-enum/{schema_label}/{choice_label}/{sample_label}"
+                );
+                let payload = json!({"name":"get_weather", "arguments":arguments}).to_string();
+                // Schema enforcement belongs to the grammar. For accepted inputs,
+                // also prove that the concrete parser emits the intended call.
+                if *valid {
+                    let mut parser = ErgoParser::from_decoded_pieces(protocol, true).unwrap();
+                    parser
+                        .initialize_request(UnifiedParserInit {
+                            starting_state: UnifiedParserStartingState::Response,
+                            ..Default::default()
+                        })
+                        .unwrap();
+                    let mut output = UnifiedParserOutput::default();
+                    parser
+                        .parse_token_piece_into(260, None, &mut output)
+                        .unwrap();
+                    parser.parse_text_piece_into(&payload, &mut output).unwrap();
+                    parser
+                        .parse_token_piece_into(261, None, &mut output)
+                        .unwrap();
+                    output.append(&mut parser.finish().unwrap());
+                    assert!(parser.has_tool_calls(), "{id}");
+                    assert_eq!(
+                        output.assembled(),
+                        vec![UnifiedEvent::ToolCall {
+                            name: "get_weather".into(),
+                            arguments: arguments.clone(),
+                        }],
+                        "{id}"
+                    );
+                }
+                let ids: Vec<_> = [260]
+                    .into_iter()
+                    .chain(payload.bytes().map(u32::from))
+                    .chain([261])
+                    .collect();
+                requests.push(json!({"id":id,"grammar":grammar,"tokens":[
+                    "<interaction-open>","<interaction-close>","<reasoning-open>","<reasoning-close>",
+                    "<tool-open>","<tool-close>","<eos>"],"token_ids":ids}));
+                expected.push((id, *valid, *valid));
+            }
+        }
+    }
+    check_cases(&run_xgrammar(requests), &expected);
+}
+
 // These schemas deliberately distinguish the literal target from a second
 // JSON Pointer decode. Expected schemas are authored independently of builders.
 fn escaped_empty_argument_schemas() -> Vec<(&'static str, Value, bool)> {
@@ -872,6 +1251,10 @@ fn harmony_trigger_exclusions_xgrammar() {
     };
     let one = call("weather");
     let two = format!("{one}<|start|>assistant{}", call("other"));
+    // The observed runaway occurred between a JSON key and its colon.
+    let gap = "\r\n  ".repeat(4);
+    let argument_gap_at_limit = one.replace("\"count\":2", &format!("\"count\"{gap}:2"));
+    let argument_gap_over_limit = one.replace("\"count\":2", &format!("\"count\"{gap} :2"));
     let tools = tools();
     let mut requests = Vec::new();
     let mut expected = Vec::new();
@@ -911,6 +1294,21 @@ fn harmony_trigger_exclusions_xgrammar() {
                             false,
                         ),
                     ];
+                    // Named choice builds the same grammar for both parallel settings.
+                    if mode != "named" || !parallel {
+                        samples.extend([
+                            (
+                                "argument-whitespace-16",
+                                argument_gap_at_limit.clone(),
+                                true,
+                            ),
+                            (
+                                "argument-whitespace-17",
+                                argument_gap_over_limit.clone(),
+                                false,
+                            ),
+                        ]);
+                    }
                     if mode != "named" {
                         samples.push(("parallel", two.clone(), parallel));
                     }
@@ -1054,6 +1452,66 @@ fn harmony_structured_output_bounds_whitespace_xgrammar() {
         })
         .collect();
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+#[ignore = "requires lean Python verifier, see tests/check_structural_tag_xgrammar.py"]
+fn harmony_auto_with_response_schema_bounds_tool_argument_whitespace_xgrammar() {
+    let tools = [Tool {
+        name: "record".into(),
+        description: None,
+        strict: Some(false),
+        parameters: json!({
+            "type": "object",
+            "properties": {"details": {
+                "type": "object",
+                "properties": {"note": {"type": "string"}},
+                "required": ["note"],
+                "additionalProperties": false
+            }},
+            "required": ["details"],
+            "additionalProperties": false
+        }),
+    }];
+    let response_schema = json!({
+        "type": "object",
+        "properties": {"ok": {"type": "boolean"}},
+        "required": ["ok"],
+        "additionalProperties": false
+    });
+    let grammar = structural_tag_builder_for_family("harmony")
+        .unwrap()
+        .build_with_options(
+            &StructuralTagContext {
+                tool_choice: StructuralTagToolChoice::Auto,
+                tools: &tools,
+                parallel_tool_calls: Some(false),
+                schema_mode: StructuralTagSchemaMode::Auto,
+                structured_output_schema: Some(&response_schema),
+                starts_in_reasoning: false,
+            },
+            &StructuralTagOptions {
+                reasoning_boundary: ReasoningBoundary::External,
+                ..Default::default()
+            },
+        )
+        .unwrap()
+        .unwrap();
+
+    let prefix = concat!(
+        "<|channel|>commentary to=functions.record<|constrain|>json<|message|>",
+        "{\"details\":{\"note\""
+    );
+    let suffix = format!(":\"before{}after\"}}}}", " ".repeat(17));
+    let at_limit = format!("{prefix}{}", " ".repeat(16));
+    let rejected_prefix = format!("{at_limit} ");
+    let results = run_xgrammar(vec![
+        json!({"id": "combined-tool-gap-16", "grammar": grammar, "input": format!("{at_limit}{suffix}")}),
+        json!({"id": "combined-tool-gap-17", "grammar": grammar, "input": format!("{rejected_prefix}{suffix}")}),
+    ]);
+    assert_eq!(results[0]["complete"], true, "{}", results[0]);
+    assert_eq!(results[1]["accepted"], false, "{}", results[1]);
+    assert_eq!(results[1]["rejected_prefix"], rejected_prefix);
 }
 
 fn assert_no_trigger_exclusion_conflict(node: &Value, family: &str) {
@@ -1646,4 +2104,133 @@ fn v41_argument_exclusion_does_not_leak_xgrammar() {
             ("v41/response-marker".to_string(), true, true),
         ],
     );
+}
+
+fn muse_city_tools(city: Value) -> Vec<Tool> {
+    vec![Tool {
+        name: "weather".into(),
+        description: None,
+        strict: Some(true),
+        parameters: json!({
+            "type": "object",
+            "properties": {"city": city},
+            "required": ["city"],
+            "additionalProperties": false
+        }),
+    }]
+}
+
+fn muse_city_call(city: &str) -> String {
+    format!(
+        " to=weather<|message|><atem:function_calls>\n<atem:invoke name=\"weather\">\n<atem:parameter name=\"city\">{city}</atem:parameter>\n</atem:invoke>\n</atem:function_calls>"
+    )
+}
+
+fn muse_raw_string_cases() -> Vec<Case> {
+    let bounded = json!({"type":"string", "minLength":3, "maxLength":8});
+    let exact_two = json!({"type":"string", "minLength":2, "maxLength":2});
+    let exact_three = json!({"type":"string", "minLength":3, "maxLength":3});
+    let min_only = json!({"type":"string", "minLength":3});
+    let max_only = json!({"type":"string", "maxLength":4});
+    let freeform = json!({"type":"string", "minLength":4, "contentMediaType":"text/plain"});
+    let samples: [(&str, &Value, &str, bool); 29] = [
+        ("bounded-word", &bounded, "Rome", true),
+        ("bounded-lt-space", &bounded, "a < b", true),
+        ("bounded-open-tag", &bounded, "<b>Rome", true),
+        ("bounded-at-max", &bounded, "Brussels", true),
+        ("bounded-leading-space", &bounded, " Rome", true),
+        ("bounded-under-min", &bounded, "Ro", false),
+        ("bounded-over-max", &bounded, "Rome, Italy", false),
+        ("bounded-close-tag", &bounded, "a</b>", false),
+        ("bounded-double-lt-close", &bounded, "a<</b>", false),
+        ("bounded-channel-token", &bounded, "a<|eot|>", false),
+        ("bounded-quoted", &bounded, "\"Rome\"", false),
+        ("bounded-space-quoted", &bounded, " \"Rome\"", false),
+        (
+            "bounded-ideographic-space-quoted",
+            &bounded,
+            "\u{3000}\"Rome\"",
+            false,
+        ),
+        ("exact-two-lt-letter", &exact_two, "<a", true),
+        ("exact-two-letters", &exact_two, "ab", true),
+        ("exact-two-three", &exact_two, "abc", false),
+        ("exact-two-lt-overflow", &exact_two, "a<b", false),
+        ("exact-three-lt-overflow", &exact_three, "ab<c", false),
+        ("exact-three-unicode", &exact_three, "東京🙂", true),
+        ("exact-three-trailing-lt", &exact_three, "ab<", false),
+        ("exact-three-double-lt", &exact_three, "a<<", false),
+        ("bounded-double-lt", &bounded, "a<<b", false),
+        ("min-only-long", &min_only, &"x".repeat(5000), true),
+        ("min-only-under", &min_only, "ab", false),
+        (
+            "min-only-double-lt-close",
+            &min_only,
+            "ab<</atem:parameter>c",
+            false,
+        ),
+        ("max-only-at-max", &max_only, "a<b>", true),
+        ("max-only-over", &max_only, "a<b>c", false),
+        ("freeform-quoted", &freeform, "\"ab\"", true),
+        ("freeform-under", &freeform, "\"a\"", false),
+    ];
+    let mut cases = Vec::new();
+    for family in ["muse_spark", "muse_spark_open"] {
+        let builder = structural_tag_builder_for_family(family).unwrap();
+        for (label, city, value, positive) in &samples {
+            let tools = muse_city_tools((*city).clone());
+            for (choice_label, choice) in [
+                ("required", StructuralTagToolChoice::Required),
+                ("named", StructuralTagToolChoice::Named("weather")),
+            ] {
+                let grammar = builder
+                    .build(&StructuralTagContext {
+                        tool_choice: choice,
+                        tools: &tools,
+                        parallel_tool_calls: Some(false),
+                        schema_mode: StructuralTagSchemaMode::Auto,
+                        structured_output_schema: None,
+                        starts_in_reasoning: false,
+                    })
+                    .unwrap()
+                    .expect("constrained request");
+                cases.push(Case {
+                    id: format!("{family}/raw-string-{choice_label}-{label}"),
+                    family,
+                    grammar,
+                    input: muse_city_call(value),
+                    expected: positive.then(|| {
+                        vec![UnifiedEvent::ToolCall {
+                            name: "weather".into(),
+                            arguments: json!({"city": value}),
+                        }]
+                    }),
+                    tools: tools.clone(),
+                    reasoning: false,
+                });
+            }
+        }
+    }
+    cases
+}
+
+#[test]
+#[ignore = "requires lean Python verifier; see tests/check_structural_tag_xgrammar.py"]
+fn muse_raw_string_bounds_xgrammar() {
+    let cases = muse_raw_string_cases();
+    let requests: Vec<_> = cases
+        .iter()
+        .map(|c| json!({"id":c.id,"grammar":c.grammar,"input":c.input}))
+        .collect();
+    let results = run_xgrammar(requests);
+    let failures: Vec<_> = cases
+        .iter()
+        .zip(results)
+        .filter(|(case, result)| result["complete"] != case.expected.is_some())
+        .map(|(case, result)| format!("grammar {}: {result}", case.id))
+        .collect();
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+    for case in cases.iter().filter(|c| c.expected.is_some()) {
+        assert_parser(case);
+    }
 }

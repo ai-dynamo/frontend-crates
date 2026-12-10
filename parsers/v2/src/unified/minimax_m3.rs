@@ -23,8 +23,7 @@ use crate::tool_calling::v1core::{MiniMaxM3ParserConfig, ToolDefinition};
 use super::{GuidedRouted, ScannerUnified, UnifiedParser};
 use crate::tool_calling::traits::{Tool, ToolCallDelta};
 use crate::tool_calling::v1core::xml::minimax_m3_parser::{
-    M3ParameterKind, append_required_nulls, parameter_kind, parameter_path_kind, parse_invoke_name,
-    parse_minimax_m3_invoke,
+    M3ParameterKind, M3Tools, parse_invoke_name,
 };
 use std::{collections::HashSet, sync::Arc};
 
@@ -37,7 +36,7 @@ const BLOCK_END: &str = "]<]minimax[>[</tool_call>";
 const FUNCTION_START: &str = "]<]minimax[>[<invoke";
 const FUNCTION_END: &str = "]<]minimax[>[</invoke>";
 
-fn spec(tools: Arc<[ToolDefinition]>) -> WrappedBlockSpec {
+fn spec(tools: Arc<M3Tools>) -> WrappedBlockSpec {
     WrappedBlockSpec {
         family: "minimax_m3",
         block_starts: vec![BLOCK_START.to_string()],
@@ -72,7 +71,7 @@ fn spec(tools: Arc<[ToolDefinition]>) -> WrappedBlockSpec {
 /// invoke's closing tag: reserved markers inside a parameter belong to its value.
 #[derive(Default)]
 struct M3InvokeBoundary {
-    tools: Arc<[ToolDefinition]>,
+    tools: Arc<M3Tools>,
     name: Option<String>,
     cursor: usize,
     tag_scanned: usize,
@@ -244,7 +243,7 @@ impl InvokeBoundary for M3InvokeBoundary {
                 self.path.push(tag.to_string());
                 if self.name.as_deref().is_some_and(|name| {
                     matches!(
-                        parameter_path_kind(name, &self.path, &self.tools),
+                        self.tools.path_kind(name, &self.path),
                         M3ParameterKind::LiteralString
                     )
                 }) {
@@ -280,7 +279,7 @@ impl InvokeBoundary for M3InvokeBoundary {
 /// Append-only argument emission, with final typing owned by the shared value converter.
 struct M3Emitter {
     config: MiniMaxM3ParserConfig,
-    tools: Arc<[ToolDefinition]>,
+    tools: Arc<M3Tools>,
     partial: Option<PartialArguments>,
     header_scanned: usize,
     header_rejected: bool,
@@ -360,8 +359,7 @@ impl InvokeEmitter for M3Emitter {
                         &invoke[..partial.header_end],
                         &invoke[active.start..end]
                     );
-                    let Some((_, typed)) =
-                        parse_minimax_m3_invoke(&one_parameter, &self.config, &self.tools)?
+                    let Some((_, typed)) = self.tools.parse_invoke(&one_parameter, &self.config)?
                     else {
                         partial.blocked = true;
                         break;
@@ -410,7 +408,9 @@ impl InvokeEmitter for M3Emitter {
             partial.tag_scanned = 0;
             let parameter = &invoke[tag_start + 1..end];
             // A missing closer must remain recoverable without retracting bytes.
-            let kind = parameter_kind(&partial.name, parameter, &self.tools);
+            let kind = self
+                .tools
+                .path_kind(&partial.name, &[parameter.to_string()]);
             if parameter.is_empty()
                 || parameter.starts_with('/')
                 || !partial.seen.insert(parameter.to_string())
@@ -454,13 +454,12 @@ impl InvokeEmitter for M3Emitter {
     ) -> anyhow::Result<Option<ToolCallDelta>> {
         self.header_scanned = 0;
         self.header_rejected = false;
-        let Some((name, arguments)) = parse_minimax_m3_invoke(invoke, &self.config, &self.tools)?
-        else {
+        let Some((name, arguments)) = self.tools.parse_invoke(invoke, &self.config)? else {
             self.partial = None;
             return Ok(None);
         };
         // Appended at the end, so the streamed prefix still holds.
-        let arguments = append_required_nulls(&name, arguments, &self.tools)?;
+        let arguments = self.tools.append_required_nulls(&name, arguments)?;
         let partial = self.partial.take();
         let prefix = partial
             .as_ref()
@@ -546,6 +545,7 @@ fn object_members(json: &str) -> anyhow::Result<Vec<(String, String)>> {
 /// Build the shared M3 scanner with ordered reasoning and tool events.
 pub(crate) fn minimax_m3_unified(tools: &[Tool]) -> Box<dyn UnifiedParser> {
     let tools: Arc<[ToolDefinition]> = tools.iter().map(ToolDefinition::from).collect();
+    let tools = Arc::new(M3Tools::new(tools));
     Box::new(
         GuidedRouted::new(ScannerUnified::new(
             WrappedBlockScanner::new(

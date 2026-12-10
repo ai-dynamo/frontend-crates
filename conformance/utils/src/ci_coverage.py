@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 
 from capture_versions import capture_release_sort_key
+from normalized_yaml import NATIVE_LATEST_LABEL
 
 
 # Only these presentation owners can use reduced historical coverage. Unknown
@@ -41,10 +42,12 @@ def select_resources(resources, *, profile=None, shard=None, shards=None):
         # Source snapshots additionally need independent family selection.
         groups = {}
         for row in ordered:
+            if row["version"] == NATIVE_LATEST_LABEL:
+                continue
             key = (row["implementation"], row.get("mode", "unified"), row.get("family"))
             groups.setdefault(key, set()).add(row["version"])
         newest = {key: set(sorted(versions, key=capture_release_sort_key)[-2:]) for key, versions in groups.items()}
-        ordered = [row for row in ordered if row["version"] in newest[
+        ordered = [row for row in ordered if row["version"] == NATIVE_LATEST_LABEL or row["version"] in newest[
             (row["implementation"], row.get("mode", "unified"), row.get("family"))]]
     return [row for index, row in enumerate(ordered) if index % shards == shard]
 

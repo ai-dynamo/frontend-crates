@@ -173,11 +173,29 @@ impl StructuralTagBuilder {
         &self,
         ctx: &ToolCallFormatBuildContext<'_>,
     ) -> anyhow::Result<Option<Value>> {
+        self.build_format(ctx, None)
+    }
+
+    /// Like [`Self::build_tool_call_format`], but fits the grammar to the rendered `prompt`.
+    /// Call it when the renderer can end the generation prompt after the last message.
+    pub fn build_tool_call_format_for_prompt(
+        &self,
+        ctx: &ToolCallFormatBuildContext<'_>,
+        prompt: &str,
+    ) -> anyhow::Result<Option<Value>> {
+        self.build_format(ctx, Some(prompt))
+    }
+
+    fn build_format(
+        &self,
+        ctx: &ToolCallFormatBuildContext<'_>,
+        prompt: Option<&str>,
+    ) -> anyhow::Result<Option<Value>> {
         let structural_tag = match self {
             Self::TriggeredTags(config) => triggered_tags::build_triggered_tags(config, ctx)?,
             Self::DsmlToolCalls(config) => dsml::build_dsml_tool_calls(config, ctx)?,
             Self::KimiK2 => kimi_k2::build_kimi_k2(ctx)?,
-            Self::Inkling => inkling::build_inkling(ctx)?,
+            Self::Inkling => inkling::build_inkling(ctx, prompt)?,
             Self::KimiK3 => kimi_k3::build_kimi_k3(ctx)?,
             // Built as JSON so the public format types stay unchanged.
             Self::Glm47 => return glm47::build_glm47(ctx),

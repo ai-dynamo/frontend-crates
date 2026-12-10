@@ -38,15 +38,18 @@ pub use dynamo_tokenizers;
 
 pub mod beam;
 pub mod deepseek;
+pub mod ergo;
 pub mod inkling;
 pub mod kimi_k3;
 pub mod mistral;
 mod python;
+pub mod qwen4;
 mod template;
 
 pub use template::{
     ChatTemplate, ChatTemplateContentFormat, ChatTemplateValue, ContextMixins, MediaPlaceholders,
     deepseek_formatter_for, kimi_k3_formatter_for, may_be_fix_tool_schema, native_formatter_for,
+    qwen4_formatter_for,
 };
 
 /// Selects which context-mixin behaviors a template renders with.
@@ -140,7 +143,7 @@ pub enum GenerationState {
     /// No claim about the continuation point, including arbitrary templates.
     #[default]
     Unknown,
-    /// An assistant prefix is open but no content channel has been selected.
+    /// The assistant turn comes next but no content channel has been selected.
     Unopened,
     /// Generation continues inside reasoning.
     Reasoning,
@@ -345,6 +348,14 @@ pub trait OAIChatLikeRequest {
     }
 
     fn should_add_generation_prompt(&self) -> bool;
+
+    /// Whether the caller explicitly requested continuation of the final turn.
+    ///
+    /// This is distinct from suppressing a new generation prompt. Native
+    /// protocols can assign different semantics to those two operations.
+    fn continue_final_message(&self) -> bool {
+        false
+    }
 
     /// Optional additional args to merge into the chat template context
     fn chat_template_args(&self) -> Option<&HashMap<String, serde_json::Value>> {

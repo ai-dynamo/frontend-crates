@@ -410,8 +410,40 @@ pub fn selected_snapshot<'a>(
     checkpoint: &str,
     selected: &str,
 ) -> Result<Cow<'a, Node>> {
+    let member_inheritance = |wrapped: &Node| -> Result<Option<String>> {
+        if wrapped.get("suppress_inherited_from") == Some(&Node::Bool(true))
+            || wrapped
+                .field("value")?
+                .field("document")?
+                .get("inherited_from")
+                .is_some()
+        {
+            return Ok(None);
+        }
+        let Some(member) = wrapped.get("member").map(Node::string).transpose()? else {
+            return Ok(None);
+        };
+        if crate::source::hex(member, 64) {
+            return Ok(None);
+        }
+        let Some(file) = member.rsplit('/').next() else {
+            return Ok(None);
+        };
+        let (_, version, kind) =
+            crate::source::capture_identity(file).context("invalid capture member identity")?;
+        Ok((kind == "history" && version != selected).then(|| version.to_string()))
+    };
     if checkpoint == selected {
-        return Ok(Cow::Borrowed(records));
+        let mut needs_projection = false;
+        for (_, wrapped) in records.mapping()? {
+            if member_inheritance(wrapped)?.is_some() {
+                needs_projection = true;
+                break;
+            }
+        }
+        if !needs_projection {
+            return Ok(Cow::Borrowed(records));
+        }
     }
     let mut result = records.clone();
     let Node::Map(rows) = &mut result else {
@@ -432,7 +464,14 @@ pub fn selected_snapshot<'a>(
         if document.get("inherited_from").is_none()
             && wrapped.get("suppress_inherited_from") != Some(&Node::Bool(true))
         {
-            document.set("inherited_from", Node::Str(checkpoint.into()))?;
+            let inherited_from = if checkpoint != selected {
+                Some(checkpoint.to_string())
+            } else {
+                member_inheritance(wrapped)?
+            };
+            if let Some(version) = inherited_from {
+                document.set("inherited_from", Node::Str(version))?;
+            }
         }
         value.set("document", document)?;
         wrapped.set("value", value)?;
@@ -753,6 +792,54 @@ null_override: {value: {document: {inherited_from: null}}}
                 .field("document")?
                 .get("inherited_from")
                 .is_none()
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn selected_checkpoint_restores_lineage_from_retained_member() -> Result<()> {
+        let records = load_str(
+            r#"
+inherited: {member: families/beam/dynamo_v2-0.8.8.yaml, value: {document: {captured_with: {dynamo_v2: 0.8.8}}}}
+current: {member: families/beam/dynamo_v2-0.9.0.yaml, value: {document: {captured_with: {dynamo_v2: 0.9.0}}}}
+suppressed: {member: families/beam/dynamo_v2-0.8.8.yaml, value: {document: {}}, suppress_inherited_from: true}
+explicit: {member: families/beam/dynamo_v2-0.8.8.yaml, value: {document: {inherited_from: explicit}}}
+"#,
+        )?;
+        let selected = selected_snapshot(&records, "0.9.0", "0.9.0")?;
+        assert_eq!(
+            selected
+                .field("inherited")?
+                .field("value")?
+                .field("document")?
+                .field("inherited_from")?
+                .string()?,
+            "0.8.8"
+        );
+        assert!(
+            selected
+                .field("current")?
+                .field("value")?
+                .field("document")?
+                .get("inherited_from")
+                .is_none()
+        );
+        assert!(
+            selected
+                .field("suppressed")?
+                .field("value")?
+                .field("document")?
+                .get("inherited_from")
+                .is_none()
+        );
+        assert_eq!(
+            selected
+                .field("explicit")?
+                .field("value")?
+                .field("document")?
+                .field("inherited_from")?
+                .string()?,
+            "explicit"
         );
         Ok(())
     }

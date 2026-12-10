@@ -30,7 +30,9 @@ fn tool_result(events: Vec<UnifiedParserEvent>) -> ToolParseResult {
             UnifiedParserEvent::ToolCall(call) => output.calls.push(call),
             UnifiedParserEvent::Text(text) => output.normal_text.push_str(&text),
             UnifiedParserEvent::Reasoning(text) => panic!("unexpected reasoning: {text}"),
-            UnifiedParserEvent::MessageStart(_) | UnifiedParserEvent::MessageEnd => {}
+            UnifiedParserEvent::MessageStart(_)
+            | UnifiedParserEvent::MessageEnd
+            | UnifiedParserEvent::ToolCallAbandoned { .. } => {}
         }
     }
     output.coalesce_calls()
@@ -132,7 +134,8 @@ fn assert_numeric_case(schema: &serde_json::Value, raw: &str, expected: &str) {
                     for event in events {
                         match event {
                             UnifiedParserEvent::MessageStart(_)
-                            | UnifiedParserEvent::MessageEnd => {}
+                            | UnifiedParserEvent::MessageEnd
+                            | UnifiedParserEvent::ToolCallAbandoned { .. } => {}
                             UnifiedParserEvent::ToolCall(call) => output.calls.push(call),
                             UnifiedParserEvent::Text(text) => output.normal_text.push_str(&text),
                             UnifiedParserEvent::Reasoning(text) => {

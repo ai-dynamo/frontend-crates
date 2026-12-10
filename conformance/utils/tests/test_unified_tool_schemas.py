@@ -60,11 +60,15 @@ def test_schema_guard_null_type():
     ({"x": True}, {"type": ["null", "object"], "properties": {"x": {"type": "integer"}}}),
     ([1.5], {"type": ["null", "array"], "items": {"type": "integer"}}),
     (None, {"type": ["null", "unsupported"]}),
-    (None, {"type": ["null", "integer"], "minimum": 0}),
+    (-1, {"type": ["null", "integer"], "minimum": 0}),
 ])
 def test_schema_guard_rejects_nested_values_and_unsupported_constraints(value, schema):
     with pytest.raises(AssertionError):
         _assert_value(value, schema)
+
+
+def test_schema_guard_numeric_bounds_constrain_numbers_only():
+    _assert_value(None, {"type": ["null", "integer"], "minimum": 0})
 
 
 @pytest.mark.parametrize("schema, valid, invalid", [
@@ -129,7 +133,7 @@ def _assert_golden_schemas(cases, tools):
                     continue
                 if case_id.startswith("UNIFIED.malformed_json_then_two_valid_calls.") and event["name"] == "bad":
                     family = G.unified_grammar_family(case_id.rsplit(".", 1)[1])
-                    assert family in {"kimi_k2", "mistral_4", "qwen3", "glm47", "deepseek_v4", "muse_glimmer", "muse_spark", "gpt_oss", "beam", "minimax_m3", "hermes", "deepseek_v3_2", "minimax_m2", "nemotron_nano", "qwen3_coder"}
+                    assert family in {"kimi_k2", "mistral_4", "qwen3", "glm47", "deepseek_v4", "muse_glimmer", "muse_spark", "gpt_oss", "beam", "minimax_m3", "hermes", "deepseek_v3_2", "minimax_m2", "nemotron_nano", "qwen3_coder", "ergo"}
                     assert event["arguments"] == ({} if family in {"kimi_k2", "mistral_4"} else {"value": '{"x":"unfinished'})
                     continue
                 if case_id.startswith("UNIFIED.mistral_name_before_marker.") and event["name"] == "":
@@ -145,9 +149,10 @@ def _assert_golden_schemas(cases, tools):
 
 
 @pytest.mark.parametrize("mutation", ["malformed_arguments", "successor_schema"])
-def test_hermes_malformed_recovery_exclusion_preserves_exact_calls(mutation):
-    case_id = "UNIFIED.malformed_json_then_two_valid_calls.hermes"
-    case = copy.deepcopy(G.build_cases("hermes")[case_id])
+@pytest.mark.parametrize("family", ["hermes", "ergo"])
+def test_malformed_recovery_exclusion_preserves_exact_calls(mutation, family):
+    case_id = f"UNIFIED.malformed_json_then_two_valid_calls.{family}"
+    case = copy.deepcopy(G.build_cases(family)[case_id])
     _assert_golden_schemas({case_id: case}, unified_tools())
     if mutation == "malformed_arguments":
         case["golden"][0]["arguments"]["value"] = "changed"

@@ -38,7 +38,15 @@ def test_dotted_names_share_exact_oracle_and_tools(family, scenario, calls, grou
         }
     assert tax(scenario)[0] == group
     assert generator.scenario_families(scenario) == generator.DOTTED_NAME_FAMILIES
-    assert case["init"] == {"starting_state": "None", "tool_output_mode": "Native", "named_tool": None}
+    expected_init = {"starting_state": "None", "tool_output_mode": "Native", "named_tool": None}
+    if family == "ergo":
+        expected_init.update(starting_state="Response", model_context={
+            "kind": "ergo", "input_mode": "admitted_pieces", "parse_tool_calls": True,
+            "protocol": {"interaction_open": 7, "interaction_close": 248,
+                         "reasoning_open": 8, "reasoning_close": 9,
+                         "tool_call_open": 10, "tool_call_close": 11, "eos": 1},
+        })
+    assert case["init"] == expected_init
 
 
 def test_dotted_name_scope_covers_native_tool_families():

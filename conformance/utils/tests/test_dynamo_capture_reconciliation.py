@@ -6,8 +6,10 @@ from contextlib import contextmanager
 import hashlib
 import io
 import json
+import os
 from pathlib import Path
 import shutil
+import subprocess
 import sys
 import tarfile
 import tempfile
@@ -23,6 +25,7 @@ import capture_sources
 import import_peer_unified
 import reconcile_dynamo_captures as reconcile
 import unified_history
+import v1_capture_retention
 from capture_stimulus import unavailable_result
 from capture_unified_job import build_job
 from conformance.utils.tests.test_dynamo_release_capture import v2_capture
@@ -224,10 +227,19 @@ def test_reconciliation_imports_only_complete_runs_and_skips_the_identical_rerun
     shutil.copytree(source, store)
     _write_capture(store, "11.0.13", {"text_only": _change("eligible")}, implementation="dynamo_v1")
     _write_capture(store, "11.0.14", {"text_only": _change("yanked")}, implementation="dynamo_v1")
+    # Current v1 lives only in its versionless YAML, as on main; a v2-only run must not
+    # leave the temporary versioned copy it preserves behind.
+    jobs = _receipted_jobs(store, tmp_path / "v1-jobs", "dynamo_v1", "batch", versions=("12.0.0",))
+    import_peer_unified.import_capture_groups(store, {"dynamo_v1": jobs}, compact_executions=True)
+    v1_capture_retention.retain(store)
+    unified_history.refresh_current_snapshots(root, unified_history.load_store(store))
+    v1_capture_retention.remove_current_duplicates(root)
+    current_v1 = (store / "families/gemma4/dynamo_v1.yaml").read_bytes()
     retained_v1 = {path.name: path.read_bytes() for path in (store / "families/gemma4").glob("dynamo_v1-*.yaml")}
     inventory = root / "conformance/dynamo-capture-inventory.yaml"
     target = {"implementation": "dynamo_v2", "version": "0.7.24", "source_kind": "crate", "checksum": "c" * 64, "git_commit": "e" * 40}
-    inventory.write_text(yaml.safe_dump({"targets": [target]}))
+    v1_target = {"implementation": "dynamo_v1", "version": "12.0.1", "source_kind": "crate", "checksum": "b" * 64}
+    inventory.write_text(yaml.safe_dump({"targets": [v1_target, target]}))
     original_inventory = inventory.read_bytes()
     original_store = unified_history.store_inventory(store)
     calls = []
@@ -236,10 +248,14 @@ def test_reconciliation_imports_only_complete_runs_and_skips_the_identical_rerun
     def history_view(checkout, history):
         with tempfile.TemporaryDirectory(dir=tmp_path) as directory:
             staged = Path(directory)
-            shutil.copytree(checkout / capture_sources.STORE, staged / capture_sources.STORE)
+            # Like the real view, stage only retained history, not versionless current YAML.
+            shutil.copytree(checkout / capture_sources.STORE, staged / capture_sources.STORE,
+                            ignore=lambda _directory, names: [name for name in names
+                                                              if name in {"dynamo_v1.yaml", "dynamo_v1_jail.yaml"}])
             yield staged
 
     def capture_inventory(inventory, work, workers, *, store_root):
+        assert yaml.safe_load(inventory.read_text())["targets"] == [target]
         calls.append(work)
         jobs = capture_dynamo_versions.frozen_family_jobs(store_root)
         for (mode, family), data in jobs.items():
@@ -269,9 +285,17 @@ def test_reconciliation_imports_only_complete_runs_and_skips_the_identical_rerun
         assert unified_history.store_inventory(store) == original_store
         assert inventory.read_bytes() == original_inventory
     else:
-        assert reconcile.reconcile(root, tmp_path / "run-1", discover=False, versions=[target["version"]]) == {"targets": 1, "pending": 1, "qualified": 0}
+        assert reconcile.reconcile(root, tmp_path / "run-1", discover=False) == {"targets": 1, "pending": 1, "qualified": 0}
         assert retained_v1 == {path.name: path.read_bytes() for path in (store / "families/gemma4").glob("dynamo_v1-*.yaml")}
+        assert (store / "families/gemma4/dynamo_v1.yaml").read_bytes() == current_v1
         after = unified_history.store_inventory(store)
+
+        def unexpected(*args, **kwargs):
+            raise AssertionError("a run with nothing pending must not rewrite the store")
+
+        # Nothing new to capture: no store write, no v1 retention, no bot-PR churn.
+        monkeypatch.setattr(reconcile, "publish_history_store", unexpected)
+        monkeypatch.setattr(reconcile.v1_capture_retention, "retain", unexpected)
         assert reconcile.reconcile(root, tmp_path / "run-2", discover=False) == {"targets": 1, "pending": 0, "qualified": 1}
         assert unified_history.store_inventory(store) == after
     assert len(calls) == 1
@@ -296,7 +320,68 @@ def test_capture_workflow_is_separate_from_release_and_reuses_signed_reviewed_pr
     fresh_index = next(index for index, step in enumerate(steps) if step.get("id") == "capture-pr-token")
     publication_index = steps.index(publication)
     assert capture_index < fresh_index < publication_index
-    assert "--workers 4" in next(step["run"] for step in steps if step["name"] == "Reconcile published releases")
+    assert "--workers" not in next(step["run"] for step in steps if step["name"] == "Reconcile published releases")
+
+
+def test_pending_capture_patch_keeps_v1_latest_from_main(tmp_path):
+    root = Path(__file__).resolve().parents[3]
+    workflow = yaml.load((root / ".github/workflows/reconcile-captures.yml").read_text(), Loader=yaml.BaseLoader)
+    step = next(step for step in workflow["jobs"]["reconcile"]["steps"] if step["name"] == "Retain evidence from the pending bot PR")
+    script = step["run"].split("python3 - <<'PY'\n", 1)[1].rsplit("\nPY", 1)[0]
+
+    def git(cwd, *args):
+        return subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
+
+    seed = tmp_path / "seed"
+    seed.mkdir()
+    git(seed, "init", "--quiet", "-b", "main")
+    git(seed, "config", "user.name", "Test")
+    git(seed, "config", "user.email", "test@example.com")
+    family = seed / "conformance/fixtures-unified-v2/families/gemma4"
+    family.mkdir(parents=True)
+    latest = family / "dynamo_v1.yaml"
+    jail_latest = family / "dynamo_v1_jail.yaml"
+    latest.write_bytes(b"main v1 latest")
+    jail_latest.write_bytes(b"main v1 jail latest")
+    git(seed, "add", "-A")
+    git(seed, "commit", "--quiet", "-m", "main baseline")
+
+    remote = tmp_path / "origin.git"
+    git(tmp_path, "clone", "--quiet", "--bare", str(seed), str(remote))
+    bot = tmp_path / "bot"
+    git(tmp_path, "clone", "--quiet", str(remote), str(bot))
+    git(bot, "config", "user.name", "Test")
+    git(bot, "config", "user.email", "test@example.com")
+    (bot / latest.relative_to(seed)).write_bytes(b"pending v1 latest")
+    (bot / jail_latest.relative_to(seed)).write_bytes(b"pending v1 jail latest")
+    (bot / family.relative_to(seed) / "dynamo_v1-12.0.2.yaml").write_bytes(b"versioned v1 history")
+    (bot / family.relative_to(seed) / "dynamo_v2-0.10.17.yaml").write_bytes(b"versioned v2 history and receipts")
+    git(bot, "add", "-A")
+    git(bot, "commit", "--quiet", "-m", "pending capture")
+    head = git(bot, "rev-parse", "HEAD")
+    git(bot, "push", "--quiet", "origin", "HEAD:refs/heads/automation/dynamo-captures")
+
+    checkout = tmp_path / "checkout"
+    git(tmp_path, "clone", "--quiet", "--branch", "main", str(remote), str(checkout))
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    gh = bin_dir / "gh"
+    pending = [{"author": {"is_bot": True, "login": "aidynamo-release-bot[bot]"}, "headRefOid": head}]
+    gh.write_text(f"#!/usr/bin/env python3\nprint({json.dumps(json.dumps(pending))})\n")
+    gh.chmod(0o755)
+    environment = {
+        **os.environ,
+        "PATH": str(bin_dir) + os.pathsep + os.environ["PATH"],
+        "GITHUB_REPOSITORY": "ai-dynamo/frontend-crates",
+        "CAPTURE_APP_SLUG": "aidynamo-release-bot",
+        "RUNNER_TEMP": str(tmp_path),
+    }
+    result = subprocess.run([sys.executable, "-c", script], cwd=checkout, env=environment, capture_output=True, text=True)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert (checkout / latest.relative_to(seed)).read_bytes() == b"main v1 latest"
+    assert (checkout / jail_latest.relative_to(seed)).read_bytes() == b"main v1 jail latest"
+    assert (checkout / family.relative_to(seed) / "dynamo_v1-12.0.2.yaml").read_bytes() == b"versioned v1 history"
+    assert (checkout / family.relative_to(seed) / "dynamo_v2-0.10.17.yaml").read_bytes() == b"versioned v2 history and receipts"
 
 
 @pytest.mark.parametrize("implementation", ["dynamo_v1", "dynamo_v1_jail", "dynamo_v2"])

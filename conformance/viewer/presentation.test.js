@@ -2,6 +2,23 @@
 // SPDX-License-Identifier: Apache-2.0
 import { test } from 'node:test';
 
+await test('model-bound request identity retains protocol and admitted pieces', async () => {
+  const { default: assert } = await import('node:assert/strict');
+  const { unifiedComparisonFailure } = await import('./presentation.js');
+const tokenRequest = {input:'x',init:{model_context:{kind:'ergo',input_mode:'admitted_pieces',protocol:{interaction_open:0n,interaction_close:1n,reasoning_open:2n,reasoning_close:3n,tool_call_open:4n,tool_call_close:5n,eos:6n},parse_tool_calls:true}},finish_reason:'stop',tools:[],chunks:[{delta_text:'x',token_ids:[0n,20n],admitted_pieces:[null,'x']}]};
+assert.equal(unifiedComparisonFailure(tokenRequest,{capture_input:structuredClone(tokenRequest)}),null);
+for(const mutate of [
+  r=>{r.chunks[0].token_ids[1]=21n;},
+  r=>{r.chunks[0].admitted_pieces=['','x'];},
+  r=>{delete r.chunks[0].admitted_pieces;},
+  r=>{r.init.model_context.protocol.eos=7n;},
+  r=>{r.init.model_context.parse_tool_calls=false;},
+]) {
+  const changed=structuredClone(tokenRequest);mutate(changed);
+  assert.match(unifiedComparisonFailure(tokenRequest,{capture_input:changed}),/mismatch \((chunks|init)\)/);
+}
+});
+
 await test('unified_panel contracts', async () => {
 const savedGlobals = Object.getOwnPropertyDescriptors(globalThis);
 try {

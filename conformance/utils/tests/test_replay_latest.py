@@ -148,6 +148,60 @@ def test_latest_reader_rejects_tampered_expected_identity(tmp_path, mutation):
         replay_latest.latest_records(tmp_path, "jamba", "dynamo_v1")
 
 
+def test_latest_v1_replay_preserves_all_retained_text_families(tmp_path, monkeypatch):
+    root = Path(__file__).resolve().parents[3]
+    catalog = capture_sources.current(root)
+    rows = [row for row in catalog["captures"]
+            if row["surface"] == "unified" and row["implementation"] in {"dynamo_v1", "dynamo_v1_jail"}]
+    expected = {row["family"] for row in rows}
+    assert len(expected) == 31 and len(rows) == 62
+    assert "ergo" not in expected
+
+    class ProducerLaunchReached(Exception):
+        pass
+
+    def launch(version, jobs, *_args, **_kwargs):
+        # Keep real authoring, registry, capture identity and both-mode validation;
+        # only stop the subsequent published-producer build in this CPU test.
+        assert version == replay_latest.PINNED_LATEST_V1
+        assert {job.stem for job in jobs} == expected
+        raise ProducerLaunchReached
+
+    monkeypatch.setattr(replay_latest.batch, "capture_jobs", launch)
+    with pytest.raises(ProducerLaunchReached):
+        replay_latest.replay(root, tmp_path / "legacy-selection", pin_test_release=True)
+
+
+@pytest.mark.parametrize("mode", ["dynamo_v1", "dynamo_v1_jail"])
+@pytest.mark.parametrize("mutation", ["missing", "duplicate"])
+def test_latest_v1_replay_rejects_missing_or_duplicate_text_mode(tmp_path, monkeypatch, mode, mutation):
+    _assert_legacy_selection_is_mandatory(tmp_path, monkeypatch, mode, mutation)
+
+
+def test_latest_v1_replay_rejects_both_missing_text_modes(tmp_path, monkeypatch):
+    _assert_legacy_selection_is_mandatory(tmp_path, monkeypatch, None, "missing")
+
+
+def _assert_legacy_selection_is_mandatory(tmp_path, monkeypatch, mode, mutation):
+    root = Path(__file__).resolve().parents[3]
+    catalog = deepcopy(capture_sources.current(root))
+    selected = [row for row in catalog["captures"] if row["surface"] == "unified" and row["family"] == "beam"
+                and row["implementation"] in ({mode} if mode else {"dynamo_v1", "dynamo_v1_jail"})]
+    assert len(selected) == (1 if mode else 2)
+    if mutation == "missing":
+        catalog["captures"] = [row for row in catalog["captures"] if row not in selected]
+    else:
+        catalog["captures"].extend(deepcopy(selected))
+    monkeypatch.setattr(capture_sources, "current", lambda _root: catalog)
+
+    def launch(*_args, **_kwargs):
+        pytest.fail("Missing or ambiguous text-family evidence must fail before producer launch")
+
+    monkeypatch.setattr(replay_latest.batch, "capture_jobs", launch)
+    with pytest.raises(ValueError, match="Latest has no unique recorded selection"):
+        replay_latest.replay(root, tmp_path / "invalid-selection", pin_test_release=True)
+
+
 def test_latest_v1_replay_matches_committed_yaml(tmp_path):
     if reason := os.environ.get(REPLAY_SKIP_REASON):
         pytest.skip(reason)
