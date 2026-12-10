@@ -1012,28 +1012,14 @@ fn step3_vl_refuses_a_checkpoint_its_processor_does_not_serve() {
         matches!(&resolved, Err(MmError::Unsupported { message, .. }) if message.contains("image marker")),
         "{resolved:?}"
     );
-    // transformers also loads added_tokens_decoder, and its version may pick a companion file.
-    let companion = json!({"fast_tokenizer_files": ["tokenizer.4.0.0.json"]});
-    let added = |token: Value| json!({"added_tokens": [token]});
-    for (tokenizer_config, file) in [
-        (
-            json!({"added_tokens_decoder": {"128100": {"content": "<im_patch><im_patch>"}}}),
-            None,
-        ),
-        (
-            companion.clone(),
-            Some(added(
-                json!({"id": 128100, "content": "<im_patch><im_patch>"}),
-            )),
-        ),
-        (
-            companion.clone(),
-            Some(added(json!({"id": 128100, "content": "<im_patch>"}))),
-        ),
+    // transformers adds added_tokens_decoder, and its version may pick a companion file.
+    for tokenizer_config in [
+        json!({"added_tokens_decoder": {"128100": {"content": "<im_patch><im_patch>"}}}),
+        json!({"added_tokens_decoder": {"128100": {"content": "<im_patch>"}}}),
+        json!({"fast_tokenizer_files": ["assets/tokenizer.5.0.0.json"]}),
     ] {
         let mut files = step3_checkpoints()[0].files.clone();
         files.push(("tokenizer_config.json", tokenizer_config));
-        files.extend(file.map(|file| ("tokenizer.4.0.0.json", file)));
         let resolved = spec_from_model_dir(&ModelDir::new(&files).0);
         assert!(
             matches!(&resolved, Err(MmError::Unsupported { .. })),
@@ -1042,12 +1028,8 @@ fn step3_vl_refuses_a_checkpoint_its_processor_does_not_serve() {
     }
     // The published checkpoints repeat the markers there with the same ids.
     let mut files = step3_checkpoints()[0].files.clone();
-    let same = json!({"added_tokens_decoder": {"128001": {"content": "<im_patch>"}}, "fast_tokenizer_files": ["tokenizer.4.0.0.json"]});
+    let same = json!({"added_tokens_decoder": {"128001": {"content": "<im_patch>"}}, "fast_tokenizer_files": []});
     files.push(("tokenizer_config.json", same));
-    files.push((
-        "tokenizer.4.0.0.json",
-        added(json!({"id": 128001, "content": "<im_patch>"})),
-    ));
     let resolved = spec_from_model_dir(&ModelDir::new(&files).0);
     assert!(resolved.is_ok(), "{resolved:?}");
 }

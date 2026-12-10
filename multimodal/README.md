@@ -1786,6 +1786,11 @@ if let ProcessorSpec::Step3Vl(step3) = &mut spec {
 }
 ```
 
+The family drops alpha, as the checkpoint's `load_image` does. vLLM's
+media loader composites a transparent image onto white before its Step3
+port sees it, so a vLLM host composites RGBA input onto white before it
+calls the family.
+
 The resolver refuses a processor reference other than
 `processing_step3.Step3VLProcessor`, a processor class that is not a
 string, or that is not `Step3VLProcessor` when no reference is given, a
@@ -1798,12 +1803,13 @@ a `config.json` `image_token_id` that is missing or is not the
 `<im_patch>` id, an added token that holds one of the six image markers
 (the worker tokenizes the expanded markers, so such a token merges
 them), and a second id for a marker. It reads the added tokens of
-`tokenizer.json`, of `added_tokens_decoder` in `tokenizer_config.json`
-and of every `fast_tokenizer_files` entry, because the worker's
-transformers version picks the file. A processor file that
-`AutoProcessor` reads and that is not a JSON object is `InvalidInput`.
-`build_processor` refuses `enable_patch = false` with `hf` sizing,
-because the remote code ignores the flag.
+`tokenizer.json` and of `added_tokens_decoder` in
+`tokenizer_config.json`, and it refuses a `fast_tokenizer_files` list,
+because the worker's transformers version can load one of those files in
+place of `tokenizer.json`. A processor file that `AutoProcessor` reads
+and that is not a JSON object is `InvalidInput`. `build_processor`
+refuses `enable_patch = false` with `hf` sizing, because the remote code
+ignores the flag.
 
 - **Decode.** `decode_rgb_exif_transposed` applies the EXIF orientation,
   like transformers' `load_image`.

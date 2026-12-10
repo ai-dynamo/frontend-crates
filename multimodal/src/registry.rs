@@ -2164,8 +2164,16 @@ pub fn spec_from_model_dir(dir: &std::path::Path) -> Result<ProcessorSpec> {
             ];
             let mut added = NemotronTokenizer::<serde::de::IgnoredAny>::parse(&tokenizer()?)?;
             // transformers adds added_tokens_decoder, and its version may load a
-            // fast_tokenizer_files entry in place of tokenizer.json: check them all.
+            // fast_tokenizer_files entry in place of tokenizer.json, which the crate reads.
             if let Some(tokenizer_config) = &tokenizer_config {
+                let companions = &tokenizer_config["fast_tokenizer_files"];
+                if !companions.is_null()
+                    && companions.as_array().is_none_or(|files| !files.is_empty())
+                {
+                    return Err(MmError::unsupported(format!(
+                        "{model_type}: fast_tokenizer_files cannot be honored"
+                    )));
+                }
                 let decoder = tokenizer_config["added_tokens_decoder"].as_object();
                 added
                     .added_tokens
@@ -2176,17 +2184,6 @@ pub fn spec_from_model_dir(dir: &std::path::Path) -> Result<ProcessorSpec> {
                             content,
                         })
                     }));
-                let files = tokenizer_config["fast_tokenizer_files"].as_array();
-                let names = files.into_iter().flatten().filter_map(Value::as_str);
-                for name in names.filter(|name| !name.contains(['/', '\\'])) {
-                    if let Some(file) = read_optional_json(dir, name)? {
-                        let file: NemotronTokenizer<serde::de::IgnoredAny> =
-                            serde_json::from_value(file).map_err(|error| {
-                                MmError::invalid_input_with_source(format!("invalid {name}"), error)
-                            })?;
-                        added.added_tokens.extend(file.added_tokens);
-                    }
-                }
             }
             resolve_step3_vl(&config, selectors, added).map(ProcessorSpec::Step3Vl)
         }
