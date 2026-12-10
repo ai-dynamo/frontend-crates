@@ -929,11 +929,6 @@ fn step3_vl_refuses_a_checkpoint_its_processor_does_not_serve() {
             json!({"model_type": "step3p7", "image_token_id": 128001}),
             json!({}),
         ),
-        // The checkpoint's processor cuts patches whatever the flag says.
-        (
-            json!({"model_type": "step3_vl", "image_token_id": 128001, "vision_config": {"enable_patch": false}}),
-            step3_remote(),
-        ),
         (
             json!({"model_type": "step5_vl", "image_token_id": 128001, "vision_config": {"enable_patch": null}}),
             json!({}),
@@ -1007,7 +1002,7 @@ fn step3_vl_refuses_a_checkpoint_its_processor_does_not_serve() {
 
 #[test]
 fn a_vllm_host_sets_vllm_sizing() {
-    let [_, flash, ..] = step3_checkpoints();
+    let [_, mut flash, ..] = step3_checkpoints();
     let mut spec = spec_from_model_dir(&flash.dir().0).unwrap();
     let image = MediaMetadata::Image {
         width: 728,
@@ -1023,6 +1018,24 @@ fn a_vllm_host_sets_vllm_sizing() {
         step3.sizing = Step3VlSizing::Vllm;
     }
     assert_eq!(tokens(&spec), 504);
+    // The checkpoint's processor cuts patches whatever the flag says; vLLM's port reads it.
+    for (_, config) in flash
+        .files
+        .iter_mut()
+        .filter(|(file, _)| *file == "config.json")
+    {
+        config["vision_config"]["enable_patch"] = json!(false);
+    }
+    let mut spec = spec_from_model_dir(&flash.dir().0).unwrap();
+    let refused = build_processor(spec.clone()).err();
+    assert!(
+        matches!(refused, Some(MmError::InvalidInput { .. })),
+        "{refused:?}"
+    );
+    if let ProcessorSpec::Step3Vl(step3) = &mut spec {
+        step3.sizing = Step3VlSizing::Vllm;
+    }
+    assert_eq!(tokens(&spec), 171);
 }
 
 #[test]

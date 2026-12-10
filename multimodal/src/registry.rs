@@ -3640,9 +3640,10 @@ const STEP3_VL: [&str; 4] = ["step3_vl", "step3p7", "step5_vl", "step_robotics"]
 /// reference, `AutoProcessor` finds no processor (transformers has no
 /// `Step3VLProcessor`), so such a checkpoint (Step-5-Preview) runs only on vLLM's
 /// port and takes `vllm` sizing, which also reads `vision_config.enable_patch`.
-/// The checkpoint's processor ignores that flag, so with `hf` sizing a checkpoint
-/// that turns the patches off is refused. A `step3p7` checkpoint without the
-/// reference loads transformers' own `Step3p7Processor`, so it is refused too.
+/// The checkpoint's processor ignores that flag, so `build_processor` refuses a
+/// checkpoint that turns the patches off until the host sets `vllm` sizing. A
+/// `step3p7` checkpoint without the reference loads transformers' own
+/// `Step3p7Processor`, so it is refused.
 /// `selectors` are the settings that `AutoProcessor` reads, in its order.
 fn resolve_step3_vl(
     config: &Value,
@@ -3668,8 +3669,8 @@ fn resolve_step3_vl(
         (_, None) => Step3VlSizing::Vllm,
     };
     let enable_patch = match config["vision_config"].get("enable_patch") {
-        None | Some(Value::Bool(true)) => true,
-        Some(Value::Bool(false)) if sizing == Step3VlSizing::Vllm => false,
+        None => true,
+        Some(Value::Bool(enable)) => *enable,
         Some(other) => {
             return refuse(format!(
                 "vision_config.enable_patch = {other} cannot be honored"
@@ -3707,7 +3708,11 @@ fn resolve_step3_vl(
             spec.image_token_id
         ));
     }
-    Step3VlProcessor::new(spec.clone())?;
+    // Checked with `vllm` sizing, which a vLLM host may set and which honors enable_patch = false.
+    Step3VlProcessor::new(Step3VlSpec {
+        sizing: Step3VlSizing::Vllm,
+        ..spec.clone()
+    })?;
     Ok(spec)
 }
 

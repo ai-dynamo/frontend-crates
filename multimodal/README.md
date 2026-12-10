@@ -1790,14 +1790,15 @@ The resolver refuses a processor reference other than
 `processing_step3.Step3VLProcessor`, a processor class that is not a
 string, or that is not `Step3VLProcessor` when no reference is given, a
 `step3p7` checkpoint without the reference (transformers serves it with
-its own `Step3p7Processor`), a `vision_config.enable_patch` other than
-`true` with `hf` sizing (the remote code ignores the flag), a
-`vision_config.patch_size` other than 14 (its default) or a `step3_vl`
-`understand_projector_stride` other than 2 (the model sizes its features
-from them, while the processor hard-codes 169 and 81), and a
-`config.json` `image_token_id` that is missing or is not the
+its own `Step3p7Processor`), a `vision_config.enable_patch` that is not
+a boolean, a `vision_config.patch_size` other than 14 (its default) or a
+`step3_vl` `understand_projector_stride` other than 2 (the model sizes
+its features from them, while the processor hard-codes 169 and 81), and
+a `config.json` `image_token_id` that is missing or is not the
 `<im_patch>` id. A processor file that `AutoProcessor` reads and that is
-not a JSON object is `InvalidInput`.
+not a JSON object is `InvalidInput`. `build_processor` refuses
+`enable_patch = false` with `hf` sizing, because the remote code ignores
+the flag.
 
 - **Decode.** `decode_rgb_exif_transposed` applies the EXIF orientation,
   like transformers' `load_image`.
