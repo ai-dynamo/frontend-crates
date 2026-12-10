@@ -15,6 +15,7 @@
 ## Conformance captures
 
 - Before conformance work, read [Latest captures and retained history](conformance/README.md#latest-captures-and-retained-history). Latest YAML lives in `conformance/fixtures-unified-v2/families/<family>/<implementation>.yaml`. Latest-only tests and generation must work without reading retained history or archives. Preserve historical files.
+- Use `Latest` in the release selector. For a recorded cell, show the version recorded for that family and mode in the tooltip. For a synthesized unsupported cell, show the version when the capture catalog identifies a single release for that mode. Otherwise, keep `Latest`. Viewer tests should read expected release versions from the capture catalog so a v1 release bump needs no test edits.
 - Dynamo v2 keeps only its newest stable release as history. Don't add older v2 releases or patches, and don't back-capture v2. Older v2 history files already on main can stay until someone removes them. Back-capture is optional for v1 only; state which releases actually ran.
 - Never commit `conformance/fixtures-unified-v2/executions/` or `conformance/fixtures-unified-v2/receipts/`.
 - The post-merge `reconcile-captures` job reapplies the open `automation/dynamo-captures` PR on every run, so stale content carries forward. To start clean, close that PR, delete its branch, and rerun the job on `main`.

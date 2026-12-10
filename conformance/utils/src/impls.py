@@ -121,6 +121,11 @@ UNIFIED_MARKER_FAMILIES = {
 }
 
 
+# These families have no supported v1 Latest pipeline. Keep this policy out of
+# parser_families.yaml, whose bytes are part of the frozen v2 adapter digest.
+V1_UNAVAILABLE_FAMILIES: frozenset[str] = frozenset({"beam", "mistral_4", "muse_glimmer", "muse_spark"})
+
+
 def unified_grammar_family(family: str) -> str:
     return _REGISTRY["unified"].get(family, {}).get("grammar", family)
 

@@ -18,7 +18,7 @@ from capture_stimulus import (
     validate_execution,
 )
 from capture_unified_job import build_job
-from impls import parser_families_path
+from impls import V1_UNAVAILABLE_FAMILIES, parser_families_path
 import normalized_yaml
 from numeric_cases import canonical_arguments, canonical_events
 import unified_history
@@ -102,6 +102,24 @@ def compare_results(job, document, recorded, implementation, version, job_bytes)
     return dict(counts)
 
 
+def compare_unsupported(job, document, implementation, version, job_bytes):
+    """A family declared unavailable in v1 must stay unsupported in every case.
+
+    The probe checks only the family's configured v1 pipelines.
+    """
+    validate_execution(document, job, job_bytes, implementation, version)
+    if not job["cases"]:
+        raise ValueError("Latest authored requests are empty")
+    for case in job["cases"]:
+        outcome = execution_outcome(document["results"][case["id"]], "batch")
+        if outcome != ("unsupported_capability", "unsupported_family"):
+            raise ValueError(
+                f"{case['id']}: {job['family']} is declared unavailable in v1 but the "
+                f"published v1 crate returned {outcome}"
+            )
+    return {"unsupported_capability": len(job["cases"])}
+
+
 def replay(root, work, *, pin_test_release=False):
     store = root / capture_sources.STORE / "families"
     families = sorted(path.parent.name for path in store.glob("*/inputs_and_golden.yaml"))
@@ -126,6 +144,13 @@ def replay(root, work, *, pin_test_release=False):
         path.write_text(json.dumps(job, ensure_ascii=False) + "\n")
         jobs.append(path)
         for implementation in ("dynamo_v1", "dynamo_v1_jail"):
+            if family in V1_UNAVAILABLE_FAMILIES:
+                # The replay checks the configured v1 adapter outcome. A missing
+                # pipeline supplies empty parser names.
+                if any(row["surface"] == "unified" and row["family"] == family
+                       and row["implementation"] == implementation for row in catalog["captures"]):
+                    raise ValueError(f"{family} is declared unavailable in v1 but has a {implementation} Latest")
+                continue
             version, records = latest_records(root, family, implementation, catalog=catalog)
             versions.add(version)
             recorded[family, implementation] = records
@@ -154,9 +179,13 @@ def replay(root, work, *, pin_test_release=False):
             document = json.loads(output.read_bytes())
             if document["provenance"]["crate_checksum"] != target[0]["checksum"]:
                 raise ValueError("Latest v1 producer checksum differs from inventory")
-            summary[f"{job['family']}/{implementation}"] = compare_results(
-                job, document, recorded[job["family"], implementation], implementation, version, job_bytes,
-            )
+            if job["family"] in V1_UNAVAILABLE_FAMILIES:
+                result = compare_unsupported(job, document, implementation, version, job_bytes)
+            else:
+                result = compare_results(
+                    job, document, recorded[job["family"], implementation], implementation, version, job_bytes,
+                )
+            summary[f"{job['family']}/{implementation}"] = result
     (work / "comparison.json").write_text(json.dumps(summary, indent=2) + "\n")
     return summary
 
