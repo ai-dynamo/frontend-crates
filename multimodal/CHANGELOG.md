@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+## [0.2.45](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-multimodal-v0.2.44...dynamo-multimodal-v0.2.45) - 2026-12-10
+
+### Features
+
+- *(multimodal)* Add FrameRule and plan_frames for video frames ([#786](https://github.com/ai-dynamo/frontend-crates/pull/786))
+
 ## [0.2.44](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-multimodal-v0.2.43...dynamo-multimodal-v0.2.44) - 2026-12-10
 
 ### Features
