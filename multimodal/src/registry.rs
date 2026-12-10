@@ -1207,7 +1207,7 @@ fn resolve_inkling2(
         ));
     }
     // The class keys that each loader reads from each file. Inkling2Processor loads no video
-    // processor, and the model factory of the worker also reads its `AutoModel*` key.
+    // processor, and the model factory of the worker reads `AutoModelForImageTextToText`.
     let docs: [(&Value, Vec<&str>); 5] = [
         (&processor, vec!["AutoProcessor"]),
         (
@@ -1228,7 +1228,7 @@ fn resolve_inkling2(
         ),
         (
             config,
-            (["AutoConfig"].into_iter())
+            (["AutoConfig", "AutoModelForImageTextToText"].into_iter())
                 .chain(consulted(&[&processor, settings, &tokenizer_config]))
                 .collect(),
         ),
@@ -1241,32 +1241,27 @@ fn resolve_inkling2(
     let mut refused = false;
     for (doc, keys) in &docs {
         let tokenizer = std::ptr::eq(*doc, &tokenizer_config);
-        let model = std::ptr::eq(*doc, config);
-        let reads = |key: &str| keys.contains(&key) || (model && key.starts_with("AutoModel"));
         refused |= match doc.get("auto_map") {
             None => false,
             Some(Value::Object(map)) => {
-                if let Some(class) = map
-                    .get("AutoProcessor")
-                    .filter(|_| keys.contains(&"AutoProcessor"))
+                if let Some(class) =
+                    (map.get("AutoProcessor")).filter(|_| keys.contains(&"AutoProcessor"))
                 {
                     processor_class = class;
                 }
                 // AutoConfig and the model factory also fail on a null class.
                 (map.iter()).any(|(key, class)| {
                     key != "AutoProcessor"
-                        && reads(key)
-                        && (!class.is_null() || key == "AutoConfig" || key.starts_with("AutoModel"))
+                        && keys.contains(&key.as_str())
+                        && (!class.is_null()
+                            || key == "AutoConfig"
+                            || key == "AutoModelForImageTextToText")
                 })
             }
             Some(Value::Array(names)) => {
-                tokenizer || (names.iter()).any(|name| name.as_str().is_some_and(reads))
+                tokenizer || keys.iter().any(|key| names.iter().any(|name| name == key))
             }
-            Some(Value::String(names)) => {
-                tokenizer
-                    || keys.iter().any(|key| names.contains(key))
-                    || (model && names.contains("AutoModel"))
-            }
+            Some(Value::String(names)) => tokenizer || keys.iter().any(|key| names.contains(key)),
             Some(_) => !keys.is_empty(),
         };
     }
@@ -1341,6 +1336,12 @@ fn resolve_inkling2(
         return Err(MmError::invalid_input(format!(
             "inkling2: {key} is not an object or null"
         )));
+    }
+    // The model builds the vision tower that `vision_config.model_type` names.
+    if (config["vision_config"].get("model_type")).is_some_and(|kind| kind != "inkling2_vision") {
+        return Err(MmError::unsupported(
+            "inkling2: vision_config.model_type cannot be honored",
+        ));
     }
     // `Inkling2VisionConfig` maps `native_patch_size` and `adapter_merge_size` onto
     // `patch_size` and `spatial_merge_size`, and the alias wins.
