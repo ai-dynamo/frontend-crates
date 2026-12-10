@@ -68,6 +68,21 @@ TRANSPARENCY = [
     "palette_trns_newline_40x30.png",
     "two_controls_40x30.gif",
 ]
+# Forms whose pixels the image crate decodes otherwise than Pillow, which the
+# crate refuses as `decode_native` does.
+BMP_GATE = "Dynamo refuses palette, RLE and 16-bit BMP; Pillow reads their pixels in its own way"
+GATED = {
+    "bmp16_555_50x40.bmp": BMP_GATE,
+    "bmp16_565_50x40.bmp": BMP_GATE,
+    "bmp16_alpha_mask_50x40.bmp": BMP_GATE,
+    "palette_64x48.bmp": BMP_GATE,
+    "rle8_gap_40x30.bmp": BMP_GATE,
+    "two_color_8bit_40x30.bmp": BMP_GATE,
+    "local_ramp_table_40x30.gif": "Dynamo refuses a gray-ramp local color table beside a global "
+    "table; Pillow paints the frame with the global table",
+    "interlace_text_1x32.png": "Dynamo refuses a text chunk named interlace before IDAT; Pillow "
+    "reads the keyword back as its deinterlace switch",
+}
 # Upscales to the pixel minimum, sizes that round to whole 32-pixel cells, a
 # strip that rounds to no cell, and the aspect ratios over 200 that both refuse.
 SIZES = [
@@ -118,6 +133,9 @@ CRATE = {
         "aspect_201_4020x20.png",
     ]
 }
+CRATE.update(
+    {name: {"rust_error": "Unsupported", "known_gap": gap} for name, gap in GATED.items()}
+)
 
 
 def prompt(images):
@@ -184,7 +202,7 @@ def cases(model_dir, load=hf.processor):
             "input_ids": tokenizer.encode(prompt(len(images)), add_special_tokens=False),
         }
 
-    for name in FORMATS + TRANSPARENCY + SIZES:
+    for name in FORMATS + TRANSPARENCY + list(GATED) + SIZES:
         yield case(name, [name])
     yield case(*MULTI)
     for name, image, bounds in BOUNDS:

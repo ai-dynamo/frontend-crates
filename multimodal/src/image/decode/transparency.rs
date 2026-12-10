@@ -4,6 +4,7 @@
 //! vLLM 0.35.0 `convert_image_mode(image, "RGB")`: Pillow's `convert("RGBA")`, then a
 //! paste over white.
 
+use super::native::{refuse_gray_ramp, refuse_header_gaps};
 use super::smart::decode_rgb_over_white;
 use super::{DecodeLimits, GifImage, decode_rgb_exif_transposed, format, invalid};
 use crate::{MmError, Result};
@@ -12,6 +13,12 @@ use std::io::Cursor;
 
 /// `convert_image_mode(ImageOps.exif_transpose(Image.open(f)), "RGB")`.
 pub fn decode_rgb_on_white(data: &[u8], limits: &DecodeLimits) -> Result<(Vec<u8>, usize, usize)> {
+    // `decode_native` refuses these forms too: the image crate decodes their pixels otherwise.
+    let format = format(data)?;
+    refuse_header_gaps(data, format)?;
+    if format == ImageFormat::Gif {
+        refuse_gray_ramp(&GifImage::new(data)?)?;
+    }
     // Without a key, the image crate's alpha is the alpha of Pillow's `convert("RGBA")`.
     let Some(key) = pillow_key(data)? else {
         return decode_rgb_over_white(data, limits);
@@ -203,6 +210,38 @@ mod tests {
             "/tests/fixtures/mm_parity/images"
         );
         std::fs::read(format!("{images}/{name}")).unwrap()
+    }
+
+    #[test]
+    fn refuses_the_forms_that_the_native_decode_refuses() {
+        let bmp = "bmp: only uncompressed 24-bit and 32-bit files are mirrored";
+        for (name, refusal) in [
+            ("bmp16_555_50x40.bmp", bmp),
+            ("bmp16_565_50x40.bmp", bmp),
+            ("bmp16_alpha_mask_50x40.bmp", bmp),
+            ("palette_64x48.bmp", bmp),
+            ("rle8_gap_40x30.bmp", bmp),
+            ("two_color_8bit_40x30.bmp", bmp),
+            (
+                "local_ramp_table_40x30.gif",
+                "gif: a gray-ramp local color table beside a global one is not mirrored",
+            ),
+            (
+                "interlace_text_1x32.png",
+                "png: a text chunk named interlace is not mirrored",
+            ),
+        ] {
+            let limits = DecodeLimits::default();
+            for result in [
+                decode_rgb_on_white(&corpus(name), &limits).map(|_| ()),
+                super::super::decode_native(&corpus(name), &limits).map(|_| ()),
+            ] {
+                assert!(
+                    matches!(&result, Err(MmError::Unsupported { message, .. }) if message == refusal),
+                    "{name}: {result:?}"
+                );
+            }
+        }
     }
 
     /// The keys that Pillow 12.3.0 reads by other rules than the image crate.

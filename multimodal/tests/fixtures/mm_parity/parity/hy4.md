@@ -2,14 +2,14 @@
 
 [All models](../PARITY.md). `report.py` writes this page from `hy4.json` and `notes/hy4.toml`. Do not edit it.
 
-`tencent/Hy4` at revision `d5189e504c`, 63 cases. Each framework runs each case from the image bytes. Its output is compared with the baseline (HF): `HYV4VLProcessor`, transformers 5.27.0, `torchvision` backend.
+`tencent/Hy4` at revision `d5189e504c`, 71 cases. Each framework runs each case from the image bytes. Its output is compared with the baseline (HF): `HYV4VLProcessor`, transformers 5.27.0, `torchvision` backend.
 
 | framework | same as HF | differs | cannot run |
 | --- | ---: | ---: | ---: |
-| dynamo-multimodal | 40 | 23 | 0 |
-| vLLM | 40 | 23 | 0 |
+| dynamo-multimodal | 40 | 31 | 0 |
+| vLLM | 48 | 23 | 0 |
 
-The crate gives the same result as vLLM in 63 of 63 cases.
+The crate gives the same result as vLLM in 63 of 71 cases; 8 cases are known gaps.
 
 ## Why each framework differs from HF
 
@@ -17,8 +17,8 @@ The crate gives the same result as vLLM in 63 of 63 cases.
 | --- | --- | --- | --- |
 | dynamo-multimodal | features | 23 of 57 | The crate follows vLLM: it puts an image with an alpha band over white, makes the tRNS gray of the 16-bit gray PNG white, and gives the PIL cases the torchvision values. |
 | dynamo-multimodal | shapes, grid, ids, mrope, offsets | 5 of 57 | The crate follows vLLM, which replaces a request's `size` with the checkpoint's `min_pixels` and `max_pixels`, so the pixel bounds of a request do not change the resize. |
-| vLLM | features | 23 of 57 | vLLM puts an image with an alpha band over white when it decodes, where HF's `load_image` drops the band, and it makes the tRNS gray of the 16-bit gray PNG white, where HF matches no pixel. vLLM's own image processor has no PIL backend, so the PIL cases get the torchvision values. |
-| vLLM | shapes, grid, ids, mrope, offsets | 5 of 57 | vLLM's image processor replaces the request's `size` with the checkpoint's `min_pixels` and `max_pixels`, so the pixel bounds of a request do not change the resize. |
+| vLLM | features | 23 of 65 | vLLM puts an image with an alpha band over white when it decodes, where HF's `load_image` drops the band, and it makes the tRNS gray of the 16-bit gray PNG white, where HF matches no pixel. vLLM's own image processor has no PIL backend, so the PIL cases get the torchvision values. |
+| vLLM | shapes, grid, ids, mrope, offsets | 5 of 65 | vLLM's image processor replaces the request's `size` with the checkpoint's `min_pixels` and `max_pixels`, so the pixel bounds of a request do not change the resize. |
 
 Fields: `ids` the expanded prompt, `offsets` the feature spans, `grid` the
 patch grid, `shapes` and `features` the pixel values, `mrope` the M-RoPE
@@ -27,6 +27,14 @@ positions and delta. `omits`: the framework does not give the field.
 framework accepts an input that HF refuses. `n/a`: the framework cannot run the
 case. Cases: the cases with the difference, of those where it can occur (the
 framework runs the case, and HF or the framework gives a value for the field).
+
+## Known gaps of the crate
+
+| cases | why |
+| --- | --- |
+| `bmp16_555_50x40.bmp`, `bmp16_565_50x40.bmp`, `bmp16_alpha_mask_50x40.bmp`, `palette_64x48.bmp`, `rle8_gap_40x30.bmp`, `two_color_8bit_40x30.bmp` | Dynamo refuses palette, RLE and 16-bit BMP; Pillow reads their pixels in its own way |
+| `local_ramp_table_40x30.gif` | Dynamo refuses a gray-ramp local color table beside a global table; Pillow paints the frame with the global table |
+| `interlace_text_1x32.png` | Dynamo refuses a text chunk named interlace before IDAT; Pillow reads the keyword back as its deinterlace switch |
 
 <details><summary>Case by case</summary>
 
@@ -64,6 +72,14 @@ framework runs the case, and HF or the framework gives a value for the field).
 | rgb48_trns_40x30.png | = | = |
 | palette_trns_newline_40x30.png | = | = |
 | two_controls_40x30.gif | = | = |
+| bmp16_555_50x40.bmp | gap | = |
+| bmp16_565_50x40.bmp | gap | = |
+| bmp16_alpha_mask_50x40.bmp | gap | = |
+| palette_64x48.bmp | gap | = |
+| rle8_gap_40x30.bmp | gap | = |
+| two_color_8bit_40x30.bmp | gap | = |
+| local_ramp_table_40x30.gif | gap | = |
+| interlace_text_1x32.png | gap | = |
 | one_1x1.png | = | = |
 | rgb_3x5.png | = | = |
 | tiny_10x10.png | = | = |

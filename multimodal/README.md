@@ -1735,7 +1735,10 @@ processor.
   transparency entry than the image crate, so the decode paints that entry's
   pixels white. It refuses a key color that another palette entry shares, a
   black key when an index can pass the palette, and a tRNS chunk after IDAT,
-  because Pillow reads them otherwise.
+  because Pillow reads them otherwise. It also refuses the forms that
+  `decode_native` refuses: palette, RLE and 16-bit BMP, a gray-ramp GIF
+  local color table beside a global one, and a PNG text chunk named
+  `interlace`.
 - **Patches.** One f32 item per image, `[(H / 16) * (W / 16), 768]`: 16x16
   patches in row order, each patch in CHW order. The aux tensor
   `image_grid_thw` holds `[1, H / 16, W / 16]`.
@@ -1747,7 +1750,7 @@ processor.
   every axis, plus the row on the height axis and the column on the width
   axis. The next text starts at `base + max(rows, cols + 1)`.
 
-The `mm_parity` test replays the 63 cases of
+The `mm_parity` test replays the 71 cases of
 `tests/fixtures/mm_parity/hy4.json`.
 
 Not implemented: video. vLLM 0.35.0, the engine that serves Hy4, refuses the HF
