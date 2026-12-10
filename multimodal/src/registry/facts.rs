@@ -214,6 +214,7 @@ impl ProcessorSpec {
             | ProcessorSpec::DeepseekV41(_)
             | ProcessorSpec::MuseSpark(_)
             | ProcessorSpec::Inkling(_)
+            | ProcessorSpec::Inkling2(_)
             | ProcessorSpec::Llava(_)
             | ProcessorSpec::Phi3V(_)
             | ProcessorSpec::Gemma4(_)
