@@ -111,7 +111,8 @@ def spec_shared(model_dir):
 
 def files(model_dir):
     """The files the crate's spec resolver reads: `config.json` cut to
-    `model_type`, `processor_config.json`, and `tokenizer.json` cut to the
+    `model_type` and the two widths that `validate_architecture` compares,
+    `processor_config.json`, and `tokenizer.json` cut to the
     added image token, which its vocabulary holds so that the tokenizers
     library loads it at its id."""
     config = json.loads((model_dir / "config.json").read_text())
@@ -119,7 +120,11 @@ def files(model_dir):
     tokenizer = json.loads((model_dir / "tokenizer.json").read_text())
     image = [token for token in tokenizer["added_tokens"] if token["content"] == processor["image_token"]]
     checkpoint = {
-        "config.json": {"model_type": config["model_type"]},
+        "config.json": {
+            "model_type": config["model_type"],
+            "text_config": {"hidden_size": config["text_config"]["hidden_size"]},
+            "vision_config": {"text_hidden_size": config["vision_config"]["text_hidden_size"]},
+        },
         "processor_config.json": processor,
         "tokenizer.json": {
             "added_tokens": image,

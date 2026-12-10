@@ -1,6 +1,12 @@
 {
   "config.json": {
-    "model_type": "inkling2_loop"
+    "model_type": "inkling2_loop",
+    "text_config": {
+      "hidden_size": 2304
+    },
+    "vision_config": {
+      "text_hidden_size": 2304
+    }
   },
   "processor_config.json": {
     "image_processor": {

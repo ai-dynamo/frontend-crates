@@ -188,6 +188,7 @@ fn the_size_is_the_vision_cell() {
         json!({"patch_size": 8, "spatial_merge_size": 3, "adapter_merge_size": 4}),
     ] {
         files["config.json"]["vision_config"] = vision_config;
+        files["config.json"]["vision_config"]["text_hidden_size"] = json!(2304);
         let spec = resolve(&files).unwrap();
         assert_eq!((spec.patch_height, spec.patch_width), (32, 32));
     }
@@ -355,6 +356,26 @@ fn accepts_what_transformers_also_loads() {
         |files| {
             files["config.json"]["model_type"] = json!("inkling2");
             files["config.json"]["vision_config"]["model_type"] = Value::Null;
+        },
+        |files| files["config.json"]["text_config"]["model_type"] = json!("llama"),
+        |files| {
+            let vision = files["config.json"]["vision_config"]
+                .as_object_mut()
+                .unwrap();
+            vision.remove("text_hidden_size");
+            files["config.json"]["text_config"]["hidden_size"] = json!(4608);
+        },
+        |files| {
+            let text = files["config.json"]["text_config"].as_object_mut().unwrap();
+            text.remove("hidden_size");
+        },
+        |files| {
+            files["config.json"]["model_type"] = json!("inkling2");
+            files["config.json"]["text_config"] = Value::Null;
+            let vision = files["config.json"]["vision_config"]
+                .as_object_mut()
+                .unwrap();
+            vision.remove("text_hidden_size");
         },
         |files| {
             files["video_preprocessor_config.json"] =
@@ -554,6 +575,11 @@ fn refuses_what_transformers_cannot_run_or_the_crate_cannot_honor() {
             files["config.json"]["model_type"] = json!("inkling2");
             files["config.json"]["vision_config"]["model_type"] = json!({});
         },
+        |files| files["config.json"]["text_config"]["model_type"] = json!(["inkling2_loop_text"]),
+        |files| {
+            files["config.json"]["model_type"] = json!("inkling2");
+            files["config.json"]["text_config"]["model_type"] = json!({});
+        },
         |files| {
             let processor = files["processor_config.json"].as_object_mut().unwrap();
             processor.remove("processor_class");
@@ -751,6 +777,25 @@ fn refuses_what_transformers_cannot_run_or_the_crate_cannot_honor() {
             let processor = files["processor_config.json"].as_object_mut().unwrap();
             processor.remove("processor_class");
             files["video_preprocessor_config.json"] = json!([]);
+        },
+        |files| {
+            let vision = files["config.json"]["vision_config"]
+                .as_object_mut()
+                .unwrap();
+            vision.remove("text_hidden_size");
+        },
+        |files| {
+            files["config.json"]["vision_config"] = json!({});
+            files["config.json"]["text_config"] = Value::Null;
+        },
+        |files| {
+            files["config.json"]["vision_config"] = Value::Null;
+            files["config.json"]["text_config"]["hidden_size"] = json!(4608);
+        },
+        |files| files["config.json"]["vision_config"]["text_hidden_size"] = Value::Null,
+        |files| {
+            files["config.json"]["model_type"] = json!("inkling2");
+            files["config.json"]["vision_config"]["text_hidden_size"] = json!(4608);
         },
     ] {
         assert!(matches!(refused(edit), MmError::InvalidInput { .. }));

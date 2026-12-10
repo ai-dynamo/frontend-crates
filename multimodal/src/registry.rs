@@ -1337,28 +1337,50 @@ fn resolve_inkling2(
             "inkling2: {key} is not an object or null"
         )));
     }
+    // Weight loading hashes the `model_type` of each sub-config.
+    if let Some(key) = ["text_config", "vision_config"].into_iter().find(|key| {
+        (config[*key].get("model_type")).is_some_and(|kind| kind.is_array() || kind.is_object())
+    }) {
+        return Err(MmError::unsupported(format!(
+            "inkling2: {key}.model_type cannot be honored"
+        )));
+    }
     // Inkling 2 Loop builds its vision tower with `AutoModel.from_config`, which takes the class
     // that `vision_config.model_type` names and reads the `AutoModel` key of its `auto_map`
-    // without remote code. `inkling2` always builds `Inkling2VisionModel`. Weight loading
-    // hashes the type.
+    // without remote code. `inkling2` always builds `Inkling2VisionModel`.
     let tower = &config["vision_config"];
-    let kind = tower.get("model_type");
-    let stock = match config["model_type"] == "inkling2_loop" {
-        true => {
-            kind.is_none_or(|kind| kind == "inkling2_vision")
-                && (tower.get("auto_map")).is_none_or(|map| match map {
-                    Value::Object(map) => map.get("AutoModel").is_none_or(Value::is_string),
-                    Value::Array(names) => !names.iter().any(|name| name == "AutoModel"),
-                    Value::String(names) => !names.contains("AutoModel"),
-                    _ => false,
-                })
-        }
-        false => kind.is_none_or(|kind| !kind.is_array() && !kind.is_object()),
-    };
-    if !stock {
+    let looped = config["model_type"] == "inkling2_loop";
+    if looped
+        && !((tower.get("model_type")).is_none_or(|kind| kind == "inkling2_vision")
+            && (tower.get("auto_map")).is_none_or(|map| match map {
+                Value::Object(map) => map.get("AutoModel").is_none_or(Value::is_string),
+                Value::Array(names) => !names.iter().any(|name| name == "AutoModel"),
+                Value::String(names) => !names.contains("AutoModel"),
+                _ => false,
+            }))
+    {
         return Err(MmError::unsupported(
             "inkling2: the vision tower cannot be honored",
         ));
+    }
+    // `validate_architecture` requires the projection width to equal the text width. An absent
+    // block takes the model default, and an `Inkling2VisionConfig` object defaults to 4608.
+    let base = Value::from(match looped {
+        true => 2304,
+        false => 4608,
+    });
+    let text = (config["text_config"].get("hidden_size")).unwrap_or(&base);
+    let fallback = match tower.is_object() {
+        true => Value::from(4608),
+        false => base.clone(),
+    };
+    let projection = tower.get("text_hidden_size").unwrap_or(&fallback);
+    if positive(projection, "vision_config.text_hidden_size")?
+        != positive(text, "text_config.hidden_size")?
+    {
+        return Err(MmError::invalid_input(format!(
+            "inkling2: vision_config.text_hidden_size {projection} is not text_config.hidden_size {text}"
+        )));
     }
     // `Inkling2VisionConfig` maps `native_patch_size` and `adapter_merge_size` onto
     // `patch_size` and `spatial_merge_size`, and the alias wins.
