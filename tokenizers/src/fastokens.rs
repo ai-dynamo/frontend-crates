@@ -132,14 +132,20 @@ impl Tokenizer for FastTokenizer {
         Ok(())
     }
 
-    // `fast_encoder` and `hf_decoder` are loaded from the same tokenizer.json,
-    // so the HF side's vocabulary introspection applies to both.
+    // Vocabulary introspection (`vocab_size`, `token_to_id`, `added_token_to_id`,
+    // `special_token_ids`) consistently reflects `hf_decoder`'s view, which
+    // promotes only `special: true` entries from `tokenizer_config.json`
+    // (whereas `fast_encoder` also merges `special: false` entries).
     fn vocab_size(&self) -> Option<usize> {
         self.hf_decoder.vocab_size()
     }
 
     fn token_to_id(&self, token: &str) -> Result<Option<TokenIdType>> {
         self.hf_decoder.token_to_id(token)
+    }
+
+    fn added_token_to_id(&self, token: &str) -> Result<Option<TokenIdType>> {
+        self.hf_decoder.added_token_to_id(token)
     }
 
     fn special_token_ids(&self) -> Result<Vec<TokenIdType>> {
@@ -167,6 +173,9 @@ pub struct FastTikTokenTokenizer {
     id_to_bytes: FxHashMap<u32, Vec<u8>>,
     special_token_ids: HashSet<u32>,
     special_tokens: Vec<String>,
+    /// Explicitly declared added tokens from `added_tokens_decoder`, excluding
+    /// auto-generated `<|reserved_token_{id}|>` gap fillers.
+    explicit_added_tokens: FxHashMap<String, TokenIdType>,
     /// Every added-token id, `special: true` or not; see
     /// [`crate::reject_control_ids_in_ordinary_segment`].
     added_ids: HashSet<u32>,
@@ -182,7 +191,11 @@ impl FastTikTokenTokenizer {
         let profile = tiktoken::detect_tiktoken_profile(directory)?;
         let encoder = tiktoken::parse_tiktoken_file(path)?;
         let num_base_tokens = encoder.values().max().map_or(0, |&m| m + 1) as usize;
-        let tiktoken::AddedTokens { tokens, skip_ids } = tiktoken::load_added_tokens(
+        let tiktoken::AddedTokens {
+            tokens,
+            explicit_tokens,
+            skip_ids,
+        } = tiktoken::load_added_tokens(
             directory,
             num_base_tokens,
             profile.num_reserved_special_tokens,
@@ -213,6 +226,7 @@ impl FastTikTokenTokenizer {
             id_to_bytes,
             special_token_ids: skip_ids,
             special_tokens: special_token_strings,
+            explicit_added_tokens: explicit_tokens,
             added_ids,
         })
     }
@@ -269,6 +283,10 @@ impl Tokenizer for FastTikTokenTokenizer {
 
     fn token_to_id(&self, token: &str) -> Result<Option<TokenIdType>> {
         Ok(self.inner.token_to_id(token))
+    }
+
+    fn added_token_to_id(&self, token: &str) -> Result<Option<TokenIdType>> {
+        Ok(self.explicit_added_tokens.get(token).copied())
     }
 
     fn special_token_ids(&self) -> Result<Vec<TokenIdType>> {
@@ -535,10 +553,31 @@ mod tests {
             fast.token_to_id("Hello").unwrap(),
             hf.token_to_id("Hello").unwrap()
         );
+        assert_eq!(fast.token_to_id("He").unwrap(), Some(18));
+        assert_eq!(fast.added_token_to_id("He").unwrap(), None);
+        assert_eq!(
+            fast.added_token_to_id("He").unwrap(),
+            hf.added_token_to_id("He").unwrap()
+        );
         assert_eq!(
             fast.special_token_ids().unwrap(),
             hf.special_token_ids().unwrap()
         );
+
+        let fast_seg = FastTokenizer::from_file(SEGMENTED_TOKENIZER_PATH).unwrap();
+        let hf_seg = HuggingFaceTokenizer::from_file(SEGMENTED_TOKENIZER_PATH).unwrap();
+        assert_eq!(fast_seg.added_token_to_id("<s>").unwrap(), Some(1));
+        assert_eq!(
+            fast_seg.added_token_to_id("<s>").unwrap(),
+            hf_seg.added_token_to_id("<s>").unwrap()
+        );
+    }
+
+    #[test]
+    fn added_token_to_id_contract() {
+        crate::hf::assert_hf_schema_added_token_contract(|path| {
+            Box::new(FastTokenizer::from_file(path).unwrap())
+        });
     }
 
     #[test]
@@ -783,5 +822,154 @@ mod tiktoken_parity_tests {
             fast_suffix[..],
             "splitting at this special-token boundary must preserve fastokens ids"
         );
+    }
+
+    #[test]
+    fn added_token_to_id_contract_and_parity() {
+        let check_parity = |reference: &TikTokenTokenizer,
+                            fast: &FastTikTokenTokenizer,
+                            cases: &[(&str, Option<u32>)]| {
+            for &(token, expected) in cases {
+                assert_eq!(
+                    fast.added_token_to_id(token).unwrap(),
+                    expected,
+                    "fast mismatch for {token:?}"
+                );
+                assert_eq!(
+                    reference.added_token_to_id(token).unwrap(),
+                    expected,
+                    "tiktoken-rs mismatch for {token:?}"
+                );
+            }
+        };
+
+        // Default fixture: base-vocab-only, explicit added, auto-generated filler, and unknown.
+        let (reference, fast) = pair();
+        assert_eq!(fast.token_to_id("a").unwrap(), Some(97));
+        assert_eq!(
+            fast.token_to_id("<|reserved_token_475|>").unwrap(),
+            Some(475)
+        );
+        check_parity(
+            &reference,
+            &fast,
+            &[
+                ("a", None),
+                ("<|im_end|>", Some(474)),
+                ("<|reserved_token_475|>", None),
+                ("<|missing|>", None),
+            ],
+        );
+
+        // Custom config covering base-rank spelling reuse, special:false & omitted special,
+        // and explicitly declared reserved-like name vs auto-generated filler.
+        let source = Path::new(TIKTOKEN_PATH).parent().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        for file in ["tiktoken.model", "config.json"] {
+            std::fs::copy(source.join(file), dir.path().join(file)).unwrap();
+        }
+        let mut config: serde_json::Value = serde_json::from_str(
+            &std::fs::read_to_string(source.join("tokenizer_config.json")).unwrap(),
+        )
+        .unwrap();
+        config["added_tokens_decoder"]["475"] =
+            serde_json::json!({"content": "<|open|>", "special": false});
+        config["added_tokens_decoder"]["476"] = serde_json::json!({"content": "<|sep|>"});
+        config["added_tokens_decoder"]["477"] =
+            serde_json::json!({"content": "<|reserved_token_477|>", "special": true});
+        config["added_tokens_decoder"]["478"] =
+            serde_json::json!({"content": "a", "special": false});
+        std::fs::write(dir.path().join("tokenizer_config.json"), config.to_string()).unwrap();
+
+        let custom_path = dir.path().join("tiktoken.model");
+        let custom_path = custom_path.to_str().unwrap();
+        let custom_ref = TikTokenTokenizer::from_file_auto(custom_path).unwrap();
+        let custom_fast = FastTikTokenTokenizer::from_file_auto(custom_path).unwrap();
+        let specials = custom_fast.special_token_ids().unwrap();
+        assert_eq!(specials, custom_ref.special_token_ids().unwrap());
+
+        check_parity(
+            &custom_ref,
+            &custom_fast,
+            &[
+                ("b", None),
+                ("a", Some(478)),
+                ("<|im_end|>", Some(474)),
+                ("<|open|>", Some(475)),
+                ("<|sep|>", Some(476)),
+                ("<|reserved_token_477|>", Some(477)),
+                ("<|reserved_token_479|>", None),
+                ("<|missing|>", None),
+            ],
+        );
+        assert_eq!(custom_fast.token_to_id("b").unwrap(), Some(98));
+        assert_eq!(
+            custom_fast.token_to_id("<|reserved_token_479|>").unwrap(),
+            Some(479)
+        );
+        assert!(specials.contains(&474));
+        assert!(specials.contains(&477));
+        assert!(!specials.contains(&475));
+        assert!(!specials.contains(&476));
+        assert!(!specials.contains(&478));
+
+        // Without tokenizer_config.json or without added_tokens_decoder, all reserved
+        // slots are auto-generated fillers -> Ok(None) even though token_to_id finds them.
+        let bare_dir = tempfile::tempdir().unwrap();
+        for file in ["tiktoken.model", "config.json"] {
+            std::fs::copy(source.join(file), bare_dir.path().join(file)).unwrap();
+        }
+        let bare_path = bare_dir.path().join("tiktoken.model");
+        let bare_path = bare_path.to_str().unwrap();
+        for cfg in [None, Some("{}")] {
+            if let Some(contents) = cfg {
+                std::fs::write(bare_dir.path().join("tokenizer_config.json"), contents).unwrap();
+            }
+            let bare_ref = TikTokenTokenizer::from_file_auto(bare_path).unwrap();
+            let bare_fast = FastTikTokenTokenizer::from_file_auto(bare_path).unwrap();
+            assert_eq!(
+                bare_fast.token_to_id("<|reserved_token_469|>").unwrap(),
+                Some(469)
+            );
+            check_parity(&bare_ref, &bare_fast, &[("<|reserved_token_469|>", None)]);
+        }
+    }
+
+    #[test]
+    fn gap_filler_does_not_overwrite_explicit_reserved_token_name() {
+        let source = Path::new(TIKTOKEN_PATH).parent().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        for file in ["tiktoken.model", "config.json"] {
+            std::fs::copy(source.join(file), dir.path().join(file)).unwrap();
+        }
+        // ID 480 is unused in the reserved range (469..469+256); its default filler
+        // name must not overwrite the explicitly declared ID 475 entry.
+        let mut config: serde_json::Value = serde_json::from_str(
+            &std::fs::read_to_string(source.join("tokenizer_config.json")).unwrap(),
+        )
+        .unwrap();
+        let colliding = "<|reserved_token_480|>";
+        config["added_tokens_decoder"]["475"] =
+            serde_json::json!({"content": colliding, "special": true});
+        std::fs::write(dir.path().join("tokenizer_config.json"), config.to_string()).unwrap();
+
+        let path = dir.path().join("tiktoken.model");
+        let path = path.to_str().unwrap();
+        let reference = TikTokenTokenizer::from_file_auto(path).unwrap();
+        let fast = FastTikTokenTokenizer::from_file_auto(path).unwrap();
+
+        assert_eq!(fast.token_to_id(colliding).unwrap(), Some(475));
+        assert_eq!(
+            fast.special_token_ids().unwrap(),
+            reference.special_token_ids().unwrap()
+        );
+        for tok in [&reference as &dyn Tokenizer, &fast as &dyn Tokenizer] {
+            assert_eq!(tok.added_token_to_id(colliding).unwrap(), Some(475));
+            assert_eq!(tok.encode(colliding).unwrap().token_ids(), &[475]);
+            assert_eq!(tok.decode(&[475], false).unwrap().as_str(), colliding);
+            let specials = tok.special_token_ids().unwrap();
+            assert!(specials.contains(&475));
+            assert!(!specials.contains(&480));
+        }
     }
 }

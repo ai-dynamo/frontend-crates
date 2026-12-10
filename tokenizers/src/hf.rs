@@ -362,6 +362,15 @@ impl Tokenizer for HuggingFaceTokenizer {
         Ok(self.tokenizer.token_to_id(token))
     }
 
+    fn added_token_to_id(&self, token: &str) -> Result<Option<TokenIdType>> {
+        Ok(self
+            .tokenizer
+            .get_added_vocabulary()
+            .get_vocab()
+            .get(token)
+            .copied())
+    }
+
     fn special_token_ids(&self) -> Result<Vec<TokenIdType>> {
         let mut ids: Vec<TokenIdType> = self
             .tokenizer
@@ -385,6 +394,92 @@ impl From<HfTokenizer> for HuggingFaceTokenizer {
     fn from(tokenizer: HfTokenizer) -> Self {
         Self::from_tokenizer(tokenizer)
     }
+}
+
+#[cfg(test)]
+pub(crate) fn assert_hf_schema_added_token_contract(load: impl Fn(&str) -> Box<dyn Tokenizer>) {
+    const MINIMAL_BPE: &str = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/data/minimal-bpe/tokenizer.json"
+    );
+
+    // Empty added vocabulary: base-vocab-only and unknown tokens both return Ok(None).
+    let plain = load(MINIMAL_BPE);
+    assert_eq!(plain.token_to_id("He").unwrap(), Some(18));
+    assert_eq!(plain.added_token_to_id("He").unwrap(), None);
+    assert_eq!(plain.added_token_to_id("<|missing|>").unwrap(), None);
+
+    let entry = |id: Option<u32>, content: &str, special: bool| {
+        let mut obj = serde_json::json!({
+            "content": content,
+            "special": special,
+            "single_word": false,
+            "lstrip": false,
+            "rstrip": false,
+            "normalized": false,
+        });
+        if let Some(id) = id {
+            obj["id"] = serde_json::json!(id);
+        }
+        obj
+    };
+
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("tokenizer.json");
+    let mut json: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(MINIMAL_BPE).unwrap()).unwrap();
+    json["model"]["vocab"]["<|promoted|>"] = serde_json::json!(23);
+    json["model"]["vocab"]["<|not_promoted|>"] = serde_json::json!(24);
+    json["added_tokens"] = serde_json::json!([
+        entry(Some(18), "He", true),
+        entry(Some(19), "ll", false),
+        entry(Some(25), "<think>", false),
+    ]);
+    std::fs::write(&path, serde_json::to_vec(&json).unwrap()).unwrap();
+    std::fs::write(
+        temp.path().join("tokenizer_config.json"),
+        serde_json::json!({
+            "added_tokens_decoder": {
+                "23": entry(None, "<|promoted|>", true),
+                "24": entry(None, "<|not_promoted|>", false),
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    let tokenizer = load(path.to_str().unwrap());
+    let specials = tokenizer.special_token_ids().unwrap();
+
+    // Base-vocab-only token returns Ok(None), while token_to_id resolves it.
+    assert_eq!(tokenizer.token_to_id("h").unwrap(), Some(10));
+    assert_eq!(tokenizer.added_token_to_id("h").unwrap(), None);
+
+    // Explicit added tokens reusing base-vocab IDs (both special:true and special:false).
+    assert_eq!(tokenizer.added_token_to_id("He").unwrap(), Some(18));
+    assert_eq!(tokenizer.added_token_to_id("ll").unwrap(), Some(19));
+    assert!(specials.contains(&18));
+    assert!(!specials.contains(&19));
+
+    // Sibling tokenizer_config.json promotes only special:true entries.
+    assert_eq!(
+        tokenizer.added_token_to_id("<|promoted|>").unwrap(),
+        Some(23)
+    );
+    assert!(specials.contains(&23));
+    assert_eq!(tokenizer.token_to_id("<|not_promoted|>").unwrap(), Some(24));
+    assert_eq!(
+        tokenizer.added_token_to_id("<|not_promoted|>").unwrap(),
+        None
+    );
+    assert!(!specials.contains(&24));
+
+    // Fresh-ID non-special added token returns Ok(Some(id)), absent from special_token_ids().
+    assert_eq!(tokenizer.added_token_to_id("<think>").unwrap(), Some(25));
+    assert!(!specials.contains(&25));
+
+    // Unknown token returns Ok(None).
+    assert_eq!(tokenizer.added_token_to_id("<|missing|>").unwrap(), None);
 }
 
 #[cfg(test)]
@@ -677,8 +772,18 @@ mod tests {
         let tokenizer = HuggingFaceTokenizer::from_file(path.to_str().unwrap()).unwrap();
         assert_eq!(tokenizer.vocab_size(), Some(3));
         assert_eq!(tokenizer.token_to_id("hello").unwrap(), Some(1));
+        assert_eq!(tokenizer.added_token_to_id("hello").unwrap(), None);
+        assert_eq!(tokenizer.added_token_to_id("<unk>").unwrap(), Some(0));
+        assert_eq!(tokenizer.added_token_to_id("<|missing|>").unwrap(), None);
         assert_eq!(tokenizer.special_token_ids().unwrap(), vec![0]);
         assert_eq!(tokenizer.num_special_tokens_added().unwrap(), 0);
+    }
+
+    #[test]
+    fn added_token_to_id_contract() {
+        assert_hf_schema_added_token_contract(|path| {
+            Box::new(HuggingFaceTokenizer::from_file(path).unwrap())
+        });
     }
 
     #[test]

@@ -214,6 +214,13 @@ impl Tokenizer for BasetenTokenizer {
         Ok(self.tokenizer.token_to_id(token))
     }
 
+    fn added_token_to_id(&self, token: &str) -> Result<Option<TokenIdType>> {
+        Ok(self
+            .tokenizer
+            .added_tokens()
+            .and_then(|added| added.token_to_id(token)))
+    }
+
     fn special_token_ids(&self) -> Result<Vec<TokenIdType>> {
         let Some(added_tokens) = self.tokenizer.added_tokens() else {
             return Ok(Vec::new());
@@ -646,5 +653,16 @@ mod tests {
         let genuinely_added = BasetenTokenizer::from_file(path2.to_str().unwrap()).unwrap();
         assert_eq!(genuinely_added.vocab_size(), Some(24));
         assert_eq!(genuinely_added.token_to_id("<extra>").unwrap(), Some(23));
+        assert_eq!(
+            genuinely_added.added_token_to_id("<extra>").unwrap(),
+            Some(23)
+        );
+    }
+
+    #[test]
+    fn added_token_to_id_contract() {
+        crate::hf::assert_hf_schema_added_token_contract(|path| {
+            Box::new(BasetenTokenizer::from_file(path).unwrap())
+        });
     }
 }
