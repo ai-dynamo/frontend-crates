@@ -1196,7 +1196,7 @@ fn resolve_inkling2(
         _ => &Value::Null,
     };
     let unnamed = |docs: &[&Value]| docs.iter().all(|doc| doc["processor_class"].is_null());
-    let reads = |earlier: &[&Value]| unnamed(earlier).then_some("AutoProcessor");
+    let consulted = |earlier: &[&Value]| unnamed(earlier).then_some("AutoProcessor");
     if video_file
         && unnamed(&[&processor])
         && !read_optional_json(dir, "video_preprocessor_config.json")?
@@ -1207,34 +1207,29 @@ fn resolve_inkling2(
         ));
     }
     // The class keys that each loader reads from each file. Inkling2Processor loads no video
-    // processor, and AutoTokenizer reads config.json only without a tokenizer class.
+    // processor, and the model factory of the worker also reads its `AutoModel*` key.
     let docs: [(&Value, Vec<&str>); 5] = [
         (&processor, vec!["AutoProcessor"]),
         (
             image_settings,
             (["AutoImageProcessor"].into_iter())
-                .chain(reads(&[&processor]).filter(|_| image_file))
+                .chain(consulted(&[&processor]).filter(|_| image_file))
                 .collect(),
         ),
         (
             video_settings,
-            (reads(&[&processor]).filter(|_| video_file).into_iter()).collect(),
+            (consulted(&[&processor]).filter(|_| video_file).into_iter()).collect(),
         ),
         (
             &tokenizer_config,
             (["AutoTokenizer"].into_iter())
-                .chain(reads(&[&processor, settings]))
+                .chain(consulted(&[&processor, settings]))
                 .collect(),
         ),
         (
             config,
             (["AutoConfig"].into_iter())
-                .chain(reads(&[&processor, settings, &tokenizer_config]))
-                .chain(
-                    tokenizer_config["tokenizer_class"]
-                        .is_null()
-                        .then_some("AutoTokenizer"),
-                )
+                .chain(consulted(&[&processor, settings, &tokenizer_config]))
                 .collect(),
         ),
     ];
@@ -1246,6 +1241,8 @@ fn resolve_inkling2(
     let mut refused = false;
     for (doc, keys) in &docs {
         let tokenizer = std::ptr::eq(*doc, &tokenizer_config);
+        let model = std::ptr::eq(*doc, config);
+        let reads = |key: &str| keys.contains(&key) || (model && key.starts_with("AutoModel"));
         refused |= match doc.get("auto_map") {
             None => false,
             Some(Value::Object(map)) => {
@@ -1255,15 +1252,21 @@ fn resolve_inkling2(
                 {
                     processor_class = class;
                 }
-                (keys.iter().filter(|key| **key != "AutoProcessor")).any(|key| {
-                    map.get(*key)
-                        .is_some_and(|class| !class.is_null() || *key == "AutoConfig")
+                // AutoConfig and the model factory also fail on a null class.
+                (map.iter()).any(|(key, class)| {
+                    key != "AutoProcessor"
+                        && reads(key)
+                        && (!class.is_null() || key == "AutoConfig" || key.starts_with("AutoModel"))
                 })
             }
             Some(Value::Array(names)) => {
-                tokenizer || keys.iter().any(|key| names.iter().any(|name| name == key))
+                tokenizer || (names.iter()).any(|name| name.as_str().is_some_and(reads))
             }
-            Some(Value::String(names)) => tokenizer || keys.iter().any(|key| names.contains(key)),
+            Some(Value::String(names)) => {
+                tokenizer
+                    || keys.iter().any(|key| names.contains(key))
+                    || (model && names.contains("AutoModel"))
+            }
             Some(_) => !keys.is_empty(),
         };
     }

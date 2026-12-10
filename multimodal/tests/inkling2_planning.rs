@@ -333,6 +333,7 @@ fn accepts_what_transformers_also_loads() {
             files["config.json"]["auto_map"] =
                 json!({"AutoProcessor": "missing.NonInklingProcessor"})
         },
+        |files| files["config.json"]["auto_map"] = json!(["AutoTokenizer"]),
         |files| {
             files["video_preprocessor_config.json"] =
                 json!({"auto_map": {"AutoVideoProcessor": "custom.VideoProcessor"}})
@@ -514,6 +515,11 @@ fn refuses_what_transformers_cannot_run_or_the_crate_cannot_honor() {
         },
         |files| files["config.json"]["auto_map"] = json!({"AutoConfig": null}),
         |files| files["config.json"]["configuration_files"] = json!(["config.5.0.0.json"]),
+        |files| {
+            files["config.json"]["auto_map"] =
+                json!({"AutoModelForImageTextToText": "custom.Inkling2Model"})
+        },
+        |files| files["config.json"]["auto_map"] = json!({"AutoModel": null}),
         |files| {
             let processor = files["processor_config.json"].as_object_mut().unwrap();
             processor.remove("processor_class");
