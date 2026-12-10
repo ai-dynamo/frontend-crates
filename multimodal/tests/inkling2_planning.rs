@@ -357,7 +357,12 @@ fn accepts_what_transformers_also_loads() {
             files["config.json"]["model_type"] = json!("inkling2");
             files["config.json"]["vision_config"]["model_type"] = Value::Null;
         },
-        |files| files["config.json"]["text_config"]["model_type"] = json!("llama"),
+        |files| files["config.json"]["text_config"]["model_type"] = json!("inkling2_loop_text"),
+        |files| {
+            files["config.json"]["model_type"] = json!("inkling2");
+            files["config.json"]["text_config"]["model_type"] = json!("inkling2_text");
+            files["config.json"]["vision_config"]["model_type"] = json!("llama");
+        },
         |files| {
             let vision = files["config.json"]["vision_config"]
                 .as_object_mut()
@@ -576,6 +581,17 @@ fn refuses_what_transformers_cannot_run_or_the_crate_cannot_honor() {
             files["config.json"]["vision_config"]["model_type"] = json!({});
         },
         |files| files["config.json"]["text_config"]["model_type"] = json!(["inkling2_loop_text"]),
+        |files| files["config.json"]["text_config"]["model_type"] = json!("llama"),
+        |files| files["config.json"]["text_config"]["model_type"] = Value::Null,
+        |files| files["config.json"]["text_config"]["model_type"] = json!("inkling2_text"),
+        |files| {
+            files["config.json"]["model_type"] = json!("inkling2");
+            files["config.json"]["text_config"]["model_type"] = json!("inkling2_loop_text");
+        },
+        |files| {
+            files["config.json"]["model_type"] = json!("inkling2");
+            files["config.json"]["text_config"]["model_type"] = Value::Null;
+        },
         |files| {
             files["config.json"]["model_type"] = json!("inkling2");
             files["config.json"]["text_config"]["model_type"] = json!({});

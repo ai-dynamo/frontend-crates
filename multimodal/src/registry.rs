@@ -1337,19 +1337,29 @@ fn resolve_inkling2(
             "inkling2: {key} is not an object or null"
         )));
     }
-    // Weight loading hashes the `model_type` of each sub-config.
-    if let Some(key) = ["text_config", "vision_config"].into_iter().find(|key| {
-        (config[*key].get("model_type")).is_some_and(|kind| kind.is_array() || kind.is_object())
-    }) {
-        return Err(MmError::unsupported(format!(
-            "inkling2: {key}.model_type cannot be honored"
-        )));
+    // Weight loading picks the weight-name conversion of each sub-model by its `model_type`, and
+    // hashes it. Only the text model's own type keeps the checkpoint's weight names.
+    let looped = config["model_type"] == "inkling2_loop";
+    let text_type = match looped {
+        true => "inkling2_loop_text",
+        false => "inkling2_text",
+    };
+    if (config["text_config"].get("model_type")).is_some_and(|kind| kind != text_type) {
+        return Err(MmError::unsupported(
+            "inkling2: text_config.model_type cannot be honored",
+        ));
+    }
+    if (config["vision_config"].get("model_type"))
+        .is_some_and(|kind| kind.is_array() || kind.is_object())
+    {
+        return Err(MmError::unsupported(
+            "inkling2: vision_config.model_type cannot be honored",
+        ));
     }
     // Inkling 2 Loop builds its vision tower with `AutoModel.from_config`, which takes the class
     // that `vision_config.model_type` names and reads the `AutoModel` key of its `auto_map`
     // without remote code. `inkling2` always builds `Inkling2VisionModel`.
     let tower = &config["vision_config"];
-    let looped = config["model_type"] == "inkling2_loop";
     if looped
         && !((tower.get("model_type")).is_none_or(|kind| kind == "inkling2_vision")
             && (tower.get("auto_map")).is_none_or(|map| match map {
