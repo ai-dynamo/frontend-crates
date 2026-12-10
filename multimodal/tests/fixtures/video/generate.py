@@ -99,7 +99,6 @@ SGLANG_FUNCTIONS = {
 
 
 def load_function(text: str, name: str):
-    """A top-level function of `text`."""
     import numpy as np
 
     tree = ast.parse(text)
