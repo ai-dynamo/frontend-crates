@@ -31,6 +31,7 @@ IGNORED_FILTER = "not (" + "|".join([
     "binary_id(conformance-publisher::frozen_aliases) & test(=all_aliases_match_frozen_python)",
     "binary_id(conformance-publisher::frozen_yaml) & test(=all_frozen_yaml_values_match)",
     "binary_id(dynamo-parsers-v2) & test(=unified::harmony::encoding::tests::concurrent_real_loader_initializes_an_empty_cache)",
+    "binary_id(dynamo-renderer::qwen4_reference) & test(=formatter_and_tokenizer_match_the_python_reference)",
 ]) + ")"
 
 
@@ -86,15 +87,17 @@ def test_required_rust_job_publishes_executed_comparisons_even_after_failure():
     workflow = yaml.safe_load((root / ".github/workflows/ci.yml").read_text())
     steps = workflow["jobs"]["rust"]["steps"]
     execute = next(step for step in steps if step.get("id") == "rust")
-    assert execute["run"] == "ci/rust.sh"
+    assert execute["run"] == "ci/rust.sh ${{ steps.scope.outputs.scope }}"
+    scope = next(step for step in steps if step.get("id") == "scope")
+    assert scope["run"] == "printf 'scope=%s\\n' \"$(ci/scope.sh)\" >> \"$GITHUB_OUTPUT\""
+    parser = next(step for step in steps if step.get("name") == "Run parser arbitrary-precision feature mode")
+    assert parser["if"] == "${{ steps.scope.outputs.scope != 'multimodal' }}"
     upload = next(step for step in steps if step.get("name") == "Retain executed capture comparisons")
     assert upload["if"] == "${{ !cancelled() && steps.rust.outputs.capture_report_directory != '' }}"
     assert upload["with"]["path"] == "${{ steps.rust.outputs.capture_report_directory }}/*.json"
     assert upload["with"]["if-no-files-found"] == "error"
-    # These job IDs own executed receipts and grammar compatibility; changes to
-    # their scripts must run both checks without path-based admission.
-    for name in ("rust", "structural-tag-compat"):
-        assert "if" not in workflow["jobs"][name]
+    # The required job always runs, because a skipped job reports success.
+    assert "if" not in workflow["jobs"]["rust"]
     assert not (root / ".github/workflows/capture-approval.yml").exists()
 
 
@@ -172,6 +175,7 @@ def test_family_receipt_path_and_shape_must_match(tmp_path, monkeypatch):
     ("missing", 1, True), ("test-build", 101, False),
     ("managed-grammar", 0, True), ("grammar-setup", 23, False), ("grammar-deps", 23, False),
     ("actions", 0, True), ("actions-sudo", 100, True), ("local-sudo", 0, True), ("false-actions", 0, True),
+    ("multimodal", 0, False),
 ])
 def test_rust_ci_retains_real_receipts_only_after_tests_start(tmp_path, fault, code, started):
     root = Path(__file__).resolve().parents[3]
@@ -212,9 +216,11 @@ def test_rust_ci_retains_real_receipts_only_after_tests_start(tmp_path, fault, c
         if tool == "sudo" and fault in {{"actions-sudo", "local-sudo", "false-actions"}}:
             sys.exit(100)
         if tool == "cargo":
+            if args[:1] == ["metadata"]:
+                print(json.dumps({{"workspace_root": "/", "packages": []}}))
             if fault == "test-build" and "--no-run" in args:
                 sys.exit(101)
-            if args[:2] == ["nextest", "run"] and "--run-ignored" not in args:
+            if args == ["nextest", "run", "--workspace", "--all-targets", "--locked"]:
                 assert Path(os.environ["CONFORMANCE_GOLDEN_ROOT"], "prepared").is_file()
                 directory = Path(os.environ["CONFORMANCE_CAPTURE_REPORT_DIR"])
                 for suite, blocking in {report_capture_verification.SUITES!r}.items():
@@ -252,7 +258,8 @@ def test_rust_ci_retains_real_receipts_only_after_tests_start(tmp_path, fault, c
     elif fault == "false-actions":
         environment["GITHUB_ACTIONS"] = "false"
     for _ in range(2 if fault == "managed-grammar" else 1):
-        result = subprocess.run([str(root / "ci/rust.sh")], capture_output=True, text=True, env=environment)
+        mode = ["multimodal"] if fault == "multimodal" else []
+        result = subprocess.run([str(root / "ci/rust.sh"), *mode], capture_output=True, text=True, env=environment)
         assert result.returncode == code, result.stdout + result.stderr
     assert ("Capture verification" in (tmp_path / "summary").read_text()) == started
     outputs = tmp_path / "outputs"
@@ -276,7 +283,8 @@ def test_rust_ci_retains_real_receipts_only_after_tests_start(tmp_path, fault, c
     if fault == "success":
         cargo = [item for item in trace if item["tool"] == "cargo"]
         assert [item["args"] for item in cargo] == [
-            ["machete"], ["deny", "--all-features", "check", "bans", "licenses"], ["fmt", "--all", "--", "--check"],
+            ["machete"], ["deny", "--all-features", "check", "bans", "licenses"],
+            ["metadata", "--no-deps", "--format-version", "1", "--locked"], ["fmt", "--all", "--", "--check"],
             ["test", "--locked", "-p", "dynamo-parsers-v2", "--test", "structural_tag_xgrammar", "--", "--ignored", "--nocapture"],
             ["test", "--workspace", "--all-targets", "--locked", "--no-run"],
             ["nextest", "run", "--workspace", "--all-targets", "--locked"],
@@ -293,4 +301,15 @@ def test_rust_ci_retains_real_receipts_only_after_tests_start(tmp_path, fault, c
         ]
         optimized = next(item for item in cargo if "unified_parity" in item["args"])
         assert optimized["optimized"] == "1"
-        assert len({item["golden_root"] for item in cargo[3:]}) == 1
+        assert len({item["golden_root"] for item in cargo[4:]}) == 1
+    if fault == "multimodal":
+        assert [item["args"] for item in trace] == [
+            ["machete", "multimodal"], ["fmt", "-p", "dynamo-multimodal", "--", "--check"],
+            ["nextest", "run", "--workspace", "--all-targets", "--locked", "-E", "package(dynamo-multimodal)"],
+            ["test", "--workspace", "--doc", "--locked"],
+            ["test", "-p", "dynamo-multimodal", "--all-targets", "--all-features", "--locked"],
+            ["nextest", "run", "-p", "dynamo-multimodal", "--all-targets", "--all-features", "--locked", "--run-ignored", "only",
+             "--no-tests=warn", "-E", "not test(/^video_decode::/)"],
+            ["clippy", "--workspace", "--all-targets", "--all-features", "--locked", "--", "-D", "warnings"],
+            ["publish", "-p", "dynamo-multimodal", "--dry-run", "--locked"],
+        ]

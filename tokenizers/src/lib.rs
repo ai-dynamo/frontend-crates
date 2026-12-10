@@ -129,9 +129,11 @@ pub mod traits {
         /// tool, or attribute content from becoming structural when it happens
         /// to resemble a control token.
         ///
-        /// The Baseten and TikToken backends preserve legacy tiktoken behavior
-        /// by splitting each segment into chunks of at most 400,000 characters
-        /// and splitting whitespace/non-whitespace runs at 25,000 characters.
+        /// The Baseten backend, and the TikToken backend for a Kimi checkpoint,
+        /// preserve legacy tiktoken behavior by splitting each segment into chunks
+        /// of at most 400,000 characters and splitting whitespace/non-whitespace
+        /// runs at 25,000 characters. For a Qwen4 checkpoint, TikToken applies only
+        /// the run split, and applies it in [`Encoder::encode`] as well.
         /// Baseten encodes independent chunks through the Rayon thread pool,
         /// then concatenates them in input order, and applies tokenizer
         /// post-processing once after all segment IDs have been joined.
@@ -485,7 +487,8 @@ where
 /// - `tokenizer.model` with an Ergo checkpoint declaration: native SentencePiece
 /// - json: HuggingFace tokenizer
 /// - model, tiktoken: tiktoken BPE tokenizer (requires `config.json` with a supported
-///   `model_type` in the same directory; currently: kimi, kimi_k2, kimi_k25, kimi_k3, kimi_k31)
+///   `model_type` in the same directory; currently: kimi, kimi_k2, kimi_k25, kimi_k3, kimi_k31,
+///   qwen4_moe)
 pub fn create_tokenizer_from_file(file_path: &str) -> Result<Arc<dyn traits::Tokenizer>> {
     create_tokenizer_from_file_with_options(file_path, Default::default())
 }
@@ -497,7 +500,8 @@ pub fn create_tokenizer_from_file(file_path: &str) -> Result<Arc<dyn traits::Tok
 /// - `tokenizer.model` with an Ergo checkpoint declaration: native SentencePiece
 /// - json: HuggingFace tokenizer
 /// - model, tiktoken: tiktoken BPE tokenizer (requires `config.json` with a supported
-///   `model_type` in the same directory; currently: kimi, kimi_k2, kimi_k25, kimi_k3, kimi_k31)
+///   `model_type` in the same directory; currently: kimi, kimi_k2, kimi_k25, kimi_k3, kimi_k31,
+///   qwen4_moe)
 pub fn create_tokenizer_from_file_with_options(
     file_path: &str,
     options: TokenizerOptions,

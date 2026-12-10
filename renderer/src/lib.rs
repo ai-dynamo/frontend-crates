@@ -43,11 +43,13 @@ pub mod inkling;
 pub mod kimi_k3;
 pub mod mistral;
 mod python;
+pub mod qwen4;
 mod template;
 
 pub use template::{
     ChatTemplate, ChatTemplateContentFormat, ChatTemplateValue, ContextMixins, MediaPlaceholders,
     deepseek_formatter_for, kimi_k3_formatter_for, may_be_fix_tool_schema, native_formatter_for,
+    qwen4_formatter_for,
 };
 
 /// Selects which context-mixin behaviors a template renders with.
