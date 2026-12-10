@@ -229,47 +229,69 @@ impl JsonAnswer {
         if self.phase == JsonAnswerPhase::Waiting {
             let lead = text.len() - text.trim_start_matches(is_json_whitespace).len();
             let mut rest = text[lead..].chars();
-            let opener = match rest.next() {
-                Some(opener @ ('{' | '[')) => opener,
+            match rest.next() {
+                Some(opener @ ('{' | '[')) => {
+                    // The byte after the opener separates a document from markup
+                    // that shares its first byte, such as a `[`-led control token.
+                    // Until it arrives nothing is known, and at the end of the
+                    // stream nothing follows.
+                    let Some(next) = rest.next() else {
+                        return if flush {
+                            JsonAnswerScan::Inactive
+                        } else {
+                            JsonAnswerScan::Pending
+                        };
+                    };
+                    let mut json = JsonPrefixState::new(opener);
+                    json.consume(next);
+                    if json.invalid {
+                        return JsonAnswerScan::Inactive;
+                    }
+                    self.json = JsonPrefixState::new(opener);
+                }
+                // A string is a whole document, and no markup starts with a quote.
+                Some('"') => {
+                    self.json = JsonPrefixState::default();
+                    self.json.start_value('"');
+                }
                 // Blank so far, or a marker or prose: the ordinary path owns it and
                 // reports prose through `note_text`.
                 _ => return JsonAnswerScan::Inactive,
-            };
-            // The byte after the opener separates a document from markup that
-            // shares its first byte, such as a `[`-led control token. Until it
-            // arrives nothing is known, and at the end of the stream nothing follows.
-            let Some(next) = rest.next() else {
-                return if flush {
-                    JsonAnswerScan::Inactive
-                } else {
-                    JsonAnswerScan::Pending
-                };
-            };
-            let mut json = JsonPrefixState::new(opener);
-            json.consume(next);
-            if json.invalid {
-                return JsonAnswerScan::Inactive;
             }
             self.phase = JsonAnswerPhase::Open;
-            self.json = JsonPrefixState::new(opener);
-            cursor = lead + opener.len_utf8();
+            cursor = lead + 1;
         }
         if self.phase != JsonAnswerPhase::Open {
             return JsonAnswerScan::Inactive;
         }
+        // A nested opener is held the same way as the first: where JSON accepts it
+        // (an array element, an object value) it can still be the first byte of
+        // markup, so it leaves only with the byte after it.
+        let mut opener_at = None;
         for (at, c) in text[cursor..].char_indices() {
+            let at = cursor + at;
+            let opener = matches!(c, '{' | '[') && !self.json.in_string();
+            if opener && !flush && at + 1 == text.len() {
+                return if at == 0 {
+                    JsonAnswerScan::Pending
+                } else {
+                    JsonAnswerScan::Text(at)
+                };
+            }
             self.json.consume(c);
             if self.json.invalid {
-                // Not JSON: the document ends before this byte and the ordinary
-                // path reads it, markup included.
+                // Not JSON: the document ends before this byte, or before the
+                // opener it follows, and the ordinary path reads the rest, markup
+                // included.
                 self.phase = JsonAnswerPhase::Off;
-                return JsonAnswerScan::Text(cursor + at);
+                return JsonAnswerScan::Text(opener_at.unwrap_or(at));
             }
             if self.json.complete {
                 // Closed: whatever follows is parsed as usual.
                 self.phase = JsonAnswerPhase::Off;
-                return JsonAnswerScan::Text(cursor + at + c.len_utf8());
+                return JsonAnswerScan::Text(at + c.len_utf8());
             }
+            opener_at = opener.then_some(at);
         }
         JsonAnswerScan::Text(text.len())
     }
@@ -2282,7 +2304,6 @@ pub(crate) struct WrappedBlockScanner<E: InvokeEmitter> {
     header_slot: bool,
     policy: ToolCallPolicy,
     response_framing: ResponseFraming,
-    /// The answer document of a JSON-constrained request (wrapped-block grammars).
     json_answer: JsonAnswer,
     finish_at_eos: bool,
     dropped_incomplete_call: bool,

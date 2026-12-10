@@ -298,7 +298,7 @@ impl JsonPrefixState {
         }
     }
 
-    fn start_value(&mut self, ch: char) {
+    pub(crate) fn start_value(&mut self, ch: char) {
         match ch {
             '{' | '[' => self.start_container(ch),
             '"' => self.string = Some(JsonStringKind::Value),

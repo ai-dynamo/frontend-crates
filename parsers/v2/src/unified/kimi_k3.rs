@@ -1732,7 +1732,6 @@ pub(crate) struct KimiK3Native {
     call_ids: Vec<String>,
     warned_trailing_after_done: bool,
     response_framing: ResponseFraming,
-    /// The answer document of a JSON-constrained request.
     json_answer: JsonAnswer,
 }
 

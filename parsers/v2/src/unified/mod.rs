@@ -2792,25 +2792,30 @@ mod initialize_preflight_tests {
         for (family, state, before, markers, after) in rows {
             let blank = &before[before.trim_end().len()..];
             for marker in markers {
-                let answer = format!(r#"{{"note":"{marker}","more":["{marker}"]}}"#);
-                assert_eq!(
-                    constrained_json_parses(
-                        family,
-                        &[],
-                        state,
-                        ResponseFraming::ConstrainedJson,
-                        &format!("{before}{answer}{after}"),
-                    ),
-                    [
-                        UnifiedEvent::Reasoning {
-                            text: "Plan.".into()
-                        },
-                        UnifiedEvent::Text {
-                            text: format!("{blank}{answer}")
-                        },
-                    ],
-                    "{family} {marker:?}"
-                );
+                // A string answer is a document as well. Beam reads a body by its
+                // shape, which is an object or an array.
+                let string = (family != "beam").then(|| format!(r#""{marker}""#));
+                let object = format!(r#"{{"note":"{marker}","more":["{marker}"]}}"#);
+                for answer in [object].into_iter().chain(string) {
+                    assert_eq!(
+                        constrained_json_parses(
+                            family,
+                            &[],
+                            state,
+                            ResponseFraming::ConstrainedJson,
+                            &format!("{before}{answer}{after}"),
+                        ),
+                        [
+                            UnifiedEvent::Reasoning {
+                                text: "Plan.".into()
+                            },
+                            UnifiedEvent::Text {
+                                text: format!("{blank}{answer}")
+                            },
+                        ],
+                        "{family} {marker:?}"
+                    );
+                }
             }
         }
     }
@@ -2868,6 +2873,9 @@ mod initialize_preflight_tests {
                 format!(r#"[1,"{close}"]"#),
                 format!(r#"{{"note":"{close} and then"#),
                 format!(r#"{{"note":"cut inside the marker {}"#, &close[..3]),
+                // A string is a document too, closed or cut short.
+                format!(r#""{close}""#),
+                format!(r#""a \" then {close}"#),
             ] {
                 assert_eq!(
                     parse(family, Reasoning, &format!("Plan.{close} {document}")),
@@ -2895,7 +2903,7 @@ mod initialize_preflight_tests {
                 format!("Plan.{close}{{\"a\":{close}\"x\"}}"),
                 format!("Plan.{close}[THINK] \"{close}\""),
                 format!("Plan.{close}{{"),
-                format!("Plan.{close}\"{close}\""),
+                format!("Plan.{close}\"Paris\" is the answer.{close} \"{close}\""),
             ] {
                 assert_eq!(
                     parse(family, Reasoning, &input),
@@ -2970,16 +2978,41 @@ mod initialize_preflight_tests {
             parse(&format!(r#"Plan.</think>{{"a":1,{call}"#)),
             [reasoning.clone(), cut.clone(), weather.clone()]
         );
-        assert_eq!(
+        let mistral = |framing, input: &str| {
             constrained_json_parses(
                 "mistral_4",
                 &tools,
                 UnifiedParserStartingState::None,
-                ResponseFraming::ConstrainedJson,
-                r#"[THINK]Plan.[/THINK]{"a":1,[TOOL_CALLS]get_weather[ARGS]{"city":"Paris"}"#,
-            ),
-            [reasoning, cut, weather]
-        );
+                framing,
+                input,
+            )
+        };
+        // Where JSON accepts a nested `[` (an array element, an object value) the
+        // marker's own `[` is not part of the document either.
+        for document in [r#"{"a":1,"#, "[1,", r#"{"a":"#, "[[1],", "[ ", r#"{"a":{"#] {
+            assert_eq!(
+                mistral(
+                    ResponseFraming::ConstrainedJson,
+                    &format!(
+                        r#"[THINK]Plan.[/THINK]{document}[TOOL_CALLS]get_weather[ARGS]{{"city":"Paris"}}"#
+                    ),
+                ),
+                [
+                    reasoning.clone(),
+                    UnifiedEvent::Text {
+                        text: document.into()
+                    },
+                    weather.clone(),
+                ],
+                "{document:?}"
+            );
+            let thought = format!("[THINK]Plan.[/THINK]{document}[THINK]More.[/THINK]done");
+            assert_eq!(
+                mistral(ResponseFraming::ConstrainedJson, &thought),
+                mistral(ResponseFraming::Lenient, &thought),
+                "{document:?}"
+            );
+        }
     }
 
     #[test]

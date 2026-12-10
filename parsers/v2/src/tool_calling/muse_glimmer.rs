@@ -1079,7 +1079,6 @@ pub(crate) struct MuseChannelScanner {
     /// narrates them inside a thought. Muse Glimmer keeps its historical behavior.
     reasoning_sanitizer: Option<MuseSparkReasoningSanitizer>,
     response_framing: ResponseFraming,
-    /// The answer document of a JSON-constrained request.
     json_answer: JsonAnswer,
 }
 

@@ -217,13 +217,14 @@ pub enum ResponseFraming {
     Lenient,
     /// The request constrains the answer to one JSON document (`response_format`, or
     /// guided JSON outside a tool call). When the first visible text of the answer
-    /// (of each visible message, in a channel grammar) opens a JSON object or array,
-    /// that document owns its strings: a reasoning or tool marker inside one is
-    /// data. The parser's own reasoning boundary decides where the answer starts,
-    /// so a thought is never read as the document. The document ends where it
-    /// closes or at the first byte that is not JSON, and the rest is parsed as
-    /// usual. Matches serving with grammar-constrained output, where a marker
-    /// inside a string cannot be a control token.
+    /// (of each visible message, in a channel grammar) opens a JSON object, array
+    /// or string, that document owns its strings: a reasoning or tool marker inside
+    /// one is data. The parser's own reasoning boundary decides where the answer
+    /// starts, so a thought is never read as the document. The document ends where
+    /// it closes or at the first byte that is not JSON (a `{` or `[` right before
+    /// that byte goes with it), and the rest is parsed as usual. Matches serving
+    /// with grammar-constrained output, where a marker inside a string cannot be a
+    /// control token.
     ConstrainedJson,
 }
 
