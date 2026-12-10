@@ -234,6 +234,7 @@ impl ProcessorSpec {
             | ProcessorSpec::Inkling2(_)
             | ProcessorSpec::Llava(_)
             | ProcessorSpec::Phi3V(_)
+            | ProcessorSpec::Step3Vl(_)
             | ProcessorSpec::Gemma4(_)
             | ProcessorSpec::LlavaNext(_)
             | ProcessorSpec::Llama4(_)
