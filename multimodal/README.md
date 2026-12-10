@@ -1769,14 +1769,15 @@ hard-codes its sizes and token counts, so the spec holds six token ids from
 images only.
 
 The spec's `sizing` selects the window rule. `hf` (the default) is the
-remote code's, which SGLang shares. `vllm` is vLLM's port: it differs only
-for a long side of exactly 728 (below), and it reads `enable_patch`, where
-`false` cuts no crops. The resolver gives a checkpoint with a processor
-reference `hf` sizing. Step-5-Preview names no processor, and vLLM runs it
-with its own port, so it gets `vllm` sizing and `vision_config.enable_patch`.
-So does a checkpoint that names only the class `Step3VLProcessor`, which
-transformers does not have. vLLM serves every Step3 checkpoint with its own
-port, so a host that serves on vLLM sets `vllm` sizing on the resolved spec:
+remote code's, and SGLang's own port tests the same `long <= 728`. `vllm` is
+vLLM's port: it differs only for a long side of exactly 728 (below), and it
+reads `enable_patch`, where `false` cuts no crops. The resolver gives a
+checkpoint with a processor reference `hf` sizing. Step-5-Preview names no
+processor, and vLLM runs it with its own port, so it gets `vllm` sizing and
+`vision_config.enable_patch`. So does a checkpoint that names only the class
+`Step3VLProcessor`, which transformers does not have. vLLM serves every
+Step3 checkpoint with its own port, so a host that serves on vLLM sets
+`vllm` sizing on the resolved spec:
 
 ```rust
 let mut spec = registry::spec_from_model_dir(dir)?;
@@ -1843,6 +1844,12 @@ narrower than 32 pixels and longer than 13,377 pixels pads to a square of
 more than 178,956,970 pixels, and an image whose crops hold more than
 178,956,970 pixels (a 50000x32 image shrinks to 3024x1 and takes 3024 crops)
 is `LimitExceeded`; HF processes both.
+
+The PIL bilinear stretch follows Pillow 12.2 and 12.3
+(`image::PILLOW_VERSIONS`). Pillow 13.0 runs the vertical pass first when
+`in_h - out_h > 0` and `in_h - out_h > 2 * (in_w - out_w)`, so on a host
+with Pillow 13 (vLLM requires it) a stretch such as 800x600 to 1008x504
+differs by one level on about a quarter of the crop bytes.
 
 ## 18. Roadmap
 
