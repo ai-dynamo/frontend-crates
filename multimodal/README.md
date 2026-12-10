@@ -921,6 +921,11 @@ without the fields is the HF profile. A JSON spec with the key `sizing` is
 | SGLang 25c1c439: `NanoNemotronVLImageProcessor` on a prompt of token ids | `native_round` | `text_aware` | `spread` | `zero` | `split_spans` | **bitwise**, full pixel path: the size math and request budget, PIL bicubic on u8, the per-channel normalize table, planar `[1, 3, H, W]` bfloat16 (`TensorData::Bf16`), 1-D positions |
 | vLLM 0.34.0: `DynamicResolutionImageTiler` and video sizing, for Nemotron 3 Nano Omni | `closest_patch` | `strict` | `first_group` | `refuse` | `inline_replacement` | exact tile sizes, token counts and video layouts for the whole request, from sizes alone. `process_items` returns `Unsupported` |
 
+Three video rules come from the whole profile, not from one field. The HF
+profile expands only the first video of a prompt and needs `pruning_rate` 0.
+The vLLM profile refuses a video with `target_num_patches = 0`, which vLLM sizes
+by the image tile. A new profile states its own video rules.
+
 The strict budget shrinks the images of a request toward the context, which the
 per-image budget does not do: for 3 x 1920x1080 at `max_model_len` 4096,
 `strict` gives 1323 tokens each and `per_image` 2040.
@@ -1016,8 +1021,8 @@ that SGLang reads, torchcodec's `average_fps`
 placeholder is `<image>`, one id per video (`VIDEO_SLOT_MARKER` with
 `prompt = inline_replacement`), in place of the template's
 `<video>` text, for which the tokenizer has no token. A request holds images
-or videos, not both. With `request_budget = per_image` it holds at most one
-video, as the HF processor expands only the first `<video>`. With
+or videos, not both. In the HF profile it holds at most one video, as the
+HF processor expands only the first `<video>`. With
 `prompt = inline_replacement`, the crate plans each video alone. On a cold cache,
 vLLM 0.34.0 fails a request whose videos get different frame sizes, because it
 concatenates their frames. With `tile_rule = native_round` and

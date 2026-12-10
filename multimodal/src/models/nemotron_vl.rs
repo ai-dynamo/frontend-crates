@@ -75,9 +75,7 @@ pub enum NemotronVlTileRule {
 #[serde(rename_all = "snake_case")]
 pub enum NemotronVlBudget {
     /// Every image gets the same patch limit, and no image shrinks for the
-    /// others. With video, it follows the HF processor. That processor expands
-    /// only the first video of a prompt and writes every video token, so
-    /// `pruning_rate` must be 0. Parity reference: the checkpoint's HF remote code.
+    /// others. Parity reference: the checkpoint's HF remote code.
     #[default]
     PerImage,
     /// The images share `max_model_len` less the text ids of the prompt. Up to
@@ -178,8 +176,8 @@ pub struct NemotronVlVideoSpec {
     /// `vision_config.image_size`.
     pub image_size: u32,
     /// The EVS pruning rate that the host serves. Above 0, the prompt holds
-    /// only the feature tokens that EVS keeps. `request_budget = per_image`
-    /// needs 0, because the HF processor writes every token.
+    /// only the feature tokens that EVS keeps. The HF profile needs 0, because
+    /// its processor writes every token.
     pub pruning_rate: f64,
     #[serde(default)]
     pub pruned_tokens: NemotronVlPrunedTokens,
@@ -288,6 +286,7 @@ pub struct NemotronVlVideo<'a> {
 /// ```
 pub struct NemotronVlProcessor {
     spec: NemotronVlSpec,
+    video_rules: VideoRules,
     /// Per-channel u8 to normalized bfloat16 bits.
     lut: [[u16; 256]; 3],
 }
@@ -318,7 +317,7 @@ impl NemotronVlProcessor {
                 "nemotron_vl: only downsample_factor = 2 is supported",
             ));
         }
-        check_profile(&spec)?;
+        let video_rules = check_profile(&spec)?;
         check_context(spec.request_budget, spec.max_model_len)?;
         if spec.tile_rule == NemotronVlTileRule::NativeRound && spec.min_num_patches == 0 {
             return Err(MmError::unsupported(
@@ -349,9 +348,9 @@ impl NemotronVlProcessor {
                     "nemotron_vl: image_size must hold at least 2 patches per side",
                 ));
             }
-            if spec.request_budget == NemotronVlBudget::Strict && video.target_num_patches == 0 {
+            if video_rules.tile_sized_frames && video.target_num_patches == 0 {
                 return Err(MmError::unsupported(
-                    "nemotron_vl: request_budget = strict sizes a video with target_num_patches = 0 \
+                    "nemotron_vl: the selected profile sizes a video with target_num_patches = 0 \
                      by the image tile, which is not implemented",
                 ));
             }
@@ -360,7 +359,11 @@ impl NemotronVlProcessor {
         let lut = core::array::from_fn(|c| {
             normalize_lut(Resampler::Pil, spec.image_mean[c], spec.image_std[c]).map(bf16_bits)
         });
-        Ok(Self { spec, lut })
+        Ok(Self {
+            spec,
+            video_rules,
+            lut,
+        })
     }
 
     /// One plan per image of a request, in prompt order; `sizes` are
@@ -916,9 +919,9 @@ impl NemotronVlProcessor {
 
     fn check_video_sizes(&self, sizes: &[(u32, u32)]) -> Result<()> {
         let video = self.video()?;
-        if self.spec.request_budget == NemotronVlBudget::PerImage && sizes.len() > 1 {
+        if self.video_rules.first_video_only && sizes.len() > 1 {
             return Err(MmError::unsupported(
-                "nemotron_vl: request_budget = per_image expands only the first video of a prompt",
+                "nemotron_vl: the selected profile expands only the first video of a prompt",
             ));
         }
         if self.spec.tile_rule == NemotronVlTileRule::NativeRound
@@ -1349,54 +1352,71 @@ fn feature_buffer(len: Option<usize>) -> Result<Vec<u16>> {
     Ok(feature)
 }
 
-fn check_profile(spec: &NemotronVlSpec) -> Result<()> {
+/// The video rules of a covered profile. They come from the whole profile, not
+/// from one field, so a new profile states its own.
+#[derive(Clone, Copy, Debug, Default)]
+struct VideoRules {
+    /// The processor expands only the first video of a prompt.
+    first_video_only: bool,
+    /// The processor writes every video token, so `pruning_rate` must be 0.
+    unpruned: bool,
+    /// A video with `target_num_patches = 0` takes the image tile, which is
+    /// not implemented.
+    tile_sized_frames: bool,
+}
+
+fn check_profile(spec: &NemotronVlSpec) -> Result<VideoRules> {
     let video = (spec.video.as_ref()).map(|video| {
         let pruned_tokens = (video.pruning_rate > 0.0).then_some(video.pruned_tokens);
         (pruned_tokens, video.missing_fps, video.prompt)
     });
-    let covered = matches!(
-        ((spec.tile_rule, spec.request_budget), video),
+    let rules = match ((spec.tile_rule, spec.request_budget), video) {
         (
             (NemotronVlTileRule::ClosestPatch, NemotronVlBudget::PerImage),
-            None | Some((
-                _,
-                NemotronVlMissingFps::Omit,
-                NemotronVlVideoPrompt::SplitSpans
-            )),
-        ) | (
+            None | Some((_, NemotronVlMissingFps::Omit, NemotronVlVideoPrompt::SplitSpans)),
+        ) => VideoRules {
+            first_video_only: true,
+            unpruned: true,
+            tile_sized_frames: false,
+        },
+        (
             (NemotronVlTileRule::NativeRound, NemotronVlBudget::TextAware),
-            None | Some((
+            None
+            | Some((
                 None | Some(NemotronVlPrunedTokens::Spread),
                 NemotronVlMissingFps::Zero,
                 NemotronVlVideoPrompt::SplitSpans,
             )),
-        ) | (
+        ) => VideoRules::default(),
+        (
             (NemotronVlTileRule::ClosestPatch, NemotronVlBudget::Strict),
-            None | Some((
+            None
+            | Some((
                 None | Some(NemotronVlPrunedTokens::FirstGroup),
                 NemotronVlMissingFps::Refuse,
                 NemotronVlVideoPrompt::InlineReplacement,
             )),
-        )
-    );
-    if !covered {
+        ) => VideoRules {
+            tile_sized_frames: true,
+            ..VideoRules::default()
+        },
+        _ => {
+            return Err(MmError::unsupported(
+                "nemotron_vl: tile_rule, request_budget, pruned_tokens, missing_fps and prompt must be \
+                 (closest_patch, per_image, any, omit, split_spans), \
+                 (native_round, text_aware, spread, zero, split_spans) or \
+                 (closest_patch, strict, first_group, refuse, inline_replacement); \
+                 pruned_tokens counts only when pruning_rate > 0, and a spec without video needs only \
+                 tile_rule and request_budget",
+            ));
+        }
+    };
+    if rules.unpruned && (spec.video.as_ref()).is_some_and(|video| video.pruning_rate > 0.0) {
         return Err(MmError::unsupported(
-            "nemotron_vl: tile_rule, request_budget, pruned_tokens, missing_fps and prompt must be \
-             (closest_patch, per_image, any, omit, split_spans), \
-             (native_round, text_aware, spread, zero, split_spans) or \
-             (closest_patch, strict, first_group, refuse, inline_replacement); \
-             pruned_tokens counts only when pruning_rate > 0, and a spec without video needs only \
-             tile_rule and request_budget",
+            "nemotron_vl: the selected profile writes every video token, so pruning_rate must be 0",
         ));
     }
-    if spec.request_budget == NemotronVlBudget::PerImage
-        && (spec.video.as_ref()).is_some_and(|video| video.pruning_rate > 0.0)
-    {
-        return Err(MmError::unsupported(
-            "nemotron_vl: request_budget = per_image writes every video token, so pruning_rate must be 0",
-        ));
-    }
-    Ok(())
+    Ok(rules)
 }
 
 fn check_context(budget: NemotronVlBudget, max_model_len: u32) -> Result<()> {
