@@ -1441,7 +1441,7 @@ const QWEN_VIDEO_CONSUMED: &[&str] = &[
 /// The frame sampling knobs `save_pretrained` writes, at the defaults of
 /// transformers' `Qwen3VLVideoProcessor`.
 const QWEN_VIDEO_SAMPLING: &[(&str, Predicate)] = &[
-    ("do_sample_frames", Value::is_boolean),
+    ("do_sample_frames", |v| v.is_boolean() || v.is_null()),
     ("fps", |v| v.as_f64() == Some(QWEN3_VL_FRAMES.fps)),
     ("min_frames", |v| {
         v.as_u64() == Some(QWEN3_VL_FRAMES.min_frames)
@@ -1501,7 +1501,11 @@ fn resolve_qwen_video(config: &Value, pre: &Value) -> Result<QwenVlVideoSpec> {
             MmError::invalid_input_with_source("invalid video_preprocessor_config.json", error)
         })?,
         pre_resized: false,
-        pre_sampled: pre["do_sample_frames"] == false,
+        // HF tests the flag for truth, so `null` keeps every frame, as `false` does.
+        pre_sampled: matches!(
+            pre.get("do_sample_frames"),
+            Some(Value::Bool(false) | Value::Null)
+        ),
         image_mean: rgb_knob("video preprocessor", &knobs, "image_mean")?,
         image_std: rgb_knob("video preprocessor", &knobs, "image_std")?,
     })
@@ -3565,6 +3569,8 @@ mod tests {
                 r#""do_sample_frames": false"#,
             )
             .replacen('{', r#"{"num_frames": null, "video_metadata": null,"#, 1);
+        let saved_with_null_flag = (QWEN35_SAVED_VIDEO_PREPROCESSOR)
+            .replace(r#""do_sample_frames": true"#, r#""do_sample_frames": null"#);
         for (model_type, ids) in [
             ("qwen3_vl", [151656, 151652, 151653]),
             ("qwen3_vl_moe", [151656, 151652, 151653]),
@@ -3576,6 +3582,7 @@ mod tests {
                 QWEN35_VIDEO_PREPROCESSOR,
                 QWEN35_SAVED_VIDEO_PREPROCESSOR,
                 &saved_with_nulls,
+                &saved_with_null_flag,
             ] {
                 let video = resolve(&config(model_type, ids), file).unwrap().unwrap();
                 assert_eq!(
@@ -3595,6 +3602,7 @@ mod tests {
                 assert_eq!(
                     video.pre_sampled,
                     file.contains(r#""do_sample_frames": false"#)
+                        || file.contains(r#""do_sample_frames": null"#)
                 );
             }
         }

@@ -97,11 +97,12 @@ pub struct GlmWalk {
 #[non_exhaustive]
 pub enum SparseClip {
     /// Every frame. A count of 0, from a clip shorter than `1 / fps`, keeps no
-    /// frame. Parity reference: transformers 528c2671 and vLLM 04493a5.
+    /// frame. Parity reference: transformers 528c2671, vLLM 04493a5, and SGLang
+    /// 25c1c439 for a request without `max_frames`.
     KeepAll,
     /// What the walk keeps, as of any other clip. The walk stops at the last
     /// whole second, so it can drop the frames after it. A count of 0 becomes 1.
-    /// Parity reference: SGLang 25c1c439.
+    /// Parity reference: SGLang 25c1c439 for a request with `max_frames`.
     Walk,
 }
 
@@ -112,7 +113,8 @@ pub enum SparseClip {
 #[non_exhaustive]
 pub enum RequestFps {
     /// The request rate replaces the rule's. Parity reference: transformers
-    /// 528c2671 and vLLM 04493a5.
+    /// 528c2671, and vLLM 04493a5 once the host lowers `VideoOptions::fps` to
+    /// that worker's cap (30 for Qwen3-VL).
     Replace,
     /// The lower of the two rates applies, so a request cannot raise the
     /// rule's rate. Parity reference: SGLang 25c1c439 for GLM-5.3-Flash.
