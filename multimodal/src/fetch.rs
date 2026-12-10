@@ -21,11 +21,11 @@
 //! on-prem opt-ins and the proxy are plain [`FetchPolicy`] fields
 //! ([`FetchPolicy::with_internal_access`], [`FetchPolicy::proxy`]) that the
 //! consumer sets from its own configuration. The exception is the system TLS
-//! library, which reqwest prefers when `fetch-native-tls` or any other crate in
-//! the build turns on its `native-tls` or default features: OpenSSL on Linux
-//! reads `SSL_CERT_FILE` and `SSL_CERT_DIR`, and the macOS and Windows
-//! certificate checks can download missing intermediate certificates outside
-//! the fetch policy.
+//! library, which `fetch-native-tls` selects and which reqwest also picks under
+//! `fetch` when another crate in the build turns on its `native-tls` or default
+//! features: OpenSSL on Linux reads `SSL_CERT_FILE` and `SSL_CERT_DIR`, and the
+//! macOS and Windows certificate checks can download missing intermediate
+//! certificates outside the fetch policy.
 
 /// Intended cap on any single resolved payload — HTTP, file, or base64.
 pub const MAX_FETCH_BYTES: u64 = 64 << 20;
@@ -690,6 +690,11 @@ fn client_builder(policy: &FetchPolicy) -> crate::Result<reqwest::ClientBuilder>
         }));
     if let Some(timeout) = policy.timeout {
         builder = builder.timeout(timeout);
+    }
+    // reqwest defaults to rustls when any crate in the build turns on its `http3`.
+    #[cfg(feature = "fetch-native-tls")]
+    {
+        builder = builder.use_native_tls();
     }
     // An explicit proxy also turns off reqwest's environment lookup, and
     // `Proxy::all` has no `NO_PROXY` exceptions.

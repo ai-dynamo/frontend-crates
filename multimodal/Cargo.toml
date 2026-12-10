@@ -24,8 +24,9 @@ default = ["parallel"]
 # caps, redirect revalidation). The trusted-source `fetch_bytes*` helpers in the
 # same module are still stubs.
 fetch = ["dep:base64", "dep:ipnet", "dep:reqwest", "dep:tokio", "dep:url", "reqwest/rustls-tls"]
-# `fetch` on the system TLS library instead of rustls. reqwest prefers the
-# system library when any crate in the build turns on its native-tls or defaults.
+# `fetch` on the system TLS library instead of rustls; it wins when both are on.
+# Under `fetch` alone, reqwest still picks the system library when any crate in
+# the build turns on its native-tls or defaults.
 fetch-native-tls = ["dep:base64", "dep:ipnet", "dep:reqwest", "dep:tokio", "dep:url", "reqwest/native-tls"]
 # Links rayon; kernels still run inline until `execution::init_pool` arms the
 # crate-owned pool at runtime. Opt out (`default-features = false`) to drop
