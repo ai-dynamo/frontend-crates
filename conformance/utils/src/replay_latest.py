@@ -145,7 +145,8 @@ def replay(root, work, *, pin_test_release=False):
         jobs.append(path)
         for implementation in ("dynamo_v1", "dynamo_v1_jail"):
             if family in V1_UNAVAILABLE_FAMILIES:
-                # Declared, not inferred: the replay below re-proves the declaration.
+                # The replay checks the configured v1 adapter outcome. A missing
+                # pipeline supplies empty parser names.
                 if any(row["surface"] == "unified" and row["family"] == family
                        and row["implementation"] == implementation for row in catalog["captures"]):
                     raise ValueError(f"{family} is declared unavailable in v1 but has a {implementation} Latest")

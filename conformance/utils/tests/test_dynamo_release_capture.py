@@ -173,7 +173,7 @@ def test_v1_history_covers_registered_families_and_refreshes_current_snapshots()
     # Published v1 probes consume text; model-bound admitted pieces have no v1 capture.
     batch_families = {family for family in families
                       if registry[family].get("input_mode") != "admitted_pieces"}
-    # Declared no-parser families commit no v1 Latest; the replay re-proves them.
+    # Declared unavailable families omit both versionless v1 Latest files.
     no_parser = V1_UNAVAILABLE_FAMILIES
     assert no_parser and no_parser <= batch_families
     implementations = {"dynamo_v1", "dynamo_v1_jail"}
