@@ -896,8 +896,6 @@ mod fetcher_tests {
         (addr, reqwest::Certificate::from_der(ca.der()).unwrap())
     }
 
-    /// Answer the HTTP request on `socket` with the raw bytes of
-    /// `handler(request_path)`.
     async fn answer(
         mut socket: impl AsyncRead + AsyncWrite + Unpin,
         handler: Arc<impl Fn(&str) -> Vec<u8>>,
