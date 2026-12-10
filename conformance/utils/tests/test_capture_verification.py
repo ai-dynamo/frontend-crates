@@ -310,6 +310,6 @@ def test_rust_ci_retains_real_receipts_only_after_tests_start(tmp_path, fault, c
             ["test", "-p", "dynamo-multimodal", "--all-targets", "--all-features", "--locked"],
             ["nextest", "run", "-p", "dynamo-multimodal", "--all-targets", "--all-features", "--locked", "--run-ignored", "only",
              "--no-tests=warn", "-E", "not test(/^video_decode::/)"],
-            ["clippy", "-p", "dynamo-multimodal", "--all-targets", "--all-features", "--locked", "--", "-D", "warnings"],
+            ["clippy", "--workspace", "--all-targets", "--all-features", "--locked", "--", "-D", "warnings"],
             ["publish", "-p", "dynamo-multimodal", "--dry-run", "--locked"],
         ]

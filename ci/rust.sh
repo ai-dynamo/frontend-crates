@@ -64,7 +64,8 @@ if [[ "$mode" == multimodal ]]; then
   run 'Multimodal tests' cargo nextest run --workspace --all-targets --locked -E 'package(dynamo-multimodal)'
   run 'Doctests' cargo test --workspace --doc --locked
   multimodal_checks
-  run 'Clippy' cargo clippy -p dynamo-multimodal --all-targets --all-features --locked -- -D warnings
+  # A workspace build gives Clippy the dependency features of the full run.
+  run 'Clippy' cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
   run 'Publishability' cargo publish -p dynamo-multimodal --dry-run --locked
   exit 0
 fi
