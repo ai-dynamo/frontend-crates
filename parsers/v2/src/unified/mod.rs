@@ -1783,9 +1783,12 @@ mod tests {
     }
 
     #[test]
-    fn kimi_k3_hyphen_alias_is_canonical_and_creates() {
-        assert_eq!(canonical_unified_family("kimi-k3"), Some("kimi_k3"));
-        assert!(create_unified_parser_for_family("kimi-k3", &[]).is_ok());
+    fn unified_family_aliases_are_canonical_and_create() {
+        for (alias, canonical) in [("kimi-k3", "kimi_k3"), ("deepseekv41", "deepseek_v41")] {
+            assert_eq!(canonical_unified_family(alias), Some(canonical));
+            assert!(REGISTERED_UNIFIED_FAMILIES.contains(&alias));
+            assert!(create_unified_parser_for_family(alias, &[]).is_ok());
+        }
     }
 
     #[test]
