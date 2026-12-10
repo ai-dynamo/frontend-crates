@@ -415,6 +415,8 @@ for (const implementation of ['dynamo_v1', 'dynamo_v1_jail']) {
     unavailable_code: catalog.metadata.unavailable_categories?.unsupported_family || 'unsupported_family',
   });
   assert.equal(selectedCaptureOutcome(declared, key), 'unsupported');
+  // The declared cell names the shared Latest release, as the recorded placeholder did.
+  assert.equal(declared.tooltip.candidates.find(item => item.key === key).version, '11.0.13');
 }
 
 const inventoryCatalog = structuredClone(scopedCatalog);
