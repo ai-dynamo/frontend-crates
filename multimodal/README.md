@@ -676,11 +676,13 @@ processor, the engine that consumes it:
   of source time, refilled by `np.linspace`, deduplicated, and the last
   repeated to an even count. The rule has transformers' values: `step_divisor`
   1 and `SparseClip::KeepAll` for a clip with fewer frames than the count.
-  SGLang walks the clip (`SparseClip::Walk`) when a `max_frames` applies:
-  from the request, the deployment, or the video processor, whose class sets
-  2048 for GLM-5.3-Flash. It runs this rule only when none applies. So a host
+  SGLang walks the clip (`SparseClip::Walk`) when its merged `max_frames` is
+  not null. It merges the video processor's value, which the class sets to
+  2048 for GLM-5.3-Flash, then the deployment's `--mm-process-config`, then
+  the request. It runs this rule only when the merged value is null. So a host
   that mirrors SGLang for GLM-5.3-Flash sets `sparse_clip` to
-  `SparseClip::Walk` on every limited rule. SGLang limits a
+  `SparseClip::Walk`, unless the deployment sets `max_frames` to null and the
+  request sets none. SGLang limits a
   request `fps` as `RequestFps::AtMost` does. SGLang takes `total_frames`
   and `fps` from torchcodec and computes the duration as `total_frames / fps`,
   so with this crate's decoder pass `VideoInfo::frame_count`,

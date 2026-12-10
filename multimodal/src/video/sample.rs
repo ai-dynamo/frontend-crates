@@ -98,12 +98,12 @@ pub struct GlmWalk {
 pub enum SparseClip {
     /// Every frame. A count of 0, from a clip shorter than `1 / fps`, keeps no
     /// frame. Parity reference: transformers 528c2671, vLLM 04493a5, and SGLang
-    /// 25c1c439 when no `max_frames` applies.
+    /// 25c1c439 when its merged `max_frames` is null.
     KeepAll,
     /// What the walk keeps, as of any other clip. The walk stops at the last
     /// whole second, so it can drop the frames after it. A count of 0 becomes 1.
-    /// Parity reference: SGLang 25c1c439 when the request, the deployment or the
-    /// video processor sets `max_frames`.
+    /// Parity reference: SGLang 25c1c439 when its merged `max_frames` (video
+    /// processor, then deployment, then request) is not null.
     Walk,
 }
 
