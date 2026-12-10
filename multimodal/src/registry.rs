@@ -2162,7 +2162,33 @@ pub fn spec_from_model_dir(dir: &std::path::Path) -> Result<ProcessorSpec> {
                 tokenizer_config.as_ref().map(object).transpose()?,
                 config.as_object(),
             ];
-            resolve_step3_vl(&config, selectors, &tokenizer()?).map(ProcessorSpec::Step3Vl)
+            let mut added = NemotronTokenizer::<serde::de::IgnoredAny>::parse(&tokenizer()?)?;
+            // transformers adds added_tokens_decoder, and its version may load a
+            // fast_tokenizer_files entry in place of tokenizer.json: check them all.
+            if let Some(tokenizer_config) = &tokenizer_config {
+                let decoder = tokenizer_config["added_tokens_decoder"].as_object();
+                added
+                    .added_tokens
+                    .extend(decoder.into_iter().flatten().filter_map(|(id, token)| {
+                        let content = token["content"].as_str()?.to_owned();
+                        Some(AddedToken {
+                            id: id.parse().ok()?,
+                            content,
+                        })
+                    }));
+                let files = tokenizer_config["fast_tokenizer_files"].as_array();
+                let names = files.into_iter().flatten().filter_map(Value::as_str);
+                for name in names.filter(|name| !name.contains(['/', '\\'])) {
+                    if let Some(file) = read_optional_json(dir, name)? {
+                        let file: NemotronTokenizer<serde::de::IgnoredAny> =
+                            serde_json::from_value(file).map_err(|error| {
+                                MmError::invalid_input_with_source(format!("invalid {name}"), error)
+                            })?;
+                        added.added_tokens.extend(file.added_tokens);
+                    }
+                }
+            }
+            resolve_step3_vl(&config, selectors, added).map(ProcessorSpec::Step3Vl)
         }
         Some(model_type @ ("llava" | "llava_next")) => {
             let sources = processor_sources(dir)?;
@@ -3671,7 +3697,7 @@ const STEP3_MARKERS: [&str; 6] = [
 fn resolve_step3_vl(
     config: &Value,
     selectors: [Option<&Map<String, Value>>; 4],
-    tokenizer: &str,
+    added: NemotronTokenizer<serde::de::IgnoredAny>,
 ) -> Result<Step3VlSpec> {
     let model_type = config["model_type"].as_str().unwrap_or_default();
     let refuse = |what: String| Err(MmError::unsupported(format!("{model_type}: {what}")));
@@ -3712,7 +3738,6 @@ fn resolve_step3_vl(
             patch_size.unwrap_or(&Value::from(14))
         ));
     }
-    let added = NemotronTokenizer::<serde::de::IgnoredAny>::parse(tokenizer)?;
     // The worker tokenizes the expanded markers, so a longer added token that holds one merges them.
     if let Some(token) = (added.added_tokens.iter()).find(|token| {
         !STEP3_MARKERS.contains(&token.content.as_str())
@@ -3725,14 +3750,27 @@ fn resolve_step3_vl(
             token.content
         ));
     }
-    let [image, start, end, patch_start, patch_end, patch_newline] = STEP3_MARKERS;
+    let mut ids = [0; 6];
+    for (id, marker) in ids.iter_mut().zip(STEP3_MARKERS) {
+        *id = added.token_id(marker)?;
+    }
+    if let Some(token) = (added.added_tokens.iter()).find(|token| {
+        (STEP3_MARKERS.iter().zip(ids))
+            .any(|(marker, id)| token.content == *marker && token.id != id)
+    }) {
+        return refuse(format!(
+            "the tokenizer files give {} two ids",
+            token.content
+        ));
+    }
+    let [image, start, end, patch_start, patch_end, patch_newline] = ids;
     let spec = Step3VlSpec {
-        image_token_id: added.token_id(image)?,
-        image_start_token_id: added.token_id(start)?,
-        image_end_token_id: added.token_id(end)?,
-        patch_start_token_id: added.token_id(patch_start)?,
-        patch_end_token_id: added.token_id(patch_end)?,
-        patch_newline_token_id: added.token_id(patch_newline)?,
+        image_token_id: image,
+        image_start_token_id: start,
+        image_end_token_id: end,
+        patch_start_token_id: patch_start,
+        patch_end_token_id: patch_end,
+        patch_newline_token_id: patch_newline,
         sizing,
         enable_patch,
     };
