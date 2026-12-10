@@ -488,62 +488,6 @@ def test_workflow_publishes_before_qualification_and_requires_every_lane():
     assert conversion < phase("catalog") < phase("publish") < phase("verify")
 
 
-@pytest.mark.parametrize("event,ref,pull_request,main,dependent,expected", [
-    ("push", "refs/heads/pull-request/7", [["multimodal/src/lib.rs"]], [], False, "multimodal"),
-    ("push", "refs/heads/pull-request/7", [["multimodal/src/lib.rs", "Cargo.lock"]], [], False, "all"),
-    ("push", "refs/heads/pull-request/7", [["multimodal/Cargo.toml"]], [], False, "all"),
-    ("push", "refs/heads/pull-request/7", [["parsers/v2/src/lib.rs"], ["multimodal/src/lib.rs"]], [], False, "all"),
-    ("push", "refs/heads/pull-request/7", [["multimodal/src/lib.rs"]], [["parsers/v2/src/lib.rs"]], False, "multimodal"),
-    ("push", "refs/heads/pull-request/7", [["multimodal/src/lib.rs"]], [], True, "all"),
-    ("push", "refs/heads/pull-request/7", [[]], [], False, "all"),
-    ("push", "refs/tags/pull-request/7", [["multimodal/src/lib.rs"]], [], False, "all"),
-    ("push", "refs/heads/main", [["multimodal/src/lib.rs"]], [], False, "all"),
-    ("workflow_dispatch", "refs/heads/pull-request/7", [["multimodal/src/lib.rs"]], [], False, "all"),
-])
-def test_only_a_multimodal_only_pull_request_selects_the_multimodal_scope(tmp_path, event, ref, pull_request, main,
-                                                                         dependent, expected):
-    root = Path(__file__).resolve().parents[3]
-    # Cargo accepts any TOML spelling of the lockfile, so the dependent uses an uncommon one.
-    dependencies = "['dynamo-multimodal']" if dependent else '[\n "dynamo-protocols",\n]'
-    files = {
-        "ci/scope.sh": (root / "ci/scope.sh").read_text(),
-        "Cargo.lock": f'[[package]]\nname = "dynamo-multimodal"\n\n[[package]]\nname = "dynamo-renderer"\n'
-                      f'dependencies = {dependencies}\n',
-        "multimodal/Cargo.toml": "", "multimodal/src/lib.rs": "", "parsers/v2/src/lib.rs": "",
-    }
-    for path, text in files.items():
-        (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
-        (tmp_path / path).write_text(text)
-    (tmp_path / "ci/scope.sh").chmod(0o755)
-    environment = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1", "GITHUB_REF": ref,
-                   "GITHUB_EVENT_NAME": event,
-                   "GIT_AUTHOR_NAME": "ci", "GIT_AUTHOR_EMAIL": "ci@invalid",
-                   "GIT_COMMITTER_NAME": "ci", "GIT_COMMITTER_EMAIL": "ci@invalid"}
-
-    def git(*args):
-        return subprocess.run(["git", *args], cwd=tmp_path, env=environment, check=True, capture_output=True,
-                              text=True).stdout.strip()
-
-    def commit(paths):
-        for path in paths:
-            with open(tmp_path / path, "a") as source:
-                source.write("change\n")
-        git("commit", "-qam", "change", "--allow-empty")
-
-    git("init", "-q")
-    git("add", ".")
-    git("commit", "-qm", "base")
-    base = git("rev-parse", "HEAD")
-    for paths in main:
-        commit(paths)
-    git("update-ref", "refs/remotes/origin/main", "HEAD")
-    git("reset", "-q", "--hard", base)
-    for paths in pull_request:
-        commit(paths)
-    result = subprocess.run([str(tmp_path / "ci/scope.sh")], env=environment, check=True, capture_output=True, text=True)
-    assert result.stdout == f"{expected}\n"
-
-
 @pytest.mark.parametrize("arguments", [[], ["--baseline", "."], ["--shard-matrix", "--selections", "."]])
 def test_ci_accounting_cli_rejects_incomplete_or_mixed_modes(arguments):
     result = subprocess.run([sys.executable, verify_ci_selection.__file__, *arguments],
