@@ -91,7 +91,8 @@ pub(crate) struct ChannelEnvelope {
     /// inside it literal (`"<|return|>"` stays text until the quote closes). `false`
     /// for a grammar whose markers are special tokens: a terminator ends its body
     /// wherever it stands, so an unbalanced quote can never hold a body open, swallow
-    /// the next message, or stall streaming until the stream ends.
+    /// the next message, or stall streaming until the stream ends. A JSON answer body
+    /// ([`EnvelopeChannel::json_body`]) is the exception.
     pub quote_aware: bool,
     /// Control tokens that are debris BETWEEN messages: a terminator with no open
     /// channel is stripped there, while inside a body only that channel's own
@@ -113,8 +114,9 @@ pub(crate) struct EnvelopeChannel {
     /// Whether a body that opens with `{` or `[` is read as a JSON answer: a terminator
     /// inside one of its open strings is data, not the end of the body. The reference
     /// serving layer keeps closers inside content literal under constrained decoding
-    /// (`response_format` JSON answers), and the request does not tell the parser when
-    /// that is, so the body's own shape decides.
+    /// (`response_format` JSON answers), and the body's own shape decides, with or
+    /// without [`ResponseFraming::ConstrainedJson`]. A body that is one JSON string
+    /// has no such shape, so it is read this way only under that framing.
     pub json_body: bool,
 }
 
@@ -124,15 +126,29 @@ pub(crate) struct EnvelopeChannel {
 #[derive(Clone, Copy, Default)]
 pub(crate) struct JsonBodyState {
     /// `Some(true)` once the body's first non-blank byte is `{` or `[`, `Some(false)`
-    /// once it is anything else, `None` while the body is still blank.
+    /// once it is anything else, `None` while the body is still blank. With
+    /// `string_root`, a first `"` is `Some(true)` as well, until that string ends.
     shape: Option<bool>,
+    /// The request constrains the answer to JSON, so a body that opens with a quote
+    /// is one string. Cleared by any other first byte.
+    string_root: bool,
     in_string: bool,
     escaped: bool,
+    /// Hex digits still owed to a `\u` escape of a `string_root` body.
+    unicode_digits: u8,
 }
 
 impl JsonBodyState {
     pub(crate) fn reset(&mut self) {
         *self = Self::default();
+    }
+
+    /// Start a body of a request with this framing.
+    pub(crate) fn reset_for(&mut self, framing: ResponseFraming) {
+        *self = Self {
+            string_root: framing == ResponseFraming::ConstrainedJson,
+            ..Self::default()
+        };
     }
 
     /// Advance over body bytes that were emitted (or are about to be).
@@ -142,10 +158,31 @@ impl JsonBodyState {
                 if matches!(c, ' ' | '\t' | '\n' | '\r') {
                     continue;
                 }
-                self.shape = Some(matches!(c, '{' | '['));
+                self.string_root &= c == '"';
+                self.shape = Some(self.string_root || matches!(c, '{' | '['));
             }
             if self.shape != Some(true) {
                 return;
+            }
+            if self.string_root && self.in_string {
+                // The string is the whole document. It ends at its closing quote or
+                // at the first byte a JSON string cannot hold, and the rest of the
+                // body is not JSON.
+                let open = if self.unicode_digits > 0 {
+                    self.unicode_digits -= 1;
+                    c.is_ascii_hexdigit()
+                } else if self.escaped {
+                    self.escaped = false;
+                    self.unicode_digits = if c == 'u' { 4 } else { 0 };
+                    matches!(c, '"' | '\\' | '/' | 'b' | 'f' | 'n' | 'r' | 't' | 'u')
+                } else {
+                    self.escaped = c == '\\';
+                    c != '"' && c > '\u{1f}'
+                };
+                if !open {
+                    self.shape = Some(false);
+                }
+                continue;
             }
             if self.escaped {
                 self.escaped = false;
@@ -167,8 +204,8 @@ impl JsonBodyState {
 
 /// The JSON document a request with [`ResponseFraming::ConstrainedJson`] answers with.
 ///
-/// Unlike [`JsonBodyState`], which lets a channel body's shape decide, this is armed by
-/// the request: outside a channel envelope a quoted marker in an ordinary answer is
+/// Unlike [`JsonBodyState`], which lets a channel body's shape decide for an object or
+/// an array, this is armed by the request: outside a channel envelope a quoted marker in an ordinary answer is
 /// structural, so the document's strings are kept only when the request constrains the
 /// answer to JSON. The owning state machine calls [`Self::scan`] on its unconsumed bytes
 /// only while it is in the visible answer (outside a thought and outside a tool call),
@@ -2419,10 +2456,11 @@ impl<E: InvokeEmitter> WrappedBlockScanner<E> {
     }
 
     /// Request-scoped answer framing. Survives `reset`. A channel envelope already
-    /// reads a JSON-shaped body's strings as data, so only wrapped-block grammars
-    /// consult it.
+    /// reads a JSON-shaped body's strings as data, so it consults the framing only
+    /// for a body that is one string.
     pub(crate) fn set_response_framing(&mut self, framing: ResponseFraming) {
         self.response_framing = framing;
+        self.env_json.reset_for(framing);
         self.json_answer.reset(framing);
     }
 
@@ -2665,7 +2703,7 @@ impl<E: InvokeEmitter> WrappedBlockScanner<E> {
         // The JSON-body string state belongs to the stream too: left over from a
         // reply that ended inside a string, it made the next reply's terminator
         // read as string data (or a quoted marker read as the terminator).
-        self.env_json.reset();
+        self.env_json.reset_for(self.response_framing);
         self.json_answer.reset(self.response_framing);
         pending
     }
@@ -3393,7 +3431,7 @@ impl<E: InvokeEmitter> WrappedBlockScanner<E> {
         });
         if let Some((at, marker)) = found {
             push_run(out, kind, &self.buffer[..at]);
-            self.env_json.reset();
+            self.env_json.reset_for(self.response_framing);
             let consumed = at + envelope_close_len(env, marker);
             self.buffer.drain(..consumed);
             self.prose.clear();
@@ -3616,7 +3654,7 @@ impl<E: InvokeEmitter> WrappedBlockScanner<E> {
                         self.reset_invoke_boundary();
                     }
                     None => {
-                        self.env_json.reset();
+                        self.env_json.reset_for(self.response_framing);
                         self.env_mode = EnvMode::Channel(index);
                     }
                 }

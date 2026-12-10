@@ -2792,11 +2792,10 @@ mod initialize_preflight_tests {
         for (family, state, before, markers, after) in rows {
             let blank = &before[before.trim_end().len()..];
             for marker in markers {
-                // A string answer is a document as well. Beam reads a body by its
-                // shape, which is an object or an array.
-                let string = (family != "beam").then(|| format!(r#""{marker}""#));
+                // A string answer is a document as well.
+                let string = format!(r#""{marker}""#);
                 let object = format!(r#"{{"note":"{marker}","more":["{marker}"]}}"#);
-                for answer in [object].into_iter().chain(string) {
+                for answer in [object, string] {
                     assert_eq!(
                         constrained_json_parses(
                             family,
@@ -3039,6 +3038,100 @@ mod initialize_preflight_tests {
                 },
             ]
         );
+        // A channel body that is one string, closed or cut short, in every message
+        // and in a prefilled answer.
+        use ResponseFraming::{ConstrainedJson, Lenient};
+        use UnifiedParserStartingState::{None, Response};
+        let text = |text: &str| [UnifiedEvent::Text { text: text.into() }];
+        let beam = |state, framing, input: &str| {
+            constrained_json_parses("beam", &[], state, framing, input)
+        };
+        const FINAL: &str = "<|channel|>final<|message|>";
+        assert_eq!(
+            beam(
+                None,
+                ConstrainedJson,
+                &format!(
+                    r#"{FINAL}"<|end|>"<|end|><|start|>assistant{FINAL} "a \" \u00e9 <|call|>"<|return|>"#
+                )
+            ),
+            text(r#""<|end|>" "a \" \u00e9 <|call|>""#)
+        );
+        assert_eq!(
+            beam(
+                None,
+                ConstrainedJson,
+                &format!(r#"{FINAL}"a \" then <|end|>"#)
+            ),
+            text(r#""a \" then <|end|>"#)
+        );
+        assert_eq!(
+            beam(Response, ConstrainedJson, r#""<|return|>"<|return|>"#),
+            text(r#""<|return|>""#)
+        );
+        // The string ends at its closing quote, so a later quote holds nothing. It
+        // also ends at a byte a string cannot hold, and a thought is not a document.
+        for input in [
+            format!(r#"{FINAL}"Paris" is the capital of "France<|return|>"#),
+            format!(r#"{FINAL}"Paris"<|return|> and "more<|return|>"#),
+            format!("{FINAL}\"Line one\nLine two<|return|>"),
+            format!(r#"{FINAL}"C:\q<|return|>"#),
+            format!(r#"{FINAL}"\u12G<|return|>"#),
+            format!(
+                r#"<|channel|>analysis<|message|>"quoted<|end|><|start|>assistant{FINAL}ok<|return|>"#
+            ),
+        ] {
+            assert_eq!(
+                beam(None, ConstrainedJson, &input),
+                beam(None, Lenient, &input),
+                "{input:?}"
+            );
+        }
+        // A call after the string is still a call.
+        let tools = [Tool {
+            name: "get_weather".into(),
+            description: Option::None,
+            parameters: serde_json::json!({
+                "type": "object",
+                "properties": {"city": {"type": "string"}}
+            }),
+            strict: Option::None,
+        }];
+        assert_eq!(
+            constrained_json_parses(
+                "beam",
+                &tools,
+                None,
+                ConstrainedJson,
+                &format!(
+                    "{FINAL}\"<|call|>\"<|end|><|start|>assistant to=get_weather<|channel|>analysis \
+                     <|constrain|>xml<|message|><rfl:parameter name=\"city\">\nParis\n</rfl:parameter><|call|>"
+                ),
+            ),
+            [
+                UnifiedEvent::Text {
+                    text: r#""<|call|>""#.into()
+                },
+                UnifiedEvent::ToolCall {
+                    name: "get_weather".into(),
+                    arguments: serde_json::json!({"city": "Paris"}),
+                },
+            ]
+        );
+        // A stream that ended inside a string does not leak into the next one.
+        let mut parser = create_unified_parser_for_family("beam", &[]).unwrap();
+        parser.set_response_framing(ConstrainedJson).unwrap();
+        let start = init(Response, UnifiedToolOutputMode::Native);
+        parser.initialize_request(start.clone()).unwrap();
+        parser.push(r#""open"#).unwrap();
+        for answer in [r#""<|end|>""#, r#"{"note":"<|end|>"}"#] {
+            parser.reset();
+            parser.initialize_request(start.clone()).unwrap();
+            assert_eq!(
+                parser.parse_complete(&format!("{answer}<|end|>")).unwrap(),
+                text(answer)
+            );
+        }
     }
 
     /// The three scanners that read the document, one family each.
