@@ -1338,7 +1338,8 @@ fn resolve_inkling2(
         )));
     }
     // Weight loading picks the weight-name conversion of each sub-model by its `model_type`, and
-    // hashes it. Only the text model's own type keeps the checkpoint's weight names.
+    // hashes it. The other Inkling 2 text type converts the MXFP8 expert scales differently, and
+    // the crate cannot see the weight format, so it takes only the text model's own type.
     let looped = config["model_type"] == "inkling2_loop";
     let text_type = match looped {
         true => "inkling2_loop_text",
@@ -1706,6 +1707,17 @@ fn resolve_inkling2(
     if image_token_id != model_id {
         return Err(MmError::invalid_input(format!(
             "inkling2: image token id {image_token_id} is not the image_token_id {model_id} of config.json"
+        )));
+    }
+    // `text_config.vocab_size` sizes the input embeddings.
+    let rows = (config["text_config"].get("vocab_size"))
+        .map_or(Ok(201024), |rows| positive(rows, "text_config.vocab_size"))?;
+    if u32::try_from(image_token_id)
+        .ok()
+        .is_none_or(|id| id >= rows)
+    {
+        return Err(MmError::invalid_input(format!(
+            "inkling2: image token id {image_token_id} is not below text_config.vocab_size {rows}"
         )));
     }
     Ok(Inkling2Spec {

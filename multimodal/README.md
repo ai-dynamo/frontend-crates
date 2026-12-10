@@ -1454,7 +1454,12 @@ reports counts only.
   transformers reads, and a `tokenizer.json` with an absent or non-boolean row
   flag, no vocabulary or merge list, a merge outside the vocabulary, or a model,
   pre-tokenizer, decoder or post-processor other than that of both
-  checkpoints. A refused
+  checkpoints. In `config.json` it refuses a `text_config.model_type` other
+  than the text model's own type (`inkling2_loop_text` or `inkling2_text`),
+  because the type selects how `from_pretrained` converts the weights and the
+  crate cannot see the weight format. It also refuses a
+  `vision_config.text_hidden_size` other than the text width, and an image id
+  that is not below `text_config.vocab_size` (201024 when absent). A refused
   directory is unsupported (§2.1), so a router routes it on the text prefix.
 
 The `mm_parity` test replays the 31 cases of

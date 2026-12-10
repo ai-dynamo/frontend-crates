@@ -358,6 +358,8 @@ fn accepts_what_transformers_also_loads() {
             files["config.json"]["vision_config"]["model_type"] = Value::Null;
         },
         |files| files["config.json"]["text_config"]["model_type"] = json!("inkling2_loop_text"),
+        |files| files["config.json"]["text_config"]["vocab_size"] = json!(200055),
+        |files| files["config.json"]["vocab_size"] = json!(100),
         |files| {
             files["config.json"]["model_type"] = json!("inkling2");
             files["config.json"]["text_config"]["model_type"] = json!("inkling2_text");
@@ -809,6 +811,12 @@ fn refuses_what_transformers_cannot_run_or_the_crate_cannot_honor() {
             files["config.json"]["text_config"]["hidden_size"] = json!(4608);
         },
         |files| files["config.json"]["vision_config"]["text_hidden_size"] = Value::Null,
+        |files| files["config.json"]["text_config"]["vocab_size"] = json!(200054),
+        |files| files["config.json"]["text_config"]["vocab_size"] = json!(200054.5),
+        |files| {
+            files["config.json"]["model_type"] = json!("inkling2");
+            files["config.json"]["text_config"]["vocab_size"] = json!(200054);
+        },
         |files| {
             files["config.json"]["model_type"] = json!("inkling2");
             files["config.json"]["vision_config"]["text_hidden_size"] = json!(4608);
