@@ -5,7 +5,8 @@
 //! `tests/fixtures/glm5_next_video/generate.py` records from SGLang's GLM
 //! processor, the engine that consumes these items. The fixtures also record
 //! transformers' `Glm5NextProcessor` on the same clips; `KNOWN_GAPS` names the
-//! fields where SGLang, and so this crate, differ from it.
+//! fields where SGLang differs from it. Frames are planned with SGLang's
+//! `SparseClip::Walk`.
 
 use std::collections::HashMap;
 
@@ -18,7 +19,7 @@ use dynamo_multimodal::registry::{
     ProcessorSpec, build_processor, glm5_next_pixel_spec, spec_from_hf_configs,
 };
 use dynamo_multimodal::token_layout;
-use dynamo_multimodal::video::sample::plan_frames;
+use dynamo_multimodal::video::sample::{FrameRule, GlmWalk, SparseClip, plan_frames};
 
 /// Per case, the fields where SGLang differs from HF. SGLang resizes the
 /// frames itself (stretched to the canvas, uint8 bicubic) before HF's
@@ -141,10 +142,13 @@ fn video_pipeline_matches_sglang() {
         let pixels = glm5_next_pixel_spec(&config, &pre).unwrap();
         assert_eq!(pixels, want, "{name}: resolved pixel spec");
         let spec = ProcessorSpec::Glm5NextImage(pixels);
-        let rule = spec
-            .frame_rule()
-            .unwrap()
-            .expect("a glm5_next spec with video has a frame rule");
+        let Some(FrameRule::GlmWalk(walk)) = spec.frame_rule().unwrap() else {
+            panic!("{name}: a glm5_next spec with video has a GLM walk");
+        };
+        let rule = FrameRule::GlmWalk(GlmWalk {
+            sparse_clip: SparseClip::Walk,
+            ..walk
+        });
         let family = build_processor(spec).unwrap();
 
         let mut media = Vec::new();
@@ -165,7 +169,8 @@ fn video_pipeline_matches_sglang() {
                     fps,
                 } => {
                     let source = noise(t * h * w * 3, *seed);
-                    let indices = plan_frames(&rule, *t as u64, *fps).unwrap();
+                    let indices =
+                        plan_frames(&rule, *t as u64, *fps, Some(*t as f64 / *fps)).unwrap();
                     let frame = h * w * 3;
                     let rgb = (indices.iter())
                         .flat_map(|&i| &source[i as usize * frame..][..frame])

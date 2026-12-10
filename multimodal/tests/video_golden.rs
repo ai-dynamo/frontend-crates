@@ -11,7 +11,7 @@ use dynamo_multimodal::models::qwen_vl::{
     QWEN3_VL_FRAMES, Qwen3VlVideo, VideoPreResize, smart_video_resize,
 };
 use dynamo_multimodal::video::sample::{
-    CountRule, FrameRule, Rounding, UniformFrames, plan_frames,
+    CountRule, FrameRule, RequestFps, Rounding, UniformFrames, plan_frames,
 };
 use dynamo_multimodal::video::{VideoOptions, VideoPixelBudget};
 
@@ -98,21 +98,25 @@ fn qwen3_vl_frames_match_hf_sample_frames() {
         let (case, want) = line.split_once(": ").unwrap();
         let case: Vec<&str> = case.split(' ').collect();
         let rule = requested(FrameRule::Uniform(QWEN3_VL_FRAMES), case.get(2));
-        let picked =
-            plan_frames(&rule, case[0].parse().unwrap(), case[1].parse().unwrap()).unwrap();
+        let picked = plan_frames(
+            &rule,
+            case[0].parse().unwrap(),
+            case[1].parse().unwrap(),
+            None,
+        )
+        .unwrap();
         let want: Vec<u64> = want.split(' ').map(|i| i.parse().unwrap()).collect();
         assert_eq!(picked, want, "{line}");
     }
     assert_eq!(table.lines().count(), 246);
 }
 
-/// `rule` under a request's `num_frames`, when the case gives one.
 fn requested(rule: FrameRule, num_frames: Option<&&str>) -> FrameRule {
     let options = VideoOptions {
         num_frames: num_frames.map(|n| n.parse().unwrap()),
         ..VideoOptions::default()
     };
-    rule.limit(&options).unwrap()
+    rule.limit(&options, RequestFps::Replace).unwrap()
 }
 
 #[test]
@@ -151,6 +155,7 @@ fn even_frames_and_pre_resize_match_the_reference() {
                 &requested(rule, case.get(3)),
                 case[1].parse().unwrap(),
                 case[2].parse().unwrap(),
+                None,
             )
             .ok()
             .map(|picked| picked.into_iter().map(|i| i as usize).collect()),
@@ -176,7 +181,7 @@ fn round_f32_matches_torch_linspace() {
             rounding: Rounding::RoundF32,
             ..QWEN3_VL_FRAMES
         });
-        let picked = plan_frames(&rule, frames.parse().unwrap(), 30.0).unwrap();
+        let picked = plan_frames(&rule, frames.parse().unwrap(), 30.0, None).unwrap();
         let want: Vec<u64> = want.split(' ').map(|i| i.parse().unwrap()).collect();
         assert_eq!(picked, want, "{frames} {n}");
     }

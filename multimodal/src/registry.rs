@@ -492,12 +492,7 @@ const GLM5_NEXT_VIDEO_PINNED: &[(&str, Predicate)] = &[
 
 /// Video knobs SGLang's GLM processor never reads: it samples frames itself,
 /// and `max_image_size` is a sentinel.
-const GLM5_NEXT_VIDEO_INERT: &[&str] = &[
-    "do_sample_frames",
-    "num_frames",
-    "max_image_size",
-    "return_metadata",
-];
+const GLM5_NEXT_VIDEO_INERT: &[&str] = &["num_frames", "max_image_size", "return_metadata"];
 
 fn glm5_next_mean_std(knobs: &serde_json::Map<String, Value>) -> Result<([f32; 3], [f32; 3])> {
     let read = |name: &str| {
@@ -618,7 +613,14 @@ fn resolve_glm5_next_video(
     for (knob, value) in knobs {
         let knob = knob.as_str();
         if GLM5_NEXT_GEOMETRY.contains(&knob)
-            || ["image_mean", "image_std", "fps", "max_frames"].contains(&knob)
+            || [
+                "image_mean",
+                "image_std",
+                "fps",
+                "max_frames",
+                "do_sample_frames",
+            ]
+            .contains(&knob)
         {
             continue;
         }
@@ -661,12 +663,22 @@ fn resolve_glm5_next_video(
             .and_then(|n| u32::try_from(n).ok())
             .ok_or_else(|| MmError::invalid_input("glm5_next video max_frames must be a u32"))?,
     };
+    let pre_sampled = match knobs.get("do_sample_frames") {
+        None | Some(Value::Null) => false,
+        Some(Value::Bool(sample)) => !sample,
+        Some(value) => {
+            return Err(MmError::invalid_input(format!(
+                "glm5_next video do_sample_frames = {value} is not a boolean"
+            )));
+        }
+    };
     let spec = Glm5NextVideoSpec {
         image_start_token_id: token_id("image_start_token_id")?,
         image_end_token_id: token_id("image_end_token_id")?,
         fps: (knobs.get("fps").and_then(Value::as_f64))
             .ok_or_else(|| MmError::invalid_input("glm5_next video processor needs an fps"))?,
         max_frames,
+        pre_sampled,
         geometry,
         image_mean,
         image_std,

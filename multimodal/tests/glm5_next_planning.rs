@@ -356,6 +356,7 @@ fn the_checkpoint_resolves_to_the_planner_with_its_video_part() {
         (BEGIN_OF_IMAGE, END_OF_IMAGE)
     );
     assert_eq!((video.fps, video.max_frames), (2.0, 2048));
+    assert!(!video.pre_sampled);
     assert_eq!(
         (
             video.geometry.min_image_tokens,
@@ -417,6 +418,22 @@ fn pixel_knobs_gate_only_the_pixel_spec() {
 }
 
 #[test]
+fn a_video_block_without_frame_sampling_has_no_frame_rule() {
+    let mut pre: serde_json::Value = serde_json::from_str(GLM53_PROCESSOR_CONFIG).unwrap();
+    pre["video_processor"]["do_sample_frames"] = false.into();
+    let spec = glm_spec(GLM53_CONFIG, &pre.to_string()).unwrap();
+    assert!(spec.video.as_ref().unwrap().pre_sampled);
+    assert_eq!(ProcessorSpec::Glm5Next(spec).frame_rule().unwrap(), None);
+    let spec = glm_spec(GLM53_CONFIG, GLM53_PROCESSOR_CONFIG).unwrap();
+    assert!(
+        ProcessorSpec::Glm5Next(spec)
+            .frame_rule()
+            .unwrap()
+            .is_some()
+    );
+}
+
+#[test]
 fn an_unhonored_video_block_leaves_video_off() {
     let with = |key: &str, value: serde_json::Value| {
         let mut pre: serde_json::Value = serde_json::from_str(GLM53_PROCESSOR_CONFIG).unwrap();
@@ -435,6 +452,7 @@ fn an_unhonored_video_block_leaves_video_off() {
         with("fps", serde_json::Value::Null),
         with("merge_size", 1.into()),
         with("patch_expand_factor", 2.into()),
+        with("do_sample_frames", 7.into()),
     ] {
         let planner = glm_spec(GLM53_CONFIG, &pre).unwrap();
         assert_eq!(planner.video, None, "{pre}");

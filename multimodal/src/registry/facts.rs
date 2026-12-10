@@ -8,7 +8,7 @@
 use super::ProcessorSpec;
 use crate::models::glm5_next::Glm5NextImageSpec;
 use crate::models::qwen_vl::{QWEN3_VL_FRAMES, Resampler};
-use crate::video::sample::{FrameRule, GlmWalk, RequestFps, SparseClip};
+use crate::video::sample::{FrameRule, GlmWalk, SparseClip};
 use crate::{MmError, Result};
 
 /// What a host reads around the processor.
@@ -177,7 +177,7 @@ impl ProcessorSpec {
     }
 
     /// The frame rule of the checkpoint's video processor. `Ok(None)` when the
-    /// host picks the frames: a Qwen spec with `pre_sampled`, and Nemotron VL,
+    /// host picks the frames: a Qwen or GLM spec with `pre_sampled`, and Nemotron VL,
     /// whose checkpoint holds no frame rule. `Ok(None)` also for Muse Spark
     /// Omni, whose frames come from
     /// [`MuseSparkVideoSpec::frame_indices`](crate::models::muse_spark::MuseSparkVideoSpec::frame_indices).
@@ -192,12 +192,11 @@ impl ProcessorSpec {
             ProcessorSpec::Glm5Next(planner)
             | ProcessorSpec::Glm5NextImage(Glm5NextImageSpec { planner, .. }) => {
                 let video = planner.video.as_ref().ok_or_else(no_video)?;
-                Some(FrameRule::GlmWalk(GlmWalk {
+                (!video.pre_sampled).then_some(FrameRule::GlmWalk(GlmWalk {
                     fps: video.fps,
                     max_frames: video.max_frames,
                     step_divisor: 1,
                     sparse_clip: SparseClip::KeepAll,
-                    request_fps: RequestFps::Replace,
                 }))
             }
             ProcessorSpec::NemotronVl(spec) | ProcessorSpec::NemotronVlVllm(spec) => {

@@ -81,6 +81,10 @@ pub struct Glm5NextVideoSpec {
     /// Sampled frames per second of source time.
     pub fps: f64,
     pub max_frames: u32,
+    /// The host samples the frames, as HF does with `do_sample_frames=False`,
+    /// so the spec has no frame rule.
+    #[serde(default)]
+    pub pre_sampled: bool,
     #[serde(flatten)]
     pub geometry: Glm5NextGeometrySpec,
     pub image_mean: [f32; 3],

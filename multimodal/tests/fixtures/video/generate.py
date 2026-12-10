@@ -22,13 +22,14 @@ The method and the defaults are cut out of the same pinned file.
 
 `glm_walk_frames.txt` holds, per line,
 `frames fps target_fps max_frames step_divisor sparse_clip:` and the source
-frames that the GLM walk keeps, with `duration = frames / fps`: `1 walk` from
+frames that the GLM walk keeps, with `duration = frames / fps` unless a 7th
+column gives the decoder's duration, or `none` for no duration: `1 walk` from
 SGLang's `glm_sample_frame_indices` (25c1c439), `1 keep_all` from
 `Glm5NextVideoProcessor.sample_frames` at the pinned transformers commit, and
 `2 keep_all` from vLLM's `Glm5NextVideoBackend._sample_frame_indices`
 (04493a5). The functions are cut out of the pinned files. transformers and
 vLLM keep no frame of a clip shorter than `1 / target_fps`, so their lines
-leave those clips out.
+for those clips list no frame.
 
 `even_frames_pre_resize.txt` holds the frames that the even-count frame rule
 keeps from a clip and the size that the pre-resize gives the kept frames, from
@@ -172,19 +173,19 @@ def write_glm_walk_frames(hf_glm: str, sglang_glm: str, vllm_video: str) -> None
     sglang_walk = load_function(sglang_glm, "glm_sample_frame_indices")
     vllm_walk, _ = load_method(vllm_video, "Glm5NextVideoBackend", "_sample_frame_indices")
 
-    def hf(frames, fps, target, max_frames):
+    def hf(frames, fps, target, max_frames, duration):
         processor = types.SimpleNamespace(
             fps=attrs["fps"], max_frames=max_frames, max_duration=attrs["max_duration"]
         )
-        clip = types.SimpleNamespace(total_num_frames=frames, fps=fps, duration=frames / fps)
+        clip = types.SimpleNamespace(total_num_frames=frames, fps=fps, duration=duration)
         return hf_walk(processor, clip, fps=target).tolist()
 
-    def sglang(frames, fps, target, max_frames):
-        return sglang_walk(frames, fps, frames / fps, target_fps=target,
+    def sglang(frames, fps, target, max_frames, duration):
+        return sglang_walk(frames, fps, duration, target_fps=target,
                            max_frame_count=max_frames)
 
-    def vllm(frames, fps, target, max_frames):
-        return vllm_walk(types.SimpleNamespace(), frames, fps, frames / fps, target_fps=target,
+    def vllm(frames, fps, target, max_frames, duration):
+        return vllm_walk(types.SimpleNamespace(), frames, fps, duration, target_fps=target,
                          max_frame_count=max_frames, temporal_patch_size=2)
 
     cases = []
@@ -207,14 +208,23 @@ def write_glm_walk_frames(hf_glm: str, sglang_glm: str, vllm_video: str) -> None
     # so it can drop frames that the sparse-clip rule keeps.
     for frames, fps in [(2, 2.5), (5, 3.1), (7, 3.5), (11, 3.9), (13, 1.9), (40, 3.0)]:
         cases.append((frames, fps, 4.0, 2048))
+    # A decoder's duration other than frames / fps (torchcodec's approximate mode
+    # on a 60-frame clip), and no duration, which each reference derives.
+    timed = [(60, 45.0, 4.0, 2048, 2.427188), (60, 45.0, 4.0, 2048, None),
+             (90, 30.0, 2.0, 2048, None), (25, 10.0, 2.0, 2048, None)]
 
     lines = []
     for variant, walk in [("1 walk", sglang), ("1 keep_all", hf), ("2 keep_all", vllm)]:
+        def record(frames, fps, target, max_frames, duration, column=""):
+            picks = " ".join(map(str, walk(frames, fps, target, max_frames, duration)))
+            lines.append(f"{frames} {fps!r} {target!r} {max_frames} {variant}{column}:"
+                         + (f" {picks}" if picks else ""))
+
         for frames, fps, target, max_frames in cases:
-            if walk is not sglang and int(frames / fps * target) == 0:
-                continue
-            picks = " ".join(map(str, walk(frames, fps, target, max_frames)))
-            lines.append(f"{frames} {fps!r} {target!r} {max_frames} {variant}: {picks}")
+            record(frames, fps, target, max_frames, frames / fps)
+        for frames, fps, target, max_frames, duration in timed:
+            record(frames, fps, target, max_frames, duration,
+                   f" {duration!r}" if duration else " none")
     out = Path(__file__).with_name("glm_walk_frames.txt")
     out.write_text("\n".join(lines) + "\n")
     print(f"wrote {out} ({len(lines)} cases)")

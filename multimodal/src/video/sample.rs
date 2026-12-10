@@ -30,9 +30,9 @@ pub struct UniformFrames {
     pub fps: f64,
     pub min_frames: u64,
     pub max_frames: u64,
-    /// A frame count that replaces `fps`, `min_frames` and `max_frames`, as
-    /// a request's `num_frames` does. [`CountRule`] says how it becomes the
-    /// count.
+    /// A frame count that replaces `fps` and `min_frames`, as a request's
+    /// `num_frames` does. [`CountRule`] says how it becomes the count. A count
+    /// above `max_frames` is `LimitExceeded`.
     pub num_frames: Option<u64>,
     pub count: CountRule,
     pub rounding: Rounding,
@@ -74,39 +74,40 @@ pub enum Rounding {
 }
 
 /// GLM-5.3-Flash's walk over the clip: the first frame at or after each
-/// `1 / (fps * step_divisor)` boundary up to the last whole second, refilled by a truncated
-/// linspace when that gives too few or too many, and repeated indices dropped.
-/// That count is `trunc(duration * fps)`, at most `max_frames` and at least 1,
-/// with `duration = total_frames / source_fps`. A clip with fewer frames than
-/// that count follows `sparse_clip`. An odd count then repeats the last frame,
-/// so a plan can hold `max_frames + 1` frames.
+/// `1 / (fps * step_divisor)` boundary up to the last whole second of the
+/// clip's duration, refilled by a truncated linspace when that gives too few or
+/// too many, and repeated indices dropped. That count is
+/// `trunc(duration * fps)`, at most `max_frames`. A clip with fewer frames than
+/// that count, or a count of 0, follows `sparse_clip`. An odd count then
+/// repeats the last frame, so a plan can hold `max_frames + 1` frames.
 ///
 /// With [`SparseClip::KeepAll`] and `step_divisor` 1 it equals transformers'
 /// `Glm5NextVideoProcessor.sample_frames`, and with `step_divisor` 2 vLLM's
-/// `Glm5NextVideoBackend` (04493a5), except on clips shorter than `1 / fps`:
-/// there both keep no frame, and this keeps the first frame twice.
+/// `Glm5NextVideoBackend` (04493a5).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct GlmWalk {
     pub fps: f64,
     pub max_frames: u32,
     pub step_divisor: u32,
     pub sparse_clip: SparseClip,
-    pub request_fps: RequestFps,
 }
 
 /// What [`GlmWalk`] keeps of a clip with fewer frames than its count.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum SparseClip {
-    /// Every frame. Parity reference: transformers 528c2671 and vLLM 04493a5.
+    /// Every frame. A count of 0, from a clip shorter than `1 / fps`, keeps no
+    /// frame. Parity reference: transformers 528c2671 and vLLM 04493a5.
     KeepAll,
     /// What the walk keeps, as of any other clip. The walk stops at the last
-    /// whole second, so it can drop the frames after it. Parity reference:
-    /// SGLang 25c1c439.
+    /// whole second, so it can drop the frames after it. A count of 0 becomes 1.
+    /// Parity reference: SGLang 25c1c439.
     Walk,
 }
 
-/// What a request `fps` does to the rate of a [`GlmWalk`].
+/// What a request `fps` does to a rule's rate in [`FrameRule::limit`]. The
+/// host picks it: the checkpoint's processor replaces the rate, and a
+/// deployment can cap it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum RequestFps {
@@ -114,7 +115,7 @@ pub enum RequestFps {
     /// 528c2671 and vLLM 04493a5.
     Replace,
     /// The lower of the two rates applies, so a request cannot raise the
-    /// rule's rate. Parity reference: SGLang 25c1c439.
+    /// rule's rate. Parity reference: SGLang 25c1c439 for GLM-5.3-Flash.
     AtMost,
 }
 
@@ -143,17 +144,22 @@ impl FrameRule {
         Ok(())
     }
 
-    /// The rule under a request's `options`: `fps` replaces the rule's rate
-    /// (under [`RequestFps::AtMost`], only a lower rate applies), `max_frames`
-    /// lowers the rule's cap but never raises it, and `num_frames` sets
-    /// [`UniformFrames::num_frames`]. The GLM walk sets its own count, so
-    /// `num_frames` is an error there.
-    pub fn limit(&self, options: &VideoOptions) -> Result<Self> {
+    /// The rule under a request's `options`: `fps` changes the rule's rate as
+    /// `request_fps` says, `max_frames` lowers the rule's cap but never raises
+    /// it, and `num_frames` sets [`UniformFrames::num_frames`]. The GLM walk
+    /// has no count to set, so `num_frames` is an error there.
+    pub fn limit(&self, options: &VideoOptions, request_fps: RequestFps) -> Result<Self> {
         self.validate()?;
         options.validate()?;
+        let rate = |rule_fps: f64| {
+            options.fps.map_or(rule_fps, |fps| match request_fps {
+                RequestFps::Replace => fps,
+                RequestFps::AtMost => fps.min(rule_fps),
+            })
+        };
         Ok(match *self {
             FrameRule::Uniform(rule) => FrameRule::Uniform(UniformFrames {
-                fps: options.fps.unwrap_or(rule.fps),
+                fps: rate(rule.fps),
                 max_frames: options
                     .max_frames
                     .map_or(rule.max_frames, |max| max.min(rule.max_frames)),
@@ -166,10 +172,7 @@ impl FrameRule {
                 ));
             }
             FrameRule::GlmWalk(rule) => FrameRule::GlmWalk(GlmWalk {
-                fps: options.fps.map_or(rule.fps, |fps| match rule.request_fps {
-                    RequestFps::Replace => fps,
-                    RequestFps::AtMost => fps.min(rule.fps),
-                }),
+                fps: rate(rule.fps),
                 max_frames: options.max_frames.map_or(rule.max_frames, |max| {
                     u32::try_from(max).unwrap_or(u32::MAX).min(rule.max_frames)
                 }),
@@ -181,10 +184,17 @@ impl FrameRule {
 
 /// The source frames that `rule` keeps from a clip of `total_frames` frames at
 /// `source_fps`, in order. Pass what the host's decoder reports, such as
-/// torchcodec's frame count and `average_fps`: two decoders can report a
-/// different rate for one variable-rate clip. A clip of more than 2^53 frames
-/// is an error, and a count that cannot be allocated exceeds the limit.
-pub fn plan_frames(rule: &FrameRule, total_frames: u64, source_fps: f64) -> Result<Vec<u64>> {
+/// torchcodec's frame count, `average_fps` and duration: two decoders can
+/// report a different rate for one variable-rate clip. Only the GLM walk reads
+/// `duration`; without one it takes `round((total_frames - 1) / source_fps) + 1`
+/// seconds, as the references do. A clip of more than 2^53 frames is an error,
+/// and a count that cannot be allocated exceeds the limit.
+pub fn plan_frames(
+    rule: &FrameRule,
+    total_frames: u64,
+    source_fps: f64,
+    duration: Option<f64>,
+) -> Result<Vec<u64>> {
     rule.validate()?;
     if total_frames == 0 {
         return Err(MmError::invalid_input("video has no frames"));
@@ -194,15 +204,15 @@ pub fn plan_frames(rule: &FrameRule, total_frames: u64, source_fps: f64) -> Resu
             "a video of {total_frames} frames is out of range"
         )));
     }
-    let duration = total_frames as f64 / source_fps;
-    if !(source_fps.is_finite() && source_fps > 0.0 && duration.is_finite()) {
+    let seconds = total_frames as f64 / source_fps;
+    if !(source_fps.is_finite() && source_fps > 0.0 && seconds.is_finite()) {
         return Err(MmError::invalid_input(format!(
             "video fps must be positive and finite, got {source_fps}"
         )));
     }
     match rule {
         FrameRule::Uniform(rule) => {
-            let n = rule.frame_count(total_frames, duration)?;
+            let n = rule.frame_count(total_frames, seconds)?;
             match rule.rounding {
                 Rounding::RoundF64 => {
                     let mut indices = reserve(n)?;
@@ -222,7 +232,18 @@ pub fn plan_frames(rule: &FrameRule, total_frames: u64, source_fps: f64) -> Resu
                 Rounding::TruncF64Unique => distinct_linspace(0, total_frames - 1, n),
             }
         }
-        FrameRule::GlmWalk(rule) => rule.frame_indices(total_frames, source_fps, duration),
+        FrameRule::GlmWalk(rule) => {
+            let duration = match duration {
+                Some(seconds) if seconds.is_finite() && seconds > 0.0 => seconds,
+                Some(seconds) => {
+                    return Err(MmError::invalid_input(format!(
+                        "video duration must be positive and finite, got {seconds}"
+                    )));
+                }
+                None => ((total_frames - 1) as f64 / source_fps).round_ties_even() + 1.0,
+            };
+            rule.frame_indices(total_frames, source_fps, duration)
+        }
     }
 }
 
@@ -238,6 +259,12 @@ fn reserve(len: u64) -> Result<Vec<u64>> {
 impl UniformFrames {
     fn frame_count(&self, total_frames: u64, duration: f64) -> Result<u64> {
         if let Some(n) = self.num_frames {
+            if n > self.max_frames {
+                return Err(MmError::limit_exceeded(format!(
+                    "{n} video frames exceed the cap of {}",
+                    self.max_frames
+                )));
+            }
             let CountRule::FloorToFactor(factor) = self.count else {
                 return Ok(n);
             };
@@ -287,7 +314,10 @@ impl GlmWalk {
                 "a video of {total_frames} frames at {duration} s is out of range"
             )));
         }
-        let extract = (wanted as u64).min(u64::from(self.max_frames)).max(1);
+        let extract = match (wanted as u64).min(u64::from(self.max_frames)) {
+            0 if self.sparse_clip == SparseClip::KeepAll => return Ok(Vec::new()),
+            extract => extract.max(1),
+        };
         if self.sparse_clip == SparseClip::KeepAll && total_frames < extract {
             let mut indices = reserve(total_frames + 1)?;
             indices.extend(0..total_frames);
@@ -421,14 +451,19 @@ mod tests {
             max_frames,
             step_divisor: 1,
             sparse_clip: SparseClip::KeepAll,
-            request_fps: RequestFps::Replace,
         })
     }
 
     const ODD_ROUND: FrameRule = FrameRule::Uniform(QWEN3_VL_FRAMES);
 
     fn glm(total_frames: u64, fps: f64, target_fps: f64, max_frames: u32) -> Vec<u64> {
-        plan_frames(&walk(target_fps, max_frames), total_frames, fps).unwrap()
+        plan_frames(
+            &walk(target_fps, max_frames),
+            total_frames,
+            fps,
+            Some(total_frames as f64 / fps),
+        )
+        .unwrap()
     }
 
     #[test]
@@ -437,7 +472,7 @@ mod tests {
             max_frames: 2,
             ..QWEN3_VL_FRAMES
         });
-        assert_eq!(plan_frames(&crossed, 60, 30.0).unwrap(), [0, 59]);
+        assert_eq!(plan_frames(&crossed, 60, 30.0, None).unwrap(), [0, 59]);
     }
 
     #[test]
@@ -466,11 +501,14 @@ mod tests {
                 max_frames: 2048,
                 step_divisor: 0,
                 sparse_clip: SparseClip::KeepAll,
-                request_fps: RequestFps::Replace,
             }),
         ] {
-            assert!(plan_frames(&rule, 60, 30.0).is_err(), "{rule:?}");
-            assert!(rule.limit(&VideoOptions::default()).is_err(), "{rule:?}");
+            assert!(plan_frames(&rule, 60, 30.0, None).is_err(), "{rule:?}");
+            assert!(
+                rule.limit(&VideoOptions::default(), RequestFps::Replace)
+                    .is_err(),
+                "{rule:?}"
+            );
         }
         // At 1e-309 fps the duration is infinite; at 3e-308 the duration is
         // finite and the count is infinite.
@@ -483,7 +521,7 @@ mod tests {
             (EXACT_F64 + 1, 30.0),
         ] {
             assert!(
-                plan_frames(&ODD_ROUND, frames, fps).is_err(),
+                plan_frames(&ODD_ROUND, frames, fps, None).is_err(),
                 "{frames} {fps}"
             );
         }
@@ -499,7 +537,7 @@ mod tests {
             count: CountRule::FloorToFactor(2),
             rounding: Rounding::TruncF64Unique,
         });
-        let picked = plan_frames(&rule, EXACT_F64, 1.0);
+        let picked = plan_frames(&rule, EXACT_F64, 1.0, None);
         assert!(
             matches!(picked, Err(MmError::LimitExceeded { .. })),
             "{picked:?}"
@@ -514,7 +552,9 @@ mod tests {
             num_frames,
         };
         assert_eq!(
-            ODD_ROUND.limit(&options(Some(4.0), Some(2), None)).unwrap(),
+            ODD_ROUND
+                .limit(&options(Some(4.0), Some(2), None), RequestFps::Replace)
+                .unwrap(),
             FrameRule::Uniform(UniformFrames {
                 fps: 4.0,
                 max_frames: 2,
@@ -522,27 +562,36 @@ mod tests {
             })
         );
         assert_eq!(
-            ODD_ROUND.limit(&options(None, Some(10_000), None)).unwrap(),
+            ODD_ROUND
+                .limit(&options(None, Some(10_000), None), RequestFps::Replace)
+                .unwrap(),
             ODD_ROUND
         );
         assert_eq!(
-            ODD_ROUND.limit(&VideoOptions::default()).unwrap(),
+            ODD_ROUND
+                .limit(&VideoOptions::default(), RequestFps::Replace)
+                .unwrap(),
             ODD_ROUND
         );
         assert_eq!(
             walk(2.0, 2048)
-                .limit(&options(Some(4.0), Some(u64::MAX), None))
+                .limit(
+                    &options(Some(4.0), Some(u64::MAX), None),
+                    RequestFps::Replace
+                )
                 .unwrap(),
             walk(4.0, 2048)
         );
         assert_eq!(
             walk(2.0, 2048)
-                .limit(&options(None, Some(4), None))
+                .limit(&options(None, Some(4), None), RequestFps::Replace)
                 .unwrap(),
             walk(2.0, 4)
         );
         assert_eq!(
-            ODD_ROUND.limit(&options(None, None, Some(8))).unwrap(),
+            ODD_ROUND
+                .limit(&options(None, None, Some(8)), RequestFps::Replace)
+                .unwrap(),
             FrameRule::Uniform(UniformFrames {
                 num_frames: Some(8),
                 ..QWEN3_VL_FRAMES
@@ -550,32 +599,37 @@ mod tests {
         );
         assert!(
             walk(2.0, 2048)
-                .limit(&options(None, None, Some(8)))
+                .limit(&options(None, None, Some(8)), RequestFps::Replace)
                 .is_err()
         );
-        assert!(ODD_ROUND.limit(&options(Some(-2.0), None, None)).is_err());
+        assert!(
+            ODD_ROUND
+                .limit(&options(Some(-2.0), None, None), RequestFps::Replace)
+                .is_err()
+        );
     }
 
     #[test]
     fn a_request_rate_follows_request_fps() {
-        let at_most = |fps| {
-            FrameRule::GlmWalk(GlmWalk {
-                fps,
-                max_frames: 2048,
-                step_divisor: 1,
-                sparse_clip: SparseClip::KeepAll,
-                request_fps: RequestFps::AtMost,
-            })
-        };
         let request = |fps| VideoOptions {
             fps: Some(fps),
             ..VideoOptions::default()
         };
-        assert_eq!(at_most(2.0).limit(&request(1.0)).unwrap(), at_most(1.0));
-        // 10 s at 30 fps: a 4 fps request keeps 20 frames under the 2 fps rule.
-        let frames = |rule: FrameRule| plan_frames(&rule.limit(&request(4.0)).unwrap(), 300, 30.0);
-        assert_eq!(frames(at_most(2.0)).unwrap().len(), 20);
-        assert_eq!(frames(walk(2.0, 2048)).unwrap().len(), 40);
+        let rate =
+            |rule: FrameRule, fps, request_fps| rule.limit(&request(fps), request_fps).unwrap();
+        assert_eq!(
+            rate(walk(2.0, 2048), 4.0, RequestFps::Replace),
+            walk(4.0, 2048)
+        );
+        assert_eq!(
+            rate(walk(2.0, 2048), 4.0, RequestFps::AtMost),
+            walk(2.0, 2048)
+        );
+        assert_eq!(
+            rate(walk(2.0, 2048), 1.0, RequestFps::AtMost),
+            walk(1.0, 2048)
+        );
+        assert_eq!(rate(ODD_ROUND, 4.0, RequestFps::AtMost), ODD_ROUND);
     }
 
     #[test]
@@ -586,7 +640,7 @@ mod tests {
                 count,
                 ..QWEN3_VL_FRAMES
             });
-            plan_frames(&rule, 3, 30.0).map(|picked| picked.len())
+            plan_frames(&rule, 3, 30.0, None).map(|picked| picked.len())
         };
         assert_eq!(count(1, CountRule::Trunc).unwrap(), 1);
         assert_eq!(count(5, CountRule::Trunc).unwrap(), 5);
@@ -595,6 +649,10 @@ mod tests {
         assert!(count(1, CountRule::FloorToFactor(2)).is_err());
         assert!(count(3, CountRule::FloorToFactor(2)).is_err());
         assert!(count(u64::MAX - 1, CountRule::FloorToFactor(u64::MAX)).is_err());
+        assert!(matches!(
+            count(769, CountRule::Trunc),
+            Err(MmError::LimitExceeded { .. })
+        ));
     }
 
     #[test]
@@ -604,8 +662,8 @@ mod tests {
             rounding: Rounding::RoundF32,
             ..QWEN3_VL_FRAMES
         });
-        assert_eq!(plan_frames(&rule, 1 << 24, 30.0).unwrap(), [0]);
-        assert!(plan_frames(&rule, (1 << 24) + 1, 30.0).is_err());
+        assert_eq!(plan_frames(&rule, 1 << 24, 30.0, None).unwrap(), [0]);
+        assert!(plan_frames(&rule, (1 << 24) + 1, 30.0, None).is_err());
     }
 
     #[test]
@@ -617,10 +675,9 @@ mod tests {
             max_frames: 2048,
             step_divisor: 2,
             sparse_clip: SparseClip::KeepAll,
-            request_fps: RequestFps::Replace,
         });
         assert_eq!(
-            plan_frames(&quarter, 90, 30.0).unwrap(),
+            plan_frames(&quarter, 90, 30.0, Some(3.0)).unwrap(),
             [0, 17, 35, 53, 71, 89]
         );
     }
@@ -632,24 +689,8 @@ mod tests {
         assert_eq!(glm(25, 10.0, 2.0, 2048), [0, 3, 7, 11, 15, 15]);
         // 1 fps source: linspace repeats frames, which are then removed.
         assert_eq!(glm(4, 1.0, 2.0, 2048), [0, 1, 2, 3]);
-        // Under 0.5 s: one frame, kept twice.
-        assert_eq!(glm(6, 30.0, 2.0, 2048), [0, 0]);
         // max_frames caps the count: linspace over the whole clip.
         assert_eq!(glm(300, 30.0, 2.0, 4), [0, 99, 199, 299]);
-    }
-
-    #[test]
-    fn a_clip_with_fewer_frames_than_the_count_follows_sparse_clip() {
-        // 5 frames at 3.1 fps want 6; the walk stops at 1 s, before frame 4.
-        assert_eq!(glm(5, 3.1, 4.0, 2048), [0, 1, 2, 3, 4, 4]);
-        let walk_only = FrameRule::GlmWalk(GlmWalk {
-            fps: 4.0,
-            max_frames: 2048,
-            step_divisor: 1,
-            sparse_clip: SparseClip::Walk,
-            request_fps: RequestFps::Replace,
-        });
-        assert_eq!(plan_frames(&walk_only, 5, 3.1).unwrap(), [0, 1, 2, 3]);
     }
 
     #[test]
@@ -661,7 +702,8 @@ mod tests {
         // A rate far above the clock keeps the one frame.
         assert_eq!(glm(1, 1.0, 1e20, 2048), [0, 0]);
         // An infinite count is an error, as Python's `int` raises.
-        assert!(plan_frames(&walk(1e300, 3), 2, 1e-20).is_err());
+        assert!(plan_frames(&walk(1e300, 3), 2, 1e-20, None).is_err());
+        assert!(plan_frames(&walk(2.0, 2048), 60, 30.0, Some(f64::NAN)).is_err());
         // 1e12 boundaries: the walk stops past max_frames picks.
         assert_eq!(
             glm(1_000_000_000_000, 1.0, 2.0, 2048),
@@ -678,14 +720,20 @@ mod tests {
         );
     }
 
-    /// The reference walks on 515 cases, as
+    /// The reference walks on 621 cases, as
     /// `tests/fixtures/video/generate.py` records it.
     #[test]
     fn glm_walk_matches_the_reference() {
         let table = include_str!("../../tests/fixtures/video/glm_walk_frames.txt");
         for line in table.lines() {
-            let (case, picks) = line.split_once(": ").unwrap();
+            let (case, picks) = line.split_once(':').unwrap();
             let case: Vec<&str> = case.split(' ').collect();
+            let (frames, fps): (u64, f64) = (case[0].parse().unwrap(), case[1].parse().unwrap());
+            let duration = match case.get(6) {
+                None => Some(frames as f64 / fps),
+                Some(&"none") => None,
+                Some(seconds) => Some(seconds.parse().unwrap()),
+            };
             let rule = FrameRule::GlmWalk(GlmWalk {
                 fps: case[2].parse().unwrap(),
                 max_frames: case[3].parse().unwrap(),
@@ -695,13 +743,14 @@ mod tests {
                     "walk" => SparseClip::Walk,
                     other => panic!("unknown sparse_clip {other}"),
                 },
-                request_fps: RequestFps::Replace,
             });
-            let picked =
-                plan_frames(&rule, case[0].parse().unwrap(), case[1].parse().unwrap()).unwrap();
-            let want: Vec<u64> = picks.split(' ').map(|i| i.parse().unwrap()).collect();
+            let picked = plan_frames(&rule, frames, fps, duration).unwrap();
+            let want: Vec<u64> = picks
+                .split_whitespace()
+                .map(|i| i.parse().unwrap())
+                .collect();
             assert_eq!(picked, want, "{line}");
         }
-        assert_eq!(table.lines().count(), 515);
+        assert_eq!(table.lines().count(), 621);
     }
 }
