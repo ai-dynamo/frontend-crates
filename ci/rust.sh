@@ -45,6 +45,12 @@ if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
   printf '\nRust CI\n\n| Task | Duration | Exit code |\n|---|---:|---:|\n' >> "$GITHUB_STEP_SUMMARY"
 fi
 
+native_tls_graph() {
+  local graph
+  graph=$(cargo tree --locked -p dynamo-multimodal --features fetch-native-tls -e normal --target all --prefix none --format '{p}') || return
+  ! grep -E '^(ring|rustls) ' <<< "$graph"
+}
+
 multimodal_checks() {
   # Video tests use libvpx for CPU decoding on runners without an NVIDIA GPU.
   if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
@@ -52,6 +58,10 @@ multimodal_checks() {
     run 'Install video dependencies' sudo apt-get install -y --no-install-recommends libvpx9
   fi
   run 'Multimodal features' cargo test -p dynamo-multimodal --all-targets --all-features --locked
+  # With both fetch features on, reqwest uses native TLS, so each TLS backend also runs alone.
+  run 'Multimodal fetch on rustls' cargo nextest run -p dynamo-multimodal --lib --features fetch --locked fetch::
+  run 'Multimodal fetch on native TLS' cargo nextest run -p dynamo-multimodal --lib --features fetch-native-tls --locked fetch::
+  run 'Native TLS fetch has no rustls or ring' native_tls_graph
   # The ignored video_decode tests need an NVIDIA GPU.
   run 'Multimodal ignored tests' cargo nextest run -p dynamo-multimodal --all-targets --all-features --locked --run-ignored only --no-tests=warn -E 'not test(/^video_decode::/)'
 }
