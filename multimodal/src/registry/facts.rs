@@ -9,9 +9,7 @@ use super::ProcessorSpec;
 use crate::models::gemma4::Gemma4FramePick;
 use crate::models::glm5_next::Glm5NextImageSpec;
 use crate::models::qwen_vl::{QWEN3_VL_FRAMES, Resampler};
-use crate::video::sample::{
-    CountRule, FrameRule, GlmWalk, Rounding, SparseClip, StrideFrames, UniformFrames,
-};
+use crate::video::sample::{FrameRule, GlmWalk, LinspaceFrames, SparseClip, StrideFrames};
 use crate::{MmError, Result};
 
 /// What a host reads around the processor.
@@ -235,14 +233,9 @@ impl ProcessorSpec {
                     Gemma4FramePick::Stride => FrameRule::Stride(StrideFrames {
                         num_frames: video.num_frames,
                     }),
-                    // The count is `num_frames` until a request `fps` replaces both.
-                    Gemma4FramePick::Linspace => FrameRule::Uniform(UniformFrames {
-                        fps: 1.0,
-                        min_frames: 1,
-                        max_frames: video.num_frames,
+                    Gemma4FramePick::Linspace => FrameRule::Linspace(LinspaceFrames {
                         num_frames: Some(video.num_frames),
-                        count: CountRule::Trunc,
-                        rounding: Rounding::TruncF64Unique,
+                        fps: None,
                     }),
                 })
             }

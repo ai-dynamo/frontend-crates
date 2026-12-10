@@ -86,11 +86,10 @@ pub enum Gemma4FramePick {
     /// transformers 5.19.0.
     #[default]
     Stride,
-    /// At most `num_frames` frames of a truncated linspace over the clip, so
-    /// a count above 1 keeps the last frame, and fewer when a request `fps`
-    /// gives fewer. A request `num_frames` above `num_frames` is an error,
-    /// where vLLM samples it. Parity reference: vLLM 7d68d76fe0's default video
-    /// loader.
+    /// `num_frames` frames of a truncated linspace over the clip, fewer for a
+    /// shorter clip or a request `fps`, as
+    /// [`LinspaceFrames`](crate::video::sample::LinspaceFrames) says. Parity
+    /// reference: vLLM 7d68d76fe0's default video loader.
     Linspace,
 }
 

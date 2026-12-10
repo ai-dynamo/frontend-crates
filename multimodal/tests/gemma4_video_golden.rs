@@ -197,21 +197,7 @@ const REFUSALS: [(&str, &str); 2] = [
     ("exceeds total_num_frames", "fewer than the"),
 ];
 
-/// Cases where the crate refuses what the reference serves: a request
-/// `num_frames` above the linspace rule's 32 frames exceeds the rule's cap.
-const OVER_CAP: [&str; 1] = ["num_frames_40 vllm"];
-
 fn check(label: &str, got: dynamo_multimodal::Result<Reference>, want: &Outcome) {
-    if OVER_CAP.contains(&label) {
-        assert!(
-            matches!(
-                (&got, want),
-                (Err(MmError::LimitExceeded { .. }), Outcome::Items(_))
-            ),
-            "{label}: over the cap"
-        );
-        return;
-    }
     match (got, want) {
         (Err(error), Outcome::Rejects { rejects }) => {
             let (_, ours) = (REFUSALS.iter())
