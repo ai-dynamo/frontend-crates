@@ -636,12 +636,12 @@ fn gemma4() -> Checkpoint {
     }
 }
 
-/// The trimmed `config.json` and the `processor_config.json` of tencent/Hy4 or
-/// tencent/Hy4-flash, as the video fixtures keep them.
-fn hy_v4_vl(name: &'static str) -> Checkpoint {
-    let file = |file: &str| fixture(&format!("hy_v4_vl_video/models/{name}/{file}"));
+/// The trimmed `config.json` and the `processor_config.json` of tencent/Hy4, as
+/// the video fixtures keep them.
+fn hy_v4_vl() -> Checkpoint {
+    let file = |file: &str| fixture(&format!("hy_v4_vl_video/models/hy4/{file}"));
     Checkpoint {
-        name,
+        name: "hy4",
         files: vec![
             ("config.json", file("config.json")),
             ("processor_config.json", file("processor_config.json")),
@@ -655,7 +655,7 @@ fn hy_v4_vl(name: &'static str) -> Checkpoint {
     }
 }
 
-fn checkpoints() -> [Checkpoint; 20] {
+fn checkpoints() -> [Checkpoint; 19] {
     [
         qwen25_vl(),
         qwen3_vl(),
@@ -675,8 +675,7 @@ fn checkpoints() -> [Checkpoint; 20] {
         llama4(),
         phi3_v(),
         gemma4(),
-        hy_v4_vl("hy4"),
-        hy_v4_vl("hy4_flash"),
+        hy_v4_vl(),
     ]
 }
 

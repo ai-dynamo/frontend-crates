@@ -15,7 +15,6 @@ included, and one for each known gap of the crate.
 | [gemma-4-12B](parity/gemma-4-12B.md) | 49 | 0 | same | - | features | features, shapes, positions, omits mrope |
 | [gemma-4-31B-it](parity/gemma-4-31B-it.md) | 59 | 0 | same | - | features | omits mrope, features, positions |
 | [GLM-5.3-Flash](parity/glm-5.3-flash.md) | 26 | 0 | mrope, features | mrope, features | features | features, omits mrope, grid, rejects |
-| [Hy4-flash](parity/hy4-flash.md) | 62 | 0 | same | - | features, shapes, grid, ids, mrope, offsets | - |
 | [Hy4](parity/hy4.md) | 62 | 0 | same | - | features, shapes, grid, ids, mrope, offsets | - |
 | [Inkling-2-Mini](parity/inkling-2-mini.md) | 31 | 0 | same | - | - | - |
 | [Inkling-Small](parity/inkling-small.md) | 27 | 0 | features, shapes, ids, offsets | features, shapes, ids, offsets | - | - |

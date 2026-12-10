@@ -250,11 +250,7 @@ import os, runpy, sys
 os.environ["CUDA_VISIBLE_DEVICES"] = ""
 from vllm.model_executor.models.registry import ModelRegistry
 from vllm.models.hy_v4.common.vl_model import HYV4VLForConditionalGeneration
-from vllm.models.hy_v4_flash.common.vl_model import HYV4FlashVLForConditionalGeneration
 ModelRegistry.register_model("HYV4VLForConditionalGeneration", HYV4VLForConditionalGeneration)
-ModelRegistry.register_model(
-    "HYV4FlashVLForConditionalGeneration", HYV4FlashVLForConditionalGeneration
-)
 runpy.run_path(sys.argv[1], run_name="__main__")
 """
 

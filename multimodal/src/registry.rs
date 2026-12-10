@@ -285,7 +285,7 @@ pub fn spec_from_hf_configs(
     let sources = ProcessorSources::from_document(pre);
     // AutoProcessor reads an image class only from preprocessor_config.json: a flat document.
     let image = (sources.image.as_ref()).filter(|_| sources.processor.is_empty());
-    check_llava_processor_class(
+    check_processor_class(
         &config,
         [Some(&sources.processor), image.and_then(Value::as_object)],
     )?;
@@ -329,9 +329,7 @@ fn spec_from_sources(config: &Value, sources: &ProcessorSources) -> Result<Proce
             sources,
             !sources.processor.is_empty(),
         )?)),
-        Some("hy_v4_vl" | "hy_v4_flash") => {
-            Ok(ProcessorSpec::HyV4Vl(resolve_hy_v4_vl(config, sources)?))
-        }
+        Some("hy_v4_vl") => Ok(ProcessorSpec::HyV4Vl(resolve_hy_v4_vl(config, sources)?)),
         Some("gemma4" | "gemma4_unified") => {
             // The one processor file: processor_config.json, else the flat image file.
             let file = if sources.processor.is_empty() {
@@ -2029,7 +2027,7 @@ pub fn processor_sources(dir: &std::path::Path) -> Result<ProcessorSources> {
 /// count-only planner. A `llava` or `llava_next` directory takes the
 /// placeholder count from `config.json` and refuses a `processor_config.json`
 /// field that disagrees. It also refuses the processor class that `AutoProcessor`
-/// selects when that class belongs to another family.
+/// selects when that class belongs to another family, and so does an `hy_v4_vl` directory.
 /// A directory without `config.json`, or with one that says `mistral_large4`,
 /// resolves from `params.json` (`vision_encoder`) when it holds one. That spec
 /// mirrors the HF `PixtralProcessor`, not an engine that runs mistral-common
@@ -2114,6 +2112,11 @@ pub fn spec_from_model_dir(dir: &std::path::Path) -> Result<ProcessorSpec> {
             } else {
                 resolve_llava_next(&config, &sources, processor_file).map(ProcessorSpec::LlavaNext)
             }
+        }
+        Some("hy_v4_vl") => {
+            let sources = processor_sources(dir)?;
+            check_auto_processor_class(dir, &config, &sources)?;
+            spec_from_sources(&config, &sources)
         }
         Some("gemma4" | "gemma4_unified") => {
             let sources = processor_sources(dir)?;
@@ -3389,7 +3392,7 @@ fn check_auto_processor_class(
         None
     };
     let tokenizer = read_optional_json(dir, "tokenizer_config.json")?;
-    check_llava_processor_class(
+    check_processor_class(
         config,
         [
             Some(&sources.processor),
@@ -3510,39 +3513,37 @@ const LLAVA_NEXT: LlavaClasses = LlavaClasses {
     ],
 };
 
-/// Refuses a LLaVA model whose `AutoProcessor` class belongs to another family.
+/// Refuses a LLaVA or HY4-VL model whose `AutoProcessor` class belongs to another family.
 /// `files` are the settings that `AutoProcessor` reads before `config.json`, in its order.
-fn check_llava_processor_class<'a>(
+fn check_processor_class<'a>(
     config: &'a Value,
     files: impl IntoIterator<Item = Option<&'a Map<String, Value>>>,
 ) -> Result<()> {
-    let family = match config["model_type"].as_str() {
-        Some("llava") => &LLAVA,
-        Some("llava_next") => &LLAVA_NEXT,
+    let (model_type, processor) = match config["model_type"].as_str() {
+        Some("llava") => (LLAVA.model_type, LLAVA.processor),
+        Some("llava_next") => (LLAVA_NEXT.model_type, LLAVA_NEXT.processor),
+        Some("hy_v4_vl") => ("hy_v4_vl", "HYV4VLProcessor"),
         _ => return Ok(()),
     };
-    let model = std::iter::once_with(|| llava_auto_config(family, config).map(Value::as_object));
+    let model = std::iter::once_with(|| auto_config(model_type, config).map(Value::as_object));
     match processor_class(files.into_iter().map(Ok).chain(model))? {
         (_, Some(remote)) => Err(MmError::unsupported(format!(
-            "{}: AutoProcessor {remote} cannot be honored",
-            family.model_type
+            "{model_type}: AutoProcessor {remote} cannot be honored"
         ))),
-        (Some(class), None) if class != family.processor => Err(MmError::unsupported(format!(
-            "{}: processor class {class} cannot be honored",
-            family.model_type
+        (Some(class), None) if class != processor => Err(MmError::unsupported(format!(
+            "{model_type}: processor class {class} cannot be honored"
         ))),
         _ => Ok(()),
     }
 }
 
 /// `config.json` as `AutoConfig` loads it. Custom config code can set any
-/// class, so a LLaVA model that reads it is refused.
-fn llava_auto_config<'a>(family: &LlavaClasses, config: &'a Value) -> Result<&'a Value> {
+/// class, so a model that reads it is refused.
+fn auto_config<'a>(model_type: &str, config: &'a Value) -> Result<&'a Value> {
     match &config["auto_map"]["AutoConfig"] {
         Value::Null => Ok(config),
         class => Err(MmError::unsupported(format!(
-            "{}: config.json AutoConfig {class} cannot be honored",
-            family.model_type
+            "{model_type}: config.json AutoConfig {class} cannot be honored"
         ))),
     }
 }
@@ -3590,7 +3591,7 @@ fn resolve_llava_fields<'a>(
                 Value::Null,
             ),
             None => {
-                let model = llava_auto_config(classes, config)?;
+                let model = auto_config(classes.model_type, config)?;
                 (
                     model["image_processor_type"].clone(),
                     model["auto_map"]["AutoImageProcessor"].clone(),
@@ -4159,22 +4160,14 @@ fn check_hy_v4_vl_knobs(
     Ok(())
 }
 
-/// `hy_v4_vl` and `hy_v4_flash`: the ids from `config.json`, the knobs from
-/// the image processor and, when `config.json` names a video token, the video
-/// processor, with the defaults of `HYV4VLImageProcessor` and
-/// `HYV4VLVideoProcessor`. A video config the crate cannot honor leaves video
-/// off.
+/// `hy_v4_vl`: the ids from `config.json`, with the defaults of `HYV4VLConfig`, and
+/// the knobs of the image and video processors, with the defaults of
+/// `HYV4VLImageProcessor` and `HYV4VLVideoProcessor`. A video config the crate
+/// cannot honor leaves video off.
 fn resolve_hy_v4_vl(config: &Value, sources: &ProcessorSources) -> Result<HyV4VlSpec> {
     for (key, value) in &sources.processor {
         let honored = match key.as_str() {
-            "processor_class" => {
-                value.is_null()
-                    || matches!(
-                        value.as_str(),
-                        Some("HYV4VLProcessor" | "HYV4FlashProcessor")
-                    )
-            }
-            "image_processor" | "video_processor" => true,
+            "processor_class" | "image_processor" | "video_processor" => true,
             _ => value.is_null(),
         };
         if !honored {
@@ -4204,8 +4197,10 @@ fn resolve_hy_v4_vl(config: &Value, sources: &ProcessorSources) -> Result<HyV4Vl
             .unwrap_or_else(|| json!(default))
     };
     let knob = |name: &str, default: Value| knobs.get(name).cloned().unwrap_or(default);
+    // `HYV4VLConfig` defaults a missing image or video token id and refuses a null one.
+    let id = |key: &str, default: i32| config.get(key).cloned().unwrap_or(json!(default));
     let fields = json!({
-        "image_token_id": config["image_token_id"],
+        "image_token_id": id("image_token_id", 120120),
         "image_start_token_id": config["image_start_token_id"],
         "image_end_token_id": config["image_end_token_id"],
         "patch_size": knob("patch_size", json!(16)),
@@ -4224,25 +4219,30 @@ fn resolve_hy_v4_vl(config: &Value, sources: &ProcessorSources) -> Result<HyV4Vl
     })?;
     spec.resample = default_resampler(knobs);
     // The vision tower takes patches only at the geometry of config.json vision_config.
+    // `HYV4VLVisionConfig` defaults patch_size and spatial_merge_size; it defines no other key here.
     let vision = &config["vision_config"];
-    let geometry = |key: &str, want: usize| match &vision[key] {
-        Value::Null => true,
-        value => value.as_u64() == Some(want as u64),
+    let geometry = |key: &str, want: usize, default: Option<u64>| match vision.get(key) {
+        None | Some(Value::Null) if default.is_none() => true,
+        value => value.map_or(default, Value::as_u64) == Some(want as u64),
     };
-    if !(geometry("patch_size", spec.patch_size)
-        && geometry("spatial_merge_size", spec.merge_size)
-        && geometry("temporal_patch_size", 1)
-        && geometry("spatial_patch_size", 1)
-        && geometry("cat_extra_token", 0))
+    if !(geometry("patch_size", spec.patch_size, Some(16))
+        && geometry("spatial_merge_size", spec.merge_size, Some(2))
+        && geometry("temporal_patch_size", 1, None)
+        && geometry("spatial_patch_size", 1, None)
+        && geometry("cat_extra_token", 0, None))
     {
         return Err(MmError::unsupported(format!(
             "hy_v4_vl: config.json vision_config {vision} does not take the image processor's patches"
         )));
     }
-    spec.video = config["video_token_id"]
-        .as_i64()
-        .zip(sources.video.as_ref())
-        .and_then(|(token, video)| resolve_hy_v4_vl_video(&spec, token, video).ok());
+    let token = id("video_token_id", 120124);
+    let token = token.as_i64().ok_or_else(|| {
+        MmError::invalid_input(format!(
+            "hy_v4_vl: config.json video_token_id {token} is not an integer"
+        ))
+    })?;
+    spec.video =
+        (sources.video.as_ref()).and_then(|video| resolve_hy_v4_vl_video(&spec, token, video).ok());
     if HyV4VlProcessor::new(spec.clone()).is_err() {
         spec.video = None;
     }
@@ -5402,16 +5402,76 @@ mod tests {
         {"id": 258882, "content": "<image|>"}, {"id": 258884, "content": "<|video|>"}
     ]}"#;
 
+    const HY4_CONFIG: &str =
+        include_str!("../tests/fixtures/hy_v4_vl_video/models/hy4/config.json");
+    const HY4_PROCESSOR: &str =
+        include_str!("../tests/fixtures/hy_v4_vl_video/models/hy4/processor_config.json");
+
     #[test]
-    fn hy_v4_vl_resolves_both_checkpoints_and_refuses_other_knobs() {
-        const HY4: [&str; 2] = [
-            include_str!("../tests/fixtures/hy_v4_vl_video/models/hy4/config.json"),
-            include_str!("../tests/fixtures/hy_v4_vl_video/models/hy4/processor_config.json"),
-        ];
-        const FLASH: [&str; 2] = [
-            include_str!("../tests/fixtures/hy_v4_vl_video/models/hy4_flash/config.json"),
-            include_str!("../tests/fixtures/hy_v4_vl_video/models/hy4_flash/processor_config.json"),
-        ];
+    fn hy_v4_flash_has_no_native_spec() {
+        // tencent/Hy4-flash at 1e3e4005: Hy4's files with these values.
+        let mut config: Value = serde_json::from_str(HY4_CONFIG).unwrap();
+        config["model_type"] = json!("hy_v4_flash");
+        let mut processor: Value = serde_json::from_str(HY4_PROCESSOR).unwrap();
+        processor["processor_class"] = json!("HYV4FlashProcessor");
+        let video = &mut processor["video_processor"];
+        video["max_frames"] = json!(2048);
+        video["max_pixels"] = json!(61_440_000);
+        video["min_pixels"] = json!(16384);
+        video["size"] = json!({"longest_edge": 61_440_000, "shortest_edge": 16384});
+        let (config, processor) = (config.to_string(), processor.to_string());
+        let dir =
+            std::env::temp_dir().join(format!("mm-registry-hy4-flash-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("config.json"), &config).unwrap();
+        std::fs::write(dir.join("processor_config.json"), &processor).unwrap();
+        let from_dir = spec_from_model_dir(&dir);
+        std::fs::remove_dir_all(&dir).unwrap();
+        for result in [spec_from_hf_configs(&config, &processor), from_dir] {
+            assert!(matches!(
+                result,
+                Err(MmError::Unsupported { message, .. })
+                    if message == r#"no native processor for model_type "hy_v4_flash""#
+            ));
+        }
+    }
+
+    #[test]
+    fn hy_v4_vl_dirs_take_the_auto_processor_class_in_transformers_order() {
+        let dir = std::env::temp_dir().join(format!(
+            "mm-registry-hy4-processor-class-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut processor: Value = serde_json::from_str(HY4_PROCESSOR).unwrap();
+        processor.as_object_mut().unwrap().remove("processor_class");
+        std::fs::write(dir.join("config.json"), HY4_CONFIG).unwrap();
+        std::fs::write(dir.join("processor_config.json"), processor.to_string()).unwrap();
+        let resolve = |tokenizer_class: &str| {
+            std::fs::write(
+                dir.join("tokenizer_config.json"),
+                json!({"processor_class": tokenizer_class}).to_string(),
+            )
+            .unwrap();
+            spec_from_model_dir(&dir)
+        };
+        let (other, own) = (resolve("Qwen2VLProcessor"), resolve("HYV4VLProcessor"));
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(matches!(
+            other,
+            Err(MmError::Unsupported { message, .. })
+                if message == r#"hy_v4_vl: processor class "Qwen2VLProcessor" cannot be honored"#
+        ));
+        let (Ok(ProcessorSpec::HyV4Vl(own)), Ok(ProcessorSpec::HyV4Vl(expected))) =
+            (own, spec_from_hf_configs(HY4_CONFIG, HY4_PROCESSOR))
+        else {
+            panic!("expected HY4-VL specs");
+        };
+        assert_eq!(own, expected);
+    }
+
+    #[test]
+    fn hy_v4_vl_resolves_hy4_and_refuses_other_knobs() {
         let resolved = |config: &Value, processor: &Value| match spec_from_hf_configs(
             &config.to_string(),
             &processor.to_string(),
@@ -5421,7 +5481,7 @@ mod tests {
             Err(error) => Err(error),
         };
         let parse = |text: &str| serde_json::from_str::<Value>(text).unwrap();
-        let (config, processor) = (parse(HY4[0]), parse(HY4[1]));
+        let (config, processor) = (parse(HY4_CONFIG), parse(HY4_PROCESSOR));
         let edited = |edit: fn(&mut Value)| {
             let mut processor = processor.clone();
             edit(&mut processor);
@@ -5449,21 +5509,32 @@ mod tests {
             video: Some(video.clone()),
         };
         assert_eq!(resolved(&config, &processor).unwrap(), spec);
-        assert_eq!(
-            resolved(&parse(FLASH[0]), &parse(FLASH[1])).unwrap(),
-            HyV4VlSpec {
-                video: Some(HyV4VlVideoSpec {
-                    max_pixels: 61_440_000,
-                    ..video.clone()
-                }),
-                ..spec.clone()
+        let without = |keys: &[&str]| {
+            let mut config = config.clone();
+            for key in keys {
+                let (object, key) = match key.split_once('.') {
+                    Some((outer, key)) => (&mut config[outer], key),
+                    None => (&mut config, *key),
+                };
+                object.as_object_mut().unwrap().remove(key);
             }
-        );
-        let mut no_video_token = config.clone();
-        no_video_token
-            .as_object_mut()
-            .unwrap()
-            .remove("video_token_id");
+            config
+        };
+        // `HYV4VLConfig` and `HYV4VLVisionConfig` give Hy4's values to a missing key.
+        for keys in [
+            &["image_token_id"][..],
+            &["video_token_id"],
+            &[
+                "vision_config.patch_size",
+                "vision_config.spatial_merge_size",
+            ],
+        ] {
+            assert_eq!(
+                resolved(&without(keys), &processor).unwrap(),
+                spec,
+                "{keys:?}"
+            );
+        }
         assert_eq!(
             [
                 resolved(
@@ -5559,7 +5630,6 @@ mod tests {
                     p.as_object_mut().unwrap().remove("video_processor");
                 }),
             ),
-            (&no_video_token, processor.clone()),
         ] {
             let spec_without_video = HyV4VlSpec {
                 video: None,
@@ -5571,6 +5641,13 @@ mod tests {
         patch_14["vision_config"]["patch_size"] = json!(14);
         let mut temporal_2 = config.clone();
         temporal_2["vision_config"]["temporal_patch_size"] = json!(2);
+        let no_patch_size = without(&["vision_config.patch_size"]);
+        let no_merge_size = without(&["vision_config.spatial_merge_size"]);
+        let mut class_in_config = config.clone();
+        class_in_config["processor_class"] = json!("Qwen2VLProcessor");
+        let classless = edited(|p| {
+            p.as_object_mut().unwrap().remove("processor_class");
+        });
         for (config, processor) in [
             (
                 &config,
@@ -5598,6 +5675,19 @@ mod tests {
             ),
             (&patch_14, processor.clone()),
             (&temporal_2, processor.clone()),
+            (
+                &no_patch_size,
+                edited(|p| p["image_processor"]["patch_size"] = json!(8)),
+            ),
+            (
+                &no_merge_size,
+                edited(|p| p["image_processor"]["merge_size"] = json!(1)),
+            ),
+            (
+                &config,
+                edited(|p| p["auto_map"] = json!({"AutoProcessor": "processing_x.XProcessor"})),
+            ),
+            (&class_in_config, classless.clone()),
         ] {
             assert!(
                 matches!(
@@ -5607,11 +5697,11 @@ mod tests {
                 "{config} {processor} should refuse resolution"
             );
         }
-        let mut no_image_token = config.clone();
-        no_image_token
-            .as_object_mut()
-            .unwrap()
-            .remove("image_token_id");
+        // `HYV4VLConfig` raises on a null token id.
+        let mut null_image_token = config.clone();
+        null_image_token["image_token_id"] = Value::Null;
+        let mut null_video_token = config.clone();
+        null_video_token["video_token_id"] = Value::Null;
         // HF raises when a `size` lacks a bound that no knob replaces.
         let partial_size = edited(|p| {
             let image = p["image_processor"].as_object_mut().unwrap();
@@ -5620,7 +5710,8 @@ mod tests {
         });
         let scalar_size = edited(|p| p["image_processor"]["size"] = json!(64));
         for (config, processor) in [
-            (&no_image_token, &processor),
+            (&null_image_token, &processor),
+            (&null_video_token, &processor),
             (&config, &partial_size),
             (&config, &scalar_size),
         ] {

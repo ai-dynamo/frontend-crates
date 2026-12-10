@@ -17,9 +17,7 @@ frames on the CPU. The prompt names no timestamps.
 The cases of `CHECKPOINTS` run each checkpoint's own processor files and name a
 `model_dir` instead of a spec: `models/<name>/` holds the checkpoint's
 `processor_config.json` and its `config.json` cut to the keys
-`spec_from_model_dir` reads. Transformers has no `HYV4FlashProcessor`, the
-class Hy4-flash names, so its cases run transformers'
-`HYV4VLProcessor.from_pretrained`.
+`spec_from_model_dir` reads.
 
     python multimodal/tests/fixtures/hy_v4_vl_video/generate.py
 """
@@ -95,10 +93,6 @@ CHECKPOINTS = {
         # The frames grow to one cell; the image keeps its size.
         "image_video": dict(prompt=f"{I}{V}Describe.",
                             media=[("image", (48, 80)), ("video", (2, 24, 40))]),
-    }),
-    # Hy4-flash differs only in the clip budget: Hy4's resizes these frames to 31 x 31 cells.
-    "hy4_flash": ("tencent/Hy4-flash", "1e3e4005da28b6ef7f53c1298b09c8e00bfc659e", {
-        "budget_4f": dict(prompt=f"{V}Describe.", media=[("video", (4, 1024, 1024))]),
     }),
 }
 CONFIG_KEYS = ("model_type", "image_token_id", "image_start_token_id", "image_end_token_id",
@@ -241,10 +235,7 @@ if __name__ == "__main__":
     for name, case in CASES.items():
         generate(name, case, processor, model, dict(spec=spec()), f"{MODEL}@{REVISION}")
     for checkpoint, (repo, revision, cases) in CHECKPOINTS.items():
-        if checkpoint == "hy4":
-            processor = AutoProcessor.from_pretrained(repo, revision=revision)
-        else:
-            processor = HYV4VLProcessor.from_pretrained(repo, revision=revision)
+        processor = AutoProcessor.from_pretrained(repo, revision=revision)
         assert type(processor) is HYV4VLProcessor
         assert type(processor.video_processor) is HYV4VLVideoProcessor
         source = dict(model_dir=write_model_dir(checkpoint, repo, revision))

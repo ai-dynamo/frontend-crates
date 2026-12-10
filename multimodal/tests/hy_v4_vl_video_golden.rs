@@ -3,9 +3,9 @@
 
 //! HY4-VL video golden replay: each stage must hash as the fixtures
 //! `tests/fixtures/hy_v4_vl_video/generate.py` records from HF's
-//! `HYV4VLProcessor` and `HYV4VLModel.get_rope_index`. The `hy4` and
-//! `hy4_flash` cases resolve their spec with `spec_from_model_dir`. A resized
-//! video's frames are pinned on their own, so a mismatch names the stage.
+//! `HYV4VLProcessor` and `HYV4VLModel.get_rope_index`. The `hy4` cases
+//! resolve their spec with `spec_from_model_dir`. A resized video's frames are
+//! pinned on their own, so a mismatch names the stage.
 
 use dynamo_multimodal::image::resize::{Resample, resize_rgb};
 use dynamo_multimodal::models::hy_v4_vl::{HyV4VlProcessor, HyV4VlSpec};
@@ -15,12 +15,11 @@ use dynamo_multimodal::processor::{
 use dynamo_multimodal::registry::{ProcessorSpec, build_processor, spec_from_model_dir};
 use dynamo_multimodal::token_layout;
 
-const CASES: [&str; 5] = [
+const CASES: [&str; 4] = [
     "downscale_4f",
     "video_image_video",
     "hy4_video",
     "hy4_image_video",
-    "hy4_flash_budget_4f",
 ];
 
 #[derive(serde::Deserialize)]

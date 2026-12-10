@@ -1687,12 +1687,16 @@ Not implemented: video and audio. The resolver accepts the
 
 `models::hy_v4_vl::HyV4VlProcessor` (`ProcessorSpec::HyV4Vl`, JSON
 `"family": "hy_v4_vl"`) mirrors transformers' `HYV4VLProcessor` for
-`model_type: hy_v4_vl` (Hy4) and `hy_v4_flash` (Hy4-flash). The resolver reads
-the image, start, end and video token ids from `config.json`, and the image and
-video processors from `processor_config.json`. It refuses a `patch_size` or
-`merge_size` that does not fit the `vision_config` of `config.json`, and a
-temporal or spatial patch size other than 1. A video processor that the crate
-cannot honor leaves video off.
+`model_type: hy_v4_vl` (Hy4). The resolver reads the image, start, end and
+video token ids from `config.json`, and the image and video processors from
+`processor_config.json`. A missing image or video token id takes the
+`HYV4VLConfig` default, 120120 or 120124. It refuses a `patch_size` or
+`merge_size` that does not fit the `vision_config` of `config.json`, where a
+missing key is 16 or 2 as in `HYV4VLVisionConfig`, and a temporal or spatial
+patch size other than 1. It also refuses a processor class other than
+`HYV4VLProcessor`, and a remote `AutoProcessor` reference, in the files that
+`AutoProcessor` reads. A video processor that the crate cannot honor leaves
+video off.
 
 - **Image size.** Qwen2-VL's `smart_resize` with 32-pixel cells
   (`patch_size * merge_size`), between `min_pixels` and `max_pixels`. The image
@@ -1725,8 +1729,8 @@ cannot honor leaves video off.
   height axis and the column on the width axis.
 
 The `mm_parity` test replays the 62 cases of
-`tests/fixtures/mm_parity/hy4.json` and of `hy4-flash.json`.
-`tests/hy_v4_vl_video_golden.rs` replays the 5 video cases of
+`tests/fixtures/mm_parity/hy4.json`.
+`tests/hy_v4_vl_video_golden.rs` replays the 4 video cases of
 `tests/fixtures/hy_v4_vl_video`.
 
 Not implemented: the video layout of vLLM 0.35.0, which puts a
