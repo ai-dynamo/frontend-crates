@@ -38,10 +38,15 @@
 //! verbatim would lose reuse at that turn on every later request, so other families
 //! keep their output unchanged (see [`applies_to`]).
 //!
-//! Solar Open2 gets the rule too. Its template writes the newline between and after
-//! calls itself, so echoing the framing newlines back as assistant content would
-//! render them twice; dropping them keeps the history prompt equal to what the model
-//! generated. The supplier vLLM parser also drops this whitespace.
+//! Solar Open2 gets the rule too, and more. Its template renders `message.content`
+//! verbatim in front of the call list and writes the newline between and after
+//! calls itself, so whitespace echoed back as content would be rendered on top of
+//! that framing and change the history prompt. Solar therefore also drops
+//! whitespace that follows a completed call even when the turn has prose:
+//! `Checking both.<call>\n<call>\n` keeps only `Checking both.` as content. Each
+//! completed call drops the whitespace held so far and starts holding again;
+//! whitespace followed by visible text is still released in front of it
+//! (`<call>\nDone.` keeps `\nDone.`). The supplier vLLM parser does the same.
 
 use super::{
     NativeToolCompletion, ReasoningPrefillState, ToolCallPolicy, UnifiedParser, UnifiedParserEvent,
@@ -65,7 +70,9 @@ pub(crate) fn wrap(
     if !applies_to(canonical_family) {
         return inner;
     }
-    Box::new(BlankToolTurn::new(inner))
+    let mut wrapped = BlankToolTurn::new(inner);
+    wrapped.drop_after_each_call = canonical_family == "solar_open2";
+    Box::new(wrapped)
 }
 
 /// Holds whitespace-only text until the turn shows whether it is framing.
@@ -79,6 +86,9 @@ struct BlankToolTurn {
     /// `assemble` drops a call that never completes (truncated, or invalidated by
     /// a duplicate parameter), and the turn then has no call to frame.
     made_tool_call: bool,
+    /// Solar Open2: a completed call drops held whitespace and holding restarts,
+    /// so whitespace between and after calls goes even when the turn has prose.
+    drop_after_each_call: bool,
 }
 
 impl BlankToolTurn {
@@ -88,6 +98,7 @@ impl BlankToolTurn {
             held: String::new(),
             closed: false,
             made_tool_call: false,
+            drop_after_each_call: false,
         }
     }
 
@@ -109,6 +120,10 @@ impl BlankToolTurn {
                 UnifiedParserEvent::ToolCall(call) => {
                     // Same rule `assemble` uses to keep a call.
                     self.made_tool_call |= call.complete;
+                    if call.complete && self.drop_after_each_call {
+                        self.held.clear();
+                        self.closed = false;
+                    }
                     output.push_call(call);
                 }
                 other => output.push_event(other),

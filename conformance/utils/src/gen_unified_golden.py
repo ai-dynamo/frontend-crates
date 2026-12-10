@@ -882,7 +882,7 @@ _VLLM_CAVEATS = {
     "muse_glimmer": V_MUSE,
     "gpt_oss": "No GPT-OSS vLLM Unified capture is configured; Dynamo Unified is captured separately.",
     "muse_spark": V_MUSE_SPARK,
-    # Only the supplier's private vLLM fork carries a Solar Open2 parser.
+    # Only the supplier's public vLLM fork (UpstageAI/vllm, branch v0.22.0-solar-open2) carries a Solar Open2 parser.
     "solar_open2": D("UNSUPPORTED", "no released vLLM or SGLang Solar Open2 parser; supplier vLLM UpstageAI/vllm@00907fc9 is not captured, so no peer verdict is claimed"),
     # The model builder's reference is the grammar's source of truth, not a peer engine,
     # and no released vLLM or SGLang parser reads this channel grammar.
@@ -4844,9 +4844,9 @@ _SOLAR_EDGE_INPUTS = {
     "orphan_close_after_prose": ("I will check that. <|tool_call:end|>",),
     "empty_args": (r_tool_arguments("solar_open2", "get_weather", {}, 0),),
     # Every argument is complete but `<|tool_call:end|>` never arrives. Solar has no
-    # inner call closer to confirm the call, so it is a truncated call (P2); supplier
-    # vLLM drops it too (its batch regex requires the closer, and its stream never
-    # closes the arguments object).
+    # inner call closer to confirm the call, so it is a truncated call (P2). Supplier
+    # vLLM's batch regex drops it too, but its stream has already sent the name and argument fragments (and never
+    # retracts them), so its two paths differ on a `max_tokens` cut.
     "tool_no_close": (_SOLAR_WEATHER.removesuffix("<|tool_call:end|>"), []),
     "reason_markup_in_arg": (_SOLAR_REASON_ARGUMENT, _SOLAR_LITERAL_REASON),
     "tool_in_reason": (_SOLAR_NESTED_REASON,),
@@ -4904,23 +4904,23 @@ _BLANK_CALL = ("tool", "get_weather", "city", "Paris")
 _BLANK_SECOND_CALL = ("tool", "get_weather", "city", "Tokyo")
 BLANK_FRAMING = [
     ("blank_framing_tool_only",
-     "A tool-only turn frames its call with a newline on each side, as Nemotron emits it. The tag-aligned schedule delivers each newline in its own chunk. Nemotron V3 emits no text; every other family keeps the newlines.",
+     "A tool-only turn frames its call with a newline on each side, as Nemotron emits it. The tag-aligned schedule delivers each newline in its own chunk. Nemotron V3 and Solar Open2 emit no text; every other family keeps the newlines.",
      ["P8", "I5"], [("text", "\n"), _BLANK_CALL, ("text", "\n")],
      [_BLANK_CALL], {"finish_reason": "stop"}, _BLANK_FAMILIES),
     ("blank_framing_between_calls_single_chunk",
-     "Two calls framed by newlines before, between, and after them, delivered in one push. Nemotron V3 emits no text; every other family keeps the newlines.",
+     "Two calls framed by newlines before, between, and after them, delivered in one push. Nemotron V3 and Solar Open2 emit no text; every other family keeps the newlines.",
      ["P8", "I6"], [("text", "\n"), _BLANK_CALL, ("text", "\n\n"), _BLANK_SECOND_CALL, ("text", "\n")],
      [_BLANK_CALL, _BLANK_SECOND_CALL], {"finish_reason": "stop", "single_chunk": True}, _BLANK_FAMILIES),
     ("blank_framing_with_prose",
-     "Visible prose before the call: the turn has visible text, so every whitespace byte, including the newline after the call, is kept by every family.",
+     "Visible prose before the call: the turn has visible text, so every whitespace byte, including the newline after the call, is kept by every family except Solar Open2, which drops the newline after the call because its template writes that framing itself.",
      ["P8", "I1"], [("text", "Pressing it now.\n\n"), _BLANK_CALL, ("text", "\n")],
      [("text", "Pressing it now.\n\n"), _BLANK_CALL, ("text", "\n")], {"finish_reason": "stop"}, _BLANK_FAMILIES),
     ("blank_framing_after_reasoning",
-     "Reasoning, then a newline-framed call and nothing visible: reasoning and the call survive. Nemotron V3 emits no framing text; every other family keeps it.",
+     "Reasoning, then a newline-framed call and nothing visible: reasoning and the call survive. Nemotron V3 and Solar Open2 emit no framing text; every other family keeps it.",
      ["P8", "I2"], [("reason", "Check weather."), ("text", "\n\n"), _BLANK_CALL, ("text", "\n")],
      [("reason", "Check weather."), _BLANK_CALL], {"finish_reason": "stop"}, _BLANK_FAMILIES),
     ("blank_framing_prose_after_call",
-     "Framing newline, a call, then visible prose: the turn has visible text, so every whitespace byte is kept. Nemotron V3 holds the leading newline and releases it in front of the prose, so its text follows the call; every other family keeps it before the call.",
+     "Framing newline, a call, then visible prose: the turn has visible text, so every whitespace byte is kept. Nemotron V3 holds the leading newline and releases it in front of the prose, so its text follows the call; Solar Open2 drops that framing newline at the call and keeps only the newline before the prose; every other family keeps it before the call.",
      ["P8", "I1"], [("text", "\n"), _BLANK_CALL, ("text", "\nDone.")],
      [_BLANK_CALL, ("text", "\n\nDone.")], {"finish_reason": "stop"}, _BLANK_FAMILIES),
     ("blank_output_without_call",
@@ -4937,6 +4937,14 @@ for _scenario, _before, _after, _alternative in ISSUE595_REASONING_CASES:
         _declaration = next(edge for edge in EDGE if edge[0] == _scenario)
         INHERITED_GOLDEN[(_scenario, "mistral_4")] = deepcopy(_declaration[6]["mistral_4"][3])
 
+# Solar Open2's template renders content verbatim and writes the newline between and
+# after calls itself, so its rule also drops whitespace after a completed call when the
+# turn has prose; whitespace before later prose stays with that prose. Authored per
+# scenario where Solar differs from Nemotron V3.
+_SOLAR_BLANK_GOLDEN = {
+    "blank_framing_with_prose": [("text", "Pressing it now.\n\n"), _BLANK_CALL],
+    "blank_framing_prose_after_call": [_BLANK_CALL, ("text", "\nDone.")],
+}
 for _scenario, _description, _policy, _segments, _nemotron_golden, _stream, _families in BLANK_FRAMING:
     EDGE.append((
         _scenario, _description, _policy, golden_of(_segments), _BLANK_INIT, _stream,
@@ -4946,10 +4954,12 @@ for _scenario, _description, _policy, _segments, _nemotron_golden, _stream, _fam
     ))
     if golden_of(_nemotron_golden) != golden_of(_segments):
         INHERITED_GOLDEN[(_scenario, "nemotron_v3")] = golden_of(_nemotron_golden)
+    _solar_golden = _SOLAR_BLANK_GOLDEN.get(_scenario, _nemotron_golden)
+    if golden_of(_solar_golden) != golden_of(_segments):
         # Solar owns its grammar, so its P8 golden is authored on its own row and
         # declared here as the same family-scoped rule.
-        EDGE[-1][-1]["solar_open2"] = (*EDGE[-1][-1]["solar_open2"][:3], golden_of(_nemotron_golden))
-        INHERITED_GOLDEN[(_scenario, "solar_open2")] = golden_of(_nemotron_golden)
+        EDGE[-1][-1]["solar_open2"] = (*EDGE[-1][-1]["solar_open2"][:3], golden_of(_solar_golden))
+        INHERITED_GOLDEN[(_scenario, "solar_open2")] = golden_of(_solar_golden)
 
 # A framing newline before a call that never completes: no completed call, so the
 # whitespace is visible content for every family, Nemotron V3 included. Scoped to
@@ -6099,9 +6109,8 @@ SOLAR_CASES = [
                 "|tool_call:start|>f\n<|tool_arg:start|>x<|tool_arg:value|>1<|tool_arg:end|>\n<|tool_call:end|", ">\n"], init=_SOLAR_THOUGHT),
     _solar_case(
         "solar_open2_framing_newlines_with_prose",
-        "Visible text before two calls: the turn has visible text, so P8 keeps the template's newline between the calls and after the last one as text. Supplier vLLM streaming drops both newlines, and the chat template would render them as call framing rather than content.",
-        [{"kind": "text", "text": "Checking both."}, _weather("Paris"), {"kind": "text", "text": "\n"},
-         _weather("Tokyo"), {"kind": "text", "text": "\n"}],
+        "Visible text before two calls: the template's newline between the calls and after the last one is call framing even though the turn has visible text, so neither is returned as content (P8). The template renders content verbatim and writes those newlines itself; supplier vLLM returns `Checking both.` too.",
+        [{"kind": "text", "text": "Checking both."}, _weather("Paris"), _weather("Tokyo")],
         "Checking both." + _SOLAR_PARIS + "\n" + _SOLAR_TOKYO + "\n",
         ["P8", "I1"]),
     _solar_case(
@@ -6131,11 +6140,26 @@ SOLAR_CASES = [
         ["P7", "I2"], init=_SOLAR_THOUGHT),
     _solar_case(
         "solar_open2_unknown_tool_untyped_values",
-        "A call to a tool the request does not offer keeps its name, and with no schema every value stays the literal string.",
+        "A call to a tool the request does not offer keeps its name, and with no schema these values stay the literal string. A literal `null` is the exception (`solar_open2_unknown_tool_null_value`).",
         [{"kind": "reasoning", "text": "Look it up."},
          {"kind": "tool_call", "name": "lookup_stock", "arguments": {"symbol": "NVDA", "count": "3", "live": "true"}}],
         "Look it up.<|think:end|>" + _solar_call("lookup_stock", {"symbol": "NVDA", "count": "3", "live": "true"}) + "\n",
         ["I7"], tools=[_solar_tool("get_weather", {"city": {"type": "string"}})], init=_SOLAR_THOUGHT),
+    _solar_case(
+        "solar_open2_unknown_tool_null_value",
+        "With no schema a literal `null` becomes JSON null, unlike every other schema-less value: Solar types values with the shared Qwen3 converter, which reads `null` before it looks for a schema.",
+        [{"kind": "reasoning", "text": "Look it up."},
+         {"kind": "tool_call", "name": "lookup_stock", "arguments": {"symbol": "NVDA", "venue": None}}],
+        "Look it up.<|think:end|>" + _solar_call("lookup_stock", {"symbol": "NVDA", "venue": "null"}) + "\n",
+        ["I7"], tools=[_solar_tool("get_weather", {"city": {"type": "string"}})], init=_SOLAR_THOUGHT),
+    _solar_case(
+        "solar_open2_boolean_aliases",
+        "Under a boolean schema Solar also reads `yes` and `1` as true, as the supplier parser does; `0` stays false. Other values keep the shared Qwen3 converter's typing.",
+        [{"kind": "reasoning", "text": "Set flags."},
+         {"kind": "tool_call", "name": "set_flags", "arguments": {"a": True, "b": True, "c": False}}],
+        "Set flags.<|think:end|>" + _solar_call("set_flags", {"a": "yes", "b": "1", "c": "0"}) + "\n",
+        ["I7"], tools=[_solar_tool("set_flags", {"a": {"type": "boolean"}, "b": {"type": "boolean"}, "c": {"type": "boolean"}})],
+        init=_SOLAR_THOUGHT),
 ]
 EDGE += SOLAR_CASES
 

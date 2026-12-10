@@ -503,7 +503,7 @@ pub fn parse_qwen_invoke(
         let raw = raw.strip_suffix('\n').unwrap_or(raw);
         parameters.insert(
             key.into(),
-            convert_prepared_param_value(raw.to_owned(), key, &config, name),
+            convert_prepared_param_value(raw.to_owned(), key, &config, name, &[]),
         );
     }
     Ok(Some(ToolCallResponse {
@@ -518,19 +518,21 @@ pub fn parse_qwen_invoke(
 
 /// Type one call whose name and raw `(key, value)` arguments a family scanner
 /// already split. Values are literal text, typed by the tool schema exactly as
-/// Qwen parameter values are. Returns the arguments as a JSON object string;
-/// later duplicates of a key replace earlier ones.
+/// Qwen parameter values are, except that a boolean-typed value spelled as one of
+/// `extra_true` (case-insensitive) is also `true`. Returns the arguments as a JSON
+/// object string; later duplicates of a key replace earlier ones.
 pub fn type_raw_arguments(
     name: &str,
     arguments: &[(&str, &str)],
     tools: &[ToolDefinition],
+    extra_true: &[&str],
 ) -> anyhow::Result<String> {
     let config = get_arguments_config(name, Some(tools));
     let mut parameters: HashMap<String, ParsedValue> = HashMap::new();
     for (key, raw) in arguments {
         parameters.insert(
             (*key).into(),
-            convert_prepared_param_value((*raw).to_owned(), key, &config, name),
+            convert_prepared_param_value((*raw).to_owned(), key, &config, name, extra_true),
         );
     }
     Ok(serde_json::to_string(&parameters)?)
@@ -693,6 +695,7 @@ fn convert_param_value(
         param_name,
         param_config,
         func_name,
+        &[],
     )
 }
 
@@ -701,6 +704,7 @@ fn convert_prepared_param_value(
     param_name: &str,
     param_config: &HashMap<String, SchemaCoercion>,
     func_name: &str,
+    extra_true: &[&str],
 ) -> ParsedValue {
     if param_value.trim().eq_ignore_ascii_case("null") {
         if param_config.get(param_name).is_some_and(|schema| {
@@ -815,10 +819,14 @@ fn convert_prepared_param_value(
                 .unwrap_or_else(|| Value::String(param_value).into())
         }
 
-        // Boolean types: Only "true" or "false" (case-insensitive) are valid.
-        // Any other value defaults to false with a warning.
+        // Boolean types: Only "true" or "false" (case-insensitive) are valid,
+        // plus the caller's `extra_true` spellings. Any other value defaults to
+        // false with a warning.
         "boolean" | "bool" | "binary" => {
             let lower_val = param_value.trim().to_lowercase();
+            if extra_true.iter().any(|alias| lower_val == *alias) {
+                return Value::Bool(true).into();
+            }
             if lower_val != "true" && lower_val != "false" {
                 tracing::warn!(
                     "Parsed value '{}' of parameter '{}' is not a boolean (`true` or `false`) in tool '{}', degenerating to false.",

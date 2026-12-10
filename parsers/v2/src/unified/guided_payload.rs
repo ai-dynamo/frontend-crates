@@ -3662,10 +3662,14 @@ impl GuidedState {
                     // append released its raw header as reasoning instead of taking
                     // the same EOF recovery path as a whole input. The native scan is
                     // advanced above, so decide this only after it has seen the chunk.
+                    // A family-owned guided prefix still walking a native call
+                    // (Solar's envelope, whose values may hold `<|think:end|>`)
+                    // owns its bytes the same way.
                     let owned_len = self
                         .invoke_candidate
                         .len
-                        .max(self.native_header.holdback_len);
+                        .max(self.native_header.holdback_len)
+                        .max(self.invoke_prefix_candidate.len);
                     let marker_owns = |at: usize| {
                         marker.is_some_and(|(start, len)| start < at && at < start + len)
                     };

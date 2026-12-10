@@ -33,57 +33,89 @@ const CALL_END: &str = "<|tool_call:end|>";
 const ARG_START: &str = "<|tool_arg:start|>";
 const ARG_VALUE: &str = "<|tool_arg:value|>";
 const ARG_END: &str = "<|tool_arg:end|>";
+/// Boolean spellings the supplier parser also reads as `true`. Its `0`/`no` are
+/// already `false` under the shared converter.
+const BOOLEAN_TRUE_ALIASES: &[&str] = &["yes", "1"];
+
+/// Where [`SolarProgress`] is inside one call.
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
+enum Within {
+    /// The name line or between arguments.
+    #[default]
+    Call,
+    /// After `<|tool_arg:start|>`, reading a key.
+    Key,
+    /// After a key's `<|tool_arg:value|>`, reading a value.
+    Value,
+}
 
 /// Finds the end of one call. Bytes between `<|tool_arg:value|>` and
 /// `<|tool_arg:end|>` are argument data, so call markers there do not end it.
 #[derive(Default)]
 struct SolarProgress {
     cursor: usize,
-    in_value: bool,
+    within: Within,
 }
 
 impl SolarProgress {
     /// The end of the call starting at byte zero, just past `<|tool_call:end|>`,
-    /// or where a new call opens before this one closed. Scans only new bytes.
+    /// or where a new call opens before this one closed. Scans each new byte once
+    /// and never past the call's end.
     fn end(&mut self, candidate: &str) -> Option<usize> {
         if self.cursor == 0 && candidate.starts_with(CALL_START) {
             self.cursor = CALL_START.len();
         }
         loop {
             let tail = &candidate[self.cursor..];
-            if self.in_value {
+            if self.within == Within::Value {
                 let Some(end) = tail.find(ARG_END) else {
                     self.cursor = candidate.len() - marker_prefix_suffix_len(tail, [ARG_END]);
                     return None;
                 };
                 self.cursor += end + ARG_END.len();
-                self.in_value = false;
+                self.within = Within::Call;
                 continue;
             }
-            // Look for call markers only before the next value, so a call with
-            // many arguments in one chunk is scanned once, not once per argument.
-            let value = tail.find(ARG_VALUE);
-            let before_value = &tail[..value.unwrap_or(tail.len())];
-            let close = before_value.find(CALL_END);
-            let reopen = before_value.find(CALL_START);
-            let first = [value, close, reopen].into_iter().flatten().min();
-            match first {
-                Some(at) if Some(at) == close => {
-                    return Some(self.cursor + at + CALL_END.len());
-                }
-                // A new call before this one closed: end the open call there so
-                // the scanner drops it and the next call parses on its own.
-                Some(at) if Some(at) == reopen => return Some(self.cursor + at),
-                Some(at) => {
-                    self.cursor += at + ARG_VALUE.len();
-                    self.in_value = true;
-                }
-                None => {
-                    self.cursor = candidate.len()
-                        - marker_prefix_suffix_len(tail, [ARG_VALUE, CALL_END, CALL_START]);
-                    return None;
-                }
+            // Outside a value every marker starts with `<|`; classify each in turn.
+            let Some(at) = tail.find("<|") else {
+                self.cursor = candidate.len() - usize::from(tail.ends_with('<'));
+                return None;
+            };
+            let marker = &tail[at..];
+            if marker.starts_with(CALL_END) {
+                return Some(self.cursor + at + CALL_END.len());
             }
+            // A new call before this one closed: end the open call there so the
+            // scanner drops it and the next call parses on its own.
+            if marker.starts_with(CALL_START) {
+                return Some(self.cursor + at);
+            }
+            let step = if marker.starts_with(ARG_START) {
+                self.within = Within::Key;
+                ARG_START.len()
+            } else if marker.starts_with(ARG_VALUE) {
+                // Only a key opens a value. A stray separator elsewhere is
+                // malformed markup that `split_call` rejects.
+                if self.within == Within::Key {
+                    self.within = Within::Value;
+                }
+                ARG_VALUE.len()
+            } else if marker.starts_with(ARG_END) {
+                // A key that ends without a separator: malformed, back between
+                // arguments so the next argument's separator is not taken for it.
+                self.within = Within::Call;
+                ARG_END.len()
+            } else if [CALL_END, CALL_START, ARG_START, ARG_VALUE, ARG_END]
+                .iter()
+                .any(|full| full.starts_with(marker))
+            {
+                // A marker still arriving.
+                self.cursor += at;
+                return None;
+            } else {
+                "<|".len()
+            };
+            self.cursor += at + step;
         }
     }
 }
@@ -122,8 +154,10 @@ impl InvokeBoundary for SolarBoundary {
     }
 
     /// Under guided decoding the payload is bare JSON. An envelope around JSON is
-    /// that payload; inside reasoning only the opener is stray markup; elsewhere a
-    /// complete native call is stripped whole, so its body never becomes text.
+    /// that payload. A native call is stripped whole through its closer, inside
+    /// reasoning as well as outside, so markers in its argument values (a literal
+    /// `<|think:end|>`) are data rather than a reasoning boundary. Inside reasoning
+    /// an opener without a `NAME\n` header is narration, and only it is stripped.
     fn guided_prefix_append(
         &mut self,
         candidate: &str,
@@ -149,10 +183,13 @@ impl InvokeBoundary for SolarBoundary {
                 });
             }
             None => return Some(GuidedInvokePrefix::Pending),
+            // Inside reasoning only a real call header, `NAME\n`, is a native
+            // call; a narrated bare opener is stray markup in the thought.
+            Some('\n') if name_len > 0 => {}
+            _ if !context.outside_reasoning => {
+                return Some(GuidedInvokePrefix::Strip(CALL_START.len()));
+            }
             _ => {}
-        }
-        if !context.outside_reasoning {
-            return Some(GuidedInvokePrefix::Strip(CALL_START.len()));
         }
         self.guided
             .end(candidate)
@@ -198,8 +235,9 @@ impl InvokeBoundary for SolarBoundary {
 /// One call split into its name and raw arguments, in source order.
 ///
 /// The template always ends the name line with a newline, and the supplier parser
-/// requires it. A body without one, such as a call JSON-escaped into prose, or a
-/// name holding a marker, is malformed and dropped.
+/// requires it. A body without one, such as a call JSON-escaped into prose, a name
+/// holding a marker, or an argument without `<|tool_arg:value|>`, is malformed and
+/// dropped.
 fn split_call(body: &str) -> Option<(&str, Vec<(&str, &str)>)> {
     let (name, mut rest) = body.split_once('\n')?;
     let name = name.trim();
@@ -214,6 +252,10 @@ fn split_call(body: &str) -> Option<(&str, Vec<(&str, &str)>)> {
         }
         let after_start = trimmed.strip_prefix(ARG_START)?;
         let (key, after_key) = after_start.split_once(ARG_VALUE)?;
+        // A key holding a marker crossed a missing separator into the next argument.
+        if key.contains("<|") {
+            return None;
+        }
         let (value, after_value) = after_key.split_once(ARG_END)?;
         arguments.push((key, value));
         rest = after_value;
@@ -250,7 +292,7 @@ impl InvokeEmitter for SolarEmitter {
             );
             return Ok(None);
         };
-        let typed = type_raw_arguments(name, &raw, &self.tools)?;
+        let typed = type_raw_arguments(name, &raw, &self.tools, BOOLEAN_TRUE_ALIASES)?;
         let order: Vec<String> = raw.iter().map(|(key, _)| (*key).to_string()).collect();
         Ok(Some(ToolCallDelta {
             tool_index,

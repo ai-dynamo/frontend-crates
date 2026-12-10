@@ -245,6 +245,7 @@ UNIFIED_TAX = {
         "solar_open2_framing_newlines_with_prose", "solar_open2_unclosed_second_call_dropped",
         "solar_open2_argument_without_value_marker_then_call", "solar_open2_name_whitespace_trimmed",
         "solar_open2_call_inside_default_thought", "solar_open2_unknown_tool_untyped_values",
+        "solar_open2_boolean_aliases", "solar_open2_unknown_tool_null_value",
     ], 1)},
     # Group 30 — Guided decoding: baseline and argument fidelity.
     "guided_json_named_tool": (30, "1"), "guided_json_required_tool": (30, "2"),

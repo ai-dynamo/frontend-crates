@@ -1801,13 +1801,6 @@ def _atem_parameter_end(raw, value_start):
     return raw.find("</atem:parameter>", minimum)
 
 
-def _first_declared_type(schema):
-    declared = schema.get("type") if isinstance(schema, dict) else None
-    if isinstance(declared, list):
-        return next((name for name in declared if name != "null"), None)
-    return declared
-
-
 def _native_input_calls(family, raw, tools=(), *, exact_numbers=False):
     """Read authored complete argument fields, not runtime recovery decisions.
 
@@ -2779,11 +2772,24 @@ def _assert_input_carries_events(family: str, scenario: str, case: dict) -> None
                     None,
                 )
                 if tool_schema is None:
+                    # The shared converter Solar uses makes a schema-less literal
+                    # `null` JSON null; every other schema-less value stays text.
+                    if family == "solar_open2":
+                        for key, value in candidate["arguments"].items():
+                            if isinstance(value, str) and value.strip().lower() == "null":
+                                candidate["arguments"][key] = None
                     continue
                 parameters = tool_schema.get("parameters", {})
                 properties = parameters.get("properties", {})
                 for key, value in candidate["arguments"].items():
                     schema = _fixture_property_schema(parameters, key)
+                    # Solar also reads `yes` and `1` as true under a boolean schema,
+                    # as its supplier parser does; Qwen3 keeps only `true`.
+                    if (family == "solar_open2" and isinstance(value, str)
+                            and isinstance(schema, dict) and schema.get("type") == "boolean"
+                            and value.strip().lower() in {"yes", "1", "0"}):
+                        candidate["arguments"][key] = value.strip().lower() != "0"
+                        continue
                     # Families whose wire carries untyped text values: the authoring
                     # contract types them against the declared schema (a literal
                     # `null` for a nullable property, then JSON first: an admitted

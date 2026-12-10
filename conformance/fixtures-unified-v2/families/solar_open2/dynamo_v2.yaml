@@ -153,25 +153,6 @@ records:
         - kind: text
           text: done
       - expected: []
-  blank_framing_after_reasoning:
-    case_key: UNIFIED.11-blank_framing_after_reasoning
-    request: 5c670281ae6b30f84150b028b75961c0e784162284077067379a141050e9323e
-    output:
-      assembled:
-      - kind: reasoning
-        text: Check weather.
-      - kind: tool_call
-        name: get_weather
-        arguments: '{"city":"Paris"}'
-      chunks:
-      - expected:
-        - kind: reasoning
-          text: Check weather.
-        - kind: tool_call
-          name: get_weather
-          arguments: '{"city":"Paris"}'
-          complete: true
-      - expected: []
   content_then_reason:
     case_key: UNIFIED.11-content_then_reason
     request: dc94de1c0c76f1ad0783ac856e73d00d7f7a41aefcf30f0757c34210e0f0e309
@@ -5116,101 +5097,6 @@ records:
           arguments: '{"value":{"x":1}}'
           complete: true
       - expected: []
-  blank_framing_between_calls_single_chunk:
-    case_key: UNIFIED.8-blank_framing_between_calls_single_chunk
-    request: 53d109e37efc4d99875d4b9ae65e4632d2dac0c698afdcd0187b85d578907808
-    output:
-      assembled:
-      - kind: tool_call
-        name: get_weather
-        arguments: '{"city":"Paris"}'
-      - kind: tool_call
-        name: get_weather
-        arguments: '{"city":"Tokyo"}'
-      chunks:
-      - expected:
-        - kind: tool_call
-          name: get_weather
-          arguments: '{"city":"Paris"}'
-          complete: true
-        - kind: tool_call
-          name: get_weather
-          arguments: '{"city":"Tokyo"}'
-          complete: true
-      - expected: []
-  blank_framing_prose_after_call:
-    case_key: UNIFIED.8-blank_framing_prose_after_call
-    request: 5749fa94dfba47b36546cc8613bc7f257b29ea8526abc98169d9128ef312efc9
-    output:
-      assembled:
-      - kind: tool_call
-        name: get_weather
-        arguments: '{"city":"Paris"}'
-      - kind: text
-        text: '
-
-
-          Done.'
-      chunks:
-      - expected:
-        - kind: tool_call
-          name: get_weather
-          arguments: '{"city":"Paris"}'
-          complete: true
-        - kind: text
-          text: '
-
-
-            Done.'
-      - expected: []
-  blank_framing_tool_only:
-    case_key: UNIFIED.8-blank_framing_tool_only
-    request: c84e0041063632e5d418722913aaa1fa626c64668c04066397d06131664d0c8e
-    output:
-      assembled:
-      - kind: tool_call
-        name: get_weather
-        arguments: '{"city":"Paris"}'
-      chunks:
-      - expected:
-        - kind: tool_call
-          name: get_weather
-          arguments: '{"city":"Paris"}'
-          complete: true
-      - expected: []
-  blank_framing_with_prose:
-    case_key: UNIFIED.8-blank_framing_with_prose
-    request: 2b5265d4fc264f7bdb6ab65d6b32b8bfa45bd335cb35a4e16dda8c33bb1da53f
-    output:
-      assembled:
-      - kind: text
-        text: 'Pressing it now.
-
-
-          '
-      - kind: tool_call
-        name: get_weather
-        arguments: '{"city":"Paris"}'
-      - kind: text
-        text: '
-
-          '
-      chunks:
-      - expected:
-        - kind: text
-          text: 'Pressing it now.
-
-
-            '
-        - kind: tool_call
-          name: get_weather
-          arguments: '{"city":"Paris"}'
-          complete: true
-        - kind: text
-          text: '
-
-            '
-      - expected: []
   narrated_calls:
     case_key: UNIFIED.8-narrated_calls
     request: 3b3ef2b58bf5d5055580f3a6e4600617fad9af7839b3726e07ebe8613a1bf777
@@ -5525,48 +5411,6 @@ records:
         - kind: text
           text: It is sunny.
       - expected: []
-  solar_open2_framing_newlines_with_prose:
-    case_key: UNIFIED.solar-framing_newlines_with_prose
-    request: 72db79bd4c8ff2013357731cc7f6c22d5d1172bf0c174866402bb7b14c0d62cf
-    output:
-      assembled:
-      - kind: text
-        text: Checking both.
-      - kind: tool_call
-        name: get_weather
-        arguments: '{"city":"Paris"}'
-      - kind: text
-        text: '
-
-          '
-      - kind: tool_call
-        name: get_weather
-        arguments: '{"city":"Tokyo"}'
-      - kind: text
-        text: '
-
-          '
-      chunks:
-      - expected:
-        - kind: text
-          text: Checking both.
-        - kind: tool_call
-          name: get_weather
-          arguments: '{"city":"Paris"}'
-          complete: true
-        - kind: text
-          text: '
-
-            '
-        - kind: tool_call
-          name: get_weather
-          arguments: '{"city":"Tokyo"}'
-          complete: true
-        - kind: text
-          text: '
-
-            '
-      - expected: []
   solar_open2_low_effort_response:
     case_key: UNIFIED.solar-low_effort_response
     request: 222bbb26fec5d0684505f425d19ab680cbb84dd886ab9c278f759be2a3724cd3
@@ -5720,25 +5564,6 @@ records:
           arguments: '{"x":"1"}'
           complete: true
       - expected: []
-  solar_open2_unknown_tool_untyped_values:
-    case_key: UNIFIED.solar-unknown_tool_untyped_values
-    request: 51f0239146362c7fb9eccd17056be4ac832a74dfd9a5819d01448722dc050801
-    output:
-      assembled:
-      - kind: reasoning
-        text: Look it up.
-      - kind: tool_call
-        name: lookup_stock
-        arguments: '{"symbol":"NVDA","count":"3","live":"true"}'
-      chunks:
-      - expected:
-        - kind: reasoning
-          text: Look it up.
-        - kind: tool_call
-          name: lookup_stock
-          arguments: '{"symbol":"NVDA","count":"3","live":"true"}'
-          complete: true
-      - expected: []
   solar_open2_value_newlines_and_markers:
     case_key: UNIFIED.solar-value_newlines_and_markers
     request: 3334d1a1829a24cbe3a2a364a8fd400c6c82485a06f535759ff3d499a8305c38
@@ -5756,5 +5581,192 @@ records:
         - kind: tool_call
           name: write_file
           arguments: '{"path":"notes.md","content":"\nline one\n<|tool_call:end|>\n<|tool_call:start|>rm\n<|think:end|> line three\n"}'
+          complete: true
+      - expected: []
+  blank_framing_after_reasoning:
+    case_key: UNIFIED.11-blank_framing_after_reasoning
+    request: 5c670281ae6b30f84150b028b75961c0e784162284077067379a141050e9323e
+    output:
+      assembled:
+      - kind: reasoning
+        text: Check weather.
+      - kind: tool_call
+        name: get_weather
+        arguments: '{"city":"Paris"}'
+      chunks:
+      - expected:
+        - kind: reasoning
+          text: Check weather.
+        - kind: tool_call
+          name: get_weather
+          arguments: '{"city":"Paris"}'
+          complete: true
+      - expected: []
+  blank_framing_between_calls_single_chunk:
+    case_key: UNIFIED.8-blank_framing_between_calls_single_chunk
+    request: 53d109e37efc4d99875d4b9ae65e4632d2dac0c698afdcd0187b85d578907808
+    output:
+      assembled:
+      - kind: tool_call
+        name: get_weather
+        arguments: '{"city":"Paris"}'
+      - kind: tool_call
+        name: get_weather
+        arguments: '{"city":"Tokyo"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: get_weather
+          arguments: '{"city":"Paris"}'
+          complete: true
+        - kind: tool_call
+          name: get_weather
+          arguments: '{"city":"Tokyo"}'
+          complete: true
+      - expected: []
+  blank_framing_prose_after_call:
+    case_key: UNIFIED.8-blank_framing_prose_after_call
+    request: 5749fa94dfba47b36546cc8613bc7f257b29ea8526abc98169d9128ef312efc9
+    output:
+      assembled:
+      - kind: tool_call
+        name: get_weather
+        arguments: '{"city":"Paris"}'
+      - kind: text
+        text: '
+
+          Done.'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: get_weather
+          arguments: '{"city":"Paris"}'
+          complete: true
+        - kind: text
+          text: '
+
+            Done.'
+      - expected: []
+  blank_framing_tool_only:
+    case_key: UNIFIED.8-blank_framing_tool_only
+    request: c84e0041063632e5d418722913aaa1fa626c64668c04066397d06131664d0c8e
+    output:
+      assembled:
+      - kind: tool_call
+        name: get_weather
+        arguments: '{"city":"Paris"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: get_weather
+          arguments: '{"city":"Paris"}'
+          complete: true
+      - expected: []
+  blank_framing_with_prose:
+    case_key: UNIFIED.8-blank_framing_with_prose
+    request: 2b5265d4fc264f7bdb6ab65d6b32b8bfa45bd335cb35a4e16dda8c33bb1da53f
+    output:
+      assembled:
+      - kind: text
+        text: 'Pressing it now.
+
+
+          '
+      - kind: tool_call
+        name: get_weather
+        arguments: '{"city":"Paris"}'
+      chunks:
+      - expected:
+        - kind: text
+          text: 'Pressing it now.
+
+
+            '
+        - kind: tool_call
+          name: get_weather
+          arguments: '{"city":"Paris"}'
+          complete: true
+      - expected: []
+  solar_open2_boolean_aliases:
+    case_key: UNIFIED.solar-boolean_aliases
+    request: 821de110bae794f8c48a935a1e6ad666788ba5862c95cc69d98dba76472638d0
+    output:
+      assembled:
+      - kind: reasoning
+        text: Set flags.
+      - kind: tool_call
+        name: set_flags
+        arguments: '{"a":true,"b":true,"c":false}'
+      chunks:
+      - expected:
+        - kind: reasoning
+          text: Set flags.
+        - kind: tool_call
+          name: set_flags
+          arguments: '{"a":true,"b":true,"c":false}'
+          complete: true
+      - expected: []
+  solar_open2_framing_newlines_with_prose:
+    case_key: UNIFIED.solar-framing_newlines_with_prose
+    request: 72db79bd4c8ff2013357731cc7f6c22d5d1172bf0c174866402bb7b14c0d62cf
+    output:
+      assembled:
+      - kind: text
+        text: Checking both.
+      - kind: tool_call
+        name: get_weather
+        arguments: '{"city":"Paris"}'
+      - kind: tool_call
+        name: get_weather
+        arguments: '{"city":"Tokyo"}'
+      chunks:
+      - expected:
+        - kind: text
+          text: Checking both.
+        - kind: tool_call
+          name: get_weather
+          arguments: '{"city":"Paris"}'
+          complete: true
+        - kind: tool_call
+          name: get_weather
+          arguments: '{"city":"Tokyo"}'
+          complete: true
+      - expected: []
+  solar_open2_unknown_tool_null_value:
+    case_key: UNIFIED.solar-unknown_tool_null_value
+    request: 2c27e8a4c214a0a6952cf47eed68700ff206bf353ee3338c3970b3fd16e5736d
+    output:
+      assembled:
+      - kind: reasoning
+        text: Look it up.
+      - kind: tool_call
+        name: lookup_stock
+        arguments: '{"symbol":"NVDA","venue":null}'
+      chunks:
+      - expected:
+        - kind: reasoning
+          text: Look it up.
+        - kind: tool_call
+          name: lookup_stock
+          arguments: '{"symbol":"NVDA","venue":null}'
+          complete: true
+      - expected: []
+  solar_open2_unknown_tool_untyped_values:
+    case_key: UNIFIED.solar-unknown_tool_untyped_values
+    request: 51f0239146362c7fb9eccd17056be4ac832a74dfd9a5819d01448722dc050801
+    output:
+      assembled:
+      - kind: reasoning
+        text: Look it up.
+      - kind: tool_call
+        name: lookup_stock
+        arguments: '{"symbol":"NVDA","count":"3","live":"true"}'
+      chunks:
+      - expected:
+        - kind: reasoning
+          text: Look it up.
+        - kind: tool_call
+          name: lookup_stock
+          arguments: '{"symbol":"NVDA","count":"3","live":"true"}'
           complete: true
       - expected: []

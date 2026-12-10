@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use dynamo_parsers_v2::{
-    Tool, UnifiedEvent, UnifiedParserInit, UnifiedParserOutput, UnifiedParserStartingState,
-    create_unified_parser_for_family,
+    InvalidGuidedPayloadPolicy, Tool, UnifiedEvent, UnifiedParserInit, UnifiedParserOutput,
+    UnifiedParserStartingState, UnifiedToolOutputMode, create_unified_parser_for_family,
 };
 use serde_json::json;
 
@@ -40,13 +40,18 @@ fn text(text: &str) -> UnifiedEvent {
 }
 
 fn parse(chunks: &[&str], starting_state: UnifiedParserStartingState) -> UnifiedParserOutput {
-    let mut parser = create_unified_parser_for_family("solar_open2", &tools()).unwrap();
-    parser
-        .initialize_request(UnifiedParserInit {
+    parse_init(
+        chunks,
+        UnifiedParserInit {
             starting_state,
             ..Default::default()
-        })
-        .unwrap();
+        },
+    )
+}
+
+fn parse_init(chunks: &[&str], init: UnifiedParserInit) -> UnifiedParserOutput {
+    let mut parser = create_unified_parser_for_family("solar_open2", &tools()).unwrap();
+    parser.initialize_request(init).unwrap();
     let mut output = UnifiedParserOutput::default();
     for chunk in chunks {
         parser.parse_into(chunk, &mut output).unwrap();
@@ -58,9 +63,20 @@ fn parse(chunks: &[&str], starting_state: UnifiedParserStartingState) -> Unified
 /// The assembled result is the same for one chunk, every two-way split, and one
 /// character per chunk.
 fn every_split(input: &str, state: UnifiedParserStartingState, expected: &[UnifiedEvent]) {
+    every_split_init(
+        input,
+        &UnifiedParserInit {
+            starting_state: state,
+            ..Default::default()
+        },
+        expected,
+    );
+}
+
+fn every_split_init(input: &str, init: &UnifiedParserInit, expected: &[UnifiedEvent]) {
     for at in (0..=input.len()).filter(|&at| input.is_char_boundary(at)) {
         assert_eq!(
-            parse(&[&input[..at], &input[at..]], state).assembled(),
+            parse_init(&[&input[..at], &input[at..]], init.clone()).assembled(),
             expected,
             "split {at}: {input:?}"
         );
@@ -70,7 +86,7 @@ fn every_split(input: &str, state: UnifiedParserStartingState, expected: &[Unifi
         .map(|(at, ch)| &input[at..at + ch.len_utf8()])
         .collect();
     assert_eq!(
-        parse(&chunks, state).assembled(),
+        parse_init(&chunks, init.clone()).assembled(),
         expected,
         "character cadence: {input:?}"
     );
@@ -217,4 +233,97 @@ fn malformed_call_does_not_hide_the_next_one() {
         UnifiedParserStartingState::None,
         &[call("get_weather", json!({"city": "Seoul", "days": 3}))],
     );
+}
+
+/// A native call inside reasoning under guided JSON is owned through its closer,
+/// so a literal `<|think:end|>` in an argument value is data, not the boundary.
+#[test]
+fn guided_native_call_in_reasoning_owns_its_argument_markers() {
+    let input = "think <|tool_call:start|>ping\n<|tool_arg:start|>city<|tool_arg:value|><|think:end|>{\"city\":\"Seoul\"}\n<|tool_arg:end|>\n<|tool_call:end|> STILL_REASONING<|think:end|>{\"city\":\"Paris\"}";
+    for policy in [
+        InvalidGuidedPayloadPolicy::StreamBestEffort,
+        InvalidGuidedPayloadPolicy::RecoverAsText,
+    ] {
+        every_split_init(
+            input,
+            &UnifiedParserInit {
+                starting_state: UnifiedParserStartingState::Reasoning,
+                tool_output_mode: UnifiedToolOutputMode::GuidedJson {
+                    named_tool: Some("ping".into()),
+                },
+                invalid_guided_payload: policy,
+                ..Default::default()
+            },
+            &[
+                reasoning("think  STILL_REASONING"),
+                call("ping", json!({"city": "Paris"})),
+            ],
+        );
+    }
+}
+
+/// An argument without `<|tool_arg:value|>` must not borrow the next argument's
+/// separator; the call is malformed and dropped.
+#[test]
+fn argument_without_separator_drops_the_call() {
+    every_split(
+        "<|tool_call:start|>ping\n<|tool_arg:start|>country<|tool_arg:end|>\n<|tool_arg:start|>city<|tool_arg:value|>Seoul<|tool_arg:end|>\n<|tool_call:end|>",
+        UnifiedParserStartingState::None,
+        &[],
+    );
+}
+
+#[test]
+fn many_adjacent_parameterless_calls_in_one_chunk() {
+    let input = "<|tool_call:start|>ping\n<|tool_call:end|>".repeat(1_024);
+    let output = parse(&[&input], UnifiedParserStartingState::None).assembled();
+    assert_eq!(output, vec![call("ping", json!({})); 1_024]);
+}
+
+/// Whitespace between and after completed calls is template framing even when
+/// the turn has prose; whitespace before later prose stays with that prose.
+#[test]
+fn whitespace_around_calls_after_prose_is_framing() {
+    let paris = "<|tool_call:start|>get_weather\n<|tool_arg:start|>city<|tool_arg:value|>Paris<|tool_arg:end|>\n<|tool_call:end|>";
+    every_split(
+        &format!("Checking both.{SEOUL}\n{paris}\n"),
+        UnifiedParserStartingState::None,
+        &[
+            text("Checking both."),
+            call("get_weather", json!({"city": "Seoul", "days": 3})),
+            call("get_weather", json!({"city": "Paris"})),
+        ],
+    );
+    every_split(
+        &format!("{paris}\nDone."),
+        UnifiedParserStartingState::None,
+        &[
+            call("get_weather", json!({"city": "Paris"})),
+            text("\nDone."),
+        ],
+    );
+}
+
+/// The supplier parser also reads `yes` and `1` as `true`; other spellings keep the
+/// shared converter's typing.
+#[test]
+fn boolean_yes_and_one_are_true() {
+    for (raw, expected) in [
+        ("yes", true),
+        ("YES", true),
+        ("1", true),
+        ("true", true),
+        ("0", false),
+        ("no", false),
+        ("false", false),
+    ] {
+        let input = format!(
+            "<|tool_call:start|>get_weather\n<|tool_arg:start|>metric<|tool_arg:value|>{raw}<|tool_arg:end|>\n<|tool_call:end|>"
+        );
+        assert_eq!(
+            parse(&[&input], UnifiedParserStartingState::None).assembled(),
+            vec![call("get_weather", json!({"metric": expected}))],
+            "{raw}"
+        );
+    }
 }
