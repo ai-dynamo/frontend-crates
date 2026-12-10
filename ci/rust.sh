@@ -45,6 +45,12 @@ if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
 fi
 run 'Unused dependencies' cargo machete
 run 'Dependency policy' cargo deny --all-features check bans licenses
+native_tls_graph() {
+  local graph
+  graph=$(cargo tree --locked -p dynamo-multimodal --features fetch-native-tls -e normal --target all --prefix none --format '{p}') || return
+  ! grep -E '^(ring|rustls) ' <<< "$graph"
+}
+run 'Native TLS fetch has no rustls or ring' native_tls_graph
 run 'Formatting' cargo fmt --all -- --check
 export CONFORMANCE_GOLDEN_ROOT="$runtime/unified-golden"
 run 'Authored oracle preparation' python3 conformance/utils/src/gen_unified_golden.py --output "$CONFORMANCE_GOLDEN_ROOT"
@@ -98,6 +104,9 @@ if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
   run 'Install video dependencies' sudo apt-get install -y --no-install-recommends libvpx9
 fi
 run 'Multimodal features' cargo test -p dynamo-multimodal --all-targets --all-features --locked
+# With both fetch features on, reqwest uses native TLS, so each TLS backend also runs alone.
+run 'Multimodal fetch on rustls' cargo nextest run -p dynamo-multimodal --lib --features fetch --locked fetch::
+run 'Multimodal fetch on native TLS' cargo nextest run -p dynamo-multimodal --lib --features fetch-native-tls --locked fetch::
 # The ignored video_decode tests need an NVIDIA GPU.
 run 'Multimodal ignored tests' cargo nextest run -p dynamo-multimodal --all-targets --all-features --locked --run-ignored only --no-tests=warn -E 'not test(/^video_decode::/)'
 run 'Parser recovery work bounds' cargo test --locked -p dynamo-parsers-v2 --features test-utils --test gemma4_native_recovery

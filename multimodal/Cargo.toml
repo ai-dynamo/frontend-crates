@@ -69,5 +69,8 @@ url = { workspace = true, optional = true }
 xxhash-rust.workspace = true
 
 [dev-dependencies]
+rcgen = "0.14"
+rustls.workspace = true
 sha2 = "0.10"
 tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "time"] }
+tokio-rustls.workspace = true

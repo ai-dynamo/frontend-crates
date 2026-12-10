@@ -805,7 +805,7 @@ mod fetcher_tests {
     use crate::MmError;
     use std::sync::Mutex;
     use std::sync::atomic::{AtomicUsize, Ordering};
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
     fn url(s: &str) -> url::Url {
         url::Url::parse(s).unwrap()
@@ -835,28 +835,80 @@ mod fetcher_tests {
         let counted = Arc::clone(&connections);
         tokio::spawn(async move {
             loop {
-                let Ok((mut socket, _)) = listener.accept().await else {
+                let Ok((socket, _)) = listener.accept().await else {
                     return;
                 };
                 counted.fetch_add(1, Ordering::SeqCst);
-                let handler = Arc::clone(&handler);
-                tokio::spawn(async move {
-                    let mut request = Vec::new();
-                    let mut buf = [0u8; 1024];
-                    while !request.windows(4).any(|w| w == b"\r\n\r\n") {
-                        match socket.read(&mut buf).await {
-                            Ok(0) | Err(_) => return,
-                            Ok(n) => request.extend_from_slice(&buf[..n]),
-                        }
-                    }
-                    let line = String::from_utf8_lossy(&request);
-                    let path = line.split_whitespace().nth(1).unwrap_or("/").to_string();
-                    let _ = socket.write_all(&handler(&path)).await;
-                    let _ = socket.shutdown().await;
-                });
+                tokio::spawn(answer(socket, Arc::clone(&handler)));
             }
         });
         (addr, connections)
+    }
+
+    /// Like [`serve`], over TLS with a certificate for 127.0.0.1 that a new
+    /// CA issued. Returns the address and the CA's certificate.
+    async fn serve_tls(
+        handler: impl Fn(&str) -> Vec<u8> + Send + Sync + 'static,
+    ) -> (SocketAddr, reqwest::Certificate) {
+        let mut ca = rcgen::CertificateParams::default();
+        ca.is_ca = rcgen::IsCa::Ca(rcgen::BasicConstraints::Unconstrained);
+        // rcgen gives both certificates one default name, and OpenSSL takes a
+        // certificate whose issuer name is its own subject as self-signed.
+        ca.distinguished_name
+            .push(rcgen::DnType::CommonName, "fetch test CA");
+        let ca =
+            rcgen::CertifiedIssuer::self_signed(ca, rcgen::KeyPair::generate().unwrap()).unwrap();
+        let key = rcgen::KeyPair::generate().unwrap();
+        let cert = rcgen::CertificateParams::new(["127.0.0.1".to_owned()])
+            .unwrap()
+            .signed_by(&key, &ca)
+            .unwrap();
+        let config = rustls::ServerConfig::builder_with_provider(Arc::new(
+            rustls::crypto::ring::default_provider(),
+        ))
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_no_client_auth()
+        .with_single_cert(
+            vec![cert.der().clone()],
+            rustls::pki_types::PrivatePkcs8KeyDer::from(key.serialize_der()).into(),
+        )
+        .unwrap();
+        let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(config));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let handler = Arc::new(handler);
+        tokio::spawn(async move {
+            while let Ok((socket, _)) = listener.accept().await {
+                let (acceptor, handler) = (acceptor.clone(), Arc::clone(&handler));
+                tokio::spawn(async move {
+                    if let Ok(socket) = acceptor.accept(socket).await {
+                        answer(socket, handler).await;
+                    }
+                });
+            }
+        });
+        (addr, reqwest::Certificate::from_der(ca.der()).unwrap())
+    }
+
+    /// Answer the HTTP request on `socket` with the raw bytes of
+    /// `handler(request_path)`.
+    async fn answer(
+        mut socket: impl AsyncRead + AsyncWrite + Unpin,
+        handler: Arc<impl Fn(&str) -> Vec<u8>>,
+    ) {
+        let mut request = Vec::new();
+        let mut buf = [0u8; 1024];
+        while !request.windows(4).any(|w| w == b"\r\n\r\n") {
+            match socket.read(&mut buf).await {
+                Ok(0) | Err(_) => return,
+                Ok(n) => request.extend_from_slice(&buf[..n]),
+            }
+        }
+        let line = String::from_utf8_lossy(&request);
+        let path = line.split_whitespace().nth(1).unwrap_or("/").to_string();
+        let _ = socket.write_all(&handler(&path)).await;
+        let _ = socket.shutdown().await;
     }
 
     fn ok(body: &[u8]) -> Vec<u8> {
@@ -1452,6 +1504,23 @@ mod fetcher_tests {
             .await;
         assert_eq!(r.unwrap(), b"secret");
         assert_eq!(hits.lock().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn https_needs_a_trusted_server_certificate() {
+        let (addr, ca) = serve_tls(|_| ok(b"img")).await;
+        let src = format!("https://{addr}/a.png");
+        let err = internal().fetch(src.clone()).await.unwrap_err();
+        assert!(matches!(err, MmError::Internal { .. }), "{err:?}");
+
+        let policy = FetchPolicy::with_internal_access(true);
+        let client = client_builder(&policy)
+            .unwrap()
+            .add_root_certificate(ca)
+            .build()
+            .unwrap();
+        let trusting = MediaFetcher { policy, client };
+        assert_eq!(trusting.fetch(src).await.unwrap(), b"img");
     }
 
     #[tokio::test]
