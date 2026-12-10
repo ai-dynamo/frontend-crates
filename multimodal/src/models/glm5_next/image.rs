@@ -9,7 +9,7 @@
 
 use crate::MmError;
 use crate::image::decode::{DecodeLimits, decode_rgb_smart};
-use crate::image::resize::try_resize_rgb;
+use crate::image::resize::{Resample, try_resize_rgb};
 use crate::models::glm5_next::video::{self, VideoStage};
 use crate::models::glm5_next::{Glm5NextProcessor, Glm5NextSpec};
 use crate::models::qwen_vl::{MropeItem, Resampler, mrope_image_only, normalize_lut};
@@ -369,34 +369,15 @@ impl Glm5NextImageProcessor {
         // `Glm5NextImageProcessor.resize`: images above the token minimum are never upscaled.
         let factor =
             (geometry.patch_size * geometry.merge_size * geometry.patch_expand_factor) as u64;
-        let mut scale = (canvas_h as f64 / h as f64).min(canvas_w as f64 / w as f64);
-        if (h as u128 * w as u128)
-            >= u128::from(factor) * u128::from(factor) * u128::from(geometry.min_image_tokens)
-        {
-            scale = scale.min(1.0);
-        }
-        let content =
-            |side: usize, canvas: usize| ((side as f64 * scale).floor() as usize).clamp(1, canvas);
-        let (content_h, content_w) = (content(h, canvas_h), content(w, canvas_w));
-        let resized;
-        let content_rgb = if (content_h, content_w) != (h, w) {
-            resized = try_resize_rgb(rgb, h, w, content_h, content_w, self.spec.resample.into())?;
-            &resized
-        } else {
-            rgb
-        };
-        let canvas_len = canvas_h
-            .checked_mul(canvas_w)
-            .and_then(|n| n.checked_mul(3))
-            .ok_or_else(|| MmError::limit_exceeded("glm5_next: canvas size overflows usize"))?;
-        let mut canvas = Vec::new();
-        canvas
-            .try_reserve_exact(canvas_len)
-            .map_err(|_| MmError::limit_exceeded("glm5_next: canvas allocation failed"))?;
-        canvas.resize(canvas_len, 0u8);
-        for (y, row) in content_rgb.chunks_exact(content_w * 3).enumerate() {
-            canvas[y * canvas_w * 3..][..content_w * 3].copy_from_slice(row);
-        }
+        let never_upscale = (h as u128 * w as u128)
+            >= u128::from(factor) * u128::from(factor) * u128::from(geometry.min_image_tokens);
+        let canvas = pad_to_canvas(
+            rgb,
+            (h, w),
+            (canvas_h, canvas_w),
+            never_upscale,
+            self.spec.resample.into(),
+        )?;
 
         let grid = [1, plan.grid_h, plan.grid_w];
         let patch_dim = (geometry.patch_size as usize)
@@ -433,4 +414,41 @@ impl TextEncoder for NoTextEncoder {
             "glm5_next: video layout needs a text encoder (layout_with_text)",
         ))
     }
+}
+
+/// Transformers' GLM resize into a zero-padded canvas.
+pub(super) fn pad_to_canvas(
+    rgb: &[u8],
+    (h, w): (usize, usize),
+    (canvas_h, canvas_w): (usize, usize),
+    never_upscale: bool,
+    resample: Resample,
+) -> Result<Vec<u8>, MmError> {
+    let mut scale = (canvas_h as f64 / h as f64).min(canvas_w as f64 / w as f64);
+    if never_upscale {
+        scale = scale.min(1.0);
+    }
+    let content =
+        |side: usize, canvas: usize| ((side as f64 * scale).floor() as usize).clamp(1, canvas);
+    let (content_h, content_w) = (content(h, canvas_h), content(w, canvas_w));
+    let resized;
+    let content_rgb = if (content_h, content_w) != (h, w) {
+        resized = try_resize_rgb(rgb, h, w, content_h, content_w, resample)?;
+        &resized
+    } else {
+        rgb
+    };
+    let canvas_len = canvas_h
+        .checked_mul(canvas_w)
+        .and_then(|n| n.checked_mul(3))
+        .ok_or_else(|| MmError::limit_exceeded("glm5_next: canvas size overflows usize"))?;
+    let mut canvas = Vec::new();
+    canvas
+        .try_reserve_exact(canvas_len)
+        .map_err(|_| MmError::limit_exceeded("glm5_next: canvas allocation failed"))?;
+    canvas.resize(canvas_len, 0u8);
+    for (y, row) in content_rgb.chunks_exact(content_w * 3).enumerate() {
+        canvas[y * canvas_w * 3..][..content_w * 3].copy_from_slice(row);
+    }
+    Ok(canvas)
 }

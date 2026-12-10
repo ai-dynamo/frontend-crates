@@ -717,6 +717,8 @@ fn resolve_glm5_next_video(
         geometry,
         image_mean,
         image_std,
+        fit: Default::default(),
+        budget: Default::default(),
     };
     for (knob, field, value) in [
         ("patch_size", "patch_size", spec.geometry.patch_size),
