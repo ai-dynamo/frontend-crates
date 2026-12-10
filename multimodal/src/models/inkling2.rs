@@ -51,6 +51,11 @@ pub struct Inkling2Processor {
 
 impl Inkling2Processor {
     pub fn new(spec: Inkling2Spec) -> Result<Self> {
+        if spec.image_token_id < 0 {
+            return Err(MmError::invalid_input(
+                "inkling2 spec: image_token_id must be nonnegative",
+            ));
+        }
         if spec.patch_height == 0 || spec.patch_width == 0 {
             return Err(MmError::invalid_input(
                 "inkling2 spec: patch_height and patch_width must be positive",
@@ -152,6 +157,19 @@ mod tests {
                 Err(MmError::InvalidInput { .. })
             ));
         }
+    }
+
+    #[test]
+    fn refuses_a_negative_image_token_id() {
+        let spec = Inkling2Spec {
+            image_token_id: -1,
+            patch_height: 40,
+            patch_width: 40,
+        };
+        assert!(matches!(
+            Inkling2Processor::new(spec),
+            Err(MmError::InvalidInput { .. })
+        ));
     }
 
     /// The placeholder check runs before any count, so the empty image is never
