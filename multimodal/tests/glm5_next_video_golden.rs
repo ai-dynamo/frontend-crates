@@ -143,6 +143,7 @@ fn video_pipeline_matches_sglang() {
         let spec = ProcessorSpec::Glm5NextImage(pixels);
         let rule = spec
             .frame_rule()
+            .unwrap()
             .expect("a glm5_next spec with video has a frame rule");
         let family = build_processor(spec).unwrap();
 

@@ -1,12 +1,12 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 """Regenerate the video golden cases: `smart_resize.json`,
-`qwen3_vl_frames.txt`, `glm_walk_frames.txt` and
-`even_frames_pre_resize.txt`.
+`qwen3_vl_frames.txt`, `glm_walk_frames.txt`, `even_frames_pre_resize.txt`
+and `round_f32_frames.txt`.
 
 The expected sizes come from HF's own `smart_resize` in
 `Qwen3VLVideoProcessor`, executed verbatim: the function is cut out of the
-pinned source file with `ast`, so no transformers/torch install is needed.
+pinned source file with `ast`, so no transformers install is needed.
 The per-frame cap lines are copied from `Qwen3VLVideoProcessor.resize`
 (`cap_pixels_per_frame`), with `frame_cap` standing in for
 `max_video_tokens * factor * factor`.
@@ -16,13 +16,19 @@ The per-frame cap lines are copied from `Qwen3VLVideoProcessor.resize`
 With no argument the pinned file is downloaded.
 
 `qwen3_vl_frames.txt` holds, per line, `frames fps:` and the source frames
-that `Qwen3VLVideoProcessor.sample_frames` keeps at its class defaults. The
-method and the defaults are cut out of the same pinned file.
+that `Qwen3VLVideoProcessor.sample_frames` keeps at its class defaults, or
+`frames fps num_frames:` and the frames that it keeps for that `num_frames`.
+The method and the defaults are cut out of the same pinned file.
 
-`glm_walk_frames.txt` holds, per line, `frames fps target_fps max_frames:`
-and the source frames that the GLM walk keeps, from SGLang's
-`glm_sample_frame_indices` (25c1c439), with `duration = frames / fps`. SGLang
-must be importable.
+`glm_walk_frames.txt` holds, per line,
+`frames fps target_fps max_frames step_divisor sparse_clip:` and the source
+frames that the GLM walk keeps, with `duration = frames / fps`: `1 walk` from
+SGLang's `glm_sample_frame_indices` (25c1c439), `1 keep_all` from
+`Glm5NextVideoProcessor.sample_frames` at the pinned transformers commit, and
+`2 keep_all` from vLLM's `Glm5NextVideoBackend._sample_frame_indices`
+(04493a5). The functions are cut out of the pinned files. transformers and
+vLLM keep no frame of a clip shorter than `1 / target_fps`, so their lines
+leave those clips out.
 
 `even_frames_pre_resize.txt` holds the frames that the even-count frame rule
 keeps from a clip and the size that the pre-resize gives the kept frames, from
@@ -32,8 +38,14 @@ gives the frame count, rate and size, and a stub torchvision resize records
 the target size. Each `@` line gives the values that the lines below it use.
 A `pick frames fps:` line gives the kept frames, and a `size n height width:`
 line the size of `n` kept frames (a clip of `n` frames at 2 fps, which keeps
-all of them); `error` marks a clip that SGLang refuses. The file is
-downloaded unless a second argument gives a path to it.
+all of them); `error` marks a clip that SGLang refuses. A
+`pick frames fps nframes:` line gives the frames kept for a request's
+`nframes`. The file is downloaded unless a second argument gives a path to it.
+
+`round_f32_frames.txt` holds, per line, `frames n:` and
+`torch.linspace(0, frames - 1, n).round()`, the frame indices of
+qwen-vl-utils 0.0.14. torch must be importable (recorded with torch 2.15.0 and
+its AVX2 CPU kernels).
 """
 
 import ast
@@ -66,20 +78,34 @@ SGLANG_CONSTANTS = {
     "VIDEO_MIN_PIXELS", "VIDEO_MAX_PIXELS", "FRAME_FACTOR", "FPS", "FPS_MIN_FRAMES",
     "FPS_MAX_FRAMES",
 }
+GLM_URL = (
+    "https://raw.githubusercontent.com/huggingface/transformers/"
+    f"{SOURCE_SHA}/src/transformers/models/glm5_next/video_processing_glm5_next.py"
+)
+SGLANG_GLM_SHA = "25c1c439424d0d781d409c462e944cf6197b250c"
+SGLANG_GLM_URL = (
+    "https://raw.githubusercontent.com/sgl-project/sglang/"
+    f"{SGLANG_GLM_SHA}/python/sglang/srt/multimodal/processors/glm4v.py"
+)
+VLLM_SHA = "04493a58325153c58b373ef0546ddc87a6ef036a"
+VLLM_URL = (
+    f"https://raw.githubusercontent.com/vllm-project/vllm/{VLLM_SHA}/vllm/multimodal/video.py"
+)
 SGLANG_FUNCTIONS = {
     "round_by_factor", "ceil_by_factor", "floor_by_factor", "smart_resize",
     "smart_nframes", "preprocess_video_sync",
 }
 
 
-def load_smart_resize(text: str):
+def load_function(text: str, name: str):
+    """A top-level function of `text`."""
+    import numpy as np
+
     tree = ast.parse(text)
-    fn = next(
-        n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "smart_resize"
-    )
-    ns = {"math": math}
-    exec(compile(ast.Module([fn], []), "smart_resize", "exec"), ns)  # noqa: S102
-    return ns["smart_resize"]
+    fn = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == name)
+    ns = {"math": math, "np": np}
+    exec(compile(ast.Module([fn], []), name, "exec"), ns)  # noqa: S102
+    return ns[name]
 
 
 def capped_max_pixels(longest_edge, shortest_edge, num_frames, frame_cap):
@@ -91,13 +117,15 @@ def capped_max_pixels(longest_edge, shortest_edge, num_frames, frame_cap):
 
 
 def load_method(text: str, cls: str, name: str):
-    """A method of `cls` and the class's literal attributes."""
+    """A method of `cls`, without its decorators, and the class's literal
+    attributes."""
     import numpy as np
 
     tree = ast.parse(text)
     klass = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == cls)
     fn = next(n for n in klass.body if isinstance(n, ast.FunctionDef) and n.name == name)
-    ns = {"np": np, "logger": logging.getLogger(cls), "VideoMetadata": object}
+    fn.decorator_list = []
+    ns = {"math": math, "np": np, "logger": logging.getLogger(cls), "VideoMetadata": object}
     exec(compile(ast.Module([fn], []), name, "exec"), ns)  # noqa: S102
     attrs = {
         n.targets[0].id: ast.literal_eval(n.value)
@@ -123,17 +151,41 @@ def write_qwen3_vl_frames(text: str) -> None:
     cases.append((26, 2.2))
     # Long clips with large indices, below and past the 768-frame cap.
     cases += [(3001, 29.97), (9000, 30.0), (100_000, 0.5)]
+    # A request's num_frames: one frame, the 12.5 tie, past the clip's frames.
+    counts = [(60, 23.976, n) for n in [1, 2, 7, 59, 60, 61, 100]]
+    counts += [(26, 2.2, 23), (1, 30.0, 4), (3001, 29.97, 768)]
     lines = []
     for n, fps in cases:
         picked = sample_frames(processor, types.SimpleNamespace(total_num_frames=n, fps=fps))
         lines.append(f"{n} {fps!r}: {' '.join(map(str, picked.tolist()))}")
+    for n, fps, count in counts:
+        clip = types.SimpleNamespace(total_num_frames=n, fps=fps)
+        picked = sample_frames(processor, clip, num_frames=count)
+        lines.append(f"{n} {fps!r} {count}: {' '.join(map(str, picked.tolist()))}")
     out = Path(__file__).with_name("qwen3_vl_frames.txt")
     out.write_text("\n".join(lines) + "\n")
     print(f"wrote {out} ({len(lines)} cases)")
 
 
-def write_glm_walk_frames() -> None:
-    from sglang.srt.multimodal.processors.glm4v import glm_sample_frame_indices
+def write_glm_walk_frames(hf_glm: str, sglang_glm: str, vllm_video: str) -> None:
+    hf_walk, attrs = load_method(hf_glm, "Glm5NextVideoProcessor", "sample_frames")
+    sglang_walk = load_function(sglang_glm, "glm_sample_frame_indices")
+    vllm_walk, _ = load_method(vllm_video, "Glm5NextVideoBackend", "_sample_frame_indices")
+
+    def hf(frames, fps, target, max_frames):
+        processor = types.SimpleNamespace(
+            fps=attrs["fps"], max_frames=max_frames, max_duration=attrs["max_duration"]
+        )
+        clip = types.SimpleNamespace(total_num_frames=frames, fps=fps, duration=frames / fps)
+        return hf_walk(processor, clip, fps=target).tolist()
+
+    def sglang(frames, fps, target, max_frames):
+        return sglang_walk(frames, fps, frames / fps, target_fps=target,
+                           max_frame_count=max_frames)
+
+    def vllm(frames, fps, target, max_frames):
+        return vllm_walk(types.SimpleNamespace(), frames, fps, frames / fps, target_fps=target,
+                         max_frame_count=max_frames, temporal_patch_size=2)
 
     cases = []
     # Fixture rates, NTSC, below the 2 fps target; under 0.5 s, odd counts.
@@ -151,16 +203,21 @@ def write_glm_walk_frames() -> None:
     for target in [1.0, 0.7, 3.0]:
         for frames, fps in [(300, 30.0), (25, 10.0), (91, 29.97)]:
             cases.append((frames, fps, target, 2048))
+    # Sources slower than the target: the walk stops at the last whole second,
+    # so it can drop frames that the sparse-clip rule keeps.
+    for frames, fps in [(2, 2.5), (5, 3.1), (7, 3.5), (11, 3.9), (13, 1.9), (40, 3.0)]:
+        cases.append((frames, fps, 4.0, 2048))
 
     lines = []
-    for frames, fps, target, max_frames in cases:
-        picked = glm_sample_frame_indices(
-            frames, fps, frames / fps, target_fps=target, max_frame_count=max_frames
-        )
-        lines.append(f"{frames} {fps!r} {target!r} {max_frames}: {' '.join(map(str, picked))}")
+    for variant, walk in [("1 walk", sglang), ("1 keep_all", hf), ("2 keep_all", vllm)]:
+        for frames, fps, target, max_frames in cases:
+            if walk is not sglang and int(frames / fps * target) == 0:
+                continue
+            picks = " ".join(map(str, walk(frames, fps, target, max_frames)))
+            lines.append(f"{frames} {fps!r} {target!r} {max_frames} {variant}: {picks}")
     out = Path(__file__).with_name("glm_walk_frames.txt")
     out.write_text("\n".join(lines) + "\n")
-    print(f"wrote {out} ({len(cases)} cases)")
+    print(f"wrote {out} ({len(lines)} cases)")
 
 
 class StubFrames:
@@ -236,29 +293,36 @@ def write_even_frames_pre_resize(text: str) -> None:
     sized = [(n, h, w) for n in [2, 4, 20, 64, 150, 300, 400, 768] for h, w in sizes]
     # Refused before the frame count matters.
     sized += [(4, 5, 1001), (4, 0, 320)]
+    # A request's nframes: rounded to the frame factor, ties to even, then
+    # refused outside the factor and the clip's frames.
+    counts = [(n, 30.0, k) for n in [3, 8, 60] for k in [1, 2, 3, 5, 7, 8, 59, 60, 61]]
     # A zero budget gives every frame count the same size.
     zero_budget = [(2, h, w) for h, w in sizes]
 
     lines = []
-    for video_max_pixels, cases in [(None, picks + sized), (4_000_000, sized), (0, zero_budget)]:
+    for video_max_pixels, cases in [(None, picks + counts + sized), (4_000_000, sized),
+                                    (0, zero_budget)]:
         ns = load_sglang_qwen_video(text, video_max_pixels)
         values = [ns[k] for k in ("FPS", "FPS_MIN_FRAMES", "FPS_MAX_FRAMES", "FRAME_FACTOR",
                                   "IMAGE_FACTOR", "VIDEO_MIN_PIXELS", "VIDEO_MAX_PIXELS",
                                   "VIDEO_TOTAL_PIXELS")]
         lines.append("@ " + " ".join(map(repr, values)))
         for case in cases:
-            line, clip = (
-                (f"pick {case[0]} {case[1]!r}:", StubClip(*case, 240, 320))
-                if len(case) == 2
-                else (f"size {case[0]} {case[1]} {case[2]}:", StubClip(case[0], 2.0, *case[1:]))
-            )
+            config = {}
+            if isinstance(case[1], float):
+                line, clip = f"pick {case[0]} {case[1]!r}:", StubClip(*case[:2], 240, 320)
+                if len(case) == 3:
+                    line, config = f"pick {case[0]} {case[1]!r} {case[2]}:", {"nframes": case[2]}
+            else:
+                line = f"size {case[0]} {case[1]} {case[2]}:"
+                clip = StubClip(case[0], 2.0, *case[1:])
             try:
-                video, meta = ns["preprocess_video_sync"](clip)
+                video, meta = ns["preprocess_video_sync"](clip, video_config=config)
             except (ValueError, ZeroDivisionError):
                 lines.append(f"{line} error")
                 continue
             picked = meta["frames_indices"].tolist()
-            if len(case) == 2:
+            if line.startswith("pick"):
                 lines.append(f"{line} {' '.join(map(str, picked))}")
             else:
                 assert picked == list(range(case[0])), case
@@ -268,12 +332,29 @@ def write_even_frames_pre_resize(text: str) -> None:
     print(f"wrote {out} ({len(lines)} lines)")
 
 
+def write_round_f32_frames() -> None:
+    import torch
+
+    # One frame, repeats, the 12.5 tie, and long clips where a separate multiply
+    # and subtract would round some points the other way.
+    cases = [(1, 1), (1, 4), (3, 5), (26, 23), (60, 4), (60, 5), (61, 8), (100, 99),
+             (108_000, 768), (216_000, 767), (1_000_000, 32), (1_000_000, 767),
+             (1_000_000, 768), (1 << 24, 768)]
+    lines = []
+    for frames, n in cases:
+        picked = torch.linspace(0, frames - 1, n).round().long().tolist()
+        lines.append(f"{frames} {n}: {' '.join(map(str, picked))}")
+    out = Path(__file__).with_name("round_f32_frames.txt")
+    out.write_text("\n".join(lines) + "\n")
+    print(f"wrote {out} ({len(lines)} cases)")
+
+
 def main() -> None:
     if len(sys.argv) > 1:
         text = Path(sys.argv[1]).read_text()
     else:
         text = urllib.request.urlopen(SOURCE_URL).read().decode()  # noqa: S310
-    smart_resize = load_smart_resize(text)
+    smart_resize = load_function(text, "smart_resize")
 
     # Qwen3-VL video: patch 16, merge 2 -> factor 32, temporal 2.
     factor, temporal = 32, 2
@@ -340,7 +421,12 @@ def main() -> None:
         indent=1) + "\n")
     print(f"wrote {out}")
     write_qwen3_vl_frames(text)
-    write_glm_walk_frames()
+    hf_glm, sglang_glm, vllm_video = (
+        urllib.request.urlopen(url).read().decode()  # noqa: S310
+        for url in (GLM_URL, SGLANG_GLM_URL, VLLM_URL)
+    )
+    write_glm_walk_frames(hf_glm, sglang_glm, vllm_video)
+    write_round_f32_frames()
     if len(sys.argv) > 2:
         sglang = Path(sys.argv[2]).read_text()
     else:

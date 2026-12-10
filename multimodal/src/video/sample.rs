@@ -30,6 +30,10 @@ pub struct UniformFrames {
     pub fps: f64,
     pub min_frames: u64,
     pub max_frames: u64,
+    /// A frame count that replaces `fps`, `min_frames` and `max_frames`, as
+    /// a request's `num_frames` does. [`CountRule`] says how it becomes the
+    /// count.
+    pub num_frames: Option<u64>,
     pub count: CountRule,
     pub rounding: Rounding,
 }
@@ -40,46 +44,70 @@ pub struct UniformFrames {
 #[non_exhaustive]
 pub enum CountRule {
     /// Truncate, raise to `min_frames`, then cap at `max_frames` and at the
-    /// clip's frame count. The count can be odd.
+    /// clip's frame count. The count can be odd. A `num_frames` is the count,
+    /// even above the clip's frame count, as in HF's `sample_frames`.
     Trunc,
     /// Clamp between `min_frames` rounded up and `max_frames` (first capped at
     /// the clip's frame count) rounded down to a multiple of the factor, then
     /// round down to a multiple. A clip that keeps fewer frames than the factor
-    /// is an error.
+    /// is an error. A `num_frames` is rounded to the nearest multiple, a tie to
+    /// the even quotient as in qwen-vl-utils' `smart_nframes`, and must be
+    /// from the factor up to the clip's frame count.
     FloorToFactor(u64),
 }
 
-/// How each point of `linspace(0, total_frames - 1, n)` in `f64` becomes a
-/// frame index.
+/// How each point of `linspace(0, total_frames - 1, n)` becomes a frame index.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Rounding {
     /// Round half to even, as `np.linspace(...).round()` does.
     RoundF64,
+    /// Round half to even the points of an `f32` linspace, as
+    /// `torch.linspace(...).round()` does in torch 2.15's AVX2 CPU kernels,
+    /// where each point of the upper half is one fused multiply-add. Its scalar
+    /// kernels can round a point the other way. A clip of more than 2^24 frames
+    /// is an error.
+    RoundF32,
     /// Truncate, as `np.linspace(..., dtype=np.int64)` does, then drop
     /// repeated indices.
     TruncF64Unique,
 }
 
 /// GLM-5.3-Flash's walk over the clip: the first frame at or after each
-/// `1 / fps` boundary up to the last whole second, refilled by a truncated
+/// `1 / (fps * step_divisor)` boundary up to the last whole second, refilled by a truncated
 /// linspace when that gives too few or too many, and repeated indices dropped.
 /// That count is `trunc(duration * fps)`, at most `max_frames` and at least 1,
-/// with `duration = total_frames / source_fps`. An odd count then repeats the
-/// last frame, so a plan can hold `max_frames + 1` frames.
+/// with `duration = total_frames / source_fps`. A clip with fewer frames than
+/// that count follows `sparse_clip`. An odd count then repeats the last frame,
+/// so a plan can hold `max_frames + 1` frames.
 ///
-/// It equals transformers' `Glm5NextVideoProcessor.sample_frames` except on
-/// clips shorter than `1 / fps`, where transformers keeps no frame and this
-/// keeps the first frame twice.
+/// With [`SparseClip::KeepAll`] and `step_divisor` 1 it equals transformers'
+/// `Glm5NextVideoProcessor.sample_frames`, and with `step_divisor` 2 vLLM's
+/// `Glm5NextVideoBackend` (04493a5), except on clips shorter than `1 / fps`:
+/// there both keep no frame, and this keeps the first frame twice.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct GlmWalk {
     pub fps: f64,
     pub max_frames: u32,
+    pub step_divisor: u32,
+    pub sparse_clip: SparseClip,
+}
+
+/// What [`GlmWalk`] keeps of a clip with fewer frames than its count.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum SparseClip {
+    /// Every frame. Parity reference: transformers 528c2671 and vLLM 04493a5.
+    KeepAll,
+    /// What the walk keeps, as of any other clip. The walk stops at the last
+    /// whole second, so it can drop the frames after it. Parity reference:
+    /// SGLang 25c1c439.
+    Walk,
 }
 
 impl FrameRule {
-    /// Refuses a rate that is not positive and finite, a `min_frames` or
-    /// `max_frames` of 0, and a factor of 0.
+    /// Refuses a rate that is not positive and finite, and a frame count,
+    /// factor or step divisor of 0.
     pub fn validate(&self) -> Result<()> {
         let rate = |fps: f64| fps.is_finite() && fps > 0.0;
         let valid = match self {
@@ -87,9 +115,12 @@ impl FrameRule {
                 rate(rule.fps)
                     && rule.min_frames > 0
                     && rule.max_frames > 0
+                    && rule.num_frames != Some(0)
                     && rule.count != CountRule::FloorToFactor(0)
             }
-            FrameRule::GlmWalk(rule) => rate(rule.fps) && rule.max_frames > 0,
+            FrameRule::GlmWalk(rule) => {
+                rate(rule.fps) && rule.max_frames > 0 && rule.step_divisor > 0
+            }
         };
         if !valid {
             return Err(MmError::invalid_input(format!(
@@ -99,31 +130,33 @@ impl FrameRule {
         Ok(())
     }
 
-    /// The rule under a request's `options`, as the processors read them:
-    /// `fps` replaces the rule's rate, and `max_frames` lowers the rule's cap
-    /// but never raises it. `num_frames` is an error, because the rule picks
-    /// the count.
+    /// The rule under a request's `options`: `fps` replaces the rule's rate,
+    /// `max_frames` lowers the rule's cap but never raises it, and `num_frames`
+    /// sets [`UniformFrames::num_frames`]. The GLM walk sets its own count, so
+    /// `num_frames` is an error there.
     pub fn limit(&self, options: &VideoOptions) -> Result<Self> {
         self.validate()?;
         options.validate()?;
-        if options.num_frames.is_some() {
-            return Err(MmError::invalid_input(
-                "video num_frames cannot be combined with the model's frame rule",
-            ));
-        }
         Ok(match *self {
             FrameRule::Uniform(rule) => FrameRule::Uniform(UniformFrames {
                 fps: options.fps.unwrap_or(rule.fps),
                 max_frames: options
                     .max_frames
                     .map_or(rule.max_frames, |max| max.min(rule.max_frames)),
+                num_frames: options.num_frames.or(rule.num_frames),
                 ..rule
             }),
+            FrameRule::GlmWalk(_) if options.num_frames.is_some() => {
+                return Err(MmError::invalid_input(
+                    "the GLM walk sets its own frame count and takes no video num_frames",
+                ));
+            }
             FrameRule::GlmWalk(rule) => FrameRule::GlmWalk(GlmWalk {
                 fps: options.fps.unwrap_or(rule.fps),
                 max_frames: options.max_frames.map_or(rule.max_frames, |max| {
                     u32::try_from(max).unwrap_or(u32::MAX).min(rule.max_frames)
                 }),
+                ..rule
             }),
         })
     }
@@ -159,6 +192,16 @@ pub fn plan_frames(rule: &FrameRule, total_frames: u64, source_fps: f64) -> Resu
                     indices.extend(rounded_linspace(total_frames, n));
                     Ok(indices)
                 }
+                Rounding::RoundF32 => {
+                    if total_frames > 1 << 24 {
+                        return Err(MmError::invalid_input(format!(
+                            "a video of {total_frames} frames is out of range for f32 rounding"
+                        )));
+                    }
+                    let mut indices = reserve(n)?;
+                    indices.extend(rounded_f32_linspace(total_frames, n));
+                    Ok(indices)
+                }
                 Rounding::TruncF64Unique => distinct_linspace(0, total_frames - 1, n),
             }
         }
@@ -178,6 +221,19 @@ fn reserve(len: u64) -> Result<Vec<u64>> {
 
 impl UniformFrames {
     fn frame_count(&self, total_frames: u64, duration: f64) -> Result<u64> {
+        if let Some(n) = self.num_frames {
+            let CountRule::FloorToFactor(factor) = self.count else {
+                return Ok(n);
+            };
+            let quotient = (n as f64 / factor as f64).round_ties_even();
+            let rounded = (quotient as u64).saturating_mul(factor);
+            if !(factor..=total_frames).contains(&rounded) {
+                return Err(MmError::invalid_input(format!(
+                    "{n} video frames round to {rounded}, outside {factor}..={total_frames}"
+                )));
+            }
+            return Ok(rounded);
+        }
         let wanted = duration * self.fps;
         match self.count {
             // Python's `int` raises on an infinite count.
@@ -208,13 +264,27 @@ impl UniformFrames {
 impl GlmWalk {
     fn frame_indices(&self, total_frames: u64, fps: f64, duration: f64) -> Result<Vec<u64>> {
         let target_fps = self.fps;
-        let extract = ((duration * target_fps) as u64)
-            .min(u64::from(self.max_frames))
-            .max(1);
-        let (per_frame, interval, max_second) = (1.0 / fps, 1.0 / target_fps, duration.trunc());
+        let wanted = duration * target_fps;
+        // Python's `int` raises on an infinite count.
+        if !wanted.is_finite() {
+            return Err(MmError::invalid_input(format!(
+                "a video of {total_frames} frames at {duration} s is out of range"
+            )));
+        }
+        let extract = (wanted as u64).min(u64::from(self.max_frames)).max(1);
+        if self.sparse_clip == SparseClip::KeepAll && total_frames < extract {
+            let mut indices = reserve(total_frames + 1)?;
+            indices.extend(0..total_frames);
+            if total_frames % 2 == 1 {
+                indices.push(total_frames - 1);
+            }
+            return Ok(indices);
+        }
+        let rate = target_fps * f64::from(self.step_divisor);
+        let (per_frame, interval, max_second) = (1.0 / fps, 1.0 / rate, duration.trunc());
         let reached = |index: u64, current: f64| index as f64 * per_frame >= current;
         // One frame per boundary before `max_second`, and one slot for the odd repeat.
-        let boundaries = ((max_second * target_fps) as u64).saturating_add(2);
+        let boundaries = ((max_second * rate) as u64).saturating_add(2);
         let mut indices = reserve(boundaries.min(extract + 1).min(total_frames) + 1)?;
         let (mut next, mut current) = (0, 0.0);
         // Beyond `extract` picks, the linspace over the whole clip below replaces
@@ -300,6 +370,23 @@ fn distinct_linspace(start: u64, end: u64, num: u64) -> Result<Vec<u64>> {
     }
 }
 
+/// `torch.linspace(0, total - 1, n).round()` in `f32`. `total` is at least 1
+/// and at most 2^24, so `total - 1` is exact.
+fn rounded_f32_linspace(total: u64, n: u64) -> impl Iterator<Item = u64> {
+    let end = (total - 1) as f32;
+    let step = end / (n - 1) as f32;
+    (0..n).map(move |i| {
+        let point = if n == 1 {
+            0.0
+        } else if i < n / 2 {
+            step * i as f32
+        } else {
+            (-step).mul_add((n - 1 - i) as f32, end)
+        };
+        point.round_ties_even() as u64
+    })
+}
+
 /// `np.linspace(0, total - 1, n).round()`: halves rounded to even. `total` and
 /// `n` are at least 1.
 pub(crate) fn rounded_linspace(total: u64, n: u64) -> impl Iterator<Item = u64> {
@@ -313,7 +400,12 @@ mod tests {
     use crate::models::qwen_vl::QWEN3_VL_FRAMES;
 
     const fn walk(fps: f64, max_frames: u32) -> FrameRule {
-        FrameRule::GlmWalk(GlmWalk { fps, max_frames })
+        FrameRule::GlmWalk(GlmWalk {
+            fps,
+            max_frames,
+            step_divisor: 1,
+            sparse_clip: SparseClip::KeepAll,
+        })
     }
 
     const ODD_ROUND: FrameRule = FrameRule::Uniform(QWEN3_VL_FRAMES);
@@ -346,8 +438,18 @@ mod tests {
             bad(f64::NAN, 4, CountRule::Trunc),
             bad(2.0, 0, CountRule::Trunc),
             bad(2.0, 4, CountRule::FloorToFactor(0)),
+            FrameRule::Uniform(UniformFrames {
+                num_frames: Some(0),
+                ..QWEN3_VL_FRAMES
+            }),
             walk(0.0, 2048),
             walk(2.0, 0),
+            FrameRule::GlmWalk(GlmWalk {
+                fps: 2.0,
+                max_frames: 2048,
+                step_divisor: 0,
+                sparse_clip: SparseClip::KeepAll,
+            }),
         ] {
             assert!(plan_frames(&rule, 60, 30.0).is_err(), "{rule:?}");
             assert!(rule.limit(&VideoOptions::default()).is_err(), "{rule:?}");
@@ -375,6 +477,7 @@ mod tests {
             fps: 1.0,
             min_frames: 1,
             max_frames: EXACT_F64,
+            num_frames: None,
             count: CountRule::FloorToFactor(2),
             rounding: Rounding::TruncF64Unique,
         });
@@ -420,13 +523,65 @@ mod tests {
                 .unwrap(),
             walk(2.0, 4)
         );
-        assert!(ODD_ROUND.limit(&options(None, None, Some(8))).is_err());
+        assert_eq!(
+            ODD_ROUND.limit(&options(None, None, Some(8))).unwrap(),
+            FrameRule::Uniform(UniformFrames {
+                num_frames: Some(8),
+                ..QWEN3_VL_FRAMES
+            })
+        );
+        assert!(
+            walk(2.0, 2048)
+                .limit(&options(None, None, Some(8)))
+                .is_err()
+        );
         assert!(ODD_ROUND.limit(&options(Some(-2.0), None, None)).is_err());
+    }
+
+    #[test]
+    fn a_requested_count_ignores_the_bounds_or_rounds_to_the_factor() {
+        let count = |num_frames, count| {
+            let rule = FrameRule::Uniform(UniformFrames {
+                num_frames: Some(num_frames),
+                count,
+                ..QWEN3_VL_FRAMES
+            });
+            plan_frames(&rule, 3, 30.0).map(|picked| picked.len())
+        };
+        assert_eq!(count(1, CountRule::Trunc).unwrap(), 1);
+        assert_eq!(count(5, CountRule::Trunc).unwrap(), 5);
+        // A tie rounds to the even quotient: 1 -> 0 and 3 -> 4, both refused.
+        assert_eq!(count(2, CountRule::FloorToFactor(2)).unwrap(), 2);
+        assert!(count(1, CountRule::FloorToFactor(2)).is_err());
+        assert!(count(3, CountRule::FloorToFactor(2)).is_err());
+        assert!(count(u64::MAX - 1, CountRule::FloorToFactor(u64::MAX)).is_err());
+    }
+
+    #[test]
+    fn round_f32_refuses_clips_past_f32_precision() {
+        let rule = FrameRule::Uniform(UniformFrames {
+            num_frames: Some(1),
+            rounding: Rounding::RoundF32,
+            ..QWEN3_VL_FRAMES
+        });
+        assert_eq!(plan_frames(&rule, 1 << 24, 30.0).unwrap(), [0]);
+        assert!(plan_frames(&rule, (1 << 24) + 1, 30.0).is_err());
     }
 
     #[test]
     fn glm_walk_picks_one_frame_per_half_second() {
         assert_eq!(glm(90, 30.0, 2.0, 2048), [0, 15, 30, 45, 60, 75]);
+        // Quarter steps pick more than 6 frames, so the linspace replaces them.
+        let quarter = FrameRule::GlmWalk(GlmWalk {
+            fps: 2.0,
+            max_frames: 2048,
+            step_divisor: 2,
+            sparse_clip: SparseClip::KeepAll,
+        });
+        assert_eq!(
+            plan_frames(&quarter, 90, 30.0).unwrap(),
+            [0, 17, 35, 53, 71, 89]
+        );
     }
 
     #[test]
@@ -443,6 +598,19 @@ mod tests {
     }
 
     #[test]
+    fn a_clip_with_fewer_frames_than_the_count_follows_sparse_clip() {
+        // 5 frames at 3.1 fps want 6; the walk stops at 1 s, before frame 4.
+        assert_eq!(glm(5, 3.1, 4.0, 2048), [0, 1, 2, 3, 4, 4]);
+        let walk_only = FrameRule::GlmWalk(GlmWalk {
+            fps: 4.0,
+            max_frames: 2048,
+            step_divisor: 1,
+            sparse_clip: SparseClip::Walk,
+        });
+        assert_eq!(plan_frames(&walk_only, 5, 3.1).unwrap(), [0, 1, 2, 3]);
+    }
+
+    #[test]
     fn glm_walk_jumps_between_boundaries_on_huge_metadata() {
         assert_eq!(
             glm(1_000_000_000_000, 1e9, 2.0, 2048),
@@ -450,6 +618,8 @@ mod tests {
         );
         // A rate far above the clock keeps the one frame.
         assert_eq!(glm(1, 1.0, 1e20, 2048), [0, 0]);
+        // An infinite count is an error, as Python's `int` raises.
+        assert!(plan_frames(&walk(1e300, 3), 2, 1e-20).is_err());
         // 1e12 boundaries: the walk stops past max_frames picks.
         assert_eq!(
             glm(1_000_000_000_000, 1.0, 2.0, 2048),
@@ -466,7 +636,7 @@ mod tests {
         );
     }
 
-    /// The reference walk on 197 cases, as
+    /// The reference walks on 515 cases, as
     /// `tests/fixtures/video/generate.py` records it.
     #[test]
     fn glm_walk_matches_the_reference() {
@@ -474,15 +644,21 @@ mod tests {
         for line in table.lines() {
             let (case, picks) = line.split_once(": ").unwrap();
             let case: Vec<&str> = case.split(' ').collect();
-            let picked = glm(
-                case[0].parse().unwrap(),
-                case[1].parse().unwrap(),
-                case[2].parse().unwrap(),
-                case[3].parse().unwrap(),
-            );
+            let rule = FrameRule::GlmWalk(GlmWalk {
+                fps: case[2].parse().unwrap(),
+                max_frames: case[3].parse().unwrap(),
+                step_divisor: case[4].parse().unwrap(),
+                sparse_clip: match case[5] {
+                    "keep_all" => SparseClip::KeepAll,
+                    "walk" => SparseClip::Walk,
+                    other => panic!("unknown sparse_clip {other}"),
+                },
+            });
+            let picked =
+                plan_frames(&rule, case[0].parse().unwrap(), case[1].parse().unwrap()).unwrap();
             let want: Vec<u64> = picks.split(' ').map(|i| i.parse().unwrap()).collect();
             assert_eq!(picked, want, "{line}");
         }
-        assert_eq!(table.lines().count(), 197);
+        assert_eq!(table.lines().count(), 515);
     }
 }

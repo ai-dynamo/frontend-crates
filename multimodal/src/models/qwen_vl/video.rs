@@ -22,6 +22,7 @@ pub const QWEN3_VL_FRAMES: UniformFrames = UniformFrames {
     fps: 2.0,
     min_frames: 4,
     max_frames: 768,
+    num_frames: None,
     count: CountRule::Trunc,
     rounding: Rounding::RoundF64,
 };

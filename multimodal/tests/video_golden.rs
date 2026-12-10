@@ -4,16 +4,16 @@
 //! Video frame rules and resizes against the reference code that
 //! `tests/fixtures/video/generate.py` runs: the frames and sizes of HF's
 //! `Qwen3VLVideoProcessor` (`sample_frames`, `smart_resize` and the
-//! `cap_pixels_per_frame` branch of `resize`), and the even-count frame rule
-//! with its per-frame pre-resize.
+//! `cap_pixels_per_frame` branch of `resize`), the even-count frame rule
+//! with its per-frame pre-resize, and torch's `f32` linspace rounding.
 
 use dynamo_multimodal::models::qwen_vl::{
     QWEN3_VL_FRAMES, Qwen3VlVideo, VideoPreResize, smart_video_resize,
 };
-use dynamo_multimodal::video::VideoPixelBudget;
 use dynamo_multimodal::video::sample::{
     CountRule, FrameRule, Rounding, UniformFrames, plan_frames,
 };
+use dynamo_multimodal::video::{VideoOptions, VideoPixelBudget};
 
 #[derive(serde::Deserialize)]
 struct ResizeCase {
@@ -96,17 +96,23 @@ fn qwen3_vl_frames_match_hf_sample_frames() {
     let table = include_str!("fixtures/video/qwen3_vl_frames.txt");
     for line in table.lines() {
         let (case, want) = line.split_once(": ").unwrap();
-        let (frames, fps) = case.split_once(' ').unwrap();
-        let picked = plan_frames(
-            &FrameRule::Uniform(QWEN3_VL_FRAMES),
-            frames.parse().unwrap(),
-            fps.parse().unwrap(),
-        )
-        .unwrap();
+        let case: Vec<&str> = case.split(' ').collect();
+        let rule = requested(FrameRule::Uniform(QWEN3_VL_FRAMES), case.get(2));
+        let picked =
+            plan_frames(&rule, case[0].parse().unwrap(), case[1].parse().unwrap()).unwrap();
         let want: Vec<u64> = want.split(' ').map(|i| i.parse().unwrap()).collect();
         assert_eq!(picked, want, "{line}");
     }
-    assert_eq!(table.lines().count(), 236);
+    assert_eq!(table.lines().count(), 246);
+}
+
+/// `rule` under a request's `num_frames`, when the case gives one.
+fn requested(rule: FrameRule, num_frames: Option<&&str>) -> FrameRule {
+    let options = VideoOptions {
+        num_frames: num_frames.map(|n| n.parse().unwrap()),
+        ..VideoOptions::default()
+    };
+    rule.limit(&options).unwrap()
 }
 
 #[test]
@@ -121,6 +127,7 @@ fn even_frames_and_pre_resize_match_the_reference() {
                 fps: v[0].parse().unwrap(),
                 min_frames: v[1].parse().unwrap(),
                 max_frames: v[2].parse().unwrap(),
+                num_frames: None,
                 count: CountRule::FloorToFactor(frame_factor),
                 rounding: Rounding::TruncF64Unique,
             });
@@ -140,9 +147,13 @@ fn even_frames_and_pre_resize_match_the_reference() {
         let want: Option<Vec<usize>> =
             (want != "error").then(|| want.split(' ').map(|n| n.parse().unwrap()).collect());
         let got = match case[0] {
-            "pick" => plan_frames(&rule, case[1].parse().unwrap(), case[2].parse().unwrap())
-                .ok()
-                .map(|picked| picked.into_iter().map(|i| i as usize).collect()),
+            "pick" => plan_frames(
+                &requested(rule, case.get(3)),
+                case[1].parse().unwrap(),
+                case[2].parse().unwrap(),
+            )
+            .ok()
+            .map(|picked| picked.into_iter().map(|i| i as usize).collect()),
             "size" => {
                 let [n, h, w] = [1, 2, 3].map(|i| case[i].parse().unwrap());
                 pre_resize.resize(n, h, w).ok().map(|(h, w)| vec![h, w])
@@ -151,5 +162,23 @@ fn even_frames_and_pre_resize_match_the_reference() {
         };
         assert_eq!(got, want, "{line}");
     }
-    assert_eq!(table.lines().count(), 461);
+    assert_eq!(table.lines().count(), 488);
+}
+
+#[test]
+fn round_f32_matches_torch_linspace() {
+    let table = include_str!("fixtures/video/round_f32_frames.txt");
+    for line in table.lines() {
+        let (case, want) = line.split_once(": ").unwrap();
+        let (frames, n) = case.split_once(' ').unwrap();
+        let rule = FrameRule::Uniform(UniformFrames {
+            num_frames: Some(n.parse().unwrap()),
+            rounding: Rounding::RoundF32,
+            ..QWEN3_VL_FRAMES
+        });
+        let picked = plan_frames(&rule, frames.parse().unwrap(), 30.0).unwrap();
+        let want: Vec<u64> = want.split(' ').map(|i| i.parse().unwrap()).collect();
+        assert_eq!(picked, want, "{frames} {n}");
+    }
+    assert_eq!(table.lines().count(), 14);
 }
