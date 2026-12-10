@@ -175,9 +175,9 @@ impl FrameRule {
     /// it, and `num_frames` sets [`UniformFrames::num_frames`]. The GLM walk
     /// has no count to set and ignores `num_frames`, as HF's GLM processor does.
     /// The stride rule takes `num_frames` as its count and refuses `fps`, as
-    /// transformers refuses `fps` next to a `num_frames`. A request that sets
-    /// `num_frames` or `fps` replaces both fields of the linspace rule, as vLLM
-    /// merges `media_io_kwargs`.
+    /// transformers refuses `fps` next to a `num_frames`. The linspace rule
+    /// takes a request `num_frames` in place of its own and a request `fps` as
+    /// its rate.
     pub fn limit(&self, options: &VideoOptions, request_fps: RequestFps) -> Result<Self> {
         self.validate()?;
         options.validate()?;
@@ -213,19 +213,12 @@ impl FrameRule {
                     .min(options.max_frames.unwrap_or(u64::MAX)),
             }),
             FrameRule::Linspace(rule) => {
-                let (num_frames, fps) = if options.num_frames.is_none() && options.fps.is_none() {
-                    (rule.num_frames, rule.fps)
-                } else {
-                    (
-                        options.num_frames,
-                        options.fps.map(|fps| rule.fps.map_or(fps, rate)),
-                    )
-                };
+                let num_frames = options.num_frames.or(rule.num_frames);
                 FrameRule::Linspace(LinspaceFrames {
                     num_frames: options.max_frames.map_or(num_frames, |max| {
                         Some(num_frames.map_or(max, |n| n.min(max)))
                     }),
-                    fps,
+                    fps: rule.fps.map_or(options.fps, |fps| Some(rate(fps))),
                 })
             }
         })
@@ -851,7 +844,10 @@ mod tests {
                 .limit(&options, RequestFps::Replace)
                 .unwrap()
         };
-        assert_eq!(limit(request(Some(4.0), None)), linspace(None, Some(4.0)));
+        assert_eq!(
+            limit(request(Some(4.0), None)),
+            linspace(Some(32), Some(4.0))
+        );
         assert_eq!(limit(request(None, Some(40))), linspace(Some(40), None));
         assert_eq!(limit(request(None, None)), linspace(Some(32), None));
         // 9 frames at an average 10 fps that the decoder reports as 1 s long.
@@ -861,6 +857,14 @@ mod tests {
             [0, 2, 5, 8]
         );
         assert_eq!(plan_frames(&rule, 9, 10.0, None).unwrap(), [0, 4, 8]);
+        // vLLM keeps its 32 frames under a request rate: a 125 s clip at 1 fps.
+        let at_1_fps = limit(request(Some(1.0), None));
+        assert_eq!(
+            plan_frames(&at_1_fps, 3750, 30.0, Some(125.0))
+                .unwrap()
+                .len(),
+            32
+        );
         assert_eq!(
             plan_frames(&linspace(Some(40), None), 34, 30.0, None).unwrap(),
             (0..34).collect::<Vec<_>>()

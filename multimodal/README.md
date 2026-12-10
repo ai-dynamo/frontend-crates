@@ -1723,9 +1723,9 @@ The defaults follow transformers' `Gemma4VideoProcessor`:
   count, and a request `fps` is `InvalidInput`. `frame_pick = linspace`
   gives vLLM's default loader, `FrameRule::Linspace`:
   `np.linspace(0, total - 1, n)` truncated, with `n` the `num_frames` and at
-  most every frame. A request that sets `num_frames` or `fps` replaces both.
-  A rate caps `n` at `floor(duration * fps)`, with the decoder's duration,
-  and `n` is at least 1.
+  most every frame. A request `num_frames` replaces `num_frames`. A request
+  `fps` caps `n` at `floor(duration * fps)`, with the decoder's duration, and
+  `n` is at least 1.
 - **Pixels.** `frame_pixels = video_processor` resizes with ATen's uint8
   bicubic and divides by 255 in f32. `image_processor` sends each frame
   through the image path of `Gemma4Spec.resample`, which multiplies by 1/255,
