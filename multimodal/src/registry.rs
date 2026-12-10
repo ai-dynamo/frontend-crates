@@ -1337,10 +1337,21 @@ fn resolve_inkling2(
             "inkling2: {key} is not an object or null"
         )));
     }
-    // The model builds the vision tower that `vision_config.model_type` names.
-    if (config["vision_config"].get("model_type")).is_some_and(|kind| kind != "inkling2_vision") {
+    // Inkling 2 Loop builds its vision tower with `AutoModel.from_config`, which takes the class
+    // that `vision_config.model_type` names and reads the `AutoModel` key of its `auto_map`.
+    // `inkling2` always builds `Inkling2VisionModel`.
+    let tower = &config["vision_config"];
+    if config["model_type"] == "inkling2_loop"
+        && (tower.get("model_type")).is_some_and(|kind| kind != "inkling2_vision")
+            | (tower.get("auto_map")).is_some_and(|map| match map {
+                Value::Object(map) => map.contains_key("AutoModel"),
+                Value::Array(names) => names.iter().any(|name| name == "AutoModel"),
+                Value::String(names) => names.contains("AutoModel"),
+                _ => true,
+            })
+    {
         return Err(MmError::unsupported(
-            "inkling2: vision_config.model_type cannot be honored",
+            "inkling2: the Inkling 2 Loop vision tower cannot be honored",
         ));
     }
     // `Inkling2VisionConfig` maps `native_patch_size` and `adapter_merge_size` onto
