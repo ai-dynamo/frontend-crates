@@ -173,8 +173,6 @@ impl HyV4VlProcessor {
         })
     }
 
-    /// Each image placeholder becomes `n` copies of itself, for the item in
-    /// prompt order.
     fn expand(&self, input_ids: &[i32], counts: &[usize]) -> Result<TokenLayout> {
         let id = self.spec.image_token_id;
         let placeholders: Vec<usize> = (input_ids.iter().enumerate())
