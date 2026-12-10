@@ -111,7 +111,7 @@ Gemma4 uses `ReasoningSpec::start_label` for the optional `thought\n` after `<|c
 3. Add one line to `unified_registry!` in `unified/mod.rs`.
 4. Add the `unified:` row in `conformance/utils/src/parser_families.yaml` — use `native: true` when the factory is implemented and remove annotations that still claim split-path behavior.
 5. Add the family's inputs to `conformance/utils/src/gen_unified_golden.py` so every scenario gets one in that grammar.
-6. Run the [current parser tests and qualification](../../conformance/README.md#current-parser-tests-and-qualification), including the latest `unified_render` and `unified_parity` targets described in [README.md](README.md#unified-parser-validation).
-7. Check argument fidelity (`7-2`), adversarial nesting (`12-1`/`12-2`), every valid UTF-8 split, prompt-prefilled channels, guided modes, `finish`, reset/reuse, and compatibility-projection parity.
-8. Generate the [latest report](../../conformance/README.md#generate-the-latest-or-history-report) with the Rust publisher, refresh `conformance/CONFORMANCE_v2.html`, and inspect affected inputs, GOLDEN, recorded observations, and per-chunk details over HTTP. Missing output is missing evidence; report it.
-9. Recapture affected latest snapshots through the [latest capture plan](../../docs/CONFORMANCE-LATEST-PLAN.md), preserving request bindings and producer provenance. Historical backfills, corrections, and peer recaptures use normal PR review; historical capture/package commands are not a routine parser-change prerequisite. Do not bump dependencies.
+6. Check argument fidelity, adversarial nesting, UTF-8 splits, prefilled channels, guided modes, finish, reuse, and compatibility projection.
+7. [Recapture native Latest](../../conformance/README.md#prepare-golden-and-refresh-latest-dynamo-v2-observations) and keep affected YAML in the same PR. Preserve historical and peer evidence. Do not bump dependencies.
+8. [Run current qualification](../../conformance/README.md#current-parser-tests-and-qualification), including native replay, `unified_render`, and `unified_parity`.
+9. [Generate and inspect the local report](../../conformance/README.md#generate-the-latest-or-history-report) over HTTP.

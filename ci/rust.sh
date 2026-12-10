@@ -45,6 +45,7 @@ if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
 fi
 run 'Unused dependencies' cargo machete
 run 'Dependency policy' cargo deny --all-features check bans licenses
+run 'Dev-dependency versions' python3 ci/check_dev_dependencies.py
 native_tls_graph() {
   local graph
   graph=$(cargo tree --locked -p dynamo-multimodal --features fetch-native-tls -e normal --target all --prefix none --format '{p}') || return
