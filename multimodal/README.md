@@ -676,9 +676,11 @@ processor, the engine that consumes it:
   of source time, refilled by `np.linspace`, deduplicated, and the last
   repeated to an even count. The rule has transformers' values: `step_divisor`
   1 and `SparseClip::KeepAll` for a clip with fewer frames than the count.
-  SGLang runs this rule for a request without `max_frames`. For a request
-  with `max_frames`, SGLang walks the clip, so a host that mirrors it sets
-  `sparse_clip` to `SparseClip::Walk` on the limited rule. SGLang limits a
+  SGLang walks the clip (`SparseClip::Walk`) when a `max_frames` applies:
+  from the request, the deployment, or the video processor, whose class sets
+  2048 for GLM-5.3-Flash. It runs this rule only when none applies. So a host
+  that mirrors SGLang for GLM-5.3-Flash sets `sparse_clip` to
+  `SparseClip::Walk` on every limited rule. SGLang limits a
   request `fps` as `RequestFps::AtMost` does. SGLang takes `total_frames`
   and `fps` from torchcodec and computes the duration as `total_frames / fps`,
   so with this crate's decoder pass `VideoInfo::frame_count`,
@@ -710,9 +712,8 @@ processor, the engine that consumes it:
 HF's `Glm5NextProcessor` letterboxes each frame (aspect kept, zero padding)
 with another resize kernel, so its pixels can differ from SGLang's on a
 resized clip. On a clip with fewer frames than the count, HF keeps every
-frame where SGLang walks the clip for a request with `max_frames`. On a clip
-shorter than `1 / spec.fps` seconds, HF keeps no frame where that walk keeps
-one (`SparseClip`). HF also
+frame where SGLang walks the clip. On a clip shorter than `1 / spec.fps`
+seconds, HF keeps no frame where SGLang keeps one (`SparseClip`). HF also
 gives every video the whole budget.
 Sampling, grids and ids agree otherwise. `tests/glm5_next_video_golden.rs` gates on SGLang and records the
 HF fields that differ per case; regenerate its fixtures with
