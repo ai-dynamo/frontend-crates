@@ -1849,7 +1849,8 @@ The PIL bilinear stretch follows Pillow 12.2 and 12.3
 (`image::PILLOW_VERSIONS`). Pillow 13.0 runs the vertical pass first when
 `in_h - out_h > 0` and `in_h - out_h > 2 * (in_w - out_w)`, so on a host
 with Pillow 13 (vLLM requires it) a stretch such as 800x600 to 1008x504
-differs by one level on about a quarter of the crop bytes.
+changes some crop bytes by one level: 2% of them for the corpus photo, and a
+quarter for random noise.
 
 ## 18. Roadmap
 
