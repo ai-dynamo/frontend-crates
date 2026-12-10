@@ -20,6 +20,7 @@ pub(crate) const EXACT_F64: u64 = 1 << 53;
 pub enum FrameRule {
     Uniform(UniformFrames),
     GlmWalk(GlmWalk),
+    Stride(StrideFrames),
 }
 
 /// `fps` frames per second of source time, spread evenly over the clip,
@@ -122,6 +123,15 @@ pub enum RequestFps {
     AtMost,
 }
 
+/// `num_frames` frames, frame `i` at `floor(i * total_frames / num_frames)`, as
+/// transformers' `default_sample_indices_fn` picks a fixed count
+/// (`np.arange(num_frames) * total_frames // num_frames`). A clip with fewer
+/// frames is an error, as in transformers.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct StrideFrames {
+    pub num_frames: u64,
+}
+
 impl FrameRule {
     /// Refuses a rate that is not positive and finite, and a frame count,
     /// factor or step divisor of 0.
@@ -138,6 +148,7 @@ impl FrameRule {
             FrameRule::GlmWalk(rule) => {
                 rate(rule.fps) && rule.max_frames > 0 && rule.step_divisor > 0
             }
+            FrameRule::Stride(rule) => rule.num_frames > 0,
         };
         if !valid {
             return Err(MmError::invalid_input(format!(
@@ -148,9 +159,13 @@ impl FrameRule {
     }
 
     /// The rule under a request's `options`: `fps` changes the rule's rate as
-    /// `request_fps` says, `max_frames` lowers the rule's cap but never raises
-    /// it, and `num_frames` sets [`UniformFrames::num_frames`]. The GLM walk
-    /// has no count to set and ignores `num_frames`, as HF's GLM processor does.
+    /// `request_fps` says, and without a request `num_frames` it clears the
+    /// rule's own, as vLLM merges `media_io_kwargs`. `max_frames` lowers the
+    /// rule's cap but never raises it, and `num_frames` sets
+    /// [`UniformFrames::num_frames`]. The GLM walk has no count to set and
+    /// ignores `num_frames`, as HF's GLM processor does. The stride rule takes
+    /// `num_frames` as its count and refuses `fps`, as transformers refuses
+    /// `fps` next to a `num_frames`.
     pub fn limit(&self, options: &VideoOptions, request_fps: RequestFps) -> Result<Self> {
         self.validate()?;
         options.validate()?;
@@ -166,7 +181,8 @@ impl FrameRule {
                 max_frames: options
                     .max_frames
                     .map_or(rule.max_frames, |max| max.min(rule.max_frames)),
-                num_frames: options.num_frames.or(rule.num_frames),
+                num_frames: (options.num_frames)
+                    .or(rule.num_frames.filter(|_| options.fps.is_none())),
                 ..rule
             }),
             FrameRule::GlmWalk(rule) => FrameRule::GlmWalk(GlmWalk {
@@ -175,6 +191,15 @@ impl FrameRule {
                     u32::try_from(max).unwrap_or(u32::MAX).min(rule.max_frames)
                 }),
                 ..rule
+            }),
+            FrameRule::Stride(_) if options.fps.is_some() => {
+                return Err(MmError::invalid_input(
+                    "the stride rule samples a frame count and takes no video fps",
+                ));
+            }
+            FrameRule::Stride(rule) => FrameRule::Stride(StrideFrames {
+                num_frames: (options.num_frames.unwrap_or(rule.num_frames))
+                    .min(options.max_frames.unwrap_or(u64::MAX)),
             }),
         })
     }
@@ -241,6 +266,19 @@ pub fn plan_frames(
                 None => ((total_frames - 1) as f64 / source_fps).round_ties_even() + 1.0,
             };
             rule.frame_indices(total_frames, source_fps, duration)
+        }
+        FrameRule::Stride(rule) => {
+            let n = rule.num_frames;
+            if total_frames < n {
+                return Err(MmError::invalid_input(format!(
+                    "a video of {total_frames} frames has fewer than the {n} frames to sample"
+                )));
+            }
+            let mut indices = reserve(n)?;
+            indices.extend(
+                (0..n).map(|i| (u128::from(i) * u128::from(total_frames) / u128::from(n)) as u64),
+            );
+            Ok(indices)
         }
     }
 }
@@ -721,6 +759,67 @@ mod tests {
         assert_eq!(
             glm(1_000_000_000_000, 1.0, 2.0, 2048),
             distinct_linspace(0, 999_999_999_999, 2048).unwrap()
+        );
+    }
+
+    #[test]
+    fn stride_takes_a_fixed_count() {
+        let stride = |num_frames| FrameRule::Stride(StrideFrames { num_frames });
+        assert_eq!(
+            plan_frames(&stride(4), 10, 25.0, None).unwrap(),
+            [0, 2, 5, 7]
+        );
+        assert!(plan_frames(&stride(32), 10, 25.0, None).is_err());
+        let request = |fps, max_frames, num_frames| VideoOptions {
+            fps,
+            max_frames,
+            num_frames,
+        };
+        let rule = stride(32);
+        assert_eq!(
+            rule.limit(&request(None, None, Some(8)), RequestFps::Replace)
+                .unwrap(),
+            stride(8)
+        );
+        assert_eq!(
+            rule.limit(&request(None, Some(4), None), RequestFps::Replace)
+                .unwrap(),
+            stride(4)
+        );
+        assert!(
+            rule.limit(&request(Some(1.0), None, None), RequestFps::Replace)
+                .is_err()
+        );
+        assert!(stride(0).validate().is_err());
+    }
+
+    #[test]
+    fn a_request_rate_clears_the_rules_own_count() {
+        // vLLM 7d68d76fe0's default loader: 32 frames, or the rate's count up to 32.
+        let loader = FrameRule::Uniform(UniformFrames {
+            fps: 1.0,
+            min_frames: 1,
+            max_frames: 32,
+            num_frames: Some(32),
+            count: CountRule::Trunc,
+            rounding: Rounding::TruncF64Unique,
+        });
+        let request = |fps, num_frames| VideoOptions {
+            fps,
+            max_frames: None,
+            num_frames,
+        };
+        let frames = |options| {
+            let rule = loader.limit(&options, RequestFps::Replace).unwrap();
+            plan_frames(&rule, 90, 30.0, None).unwrap()
+        };
+        assert_eq!(frames(request(Some(1.0), None)), [0, 44, 89]);
+        assert_eq!(
+            frames(request(None, None)),
+            [
+                0, 2, 5, 8, 11, 14, 17, 20, 22, 25, 28, 31, 34, 37, 40, 43, 45, 48, 51, 54, 57, 60,
+                63, 66, 68, 71, 74, 77, 80, 83, 86, 89
+            ]
         );
     }
 

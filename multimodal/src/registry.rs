@@ -7,7 +7,7 @@
 //! spec (`{"family": ..., resolved processor params}`).
 
 use crate::models::deepseek_v41::{DeepseekV41GeometrySpec, DeepseekV41Processor, DeepseekV41Spec};
-use crate::models::gemma4::{Gemma4Processor, Gemma4Spec};
+use crate::models::gemma4::{Gemma4Processor, Gemma4Spec, Gemma4VideoSpec};
 use crate::models::glm5_next::{
     Glm5NextGeometrySpec, Glm5NextImageProcessor, Glm5NextImageSpec, Glm5NextProcessor,
     Glm5NextSpec, Glm5NextVideoSpec,
@@ -2355,6 +2355,10 @@ pub fn spec_from_model_dir(dir: &std::path::Path) -> Result<ProcessorSpec> {
             ] {
                 config[field] = json!(token(key)?);
             }
+            // Gemma4Processor names <|video|> itself; without it the video stays off.
+            config["video_token_id"] = added
+                .token_id("<|video|>")
+                .map_or(Value::Null, |id| json!(id));
             resolve_gemma4(&config, &sources, &selectors).map(ProcessorSpec::Gemma4)
         }
         _ => spec_from_sources(&config, &processor_sources(dir)?),
@@ -2845,7 +2849,7 @@ impl<M: serde::de::DeserializeOwned + Default> NemotronTokenizer<M> {
 }
 
 /// Refuses a knob outside `known`, and a pinned knob with another value.
-fn check_nemotron_knobs(
+fn check_knobs(
     model_type: &str,
     knobs: &Map<String, Value>,
     known: &[&str],
@@ -2901,7 +2905,7 @@ fn resolve_nemotron_vl(
         .as_object()
         .ok_or_else(|| MmError::invalid_input("preprocessor_config.json is not an object"))?;
     let known = [NEMOTRON_VL_CONSUMED, NEMOTRON_VL_INERT, NEMOTRON_VL_VIDEO].concat();
-    check_nemotron_knobs("nemotron_h_omni", knobs, &known, NEMOTRON_VL_PINNED)?;
+    check_knobs("nemotron_h_omni", knobs, &known, NEMOTRON_VL_PINNED)?;
     let knobs: Knobs = serde_json::from_value(pre.clone()).map_err(|error| {
         MmError::invalid_input_with_source("invalid nemotron_h_omni image processor knobs", error)
     })?;
@@ -3013,7 +3017,7 @@ fn resolve_nemotron_nano_omni(
     let known: Vec<&str> = (geometry.keys().map(String::as_str))
         .chain(NANO_OMNI_INERT.iter().copied())
         .collect();
-    check_nemotron_knobs(NANO_OMNI, knobs, &known, NANO_OMNI_PINNED)?;
+    check_knobs(NANO_OMNI, knobs, &known, NANO_OMNI_PINNED)?;
     if args.get("min_num_patches").is_none() {
         return Err(MmError::unsupported(format!(
             "{NANO_OMNI}: without vision_config.args.min_num_patches the checkpoint takes the \
@@ -4398,6 +4402,9 @@ fn resolve_gemma4(
         )
     })?;
     spec.resample = default_resampler(knobs);
+    // A video setting never fails a resolve: an unhonored block leaves video off.
+    spec.video =
+        (sources.video.as_ref()).and_then(|video| resolve_gemma4_video(&spec, video, config).ok());
     // The vision tower takes patches only at the geometry of config.json
     // vision_config; gemma4_unified takes each merged window of patches.
     let vision = |key: &str, default: u64| match &config["vision_config"][key] {
@@ -4710,6 +4717,77 @@ fn resolve_hy_v4_vl(config: &Value, sources: &ProcessorSources) -> Result<HyV4Vl
         )));
     }
     Ok(spec)
+}
+
+/// Video processor knobs of Gemma 4 with one honored value. With a zero mean
+/// and a unit std, `do_normalize` divides by 255.
+const GEMMA4_VIDEO_PINNED: &[(&str, Predicate)] = &[
+    ("video_processor_type", |v| {
+        v.is_null() || v.as_str() == Some("Gemma4VideoProcessor")
+    }),
+    ("do_convert_rgb", |v| v.as_bool() == Some(true)),
+    ("do_resize", |v| v.as_bool() == Some(true)),
+    ("do_rescale", |v| v.as_bool() == Some(true)),
+    ("do_normalize", |v| v.as_bool() == Some(true)),
+    ("do_sample_frames", |v| v.as_bool() == Some(true)),
+    ("resample", |v| v.as_i64() == Some(3)),
+    ("rescale_factor", |v| v.as_f64() == Some(1.0 / 255.0)),
+    ("image_mean", |v| channels(v, 0.0)),
+    ("image_std", |v| channels(v, 1.0)),
+];
+
+fn channels(value: &Value, each: f64) -> bool {
+    (value.as_array())
+        .is_some_and(|values| values.len() == 3 && values.iter().all(|v| v.as_f64() == Some(each)))
+}
+
+/// The `video_processor` block of a `gemma4` checkpoint, with
+/// `Gemma4VideoProcessor`'s defaults. Its frames take the image patch
+/// geometry, so the block must agree with it.
+fn resolve_gemma4_video(
+    spec: &Gemma4Spec,
+    video: &Value,
+    config: &Value,
+) -> Result<Gemma4VideoSpec> {
+    let knobs = (video.as_object())
+        .ok_or_else(|| MmError::invalid_input("gemma4: video_processor is not an object"))?;
+    let known = [
+        "patch_size",
+        "pooling_kernel_size",
+        "max_soft_tokens",
+        "num_frames",
+        "return_metadata",
+    ];
+    check_knobs("gemma4 video", knobs, &known, GEMMA4_VIDEO_PINNED)?;
+    let knob =
+        |name: &str, default: u32| knobs.get(name).cloned().unwrap_or_else(|| json!(default));
+    for (name, default, image) in [
+        ("patch_size", 16, spec.patch_size),
+        ("pooling_kernel_size", 3, spec.pooling_kernel_size),
+    ] {
+        if knob(name, default) != json!(image) {
+            return Err(MmError::unsupported(format!(
+                "gemma4: video {name} differs from the image processor's {image}"
+            )));
+        }
+    }
+    let video: Gemma4VideoSpec = serde_json::from_value(json!({
+        "video_token_id": config["video_token_id"],
+        "max_soft_tokens": knob("max_soft_tokens", 70),
+        "num_frames": knob("num_frames", 32),
+    }))
+    .map_err(|error| {
+        MmError::invalid_input_with_source(
+            "gemma4: config.json video_token_id or the video processor (max_soft_tokens, \
+             num_frames) lacks a valid field",
+            error,
+        )
+    })?;
+    Gemma4Processor::new(Gemma4Spec {
+        video: Some(video.clone()),
+        ..spec.clone()
+    })?;
+    Ok(video)
 }
 
 #[cfg(test)]
@@ -6436,6 +6514,7 @@ mod tests {
             max_soft_tokens: 280,
             merge_patches: false,
             resample: Resampler::AtenU8,
+            video: Some(gemma4_video()),
         };
         let resolved = |config: &str, processor: &str| match spec_from_hf_configs(config, processor)
         {
@@ -6470,6 +6549,7 @@ mod tests {
                 },
                 Gemma4Spec {
                     merge_patches: true,
+                    video: None,
                     ..spec.clone()
                 },
             ]
@@ -6523,10 +6603,12 @@ mod tests {
         let patch_14 = GEMMA4_PROCESSOR.replace(r#""patch_size": 16"#, r#""patch_size": 14"#);
         let vision_kernel_2 =
             GEMMA4_CONFIG.replace('}', r#", "vision_config": {"pooling_kernel_size": 2}}"#);
+        // The video block keeps the class default pooling of 3.
         assert_eq!(
             resolved(&vision_kernel_2, &kernel_2(GEMMA4_PROCESSOR)).unwrap(),
             Gemma4Spec {
                 pooling_kernel_size: 2,
+                video: None,
                 ..spec.clone()
             }
         );
@@ -6544,6 +6626,61 @@ mod tests {
                 Err(MmError::InvalidInput { .. })
             ));
         }
+    }
+
+    /// `Gemma4VideoProcessor`'s class defaults.
+    fn gemma4_video() -> Gemma4VideoSpec {
+        serde_json::from_str(
+            r#"{"video_token_id": 258884, "max_soft_tokens": 70, "num_frames": 32}"#,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn gemma4_resolves_the_video_block_or_leaves_video_off() {
+        let video = |block: &str| {
+            let processor = GEMMA4_PROCESSOR.replace(
+                r#""video_processor_type": "Gemma4VideoProcessor""#,
+                &format!(r#""video_processor_type": "Gemma4VideoProcessor", {block}"#),
+            );
+            match spec_from_hf_configs(GEMMA4_CONFIG, &processor) {
+                Ok(ProcessorSpec::Gemma4(spec)) => spec.video,
+                _ => panic!("{block}: expected a Gemma 4 spec"),
+            }
+        };
+        // google/gemma-4-31B-it's block.
+        let shipped = r#""do_convert_rgb": true, "do_normalize": true, "do_rescale": true,
+            "do_resize": true, "do_sample_frames": true, "image_mean": [0.0, 0.0, 0.0],
+            "image_std": [1.0, 1.0, 1.0], "max_soft_tokens": 70, "num_frames": 32,
+            "patch_size": 16, "pooling_kernel_size": 3, "resample": 3,
+            "rescale_factor": 0.00392156862745098, "return_metadata": false"#;
+        assert_eq!(video(shipped), Some(gemma4_video()));
+        assert_eq!(
+            video(r#""max_soft_tokens": 280, "num_frames": 8"#),
+            Some(Gemma4VideoSpec {
+                max_soft_tokens: 280,
+                num_frames: 8,
+                ..gemma4_video()
+            })
+        );
+        for block in [
+            r#""fps": 2"#,
+            r#""do_normalize": false"#,
+            r#""do_sample_frames": false"#,
+            r#""image_std": [0.5, 0.5, 0.5]"#,
+            r#""patch_size": 14"#,
+            r#""max_soft_tokens": 100"#,
+            r#""num_frames": 0"#,
+            r#""do_rescale": null"#,
+        ] {
+            assert_eq!(video(block), None, "{block}");
+        }
+        let no_video_id = GEMMA4_CONFIG.replace(r#", "video_token_id": 258884"#, "");
+        let Ok(ProcessorSpec::Gemma4(spec)) = spec_from_hf_configs(&no_video_id, GEMMA4_PROCESSOR)
+        else {
+            panic!("a checkpoint without a video id still resolves its images");
+        };
+        assert_eq!(spec.video, None);
     }
 
     #[test]
@@ -6648,22 +6785,33 @@ mod tests {
             image["processor_class"] = json!(class);
             image.to_string()
         };
-        for (config, processor, honored) in [
-            (GEMMA4_CONFIG, flat("Gemma4Processor"), true),
-            (GEMMA4_CONFIG, flat("LlavaProcessor"), false),
-            (llava_config.as_str(), GEMMA4_PROCESSOR.to_owned(), true),
-            (llava_config.as_str(), classless.clone(), false),
-            (custom_config.as_str(), GEMMA4_PROCESSOR.to_owned(), true),
-            (custom_config.as_str(), classless.clone(), false),
+        let image_only = Gemma4Spec {
+            video: None,
+            ..expected.clone()
+        };
+        for (config, processor, want) in [
+            (GEMMA4_CONFIG, flat("Gemma4Processor"), Some(&image_only)),
+            (GEMMA4_CONFIG, flat("LlavaProcessor"), None),
+            (
+                llava_config.as_str(),
+                GEMMA4_PROCESSOR.to_owned(),
+                Some(&expected),
+            ),
+            (llava_config.as_str(), classless.clone(), None),
+            (
+                custom_config.as_str(),
+                GEMMA4_PROCESSOR.to_owned(),
+                Some(&expected),
+            ),
+            (custom_config.as_str(), classless.clone(), None),
         ] {
             let resolved = gemma4(spec_from_hf_configs(config, &processor));
-            if honored {
-                assert_eq!(resolved.unwrap(), expected, "{config} {processor}");
-            } else {
-                assert!(
+            match want {
+                Some(want) => assert_eq!(&resolved.unwrap(), want, "{config} {processor}"),
+                None => assert!(
                     matches!(resolved, Err(MmError::Unsupported { .. })),
                     "{config} {processor}"
-                );
+                ),
             }
         }
         let dir = std::env::temp_dir().join(format!("mm-registry-gemma4-{}", std::process::id()));

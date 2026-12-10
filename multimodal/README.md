@@ -309,8 +309,9 @@ The engine scatters the ViT's 12 output embeddings into positions `2..14`
 | one-shot | `video_decode::probe`, `decode_frames`, `decode_sampled` (+ `_from`) | the same on bytes or a `ByteSource`, each reading the container itself |
 | image-only backends | `frames::encode_jpeg_frames` | `VideoFrames` + JPEG quality → one JPEG per frame with its timestamp |
 | per video, Qwen3-VL, Qwen3.5, `qwen4_exp`, `qwen4_moe` | `process_item(DecodedMedia::Video)`, `layout_with_text`, `positions_with_features`; `QwenVlProcessor::video_layout` from metadata | sampled frames, their source indices and fps, and a `TextEncoder` → features, grid, expanded prompt and M-RoPE; needs a `QwenVlSpec.video` |
-| per video, a model with a frame rule | `ProcessorSpec::frame_rule`, `FrameRule::limit`, then `video::sample::plan_frames` | the model's rule (Qwen3-VL: `QWEN3_VL_FRAMES`; GLM-5.3-Flash: `FrameRule::GlmWalk`; `None` when the checkpoint sets `do_sample_frames` to `false` or `null`, or for a video model whose processor has none), the request's `VideoOptions` under the host's `RequestFps` (`fps` replaces the rule's rate, or only lowers it under `RequestFps::AtMost`, after the host lowers it to any cap that its worker puts on a request rate; `max_frames` can only lower its cap; `num_frames` sets the count, which must stay within that cap after rounding, and the GLM walk ignores it), and the source frame count, fps and duration from the decoder (`VideoInfo::frame_count`, `VideoInfo::average_fps`, `VideoInfo::duration`) → the source frames to decode |
+| per video, a model with a frame rule | `ProcessorSpec::frame_rule`, `FrameRule::limit`, then `video::sample::plan_frames` | the model's rule (Qwen3-VL: `QWEN3_VL_FRAMES`; GLM-5.3-Flash: `FrameRule::GlmWalk`; Gemma 4: `FrameRule::Stride` or `FrameRule::Uniform` (§16); `None` when the checkpoint sets `do_sample_frames` to `false` or `null`, or for a video model whose processor has none), the request's `VideoOptions` under the host's `RequestFps` (`fps` replaces the rule's rate, or only lowers it under `RequestFps::AtMost`, after the host lowers it to any cap that its worker puts on a request rate; `max_frames` can only lower its cap; `num_frames` sets the count, which must stay within that cap after rounding, and the GLM walk ignores it; the stride rule refuses `fps`), and the source frame count, fps and duration from the decoder (`VideoInfo::frame_count`, `VideoInfo::average_fps`, `VideoInfo::duration`) → the source frames to decode |
 | per video, GLM-5.3-Flash | `plan_frames` (the row above), then `process_items` (`Glm5NextVideoSpec::budget` sets whether several videos split the budget), `layout_with_text`, `positions_with_features` | the decoded frames → features, grid, expanded prompt and M-RoPE; needs a `Glm5NextSpec.video` (§6) |
+| per video, Gemma 4 | `plan_frames` (the row above), then `process_item` or `process_items`, `layout_with_text` | the decoded frames, their source indices and fps, and a `TextEncoder` → `[frames, max_soft_tokens * 9, 768]` features, `video_position_ids` and the expanded prompt; needs a `Gemma4Spec.video` (§16) |
 | per video, a pre-resize that keeps an even frame count | `plan_frames` with `CountRule::FloorToFactor(2)` and `Rounding::TruncF64Unique`, then `models::qwen_vl::VideoPreResize::resize` | the kept frame count and the decoded frame size (after any rotation, not the coded size) → the size that the frames get before the Qwen3-VL processor sizes them again |
 | per video, Nemotron 3.5 Super VL | `rewrite_prompt`, `process_items`, `layout_with_text`; `NemotronVlProcessor::rewrite_video_prompt` and `video_layout` from metadata | sampled frames, their source indices and fps, and a `TextEncoder` that can decode → features and expanded prompt (§8); needs a `NemotronVlSpec.video` |
 
@@ -490,6 +491,8 @@ Each item reproduces a specific Python behavior, most of them **bit-exactly**:
 | `image::decode::decode_rgb_on_white` | vLLM 0.35.0 `convert_image_mode(ImageOps.exif_transpose(Image.open(...)), "RGB")`: Pillow's `convert("RGBA")`, then a paste over white | the pixels of `decode_rgb_exif_transposed` with alpha over white; where Pillow keeps another transparency entry than the image crate, the pixels of that entry are white. The forms known to differ from Pillow are `Unsupported` (§17) |
 | `models::hy_v4_vl::HyV4VlProcessor::process_item` / `layout` / `positions` | the HY4-VL image processor, prompt expansion and M-RoPE positions of vLLM 0.35.0, the engine that serves Hy4 → `pixel_values`, `image_grid_thw`, expanded ids, M-RoPE. transformers v5.27.0 `HYV4VLProcessor` is a reference column only: it differs in the alpha decode, a request's `size` and the PIL backend | **bitwise** against vLLM in 63 of the 71 cases of the HY4 parity table, one `[patches, 768]` item per image; the other 8 are `Unsupported` (§17) |
 | `models::step3_vl::Step3VlProcessor::process_item` / `layout` | `hf` sizing: the remote-code `Step3VLProcessor` of Step3-VL, Step3-VL-10B and Step-3.7-Flash (transformers v5.19.0, torch 2.14.1, Pillow 12.3.0); `vllm` sizing: vLLM 4e3463c87's port with Pillow 12.3.0, for Step-3.7-Flash, Step3-VL and Step-5 → `pixel_values`, `patch_pixel_values`, `num_patches`, `patch_newline_mask`, expanded ids | **bitwise** against torch's AVX2 CPU dispatch, one `[1, 3, 728, 728]` global view and its crops per image (§18) |
+| `video::sample::plan_frames` with `FrameRule::Stride`, `models::gemma4::Gemma4Processor` video | HF `Gemma4Processor` with `Gemma4VideoProcessor` (transformers v5.19.0, torch 2.14.1) → `pixel_values_videos`, `video_position_ids`, expanded ids | **bitwise** sampled frames, `pixel_values_videos`, `video_position_ids`, ids and feature spans (goldens in `tests/fixtures/gemma4_video`) |
+| the same, with `Gemma4VideoSpec` `linspace` and `image_processor` | vLLM 7d68d76fe0's default video loader and Gemma 4 processor, with `mm_device_do_normalize` off | **bitwise** on the same goldens, including a request `num_frames` or `fps`, except a request `num_frames` above 32: vLLM samples it, and the crate refuses it as over the rule's cap |
 
 For workers that transpose EXIF, pair `dimensions_exif_transposed` for token
 accounting with `decode_rgb_exif_transposed` for pixels. Raw APIs remain
@@ -1659,7 +1662,7 @@ changes HF's tiles but not its count, the `full` feature strategy, whose
 features `LlavaNextModel` cannot pack into tiles, and vision towers other
 than CLIP.
 
-## 16. Gemma 4 images
+## 16. Gemma 4 images and video
 
 `models::gemma4::Gemma4Processor` (`ProcessorSpec::Gemma4`, JSON
 `"family": "gemma4"`) mirrors two transformers processors.
@@ -1707,9 +1710,45 @@ The `mm_parity` test replays the 59 cases of
 `tests/fixtures/mm_parity/gemma-4-31B-it.json` and the 49 cases of
 `tests/fixtures/mm_parity/gemma-4-12B.json`.
 
-Not implemented: video and audio. The resolver accepts the
-`video_processor` and `feature_extractor` entries of
-`processor_config.json`, but the crate reads only the image processor.
+**Video.** `Gemma4Spec.video` holds the `<|video|>` id and the
+`video_processor` knobs of `processor_config.json` (`max_soft_tokens`,
+`num_frames`). The resolver leaves video off (`capabilities()` reports none)
+for a block that it cannot honor, for `gemma4_unified`, and for a checkpoint
+without `video_token_id`. `Gemma4VideoSpec` selects each behavior by a field.
+The defaults follow transformers' `Gemma4VideoProcessor`:
+
+- **Frames.** `frame_pick = stride` gives `FrameRule::Stride`: frame `i` of
+  `num_frames` is source frame `floor(i * total / num_frames)`. A clip with
+  fewer frames is `InvalidInput`, as in HF. A request `num_frames` sets the
+  count, and a request `fps` is `InvalidInput`. `frame_pick = linspace`
+  gives vLLM's default loader: `np.linspace(0, total - 1, n)` truncated,
+  with `n` the `num_frames` and at most every frame. A request `fps` sets
+  `n` to `floor(duration * fps)`, from 1 to `num_frames`. A request
+  `num_frames` above the checkpoint's `num_frames` is `LimitExceeded`, where
+  vLLM samples it.
+- **Pixels.** `frame_pixels = video_processor` resizes with ATen's uint8
+  bicubic and divides by 255 in f32. `image_processor` sends each frame
+  through the image path of `Gemma4Spec.resample`, which multiplies by 1/255,
+  as vLLM does.
+- **Patches.** A video is one `[frames, max_soft_tokens * 9, 768]` item in
+  the image layout, with the aux tensor `video_position_ids`.
+  `max_soft_tokens` is 70. A host that serves another budget builds the spec
+  with it; vLLM gives every frame 70. Each frame pads to that size whatever
+  its pixels, so a host bounds the frame count, as vLLM's
+  `VLLM_MAX_MEDIA_PREPROCESSING_BYTES` does.
+- **Prompt.** `layout_with_text` replaces each `<|video|>` with, per frame,
+  the host-encoded `"MM:SS "` (`" MM:SS "` after the first frame),
+  `<|image>`, one `<|video|>` per window, and `<image|>`. The time is the
+  source index over the fps. HF tokenizes the timestamps with the prompt
+  text; the crate encodes each alone, as vLLM does. Video metadata is
+  `Unsupported`.
+
+The `gemma4_video_golden` test checks that the 31B-it, 26B-A4B NVFP4 and 31B
+NVFP4 checkpoints resolve one spec, and replays the 16 cases of
+`tests/fixtures/gemma4_video` against HF and vLLM.
+
+Not implemented: audio. The resolver accepts the `feature_extractor` entry
+of `processor_config.json`, but the crate does not read it.
 
 ## 17. HY4-VL images
 
@@ -1932,9 +1971,9 @@ What remains:
    `models::qwen_vl` (§2), LLaVA-1.5 has image preprocessing (§12), Llama 4
    has image preprocessing (§13), Phi-3-Vision and Phi-3.5-Vision have image
    preprocessing (§14), LLaVA-NeXT has image preprocessing and
-   metadata-only image counts (§15), Gemma 4 has image preprocessing (§16),
-   HY4-VL has image preprocessing (§17), and Step3-VL has image preprocessing
-   and metadata-only image counts (§18).
+   metadata-only image counts (§15), Gemma 4 has image and video
+   preprocessing (§16), HY4-VL has image preprocessing (§17), and Step3-VL
+   has image preprocessing and metadata-only image counts (§18).
 
 ### Video and audio: planned layout
 
