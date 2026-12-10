@@ -245,6 +245,10 @@ fn guided_native_call_in_reasoning_owns_its_argument_markers() {
         );
         guided_reasoning_case(&input);
     }
+    // Any control marker in the value is data, a call closer included.
+    guided_reasoning_case(
+        "think <|tool_call:start|>ping\n<|tool_arg:start|>city<|tool_arg:value|><|tool_call:end|>{\"city\":\"Seoul\"}<|think:end|>{\"city\":\"Rome\"}\n<|tool_arg:end|>\n<|tool_call:end|> STILL_REASONING<|think:end|>{\"city\":\"Paris\"}",
+    );
 }
 
 fn guided_reasoning_case(input: &str) {

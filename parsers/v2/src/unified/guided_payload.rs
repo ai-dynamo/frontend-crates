@@ -2372,6 +2372,14 @@ impl GuidedState {
                     if prefix_boundary.is_some() {
                         return regular;
                     }
+                    // A family-owned prefix still walking a native envelope
+                    // inside a thought owns everything after it: markers there
+                    // are its argument data until the envelope resolves.
+                    if matches!(boundary_prefix, Some(GuidedInvokePrefix::Pending))
+                        && self.mode != GuidedMode::OutsideReasoning
+                    {
+                        return regular.filter(|(regular_at, _)| *regular_at < at);
+                    }
                     if !guided_prefix_at_payload_boundary {
                         cursor = at + invoke_len;
                         continue;

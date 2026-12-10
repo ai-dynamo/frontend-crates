@@ -139,7 +139,8 @@ def _assert_golden_schemas(cases, tools):
                 if case_id.startswith("UNIFIED.mistral_name_before_marker.") and event["name"] == "":
                     # The malformed generation surfaces as a nameless call no schema offers.
                     continue
-                if case_id.startswith("UNIFIED.solar_open2_unknown_tool_untyped_values."):
+                if case_id.startswith(("UNIFIED.solar_open2_unknown_tool_untyped_values.",
+                                       "UNIFIED.solar_open2_unknown_tool_null_value.")):
                     # The request deliberately does not offer the called tool.
                     assert event["name"] == "lookup_stock"
                     continue
