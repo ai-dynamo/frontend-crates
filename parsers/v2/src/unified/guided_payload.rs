@@ -2391,6 +2391,18 @@ impl GuidedState {
                         .filter(|(regular_at, _)| *regular_at < at)
                         .or(Some((at, len)));
                 }
+                // The same envelope still open at EOF is a truncated call (P2):
+                // drop it whole, so marker-looking bytes in its arguments can
+                // neither end the thought nor dispatch the JSON after them.
+                Some(GuidedPrefix::Pending)
+                    if matches!(boundary_prefix, Some(GuidedInvokePrefix::Pending))
+                        && self.mode != GuidedMode::OutsideReasoning =>
+                {
+                    self.reset_invoke_candidate();
+                    return regular
+                        .filter(|(regular_at, _)| *regular_at < at)
+                        .or(Some((at, suffix.len())));
+                }
                 Some(GuidedPrefix::Pending | GuidedPrefix::NoMatch) | None => {}
             }
             if self

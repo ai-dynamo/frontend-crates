@@ -251,6 +251,29 @@ fn guided_native_call_in_reasoning_owns_its_argument_markers() {
     );
 }
 
+/// A native call still open at EOF inside a thought is truncated and dropped;
+/// the JSON after a literal `<|think:end|>` in its value is not a payload.
+#[test]
+fn guided_native_call_in_reasoning_truncated_at_eof_is_dropped() {
+    for policy in [
+        InvalidGuidedPayloadPolicy::StreamBestEffort,
+        InvalidGuidedPayloadPolicy::RecoverAsText,
+    ] {
+        every_split_init(
+            "think <|tool_call:start|>ping\n<|tool_arg:start|>city<|tool_arg:value|><|think:end|>{\"city\":\"Seoul\"}",
+            &UnifiedParserInit {
+                starting_state: UnifiedParserStartingState::Reasoning,
+                tool_output_mode: UnifiedToolOutputMode::GuidedJson {
+                    named_tool: Some("ping".into()),
+                },
+                invalid_guided_payload: policy,
+                ..Default::default()
+            },
+            &[reasoning("think ")],
+        );
+    }
+}
+
 fn guided_reasoning_case(input: &str) {
     for policy in [
         InvalidGuidedPayloadPolicy::StreamBestEffort,
