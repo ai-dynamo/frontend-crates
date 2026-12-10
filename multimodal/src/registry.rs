@@ -2130,34 +2130,95 @@ pub fn spec_from_model_dir(dir: &std::path::Path) -> Result<ProcessorSpec> {
                 )));
             }
             // transformers reads special_tokens_map.json only without an added_tokens_decoder.
-            let legacy = match tokenizer_config.get("added_tokens_decoder") {
-                None => read_optional_json(dir, "special_tokens_map.json")?,
-                Some(_) => None,
+            let (legacy, decoder) = match tokenizer_config.get("added_tokens_decoder") {
+                None => (read_optional_json(dir, "special_tokens_map.json")?, None),
+                Some(Value::Object(decoder)) => (None, Some(decoder)),
+                Some(decoder) => {
+                    return Err(MmError::unsupported(format!(
+                        "hy_v4_vl: tokenizer_config.json added_tokens_decoder {decoder} cannot be honored"
+                    )));
+                }
             };
-            let token = hy_v4_vl_image_token(&tokenizer_config, legacy.as_ref())?;
-            let tokenizer = NemotronTokenizer::<Value>::parse(&tokenizer()?)?;
-            let id = tokenizer.token_id(&token)?;
-            // The tokenizer encodes the token by its `model.vocab` entry when it has one,
-            // the last one in a Unigram list.
-            let vocab = &tokenizer.model["vocab"];
-            let entry = match vocab.as_array() {
-                Some(pieces) => (pieces.iter())
-                    .rposition(|piece| piece[0] == token)
-                    .map(|at| json!(at)),
-                None => vocab.get(&token).cloned(),
-            };
-            if let Some(vocab) = entry
-                && vocab.as_i64() != Some(id.into())
+            // transformers reads a map of `additional_special_tokens` as named tokens.
+            if let Some(tokens) = [Some(&tokenizer_config), legacy.as_ref()]
+                .into_iter()
+                .flatten()
+                .map(|file| &file["additional_special_tokens"])
+                .find(|tokens| tokens.is_object())
             {
-                return Err(MmError::invalid_input(format!(
-                    "hy_v4_vl: tokenizer.json maps {token} to {id} in added_tokens and to {vocab} in model.vocab"
+                return Err(MmError::unsupported(format!(
+                    "hy_v4_vl: additional_special_tokens {tokens} cannot be honored"
                 )));
             }
-            if id != spec.image_token_id {
-                return Err(MmError::invalid_input(format!(
-                    "hy_v4_vl: config.json image_token_id = {} but tokenizer.json maps {token} to {id}",
-                    spec.image_token_id
-                )));
+            let tokenizer = NemotronTokenizer::<Value>::parse(&tokenizer()?)?;
+            // vLLM's `HYV4VLProcessor` takes the token that the tokenizer names for each id,
+            // else the id's own token, and refuses the id when the token maps elsewhere.
+            for (key, _) in HY_V4_VL_TOKEN_IDS {
+                let value = hy_v4_vl_token_id(&config, key);
+                let Some(id) = value.as_i64().and_then(|id| i32::try_from(id).ok()) else {
+                    return Err(MmError::unsupported(format!(
+                        "hy_v4_vl: config.json {key} = {value} cannot be honored"
+                    )));
+                };
+                let name = key.trim_end_matches("_id");
+                let token = match hy_v4_vl_named_token(&tokenizer_config, legacy.as_ref(), name)? {
+                    Some(token) => token,
+                    None => (tokenizer.added_tokens.iter())
+                        .find(|token| token.id == id)
+                        .map(|token| token.content.clone())
+                        .ok_or_else(|| {
+                            MmError::unsupported(format!(
+                                "hy_v4_vl: config.json {key} = {id} without a tokenizer.json added token cannot be honored"
+                            ))
+                        })?,
+                };
+                // transformers adds a token that tokenizer.json lacks, and keeps one entry of a
+                // repeated id or token.
+                let added = &tokenizer.added_tokens;
+                let mut same = added.iter().filter(|added| added.content == token);
+                let mapped = match (same.next(), same.next()) {
+                    (Some(one), None)
+                        if added.iter().filter(|other| other.id == one.id).count() == 1 =>
+                    {
+                        one.id
+                    }
+                    _ => {
+                        return Err(MmError::unsupported(format!(
+                            "hy_v4_vl: tokenizer.json added_tokens give {name} {token} no single id, which cannot be honored"
+                        )));
+                    }
+                };
+                // transformers takes the ids of `added_tokens_decoder` over those of tokenizer.json.
+                if decoder.is_some_and(|decoder| {
+                    (decoder.iter()).any(|(at, entry)| {
+                        (entry["content"] == token.as_str()) != (*at == mapped.to_string())
+                    })
+                }) {
+                    return Err(MmError::unsupported(format!(
+                        "hy_v4_vl: tokenizer_config.json added_tokens_decoder gives {token} another id than tokenizer.json, which cannot be honored"
+                    )));
+                }
+                // The tokenizer encodes the token by its `model.vocab` entry when it has one,
+                // the last one in a Unigram list.
+                let vocab = &tokenizer.model["vocab"];
+                let entry = match vocab.as_array() {
+                    Some(pieces) => (pieces.iter())
+                        .rposition(|piece| piece[0] == token)
+                        .map(|at| json!(at)),
+                    None => vocab.get(&token).cloned(),
+                };
+                if let Some(vocab) = entry
+                    && vocab.as_i64() != Some(mapped.into())
+                {
+                    return Err(MmError::unsupported(format!(
+                        "hy_v4_vl: tokenizer.json maps {token} to {mapped} in added_tokens and to {vocab} in model.vocab, which cannot be honored"
+                    )));
+                }
+                if mapped != id {
+                    return Err(MmError::invalid_input(format!(
+                        "hy_v4_vl: config.json {key} = {id} but tokenizer.json maps {name} {token} to {mapped}"
+                    )));
+                }
             }
             Ok(ProcessorSpec::HyV4Vl(spec))
         }
@@ -4215,10 +4276,34 @@ fn check_hy_v4_vl_knobs(knobs: &Map<String, Value>) -> Result<()> {
     Ok(())
 }
 
-/// The image token that `HYV4VLProcessor.__init__` expands: `tokenizer.image_token`
-/// as transformers 5.27 loads `tokenizer_config.json` and the legacy
-/// `special_tokens_map.json`, else `<|image_pad|>`.
-fn hy_v4_vl_image_token(config: &Value, legacy: Option<&Value>) -> Result<String> {
+/// The token ids that vLLM's `HYV4VLProcessor` checks against the tokenizer, with the
+/// defaults of `HYV4VLConfig`.
+const HY_V4_VL_TOKEN_IDS: [(&str, i32); 7] = [
+    ("image_start_token_id", 120118),
+    ("image_end_token_id", 120119),
+    ("image_token_id", 120120),
+    ("image_newline_token_id", 120121),
+    ("video_start_token_id", 120122),
+    ("video_end_token_id", 120123),
+    ("video_token_id", 120124),
+];
+
+/// `config.json`'s token id `key`, or the `HYV4VLConfig` default when the key is missing.
+fn hy_v4_vl_token_id(config: &Value, key: &str) -> Value {
+    let default = HY_V4_VL_TOKEN_IDS.iter().find(|(name, _)| *name == key);
+    config
+        .get(key)
+        .cloned()
+        .unwrap_or(json!(default.map(|(_, id)| id)))
+}
+
+/// `tokenizer.<name>` (`image_token`, `video_start_token` and so on) as transformers loads
+/// `tokenizer_config.json` and the legacy `special_tokens_map.json`, if it names one.
+fn hy_v4_vl_named_token(
+    config: &Value,
+    legacy: Option<&Value>,
+    name: &str,
+) -> Result<Option<String>> {
     const NAMED: &[&str] = &[
         "bos_token",
         "eos_token",
@@ -4234,33 +4319,43 @@ fn hy_v4_vl_image_token(config: &Value, legacy: Option<&Value>) -> Result<String
     let named = (config.as_object().into_iter().flatten()).any(|(key, value)| {
         key.ends_with("_token") && !NAMED.contains(&key.as_str()) && value.is_string()
     }) || extra.as_object().is_some_and(|extra| !extra.is_empty());
-    let mut token = match named {
-        true => (extra.get("image_token"))
-            .or_else(|| config.get("image_token").filter(|token| token.is_string())),
-        false => config["model_specific_special_tokens"].get("image_token"),
-    };
-    if let Some(image) = legacy.and_then(|legacy| legacy["extra_special_tokens"].get("image_token"))
+    let legacy_extra = legacy.and_then(|legacy| legacy["extra_special_tokens"].get(name));
+    if let Some(token) = [extra.get(name), legacy_extra]
+        .into_iter()
+        .flatten()
+        .find(|token| !token.is_string())
     {
-        token = Some(image);
+        return Err(MmError::unsupported(format!(
+            "hy_v4_vl: extra_special_tokens {name} {token} cannot be honored"
+        )));
     }
-    // `__init__` falls back to an AddedToken `image_token`, or to the legacy file's one,
-    // which replaces it.
-    let late = match legacy.and_then(|legacy| legacy.get("image_token")) {
-        Some(image) => Some(image).filter(|image| image.is_string() || image.is_object()),
-        None => config
-            .get("image_token")
-            .filter(|image| image["__type"] == "AddedToken"),
+    let mut token = match named {
+        true => (extra.get(name)).or_else(|| config.get(name).filter(|token| token.is_string())),
+        false => config["model_specific_special_tokens"].get(name),
     };
-    match token.or(late) {
-        None => Ok("<|image_pad|>".to_string()),
-        Some(token) => (token.as_str().or_else(|| token["content"].as_str()))
-            .map(str::to_string)
-            .ok_or_else(|| {
-                MmError::unsupported(format!(
-                    "hy_v4_vl: tokenizer image_token {token} cannot be honored"
-                ))
-            }),
+    if legacy_extra.is_some() {
+        token = legacy_extra;
     }
+    // `__init__` falls back to an AddedToken, or to the legacy file's token, which
+    // replaces it.
+    let late = match legacy.and_then(|legacy| legacy.get(name)) {
+        Some(token) => Some(token).filter(|token| token.is_string() || token.is_object()),
+        None => config
+            .get(name)
+            .filter(|token| token["__type"] == "AddedToken"),
+    };
+    token
+        .or(late)
+        .map(|token| {
+            (token.as_str().or_else(|| token["content"].as_str()))
+                .map(str::to_string)
+                .ok_or_else(|| {
+                    MmError::unsupported(format!(
+                        "hy_v4_vl: tokenizer {name} {token} cannot be honored"
+                    ))
+                })
+        })
+        .transpose()
 }
 
 /// `hy_v4_vl`: the ids from `config.json`, with the defaults of `HYV4VLConfig`, and
@@ -4312,12 +4407,12 @@ fn resolve_hy_v4_vl(config: &Value, sources: &ProcessorSources) -> Result<HyV4Vl
             .unwrap_or_else(|| json!(default))
     };
     let knob = |name: &str, default: Value| knobs.get(name).cloned().unwrap_or(default);
-    // `HYV4VLConfig` defaults a missing image token id and refuses a null one.
-    let id = |key: &str, default: i32| config.get(key).cloned().unwrap_or(json!(default));
+    // `HYV4VLConfig` defaults a missing token id.
+    let id = |key: &str| hy_v4_vl_token_id(config, key);
     let fields = json!({
-        "image_token_id": id("image_token_id", 120120),
-        "image_start_token_id": config["image_start_token_id"],
-        "image_end_token_id": config["image_end_token_id"],
+        "image_token_id": id("image_token_id"),
+        "image_start_token_id": id("image_start_token_id"),
+        "image_end_token_id": id("image_end_token_id"),
         "patch_size": knob("patch_size", json!(16)),
         "merge_size": knob("merge_size", json!(2)),
         "min_pixels": bound("min_pixels", "shortest_edge", 512 * 512),
@@ -5484,13 +5579,20 @@ mod tests {
     const HY4_PROCESSOR: &str = include_str!("../tests/fixtures/hy_v4_vl/processor_config.json");
     const HY4_IMAGE_TOKEN: &str = "<｜hy_image▁pad:opensource｜>";
     const HY4_IMAGE_START: &str = "<｜hy_image▁start:opensource｜>";
+    const HY4_IMAGE_END: &str = "<｜hy_image▁end:opensource｜>";
+    const HY4_IMAGE_NEWLINE: &str = "<｜hy_image▁newline:opensource｜>";
+    const HY4_VIDEO_TOKEN: &str = "<｜hy_video▁pad:opensource｜>";
 
-    /// The added tokens of tencent/Hy4 that name an image.
+    /// The added tokens of tencent/Hy4 that name an image or a video.
     fn hy4_tokenizer() -> String {
         json!({"added_tokens": [
             {"id": 120118, "content": HY4_IMAGE_START},
-            {"id": 120119, "content": "<｜hy_image▁end:opensource｜>"},
+            {"id": 120119, "content": HY4_IMAGE_END},
             {"id": 120120, "content": HY4_IMAGE_TOKEN},
+            {"id": 120121, "content": HY4_IMAGE_NEWLINE},
+            {"id": 120122, "content": "<｜hy_video▁start:opensource｜>"},
+            {"id": 120123, "content": "<｜hy_video▁end:opensource｜>"},
+            {"id": 120124, "content": HY4_VIDEO_TOKEN},
         ]})
         .to_string()
     }
@@ -5560,9 +5662,10 @@ mod tests {
         assert_eq!(own, expected);
     }
 
-    /// `tokenizer.image_token` as transformers 5.27 `AutoTokenizer` loads these files.
+    /// `tokenizer.<name>` of each token id as transformers 5.27 `AutoTokenizer` loads these
+    /// files, else the token of the id.
     #[test]
-    fn hy_v4_vl_dirs_take_the_image_token_of_the_tokenizer() {
+    fn hy_v4_vl_dirs_take_the_tokens_of_the_tokenizer() {
         let dir = std::env::temp_dir().join(format!(
             "mm-registry-hy4-image-token-{}",
             std::process::id()
@@ -5571,12 +5674,23 @@ mod tests {
         std::fs::write(dir.join("config.json"), HY4_CONFIG).unwrap();
         std::fs::write(dir.join("processor_config.json"), HY4_PROCESSOR).unwrap();
         std::fs::write(dir.join("tokenizer.json"), hy4_tokenizer()).unwrap();
-        let (pad, start) = (HY4_IMAGE_TOKEN, HY4_IMAGE_START);
+        let (pad, start, end) = (HY4_IMAGE_TOKEN, HY4_IMAGE_START, HY4_IMAGE_END);
         let rows = [
             (json!({"image_token": pad}), None, true),
             (json!({"image_token": start}), None, false),
+            (json!({"image_start_token": end}), None, false),
+            (
+                json!({"image_start_token": {"__type": "AddedToken", "content": end}}),
+                None,
+                false,
+            ),
             (
                 json!({"image_token": pad, "extra_special_tokens": {"image_token": start}}),
+                None,
+                false,
+            ),
+            (
+                json!({"extra_special_tokens": {"video_start_token": start}}),
                 None,
                 false,
             ),
@@ -5585,14 +5699,24 @@ mod tests {
                 None,
                 true,
             ),
-            // Another string token replaces model_specific_special_tokens: <|image_pad|>.
             (
-                json!({"model_specific_special_tokens": {"image_token": pad}, "video_token": "v"}),
+                json!({"model_specific_special_tokens": {"image_start_token": end}}),
                 None,
                 false,
             ),
-            (json!({}), None, false),
+            // Another string token makes transformers ignore model_specific_special_tokens.
+            (
+                json!({"model_specific_special_tokens": {"image_start_token": end}, "video_token": HY4_VIDEO_TOKEN}),
+                None,
+                true,
+            ),
+            (json!({}), None, true),
             (json!({}), Some(json!({"image_token": pad})), true),
+            (
+                json!({"image_token": pad}),
+                Some(json!({"image_start_token": end})),
+                false,
+            ),
             (
                 json!({"image_token": pad}),
                 Some(json!({"extra_special_tokens": {"image_token": start}})),
@@ -5664,21 +5788,138 @@ mod tests {
         // A Unigram vocab gives each piece the id of its position.
         let mut unigram = added.clone();
         unigram["model"]["vocab"] = json!([["<unk>", 0.0], [HY4_IMAGE_TOKEN, 0.0]]);
+        let mut repeated = added.clone();
+        repeated["added_tokens"][4]["id"] = json!(120124);
         let image_token = json!({"image_token": HY4_IMAGE_TOKEN});
-        let mut versioned = image_token.clone();
-        versioned["fast_tokenizer_files"] = json!(["tokenizer.5.0.0.json"]);
+        let with = |key: &str, value: Value| {
+            let mut config = image_token.clone();
+            config[key] = value;
+            config
+        };
+        let video_start = "<｜hy_video▁start:opensource｜>";
         let results = [
-            resolve(versioned, &added),
+            resolve(
+                with("fast_tokenizer_files", json!(["tokenizer.5.0.0.json"])),
+                &added,
+            ),
             resolve(image_token.clone(), &conflict),
             resolve(image_token.clone(), &unigram),
-            resolve(image_token, &agrees),
+            resolve(with("video_start_token", json!(video_start)), &repeated),
+            resolve(with("video_start_token", json!("!")), &added),
+            resolve(
+                with(
+                    "additional_special_tokens",
+                    json!({"video_start_token": video_start}),
+                ),
+                &added,
+            ),
+            resolve(
+                with(
+                    "extra_special_tokens",
+                    json!({"video_start_token": {"content": video_start}}),
+                ),
+                &added,
+            ),
+            resolve(with("added_tokens_decoder", Value::Null), &added),
+            resolve(
+                with(
+                    "added_tokens_decoder",
+                    json!({"120125": {"content": video_start}}),
+                ),
+                &added,
+            ),
+            resolve(image_token.clone(), &agrees),
         ];
         std::fs::remove_dir_all(&dir).unwrap();
-        let [versioned, conflict, unigram, agrees] = results;
-        assert!(matches!(versioned, Err(MmError::Unsupported { .. })));
-        assert!(matches!(conflict, Err(MmError::InvalidInput { .. })));
-        assert!(matches!(unigram, Err(MmError::InvalidInput { .. })));
+        let [refused @ .., agrees] = results;
         assert!(matches!(agrees, Ok(ProcessorSpec::HyV4Vl(_))));
+        let messages: Vec<_> = (refused.into_iter())
+            .map(|result| match result {
+                Err(MmError::Unsupported { message, .. }) => message,
+                other => panic!("expected Unsupported, got {other:?}"),
+            })
+            .collect();
+        assert_eq!(
+            messages,
+            [
+                r#"hy_v4_vl: tokenizer_config.json fast_tokenizer_files ["tokenizer.5.0.0.json"] cannot be honored"#,
+                "hy_v4_vl: tokenizer.json maps <｜hy_image▁pad:opensource｜> to 120120 in added_tokens and to 120000 in model.vocab, which cannot be honored",
+                "hy_v4_vl: tokenizer.json maps <｜hy_image▁pad:opensource｜> to 120120 in added_tokens and to 1 in model.vocab, which cannot be honored",
+                "hy_v4_vl: tokenizer.json added_tokens give video_start_token <｜hy_video▁start:opensource｜> no single id, which cannot be honored",
+                "hy_v4_vl: tokenizer.json added_tokens give video_start_token ! no single id, which cannot be honored",
+                r#"hy_v4_vl: additional_special_tokens {"video_start_token":"<｜hy_video▁start:opensource｜>"} cannot be honored"#,
+                r#"hy_v4_vl: extra_special_tokens video_start_token {"content":"<｜hy_video▁start:opensource｜>"} cannot be honored"#,
+                "hy_v4_vl: tokenizer_config.json added_tokens_decoder null cannot be honored",
+                "hy_v4_vl: tokenizer_config.json added_tokens_decoder gives <｜hy_video▁start:opensource｜> another id than tokenizer.json, which cannot be honored",
+            ]
+        );
+    }
+
+    /// vLLM's `HYV4VLProcessor` checks each token id of `config.json`, and `HYV4VLConfig`
+    /// defaults a missing one.
+    #[test]
+    fn hy_v4_vl_dirs_check_each_token_id_of_the_config() {
+        let dir =
+            std::env::temp_dir().join(format!("mm-registry-hy4-token-ids-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("processor_config.json"), HY4_PROCESSOR).unwrap();
+        std::fs::write(dir.join("tokenizer.json"), hy4_tokenizer()).unwrap();
+        let named =
+            json!({"image_token": HY4_IMAGE_TOKEN, "image_newline_token": HY4_IMAGE_NEWLINE});
+        std::fs::write(dir.join("tokenizer_config.json"), named.to_string()).unwrap();
+        let stock: Value = serde_json::from_str(HY4_CONFIG).unwrap();
+        let resolve = |edit: fn(&mut serde_json::Map<String, Value>)| {
+            let mut config = stock.clone();
+            edit(config.as_object_mut().unwrap());
+            std::fs::write(dir.join("config.json"), config.to_string()).unwrap();
+            spec_from_model_dir(&dir)
+        };
+        let results = [
+            resolve(|config| {
+                config.remove("image_start_token_id");
+                config.remove("image_end_token_id");
+            }),
+            resolve(|config| {
+                config.insert("image_newline_token_id".into(), json!(120122));
+            }),
+            resolve(|config| {
+                config.insert("video_end_token_id".into(), json!(120200));
+            }),
+            resolve(|config| {
+                config.insert("video_start_token_id".into(), Value::Null);
+            }),
+            resolve(|config| {
+                config.insert("video_start_token_id".into(), json!(120122.0));
+            }),
+        ];
+        std::fs::remove_dir_all(&dir).unwrap();
+        let Ok(ProcessorSpec::HyV4Vl(expected)) = spec_from_hf_configs(HY4_CONFIG, HY4_PROCESSOR)
+        else {
+            panic!("expected an HY4-VL spec");
+        };
+        let [defaults, newline, unknown, null, float] = results;
+        assert!(matches!(&defaults, Ok(ProcessorSpec::HyV4Vl(spec)) if *spec == expected));
+        assert!(matches!(
+            newline,
+            Err(MmError::InvalidInput { message, .. }) if message == "hy_v4_vl: config.json \
+                image_newline_token_id = 120122 but tokenizer.json maps image_newline_token \
+                <｜hy_image▁newline:opensource｜> to 120121"
+        ));
+        assert!(matches!(
+            unknown,
+            Err(MmError::Unsupported { message, .. }) if message == "hy_v4_vl: config.json \
+                video_end_token_id = 120200 without a tokenizer.json added token cannot be honored"
+        ));
+        assert!(matches!(
+            null,
+            Err(MmError::Unsupported { message, .. })
+                if message == "hy_v4_vl: config.json video_start_token_id = null cannot be honored"
+        ));
+        assert!(matches!(
+            float,
+            Err(MmError::Unsupported { message, .. })
+                if message == "hy_v4_vl: config.json video_start_token_id = 120122.0 cannot be honored"
+        ));
     }
 
     #[test]

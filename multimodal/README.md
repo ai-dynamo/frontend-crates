@@ -1691,8 +1691,8 @@ that serves Hy4, for the images of `model_type: hy_v4_vl`. transformers'
 `HYV4VLProcessor` differs from it in the alpha decode, a request's `size` and
 the PIL backend. The resolver reads the image, start and end
 token ids from `config.json`, and the image processor from
-`processor_config.json`. A missing image token id takes the `HYV4VLConfig`
-default, 120120. It refuses a `patch_size` or `merge_size` that does not fit
+`processor_config.json`. A missing token id takes the `HYV4VLConfig`
+default: 120118 for the start, 120119 for the end and 120120 for the image. It refuses a `patch_size` or `merge_size` that does not fit
 the `vision_config` of `config.json`, where a missing key is 16 or 2 as in
 `HYV4VLVisionConfig`, a `num_channels` other than 3, and a temporal or spatial
 patch size other than 1, and a token id at or above the text vocabulary size,
@@ -1703,10 +1703,20 @@ other than `HYV4VLProcessor`, and a remote `AutoProcessor` reference, in the
 files that `AutoProcessor` reads, and an image processor class other than
 `HYV4VLImageProcessor` (`Pil` or `Fast` included), which `AutoImageProcessor`
 takes from `config.json` when the image processor does not name one. A model
-directory also needs `tokenizer.json`: the image token that `HYV4VLProcessor`
-takes from the tokenizer must have the `config.json` id, in `added_tokens` and
-in `model.vocab`, and `tokenizer_config.json` must not name versioned
-tokenizer files. The resolver does not read the video processor.
+directory also needs `tokenizer.json`, because `HYV4VLProcessor` checks seven
+token ids: the image start, end, pad and newline, and the video start, end and
+pad. For each id, it takes the token that the tokenizer names, else the token
+of the id. That token must have the id of `config.json`, or the
+`HYV4VLConfig` default. The resolver reads that id from one source only:
+exactly one added token in `tokenizer.json`, with an id of its own, which
+`model.vocab` and `added_tokens_decoder` do not contradict. It refuses the
+other cases as `Unsupported`, because vLLM can take some of them: an id that
+is not an integer, an id or a named token without such an added token, a
+`model.vocab` or `added_tokens_decoder` id that differs, a null
+`added_tokens_decoder`, a map of `additional_special_tokens`, and an
+`extra_special_tokens` entry that is not a string. `tokenizer_config.json`
+must not name versioned tokenizer files. The resolver does not read the video
+processor.
 
 - **Image size.** Qwen2-VL's `smart_resize` with 32-pixel cells
   (`patch_size * merge_size`), between `min_pixels` and `max_pixels`. The image

@@ -637,7 +637,7 @@ fn gemma4() -> Checkpoint {
 }
 
 /// The trimmed `config.json` and the `processor_config.json` of tencent/Hy4,
-/// and its image tokens.
+/// and its image and video tokens.
 fn hy_v4_vl() -> Checkpoint {
     let file = |file: &str| fixture(&format!("hy_v4_vl/{file}"));
     let token = |id: i32, content: &str| json!({"id": id, "content": content});
@@ -661,6 +661,10 @@ fn hy_v4_vl() -> Checkpoint {
                     token(120118, "<｜hy_image▁start:opensource｜>"),
                     token(120119, "<｜hy_image▁end:opensource｜>"),
                     token(120120, "<｜hy_image▁pad:opensource｜>"),
+                    token(120121, "<｜hy_image▁newline:opensource｜>"),
+                    token(120122, "<｜hy_video▁start:opensource｜>"),
+                    token(120123, "<｜hy_video▁end:opensource｜>"),
+                    token(120124, "<｜hy_video▁pad:opensource｜>"),
                 ]}),
             ),
         ],
