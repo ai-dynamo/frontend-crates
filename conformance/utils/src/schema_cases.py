@@ -159,7 +159,7 @@ def schema_description(case: dict[str, Any]) -> str:
 # with the shared JSON-first policy: valid JSON for a non-string value the schema
 # admits wins over the string. `text_value` records that result where it differs
 # from the authored value. Beam's model builder reference types text the same way.
-JSON_FIRST_FAMILIES = ("qwen3", "qwen3_coder", "nemotron_nano", "beam", "glm47", "minimax_m3")
+JSON_FIRST_FAMILIES = ("qwen3", "qwen3_coder", "nemotron_nano", "beam", "glm47", "hy_v4", "minimax_m3")
 
 
 def schema_arguments(family: str, case: dict[str, Any]) -> dict[str, Any]:
@@ -235,7 +235,7 @@ def native_call_wire(family: str, name: str, values: dict[str, Any], raw_values:
         params = "".join(f"{marker}<{key}>{value}{marker}</{key}>" for key, value in raw_values.items())
         return f'{marker}<tool_call>{marker}<invoke name="{name}">{params}{marker}</invoke>{marker}</tool_call>'
     # These grammars have an existing independently authored Unified renderer.
-    if family in ("glm47", "gemma4", "kimi_k2", "kimi_k3", "muse_glimmer", "muse_spark"):
+    if family in ("glm47", "hy_v4", "gemma4", "kimi_k2", "kimi_k3", "muse_glimmer", "muse_spark"):
         return renderer(family, name, values, 0, raw_values)
     raise ValueError(f"no schema grammar renderer for registered family {family}")
 

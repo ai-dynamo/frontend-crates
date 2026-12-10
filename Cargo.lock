@@ -1320,7 +1320,7 @@ dependencies = [
 
 [[package]]
 name = "dynamo-parsers-v2"
-version = "0.10.22"
+version = "0.10.23"
 dependencies = [
  "anyhow",
  "dynamo-structural-tag",

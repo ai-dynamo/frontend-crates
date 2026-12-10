@@ -1,0 +1,2010 @@
+capture_selection: {"family":"hy_v4","implementation":"dynamo_v1_jail","lineage":[{"family":"hy_v4","implementation":"dynamo_v1_jail","kind":"history","path":"conformance/fixtures-unified-v2/families/hy_v4/dynamo_v1_jail-11.0.13.yaml","version":"11.0.13"}],"mode":"unified","payload_sha256":"7437d9f4a7b6f4affc8773422e69d4e9b3ee3cab2d1fb96de707e7fc3e128f94","source":"conformance/fixtures-unified-v2/families/hy_v4/dynamo_v1_jail-11.0.13.yaml","surface":"unified","version":"11.0.13"}
+document:
+  mode: unified
+schema_version: 3
+provenance:
+  status: captured
+  origin: origin_acf94fc7dccdc58d
+origins:
+  origin_acf94fc7dccdc58d:
+    crate_version: 11.0.13
+    source_sha256: 4642b5cdc640cbbd556797f91594e3d6ed218afba459a43afee30cd9941c2ae8
+    adapter_sha256: fad3289af53bf94bed9cfe43932007352b50f375134d3ec725f932ecf30463a8
+    job_sha256: 8a2ad2d9981c4ec120c84a5d94bcddc23d134f189f118d649242056af24b7d91
+producers:
+  producer_361fed12e14a6726:
+    captured_with:
+      dynamo_v1_jail: 11.0.13
+    capture_origin: origin_acf94fc7dccdc58d
+contexts:
+  context_240054007f1b2337:
+    mode: unified
+    record_metadata:
+      dynamo_v1_jail_capture_provenance:
+        adapter_sha256: fad3289af53bf94bed9cfe43932007352b50f375134d3ec725f932ecf30463a8
+        binary_sha256: 21b74d5ab76dc8d0ecfd27aca9cb5989b6d9bd60115cc9e7ff8b422a77d8962f
+        cargo_lock_sha256: 29cd4b577547e33492ae046c5537b102c7fc4ca1eed78d7fb259749d76330dd1
+        compatibility_flags:
+        - conformance_async_tool_api
+        - conformance_tool_api_schemas
+        - conformance_gpt_oss_no_reasoning_init
+        - conformance_reasoning_context
+        crate_checksum: 5d539ebe2b7528a53e0b18cc833c7c51dac474172566c1249c82aa0f41705a90
+        implementation: dynamo_v1_jail
+        job_sha256: 8a2ad2d9981c4ec120c84a5d94bcddc23d134f189f118d649242056af24b7d91
+        results_sha256: 15a6f43d1cb8fe1051ffe1369f95fe92008d6b2886837bac9d2c1ad20127f127
+        source_sha256: 4642b5cdc640cbbd556797f91594e3d6ed218afba459a43afee30cd9941c2ae8
+        version: 11.0.13
+record_defaults:
+  member: conformance/fixtures-unified-v2/families/hy_v4/dynamo_v1_jail-11.0.13.yaml
+  producer: producer_361fed12e14a6726
+  context: context_240054007f1b2337
+records:
+  UNIFIED.40-native_quoted_reasoning_closer_default:
+    case_key: UNIFIED.40-native_quoted_reasoning_closer_default
+    request: 431f46bc7b5b9f492c50ab7e19a9bbca055d4230cc697c0d0f9b616c0b0cce06
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  UNIFIED.40-native_raw_string_before_reasoning_closer:
+    case_key: UNIFIED.40-native_raw_string_before_reasoning_closer
+    request: a8f481322e561d85fdb8bee9c68732974f06eab081cd23abb81317e5b4c00334
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  UNIFIED.8-native_quoted_complete_call_default:
+    case_key: UNIFIED.8-native_quoted_complete_call_default
+    request: 00d70a31f0205b20035e99782761c2aa13ea96db46036d8244c5c12d50ef8069
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  adjacent_calls_partial_header:
+    case_key: adjacent_calls_partial_header
+    request: e8df0ce2ff6ef0a3a8de542983168f709c4f6309c7929f9241f116b9cd168acd
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  arg_array_quoted_parameter_close:
+    case_key: arg_array_quoted_parameter_close
+    request: 77bc0d9998437e0572915757bddb4fe0e8aa723cf1cfdfab6ac889d4de6ff79f
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  arg_json_null:
+    case_key: arg_json_null
+    request: 2a923d87597d9c4f68778d8ccbf4825ed1c672328c2428426e2d1e49d237dddf
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  arg_json_null_anyof:
+    case_key: arg_json_null_anyof
+    request: 098b4211cfd0b3ce68c0588bb744eebe6084e8551abdf87750449e8bd2391ee8
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  arg_json_null_const:
+    case_key: arg_json_null_const
+    request: 2c6f65f27b850a9bd3123f19aa1428b3f7da3e79b856a493c3fdddb0ca37327e
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  arg_json_null_nullable:
+    case_key: arg_json_null_nullable
+    request: 0b310d30299655829ca9b53eaa324ba395e17adc45caf9db0bd817983f08d3a7
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  arg_json_null_oneof:
+    case_key: arg_json_null_oneof
+    request: 704997fe5fc1f3d314627f6b3ff56e0e9fe8fb3330e54e843aa9c63758d2d213
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  arg_json_null_ref:
+    case_key: arg_json_null_ref
+    request: a9555a5caeaeb70acd0564dc777a15c57044b932e9c8984eabe5c51e084dc4a4
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  arg_marker_in_string:
+    case_key: arg_marker_in_string
+    request: 03d2f3f2ed547f1daff72fd9fae3fc61cffb3e903db010cc516d40c0bcd2e03e
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  arg_null_mixed_labels:
+    case_key: arg_null_mixed_labels
+    request: 7b5006f08aaf059fdcabb654e50f369e1977e60220e96d0efabd4eb5ae157c1f
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  arg_numeric_14_const_decimal:
+    case_key: arg_numeric_14_const_decimal
+    request: 6fe98566bf67cf7a49e589f2fef50ca07f498dd221f928343e5b7592748376fb
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  arg_numeric_14_const_exponent:
+    case_key: arg_numeric_14_const_exponent
+    request: 7c8408b5e870505154805afb7270eb9ee54f31a59ad51a9bf8a0081e6393526e
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  arg_numeric_14_enum_decimal:
+    case_key: arg_numeric_14_enum_decimal
+    request: 4080e0ad33f28dd2088c71a4ea46a1b0a9a72f19789f96477de794bc72389a42
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  arg_numeric_14_enum_exponent:
+    case_key: arg_numeric_14_enum_exponent
+    request: eb1c688a33e5ce90a606047f1bdbeae4a4c421587e31e0e9b3e605329353da79
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  arg_numeric_14_fraction_fallback:
+    case_key: arg_numeric_14_fraction_fallback
+    request: 1adc80c832bfe3dc50e815e14790760aa54a31a3d7ba5efc208eb2d8055c2486
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  arg_numeric_14_fraction_near_integer:
+    case_key: arg_numeric_14_fraction_near_integer
+    request: 9f8539ed30b224b94ed64447b8d5af45cf00a37ae8041aed9808c3acab8608e6
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  arg_numeric_14_fraction_underflow:
+    case_key: arg_numeric_14_fraction_underflow
+    request: 4561d27cc197791dde98f8721e5190b9caa0b4d427289ef7472e468ec0a7040b
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  arg_numeric_14_large_decimal:
+    case_key: arg_numeric_14_large_decimal
+    request: 53d63d24282ab2c924ba7de3576a376cf64cc8ed49f68bfc0d515f0aea7e4d68
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  arg_numeric_14_large_exponent:
+    case_key: arg_numeric_14_large_exponent
+    request: 186e871d3de879820a7c89092800e4a9db12720e8f0e77d7996fff9d956309b5
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  arg_numeric_14_negative:
+    case_key: arg_numeric_14_negative
+    request: f63439fdb867f66e9698fb88620e6aefd4b96251c0865bfb5abf99b867787c08
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  arg_numeric_14_negative_exponent:
+    case_key: arg_numeric_14_negative_exponent
+    request: 840ab3fa7910c5fcf704ea8237932118732225a3065db254f97ef4a1afda0004
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  arg_numeric_14_zero_underflow:
+    case_key: arg_numeric_14_zero_underflow
+    request: 9285e16bf6496b3d00b4827b7c24a58346bf1026ab7a61a9ca1b82d168f7e12d
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  arg_numeric_15_exponent:
+    case_key: arg_numeric_15_exponent
+    request: d6a32a59f03c42809ff8af018e54270eee90b4f7fb913c4f7bef05613afd3f3b
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  arg_numeric_15_negative:
+    case_key: arg_numeric_15_negative
+    request: a02e186e6e6f8da108a7fafe339dbcbd43d461048b0f05993b9b902d5f9ebb32
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  arg_numeric_15_ordinary:
+    case_key: arg_numeric_15_ordinary
+    request: d14663cf5f7a62653baa9ba1a73cfcbc0d1108d2ed49f5fac4a66ac5b9629c76
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  arg_numeric_15_quarter:
+    case_key: arg_numeric_15_quarter
+    request: 0b0af215db4180081b420a5d56eb81df0008d6cc06c950498a7fc15986b997d2
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  arg_numeric_15_round_down:
+    case_key: arg_numeric_15_round_down
+    request: 60d69a11f53f43ecf05893dfe368e762736e0827ffdc1c660664b434df8e831c
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  arg_numeric_15_round_up:
+    case_key: arg_numeric_15_round_up
+    request: bde96572e86f75ed107671e8c2224c985d2127b5653e1c3f5caad4b3c99db01e
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  arg_numeric_15_small:
+    case_key: arg_numeric_15_small
+    request: 65065a3122c2aeb439e68681376581ae5bf1751bbbdbda940605ebd24a2c1031
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  arg_numeric_nested_exact:
+    case_key: arg_numeric_nested_exact
+    request: 5309f5ad9f5cbbc17c8119a676072d2faac55ccb0f8beaf2dbcc89eea82d2526
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  arg_numeric_overflow_siblings_finite:
+    case_key: arg_numeric_overflow_siblings_finite
+    request: 072e3b3078c7455f96317d4fbad87f988cc5fb6f2464dda9599f521ad8a9b9b8
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  arg_numeric_overflow_siblings_negative:
+    case_key: arg_numeric_overflow_siblings_negative
+    request: fc88f43b549fc0f630b4098f66e618dbb62754c9d65c4d88f6d85f463bff3648
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  arg_numeric_overflow_siblings_positive:
+    case_key: arg_numeric_overflow_siblings_positive
+    request: c03723d041f1e88114dfacc393aaf32b07befb82f34218c0032ab0c3effce741
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  arg_object_quoted_parameter_close:
+    case_key: arg_object_quoted_parameter_close
+    request: 2141256268ff4ce13b6f9b0fb2c79a497c67f09f00c6f564e87b5dd3aac30137
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  arg_string_null:
+    case_key: arg_string_null
+    request: 46310d29802a027b1558c27eeafa58425c45e099d1599ccbe21aba24203c9117
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  arg_string_null_const:
+    case_key: arg_string_null_const
+    request: 157b4f7bd0f65dcb5376442139cd3fdd9d525820d61ff37da0c5cc051809a4d8
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  arg_string_null_enum:
+    case_key: arg_string_null_enum
+    request: b074a78c21b101ec4f1df26a5694c1e3896ca1f6d6ab7475bbcad7ee0d39cf32
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  arg_string_null_ref:
+    case_key: arg_string_null_ref
+    request: 3f026bd504f464cd243e55fabfc8aaef33930728cb4970ab03b909a64233bcea
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  arg_string_null_sibling_anyof:
+    case_key: arg_string_null_sibling_anyof
+    request: 357ffcc8b01dd1c148b16640d2eb7cf0eb015203d0ebdd93c1fde246e9cd0c09
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  arg_string_null_sibling_oneof:
+    case_key: arg_string_null_sibling_oneof
+    request: 0951b59b7d19c87608bb67fdb264356ef5883dc92c42fa83682c512510fd6e15
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  arg_string_null_union:
+    case_key: arg_string_null_union
+    request: b456038eeaefcfc38f2dfd1217a6da22be372b15d3bce29c4ff36749c0ff9662
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  arg_string_null_untyped_branch:
+    case_key: arg_string_null_untyped_branch
+    request: ab4a1d53f38245bf4fe79ee689ce6db66a8190bce06c7079027af639edb08700
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  arg_unicode:
+    case_key: arg_unicode
+    request: 7ea300d1eef05c9cfc29e3247afc98ce0bd284c8c85587ea1ebe49fe05970896
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  blank_framing_after_reasoning:
+    case_key: blank_framing_after_reasoning
+    request: 02b88c3ecbee7acfa7969116ff051f6bed9c0dc5d4aad3fa906156961e8fdada
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  blank_framing_between_calls_single_chunk:
+    case_key: blank_framing_between_calls_single_chunk
+    request: b4242645ef5e47f5735754c33f885b22b5b2f16241c943b8a7bb32779f1db769
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  blank_framing_prose_after_call:
+    case_key: blank_framing_prose_after_call
+    request: a3b5c826ef3717ec7710de5dd21d5d2319f04acfd8a439ec158c575d0b78014c
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  blank_framing_tool_only:
+    case_key: blank_framing_tool_only
+    request: 3a5b7acdf0ee13d676044ca009829509c47d7f268e94bc7f810e99c921517214
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  blank_framing_with_prose:
+    case_key: blank_framing_with_prose
+    request: 4070eff4eeb4b1dbe11c9698fc8f63c771592751e3d73e458e438cfe1469f05f
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  blank_output_without_call:
+    case_key: blank_output_without_call
+    request: dd1c863dd84293c0e5b4d6da329ab2de340eccb25ed9d1cb7221792d73ab2d08
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  closed_command_quote_before_reasoning_closer:
+    case_key: closed_command_quote_before_reasoning_closer
+    request: e72cd1b3f2c8c9ecdc38fdb508d553b1bc112a091bed0de04f8b9f4bba344632
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  conditional_schema_number_types:
+    case_key: conditional_schema_number_types
+    request: 25b9bcc709dad120099e0622ee0c8a1ba551a23c5bb1b045ca0d7770d7b194e9
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  content_then_reason:
+    case_key: content_then_reason
+    request: de6e793dce79d432adfed451524f1191b7efe117830e28fe16f1899eb2f47085
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  content_then_reason_then_tool:
+    case_key: content_then_reason_then_tool
+    request: d94abaaa0185c34d0844a9238f3222fef9d4f91c1d499705b22daedd8070d044
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  decade_apostrophe_before_reasoning_closer:
+    case_key: decade_apostrophe_before_reasoning_closer
+    request: 80aada930cd52023cd4d608c7ab4d8c67fb9469a4847e3b9b07b754c0b0ce567
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  decade_apostrophe_before_reasoning_closer_leading_apostrophe:
+    case_key: decade_apostrophe_before_reasoning_closer_leading_apostrophe
+    request: 63d966c0f08498cfb8f026db00e3285f9278e25b601b0f55fbc617a017b0825c
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  decade_apostrophe_before_reasoning_closer_mixed_quotes:
+    case_key: decade_apostrophe_before_reasoning_closer_mixed_quotes
+    request: 19098d7347e2c8d100067c36d9eeb9bd91f2b43c68f9c4e575923028bf861c2a
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  deepseek_v41_mixed_control_text_in_string:
+    case_key: deepseek_v41_mixed_control_text_in_string
+    request: f6c513cb2d2a6215b2ba18bec0d82a6f9412e01cf0bc18d115ccc1cc78362631
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  default_reasoning_tool_without_closer:
+    case_key: default_reasoning_tool_without_closer
+    request: 8aa7ad9be12f9e085ae4d7fc5dd75f79e3ef6da43c4049f8b907cbbdbdff6b4e
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  default_reasoning_without_opener:
+    case_key: default_reasoning_without_opener
+    request: eec5a1fdfc1c602fe3536d90a10ec7faf4bbd52ebfb28deda67421be22b1257b
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  dotted_name_minimal:
+    case_key: dotted_name_minimal
+    request: f8d0a770b4a378e31bc3ff15fc19e52c2f7cb4d8ecf1585babfa5066616a44e7
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  dotted_name_mixed_punctuation:
+    case_key: dotted_name_mixed_punctuation
+    request: 08148a8fa04001c133ac1d67311b3b29a5fa83e4047f10683ad418413f13bf4b
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  dotted_name_multiple_segments:
+    case_key: dotted_name_multiple_segments
+    request: 32164beca7d7b9e01420d11dc77da5b95d2bf9d8d07fb1e712722d3b2734162b
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  dotted_name_shared_prefix:
+    case_key: dotted_name_shared_prefix
+    request: 2eeb8ced796131d592b94d24b38609316d5813fd8b81e7be9bac52c679f69ee3
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  empty_args:
+    case_key: empty_args
+    request: 0f79e8284e439ed1b372bb134d26dac596b6bac9d7e82b64284cf88b2256f433
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  enum_contradicting_declared_type:
+    case_key: enum_contradicting_declared_type
+    request: 47e6c9043c2d35b466d5cbe2f2035bbacd89133630047a8c850f066621fd6d67
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  glm47_parameterless_call_shape_inside_argument:
+    case_key: glm47_parameterless_call_shape_inside_argument
+    request: 703701547432e7dad893f418de566883b6097a43b60b740867d92f3ec8b24a0d
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  glm47_reference_type_intersection:
+    case_key: glm47_reference_type_intersection
+    request: 7539708aa9d23315310b6b82ff6c407ef57fd182b6001ac8240608bb7a59f937
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  glm_ref_encoded_targets:
+    case_key: glm_ref_encoded_targets
+    request: e23faebfb90db4f59812e055d607565ad8b77f145a0954e2ad1919a9c5beb491
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  glm_ref_json_looking_strings:
+    case_key: glm_ref_json_looking_strings
+    request: 335639ae6e628efb7e14e0252b3e7062897056dd2bad44204874c294ff91c647
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  glm_ref_object:
+    case_key: glm_ref_object
+    request: f77268c9ab914e9ed63e6b6e39393057313b439639d6a5228459d5e9f07213cd
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  glm_ref_scalar_types:
+    case_key: glm_ref_scalar_types
+    request: b1e14cd4be9075fdacfce8c35e11817ae0864dfa0b14cb4e41c8ba40e356fa9a
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  gpt_oss_multiple_unknown_and_empty_tools:
+    case_key: gpt_oss_multiple_unknown_and_empty_tools
+    request: e29fab8b6c2024bcba87d8982f317476ae8cfb153f588e0f659ccaddebdb1845
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  gpt_oss_quoted_call_header_then_visible_prose:
+    case_key: gpt_oss_quoted_call_header_then_visible_prose
+    request: 59ee85f983eeb72ecc77c55e16dab6679c2a87bd3cc039e4d133faafe5032731
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  guided_json_after_reasoning:
+    case_key: guided_json_after_reasoning
+    request: dc5adee470a60133c1f3d004e894465e3005a8618ac58243a669570fdd905dbb
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  guided_json_array_argument:
+    case_key: guided_json_array_argument
+    request: 52007e2e045b16eb4058125751406fc8c762ba0a6c47b611f6d5e95c9abc874b
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  guided_json_bare_tool_header_recovers_inside_a_thought:
+    case_key: guided_json_bare_tool_header_recovers_inside_a_thought
+    request: 4e65df83cd944564bbbd0e3b835087b3f462d1e3e4ad94a1e85abbbd8a137b1b
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  guided_json_escaped_string_args:
+    case_key: guided_json_escaped_string_args
+    request: f26fc63e8d13b2acf26d6cf57ec20181da722a066f91b0d2db7fe4e4b03cc0a8
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  guided_json_gt_in_argument_bare_opener:
+    case_key: guided_json_gt_in_argument_bare_opener
+    request: e5a08b7ca037327bd8d139fddf1e3056a5d4eec79a2c880c0c4de6969c35054c
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  guided_json_gt_in_argument_named_bare_opener:
+    case_key: guided_json_gt_in_argument_named_bare_opener
+    request: 106c0ef4a93ba8c1fff67d993cb432e218701d036c313b22361ec651d479431e
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  guided_json_gt_in_argument_trailing_close:
+    case_key: guided_json_gt_in_argument_trailing_close
+    request: 0450e1e19de72cff6f0121763c01559fdb945a1b12965ba993a6a0d28227b83f
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  guided_json_gt_in_argument_wrapped:
+    case_key: guided_json_gt_in_argument_wrapped
+    request: 9a4d351778e8a02c323de890a00c3b7d0c65b1f39fc2c35117c83063698c6d6a
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  guided_json_invalid_call:
+    case_key: guided_json_invalid_call
+    request: 719b57fae5fbb3f8025605447c9b585e01be588ee30cab161b04618acc1286ed
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  guided_json_list_with_broken_element:
+    case_key: guided_json_list_with_broken_element
+    request: bef6e9ab12ccccf22142ca10b052168e6f391c463eca611eb0350fb03d12aae6
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  guided_json_malformed_json:
+    case_key: guided_json_malformed_json
+    request: bfe2ef61a395f46d982ebc768944dcbbb3f7f1080d618e3e0d9cf60b0aaa994f
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  guided_json_marker_inside_argument:
+    case_key: guided_json_marker_inside_argument
+    request: 2f5f6432bbd8f23eb6f6cbb33083135ce241c414d7845868cc15d3826863e32e
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  guided_json_named_tool:
+    case_key: guided_json_named_tool
+    request: b15fe96aaa38a3ff2ab734f400a78674836ddf83942a4e73a77e63b1b412f785
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  guided_json_narrated_invoke_in_reasoning:
+    case_key: guided_json_narrated_invoke_in_reasoning
+    request: 910f935088eda63e7ba87911132e0a94dbb72180253da8ce528e380971608056
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  guided_json_narrated_prefix_inside_reasoning:
+    case_key: guided_json_narrated_prefix_inside_reasoning
+    request: c0bb68f98d62bbddd17a708072f1023363a7e169d34db766ad4e60d61900e957
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  guided_json_native_markup_only:
+    case_key: guided_json_native_markup_only
+    request: fb51ed79009872f39f8b57e09425c432bc8a9f6c9814fdf1b5097a20afd0a2d1
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  guided_json_native_parameter_array_before_payload:
+    case_key: guided_json_native_parameter_array_before_payload
+    request: 8eb5e615a20a94d75dc0ae18976e39e761dc5e57760258f04ed04db773f78708
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  guided_json_native_parameter_body_inside_reasoning:
+    case_key: guided_json_native_parameter_body_inside_reasoning
+    request: e63338204ea6837cd688a057e73b19281ce4a4489c5cc075c778e75658a0132e
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  guided_json_native_parameter_object_before_payload:
+    case_key: guided_json_native_parameter_object_before_payload
+    request: 599ae83d35992f93a05b3da03ed909b6468538839da75ddd268c795bd18c5e67
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  guided_json_native_parameter_string_before_payload:
+    case_key: guided_json_native_parameter_string_before_payload
+    request: b29f41f8f2d6b4f44026e59b4c7af3633a99fbcc66c2543fcdeaf36945b9deef
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  guided_json_noncall_before_native_array_before_payload:
+    case_key: guided_json_noncall_before_native_array_before_payload
+    request: 514c669ba3860ea840520ac6d5f14b219a5808be7d9f66ef7ef37d78609d8e8a
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  guided_json_orphan_reason_close_before_payload:
+    case_key: guided_json_orphan_reason_close_before_payload
+    request: f41d75c9c6283a4b0fdaa635d6980fff0f43c92b59b5c16a739d0d0fcda3e9e3
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  guided_json_orphan_tool_close_before_payload:
+    case_key: guided_json_orphan_tool_close_before_payload
+    request: ccc0249641fddcfd395c41d758698c93d4cd50ad35f9e974e620352fd0c55c53
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  guided_json_partial_calls:
+    case_key: guided_json_partial_calls
+    request: 6d52fe6e9cf4b2cd892343088e9af730ead8f5d572c428919964f2ec6e7c0fe5
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  guided_json_prose_before_reasoning:
+    case_key: guided_json_prose_before_reasoning
+    request: 760fba44a71e49fa84289376d623608c8115ec9a96ce3e16da74f8be68cb5a73
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  guided_json_quoted_bare_header_after_payload:
+    case_key: guided_json_quoted_bare_header_after_payload
+    request: 441a3caad1843d2fc7c2bacf8fbbdeff1ff8cf1e3ab8cba8beb40370bb7f1411
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  guided_json_quoted_bare_header_in_answer:
+    case_key: guided_json_quoted_bare_header_in_answer
+    request: 46771d4ca93e50337a7c2ae256ca0f2fb8c29d5799a21f6aa332537a570d136c
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  guided_json_reasoning_markers_inside_native_parameter:
+    case_key: guided_json_reasoning_markers_inside_native_parameter
+    request: 661726cb26a99c3193d5298861632f8f53d0b0491c3b010f610c1ee65988b769
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  guided_json_required_tool:
+    case_key: guided_json_required_tool
+    request: 7b2d4bd276cd99ba5e6457ca7ef93b8d5ed95acd997ef5e4b05e103923e8e01a
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  guided_json_schema_error_nameless_element_bare_opener:
+    case_key: guided_json_schema_error_nameless_element_bare_opener
+    request: 2a81e00e99500819ebb79bccd1cb675ec84b6cd832d745100265d83bd8afd74f
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  guided_json_schema_error_nameless_element_trailing_close:
+    case_key: guided_json_schema_error_nameless_element_trailing_close
+    request: 8bddf5c19697832369651136191079f6c481971e250458c469c1ef0713ceee5e
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  guided_json_schema_error_nameless_element_wrapped:
+    case_key: guided_json_schema_error_nameless_element_wrapped
+    request: 411820329683f5377afa614f7c8da8ce07949128823295482d2026c083926a99
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  guided_json_schema_error_not_a_call_bare_opener:
+    case_key: guided_json_schema_error_not_a_call_bare_opener
+    request: 8088ed8eced073faf595da7f257ba201040222ae7229bfac02f83c1f05fa6441
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  guided_json_schema_error_not_a_call_trailing_close:
+    case_key: guided_json_schema_error_not_a_call_trailing_close
+    request: 74abfca0cc9469b5a1510c397cf3fc7983dfbf607a77f3a32485dd6c8266baff
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  guided_json_schema_error_not_a_call_wrapped:
+    case_key: guided_json_schema_error_not_a_call_wrapped
+    request: dc193aaa3526781d42aed4db49d638c9a95839caadeec130dbd7fd086cc80114
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  guided_json_stray_prefix_before_reasoning:
+    case_key: guided_json_stray_prefix_before_reasoning
+    request: aba4810fa8a0bec9d2c0aae4f8fadc5dbaf639191a776ea649e90e7adab999df
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  guided_json_syntax_error_bare_opener:
+    case_key: guided_json_syntax_error_bare_opener
+    request: a480efefbb9926349bd39da18deadd0b628b1531364f5f92f5505d97a8b477bc
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  guided_json_syntax_error_trailing_close:
+    case_key: guided_json_syntax_error_trailing_close
+    request: e254598341280b1b67522550fb5674fd92f3d7679d0b56095cf3b87451845937
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  guided_json_syntax_error_wrapped:
+    case_key: guided_json_syntax_error_wrapped
+    request: ab12ac080120e774fc40b86d689c927faea83ba670a75c53dfd2eb5bda2861c0
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  guided_json_tool_close_after_payload:
+    case_key: guided_json_tool_close_after_payload
+    request: 67dbec1c80c2c11eba439afdb9ea944eeb9e561c284aed892e6d990032a5a9bf
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  guided_json_tool_open_before_payload:
+    case_key: guided_json_tool_open_before_payload
+    request: 6c4b095b9640b698791b3b411f309664a2c0b7fd26d173ae2788e2533225db06
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  guided_json_two_calls:
+    case_key: guided_json_two_calls
+    request: 008ddba9531724ab47b21abfda966176a2f53341209fba872dbefa03ea0a7f9d
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  guided_json_unterminated_reasoning_then_wrapped_payload:
+    case_key: guided_json_unterminated_reasoning_then_wrapped_payload
+    request: 18c1eda6965d8b4881b182da4af5a9ce76401609b7b76861769efa618247b3cf
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  guided_json_wrapped_in_tool_markup:
+    case_key: guided_json_wrapped_in_tool_markup
+    request: 7c73a7bcc14ae80e19f2775e52c8a533b4acde152c398b6bf0d6e3a9305b90eb
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  guided_quoted_reasoning_closer_named:
+    case_key: guided_quoted_reasoning_closer_named
+    request: ff423c9ae9c2d6895bc932dc0294f9fcadfda70f72e574139a45d9dcf8a9b6ab
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  guided_quoted_reasoning_closer_required:
+    case_key: guided_quoted_reasoning_closer_required
+    request: c1634089ba50ed7a6bcd218453d867084aa9bd63cb53915782fc9be995500e74
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  guided_response_native_wrapper_whitespace_before_prose:
+    case_key: guided_response_native_wrapper_whitespace_before_prose
+    request: 3f7745c922a428c85f6d59211ce99d252cb4ae88874db1f5a85df5f4cacf6c03
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  guided_response_quoted_control_braces_named:
+    case_key: guided_response_quoted_control_braces_named
+    request: fab86dbd5c466af5e6b758e857935cd1a924556fba437a2f966aa4a377c22abd
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  guided_response_quoted_control_braces_required:
+    case_key: guided_response_quoted_control_braces_required
+    request: 78137ef35be675de28d5ecec9bcda2b6e455f7f3eec648f53ec4d6e2ed71aa63
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  inch_mark_before_reasoning_closer:
+    case_key: inch_mark_before_reasoning_closer
+    request: 76ad22768d00cb6c363dee9f813bb5d6db97d9c049654a8a4d04ec1e1145fe34
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  inch_mark_before_reasoning_closer_quoted_answer:
+    case_key: inch_mark_before_reasoning_closer_quoted_answer
+    request: 29b1b6c4ef71e99073d3ad7a522b8b67b91579ba30d3eb64afbdcc36f83431b5
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  interstitial_text:
+    case_key: interstitial_text
+    request: daaaaaf998d4909d801c6bd795d9a94789ff82df05ac288bfb52a123f5d193ec
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  local_schema_id_preserves_type:
+    case_key: local_schema_id_preserves_type
+    request: 36e70efcf1d4825b4cf2793d01b55a9650eb21d3409d9cbab8f7e107fe203c86
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  malformed_json_then_two_valid_calls:
+    case_key: malformed_json_then_two_valid_calls
+    request: 92793282575caf6d7719ef9bb1105f192ba5fbb0e60e9f1d21a94cca8af9e631
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  missing_inner_closers_then_valid_call:
+    case_key: missing_inner_closers_then_valid_call
+    request: be2864ecdd8a0aa05e8a2cbc02d393c79f92284567aa874640fda354c66ae3f2
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  mixed_quotes_before_reasoning_closer:
+    case_key: mixed_quotes_before_reasoning_closer
+    request: 45ee83413e390689a6b2223669bf8c27019fbcf96b41a03de0168df1da69cbc9
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  narrated_calls:
+    case_key: narrated_calls
+    request: 5469986124ecbdc4d5012f34dfe51f08940198ab312ed7fc19778f98a216e016
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  native_quoted_control_in_reasoning:
+    case_key: native_quoted_control_in_reasoning
+    request: 912c815cfb86b2b38df46acb6014098343fc3a1fde01383c905cb69d32a174a6
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  native_quoted_control_in_response:
+    case_key: native_quoted_control_in_response
+    request: 1f07820143b3b13956cb42c36e155cbdc76368502372d41a1e96ae1762164b6c
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  native_quoted_control_then_call:
+    case_key: native_quoted_control_then_call
+    request: 7bc74af8f7482425708f19735022389ec975f34193f1e5b4c160773d93edd494
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  native_quoted_control_then_call_progress:
+    case_key: native_quoted_control_then_call_progress
+    request: 3594c6eb63fc6aef7df7a01e55d244ddd1b13a6edf025d0417b5c60304483f3d
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  native_quoted_incomplete_header:
+    case_key: native_quoted_incomplete_header
+    request: 9c568b5f60db4a667057632a85fd09cf8d4b8243066d43797804ef5fe44e293f
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  native_quoted_reasoning_closer_in_sentence:
+    case_key: native_quoted_reasoning_closer_in_sentence
+    request: d146b2a1ae0d0cd14c31b716a58f0db20d6e0a53c5dfec90241fa5c512ea4fe5
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  native_quoted_reasoning_closer_then_answer:
+    case_key: native_quoted_reasoning_closer_then_answer
+    request: be20dd9443a74ca09d54508baaa6713db96627e60aeae25df6fbb1e816bdf4a9
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  native_reasoning_closer_in_quoted_sentence:
+    case_key: native_reasoning_closer_in_quoted_sentence
+    request: 829666bbfae5bd3965e17b77a5bfbcda677bc4bbe5a2fee9cd137989810ddb1a
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  native_single_quote_contraction_reasoning:
+    case_key: native_single_quote_contraction_reasoning
+    request: d5bacaf162647487e8367a8f8b4b9cb23830ed0f292bfc16e2911f4365433839
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  native_single_quote_contraction_response:
+    case_key: native_single_quote_contraction_response
+    request: ea3dc9d88f234b4b04be52f7e1df618ffed092c936851accfb2add4f19b06bf4
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  native_single_quoted_word_control:
+    case_key: native_single_quoted_word_control
+    request: 03088cfe5803a03356b60726dcee28db16a9b6c1188d1fd34e8df3ce004160a4
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  native_unmatched_quote_then_call:
+    case_key: native_unmatched_quote_then_call
+    request: 5d3c907ec07521ee903fb30136e6632e17b5543fc88f1fc6c3c422b3cc6f7854
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  native_unquoted_reasoning_closer_in_sentence:
+    case_key: native_unquoted_reasoning_closer_in_sentence
+    request: e650752f6c3f58c58e6f5311705e953e258efa4ad051a3518bee5ba2a48a6f04
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  native_unquoted_reasoning_closer_in_sentence_then_closer:
+    case_key: native_unquoted_reasoning_closer_in_sentence_then_closer
+    request: 3ef90d6ef3fc596afacb47dc5e1ca7ab8b1ffb000980bd0e32f8700f06a10cc6
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  not_keyword_type_complement:
+    case_key: not_keyword_type_complement
+    request: 512834402621320b4cf3cf106ec3cc781dd18106ea315f6ab9df79c515b6508d
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  nullable_reference_alias_literals:
+    case_key: nullable_reference_alias_literals
+    request: feb6ece9da6a3bb7d07fa9c05ec2546bfa346741677fe4df75567c69d421a583
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  orphan_close_after_prose:
+    case_key: orphan_close_after_prose
+    request: 0cc324ccf2f496bb0252f71d0c5e6d523c99749fb0468aee2dc00648fe9a4c02
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  prefilled_reasoning_redundant_opener:
+    case_key: prefilled_reasoning_redundant_opener
+    request: ebf3ae7790e91815e64dc39cbd04fc94cdfd714e592adcc0b71daeb8c569245f
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  prefilled_reasoning_then_text:
+    case_key: prefilled_reasoning_then_text
+    request: 75b2ad2f3c69d2c7bdb37542087f390d088b68d5fcecf08b290317a0ee13c9a1
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  prefilled_reasoning_then_text_then_tool:
+    case_key: prefilled_reasoning_then_text_then_tool
+    request: 348fc578fdd174e37f38b5f0103c427f5577983a8b28510d702c2efbbced9987
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  prefilled_reasoning_truncated:
+    case_key: prefilled_reasoning_truncated
+    request: 7b1b466623417f22a9656d0e3de1fd6cf6c6c6b868ddde697899ddef1fea9b1d
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  prefilled_reasoning_with_guided_json:
+    case_key: prefilled_reasoning_with_guided_json
+    request: 689fd257a4c14a2f7f1039eb3462e023d182ba2a71682640eeb38619165871fd
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  prefilled_reasoning_with_tool:
+    case_key: prefilled_reasoning_with_tool
+    request: adee7961cd5a9156b50c3c9dcdbab689003ceeac35c991a3bf66b1e447f66c34
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  prefilled_response_reasoning_markers_literal:
+    case_key: prefilled_response_reasoning_markers_literal
+    request: ff503e890d0baab9ddb4a2b135cb72dd92e1f55980238af2dce8eebbd75d0b32
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  quoted_name_backtick_nonpossessive_s_name:
+    case_key: quoted_name_backtick_nonpossessive_s_name
+    request: 7c6d228c3f634b090c3d1656cb88a963da3f1f647408432aa91d825d5b8d0ba4
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  quoted_name_backtick_nonpossessive_some:
+    case_key: quoted_name_backtick_nonpossessive_some
+    request: 30467732c5c19cf05417a1b2d3d53bb3278a8bc318e78abae9fd0a31439e39f7
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  quoted_name_backtick_possessive_guided:
+    case_key: quoted_name_backtick_possessive_guided
+    request: ca10ddf51ac32ba1074f4a95c3e4a538d724da88232feb557dc03b5c910a4815
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  quoted_name_backtick_possessive_reasoning:
+    case_key: quoted_name_backtick_possessive_reasoning
+    request: 3c128613a002a0fe3f274b8052682556f955a1b99568db04b5f99c9d88ed54d3
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  quoted_name_backtick_possessive_then_call:
+    case_key: quoted_name_backtick_possessive_then_call
+    request: 45e4584ef0e51fb8e8e5e2205592340efd2274a4884cbc113435b7ab3bded198
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  quoted_name_double_quote_nonpossessive_s_name:
+    case_key: quoted_name_double_quote_nonpossessive_s_name
+    request: 58689944d1b08c17b40237c2fd6bab6d12d0120ea1abcb65a698f257d5b68c93
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  quoted_name_double_quote_nonpossessive_some:
+    case_key: quoted_name_double_quote_nonpossessive_some
+    request: 0512404c41ef2340134ae41beaf7040b80a14abda2f9e625b617853d89249cc8
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  quoted_name_double_quote_possessive_guided:
+    case_key: quoted_name_double_quote_possessive_guided
+    request: c907f5ff9b931c542f53cb3e3be95d5471334ca8acc097829c4a8996cca0cf63
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  quoted_name_double_quote_possessive_reasoning:
+    case_key: quoted_name_double_quote_possessive_reasoning
+    request: 37091db01eee4c4d5364e09b237a494e247eac1e529d56fa5ca33ea46d996a46
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  quoted_name_double_quote_possessive_then_call:
+    case_key: quoted_name_double_quote_possessive_then_call
+    request: ee50182151bc9ea1c518283b092180d0a6d3c488f3d4f51a0f26137d3f851e6b
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  quoted_name_possessive_inline_closer:
+    case_key: quoted_name_possessive_inline_closer
+    request: 5c7ba2dbbf6c04628a299003ac7026476035f685a8a350b7f57381d97d9c59cc
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  reason_after_tool:
+    case_key: reason_after_tool
+    request: 88af45e38c739e3074ac03b80beaca16544e342cb8fd52c17be26301da725629
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  reason_between_calls:
+    case_key: reason_between_calls
+    request: 194344c09ca6f3f5326b74a2fbf86e03531f90f7084e1ba98bb29d87830d51b9
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  reason_interleaved:
+    case_key: reason_interleaved
+    request: b48306a70b572932a00cf35102a233ddf480f1afbac84e6304b26828438fdcbb
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  reason_markup_in_arg:
+    case_key: reason_markup_in_arg
+    request: 67bc4afa5e480fad655fb5fba056f8b264bbfc65c1bb0525d0fc5f7ee2a7e90c
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  reason_markup_in_arg_empty_span_then_text:
+    case_key: reason_markup_in_arg_empty_span_then_text
+    request: 5f974f96fcc8cb0499f597ff5dfc14427ad2a258234daa1c5a7015d8369a71da
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  reason_markup_in_arg_empty_span_then_text_with_path:
+    case_key: reason_markup_in_arg_empty_span_then_text_with_path
+    request: 6e94468be4c7668b88736b3235f7e574c10b8f0c740285aacbd66d47df844fe5
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  reason_markup_in_arg_with_text:
+    case_key: reason_markup_in_arg_with_text
+    request: 0ab8122c4a42a98d0644f2c44853f8b514f1adc622298fc529ddf30c385e1bb6
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  reason_only:
+    case_key: reason_only
+    request: 501617facd1409bcaa64a06dc05c8d6770f1abf646bd9adfb985e924ae5b8a76
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  reason_then_content:
+    case_key: reason_then_content
+    request: abb7ab3b156b00433c868e1b6d96ba775199629124feafcb0489defe9bbb04de
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  reason_then_tool:
+    case_key: reason_then_tool
+    request: 510fa898b49f000b8658396c387cddb700bc832eb8881c5aedb403e109a6bca2
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  reason_tool_reason_tool_reason:
+    case_key: reason_tool_reason_tool_reason
+    request: d6db7c07f13e0b49676ba13a2a921b039844dd24482d0f66b2534e4c25d34606
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  reason_tool_text_reason_tool:
+    case_key: reason_tool_text_reason_tool
+    request: 385b2971f02a1a0e6c60bdbaf348cde1c9679b63c0dd247eff29130a51a68a90
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  reason_unterminated:
+    case_key: reason_unterminated
+    request: 800401d6312f0c0b6f8cd476830e53832d05bd422a7d0f80f13acd08ade612ed
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  reference_object_recursive_and_composed_types:
+    case_key: reference_object_recursive_and_composed_types
+    request: ebbd41498dfc09344f97e08ed00a0791a0286f5850a314ed7746b4cd813bf36d
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  schema_const_array_allof:
+    case_key: schema_const_array_allof
+    request: 3c0d7c6520c9c508ef6962afaa582d36428a3beb78275ebc48a1ecbd0cf51cb7
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  schema_const_array_bare:
+    case_key: schema_const_array_bare
+    request: 8b1a26924e43f08e6d8348677a1bb9d542021dd26375fdcbec917f61943bbb56
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  schema_const_array_ref:
+    case_key: schema_const_array_ref
+    request: d99f2b86b6249f57396f1b9f8aae4db238ce3be83caef97c13090774dab16c4c
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  schema_const_array_typed:
+    case_key: schema_const_array_typed
+    request: 6897988da08d771cf13286268be6a7015516ff97765fb7a0d1d48609e2a95d4e
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  schema_const_boolean_allof:
+    case_key: schema_const_boolean_allof
+    request: 88f6e98f85286b446a9e0a02776d9e7edaf664d0403daf0ec3d6008210fe3602
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  schema_const_boolean_bare:
+    case_key: schema_const_boolean_bare
+    request: a44c187acf70a8e91fb36b8b1229fb7fd0105390fa12dad85fcbffe214a1d980
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  schema_const_boolean_ref:
+    case_key: schema_const_boolean_ref
+    request: 19ad1e8279d6363c627d125f5f53bbf59ad515c0f1008b47dda70eafbb117b34
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  schema_const_boolean_typed:
+    case_key: schema_const_boolean_typed
+    request: 22f059b9915b4020a99420d584b1b6c835aef0b4752b07e3eafcd80a42b99e0d
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  schema_const_entity_allof:
+    case_key: schema_const_entity_allof
+    request: adb5dadf166f5843a353bd10456cbccab4a41b0547fe5a7538506219903ef5a5
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  schema_const_entity_bare:
+    case_key: schema_const_entity_bare
+    request: 90fa47f1fe027933f10aa9d1ea4791a4b3a2aa304f0ad5d9422efb4d92749686
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  schema_const_entity_ref:
+    case_key: schema_const_entity_ref
+    request: d75da9b3bb9b0403b09d1299d92fdfaa9ceb4cde47e95c5fb2d3a72fd7585a49
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  schema_const_entity_typed:
+    case_key: schema_const_entity_typed
+    request: c38abaff276928783893db796fff6d950636256680e27e3c7a193ed71991a3da
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  schema_const_null_allof:
+    case_key: schema_const_null_allof
+    request: e1f77f890506323377d0d7666db6723eb6c56d181f404592902da358f846a97c
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  schema_const_null_bare:
+    case_key: schema_const_null_bare
+    request: 184c1adc5a83bb0523f18b1d863cb75beae9f044ae9c851a435c75c329c09d7f
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  schema_const_null_ref:
+    case_key: schema_const_null_ref
+    request: b8e6f8063af7fc6b1d65ad6ddb8d77db31b0ac83b12658e6b4bd3cc04621d001
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  schema_const_null_typed:
+    case_key: schema_const_null_typed
+    request: 34a2c1de7222241a4e0a375bd24151bd1b56c7787cdf0a4d69c6e0cff2f7b7b8
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  schema_const_number_allof:
+    case_key: schema_const_number_allof
+    request: c7af261ef7bf3be7b4036fefb755fc078341c28556a169d9ad01f603b0412228
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  schema_const_number_bare:
+    case_key: schema_const_number_bare
+    request: f62aeea46b426bd6b40a92f981ec1ca16f8b1dc87eee4e8d4ef72f40c67e4e31
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  schema_const_number_ref:
+    case_key: schema_const_number_ref
+    request: 9d3e44e769dcab7972bcaffb7e2200ed431b11c35115b1fe613860c603cc726d
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  schema_const_number_typed:
+    case_key: schema_const_number_typed
+    request: 3dfe5c10697c67ccf15d373513987f1593dba88990bc1efb9276470e7d24881e
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  schema_const_numeric_bare:
+    case_key: schema_const_numeric_bare
+    request: ff1f28d2c8933462fdccb67954718b4c2c3bb8eef85999f322e58e8c47957d6b
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  schema_const_object_allof:
+    case_key: schema_const_object_allof
+    request: c7ab6c03416dec8e142c81f89b98673ab9510a10242174aba4579ee035fec1fd
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  schema_const_object_bare:
+    case_key: schema_const_object_bare
+    request: 5ca4c86598d9bf9d03fd7a890261d77a47bd5d58611959bc17cd406958a7f260
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  schema_const_object_ref:
+    case_key: schema_const_object_ref
+    request: e74aeb24898d02de5087a40c8d51250a212a8eb199095e241f567d1b9ca6630a
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  schema_const_object_typed:
+    case_key: schema_const_object_typed
+    request: fd291c88827668a24b29b34783076e506446b962f66a954ffdee7c94d8f19385
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  schema_const_plain_allof:
+    case_key: schema_const_plain_allof
+    request: 9dbff31043ce4b573db31cabffc38d0b1a6bce6f1e833bf1c8fd5cd694d97391
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  schema_const_plain_bare:
+    case_key: schema_const_plain_bare
+    request: 4abf6438e940a175b4584f126715452dff42122714102715d750581ba085636e
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  schema_const_plain_ref:
+    case_key: schema_const_plain_ref
+    request: 50830d91c772791db798b3dd336e2d50fffe85e0bb2a9d748c2bafb0373ac067
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  schema_const_plain_typed:
+    case_key: schema_const_plain_typed
+    request: 5ed910aaaacee0eb50da5171a65a20efad987b2c96a965bba918c212e3fd5b67
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  schema_const_quoted_allof:
+    case_key: schema_const_quoted_allof
+    request: daf0b20872b334c50824f0493b08592541ada48aae7af4571e51af10a4c5493e
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  schema_const_quoted_bare:
+    case_key: schema_const_quoted_bare
+    request: 2ac586c6032e084f98de7080a093b24fb3dd39e9d25f1661272e6b3c9b75d01f
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  schema_const_quoted_ref:
+    case_key: schema_const_quoted_ref
+    request: c5e12e35a017578b99c9259fed77b4694134f8962966e51f865bfa95918ba5e6
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  schema_const_quoted_typed:
+    case_key: schema_const_quoted_typed
+    request: 9889b8d3a7077d35b82a56a9b5cb25d6ef12fbabbe2f07edc1f266e0090a3910
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  schema_const_space_allof:
+    case_key: schema_const_space_allof
+    request: ebf7dcd08271afc6dc584b09b60e33b01390c2c00df1441eda294642b698d701
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  schema_const_space_bare:
+    case_key: schema_const_space_bare
+    request: 93831d1062ebdb23e86813f4d001a442b91857699f5b4cea891c08988df3fd0b
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  schema_const_space_ref:
+    case_key: schema_const_space_ref
+    request: f0cd5eaded8879c1f2169f58f8a9679be711e88f24f329db088cccde91003f8c
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  schema_const_space_typed:
+    case_key: schema_const_space_typed
+    request: 6e84afb082e1b856f5fe125f3932c3a039ae96128dcfa7c3306bd8b146b94d35
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  schema_const_unicode_allof:
+    case_key: schema_const_unicode_allof
+    request: f5c21ac5240eee42de3aeb7e4ee38ddb0c8d35a2ab09c572aefae6f3325d9cfa
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  schema_const_unicode_bare:
+    case_key: schema_const_unicode_bare
+    request: 80cd7edc89e0e75df734b849ad22b098b386b4ff6841207515dfc0f07c2f3906
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  schema_const_unicode_ref:
+    case_key: schema_const_unicode_ref
+    request: e3c9a2a6fa66db0744b7207e83bcd7d3188290b5f8500e0a2285f06b497cc9e3
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  schema_const_unicode_typed:
+    case_key: schema_const_unicode_typed
+    request: d42cf39d0925d7385f7e708fa867058f31cf44e15fb056cc51af097d91f42ebb
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  schema_declared_array:
+    case_key: schema_declared_array
+    request: 76d2ed92eab08bb83fac373d1740c854dda6f6309f41138578453e3022814958
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  schema_declared_boolean:
+    case_key: schema_declared_boolean
+    request: 72d4d57f2cbaab39f0ed013e090eb8951ba29a5de23eb3fc10ce7e6e2016fb6b
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  schema_declared_integer:
+    case_key: schema_declared_integer
+    request: 4db3b41f3de6afca5dcc4b180b9cf6e9d1b6fec3ca2cabf212258415ded90fcd
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  schema_declared_integer_boolean_number_order:
+    case_key: schema_declared_integer_boolean_number_order
+    request: 8189eb1f3f61f4465a8e1a8672afd8270b78ee35192e33fb2c2a5130b0d99e88
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  schema_declared_null:
+    case_key: schema_declared_null
+    request: f3f45f1f1e626add2e5dd67181f437742cc6eed7d02110545f1c6d02b0e9dec7
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  schema_declared_number:
+    case_key: schema_declared_number
+    request: c209007560ef841723385c13cb7dbde06c4b2da3137a1a8a5657da884d5661a4
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  schema_declared_object:
+    case_key: schema_declared_object
+    request: 31a90c8a142a453257f20834a5f99d39f13351f14978fa13dc73992f1ebdf92f
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  schema_declared_string:
+    case_key: schema_declared_string
+    request: 0458c92e5812cb2ba2a8d791bd82a795b32d2c0f99cb1a7c646c4e07b9044118
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  schema_enum_const_narrowing:
+    case_key: schema_enum_const_narrowing
+    request: 6abb725053c01be76810bb07ec13f7a11890e0156cf0b50b13e55fade221e2d2
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  schema_enum_inferred_integer:
+    case_key: schema_enum_inferred_integer
+    request: f788d8d6b394d49d4571acf459f78ee83f4c23f05d35ed3d6a4804b284201e5d
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  schema_enum_integer:
+    case_key: schema_enum_integer
+    request: d8ede0979fc4108ee5a236d4576efe558b106ba4539ee42d0171dfb29a940217
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  schema_enum_string:
+    case_key: schema_enum_string
+    request: 53dfbf04798c90c739d6cbc2940a8de95dcd6d5837dca429a369eb7028c31462
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  schema_escaped_ref_const:
+    case_key: schema_escaped_ref_const
+    request: e346fd0396a08f7798b5fe9e0cb1a917a4f3a72f72a4bcc182049dfa3b138666
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  schema_id_direct_integer:
+    case_key: schema_id_direct_integer
+    request: 6d1cf181067cf2de258094d4c4f37b591bcc057ae6dad691c38ddaf9c4867ddc
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  schema_integer_const_ambiguous:
+    case_key: schema_integer_const_ambiguous
+    request: edcc891d7f26da63baf75e7f13919fe4b25a7bdeec5562ca2bd0b4f0b33a0dae
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  schema_intersection_anyof:
+    case_key: schema_intersection_anyof
+    request: 18e0fbc02db5dc3b1bfea03c3d968926c27a837e0dec40341860cb11b1607dbe
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  schema_intersection_oneof:
+    case_key: schema_intersection_oneof
+    request: 50686d6fca85ee5bc5aea1013f8c969bedcf7c3884a36c4e402b9815f7f918c3
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  schema_null_union_ambiguous:
+    case_key: schema_null_union_ambiguous
+    request: e7bbb57bd0a39c5c352b3837f8214b6c38d9d8b92b6c707b97272fd754aaae70
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  schema_nullable_string:
+    case_key: schema_nullable_string
+    request: f90cb77f7147f775a1fccd3592e86dc55cae4205ac2da4894d911327b08bdc2e
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  schema_object_const_union:
+    case_key: schema_object_const_union
+    request: 591757358d9da92211454a5456e9b5f7804905a3e347de79daa3142bcef4e268
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  schema_percent_ref_const:
+    case_key: schema_percent_ref_const
+    request: 2d604992ab8a561f45b7c9760a53f40b3bc795294a75a22b974bfd3c438a5b48
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  schema_ref_sibling_integer:
+    case_key: schema_ref_sibling_integer
+    request: 769fc24012d7da9860a6a13ef3b799892bfaf1501d7403e59ebc60f453952d85
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  schema_ref_union_anyof_integer:
+    case_key: schema_ref_union_anyof_integer
+    request: 19536741745058e0a58fff354488c94391b8d2d332a621c41ae9be04d0b6494b
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  schema_ref_union_anyof_string:
+    case_key: schema_ref_union_anyof_string
+    request: efd39ecf954265cb68b25fdbd8799febc820c2da966118abe7e63c716f097c18
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  schema_ref_union_oneof_integer:
+    case_key: schema_ref_union_oneof_integer
+    request: b95ef08a88c229fb9b3893b647de98a6005719d6f06dcab94afef188bbbf6c71
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  schema_ref_union_oneof_string:
+    case_key: schema_ref_union_oneof_string
+    request: 5ea470d70302c5d23991ed65f25dfea1dc2b9dc2b2f432dbda741a60e82e0a72
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  schema_type_array_integer_null:
+    case_key: schema_type_array_integer_null
+    request: cea09d68d12c8b56349836955e0509c388f16ff9333d09c59aeafd3d12301bbb
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  schema_type_array_integer_null_null:
+    case_key: schema_type_array_integer_null_null
+    request: a72628da52d1fe461ce31eecfdf454e954b809c1c1f4c327fd2941c0a9819444
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  schema_type_array_string_integer:
+    case_key: schema_type_array_string_integer
+    request: eeaf36243f0a7f4dc7fc1a90ab679ea477335df1f71f776ce526fd87f2801264
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  schema_union_anyof_array_reverse_string:
+    case_key: schema_union_anyof_array_reverse_string
+    request: e5064525f701eace3d6746abcbea1947cb1c5310c4c0b4ec85fe78e4bee8e15a
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  schema_union_anyof_array_reverse_typed:
+    case_key: schema_union_anyof_array_reverse_typed
+    request: 92d1d7479a7609028daa0e434479e9f10c68b7ced91373dfef48661e0bc8e124
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  schema_union_anyof_array_string:
+    case_key: schema_union_anyof_array_string
+    request: bd26fa148a4f7b3846ac545a8adba93e79c49e4668572fe98c4dfe831f47fa51
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  schema_union_anyof_array_typed:
+    case_key: schema_union_anyof_array_typed
+    request: 033858f17b61629b38de2d91fce09b6308cfe830cdba067cd7a2eaf9f571a701
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  schema_union_anyof_boolean_reverse_string:
+    case_key: schema_union_anyof_boolean_reverse_string
+    request: 9a08e103cd615dc1a698cc206701bf2947516f9106e1845ba10d8eb1ecbfb5fe
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  schema_union_anyof_boolean_reverse_typed:
+    case_key: schema_union_anyof_boolean_reverse_typed
+    request: 66e6e6cd6b75bcf022b89980b5a87d758454be24fa6577c3eae99ead51d5b028
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  schema_union_anyof_boolean_string:
+    case_key: schema_union_anyof_boolean_string
+    request: c7db5650b6be551f6dfa8d4bfe922214606d4644c57ab5af228ac720ce5d5510
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  schema_union_anyof_boolean_typed:
+    case_key: schema_union_anyof_boolean_typed
+    request: 2e1546ac66450ea334963208c06d941ca43cec46e7bdce2eb579e04cf9723408
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  schema_union_anyof_integer_reverse_string:
+    case_key: schema_union_anyof_integer_reverse_string
+    request: 485d9e5bdf5e8c5463a0c8626ae6a89be3a09d8e569f23e5d812b4837f0ecbb2
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  schema_union_anyof_integer_reverse_typed:
+    case_key: schema_union_anyof_integer_reverse_typed
+    request: 020c3096d78e5f4898b95cb3d3b0ccaab01bd35fc3fc3129be7f3826681bb7b6
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  schema_union_anyof_integer_string:
+    case_key: schema_union_anyof_integer_string
+    request: 3b0071bbd40ff0124d06d6845e0381a12c82b5f48bce751eeebe0cd84af7ca5b
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  schema_union_anyof_integer_typed:
+    case_key: schema_union_anyof_integer_typed
+    request: e2cff662237581d04183f72277fa61c52db2c817469fb35001934b95815983bd
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  schema_union_anyof_null_reverse_string:
+    case_key: schema_union_anyof_null_reverse_string
+    request: 6b2d054a02b75f678f31aeaefc8fd15517eef6af44a3db2dc79e7fcaf69fe312
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  schema_union_anyof_null_reverse_typed:
+    case_key: schema_union_anyof_null_reverse_typed
+    request: 0aea36fcc14165e3b0099fca5d18fec3f67af0e3efd4da622cbce9f3246b9b9e
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  schema_union_anyof_null_string:
+    case_key: schema_union_anyof_null_string
+    request: f149c652207223170b22ffb30fbfc59098665946ceb513f3e44dc5217427fa79
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  schema_union_anyof_null_typed:
+    case_key: schema_union_anyof_null_typed
+    request: 3f6135caa1fd73087753c84153256fc95239ed1028fd48268a6d03b6525773db
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  schema_union_anyof_number_reverse_string:
+    case_key: schema_union_anyof_number_reverse_string
+    request: 86ce8aa5db99fa3c09ccfe5824036f30dc5b45a149ec7be39b4461bcc71e55bc
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  schema_union_anyof_number_reverse_typed:
+    case_key: schema_union_anyof_number_reverse_typed
+    request: 38e0708ca6125816768f2d06dd80aac88e6607084a604ed452ab473ae8ae343c
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  schema_union_anyof_number_string:
+    case_key: schema_union_anyof_number_string
+    request: 9f582868aba3156264dfef8cdae609cd1796aa86b79f7a7a3dd6b2fbcf059657
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  schema_union_anyof_number_typed:
+    case_key: schema_union_anyof_number_typed
+    request: 47b891fc7c08cb96703aee1acfde08d255aa3394f56bf465e158585714cfc644
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  schema_union_anyof_object_reverse_string:
+    case_key: schema_union_anyof_object_reverse_string
+    request: f3f6db70c0d35ad14729c91c8a14205640d907e0a2fc7522a1d393a7a69eeda1
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  schema_union_anyof_object_reverse_typed:
+    case_key: schema_union_anyof_object_reverse_typed
+    request: 073acf60104a89fac3b8c07a43c0dee4ddd352ef44052033aa58396ce5c6034d
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  schema_union_anyof_object_string:
+    case_key: schema_union_anyof_object_string
+    request: b0c5675bb26741c53248dc641b55872045338609c7218f718452bab64864eae3
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  schema_union_anyof_object_typed:
+    case_key: schema_union_anyof_object_typed
+    request: 1efbcba71cbe87e3a352a6ab76e7d254050691256a6aab980535d7b5913d1eec
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  schema_union_oneof_array_reverse_string:
+    case_key: schema_union_oneof_array_reverse_string
+    request: 560082a69d3a44f18adf26ad38c442d22ae41e22ea16f9de387dba0fc4e5eb37
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  schema_union_oneof_array_reverse_typed:
+    case_key: schema_union_oneof_array_reverse_typed
+    request: 7beeba6109788bd1febbb9248c4266eb9ef47f8de1c6e91d3c150d15f49b00f5
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  schema_union_oneof_array_string:
+    case_key: schema_union_oneof_array_string
+    request: fce0f72db91e14827d3c358f8f774977c5795f0528c2d0785f73ec3eeac2279f
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  schema_union_oneof_array_typed:
+    case_key: schema_union_oneof_array_typed
+    request: 744a88619b88f61492e82c753ea026aae74010690c26e828272e91d0582003bf
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  schema_union_oneof_boolean_reverse_string:
+    case_key: schema_union_oneof_boolean_reverse_string
+    request: 20a93e2f5b8d59c55b1b5d7c92353e6cb9158bf24f88cb84eb65d1f7413935d8
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  schema_union_oneof_boolean_reverse_typed:
+    case_key: schema_union_oneof_boolean_reverse_typed
+    request: 54e0fc658f43263595b40d9b7bf238fbcb943f2da4d9103352c80bf08e9536f2
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  schema_union_oneof_boolean_string:
+    case_key: schema_union_oneof_boolean_string
+    request: a7c908a75b9826a35d62e863500dd8ff5ddc21cfe72219954f73d112b4167c3a
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  schema_union_oneof_boolean_typed:
+    case_key: schema_union_oneof_boolean_typed
+    request: 005420905abc7abbd64717a1e9ecf7be603d4196123997af2345ee30ffd5e23b
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  schema_union_oneof_integer_reverse_string:
+    case_key: schema_union_oneof_integer_reverse_string
+    request: aba072e97708fa1c562f7ee9230b909ddb517e213cfb7e5dc405d809e47d769d
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  schema_union_oneof_integer_reverse_typed:
+    case_key: schema_union_oneof_integer_reverse_typed
+    request: 8057e449a94bd19f62bda259de4b04e20e0ba9e5b5589b206b706226c3f453d6
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  schema_union_oneof_integer_string:
+    case_key: schema_union_oneof_integer_string
+    request: 05ad8c3aa584a66359cded9a0b476338734f05fee2a6004d14a3a45142a63b39
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  schema_union_oneof_integer_typed:
+    case_key: schema_union_oneof_integer_typed
+    request: 3d2f20e6571ba717cf9454be6fd25cd110fce0f037086a45115c0517bd258bbc
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  schema_union_oneof_null_reverse_string:
+    case_key: schema_union_oneof_null_reverse_string
+    request: 976792a1e77dd1917d5771f39526b0a891d0734af31609b785658fe45481a3b7
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  schema_union_oneof_null_reverse_typed:
+    case_key: schema_union_oneof_null_reverse_typed
+    request: b046eccf6670eba8d96688e93c1aae33c08e4c54c4ed1dfac476e94c800c52e2
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  schema_union_oneof_null_string:
+    case_key: schema_union_oneof_null_string
+    request: 1b6a852773c80c9d58544ec421fc3a7bdb4889ceb39e010ad5e178e52986c487
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  schema_union_oneof_null_typed:
+    case_key: schema_union_oneof_null_typed
+    request: 4654acb255b7d3e05de90ef09c87018ce60d26237dd0c470c7642313d9bc58b1
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  schema_union_oneof_number_reverse_string:
+    case_key: schema_union_oneof_number_reverse_string
+    request: 622b2b6c039680b8cbd8e2337d9b0a82e8ee1c4bcaab9d16ab4068c462d3304f
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  schema_union_oneof_number_reverse_typed:
+    case_key: schema_union_oneof_number_reverse_typed
+    request: abd0c886d6600613b92591beb29347e3f96f6b425f9aa6b9349df46a69b300ee
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  schema_union_oneof_number_string:
+    case_key: schema_union_oneof_number_string
+    request: 2d0cbf8e045af635b45c0d4d6c852bf8c51eb1047021349dbecb282c198180f4
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  schema_union_oneof_number_typed:
+    case_key: schema_union_oneof_number_typed
+    request: 1f97ee0dfdf25be24d39c1a766b060c54b92a9571afb09ede2d6f48d09327f48
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  schema_union_oneof_object_reverse_string:
+    case_key: schema_union_oneof_object_reverse_string
+    request: efb8faae7d6e9d73ea7a5216254ae1aa9b15de6d52587bea7f225b1b950aa44f
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  schema_union_oneof_object_reverse_typed:
+    case_key: schema_union_oneof_object_reverse_typed
+    request: 178d69c9187352b7eb45dfbc9824d0b1d4328841df9d291bb2ddb872b7ae7493
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  schema_union_oneof_object_string:
+    case_key: schema_union_oneof_object_string
+    request: 02152247ca705ddf3397342aabda36cb88131d18b4b3f9b4194765b7792da077
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  schema_union_oneof_object_typed:
+    case_key: schema_union_oneof_object_typed
+    request: a854283441dccbc5c50d2c07434f1a269d9ca4cee8d54c4c7242a6a258c50051
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  sql_fragment_before_reasoning_closer:
+    case_key: sql_fragment_before_reasoning_closer
+    request: 5c3b36c8e14a7a15ee2f41e4d751bd8c356d7926e3e3caae8819c9aa5a55e9e5
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  structured_response_after_reasoning:
+    case_key: structured_response_after_reasoning
+    request: 5d42e530c7356d06f2c54c16efbc7aa4b33d0c725c6593e3d8d9f1f01e39c29d
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  text_before_tool:
+    case_key: text_before_tool
+    request: 7956fe5ecf386feb31e11c023a19fe8a65a3938b460740a7ac5e2184b0aa0b34
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  text_between_calls:
+    case_key: text_between_calls
+    request: 27dbac95568f7462ef2437e8b06daa9a8b766fd499af290e69f6ccb88be5bb56
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  text_only:
+    case_key: text_only
+    request: 74feb72570bbb842c44dce83aea58f255f0a6ff37aa8106de95f6365f54dd322
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  text_reason_tool_text_reason_tool:
+    case_key: text_reason_tool_text_reason_tool
+    request: 5aa3505666410f6b05282df7e0f09d9e29f36b499ad898a7471c2dbc9b79eda4
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  text_sandwich:
+    case_key: text_sandwich
+    request: 9f0922f7dfe3da14c12142a99843de8dfb254edb6fc264d33100f18985c6ed7e
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  three_calls_partial_header:
+    case_key: three_calls_partial_header
+    request: 9ef374fb96919449a60a0f05e7d3e86c48bb51b5a4566b20988df0d1b6087765
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  tool_block_never_closed_then_text:
+    case_key: tool_block_never_closed_then_text
+    request: 6799435cebbe576a9be1e50f208b11b96270e955e12371f853ecabfed0ebf0c9
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  tool_call_ids_unique:
+    case_key: tool_call_ids_unique
+    request: 83fb4c712150d52d5463bdcec3cde23d335e370182d1a33f2d9768ca0d04ee34
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  tool_in_reason:
+    case_key: tool_in_reason
+    request: cf4b2e00d025d254d4d49f87e410ff1038403a3b8180650dc02414a521b1609f
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  tool_in_reason_with_text:
+    case_key: tool_in_reason_with_text
+    request: 970aa706f849e7ec98b023cdc78f88b05173f1decb28c60fcc7be342fe3292c8
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  tool_markup_only_emits_nothing:
+    case_key: tool_markup_only_emits_nothing
+    request: fd295ea96a6902a8a43c0b03ba2bade966c4c8d530259d7dc25d1bbb4e28dbd3
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  tool_no_close:
+    case_key: tool_no_close
+    request: e85cf632663a05c860a8974e06ccc04394d25c5a205415b9711336c7b22bc72b
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  tool_only:
+    case_key: tool_only
+    request: fb9a049db252d0f76fc3b1c437ffc369a2ee1bfc82a10644f9215a8bf71c0e52
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  trailing_text_after_tool:
+    case_key: trailing_text_after_tool
+    request: 6dbf56b5f34d7ae0028b2204a57dc532136417c7fbba65ffb5eb06efa662b438
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  truncated_tool_eof:
+    case_key: truncated_tool_eof
+    request: c2e98e7dc46626421e89344e70c801b967de668454f50a380eecc0eae336310a
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  two_adjacent_reason_spans:
+    case_key: two_adjacent_reason_spans
+    request: c9dec12675157ac33ff79080d5116fbaca844a01918ec99b1f832d9b613be9f0
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  two_calls:
+    case_key: two_calls
+    request: 8316001794bb12c2c328c450f525adfd2b46cbf2cf3dbb43a83467d123e1a60a
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  two_calls_same_name:
+    case_key: two_calls_same_name
+    request: db925eea71f66adc3ff90f53e0a84f3113cd7ab18b41ae72f04641c298526d54
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  two_reason_spans:
+    case_key: two_reason_spans
+    request: 89fc4eaeea64993b69ce2a1cd634bbbb94a11b2dc2131beb3e6b7be6a1430fb2
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  unclosed_backtick_before_reasoning_closer:
+    case_key: unclosed_backtick_before_reasoning_closer
+    request: b51194512642ed698c89c365923a3dc480d46cd6b58878543f9ac1ca4a0b44c9
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  unclosed_command_backtick_before_reasoning_closer:
+    case_key: unclosed_command_backtick_before_reasoning_closer
+    request: d8b30e4af08b0b81db18e4ae2734d9c4487c71fb0e9517768d16e0e5099a3d6c
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  unclosed_command_backtick_before_reasoning_closer_later_backticks:
+    case_key: unclosed_command_backtick_before_reasoning_closer_later_backticks
+    request: da642712c7235849c615cca06abf13ba188b119bb12d31109a6f67e63a9443cc
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  unclosed_command_quote_before_reasoning_closer:
+    case_key: unclosed_command_quote_before_reasoning_closer
+    request: f23dc358da6952dade3adde8dec1829608fd78eb7e19a7b3901ff1e5a0c5ee8e
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  unused_reference_graph_parameter_types:
+    case_key: unused_reference_graph_parameter_types
+    request: 96f3eff9e12f05d5e92e4d760ce62c603b6672dcbb4a7038ab36d53f83975cc0
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  xml_string_type_double_quoted_object:
+    case_key: xml_string_type_double_quoted_object
+    request: cc288168a61128e386471c5d4ab242118c8b6959536ca6a2915ed2e8932d74ba
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family
+  xml_string_type_single_quoted_object:
+    case_key: xml_string_type_single_quoted_object
+    request: 7325a155d0370df559d628bb348402a10b8e634b56b780e891a0bf136accd646
+    unavailable:
+      code: unsupported_family
+      detail: No registered reasoning + batch tool parser for this family

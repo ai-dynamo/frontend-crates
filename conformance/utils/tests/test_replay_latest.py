@@ -154,7 +154,7 @@ def test_latest_v1_replay_preserves_all_retained_text_families(tmp_path, monkeyp
     rows = [row for row in catalog["captures"]
             if row["surface"] == "unified" and row["implementation"] in {"dynamo_v1", "dynamo_v1_jail"}]
     expected = {row["family"] for row in rows}
-    assert len(expected) == 31 and len(rows) == 62
+    assert len(expected) == 32 and len(rows) == 64
     assert "ergo" not in expected
 
     class ProducerLaunchReached(Exception):
@@ -207,5 +207,5 @@ def test_latest_v1_replay_matches_committed_yaml(tmp_path):
         pytest.skip(reason)
     root = Path(__file__).resolve().parents[3]
     result = replay_latest.replay(root, tmp_path / "latest-v1-replay", pin_test_release=True)
-    assert len(result) == 62
+    assert len(result) == 64
     assert all(sum(counts.values()) > 0 for counts in result.values())

@@ -32,6 +32,27 @@ const ARG_VALUE_END: &str = "</arg_value>";
 
 const ORPHAN_ANCHORS: [&str; 4] = [BLOCK_END, ARG_KEY_START, ARG_KEY_END, ARG_VALUE_START];
 
+/// Marker literals the GLM invoke emitter scans for. Grammars that share GLM's
+/// `NAME<arg_key>K</arg_key><arg_value>V</arg_value>` invoke body (Hy4) supply their own.
+#[derive(Clone, Copy)]
+pub(crate) struct Glm47Markers {
+    pub(crate) invoke_start: &'static str,
+    pub(crate) invoke_end: &'static str,
+    pub(crate) arg_key_start: &'static str,
+    pub(crate) arg_key_end: &'static str,
+    pub(crate) arg_value_start: &'static str,
+    pub(crate) arg_value_end: &'static str,
+}
+
+pub(crate) const GLM47_MARKERS: Glm47Markers = Glm47Markers {
+    invoke_start: BLOCK_START,
+    invoke_end: BLOCK_END,
+    arg_key_start: ARG_KEY_START,
+    arg_key_end: ARG_KEY_END,
+    arg_value_start: ARG_VALUE_START,
+    arg_value_end: ARG_VALUE_END,
+};
+
 fn spec() -> WrappedBlockSpec {
     WrappedBlockSpec {
         family: "glm47",
@@ -65,6 +86,7 @@ fn spec() -> WrappedBlockSpec {
 
 pub(crate) struct Glm47Emitter {
     config: Glm47ParserConfig,
+    markers: Glm47Markers,
     tools: Vec<ToolDefinition>,
     partial: Option<PartialArguments>,
     pending_header: Option<PendingInvokeHeader>,
@@ -127,12 +149,29 @@ fn is_unambiguous_string(schema: &serde_json::Value) -> bool {
         .all(|keyword| schema.get(*keyword).is_none())
 }
 
+impl Glm47Emitter {
+    pub(crate) fn new(config: Glm47ParserConfig, markers: Glm47Markers, tools: &[Tool]) -> Self {
+        Self {
+            config,
+            markers,
+            tools: tools.iter().map(ToolDefinition::from).collect(),
+            partial: None,
+            pending_header: None,
+            #[cfg(test)]
+            searched_bytes: 0,
+            #[cfg(test)]
+            serialized_bytes: 0,
+        }
+    }
+}
+
 impl InvokeEmitter for Glm47Emitter {
     fn parse_partial_invoke(
         &mut self,
         invoke: &str,
         tool_index: usize,
     ) -> anyhow::Result<Option<ToolCallDelta>> {
+        let m = self.markers;
         if self
             .partial
             .as_ref()
@@ -154,15 +193,15 @@ impl InvokeEmitter for Glm47Emitter {
             {
                 self.searched_bytes += tail.len();
             }
-            let Some(relative) = tail.find(ARG_KEY_START) else {
+            let Some(relative) = tail.find(m.arg_key_start) else {
                 header.search_cursor =
-                    invoke.len() - marker_prefix_suffix_len(tail, [ARG_KEY_START]);
+                    invoke.len() - marker_prefix_suffix_len(tail, [m.arg_key_start]);
                 return Ok(None);
             };
             let header_end = header.search_cursor + relative;
             // Match complete parsing when a new opener supersedes an unfinished header.
             let name = invoke[..header_end]
-                .rsplit(BLOCK_START)
+                .rsplit(m.invoke_start)
                 .next()
                 .unwrap_or_default()
                 .trim();
@@ -192,19 +231,20 @@ impl InvokeEmitter for Glm47Emitter {
                     self.searched_bytes += search.len();
                 }
                 let close = search
-                    .find(ARG_VALUE_END)
+                    .find(m.arg_value_end)
                     .map(|at| active.search_cursor + at);
                 if close.is_none() && active.ambiguous_outer_close.is_none() {
                     #[cfg(test)]
                     {
                         self.searched_bytes += search.len();
                     }
-                    active.ambiguous_outer_close =
-                        search.find(BLOCK_END).map(|at| active.search_cursor + at);
+                    active.ambiguous_outer_close = search
+                        .find(m.invoke_end)
+                        .map(|at| active.search_cursor + at);
                 }
                 // Advance searches even while an ambiguous outer closer withholds output.
-                active.search_cursor =
-                    invoke.len() - marker_prefix_suffix_len(search, [ARG_VALUE_END, BLOCK_END]);
+                active.search_cursor = invoke.len()
+                    - marker_prefix_suffix_len(search, [m.arg_value_end, m.invoke_end]);
                 if active.streamable {
                     let safe_end = close
                         .or(active.ambiguous_outer_close)
@@ -227,7 +267,7 @@ impl InvokeEmitter for Glm47Emitter {
                     let single = format!(
                         "{}{}",
                         partial.name,
-                        &invoke[active.arg_start..close + ARG_VALUE_END.len()]
+                        &invoke[active.arg_start..close + m.arg_value_end.len()]
                     );
                     let call = parse_glm47_invoke(&single, &self.config, Some(&self.tools))?;
                     let json = call.function.arguments;
@@ -241,7 +281,7 @@ impl InvokeEmitter for Glm47Emitter {
                 let Some(close) = close else {
                     break;
                 };
-                partial.scan_cursor = close + ARG_VALUE_END.len();
+                partial.scan_cursor = close + m.arg_value_end.len();
                 partial.active = None;
                 continue;
             }
@@ -254,13 +294,13 @@ impl InvokeEmitter for Glm47Emitter {
                 {
                     self.searched_bytes += tail.len();
                 }
-                let Some(relative) = tail.find(ARG_KEY_START) else {
+                let Some(relative) = tail.find(m.arg_key_start) else {
                     partial.scan_cursor =
-                        invoke.len() - marker_prefix_suffix_len(tail, [ARG_KEY_START]);
+                        invoke.len() - marker_prefix_suffix_len(tail, [m.arg_key_start]);
                     break;
                 };
                 let arg_start = partial.scan_cursor + relative;
-                let key_start = arg_start + ARG_KEY_START.len();
+                let key_start = arg_start + m.arg_key_start.len();
                 PartialArgumentHeader {
                     arg_start,
                     key_start,
@@ -274,8 +314,8 @@ impl InvokeEmitter for Glm47Emitter {
                 {
                     self.searched_bytes += tail.len();
                 }
-                let Some(relative) = tail.find(ARG_KEY_END) else {
-                    header.cursor = invoke.len() - marker_prefix_suffix_len(tail, [ARG_KEY_END]);
+                let Some(relative) = tail.find(m.arg_key_end) else {
+                    header.cursor = invoke.len() - marker_prefix_suffix_len(tail, [m.arg_key_end]);
                     partial.header = Some(header);
                     break;
                 };
@@ -287,7 +327,7 @@ impl InvokeEmitter for Glm47Emitter {
                     break;
                 }
                 header.key = Some(key.to_string());
-                header.cursor = key_end + ARG_KEY_END.len();
+                header.cursor = key_end + m.arg_key_end.len();
             }
             let after_key = &invoke[header.cursor..];
             let value_header = after_key.trim_start();
@@ -295,23 +335,23 @@ impl InvokeEmitter for Glm47Emitter {
             header.cursor += whitespace;
             #[cfg(test)]
             {
-                self.searched_bytes += whitespace + value_header.len().min(ARG_VALUE_START.len());
+                self.searched_bytes += whitespace + value_header.len().min(m.arg_value_start.len());
             }
-            if !value_header.starts_with(ARG_VALUE_START) {
-                if value_header.starts_with(ARG_KEY_START) {
+            if !value_header.starts_with(m.arg_value_start) {
+                if value_header.starts_with(m.arg_key_start) {
                     // A key without a value does not own the next argument.
                     partial.scan_cursor = header.cursor;
                     continue;
                 }
-                if !ARG_VALUE_START.starts_with(value_header)
-                    && !ARG_KEY_START.starts_with(value_header)
+                if !m.arg_value_start.starts_with(value_header)
+                    && !m.arg_key_start.starts_with(value_header)
                 {
                     partial.blocked = true;
                 }
                 partial.header = Some(header);
                 break;
             }
-            let value_start = header.cursor + ARG_VALUE_START.len();
+            let value_start = header.cursor + m.arg_value_start.len();
             let key = header
                 .key
                 .as_deref()
@@ -363,6 +403,7 @@ impl InvokeEmitter for Glm47Emitter {
         invoke: &str,
         tool_index: usize,
     ) -> anyhow::Result<Option<ToolCallDelta>> {
+        let m = self.markers;
         let partial = self.partial.take();
         self.pending_header = None;
         let streamed = partial.as_ref().filter(|p| !p.emitted_json.is_empty());
@@ -372,7 +413,7 @@ impl InvokeEmitter for Glm47Emitter {
             arguments: String::new(),
             complete: false,
         };
-        let key_order = source_arg_key_order(invoke);
+        let key_order = source_arg_key_order(invoke, m);
         let mut seen_keys = HashSet::new();
         if key_order.iter().any(|key| !seen_keys.insert(key)) {
             tracing::warn!(
@@ -384,8 +425,8 @@ impl InvokeEmitter for Glm47Emitter {
             return Ok(Some(incomplete()));
         }
         // EOF recovery must not validate a truncated next argument header.
-        if has_incomplete_argument_header(invoke)
-            || (!invoke.ends_with(BLOCK_END) && !invoke.trim_end().ends_with(ARG_VALUE_END))
+        if has_incomplete_argument_header(invoke, m)
+            || (!invoke.ends_with(m.invoke_end) && !invoke.trim_end().ends_with(m.arg_value_end))
         {
             tracing::warn!(
                 why = "glm47_incomplete_argument_tail",
@@ -445,35 +486,37 @@ impl InvokeEmitter for Glm47Emitter {
 /// A terminal outer fence does not complete an abandoned next parameter.
 /// Skip closed values so literal argument markers inside strings remain data.
 /// Missing value-close recovery remains the boundary scanner's responsibility.
-fn has_incomplete_argument_header(invoke: &str) -> bool {
-    let mut rest = invoke.strip_suffix(BLOCK_END).unwrap_or(invoke);
+fn has_incomplete_argument_header(invoke: &str, m: Glm47Markers) -> bool {
+    let mut rest = invoke.strip_suffix(m.invoke_end).unwrap_or(invoke);
     let mut after_value = false;
     loop {
-        let Some(start) = rest.find(ARG_KEY_START) else {
+        let Some(start) = rest.find(m.arg_key_start) else {
             let tail = rest.trim();
-            return after_value && !tail.is_empty() && ARG_KEY_START.starts_with(tail);
+            return after_value && !tail.is_empty() && m.arg_key_start.starts_with(tail);
         };
-        rest = &rest[start + ARG_KEY_START.len()..];
-        let Some(end) = rest.find(ARG_KEY_END) else {
+        rest = &rest[start + m.arg_key_start.len()..];
+        let Some(end) = rest.find(m.arg_key_end) else {
             return true;
         };
-        rest = rest[end + ARG_KEY_END.len()..].trim_start();
-        let Some(value) = rest.strip_prefix(ARG_VALUE_START) else {
-            if rest.contains(ARG_KEY_START) {
+        rest = rest[end + m.arg_key_end.len()..].trim_start();
+        let Some(value) = rest.strip_prefix(m.arg_value_start) else {
+            if rest.contains(m.arg_key_start) {
                 continue;
             }
             return true;
         };
-        let Some(end) = value.find(ARG_VALUE_END) else {
+        let Some(end) = value.find(m.arg_value_end) else {
             return false;
         };
-        rest = &value[end + ARG_VALUE_END.len()..];
+        rest = &value[end + m.arg_value_end.len()..];
         after_value = true;
     }
 }
 
-#[derive(Default)]
-struct Glm47BoundaryProgress {
+/// Value-aware end of one GLM-style invoke, shared with grammars that reuse
+/// GLM's invoke body under their own markers (Hy4).
+pub(crate) struct Glm47BoundaryProgress {
+    markers: Glm47Markers,
     cursor: usize,
     in_arg_value: bool,
     completed_arg_value: bool,
@@ -481,13 +524,24 @@ struct Glm47BoundaryProgress {
 }
 
 impl Glm47BoundaryProgress {
-    fn end(&mut self, text: &str, flush: bool) -> Option<usize> {
+    pub(crate) fn new(markers: Glm47Markers) -> Self {
+        Self {
+            markers,
+            cursor: 0,
+            in_arg_value: false,
+            completed_arg_value: false,
+            possible_outer_end: None,
+        }
+    }
+
+    pub(crate) fn end(&mut self, text: &str, flush: bool) -> Option<usize> {
+        let m = self.markers;
         while self.cursor < text.len() {
             let rest = &text[self.cursor..];
             if self.in_arg_value {
-                if rest.starts_with(BLOCK_START) && self.possible_outer_end.is_some() {
-                    let body = &rest[BLOCK_START.len()..];
-                    match body.find(ARG_KEY_START) {
+                if rest.starts_with(m.invoke_start) && self.possible_outer_end.is_some() {
+                    let body = &rest[m.invoke_start.len()..];
+                    match body.find(m.arg_key_start) {
                         Some(at)
                             if !body[..at].is_empty()
                                 && body[..at].chars().all(|ch| {
@@ -502,41 +556,41 @@ impl Glm47BoundaryProgress {
                 }
                 if !flush
                     && self.possible_outer_end.is_some()
-                    && rest.len() < BLOCK_START.len()
-                    && BLOCK_START.starts_with(rest)
+                    && rest.len() < m.invoke_start.len()
+                    && m.invoke_start.starts_with(rest)
                 {
                     return None;
                 }
-                if rest.starts_with(ARG_VALUE_END) {
+                if rest.starts_with(m.arg_value_end) {
                     self.in_arg_value = false;
                     self.completed_arg_value = true;
                     self.possible_outer_end = None;
-                    self.cursor += ARG_VALUE_END.len();
+                    self.cursor += m.arg_value_end.len();
                     continue;
                 }
-                if rest.len() < ARG_VALUE_END.len() && ARG_VALUE_END.starts_with(rest) {
+                if rest.len() < m.arg_value_end.len() && m.arg_value_end.starts_with(rest) {
                     return flush.then_some(self.possible_outer_end).flatten();
                 }
-                if rest.starts_with(BLOCK_END) {
+                if rest.starts_with(m.invoke_end) {
                     self.possible_outer_end
-                        .get_or_insert(self.cursor + BLOCK_END.len());
-                    self.cursor += BLOCK_END.len();
+                        .get_or_insert(self.cursor + m.invoke_end.len());
+                    self.cursor += m.invoke_end.len();
                     continue;
                 }
-                if rest.len() < BLOCK_END.len() && BLOCK_END.starts_with(rest) {
+                if rest.len() < m.invoke_end.len() && m.invoke_end.starts_with(rest) {
                     return flush.then_some(self.possible_outer_end).flatten();
                 }
             } else {
-                if rest.starts_with(ARG_VALUE_START) {
+                if rest.starts_with(m.arg_value_start) {
                     self.in_arg_value = true;
-                    self.cursor += ARG_VALUE_START.len();
+                    self.cursor += m.arg_value_start.len();
                     continue;
                 }
-                if rest.starts_with(BLOCK_END) {
-                    return Some(self.cursor + BLOCK_END.len());
+                if rest.starts_with(m.invoke_end) {
+                    return Some(self.cursor + m.invoke_end.len());
                 }
-                if (rest.len() < ARG_VALUE_START.len() && ARG_VALUE_START.starts_with(rest))
-                    || (rest.len() < BLOCK_END.len() && BLOCK_END.starts_with(rest))
+                if (rest.len() < m.arg_value_start.len() && m.arg_value_start.starts_with(rest))
+                    || (rest.len() < m.invoke_end.len() && m.invoke_end.starts_with(rest))
                 {
                     return None;
                 }
@@ -552,10 +606,18 @@ impl Glm47BoundaryProgress {
     }
 }
 
-#[derive(Default)]
 struct Glm47Boundary {
     native: Glm47BoundaryProgress,
     guided: Glm47BoundaryProgress,
+}
+
+impl Default for Glm47Boundary {
+    fn default() -> Self {
+        Self {
+            native: Glm47BoundaryProgress::new(GLM47_MARKERS),
+            guided: Glm47BoundaryProgress::new(GLM47_MARKERS),
+        }
+    }
 }
 
 impl InvokeBoundary for Glm47Boundary {
@@ -575,7 +637,7 @@ impl InvokeBoundary for Glm47Boundary {
         if invoke.contains(ARG_KEY_START) {
             return true;
         }
-        let Some(end) = Glm47BoundaryProgress::default().end(invoke, false) else {
+        let Some(end) = Glm47BoundaryProgress::new(GLM47_MARKERS).end(invoke, false) else {
             return false;
         };
         let invoke = &invoke[..end];
@@ -662,16 +724,7 @@ fn glm47_boundary() -> Box<dyn InvokeBoundary> {
 pub(crate) fn glm47_scanner(tools: &[Tool]) -> WrappedBlockScanner<Glm47Emitter> {
     WrappedBlockScanner::new(
         spec(),
-        Glm47Emitter {
-            config: Glm47ParserConfig::default(),
-            tools: tools.iter().map(ToolDefinition::from).collect(),
-            partial: None,
-            pending_header: None,
-            #[cfg(test)]
-            searched_bytes: 0,
-            #[cfg(test)]
-            serialized_bytes: 0,
-        },
+        Glm47Emitter::new(Glm47ParserConfig::default(), GLM47_MARKERS, tools),
     )
 }
 
@@ -709,7 +762,7 @@ impl ToolParser for Glm47ToolStreamParser {
     }
 }
 
-fn is_tool_identifier_char(ch: char) -> bool {
+pub(crate) fn is_tool_identifier_char(ch: char) -> bool {
     ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-' | '.')
 }
 
@@ -771,37 +824,37 @@ fn trailing_holdback_len(text: &str) -> usize {
     text.len() - name_start
 }
 
-fn source_arg_key_order(block: &str) -> Vec<String> {
+fn source_arg_key_order(block: &str, m: Glm47Markers) -> Vec<String> {
     let mut names = Vec::new();
     let mut cursor = 0;
-    while let Some(relative) = block[cursor..].find(ARG_KEY_START) {
-        let start = cursor + relative + ARG_KEY_START.len();
-        let Some(end) = block[start..].find(ARG_KEY_END) else {
+    while let Some(relative) = block[cursor..].find(m.arg_key_start) {
+        let start = cursor + relative + m.arg_key_start.len();
+        let Some(end) = block[start..].find(m.arg_key_end) else {
             break;
         };
         let raw_key = &block[start..start + end];
-        if let Some(nested) = raw_key.rfind(ARG_KEY_START) {
+        if let Some(nested) = raw_key.rfind(m.arg_key_start) {
             // The batch regex recovers the inner key after a malformed opener.
             cursor = start + nested;
             continue;
         }
         let name = raw_key.trim();
-        cursor = start + end + ARG_KEY_END.len();
+        cursor = start + end + m.arg_key_end.len();
         if raw_key.is_empty() || raw_key.contains('<') {
             // Invalid keys cannot hide valid pairs inside their apparent value.
             continue;
         }
         let value_header = block[cursor..].trim_start();
-        if !value_header.starts_with(ARG_VALUE_START) {
+        if !value_header.starts_with(m.arg_value_start) {
             continue;
         }
         if !name.is_empty() {
             names.push(name.to_string());
         }
-        let value_start = block.len() - value_header.len() + ARG_VALUE_START.len();
+        let value_start = block.len() - value_header.len() + m.arg_value_start.len();
         cursor = block[value_start..]
-            .find(ARG_VALUE_END)
-            .map_or(block.len(), |end| value_start + end + ARG_VALUE_END.len());
+            .find(m.arg_value_end)
+            .map_or(block.len(), |end| value_start + end + m.arg_value_end.len());
     }
     names
 }
@@ -996,7 +1049,10 @@ mod tests {
         let invoke = input.strip_prefix(BLOCK_START).unwrap_or(input);
         let call = parse_glm47_invoke(invoke, &Glm47ParserConfig::default(), Some(&definitions))
             .expect("batch parse");
-        reorder_arguments(&call.function.arguments, &source_arg_key_order(invoke))
+        reorder_arguments(
+            &call.function.arguments,
+            &source_arg_key_order(invoke, GLM47_MARKERS),
+        )
     }
 
     fn assert_append_only(output: ToolParseResult, expected: &str) {
@@ -1514,14 +1570,8 @@ mod tests {
     fn native_abandon_discards_unpublished_arguments_at_reused_index() {
         let tools = file_tools();
         for name in ["write_file", "unknown"] {
-            let mut emitter = Glm47Emitter {
-                config: Glm47ParserConfig::default(),
-                tools: tools.iter().map(ToolDefinition::from).collect(),
-                partial: None,
-                pending_header: None,
-                searched_bytes: 0,
-                serialized_bytes: 0,
-            };
+            let mut emitter =
+                Glm47Emitter::new(Glm47ParserConfig::default(), GLM47_MARKERS, &tools);
             let abandoned = format!(
                 "{name}<arg_key>count</arg_key><arg_value>{}",
                 "2".repeat(8192)
@@ -1553,14 +1603,8 @@ mod tests {
     fn native_function_header_search_is_linear() {
         let tools = file_tools();
         for name in ["write_file", "unknown"] {
-            let mut emitter = Glm47Emitter {
-                config: Glm47ParserConfig::default(),
-                tools: tools.iter().map(ToolDefinition::from).collect(),
-                partial: None,
-                pending_header: None,
-                searched_bytes: 0,
-                serialized_bytes: 0,
-            };
+            let mut emitter =
+                Glm47Emitter::new(Glm47ParserConfig::default(), GLM47_MARKERS, &tools);
             let invoke = format!(
                 "{name}{}<arg_key>content</arg_key><arg_value>x</arg_value></tool_call>",
                 " ".repeat(8192)
@@ -1594,14 +1638,8 @@ mod tests {
             ("content".to_string(), " ".repeat(65_536)),
             ("k".repeat(8192), "\t\n".into()),
         ] {
-            let mut emitter = Glm47Emitter {
-                config: Glm47ParserConfig::default(),
-                tools: tools.iter().map(ToolDefinition::from).collect(),
-                partial: None,
-                pending_header: None,
-                searched_bytes: 0,
-                serialized_bytes: 0,
-            };
+            let mut emitter =
+                Glm47Emitter::new(Glm47ParserConfig::default(), GLM47_MARKERS, &tools);
             let invoke = format!(
                 "write_file<arg_key>{key}</arg_key>{whitespace}<arg_value>x</arg_value></tool_call>"
             );
@@ -1627,14 +1665,7 @@ mod tests {
     #[test]
     fn native_long_value_search_and_fragment_serialization_are_linear() {
         let tools = file_tools();
-        let mut emitter = Glm47Emitter {
-            config: Glm47ParserConfig::default(),
-            tools: tools.iter().map(ToolDefinition::from).collect(),
-            partial: None,
-            pending_header: None,
-            searched_bytes: 0,
-            serialized_bytes: 0,
-        };
+        let mut emitter = Glm47Emitter::new(Glm47ParserConfig::default(), GLM47_MARKERS, &tools);
         for length in [4096, 8192] {
             for marker in ["", BLOCK_END] {
                 emitter.reset();

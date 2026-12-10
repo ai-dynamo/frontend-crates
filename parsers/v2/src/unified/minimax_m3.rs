@@ -64,6 +64,7 @@ fn spec(tools: Arc<M3Tools>) -> WrappedBlockSpec {
             })
         }))),
         narrated_invoke_header_end: None,
+        reasoning_block_requires_invoke: false,
     }
 }
 

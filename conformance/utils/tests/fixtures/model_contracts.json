@@ -140,6 +140,7 @@
     "futureFromByFamily": {
       "beam": "0.10.5",
       "deepseek_v41": "0.10.5",
+      "hy_v4": "0.10.23",
       "kimi_k2": "0.10.5",
       "kimi_k3": "0.10.5",
       "minimax_m3": "0.10.5"
@@ -174,6 +175,7 @@
       "deepseek_v41",
       "glm47",
       "gpt_oss",
+      "hy_v4",
       "kimi_k2",
       "kimi_k3",
       "minimax_m3",
@@ -194,6 +196,7 @@
       "harmony",
       "harmony_text",
       "hermes",
+      "hy_v4",
       "inkling",
       "jamba",
       "kimi_k2",
