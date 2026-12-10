@@ -217,7 +217,7 @@ impl ProcessorSpec {
                     sparse_clip: SparseClip::KeepAll,
                 }))
             }
-            ProcessorSpec::NemotronVl(spec) | ProcessorSpec::NemotronVlVllm(spec) => {
+            ProcessorSpec::NemotronVl(spec) => {
                 spec.video.as_ref().ok_or_else(no_video)?;
                 None
             }
