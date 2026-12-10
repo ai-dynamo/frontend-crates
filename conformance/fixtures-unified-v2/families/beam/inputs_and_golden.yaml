@@ -2530,6 +2530,28 @@ requests:
     - 23
     - 8
     finish_step: true
+  145a9eeba38c00b3f11c24f8c66a927fbbae271eabf9eadeeee5b7ea1b4d6a38:
+    input: <|channel|>analysis<|message|>Plan.<|end|><|start|>assistant<|channel|>final<|message|>{"note":"<|end|>"}
+    init:
+      starting_state: None
+      tool_output_mode: Native
+      named_tool: null
+      structural_tag:
+        schema:
+          type: object
+          properties:
+            note:
+              type: string
+          required:
+          - note
+          additionalProperties: false
+        rejected:
+        - <|channel|>analysis<|message|>Plan.<|end|><|start|>assistant<|channel|>final<|message|>[]
+        - '<|channel|>analysis<|message|>Plan.<|end|><|start|>assistant<|channel|>final<|message|>{"note":'
+        - <|channel|>analysis<|message|>Plan.<|end|><|start|>assistant<|channel|>final<|message|>{"note":1}
+        - <|channel|>analysis<|message|>Plan.<|end|><|start|>assistant<|channel|>final<|message|>{}
+        - <|channel|>analysis<|message|>Plan.<|end|><|start|>assistant<|channel|>final<|message|>{"note":"x","analysis":"leaked"}
+    tools: tools_9db8284c68087826
   1555e38d937cd90f659d8491e9bfdd534918c9592c1eb8bc4942619f64e54242:
     init:
       starting_state: Reasoning
@@ -12493,3 +12515,15 @@ cases:
     golden:
     - kind: reasoning
       text: Let me think, I should run this command "grep -v '
+  structured_response_reasoning_closer_in_string_after_reasoning:
+    description: No-tools response_format schema whose JSON answer, after free reasoning, holds the family's own reasoning closer inside a string. The thought ends at its first closer; the second one is the string's value and stays in the response. A response schema constrains the answer to one JSON document, so a marker inside one of its strings is data. The real structural tag must accept the authored stream and every split and reject a wrong type, a missing or extra key and a non-object. Dynamo DYN-5961.
+    policy:
+    - P5
+    - I5
+    display_id: UNIFIED.36-structured_response_reasoning_closer_in_string_after_reasoning
+    request: 145a9eeba38c00b3f11c24f8c66a927fbbae271eabf9eadeeee5b7ea1b4d6a38
+    golden:
+    - kind: reasoning
+      text: Plan.
+    - kind: text
+      text: '{"note":"<|end|>"}'

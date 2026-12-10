@@ -8983,3 +8983,37 @@ records:
         - kind: reasoning
           text: Let me think, I should run this command "grep -v '
       - expected: []
+  structured_response_reasoning_closer_in_string:
+    case_key: UNIFIED.36-structured_response_reasoning_closer_in_string
+    request: 908e81095edb3d1f93178a4aea2672e275100ceb9364c6af799d694b3cb65959
+    output:
+      assembled:
+      - kind: text
+        text: '{"note":"</think>"}'
+      chunks:
+      - expected:
+        - kind: text
+          text: '{"note":"</think>"}'
+      - expected: []
+  structured_response_reasoning_closer_in_string_after_reasoning:
+    case_key: UNIFIED.36-structured_response_reasoning_closer_in_string_after_reasoning
+    request: 58c33981df52b35edfcdf36c369dadcad7a94ef79f0d84e235849bb2080853d8
+    output:
+      assembled:
+      - kind: reasoning
+        text: Plan.
+      - kind: text
+        text: '
+
+
+          {"note":"</think>"}'
+      chunks:
+      - expected:
+        - kind: reasoning
+          text: Plan.
+        - kind: text
+          text: '
+
+
+            {"note":"</think>"}'
+      - expected: []

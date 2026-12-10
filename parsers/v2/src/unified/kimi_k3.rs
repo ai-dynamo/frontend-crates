@@ -20,13 +20,14 @@ use crate::tool_calling::json_prefix::JsonPrefixState;
 use crate::tool_calling::kimi_progress::KimiProgress;
 use crate::tool_calling::scan::{
     GuidedInvokePrefix, GuidedInvokePrefixContext, InvokeBoundary, InvokeBoundaryFactory,
-    JsonStringState, ProseControl, ProseControlState, ProseGrammarSpan, find_first_outside_strings,
-    json_value_end, marker_prefix_suffix_len,
+    JsonAnswer, JsonAnswerScan, JsonStringState, ProseControl, ProseControlState, ProseGrammarSpan,
+    find_first_outside_strings, json_value_end, marker_prefix_suffix_len,
 };
 use crate::tool_calling::traits::{Tool, ToolCallDelta};
 use crate::unified::{
     GuidedChannel, GuidedChannelState, GuidedGrammar, GuidedReasoning, GuidedRouted, NativeUnified,
-    UnifiedParser, UnifiedParserInit, UnifiedParserOutput, UnifiedParserStartingState,
+    ResponseFraming, UnifiedParser, UnifiedParserInit, UnifiedParserOutput,
+    UnifiedParserStartingState,
 };
 
 const OPEN: &str = "<|open|>";
@@ -1730,6 +1731,8 @@ pub(crate) struct KimiK3Native {
     next_tool_index: usize,
     call_ids: Vec<String>,
     warned_trailing_after_done: bool,
+    response_framing: ResponseFraming,
+    json_answer: JsonAnswer,
 }
 
 impl KimiK3Native {
@@ -1746,11 +1749,25 @@ impl KimiK3Native {
             next_tool_index: 0,
             call_ids: Vec::new(),
             warned_trailing_after_done: false,
+            response_framing: ResponseFraming::default(),
+            json_answer: JsonAnswer::default(),
         }
     }
 
     fn drain(&mut self, flush: bool, output: &mut UnifiedParserOutput) {
         loop {
+            // See [`JsonAnswer`]: only the visible answer is scanned.
+            if matches!(self.mode, Mode::Idle | Mode::Response) {
+                match self.json_answer.scan(&self.buffer, flush) {
+                    JsonAnswerScan::Pending => break,
+                    JsonAnswerScan::Text(length) if length > 0 => {
+                        output.push_text(self.buffer.drain(..length).collect::<String>());
+                        self.prose.clear();
+                        continue;
+                    }
+                    JsonAnswerScan::Text(_) | JsonAnswerScan::Inactive => {}
+                }
+            }
             if matches!(self.mode, Mode::Idle | Mode::Response | Mode::Reasoning) {
                 let control = self.prose.classify(
                     &self.buffer,
@@ -1790,6 +1807,7 @@ impl KimiK3Native {
                     if self.mode == Mode::Reasoning {
                         output.push_reasoning(text);
                     } else {
+                        self.json_answer.note_text(&text);
                         output.push_text(text);
                     }
                 }
@@ -2398,6 +2416,9 @@ impl KimiK3Native {
         }
         let text: String = self.buffer.drain(..len).collect();
         self.prose.consume(&text);
+        if matches!(self.mode, Mode::Idle | Mode::Response) {
+            self.json_answer.note_text(&text);
+        }
         emit(output, text);
         true
     }
@@ -2422,10 +2443,16 @@ impl KimiK3Native {
         self.next_tool_index = 0;
         self.call_ids.clear();
         self.warned_trailing_after_done = false;
+        self.json_answer.reset(self.response_framing);
     }
 }
 
 impl NativeUnified for KimiK3Native {
+    fn set_response_framing(&mut self, framing: ResponseFraming) {
+        self.response_framing = framing;
+        self.json_answer.reset(framing);
+    }
+
     fn preserve_special_tokens(&self) -> bool {
         true
     }

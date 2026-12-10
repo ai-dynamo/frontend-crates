@@ -5752,6 +5752,28 @@ requests:
     - 12
     - 56
     finish_step: true
+  99301602c3c1944859c545656867e28a8af6155301ef7713717eb34cb1163f59:
+    input: Plan.</mm:think>{"note":"</mm:think>"}
+    init:
+      starting_state: Reasoning
+      tool_output_mode: Native
+      named_tool: null
+      structural_tag:
+        schema:
+          type: object
+          properties:
+            note:
+              type: string
+          required:
+          - note
+          additionalProperties: false
+        rejected:
+        - Plan.</mm:think>[]
+        - 'Plan.</mm:think>{"note":'
+        - Plan.</mm:think>{"note":1}
+        - Plan.</mm:think>{}
+        - Plan.</mm:think>{"note":"x","analysis":"leaked"}
+    tools: tools_9db8284c68087826
   9937952651cf9f41d008be3204195cb635b8d5c76ac84edaaf7ac93e16c5d41a:
     init:
       starting_state: Reasoning
@@ -6243,6 +6265,28 @@ requests:
     - 1
     - 12
     finish_step: true
+  ae55dd4651a10168170d8848ab3d968ea72c462b9c9882bbb3069320831dfeab:
+    input: '{"note":"</mm:think>"}'
+    init:
+      starting_state: None
+      tool_output_mode: Native
+      named_tool: null
+      structural_tag:
+        schema:
+          type: object
+          properties:
+            note:
+              type: string
+          required:
+          - note
+          additionalProperties: false
+        rejected:
+        - '[]'
+        - '{"note":'
+        - '{"note":1}'
+        - '{}'
+        - '{"note":"x","analysis":"leaked"}'
+    tools: tools_9db8284c68087826
   afc0233c34e044aafac1333d4fc5de4904f1a520e27260c637570153af591558:
     input: ']<]minimax[>[<tool_call>]<]minimax[>[<invoke name="log">]<]minimax[>[<note><mm:think>reconsider</mm:think>]<]minimax[>[</note>]<]minimax[>[</invoke>]<]minimax[>[</tool_call>'
     tools: tools_cbf47ccf5fd2ef00
@@ -13369,3 +13413,25 @@ cases:
     golden:
     - kind: reasoning
       text: Let me think, I should run this command "grep -v '
+  structured_response_reasoning_closer_in_string:
+    description: No-tools response_format schema whose JSON answer holds the family's own reasoning closer inside a string, with no thought before it. The closer is the string's value and stays in the response; reasoning is empty. A response schema constrains the answer to one JSON document, so a marker inside one of its strings is data. The real structural tag must accept the authored stream and every split and reject a wrong type, a missing or extra key and a non-object. Dynamo DYN-5961.
+    policy:
+    - P5
+    - I5
+    display_id: UNIFIED.36-structured_response_reasoning_closer_in_string
+    request: ae55dd4651a10168170d8848ab3d968ea72c462b9c9882bbb3069320831dfeab
+    golden:
+    - kind: text
+      text: '{"note":"</mm:think>"}'
+  structured_response_reasoning_closer_in_string_after_reasoning:
+    description: No-tools response_format schema whose JSON answer, after free reasoning, holds the family's own reasoning closer inside a string. The thought ends at its first closer; the second one is the string's value and stays in the response. A response schema constrains the answer to one JSON document, so a marker inside one of its strings is data. The real structural tag must accept the authored stream and every split and reject a wrong type, a missing or extra key and a non-object. Dynamo DYN-5961.
+    policy:
+    - P5
+    - I5
+    display_id: UNIFIED.36-structured_response_reasoning_closer_in_string_after_reasoning
+    request: 99301602c3c1944859c545656867e28a8af6155301ef7713717eb34cb1163f59
+    golden:
+    - kind: reasoning
+      text: Plan.
+    - kind: text
+      text: '{"note":"</mm:think>"}'

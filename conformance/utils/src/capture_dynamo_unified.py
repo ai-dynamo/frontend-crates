@@ -104,6 +104,10 @@ def legacy_tool_abandon_cfg(source: Path, lib: str) -> list[str]:
     return ["conformance_legacy_tool_abandon"]
 
 
+def response_framing_cfg(lib: str) -> list[str]:
+    return [] if "ResponseFraming" in lib else ["conformance_no_response_framing"]
+
+
 def declares_request_init(source: Path) -> bool:
     # 0.10.16 moved the UnifiedParser trait from src/unified/mod.rs to src/unified/parser.rs.
     trait = re.compile(r"\btrait UnifiedParser\b")
@@ -123,6 +127,7 @@ def prepare(target: dict, work: Path, target_dir: Path) -> dict:
     flags.extend(legacy_tool_abandon_cfg(source, lib))
     if muse_guided_json_unsupported(source):
         flags.append("conformance_muse_guided_unsupported")
+    flags.extend(response_framing_cfg(lib))
     if "create_unified_parser_for_family" not in lib:
         flags.append("conformance_split_only")
     if "create_unified_parser_for_family" in lib and "UnifiedParserEvent" not in lib:

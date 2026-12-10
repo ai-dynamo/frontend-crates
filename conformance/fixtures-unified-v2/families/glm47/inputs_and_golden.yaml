@@ -816,6 +816,17 @@ tools:
         text:
           not:
             type: integer
+  tools_75dd58c153074b2e:
+  - name: run
+    parameters:
+      type: object
+      properties:
+        cmd:
+          type: string
+  - name: get_time
+    parameters:
+      type: object
+      properties: {}
   tools_fbb97c1a6a0aceda:
   - name: schema_probe
     parameters:
@@ -1888,17 +1899,6 @@ tools:
         enum_text:
           $ref: '#/$defs/EnumAlias'
           nullable: true
-  tools_75dd58c153074b2e:
-  - name: run
-    parameters:
-      type: object
-      properties:
-        cmd:
-          type: string
-  - name: get_time
-    parameters:
-      type: object
-      properties: {}
 requests:
   007daaca42a3b0592281ac94df4f79f9f3742ec5577b7bc81c69cbfb2e992218:
     input: <tool_call>get_weather<arg_key>city</arg_key><arg_value>null</arg_value></tool_call>
@@ -3500,6 +3500,17 @@ requests:
     chunk_sizes:
     - 107
     finish_step: true
+  54af6b30812417884c3c2436d9d95bf8e492b19ca9e9cd8768616ce607f76a45:
+    input: <tool_call>run<arg_key>cmd</arg_key><arg_value>prefix</tool_call> first second</arg_value></tool_call>
+    tools: tools_75dd58c153074b2e
+    chunk_sizes:
+    - 53
+    - 12
+    - 6
+    - 7
+    - 12
+    - 12
+    finish_step: true
   55276c13bc6f6db15ec40050559faca816086d4241f35428a68f7510193021bd:
     input: <tool_call>schema_probe<arg_key>value</arg_key><arg_value>42</arg_value></tool_call>
     tools: tools_fbb97c1a6a0aceda
@@ -3513,6 +3524,14 @@ requests:
     - 2
     - 12
     - 12
+    finish_step: true
+  57315f15e1f2cbde430b2030f49d3d87a2918527cc210bc7268ee3412d8c927e:
+    input: <tool_call>run<arg_key>cmd</arg_key><arg_value>first</arg_value><arg_key>cmd</arg_key><arg_value>second</arg_value></tool_call><tool_call>get_time</tool_call>
+    tools: tools_75dd58c153074b2e
+    chunk_sizes:
+    - 64
+    - 63
+    - 31
     finish_step: true
   58ead30ec4cdd62c45b4c69f24d25024ab5f0737e02003a080538f4ee83a895a:
     init:
@@ -4463,6 +4482,28 @@ requests:
     - 12
     - 12
     finish_step: true
+  908e81095edb3d1f93178a4aea2672e275100ceb9364c6af799d694b3cb65959:
+    input: '{"note":"</think>"}'
+    init:
+      starting_state: None
+      tool_output_mode: Native
+      named_tool: null
+      structural_tag:
+        schema:
+          type: object
+          properties:
+            note:
+              type: string
+          required:
+          - note
+          additionalProperties: false
+        rejected:
+        - '[]'
+        - '{"note":'
+        - '{"note":1}'
+        - '{}'
+        - '{"note":"x","analysis":"leaked"}'
+    tools: tools_9db8284c68087826
   910211c49320022ba9c021c14a7bc476cfbc937ad39333030c0cbd993deb9c0d:
     input: <tool_call>schema_probe<arg_key>value</arg_key><arg_value>auto</arg_value></tool_call>
     tools: tools_20ef8090724eb9f3
@@ -5765,6 +5806,28 @@ requests:
     - 12
     - 6
     finish_step: true
+  d07e2385cea2b2217b974b6456420e460a9cdcea683b16f659a60df5dc458432:
+    input: Plan.</think>{"note":"</think>"}
+    init:
+      starting_state: Reasoning
+      tool_output_mode: Native
+      named_tool: null
+      structural_tag:
+        schema:
+          type: object
+          properties:
+            note:
+              type: string
+          required:
+          - note
+          additionalProperties: false
+        rejected:
+        - Plan.</think>[]
+        - 'Plan.</think>{"note":'
+        - Plan.</think>{"note":1}
+        - Plan.</think>{}
+        - Plan.</think>{"note":"x","analysis":"leaked"}
+    tools: tools_9db8284c68087826
   d204d73cc11e6c19653ffc0cdd376c24897f5b76c89792329fa406b9935bd095:
     input: <tool_call>schema_probe<arg_key>value</arg_key><arg_value>auto</arg_value></tool_call>
     tools: tools_592bf92c162ae226
@@ -5889,6 +5952,15 @@ requests:
     - 4
     - 12
     - 12
+    finish_step: true
+  d999b8bd75f2fa1010eb8ef95315c4d6e22f4e323e31d290a1b262602e13c6df:
+    input: <tool_call>run<arg_key>cmd</arg_key><arg_key>cmd</arg_key><arg_value>Paris</arg_value></tool_call>
+    tools: tools_75dd58c153074b2e
+    chunk_sizes:
+    - 36
+    - 33
+    - 5
+    - 24
     finish_step: true
   da632a1ae3342d8ceb8f07bed5f7198499052ae06dc11e23328809293ef07fad:
     init:
@@ -6530,34 +6602,6 @@ requests:
     - 4
     - 12
     - 12
-    finish_step: true
-  54af6b30812417884c3c2436d9d95bf8e492b19ca9e9cd8768616ce607f76a45:
-    input: <tool_call>run<arg_key>cmd</arg_key><arg_value>prefix</tool_call> first second</arg_value></tool_call>
-    tools: tools_75dd58c153074b2e
-    chunk_sizes:
-    - 53
-    - 12
-    - 6
-    - 7
-    - 12
-    - 12
-    finish_step: true
-  57315f15e1f2cbde430b2030f49d3d87a2918527cc210bc7268ee3412d8c927e:
-    input: <tool_call>run<arg_key>cmd</arg_key><arg_value>first</arg_value><arg_key>cmd</arg_key><arg_value>second</arg_value></tool_call><tool_call>get_time</tool_call>
-    tools: tools_75dd58c153074b2e
-    chunk_sizes:
-    - 64
-    - 63
-    - 31
-    finish_step: true
-  d999b8bd75f2fa1010eb8ef95315c4d6e22f4e323e31d290a1b262602e13c6df:
-    input: <tool_call>run<arg_key>cmd</arg_key><arg_key>cmd</arg_key><arg_value>Paris</arg_value></tool_call>
-    tools: tools_75dd58c153074b2e
-    chunk_sizes:
-    - 36
-    - 33
-    - 5
-    - 24
     finish_step: true
 cases:
   tool_only:
@@ -11225,10 +11269,10 @@ cases:
     - kind: reasoning
       text: Let me think, I should run this command "grep -v '
   glm47_duplicate_argument_key_progress:
-    description: GLM rejects repeated arg_key names even after a string prefix was emitted. The following independent call still completes; split-point tests cover whole-input rejection.
     policy:
     - I7
     - P2
+    description: GLM rejects repeated arg_key names even after a string prefix was emitted. The following independent call still completes; split-point tests cover whole-input rejection.
     display_id: UNIFIED.glm5-duplicate_argument_key_progress
     request: 57315f15e1f2cbde430b2030f49d3d87a2918527cc210bc7268ee3412d8c927e
     golden:
@@ -11236,10 +11280,10 @@ cases:
       name: get_time
       arguments: {}
   glm47_missing_middle_argument_value_progress:
-    description: GLM skips a closed arg_key with no arg_value when a later valid key/value follows. The later string emits progress before its value and call closers arrive.
     policy:
     - I7
     - P2
+    description: GLM skips a closed arg_key with no arg_value when a later valid key/value follows. The later string emits progress before its value and call closers arrive.
     display_id: UNIFIED.glm5-missing_middle_argument_value_progress
     request: d999b8bd75f2fa1010eb8ef95315c4d6e22f4e323e31d290a1b262602e13c6df
     golden:
@@ -11248,10 +11292,10 @@ cases:
       arguments:
         cmd: Paris
   glm47_ambiguous_outer_close_holdback:
-    description: GLM holds an outer-close marker and its suffix in an open string until arg_value closes. At EOF the same prefix can recover a missing value closer, so the suffix cannot be emitted early.
     policy:
     - I7
     - P2
+    description: GLM holds an outer-close marker and its suffix in an open string until arg_value closes. At EOF the same prefix can recover a missing value closer, so the suffix cannot be emitted early.
     display_id: UNIFIED.glm5-ambiguous_outer_close_holdback
     request: 54af6b30812417884c3c2436d9d95bf8e492b19ca9e9cd8768616ce607f76a45
     golden:
@@ -11259,3 +11303,25 @@ cases:
       name: run
       arguments:
         cmd: prefix</tool_call> first second
+  structured_response_reasoning_closer_in_string:
+    description: No-tools response_format schema whose JSON answer holds the family's own reasoning closer inside a string, with no thought before it. The closer is the string's value and stays in the response; reasoning is empty. A response schema constrains the answer to one JSON document, so a marker inside one of its strings is data. The real structural tag must accept the authored stream and every split and reject a wrong type, a missing or extra key and a non-object. Dynamo DYN-5961.
+    policy:
+    - P5
+    - I5
+    display_id: UNIFIED.36-structured_response_reasoning_closer_in_string
+    request: 908e81095edb3d1f93178a4aea2672e275100ceb9364c6af799d694b3cb65959
+    golden:
+    - kind: text
+      text: '{"note":"</think>"}'
+  structured_response_reasoning_closer_in_string_after_reasoning:
+    description: No-tools response_format schema whose JSON answer, after free reasoning, holds the family's own reasoning closer inside a string. The thought ends at its first closer; the second one is the string's value and stays in the response. A response schema constrains the answer to one JSON document, so a marker inside one of its strings is data. The real structural tag must accept the authored stream and every split and reject a wrong type, a missing or extra key and a non-object. Dynamo DYN-5961.
+    policy:
+    - P5
+    - I5
+    display_id: UNIFIED.36-structured_response_reasoning_closer_in_string_after_reasoning
+    request: d07e2385cea2b2217b974b6456420e460a9cdcea683b16f659a60df5dc458432
+    golden:
+    - kind: reasoning
+      text: Plan.
+    - kind: text
+      text: '{"note":"</think>"}'

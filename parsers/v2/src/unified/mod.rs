@@ -86,8 +86,9 @@ mod events;
 pub use events::{
     ArgumentFraming, InvalidGuidedPayload, InvalidGuidedPayloadKind, InvalidGuidedPayloadPolicy,
     MalformedToolCall, MalformedToolCallPolicy, MessagePhase, NativeToolCompletion,
-    ReasoningPrefillState, ToolCallPolicy, UnifiedEvent, UnifiedParserEvent, UnifiedParserInit,
-    UnifiedParserInputCapabilities, UnifiedParserStartingState, UnifiedToolOutputMode,
+    ReasoningPrefillState, ResponseFraming, ToolCallPolicy, UnifiedEvent, UnifiedParserEvent,
+    UnifiedParserInit, UnifiedParserInputCapabilities, UnifiedParserStartingState,
+    UnifiedToolOutputMode,
 };
 mod parser;
 pub use parser::{UnifiedParser, UnifiedParserContinuation, UnifiedParserExt};
@@ -2611,5 +2612,644 @@ mod initialize_preflight_tests {
         .expect("a supported mode must still initialize after two rejections");
         let out = p.push("plain text").unwrap();
         assert_eq!(out, vec![UnifiedParserEvent::Text("plain text".into())]);
+    }
+
+    /// Parse `input` whole, at every two-chunk split and one character per chunk.
+    fn constrained_json_parses(
+        family: &str,
+        tools: &[Tool],
+        state: UnifiedParserStartingState,
+        framing: ResponseFraming,
+        input: &str,
+    ) -> Vec<UnifiedEvent> {
+        let parser = || {
+            let mut parser = create_unified_parser_for_family(family, tools).unwrap();
+            parser.set_response_framing(framing).unwrap();
+            parser
+                .initialize_request(init(state, UnifiedToolOutputMode::Native))
+                .unwrap();
+            parser
+        };
+        let whole = parser().parse_complete(input).unwrap();
+        for split in input.char_indices().map(|(at, _)| at) {
+            let mut p = parser();
+            let mut output = p.push(&input[..split]).unwrap();
+            output.extend(p.push(&input[split..]).unwrap());
+            output.extend(p.finish().unwrap().events);
+            assert_eq!(assemble(&output), whole, "{family} split={split} {input:?}");
+        }
+        let mut p = parser();
+        let mut output = Vec::new();
+        for character in input.chars() {
+            output.extend(p.push(character.encode_utf8(&mut [0; 4])).unwrap());
+        }
+        output.extend(p.finish().unwrap().events);
+        assert_eq!(
+            assemble(&output),
+            whole,
+            "{family} one character per chunk {input:?}"
+        );
+        whole
+    }
+
+    /// A family, the starting state it needs, the text that closes a thought and
+    /// opens the answer, three of the family's own markers, and the text that ends
+    /// the answer.
+    type ConstrainedJsonFamily = (
+        &'static str,
+        UnifiedParserStartingState,
+        &'static str,
+        [&'static str; 3],
+        &'static str,
+    );
+
+    /// One row for every registered family.
+    fn constrained_json_families() -> Vec<ConstrainedJsonFamily> {
+        use UnifiedParserStartingState::{None, Reasoning};
+        vec![
+            (
+                "minimax_m3",
+                Reasoning,
+                "Plan.</mm:think>",
+                ["</mm:think>", "<mm:think>", "]<]minimax[>[<tool_call>"],
+                "",
+            ),
+            (
+                "qwen3",
+                Reasoning,
+                "Plan.</think>\n\n",
+                ["</think>", "<think>", "<tool_call>"],
+                "",
+            ),
+            (
+                "nemotron_v3",
+                Reasoning,
+                "Plan.</think>\n\n",
+                ["</think>", "<think>", "<tool_call>"],
+                "",
+            ),
+            (
+                "hermes",
+                None,
+                "<think>Plan.</think>",
+                ["</think>", "<think>", "<tool_call>"],
+                "",
+            ),
+            (
+                "deepseek_v4",
+                Reasoning,
+                "Plan.</think>",
+                ["</think>", "<think>", "<｜DSML｜tool_calls>"],
+                "",
+            ),
+            (
+                "deepseek_v41",
+                Reasoning,
+                "Plan.</think>",
+                ["</think>", "<think>", "<｜DSML｜ calls>"],
+                "",
+            ),
+            (
+                "glm47",
+                Reasoning,
+                "Plan.</think>",
+                ["</think>", "<think>", "<tool_call>"],
+                "",
+            ),
+            (
+                "kimi_k2",
+                Reasoning,
+                "Plan.</think>",
+                ["</think>", "<think>", "<|tool_calls_section_begin|>"],
+                "",
+            ),
+            (
+                "kimi_k3",
+                Reasoning,
+                "Plan.<|close|>think<|sep|>",
+                [
+                    "<|close|>think<|sep|>",
+                    "<|open|>think<|sep|>",
+                    "<|open|>call",
+                ],
+                "",
+            ),
+            (
+                "gemma4",
+                None,
+                "<|channel>thought\nPlan.<channel|>",
+                ["<channel|>", "<|channel>thought\\n", "<|tool_call>"],
+                "",
+            ),
+            (
+                "mistral_4",
+                None,
+                "[THINK]Plan.[/THINK]",
+                ["[/THINK]", "[THINK]", "[TOOL_CALLS]"],
+                "",
+            ),
+            (
+                "gpt_oss",
+                None,
+                "<|channel|>analysis<|message|>Plan.<|end|><|start|>assistant<|channel|>final<|message|>",
+                ["<|end|>", "<|channel|>", "<|call|>"],
+                "<|return|>",
+            ),
+            (
+                "beam",
+                None,
+                "<|channel|>analysis<|message|>Plan.<|end|><|start|>assistant<|channel|>final<|message|>",
+                ["<|end|>", "<|channel|>", "<|call|>"],
+                "",
+            ),
+            (
+                "muse_spark",
+                Reasoning,
+                "Plan.<|eom|><|start|>assistant to=user<|message|>",
+                ["<|eom|>", "<|start|>", "<|message|>"],
+                "",
+            ),
+            (
+                "muse_glimmer",
+                None,
+                "<|start|>assistant to=self<|message|>Plan.<|eom|><|start|>assistant<|message|>",
+                ["<|eom|>", "<|start|>", "<|message|>"],
+                "",
+            ),
+        ]
+    }
+
+    #[test]
+    fn constrained_json_answer_keeps_family_markers_after_a_thought() {
+        let rows = constrained_json_families();
+        for family in builtin_unified_families() {
+            let canonical = canonical_unified_family(family).unwrap();
+            assert!(
+                rows.iter().any(|row| row.0 == canonical),
+                "{family} needs a row"
+            );
+        }
+        for (family, state, before, markers, after) in rows {
+            let blank = &before[before.trim_end().len()..];
+            for marker in markers {
+                // A string answer is a document as well.
+                let string = format!(r#""{marker}""#);
+                let object = format!(r#"{{"note":"{marker}","more":["{marker}"]}}"#);
+                for answer in [object, string] {
+                    assert_eq!(
+                        constrained_json_parses(
+                            family,
+                            &[],
+                            state,
+                            ResponseFraming::ConstrainedJson,
+                            &format!("{before}{answer}{after}"),
+                        ),
+                        [
+                            UnifiedEvent::Reasoning {
+                                text: "Plan.".into()
+                            },
+                            UnifiedEvent::Text {
+                                text: format!("{blank}{answer}")
+                            },
+                        ],
+                        "{family} {marker:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn constrained_json_answer_starts_at_the_parsers_own_reasoning_boundary() {
+        use ResponseFraming::{ConstrainedJson, Lenient};
+        use UnifiedParserStartingState::{None, Reasoning, Response};
+        let reasoning = |text: &str| UnifiedEvent::Reasoning { text: text.into() };
+        let text = |text: &str| UnifiedEvent::Text { text: text.into() };
+        let parse = |family, state, input: &str| {
+            constrained_json_parses(family, &[], state, ConstrainedJson, input)
+        };
+        for (family, open, close) in [
+            ("minimax_m3", "<mm:think>", "</mm:think>"),
+            ("qwen3", "<think>", "</think>"),
+        ] {
+            let answer = format!(r#"{{"note":"{close}"}}"#);
+            // With no thought at all, in the neutral and the prefilled-answer state.
+            for state in [None, Response] {
+                assert_eq!(parse(family, state, &answer), [text(&answer)], "{family}");
+            }
+            // After a thought the model opened itself.
+            assert_eq!(
+                parse(family, None, &format!("{open}Plan.{close}{answer}")),
+                [reasoning("Plan."), text(&answer)],
+                "{family}"
+            );
+            // A thought the prompt opened ends at its closer and nowhere else: one that
+            // looks like a document, or quotes one, stays reasoning.
+            for thought in [
+                r#"{"city":"Paris"}"#,
+                r#"{"plan":"x"#,
+                r#"["step one","step two"] so far"#,
+            ] {
+                assert_eq!(
+                    parse(family, Reasoning, thought),
+                    [reasoning(thought)],
+                    "{family} {thought:?}"
+                );
+            }
+            let thought = r#"Draft {"note":"x"} with a " quote."#;
+            assert_eq!(
+                parse(family, Reasoning, &format!("{thought}{close}{answer}")),
+                [reasoning(thought), text(&answer)],
+                "{family}"
+            );
+            // Escapes, nesting, scalars and blanks inside the document; a
+            // length-limited document.
+            for document in [
+                format!(r#"{{"a":["x\"{close}",{{"b":"\\"}}],"c":"{close}{open}"}}"#),
+                format!(r#"[{{"note":"{close}"}},"{open}"]"#),
+                format!(r#"{{"n":-1.5e+3,"ok":true,"x":null,"a":{{}},"note":"{close}"}}"#),
+                format!("{{\n  \"n\": 1,\n  \"note\": \"{close}\"\n}}"),
+                format!(r#"[1,"{close}"]"#),
+                format!(r#"{{"note":"{close} and then"#),
+                format!(r#"{{"note":"cut inside the marker {}"#, &close[..3]),
+                // A string is a document too, closed or cut short.
+                format!(r#""{close}""#),
+                format!(r#""a \" then {close}"#),
+            ] {
+                assert_eq!(
+                    parse(family, Reasoning, &format!("Plan.{close} {document}")),
+                    [reasoning("Plan."), text(&format!(" {document}"))],
+                    "{family}"
+                );
+            }
+            // After the document closes the stream is parsed as before.
+            assert_eq!(
+                parse(
+                    family,
+                    Reasoning,
+                    &format!("Plan.{close}{answer}{close} tail \"{close}\"")
+                ),
+                [reasoning("Plan."), text(&format!(r#"{answer} tail """#))],
+                "{family}"
+            );
+            // Anything that is not a leading document is parsed exactly as it is
+            // without the framing.
+            for input in [
+                format!("Plan.{close}The literal \"{close}\" marker."),
+                format!("Plan.{close}Answer: {answer}"),
+                format!("Plan.{close}{{not json \"{close}\"}}"),
+                format!("Plan.{close}{{ not json \"{close}\" }}"),
+                format!("Plan.{close}{{\"a\":{close}\"x\"}}"),
+                format!("Plan.{close}[THINK] \"{close}\""),
+                format!("Plan.{close}{{"),
+                format!("Plan.{close}\"Paris\" is the answer.{close} \"{close}\""),
+            ] {
+                assert_eq!(
+                    parse(family, Reasoning, &input),
+                    constrained_json_parses(family, &[], Reasoning, Lenient, &input),
+                    "{family} {input:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn constrained_json_answer_leaves_tool_calls_around_it_intact() {
+        let tools = [Tool {
+            name: "get_weather".into(),
+            description: Option::None,
+            parameters: serde_json::json!({
+                "type": "object",
+                "properties": {"city": {"type": "string"}}
+            }),
+            strict: Option::None,
+        }];
+        let call = "<tool_call>\n<function=get_weather>\n<parameter=city>\nParis\n</parameter>\n</function>\n</tool_call>";
+        let answer = r#"{"note":"<tool_call>"}"#;
+        let weather = UnifiedEvent::ToolCall {
+            name: "get_weather".into(),
+            arguments: serde_json::json!({"city": "Paris"}),
+        };
+        let reasoning = UnifiedEvent::Reasoning {
+            text: "Plan.".into(),
+        };
+        let parse = |input: &str| {
+            constrained_json_parses(
+                "qwen3",
+                &tools,
+                UnifiedParserStartingState::Reasoning,
+                ResponseFraming::ConstrainedJson,
+                input,
+            )
+        };
+        // A call after the document, and a call instead of a document.
+        assert_eq!(
+            parse(&format!("Plan.</think>{answer}{call}")),
+            [
+                reasoning.clone(),
+                UnifiedEvent::Text {
+                    text: answer.into()
+                },
+                weather.clone(),
+            ]
+        );
+        assert_eq!(
+            parse(&format!("Plan.</think>{call}")),
+            [reasoning.clone(), weather.clone()]
+        );
+        // A call the model made while thinking, then the document.
+        assert_eq!(
+            parse(&format!("Plan.{call}</think>{answer}")),
+            [
+                reasoning.clone(),
+                weather.clone(),
+                UnifiedEvent::Text {
+                    text: answer.into()
+                },
+            ]
+        );
+        // The document ends at the first byte that is not JSON, so a call there is
+        // still a call, also when its marker starts with a JSON bracket.
+        let cut = UnifiedEvent::Text {
+            text: r#"{"a":1,"#.into(),
+        };
+        assert_eq!(
+            parse(&format!(r#"Plan.</think>{{"a":1,{call}"#)),
+            [reasoning.clone(), cut.clone(), weather.clone()]
+        );
+        let mistral = |framing, input: &str| {
+            constrained_json_parses(
+                "mistral_4",
+                &tools,
+                UnifiedParserStartingState::None,
+                framing,
+                input,
+            )
+        };
+        // Where JSON accepts a nested `[` (an array element, an object value) the
+        // marker's own `[` is not part of the document either.
+        for document in [r#"{"a":1,"#, "[1,", r#"{"a":"#, "[[1],", "[ ", r#"{"a":{"#] {
+            assert_eq!(
+                mistral(
+                    ResponseFraming::ConstrainedJson,
+                    &format!(
+                        r#"[THINK]Plan.[/THINK]{document}[TOOL_CALLS]get_weather[ARGS]{{"city":"Paris"}}"#
+                    ),
+                ),
+                [
+                    reasoning.clone(),
+                    UnifiedEvent::Text {
+                        text: document.into()
+                    },
+                    weather.clone(),
+                ],
+                "{document:?}"
+            );
+            let thought = format!("[THINK]Plan.[/THINK]{document}[THINK]More.[/THINK]done");
+            assert_eq!(
+                mistral(ResponseFraming::ConstrainedJson, &thought),
+                mistral(ResponseFraming::Lenient, &thought),
+                "{document:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn constrained_json_answer_is_read_in_each_visible_message() {
+        // Progress text in an earlier message does not leave the answer unread.
+        let answer = r#"{"note":"<|eom|>"}"#;
+        assert_eq!(
+            constrained_json_parses(
+                "muse_spark",
+                &[],
+                UnifiedParserStartingState::Reasoning,
+                ResponseFraming::ConstrainedJson,
+                &format!(
+                    "Plan.<|eom|><|start|>assistant to=commentary<|message|>Checking.<|eom|>\
+                     <|start|>assistant to=user<|message|>{answer}"
+                ),
+            ),
+            [
+                UnifiedEvent::Reasoning {
+                    text: "Plan.".into()
+                },
+                UnifiedEvent::Text {
+                    text: format!("Checking.{answer}")
+                },
+            ]
+        );
+        // A channel body that is one string, closed or cut short, in every message
+        // and in a prefilled answer.
+        use ResponseFraming::{ConstrainedJson, Lenient};
+        use UnifiedParserStartingState::{None, Response};
+        let text = |text: &str| [UnifiedEvent::Text { text: text.into() }];
+        let beam = |state, framing, input: &str| {
+            constrained_json_parses("beam", &[], state, framing, input)
+        };
+        const FINAL: &str = "<|channel|>final<|message|>";
+        assert_eq!(
+            beam(
+                None,
+                ConstrainedJson,
+                &format!(
+                    r#"{FINAL}"<|end|>"<|end|><|start|>assistant{FINAL} "a \" \u00e9 <|call|>"<|return|>"#
+                )
+            ),
+            text(r#""<|end|>" "a \" \u00e9 <|call|>""#)
+        );
+        assert_eq!(
+            beam(
+                None,
+                ConstrainedJson,
+                &format!(r#"{FINAL}"a \" then <|end|>"#)
+            ),
+            text(r#""a \" then <|end|>"#)
+        );
+        assert_eq!(
+            beam(Response, ConstrainedJson, r#""<|return|>"<|return|>"#),
+            text(r#""<|return|>""#)
+        );
+        // The string ends at its closing quote, so a later quote holds nothing. It
+        // also ends at a byte a string cannot hold, and a thought is not a document.
+        for input in [
+            format!(r#"{FINAL}"Paris" is the capital of "France<|return|>"#),
+            format!(r#"{FINAL}"Paris"<|return|> and "more<|return|>"#),
+            format!("{FINAL}\"Line one\nLine two<|return|>"),
+            format!(r#"{FINAL}"C:\q<|return|>"#),
+            format!(r#"{FINAL}"\u12G<|return|>"#),
+            format!(
+                r#"<|channel|>analysis<|message|>"quoted<|end|><|start|>assistant{FINAL}ok<|return|>"#
+            ),
+        ] {
+            assert_eq!(
+                beam(None, ConstrainedJson, &input),
+                beam(None, Lenient, &input),
+                "{input:?}"
+            );
+        }
+        // A call after the string is still a call.
+        let tools = [Tool {
+            name: "get_weather".into(),
+            description: Option::None,
+            parameters: serde_json::json!({
+                "type": "object",
+                "properties": {"city": {"type": "string"}}
+            }),
+            strict: Option::None,
+        }];
+        assert_eq!(
+            constrained_json_parses(
+                "beam",
+                &tools,
+                None,
+                ConstrainedJson,
+                &format!(
+                    "{FINAL}\"<|call|>\"<|end|><|start|>assistant to=get_weather<|channel|>analysis \
+                     <|constrain|>xml<|message|><rfl:parameter name=\"city\">\nParis\n</rfl:parameter><|call|>"
+                ),
+            ),
+            [
+                UnifiedEvent::Text {
+                    text: r#""<|call|>""#.into()
+                },
+                UnifiedEvent::ToolCall {
+                    name: "get_weather".into(),
+                    arguments: serde_json::json!({"city": "Paris"}),
+                },
+            ]
+        );
+        // A stream that ended inside a string does not leak into the next one.
+        let mut parser = create_unified_parser_for_family("beam", &[]).unwrap();
+        parser.set_response_framing(ConstrainedJson).unwrap();
+        let start = init(Response, UnifiedToolOutputMode::Native);
+        parser.initialize_request(start.clone()).unwrap();
+        parser.push(r#""open"#).unwrap();
+        for answer in [r#""<|end|>""#, r#"{"note":"<|end|>"}"#] {
+            parser.reset();
+            parser.initialize_request(start.clone()).unwrap();
+            assert_eq!(
+                parser.parse_complete(&format!("{answer}<|end|>")).unwrap(),
+                text(answer)
+            );
+        }
+    }
+
+    /// The three scanners that read the document, one family each.
+    fn constrained_json_scanner_families() -> impl Iterator<Item = ConstrainedJsonFamily> {
+        constrained_json_families()
+            .into_iter()
+            .filter(|row| ["qwen3", "kimi_k3", "muse_spark"].contains(&row.0))
+    }
+
+    #[test]
+    fn constrained_json_answer_streams_as_it_arrives() {
+        for (family, state, before, _, _) in constrained_json_scanner_families() {
+            let mut parser = create_unified_parser_for_family(family, &[]).unwrap();
+            parser
+                .set_response_framing(ResponseFraming::ConstrainedJson)
+                .unwrap();
+            parser
+                .initialize_request(init(state, UnifiedToolOutputMode::Native))
+                .unwrap();
+            parser.push(before).unwrap();
+            // An opener, a long run of blanks and a key cut short: nothing waits
+            // for the end of the stream.
+            let document = format!("{{{}\"no", " ".repeat(64));
+            let mut text = String::new();
+            for character in document.chars() {
+                for event in parser.push(character.encode_utf8(&mut [0; 4])).unwrap() {
+                    if let UnifiedParserEvent::Text(piece) = event {
+                        text.push_str(&piece);
+                    }
+                }
+            }
+            assert_eq!(text.trim_start(), document, "{family}");
+        }
+    }
+
+    #[test]
+    fn response_framing_leaves_guided_tool_output_to_its_reader() {
+        let tools = [Tool {
+            name: "get_weather".into(),
+            description: Option::None,
+            parameters: serde_json::json!({
+                "type": "object",
+                "properties": {"city": {"type": "string"}}
+            }),
+            strict: Option::None,
+        }];
+        let call = r#"{"name":"get_weather","arguments":{"city":"</think>"}}"#;
+        for (family, state, before, _, _) in constrained_json_scanner_families() {
+            let parse = |framing| {
+                let mut parser = create_unified_parser_for_family(family, &tools).unwrap();
+                parser.set_response_framing(framing).unwrap();
+                parser
+                    .initialize_request(init(
+                        state,
+                        UnifiedToolOutputMode::GuidedJson {
+                            named_tool: Option::None,
+                        },
+                    ))
+                    .unwrap();
+                let mut output = Vec::new();
+                for character in format!("{before}{call}").chars() {
+                    output.extend(parser.push(character.encode_utf8(&mut [0; 4])).unwrap());
+                }
+                output.extend(parser.finish().unwrap().events);
+                assemble(&output)
+            };
+            let guided = parse(ResponseFraming::Lenient);
+            // This bare payload is the guided form of the first two families only;
+            // the framing must change nothing for any of them.
+            assert!(
+                family == "muse_spark"
+                    || guided.contains(&UnifiedEvent::ToolCall {
+                        name: "get_weather".into(),
+                        arguments: serde_json::json!({"city": "</think>"}),
+                    }),
+                "{family} {guided:?}"
+            );
+            assert_eq!(parse(ResponseFraming::ConstrainedJson), guided, "{family}");
+        }
+    }
+
+    #[test]
+    fn response_framing_is_request_scoped_and_survives_reset() {
+        for (family, state, before, markers, _) in constrained_json_scanner_families() {
+            let document = format!(r#"{{"note":"{}"}}"#, markers[0]);
+            let answer = format!("{before}{document}");
+            let want = [
+                UnifiedEvent::Reasoning {
+                    text: "Plan.".into(),
+                },
+                UnifiedEvent::Text {
+                    text: format!("{}{document}", &before[before.trim_end().len()..]),
+                },
+            ];
+            let start = init(state, UnifiedToolOutputMode::Native);
+            let mut parser = create_unified_parser_for_family(family, &[]).unwrap();
+            parser
+                .set_response_framing(ResponseFraming::ConstrainedJson)
+                .unwrap();
+            parser.initialize_request(start.clone()).unwrap();
+            assert_eq!(parser.parse_complete(&answer).unwrap(), want, "{family}");
+            // A stream that ended inside a string does not leak into the next one.
+            parser.reset();
+            parser.initialize_request(start.clone()).unwrap();
+            parser.push(&format!(r#"{before}{{"note":"open"#)).unwrap();
+            parser.reset();
+            parser.initialize_request(start.clone()).unwrap();
+            assert_eq!(parser.parse_complete(&answer).unwrap(), want, "{family}");
+            // The framing is fixed once parsing has started.
+            parser.reset();
+            parser.initialize_request(start).unwrap();
+            parser.push("Plan.").unwrap();
+            assert!(
+                parser
+                    .set_response_framing(ResponseFraming::Lenient)
+                    .is_err(),
+                "{family}"
+            );
+        }
     }
 }
