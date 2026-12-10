@@ -636,21 +636,39 @@ fn gemma4() -> Checkpoint {
     }
 }
 
-/// The trimmed `config.json` and the `processor_config.json` of tencent/Hy4, as
-/// the video fixtures keep them.
+/// The trimmed `config.json` and the `processor_config.json` of tencent/Hy4,
+/// and its image tokens.
 fn hy_v4_vl() -> Checkpoint {
-    let file = |file: &str| fixture(&format!("hy_v4_vl_video/models/hy4/{file}"));
+    let file = |file: &str| fixture(&format!("hy_v4_vl/{file}"));
+    let token = |id: i32, content: &str| json!({"id": id, "content": content});
     Checkpoint {
         name: "hy4",
         files: vec![
             ("config.json", file("config.json")),
             ("processor_config.json", file("processor_config.json")),
+            (
+                "tokenizer_config.json",
+                json!({
+                    "image_start_token": "<｜hy_image▁start:opensource｜>",
+                    "image_end_token": "<｜hy_image▁end:opensource｜>",
+                    "image_token": "<｜hy_image▁pad:opensource｜>",
+                    "processor_class": "HYV4VLProcessor"
+                }),
+            ),
+            (
+                "tokenizer.json",
+                json!({"added_tokens": [
+                    token(120118, "<｜hy_image▁start:opensource｜>"),
+                    token(120119, "<｜hy_image▁end:opensource｜>"),
+                    token(120120, "<｜hy_image▁pad:opensource｜>"),
+                ]}),
+            ),
         ],
         facts: (
             MRope,
             ImageProcessor,
             true,
-            (120120, Some(120124), Some(120118), Some(120119)),
+            (120120, None, Some(120118), Some(120119)),
         ),
     }
 }

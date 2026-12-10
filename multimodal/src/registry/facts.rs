@@ -160,7 +160,6 @@ impl ProcessorSpec {
                 MRope,
                 ImageProcessor,
                 MediaTokenIds {
-                    video: spec.video.as_ref().map(|video| video.video_token_id),
                     image_start: spec.image_start_token_id,
                     image_end: spec.image_end_token_id,
                     ..ids(spec.image_token_id)
