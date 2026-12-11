@@ -46,6 +46,7 @@ mod python;
 pub mod qwen4;
 pub mod request_rules;
 mod template;
+pub mod thinking;
 
 pub use template::{
     ChatTemplate, ChatTemplateContentFormat, ChatTemplateValue, ContextMixins, MediaPlaceholders,
@@ -171,6 +172,8 @@ pub struct RenderedPrompt {
     /// segments belong to that stub so callers can apply the same convention
     /// without hardcoding a token count. Zero for every other prompt.
     pending_segments: usize,
+    /// Thinking state the selected formatter applied, when it can report one.
+    applied_thinking: Option<bool>,
 }
 
 impl RenderedPrompt {
@@ -180,6 +183,7 @@ impl RenderedPrompt {
             segments: None,
             generation_state: GenerationState::Unknown,
             pending_segments: 0,
+            applied_thinking: None,
         }
     }
 
@@ -209,6 +213,7 @@ impl RenderedPrompt {
             segments: Some(segments),
             generation_state: GenerationState::Unknown,
             pending_segments,
+            applied_thinking: None,
         }
     }
 
@@ -219,6 +224,19 @@ impl RenderedPrompt {
     pub fn with_generation_state(mut self, state: GenerationState) -> Self {
         self.generation_state = state;
         self
+    }
+
+    /// Attach the thinking state applied by this formatter.
+    /// Dynamo keeps its own request rules until it adopts parser preparation.
+    pub fn with_applied_thinking(mut self, thinking: Option<bool>) -> Self {
+        self.applied_thinking = thinking;
+        self
+    }
+
+    /// Thinking state applied by this formatter, or None when it cannot report one.
+    /// Dynamo keeps its own request rules until it adopts parser preparation.
+    pub fn applied_thinking(&self) -> Option<bool> {
+        self.applied_thinking
     }
 
     pub fn generation_state(&self) -> GenerationState {
@@ -590,6 +608,17 @@ mod rendered_prompt_tests {
             RenderedPrompt::text("a".to_string())
                 .pending_encode_segments()
                 .is_none()
+        );
+    }
+
+    #[test]
+    fn rendered_prompt_exposes_formatter_applied_thinking() {
+        let prompt =
+            RenderedPrompt::text("assistant".to_string()).with_applied_thinking(Some(true));
+        assert_eq!(prompt.applied_thinking(), Some(true));
+        assert_eq!(
+            RenderedPrompt::text("assistant".to_string()).applied_thinking(),
+            None
         );
     }
 

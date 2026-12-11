@@ -29,12 +29,36 @@ use std::{collections::HashSet, sync::Arc};
 
 /// The namespace token emitted before every M3 tag.
 const NS: &str = "]<]minimax[>[";
-const BLOCK_START: &str = "]<]minimax[>[<tool_call>";
+pub(super) const BLOCK_START: &str = "]<]minimax[>[<tool_call>";
 const BLOCK_END: &str = "]<]minimax[>[</tool_call>";
 /// Bare `<invoke` (no trailing `>`): matches both `<invoke name="...">` and the
 /// malformed nameless `<invoke>` (whose parse yields no call and is dropped).
-const FUNCTION_START: &str = "]<]minimax[>[<invoke";
+pub(super) const FUNCTION_START: &str = "]<]minimax[>[<invoke";
 const FUNCTION_END: &str = "]<]minimax[>[</invoke>";
+
+pub(super) fn batch_native_call_end(input: &str) -> Option<usize> {
+    fn invoke_end(input: &str) -> Option<usize> {
+        input.starts_with(FUNCTION_START).then_some(())?;
+        // Batch inference has no tool schema. Require a confirmed boundary;
+        // the streaming parser's EOF recovery is not evidence of a full call.
+        M3InvokeBoundary {
+            require_balanced_tags: true,
+            ..Default::default()
+        }
+        .end_append(input, "", false, 0)
+    }
+
+    let Some(mut tail) = input.strip_prefix(BLOCK_START) else {
+        return invoke_end(input);
+    };
+    loop {
+        tail = tail.trim_start();
+        if tail.starts_with(BLOCK_END) {
+            return Some(input.len() - tail.len() + BLOCK_END.len());
+        }
+        tail = &tail[invoke_end(tail)?..];
+    }
+}
 
 fn spec(tools: Arc<M3Tools>) -> WrappedBlockSpec {
     WrappedBlockSpec {
@@ -72,6 +96,7 @@ fn spec(tools: Arc<M3Tools>) -> WrappedBlockSpec {
 #[derive(Default)]
 struct M3InvokeBoundary {
     tools: Arc<M3Tools>,
+    require_balanced_tags: bool,
     name: Option<String>,
     cursor: usize,
     tag_scanned: usize,
@@ -224,8 +249,17 @@ impl InvokeBoundary for M3InvokeBoundary {
                 self.name = parse_invoke_name(attributes);
             } else if let Some(name) = tag.strip_prefix('/') {
                 if self.path.is_empty() && name == "invoke" {
+                    if self.require_balanced_tags && self.name.as_deref().is_none_or(str::is_empty)
+                    {
+                        return None;
+                    }
                     self.completed_end = Some(self.cursor);
                     return self.completed_end;
+                }
+                // Without the schema, a mismatched closer may be literal
+                // data in the current parameter. It cannot confirm an end.
+                if self.require_balanced_tags && self.path.last().is_none_or(|part| part != name) {
+                    return None;
                 }
                 if let Some(at) = self.path.iter().rposition(|part| part == name) {
                     self.path.truncate(at);
@@ -571,6 +605,30 @@ pub(crate) fn minimax_m3_unified(tools: &[Tool]) -> Box<dyn UnifiedParser> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn batch_native_call_end_accepts_only_complete_bare_or_wrapped_calls() {
+        let bare = format!("{FUNCTION_START} name=\"x\">{NS}<x>v{NS}</x>{FUNCTION_END}");
+        assert_eq!(batch_native_call_end(&bare), Some(bare.len()));
+
+        let wrapped = format!("{BLOCK_START}{bare}{BLOCK_END}");
+        assert_eq!(batch_native_call_end(&wrapped), Some(wrapped.len()));
+
+        let empty_name = format!("{FUNCTION_START} name=\"\">{NS}</invoke>");
+        let mismatched_close =
+            format!("{FUNCTION_START} name=\"x\">{NS}<x>v{NS}</y>{FUNCTION_END}");
+        let rejected = [
+            "",
+            "ordinary prose",
+            "<invoke name=\"x\">value</invoke>",
+            empty_name.as_str(),
+            mismatched_close.as_str(),
+            &format!(".{bare}"),
+        ];
+        for input in rejected {
+            assert_eq!(batch_native_call_end(input), None, "{input:?}");
+        }
+    }
 
     #[test]
     fn boundary_work_is_linear_for_long_headers_and_values() {

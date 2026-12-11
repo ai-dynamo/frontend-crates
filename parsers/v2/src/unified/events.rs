@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 /// Name, variant order and payload shapes are aligned with the peer trait's event
 /// type, so the two translate variant-for-variant under a compiler rather than by
 /// a reader's judgement.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum UnifiedParserEvent {
     /// Keep commentary separate from final answers when phase preservation is enabled.
     MessageStart(MessagePhase),
@@ -63,7 +63,7 @@ pub enum UnifiedEvent {
 }
 
 /// Assistant-channel state established by the rendered generation prompt.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum UnifiedParserStartingState {
     /// Use the family default, including implicit reasoning where configured.
     #[default]
@@ -75,7 +75,7 @@ pub enum UnifiedParserStartingState {
 }
 
 /// Tool-call wire format selected for one request.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum UnifiedToolOutputMode {
     /// Model-native tool-call markup.
     #[default]
@@ -111,7 +111,7 @@ pub enum UnifiedToolOutputMode {
 ///
 /// So streaming is a THIRD contract that callers opt into, and the two existing
 /// ones behave exactly as they did before.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum InvalidGuidedPayloadPolicy {
     /// Return a typed error so the serving layer can reject or retry the output.
     #[default]
@@ -139,7 +139,7 @@ pub enum InvalidGuidedPayloadPolicy {
 /// Prompt inspection and backend request resolution happen before this value is
 /// built. Passing one owned object prevents starting state, wire format, and
 /// malformed-payload policy from being initialized through paths that can drift.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UnifiedParserInit {
     pub prompt_token_ids: Vec<u32>,
     pub starting_state: UnifiedParserStartingState,
@@ -176,7 +176,7 @@ impl UnifiedParserInit {
 /// What a native parser does with a tool call whose envelope or body is malformed
 /// (missing terminator, header only, unclosed parameter). Not a guided-JSON policy;
 /// see [`InvalidGuidedPayloadPolicy`] for that.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum MalformedToolCallPolicy {
     /// Best effort: discard only the bad region and keep parsing (conformance default).
     #[default]
@@ -187,7 +187,8 @@ pub enum MalformedToolCallPolicy {
 }
 
 /// How a native tool body frames argument values.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum ArgumentFraming {
     /// A value runs to the first closing tag, as the reference regex does.
     #[default]
@@ -209,7 +210,7 @@ pub enum ArgumentFraming {
 
 /// Request-scoped native tool-call policy. Apply with
 /// [`super::UnifiedParser::set_tool_call_policy`] before the first push.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ToolCallPolicy {
     pub malformed: MalformedToolCallPolicy,
     pub argument_framing: ArgumentFraming,

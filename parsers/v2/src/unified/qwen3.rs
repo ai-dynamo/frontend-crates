@@ -1277,6 +1277,29 @@ mod tests {
     }
 
     #[test]
+    fn native_and_guided_modes_make_distinct_decisions_for_one_native_envelope() {
+        let input = "<tool_call><function=get_weather><parameter=city>Paris</parameter></function></tool_call>";
+        let tools = weather_tools();
+
+        let native = events(&tools, &[input]);
+        assert_eq!(
+            native,
+            vec![call("get_weather", serde_json::json!({"city": "Paris"}))]
+        );
+
+        let guided = configured_events(
+            &tools,
+            UnifiedParserStartingState::None,
+            UnifiedToolOutputMode::GuidedJson { named_tool: None },
+            &[input],
+        );
+        assert!(
+            guided.is_empty(),
+            "guided JSON mode claimed native markup: {guided:?}"
+        );
+    }
+
+    #[test]
     fn markers_inside_a_started_guided_payload_stay_byte_exact() {
         // The other half of the same property: once the payload has opened, a marker
         // is argument DATA and must survive untouched (`I7`), at every boundary.
@@ -3683,6 +3706,36 @@ mod reset_and_payload_tests {
             out.iter()
                 .any(|d| matches!(d, UnifiedParserEvent::ToolCall(_))),
             "object payload not dispatched: {out:?}"
+        );
+    }
+
+    #[test]
+    fn named_choice_dispatches_a_parameterless_tool_with_empty_arguments() {
+        let tools = vec![Tool {
+            name: "ping".to_string(),
+            description: None,
+            parameters: serde_json::json!({"type": "object", "properties": {}}),
+            strict: None,
+        }];
+        let mut parser = qwen3_unified(&tools);
+        parser
+            .initialize_request(recover_init(
+                UnifiedParserStartingState::None,
+                UnifiedToolOutputMode::GuidedJson {
+                    named_tool: Some("ping".to_string()),
+                },
+            ))
+            .unwrap();
+
+        let mut output = parser.push("{}").unwrap();
+        output.extend(parser.finish().unwrap().events);
+        assert_eq!(
+            assemble(&output),
+            vec![UnifiedEvent::ToolCall {
+                name: "ping".into(),
+                arguments: serde_json::json!({}),
+            }],
+            "a named parameterless tool must receive an empty argument object"
         );
     }
 

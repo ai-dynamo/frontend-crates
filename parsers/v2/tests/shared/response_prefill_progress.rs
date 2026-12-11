@@ -46,6 +46,173 @@ fn mistral_4_registers_without_a_bare_mistral_alias() {
 }
 
 #[test]
+fn minimax_batch_keeps_narration_before_bare_and_wrapped_calls() {
+    let tools = tools();
+    let registration = dynamo_parsers_v2::resolve_unified_parser("minimax_m3").unwrap();
+    let descriptor = &registration.descriptor;
+    let call = concat!(
+        r#"]<]minimax[>[<invoke name="write_file">"#,
+        "]<]minimax[>[<path>x]<]minimax[>[</path>",
+        "]<]minimax[>[<content>literal </mm:think> suffix]<]minimax[>[</content>",
+        "]<]minimax[>[</invoke>",
+    );
+    for (start, end) in [
+        ("", ""),
+        ("]<]minimax[>[<tool_call>", "]<]minimax[>[</tool_call>"),
+    ] {
+        for (suffix, prefix_event) in [
+            (
+                "",
+                UnifiedEvent::Text {
+                    text: "Before call: ".into(),
+                },
+            ),
+            (
+                "</mm:think>Answer",
+                UnifiedEvent::Reasoning {
+                    text: "Before call: ".into(),
+                },
+            ),
+        ] {
+            let input = format!("Before call: {start}{call}{end}{suffix}");
+            let mut parser = registration.create(&tools).unwrap();
+            parser
+                .initialize_request(UnifiedParserInit {
+                    starting_state: descriptor.infer_batch_starting_state(&input),
+                    ..Default::default()
+                })
+                .unwrap();
+            let mut events = parser.push(&input).unwrap();
+            events.extend(parser.finish().unwrap().events);
+            let mut expected = vec![
+                prefix_event,
+                UnifiedEvent::ToolCall {
+                    name: "write_file".into(),
+                    arguments: serde_json::json!({"path": "x", "content": "literal </mm:think> suffix"}),
+                },
+            ];
+            if !suffix.is_empty() {
+                expected.push(UnifiedEvent::Text {
+                    text: "Answer".into(),
+                });
+            }
+            assert_eq!(assemble(&events), expected);
+        }
+    }
+    let unterminated = concat!(
+        r#"Before call: ]<]minimax[>[<invoke name="write_file">"#,
+        "]<]minimax[>[<content>literal </mm:think> suffix",
+    );
+    assert_eq!(
+        descriptor.infer_batch_starting_state(unterminated),
+        UnifiedParserStartingState::None,
+    );
+    assert_eq!(
+        descriptor.infer_batch_starting_state(&format!("plan</mm:think>{call}")),
+        UnifiedParserStartingState::Reasoning,
+    );
+}
+
+#[test]
+fn minimax_batch_finds_reasoning_close_after_bare_lookup() {
+    let registration = dynamo_parsers_v2::resolve_unified_parser("minimax_m3").unwrap();
+    let tools = [Tool {
+        name: "lookup".into(),
+        description: None,
+        parameters: serde_json::json!({"type": "object", "properties": {}}),
+        strict: None,
+    }];
+    let input = concat!(
+        r#"Plan. ]<]minimax[>[<invoke name="lookup">"#,
+        "]<]minimax[>[</invoke></mm:think>Answer",
+    );
+    let mut parser = registration.create(&tools).unwrap();
+    parser
+        .initialize_request(UnifiedParserInit {
+            starting_state: registration.descriptor.infer_batch_starting_state(input),
+            ..Default::default()
+        })
+        .unwrap();
+    let mut events = parser.push(input).unwrap();
+    events.extend(parser.finish().unwrap().events);
+    assert_eq!(
+        assemble(&events),
+        [
+            UnifiedEvent::Reasoning {
+                text: "Plan. ".into()
+            },
+            UnifiedEvent::ToolCall {
+                name: "lookup".into(),
+                arguments: serde_json::json!({}),
+            },
+            UnifiedEvent::Text {
+                text: "Answer".into()
+            },
+        ],
+    );
+}
+
+#[test]
+fn minimax_batch_does_not_use_ancestor_tags_inside_a_nested_string() {
+    let registration = dynamo_parsers_v2::resolve_unified_parser("minimax_m3").unwrap();
+    let tools = [Tool {
+        name: "write_file".into(),
+        description: None,
+        parameters: serde_json::json!({
+            "type": "object",
+            "properties": {
+                "payload": {"type": "object", "properties": {"text": {"type": "string"}}}
+            }
+        }),
+        strict: None,
+    }];
+    let text = "]<]minimax[>[</payload>]<]minimax[>[</invoke></mm:think>";
+    let input = format!(
+        r#"Before call: ]<]minimax[>[<invoke name="write_file">]<]minimax[>[<payload>]<]minimax[>[<text>{text}]<]minimax[>[</text>]<]minimax[>[</payload>]<]minimax[>[</invoke>"#
+    );
+    let mut parser = registration.create(&tools).unwrap();
+    // Captured conformance requests supply the initial channel explicitly.
+    // Exercise the schema-free batch inference that runs before initialization.
+    parser
+        .initialize_request(UnifiedParserInit {
+            starting_state: registration.descriptor.infer_batch_starting_state(&input),
+            ..Default::default()
+        })
+        .unwrap();
+    let mut events = parser.push(&input).unwrap();
+    events.extend(parser.finish().unwrap().events);
+    assert_eq!(
+        assemble(&events),
+        [
+            UnifiedEvent::Text {
+                text: "Before call: ".into()
+            },
+            UnifiedEvent::ToolCall {
+                name: "write_file".into(),
+                arguments: serde_json::json!({"payload": {"text": text}}),
+            },
+        ],
+    );
+}
+
+#[test]
+fn beam_descriptor_batch_prefill_ignores_quoted_markers() {
+    let descriptor = dynamo_parsers_v2::resolve_unified_parser("beam")
+        .unwrap()
+        .descriptor;
+    // Captured conformance requests set the initial state explicitly, so they
+    // cannot cover this schema-free inference that runs before initialization.
+    assert_eq!(
+        descriptor.infer_batch_starting_state(r#""<|end|>""#),
+        UnifiedParserStartingState::Response,
+    );
+    assert_eq!(
+        descriptor.infer_batch_starting_state("<|end|>"),
+        UnifiedParserStartingState::Reasoning,
+    );
+}
+
+#[test]
 fn native_only_families_refuse_guided_output() {
     for family in NATIVE_ONLY_FAMILIES {
         for named in [false, true] {
@@ -465,6 +632,151 @@ fn response_prefill_streams_long_argument_after_literal_marker() {
             }
         }
     }
+}
+
+#[test]
+fn guided_provisional_arguments_prefix_the_final_normalized_payload() {
+    let cases = [
+        (
+            "duplicate keys",
+            r#"{"path":"x","content":"first","content":"last"}"#,
+            true,
+        ),
+        ("reordered keys", r#"{"content":"last","path":"x"}"#, true),
+        ("schema coercion", r#"{"path":17,"content":true}"#, true),
+        (
+            "escaped content",
+            r#"{"path":"x","content":"line\nquote\"tail"}"#,
+            true,
+        ),
+        (
+            "unknown field",
+            r#"{"path":"x","content":"ok","extra":"kept"}"#,
+            true,
+        ),
+        (
+            "malformed value",
+            r#"{"path":"x","content":"unfinished"#,
+            false,
+        ),
+    ];
+    // Existing duplicate-key provisional rewrites are tracked by DIS-3649.
+    let duplicate_key_rewrite_families = [
+        "deepseek_v4",
+        "deepseek_v41",
+        "gemma4",
+        "glm47",
+        "hermes",
+        "qwen3",
+        "qwen3_coder",
+        "nemotron_v3",
+        "minimax_m3",
+        "muse_glimmer",
+        "muse_spark",
+        "beam",
+        "kimi_k2",
+        "kimi_k3",
+        "gpt_oss",
+        "harmony",
+        "solar_open2",
+    ];
+    let mut failures = Vec::new();
+
+    for family in guided_families() {
+        for named in [false, true] {
+            for (case, arguments, valid) in cases {
+                let canonical = dynamo_parsers_v2::canonical_unified_family(family);
+                if case == "duplicate keys"
+                    && canonical
+                        .is_some_and(|family| duplicate_key_rewrite_families.contains(&family))
+                {
+                    continue;
+                }
+                let input = if named {
+                    arguments.to_string()
+                } else {
+                    format!(r#"[{{"name":"write_file","arguments":{arguments}}}]"#)
+                };
+                let mut parser = create_unified_parser_for_family(family, &tools()).unwrap();
+                parser
+                    .initialize_request(UnifiedParserInit {
+                        starting_state: UnifiedParserStartingState::Response,
+                        tool_output_mode: mode(named),
+                        invalid_guided_payload: InvalidGuidedPayloadPolicy::StreamBestEffort,
+                        ..Default::default()
+                    })
+                    .unwrap();
+
+                let mut events = Vec::new();
+                let mut accumulated = String::new();
+                let mut prefixes = Vec::new();
+                let mut complete = false;
+                for character in input.chars() {
+                    for event in parser.push(&character.to_string()).unwrap() {
+                        if let UnifiedParserEvent::ToolCall(call) = &event {
+                            accumulated.push_str(&call.arguments);
+                            prefixes.push((accumulated.clone(), call.complete));
+                            complete |= call.complete;
+                        }
+                        events.push(event);
+                    }
+                }
+                for event in parser.finish().unwrap().events {
+                    if let UnifiedParserEvent::ToolCall(call) = &event {
+                        accumulated.push_str(&call.arguments);
+                        prefixes.push((accumulated.clone(), call.complete));
+                        complete |= call.complete;
+                    }
+                    events.push(event);
+                }
+
+                let assembled = assemble(&events);
+                if valid {
+                    let calls: Vec<_> = assembled
+                        .iter()
+                        .filter_map(|event| match event {
+                            UnifiedEvent::ToolCall { arguments, .. } => Some(arguments),
+                            _ => None,
+                        })
+                        .collect();
+                    if calls.len() != 1 {
+                        failures.push(format!(
+                            "{family} named={named} case={case}: expected one completed call, got {}",
+                            calls.len()
+                        ));
+                        continue;
+                    }
+                    let final_arguments = calls[0].to_string();
+                    if !complete {
+                        failures.push(format!(
+                            "{family} named={named} case={case}: no complete call was emitted"
+                        ));
+                    }
+                    if prefixes
+                        .iter()
+                        .any(|(prefix, _)| !final_arguments.starts_with(prefix))
+                    {
+                        failures.push(format!(
+                            "{family} named={named} case={case}: a provisional prefix was rewritten by final normalization"
+                        ));
+                    }
+                } else {
+                    if complete
+                        || assembled
+                            .iter()
+                            .any(|event| matches!(event, UnifiedEvent::ToolCall { .. }))
+                        || prefixes.iter().any(|(_, was_complete)| *was_complete)
+                    {
+                        failures.push(format!(
+                            "{family} named={named} case={case}: malformed payload became complete"
+                        ));
+                    }
+                }
+            }
+        }
+    }
+
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
 #[test]
