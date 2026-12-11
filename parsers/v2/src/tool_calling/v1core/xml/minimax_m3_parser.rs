@@ -546,6 +546,15 @@ fn nested_markup_as_json_text<'a>(
         .map(|text| ParsedValue::from(Value::String(text)))
 }
 
+// Keywords whose schemas describe the elements of an array.
+const ITEM_KEYWORDS: [&str; 5] = [
+    "items",
+    "prefixItems",
+    "additionalItems",
+    "unevaluatedItems",
+    "contains",
+];
+
 // The schema a fragment reference points to. Other references resolve here by
 // their written `$id`, not against the declaring base, so they count as unknown.
 fn fragment_target<'a>(scope: &RefScope<'a>, from: &Value, reference: &Value) -> Option<&'a Value> {
@@ -556,7 +565,8 @@ fn fragment_target<'a>(scope: &RefScope<'a>, from: &Value, reference: &Value) ->
 }
 
 // True when `schema` says nothing about a string's content, through `$ref` and
-// every `allOf`/`anyOf`/`oneOf` branch. Fragment references resolve in the
+// every `allOf`/`anyOf`/`oneOf` branch, nor about its elements when repeated
+// tags collect the value into an array. Fragment references resolve in the
 // resource that declares them; other, unresolvable, dynamic, or over-budget
 // schemas count as constrained.
 fn string_content_unconstrained(
@@ -606,6 +616,12 @@ fn string_content_unconstrained(
                     .iter()
                     .all(|branch| string_content_unconstrained(branch, scope, depth + 1, work))
             })
+    }) && ITEM_KEYWORDS.iter().all(|key| match object.get(*key) {
+        Some(Value::Array(schemas)) => schemas
+            .iter()
+            .all(|schema| string_content_unconstrained(schema, scope, depth + 1, work)),
+        Some(schema) => string_content_unconstrained(schema, scope, depth + 1, work),
+        None => true,
     })
 }
 
@@ -615,21 +631,15 @@ fn string_content_unconstrained(
 // `unevaluatedProperties`, plus every item schema for `<item>` or an array
 // element. Schema lookup skips ambiguous `anyOf`/`oneOf` branches, so this
 // ignores where the declarations sit. A structured `const`/`enum` (which can pin
-// a nested string), `uniqueItems` (two bodies can share one JSON text), a
-// reference this walk cannot follow to a schema it visits, and over-budget
-// checks count as constrained.
+// a nested string), `uniqueItems` (two bodies can share one JSON text), an `$id`
+// below the root (dialects disagree on how it scopes references), a reference
+// this walk cannot follow to a schema it visits, and over-budget checks count as
+// constrained.
 fn named_string_content_unconstrained(
     name: &str,
     array_element: bool,
     scope: &RefScope<'_>,
 ) -> bool {
-    const ITEM_KEYWORDS: [&str; 5] = [
-        "items",
-        "prefixItems",
-        "additionalItems",
-        "unevaluatedItems",
-        "contains",
-    ];
     let structured = |value: &Value| value.is_object() || value.is_array();
     let mut unconstrained = true;
     let mut work = 0;
@@ -652,6 +662,7 @@ fn named_string_content_unconstrained(
         if ["$dynamicRef", "$recursiveRef"]
             .iter()
             .any(|key| object.contains_key(*key))
+            || (object.contains_key("$id") && !std::ptr::eq(node, scope.root()))
             || object.get("const").is_some_and(structured)
             || object
                 .get("enum")
@@ -701,7 +712,7 @@ fn named_string_content_unconstrained(
 // The value a body made only of namespace-prefixed elements spells, when it
 // represents the body without loss: balanced elements with only whitespace
 // outside them, no element holding both text and child elements, repeated names
-// only as adjacent siblings (grouped into an array, as repeated parameters are),
+// only as adjacent siblings (each run grouped into an array),
 // and nesting within `MAX_SCHEMA_DEPTH`. Elements whose children are all
 // `<item>` are lists, as the renderer writes them; other children form objects.
 // Leaves keep their exact text. Anything else stays literal string data.
@@ -722,9 +733,19 @@ fn nested_markup_value(raw: &str, namespace_token: &str) -> Option<ParsedValue> 
             if self.children.iter().all(|(name, _)| *name == "item") {
                 return ParsedValue::Array(self.children.into_iter().map(|(_, v)| v).collect());
             }
+            // Names repeat only as adjacent siblings, so each run is one key.
             let mut object = ParsedObject::new();
-            for (name, value) in self.children {
-                insert_parameter(&mut object, name.to_string(), value);
+            let mut children = self.children.into_iter().peekable();
+            while let Some((name, value)) = children.next() {
+                let mut values = vec![value];
+                while let Some((_, next)) = children.next_if(|(next, _)| *next == name) {
+                    values.push(next);
+                }
+                let value = match values.len() {
+                    1 => values.pop().expect("one value"),
+                    _ => ParsedValue::Array(values),
+                };
+                object.insert(name.to_string(), value);
             }
             ParsedValue::Object(object)
         }
@@ -750,7 +771,8 @@ fn nested_markup_value(raw: &str, namespace_token: &str) -> Option<ParsedValue> 
             return None;
         } else {
             let parent = open.last_mut()?;
-            if !parent.text.trim().is_empty()
+            // The parent's own text precedes its first child.
+            if (parent.children.is_empty() && !parent.text.trim().is_empty())
                 || (parent.children.last().map(|(last, _)| *last) != Some(name)
                     && !parent.names.insert(name))
             {
@@ -2342,6 +2364,13 @@ mod tests {
                 format!("{TOK}<k>{TOK}<item>a{TOK}</item>{TOK}</k>"),
                 json!(r#"{"k":["a"]}"#),
             ),
+            // Adjacent repeats keep each list whole.
+            (
+                format!(
+                    "{TOK}<k>{TOK}<item>a{TOK}</item>{TOK}</k>{TOK}<k>{TOK}<item>b{TOK}</item>{TOK}</k>"
+                ),
+                json!(r#"{"k":[["a"],["b"]]}"#),
+            ),
             // Indentation between tags is formatting; a whitespace-only leaf is data.
             (
                 format!("\n  {TOK}<item>a{TOK}</item>\n  {TOK}<item> {TOK}</item>\n"),
@@ -2411,7 +2440,7 @@ mod tests {
                 {"properties": {"keys": {"$dynamicRef": "#pinned"}}},
                 {"required": ["alternate"]}
             ]}),
-            // A reference resolves in the field's own `$id` resource, not the root.
+            // An `$id` below the root changes how its references resolve.
             json!({"type": "object", "$defs": {"limit": {}}, "properties": {"keys": {
                 "$id": "https://example.test/keys", "type": "string",
                 "$defs": {"limit": {"minLength": 20}}, "$ref": "#/$defs/limit"
@@ -2430,6 +2459,13 @@ mod tests {
             json!({"type": "object", "properties": {"keys": {"type": "string"}},
                 "anyOf": [{"$ref": "#/x-defs/pin"}, {"required": ["alternate"]}],
                 "x-defs": {"pin": {"properties": {"keys": {"const": body}}}}}),
+            // Draft 7 reads a fragment-only `$id` as an anchor, so `#/definitions/T`
+            // still names the root's definition.
+            json!({"type": "object", "definitions": {"T": {"minLength": 20}},
+            "properties": {"keys": {
+                "$id": "#keys", "type": "string", "definitions": {"T": {}},
+                "allOf": [{"$ref": "#/definitions/T"}]
+            }}}),
         ] {
             assert_eq!(
                 keys_argument_in(parameters.clone(), &body),
@@ -2452,6 +2488,25 @@ mod tests {
             "keys": {"type": "string"}, "const": {"type": "string"}
         }});
         assert_eq!(keys_argument_in(sibling, &body), json!(r#"{"k":"v"}"#));
+        // Repeated tags collect into an array, whose item schemas then apply.
+        let tools = vec![ToolDefinition {
+            name: "f".into(),
+            parameters: Some(json!({"type": "object", "anyOf": [
+                {"properties": {"keys": {"type": "string"}}},
+                {"additionalProperties": {"items": {"minLength": 20}}}
+            ]})),
+        }];
+        let long = "x".repeat(20);
+        let wire = format!(
+            "{TOK}<invoke name=\"f\">{TOK}<keys>{body}{TOK}</keys>\
+             {TOK}<keys>{long}{TOK}</keys>{TOK}</invoke>"
+        );
+        let (_, arguments) = M3Tools::new(tools.into())
+            .parse_invoke(&wire, &MiniMaxM3ParserConfig::default())
+            .unwrap()
+            .unwrap();
+        let args: Value = serde_json::from_str(&arguments).unwrap();
+        assert_eq!(args, json!({"keys": [body, long]}));
     }
 
     #[test]
