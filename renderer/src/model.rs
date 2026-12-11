@@ -64,24 +64,11 @@ pub fn load_hf_template(
     tokenizer: Option<&Path>,
     standalone_template: Option<&ChatTemplateFile>,
 ) -> Result<ChatTemplate> {
-    let text = read_model_file(tokenizer_config)?;
-    let config = if standalone_template.is_some() {
-        #[derive(serde::Deserialize)]
-        struct ConfigWithOverride {
-            // The selected file supplies the template. Validate the rest of the config.
-            #[serde(rename = "chat_template")]
-            _embedded: Option<serde::de::IgnoredAny>,
-            #[serde(flatten)]
-            config: ChatTemplate,
-        }
-
-        serde_json::from_str::<ConfigWithOverride>(&text).map(|parsed| parsed.config)
-    } else {
-        serde_json::from_str(&text)
-    };
-    let mut config = config.inspect_err(|error| {
-        dynamo_tokenizers::log_json_err(&tokenizer_config.display().to_string(), &text, error)
-    })?;
+    let mut text = read_model_file(tokenizer_config)?;
+    let mut config =
+        parse_tokenizer_config(&mut text, standalone_template.is_some()).inspect_err(|error| {
+            dynamo_tokenizers::log_json_err(&tokenizer_config.display().to_string(), &text, error)
+        })?;
     if let Some(path) = tokenizer {
         config = config
             .with_tokenizer_json(&read_model_file(path)?)
@@ -91,6 +78,28 @@ pub fn load_hf_template(
         config.chat_template = Some(template.load()?);
     }
     Ok(config)
+}
+
+fn parse_tokenizer_config(
+    text: &mut String,
+    skip_embedded_template: bool,
+) -> serde_json::Result<ChatTemplate> {
+    if skip_embedded_template {
+        #[derive(serde::Deserialize)]
+        struct EmbeddedTemplate<'a> {
+            #[serde(borrow)]
+            chat_template: Option<&'a serde_json::value::RawValue>,
+        }
+
+        if let Some(template) = serde_json::from_str::<EmbeddedTemplate<'_>>(text)?.chat_template {
+            // RawValue borrows the exact value from this string. Mask only that
+            // slice, then let the normal decoder validate the remaining settings.
+            let raw = template.get();
+            let start = raw.as_ptr().addr() - text.as_ptr().addr();
+            text.replace_range(start..start + raw.len(), "null");
+        }
+    }
+    serde_json::from_str(text)
 }
 
 fn read_model_file(path: &Path) -> Result<String> {
@@ -210,6 +219,29 @@ mod tests {
 
         std::fs::write(&config, r#"{"chat_template":42,"add_bos_token":"invalid"}"#).unwrap();
         assert!(load_hf_template(&config, None, Some(&standalone)).is_err());
+    }
+
+    #[test]
+    fn standalone_does_not_decode_unrelated_metadata() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = dir.path().join("tokenizer_config.json");
+        let template = dir.path().join("chat_template.jinja");
+        std::fs::write(&template, "standalone").unwrap();
+        let standalone = ChatTemplateFile::Jinja(template);
+        let nested = format!("{}null{}", "[".repeat(130), "]".repeat(130));
+        for metadata in [nested.as_str(), "1e999"] {
+            let text = format!(
+                r#"{{"bos_token":"embedded","chat_template":"embedded","review_metadata":{metadata}}}"#
+            );
+            std::fs::write(&config, text).unwrap();
+            assert!(load_hf_template(&config, None, None).is_ok());
+            let chosen = load_hf_template(&config, None, Some(&standalone)).unwrap();
+            assert_eq!(chosen.bos_tok().as_deref(), Some("embedded"));
+            assert_eq!(
+                chosen.chat_template.unwrap().0.left().unwrap(),
+                "standalone"
+            );
+        }
     }
 
     #[test]
