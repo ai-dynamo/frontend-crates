@@ -34,9 +34,9 @@ toolchain_tool(name = "cargo", tool = "cargo", visibility = ["//visibility:publi
 toolchain_tool(name = "rustc", tool = "rustc", visibility = ["//visibility:public"])
 
 filegroup(
-    name = "ci_helpers",
-    srcs = glob(["**"], exclude = ["**/__pycache__/**"]),
-    visibility = ["//visibility:public"],
+    name = "scope_inputs",
+    srcs = ["BUILD.bazel", "ci.sh"],
+    visibility = ["//:__pkg__"],
 )
 
 filegroup(name = "cargo_rust", srcs = ["//:ci_job_inputs", "//:cargo_job_inputs"])

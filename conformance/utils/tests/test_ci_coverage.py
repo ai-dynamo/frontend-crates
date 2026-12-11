@@ -534,11 +534,13 @@ def test_workflow_publishes_before_qualification_and_requires_every_lane():
     scope = next(step for step in prepare["steps"] if step.get("id") == "scope")
     assert scope["run"] == "tools/bazel/ci.sh scope"
     assert scope["env"]["CI_PUSH_BEFORE"] == "${{ github.event.before || '' }}"
-    assert scope["env"]["CI_PREVIOUS_RUST_SUCCESS"] == "${{ steps.previous-rust.outputs.success }}"
-    previous_rust = next(step for step in prepare["steps"] if step.get("id") == "previous-rust")
-    assert previous_rust["run"] == "tools/bazel/ci.sh previous-rust"
-    assert previous_rust["if"] == "${{ github.event_name == 'push' && startsWith(github.ref, 'refs/heads/pull-request/') }}"
-    assert previous_rust["env"]["GH_TOKEN"] == "${{ github.token }}"
+    assert scope["env"]["CI_PREVIOUS_RUST_SUCCESS"] == "${{ steps.previous-results.outputs.rust }}"
+    assert scope["env"]["CI_PREVIOUS_CONFORMANCE_SUCCESS"] == "${{ steps.previous-results.outputs.conformance }}"
+    assert scope["env"]["CI_PREVIOUS_COMPAT_SUCCESS"] == "${{ steps.previous-results.outputs.structural_tag_compat }}"
+    previous_results = next(step for step in prepare["steps"] if step.get("id") == "previous-results")
+    assert previous_results["run"] == "tools/bazel/ci.sh previous-results"
+    assert previous_results["if"] == "${{ github.event_name == 'push' && startsWith(github.ref, 'refs/heads/pull-request/') }}"
+    assert previous_results["env"]["GH_TOKEN"] == "${{ github.token }}"
     assert prepare["permissions"] == {"actions": "read", "contents": "read"}
     assert prepare["outputs"]["rust"] == "${{ steps.scope.outputs.rust }}"
     assert prepare["outputs"]["structural_tag_compat"] == "${{ steps.scope.outputs.structural_tag_compat }}"
@@ -572,7 +574,12 @@ def test_workflow_publishes_before_qualification_and_requires_every_lane():
     (["parsers/v2/src/lib.rs"], True, True, True, {}),
     ([".github/workflows/ci.yml"], True, True, True, {}),
     (["Cargo.lock"], True, True, True, {}),
-    (["tools/rust.sh"], True, True, True, {}),
+    (["tools/rust.sh"], False, True, False, {}),
+    (["tools/bazel/ci.sh"], True, True, True, {}),
+    (["tools/bazel/BUILD.bazel"], True, True, True, {}),
+    (["tools/bazel/requirements.txt"], False, False, False, {}),
+    (["tools/bazel/rust.bzl"], False, False, False, {}),
+    (["parsers/v2/README.md"], False, True, False, {}),
     (["MODULE.bazel"], True, True, True, {}),
     (["README.md"], True, False, False, {"ref": "refs/heads/main"}),
     (["parsers/v2/src/tool_calling/qwen3_coder.rs"], True, True, True, {"ref": "refs/heads/main"}),
@@ -584,11 +591,23 @@ def test_workflow_publishes_before_qualification_and_requires_every_lane():
     (["README.md"], True, True, True, {"diff_error": True}),
     (["README.md"], True, True, True, {"query_error": "sources"}),
     (["Cargo.lock"], True, True, True, {"query_error": "rdeps"}),
-    (["README.md"], True, True, True, {"before": "missing-before-object"}),
+    (["Cargo.lock"], True, True, True, {"before": "missing-before-object", "previous_success": True}),
     (["README.md"], False, False, False, {"before": "0" * 40}),
     ([], True, True, True, {}),
     (["README.md"], True, False, True, {"prior_change": True, "previous_success": True}),
+    (["README.md"], False, False, False, {"prior_graph": True, "previous_success": True,
+                                           "previous_conformance": True, "previous_compat": True}),
+    (["README.md"], False, True, False, {"prior_graph": True, "previous_conformance": True,
+                                          "previous_compat": True}),
+    (["README.md"], True, True, True, {"prior_graph": True, "delta_delete": True, "previous_success": True,
+                                         "previous_conformance": True, "previous_compat": True}),
     (["README.md"], True, True, True, {"prior_change": True}),
+    (["README.md"], True, True, True, {"prior_change": True, "previous_conformance": False}),
+    (["README.md"], False, True, True, {"prior_change": True, "previous_conformance": True}),
+    (["README.md"], False, False, False, {"prior_change": True, "previous_success": True,
+                                           "previous_conformance": True, "previous_compat": True}),
+    (["parsers/v2/src/lib.rs"], True, True, True, {"prior_parser_delta": True, "previous_success": True,
+                                                  "previous_conformance": True, "previous_compat": True}),
     (["README.md"], True, True, True, {"prior_change": True, "empty_push": True, "previous_success": True}),
 ])
 def test_bazel_scope_uses_task_dependencies_and_fails_closed(tmp_path, paths, conformance, rust, compat, options):
@@ -599,6 +618,9 @@ def test_bazel_scope_uses_task_dependencies_and_fails_closed(tmp_path, paths, co
     subprocess.run(["git", "config", "user.email", "ci@example.com"], cwd=repo, check=True)
     subprocess.run(["git", "config", "user.name", "CI"], cwd=repo, check=True)
     (repo / "baseline.txt").write_text("baseline\n")
+    if options.get("prior_graph"):
+        for path in ("BUILD.bazel", "MODULE.bazel", "deleted-earlier.md"):
+            (repo / path).write_text("base version\n")
     for path in paths:
         target = repo / path
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -609,14 +631,23 @@ def test_bazel_scope_uses_task_dependencies_and_fails_closed(tmp_path, paths, co
                             capture_output=True, text=True).stdout.strip()
     subprocess.run(["git", "update-ref", "refs/remotes/origin/main", "HEAD"], cwd=repo, check=True)
     subprocess.run(["git", "checkout", "-b", "change"], cwd=repo, check=True, capture_output=True)
-    if options.get("prior_change"):
+    if options.get("prior_graph"):
+        for path in ("BUILD.bazel", "MODULE.bazel"):
+            (repo / path).write_text("graph changes on this branch\n")
+        (repo / "deleted-earlier.md").unlink()
+        subprocess.run(["git", "add", "-A"], cwd=repo, check=True)
+        subprocess.run(["git", "commit", "-m", "prior graph changes"], cwd=repo, check=True, capture_output=True)
+        before = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=repo, text=True).strip()
+    if options.get("prior_change") or options.get("prior_parser_delta"):
         prior = repo / "parsers/v2/src/lib.rs"
-        prior.parent.mkdir(parents=True)
+        prior.parent.mkdir(parents=True, exist_ok=True)
         prior.write_text("prior Rust change\n")
         subprocess.run(["git", "add", "."], cwd=repo, check=True)
         subprocess.run(["git", "commit", "-m", "prior change"], cwd=repo, check=True, capture_output=True)
         before = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=repo, text=True).strip()
-    if not options.get("empty_push"):
+    if options.get("delta_delete"):
+        (repo / "baseline.txt").unlink()
+    elif not options.get("empty_push"):
         for path in paths:
             (repo / path).write_text("changed again\n")
     subprocess.run(["git", "add", "."], cwd=repo, check=True)
@@ -635,13 +666,13 @@ def test_bazel_scope_uses_task_dependencies_and_fails_closed(tmp_path, paths, co
         "#!/usr/bin/env python3\n"
         "import os, sys\n"
         "query = sys.argv[-1]\n"
-        "common = {'//:.github/workflows/ci.yml', '//:Cargo.lock', '//:tools/rust.sh'}\n"
+        "common = {'//:.github/workflows/ci.yml', '//:Cargo.lock', '//tools/bazel:ci.sh'}\n"
         "parser = '//:parsers/v2/src/lib.rs'\n"
         "qwen = '//:parsers/v2/src/tool_calling/qwen3_coder.rs'\n"
         "doc = '//:parsers/v2/CUSTOM_PARSERS.md'\n"
         "corpus = '//:conformance/README.md'\n"
         "tasks = {\n"
-        "    'cargo_rust': common | {parser, qwen, doc, '//:multimodal/src/x.rs'},\n"
+        "    'cargo_rust': common | {parser, qwen, doc, '//:parsers/v2/README.md', '//:tools/rust.sh', '//:multimodal/src/x.rs'},\n"
         "    'conformance': common | {parser, qwen, corpus},\n"
         "    'structural_tag_compat': common | {parser, qwen},\n"
         "}\n"
@@ -660,6 +691,8 @@ def test_bazel_scope_uses_task_dependencies_and_fails_closed(tmp_path, paths, co
     environment = {**os.environ, "GITHUB_EVENT_NAME": options.get("event", "push"),
                    "CI_PUSH_BEFORE": event_before,
                    "CI_PREVIOUS_RUST_SUCCESS": str(options.get("previous_success", False)).lower(),
+                   "CI_PREVIOUS_CONFORMANCE_SUCCESS": str(options.get("previous_conformance", False)).lower(),
+                   "CI_PREVIOUS_COMPAT_SUCCESS": str(options.get("previous_compat", False)).lower(),
                    "GITHUB_REF": options.get("ref", "refs/heads/pull-request/123"),
                    "GITHUB_ACTIONS": "false",
                    "GITHUB_OUTPUT": str(output),
@@ -729,53 +762,61 @@ def test_ci_task_graph_matches_repository_readers():
     assert not (cargo | conformance | compat) & {
         ".github/CODEOWNERS", "AGENTS.md", "LICENSE", "README.md", "deny.toml",
     }
+    assert {"tools/bazel/ci.sh", "tools/bazel/BUILD.bazel"} <= cargo & conformance & compat
+    assert "tools/rust.sh" not in conformance | compat
+    assert "parsers/v2/README.md" in cargo
+    assert not {"tools/bazel/requirements.txt", "tools/bazel/requirements-xgrammar-0.2.7.txt",
+                "tools/bazel/linux_sandbox_canary.sh", "tools/bazel/tool_test.sh"} & (cargo | conformance | compat)
     assert "multimodal/src/lib.rs" not in conformance
     assert "parsers/v2/CUSTOM_PARSERS.md" not in conformance
 
 
-@pytest.mark.parametrize(("run_id", "job_result", "api_error", "expected"), [
-    ("", "false", False, "false"),
-    ("present", "false", False, "false"),
-    ("present", "true", False, "true"),
-    ("present", "true", "runs", "false"),
-    ("present", "true", "jobs", "false"),
+@pytest.mark.parametrize(("run_status", "jobs_ok", "api_error", "expected"), [
+    ("missing", True, "", (False, False, False)),
+    ("in_progress", True, "", (False, False, False)),
+    ("wrong_sha", True, "", (False, False, False)),
+    ("completed", False, "", (False, False, False)),
+    ("completed", True, "", (True, True, True)),
+    ("completed", True, "runs", (False, False, False)),
+    ("completed", True, "jobs", (False, False, False)),
 ])
-def test_bazel_previous_rust_requires_a_successful_completed_job(tmp_path, run_id, job_result, api_error, expected):
+def test_bazel_previous_results_require_actual_success(tmp_path, run_status, jobs_ok, api_error, expected):
     root = Path(__file__).resolve().parents[3]
-    commands = tmp_path / "commands"
-    commands.mkdir()
-    gh = commands / "gh"
+    gh = tmp_path / "gh"
     gh.write_text(
-        "#!/usr/bin/env bash\n"
-        "if [[ $* == *'/actions/workflows/ci.yml/runs?'* ]]; then\n"
-        "  [[ ${FAKE_GH_API_ERROR:-} == runs ]] && exit 1\n"
-        "  if [[ ${FAKE_GH_RUN_ID:-} == present ]]; then\n"
-        "    printf '{\"workflow_runs\":[{\"head_sha\":\"%s\",\"head_branch\":\"pull-request/678\",\"event\":\"push\",\"run_number\":1,\"run_attempt\":1,\"status\":\"completed\",\"conclusion\":\"success\",\"id\":123}]}\\n' \"$CI_PUSH_BEFORE\"\n"
-        "  else\n"
-        "    printf '{\"workflow_runs\":[]}\\n'\n"
-        "  fi\n"
-        "elif [[ $* == *'/actions/runs/123/attempts/1/jobs?'* ]]; then\n"
-        "  [[ ${FAKE_GH_API_ERROR:-} == jobs ]] && exit 1\n"
-        "  if [[ ${FAKE_GH_JOB_RESULT:-false} == true ]]; then\n"
-        "    printf '{\"jobs\":[{\"name\":\"rust\",\"conclusion\":\"success\",\"steps\":[{\"name\":\"Rust checks\",\"conclusion\":\"success\"},{\"name\":\"Run parser arbitrary-precision feature mode\",\"conclusion\":\"success\"}]}]}\\n'\n"
-        "  else\n"
-        "    printf '{\"jobs\":[{\"name\":\"rust\",\"conclusion\":\"failure\",\"steps\":[]}]}\\n'\n"
-        "  fi\n"
-        "else\n"
-        "  exit 2\n"
-        "fi\n"
+        "#!/usr/bin/env python3\n"
+        "import json, os, sys\n"
+        "query = sys.argv[-1]\n"
+        "if '/workflows/ci.yml/runs?' in query:\n"
+        "    if os.environ['FAKE_API_ERROR'] == 'runs': sys.exit(1)\n"
+        "    status = os.environ['FAKE_RUN_STATUS']\n"
+        "    run = dict(id=123, run_attempt=2, run_number=1, head_branch='pull-request/678', event='push',\n"
+        "               head_sha=os.environ['CI_PUSH_BEFORE'] if status != 'wrong_sha' else 'b' * 40,\n"
+        "               status='completed' if status == 'wrong_sha' else status, conclusion='success')\n"
+        "    print(json.dumps({'workflow_runs': [] if status == 'missing' else [run]}))\n"
+        "elif '/actions/runs/123/attempts/2/jobs?' in query:\n"
+        "    if os.environ['FAKE_API_ERROR'] == 'jobs': sys.exit(1)\n"
+        "    outcome = os.environ['FAKE_JOB_OUTCOME']\n"
+        "    rust = [dict(name=n, conclusion=outcome) for n in ('Rust checks', 'Run parser arbitrary-precision feature mode')]\n"
+        "    print(json.dumps({'jobs': [dict(name='rust', conclusion='success', steps=rust),\n"
+        "         dict(name='structural-tag-compat', conclusion='success',\n"
+        "              steps=[dict(name='Execute structural-tag contracts', conclusion=outcome)]),\n"
+        "         dict(name='conformance-table', conclusion=outcome)]}))\n"
+        "else: sys.exit(2)\n"
     )
     gh.chmod(0o755)
     output = tmp_path / "github-output"
-    environment = {**os.environ, "PATH": str(commands) + os.pathsep + os.environ["PATH"],
+    environment = {**os.environ, "PATH": str(tmp_path) + os.pathsep + os.environ["PATH"],
                    "GITHUB_OUTPUT": str(output), "GITHUB_REPOSITORY": "ai-dynamo/frontend-crates",
                    "GITHUB_REF_NAME": "pull-request/678", "CI_PUSH_BEFORE": "a" * 40,
-                   "FAKE_GH_RUN_ID": run_id, "FAKE_GH_JOB_RESULT": job_result,
-                   "FAKE_GH_API_ERROR": api_error or ""}
-    result = subprocess.run(["bash", str(root / "tools/bazel/ci.sh"), "previous-rust"],
+                   "FAKE_RUN_STATUS": run_status, "FAKE_JOB_OUTCOME": "success" if jobs_ok else "skipped",
+                   "FAKE_API_ERROR": api_error}
+    result = subprocess.run(["bash", str(root / "tools/bazel/ci.sh"), "previous-results"],
                             cwd=tmp_path, env=environment, capture_output=True, text=True)
     assert result.returncode == 0, result.stdout + result.stderr
-    assert output.read_text().splitlines() == [f"success={expected}"]
+    assert output.read_text().splitlines() == [
+        f"{job}={str(ok).lower()}" for job, ok in zip(("rust", "conformance", "structural_tag_compat"), expected, strict=True)
+    ]
 
 
 @pytest.mark.parametrize(("ref", "pr_number", "expected_save"), [
