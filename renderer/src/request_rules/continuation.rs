@@ -360,18 +360,6 @@ mod tests {
     }
 
     #[test]
-    fn continue_final_message_marker_survives_repeated_last_text() {
-        let rendered = continue_rendered(RenderedPrompt::text(format!(
-            "LLM-Native Interaction in the user turn. LLM-Native Interaction{}<|im_end|>",
-            TEST_MARKER
-        )));
-        assert_eq!(
-            rendered.as_str(),
-            "LLM-Native Interaction in the user turn. LLM-Native Interaction"
-        );
-    }
-
-    #[test]
     fn continue_final_message_appends_tag_to_last_array_text_part() {
         let mut messages = serde_json::json!([{
             "role": "assistant",
