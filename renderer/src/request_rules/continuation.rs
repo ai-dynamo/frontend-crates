@@ -420,7 +420,6 @@ mod tests {
         assert_eq!(prompt.as_str(), "hello world");
     }
 
-    /// Whitespace-only last content must not match earlier structural spaces.
     #[test]
     fn continue_final_message_whitespace_only_does_not_match_structural_spaces() {
         let mut messages = serde_json::json!([
