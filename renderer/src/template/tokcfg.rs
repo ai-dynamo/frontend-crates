@@ -54,6 +54,21 @@ pub struct ChatTemplateValue(
     #[serde(with = "either::serde_untagged")] pub Either<String, Vec<HashMap<String, String>>>,
 );
 
+/// Hugging Face saves list entries as `{"name": "default", "template": "..."}`;
+/// Dynamo also accepts name-to-source maps.
+pub(super) fn named_templates(
+    entries: &[HashMap<String, String>],
+) -> impl Iterator<Item = (&String, &String)> {
+    entries
+        .iter()
+        .flat_map(|entry| match (entry.get("name"), entry.get("template")) {
+            (Some(name), Some(source)) if entry.len() == 2 => {
+                Either::Left(std::iter::once((name, source)))
+            }
+            _ => Either::Right(entry.iter()),
+        })
+}
+
 /// If present, pad_token is usually a single value. Deepseek R1 and it's distill's use a map.
 #[allow(dead_code)]
 #[derive(Debug, Deserialize)]
@@ -102,6 +117,12 @@ pub struct ChatTemplate {
 }
 
 impl ChatTemplate {
+    pub(super) fn required_chat_template(&self) -> anyhow::Result<&ChatTemplateValue> {
+        self.chat_template.as_ref().ok_or_else(|| {
+            anyhow::anyhow!("chat_template field is required in the tokenizer_config.json file")
+        })
+    }
+
     pub fn eos_tok(&self) -> Option<String> {
         match self.eos_token.as_ref()?.0 {
             Either::Left(ref lit) => Some(lit.clone()),
