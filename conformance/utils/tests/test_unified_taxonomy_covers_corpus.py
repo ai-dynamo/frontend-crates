@@ -2706,6 +2706,27 @@ def _assert_ergo_admitted_events(case):
     return output
 
 
+def _assert_m3_string_typed_nested_items(family: str, case: dict) -> None:
+    # A string-typed argument written as nested `<item>` tags keeps its string
+    # type: the value is the list's JSON text, with no namespace marker. The input
+    # must be exactly the native call for GOLDEN, with `keys` written as items
+    # and every other argument as its raw text, so nothing is dropped or retyped.
+    assert family == "minimax_m3"
+    marker = "]<]minimax[>["
+    [event] = case["golden"]
+    assert event["kind"] == "tool_call" and set(event) == {"kind", "name", "arguments"}
+    arguments = event["arguments"]
+    assert all(isinstance(value, str) for value in arguments.values())
+    items = json.loads(arguments["keys"])
+    assert items and all(isinstance(item, str) for item in items)
+    assert arguments["keys"] == json.dumps(items, ensure_ascii=False, separators=(",", ":"))
+    raw = {**arguments, "keys": "".join(f"{marker}<item>{item}{marker}</item>" for item in items)}
+    assert case["input"] == G.r_tool_arguments(family, event["name"], arguments, 0, raw_arguments=raw)
+    # The converted arguments must still satisfy the offered schema.
+    parameters = next(tool for tool in case["tools"] if tool["name"] == event["name"])["parameters"]
+    assert matches_schema(arguments, parameters, parameters)
+
+
 def _assert_input_carries_events(family: str, scenario: str, case: dict) -> None:
     if family == "ergo":
         actual = _assert_ergo_admitted_events(case)
@@ -2753,6 +2774,9 @@ def _assert_input_carries_events(family: str, scenario: str, case: dict) -> None
         _assert_kimi_native_golden(scenario, case)
     if scenario in G.OPEN_PARAMETER_BOUNDARY_SCENARIOS:
         _assert_open_parameter_boundary(family, scenario, case)
+        return
+    if scenario == "minimax_m3_string_typed_nested_items":
+        _assert_m3_string_typed_nested_items(family, case)
         return
     raw = case["input"]
     tools = [event for event in case["golden"] if event["kind"] == "tool_call"]

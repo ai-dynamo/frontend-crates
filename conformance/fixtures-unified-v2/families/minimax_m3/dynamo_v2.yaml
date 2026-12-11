@@ -11226,3 +11226,18 @@ records:
         - kind: text
           text: Answer
       - expected: []
+  minimax_m3_string_typed_nested_items:
+    case_key: UNIFIED.minimax_m3-minimax_m3_string_typed_nested_items
+    request: 71f1dde6eb19c1fb026f809bcebe1b54ddf3d6578cb085611f62731ed4b420e1
+    output:
+      assembled:
+      - kind: tool_call
+        name: lookup
+        arguments: '{"keys":"[\"a\",\"b\"]"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: lookup
+          arguments: '{"keys":"[\"a\",\"b\"]"}'
+          complete: true
+      - expected: []

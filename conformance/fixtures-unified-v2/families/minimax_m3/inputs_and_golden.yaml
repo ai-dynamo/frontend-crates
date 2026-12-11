@@ -847,6 +847,13 @@ tools:
       required:
       - value
       additionalProperties: false
+  tools_3c7386a94fda54ea:
+  - name: lookup
+    parameters:
+      type: object
+      properties:
+        keys:
+          type: string
   tools_141694f76bec2b1b:
   - name: schema_probe
     parameters:
@@ -4682,6 +4689,9 @@ requests:
   71e13ec8d1a5dbcefbf5840a0403873ab77576ca561ff0c2235c6d4479687e73:
     input: ']<]minimax[>[<tool_call>]<]minimax[>[<invoke name="record">]<]minimax[>[<value>{"s":"</atem:parameter>"}]<]minimax[>[</value>]<]minimax[>[</invoke>]<]minimax[>[</tool_call>'
     tools: tools_e68f627c6e88c186
+  71f1dde6eb19c1fb026f809bcebe1b54ddf3d6578cb085611f62731ed4b420e1:
+    input: ']<]minimax[>[<tool_call>]<]minimax[>[<invoke name="lookup">]<]minimax[>[<keys>]<]minimax[>[<item>a]<]minimax[>[</item>]<]minimax[>[<item>b]<]minimax[>[</item>]<]minimax[>[</keys>]<]minimax[>[</invoke>]<]minimax[>[</tool_call>'
+    tools: tools_3c7386a94fda54ea
   7201a66a97b89780d3f86463bfff8651663d360bc63db3534739beae05831018:
     input: ']<]minimax[>[<tool_call>]<]minimax[>[<invoke name="schema_probe">]<]minimax[>[<value>true]<]minimax[>[</value>]<]minimax[>[</invoke>]<]minimax[>[</tool_call>'
     tools: tools_141694f76bec2b1b
@@ -13394,3 +13404,16 @@ cases:
         q: literal </mm:think> suffix
     - kind: text
       text: Answer
+  minimax_m3_string_typed_nested_items:
+    description: Authored repro, not a live model run, shaped like BFCL simple_java_35, which declares keys as a string. The model writes the list as nested <item> tags inside the string-typed keys. The argument stays a string, holding the list's JSON text, and no namespace marker reaches the client.
+    policy:
+    - I3
+    - I5
+    - I7
+    display_id: UNIFIED.minimax_m3-minimax_m3_string_typed_nested_items
+    request: 71f1dde6eb19c1fb026f809bcebe1b54ddf3d6578cb085611f62731ed4b420e1
+    golden:
+    - kind: tool_call
+      name: lookup
+      arguments:
+        keys: '["a","b"]'
