@@ -42,6 +42,7 @@ pub mod ergo;
 pub mod inkling;
 pub mod kimi_k3;
 pub mod mistral;
+pub mod model;
 mod python;
 pub mod qwen4;
 mod template;
