@@ -2,3 +2,12 @@
 # SPDX-License-Identifier: Apache-2.0
 
 * @ai-dynamo/contributors-frontend-crates
+
+# CI/CD, supply-chain configuration, and repository policy.
+/.github/        @ai-dynamo/dynamo-ops-codeowners @ai-dynamo/contributors-frontend-crates
+CONTRIBUTING.md  @ai-dynamo/dynamo-ops-codeowners @ai-dynamo/contributors-frontend-crates
+deny.toml        @ai-dynamo/dynamo-ops-codeowners @ai-dynamo/contributors-frontend-crates
+LICENSE          @ai-dynamo/dynamo-ops-codeowners @ai-dynamo/contributors-frontend-crates
+release-plz.toml @ai-dynamo/dynamo-ops-codeowners @ai-dynamo/contributors-frontend-crates
+RELEASING.md     @ai-dynamo/dynamo-ops-codeowners @ai-dynamo/contributors-frontend-crates
+SECURITY.md      @ai-dynamo/dynamo-ops-codeowners @ai-dynamo/contributors-frontend-crates
