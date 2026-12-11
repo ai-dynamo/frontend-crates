@@ -360,13 +360,13 @@ sh_test(
 # mirror pushes; keep them queryable without building any actions.
 filegroup(
     name = "ci_job_inputs",
-    srcs = glob(["tools/**", ".cargo/**", "rust-toolchain"], allow_empty = True) + [
+    srcs = glob([".cargo/**", "rust-toolchain"], allow_empty = True) + [
         ".github/workflows/ci.yml",
         ".gitattributes",
         "Cargo.toml",
         "Cargo.lock",
         "rust-toolchain.toml",
-        "//tools/bazel:ci_helpers",
+        "//tools/bazel:scope_inputs",
     ],
     visibility = ["//tools/bazel:__pkg__"],
 )
@@ -391,6 +391,7 @@ filegroup(
         "**/__pycache__/**",
         "**/target/**",
     ]) + [
+        "tools/rust.sh",
         ":decisions",
         ":examples_dynamo-demo-server",
         ":parsers_v1",

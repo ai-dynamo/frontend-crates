@@ -48,13 +48,13 @@ jobs:
         run: |
           matrix=$(python3 conformance/utils/src/ci_plan.py --matrix)
           printf 'matrix=%s\n' "$matrix" >> "$GITHUB_OUTPUT"
-      - name: Check preceding Rust result
-        id: previous-rust
+      - name: Check preceding CI job results
+        id: previous-results
         if: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/heads/pull-request/') }}
         env:
           GH_TOKEN: ${{ github.token }}
           CI_PUSH_BEFORE: ${{ github.event.before || '' }}
-        run: tools/bazel/ci.sh previous-rust
+        run: tools/bazel/ci.sh previous-results
       - name: Select Cargo mode
         id: rust-mode
         run: printf 'mode=%s\n' "$(tools/scope.sh)" >> "$GITHUB_OUTPUT"
@@ -62,7 +62,9 @@ jobs:
         id: scope
         env:
           CI_PUSH_BEFORE: ${{ github.event.before || '' }}
-          CI_PREVIOUS_RUST_SUCCESS: ${{ steps.previous-rust.outputs.success }}
+          CI_PREVIOUS_RUST_SUCCESS: ${{ steps.previous-results.outputs.rust }}
+          CI_PREVIOUS_CONFORMANCE_SUCCESS: ${{ steps.previous-results.outputs.conformance }}
+          CI_PREVIOUS_COMPAT_SUCCESS: ${{ steps.previous-results.outputs.structural_tag_compat }}
         run: tools/bazel/ci.sh scope
 
   structural-tag-compat:

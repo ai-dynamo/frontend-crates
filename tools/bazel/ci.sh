@@ -111,6 +111,7 @@ scope_changed_paths() {
         [[ "$status" == A || "$status" == M ]] || return 1
         [[ "$path" =~ ^[a-zA-Z0-9_./+-]+$ ]] || return 1
         case "$path" in
+            tools/bazel/python.bzl|tools/bazel/rust.bzl) ;;  # Bazel actions, not CI task definitions.
             BUILD|*/BUILD|BUILD.bazel|*/BUILD.bazel|*.bzl|.bazel*|MODULE.bazel*|WORKSPACE*|REPO.bazel)
                 return 1 ;;
         esac
@@ -129,41 +130,56 @@ scope_tasks() {
         fi
     done <<< "$1"
     if (( ${#labels[@]} > 0 )); then
-        "${scope_bazel[@]}" "set($ci_tasks) intersect rdeps(set($ci_tasks), set(${labels[*]}))"
+        "${scope_bazel[@]}" "set(${ci_tasks[*]}) intersect rdeps(set(${ci_tasks[*]}), set(${labels[*]}))"
     fi
 }
 
-push_scope() {
-    local base before="${CI_PUSH_BEFORE:-}" binary=bazel sources label path changes affected pushed="" incremental
-    local conformance=false rust=false structural_tag_compat=false
-    local rust_unchanged=false
-    local ci_tasks='//tools/bazel:cargo_rust //tools/bazel:structural_tag_compat //tools/bazel:conformance'
-    local -A task_source_labels=()
-    local -a scope_bazel
+branch_scope_changes() {
+    local base
     if is_main_push; then
+        local before=${CI_PUSH_BEFORE:-}
         [[ -n "$before" && ! "$before" =~ ^0+$ ]] || return 1
         base=$(git rev-parse --verify "$before^{commit}") || return 1
         git merge-base --is-ancestor "$base" HEAD || return 1
     else
         base=$(git merge-base origin/main HEAD) || return 1
     fi
-    changes=$(scope_changed_paths "$base") || return 1
-    [[ -n "$changes" ]] || return 1
-    if ! is_main_push; then
-        if [[ -n "$before" && ! "$before" =~ ^0+$ ]]; then
-            before=$(git rev-parse --verify "$before^{commit}") || return 1
-            pushed=$(scope_changed_paths "$before") || return 1
-        elif [[ "${CI_PREVIOUS_RUST_SUCCESS:-false}" == true ]]; then
-            return 1
-        fi
+    scope_changed_paths "$base"
+}
+
+push_scope() {
+    local before=${CI_PUSH_BEFORE:-} binary=bazel sources label path changes pushed incremental
+    local conformance=false rust=false structural_tag_compat=false
+    local delta_read=false
+    local -A previous_pass=(
+        [//tools/bazel:cargo_rust]="${CI_PREVIOUS_RUST_SUCCESS:-false}"
+        [//tools/bazel:conformance]="${CI_PREVIOUS_CONFORMANCE_SUCCESS:-false}"
+        [//tools/bazel:structural_tag_compat]="${CI_PREVIOUS_COMPAT_SUCCESS:-false}"
+    )
+    local -a ci_tasks=(//tools/bazel:cargo_rust //tools/bazel:structural_tag_compat //tools/bazel:conformance)
+    local -a pending=()
+    local -A task_source_labels=()
+    local -a scope_bazel
+
+    # Establish the new delta before inspecting the rest of a PR. An older
+    # graph edit or deletion cannot invalidate a verified preceding pass.
+    if ! is_main_push && [[ " ${previous_pass[*]} " == *" true "* ]] &&
+        [[ -n "$before" && ! "$before" =~ ^0+$ ]] &&
+        before=$(git rev-parse --verify "$before^{commit}") &&
+        pushed=$(scope_changed_paths "$before"); then
+        delta_read=true
+    else
+        changes=$(branch_scope_changes) || return 1
+        [[ -n "$changes" ]] || return 1
     fi
+
     if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
         install_bazelisk >&2 || return 1
         binary="$RUNNER_TEMP/bin/bazel"
     fi
     scope_bazel=(timeout --kill-after=5s 80s "$binary" --host_jvm_args=-XX:ActiveProcessorCount=8
         --nohome_rc --nosystem_rc query --output=label)
-    sources=$("${scope_bazel[@]}" "filter('^//', kind('source file', deps(set($ci_tasks))))") || return 1
+    sources=$("${scope_bazel[@]}" "filter('^//', kind('source file', deps(set(${ci_tasks[*]}))))") || return 1
     [[ -n "$sources" ]] || return 1
     while IFS= read -r label; do
         path=${label#//}
@@ -172,30 +188,41 @@ push_scope() {
         task_source_labels["$path"]=$label
     done <<< "$sources"
 
-    affected=$(scope_tasks "$changes") || return 1
-    # A previous actual pass still helps on a later update to a branch
-    # whose full diff hits Cargo inputs. Use the graph for that delta too.
+    if [[ "$delta_read" == true ]] && incremental=$(scope_tasks "$pushed"); then
+        for label in "${ci_tasks[@]}"; do
+            if [[ "${previous_pass[$label]}" != true ||
+                $'\n'"$incremental"$'\n' == *$'\n'"$label"$'\n'* ]]; then
+                pending+=("$label")
+            fi
+        done
+    else
+        pending=("${ci_tasks[@]}")
+    fi
+
+    if (( ${#pending[@]} > 0 )); then
+        if [[ "$delta_read" == true ]]; then
+            changes=$(branch_scope_changes) || changes=""
+        fi
+        local affected
+        if [[ -z "$changes" ]] || ! affected=$(scope_tasks "$changes"); then
+            # Keep prior passes established by the delta. Widen only jobs
+            # whose current eligibility still depends on the whole diff.
+            affected=$(printf '%s\n' "${pending[@]}")
+        fi
+        for label in "${pending[@]}"; do
+            [[ $'\n'"$affected"$'\n' == *$'\n'"$label"$'\n'* ]] || continue
+            case "$label" in
+                //tools/bazel:cargo_rust) rust=true ;;
+                //tools/bazel:structural_tag_compat) structural_tag_compat=true ;;
+                //tools/bazel:conformance) conformance=true ;;
+            esac
+        done
+    fi
     if is_main_push; then
         # Only the exact main tip may deploy. A newer, otherwise unaffected
         # push must replace a candidate it supersedes before deployment.
         conformance=true
-    elif [[ "${CI_PREVIOUS_RUST_SUCCESS:-false}" == true && "$affected" == *//tools/bazel:cargo_rust* ]]; then
-        incremental=$(scope_tasks "$pushed") || return 1
-        if [[ "$incremental" != *//tools/bazel:cargo_rust* ]]; then
-            rust_unchanged=true
-        fi
     fi
-
-    while IFS= read -r label; do
-        case "$label" in
-            //tools/bazel:cargo_rust)
-                if [[ "$rust_unchanged" == false ]]; then rust=true; fi ;;
-            //tools/bazel:structural_tag_compat) structural_tag_compat=true ;;
-            //tools/bazel:conformance) conformance=true ;;
-            "") ;;
-            *) return 1 ;;
-        esac
-    done <<< "$affected"
     printf 'conformance=%s\nrust=%s\nstructural_tag_compat=%s\n' "$conformance" "$rust" "$structural_tag_compat"
 }
 
@@ -208,28 +235,32 @@ scope() {
     fi >> "$GITHUB_OUTPUT"
 }
 
-previous_rust() {
-    local success=false run_ref run_id run_attempt result repository
+previous_results() {
+    local run_ref run_id run_attempt repository
     repository=${GITHUB_REPOSITORY:?GITHUB_REPOSITORY is required}
-    if [[ -n "${CI_PUSH_BEFORE:-}" ]]; then
-        if run_ref=$(gh api --paginate \
+    local results=$'rust=false\nconformance=false\nstructural_tag_compat=false'
+    if [[ -n "${CI_PUSH_BEFORE:-}" ]] &&
+        run_ref=$(gh api --paginate \
             "repos/${repository}/actions/workflows/ci.yml/runs?head_sha=${CI_PUSH_BEFORE}&branch=${GITHUB_REF_NAME}&event=push&per_page=100" \
             2>/dev/null | jq -sr '[.[].workflow_runs[] | select(.head_sha == env.CI_PUSH_BEFORE and .head_branch == env.GITHUB_REF_NAME and .event == "push")] | sort_by([.run_number, .run_attempt]) | last | select(.status == "completed" and .conclusion == "success") | [.id, .run_attempt] | @tsv'); then
-            if [[ -n "$run_ref" ]]; then
-                IFS=$'\t' read -r run_id run_attempt <<< "$run_ref"
-            fi
-            if [[ "${run_id:-}" =~ ^[0-9]+$ && "${run_attempt:-}" =~ ^[0-9]+$ ]] &&
-                result=$(gh api --paginate \
+        IFS=$'\t' read -r run_id run_attempt <<< "$run_ref"
+        if [[ "$run_id" =~ ^[0-9]+$ && "$run_attempt" =~ ^[0-9]+$ ]]; then
+            local found
+            if found=$(gh api --paginate \
                 "repos/${repository}/actions/runs/${run_id}/attempts/${run_attempt}/jobs?per_page=100" \
-                2>/dev/null | jq -sr '[.[].jobs[] | select(.name == "rust" and .conclusion == "success") | select(any(.steps[]; .name == "Rust checks" and .conclusion == "success")) | select(any(.steps[]; .name == "Run parser arbitrary-precision feature mode" and .conclusion == "success"))] | length > 0'); then
-                [[ "$result" == true ]] && success=true
+                2>/dev/null | jq -sr '
+                    def passed($job; $steps):
+                        any(.[]; . as $candidate | .name == $job and .conclusion == "success"
+                            and all($steps[]; . as $step | any($candidate.steps[]; .name == $step and .conclusion == "success")));
+                    [.[].jobs[]] |
+                    "rust=\(passed("rust"; ["Rust checks", "Run parser arbitrary-precision feature mode"]))",
+                    "conformance=\(passed("conformance-table"; []))",
+                    "structural_tag_compat=\(passed("structural-tag-compat"; ["Execute structural-tag contracts"]))"'); then
+                results=$found
             fi
         fi
     fi
-    if [[ "$success" != true ]]; then
-        echo "::notice::No successful Rust run was found on the preceding mirror commit; Rust checks will run."
-    fi
-    printf 'success=%s\n' "$success" >> "$GITHUB_OUTPUT"
+    printf '%s\n' "$results" >> "$GITHUB_OUTPUT"
 }
 
 affected() {
@@ -417,11 +448,11 @@ prune_main_cache() {
 case "${1:-}" in
     install) install_bazelisk ;;
     plan) plan ;;
-    previous-rust) previous_rust ;;
+    previous-results) previous_results ;;
     prune-pr-cache) prune_pr_cache "${2:?PR number required}" "${3:-latest}" ;;
     prune-main-cache) prune_main_cache ;;
     scope) scope ;;
     affected) affected "${2:-origin/main}" ;;
     test) run_tests ;;
-    *) echo "usage: $0 install|plan|previous-rust|prune-pr-cache <pr-number> [latest|all]|prune-main-cache|scope|affected [base]|test" >&2; exit 2 ;;
+    *) echo "usage: $0 install|plan|previous-results|prune-pr-cache <pr-number> [latest|all]|prune-main-cache|scope|affected [base]|test" >&2; exit 2 ;;
 esac
