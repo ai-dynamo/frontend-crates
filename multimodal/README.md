@@ -1927,7 +1927,9 @@ quarter for random noise.
   remote-code reference other than the four classes of the checkpoint, a
   processor class other than `MiniMaxVLProcessor`, an image processor class
   other than `MiniMaxM3VLImageProcessor`, a `do_resize` other than true, a
-  null `patch_size`, `merge_size` or `max_pixels`, an unknown image processor key, an image key or `fast_tokenizer_files` in
+  null `patch_size`, `merge_size` or `max_pixels`, a `vision_config.num_channels`
+  other than 3, a marker with `single_word` set, a `split_special_tokens` other
+  than false, an unknown image processor key, an image key or `fast_tokenizer_files` in
   `tokenizer_config.json`, a `config.json` `configuration_files`, and a
   patch, merge or temporal size in `config.json` that does not fit the image
   processor. It reads a merge or temporal size that `config.json` leaves out

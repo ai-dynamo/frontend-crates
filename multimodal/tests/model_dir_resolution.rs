@@ -1212,6 +1212,11 @@ fn minimax_m3_refuses_tokenizer_config_overrides() {
         ("max_pixels", json!(null)),
         ("input_data_format", json!("channels_last")),
         ("fast_tokenizer_files", json!(["tokenizer.5.0.0.json"])),
+        ("split_special_tokens", json!(true)),
+        (
+            "added_tokens_decoder",
+            json!({"200025": {"content": "]<]image[>[", "single_word": true}}),
+        ),
     ] {
         let mut checkpoint = minimax_m3();
         checkpoint
@@ -1290,6 +1295,12 @@ fn minimax_m3_refuses_a_file_it_cannot_honor() {
             json!(199999),
             "invalid",
         ),
+        (
+            0,
+            &["vision_config", "num_channels"],
+            json!(1),
+            "unsupported",
+        ),
         (0, &["image_token_index"], json!(200026), "invalid"),
         (1, &["max_pixels"], json!(0), "invalid"),
     ];
@@ -1307,6 +1318,16 @@ fn minimax_m3_refuses_a_file_it_cannot_honor() {
         };
         assert!(matched, "{path:?}: {refused:?}");
     }
+    let mut checkpoint = minimax_m3();
+    let added = checkpoint.files[2].1["added_tokens"]
+        .as_array_mut()
+        .unwrap();
+    let marker = added
+        .iter_mut()
+        .find(|token| token["content"] == "]<]image[>[");
+    marker.unwrap()["single_word"] = json!(true);
+    let refused = minimax_m3_spec(&checkpoint.files);
+    assert!(matches!(refused, Err(MmError::Unsupported { .. })));
     let mut checkpoint = minimax_m3();
     checkpoint.files[2].1["model"]["vocab"]["]<]image[>["] = json!(199999);
     checkpoint.files[0].1["image_token_index"] = json!(199999);

@@ -2212,6 +2212,7 @@ pub fn spec_from_model_dir(dir: &std::path::Path) -> Result<ProcessorSpec> {
                         Some(AddedToken {
                             id: id.parse().ok()?,
                             content,
+                            single_word: token["single_word"] == true,
                         })
                     }));
             }
@@ -2696,6 +2697,8 @@ const NEMOTRON_VL_VIDEO: &[&str] = &["video_target_num_patches", "video_maintain
 struct AddedToken {
     id: i32,
     content: String,
+    #[serde(default)]
+    single_word: bool,
 }
 
 /// An Inkling 2 `tokenizer.json`, read apart from the shared reader so that the
@@ -4849,6 +4852,15 @@ fn resolve_minimax_m3(
             "minimax_m3_vl: tokenizer_config.json {key} cannot be honored"
         )));
     }
+    // `split_special_tokens` encodes the markers as text.
+    if !matches!(
+        tokenizer_config.get("split_special_tokens"),
+        None | Some(Value::Bool(false))
+    ) {
+        return Err(MmError::unsupported(
+            "minimax_m3_vl: tokenizer_config.json split_special_tokens cannot be honored",
+        ));
+    }
     for (key, value) in &sources.processor {
         let honored = match key.as_str() {
             "image_processor" | "video_processor" => true,
@@ -4890,6 +4902,16 @@ fn resolve_minimax_m3(
     let tokenizer = NemotronTokenizer::<Value>::parse(tokenizer)?;
     // The tokenizer encodes a marker by its `model.vocab` id when the vocabulary has one.
     let token_id = |marker: &str| {
+        // A word-boundary flag keeps the tokenizer from encoding a marker that touches text.
+        let decoder = tokenizer_config["added_tokens_decoder"].as_object();
+        if (tokenizer.added_tokens.iter()).any(|token| token.content == marker && token.single_word)
+            || (decoder.into_iter().flatten())
+                .any(|(_, token)| token["content"] == marker && token["single_word"] == true)
+        {
+            return Err(MmError::unsupported(format!(
+                "minimax_m3_vl: the tokenizer sets single_word on {marker}, which cannot be honored"
+            )));
+        }
         let added = tokenizer.token_id(marker)?;
         let Some(vocab) = vocab_id(&tokenizer.model, marker) else {
             return Ok(added);
@@ -4954,6 +4976,14 @@ fn resolve_minimax_m3(
             "minimax_m3_vl: config.json vision_config patch_size {patch} or \
              img_token_compression_config {} does not take {}x{} patches merged {}x{}",
             merges[0], spec.patch_size, spec.patch_size, spec.merge_size, spec.merge_size
+        )));
+    }
+    // The image processor packs RGB pixels.
+    if let Some(channels) = config["vision_config"].get("num_channels")
+        && *channels != 3
+    {
+        return Err(MmError::unsupported(format!(
+            "minimax_m3_vl: config.json vision_config num_channels {channels} is not 3"
         )));
     }
     // The vision tower unpacks the frames that the image processor packs in groups of
