@@ -21,7 +21,7 @@ use crate::processor::{
 };
 use crate::{MmError, Result, token_layout::layout_by_placeholder};
 
-const SAMPLE_RATE: u32 = 16_000;
+pub const SAMPLE_RATE: u32 = 16_000;
 const HOP: usize = 160;
 const N_FFT: usize = 400;
 const MELS: usize = 128;

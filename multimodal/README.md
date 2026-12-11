@@ -431,6 +431,27 @@ capture scripts. PCM imported from a future SHM snapshot enters at stage 1
 and bypasses container decoding; mapping validation and read receipts stay
 with the host. No SHM transport changes are part of this crate.
 
+### 2.6 Registry entries
+
+`ProcessorSpec::entry(modality)` gives the facts that a host reads at load to
+serve one modality of a spec, in place of a match on the family:
+
+- `marker`: how the prompt marks each item before the layout expands it.
+  `Marker::Id(id)`: an unexpanded prompt holds `id` once per item.
+  `Marker::Ordinal(id)` (Phi-3-Vision): the prompt holds `-k` for item `k`,
+  and the host writes `id` over each negative id after the layout.
+- `reads_alpha`: the processor reads the alpha channel, so the image it takes
+  keeps it.
+- `sample_rate`: the rate that the processor requires audio at.
+
+`Err(Unsupported)` means that the spec takes no such modality, or that no one
+id marks its items (Nemotron VL video, whose chat template writes text). The
+entry does not bind processed tensors to engine inputs. Each engine names,
+batches and places its inputs in its own way, so a host keeps that binding per
+family. `tests/registry_entry.rs` checks each image marker against the
+reference prompts of the parity tables, and each video and audio marker
+against the processor's own reading of a prompt.
+
 ## 3. Python-parity map
 
 Each item reproduces a specific Python behavior, most of them **bit-exactly**:
