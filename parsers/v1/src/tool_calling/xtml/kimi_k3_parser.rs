@@ -216,13 +216,6 @@ fn normalize_spaced_markers(message: &str) -> Cow<'_, str> {
     Cow::Owned(normalized)
 }
 
-fn first_marker(chunk: &str) -> Option<(usize, &'static str)> {
-    JAIL_BOUNDARIES
-        .into_iter()
-        .filter_map(|marker| chunk.find(marker).map(|position| (position, marker)))
-        .min_by_key(|(position, _)| *position)
-}
-
 /// Find the first canonical or spaced K3 marker and return its byte position,
 /// wire spelling, and canonical form.
 fn first_wire_marker(chunk: &str) -> Option<(usize, &'static str, &'static str)> {
@@ -287,25 +280,29 @@ fn extract_response_text(message: &str) -> String {
     if let Some(close) = logical.find(RESPONSE_CLOSE) {
         let text = &logical[..close];
         let end = text.match_indices(CALL_OPEN_PREFIX).find_map(|(at, _)| {
+            let tools_open = text[..at].trim_end().rfind(TOOLS_OPEN);
             if let Some((_, header_len)) = parse_call_header(&text[at..]) {
                 let body = text[at + header_len..].trim_start();
                 if body.contains(CALL_CLOSE) {
                     return None;
                 }
+                return Some(tools_open.unwrap_or(at));
             }
-            let before = text[..at].trim_end();
-            Some(before.rfind(TOOLS_OPEN).unwrap_or(at))
+            tools_open
         });
         return strip_leading_message_open(&text[..end.unwrap_or(close)]).to_string();
     }
 
-    if let Some(tools) = earliest_position(logical, &[TOOLS_OPEN, CALL_OPEN_PREFIX]) {
+    let bare_call = logical
+        .match_indices(CALL_OPEN_PREFIX)
+        .find_map(|(at, _)| parse_call_header(&logical[at..]).map(|_| at));
+    if let Some(tools) = logical.find(TOOLS_OPEN).into_iter().chain(bare_call).min() {
         return strip_leading_message_open(&logical[..tools]).to_string();
     }
 
-    if first_marker(logical).is_some()
-        || logical.contains(TOOLS_CLOSE)
-        || logical.contains(CALL_CLOSE)
+    if JAIL_BOUNDARIES
+        .into_iter()
+        .any(|marker| marker != CALL_OPEN_PREFIX && logical.contains(marker))
     {
         return String::new();
     }
@@ -633,6 +630,14 @@ mod tests {
         let (calls, normal) =
             try_tool_call_parse_kimi_k3(input, &KimiK3ParserConfig::default(), None).unwrap();
         (calls, normal.unwrap())
+    }
+
+    #[test]
+    fn regression_literal_call_opener_is_prose() {
+        let input = "To show syntax, print `<|open|>call` as written.";
+        let (calls, text) = parse(input);
+        assert!(calls.is_empty());
+        assert_eq!(text, input);
     }
 
     #[test]
