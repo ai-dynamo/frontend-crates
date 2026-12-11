@@ -1916,12 +1916,16 @@ quarter for random noise.
   `max_pixels` bound takes to a side of 0, where the processor fails.
 - **Prompt.** Each `]<]image[>[` expands to `]<]start of image[>[`, one
   `]<]image[>[` per cell, and `]<]end of image[>[`. `num_media_tokens`
-  counts the start and end tokens. The counts and offsets are exact for a
-  prompt that encodes each `]<]image[>[` as its own token. A token from the
-  text before the marker can cross into it, as the stock `]~b]` does after
-  text that ends in `]~b`. Then the prompt holds no image id, and
-  `layout_from_metadata` refuses it. Use the reference processor for such a
-  prompt, because it expands the marker before it encodes the prompt.
+  counts the start and end tokens. The counts and offsets are exact when the
+  prompt encodes each `]<]image[>[` as its own token, and the prompt that the
+  reference processor expands encodes each start and end marker as its own
+  token. A token from the text before a marker can cross into it. The stock
+  `]~b]` does so after text that ends in `]~b`: the prompt then holds no
+  image id, and `layout_from_metadata` refuses it. An added token such as
+  `Understood]<]start` crosses only into the expanded start marker, so the
+  reference offsets differ from the planner's, with no error. When a token
+  can cross either boundary, use the reference processor, because it expands
+  the markers before it encodes the prompt.
 - **Decode.** `decode_rgb_exif_transposed`, as `load_image` does. The rule
   is symmetric in height and width, so the orientation does not change the
   count.
