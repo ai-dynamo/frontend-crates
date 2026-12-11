@@ -1126,6 +1126,53 @@ fn vllm_sizing_gives_dynamos_in_tree_counts() {
     assert_eq!(tokens(4086, &[(1920, 1080); 3]), [1344; 3]);
 }
 
+#[test]
+fn context_per_call_matches_a_rebuilt_spec() {
+    let ids = [vec![IMAGE; 3], vec![TEXT; 4000]].concat();
+    let sizes = [(1920, 1080); 3];
+    let media = sizes.map(|(width, height)| MediaMetadata::Image { width, height });
+    // vLLM counts no text; SGLang subtracts the 4000 text tokens.
+    for (spec, budgets) in [
+        (
+            &nano_omni_fixture()["vllm_spec"],
+            [(4086, 1344), (262144, 2040)],
+        ),
+        (
+            &sizes_fixture()["sglang_spec"],
+            [(8192, 1323), (16384, 2040)],
+        ),
+    ] {
+        let one = planner(spec, 100_000);
+        for (max_model_len, count) in budgets {
+            let rebuilt = planner(spec, max_model_len.into());
+            for plans in [
+                one.plan_images_with_context(&ids, &sizes, max_model_len),
+                rebuilt.plan_images(&ids, &sizes),
+            ] {
+                let tokens: Vec<u32> = plans
+                    .unwrap()
+                    .iter()
+                    .map(|plan| plan.num_image_tokens)
+                    .collect();
+                assert_eq!(tokens, [count; 3]);
+            }
+            let [actual, expected] = [
+                one.layout_with_context(&ids, &media, max_model_len)
+                    .unwrap(),
+                rebuilt.layout_from_metadata(&ids, &media).unwrap(),
+            ]
+            .each_ref()
+            .map(common::layout_counts);
+            assert_eq!(actual, expected);
+        }
+    }
+    let sglang = planner(&sizes_fixture()["sglang_spec"], 16384);
+    assert!(matches!(
+        sglang.plan_images_with_context(&ids, &sizes[..1], 0),
+        Err(MmError::InvalidInput { .. })
+    ));
+}
+
 /// A router plans the whole request: `sizing = vllm` has no per-item count
 /// and no pixel path, and plans video only with the spec's video settings.
 #[test]

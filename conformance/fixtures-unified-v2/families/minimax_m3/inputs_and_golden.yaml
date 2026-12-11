@@ -11188,7 +11188,7 @@ cases:
     - kind: tool_call
       name: schema_probe
       arguments:
-        value: '42'
+        value: 42
   schema_union_anyof_array_reverse_string:
     scenario: schema_union_anyOf_array_reverse_string
     policy:

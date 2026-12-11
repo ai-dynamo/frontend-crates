@@ -234,6 +234,11 @@ fn merge_choice(base: &mut ChatChoiceStream, extra: ChatChoiceStream) {
         delta,
         finish_reason,
         logprobs,
+        // Nothing in v1 populates token ids, so there is never a value to
+        // merge and `base` simply keeps its own. Carrying them through a
+        // jailed region would be a v1 feature change, which is out of scope
+        // here: this field exists for the v2 route.
+        token_ids: _,
     } = extra;
     #[allow(deprecated)]
     let ChatCompletionStreamResponseDelta {
@@ -844,6 +849,7 @@ fn create_choice_stream(
         },
         finish_reason,
         logprobs,
+        token_ids: None,
     }
 }
 
@@ -875,6 +881,7 @@ fn stream_choice_chunk_from_template(
         },
         finish_reason,
         logprobs: None,
+        token_ids: None,
     };
     response.choices = vec![choice];
     Annotated {
@@ -1034,6 +1041,7 @@ impl ChoiceJailState {
             },
             finish_reason: None,
             logprobs: None,
+            token_ids: None,
         };
         Some(ChoiceEmission::PassThrough(choice))
     }
@@ -1214,6 +1222,7 @@ impl ChoiceJailState {
                 },
                 finish_reason: Some(finish_reason),
                 logprobs: None,
+                token_ids: None,
             };
             emissions.push(ChoiceEmission::PassThrough(terminal_choice));
             return;
@@ -2485,6 +2494,7 @@ impl JailedStream {
                                     // Finalization owns the terminal reason until buffered text drains.
                                     finish_reason: choice.finish_reason.filter(|_| !has_pending_buffered_output),
                                     logprobs,
+                                    token_ids: None,
                                 };
                                 if separates_k3_reasoning {
                                     if let Some(reasoning_emission) = choice_state.take_pending_reasoning_emission() {
@@ -4119,6 +4129,7 @@ mod tests {
             },
             finish_reason: None,
             logprobs: None,
+            token_ids: None,
         };
 
         Annotated {
@@ -5340,6 +5351,7 @@ mod tests {
             },
             finish_reason: None,
             logprobs: Some(logprobs),
+            token_ids: None,
         };
 
         Annotated {
@@ -7109,6 +7121,7 @@ mod tests {
             },
             logprobs: lp(tokens),
             finish_reason: None,
+            token_ids: None,
         };
 
         let mut emissions = Vec::new();
@@ -7491,6 +7504,7 @@ mod tests {
                     },
                     finish_reason: None,
                     logprobs: None,
+                    token_ids: None,
                 })
                 .collect();
         }

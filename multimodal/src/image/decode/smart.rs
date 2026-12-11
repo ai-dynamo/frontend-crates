@@ -15,6 +15,23 @@ pub fn decode_rgb_smart(
     data: &[u8],
     limits: &DecodeLimits,
 ) -> Result<(Vec<u8>, usize, usize), MmError> {
+    decode_composited(data, limits, contrast_background)
+}
+
+/// EXIF transpose, then any alpha composited onto white.
+pub(super) fn decode_rgb_over_white(
+    data: &[u8],
+    limits: &DecodeLimits,
+) -> Result<(Vec<u8>, usize, usize), MmError> {
+    decode_composited(data, limits, |_, _, _| 255)
+}
+
+fn decode_composited(
+    data: &[u8],
+    limits: &DecodeLimits,
+    background: fn(&[u8], usize, usize) -> u32,
+) -> Result<(Vec<u8>, usize, usize), MmError> {
+    let over = |rgba: &[u8], h: usize, w: usize| composite(rgba, background(rgba, h, w));
     let format = super::format(data)?;
     match format {
         // Keep Pillow's JPEG backend, including its CMYK conversion.
@@ -24,7 +41,7 @@ pub fn decode_rgb_smart(
             let (h, w) = gif.dimensions();
             limits.check(h, w)?;
             let rgb = if gif.frame.transparent.is_some() {
-                composite(&gif.decode_rgba()?, h, w)
+                over(&gif.decode_rgba()?, h, w)
             } else {
                 gif.decode_rgb()?
             };
@@ -46,15 +63,15 @@ pub fn decode_rgb_smart(
     };
     image.apply_orientation(orientation);
     let rgb = if image.color().has_alpha() {
-        composite(image.into_rgba8().as_raw(), h, w)
+        over(image.into_rgba8().as_raw(), h, w)
     } else {
         image.into_rgb8().into_raw()
     };
     Ok((rgb, h, w))
 }
 
-/// `background.paste(image, mask=alpha)`, with PIL's `BLEND` / `DIV255` rounding.
-fn composite(rgba: &[u8], h: usize, w: usize) -> Vec<u8> {
+/// A background that contrasts with the opaque edge pixels.
+fn contrast_background(rgba: &[u8], h: usize, w: usize) -> u32 {
     let alpha = |x: usize, y: usize| &rgba[(y * w + x) * 4..][..4];
     let rows = (0..w)
         .step_by((w / 20).max(1))
@@ -71,11 +88,15 @@ fn composite(rgba: &[u8], h: usize, w: usize) -> Vec<u8> {
         .flat_map(|pixel| &pixel[..3])
         .map(|&v| v as usize)
         .sum();
-    let background: u32 = match edges.len() {
+    match edges.len() {
         0 => 255,
         n if sum > 128 * 3 * n => 32,
         _ => 240,
-    };
+    }
+}
+
+/// `background.paste(image, mask=alpha)`, with PIL's `BLEND` / `DIV255` rounding.
+fn composite(rgba: &[u8], background: u32) -> Vec<u8> {
     (rgba.chunks_exact(4))
         .flat_map(|pixel| {
             let a = pixel[3] as u32;

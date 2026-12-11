@@ -4,6 +4,36 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+## [0.2.48](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-multimodal-v0.2.47...dynamo-multimodal-v0.2.48) - 2026-12-11
+
+### Features
+
+- *(multimodal)* Add Step3-VL image preprocessing ([#782](https://github.com/ai-dynamo/frontend-crates/pull/782))
+
+## [0.2.47](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-multimodal-v0.2.46...dynamo-multimodal-v0.2.47) - 2026-12-11
+
+### Features
+
+- *(multimodal)* Add HY4-VL image support ([#781](https://github.com/ai-dynamo/frontend-crates/pull/781))
+
+## [0.2.46](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-multimodal-v0.2.45...dynamo-multimodal-v0.2.46) - 2026-12-10
+
+### Features
+
+- *(multimodal)* Add Inkling 2 support ([#776](https://github.com/ai-dynamo/frontend-crates/pull/776))
+
+## [0.2.45](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-multimodal-v0.2.44...dynamo-multimodal-v0.2.45) - 2026-12-10
+
+### Features
+
+- *(multimodal)* Add FrameRule and plan_frames for video frames ([#786](https://github.com/ai-dynamo/frontend-crates/pull/786))
+
+## [0.2.44](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-multimodal-v0.2.43...dynamo-multimodal-v0.2.44) - 2026-12-10
+
+### Features
+
+- *(multimodal)* Add fetch-native-tls for the system TLS library ([#783](https://github.com/ai-dynamo/frontend-crates/pull/783))
+
 ## [0.2.43](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-multimodal-v0.2.42...dynamo-multimodal-v0.2.43) - 2026-12-09
 
 ### Documentation

@@ -12,7 +12,9 @@ use crate::models::glm5_next::{
     Glm5NextGeometrySpec, Glm5NextImageProcessor, Glm5NextImageSpec, Glm5NextProcessor,
     Glm5NextSpec, Glm5NextVideoSpec,
 };
+use crate::models::hy_v4_vl::{HyV4VlProcessor, HyV4VlSpec};
 use crate::models::inkling::{InklingProcessor, InklingSpec};
+use crate::models::inkling2::{Inkling2Processor, Inkling2Spec};
 use crate::models::kimi_k3::{KimiK3Processor, KimiK3Spec};
 use crate::models::kimi_k25::{KimiK25Processor, KimiK25Spec};
 use crate::models::llama4::{Llama4Processor, Llama4Spec};
@@ -27,9 +29,10 @@ use crate::models::nemotron_vl::{
 };
 use crate::models::phi3v::{Phi3VProcessor, Phi3VSpec};
 use crate::models::pixtral::{PixtralProcessor, PixtralSpec};
-use crate::models::qwen_vl::{QwenVlSpec, QwenVlVideoSpec, Resampler};
+use crate::models::qwen_vl::{QWEN3_VL_FRAMES, QwenVlSpec, QwenVlVideoSpec, Resampler};
 #[cfg(feature = "audio")]
 use crate::models::qwen3_asr::{Qwen3AsrProcessor, Qwen3AsrSpec};
+use crate::models::step3_vl::{Step3VlProcessor, Step3VlSizing, Step3VlSpec};
 use crate::{MmError, Result};
 use serde_json::{Map, Value, json};
 
@@ -38,8 +41,8 @@ pub use facts::{MediaTokenIds, ModelFacts, PositionKind, ResizeOwner};
 
 /// Resolved parameters of one family processor, one variant per family.
 /// Built directly or deserialized via [`processor_from_spec`], where the
-/// `family` key selects the variant. [`ProcessorSpec::model_facts`] gives
-/// what a host reads around the processor.
+/// `family` key selects the variant. [`ProcessorSpec::model_facts`] and
+/// [`ProcessorSpec::frame_rule`] give what a host reads around the processor.
 #[derive(Clone, Debug, serde::Deserialize)]
 #[serde(try_from = "Value")]
 #[non_exhaustive]
@@ -58,6 +61,9 @@ pub enum ProcessorSpec {
     Glm5NextImage(Glm5NextImageSpec),
     /// Inkling and Inkling-Small images as SGLang's `InklingImageProcessor` gives them.
     Inkling(InklingSpec),
+    /// Inkling 2 image counts as transformers' `Inkling2Processor` gives them;
+    /// pixel processing is unsupported.
+    Inkling2(Inkling2Spec),
     /// Kimi-K3 and K3.1 images. The prompt expansion prints each image's size,
     /// which `layout_with_text` and `layout_from_metadata_with_text` encode
     /// with the host's tokenizer.
@@ -86,6 +92,11 @@ pub enum ProcessorSpec {
     Gemma4(Gemma4Spec),
     /// LLaVA-NeXT images: HF `LlavaNextProcessor`, CLIP tiles on a pinpoint grid.
     LlavaNext(LlavaNextSpec),
+    /// HY4-VL images: HF `HYV4VLProcessor`.
+    HyV4Vl(HyV4VlSpec),
+    /// Step3-VL, Step3-VL-10B, Step-3.7-Flash and Step-5 images: the remote-code
+    /// `Step3VLProcessor`.
+    Step3Vl(Step3VlSpec),
 }
 
 // serde's internally tagged enum buffer treats arbitrary-precision decimals
@@ -120,6 +131,13 @@ impl TryFrom<Value> for ProcessorSpec {
                 }
                 serde_json::from_value(value).map(Self::Inkling)
             }
+            Some("inkling2") => {
+                // `Inkling2Spec` refuses unknown keys, the tag included.
+                if let Some(spec) = value.as_object_mut() {
+                    spec.remove("family");
+                }
+                serde_json::from_value(value).map(Self::Inkling2)
+            }
             Some("kimi_k3") => {
                 // `KimiK3Spec` refuses unknown keys, the tag included.
                 if let Some(spec) = value.as_object_mut() {
@@ -152,7 +170,9 @@ impl TryFrom<Value> for ProcessorSpec {
             Some("llama4") => serde_json::from_value(value).map(Self::Llama4),
             Some("phi3_v") => serde_json::from_value(value).map(Self::Phi3V),
             Some("gemma4") => serde_json::from_value(value).map(Self::Gemma4),
+            Some("hy_v4_vl") => serde_json::from_value(value).map(Self::HyV4Vl),
             Some("llava_next") => serde_json::from_value(value).map(Self::LlavaNext),
+            Some("step3_vl") => serde_json::from_value(value).map(Self::Step3Vl),
             _ => Err(serde::de::Error::custom(
                 "unknown or missing processor family",
             )),
@@ -175,6 +195,7 @@ pub fn build_processor(
         ProcessorSpec::Glm5Next(spec) => Ok(Box::new(Glm5NextProcessor::new(spec)?)),
         ProcessorSpec::Glm5NextImage(spec) => Ok(Box::new(Glm5NextImageProcessor::new(spec)?)),
         ProcessorSpec::Inkling(spec) => Ok(Box::new(InklingProcessor::new(spec)?)),
+        ProcessorSpec::Inkling2(spec) => Ok(Box::new(Inkling2Processor::new(spec)?)),
         ProcessorSpec::KimiK3(spec) => Ok(Box::new(KimiK3Processor::new(spec)?)),
         ProcessorSpec::KimiK25(spec) => Ok(Box::new(KimiK25Processor::new(spec)?)),
         ProcessorSpec::NemotronVl(spec) => Ok(Box::new(NemotronVlProcessor::new(spec)?)),
@@ -186,7 +207,9 @@ pub fn build_processor(
         ProcessorSpec::Llama4(spec) => Ok(Box::new(Llama4Processor::new(spec)?)),
         ProcessorSpec::Phi3V(spec) => Ok(Box::new(Phi3VProcessor::new(spec)?)),
         ProcessorSpec::Gemma4(spec) => Ok(Box::new(Gemma4Processor::new(spec)?)),
+        ProcessorSpec::HyV4Vl(spec) => Ok(Box::new(HyV4VlProcessor::new(spec)?)),
         ProcessorSpec::LlavaNext(spec) => Ok(Box::new(LlavaNextProcessor::new(spec)?)),
+        ProcessorSpec::Step3Vl(spec) => Ok(Box::new(Step3VlProcessor::new(spec)?)),
     }
 }
 
@@ -214,6 +237,8 @@ pub fn image_processor_resampler(name: &str) -> Option<Resampler> {
         "Gemma4UnifiedImageProcessor" => Some(Resampler::AtenU8),
         "Glm5NextImageProcessor" => Some(Resampler::AtenU8),
         "Glm5NextImageProcessorPil" => Some(Resampler::Pil),
+        "HYV4VLImageProcessor" => Some(Resampler::AtenU8),
+        "HYV4VLImageProcessorPil" => Some(Resampler::Pil),
         "KimiK3VisionProcessor" => Some(Resampler::Pil),
         "LlavaNextImageProcessor" => Some(Resampler::AtenU8),
         "LlavaNextImageProcessorFast" => Some(Resampler::AtenU8),
@@ -266,7 +291,7 @@ pub fn spec_from_hf_configs(
     let sources = ProcessorSources::from_document(pre);
     // AutoProcessor reads an image class only from preprocessor_config.json: a flat document.
     let image = (sources.image.as_ref()).filter(|_| sources.processor.is_empty());
-    check_llava_processor_class(
+    check_processor_class(
         &config,
         [Some(&sources.processor), image.and_then(Value::as_object)],
     )?;
@@ -310,6 +335,7 @@ fn spec_from_sources(config: &Value, sources: &ProcessorSources) -> Result<Proce
             sources,
             !sources.processor.is_empty(),
         )?)),
+        Some("hy_v4_vl") => Ok(ProcessorSpec::HyV4Vl(resolve_hy_v4_vl(config, sources)?)),
         Some("gemma4" | "gemma4_unified") => {
             // The one processor file: processor_config.json, else the flat image file.
             let file = if sources.processor.is_empty() {
@@ -341,6 +367,12 @@ fn spec_from_sources(config: &Value, sources: &ProcessorSources) -> Result<Proce
         Some("llama4") => Err(MmError::unsupported(
             "llama4 keeps its image token ids in tokenizer.json; use spec_from_model_dir",
         )),
+        Some(model_type @ ("inkling2" | "inkling2_loop")) => Err(MmError::unsupported(format!(
+            "{model_type} keeps its image token id in the tokenizer files; use spec_from_model_dir"
+        ))),
+        Some(model_type) if STEP3_VL.contains(&model_type) => Err(MmError::unsupported(format!(
+            "{model_type} keeps its image token ids in tokenizer.json; use spec_from_model_dir"
+        ))),
         Some("mistral_large4") => Err(MmError::unsupported(
             "mistral_large4: the [IMG_BREAK] and [IMG_END] ids are only in params.json; \
              use spec_from_model_dir on a directory that holds it",
@@ -492,12 +524,7 @@ const GLM5_NEXT_VIDEO_PINNED: &[(&str, Predicate)] = &[
 
 /// Video knobs SGLang's GLM processor never reads: it samples frames itself,
 /// and `max_image_size` is a sentinel.
-const GLM5_NEXT_VIDEO_INERT: &[&str] = &[
-    "do_sample_frames",
-    "num_frames",
-    "max_image_size",
-    "return_metadata",
-];
+const GLM5_NEXT_VIDEO_INERT: &[&str] = &["num_frames", "max_image_size", "return_metadata"];
 
 fn glm5_next_mean_std(knobs: &serde_json::Map<String, Value>) -> Result<([f32; 3], [f32; 3])> {
     let read = |name: &str| {
@@ -618,7 +645,14 @@ fn resolve_glm5_next_video(
     for (knob, value) in knobs {
         let knob = knob.as_str();
         if GLM5_NEXT_GEOMETRY.contains(&knob)
-            || ["image_mean", "image_std", "fps", "max_frames"].contains(&knob)
+            || [
+                "image_mean",
+                "image_std",
+                "fps",
+                "max_frames",
+                "do_sample_frames",
+            ]
+            .contains(&knob)
         {
             continue;
         }
@@ -661,12 +695,24 @@ fn resolve_glm5_next_video(
             .and_then(|n| u32::try_from(n).ok())
             .ok_or_else(|| MmError::invalid_input("glm5_next video max_frames must be a u32"))?,
     };
+    // HF tests the flag for truth, so `null` keeps every frame, as `false` does.
+    let pre_sampled = match knobs.get("do_sample_frames") {
+        None => false,
+        Some(Value::Null) => true,
+        Some(Value::Bool(sample)) => !sample,
+        Some(value) => {
+            return Err(MmError::invalid_input(format!(
+                "glm5_next video do_sample_frames = {value} is not a boolean"
+            )));
+        }
+    };
     let spec = Glm5NextVideoSpec {
         image_start_token_id: token_id("image_start_token_id")?,
         image_end_token_id: token_id("image_end_token_id")?,
         fps: (knobs.get("fps").and_then(Value::as_f64))
             .ok_or_else(|| MmError::invalid_input("glm5_next video processor needs an fps"))?,
         max_frames,
+        pre_sampled,
         geometry,
         image_mean,
         image_std,
@@ -796,6 +842,920 @@ fn resolve_inkling(config: &Value) -> Result<InklingSpec> {
     };
     InklingProcessor::new(spec.clone())?;
     Ok(spec)
+}
+
+/// The keys of each Inkling 2 file that resolution models: those of both
+/// checkpoints and those that transformers reads for the image path.
+const INKLING2_TOKENIZER_KEYS: &[&str] = &[
+    "added_tokens_decoder",
+    "clean_up_tokenization_spaces",
+    "eos_token",
+    "extra_special_tokens",
+    "fix_mistral_regex",
+    "model_max_length",
+    "pad_token",
+    "response_template",
+    "tokenizer_class",
+    "additional_special_tokens",
+    "auto_map",
+    "do_resize",
+    "image_token",
+    "max_length",
+    "model_specific_special_tokens",
+    "padding",
+    "processor_class",
+    "size",
+    "split_special_tokens",
+    "truncation",
+];
+const INKLING2_LEGACY_KEYS: &[&str] = &[
+    "additional_special_tokens",
+    "eos_token",
+    "pad_token",
+    "do_resize",
+    "extra_special_tokens",
+    "image_token",
+    "size",
+    "split_special_tokens",
+];
+/// The `tokenizer.json` keys and components of both checkpoints.
+const INKLING2_TOKENIZER_JSON_KEYS: &[&str] = &[
+    "added_tokens",
+    "decoder",
+    "model",
+    "normalizer",
+    "padding",
+    "post_processor",
+    "pre_tokenizer",
+    "truncation",
+    "version",
+];
+const INKLING2_PRE_TOKENIZER: &str = r#"{"type":"Sequence","pretokenizers":[{"type":"Split","pattern":{"Regex":"[^\\r\\n\\p{L}\\p{N}]?[\\p{Lu}\\p{Lt}\\p{Lm}\\p{Lo}\\p{M}]*[\\p{Ll}\\p{Lm}\\p{Lo}\\p{M}]+(?i:'s|'t|'re|'ve|'m|'ll|'d)?|[^\\r\\n\\p{L}\\p{N}]?[\\p{Lu}\\p{Lt}\\p{Lm}\\p{Lo}\\p{M}]+[\\p{Ll}\\p{Lm}\\p{Lo}\\p{M}]*(?i:'s|'t|'re|'ve|'m|'ll|'d)?|\\p{N}{1,3}| ?[^\\s\\p{L}\\p{N}]+[\\r\\n/]*|\\s*[\\r\\n]+|\\s+(?!\\S)|\\s+"},"behavior":"Isolated","invert":false},{"type":"ByteLevel","add_prefix_space":false,"trim_offsets":true,"use_regex":false}]}"#;
+const INKLING2_DECODER: &str =
+    r#"{"type":"ByteLevel","add_prefix_space":true,"trim_offsets":true,"use_regex":true}"#;
+const INKLING2_POST_PROCESSOR: &str =
+    r#"{"type":"ByteLevel","add_prefix_space":true,"trim_offsets":false,"use_regex":true}"#;
+const INKLING2_PROCESSOR_KEYS: &[&str] = &[
+    "image_processor",
+    "image_token",
+    "processor_class",
+    "auto_map",
+];
+const INKLING2_IMAGE_KEYS: &[&str] = &[
+    "do_convert_rgb",
+    "do_normalize",
+    "do_rescale",
+    "image_mean",
+    "image_processor_type",
+    "image_std",
+    "rescale_factor",
+    "size",
+    "auto_map",
+    "do_resize",
+    "image_token",
+    "processor_class",
+];
+
+/// What transformers' `Inkling2Processor` runs with: the grid of the image
+/// processor's `size`, and the `tokenizer.json` id of the image token. The
+/// tokenizer's own `image_token` names that token, else `processor_config.json`
+/// does, else it is `<|unused_200054|>`. `config.json` gives only `model_type`.
+fn resolve_inkling2(
+    dir: &std::path::Path,
+    config: &Value,
+    sources: &ProcessorSources,
+    tokenizer: &str,
+) -> Result<Inkling2Spec> {
+    let image = sources.image_knobs()?;
+    let tokenizer_config = read_optional_json(dir, "tokenizer_config.json")?;
+    // Without `added_tokens_decoder`, `from_pretrained` also merges special_tokens_map.json,
+    // whose keys win over tokenizer_config.json.
+    let legacy = match (tokenizer_config.as_ref()).and_then(|doc| doc.get("added_tokens_decoder")) {
+        None => read_optional_json(dir, "special_tokens_map.json")?,
+        Some(_) => None,
+    };
+    // On that path transformers also reads added_tokens.json, which neither checkpoint has.
+    if (tokenizer_config.as_ref())
+        .and_then(|doc| doc.get("added_tokens_decoder"))
+        .is_none()
+        && dir.join("added_tokens.json").is_file()
+    {
+        return Err(MmError::unsupported(
+            "inkling2: added_tokens.json cannot be honored",
+        ));
+    }
+    // transformers loads the versioned config that `configuration_files` names for its own
+    // version, which the resolver cannot know.
+    if (config.get("configuration_files")).is_some_and(|files| {
+        files
+            .as_array()
+            .is_none_or(|files| files.iter().any(|file| *file != "config.json"))
+    }) {
+        return Err(MmError::unsupported(
+            "inkling2: configuration_files cannot be honored",
+        ));
+    }
+    // transformers reads each tokenizer file that it loads as an object.
+    for (file, doc) in [
+        ("tokenizer_config.json", &tokenizer_config),
+        ("special_tokens_map.json", &legacy),
+    ] {
+        if doc.as_ref().is_some_and(|doc| !doc.is_object()) {
+            return Err(MmError::invalid_input(format!(
+                "inkling2: {file} is not an object"
+            )));
+        }
+    }
+    let (tokenizer_config, legacy) = (
+        tokenizer_config.unwrap_or_default(),
+        legacy.unwrap_or_default(),
+    );
+    // transformers reads a present `added_tokens_decoder` as an object and fails on another type.
+    if (tokenizer_config.get("added_tokens_decoder")).is_some_and(|decoder| !decoder.is_object()) {
+        return Err(MmError::invalid_input(
+            "inkling2: added_tokens_decoder is not an object",
+        ));
+    }
+    let tokenizer_key = |key: &str| legacy.get(key).or_else(|| tokenizer_config.get(key));
+    // `from_pretrained` builds an AddedToken from a string or from an object with a string
+    // content and boolean flags; tokenizer_config.json must also tag the object.
+    let added_token = |value: &Value, tagged: bool| {
+        value.is_string()
+            || (value["content"].is_string()
+                && (!tagged || value["__type"] == "AddedToken")
+                && ["special", "single_word", "lstrip", "rstrip", "normalized"]
+                    .iter()
+                    .all(|flag| value.get(flag).is_none_or(Value::is_boolean)))
+    };
+    let additional = tokenizer_config.get("additional_special_tokens").is_some();
+    let loads = |key: &str, value: &Value, tagged: bool| match key {
+        "added_tokens_decoder" => (value.as_object().into_iter().flatten())
+            .all(|(_, token)| token.is_object() && added_token(token, false)),
+        "eos_token" | "pad_token" => value.is_null() || added_token(value, tagged),
+        // tokenizer_config.json passes another `image_token` on as a plain argument.
+        "image_token" => {
+            !value.is_object()
+                || (tagged && value["__type"] != "AddedToken")
+                || added_token(value, tagged)
+        }
+        "additional_special_tokens" | "extra_special_tokens" => match value {
+            Value::Null => true,
+            // The merge builds only the objects of an `extra_special_tokens` list.
+            Value::Array(tokens) => (tokens.iter())
+                .all(|token| added_token(token, tagged || key == "additional_special_tokens")),
+            Value::Object(tokens) => {
+                (tagged || key == "extra_special_tokens")
+                    && tokens.values().all(|token| added_token(token, true))
+            }
+            // An empty `extra_special_tokens` gives way to `additional_special_tokens` of its file.
+            value => {
+                tagged
+                    && key == "extra_special_tokens"
+                    && additional
+                    && (*value == false || *value == "" || value.as_f64() == Some(0.0))
+            }
+        },
+        "model_max_length" => value.is_null() || value.is_number(),
+        _ => true,
+    };
+    // transformers takes the deprecated `additional_special_tokens` when `extra_special_tokens`
+    // is empty.
+    let empty = match &tokenizer_config["extra_special_tokens"] {
+        Value::Null | Value::Bool(false) => true,
+        Value::Number(number) => number.as_f64() == Some(0.0),
+        Value::String(text) => text.is_empty(),
+        Value::Array(list) => list.is_empty(),
+        Value::Object(map) => map.is_empty(),
+        Value::Bool(true) => false,
+    };
+    // `from_pretrained` moves the deprecated list of tokenizer_config.json to
+    // `extra_special_tokens` when that is empty. After the merge, `__init__` moves the
+    // remaining list only when no `extra_special_tokens` remains; a dict does not remain.
+    let early = empty && additional;
+    let remains = match legacy.get("extra_special_tokens") {
+        Some(extra) => !extra.is_object(),
+        None => (tokenizer_config.get(match early {
+            true => "additional_special_tokens",
+            false => "extra_special_tokens",
+        }))
+        .is_some_and(|extra| !extra.is_object()),
+    };
+    // `convert_added_tokens` builds each tagged object that stays in the kwargs, and the
+    // merge builds each object value of special_tokens_map.json but `extra_special_tokens`.
+    let builds = |value: &Value| {
+        let mut stack = vec![value];
+        while let Some(value) = stack.pop() {
+            match value {
+                Value::Object(_) if value["__type"] == "AddedToken" => {
+                    if !added_token(value, true) {
+                        return false;
+                    }
+                }
+                Value::Object(map) => stack.extend(map.values()),
+                Value::Array(items) => stack.extend(items),
+                _ => {}
+            }
+        }
+        true
+    };
+    let stays = (tokenizer_config.as_object().into_iter().flatten())
+        .filter(|(key, _)| legacy.get(key.as_str()).is_none())
+        .map(|(key, value)| ("tokenizer_config.json", key, value, builds(value)))
+        .chain(
+            (legacy.as_object().into_iter().flatten()).map(|(key, value)| {
+                let built = match value.is_object() && key != "extra_special_tokens" {
+                    true => added_token(value, false),
+                    false => builds(value),
+                };
+                ("special_tokens_map.json", key, value, built)
+            }),
+        );
+    for (file, key, _, built) in stays {
+        if !built {
+            return Err(MmError::invalid_input(format!(
+                "inkling2: {key} in {file} is not a type that transformers loads"
+            )));
+        }
+    }
+    // A key of special_tokens_map.json replaces the one of tokenizer_config.json. The merge
+    // appends to a truthy `extra_special_tokens` with `list()`.
+    let winners = (tokenizer_config.as_object().into_iter().flatten())
+        .filter(|(key, _)| match key.as_str() {
+            "additional_special_tokens" => match early {
+                true => (legacy.get("extra_special_tokens")).is_none_or(Value::is_array),
+                false => !remains && legacy.get(key.as_str()).is_none(),
+            },
+            "extra_special_tokens" => {
+                (legacy.get(key.as_str())).is_none_or(|extra| extra.is_array() && !empty)
+            }
+            key => legacy.get(key).is_none(),
+        })
+        .map(|(key, value)| ("tokenizer_config.json", key, value, true))
+        .chain(
+            (legacy.as_object().into_iter().flatten())
+                .filter(|(key, _)| *key != "additional_special_tokens" || !remains)
+                .map(|(key, value)| ("special_tokens_map.json", key, value, false)),
+        );
+    for (file, key, value, tagged) in winners {
+        if !loads(key, value, tagged) {
+            return Err(MmError::invalid_input(format!(
+                "inkling2: {key} in {file} is not a type that transformers loads"
+            )));
+        }
+    }
+    let processor = Value::Object(sources.processor.clone());
+    // A key that resolution does not model can change the prompt tokens.
+    for (file, keys, known) in [
+        (
+            "tokenizer_config.json",
+            tokenizer_config.as_object(),
+            INKLING2_TOKENIZER_KEYS,
+        ),
+        (
+            "special_tokens_map.json",
+            legacy.as_object(),
+            INKLING2_LEGACY_KEYS,
+        ),
+        (
+            "processor_config.json",
+            processor.as_object(),
+            INKLING2_PROCESSOR_KEYS,
+        ),
+        ("the image settings", Some(image), INKLING2_IMAGE_KEYS),
+    ] {
+        if let Some(key) =
+            (keys.into_iter().flat_map(Map::keys)).find(|key| !known.contains(&key.as_str()))
+        {
+            return Err(MmError::unsupported(format!(
+                "inkling2: {key} in {file} cannot be honored"
+            )));
+        }
+    }
+    // `ProcessorMixin` passes these defaults to the call after the expansion; a `max_length`
+    // alone turns truncation on, and a `null` padding fails.
+    for key in ["truncation", "padding", "max_length"] {
+        let inert = match (key, tokenizer_key(key)) {
+            (_, None) => true,
+            ("truncation", Some(value)) => {
+                value.is_null() || *value == false || *value == "do_not_truncate"
+            }
+            ("padding", Some(value)) => *value == false || *value == "do_not_pad",
+            (_, Some(value)) => value.is_null(),
+        };
+        if !inert {
+            return Err(MmError::unsupported(format!(
+                "inkling2: tokenizer {key} cannot be honored"
+            )));
+        }
+    }
+    // A tokenizer class can install its own post-processor and special tokens. AutoTokenizer
+    // reads the class of config.json only when tokenizer_config.json has none.
+    let class = (tokenizer_config.get("tokenizer_class")).or_else(|| config.get("tokenizer_class"));
+    if let Some(class) = class.filter(|class| {
+        !matches!(
+            class.as_str(),
+            Some("PreTrainedTokenizerFast" | "TokenizersBackend")
+        )
+    }) {
+        return Err(MmError::unsupported(format!(
+            "inkling2: tokenizer_class {class} cannot be honored"
+        )));
+    }
+    let extra = match empty {
+        true => &tokenizer_config["additional_special_tokens"],
+        false => &tokenizer_config["extra_special_tokens"],
+    };
+    let replaced = extra.as_object().is_some_and(|extra| !extra.is_empty())
+        || (tokenizer_config.as_object().into_iter().flatten()).any(|(key, value)| {
+            key.ends_with("_token")
+                && value.is_string()
+                && ![
+                    "bos_token",
+                    "eos_token",
+                    "unk_token",
+                    "sep_token",
+                    "pad_token",
+                    "cls_token",
+                    "mask_token",
+                ]
+                .contains(&key.as_str())
+        });
+    let specific = &tokenizer_config["model_specific_special_tokens"];
+    if !replaced
+        && !specific.is_null()
+        && !(specific.as_object())
+            .is_some_and(|tokens| tokens.values().all(|token| added_token(token, true)))
+    {
+        return Err(MmError::invalid_input(
+            "inkling2: model_specific_special_tokens is not a type that transformers loads",
+        ));
+    }
+    // A named token becomes a tokenizer attribute. `ProcessorMixin` takes it over an init
+    // key of that name, and ignores it without one.
+    let kwargs = ["truncation", "padding", "max_length", "size", "do_resize"];
+    if [
+        extra,
+        if replaced {
+            &Value::Null
+        } else {
+            &tokenizer_config["model_specific_special_tokens"]
+        },
+        &legacy["extra_special_tokens"],
+    ]
+    .iter()
+    .any(|map| (kwargs.iter()).any(|key| map.get(key).is_some() && tokenizer_key(key).is_some()))
+    {
+        return Err(MmError::unsupported(
+            "inkling2: a special token named like a processor argument cannot be honored",
+        ));
+    }
+    // `from_pretrained` turns an object of that file into an AddedToken.
+    if legacy.get("size").is_some_and(Value::is_object) {
+        return Err(MmError::invalid_input(
+            "inkling2: size in special_tokens_map.json is an AddedToken",
+        ));
+    }
+    let image_settings = sources.image.as_ref().unwrap_or(&Value::Null);
+    let video_settings = sources.video.as_ref().unwrap_or(&Value::Null);
+    // AutoProcessor reads the image settings only from preprocessor_config.json, the video
+    // settings only without it, and each later file only while no earlier one names a class.
+    let image_file = dir.join("preprocessor_config.json").is_file();
+    let video_file = !image_file && dir.join("video_preprocessor_config.json").is_file();
+    let settings = match (image_file, video_file) {
+        (true, _) => image_settings,
+        (_, true) => video_settings,
+        _ => &Value::Null,
+    };
+    let unnamed = |docs: &[&Value]| docs.iter().all(|doc| doc["processor_class"].is_null());
+    let consulted = |earlier: &[&Value]| unnamed(earlier).then_some("AutoProcessor");
+    if video_file
+        && unnamed(&[&processor])
+        && !read_optional_json(dir, "video_preprocessor_config.json")?
+            .is_some_and(|doc| doc.is_object())
+    {
+        return Err(MmError::invalid_input(
+            "inkling2: video_preprocessor_config.json is not an object",
+        ));
+    }
+    // The class keys that each loader reads from each file. Inkling2Processor loads no video
+    // processor, and the model factory of the worker reads `AutoModelForImageTextToText`.
+    let docs: [(&Value, Vec<&str>); 5] = [
+        (&processor, vec!["AutoProcessor"]),
+        (
+            image_settings,
+            (["AutoImageProcessor"].into_iter())
+                .chain(consulted(&[&processor]).filter(|_| image_file))
+                .collect(),
+        ),
+        (
+            video_settings,
+            (consulted(&[&processor]).filter(|_| video_file).into_iter()).collect(),
+        ),
+        (
+            &tokenizer_config,
+            (["AutoTokenizer"].into_iter())
+                .chain(consulted(&[&processor, settings]))
+                .collect(),
+        ),
+        (
+            config,
+            (["AutoConfig", "AutoModelForImageTextToText"].into_iter())
+                .chain(consulted(&[&processor, settings, &tokenizer_config]))
+                .collect(),
+        ),
+    ];
+    // A caller that trusts remote code runs the `auto_map` classes instead. The loaders test
+    // whether a list or a string holds their class key, and fail when it does. AutoTokenizer
+    // fails on a list without a first class, and AutoConfig on a null class. The last file
+    // that AutoProcessor reads with the key gives its class.
+    let mut processor_class = &Value::Null;
+    let mut refused = false;
+    for (doc, keys) in &docs {
+        let tokenizer = std::ptr::eq(*doc, &tokenizer_config);
+        refused |= match doc.get("auto_map") {
+            None => false,
+            Some(Value::Object(map)) => {
+                if let Some(class) =
+                    (map.get("AutoProcessor")).filter(|_| keys.contains(&"AutoProcessor"))
+                {
+                    processor_class = class;
+                }
+                // AutoConfig and the model factory also fail on a null class.
+                (map.iter()).any(|(key, class)| {
+                    key != "AutoProcessor"
+                        && keys.contains(&key.as_str())
+                        && (!class.is_null()
+                            || key == "AutoConfig"
+                            || key == "AutoModelForImageTextToText")
+                })
+            }
+            Some(Value::Array(names)) => {
+                tokenizer || keys.iter().any(|key| names.iter().any(|name| name == key))
+            }
+            Some(Value::String(names)) => tokenizer || keys.iter().any(|key| names.contains(key)),
+            Some(_) => !keys.is_empty(),
+        };
+    }
+    if refused || !processor_class.is_null() {
+        return Err(MmError::unsupported(
+            "inkling2: an auto_map class cannot be honored",
+        ));
+    }
+    // Without a class, `AutoImageProcessor` takes one from `feature_extractor_type`,
+    // `auto_map` or `config.json`.
+    let class = image.get("image_processor_type").unwrap_or(&Value::Null);
+    if !matches!(
+        class.as_str(),
+        Some("Inkling2ImageProcessor" | "Inkling2ImageProcessorFast")
+    ) {
+        return Err(MmError::unsupported(format!(
+            "inkling2: image_processor_type {class} cannot be honored"
+        )));
+    }
+    // AutoProcessor takes the first `processor_class`.
+    if let Some(class) = ([&processor, settings, &tokenizer_config, config].iter())
+        .map(|doc| &doc["processor_class"])
+        .find(|class| !class.is_null())
+        .filter(|class| **class != "Inkling2Processor")
+    {
+        return Err(MmError::unsupported(format!(
+            "inkling2: processor_class {class} cannot be honored"
+        )));
+    }
+    // `ProcessorMixin` passes a tokenizer key over the image processor key of that name.
+    let image_kwarg = |key: &str| tokenizer_key(key).or_else(|| image.get(key));
+    // The crate mirrors no resize; transformers refuses one without `resample`.
+    if !matches!(
+        image_kwarg("do_resize"),
+        None | Some(Value::Null | Value::Bool(false))
+    ) {
+        return Err(MmError::unsupported(
+            "inkling2: do_resize cannot be honored",
+        ));
+    }
+    let positive = |value: &Value, name: &str| {
+        (value.as_u64())
+            .and_then(|n| u32::try_from(n).ok())
+            .filter(|n| *n > 0)
+            .ok_or_else(|| {
+                MmError::invalid_input(format!("inkling2: {name} is not a positive u32"))
+            })
+    };
+    let (patch_height, patch_width) = match image_kwarg("size") {
+        // `Inkling2ImageProcessor.size`.
+        None => (40, 40),
+        Some(Value::Object(size)) if size.keys().all(|key| key == "height" || key == "width") => {
+            let side = |key: &str| {
+                positive(
+                    size.get(key).unwrap_or(&Value::Null),
+                    &format!("size.{key}"),
+                )
+            };
+            (side("height")?, side("width")?)
+        }
+        Some(size) => {
+            return Err(MmError::unsupported(format!(
+                "inkling2: size {size} cannot be honored"
+            )));
+        }
+    };
+    // `Inkling2Config` builds each sub-config from an object or from null.
+    if let Some(key) = ["text_config", "vision_config"]
+        .into_iter()
+        .find(|key| !(config[*key].is_object() || config[*key].is_null()))
+    {
+        return Err(MmError::invalid_input(format!(
+            "inkling2: {key} is not an object or null"
+        )));
+    }
+    // Weight loading picks the weight-name conversion of each sub-model by its `model_type`, and
+    // hashes it. The other Inkling 2 text type converts the MXFP8 expert scales differently, and
+    // the crate cannot see the weight format, so it takes only the text model's own type.
+    let looped = config["model_type"] == "inkling2_loop";
+    let text_type = match looped {
+        true => "inkling2_loop_text",
+        false => "inkling2_text",
+    };
+    if (config["text_config"].get("model_type")).is_some_and(|kind| kind != text_type) {
+        return Err(MmError::unsupported(
+            "inkling2: text_config.model_type cannot be honored",
+        ));
+    }
+    if (config["vision_config"].get("model_type"))
+        .is_some_and(|kind| kind.is_array() || kind.is_object())
+    {
+        return Err(MmError::unsupported(
+            "inkling2: vision_config.model_type cannot be honored",
+        ));
+    }
+    // Inkling 2 Loop builds its vision tower with `AutoModel.from_config`, which takes the class
+    // that `vision_config.model_type` names and reads the `AutoModel` key of its `auto_map`
+    // without remote code. `inkling2` always builds `Inkling2VisionModel`.
+    let tower = &config["vision_config"];
+    if looped
+        && !((tower.get("model_type")).is_none_or(|kind| kind == "inkling2_vision")
+            && (tower.get("auto_map")).is_none_or(|map| match map {
+                Value::Object(map) => map.get("AutoModel").is_none_or(Value::is_string),
+                Value::Array(names) => !names.iter().any(|name| name == "AutoModel"),
+                Value::String(names) => !names.contains("AutoModel"),
+                _ => false,
+            }))
+    {
+        return Err(MmError::unsupported(
+            "inkling2: the vision tower cannot be honored",
+        ));
+    }
+    // `validate_architecture` requires the projection width to equal the text width. An absent
+    // block takes the model default, and an `Inkling2VisionConfig` object defaults to 4608.
+    let base = Value::from(match looped {
+        true => 2304,
+        false => 4608,
+    });
+    let text = (config["text_config"].get("hidden_size")).unwrap_or(&base);
+    let fallback = match tower.is_object() {
+        true => Value::from(4608),
+        false => base.clone(),
+    };
+    let projection = tower.get("text_hidden_size").unwrap_or(&fallback);
+    if positive(projection, "vision_config.text_hidden_size")?
+        != positive(text, "text_config.hidden_size")?
+    {
+        return Err(MmError::invalid_input(format!(
+            "inkling2: vision_config.text_hidden_size {projection} is not text_config.hidden_size {text}"
+        )));
+    }
+    // `Inkling2VisionConfig` maps `native_patch_size` and `adapter_merge_size` onto
+    // `patch_size` and `spatial_merge_size`, and the alias wins.
+    let vision = &config["vision_config"];
+    let knob = |alias: &str, name: &str, default: u32| {
+        (vision.get(alias).or_else(|| vision.get(name))).map_or(Ok(default), |value| {
+            positive(value, &format!("vision_config.{name}"))
+        })
+    };
+    let cell = u64::from(knob("native_patch_size", "patch_size", 20)?)
+        * u64::from(knob("adapter_merge_size", "spatial_merge_size", 2)?);
+    // The vision tower packs only square cells of this side.
+    if (u64::from(patch_height), u64::from(patch_width)) != (cell, cell) {
+        return Err(MmError::invalid_input(format!(
+            "inkling2: size {patch_height}x{patch_width} is not the {cell}x{cell} vision cell"
+        )));
+    }
+    // `Inkling2VisionConfig.num_channels`; the image processor emits RGB.
+    if vision
+        .get("num_channels")
+        .is_some_and(|channels| channels != 3)
+    {
+        return Err(MmError::invalid_input(
+            "inkling2: vision_config.num_channels is not 3",
+        ));
+    }
+    // The image processor reads these flags by Python truth, and an absent flag is on. It
+    // caches the rescale and normalize arguments, so a list or an object there fails.
+    let flag = |key: &str| match image_kwarg(key) {
+        None => Some(true),
+        Some(Value::Null) => Some(false),
+        Some(Value::Bool(on)) => Some(*on),
+        Some(Value::Number(number)) => Some(number.as_f64() != Some(0.0)),
+        Some(Value::String(text)) => Some(!text.is_empty()),
+        Some(_) => None,
+    };
+    // Without the conversion, an image with alpha keeps four channels.
+    let [Some(rescale), Some(normalize), Some(true)] =
+        ["do_rescale", "do_normalize", "do_convert_rgb"].map(flag)
+    else {
+        return Err(MmError::invalid_input(
+            "inkling2: do_rescale, do_normalize or do_convert_rgb cannot be applied",
+        ));
+    };
+    let zero = |value: &Value| *value == false || value.as_f64() == Some(0.0);
+    let scalar = |value: &Value| !value.is_array() && !value.is_object();
+    // A rescale multiplies by the factor, and with normalization it divides by it.
+    let factor = match image_kwarg("rescale_factor") {
+        None => true,
+        Some(value @ (Value::Bool(_) | Value::Number(_))) => !(rescale && normalize && zero(value)),
+        Some(Value::Null | Value::String(_)) => !rescale,
+        Some(_) => false,
+    };
+    // Normalization takes one statistic or one per channel, and a zero deviation fails.
+    let statistic = |key: &str, value: &Value| match normalize {
+        true => {
+            (value.is_number()
+                || (value.as_array()).is_some_and(|list| {
+                    [1, 3].contains(&list.len()) && list.iter().all(Value::is_number)
+                }))
+                && !(key == "image_std"
+                    && (std::iter::once(value).chain(value.as_array().into_iter().flatten()))
+                        .any(zero))
+        }
+        false => scalar(value) || (value.as_array()).is_some_and(|list| list.iter().all(scalar)),
+    };
+    if !factor
+        || ["image_mean", "image_std"]
+            .iter()
+            .any(|key| image_kwarg(key).is_some_and(|value| !statistic(key, value)))
+    {
+        return Err(MmError::invalid_input(
+            "inkling2: rescale_factor, image_mean or image_std cannot be applied",
+        ));
+    }
+    // `Inkling2Processor` fails on a null marker.
+    let null_marker = |doc: &Value| {
+        doc.get("image_token").is_some_and(Value::is_null)
+            || [
+                "extra_special_tokens",
+                "additional_special_tokens",
+                "model_specific_special_tokens",
+            ]
+            .iter()
+            .any(|map| doc[*map].get("image_token").is_some_and(Value::is_null))
+    };
+    if [&tokenizer_config, &legacy, &processor]
+        .into_iter()
+        .any(null_marker)
+    {
+        return Err(MmError::invalid_input("inkling2: image_token is null"));
+    }
+    // As `from_pretrained`: the `extra_special_tokens` object and the other string `*_token`
+    // keys replace `model_specific_special_tokens`, which wins over AddedToken keys.
+    let top = &tokenizer_config["image_token"];
+    let named = [
+        &legacy["extra_special_tokens"]["image_token"],
+        &extra["image_token"],
+        if top.is_string() { top } else { &Value::Null },
+        if replaced {
+            &Value::Null
+        } else {
+            &tokenizer_config["model_specific_special_tokens"]["image_token"]
+        },
+        // A legacy `image_token` replaces a tagged one before transformers converts it.
+        if legacy.get("image_token").is_none() {
+            top
+        } else {
+            &Value::Null
+        },
+    ]
+    .into_iter()
+    .find_map(|value| {
+        (value.as_str())
+            .or_else(|| (value["content"].as_str()).filter(|_| value["__type"] == "AddedToken"))
+    })
+    .or_else(|| {
+        (legacy["image_token"].as_str()).or_else(|| legacy["image_token"]["content"].as_str())
+    });
+    let token = match (named, sources.processor.get("image_token")) {
+        (Some(token), _) => token,
+        (None, None) => "<|unused_200054|>",
+        (None, Some(value)) => value
+            .as_str()
+            .ok_or_else(|| MmError::invalid_input("inkling2: image_token is not a string"))?,
+    };
+    // Another named token that is the marker puts image ids outside the images.
+    let is_marker =
+        |value: &Value| value.as_str().or_else(|| value["content"].as_str()) == Some(token);
+    if ([&tokenizer_config, &legacy].into_iter())
+        .flat_map(|doc| doc.as_object().into_iter().flatten())
+        .any(|(key, value)| match value {
+            Value::Object(map) if key.ends_with("special_tokens") => map
+                .iter()
+                .any(|(name, value)| name != "image_token" && is_marker(value)),
+            value => key.ends_with("_token") && key != "image_token" && is_marker(value),
+        })
+    {
+        return Err(MmError::unsupported(format!(
+            "inkling2: a special token other than image_token is {token}"
+        )));
+    }
+    let added: Inkling2Tokenizer = serde_json::from_str(tokenizer)
+        .map_err(|error| MmError::invalid_input_with_source("invalid tokenizer.json", error))?;
+    let image_token_id = (added.added_tokens.iter())
+        .find(|row| row.content == token)
+        .map(|row| row.id)
+        .ok_or_else(|| {
+            MmError::invalid_input(format!("tokenizer.json has no added token {token}"))
+        })?;
+    if added.truncation.is_some() || added.padding.is_some() {
+        return Err(MmError::unsupported(
+            "inkling2: truncation or padding in tokenizer.json cannot be honored",
+        ));
+    }
+    // tokenizers fails on another component form, and a template post-processor adds tokens
+    // to the prompt. Both checkpoints hold exactly these forms.
+    let bpe = &added.model;
+    let held = |value: &Option<Value>, json: &str| {
+        value.as_ref().is_none_or(|value| {
+            serde_json::from_str::<Value>(json).is_ok_and(|form| *value == form)
+        })
+    };
+    if bpe.kind != Some(Value::from("BPE"))
+        || [
+            &bpe.dropout,
+            &bpe.continuing_subword_prefix,
+            &bpe.end_of_word_suffix,
+        ]
+        .iter()
+        .any(|value| value.as_ref().is_some_and(|value| !value.is_null()))
+        || bpe.fuse_unk.as_ref().is_some_and(|value| *value != false)
+        || bpe
+            .ignore_merges
+            .as_ref()
+            .is_some_and(|value| !value.is_boolean())
+        || !held(&added.pre_tokenizer, INKLING2_PRE_TOKENIZER)
+        || !held(&added.decoder, INKLING2_DECODER)
+        || !held(&added.post_processor, INKLING2_POST_PROCESSOR)
+        || added
+            .version
+            .as_ref()
+            .is_some_and(|version| *version != "1.0")
+        || !serde_json::from_str::<std::collections::BTreeMap<String, serde::de::IgnoredAny>>(
+            tokenizer,
+        )
+        .is_ok_and(|doc| {
+            doc.keys()
+                .all(|key| INKLING2_TOKENIZER_JSON_KEYS.contains(&key.as_str()))
+        })
+    {
+        return Err(MmError::unsupported(
+            "inkling2: a tokenizer.json component cannot be honored",
+        ));
+    }
+    // tokenizers fails on a row flag that is absent or not a boolean, and on a merge whose pieces or result
+    // are outside the vocabulary.
+    let merged = |merge: &Merge| {
+        let (left, right) = match merge {
+            Merge::Pair(left, right) => (left.as_str(), right.as_str()),
+            Merge::Text(text) => match text.split_once(' ') {
+                Some((left, right)) if !right.contains(' ') => (left, right),
+                _ => return false,
+            },
+        };
+        [left, right, format!("{left}{right}").as_str()]
+            .iter()
+            .all(|piece| bpe.vocab.contains_key(*piece))
+    };
+    if (added.added_tokens.iter()).any(|row| {
+        [row.single_word, row.lstrip, row.rstrip].contains(&None)
+            || [&row.special, &row.normalized]
+                .iter()
+                .any(|flag| !flag.as_ref().is_some_and(Value::is_boolean))
+    }) || !bpe.merges.iter().all(merged)
+    {
+        return Err(MmError::invalid_input(
+            "inkling2: tokenizer.json has a flag or a merge that tokenizers refuses",
+        ));
+    }
+    let loaded = loaded_ids(&added.model.vocab, &added.added_tokens);
+    let decoder = (tokenizer_config["added_tokens_decoder"]
+        .as_object()
+        .into_iter()
+        .flatten())
+    .map(|(id, token)| {
+        (
+            token["content"].as_str().unwrap_or_default(),
+            id.parse::<i64>().ok(),
+        )
+    });
+    if let Some((content, _)) = (added.added_tokens.iter())
+        .map(|row| (row.content.as_str(), Some(i64::from(row.id))))
+        .chain(decoder)
+        .find(|(content, id)| id.is_none() || loaded.get(content).map(|id| i64::from(*id)) != *id)
+    {
+        return Err(MmError::invalid_input(format!(
+            "inkling2: a declared id of {content} is not the id the tokenizer loads"
+        )));
+    }
+    // A vocabulary piece or another added token with the marker's id, or an unknown character
+    // that falls back to the marker, puts image ids outside the images.
+    let model = &added.model;
+    if (model.vocab.iter().map(|(piece, id)| (piece.as_str(), *id)))
+        .chain(loaded.iter().map(|(content, id)| (*content, *id)))
+        .any(|(piece, id)| i64::from(id) == i64::from(image_token_id) && piece != token)
+        || model.unk_token.as_deref() == Some(token)
+        || (model.byte_fallback && model.vocab.contains_key(token))
+    {
+        return Err(MmError::invalid_input(format!(
+            "inkling2: text other than the marker can take the image token id {image_token_id}"
+        )));
+    }
+    // transformers also adds each token that the tokenizer config names.
+    let named_tokens = [&tokenizer_config, &legacy]
+        .into_iter()
+        .flat_map(|doc| doc.as_object().into_iter().flatten())
+        .filter(|(key, _)| {
+            key.ends_with("_token") || key.ends_with("_tokens") || *key == "added_tokens_decoder"
+        })
+        .flat_map(|(key, value)| match value {
+            Value::Array(items) => items.iter().collect::<Vec<_>>(),
+            Value::Object(map) if !key.ends_with("_token") => map.values().collect(),
+            value => vec![value],
+        })
+        .filter_map(|value| {
+            let content = value.as_str().or_else(|| value["content"].as_str())?;
+            Some((
+                content,
+                ["single_word", "lstrip", "rstrip"]
+                    .iter()
+                    .any(|flag| value[*flag] == true),
+            ))
+        });
+    let mut tokens = (added.added_tokens.iter())
+        .map(|other| {
+            (
+                other.content.as_str(),
+                [other.single_word, other.lstrip, other.rstrip].contains(&Some(true)),
+            )
+        })
+        .chain(named_tokens);
+    // transformers refuses a value other than a boolean, and `true` splits the marker copies.
+    if !matches!(
+        tokenizer_key("split_special_tokens"),
+        None | Some(Value::Bool(false))
+    ) {
+        return Err(MmError::invalid_input(
+            "inkling2: split_special_tokens is not false",
+        ));
+    }
+    // The processor repeats the marker as text. A vocabulary entry, a word boundary or strip
+    // flag, a normalizer, another token that holds it or `split_special_tokens` can merge
+    // the copies.
+    if added.normalizer.is_some()
+        || tokens.any(|(content, flagged)| match content == token {
+            true => flagged,
+            false => content.contains(token),
+        })
+    {
+        return Err(MmError::invalid_input(format!(
+            "inkling2: the copies of {token} can merge into other tokens"
+        )));
+    }
+    // The model finds the image positions by its own id.
+    let model_id = match config.get("image_token_id") {
+        // `Inkling2Config.image_token_id`.
+        None => 200054,
+        Some(id) => (id.as_i64())
+            .and_then(|id| i32::try_from(id).ok())
+            .ok_or_else(|| MmError::invalid_input("inkling2: image_token_id is not an i32"))?,
+    };
+    if image_token_id != model_id {
+        return Err(MmError::invalid_input(format!(
+            "inkling2: image token id {image_token_id} is not the image_token_id {model_id} of config.json"
+        )));
+    }
+    // `text_config.vocab_size` sizes the input embeddings.
+    let rows = (config["text_config"].get("vocab_size"))
+        .map_or(Ok(201024), |rows| positive(rows, "text_config.vocab_size"))?;
+    if u32::try_from(image_token_id)
+        .ok()
+        .is_none_or(|id| id >= rows)
+    {
+        return Err(MmError::invalid_input(format!(
+            "inkling2: image token id {image_token_id} is not below text_config.vocab_size {rows}"
+        )));
+    }
+    Ok(Inkling2Spec {
+        image_token_id,
+        patch_height,
+        patch_width,
+    })
 }
 
 /// `media_proc_cfg` knobs both Kimi image specs read. Each spec refuses
@@ -1055,8 +2015,9 @@ pub fn processor_sources(dir: &std::path::Path) -> Result<ProcessorSources> {
 /// [`spec_from_hf_configs`] over a local model directory: `config.json` and
 /// the [`processor_sources`] of `dir`. A Qwen3-VL, Qwen3.5, `qwen4_exp` or
 /// `qwen4_moe` directory also resolves [`QwenVlSpec::video`]; a video config
-/// the crate cannot honor leaves it `None`. `nemotron_h_omni`, `llama4` and
-/// `phi3_v` also need `tokenizer.json`. `NemotronH_Nano_Omni_Reasoning_V3` also needs
+/// the crate cannot honor leaves it `None`. `nemotron_h_omni`, `llama4`, `phi3_v`
+/// and the Step3-VL family (`step3_vl`, `step3p7`, `step5_vl` and `step_robotics`)
+/// also need `tokenizer.json`. `NemotronH_Nano_Omni_Reasoning_V3` also needs
 /// `tokenizer.json`, and resolves to [`ProcessorSpec::NemotronVlVllm`] at vLLM's default
 /// `--max-model-len` and `--video-pruning-rate`. It reads only the image settings it
 /// checks: the nested entry when `processor_config.json` parses and holds one, else
@@ -1069,12 +2030,17 @@ pub fn processor_sources(dir: &std::path::Path) -> Result<ProcessorSources> {
 /// `tokenizer.json` and, for video, the `video_processor` entry of
 /// `processor_config.json`, as SGLang's Muse processor does. An `inkling_mm_model`
 /// directory needs only `config.json`, and so does a DeepSeek-V4 or V4.1
-/// directory without a processor file. A `glm5_next` directory gives the pixel
-/// spec of [`glm5_next_pixel_spec`] when its files allow one, else the
+/// directory without a processor file. An `inkling2` or `inkling2_loop`
+/// directory reads the processor files, `tokenizer_config.json` for the name of
+/// the image token and `tokenizer.json` for its id. A `glm5_next` directory
+/// gives the pixel spec of [`glm5_next_pixel_spec`] when its files allow one, else the
 /// count-only planner. A `llava` or `llava_next` directory takes the
 /// placeholder count from `config.json` and refuses a `processor_config.json`
 /// field that disagrees. It also refuses the processor class that `AutoProcessor`
-/// selects when that class belongs to another family.
+/// selects when that class belongs to another family, and so does an `hy_v4_vl` directory.
+/// An `hy_v4_vl` directory also needs `tokenizer.json`: the image token that
+/// `HYV4VLProcessor` takes from the tokenizer must have the `config.json` id, which
+/// [`spec_from_hf_configs`] takes as it is.
 /// A directory without `config.json`, or with one that says `mistral_large4`,
 /// resolves from `params.json` (`vision_encoder`) when it holds one. That spec
 /// mirrors the HF `PixtralProcessor`, not an engine that runs mistral-common
@@ -1101,6 +2067,10 @@ pub fn spec_from_model_dir(dir: &std::path::Path) -> Result<ProcessorSpec> {
             resolve_muse_spark(&config, &processor, &tokenizer()?)
         }
         Some("inkling_mm_model") => resolve_inkling(&config).map(ProcessorSpec::Inkling),
+        Some("inkling2" | "inkling2_loop") => {
+            resolve_inkling2(dir, &config, &processor_sources(dir)?, &tokenizer()?)
+                .map(ProcessorSpec::Inkling2)
+        }
         Some("glm5_next") => {
             let sources = processor_sources(dir)?;
             let planner = resolve_glm5_next(&config, &sources)?;
@@ -1146,6 +2116,77 @@ pub fn spec_from_model_dir(dir: &std::path::Path) -> Result<ProcessorSpec> {
             })?;
             resolve_phi3_v(&processor_sources(dir)?, &tokenizer).map(ProcessorSpec::Phi3V)
         }
+        Some(model_type) if STEP3_VL.contains(&model_type) => {
+            let sources = match processor_sources(dir) {
+                Ok(sources) => sources,
+                // AutoProcessor reads no other file once processor_config.json names a class.
+                Err(error) => match read_optional_json(dir, "processor_config.json")? {
+                    Some(Value::Object(processor))
+                        if processor_selector(&processor).0.is_some() =>
+                    {
+                        ProcessorSources {
+                            processor,
+                            image: None,
+                            video: None,
+                        }
+                    }
+                    _ => return Err(error),
+                },
+            };
+            // Until a file names a class, AutoProcessor reads the image settings when
+            // preprocessor_config.json exists, and the video settings when it does not.
+            let settings = if processor_selector(&sources.processor).0.is_some() {
+                None
+            } else if dir.join("preprocessor_config.json").is_file() {
+                sources.image.as_ref()
+            } else if dir.join("video_preprocessor_config.json").is_file() {
+                // AutoProcessor fails on the unreadable file that `sources` skips.
+                if sources.video.is_none() {
+                    read_optional_json(dir, "video_preprocessor_config.json")?;
+                }
+                sources.video.as_ref()
+            } else {
+                None
+            };
+            // AutoProcessor fails on a file it reads that is not a JSON object.
+            fn object(value: &Value) -> Result<&Map<String, Value>> {
+                value.as_object().ok_or_else(|| {
+                    MmError::invalid_input("step3_vl: a processor file is not a JSON object")
+                })
+            }
+            let settings = settings.map(object).transpose()?;
+            let tokenizer_config = read_optional_json(dir, "tokenizer_config.json")?;
+            let selectors = [
+                Some(&sources.processor),
+                settings,
+                tokenizer_config.as_ref().map(object).transpose()?,
+                config.as_object(),
+            ];
+            let mut added = NemotronTokenizer::<Value>::parse(&tokenizer()?)?;
+            // transformers adds added_tokens_decoder, and its version may load a
+            // fast_tokenizer_files entry in place of tokenizer.json, which the crate reads.
+            if let Some(tokenizer_config) = &tokenizer_config {
+                let companions = &tokenizer_config["fast_tokenizer_files"];
+                if !companions.is_null()
+                    && companions.as_array().is_none_or(|files| !files.is_empty())
+                {
+                    return Err(MmError::unsupported(format!(
+                        "{model_type}: fast_tokenizer_files cannot be honored"
+                    )));
+                }
+                let decoder = tokenizer_config["added_tokens_decoder"].as_object();
+                added
+                    .added_tokens
+                    .extend(decoder.into_iter().flatten().filter_map(|(id, token)| {
+                        let content = token["content"].as_str()?.to_owned();
+                        Some(AddedToken {
+                            id: id.parse().ok()?,
+                            content,
+                        })
+                    }));
+            }
+            resolve_step3_vl(&config, selectors, added).map(ProcessorSpec::Step3Vl)
+        }
         Some(model_type @ ("llava" | "llava_next")) => {
             let sources = processor_sources(dir)?;
             check_auto_processor_class(dir, &config, &sources)?;
@@ -1155,6 +2196,112 @@ pub fn spec_from_model_dir(dir: &std::path::Path) -> Result<ProcessorSpec> {
             } else {
                 resolve_llava_next(&config, &sources, processor_file).map(ProcessorSpec::LlavaNext)
             }
+        }
+        Some("hy_v4_vl") => {
+            let sources = processor_sources(dir)?;
+            check_auto_processor_class(dir, &config, &sources)?;
+            let spec = resolve_hy_v4_vl(&config, &sources)?;
+            let tokenizer_config =
+                read_optional_json(dir, "tokenizer_config.json")?.unwrap_or_default();
+            // transformers loads the versioned tokenizer that `fast_tokenizer_files` names.
+            let versioned = &tokenizer_config["fast_tokenizer_files"];
+            if !versioned.is_null() {
+                return Err(MmError::unsupported(format!(
+                    "hy_v4_vl: tokenizer_config.json fast_tokenizer_files {versioned} cannot be honored"
+                )));
+            }
+            // transformers reads special_tokens_map.json only without an added_tokens_decoder.
+            let (legacy, decoder) = match tokenizer_config.get("added_tokens_decoder") {
+                None => (read_optional_json(dir, "special_tokens_map.json")?, None),
+                Some(Value::Object(decoder)) => (None, Some(decoder)),
+                Some(decoder) => {
+                    return Err(MmError::unsupported(format!(
+                        "hy_v4_vl: tokenizer_config.json added_tokens_decoder {decoder} cannot be honored"
+                    )));
+                }
+            };
+            // transformers reads a map of `additional_special_tokens` as named tokens.
+            if let Some(tokens) = [Some(&tokenizer_config), legacy.as_ref()]
+                .into_iter()
+                .flatten()
+                .map(|file| &file["additional_special_tokens"])
+                .find(|tokens| tokens.is_object())
+            {
+                return Err(MmError::unsupported(format!(
+                    "hy_v4_vl: additional_special_tokens {tokens} cannot be honored"
+                )));
+            }
+            let tokenizer = NemotronTokenizer::<Value>::parse(&tokenizer()?)?;
+            // vLLM's `HYV4VLProcessor` takes the token that the tokenizer names for each id,
+            // else the id's own token, and refuses the id when the token maps elsewhere.
+            for (key, _) in HY_V4_VL_TOKEN_IDS {
+                let value = hy_v4_vl_token_id(&config, key);
+                let Some(id) = value.as_i64().and_then(|id| i32::try_from(id).ok()) else {
+                    return Err(MmError::unsupported(format!(
+                        "hy_v4_vl: config.json {key} = {value} cannot be honored"
+                    )));
+                };
+                let name = key.trim_end_matches("_id");
+                let token = match hy_v4_vl_named_token(&tokenizer_config, legacy.as_ref(), name)? {
+                    Some(token) => token,
+                    None => (tokenizer.added_tokens.iter())
+                        .find(|token| token.id == id)
+                        .map(|token| token.content.clone())
+                        .ok_or_else(|| {
+                            MmError::unsupported(format!(
+                                "hy_v4_vl: config.json {key} = {id} without a tokenizer.json added token cannot be honored"
+                            ))
+                        })?,
+                };
+                // transformers adds a token that tokenizer.json lacks, and keeps one entry of a
+                // repeated id or token.
+                let added = &tokenizer.added_tokens;
+                let mut same = added.iter().filter(|added| added.content == token);
+                let mapped = match (same.next(), same.next()) {
+                    (Some(one), None)
+                        if added.iter().filter(|other| other.id == one.id).count() == 1 =>
+                    {
+                        one.id
+                    }
+                    _ => {
+                        return Err(MmError::unsupported(format!(
+                            "hy_v4_vl: tokenizer.json added_tokens give {name} {token} no single id, which cannot be honored"
+                        )));
+                    }
+                };
+                // transformers takes the ids of `added_tokens_decoder` over those of tokenizer.json.
+                if decoder.is_some_and(|decoder| {
+                    (decoder.iter()).any(|(at, entry)| {
+                        (entry["content"] == token.as_str()) != (*at == mapped.to_string())
+                    })
+                }) {
+                    return Err(MmError::unsupported(format!(
+                        "hy_v4_vl: tokenizer_config.json added_tokens_decoder gives {token} another id than tokenizer.json, which cannot be honored"
+                    )));
+                }
+                // The tokenizer encodes the token by its `model.vocab` entry when it has one,
+                // the last one in a Unigram list.
+                let vocab = &tokenizer.model["vocab"];
+                let entry = match vocab.as_array() {
+                    Some(pieces) => (pieces.iter())
+                        .rposition(|piece| piece[0] == token)
+                        .map(|at| json!(at)),
+                    None => vocab.get(&token).cloned(),
+                };
+                if let Some(vocab) = entry
+                    && vocab.as_i64() != Some(mapped.into())
+                {
+                    return Err(MmError::unsupported(format!(
+                        "hy_v4_vl: tokenizer.json maps {token} to {mapped} in added_tokens and to {vocab} in model.vocab, which cannot be honored"
+                    )));
+                }
+                if mapped != id {
+                    return Err(MmError::invalid_input(format!(
+                        "hy_v4_vl: config.json {key} = {id} but tokenizer.json maps {name} {token} to {mapped}"
+                    )));
+                }
+            }
+            Ok(ProcessorSpec::HyV4Vl(spec))
         }
         Some("gemma4" | "gemma4_unified") => {
             let sources = processor_sources(dir)?;
@@ -1427,10 +2574,14 @@ const QWEN_VIDEO_CONSUMED: &[&str] = &[
 /// The frame sampling knobs `save_pretrained` writes, at the defaults of
 /// transformers' `Qwen3VLVideoProcessor`.
 const QWEN_VIDEO_SAMPLING: &[(&str, Predicate)] = &[
-    ("do_sample_frames", Value::is_boolean),
-    ("fps", |v| v.as_f64() == Some(2.0)),
-    ("min_frames", |v| v.as_u64() == Some(4)),
-    ("max_frames", |v| v.as_u64() == Some(768)),
+    ("do_sample_frames", |v| v.is_boolean() || v.is_null()),
+    ("fps", |v| v.as_f64() == Some(QWEN3_VL_FRAMES.fps)),
+    ("min_frames", |v| {
+        v.as_u64() == Some(QWEN3_VL_FRAMES.min_frames)
+    }),
+    ("max_frames", |v| {
+        v.as_u64() == Some(QWEN3_VL_FRAMES.max_frames)
+    }),
     ("num_frames", Value::is_null),
     ("video_metadata", Value::is_null),
     ("return_metadata", |v| v.as_bool() == Some(false)),
@@ -1483,6 +2634,11 @@ fn resolve_qwen_video(config: &Value, pre: &Value) -> Result<QwenVlVideoSpec> {
             MmError::invalid_input_with_source("invalid video_preprocessor_config.json", error)
         })?,
         pre_resized: false,
+        // HF tests the flag for truth, so `null` keeps every frame, as `false` does.
+        pre_sampled: matches!(
+            pre.get("do_sample_frames"),
+            Some(Value::Bool(false) | Value::Null)
+        ),
         image_mean: rgb_knob("video preprocessor", &knobs, "image_mean")?,
         image_std: rgb_knob("video preprocessor", &knobs, "image_std")?,
     })
@@ -1519,6 +2675,117 @@ const NEMOTRON_VL_VIDEO: &[&str] = &["video_target_num_patches", "video_maintain
 struct AddedToken {
     id: i32,
     content: String,
+}
+
+/// An Inkling 2 `tokenizer.json`, read apart from the shared reader so that the
+/// fields it checks do not change how the other families parse theirs.
+#[derive(serde::Deserialize)]
+struct Inkling2Tokenizer {
+    added_tokens: Vec<Inkling2Row>,
+    #[serde(default)]
+    model: Vocabulary,
+    #[serde(default)]
+    normalizer: Option<serde::de::IgnoredAny>,
+    #[serde(default)]
+    truncation: Option<serde::de::IgnoredAny>,
+    #[serde(default)]
+    padding: Option<serde::de::IgnoredAny>,
+    #[serde(default)]
+    post_processor: Option<Value>,
+    #[serde(default)]
+    pre_tokenizer: Option<Value>,
+    #[serde(default)]
+    decoder: Option<Value>,
+    #[serde(default, deserialize_with = "present")]
+    version: Option<Value>,
+}
+
+#[derive(serde::Deserialize)]
+struct Inkling2Row {
+    id: i32,
+    content: String,
+    #[serde(default, deserialize_with = "flag")]
+    single_word: Option<bool>,
+    #[serde(default, deserialize_with = "flag")]
+    lstrip: Option<bool>,
+    #[serde(default, deserialize_with = "flag")]
+    rstrip: Option<bool>,
+    #[serde(default, deserialize_with = "present")]
+    special: Option<Value>,
+    #[serde(default, deserialize_with = "present")]
+    normalized: Option<Value>,
+}
+
+/// The vocabulary of a `tokenizer.json` model; a Unigram list fails to parse.
+#[derive(Default, serde::Deserialize)]
+struct Vocabulary {
+    vocab: std::collections::HashMap<String, u32>,
+    #[serde(default)]
+    unk_token: Option<String>,
+    #[serde(default)]
+    byte_fallback: bool,
+    merges: Vec<Merge>,
+    #[serde(rename = "type", default, deserialize_with = "present")]
+    kind: Option<Value>,
+    #[serde(default, deserialize_with = "present")]
+    dropout: Option<Value>,
+    #[serde(default, deserialize_with = "present")]
+    continuing_subword_prefix: Option<Value>,
+    #[serde(default, deserialize_with = "present")]
+    end_of_word_suffix: Option<Value>,
+    #[serde(default, deserialize_with = "present")]
+    fuse_unk: Option<Value>,
+    #[serde(default, deserialize_with = "present")]
+    ignore_merges: Option<Value>,
+}
+
+/// A BPE merge, as a pair or as the legacy `"left right"` text.
+#[derive(serde::Deserialize)]
+#[serde(untagged)]
+enum Merge {
+    Pair(String, String),
+    Text(String),
+}
+
+/// A field that is present, `null` included.
+fn present<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> std::result::Result<Option<Value>, D::Error> {
+    serde::Deserialize::deserialize(deserializer).map(Some)
+}
+
+/// A boolean field that is present.
+fn flag<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> std::result::Result<Option<bool>, D::Error> {
+    serde::Deserialize::deserialize(deserializer).map(Some)
+}
+
+/// The ids that the tokenizers library (0.23) gives the added tokens on load. It
+/// ignores a declared id: a vocabulary entry keeps its id, and each new token
+/// takes the next id from the vocabulary size up.
+fn loaded_ids<'a>(
+    vocab: &std::collections::HashMap<String, u32>,
+    added: &'a [Inkling2Row],
+) -> std::collections::HashMap<&'a str, u32> {
+    let mut next = u32::try_from(vocab.len()).unwrap_or(u32::MAX);
+    let mut ids = std::collections::HashMap::new();
+    for token in added.iter().filter(|token| !token.content.is_empty()) {
+        let content = token.content.as_str();
+        if ids.contains_key(content) {
+            continue;
+        }
+        let id = match vocab.get(content) {
+            Some(id) => *id,
+            None => {
+                let id = next;
+                next = next.saturating_add(1);
+                id
+            }
+        };
+        ids.insert(content, id);
+    }
+    ids
 }
 
 /// The parts of a Nemotron `tokenizer.json` that resolution reads. The image
@@ -2310,7 +3577,7 @@ fn check_auto_processor_class(
         None
     };
     let tokenizer = read_optional_json(dir, "tokenizer_config.json")?;
-    check_llava_processor_class(
+    check_processor_class(
         config,
         [
             Some(&sources.processor),
@@ -2402,6 +3669,148 @@ fn resolve_phi3_v(sources: &ProcessorSources, tokenizer: &Value) -> Result<Phi3V
     Ok(spec)
 }
 
+/// The model types of the checkpoints that run the remote-code `Step3VLProcessor`:
+/// Step3-VL, Step-3.7-Flash, Step-5 and Step3-VL-10B.
+const STEP3_VL: [&str; 4] = ["step3_vl", "step3p7", "step5_vl", "step_robotics"];
+const STEP3_MARKERS: [&str; 6] = [
+    "<im_patch>",
+    "<im_start>",
+    "<im_end>",
+    "<patch_start>",
+    "<patch_end>",
+    "<patch_newline>",
+];
+
+/// The token ids of a Step3-VL family checkpoint. Its `Step3VLProcessor` hard-codes
+/// the sizes and counts and reads only the tokenizer. Without the remote-code
+/// reference, `AutoProcessor` finds no processor (transformers has no
+/// `Step3VLProcessor`), so such a checkpoint (Step-5-Preview) runs only on vLLM's
+/// port and takes `vllm` sizing, which also reads `vision_config.enable_patch`.
+/// The checkpoint's processor ignores that flag, so `build_processor` refuses a
+/// checkpoint that turns the patches off until the host sets `vllm` sizing. A
+/// `step3p7` checkpoint without the reference loads transformers' own
+/// `Step3p7Processor`, so it is refused.
+/// `selectors` are the settings that `AutoProcessor` reads, in its order.
+fn resolve_step3_vl(
+    config: &Value,
+    selectors: [Option<&Map<String, Value>>; 4],
+    added: NemotronTokenizer<Value>,
+) -> Result<Step3VlSpec> {
+    let model_type = config["model_type"].as_str().unwrap_or_default();
+    let refuse = |what: String| Err(MmError::unsupported(format!("{model_type}: {what}")));
+    // The remote config code can pick any processor or rewrite any setting read here.
+    let stock_config = match model_type {
+        "step3_vl" => "configuration_step3.Step3VLConfig",
+        "step3p7" => "configuration_step3p7.Step3p7Config",
+        "step_robotics" => "configuration_step_vl.StepRoboticsConfig",
+        _ => "",
+    };
+    let auto_config = &config["auto_map"]["AutoConfig"];
+    if !auto_config.is_null() && auto_config != stock_config {
+        return refuse(format!(
+            "config.json AutoConfig {auto_config} cannot be honored"
+        ));
+    }
+    let sizing = match processor_class(selectors.into_iter().map(Ok))? {
+        (Some(class), _) if !class.is_string() => {
+            return refuse(format!("processor class {class} cannot be honored"));
+        }
+        (_, Some(remote)) if remote != "processing_step3.Step3VLProcessor" => {
+            return refuse(format!("AutoProcessor {remote} cannot be honored"));
+        }
+        (_, Some(_)) => Step3VlSizing::Hf,
+        (_, None) if model_type == "step3p7" => {
+            return refuse("transformers' Step3p7Processor cannot be honored".into());
+        }
+        (Some(class), None) if class != "Step3VLProcessor" => {
+            return refuse(format!("processor class {class} cannot be honored"));
+        }
+        (_, None) => Step3VlSizing::Vllm,
+    };
+    let enable_patch = match config["vision_config"].get("enable_patch") {
+        None => true,
+        Some(Value::Bool(enable)) => *enable,
+        Some(other) => {
+            return refuse(format!(
+                "vision_config.enable_patch = {other} cannot be honored"
+            ));
+        }
+    };
+    // The model sizes its features from these keys (patch_size defaults to 14; only step3_vl's
+    // tower reads the stride, which defaults to 1), while the processor hard-codes 169 and 81.
+    let (patch_size, stride) = (
+        config["vision_config"].get("patch_size"),
+        &config["understand_projector_stride"],
+    );
+    if patch_size.is_some_and(|size| *size != 14) || (model_type == "step3_vl" && *stride != 2) {
+        return refuse(format!(
+            "vision_config.patch_size = {} with understand_projector_stride = {stride} cannot be honored",
+            patch_size.unwrap_or(&Value::from(14))
+        ));
+    }
+    // The worker tokenizes the expanded markers, so a longer added token that holds one merges them.
+    if let Some(token) = (added.added_tokens.iter()).find(|token| {
+        !STEP3_MARKERS.contains(&token.content.as_str())
+            && STEP3_MARKERS
+                .iter()
+                .any(|marker| token.content.contains(marker))
+    }) {
+        return refuse(format!(
+            "added token {:?}, which holds an image marker, cannot be honored",
+            token.content
+        ));
+    }
+    let mut ids = [0; 6];
+    for (id, marker) in ids.iter_mut().zip(STEP3_MARKERS) {
+        *id = added.token_id(marker)?;
+    }
+    if let Some(token) = (added.added_tokens.iter()).find(|token| {
+        (STEP3_MARKERS.iter().zip(ids))
+            .any(|(marker, id)| token.content == *marker && token.id != id)
+    }) {
+        return refuse(format!(
+            "the tokenizer files give {} two ids",
+            token.content
+        ));
+    }
+    // With a marker in the base vocabulary, transformers 5.19 encodes it as plain text.
+    let vocab = &added.model["vocab"];
+    let pieces = vocab.as_array().into_iter().flatten();
+    if let Some(marker) = STEP3_MARKERS.iter().find(|marker| {
+        vocab.get(**marker).is_some()
+            || (pieces.clone()).any(|piece| piece.get(0).and_then(Value::as_str) == Some(**marker))
+    }) {
+        return refuse(format!(
+            "{marker} in the tokenizer.json vocabulary cannot be honored"
+        ));
+    }
+    let [image, start, end, patch_start, patch_end, patch_newline] = ids;
+    let spec = Step3VlSpec {
+        image_token_id: image,
+        image_start_token_id: start,
+        image_end_token_id: end,
+        patch_start_token_id: patch_start,
+        patch_end_token_id: patch_end,
+        patch_newline_token_id: patch_newline,
+        sizing,
+        enable_patch,
+    };
+    // The model writes the features at config.json's id; its default differs by checkpoint.
+    let declared = &config["image_token_id"];
+    if *declared != spec.image_token_id {
+        return refuse(format!(
+            "config.json image_token_id = {declared} is not the <im_patch> id {}",
+            spec.image_token_id
+        ));
+    }
+    // Checked with `vllm` sizing, which a vLLM host may set and which honors enable_patch = false.
+    Step3VlProcessor::new(Step3VlSpec {
+        sizing: Step3VlSizing::Vllm,
+        ..spec.clone()
+    })?;
+    Ok(spec)
+}
+
 /// The classes of one LLaVA family, and the image processor knobs it adds to
 /// CLIP's.
 struct LlavaClasses {
@@ -2431,39 +3840,43 @@ const LLAVA_NEXT: LlavaClasses = LlavaClasses {
     ],
 };
 
-/// Refuses a LLaVA model whose `AutoProcessor` class belongs to another family.
-/// `files` are the settings that `AutoProcessor` reads before `config.json`, in its order.
-fn check_llava_processor_class<'a>(
+/// The `AutoProcessor` class of each model type whose loaders check it.
+const PROCESSOR_CLASSES: &[(&str, &str)] = &[
+    (LLAVA.model_type, LLAVA.processor),
+    (LLAVA_NEXT.model_type, LLAVA_NEXT.processor),
+    ("hy_v4_vl", "HYV4VLProcessor"),
+];
+
+/// Refuses a model of [`PROCESSOR_CLASSES`] whose `AutoProcessor` class belongs to another
+/// family. `files` are the settings that `AutoProcessor` reads before `config.json`, in its order.
+fn check_processor_class<'a>(
     config: &'a Value,
     files: impl IntoIterator<Item = Option<&'a Map<String, Value>>>,
 ) -> Result<()> {
-    let family = match config["model_type"].as_str() {
-        Some("llava") => &LLAVA,
-        Some("llava_next") => &LLAVA_NEXT,
-        _ => return Ok(()),
+    let Some(&(model_type, processor)) = (PROCESSOR_CLASSES.iter())
+        .find(|(model_type, _)| config["model_type"].as_str() == Some(model_type))
+    else {
+        return Ok(());
     };
-    let model = std::iter::once_with(|| llava_auto_config(family, config).map(Value::as_object));
+    let model = std::iter::once_with(|| auto_config(model_type, config).map(Value::as_object));
     match processor_class(files.into_iter().map(Ok).chain(model))? {
         (_, Some(remote)) => Err(MmError::unsupported(format!(
-            "{}: AutoProcessor {remote} cannot be honored",
-            family.model_type
+            "{model_type}: AutoProcessor {remote} cannot be honored"
         ))),
-        (Some(class), None) if class != family.processor => Err(MmError::unsupported(format!(
-            "{}: processor class {class} cannot be honored",
-            family.model_type
+        (Some(class), None) if class != processor => Err(MmError::unsupported(format!(
+            "{model_type}: processor class {class} cannot be honored"
         ))),
         _ => Ok(()),
     }
 }
 
 /// `config.json` as `AutoConfig` loads it. Custom config code can set any
-/// class, so a LLaVA model that reads it is refused.
-fn llava_auto_config<'a>(family: &LlavaClasses, config: &'a Value) -> Result<&'a Value> {
+/// class, so a model that reads it is refused.
+fn auto_config<'a>(model_type: &str, config: &'a Value) -> Result<&'a Value> {
     match &config["auto_map"]["AutoConfig"] {
         Value::Null => Ok(config),
         class => Err(MmError::unsupported(format!(
-            "{}: config.json AutoConfig {class} cannot be honored",
-            family.model_type
+            "{model_type}: config.json AutoConfig {class} cannot be honored"
         ))),
     }
 }
@@ -2511,7 +3924,7 @@ fn resolve_llava_fields<'a>(
                 Value::Null,
             ),
             None => {
-                let model = llava_auto_config(classes, config)?;
+                let model = auto_config(classes.model_type, config)?;
                 (
                     model["image_processor_type"].clone(),
                     model["auto_map"]["AutoImageProcessor"].clone(),
@@ -3006,10 +4419,303 @@ fn resolve_gemma4(
     Ok(spec)
 }
 
+/// Knobs of the HY4-VL image processor with one honored value.
+const HY_V4_VL_PINNED: &[(&str, Predicate)] = &[
+    ("do_resize", |v| v.as_bool() == Some(true)),
+    ("do_rescale", |v| v.as_bool() == Some(true)),
+    ("do_normalize", |v| v.as_bool() == Some(true)),
+    ("do_convert_rgb", |v| v.as_bool() == Some(true)),
+    ("rescale_factor", |v| v.as_f64() == Some(1.0 / 255.0)),
+    ("temporal_patch_size", |v| v.as_u64() == Some(1)),
+    ("spatial_patch_size", |v| v.as_u64() == Some(1)),
+    // vLLM resizes LANCZOS as BICUBIC.
+    ("resample", |v| matches!(v.as_u64(), Some(1 | 3))),
+    // On another device, torchvision resizes with another kernel.
+    ("device", |v| v.is_null() || v.as_str() == Some("cpu")),
+    // `AutoImageProcessor` reads a null class as missing.
+    ("image_processor_type", |v| {
+        v.is_null() || hy_v4_vl_image_class(v)
+    }),
+];
+
+/// Knobs that the resolver reads, or that the image processor does not read.
+/// `check_processor_class` checks a flat file's `processor_class`.
+const HY_V4_VL_FREE: &[&str] = &[
+    "processor_class",
+    "patch_size",
+    "merge_size",
+    "size",
+    "min_pixels",
+    "max_pixels",
+    "max_image_size",
+    "image_mean",
+    "image_std",
+    "do_sample_frames",
+    "fps",
+    "num_frames",
+    "max_frames",
+    "min_frames",
+    "return_metadata",
+    "timestamp_token_per_frame",
+    "timestamp_token_reserve",
+    "video_max_image_size",
+];
+
+/// The classes that `AutoImageProcessor` loads as `HYV4VLImageProcessor`, with the
+/// legacy `Fast` suffix.
+fn hy_v4_vl_image_class(class: &Value) -> bool {
+    matches!(
+        class.as_str(),
+        Some("HYV4VLImageProcessor" | "HYV4VLImageProcessorFast" | "HYV4VLImageProcessorPil")
+    )
+}
+
+fn check_hy_v4_vl_knobs(knobs: &Map<String, Value>) -> Result<()> {
+    for (knob, value) in knobs {
+        let honored = match HY_V4_VL_PINNED.iter().find(|(name, _)| name == knob) {
+            Some((_, honored)) => honored(value),
+            None => HY_V4_VL_FREE.contains(&knob.as_str()) || value.is_null(),
+        };
+        if !honored {
+            return Err(MmError::unsupported(format!(
+                "hy_v4_vl: image processor knob {knob} = {value} cannot be honored"
+            )));
+        }
+    }
+    let Some(size) = knobs.get("size").filter(|size| !size.is_null()) else {
+        return Ok(());
+    };
+    let size = size.as_object().ok_or_else(|| {
+        MmError::invalid_input("hy_v4_vl: image processor size must be an object")
+    })?;
+    if let Some(key) = size
+        .keys()
+        .find(|key| !matches!(key.as_str(), "shortest_edge" | "longest_edge"))
+    {
+        return Err(MmError::unsupported(format!(
+            "hy_v4_vl: image processor size key {key} is not recognized"
+        )));
+    }
+    Ok(())
+}
+
+/// The token ids that vLLM's `HYV4VLProcessor` checks against the tokenizer, with the
+/// defaults of `HYV4VLConfig`.
+const HY_V4_VL_TOKEN_IDS: [(&str, i32); 7] = [
+    ("image_start_token_id", 120118),
+    ("image_end_token_id", 120119),
+    ("image_token_id", 120120),
+    ("image_newline_token_id", 120121),
+    ("video_start_token_id", 120122),
+    ("video_end_token_id", 120123),
+    ("video_token_id", 120124),
+];
+
+/// `config.json`'s token id `key`, or the `HYV4VLConfig` default when the key is missing.
+fn hy_v4_vl_token_id(config: &Value, key: &str) -> Value {
+    let default = HY_V4_VL_TOKEN_IDS.iter().find(|(name, _)| *name == key);
+    config
+        .get(key)
+        .cloned()
+        .unwrap_or(json!(default.map(|(_, id)| id)))
+}
+
+/// `tokenizer.<name>` (`image_token`, `video_start_token` and so on) as transformers loads
+/// `tokenizer_config.json` and the legacy `special_tokens_map.json`, if it names one.
+fn hy_v4_vl_named_token(
+    config: &Value,
+    legacy: Option<&Value>,
+    name: &str,
+) -> Result<Option<String>> {
+    const NAMED: &[&str] = &[
+        "bos_token",
+        "eos_token",
+        "unk_token",
+        "sep_token",
+        "pad_token",
+        "cls_token",
+        "mask_token",
+    ];
+    // String `*_token` keys and an `extra_special_tokens` map replace
+    // `model_specific_special_tokens` when they name a token.
+    let extra = &config["extra_special_tokens"];
+    let named = (config.as_object().into_iter().flatten()).any(|(key, value)| {
+        key.ends_with("_token") && !NAMED.contains(&key.as_str()) && value.is_string()
+    }) || extra.as_object().is_some_and(|extra| !extra.is_empty());
+    let legacy_extra = legacy.and_then(|legacy| legacy["extra_special_tokens"].get(name));
+    if let Some(token) = [extra.get(name), legacy_extra]
+        .into_iter()
+        .flatten()
+        .find(|token| !token.is_string())
+    {
+        return Err(MmError::unsupported(format!(
+            "hy_v4_vl: extra_special_tokens {name} {token} cannot be honored"
+        )));
+    }
+    let mut token = match named {
+        true => (extra.get(name)).or_else(|| config.get(name).filter(|token| token.is_string())),
+        false => config["model_specific_special_tokens"].get(name),
+    };
+    if legacy_extra.is_some() {
+        token = legacy_extra;
+    }
+    // `__init__` falls back to an AddedToken, or to the legacy file's token, which
+    // replaces it.
+    let late = match legacy.and_then(|legacy| legacy.get(name)) {
+        Some(token) => Some(token).filter(|token| token.is_string() || token.is_object()),
+        None => config
+            .get(name)
+            .filter(|token| token["__type"] == "AddedToken"),
+    };
+    token
+        .or(late)
+        .map(|token| {
+            (token.as_str().or_else(|| token["content"].as_str()))
+                .map(str::to_string)
+                .ok_or_else(|| {
+                    MmError::unsupported(format!(
+                        "hy_v4_vl: tokenizer {name} {token} cannot be honored"
+                    ))
+                })
+        })
+        .transpose()
+}
+
+/// `hy_v4_vl`: the ids from `config.json`, with the defaults of `HYV4VLConfig`, and
+/// the knobs of the image processor, with the defaults of `HYV4VLImageProcessor`.
+/// The video processor is not read.
+fn resolve_hy_v4_vl(config: &Value, sources: &ProcessorSources) -> Result<HyV4VlSpec> {
+    let config = auto_config("hy_v4_vl", config)?;
+    // transformers loads the versioned config that `configuration_files` names for its version.
+    let versioned = &config["configuration_files"];
+    if !versioned.is_null() {
+        return Err(MmError::unsupported(format!(
+            "hy_v4_vl: config.json configuration_files {versioned} cannot be honored"
+        )));
+    }
+    for (key, value) in &sources.processor {
+        let honored = match key.as_str() {
+            "processor_class" | "image_processor" | "video_processor" => true,
+            _ => value.is_null(),
+        };
+        if !honored {
+            return Err(MmError::unsupported(format!(
+                "hy_v4_vl: processor_config.json {key} = {value} cannot be honored"
+            )));
+        }
+    }
+    let knobs = sources.image_knobs()?;
+    check_hy_v4_vl_knobs(knobs)?;
+    // `AutoImageProcessor` takes a class that the settings omit from `config.json`.
+    if knobs.get("image_processor_type").is_none_or(Value::is_null) {
+        match (
+            &config["image_processor_type"],
+            &config["auto_map"]["AutoImageProcessor"],
+        ) {
+            (class, Value::Null) if class.is_null() || hy_v4_vl_image_class(class) => {}
+            (class, Value::Null) | (_, class) => {
+                return Err(MmError::unsupported(format!(
+                    "hy_v4_vl: image processor class {class} cannot be honored"
+                )));
+            }
+        }
+    }
+    // `HYV4VLImageProcessor.__init__`: min_pixels and max_pixels replace the bounds of
+    // `size`, and a `size` replaces the class default whole.
+    let size = knobs.get("size").filter(|size| !size.is_null());
+    let bound = |knob: &str, edge: &str, default: u64| {
+        (knobs.get(knob).filter(|value| !value.is_null()))
+            .or(size.map(|size| &size[edge]))
+            .cloned()
+            .unwrap_or_else(|| json!(default))
+    };
+    let knob = |name: &str, default: Value| knobs.get(name).cloned().unwrap_or(default);
+    // `HYV4VLConfig` defaults a missing token id.
+    let id = |key: &str| hy_v4_vl_token_id(config, key);
+    let fields = json!({
+        "image_token_id": id("image_token_id"),
+        "image_start_token_id": id("image_start_token_id"),
+        "image_end_token_id": id("image_end_token_id"),
+        "patch_size": knob("patch_size", json!(16)),
+        "merge_size": knob("merge_size", json!(2)),
+        "min_pixels": bound("min_pixels", "shortest_edge", 512 * 512),
+        "max_pixels": bound("max_pixels", "longest_edge", 2048 * 2048),
+        "image_mean": knob("image_mean", json!([0.48145466, 0.4578275, 0.40821073])),
+        "image_std": knob("image_std", json!([0.26862954, 0.26130258, 0.27577711])),
+    });
+    let mut spec: HyV4VlSpec = serde_json::from_value(fields).map_err(|error| {
+        MmError::invalid_input_with_source(
+            "hy_v4_vl: config.json (image_token_id) or the image processor (patch_size, \
+             merge_size, size, image_mean, image_std) lacks a valid field",
+            error,
+        )
+    })?;
+    spec.resample = default_resampler(knobs);
+    // The text embedding has `vocab_size` rows: a larger id fails the model. `HYV4VLConfig`
+    // fills a missing text_config key from the top level, then from `HYV4Config`.
+    let ids = [
+        Some(spec.image_token_id),
+        spec.image_start_token_id,
+        spec.image_end_token_id,
+    ];
+    let vocab = match (config["text_config"].get("vocab_size")).or(config.get("vocab_size")) {
+        None => 120832,
+        Some(size) => size.as_u64().ok_or_else(|| {
+            MmError::invalid_input(format!(
+                "hy_v4_vl: config.json vocab_size {size} is not a size"
+            ))
+        })?,
+    };
+    if let Some(id) =
+        (ids.into_iter().flatten()).find(|&id| u64::try_from(id).map_or(true, |id| id >= vocab))
+    {
+        return Err(MmError::invalid_input(format!(
+            "hy_v4_vl: token id {id} is outside vocab_size {vocab}"
+        )));
+    }
+    // The vision tower takes patches only at the geometry of config.json vision_config.
+    // `HYV4VLVisionConfig` defaults patch_size, spatial_merge_size and num_channels; it
+    // defines no other key here.
+    let vision = &config["vision_config"];
+    let geometry = |key: &str, want: usize, default: Option<u64>| match vision.get(key) {
+        None | Some(Value::Null) if default.is_none() => true,
+        value => value.map_or(default, Value::as_u64) == Some(want as u64),
+    };
+    if !(geometry("patch_size", spec.patch_size, Some(16))
+        && geometry("spatial_merge_size", spec.merge_size, Some(2))
+        && geometry("num_channels", 3, Some(3))
+        && geometry("temporal_patch_size", 1, None)
+        && geometry("spatial_patch_size", 1, None)
+        && geometry("cat_extra_token", 0, None))
+    {
+        return Err(MmError::unsupported(format!(
+            "hy_v4_vl: config.json vision_config {vision} does not take the image processor's patches"
+        )));
+    }
+    // Without the newline token, each image row has `cols` tokens, not `cols + 1`.
+    if let Some(newline) = vision.get("use_image_newline_token")
+        && newline != true
+    {
+        return Err(MmError::unsupported(format!(
+            "hy_v4_vl: config.json vision_config use_image_newline_token {newline} cannot be honored"
+        )));
+    }
+    Ok(spec)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::models::qwen_vl::Qwen3VlVideo;
+
+    /// The shared reader ignores a repeated key that it does not read, as transformers takes
+    /// the last one.
+    #[test]
+    fn the_shared_tokenizer_reader_ignores_repeated_unread_keys() {
+        let json = r#"{"added_tokens": [{"id": 0, "content": "a", "special": true, "special": true}],
+            "decoder": null, "decoder": {}, "version": "1.0", "version": "1.0"}"#;
+        assert!(NemotronTokenizer::<serde::de::IgnoredAny>::parse(json).is_ok());
+    }
 
     // Trimmed from Qwen/Qwen2.5-VL-7B-Instruct.
     const QWEN25_CONFIG: &str = r#"{
@@ -3546,6 +5252,8 @@ mod tests {
                 r#""do_sample_frames": false"#,
             )
             .replacen('{', r#"{"num_frames": null, "video_metadata": null,"#, 1);
+        let saved_with_null_flag = (QWEN35_SAVED_VIDEO_PREPROCESSOR)
+            .replace(r#""do_sample_frames": true"#, r#""do_sample_frames": null"#);
         for (model_type, ids) in [
             ("qwen3_vl", [151656, 151652, 151653]),
             ("qwen3_vl_moe", [151656, 151652, 151653]),
@@ -3557,6 +5265,7 @@ mod tests {
                 QWEN35_VIDEO_PREPROCESSOR,
                 QWEN35_SAVED_VIDEO_PREPROCESSOR,
                 &saved_with_nulls,
+                &saved_with_null_flag,
             ] {
                 let video = resolve(&config(model_type, ids), file).unwrap().unwrap();
                 assert_eq!(
@@ -3573,6 +5282,11 @@ mod tests {
                 );
                 assert_eq!((video.image_mean, video.image_std), ([0.5; 3], [0.5; 3]));
                 assert!(!video.pre_resized);
+                assert_eq!(
+                    video.pre_sampled,
+                    file.contains(r#""do_sample_frames": false"#)
+                        || file.contains(r#""do_sample_frames": null"#)
+                );
             }
         }
         let qwen35 = config("qwen3_5", [248057, 248053, 248054]);
@@ -4091,6 +5805,616 @@ mod tests {
         {"id": 255999, "content": "<|image>"}, {"id": 258880, "content": "<|image|>"},
         {"id": 258882, "content": "<image|>"}, {"id": 258884, "content": "<|video|>"}
     ]}"#;
+
+    const HY4_CONFIG: &str = include_str!("../tests/fixtures/hy_v4_vl/config.json");
+    const HY4_PROCESSOR: &str = include_str!("../tests/fixtures/hy_v4_vl/processor_config.json");
+    const HY4_IMAGE_TOKEN: &str = "<｜hy_image▁pad:opensource｜>";
+    const HY4_IMAGE_START: &str = "<｜hy_image▁start:opensource｜>";
+    const HY4_IMAGE_END: &str = "<｜hy_image▁end:opensource｜>";
+    const HY4_IMAGE_NEWLINE: &str = "<｜hy_image▁newline:opensource｜>";
+    const HY4_VIDEO_TOKEN: &str = "<｜hy_video▁pad:opensource｜>";
+
+    /// The added tokens of tencent/Hy4 that name an image or a video.
+    fn hy4_tokenizer() -> String {
+        json!({"added_tokens": [
+            {"id": 120118, "content": HY4_IMAGE_START},
+            {"id": 120119, "content": HY4_IMAGE_END},
+            {"id": 120120, "content": HY4_IMAGE_TOKEN},
+            {"id": 120121, "content": HY4_IMAGE_NEWLINE},
+            {"id": 120122, "content": "<｜hy_video▁start:opensource｜>"},
+            {"id": 120123, "content": "<｜hy_video▁end:opensource｜>"},
+            {"id": 120124, "content": HY4_VIDEO_TOKEN},
+        ]})
+        .to_string()
+    }
+
+    #[test]
+    fn hy_v4_flash_has_no_native_spec() {
+        // tencent/Hy4-flash at 1e3e4005: Hy4's files with these values.
+        let mut config: Value = serde_json::from_str(HY4_CONFIG).unwrap();
+        config["model_type"] = json!("hy_v4_flash");
+        let mut processor: Value = serde_json::from_str(HY4_PROCESSOR).unwrap();
+        processor["processor_class"] = json!("HYV4FlashProcessor");
+        let video = &mut processor["video_processor"];
+        video["max_frames"] = json!(2048);
+        video["max_pixels"] = json!(61_440_000);
+        video["min_pixels"] = json!(16384);
+        video["size"] = json!({"longest_edge": 61_440_000, "shortest_edge": 16384});
+        let (config, processor) = (config.to_string(), processor.to_string());
+        let dir =
+            std::env::temp_dir().join(format!("mm-registry-hy4-flash-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("config.json"), &config).unwrap();
+        std::fs::write(dir.join("processor_config.json"), &processor).unwrap();
+        let from_dir = spec_from_model_dir(&dir);
+        std::fs::remove_dir_all(&dir).unwrap();
+        for result in [spec_from_hf_configs(&config, &processor), from_dir] {
+            assert!(matches!(
+                result,
+                Err(MmError::Unsupported { message, .. })
+                    if message == r#"no native processor for model_type "hy_v4_flash""#
+            ));
+        }
+    }
+
+    #[test]
+    fn hy_v4_vl_dirs_take_the_auto_processor_class_in_transformers_order() {
+        let dir = std::env::temp_dir().join(format!(
+            "mm-registry-hy4-processor-class-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut processor: Value = serde_json::from_str(HY4_PROCESSOR).unwrap();
+        processor.as_object_mut().unwrap().remove("processor_class");
+        std::fs::write(dir.join("config.json"), HY4_CONFIG).unwrap();
+        std::fs::write(dir.join("processor_config.json"), processor.to_string()).unwrap();
+        std::fs::write(dir.join("tokenizer.json"), hy4_tokenizer()).unwrap();
+        let resolve = |tokenizer_class: &str| {
+            std::fs::write(
+                dir.join("tokenizer_config.json"),
+                json!({"processor_class": tokenizer_class, "image_token": HY4_IMAGE_TOKEN})
+                    .to_string(),
+            )
+            .unwrap();
+            spec_from_model_dir(&dir)
+        };
+        let (other, own) = (resolve("Qwen2VLProcessor"), resolve("HYV4VLProcessor"));
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(matches!(
+            other,
+            Err(MmError::Unsupported { message, .. })
+                if message == r#"hy_v4_vl: processor class "Qwen2VLProcessor" cannot be honored"#
+        ));
+        let (Ok(ProcessorSpec::HyV4Vl(own)), Ok(ProcessorSpec::HyV4Vl(expected))) =
+            (own, spec_from_hf_configs(HY4_CONFIG, HY4_PROCESSOR))
+        else {
+            panic!("expected HY4-VL specs");
+        };
+        assert_eq!(own, expected);
+    }
+
+    /// `tokenizer.<name>` of each token id as transformers 5.27 `AutoTokenizer` loads these
+    /// files, else the token of the id.
+    #[test]
+    fn hy_v4_vl_dirs_take_the_tokens_of_the_tokenizer() {
+        let dir = std::env::temp_dir().join(format!(
+            "mm-registry-hy4-image-token-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("config.json"), HY4_CONFIG).unwrap();
+        std::fs::write(dir.join("processor_config.json"), HY4_PROCESSOR).unwrap();
+        std::fs::write(dir.join("tokenizer.json"), hy4_tokenizer()).unwrap();
+        let (pad, start, end) = (HY4_IMAGE_TOKEN, HY4_IMAGE_START, HY4_IMAGE_END);
+        let rows = [
+            (json!({"image_token": pad}), None, true),
+            (json!({"image_token": start}), None, false),
+            (json!({"image_start_token": end}), None, false),
+            (
+                json!({"image_start_token": {"__type": "AddedToken", "content": end}}),
+                None,
+                false,
+            ),
+            (
+                json!({"image_token": pad, "extra_special_tokens": {"image_token": start}}),
+                None,
+                false,
+            ),
+            (
+                json!({"extra_special_tokens": {"video_start_token": start}}),
+                None,
+                false,
+            ),
+            (
+                json!({"model_specific_special_tokens": {"image_token": pad}}),
+                None,
+                true,
+            ),
+            (
+                json!({"model_specific_special_tokens": {"image_start_token": end}}),
+                None,
+                false,
+            ),
+            // Another string token makes transformers ignore model_specific_special_tokens.
+            (
+                json!({"model_specific_special_tokens": {"image_start_token": end}, "video_token": HY4_VIDEO_TOKEN}),
+                None,
+                true,
+            ),
+            (json!({}), None, true),
+            (json!({}), Some(json!({"image_token": pad})), true),
+            (
+                json!({"image_token": pad}),
+                Some(json!({"image_start_token": end})),
+                false,
+            ),
+            (
+                json!({"image_token": pad}),
+                Some(json!({"extra_special_tokens": {"image_token": start}})),
+                false,
+            ),
+            (
+                json!({"image_token": pad, "added_tokens_decoder": {}}),
+                Some(json!({"extra_special_tokens": {"image_token": start}})),
+                true,
+            ),
+        ];
+        let results: Vec<_> = (rows.iter())
+            .map(|(config, legacy, _)| {
+                std::fs::write(dir.join("tokenizer_config.json"), config.to_string()).unwrap();
+                match legacy {
+                    Some(legacy) => {
+                        std::fs::write(dir.join("special_tokens_map.json"), legacy.to_string())
+                    }
+                    None => std::fs::remove_file(dir.join("special_tokens_map.json")).or(Ok(())),
+                }
+                .unwrap();
+                spec_from_model_dir(&dir)
+            })
+            .collect();
+        std::fs::remove_dir_all(&dir).unwrap();
+        let Ok(ProcessorSpec::HyV4Vl(expected)) = spec_from_hf_configs(HY4_CONFIG, HY4_PROCESSOR)
+        else {
+            panic!("expected an HY4-VL spec");
+        };
+        for ((config, legacy, resolves), result) in rows.iter().zip(results) {
+            match resolves {
+                true => assert!(
+                    matches!(&result, Ok(ProcessorSpec::HyV4Vl(spec)) if *spec == expected),
+                    "{config} {legacy:?} should resolve"
+                ),
+                false => assert!(
+                    matches!(result, Err(MmError::InvalidInput { .. })),
+                    "{config} {legacy:?} should refuse resolution"
+                ),
+            }
+        }
+    }
+
+    /// transformers 5.27 loads a versioned tokenizer file, and encodes an added token by its
+    /// `model.vocab` entry.
+    #[test]
+    fn hy_v4_vl_dirs_refuse_a_tokenizer_that_transformers_reads_otherwise() {
+        let dir = std::env::temp_dir().join(format!(
+            "mm-registry-hy4-tokenizer-files-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("config.json"), HY4_CONFIG).unwrap();
+        std::fs::write(dir.join("processor_config.json"), HY4_PROCESSOR).unwrap();
+        let resolve = |tokenizer_config: Value, tokenizer: &Value| {
+            std::fs::write(
+                dir.join("tokenizer_config.json"),
+                tokenizer_config.to_string(),
+            )
+            .unwrap();
+            std::fs::write(dir.join("tokenizer.json"), tokenizer.to_string()).unwrap();
+            spec_from_model_dir(&dir)
+        };
+        let added: Value = serde_json::from_str(&hy4_tokenizer()).unwrap();
+        let mut conflict = added.clone();
+        conflict["model"]["vocab"][HY4_IMAGE_TOKEN] = json!(120000);
+        let mut agrees = added.clone();
+        agrees["model"]["vocab"][HY4_IMAGE_TOKEN] = json!(120120);
+        // A Unigram vocab gives each piece the id of its position.
+        let mut unigram = added.clone();
+        unigram["model"]["vocab"] = json!([["<unk>", 0.0], [HY4_IMAGE_TOKEN, 0.0]]);
+        let mut repeated = added.clone();
+        repeated["added_tokens"][4]["id"] = json!(120124);
+        let image_token = json!({"image_token": HY4_IMAGE_TOKEN});
+        let with = |key: &str, value: Value| {
+            let mut config = image_token.clone();
+            config[key] = value;
+            config
+        };
+        let video_start = "<｜hy_video▁start:opensource｜>";
+        let results = [
+            resolve(
+                with("fast_tokenizer_files", json!(["tokenizer.5.0.0.json"])),
+                &added,
+            ),
+            resolve(image_token.clone(), &conflict),
+            resolve(image_token.clone(), &unigram),
+            resolve(with("video_start_token", json!(video_start)), &repeated),
+            resolve(with("video_start_token", json!("!")), &added),
+            resolve(
+                with(
+                    "additional_special_tokens",
+                    json!({"video_start_token": video_start}),
+                ),
+                &added,
+            ),
+            resolve(
+                with(
+                    "extra_special_tokens",
+                    json!({"video_start_token": {"content": video_start}}),
+                ),
+                &added,
+            ),
+            resolve(with("added_tokens_decoder", Value::Null), &added),
+            resolve(
+                with(
+                    "added_tokens_decoder",
+                    json!({"120125": {"content": video_start}}),
+                ),
+                &added,
+            ),
+            resolve(image_token.clone(), &agrees),
+        ];
+        std::fs::remove_dir_all(&dir).unwrap();
+        let [refused @ .., agrees] = results;
+        assert!(matches!(agrees, Ok(ProcessorSpec::HyV4Vl(_))));
+        let messages: Vec<_> = (refused.into_iter())
+            .map(|result| match result {
+                Err(MmError::Unsupported { message, .. }) => message,
+                other => panic!("expected Unsupported, got {other:?}"),
+            })
+            .collect();
+        assert_eq!(
+            messages,
+            [
+                r#"hy_v4_vl: tokenizer_config.json fast_tokenizer_files ["tokenizer.5.0.0.json"] cannot be honored"#,
+                "hy_v4_vl: tokenizer.json maps <｜hy_image▁pad:opensource｜> to 120120 in added_tokens and to 120000 in model.vocab, which cannot be honored",
+                "hy_v4_vl: tokenizer.json maps <｜hy_image▁pad:opensource｜> to 120120 in added_tokens and to 1 in model.vocab, which cannot be honored",
+                "hy_v4_vl: tokenizer.json added_tokens give video_start_token <｜hy_video▁start:opensource｜> no single id, which cannot be honored",
+                "hy_v4_vl: tokenizer.json added_tokens give video_start_token ! no single id, which cannot be honored",
+                r#"hy_v4_vl: additional_special_tokens {"video_start_token":"<｜hy_video▁start:opensource｜>"} cannot be honored"#,
+                r#"hy_v4_vl: extra_special_tokens video_start_token {"content":"<｜hy_video▁start:opensource｜>"} cannot be honored"#,
+                "hy_v4_vl: tokenizer_config.json added_tokens_decoder null cannot be honored",
+                "hy_v4_vl: tokenizer_config.json added_tokens_decoder gives <｜hy_video▁start:opensource｜> another id than tokenizer.json, which cannot be honored",
+            ]
+        );
+    }
+
+    /// vLLM's `HYV4VLProcessor` checks each token id of `config.json`, and `HYV4VLConfig`
+    /// defaults a missing one.
+    #[test]
+    fn hy_v4_vl_dirs_check_each_token_id_of_the_config() {
+        let dir =
+            std::env::temp_dir().join(format!("mm-registry-hy4-token-ids-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("processor_config.json"), HY4_PROCESSOR).unwrap();
+        std::fs::write(dir.join("tokenizer.json"), hy4_tokenizer()).unwrap();
+        let named =
+            json!({"image_token": HY4_IMAGE_TOKEN, "image_newline_token": HY4_IMAGE_NEWLINE});
+        std::fs::write(dir.join("tokenizer_config.json"), named.to_string()).unwrap();
+        let stock: Value = serde_json::from_str(HY4_CONFIG).unwrap();
+        let resolve = |edit: fn(&mut serde_json::Map<String, Value>)| {
+            let mut config = stock.clone();
+            edit(config.as_object_mut().unwrap());
+            std::fs::write(dir.join("config.json"), config.to_string()).unwrap();
+            spec_from_model_dir(&dir)
+        };
+        let results = [
+            resolve(|config| {
+                config.remove("image_start_token_id");
+                config.remove("image_end_token_id");
+            }),
+            resolve(|config| {
+                config.insert("image_newline_token_id".into(), json!(120122));
+            }),
+            resolve(|config| {
+                config.insert("video_end_token_id".into(), json!(120200));
+            }),
+            resolve(|config| {
+                config.insert("video_start_token_id".into(), Value::Null);
+            }),
+            resolve(|config| {
+                config.insert("video_start_token_id".into(), json!(120122.0));
+            }),
+        ];
+        std::fs::remove_dir_all(&dir).unwrap();
+        let Ok(ProcessorSpec::HyV4Vl(expected)) = spec_from_hf_configs(HY4_CONFIG, HY4_PROCESSOR)
+        else {
+            panic!("expected an HY4-VL spec");
+        };
+        let [defaults, newline, unknown, null, float] = results;
+        assert!(matches!(&defaults, Ok(ProcessorSpec::HyV4Vl(spec)) if *spec == expected));
+        assert!(matches!(
+            newline,
+            Err(MmError::InvalidInput { message, .. }) if message == "hy_v4_vl: config.json \
+                image_newline_token_id = 120122 but tokenizer.json maps image_newline_token \
+                <｜hy_image▁newline:opensource｜> to 120121"
+        ));
+        assert!(matches!(
+            unknown,
+            Err(MmError::Unsupported { message, .. }) if message == "hy_v4_vl: config.json \
+                video_end_token_id = 120200 without a tokenizer.json added token cannot be honored"
+        ));
+        assert!(matches!(
+            null,
+            Err(MmError::Unsupported { message, .. })
+                if message == "hy_v4_vl: config.json video_start_token_id = null cannot be honored"
+        ));
+        assert!(matches!(
+            float,
+            Err(MmError::Unsupported { message, .. })
+                if message == "hy_v4_vl: config.json video_start_token_id = 120122.0 cannot be honored"
+        ));
+    }
+
+    #[test]
+    fn hy_v4_vl_resolves_hy4_and_refuses_other_knobs() {
+        let resolved = |config: &Value, processor: &Value| match spec_from_hf_configs(
+            &config.to_string(),
+            &processor.to_string(),
+        ) {
+            Ok(ProcessorSpec::HyV4Vl(spec)) => Ok(spec),
+            Ok(_) => panic!("expected an HY4-VL spec"),
+            Err(error) => Err(error),
+        };
+        let parse = |text: &str| serde_json::from_str::<Value>(text).unwrap();
+        let (config, processor) = (parse(HY4_CONFIG), parse(HY4_PROCESSOR));
+        let edited = |edit: fn(&mut Value)| {
+            let mut processor = processor.clone();
+            edit(&mut processor);
+            processor
+        };
+        let spec = HyV4VlSpec {
+            image_token_id: 120120,
+            image_start_token_id: Some(120118),
+            image_end_token_id: Some(120119),
+            patch_size: 16,
+            merge_size: 2,
+            min_pixels: 4096,
+            max_pixels: 4_194_304,
+            image_mean: [0.5; 3],
+            image_std: [0.5; 3],
+            resample: Resampler::AtenU8,
+        };
+        assert_eq!(resolved(&config, &processor).unwrap(), spec);
+        let without = |keys: &[&str]| {
+            let mut config = config.clone();
+            for key in keys {
+                let (object, key) = match key.split_once('.') {
+                    Some((outer, key)) => (&mut config[outer], key),
+                    None => (&mut config, *key),
+                };
+                object.as_object_mut().unwrap().remove(key);
+            }
+            config
+        };
+        let untyped = edited(|p| {
+            let image = p["image_processor"].as_object_mut().unwrap();
+            image.remove("image_processor_type");
+        });
+        let mut hy4_image_class = config.clone();
+        hy4_image_class["image_processor_type"] = json!("HYV4VLImageProcessor");
+        // `HYV4VLConfig` and `HYV4VLVisionConfig` give Hy4's values to a missing key.
+        for keys in [
+            &["image_token_id"][..],
+            &[
+                "vision_config.patch_size",
+                "vision_config.spatial_merge_size",
+            ],
+        ] {
+            assert_eq!(
+                resolved(&without(keys), &processor).unwrap(),
+                spec,
+                "{keys:?}"
+            );
+        }
+        assert_eq!(
+            [
+                resolved(
+                    &config,
+                    &edited(|p| {
+                        p["image_processor"]["image_processor_type"] =
+                            json!("HYV4VLImageProcessorPil")
+                    })
+                ),
+                resolved(
+                    &config,
+                    &edited(|p| {
+                        p["image_processor"]["image_processor_type"] =
+                            json!("HYV4VLImageProcessorFast")
+                    })
+                ),
+                // `AutoImageProcessor` takes the class that the settings omit from config.json.
+                resolved(&hy4_image_class, &untyped),
+                // `HYV4VLImageProcessor.__init__`: min_pixels and max_pixels replace size.
+                resolved(
+                    &config,
+                    &edited(|p| p["image_processor"]["max_pixels"] = json!(65536))
+                ),
+                resolved(
+                    &config,
+                    &edited(|p| {
+                        let image = p["image_processor"].as_object_mut().unwrap();
+                        image.remove("min_pixels");
+                        image.remove("max_pixels");
+                        image["size"] = json!({"shortest_edge": 1024, "longest_edge": 8192});
+                    })
+                ),
+                // A null knob falls back to `size`.
+                resolved(
+                    &config,
+                    &edited(|p| p["image_processor"]["min_pixels"] = Value::Null)
+                ),
+                // A flat preprocessor_config.json names the processor class.
+                resolved(&config, &{
+                    let mut flat = processor["image_processor"].clone();
+                    flat["processor_class"] = json!("HYV4VLProcessor");
+                    flat
+                }),
+            ]
+            .map(Result::unwrap),
+            [
+                // Transformers 5 loads the torchvision class for a declared Pil class.
+                spec.clone(),
+                spec.clone(),
+                spec.clone(),
+                HyV4VlSpec {
+                    max_pixels: 65536,
+                    ..spec.clone()
+                },
+                HyV4VlSpec {
+                    min_pixels: 1024,
+                    max_pixels: 8192,
+                    ..spec.clone()
+                },
+                spec.clone(),
+                spec.clone(),
+            ]
+        );
+        // vLLM resizes LANCZOS as BICUBIC.
+        let bicubic = edited(|p| p["image_processor"]["resample"] = json!(3));
+        assert_eq!(resolved(&config, &bicubic).unwrap(), spec);
+        // The crate reads no video processor.
+        for processor in [
+            edited(|p| p["video_processor"]["resample"] = json!(0)),
+            edited(|p| p["video_processor"]["do_pad"] = json!(true)),
+            edited(|p| {
+                p.as_object_mut().unwrap().remove("video_processor");
+            }),
+        ] {
+            assert_eq!(resolved(&config, &processor).unwrap(), spec);
+        }
+        let mut patch_14 = config.clone();
+        patch_14["vision_config"]["patch_size"] = json!(14);
+        let mut temporal_2 = config.clone();
+        temporal_2["vision_config"]["temporal_patch_size"] = json!(2);
+        let no_patch_size = without(&["vision_config.patch_size"]);
+        let no_merge_size = without(&["vision_config.spatial_merge_size"]);
+        let mut class_in_config = config.clone();
+        class_in_config["processor_class"] = json!("Qwen2VLProcessor");
+        let mut qwen_image_class = config.clone();
+        qwen_image_class["image_processor_type"] = json!("Qwen2VLImageProcessor");
+        let mut remote_image_class = config.clone();
+        remote_image_class["auto_map"] = json!({"AutoImageProcessor": "image_x.XImageProcessor"});
+        let mut channels_4 = config.clone();
+        channels_4["vision_config"]["num_channels"] = json!(4);
+        let mut newline = config.clone();
+        newline["vision_config"]["use_image_newline_token"] = json!(true);
+        assert_eq!(resolved(&newline, &processor).unwrap(), spec);
+        let mut no_newline = config.clone();
+        no_newline["vision_config"]["use_image_newline_token"] = json!(false);
+        let mut versioned = config.clone();
+        versioned["configuration_files"] = json!(["config.5.0.0.json"]);
+        let mut custom_config = config.clone();
+        custom_config["auto_map"] = json!({"AutoConfig": "configuration_x.XConfig"});
+        let classless = edited(|p| {
+            p.as_object_mut().unwrap().remove("processor_class");
+        });
+        for (config, processor) in [
+            (
+                &config,
+                edited(|p| p["image_processor"]["do_normalize"] = json!(false)),
+            ),
+            (
+                &config,
+                edited(|p| p["image_processor"]["do_pad"] = json!(true)),
+            ),
+            (
+                &config,
+                edited(|p| p["image_processor"]["size"]["height"] = json!(64)),
+            ),
+            (
+                &config,
+                edited(|p| p["image_processor"]["temporal_patch_size"] = json!(2)),
+            ),
+            (
+                &config,
+                edited(|p| p["image_processor"]["resample"] = json!(2)),
+            ),
+            (
+                &config,
+                edited(|p| p["image_processor"]["resample"] = Value::Null),
+            ),
+            (
+                &config,
+                edited(|p| p["processor_class"] = json!("Qwen2VLProcessor")),
+            ),
+            (
+                &config,
+                edited(|p| p["chat_template"] = json!("{{ messages }}")),
+            ),
+            (&patch_14, processor.clone()),
+            (&temporal_2, processor.clone()),
+            (
+                &no_patch_size,
+                edited(|p| p["image_processor"]["patch_size"] = json!(8)),
+            ),
+            (
+                &no_merge_size,
+                edited(|p| p["image_processor"]["merge_size"] = json!(1)),
+            ),
+            (
+                &config,
+                edited(|p| p["auto_map"] = json!({"AutoProcessor": "processing_x.XProcessor"})),
+            ),
+            (&class_in_config, classless.clone()),
+            (&qwen_image_class, untyped.clone()),
+            (&remote_image_class, untyped.clone()),
+            (&channels_4, processor.clone()),
+            (&no_newline, processor.clone()),
+            (&versioned, processor.clone()),
+            (&custom_config, processor.clone()),
+        ] {
+            assert!(
+                matches!(
+                    resolved(config, &processor),
+                    Err(MmError::Unsupported { .. })
+                ),
+                "{config} {processor} should refuse resolution"
+            );
+        }
+        // `HYV4VLConfig` raises on a null token id.
+        let mut null_image_token = config.clone();
+        null_image_token["image_token_id"] = Value::Null;
+        // HF raises when a `size` lacks a bound that no knob replaces.
+        let partial_size = edited(|p| {
+            let image = p["image_processor"].as_object_mut().unwrap();
+            image.remove("min_pixels");
+            image["size"] = json!({"longest_edge": 4194304});
+        });
+        let scalar_size = edited(|p| p["image_processor"]["size"] = json!(64));
+        // The text embedding of 120120 rows has no row for the image id.
+        let mut vocab_120120 = config.clone();
+        vocab_120120["text_config"]["vocab_size"] = json!(120120);
+        let mut vocab_120121 = config.clone();
+        vocab_120121["text_config"]["vocab_size"] = json!(120121);
+        let mut top_vocab_120120 = config.clone();
+        top_vocab_120120["vocab_size"] = json!(120120);
+        // `HYV4VLConfig` takes the nested value first and refuses a null one.
+        let mut null_vocab = config.clone();
+        null_vocab["text_config"]["vocab_size"] = Value::Null;
+        null_vocab["vocab_size"] = json!(120832);
+        assert_eq!(resolved(&vocab_120121, &processor).unwrap(), spec);
+        for (config, processor) in [
+            (&vocab_120120, &processor),
+            (&top_vocab_120120, &processor),
+            (&null_vocab, &processor),
+            (&null_image_token, &processor),
+            (&config, &partial_size),
+            (&config, &scalar_size),
+        ] {
+            assert!(matches!(
+                resolved(config, processor),
+                Err(MmError::InvalidInput { .. })
+            ));
+        }
+    }
 
     #[test]
     fn gemma4_resolves_both_processors_and_refuses_other_knobs() {

@@ -331,22 +331,24 @@ fn summary(
         "mrope_delta": null,
     });
     // Model kwargs such as `image_grid_thw`, by name: one value per item, and
-    // its digest for a kwarg too large to record (`image_position_ids`).
+    // its digest for a kwarg too large to record (`image_position_ids`). A float
+    // kwarg (`patch_pixel_values`) records only its digest.
     for (name, _) in items.first().map_or(&[][..], |item| &item.aux[..]) {
-        let values: Vec<&Vec<i64>> = (items.iter())
-            .map(|item| {
-                let (_, tensor) = (item.aux.iter())
-                    .find(|(aux, _)| aux == name)
-                    .expect("every item has the same kwargs");
-                let TensorData::I64(values) = &tensor.data else {
-                    panic!("{name} is i64");
-                };
-                values
-            })
-            .collect();
-        summary[format!("{name}_sha256")] = (values.iter())
-            .map(|values| common::sha256_le(values.iter().map(|v| v.to_le_bytes())))
-            .collect();
+        let (mut values, mut digests) = (Vec::new(), Vec::new());
+        for item in items {
+            let (_, tensor) = (item.aux.iter())
+                .find(|(aux, _)| aux == name)
+                .expect("every item has the same kwargs");
+            digests.push(match &tensor.data {
+                TensorData::I64(data) => {
+                    values.push(data);
+                    common::sha256_le(data.iter().map(|v| v.to_le_bytes()))
+                }
+                TensorData::F32(data) => common::sha256_le(data.iter().map(|v| v.to_le_bytes())),
+                _ => panic!("{name}: a kwarg dtype the tables do not record"),
+            });
+        }
+        summary[format!("{name}_sha256")] = json!(digests);
         summary[name] = json!(values);
     }
     if let PositionOutput::MRope { positions, delta } = positions {

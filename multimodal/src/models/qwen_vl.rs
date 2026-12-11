@@ -24,13 +24,13 @@ use crate::processor::{
 };
 use crate::{MmError, Result, execution};
 
-mod sglang;
+mod pre_resize;
 mod video;
 
-pub use sglang::SglangQwenVideoPreprocess;
+pub use pre_resize::VideoPreResize;
 #[cfg(feature = "video-decode")]
 pub use video::Qwen3VlVideoFit;
-pub use video::{Qwen3VlVideo, smart_video_resize};
+pub use video::{QWEN3_VL_FRAMES, Qwen3VlVideo, smart_video_resize};
 
 const MAX_RATIO: f64 = 200.0;
 
@@ -81,6 +81,10 @@ pub struct QwenVlVideoSpec {
     /// a multiple of `patch_size * merge_size`.
     #[serde(default)]
     pub pre_resized: bool,
+    /// The host samples the frames, as HF does with `do_sample_frames=False`,
+    /// so the spec has no frame rule.
+    #[serde(default)]
+    pub pre_sampled: bool,
     pub image_mean: [f32; 3],
     pub image_std: [f32; 3],
 }

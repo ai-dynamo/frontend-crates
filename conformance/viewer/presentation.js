@@ -187,8 +187,18 @@ export async function unifiedPanel(catalog, reader, { selected = null, reference
         const parseMode = captureParserRoute(descriptor, family, metadata, capture?.parserPath);
         let failure = capture ? Object.fromEntries(['unavailable', 'unavailable_code', 'error'].filter((key) => hasField(capture.value, key)).map((key) => [key, getField(capture.value, key)])) : {};
         const isDynamo = control.impl === 'dynamo';
+        const declared = !capture && source.release_choice === 'Latest'
+          && metadata.unified_capture_policy?.[source.implementation]?.no_parser_families?.includes(family);
+        // Latest v1 rows share one release, and the replay runs declared families
+        // against it, so a declared cell stands for that release.
+        const latestReleases = declared ? [...new Set(Object.values(source.family_versions || {}))] : [];
+        const cellVersion = familySource?.version || (latestReleases.length === 1 ? latestReleases[0] : null);
         if (!capturesFamily(source, family)) {
           failure = { unavailable: `No parser for ${family}` };
+        } else if (declared) {
+          // A family declared unavailable in v1 has no Latest capture file.
+          failure = { unavailable: { code: 'unsupported_family', detail: 'No registered reasoning + batch tool parser for this family' },
+            unavailable_code: metadata.unavailable_categories?.unsupported_family || 'unsupported_family' };
         } else if (!capture) {
           failure = source.family_versions ? { unavailable: source.release_choice === 'Latest' ? 'No current capture' : 'No capture for this major', unavailable_code: 'missing_capture' } : missingCapture;
         }
@@ -219,10 +229,10 @@ export async function unifiedPanel(catalog, reader, { selected = null, reference
         for (const field of ['producer_origin', 'inherited_from']) {
           if (capture && hasField(capture.value, field)) block[field] = getField(capture.value, field);
         }
-        const familyLabel = source.family_versions && familySource ? control.label.replace(source.release_choice, familySource.version) : control.label;
+        const familyLabel = source.family_versions && cellVersion ? control.label.replace(source.release_choice, cellVersion) : control.label;
         const label = source.implementation === 'dynamo_v2' && parseMode
           ? control.label.replace(/recorded history|UnifiedParser/, parseMode === 'unified' ? 'UnifiedParser' : parseMode) : familyLabel;
-        results.set(control.key, { chunks, events, verdict, failure, block, syntheticFinish, parseMode, label, version: familySource?.version || null });
+        results.set(control.key, { chunks, events, verdict, failure, block, syntheticFinish, parseMode, label, version: cellVersion });
         comparisons[control.key] = { value: events !== null ? ['events', canonicalUnifiedEvents(events)] : failed && (isDynamo || Object.hasOwn(failure, 'error')) ? ['failure'] : ['absent'],
           leak: Number(verdict === 'LEAK'), err: Number(control.key === 'dynamo' ? failed : Object.hasOwn(failure, 'error')),
           na: Number(events === null && !Object.hasOwn(failure, 'error')) };
