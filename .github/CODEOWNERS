@@ -1,9 +1,8 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-* @ai-dynamo/contributors-frontend-crates
-
-# CI/CD, supply-chain configuration, and repository policy.
+# Dynamo Ops and Frontend Crates share ownership of CI/CD, supply-chain
+# configuration, and repository policy.
 /.github/        @ai-dynamo/dynamo-ops-codeowners @ai-dynamo/contributors-frontend-crates
 CONTRIBUTING.md  @ai-dynamo/dynamo-ops-codeowners @ai-dynamo/contributors-frontend-crates
 deny.toml        @ai-dynamo/dynamo-ops-codeowners @ai-dynamo/contributors-frontend-crates
@@ -12,5 +11,8 @@ release-plz.toml @ai-dynamo/dynamo-ops-codeowners @ai-dynamo/contributors-fronte
 RELEASING.md     @ai-dynamo/dynamo-ops-codeowners @ai-dynamo/contributors-frontend-crates
 SECURITY.md      @ai-dynamo/dynamo-ops-codeowners @ai-dynamo/contributors-frontend-crates
 
-# Dynamo Ops owns GitHub workflow definitions. Frontend owns /ci/.
-/.github/workflows/ @ai-dynamo/dynamo-ops-codeowners
+# Tool-calling / reasoning parser crates and their conformance tests.
+# parsers/ holds all three crates: v1 (dynamo-parsers), v2 (dynamo-parsers-v2),
+# and v2-py (dynamo-parsers-v2-py, test-only PyO3 binding).
+/parsers/       @ai-dynamo/contributors-frontend-crates
+/conformance/   @ai-dynamo/contributors-frontend-crates
