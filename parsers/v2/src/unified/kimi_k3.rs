@@ -200,6 +200,8 @@ struct NativeArgument {
     released: usize,
     close: ArgumentCloseScan,
     started: bool,
+    /// Compaction state for a typed object/array value streamed before its close.
+    container: Option<JsonStringState>,
 }
 
 impl NativeArguments {
@@ -278,6 +280,7 @@ impl NativeArguments {
                     start: self.cursor,
                     released: self.cursor,
                     started: false,
+                    container: None,
                 });
             }
             let active = self.active.as_mut().expect("initialized above");
@@ -295,12 +298,31 @@ impl NativeArguments {
                     output.push_str(&encoded[1..encoded.len() - 1]);
                     active.released = end;
                 }
+            } else if !active.started {
+                // Typed objects and arrays can be large, so stream them as soon as
+                // the value opens; scalars stay buffered until the argument closes.
+                Self::advance_whitespace(&text[..end], &mut active.released);
+                if text[active.released..end].starts_with(['{', '[']) {
+                    output.push_str(if self.field_count == 0 { "{" } else { "," });
+                    output.push_str(&serde_json::to_string(&active.key).expect("string encoding"));
+                    output.push(':');
+                    active.started = true;
+                    active.container = Some(JsonStringState::default());
+                }
+            }
+            if let Some(quoted) = active.container.as_mut()
+                && end > active.released
+            {
+                active.released +=
+                    compact_streamed_json(&text[active.released..end], quoted, &mut output);
             }
             let Some(close) = confirmed else {
                 break;
             };
             if active.arg_type == "string" {
                 output.push('"');
+            } else if let Some(quoted) = active.container.as_mut() {
+                compact_json_into(&text[active.released..close.at], quoted, &mut output);
             } else {
                 output.push_str(if self.field_count == 0 { "{" } else { "," });
                 output.push_str(&serde_json::to_string(&active.key).expect("string encoding"));
@@ -3117,7 +3139,9 @@ fn encode_argument_value(arg_type: &str, raw: &str) -> String {
     if arg_type == "string" {
         return serde_json::to_string(raw).expect("serializing a Rust string cannot fail");
     }
-    if parsed_json_literal(raw).is_some() {
+    // Objects and arrays stream before they close, so they are always compacted,
+    // even when malformed: released bytes cannot be rewritten as a quoted string.
+    if raw.trim_start().starts_with(['{', '[']) || parsed_json_literal(raw).is_some() {
         compact_json(raw)
     } else {
         serde_json::to_string(raw).expect("serializing a Rust string cannot fail")
@@ -3126,13 +3150,35 @@ fn encode_argument_value(arg_type: &str, raw: &str) -> String {
 
 fn compact_json(raw: &str) -> String {
     let mut output = String::with_capacity(raw.len());
-    let mut quoted = JsonStringState::default();
+    compact_json_into(raw, &mut JsonStringState::default(), &mut output);
+    output
+}
+
+/// Streams a typed container like [`compact_json_into`], but stops at `<|`
+/// inside a JSON string: if the string never closes, EOF recovery may cut the
+/// value there, so those bytes wait for the argument close. Returns bytes consumed.
+fn compact_streamed_json(raw: &str, quoted: &mut JsonStringState, output: &mut String) -> usize {
+    for (at, character) in raw.char_indices() {
+        if character == '<'
+            && quoted.is_inside()
+            && matches!(raw[at + 1..].chars().next(), None | Some('|'))
+        {
+            return at;
+        }
+        if quoted.advance(character) || !character.is_whitespace() {
+            output.push(character);
+        }
+    }
+    raw.len()
+}
+
+/// Drops whitespace outside JSON strings; resumable across chunks.
+fn compact_json_into(raw: &str, quoted: &mut JsonStringState, output: &mut String) {
     for character in raw.chars() {
         if quoted.advance(character) || !character.is_whitespace() {
             output.push(character);
         }
     }
-    output
 }
 
 fn parse_attrs(input: &str) -> Option<Vec<(String, String)>> {
@@ -4683,6 +4729,79 @@ mod tests {
                 }],
             );
         }
+    }
+
+    #[test]
+    fn typed_containers_stream_before_argument_close() {
+        use crate::unified::UnifiedParserEvent;
+
+        for (arg_type, value, early, expected) in [
+            (
+                "object",
+                "{\n  \"a\": [1, 2],\n  \"b\": \"x y\"\n}",
+                "{\"value\":{\"a\":[1,2],\"b\":\"x y\"}",
+                serde_json::json!({"a": [1, 2], "b": "x y"}),
+            ),
+            (
+                "array",
+                "[ {\"a\": 1}, 2 ]",
+                "{\"value\":[{\"a\":1},2]",
+                serde_json::json!([{"a": 1}, 2]),
+            ),
+        ] {
+            let mut parser = crate::create_unified_parser_for_family("kimi_k3", &[]).unwrap();
+            parser
+                .initialize_request(UnifiedParserInit::default())
+                .unwrap();
+            let opened = format!(
+                "{}{OPEN}call tool=\"echo\" index=\"1\"{SEP}{OPEN}argument key=\"value\" type=\"{arg_type}\"{SEP}{value}",
+                TOOLS_OPEN.canonical
+            );
+            let streamed: String = parser
+                .push(&opened)
+                .unwrap()
+                .iter()
+                .filter_map(|event| match event {
+                    UnifiedParserEvent::ToolCall(delta) => Some(delta.arguments.as_str()),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(streamed, early, "{arg_type} streams before its close");
+
+            let input = format!(
+                "{}{}{}",
+                TOOLS_OPEN.canonical,
+                call("echo", "1", &arg("value", arg_type, value)),
+                TOOLS_CLOSE.canonical
+            );
+            assert_native_fragmentations(
+                &input,
+                &[UnifiedEvent::ToolCall {
+                    name: "echo".into(),
+                    arguments: serde_json::json!({"value": expected}),
+                }],
+            );
+        }
+    }
+
+    #[test]
+    fn malformed_typed_container_keeps_its_streamed_bytes() {
+        let input = format!(
+            "{}{}{}",
+            TOOLS_OPEN.canonical,
+            call("echo", "1", &arg("value", "object", "{\"a\": 1, }")),
+            TOOLS_CLOSE.canonical
+        );
+        let raw: String = native_events_from_state(&input, &[], UnifiedParserStartingState::None)
+            .iter()
+            .filter_map(|event| match event {
+                crate::unified::UnifiedParserEvent::ToolCall(delta) => {
+                    Some(delta.arguments.as_str())
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(raw, "{\"value\":{\"a\":1,}}");
     }
 
     #[test]
