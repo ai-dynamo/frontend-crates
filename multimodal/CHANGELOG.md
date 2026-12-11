@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+## [0.2.47](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-multimodal-v0.2.46...dynamo-multimodal-v0.2.47) - 2026-12-11
+
+### Features
+
+- *(multimodal)* Add HY4-VL image support ([#781](https://github.com/ai-dynamo/frontend-crates/pull/781))
+
 ## [0.2.46](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-multimodal-v0.2.45...dynamo-multimodal-v0.2.46) - 2026-12-10
 
 ### Features
