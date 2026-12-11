@@ -195,6 +195,7 @@ impl ToolCallGrammar for KimiK3 {
         let response = kimi_k3::response(native::Format::JsonSchema(native::JsonSchemaFormat {
             json_schema: schema.clone(),
             style: native::JsonSchemaStyle::Json,
+            max_whitespace_cnt: None,
         }));
         wire::import_native(response, false)
     }

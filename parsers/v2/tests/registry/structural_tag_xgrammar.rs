@@ -1514,6 +1514,119 @@ fn harmony_auto_with_response_schema_bounds_tool_argument_whitespace_xgrammar() 
     assert_eq!(results[1]["rejected_prefix"], rejected_prefix);
 }
 
+#[test]
+#[ignore = "requires lean Python verifier; see tests/check_structural_tag_xgrammar.py"]
+fn v2_json_tool_arguments_bound_formatting_whitespace_xgrammar() {
+    let tools = [Tool {
+        name: "record".into(),
+        description: None,
+        strict: Some(true),
+        parameters: json!({
+            "type": "object",
+            "properties": {"details": {
+                "type": "object",
+                "properties": {"note": {"type": "string"}},
+                "required": ["note"],
+                "additionalProperties": false
+            }},
+            "required": ["details"],
+            "additionalProperties": false
+        }),
+    }];
+    let request = StructuralTagContext {
+        tool_choice: StructuralTagToolChoice::Named("record"),
+        tools: &tools,
+        parallel_tool_calls: Some(false),
+        schema_mode: StructuralTagSchemaMode::Auto,
+        structured_output_schema: None,
+        starts_in_reasoning: false,
+    };
+    // Native envelopes for a JSON-valued argument.
+    let cases = [
+        (
+            "qwen3_coder",
+            "<tool_call>\n<function=record>\n<parameter=details>\n",
+            "\n</parameter>\n</function>\n</tool_call>",
+        ),
+        (
+            "glm47",
+            "<tool_call>record<arg_key>details</arg_key><arg_value>",
+            "</arg_value></tool_call>",
+        ),
+        (
+            "deepseek_v4",
+            "\n\n<｜DSML｜tool_calls>\n<｜DSML｜invoke name=\"record\">\n<｜DSML｜parameter name=\"details\" string=\"false\">",
+            "</｜DSML｜parameter>\n</｜DSML｜invoke>\n</｜DSML｜tool_calls>",
+        ),
+        (
+            "deepseek_v41",
+            "\n\n<｜DSML｜ calls>\n<｜DSML｜ invoke name=\"record\">\n<｜DSML｜ parameter name=\"details\" string=\"false\">",
+            "</｜DSML｜ parameter>\n</｜DSML｜ invoke>\n</｜DSML｜ calls>",
+        ),
+        (
+            "kimi_k2",
+            "<|tool_calls_section_begin|><|tool_call_begin|>functions.record:0<|tool_call_argument_begin|>{\"details\":",
+            "}<|tool_call_end|><|tool_calls_section_end|>",
+        ),
+        (
+            "kimi_k3",
+            "<|open|>tools<|sep|><|open|>call tool=\"record\" index=\"1\"<|sep|><|open|>argument key=\"details\" type=\"object\"<|sep|>",
+            "<|close|>argument<|sep|><|close|>call<|sep|><|close|>tools<|sep|>",
+        ),
+        (
+            "muse_spark",
+            " to=record<|message|><atem:function_calls>\n<atem:invoke name=\"record\">\n<atem:parameter name=\"details\">",
+            "</atem:parameter>\n</atem:invoke>\n</atem:function_calls>",
+        ),
+        (
+            "beam",
+            "<|channel|>analysis<|message|>Record note.<|end|><|start|>assistant to=record<|channel|>analysis <|constrain|>xml<|message|><rfl:parameter name=\"details\">\n",
+            "\n</rfl:parameter><|call|>",
+        ),
+    ];
+    let mut probes = Vec::new();
+    let mut rejected_prefixes = Vec::new();
+    for (family, open, close) in cases {
+        let grammar = structural_tag_builder_for_family(family)
+            .unwrap()
+            .build_with_options(
+                &request,
+                &StructuralTagOptions {
+                    reasoning_boundary: if family == "muse_spark" {
+                        ReasoningBoundary::StructuralTag
+                    } else {
+                        ReasoningBoundary::External
+                    },
+                    ..Default::default()
+                },
+            )
+            .unwrap()
+            .unwrap();
+        let prefix = format!("{open}{{\n  \"note\"{}", " ".repeat(16));
+        let suffix = format!(": \"left{}right\"\n}}{close}", " ".repeat(32));
+        let rejected = format!("{prefix} ");
+        probes.extend([
+            json!({"id": format!("{family}/at-limit"), "grammar": grammar, "input": format!("{prefix}{suffix}")}),
+            json!({"id": format!("{family}/over-limit"), "grammar": grammar, "input": format!("{rejected}{suffix}")}),
+        ]);
+        rejected_prefixes.push(rejected);
+    }
+    let outputs = run_xgrammar(probes);
+    let mut failures = Vec::new();
+    for (pair, rejected) in outputs.chunks_exact(2).zip(rejected_prefixes) {
+        if pair[0]["complete"] != true {
+            failures.push(format!("legal call was rejected: {}", pair[0]));
+        }
+        if pair[1]["accepted"] != false || pair[1]["rejected_prefix"] != rejected {
+            failures.push(format!(
+                "17th formatting space was not rejected: {}",
+                pair[1]
+            ));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
 fn assert_no_trigger_exclusion_conflict(node: &Value, family: &str) {
     match node {
         Value::Object(fields) => {

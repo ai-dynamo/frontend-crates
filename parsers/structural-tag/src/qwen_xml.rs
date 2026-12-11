@@ -126,6 +126,7 @@ mod tests {
                 content: Box::new(Format::JsonSchema(crate::format::JsonSchemaFormat {
                     json_schema: schema.clone(),
                     style: crate::format::JsonSchemaStyle::QwenXml,
+                    max_whitespace_cnt: None,
                 })),
                 end: "\n</function>\n</tool_call>".to_string(),
             };
@@ -176,6 +177,7 @@ mod tests {
             content: Box::new(Format::JsonSchema(crate::format::JsonSchemaFormat {
                 json_schema: json!(true),
                 style: crate::format::JsonSchemaStyle::QwenXml,
+                max_whitespace_cnt: None,
             })),
             end: "\n</function>\n</tool_call>".to_string(),
         };

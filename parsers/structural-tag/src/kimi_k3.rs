@@ -15,9 +15,9 @@ use anyhow::{Context, bail};
 use serde_json::{Map, Value};
 
 use super::format::{
-    AnyTextFormat, ConstStringFormat, Format, JsonSchemaFormat, JsonSchemaStyle, OptionalFormat,
-    OrFormat, RegexFormat, SequenceFormat, StarFormat, StructuralTag, TagFormat,
-    TagsWithSeparatorFormat,
+    AnyTextFormat, ConstStringFormat, Format, JsonSchemaFormat, JsonSchemaStyle,
+    MAX_JSON_WHITESPACE, OptionalFormat, OrFormat, RegexFormat, SequenceFormat, StarFormat,
+    StructuralTag, TagFormat, TagsWithSeparatorFormat,
 };
 use crate::Tool;
 
@@ -1016,6 +1016,7 @@ fn argument_format(key: &str, schema: &Value, root: &Value) -> anyhow::Result<Op
             Format::JsonSchema(JsonSchemaFormat {
                 json_schema: schema,
                 style: JsonSchemaStyle::Json,
+                max_whitespace_cnt: Some(MAX_JSON_WHITESPACE),
             })
         };
         alternatives.push(Format::Tag(TagFormat {
