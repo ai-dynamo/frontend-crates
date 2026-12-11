@@ -4112,10 +4112,6 @@ impl<E: InvokeEmitter> WrappedBlockScanner<E> {
                                 why = %format!("{}_incomplete_bare_invoke", self.spec.family),
                                 "stream dropped incomplete bare invoke at EOF"
                             );
-                            // A held error surfaces at EOF; `reset` must return these too.
-                            if self.pending_parse_error.is_some() {
-                                self.uncommitted_block.push_str(&self.buffer);
-                            }
                             self.consume_buffer_prefix(self.buffer.len());
                             self.abandon_invoke();
                             self.clear_uncommitted_block();
@@ -4143,14 +4139,10 @@ impl<E: InvokeEmitter> WrappedBlockScanner<E> {
                         self.clear_uncommitted_block();
                         self.suppress_normal_text =
                             self.spec.bare_recovery_latch == BareRecoveryLatch::Set;
-                    } else {
-                        if provisional {
-                            self.next_index += 1;
-                        }
-                        // A held invoke keeps its bytes for `reset`, streamed prefix or not.
-                        if self.pending_parse_error.is_some() {
-                            self.uncommitted_block.push_str(&invoke);
-                        }
+                    } else if provisional {
+                        self.next_index += 1;
+                    } else if self.pending_parse_error.is_some() {
+                        self.uncommitted_block.push_str(&invoke);
                     }
                     // A bare invoke nested in a thought has no block close to
                     // resume on, so resume here.

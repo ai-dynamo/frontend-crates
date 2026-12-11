@@ -191,22 +191,17 @@ fn parameter_values<'a>(
     let mut values = Vec::new();
     let mut cursor = 0;
     while let Some(start_rel) = body[cursor..].find(parameter_start.as_str()) {
-        let start = cursor + start_rel + parameter_start.len();
-        if body[start..].starts_with('/') {
-            cursor = start + 1;
+        let tag_start = cursor + start_rel;
+        let Some((parameter_name, value_start)) = complete_tag(body, tag_start, &parameter_start)
+        else {
+            cursor = tag_start + parameter_start.len();
             continue;
-        }
-
-        let Some(name_end_rel) = body[start..].find('>') else {
-            break;
         };
-        let parameter_name = &body[start..start + name_end_rel];
-        if parameter_name.is_empty() {
-            cursor = start + name_end_rel + 1;
+        if parameter_name.is_empty() || parameter_name.starts_with('/') {
+            cursor = value_start;
             continue;
         }
 
-        let value_start = start + name_end_rel + 1;
         let parameter_end = format!("{}</{}>", config.namespace_token, parameter_name);
         let Some((value_end, after_close)) = close_tags.get(&value_start).copied().or_else(|| {
             body[value_start..]
@@ -217,8 +212,8 @@ fn parameter_values<'a>(
         };
         let closer = &body[value_end + config.namespace_token.len() + 2..after_close - 1];
         let key = if closer != parameter_name
-            && parameter_schema_in(scope, parameter_name).is_none()
-            && parameter_schema_in(scope, closer).is_some()
+            && !declares_property(scope, parameter_name)
+            && declares_property(scope, closer)
         {
             closer
         } else {
@@ -257,6 +252,19 @@ fn parse_parameters_in(
     }
 
     Ok(parameters)
+}
+
+// Whether `name` is a declared property, not a schema keyword that the bare-map
+// fallback in `parameter_schema_in` would also find.
+fn declares_property(scope: &Rc<RefScope<'_>>, name: &str) -> bool {
+    let (required, alternatives) = SchemaFacts::shared(scope).parameter_schemas(name);
+    !required.is_empty()
+        || !alternatives.is_empty()
+        || scope
+            .root()
+            .get("properties")
+            .and_then(Value::as_object)
+            .is_some_and(|properties| properties.contains_key(name))
 }
 
 // A parameter's schema: one declaration borrowed from the tool schema, or
@@ -443,11 +451,10 @@ fn camel_case_chars(name: &str) -> impl Iterator<Item = char> + '_ {
 // namespace token: those bytes are text, not a tag. The bound keeps every scan linear.
 fn complete_tag<'b>(body: &'b str, tag_start: usize, tag_open: &str) -> Option<(&'b str, usize)> {
     let name_start = tag_start + tag_open.len();
-    // `tag_open` is the namespace token plus `<`; with no token, stop at `<`.
-    let bound = tag_open
-        .strip_suffix('<')
-        .filter(|token| !token.is_empty())
-        .unwrap_or(tag_open);
+    // A token containing `>` cannot occur inside a tag name, so the next token ends
+    // the search; otherwise the next `{token}<` does.
+    let token = tag_open.strip_suffix('<').unwrap_or_default();
+    let bound = if token.contains('>') { token } else { tag_open };
     let limit = body[name_start..]
         .find(bound)
         .map_or(body.len(), |at| name_start + at);
@@ -521,6 +528,7 @@ fn match_close_tags(
                     .into());
                 }
             }
+            None if tag.is_empty() => {}
             None => {
                 let name = tag;
                 let value_start = tag_end;
@@ -1038,7 +1046,7 @@ mod tests {
     use crate::tool_calling::arguments::MAX_SCHEMA_WORK;
     use serde_json::json;
 
-    fn closer_tools() -> [crate::Tool; 3] {
+    fn closer_tools() -> [crate::Tool; 4] {
         let tool = |name: &str, parameters| crate::Tool {
             name: name.into(),
             description: None,
@@ -1050,6 +1058,7 @@ mod tests {
                 "run",
                 json!({"properties": {
                     "timeout_ms": {"type": "integer"},
+                    "invoke": {"type": "integer"},
                     "workdir": {"type": "string"},
                     "work_dir": {"type": "string"},
                     "payload": {"type": "object"},
@@ -1066,6 +1075,10 @@ mod tests {
                 "dir",
                 json!({"properties": {"workDir": {"type": "string"}}}),
             ),
+            tool(
+                "loose",
+                json!({"type": "object", "additionalProperties": {"type": "integer"}}),
+            ),
         ]
     }
 
@@ -1078,7 +1091,6 @@ mod tests {
         anyhow::Result<()>,
         Vec<crate::UnifiedEvent>,
         Vec<crate::unified::UnifiedParserEvent>,
-        String,
     ) {
         use crate::unified::{UnifiedParserOutput, assemble, create_unified_parser_for_family};
         let mut parser = create_unified_parser_for_family("minimax_m3", &closer_tools()).unwrap();
@@ -1092,17 +1104,12 @@ mod tests {
                 .finish_at_eos()
                 .map(|mut tail| output.append(&mut tail))
         });
-        let reset = if result.is_err() {
-            parser.reset()
-        } else {
-            String::new()
-        };
-        (result, before_eof, output.events, reset)
+        (result, before_eof, output.events)
     }
 
     #[test]
-    fn closing_tag_variants_pair_both_ways_and_unknown_closers_are_malformed() {
-        use crate::unified::{MalformedToolCall, assemble};
+    fn closing_tag_variants_pair_both_ways_and_malformed_calls_are_dropped() {
+        use crate::unified::assemble;
         let ns = "]<]minimax[>[";
         let invoke =
             |name: &str, body: &str| format!("{ns}<invoke name=\"{name}\">{body}{ns}</invoke>");
@@ -1128,22 +1135,19 @@ mod tests {
                         "{ns}<timeout_ms>10800000{ns}</timeoutMs>{ns}<workdir>/tmp{ns}</workdir>"
                     ),
                 ),
-                Some(vec![call(
-                    "run",
-                    json!({"timeout_ms":10800000,"workdir":"/tmp"}),
-                )]),
+                vec![call("run", json!({"timeout_ms":10800000,"workdir":"/tmp"}))],
             ),
             (
                 invoke(
                     "run",
                     &format!("{ns}<timeoutMs>1{ns}</timeout_ms>{ns}<workdir>/tmp{ns}</workdir>"),
                 ),
-                Some(vec![call("run", json!({"timeout_ms":1,"workdir":"/tmp"}))]),
+                vec![call("run", json!({"timeout_ms":1,"workdir":"/tmp"}))],
             ),
             // An undeclared opener takes the closer's declared spelling and schema.
             (
                 invoke("camel", &format!("{ns}<timeout_ms>1{ns}</timeoutMs>")),
-                Some(vec![call("camel", json!({"timeoutMs":1}))]),
+                vec![call("camel", json!({"timeoutMs":1}))],
             ),
             // Strings end at their first equivalent closer, top-level or nested.
             (
@@ -1151,21 +1155,21 @@ mod tests {
                     "run",
                     &format!("{ns}<work_dir>/tmp{ns}</workDir>{ns}<timeout_ms>1{ns}</timeout_ms>"),
                 ),
-                Some(vec![call("run", json!({"work_dir":"/tmp","timeout_ms":1}))]),
+                vec![call("run", json!({"work_dir":"/tmp","timeout_ms":1}))],
             ),
             (
                 invoke(
                     "run",
                     &format!("{ns}<cfg>{ns}<work_dir>/tmp{ns}</workDir>{ns}</cfg>"),
                 ),
-                Some(vec![call("run", json!({"cfg":{"work_dir":"/tmp"}}))]),
+                vec![call("run", json!({"cfg":{"work_dir":"/tmp"}}))],
             ),
             (
                 invoke(
                     "run",
                     &format!("{ns}<cfg>{ns}<time_out>5{ns}</timeOut>{ns}</cfg>"),
                 ),
-                Some(vec![call("run", json!({"cfg":{"time_out":5}}))]),
+                vec![call("run", json!({"cfg":{"time_out":5}}))],
             ),
             (
                 format!(
@@ -1173,22 +1177,22 @@ mod tests {
                     invoke("run", &format!("{ns}<work_dir>/tmp{ns}</workDir>")),
                     invoke("run", &format!("{ns}<work_dir>/var{ns}</work_dir>"))
                 ),
-                Some(vec![
+                vec![
                     call("run", json!({"work_dir":"/tmp"})),
                     call("run", json!({"work_dir":"/var"})),
-                ]),
+                ],
             ),
             // A renamed parameter takes the declared key; repeats aggregate under it.
             (
                 invoke("dir", &format!("{ns}<work_dir>/tmp{ns}</workDir>")),
-                Some(vec![call("dir", json!({"workDir": "/tmp"}))]),
+                vec![call("dir", json!({"workDir": "/tmp"}))],
             ),
             (
                 invoke(
                     "camel",
                     &format!("{ns}<timeout_ms>1{ns}</timeoutMs>{ns}<timeoutMs>2{ns}</timeoutMs>"),
                 ),
-                Some(vec![call("camel", json!({"timeoutMs": [1, 2]}))]),
+                vec![call("camel", json!({"timeoutMs": [1, 2]}))],
             ),
             // A closer is complete only before the next namespace token.
             (
@@ -1198,7 +1202,7 @@ mod tests {
                         "{ns}<work_dir>/a{ns}</work_dir>{ns}</unfinished{ns} text{ns}<timeout_ms>1{ns}</timeout_ms>"
                     ),
                 ),
-                Some(vec![call("run", json!({"work_dir":"/a","timeout_ms":1}))]),
+                vec![call("run", json!({"work_dir":"/a","timeout_ms":1}))],
             ),
             // An opener without its `>` is text, so a nested string keeps its schema.
             (
@@ -1208,10 +1212,10 @@ mod tests {
                         "{ns}<cfg>{ns}<unfinished{ns}<work_dir>a{ns}</other>b{ns}</workDir>{ns}</cfg>"
                     ),
                 ),
-                Some(vec![call(
+                vec![call(
                     "run",
                     json!({"cfg": {"$text": "<unfinished", "work_dir": format!("a{ns}</other>b")}}),
-                )]),
+                )],
             ),
             // An unknown closer keeps the schema path, so a nested name is no
             // top-level string and the invoke still ends at its own `</invoke>`.
@@ -1224,7 +1228,7 @@ mod tests {
                     ),
                     workdir
                 ),
-                Some(vec![call("run", json!({"workdir":"/tmp"}))]),
+                vec![call("run", json!({"workdir":"/tmp"}))],
             ),
             // A closer without its `>` is text, inside a string or between arguments.
             (
@@ -1234,10 +1238,10 @@ mod tests {
                         "{ns}<work_dir>x{ns}</unfinished{ns}</workDir>{ns}<timeout_ms>1{ns}</timeout_ms>"
                     ),
                 ),
-                Some(vec![call(
+                vec![call(
                     "run",
                     json!({"work_dir": format!("x{ns}</unfinished"), "timeout_ms": 1}),
-                )]),
+                )],
             ),
             (
                 invoke(
@@ -1246,7 +1250,7 @@ mod tests {
                         "{ns}<work_dir>/a{ns}</work_dir>{ns}</unfinished{ns}<timeout_ms>1{ns}</timeout_ms>"
                     ),
                 ),
-                Some(vec![call("run", json!({"work_dir":"/a","timeout_ms":1}))]),
+                vec![call("run", json!({"work_dir":"/a","timeout_ms":1}))],
             ),
             // A nested string owns markers that do not close it.
             (
@@ -1254,10 +1258,10 @@ mod tests {
                     "run",
                     &format!("{ns}<cfg>{ns}<work_dir>a{ns}</other> b{ns}</work_dir>{ns}</cfg>"),
                 ),
-                Some(vec![call(
+                vec![call(
                     "run",
                     json!({"cfg": {"work_dir": format!("a{ns}</other> b")}}),
-                )]),
+                )],
             ),
             // After a malformed closer, a later string still owns a quoted invoke.
             (
@@ -1271,7 +1275,7 @@ mod tests {
                     ),
                     invoke("run", &format!("{ns}<timeout_ms>2{ns}</timeout_ms>"))
                 ),
-                Some(vec![call("run", json!({"timeout_ms":2}))]),
+                vec![call("run", json!({"timeout_ms":2}))],
             ),
             // A known ancestor's closer recovers past an unclosed child.
             (
@@ -1281,23 +1285,56 @@ mod tests {
                         "{ns}<payload>{ns}<timeout_ms>1{ns}</payload>{ns}<timeout_ms>2{ns}</timeout_ms>"
                     ),
                 ),
-                Some(vec![call(
+                vec![call(
                     "run",
                     json!({"payload":{"timeout_ms":"1"},"timeout_ms":2}),
-                )]),
+                )],
             ),
             // A malformed call is dropped when a later call parses.
             (
                 format!("{bad_nested}{workdir}"),
-                Some(vec![call("run", json!({"workdir":"/tmp"}))]),
+                vec![call("run", json!({"workdir":"/tmp"}))],
             ),
             (
                 format!("{bad_top}{workdir}"),
-                Some(vec![call("run", json!({"workdir":"/tmp"}))]),
+                vec![call("run", json!({"workdir":"/tmp"}))],
             ),
-            // Otherwise EOF reports it, at any depth.
-            (bad_nested.clone(), None),
-            (bad_top.clone(), None),
+            // An opener without its `>` is text before a parameter too.
+            (
+                invoke(
+                    "run",
+                    &format!("{ns}<unfinished{ns}<work_dir>x{ns}</workDir>"),
+                ),
+                vec![call("run", json!({"work_dir":"x"}))],
+            ),
+            // Only a declared property renames a key, never a schema keyword.
+            (
+                invoke(
+                    "loose",
+                    &format!("{ns}<additional_properties>1{ns}</additionalProperties>"),
+                ),
+                vec![call("loose", json!({"additional_properties": "1"}))],
+            ),
+            // In a malformed call, `</invoke>` first closes an open parameter of
+            // that name; the later string still owns a quoted invoke.
+            (
+                format!(
+                    "{}{}",
+                    invoke(
+                        "run",
+                        &format!(
+                            "{ns}<payload>{ns}</wrong>{ns}</payload>{ns}<invoke>1{ns}</invoke>{ns}<workdir>x{ns}</invoke>{ns}<invoke name=\"run\">{ns}<timeout_ms>9{ns}</timeout_ms> y{ns}</workdir>"
+                        ),
+                    ),
+                    invoke("run", &format!("{ns}<timeout_ms>2{ns}</timeout_ms>"))
+                ),
+                vec![call("run", json!({"timeout_ms":2}))],
+            ),
+            // A nameless closer names no open tag, in batch and streaming alike.
+            (invoke("run", &format!("{ns}<>{ns}</>")), vec![]),
+            // Alone, a malformed call is dropped with no error, at any depth.
+            (bad_nested.clone(), vec![]),
+            (bad_top.clone(), vec![]),
             // The template writes strings unescaped, so an equivalent closer inside
             // one ends it; the exact closer after it is then stray.
             (
@@ -1305,31 +1342,22 @@ mod tests {
                     "run",
                     &format!("{ns}<work_dir>echo {ns}</workDir> tail{ns}</work_dir>"),
                 ),
-                None,
+                vec![],
             ),
         ] {
             let input = format!("{ns}<tool_call>{invokes}{ns}</tool_call>");
             for width in [1, 3, 7, input.len()] {
-                let (result, before_eof, events, reset) = stream_closer_case(&input, width);
-                match &expected {
-                    Some(expected) => {
-                        result.unwrap();
-                        assert_eq!(&before_eof, expected, "{input:?} at width {width}");
-                        assert_eq!(&assemble(&events), expected, "{input:?} at width {width}");
-                    }
-                    None => {
-                        assert!(result.unwrap_err().is::<MalformedToolCall>(), "{input:?}");
-                        assert!(assemble(&events).is_empty(), "{input:?}");
-                        assert!(reset.contains(&invokes), "{input:?} at width {width}");
-                    }
-                }
+                let (result, before_eof, events) = stream_closer_case(&input, width);
+                result.unwrap();
+                assert_eq!(before_eof, expected, "{input:?} at width {width}");
+                assert_eq!(assemble(&events), expected, "{input:?} at width {width}");
             }
         }
     }
 
     #[test]
-    fn held_malformed_invoke_keeps_its_bytes_and_index_apart_from_the_next_call() {
-        use crate::unified::{MalformedToolCall, UnifiedParserEvent, assemble};
+    fn dropped_invoke_keeps_its_index_apart_from_the_next_call() {
+        use crate::unified::{UnifiedParserEvent, assemble};
         let ns = "]<]minimax[>[";
         // A valid argument streams before the bad one.
         let bad = format!(
@@ -1337,58 +1365,52 @@ mod tests {
         );
         let good =
             format!("{ns}<invoke name=\"run\">{ns}<timeout_ms>2{ns}</timeout_ms>{ns}</invoke>");
-        // A truncated call after the held one stays recoverable too.
         let truncated = format!("{ns}<invoke name=\"run\">{ns}<timeout_ms>3");
-        for (bare, wrapped) in [
-            (
-                format!("{bad}{good}"),
-                format!("{ns}<tool_call>{bad}{good}{ns}</tool_call>"),
-            ),
-            (bad.clone(), format!("{ns}<tool_call>{bad}{ns}</tool_call>")),
-            (
-                format!("{bad}{truncated}"),
-                format!("{ns}<tool_call>{bad}{truncated}"),
-            ),
+        for invokes in [
+            format!("{bad}{good}"),
+            bad.clone(),
+            format!("{bad}{truncated}"),
         ] {
-            for input in [bare, wrapped] {
+            for input in [
+                invokes.clone(),
+                format!("{ns}<tool_call>{invokes}{ns}</tool_call>"),
+            ] {
                 for width in [1, input.len()] {
-                    let (result, _, events, reset) = stream_closer_case(&input, width);
-                    if input.contains(&good) {
-                        result.unwrap();
-                        assert_eq!(
-                            assemble(&events),
-                            [crate::UnifiedEvent::ToolCall {
-                                name: "run".into(),
-                                arguments: json!({"timeout_ms":2}),
-                            }]
-                        );
-                        // The good call never continues the bad call's streamed prefix.
-                        let calls: Vec<_> = events
-                            .iter()
-                            .filter_map(|event| match event {
-                                UnifiedParserEvent::ToolCall(delta) => Some(delta),
-                                _ => None,
-                            })
-                            .collect();
-                        let good_index = calls.last().unwrap().tool_index;
-                        assert!(calls.iter().all(|delta| delta.tool_index != good_index
-                            || !delta.arguments.contains("workdir")));
-                        assert_eq!(
-                            calls
-                                .iter()
-                                .find(|delta| delta.tool_index == good_index)
-                                .and_then(|delta| delta.name.as_deref()),
-                            Some("run")
-                        );
-                        assert!(
-                            calls
-                                .iter()
-                                .all(|delta| delta.tool_index == good_index || !delta.complete)
-                        );
-                    } else {
-                        assert!(result.unwrap_err().is::<MalformedToolCall>());
-                        assert_eq!(reset, input, "width {width}");
+                    let (result, _, events) = stream_closer_case(&input, width);
+                    result.unwrap();
+                    let calls: Vec<_> = events
+                        .iter()
+                        .filter_map(|event| match event {
+                            UnifiedParserEvent::ToolCall(delta) => Some(delta),
+                            _ => None,
+                        })
+                        .collect();
+                    let completed: Vec<_> = calls.iter().filter(|delta| delta.complete).collect();
+                    if !invokes.contains(&good) {
+                        assert!(completed.is_empty(), "{input:?} at width {width}");
+                        assert!(assemble(&events).is_empty(), "{input:?} at width {width}");
+                        continue;
                     }
+                    assert_eq!(
+                        assemble(&events),
+                        [crate::UnifiedEvent::ToolCall {
+                            name: "run".into(),
+                            arguments: json!({"timeout_ms":2}),
+                        }]
+                    );
+                    // The good call has its own index and name, and never continues
+                    // the dropped call's streamed prefix.
+                    let good_index = completed.last().unwrap().tool_index;
+                    assert_eq!(completed.len(), 1);
+                    assert!(calls.iter().all(|delta| delta.tool_index != good_index
+                        || !delta.arguments.contains("workdir")));
+                    assert_eq!(
+                        calls
+                            .iter()
+                            .find(|delta| delta.tool_index == good_index)
+                            .and_then(|delta| delta.name.as_deref()),
+                        Some("run")
+                    );
                 }
             }
         }

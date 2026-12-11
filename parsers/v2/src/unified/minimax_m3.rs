@@ -310,7 +310,7 @@ impl InvokeBoundary for M3InvokeBoundary {
             {
                 self.name = parse_invoke_name(attributes);
             } else if let Some(name) = tag.strip_prefix('/') {
-                if name == "invoke" && (self.path.is_empty() || self.malformed) {
+                if name == "invoke" && self.path.is_empty() {
                     if self.require_balanced_tags && self.name.as_deref().is_none_or(str::is_empty)
                     {
                         return None;
@@ -347,6 +347,12 @@ impl InvokeBoundary for M3InvokeBoundary {
                         }
                     }
                 } else if name == "invoke" {
+                    // A malformed invoke ends at its first `</invoke>` that closes
+                    // no open parameter and lies outside a string.
+                    if self.malformed {
+                        self.completed_end = Some(self.cursor);
+                        return self.completed_end;
+                    }
                     if self.fallback_end.is_none() {
                         self.fallback_end = Some(self.cursor);
                     }
@@ -431,11 +437,6 @@ impl InvokeEmitter for M3Emitter {
         self.header_rejected = false;
     }
 
-    // Hold a malformed invoke: a later call drops it, and EOF reports it.
-    fn defer_parse_error(&self, _invoke: &str, error: &anyhow::Error) -> bool {
-        error.is::<MalformedToolCall>()
-    }
-
     fn parse_partial_invoke(
         &mut self,
         invoke: &str,
@@ -490,7 +491,7 @@ impl InvokeEmitter for M3Emitter {
                         &invoke[active.start..end]
                     );
                     // A malformed parameter stops streaming; the completed invoke
-                    // reports it, so a later call can still recover the stream.
+                    // then drops the call.
                     let parsed = match self.tools.parse_invoke(&one_parameter, &self.config) {
                         Err(error) if error.is::<MalformedToolCall>() => None,
                         parsed => parsed?,
@@ -536,8 +537,21 @@ impl InvokeEmitter for M3Emitter {
                 continue;
             }
             let scan_from = partial.tag_scanned.max(tag_start + 1);
-            let Some(end) = invoke[scan_from..].find('>').map(|at| scan_from + at) else {
-                partial.tag_scanned = invoke.len();
+            // A tag ends before the next namespace token, whose own '>' (even one
+            // still streaming in) ends nothing.
+            let settled = invoke.len() - marker_prefix_suffix_len(&invoke[scan_from..], [NS]);
+            let next_ns = invoke[scan_from..settled].find(NS).map(|at| scan_from + at);
+            let Some(end) = invoke[scan_from..next_ns.unwrap_or(settled)]
+                .find('>')
+                .map(|at| scan_from + at)
+            else {
+                if let Some(next) = next_ns {
+                    // An unterminated tag is text; resume at the next namespace.
+                    partial.cursor = next;
+                    partial.tag_scanned = 0;
+                    continue;
+                }
+                partial.tag_scanned = settled;
                 break;
             };
             partial.tag_scanned = 0;
@@ -592,7 +606,20 @@ impl InvokeEmitter for M3Emitter {
         self.header_rejected = false;
         // Taken first: a malformed invoke must not leave its prefix to the next one.
         let partial = self.partial.take();
-        let Some((name, arguments)) = self.tools.parse_invoke(invoke, &self.config)? else {
+        let parsed = match self.tools.parse_invoke(invoke, &self.config) {
+            // M3 supports only the default `MalformedToolCallPolicy::Drop`: discard
+            // the malformed call and keep parsing.
+            Err(error) if error.is::<MalformedToolCall>() => {
+                tracing::warn!(
+                    why = "minimax_m3_malformed_call",
+                    %error,
+                    "stream dropped a malformed tool call"
+                );
+                return Ok(None);
+            }
+            parsed => parsed?,
+        };
+        let Some((name, arguments)) = parsed else {
             return Ok(None);
         };
         // Appended at the end, so the streamed prefix still holds.

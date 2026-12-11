@@ -246,7 +246,16 @@ fn parse_parameters(
         .get("properties")
         .filter(|value| value.is_object())
         .unwrap_or(root_schema);
-    let declared = |name: &str| parameter_schema(root_schema, param_config, name).is_some();
+    // A declared property, not a schema keyword read through the bare-map fallback.
+    let declared = |name: &str| {
+        let (required, alternatives) = SchemaWalker::new(root_schema).parameter_schemas(name);
+        !required.is_empty()
+            || !alternatives.is_empty()
+            || root_schema
+                .get("properties")
+                .and_then(Value::as_object)
+                .is_some_and(|properties| properties.contains_key(name))
+    };
     let mut parameters = Map::new();
     let mut cursor = 0;
 
@@ -402,11 +411,10 @@ fn camel_case_chars(name: &str) -> impl Iterator<Item = char> + '_ {
 // tag opener: those bytes are text, not a tag. The bound keeps every scan linear.
 fn complete_tag<'b>(body: &'b str, tag_start: usize, tag_open: &str) -> Option<(&'b str, usize)> {
     let name_start = tag_start + tag_open.len();
-    // `tag_open` is the namespace token plus `<`; with no token, stop at `<`.
-    let bound = tag_open
-        .strip_suffix('<')
-        .filter(|token| !token.is_empty())
-        .unwrap_or(tag_open);
+    // A token containing `>` cannot occur inside a tag name, so the next token ends
+    // the search; otherwise the next `{token}<` does.
+    let token = tag_open.strip_suffix('<').unwrap_or_default();
+    let bound = if token.contains('>') { token } else { tag_open };
     let limit = body[name_start..]
         .find(bound)
         .map_or(body.len(), |at| name_start + at);
@@ -573,7 +581,9 @@ fn parse_nested_minimax_xml(
                 tag: Some(tag),
                 value: child_value,
                 texts: if trailing_text.is_empty()
-                    || (trailing_text.trim().is_empty() && !closes_leaf)
+                    || (trailing_text.trim().is_empty()
+                        && !closes_leaf
+                        && !is_string_only(child_schema, root_schema))
                 {
                     Vec::new()
                 } else {
@@ -1169,6 +1179,10 @@ mod tests {
                 serde_json::json!({"properties": {"workDir": {"type": "string"}}}),
             ),
             tool(
+                "loose",
+                serde_json::json!({"type": "object", "additionalProperties": {"type": "integer"}}),
+            ),
+            tool(
                 "composed",
                 serde_json::json!({"allOf": [{"properties": {"cfg": {
                     "type": "object", "properties": {"work_dir": {"type": "string"}}
@@ -1250,6 +1264,32 @@ mod tests {
                     ),
                 ),
                 vec![("run", serde_json::json!({"work_dir":"/a","timeout_ms":1}))],
+            ),
+            (
+                invoke(
+                    "run",
+                    &format!("{ns}<unfinished{ns}<work_dir>x{ns}</workDir>"),
+                ),
+                vec![("run", serde_json::json!({"work_dir":"x"}))],
+            ),
+            (invoke("run", &format!("{ns}<>{ns}</>")), vec![]),
+            (
+                invoke(
+                    "loose",
+                    &format!("{ns}<additional_properties>1{ns}</additionalProperties>"),
+                ),
+                vec![("loose", serde_json::json!({"additional_properties": "1"}))],
+            ),
+            // A nested string keeps its leading whitespace.
+            (
+                invoke(
+                    "run",
+                    &format!("{ns}<cfg>{ns}<work_dir>  {ns}<x>q{ns}</workDir>{ns}</cfg>"),
+                ),
+                vec![(
+                    "run",
+                    serde_json::json!({"cfg": {"work_dir": format!("  {ns}<x>q")}}),
+                )],
             ),
             // Framing finds a property declared through `allOf`, as conversion does.
             (
@@ -1342,6 +1382,22 @@ mod tests {
             assert_eq!(actual, expected, "{message:?}");
             assert_eq!(normal.as_deref(), Some("Before."), "{message:?}");
         }
+
+        // A custom token without `>` may start a tag name.
+        let config = MiniMaxM3ParserConfig {
+            namespace_token: "NS".into(),
+            ..MiniMaxM3ParserConfig::default()
+        };
+        let (calls, _) = try_tool_call_parse_minimax_m3(
+            "NS<tool_call>NS<invoke name=\"run\">NS<NSCount>1NS</NSCount>NS</invoke>NS</tool_call>",
+            &config,
+            Some(&tools),
+        )
+        .unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(&calls[0].function.arguments).unwrap(),
+            serde_json::json!({"NSCount":"1"})
+        );
 
         // An empty namespace token is plain XML; every scan still advances.
         let config = MiniMaxM3ParserConfig {
