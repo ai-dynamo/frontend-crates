@@ -531,7 +531,13 @@ fn nested_markup_as_json_text<'a>(
     scope: &Rc<RefScope<'a>>,
     config: &MiniMaxM3ParserConfig,
 ) -> Option<ParsedValue> {
-    let json = nested_markup_json(raw, &config.namespace_token)?;
+    // Text before the first marker would be lost.
+    if !raw
+        .trim_start()
+        .starts_with(config.namespace_token.as_str())
+    {
+        return None;
+    }
     let mut work = 0;
     if !schemas
         .iter()
@@ -540,7 +546,8 @@ fn nested_markup_as_json_text<'a>(
     {
         return None;
     }
-    Some(ParsedValue::from(Value::String(json)))
+    nested_markup_json(raw, &config.namespace_token)
+        .map(|json| ParsedValue::from(Value::String(json)))
 }
 
 // Keywords whose schemas describe the elements of an array.
@@ -572,7 +579,7 @@ fn string_content_unconstrained(
     depth: usize,
     work: &mut usize,
 ) -> bool {
-    const CONTENT_KEYWORDS: [&str; 12] = [
+    const CONTENT_KEYWORDS: [&str; 14] = [
         "const",
         "enum",
         "pattern",
@@ -585,6 +592,9 @@ fn string_content_unconstrained(
         "if",
         "$dynamicRef",
         "$recursiveRef",
+        // Draft 3 applicators this check does not read.
+        "extends",
+        "disallow",
     ];
     *work += 1;
     if depth > MAX_SCHEMA_DEPTH || *work > MAX_SCHEMA_WORK {
@@ -628,9 +638,9 @@ fn string_content_unconstrained(
 // `unevaluatedProperties`, plus every item schema for `<item>` or an array
 // element. Schema lookup skips ambiguous `anyOf`/`oneOf` branches, so this
 // ignores where the declarations sit. A structured `const`/`enum` (which can pin
-// a nested string), `uniqueItems` (two bodies can share one JSON text), an `$id`
-// or Draft 4 `id` below the root (dialects disagree on how it scopes
-// references), a reference
+// a nested string), `uniqueItems` (two bodies can share one JSON text), Draft 3
+// applicators and dialect, an `$id` or Draft 4 `id` below the root (dialects
+// disagree on how it scopes references), a reference
 // this walk cannot follow to a schema it visits, and over-budget checks count as
 // constrained.
 fn named_string_content_unconstrained(
@@ -659,9 +669,17 @@ fn named_string_content_unconstrained(
                 }
             }
         }
-        if ["$dynamicRef", "$recursiveRef"]
+        if ["$dynamicRef", "$recursiveRef", "extends", "disallow"]
             .iter()
             .any(|key| object.contains_key(*key))
+            || object
+                .get("$schema")
+                .and_then(Value::as_str)
+                .is_some_and(|dialect| dialect.contains("draft-03"))
+            || object
+                .get("type")
+                .and_then(Value::as_array)
+                .is_some_and(|types| types.iter().any(Value::is_object))
             || ((object.contains_key("$id") || object.get("id").is_some_and(Value::is_string))
                 && !std::ptr::eq(node, scope.root()))
             || object.get("const").is_some_and(structured)
@@ -2472,6 +2490,12 @@ mod tests {
             json!({"type": "object", "properties": {"keys": {"type": "string"}},
                 "anyOf": [{"$ref": "#/x-defs/pin"}, {"required": ["alternate"]}],
                 "x-defs": {"pin": {"properties": {"keys": {"const": body}}}}}),
+            // Draft 3 applies `extends` like `allOf`.
+            json!({"type": "object", "properties": {"keys": {
+                "type": "string", "extends": {"minLength": 20}
+            }}}),
+            json!({"type": "object", "properties": {"keys": {"type": "string"}},
+                "extends": {"properties": {"keys": {"minLength": 20}}}}),
             // Draft 4 scopes references with `id`.
             json!({"type": "object", "definitions": {"T": {}},
             "properties": {"keys": {
