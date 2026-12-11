@@ -1,0 +1,384 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+//! What an engine runs beyond the checkpoint for each modality, as its model
+//! info reports it, and the spec that serves each modality under it.
+
+use std::collections::BTreeMap;
+use std::path::Path;
+
+use serde::de::DeserializeOwned;
+use serde_json::{Map, Value};
+
+use super::{ModelDir, ProcessorSpec, build_processor, spec_from_files};
+use crate::models::nemotron_vl::check_profile;
+use crate::processor::Modality;
+use crate::video::sample::{CountRule, FrameRule, Rounding, UniformFrames};
+use crate::{MmError, Result};
+
+/// What an engine runs beyond the checkpoint for each modality. The default
+/// runs the checkpoint as it is.
+#[derive(Clone, Debug, Default, PartialEq, serde::Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct MediaSettings {
+    pub image: ModalitySettings,
+    pub video: ModalitySettings,
+    pub audio: ModalitySettings,
+}
+
+/// What an engine runs beyond the checkpoint for one modality.
+#[derive(Clone, Debug, Default, PartialEq, serde::Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ModalitySettings {
+    /// An RFC 7396 JSON merge patch per checkpoint file, by file name. The
+    /// patched file holds the values that the engine runs.
+    pub config_patches: BTreeMap<String, Value>,
+    /// The stages that the engine runs and the checkpoint's processor does
+    /// not, in media order.
+    pub stages: Vec<MediaStage>,
+    /// The engine's token count depends on something that these settings do
+    /// not state.
+    pub inexact: bool,
+}
+
+/// One stage that the engine runs on the media. [`MediaSettings::specs`]
+/// lists the rules that the crate runs.
+#[derive(Clone, Debug, PartialEq, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MediaStage {
+    pub kind: MediaStageKind,
+    pub rule: String,
+    #[serde(default)]
+    pub params: Map<String, Value>,
+}
+
+/// Where a stage runs on the media path.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum MediaStageKind {
+    /// Bytes to frames or samples.
+    Decode,
+    /// The frames or items that the engine keeps.
+    Select,
+    /// The size of each image or frame before the processor.
+    Fit,
+    /// The processor.
+    Process,
+    /// The tokens that the engine drops after the processor.
+    Reduce,
+}
+
+/// The spec that serves one modality.
+#[derive(Clone, Debug)]
+#[non_exhaustive]
+pub struct ModalitySpec {
+    pub spec: ProcessorSpec,
+    /// The rule that the engine picks the frames by. With a rule, the host
+    /// picks them with [`plan_frames`](crate::video::sample::plan_frames), and
+    /// `spec.frame_rule()` gives `Ok(None)`.
+    pub frames: Option<FrameRule>,
+}
+
+/// The spec of each modality, resolved under the settings of that modality
+/// alone. An `Err` means that the crate cannot give the engine's token count
+/// for that modality, so a router routes its media by text.
+#[derive(Debug)]
+#[non_exhaustive]
+pub struct MediaSpecs {
+    pub image: Result<ModalitySpec>,
+    pub video: Result<ModalitySpec>,
+    pub audio: Result<ModalitySpec>,
+}
+
+impl MediaSettings {
+    /// The spec of each modality of the model directory `dir`. Each modality
+    /// reads the files of [`spec_from_model_dir`](super::spec_from_model_dir)
+    /// under its own patches, then runs its stages. The crate runs these
+    /// stages:
+    ///
+    /// - video `select` `uniform`: the fields of [`UniformFrames`];
+    /// - video `select` `up_to`: `max_frames`, which keeps that many frames
+    ///   of a longer clip at truncated, even steps, and every frame of a
+    ///   shorter one;
+    /// - video `select` `rate_walk`: the fields of
+    ///   [`GlmWalk`](crate::video::sample::GlmWalk);
+    /// - video `reduce` `token_pruning`: `rate`, the share of video tokens
+    ///   that the engine drops, in `[0, 1)`.
+    ///
+    /// A modality is `Err` when it is `inexact`, when it patches a file that
+    /// the directory lacks or that the resolver does not read, when it has
+    /// another stage, another param or a second `select` stage, or when
+    /// [`build_processor`] refuses its spec or gives a processor that does not
+    /// take that modality.
+    pub fn specs(&self, dir: &Path) -> MediaSpecs {
+        MediaSpecs {
+            image: self.image.spec(dir, Modality::Image),
+            video: self.video.spec(dir, Modality::Video),
+            audio: self.audio.spec(dir, Modality::Audio),
+        }
+    }
+}
+
+impl ModalitySettings {
+    fn spec(&self, dir: &Path, modality: Modality) -> Result<ModalitySpec> {
+        let name = name(modality);
+        if self.inexact {
+            return Err(MmError::unsupported(format!(
+                "the engine's {name} token count depends on a setting that it does not state"
+            )));
+        }
+        let files = ModelDir::new(dir, &self.config_patches);
+        let spec = spec_from_files(&files)?;
+        files.check_patches_read()?;
+        let served = run_stages(spec, &self.stages, modality)?;
+        if !(build_processor(served.spec.clone())?.capabilities()).supports(modality) {
+            return Err(MmError::unsupported(format!("the spec takes no {name}")));
+        }
+        Ok(served)
+    }
+}
+
+fn run_stages(
+    spec: ProcessorSpec,
+    stages: &[MediaStage],
+    modality: Modality,
+) -> Result<ModalitySpec> {
+    let mut served = ModalitySpec { spec, frames: None };
+    for stage in stages {
+        match (modality, stage.kind, stage.rule.as_str()) {
+            (Modality::Video, MediaStageKind::Select, _) if served.frames.is_some() => {
+                return Err(MmError::unsupported(
+                    "the crate plans one video select stage",
+                ));
+            }
+            (Modality::Video, MediaStageKind::Select, rule) => {
+                let frames = frame_rule(stage, rule)?;
+                frames.validate()?;
+                served.spec = host_frames(served.spec)?;
+                served.frames = Some(frames);
+            }
+            (Modality::Video, MediaStageKind::Reduce, "token_pruning") => {
+                #[derive(serde::Deserialize)]
+                #[serde(deny_unknown_fields)]
+                struct TokenPruning {
+                    rate: f64,
+                }
+                let TokenPruning { rate } = params(stage)?;
+                served.spec = video_pruning(served.spec, rate)?;
+            }
+            _ => return Err(no_stage(stage, modality)),
+        }
+    }
+    Ok(served)
+}
+
+fn frame_rule(stage: &MediaStage, rule: &str) -> Result<FrameRule> {
+    match rule {
+        "uniform" => params(stage).map(FrameRule::Uniform),
+        "rate_walk" => params(stage).map(FrameRule::GlmWalk),
+        "up_to" => {
+            #[derive(serde::Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct UpTo {
+                max_frames: u64,
+            }
+            let UpTo { max_frames } = params(stage)?;
+            // With min_frames equal to max_frames, the rate does not change the count.
+            Ok(FrameRule::Uniform(UniformFrames {
+                fps: 1.0,
+                min_frames: max_frames,
+                max_frames,
+                num_frames: None,
+                count: CountRule::Trunc,
+                rounding: Rounding::TruncF64Unique,
+            }))
+        }
+        _ => Err(no_stage(stage, Modality::Video)),
+    }
+}
+
+fn params<T: DeserializeOwned>(stage: &MediaStage) -> Result<T> {
+    serde_json::from_value(Value::Object(stage.params.clone())).map_err(|error| {
+        MmError::invalid_input_with_source(
+            format!("invalid params of the {} stage", stage.rule),
+            error,
+        )
+    })
+}
+
+fn no_stage(stage: &MediaStage, modality: Modality) -> MmError {
+    MmError::unsupported(format!(
+        "the crate runs no {} {:?} stage named {}",
+        name(modality),
+        stage.kind,
+        stage.rule
+    ))
+}
+
+fn name(modality: Modality) -> &'static str {
+    match modality {
+        Modality::Image => "image",
+        Modality::Video => "video",
+        Modality::Audio => "audio",
+    }
+}
+
+/// `spec` with the frames that the host picks, so that its own frame rule
+/// gives `Ok(None)`.
+fn host_frames(mut spec: ProcessorSpec) -> Result<ProcessorSpec> {
+    let takes_frames = match &mut spec {
+        ProcessorSpec::QwenVl(spec) => spec.video.as_mut().map(|video| video.pre_sampled = true),
+        ProcessorSpec::Glm5NextImage(spec) => {
+            (spec.planner.video.as_mut()).map(|video| video.pre_sampled = true)
+        }
+        ProcessorSpec::NemotronVl(spec) => spec.video.as_ref().map(|_| ()),
+        _ => None,
+    };
+    takes_frames
+        .ok_or_else(|| MmError::unsupported("the spec takes no frames that the host picks"))?;
+    Ok(spec)
+}
+
+/// `spec` with the share of video tokens that the engine drops. Every spec
+/// takes a share of 0. A share above 0 needs a Nemotron VL profile whose
+/// processor plans the drop.
+fn video_pruning(mut spec: ProcessorSpec, rate: f64) -> Result<ProcessorSpec> {
+    if !(0.0..1.0).contains(&rate) {
+        return Err(MmError::invalid_input(
+            "the video pruning rate must be in [0, 1)",
+        ));
+    }
+    if let ProcessorSpec::NemotronVl(spec) = &mut spec
+        && let Some(video) = &mut spec.video
+    {
+        video.pruning_rate = rate;
+        check_profile(spec)?;
+    } else if rate > 0.0 {
+        return Err(MmError::unsupported("the spec plans no video pruning"));
+    }
+    Ok(spec)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::models::glm5_next::Glm5NextImageSpec;
+    use serde_json::json;
+
+    fn qwen() -> ProcessorSpec {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/qwen3_vl_video/models/qwen3_5");
+        super::super::spec_from_model_dir(&dir).unwrap()
+    }
+
+    fn glm() -> Glm5NextImageSpec {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/glm5_next_video/fps30_3s/case.json");
+        let case: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        serde_json::from_value(case["spec"].clone()).unwrap()
+    }
+
+    /// A Nemotron VL checkpoint under one of the profiles that the crate covers.
+    fn nemotron(profile: &str) -> ProcessorSpec {
+        let (tile_rule, video_rules) = match profile {
+            "per_image" => (
+                "closest_patch",
+                json!({"missing_fps": "omit", "prompt": "split_spans"}),
+            ),
+            "text_aware" => (
+                "native_round",
+                json!({"pruned_tokens": "spread", "missing_fps": "zero", "prompt": "split_spans"}),
+            ),
+            "strict" => (
+                "closest_patch",
+                json!({"pruned_tokens": "first_group", "missing_fps": "refuse", "prompt": "inline_replacement"}),
+            ),
+            _ => unreachable!("{profile}"),
+        };
+        let mut video = json!({
+            "temporal_patch_size": 2, "target_num_patches": 1024,
+            "maintain_aspect_ratio": true, "image_size": 0, "pruning_rate": 0.0
+        });
+        video
+            .as_object_mut()
+            .unwrap()
+            .extend(video_rules.as_object().unwrap().clone());
+        serde_json::from_value(json!({
+            "family": "nemotron_vl", "tile_rule": tile_rule, "request_budget": profile,
+            "max_model_len": 262144,
+            "image_token_id": 18, "image_start_token_id": 19, "image_end_token_id": 20,
+            "patch_size": 16, "downsample_factor": 2,
+            "min_num_patches": 1024, "max_num_patches": 13312,
+            "image_mean": [0.48145466, 0.4578275, 0.40821073],
+            "image_std": [0.26862954, 0.26130258, 0.27577711],
+            "video": video
+        }))
+        .unwrap()
+    }
+
+    fn stage(kind: &str, rule: &str, params: Value) -> MediaStage {
+        serde_json::from_value(json!({"kind": kind, "rule": rule, "params": params})).unwrap()
+    }
+
+    #[test]
+    fn the_host_picks_the_frames_where_the_processor_takes_them() {
+        let up_to = [stage("select", "up_to", json!({"max_frames": 8}))];
+        let mut images_only = qwen();
+        if let ProcessorSpec::QwenVl(spec) = &mut images_only {
+            spec.video = None;
+        }
+        let no_frames = Err("the spec takes no frames that the host picks");
+        for (name, spec, expected) in [
+            ("qwen", qwen(), Ok(None)),
+            ("glm pixels", ProcessorSpec::Glm5NextImage(glm()), Ok(None)),
+            (
+                "glm metadata",
+                ProcessorSpec::Glm5Next(glm().planner),
+                no_frames,
+            ),
+            ("nemotron", nemotron("text_aware"), Ok(None)),
+            ("qwen images only", images_only, no_frames),
+        ] {
+            let rule = run_stages(spec, &up_to, Modality::Video)
+                .map(|served| served.spec.frame_rule().unwrap())
+                .map_err(|error| error.to_string());
+            assert_eq!(rule, expected.map_err(str::to_owned), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_pruning_share_reaches_only_a_spec_that_plans_it() {
+        let pruning = |served: ModalitySpec| match served.spec {
+            ProcessorSpec::NemotronVl(spec) => spec.video.map(|video| video.pruning_rate),
+            _ => None,
+        };
+        for (name, spec, rate, kept) in [
+            ("per_image", nemotron("per_image"), 0.0, Ok(Some(0.0))),
+            (
+                "per_image",
+                nemotron("per_image"),
+                0.5,
+                Err(
+                    "nemotron_vl: the selected profile writes every video token, so pruning_rate must be 0",
+                ),
+            ),
+            ("text_aware", nemotron("text_aware"), 0.5, Ok(Some(0.5))),
+            ("strict", nemotron("strict"), 0.5, Ok(Some(0.5))),
+            (
+                "strict",
+                nemotron("strict"),
+                1.0,
+                Err("the video pruning rate must be in [0, 1)"),
+            ),
+            ("qwen", qwen(), 0.0, Ok(None)),
+            ("qwen", qwen(), 0.5, Err("the spec plans no video pruning")),
+        ] {
+            let stages = [stage("reduce", "token_pruning", json!({"rate": rate}))];
+            let read = run_stages(spec, &stages, Modality::Video)
+                .map(pruning)
+                .map_err(|error| error.to_string());
+            assert_eq!(read, kept.map_err(str::to_owned), "{name} {rate}");
+        }
+    }
+}

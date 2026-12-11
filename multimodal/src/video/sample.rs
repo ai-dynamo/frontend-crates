@@ -25,7 +25,8 @@ pub enum FrameRule {
 /// `fps` frames per second of source time, spread evenly over the clip,
 /// within `min_frames..=max_frames`. When `min_frames` is above
 /// `max_frames`, `max_frames` wins.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct UniformFrames {
     pub fps: f64,
     pub min_frames: u64,
@@ -40,7 +41,8 @@ pub struct UniformFrames {
 
 /// How [`UniformFrames`] turns `total_frames / source_fps * fps` into a frame
 /// count.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum CountRule {
     /// Truncate, raise to `min_frames`, then cap at `max_frames` and at the
@@ -57,7 +59,8 @@ pub enum CountRule {
 }
 
 /// How each point of `linspace(0, total_frames - 1, n)` becomes a frame index.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum Rounding {
     /// Round half to even, as `np.linspace(...).round()` does.
@@ -84,7 +87,8 @@ pub enum Rounding {
 /// With [`SparseClip::KeepAll`] and `step_divisor` 1 it equals transformers'
 /// `Glm5NextVideoProcessor.sample_frames`, and with `step_divisor` 2 vLLM's
 /// `Glm5NextVideoBackend` (04493a5).
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct GlmWalk {
     pub fps: f64,
     pub max_frames: u32,
@@ -93,7 +97,8 @@ pub struct GlmWalk {
 }
 
 /// What [`GlmWalk`] keeps of a clip with fewer frames than its count.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum SparseClip {
     /// Every frame. A count of 0, from a clip shorter than `1 / fps`, keeps no

@@ -6,6 +6,9 @@
 //! consumer selects one by its typed [`ProcessorSpec`] or by serializing a
 //! spec (`{"family": ..., resolved processor params}`).
 
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet};
+
 use crate::models::deepseek_v41::{DeepseekV41GeometrySpec, DeepseekV41Processor, DeepseekV41Spec};
 use crate::models::gemma4::{Gemma4Processor, Gemma4Spec};
 use crate::models::glm5_next::{
@@ -38,7 +41,11 @@ use crate::{MmError, Result};
 use serde_json::{Map, Value, json};
 
 mod facts;
+mod media_settings;
 pub use facts::{MediaTokenIds, ModelFacts, PositionKind, ResizeOwner};
+pub use media_settings::{
+    MediaSettings, MediaSpecs, MediaStage, MediaStageKind, ModalitySettings, ModalitySpec,
+};
 
 /// Resolved parameters of one family processor, one variant per family.
 /// Built directly or deserialized via [`processor_from_spec`], where the
@@ -925,7 +932,7 @@ const INKLING2_IMAGE_KEYS: &[&str] = &[
 /// tokenizer's own `image_token` names that token, else `processor_config.json`
 /// does, else it is `<|unused_200054|>`. `config.json` gives only `model_type`.
 fn resolve_inkling2(
-    dir: &std::path::Path,
+    dir: &ModelDir,
     config: &Value,
     sources: &ProcessorSources,
     tokenizer: &str,
@@ -1993,6 +2000,10 @@ impl ProcessorSources {
 }
 
 pub fn processor_sources(dir: &std::path::Path) -> Result<ProcessorSources> {
+    processor_sources_in(&ModelDir::new(dir, &BTreeMap::new()))
+}
+
+fn processor_sources_in(dir: &ModelDir) -> Result<ProcessorSources> {
     let processor = match read_optional_json(dir, "processor_config.json")? {
         None => Map::new(),
         Some(Value::Object(processor)) => processor,
@@ -2051,12 +2062,16 @@ pub fn processor_sources(dir: &std::path::Path) -> Result<ProcessorSources> {
 /// (vLLM). Downloading from a hub stays the consumer's concern — hand this the
 /// resolved local dir.
 pub fn spec_from_model_dir(dir: &std::path::Path) -> Result<ProcessorSpec> {
+    spec_from_files(&ModelDir::new(dir, &BTreeMap::new()))
+}
+
+fn spec_from_files(dir: &ModelDir) -> Result<ProcessorSpec> {
     let parsed = read_optional_json(dir, "config.json")?;
     if (parsed.as_ref()).is_none_or(|config| config["model_type"] == "mistral_large4")
         && let Some(params) = read_optional_json(dir, "params.json")?
         && params["vision_encoder"].is_object()
     {
-        return resolve_pixtral(&params, parsed.as_ref(), &processor_sources(dir)?)
+        return resolve_pixtral(&params, parsed.as_ref(), &processor_sources_in(dir)?)
             .map(ProcessorSpec::Pixtral);
     }
     let config = parsed.ok_or_else(|| MmError::invalid_input("cannot read config.json"))?;
@@ -2072,11 +2087,11 @@ pub fn spec_from_model_dir(dir: &std::path::Path) -> Result<ProcessorSpec> {
         }
         Some("inkling_mm_model") => resolve_inkling(&config).map(ProcessorSpec::Inkling),
         Some("inkling2" | "inkling2_loop") => {
-            resolve_inkling2(dir, &config, &processor_sources(dir)?, &tokenizer()?)
+            resolve_inkling2(dir, &config, &processor_sources_in(dir)?, &tokenizer()?)
                 .map(ProcessorSpec::Inkling2)
         }
         Some("glm5_next") => {
-            let sources = processor_sources(dir)?;
+            let sources = processor_sources_in(dir)?;
             let planner = resolve_glm5_next(&config, &sources)?;
             Ok(glm5_next_pixels(planner.clone(), &config, &sources).map_or(
                 ProcessorSpec::Glm5Next(planner),
@@ -2104,23 +2119,24 @@ pub fn spec_from_model_dir(dir: &std::path::Path) -> Result<ProcessorSpec> {
             resolve_nemotron_nano_omni(&config, knobs, &tokenizer()?).map(ProcessorSpec::NemotronVl)
         }
         Some("nemotron_h_omni") => {
-            resolve_nemotron_vl(&config, &processor_sources(dir)?, &tokenizer()?)
+            resolve_nemotron_vl(&config, &processor_sources_in(dir)?, &tokenizer()?)
                 .map(ProcessorSpec::NemotronVl)
         }
         Some("llama4") => {
             let tokenizer: Value = serde_json::from_str(&tokenizer()?).map_err(|error| {
                 MmError::invalid_input_with_source("invalid tokenizer.json", error)
             })?;
-            resolve_llama4(&config, &processor_sources(dir)?, &tokenizer).map(ProcessorSpec::Llama4)
+            resolve_llama4(&config, &processor_sources_in(dir)?, &tokenizer)
+                .map(ProcessorSpec::Llama4)
         }
         Some("phi3_v") => {
             let tokenizer: Value = serde_json::from_str(&tokenizer()?).map_err(|error| {
                 MmError::invalid_input_with_source("invalid tokenizer.json", error)
             })?;
-            resolve_phi3_v(&processor_sources(dir)?, &tokenizer).map(ProcessorSpec::Phi3V)
+            resolve_phi3_v(&processor_sources_in(dir)?, &tokenizer).map(ProcessorSpec::Phi3V)
         }
         Some(model_type) if STEP3_VL.contains(&model_type) => {
-            let sources = match processor_sources(dir) {
+            let sources = match processor_sources_in(dir) {
                 Ok(sources) => sources,
                 // AutoProcessor reads no other file once processor_config.json names a class.
                 Err(error) => match read_optional_json(dir, "processor_config.json")? {
@@ -2191,7 +2207,7 @@ pub fn spec_from_model_dir(dir: &std::path::Path) -> Result<ProcessorSpec> {
             resolve_step3_vl(&config, selectors, added).map(ProcessorSpec::Step3Vl)
         }
         Some(model_type @ ("llava" | "llava_next")) => {
-            let sources = processor_sources(dir)?;
+            let sources = processor_sources_in(dir)?;
             check_auto_processor_class(dir, &config, &sources)?;
             let processor_file = dir.join("processor_config.json").is_file();
             if model_type == "llava" {
@@ -2201,7 +2217,7 @@ pub fn spec_from_model_dir(dir: &std::path::Path) -> Result<ProcessorSpec> {
             }
         }
         Some("hy_v4_vl") => {
-            let sources = processor_sources(dir)?;
+            let sources = processor_sources_in(dir)?;
             check_auto_processor_class(dir, &config, &sources)?;
             let spec = resolve_hy_v4_vl(&config, &sources)?;
             let tokenizer_config =
@@ -2307,7 +2323,7 @@ pub fn spec_from_model_dir(dir: &std::path::Path) -> Result<ProcessorSpec> {
             Ok(ProcessorSpec::HyV4Vl(spec))
         }
         Some("gemma4" | "gemma4_unified") => {
-            let sources = processor_sources(dir)?;
+            let sources = processor_sources_in(dir)?;
             // Gemma4Processor also loads its video processor, so an unreadable video file fails it.
             if sources.video.is_none() {
                 read_optional_json(dir, "video_preprocessor_config.json")?;
@@ -2357,7 +2373,7 @@ pub fn spec_from_model_dir(dir: &std::path::Path) -> Result<ProcessorSpec> {
             }
             resolve_gemma4(&config, &sources, &selectors).map(ProcessorSpec::Gemma4)
         }
-        _ => spec_from_sources(&config, &processor_sources(dir)?),
+        _ => spec_from_sources(&config, &processor_sources_in(dir)?),
     }
 }
 
@@ -3403,16 +3419,83 @@ fn resolve_muse_spark_video(
     })
 }
 
-fn read_optional_json(dir: &std::path::Path, name: &str) -> Result<Option<Value>> {
-    match std::fs::read_to_string(dir.join(name)) {
-        Ok(json) => serde_json::from_str(&json)
-            .map(Some)
-            .map_err(|error| MmError::invalid_input_with_source(format!("invalid {name}"), error)),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(MmError::invalid_input_with_source(
-            format!("cannot read {name}"),
-            error,
-        )),
+/// A model directory as an engine runs it: each JSON file that the resolver
+/// reads, under the engine's RFC 7396 merge patch for that file.
+struct ModelDir<'a> {
+    path: &'a std::path::Path,
+    patches: &'a BTreeMap<String, Value>,
+    read: RefCell<BTreeSet<String>>,
+}
+
+impl<'a> ModelDir<'a> {
+    fn new(path: &'a std::path::Path, patches: &'a BTreeMap<String, Value>) -> Self {
+        Self {
+            path,
+            patches,
+            read: RefCell::default(),
+        }
+    }
+
+    fn join(&self, name: &str) -> std::path::PathBuf {
+        self.path.join(name)
+    }
+
+    /// `Err` for a patch on a file that the resolver did not read.
+    fn check_patches_read(&self) -> Result<()> {
+        let read = self.read.borrow();
+        match self.patches.keys().find(|name| !read.contains(*name)) {
+            Some(name) => Err(MmError::unsupported(format!(
+                "the engine patches {name}, which the resolver does not read"
+            ))),
+            None => Ok(()),
+        }
+    }
+}
+
+fn read_optional_json(dir: &ModelDir, name: &str) -> Result<Option<Value>> {
+    dir.read.borrow_mut().insert(name.to_owned());
+    let file = match std::fs::read_to_string(dir.join(name)) {
+        Ok(json) => Some(serde_json::from_str(&json).map_err(|error| {
+            MmError::invalid_input_with_source(format!("invalid {name}"), error)
+        })?),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => {
+            return Err(MmError::invalid_input_with_source(
+                format!("cannot read {name}"),
+                error,
+            ));
+        }
+    };
+    match (file, dir.patches.get(name)) {
+        (file, None) => Ok(file),
+        (None, Some(_)) => Err(MmError::unsupported(format!(
+            "the engine patches {name}, which the model directory lacks"
+        ))),
+        (Some(mut file), Some(patch)) => {
+            merge_patch(&mut file, patch);
+            Ok(Some(file))
+        }
+    }
+}
+
+/// RFC 7396: an object patch merges key by key and a null removes the key.
+/// Any other patch replaces the target.
+fn merge_patch(target: &mut Value, patch: &Value) {
+    let Value::Object(patch) = patch else {
+        *target = patch.clone();
+        return;
+    };
+    if !target.is_object() {
+        *target = Value::Object(Map::new());
+    }
+    if let Value::Object(target) = target {
+        for (key, value) in patch {
+            if value.is_null() {
+                target.remove(key);
+            } else {
+                merge_patch(target.entry(key.clone()).or_insert(Value::Null), value);
+            }
+        }
     }
 }
 
@@ -3574,7 +3657,7 @@ fn processor_selector(settings: &Map<String, Value>) -> (Option<&Value>, Option<
 /// Transformers 5.19 `AutoProcessor` reads the image settings only when
 /// `preprocessor_config.json` exists, and the video settings only when it does not.
 fn check_auto_processor_class(
-    dir: &std::path::Path,
+    dir: &ModelDir,
     config: &Value,
     sources: &ProcessorSources,
 ) -> Result<()> {

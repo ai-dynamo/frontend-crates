@@ -145,6 +145,11 @@ impl ProcessorSpec {
     pub fn model_facts(&self) -> Result<ModelFacts>;
     pub fn with_resampler(self, resample: Resampler) -> Result<Self>;
 }
+
+// The spec of each modality under what an engine runs beyond the checkpoint:
+impl MediaSettings {
+    pub fn specs(&self, dir: &Path) -> MediaSpecs;
+}
 ```
 
 `spec_from_model_dir` reads each part of the processor from the first file
@@ -180,6 +185,18 @@ example SGLang under `--image-processor-backend pil`, calls
 `ProcessorSpec::with_resampler` with the kernel that
 `registry::image_processor_resampler` gives for the name of the loaded class.
 The class names are those of Transformers 5.4 and later.
+
+An engine reports what it runs beyond the checkpoint for each modality
+(`registry::MediaSettings`): an RFC 7396 JSON merge patch per checkpoint
+file, the stages that the checkpoint's processor does not run, and an
+`inexact` flag when its token count depends on something else.
+`MediaSettings::specs` resolves each modality of the directory under its own
+patches, then runs its stages. The crate names each stage rule and its params,
+for example video `select` `up_to` with `max_frames`. A video `select` stage
+gives the frame rule under which the router picks the frames with
+`plan_frames`. An `Err` for a modality means that the crate cannot give the
+engine's token count, so the router routes that media by text prefix. An
+unknown file, rule or param gives an `Err`; the crate never ignores one.
 
 `ProcessorSpec::model_facts` gives what a host reads around the processor:
 the position scheme, the token ids of the expanded prompt, and the code that
