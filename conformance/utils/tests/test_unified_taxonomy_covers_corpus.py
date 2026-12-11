@@ -2718,6 +2718,9 @@ def _assert_m3_string_typed_nested_items(family: str, case: dict) -> None:
     # Only `keys` changes: every other decoded argument must appear in GOLDEN as is.
     converted = {**call["arguments"], "keys": json.dumps(items, separators=(",", ":"))}
     assert case["golden"] == [{**call, "arguments": converted}]
+    # The converted text must still satisfy the offered schema.
+    parameters = next(tool for tool in case["tools"] if tool["name"] == call["name"])["parameters"]
+    assert matches_schema(converted["keys"], _fixture_property_schema(parameters, "keys"), parameters)
 
 
 def _assert_input_carries_events(family: str, scenario: str, case: dict) -> None:
