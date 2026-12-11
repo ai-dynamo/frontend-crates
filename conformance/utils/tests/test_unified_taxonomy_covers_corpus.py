@@ -2714,11 +2714,10 @@ def _assert_m3_string_typed_nested_items(family: str, case: dict) -> None:
     [call] = _native_input_calls(family, case["input"], case.get("tools", []), exact_numbers=True)
     body = call["arguments"]["keys"]
     items = [chunk.removeprefix("<item>") for chunk in body.split(marker) if chunk.startswith("<item>")]
-    assert body == "".join(f"{marker}<item>{item}{marker}</item>" for item in items)
-    assert case["golden"] == [{
-        "kind": "tool_call", "name": call["name"],
-        "arguments": {"keys": json.dumps(items, separators=(",", ":"))},
-    }]
+    assert items and body == "".join(f"{marker}<item>{item}{marker}</item>" for item in items)
+    # Only `keys` changes: every other decoded argument must appear in GOLDEN as is.
+    converted = {**call["arguments"], "keys": json.dumps(items, separators=(",", ":"))}
+    assert case["golden"] == [{**call, "arguments": converted}]
 
 
 def _assert_input_carries_events(family: str, scenario: str, case: dict) -> None:
