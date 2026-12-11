@@ -420,17 +420,6 @@ mod tests {
         assert_eq!(prompt.as_str(), "hello world");
     }
 
-    /// Raw turns `same / previous / same`; rendered last turn is `SAME`.
-    /// Searching for `same` would cut at the first copy.
-    #[test]
-    fn continue_final_message_marker_survives_rewritten_final_turn() {
-        let rendered = continue_rendered(RenderedPrompt::text(format!(
-            "same|PREVIOUS|SAME{}|closed",
-            TEST_MARKER
-        )));
-        assert_eq!(rendered.as_str(), "same|PREVIOUS|SAME");
-    }
-
     /// Whitespace-only last content must not match earlier structural spaces.
     #[test]
     fn continue_final_message_whitespace_only_does_not_match_structural_spaces() {

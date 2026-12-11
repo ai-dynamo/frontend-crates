@@ -154,7 +154,6 @@ mod tests {
         );
     }
 
-    /// Malformed JSON in arguments must return an error, not substitute {}.
     #[test]
     fn normalize_malformed_json_returns_error() {
         let mut msgs = make_tool_call_messages("not-valid-json{");

@@ -63,20 +63,17 @@ pub fn fold_reasoning_args(
     // point: a decision left in one dialect reaches only the families that
     // read it. A bool here is the client's own, because the root `adaptive`
     // param cleared both above, so it outranks a nested mode.
-    let decided = THINKING_TOGGLES
-        .iter()
-        .find_map(|key| args.get(*key).and_then(|v| v.as_bool()))
-        .or_else(|| match mode.as_deref() {
-            // The model decides, so nothing is written.
-            Some("adaptive") => None,
-            Some("enabled") => Some(true),
-            Some("disabled") => Some(false),
-            // Only a string is a grade; anything else decides nothing.
-            _ => reasoning_effort
-                .as_ref()
-                .and_then(|effort| effort.as_str())
-                .map(|effort| effort != "none"),
-        });
+    let decided = crate::thinking_bool_from_args(Some(args)).or_else(|| match mode.as_deref() {
+        // The model decides, so nothing is written.
+        Some("adaptive") => None,
+        Some("enabled") => Some(true),
+        Some("disabled") => Some(false),
+        // Only a string is a grade; anything else decides nothing.
+        _ => reasoning_effort
+            .as_ref()
+            .and_then(|effort| effort.as_str())
+            .map(|effort| effort != "none"),
+    });
     if let Some(on) = decided {
         set_thinking(args, on);
     }
@@ -85,9 +82,6 @@ pub fn fold_reasoning_args(
     }
 }
 
-/// The two boolean dialects, in precedence order. `thinking_mode` carries the
-/// same decision as a string; families split over which one they read.
-const THINKING_TOGGLES: [&str; 2] = ["thinking", "enable_thinking"];
 const THINKING_KEYS: [&str; 3] = ["thinking", "enable_thinking", "thinking_mode"];
 
 /// A `chat_template_kwargs` key that the normalizer reads as a thinking control.
