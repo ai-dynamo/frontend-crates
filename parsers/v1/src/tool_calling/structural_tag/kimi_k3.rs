@@ -494,6 +494,32 @@ mod tests {
     }
 
     #[test]
+    fn auto_string_minimum_without_a_maximum_avoids_an_open_ended_count() {
+        // XGrammar fills token masks for `{1,}` far more slowly than for the
+        // equivalent `{1}` followed by `*`.
+        let tools = vec![ToolDefinition {
+            name: "edit".to_string(),
+            parameters: Some(json!({
+                "type": "object",
+                "properties": {"old_string": {"type": "string", "minLength": 1}},
+                "required": ["old_string"]
+            })),
+            strict: None,
+        }];
+        let choice = ToolChoice::Auto;
+        let value =
+            serde_json::to_value(build_kimi_k3(&context(&choice, &tools)).unwrap().unwrap())
+                .unwrap();
+        let arguments = &value["format"]["elements"][1]["content"]["content"]["tags"][0]["content"]
+            ["elements"][2]["elements"];
+
+        assert_eq!(
+            arguments[0]["content"]["pattern"],
+            r"(?:[^<]|<[^|]){1}(?:[^<]|<[^|])*"
+        );
+    }
+
+    #[test]
     fn auto_numeric_union_uses_one_number_tag_with_the_declared_schema() {
         let tools = vec![ToolDefinition {
             name: "measure".to_string(),
