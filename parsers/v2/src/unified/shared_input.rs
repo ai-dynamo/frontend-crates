@@ -3,11 +3,13 @@
 
 //! Immutable consumed input shared by continuations, followed by a private tail.
 
-use std::borrow::{Borrow, Cow};
+use std::borrow::Cow;
 use std::ops::Range;
-use std::sync::Arc;
+#[cfg(any(feature = "harmony", test))]
+use std::{borrow::Borrow, sync::Arc};
 
 pub(super) trait Fragment: ToOwned<Owned: Default + Clone> + 'static {
+    #[cfg(any(feature = "harmony", test))]
     fn empty() -> &'static Self;
     fn len(&self) -> usize;
     fn slice(&self, range: Range<usize>) -> &Self;
@@ -15,6 +17,7 @@ pub(super) trait Fragment: ToOwned<Owned: Default + Clone> + 'static {
 }
 
 impl Fragment for str {
+    #[cfg(any(feature = "harmony", test))]
     fn empty() -> &'static Self {
         ""
     }
@@ -30,6 +33,7 @@ impl Fragment for str {
 }
 
 impl Fragment for [u32] {
+    #[cfg(any(feature = "harmony", test))]
     fn empty() -> &'static Self {
         &[]
     }
@@ -44,11 +48,13 @@ impl Fragment for [u32] {
     }
 }
 
+#[cfg(any(feature = "harmony", test))]
 pub(super) struct SharedInput<F: Fragment + ?Sized> {
     prefix: Option<Arc<F>>,
     tail: F::Owned,
 }
 
+#[cfg(any(feature = "harmony", test))]
 impl<F: Fragment + ?Sized> Default for SharedInput<F> {
     fn default() -> Self {
         Self {
@@ -58,6 +64,7 @@ impl<F: Fragment + ?Sized> Default for SharedInput<F> {
     }
 }
 
+#[cfg(any(feature = "harmony", test))]
 impl<F: Fragment + ?Sized> Clone for SharedInput<F> {
     fn clone(&self) -> Self {
         Self {
@@ -67,6 +74,7 @@ impl<F: Fragment + ?Sized> Clone for SharedInput<F> {
     }
 }
 
+#[cfg(any(feature = "harmony", test))]
 impl<F: Fragment + ?Sized> SharedInput<F> {
     pub(super) fn view(&self) -> InputView<'_, F> {
         InputView {
@@ -167,16 +175,19 @@ impl<'a> InputView<'a, str> {
             )
     }
 
+    #[cfg(any(feature = "harmony", test))]
     pub(super) fn reader(self) -> impl std::io::Read + 'a {
         use std::io::Read;
         self.prefix.as_bytes().chain(self.tail.as_bytes())
     }
 
+    #[cfg(feature = "harmony")]
     pub(super) fn is_whitespace(self) -> bool {
         self.prefix.trim().is_empty() && self.tail.trim().is_empty()
     }
 }
 
+#[cfg(any(feature = "harmony", test))]
 impl SharedInput<[u32]> {
     pub(super) fn push(&mut self, token: u32) {
         self.tail.push(token);
@@ -187,6 +198,7 @@ impl SharedInput<[u32]> {
     }
 }
 
+#[cfg(any(feature = "harmony", test))]
 impl std::fmt::Display for SharedInput<str> {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter.write_str(self.view().prefix)?;
