@@ -531,7 +531,7 @@ fn nested_markup_as_json_text<'a>(
     scope: &Rc<RefScope<'a>>,
     config: &MiniMaxM3ParserConfig,
 ) -> Option<ParsedValue> {
-    let value = nested_markup_value(raw, &config.namespace_token)?;
+    let json = nested_markup_json(raw, &config.namespace_token)?;
     let mut work = 0;
     if !schemas
         .iter()
@@ -540,10 +540,7 @@ fn nested_markup_as_json_text<'a>(
     {
         return None;
     }
-    value
-        .json_text()
-        .ok()
-        .map(|text| ParsedValue::from(Value::String(text)))
+    Some(ParsedValue::from(Value::String(json)))
 }
 
 // Keywords whose schemas describe the elements of an array.
@@ -632,7 +629,8 @@ fn string_content_unconstrained(
 // element. Schema lookup skips ambiguous `anyOf`/`oneOf` branches, so this
 // ignores where the declarations sit. A structured `const`/`enum` (which can pin
 // a nested string), `uniqueItems` (two bodies can share one JSON text), an `$id`
-// below the root (dialects disagree on how it scopes references), a reference
+// or Draft 4 `id` below the root (dialects disagree on how it scopes
+// references), a reference
 // this walk cannot follow to a schema it visits, and over-budget checks count as
 // constrained.
 fn named_string_content_unconstrained(
@@ -652,8 +650,10 @@ fn named_string_content_unconstrained(
         };
         if let Some(reference) = object.get("$ref") {
             match fragment_target(scope, node, reference) {
-                Some(target) => targets.push(std::ptr::from_ref(target)),
-                None => {
+                // The walk visits object schemas only; `true` allows anything.
+                Some(Value::Bool(true)) => {}
+                Some(target @ Value::Object(_)) => targets.push(std::ptr::from_ref(target)),
+                _ => {
                     unconstrained = false;
                     return;
                 }
@@ -662,7 +662,8 @@ fn named_string_content_unconstrained(
         if ["$dynamicRef", "$recursiveRef"]
             .iter()
             .any(|key| object.contains_key(*key))
-            || (object.contains_key("$id") && !std::ptr::eq(node, scope.root()))
+            || ((object.contains_key("$id") || object.get("id").is_some_and(Value::is_string))
+                && !std::ptr::eq(node, scope.root()))
             || object.get("const").is_some_and(structured)
             || object
                 .get("enum")
@@ -709,45 +710,57 @@ fn named_string_content_unconstrained(
     unconstrained && targets.iter().all(|target| visited.contains(target))
 }
 
-// The value a body made only of namespace-prefixed elements spells, when it
-// represents the body without loss: balanced elements with only whitespace
-// outside them, no element holding both text and child elements, repeated names
-// only as adjacent siblings (each run grouped into an array),
+// The JSON text of the value a body made only of namespace-prefixed elements
+// spells, when it represents the body without loss: balanced elements with only
+// whitespace outside them, no element holding both text and child elements,
+// repeated names only as adjacent siblings (each run grouped into an array),
 // and nesting within `MAX_SCHEMA_DEPTH`. Elements whose children are all
-// `<item>` are lists, as the renderer writes them; other children form objects.
-// Leaves keep their exact text. Anything else stays literal string data.
-fn nested_markup_value(raw: &str, namespace_token: &str) -> Option<ParsedValue> {
+// `<item>` are lists, as the renderer writes them; other children form objects
+// in source order. Leaves keep their exact text. Anything else stays literal
+// string data.
+fn nested_markup_json(raw: &str, namespace_token: &str) -> Option<String> {
     #[derive(Default)]
     struct Element<'s> {
         name: &'s str,
         // Text after the start tag: the value of a leaf, formatting otherwise.
         text: &'s str,
-        children: Vec<(&'s str, ParsedValue)>,
+        // Each child's name and JSON text.
+        children: Vec<(&'s str, String)>,
         names: HashSet<&'s str>,
     }
     impl Element<'_> {
-        fn into_value(self) -> ParsedValue {
+        fn into_json(self) -> String {
             if self.children.is_empty() {
-                return ParsedValue::from(Value::String(self.text.to_string()));
+                return serde_json::to_string(self.text).expect("a string serializes");
             }
-            if self.children.iter().all(|(name, _)| *name == "item") {
-                return ParsedValue::Array(self.children.into_iter().map(|(_, v)| v).collect());
-            }
-            // Names repeat only as adjacent siblings, so each run is one key.
-            let mut object = ParsedObject::new();
+            let list = self.children.iter().all(|(name, _)| *name == "item");
+            let mut json = String::from(if list { "[" } else { "{" });
             let mut children = self.children.into_iter().peekable();
             while let Some((name, value)) = children.next() {
-                let mut values = vec![value];
-                while let Some((_, next)) = children.next_if(|(next, _)| *next == name) {
-                    values.push(next);
+                if json.len() > 1 {
+                    json.push(',');
                 }
-                let value = match values.len() {
-                    1 => values.pop().expect("one value"),
-                    _ => ParsedValue::Array(values),
-                };
-                object.insert(name.to_string(), value);
+                if list {
+                    json.push_str(&value);
+                    continue;
+                }
+                json.push_str(&serde_json::to_string(name).expect("a string serializes"));
+                json.push(':');
+                // Names repeat only as adjacent siblings, so each run is one key.
+                if children.peek().is_some_and(|(next, _)| *next == name) {
+                    json.push('[');
+                    json.push_str(&value);
+                    while let Some((_, next)) = children.next_if(|(next, _)| *next == name) {
+                        json.push(',');
+                        json.push_str(&next);
+                    }
+                    json.push(']');
+                } else {
+                    json.push_str(&value);
+                }
             }
-            ParsedValue::Object(object)
+            json.push(if list { ']' } else { '}' });
+            json
         }
     }
     // Text before the first marker would be lost.
@@ -766,7 +779,7 @@ fn nested_markup_value(raw: &str, namespace_token: &str) -> Option<ParsedValue> 
                 return None;
             }
             let closed = open.pop().filter(|element| element.name == name)?;
-            open.last_mut()?.children.push((name, closed.into_value()));
+            open.last_mut()?.children.push((name, closed.into_json()));
         } else if name.trim().is_empty() || open.len() > MAX_SCHEMA_DEPTH {
             return None;
         } else {
@@ -786,7 +799,7 @@ fn nested_markup_value(raw: &str, namespace_token: &str) -> Option<ParsedValue> 
         }
     }
     let body = open.pop().filter(|_| open.is_empty())?;
-    (!body.children.is_empty()).then(|| body.into_value())
+    (!body.children.is_empty()).then(|| body.into_json())
 }
 
 fn is_literal_string<'a>(schema: Option<&'a Value>, scope: &Rc<RefScope<'a>>) -> bool {
@@ -2459,6 +2472,13 @@ mod tests {
             json!({"type": "object", "properties": {"keys": {"type": "string"}},
                 "anyOf": [{"$ref": "#/x-defs/pin"}, {"required": ["alternate"]}],
                 "x-defs": {"pin": {"properties": {"keys": {"const": body}}}}}),
+            // Draft 4 scopes references with `id`.
+            json!({"type": "object", "definitions": {"T": {}},
+            "properties": {"keys": {
+                "id": "https://example.test/keys", "type": "string",
+                "definitions": {"T": {"minLength": 20}},
+                "allOf": [{"$ref": "#/definitions/T"}]
+            }}}),
             // Draft 7 reads a fragment-only `$id` as an anchor, so `#/definitions/T`
             // still names the root's definition.
             json!({"type": "object", "definitions": {"T": {"minLength": 20}},
@@ -2483,6 +2503,11 @@ mod tests {
             "additionalProperties": false
         });
         assert_eq!(keys_argument_in(strict, &body), json!(r#"{"k":"v"}"#));
+        // A reference to the schema `true` allows any string.
+        let any = json!({"type": "object", "$defs": {"Any": true}, "properties": {"keys": {
+            "type": "string", "allOf": [{"$ref": "#/$defs/Any"}]
+        }}});
+        assert_eq!(keys_argument_in(any, &body), json!(r#"{"k":"v"}"#));
         // A property named `const` is a property, not a `const` keyword.
         let sibling = json!({"type": "object", "properties": {
             "keys": {"type": "string"}, "const": {"type": "string"}

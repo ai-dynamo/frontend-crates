@@ -1,4 +1,4 @@
-capture_selection: {"family":"minimax_m3","implementation":"dynamo_v1_jail","lineage":[{"family":"minimax_m3","implementation":"dynamo_v1_jail","kind":"history","path":"conformance/fixtures-unified-v2/families/minimax_m3/dynamo_v1_jail-11.0.13.yaml","version":"11.0.13"}],"mode":"unified","payload_sha256":"b311de28c7dbee9a515ee563e32fc0b66e95d792a44cc91f832841bad7f1778c","source":"conformance/fixtures-unified-v2/families/minimax_m3/dynamo_v1_jail-11.0.13.yaml","surface":"unified","version":"11.0.13"}
+capture_selection: {"family":"minimax_m3","implementation":"dynamo_v1_jail","lineage":[{"family":"minimax_m3","implementation":"dynamo_v1_jail","kind":"history","path":"conformance/fixtures-unified-v2/families/minimax_m3/dynamo_v1_jail-11.0.13.yaml","version":"11.0.13"}],"mode":"unified","payload_sha256":"f786e5e08072de9e4be1845009363b5c1c63f18d6e83b752e4231070f5c869b5","source":"conformance/fixtures-unified-v2/families/minimax_m3/dynamo_v1_jail-11.0.13.yaml","surface":"unified","version":"11.0.13"}
 document:
   mode: unified
 schema_version: 3
@@ -41,6 +41,11 @@ origins:
     source_sha256: a92988e27e7087c795d36a10b4012fe94eddacb9739172c2ee0968910c7da1ec
     adapter_sha256: 4d373be6ea206898cf758010dc9e742320f2630696c110a9a82fdd3edec7871e
     job_sha256: 76562ce5a55e827cda40875a581a591246ae3ffd3905899b01327f25ace54b67
+  origin_f910325c0fa084a1:
+    crate_version: 11.0.13
+    source_sha256: 37fcd2abc86fecf998850ed45f8b32a00d2998870644a094228fe90b44920707
+    adapter_sha256: 7803daf8f8ee259953a33eaa20ea1e4323139595c2bac25b592df3d6e838df5d
+    job_sha256: 23f789b96068928b245bb05217c3d64930f422250802a2238fd231bc1e6caaa6
 producers:
   producer_2ef98c0ab9032a07:
     captured_with:
@@ -70,6 +75,10 @@ producers:
     captured_with:
       dynamo_v1_jail: 11.0.7
     capture_origin: origin_e1f4b14281912b19
+  producer_8b7c99e5d83b6db4:
+    captured_with:
+      dynamo_v1_jail: 11.0.13
+    capture_origin: origin_f910325c0fa084a1
 contexts:
   context_7b7ffa0535d27760:
     mode: unified
@@ -55285,30 +55294,10 @@ contexts:
         calls:
         - name: lookup
           arguments: '{"q":"literal </mm:think> suffix"}'
-  context_055cbd81a7656585:
+  context_e0c847ea63cb2eea:
     mode: unified
     record_metadata:
       dynamo_v1_jail_capture_provenance:
-        adapter_sha256: 8b91e604656573ef2b98198f4eacc3a0610f5f230305dd1b8d7c8508247bb8e1
-        cargo_lock_sha256: 7a0d511cba2995d4224f4e62755862e82d7d0fab5138b34407aa1d8e479a7cea
-        compatibility_flags:
-        - conformance_async_tool_api
-        - conformance_tool_api_schemas
-        - conformance_gpt_oss_no_reasoning_init
-        - conformance_reasoning_context
-        crate_checksum: 5d539ebe2b7528a53e0b18cc833c7c51dac474172566c1249c82aa0f41705a90
-        implementation: dynamo_v1_jail
-        job_sha256: c880ea9fd5523adcc45bfbfe0d6fa420b78dfad01db647d79ab193980ba4bf52
-        results_sha256: 800eebc2425d32a463a78646cc9768af93fc2c1e09f4a7e6b374dbd91f22f3e7
-        source_sha256: ff222066537e5b9f79503b0dae32b5c7a9764f0a86abcede0959b7fa3312eac7
-        version: 11.0.13
-      batch_final:
-        reasoning_text: ''
-        normal_text: ''
-        calls:
-        - name: lookup
-          arguments: '{"keys":{"item":["a","b"]}}'
-      dynamo_v1_capture_provenance:
         adapter_sha256: 7803daf8f8ee259953a33eaa20ea1e4323139595c2bac25b592df3d6e838df5d
         cargo_lock_sha256: b87aed29c649c7db133a1a2e9688d9b678dd32738c2f137ee52ca64fbef74a0f
         compatibility_flags:
@@ -55322,6 +55311,12 @@ contexts:
         results_sha256: af4742e00189a58a5438de7a1f275c1ffec4489fd1e6cd68abe9bb4866696688
         source_sha256: 37fcd2abc86fecf998850ed45f8b32a00d2998870644a094228fe90b44920707
         version: 11.0.13
+      batch_final:
+        reasoning_text: ''
+        normal_text: ''
+        calls:
+        - name: lookup
+          arguments: '{"keys":{"item":["a","b"]}}'
 record_defaults:
   member: conformance/fixtures-unified-v2/families/minimax_m3/dynamo_v1_jail-11.0.13.yaml
   producer: producer_0a6371acbc380014
@@ -58497,7 +58492,8 @@ records:
         arguments: '{"q":"literal </mm:think> suffix"}'
   minimax_m3_string_typed_nested_items:
     case_key: minimax_m3_string_typed_nested_items
-    context: context_055cbd81a7656585
+    producer: producer_8b7c99e5d83b6db4
+    context: context_e0c847ea63cb2eea
     request: 71f1dde6eb19c1fb026f809bcebe1b54ddf3d6578cb085611f62731ed4b420e1
     output:
       assembled:

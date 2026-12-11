@@ -1,4 +1,4 @@
-capture_selection: {"family":"minimax_m3","implementation":"dynamo_v1","lineage":[{"family":"minimax_m3","implementation":"dynamo_v1","kind":"history","path":"conformance/fixtures-unified-v2/families/minimax_m3/dynamo_v1-11.0.13.yaml","version":"11.0.13"}],"mode":"unified","payload_sha256":"dc80a52b01c9672c23744dcde6f250ae15b6180e1366f545c422908a6f80d9ad","source":"conformance/fixtures-unified-v2/families/minimax_m3/dynamo_v1-11.0.13.yaml","surface":"unified","version":"11.0.13"}
+capture_selection: {"family":"minimax_m3","implementation":"dynamo_v1","lineage":[{"family":"minimax_m3","implementation":"dynamo_v1","kind":"history","path":"conformance/fixtures-unified-v2/families/minimax_m3/dynamo_v1-11.0.13.yaml","version":"11.0.13"}],"mode":"unified","payload_sha256":"83ddbc55328144bfc7f0da0527c6836ec5dedf37348b24aa348839ef46f4e3ba","source":"conformance/fixtures-unified-v2/families/minimax_m3/dynamo_v1-11.0.13.yaml","surface":"unified","version":"11.0.13"}
 document:
   mode: unified
 schema_version: 3
@@ -41,6 +41,11 @@ origins:
     source_sha256: 98c5ce3fda5f4fd4bcc5d83068098c44a91a47a6b07c366be5ed09c183108ce1
     adapter_sha256: 79fc4d40273fef2b14b59052654583eb6c53cf85f72169a9f87d47d436ba4c8b
     job_sha256: 76562ce5a55e827cda40875a581a591246ae3ffd3905899b01327f25ace54b67
+  origin_c38c05ac4f5fac7f:
+    crate_version: 11.0.13
+    source_sha256: d4dc3e1242d7ed255211c570e76cd3029d72db71cb699d4009168f2a64fcf4f6
+    adapter_sha256: 0331f7c1312857c5eec64869a12c070b6ac90fb4469030cd70eb82feec221dd1
+    job_sha256: 23f789b96068928b245bb05217c3d64930f422250802a2238fd231bc1e6caaa6
 producers:
   producer_fb99ed97bafff494:
     captured_with:
@@ -70,6 +75,10 @@ producers:
     captured_with:
       dynamo_v1: 11.0.7
     capture_origin: origin_ff2c18a4cf7b6782
+  producer_d48a04d0adbd9427:
+    captured_with:
+      dynamo_v1: 11.0.13
+    capture_origin: origin_c38c05ac4f5fac7f
 contexts:
   context_ea04316e572d55eb:
     mode: unified
@@ -58755,6 +58764,7 @@ records:
         arguments: '{"q":"literal </mm:think> suffix"}'
   minimax_m3_string_typed_nested_items:
     case_key: minimax_m3_string_typed_nested_items
+    producer: producer_d48a04d0adbd9427
     context: context_96dd48d5b01b0238
     request: 71f1dde6eb19c1fb026f809bcebe1b54ddf3d6578cb085611f62731ed4b420e1
     output:
