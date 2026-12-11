@@ -370,6 +370,8 @@ fn parameter_value_end<'v>(
                 }
                 open.truncate(at);
             }
+            // A nameless opener is no tag, so a nameless closer stays unmatched.
+            None if tag.is_empty() => {}
             None => {
                 let parent = open.last().and_then(|(_, schema)| *schema);
                 let mut walker = SchemaWalker::new(root_schema);
@@ -1273,6 +1275,10 @@ mod tests {
                 vec![("run", serde_json::json!({"work_dir":"x"}))],
             ),
             (invoke("run", &format!("{ns}<>{ns}</>")), vec![]),
+            (
+                invoke("run", &format!("{ns}<payload>{ns}<>{ns}</>{ns}</payload>")),
+                vec![],
+            ),
             (
                 invoke(
                     "loose",

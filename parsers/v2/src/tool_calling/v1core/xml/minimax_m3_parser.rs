@@ -202,11 +202,9 @@ fn parameter_values<'a>(
             continue;
         }
 
-        let parameter_end = format!("{}</{}>", config.namespace_token, parameter_name);
+        // An opener left unpaired (EOF recovery) ends at its first equivalent closer.
         let Some((value_end, after_close)) = close_tags.get(&value_start).copied().or_else(|| {
-            body[value_start..]
-                .find(parameter_end.as_str())
-                .map(|rel| (value_start + rel, value_start + rel + parameter_end.len()))
+            first_matching_closer(body, value_start, &config.namespace_token, parameter_name)
         }) else {
             break;
         };
@@ -463,9 +461,8 @@ fn complete_tag<'b>(body: &'b str, tag_start: usize, tag_open: &str) -> Option<(
 }
 
 // The first closer at or after `from` whose name `closing_tag_matches` `name`, as
-// (closer start, closer end). A string value ends there: the template writes strings
-// unescaped, so an equivalent closer inside one is reserved.
-pub(crate) fn first_matching_closer(
+// (closer start, closer end).
+fn first_matching_closer(
     text: &str,
     from: usize,
     namespace_token: &str,
@@ -499,6 +496,8 @@ fn match_close_tags(
     let mut matched = HashMap::new();
     let mut path: Vec<String> = Vec::new();
     let tag_open = format!("{namespace_token}<");
+    // Built on the first string value, so each string finds its closer in log time.
+    let mut closers: Option<HashMap<String, Vec<(usize, usize)>>> = None;
     let mut cursor = 0;
     while let Some(tag_rel) = body[cursor..].find(tag_open.as_str()) {
         let tag_start = cursor + tag_rel;
@@ -533,9 +532,15 @@ fn match_close_tags(
                 let name = tag;
                 let value_start = tag_end;
                 path.push(name.to_string());
+                // A string value ends at its first equivalent closer: the template
+                // writes strings unescaped, so such a closer inside one is reserved.
                 if matches!(path_kind(scope, &path), M3ParameterKind::LiteralString)
-                    && let Some((at, end)) =
-                        first_matching_closer(body, value_start, namespace_token, name)
+                    && let Some(&(at, end)) = closers
+                        .get_or_insert_with(|| closer_index(body, &tag_open))
+                        .get(&camel_case_name(name))
+                        .and_then(|spans| {
+                            spans.get(spans.partition_point(|&(start, _)| start < value_start))
+                        })
                 {
                     matched.insert(value_start, (at, end));
                     cursor = end;
@@ -547,6 +552,25 @@ fn match_close_tags(
         }
     }
     Ok(matched)
+}
+
+// Every complete closer in `body`, grouped by `camel_case_name` in text order.
+fn closer_index(body: &str, tag_open: &str) -> HashMap<String, Vec<(usize, usize)>> {
+    let mut closers: HashMap<String, Vec<(usize, usize)>> = HashMap::new();
+    let mut cursor = 0;
+    while let Some(rel) = body[cursor..].find(tag_open) {
+        let start = cursor + rel;
+        cursor = start + tag_open.len();
+        if let Some((tag, end)) = complete_tag(body, start, tag_open)
+            && let Some(close) = tag.strip_prefix('/')
+        {
+            closers
+                .entry(camel_case_name(close))
+                .or_default()
+                .push((start, end));
+        }
+    }
+    closers
 }
 
 // Preserves duplicate XML tags by collecting repeated values into arrays.
@@ -1046,7 +1070,7 @@ mod tests {
     use crate::tool_calling::arguments::MAX_SCHEMA_WORK;
     use serde_json::json;
 
-    fn closer_tools() -> [crate::Tool; 4] {
+    fn closer_tools() -> [crate::Tool; 5] {
         let tool = |name: &str, parameters| crate::Tool {
             name: name.into(),
             description: None,
@@ -1079,7 +1103,34 @@ mod tests {
                 "loose",
                 json!({"type": "object", "additionalProperties": {"type": "integer"}}),
             ),
+            tool(
+                "nest",
+                json!({"properties": {"work_dir": {
+                    "type": "object", "properties": {"work_dir": {"type": "string"}}
+                }}}),
+            ),
         ]
+    }
+
+    #[test]
+    fn unpaired_opener_recovers_at_an_equivalent_closer() {
+        use crate::unified::assemble;
+        let ns = "]<]minimax[>[";
+        // The outer closer is missing, so recovery ends the outer value at the first
+        // closer that names it; either spelling of that closer recovers the same call.
+        let recovered = |closer: &str| {
+            let input = format!(
+                "{ns}<tool_call>{ns}<invoke name=\"nest\">{ns}<work_dir>{ns}<work_dir>x{ns}</{closer}>{ns}</invoke>{ns}</tool_call>"
+            );
+            [1, input.len()].map(|width| {
+                let (result, _, events) = stream_closer_case(&input, width);
+                result.unwrap();
+                assemble(&events)
+            })
+        };
+        let exact = recovered("work_dir");
+        assert!(!exact[0].is_empty());
+        assert_eq!(recovered("workDir"), exact);
     }
 
     // Feeds `input` in `width`-byte chunks. Returns the finish result, the events
@@ -1332,6 +1383,10 @@ mod tests {
             ),
             // A nameless closer names no open tag, in batch and streaming alike.
             (invoke("run", &format!("{ns}<>{ns}</>")), vec![]),
+            (
+                invoke("run", &format!("{ns}<payload>{ns}<>{ns}</>{ns}</payload>")),
+                vec![],
+            ),
             // Alone, a malformed call is dropped with no error, at any depth.
             (bad_nested.clone(), vec![]),
             (bad_top.clone(), vec![]),
