@@ -82,8 +82,13 @@ impl<E: InvokeEmitter + Send> NativeUnified for ScannerUnified<E> {
     }
 
     fn set_tool_policy(&mut self, policy: ToolCallPolicy) -> bool {
+        if !self.scanner.has_envelope()
+            && policy.argument_framing != super::ArgumentFraming::Lenient
+        {
+            return false;
+        }
         self.scanner.set_tool_policy(policy);
-        self.scanner.has_envelope()
+        true
     }
 
     fn apply_native_init(&mut self, init: &UnifiedParserInit) -> Result<()> {
