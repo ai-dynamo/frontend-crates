@@ -1683,9 +1683,9 @@ fn glm_sort_detection_follows_template_behavior_not_spelling() {
 }
 
 #[test]
-fn id_sorted_results_are_not_misclassified_as_call_order() {
-    let source = r#"
-{%- for m in messages | selectattr('role', 'equalto', 'tool') | sort(attribute='tool_call_id') -%}
+fn id_sorted_templates_keep_arrival_media_order() {
+    let render = r#"
+{%- macro render(m) -%}
     {%- if m.content is string -%}
         {{- m.content -}}
     {%- else -%}
@@ -1697,22 +1697,146 @@ fn id_sorted_results_are_not_misclassified_as_call_order() {
             {%- endif -%}
         {%- endfor -%}
     {%- endif -%}
-{%- endfor -%}
+{%- endmacro -%}
+{%- set results = messages | selectattr('role', 'equalto', 'tool') | list -%}
 "#;
-    let formatter = glm_formatter(source);
-    // Actual call order is b,a,c; results already arrive in lexical a,b,c
-    // order. Therefore ID sorting keeps the original prompt/media pairing.
-    let mut body = request("a", [0, 1, 2]);
-    body["messages"][1]["tool_calls"]
-        .as_array_mut()
-        .unwrap()
-        .swap(0, 1);
-    assert_glm_body_alignment(
-        formatter.as_ref(),
-        &body,
-        &["IMG_A1_", "IMG_A2_", "IMG_B1_", "IMG_C1_"],
-        &HashMap::new(),
+    let shapes = [
+        (
+            "sort",
+            "{%- for m in results | sort(attribute='tool_call_id') -%}{{- render(m) -}}{%- endfor -%}",
+            [0, 1, 2],
+        ),
+        (
+            "sort|reverse",
+            "{%- for m in results | sort(attribute='tool_call_id') | reverse -%}{{- render(m) -}}{%- endfor -%}",
+            [2, 1, 0],
+        ),
+        (
+            "groupby",
+            "{%- for group in results | groupby('tool_call_id') -%}{%- for m in group.list -%}{{- render(m) -}}{%- endfor -%}{%- endfor -%}",
+            [0, 1, 2],
+        ),
+        (
+            "map|sort",
+            "{%- for id in results | map(attribute='tool_call_id') | sort -%}{%- for m in results if m.tool_call_id == id -%}{{- render(m) -}}{%- endfor -%}{%- endfor -%}",
+            [0, 1, 2],
+        ),
+    ];
+    let mut failures = Vec::new();
+    for (shape, loop_source, id_order) in shapes {
+        for extra_read in ["", "{%- set unused_id = results[0].tool_call_id -%}"] {
+            let source = format!("{render}{extra_read}{loop_source}");
+            for protect in [false, true] {
+                let formatter = glm_formatter_with_options(json!(source), protect, true);
+                for arrival in PERMUTATIONS {
+                    let mut body = request("a", arrival);
+                    // Assistant call order b,a,c deliberately differs from ID order.
+                    body["messages"][1]["tool_calls"]
+                        .as_array_mut()
+                        .unwrap()
+                        .swap(0, 1);
+                    let typed: dynamo_protocols::types::CreateChatCompletionRequest =
+                        serde_json::from_value(body.clone()).unwrap();
+                    let raw = RawRequest(body.clone());
+                    let messages = body["messages"].as_array().unwrap();
+                    let expected_slots: Vec<_> = id_order
+                        .into_iter()
+                        .flat_map(|i| LABELS[i].iter().copied())
+                        .collect();
+                    let arrival_images: Vec<_> =
+                        messages.iter().flat_map(message_image_labels).collect();
+                    for (kind, request) in [
+                        ("typed", &typed as &dyn OAIChatLikeRequest),
+                        ("raw", &raw as &dyn OAIChatLikeRequest),
+                    ] {
+                        let context = format!(
+                            "{shape}, extra_read={}, protect={protect}, arrival={arrival:?}, {kind}",
+                            !extra_read.is_empty()
+                        );
+                        let prompt = formatter.render_prompt(request).unwrap();
+                        let slots = prompt_image_labels(prompt.as_str(), "<|image|>");
+                        assert_eq!(slots, expected_slots, "{context}: template ID order");
+                        let order = formatter.media_message_order(request);
+                        if order.is_some() {
+                            failures.push(format!(
+                                "{context}: expected no media-order override, got {order:?}"
+                            ));
+                        }
+                        let images: Vec<_> = order
+                            .unwrap_or_else(|| (0..messages.len()).collect())
+                            .into_iter()
+                            .flat_map(|i| message_image_labels(&messages[i]))
+                            .collect();
+                        if images != arrival_images {
+                            failures.push(format!("{context}: supplied images {images:?}, arrival images {arrival_images:?}"));
+                        }
+                        // Main leaves template-owned ID sorts unsupported: image
+                        // ownership agrees only when arrival matches that ID order.
+                        if (slots == images) != (arrival == id_order) {
+                            failures.push(format!(
+                                "{context}: prompt slots {slots:?}, supplied images {images:?}"
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn glm_unused_id_sort_keeps_stock_call_order() {
+    let source = format!(
+        "{{%- set unused = messages | selectattr('role', 'equalto', 'tool') | sort(attribute='tool_call_id') -%}}{GLM_TEMPLATE}"
     );
+    for protect in [false, true] {
+        let formatter = glm_formatter_with_options(json!(source), protect, true);
+        let stock = glm_formatter_with_options(json!(GLM_TEMPLATE), protect, true);
+        for arrival in PERMUTATIONS {
+            let mut body = request("a", arrival);
+            body["messages"][1]["tool_calls"]
+                .as_array_mut()
+                .unwrap()
+                .swap(0, 1);
+            let typed: dynamo_protocols::types::CreateChatCompletionRequest =
+                serde_json::from_value(body.clone()).unwrap();
+            let raw = RawRequest(body.clone());
+            let messages = body["messages"].as_array().unwrap();
+            let order: Vec<_> = [0, 1]
+                .into_iter()
+                .chain([1, 0, 2].map(|i| 2 + arrival.iter().position(|&j| j == i).unwrap()))
+                .collect();
+            let expected_hook =
+                (!order.iter().copied().eq(0..order.len())).then_some(order.clone());
+            let expected_images: Vec<_> = order
+                .iter()
+                .flat_map(|&i| message_image_labels(&messages[i]))
+                .collect();
+            for (kind, request) in [
+                ("typed", &typed as &dyn OAIChatLikeRequest),
+                ("raw", &raw as &dyn OAIChatLikeRequest),
+            ] {
+                let context = format!("protect={protect}, arrival={arrival:?}, {kind}");
+                let prompt = formatter.render_prompt(request).unwrap();
+                assert_eq!(
+                    prompt.as_str(),
+                    stock.render_prompt(request).unwrap().as_str(),
+                    "{context}: unused sort changed stock prompt"
+                );
+                assert_eq!(
+                    formatter.media_message_order(request),
+                    expected_hook,
+                    "{context}: stock GLM must retain call order"
+                );
+                assert_eq!(
+                    prompt_image_labels(prompt.as_str(), "<|image|>"),
+                    expected_images,
+                    "{context}: stock prompt image ownership"
+                );
+            }
+        }
+    }
 }
 
 #[test]

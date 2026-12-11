@@ -259,8 +259,13 @@ fn detect_tool_calls_arguments_string(
 
 /// Conservative load-time extension of SGLang's tool-result ID-read gate.
 /// Reading an ID does not prove sorting; canonicalizing eligible media runs
-/// before rendering makes sorting and arrival-order templates agree on input.
+/// before rendering gives call-order and arrival-order templates the same input.
+/// Recognized ID-value orderings instead retain main's root-template GLM gate.
 fn template_may_reorder_tool_results(env: &Environment, template_name: &str) -> bool {
+    let legacy_glm = env.get_template(template_name).is_ok_and(|template| {
+        template.source().contains("ns_chk.can_sort") && template.source().contains("tc_id_exists")
+    });
+    let mut reads_id = false;
     let mut pending = vec![template_name.to_owned()];
     let mut visited = HashSet::new();
     while let Some(name) = pending.pop() {
@@ -294,15 +299,16 @@ fn template_may_reorder_tool_results(env: &Environment, template_name: &str) -> 
                     continue;
                 }
                 let tokens = read_gate_tokens(env, code.trim().trim_matches(['-', '+']).trim());
-                if code_reads_tool_call_id(&tokens) {
-                    return true;
+                if code_orders_tool_results_by_id(&tokens) {
+                    return legacy_glm;
                 }
+                reads_id |= code_reads_tool_call_id(&tokens);
                 if block && tokens.first().is_some_and(|token| token.name("include")) {
                     if let Some(names) = included_template_names(&tokens[1..]) {
                         pending.extend(names);
                     } else {
                         // A request-selected include may choose any registered
-                        // source. This deliberately errs toward canonicalization.
+                        // source, including one with an ID-value ordering.
                         pending.extend(env.templates().map(|(name, _)| name.to_owned()));
                     }
                 }
@@ -312,7 +318,7 @@ fn template_may_reorder_tool_results(env: &Environment, template_name: &str) -> 
             }
         }
     }
-    false
+    reads_id
 }
 
 #[derive(Debug)]
@@ -419,43 +425,149 @@ fn argument_ends(tokens: &[ReadGateToken<'_>], cursor: usize) -> bool {
         .is_some_and(|token| token.symbol(',') || token.symbol(')'))
 }
 
+fn literal_filter_attribute<'a>(
+    tokens: &'a [ReadGateToken<'_>],
+    pipe: usize,
+) -> Option<(&'a str, std::ops::Range<usize>, usize)> {
+    if !tokens.get(pipe + 2)?.symbol('(') {
+        return None;
+    }
+    let start = pipe + 3;
+    let mut attribute = None;
+    let mut depth = 0usize;
+    for cursor in start..tokens.len() {
+        let token = &tokens[cursor];
+        if depth == 0 {
+            if token.symbol(')') {
+                return attribute.map(|(value, range)| (value, range, cursor + 1));
+            }
+            let value = if (cursor == start || tokens[cursor - 1].symbol(','))
+                && token.name("attribute")
+                && tokens
+                    .get(cursor + 1)
+                    .is_some_and(|token| token.symbol('='))
+            {
+                Some(cursor + 2)
+            } else if cursor == start && tokens[pipe + 1].name("groupby") {
+                Some(cursor)
+            } else {
+                None
+            };
+            if let Some(value) = value
+                && let Some((key, end)) = string_argument(tokens, value)
+                && argument_ends(tokens, end)
+            {
+                attribute = Some((key, value..end));
+            }
+        }
+        match token {
+            ReadGateToken::Symbol('(' | '[' | '{') => depth += 1,
+            ReadGateToken::Symbol(')' | ']' | '}') => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+    }
+    None
+}
+
+fn code_orders_tool_results_by_id(tokens: &[ReadGateToken<'_>]) -> bool {
+    tokens.iter().enumerate().any(|(index, token)| {
+        if !token.symbol('|') {
+            return false;
+        }
+        let Some(filter) = tokens.get(index + 1) else {
+            return false;
+        };
+        if !(filter.name("sort") || filter.name("groupby") || filter.name("map")) {
+            return false;
+        }
+        let Some((key, _, end)) = literal_filter_attribute(tokens, index) else {
+            return false;
+        };
+        if filter.name("sort") {
+            return key.split(',').any(|key| key.trim() == "tool_call_id");
+        }
+        key == "tool_call_id"
+            && (filter.name("groupby") || mapped_ids_are_sorted(tokens, index, end))
+    })
+}
+
+fn mapped_ids_are_sorted(tokens: &[ReadGateToken<'_>], pipe: usize, mut cursor: usize) -> bool {
+    let mut groups = None;
+    loop {
+        if tokens.get(cursor).is_some_and(|token| token.symbol(')')) {
+            let groups = groups.get_or_insert_with(|| {
+                let mut groups = Vec::new();
+                for (index, token) in tokens[..pipe].iter().enumerate() {
+                    match token {
+                        ReadGateToken::Symbol('(' | '[' | '{') => groups.push(index),
+                        ReadGateToken::Symbol(')' | ']' | '}') => {
+                            groups.pop();
+                        }
+                        _ => {}
+                    }
+                }
+                groups
+            });
+            let Some(open) = groups.pop() else {
+                return false;
+            };
+            // Only unwrap grouping, not a function argument or a tuple.
+            if open > 0
+                && match &tokens[open - 1] {
+                    ReadGateToken::Name(name) => {
+                        !matches!(*name, "in" | "if" | "else" | "and" | "or" | "not")
+                    }
+                    ReadGateToken::Symbol(')' | ']') => true,
+                    _ => false,
+                }
+            {
+                return false;
+            }
+            let mut depth = 0usize;
+            for token in &tokens[open + 1..cursor] {
+                match token {
+                    ReadGateToken::Symbol(',') if depth == 0 => return false,
+                    ReadGateToken::Symbol('(' | '[' | '{') => depth += 1,
+                    ReadGateToken::Symbol(')' | ']' | '}') => depth = depth.saturating_sub(1),
+                    _ => {}
+                }
+            }
+            cursor += 1;
+        } else if tokens.get(cursor).is_some_and(|token| token.symbol('|'))
+            && let Some(filter) = tokens.get(cursor + 1)
+        {
+            if filter.name("sort") {
+                return true;
+            }
+            if !filter.name("list") {
+                return false;
+            }
+            cursor += 2;
+            if tokens.get(cursor).is_some_and(|token| token.symbol('(')) {
+                if !tokens
+                    .get(cursor + 1)
+                    .is_some_and(|token| token.symbol(')'))
+                {
+                    return false;
+                }
+                cursor += 2;
+            }
+        } else {
+            return false;
+        }
+    }
+}
+
 fn code_reads_tool_call_id(tokens: &[ReadGateToken<'_>]) -> bool {
     let mut sort_attributes = HashSet::new();
     for (index, token) in tokens.iter().enumerate() {
-        if !token.symbol('|')
-            || !tokens
+        if token.symbol('|')
+            && tokens
                 .get(index + 1)
                 .is_some_and(|token| token.name("sort"))
-            || !tokens.get(index + 2).is_some_and(|token| token.symbol('('))
+            && let Some((_, range, _)) = literal_filter_attribute(tokens, index)
         {
-            continue;
-        }
-        let start = index + 3;
-        let mut depth = 0usize;
-        for cursor in start..tokens.len() {
-            let token = &tokens[cursor];
-            if depth == 0 {
-                if token.symbol(')') {
-                    break;
-                }
-                if (cursor == start || tokens[cursor - 1].symbol(','))
-                    && token.name("attribute")
-                    && tokens
-                        .get(cursor + 1)
-                        .is_some_and(|token| token.symbol('='))
-                    && let Some((_, end)) = string_argument(tokens, cursor + 2)
-                    && argument_ends(tokens, end)
-                {
-                    // Exclude only a literal sort key, never another argument
-                    // or an ID read inside a compound attribute expression.
-                    sort_attributes.extend(cursor + 2..end);
-                }
-            }
-            match token {
-                ReadGateToken::Symbol('(' | '[' | '{') => depth += 1,
-                ReadGateToken::Symbol(')' | ']' | '}') => depth = depth.saturating_sub(1),
-                _ => {}
-            }
+            sort_attributes.extend(range);
         }
     }
     tokens.iter().enumerate().any(|(index, token)| match token {
@@ -1369,7 +1481,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn tool_result_read_gate_covers_executable_id_constants_except_sort_keys() {
+    fn tool_result_read_gate_covers_executable_ids_except_id_orderings() {
         for expression in [
             "m.tool_call_id",
             "m['tool_call_id']",
@@ -1386,15 +1498,12 @@ mod tests {
             "['tool_call_id']",
             "m | attr('tool_call_id')",
             "m['tool_call' ~ '_id']",
-            "results | groupby('tool_call_id')",
             "results | unique(attribute='tool_call_id')",
             "results | selectattr('role', 'equalto', 'tool_call_id')",
             "m.get(key='tool_call_id')",
             "results | sort(attribute=m.get('tool_call_id'))",
             "results | sort(attribute=('content' if m.tool_call_id else 'role'))",
-            "results | sort(attribute='tool_call_id', reverse=m.get('tool_call_id'))",
             "results | sort(attribute='content', reverse=(m | attr('tool_call_id')))",
-            "results | sort(attribute='tool_call_id') ~ 'tool_call_id'",
             r#"m["tool\u005fcall_id"]"#,
         ] {
             let env = env_with_default(&format!("{{{{ {expression} }}}}"));
@@ -1411,6 +1520,10 @@ mod tests {
             "results | sort(reverse=false, attribute=('tool_' 'call_id'),)",
             "results | sort(attribute='tool_call_id') | sort(attribute='tool_call_id')",
             "results | sort(attribute='tool_call')",
+            "results | groupby('tool_call_id')",
+            "results | sort(attribute='tool_call_id', reverse=m.get('tool_call_id'))",
+            "results | sort(attribute='tool_call_id') ~ 'tool_call_id'",
+            "results | map(attribute='tool_call_id') | sort",
         ] {
             let env = env_with_default(&format!("{{{{ {expression} }}}}"));
             assert!(
@@ -1418,6 +1531,78 @@ mod tests {
                 "{expression}"
             );
         }
+    }
+
+    #[test]
+    fn tool_result_id_orderings_retain_main_root_template_classification() {
+        let env = env_with_default("{# ns_chk.can_sort tc_id_exists #}{{ m.content }}");
+        assert!(!template_may_reorder_tool_results(&env, "default"));
+        for expression in [
+            "results | sort(attribute='tool_call_id')",
+            "results | sort(attribute=(('tool_' 'call_id')), reverse=m.tool_call_id)",
+            "results | sort(attribute='role, tool_call_id') | reverse",
+            "results | groupby('tool_call_id')",
+            "results | groupby(attribute='tool_call_id')",
+            "results | map(attribute='tool_call_id') | sort",
+            "results | map(default=m.tool_call_id, attribute='tool_call_id') | list() | sort",
+            "((results | map(attribute=(('tool_call_id'))))) | sort(reverse=true)",
+        ] {
+            for legacy in [false, true] {
+                // This deliberately freezes main's source check, not a proof
+                // that the GLM block executes or that an ID sort is supported.
+                let prefix = if legacy {
+                    "{# ns_chk.can_sort tc_id_exists #}"
+                } else {
+                    ""
+                };
+                let source =
+                    format!("{prefix}{{% set unused = m.tool_call_id %}}{{{{ {expression} }}}}");
+                let env = env_with_default(&source);
+                assert_eq!(
+                    template_may_reorder_tool_results(&env, "default"),
+                    legacy,
+                    "{expression}, legacy={legacy}"
+                );
+            }
+        }
+        for expression in [
+            "['tool_call_id'] | sort",
+            "results | sort(attribute=m.get('tool_call_id'))",
+            "results | sort(attribute='content', reverse=m.tool_call_id)",
+            "results | map(attribute='tool_call_id') ~ (other | sort)",
+            "results | map(attribute='tool_call_id') | select('equalto', other | sort)",
+            "f(results | map(attribute='tool_call_id')) | sort",
+            "('sentinel', results | map(attribute='tool_call_id')) | sort",
+            "results | map(attribute='role,tool_call_id') | sort",
+            "results | groupby('role,tool_call_id')",
+            "results | dictsort",
+        ] {
+            let env = env_with_default(&format!("{{{{ m.tool_call_id }}}}{{{{ {expression} }}}}"));
+            assert!(
+                template_may_reorder_tool_results(&env, "default"),
+                "unrelated or unrecognized order: {expression}"
+            );
+        }
+    }
+
+    #[test]
+    fn tool_result_id_orderings_follow_includes_without_inheriting_legacy_markers() {
+        let mut env = env_with_default("{{ m.tool_call_id }}{% include 'order' %}");
+        env.add_template_owned(
+            "order",
+            "{# ns_chk.can_sort tc_id_exists #}{{ results | groupby('tool_call_id') }}".to_owned(),
+        )
+        .unwrap();
+        assert!(!template_may_reorder_tool_results(&env, "default"));
+        env.add_template_owned(
+            "tool_use",
+            "{# ns_chk.can_sort tc_id_exists #}{% include 'order' %}".to_owned(),
+        )
+        .unwrap();
+        assert!(template_may_reorder_tool_results(&env, "tool_use"));
+        env.add_template_owned("dynamic", "{% include selected_template %}".to_owned())
+            .unwrap();
+        assert!(!template_may_reorder_tool_results(&env, "dynamic"));
     }
 
     #[test]
@@ -1429,6 +1614,11 @@ mod tests {
         ));
         assert!(!template_may_reorder_tool_results(&env, "default"));
         let env = env_with_default("{% set key = 'tool_call_id' %}{{ m[key] }}");
+        assert!(template_may_reorder_tool_results(&env, "default"));
+        let env = env_with_default(concat!(
+            "{{ m.tool_call_id }}{# {{ results | groupby('tool_call_id') }} #}",
+            "{% raw %}{{ results | sort(attribute='tool_call_id') }}{% endraw %}",
+        ));
         assert!(template_may_reorder_tool_results(&env, "default"));
     }
 
