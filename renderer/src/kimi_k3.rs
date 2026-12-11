@@ -130,7 +130,7 @@ impl KimiK3Formatter {
         }
 
         let response_format = req.response_format().map(json_value).transpose()?;
-        build_chat_segments(
+        let prompt = build_chat_segments(
             &messages,
             tools.as_ref(),
             tool_choice_kind,
@@ -139,7 +139,8 @@ impl KimiK3Formatter {
             req.should_add_generation_prompt(),
             thinking,
             thinking_effort,
-        )
+        )?;
+        Ok(prompt.with_applied_thinking(Some(thinking)))
     }
 }
 
@@ -1382,7 +1383,9 @@ mod tests {
         request
             .args
             .insert("thinking".to_string(), Value::Bool(false));
-        let rendered = fmt().render(&request).unwrap();
+        let prompt = fmt().render_prompt(&request).unwrap();
+        assert_eq!(prompt.applied_thinking(), Some(false));
+        let rendered = prompt.as_str();
         assert_eq!(
             rendered,
             concat!(

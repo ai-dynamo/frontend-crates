@@ -121,7 +121,7 @@ impl MistralFormatter {
         Ok(Self { version, settings })
     }
 
-    fn build_segments(&self, req: &dyn OAIChatLikeRequest) -> Result<Vec<RenderedSegment>> {
+    fn build_prompt(&self, req: &dyn OAIChatLikeRequest) -> Result<RenderedPrompt> {
         let messages =
             crate::messages_to_json(req).context("Failed to convert Mistral messages")?;
         crate::reject_unsupported_partial_assistant(&messages)?;
@@ -153,7 +153,12 @@ impl MistralFormatter {
             .transpose()
             .context("Failed to convert Mistral tools")?;
         let tools_json = render_tools(tools.as_ref())?;
-        let settings_json = self.render_settings(req)?;
+        let settings = self.model_settings(req)?;
+        let applied_thinking = settings
+            .get("reasoning_effort")
+            .and_then(Value::as_str)
+            .map(|effort| effort != "none");
+        let settings_json = (!settings.is_empty()).then(|| json_dumps(&Value::Object(settings)));
         let messages = aggregate_messages(messages, self.version);
         // Without a generation prompt, a final assistant turn is continued: it
         // renders as mistral-common's `prefix` message, open and without `</s>`.
@@ -221,14 +226,13 @@ impl MistralFormatter {
                 }
             }
         }
-        Ok(out.0)
+        Ok(RenderedPrompt::segmented(out.0).with_applied_thinking(applied_thinking))
     }
 
-    /// Render the `[MODEL_SETTINGS]` JSON, or `None` when no setting applies.
-    fn render_settings(&self, req: &dyn OAIChatLikeRequest) -> Result<Option<String>> {
+    fn model_settings(&self, req: &dyn OAIChatLikeRequest) -> Result<Map<String, Value>> {
         let Some(builder) = &self.settings else {
             // v13 prompts carry no settings; upstream vLLM ignores both fields.
-            return Ok(None);
+            return Ok(Map::new());
         };
 
         // Keys are emitted in sorted order, as mistral-common does.
@@ -268,7 +272,7 @@ impl MistralFormatter {
             }
         }
 
-        Ok((!settings.is_empty()).then(|| json_dumps(&Value::Object(settings))))
+        Ok(settings)
     }
 }
 
@@ -286,7 +290,7 @@ impl OAIPromptFormatter for MistralFormatter {
     }
 
     fn render_prompt(&self, req: &dyn OAIChatLikeRequest) -> Result<RenderedPrompt> {
-        Ok(RenderedPrompt::segmented(self.build_segments(req)?))
+        self.build_prompt(req)
     }
 
     /// Tool results are reordered by call order, and their images with them.
@@ -1127,9 +1131,10 @@ mod tests {
             .args
             .insert("reasoning_effort".to_string(), json!("high"));
 
-        let rendered = v15().render(&request).unwrap();
+        let rendered = v15().render_prompt(&request).unwrap();
+        assert_eq!(rendered.applied_thinking(), Some(true));
         assert_eq!(
-            rendered,
+            rendered.as_str(),
             concat!(
                 "<s>[SYSTEM_PROMPT]S[/SYSTEM_PROMPT]",
                 r#"[AVAILABLE_TOOLS][{"type": "function", "function": {"name": "math_interpreter","#,
