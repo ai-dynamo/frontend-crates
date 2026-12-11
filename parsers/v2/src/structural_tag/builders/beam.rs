@@ -23,8 +23,9 @@
 //! - a JSON value is held only when its schema uses keywords XGrammar compiles, where the
 //!   serving layer compiles the schema to find out.
 //!
-//! A bare dictionary parameter with inherited definitions is explicitly open. This keeps
-//! copying tool-level definitions from changing which dictionaries XGrammar accepts.
+//! When copying tool-level definitions, Dynamo deliberately adds `additionalProperties: true`
+//! to a held tool argument whose schema contains only `"type": "object"` and optional
+//! annotations that XGrammar ignores. SGLang copies the definitions without adding that keyword.
 //!
 //! Under automatic choice, held names must be ASCII: XGrammar cannot exclude a
 //! non-ASCII name from the loose fallback without weakening its argument schema.

@@ -1243,6 +1243,7 @@ fn escaped_local_ref_xml_xgrammar() {
 fn beam_dictionary_tool_parameter_with_inherited_definitions() {
     let builder = structural_tag_builder_for_family("beam").unwrap();
     let dictionary = json!({"type": "object"});
+    let annotated = json!({"type": "object", "description": "Event payload"});
     let closed = json!({"type": "object", "additionalProperties": false});
     let empty_defs = ("$defs", json!({}));
     let legacy_defs = ("definitions", json!({"Other": {"type": "string"}}));
@@ -1251,6 +1252,7 @@ fn beam_dictionary_tool_parameter_with_inherited_definitions() {
     for (case, definitions, payload_schema, allows_keys) in [
         ("no-defs", None, &dictionary, true),
         ("empty-defs", Some(&empty_defs), &dictionary, true),
+        ("description", Some(&empty_defs), &annotated, true),
         ("legacy-defs", Some(&legacy_defs), &dictionary, true),
         ("closed", Some(&empty_defs), &closed, false),
     ] {
