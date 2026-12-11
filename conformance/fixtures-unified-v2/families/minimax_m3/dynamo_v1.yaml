@@ -1,4 +1,4 @@
-capture_selection: {"family":"minimax_m3","implementation":"dynamo_v1","lineage":[{"family":"minimax_m3","implementation":"dynamo_v1","kind":"history","path":"conformance/fixtures-unified-v2/families/minimax_m3/dynamo_v1-11.0.13.yaml","version":"11.0.13"}],"mode":"unified","payload_sha256":"5dc2f22fed9a1f4b31218b0131c09cdc4d8205b8cc2813665be9da6457e90249","source":"conformance/fixtures-unified-v2/families/minimax_m3/dynamo_v1-11.0.13.yaml","surface":"unified","version":"11.0.13"}
+capture_selection: {"family":"minimax_m3","implementation":"dynamo_v1","lineage":[{"family":"minimax_m3","implementation":"dynamo_v1","kind":"history","path":"conformance/fixtures-unified-v2/families/minimax_m3/dynamo_v1-11.0.13.yaml","version":"11.0.13"}],"mode":"unified","payload_sha256":"1461aeb94d0ba59ac42479955f72cd8c56edf14d437c6bb07fd62d0e3f59eddf","source":"conformance/fixtures-unified-v2/families/minimax_m3/dynamo_v1-11.0.13.yaml","surface":"unified","version":"11.0.13"}
 document:
   mode: unified
 schema_version: 3
@@ -41,6 +41,11 @@ origins:
     source_sha256: 98c5ce3fda5f4fd4bcc5d83068098c44a91a47a6b07c366be5ed09c183108ce1
     adapter_sha256: 79fc4d40273fef2b14b59052654583eb6c53cf85f72169a9f87d47d436ba4c8b
     job_sha256: 76562ce5a55e827cda40875a581a591246ae3ffd3905899b01327f25ace54b67
+  origin_f1074c491df00323:
+    crate_version: 11.0.13
+    source_sha256: 69bcf5d8d375038463f90e4e8d0e8bced3ac1571f8aead10eaa88f5ebaf611ee
+    adapter_sha256: 0331f7c1312857c5eec64869a12c070b6ac90fb4469030cd70eb82feec221dd1
+    job_sha256: de79e591dcfc2797cef580b1efef40aaa718f1f77ac946001ca9fc0cdc4e70e8
 producers:
   producer_fb99ed97bafff494:
     captured_with:
@@ -70,6 +75,10 @@ producers:
     captured_with:
       dynamo_v1: 11.0.7
     capture_origin: origin_ff2c18a4cf7b6782
+  producer_0feb2be324c073b2:
+    captured_with:
+      dynamo_v1: 11.0.13
+    capture_origin: origin_f1074c491df00323
 contexts:
   context_ea04316e572d55eb:
     mode: unified
@@ -55698,6 +55707,154 @@ contexts:
         calls:
         - name: lookup
           arguments: '{"q":"literal </mm:think> suffix"}'
+  context_fe7954338ff62ed7:
+    mode: unified
+    record_metadata:
+      batch_final:
+        reasoning_text: ''
+        normal_text: ''
+        calls:
+        - name: run
+          arguments: '{}'
+      dynamo_v1_capture_provenance:
+        implementation: dynamo_v1
+        version: 11.0.13
+        source_sha256: 69bcf5d8d375038463f90e4e8d0e8bced3ac1571f8aead10eaa88f5ebaf611ee
+        adapter_sha256: 0331f7c1312857c5eec64869a12c070b6ac90fb4469030cd70eb82feec221dd1
+        job_sha256: de79e591dcfc2797cef580b1efef40aaa718f1f77ac946001ca9fc0cdc4e70e8
+        crate_checksum: 5d539ebe2b7528a53e0b18cc833c7c51dac474172566c1249c82aa0f41705a90
+        cargo_lock_sha256: a281290f2c240412d7b1f3b21f55c2836b15e9c68151ddb71477002c86566213
+        compatibility_flags:
+        - conformance_async_tool_api
+        - conformance_tool_api_schemas
+        - conformance_gpt_oss_no_reasoning_init
+        - conformance_no_jail
+        - conformance_reasoning_context
+        results_sha256: 3e6fbb458b3d3c6f64b3b61fa35e041517ae85e1dc33e64d42b4f0d1d297180d
+  context_bb99d3b9d174b0b1:
+    mode: unified
+    record_metadata:
+      batch_final:
+        reasoning_text: ''
+        normal_text: ''
+        calls:
+        - name: run
+          arguments: '{"cfg":{"work_dir":"/tmp"}}'
+      dynamo_v1_capture_provenance:
+        implementation: dynamo_v1
+        version: 11.0.13
+        source_sha256: 69bcf5d8d375038463f90e4e8d0e8bced3ac1571f8aead10eaa88f5ebaf611ee
+        adapter_sha256: 0331f7c1312857c5eec64869a12c070b6ac90fb4469030cd70eb82feec221dd1
+        job_sha256: de79e591dcfc2797cef580b1efef40aaa718f1f77ac946001ca9fc0cdc4e70e8
+        crate_checksum: 5d539ebe2b7528a53e0b18cc833c7c51dac474172566c1249c82aa0f41705a90
+        cargo_lock_sha256: a281290f2c240412d7b1f3b21f55c2836b15e9c68151ddb71477002c86566213
+        compatibility_flags:
+        - conformance_async_tool_api
+        - conformance_tool_api_schemas
+        - conformance_gpt_oss_no_reasoning_init
+        - conformance_no_jail
+        - conformance_reasoning_context
+        results_sha256: 3e6fbb458b3d3c6f64b3b61fa35e041517ae85e1dc33e64d42b4f0d1d297180d
+  context_363f638c2a06aeb5:
+    mode: unified
+    record_metadata:
+      batch_final:
+        reasoning_text: ''
+        normal_text: ''
+        calls:
+        - name: run
+          arguments: '{}'
+        - name: run
+          arguments: '{"work_dir":"/var"}'
+      dynamo_v1_capture_provenance:
+        implementation: dynamo_v1
+        version: 11.0.13
+        source_sha256: 69bcf5d8d375038463f90e4e8d0e8bced3ac1571f8aead10eaa88f5ebaf611ee
+        adapter_sha256: 0331f7c1312857c5eec64869a12c070b6ac90fb4469030cd70eb82feec221dd1
+        job_sha256: de79e591dcfc2797cef580b1efef40aaa718f1f77ac946001ca9fc0cdc4e70e8
+        crate_checksum: 5d539ebe2b7528a53e0b18cc833c7c51dac474172566c1249c82aa0f41705a90
+        cargo_lock_sha256: a281290f2c240412d7b1f3b21f55c2836b15e9c68151ddb71477002c86566213
+        compatibility_flags:
+        - conformance_async_tool_api
+        - conformance_tool_api_schemas
+        - conformance_gpt_oss_no_reasoning_init
+        - conformance_no_jail
+        - conformance_reasoning_context
+        results_sha256: 3e6fbb458b3d3c6f64b3b61fa35e041517ae85e1dc33e64d42b4f0d1d297180d
+  context_948e277e8fa38477:
+    mode: unified
+    record_metadata:
+      batch_final:
+        reasoning_text: ''
+        normal_text: ''
+        calls:
+        - name: camel
+          arguments: '{}'
+      dynamo_v1_capture_provenance:
+        implementation: dynamo_v1
+        version: 11.0.13
+        source_sha256: 69bcf5d8d375038463f90e4e8d0e8bced3ac1571f8aead10eaa88f5ebaf611ee
+        adapter_sha256: 0331f7c1312857c5eec64869a12c070b6ac90fb4469030cd70eb82feec221dd1
+        job_sha256: de79e591dcfc2797cef580b1efef40aaa718f1f77ac946001ca9fc0cdc4e70e8
+        crate_checksum: 5d539ebe2b7528a53e0b18cc833c7c51dac474172566c1249c82aa0f41705a90
+        cargo_lock_sha256: a281290f2c240412d7b1f3b21f55c2836b15e9c68151ddb71477002c86566213
+        compatibility_flags:
+        - conformance_async_tool_api
+        - conformance_tool_api_schemas
+        - conformance_gpt_oss_no_reasoning_init
+        - conformance_no_jail
+        - conformance_reasoning_context
+        results_sha256: 3e6fbb458b3d3c6f64b3b61fa35e041517ae85e1dc33e64d42b4f0d1d297180d
+  context_da9d5838ea6eb4fe:
+    mode: unified
+    record_metadata:
+      batch_final:
+        reasoning_text: ''
+        normal_text: ''
+        calls:
+        - name: run
+          arguments: '{"payload":{"broken":"1","$text":"raw-text-not-xml"}}'
+      dynamo_v1_capture_provenance:
+        implementation: dynamo_v1
+        version: 11.0.13
+        source_sha256: 69bcf5d8d375038463f90e4e8d0e8bced3ac1571f8aead10eaa88f5ebaf611ee
+        adapter_sha256: 0331f7c1312857c5eec64869a12c070b6ac90fb4469030cd70eb82feec221dd1
+        job_sha256: de79e591dcfc2797cef580b1efef40aaa718f1f77ac946001ca9fc0cdc4e70e8
+        crate_checksum: 5d539ebe2b7528a53e0b18cc833c7c51dac474172566c1249c82aa0f41705a90
+        cargo_lock_sha256: a281290f2c240412d7b1f3b21f55c2836b15e9c68151ddb71477002c86566213
+        compatibility_flags:
+        - conformance_async_tool_api
+        - conformance_tool_api_schemas
+        - conformance_gpt_oss_no_reasoning_init
+        - conformance_no_jail
+        - conformance_reasoning_context
+        results_sha256: 3e6fbb458b3d3c6f64b3b61fa35e041517ae85e1dc33e64d42b4f0d1d297180d
+  context_f0beab9a317a8958:
+    mode: unified
+    record_metadata:
+      batch_final:
+        reasoning_text: ''
+        normal_text: ''
+        calls:
+        - name: run
+          arguments: '{"payload":{"broken":"1","$text":"raw-text-not-xml"}}'
+        - name: run
+          arguments: '{"workdir":"/tmp"}'
+      dynamo_v1_capture_provenance:
+        implementation: dynamo_v1
+        version: 11.0.13
+        source_sha256: 69bcf5d8d375038463f90e4e8d0e8bced3ac1571f8aead10eaa88f5ebaf611ee
+        adapter_sha256: 0331f7c1312857c5eec64869a12c070b6ac90fb4469030cd70eb82feec221dd1
+        job_sha256: de79e591dcfc2797cef580b1efef40aaa718f1f77ac946001ca9fc0cdc4e70e8
+        crate_checksum: 5d539ebe2b7528a53e0b18cc833c7c51dac474172566c1249c82aa0f41705a90
+        cargo_lock_sha256: a281290f2c240412d7b1f3b21f55c2836b15e9c68151ddb71477002c86566213
+        compatibility_flags:
+        - conformance_async_tool_api
+        - conformance_tool_api_schemas
+        - conformance_gpt_oss_no_reasoning_init
+        - conformance_no_jail
+        - conformance_reasoning_context
+        results_sha256: 3e6fbb458b3d3c6f64b3b61fa35e041517ae85e1dc33e64d42b4f0d1d297180d
 record_defaults:
   member: conformance/fixtures-unified-v2/families/minimax_m3/dynamo_v1-11.0.13.yaml
   producer: producer_fc0f932d59311eaf
@@ -58729,3 +58886,105 @@ records:
       - kind: tool_call
         name: lookup
         arguments: '{"q":"literal </mm:think> suffix"}'
+  m3_closer_camel_case_closes_snake_case_opener:
+    case_key: m3_closer_camel_case_closes_snake_case_opener
+    producer: producer_0feb2be324c073b2
+    context: context_fe7954338ff62ed7
+    stimulus:
+      ref: current
+      semantic_sha256: a09a756eddb7e2937b9c2a5b34b91fe820e4aa6fc9fc6c3f7cbb9cdc7c7f3f94
+    output:
+      assembled:
+      - kind: tool_call
+        name: run
+        arguments: '{}'
+  m3_closer_camel_case_string_in_object:
+    case_key: m3_closer_camel_case_string_in_object
+    producer: producer_0feb2be324c073b2
+    context: context_bb99d3b9d174b0b1
+    stimulus:
+      ref: current
+      semantic_sha256: 89ebb0345d2574c7580c4c310760d2623cea35777ce2758ada17b66e99ed2472
+    output:
+      assembled:
+      - kind: tool_call
+        name: run
+        arguments: '{"cfg":{"work_dir":"/tmp"}}'
+  m3_closer_camel_case_string_then_second_call:
+    case_key: m3_closer_camel_case_string_then_second_call
+    producer: producer_0feb2be324c073b2
+    context: context_363f638c2a06aeb5
+    stimulus:
+      ref: current
+      semantic_sha256: 7cc39a6b3d33d6f6f2adff2f02ac078e748df648a38949964b18d2e1c9051013
+    output:
+      assembled:
+      - kind: tool_call
+        name: run
+        arguments: '{}'
+      - kind: tool_call
+        name: run
+        arguments: '{"work_dir":"/var"}'
+  m3_closer_declared_spelling_names_the_argument:
+    case_key: m3_closer_declared_spelling_names_the_argument
+    producer: producer_0feb2be324c073b2
+    context: context_948e277e8fa38477
+    stimulus:
+      ref: current
+      semantic_sha256: 59007af4cfa534eee753f8cdeca1add763013a7e8f9b3f0704a1e00c57c795ca
+    output:
+      assembled:
+      - kind: tool_call
+        name: camel
+        arguments: '{}'
+  m3_closer_snake_case_closes_camel_case_opener:
+    case_key: m3_closer_snake_case_closes_camel_case_opener
+    producer: producer_0feb2be324c073b2
+    context: context_fe7954338ff62ed7
+    stimulus:
+      ref: current
+      semantic_sha256: e5008ad577ffc08e6e4bc390b234961eaee1f4cf0756a561b6e450b63fb4744a
+    output:
+      assembled:
+      - kind: tool_call
+        name: run
+        arguments: '{}'
+  m3_closer_unknown_nested_closer_alone:
+    case_key: m3_closer_unknown_nested_closer_alone
+    producer: producer_0feb2be324c073b2
+    context: context_da9d5838ea6eb4fe
+    stimulus:
+      ref: current
+      semantic_sha256: 8a021f3a5c4c19b082c4b0273fbcb207415e2a2c81108b6398f109afdcb52929
+    output:
+      assembled:
+      - kind: tool_call
+        name: run
+        arguments: '{"payload":{"broken":"1","$text":"raw-text-not-xml"}}'
+  m3_closer_unknown_nested_closer_then_valid_call:
+    case_key: m3_closer_unknown_nested_closer_then_valid_call
+    producer: producer_0feb2be324c073b2
+    context: context_f0beab9a317a8958
+    stimulus:
+      ref: current
+      semantic_sha256: 86504750db38e95c5cd22418ba0324814e0a574d2e97d2d79f014ea8b2e08992
+    output:
+      assembled:
+      - kind: tool_call
+        name: run
+        arguments: '{"payload":{"broken":"1","$text":"raw-text-not-xml"}}'
+      - kind: tool_call
+        name: run
+        arguments: '{"workdir":"/tmp"}'
+  m3_closer_unknown_top_level_closer_alone:
+    case_key: m3_closer_unknown_top_level_closer_alone
+    producer: producer_0feb2be324c073b2
+    context: context_fe7954338ff62ed7
+    stimulus:
+      ref: current
+      semantic_sha256: 3e2ede8916176ca3956d02834142ca117733519af882574fba2dced9ac748044
+    output:
+      assembled:
+      - kind: tool_call
+        name: run
+        arguments: '{}'

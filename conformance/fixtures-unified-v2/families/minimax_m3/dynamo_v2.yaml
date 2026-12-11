@@ -11226,3 +11226,116 @@ records:
         - kind: text
           text: Answer
       - expected: []
+  m3_closer_camel_case_closes_snake_case_opener:
+    case_key: UNIFIED.minimax_m3-closer_camel_case_closes_snake_case_opener
+    request: a09a756eddb7e2937b9c2a5b34b91fe820e4aa6fc9fc6c3f7cbb9cdc7c7f3f94
+    output:
+      assembled:
+      - kind: tool_call
+        name: run
+        arguments: '{"timeout_ms":10800000,"workdir":"/tmp"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: run
+          arguments: '{"timeout_ms":10800000,"workdir":"/tmp"}'
+          complete: true
+      - expected: []
+  m3_closer_camel_case_string_in_object:
+    case_key: UNIFIED.minimax_m3-closer_camel_case_string_in_object
+    request: 89ebb0345d2574c7580c4c310760d2623cea35777ce2758ada17b66e99ed2472
+    output:
+      assembled:
+      - kind: tool_call
+        name: run
+        arguments: '{"cfg":{"work_dir":"/tmp"}}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: run
+          arguments: '{"cfg":{"work_dir":"/tmp"}}'
+          complete: true
+      - expected: []
+  m3_closer_camel_case_string_then_second_call:
+    case_key: UNIFIED.minimax_m3-closer_camel_case_string_then_second_call
+    request: 7cc39a6b3d33d6f6f2adff2f02ac078e748df648a38949964b18d2e1c9051013
+    output:
+      assembled:
+      - kind: tool_call
+        name: run
+        arguments: '{"work_dir":"/tmp"}'
+      - kind: tool_call
+        name: run
+        arguments: '{"work_dir":"/var"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: run
+          arguments: '{"work_dir":"/tmp"}'
+          complete: true
+        - kind: tool_call
+          name: run
+          arguments: '{"work_dir":"/var"}'
+          complete: true
+      - expected: []
+  m3_closer_declared_spelling_names_the_argument:
+    case_key: UNIFIED.minimax_m3-closer_declared_spelling_names_the_argument
+    request: 59007af4cfa534eee753f8cdeca1add763013a7e8f9b3f0704a1e00c57c795ca
+    output:
+      assembled:
+      - kind: tool_call
+        name: camel
+        arguments: '{"timeoutMs":1}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: camel
+          arguments: '{"timeoutMs":1}'
+          complete: true
+      - expected: []
+  m3_closer_snake_case_closes_camel_case_opener:
+    case_key: UNIFIED.minimax_m3-closer_snake_case_closes_camel_case_opener
+    request: e5008ad577ffc08e6e4bc390b234961eaee1f4cf0756a561b6e450b63fb4744a
+    output:
+      assembled:
+      - kind: tool_call
+        name: run
+        arguments: '{"timeout_ms":1,"workdir":"/tmp"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: run
+          arguments: '{"timeout_ms":1,"workdir":"/tmp"}'
+          complete: true
+      - expected: []
+  m3_closer_unknown_nested_closer_alone:
+    case_key: UNIFIED.minimax_m3-closer_unknown_nested_closer_alone
+    request: 8a021f3a5c4c19b082c4b0273fbcb207415e2a2c81108b6398f109afdcb52929
+    output:
+      assembled: []
+      chunks:
+      - expected: []
+      - expected: []
+  m3_closer_unknown_nested_closer_then_valid_call:
+    case_key: UNIFIED.minimax_m3-closer_unknown_nested_closer_then_valid_call
+    request: 86504750db38e95c5cd22418ba0324814e0a574d2e97d2d79f014ea8b2e08992
+    output:
+      assembled:
+      - kind: tool_call
+        name: run
+        arguments: '{"workdir":"/tmp"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: run
+          arguments: '{"workdir":"/tmp"}'
+          complete: true
+      - expected: []
+  m3_closer_unknown_top_level_closer_alone:
+    case_key: UNIFIED.minimax_m3-closer_unknown_top_level_closer_alone
+    request: 3e2ede8916176ca3956d02834142ca117733519af882574fba2dced9ac748044
+    output:
+      assembled: []
+      chunks:
+      - expected: []
+      - expected: []
