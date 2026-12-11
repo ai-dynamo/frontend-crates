@@ -65,7 +65,21 @@ pub fn load_hf_template(
     standalone_template: Option<&ChatTemplateFile>,
 ) -> Result<ChatTemplate> {
     let text = read_model_file(tokenizer_config)?;
-    let mut config: ChatTemplate = serde_json::from_str(&text).inspect_err(|error| {
+    let config = if standalone_template.is_some() {
+        #[derive(serde::Deserialize)]
+        struct ConfigWithOverride {
+            // The selected file supplies the template. Validate the rest of the config.
+            #[serde(rename = "chat_template")]
+            _embedded: Option<serde::de::IgnoredAny>,
+            #[serde(flatten)]
+            config: ChatTemplate,
+        }
+
+        serde_json::from_str::<ConfigWithOverride>(&text).map(|parsed| parsed.config)
+    } else {
+        serde_json::from_str(&text)
+    };
+    let mut config = config.inspect_err(|error| {
         dynamo_tokenizers::log_json_err(&tokenizer_config.display().to_string(), &text, error)
     })?;
     if let Some(path) = tokenizer {
@@ -173,6 +187,29 @@ mod tests {
         assert_eq!(template(Some(&custom)), "wrapped");
         std::fs::write(wrapped, "{}").unwrap();
         assert!(load_hf_template(&base, None, Some(&custom)).is_err());
+    }
+
+    #[test]
+    fn standalone_ignores_only_the_unused_embedded_template() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = dir.path().join("tokenizer_config.json");
+        let template = dir.path().join("chat_template.jinja");
+        std::fs::write(&template, "standalone").unwrap();
+        let standalone = ChatTemplateFile::Jinja(template);
+        for invalid_embedded in [serde_json::json!({"default": "old"}), serde_json::json!(42)] {
+            let text = serde_json::json!({"bos_token": "<s>", "chat_template": invalid_embedded});
+            std::fs::write(&config, text.to_string()).unwrap();
+            assert!(load_hf_template(&config, None, None).is_err());
+            let chosen = load_hf_template(&config, None, Some(&standalone)).unwrap();
+            assert_eq!(chosen.bos_tok().as_deref(), Some("<s>"));
+            assert_eq!(
+                chosen.chat_template.unwrap().0.left().unwrap(),
+                "standalone"
+            );
+        }
+
+        std::fs::write(&config, r#"{"chat_template":42,"add_bos_token":"invalid"}"#).unwrap();
+        assert!(load_hf_template(&config, None, Some(&standalone)).is_err());
     }
 
     #[test]
