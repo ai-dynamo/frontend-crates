@@ -32,9 +32,6 @@ use crate::{MmError, Result};
 /// The budgets that `Gemma4ImageProcessor` accepts.
 pub const MAX_SOFT_TOKENS: [u32; 5] = [70, 140, 280, 560, 1120];
 
-/// vLLM 7d68d76fe0's default `VLLM_MAX_MEDIA_PREPROCESSING_BYTES`.
-const MAX_VIDEO_PREPROCESSING_BYTES: usize = 715_827_880;
-
 /// Resolved processor params: the ids from `config.json`, the knobs from the
 /// image processor.
 #[derive(Clone, Debug, PartialEq, serde::Deserialize)]
@@ -60,11 +57,11 @@ pub struct Gemma4Spec {
     pub video: Option<Gemma4VideoSpec>,
 }
 
-/// `Gemma4VideoProcessor` knobs. The last two fields default to transformers'
-/// processor. vLLM's are `linspace` and `image_processor`, and vLLM samples 32
-/// frames at 70 tokens each whatever the checkpoint sets. Each frame pads to
-/// the whole `max_soft_tokens` budget whatever its size, so a host bounds the
-/// frame count, as vLLM's `VLLM_MAX_MEDIA_PREPROCESSING_BYTES` does.
+/// `Gemma4VideoProcessor` knobs. The last three fields default to transformers'
+/// processor. vLLM's are `linspace`, `image_processor` and its preprocessing
+/// limit, and vLLM samples 32 frames at 70 tokens each whatever the checkpoint
+/// sets. Each frame pads to the whole `max_soft_tokens` budget whatever its
+/// size.
 #[derive(Clone, Debug, PartialEq, serde::Deserialize)]
 pub struct Gemma4VideoSpec {
     /// `<|video|>`: the prompt's placeholder and every feature position.
@@ -77,6 +74,12 @@ pub struct Gemma4VideoSpec {
     pub frame_pick: Gemma4FramePick,
     #[serde(default)]
     pub frame_pixels: Gemma4FramePixels,
+    /// vLLM's `VLLM_MAX_MEDIA_PREPROCESSING_BYTES`, 715827880 by default: a
+    /// request whose padded video patch bytes, counted twice, pass it is
+    /// `LimitExceeded` before any frame is patched. `None`, as in transformers,
+    /// sets no limit.
+    #[serde(default)]
+    pub max_preprocessing_bytes: Option<usize>,
 }
 
 /// Which source frames a clip keeps.
@@ -353,9 +356,12 @@ impl Gemma4Processor {
 
     /// vLLM 7d68d76fe0's video preprocessing check, before any frame is
     /// patched: twice the padded patch bytes of the videos stay within
-    /// [`MAX_VIDEO_PREPROCESSING_BYTES`].
+    /// [`Gemma4VideoSpec::max_preprocessing_bytes`].
     fn check_video_bytes(&self, media: &[DecodedMedia]) -> Result<()> {
         let Some(video) = &self.spec.video else {
+            return Ok(());
+        };
+        let Some(limit) = video.max_preprocessing_bytes else {
             return Ok(());
         };
         let frames: usize = (media.iter())
@@ -368,10 +374,10 @@ impl Gemma4Processor {
         let frame_bytes = video.max_soft_tokens as usize * self.window.pow(2) * 3 * 4;
         if frames
             .checked_mul(2 * frame_bytes)
-            .is_none_or(|bytes| bytes > MAX_VIDEO_PREPROCESSING_BYTES)
+            .is_none_or(|bytes| bytes > limit)
         {
             return Err(MmError::limit_exceeded(format!(
-                "gemma4: {frames} video frames exceed vLLM's {MAX_VIDEO_PREPROCESSING_BYTES} byte preprocessing limit"
+                "gemma4: {frames} video frames exceed the {limit} byte preprocessing limit"
             )));
         }
         Ok(())
@@ -722,6 +728,7 @@ mod tests {
             num_frames: 32,
             frame_pick: Gemma4FramePick::Stride,
             frame_pixels: Gemma4FramePixels::VideoProcessor,
+            max_preprocessing_bytes: None,
         };
         let shared = Gemma4VideoSpec {
             video_token_id: 258880,
@@ -755,6 +762,7 @@ mod tests {
                 num_frames: 32,
                 frame_pick: Gemma4FramePick::Stride,
                 frame_pixels: Gemma4FramePixels::VideoProcessor,
+                max_preprocessing_bytes: None,
             }),
             ..spec(280)
         })
@@ -777,6 +785,7 @@ mod tests {
                 num_frames: 32,
                 frame_pick: Gemma4FramePick::Linspace,
                 frame_pixels: Gemma4FramePixels::ImageProcessor,
+                max_preprocessing_bytes: Some(715_827_880),
             }),
             ..spec(280)
         })
@@ -809,5 +818,10 @@ mod tests {
         ] {
             assert!(matches!(result, Err(MmError::LimitExceeded { .. })));
         }
+        // transformers sets no limit.
+        let mut hf = processor.spec.clone();
+        hf.video.as_mut().unwrap().max_preprocessing_bytes = None;
+        let hf = Gemma4Processor::new(hf).unwrap();
+        assert!(hf.check_video_bytes(&[video(185)]).is_ok());
     }
 }

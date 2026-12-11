@@ -240,6 +240,7 @@ fn video_pipeline_matches_each_engine() {
     let video = vllm.video.as_mut().unwrap();
     video.frame_pick = Gemma4FramePick::Linspace;
     video.frame_pixels = Gemma4FramePixels::ImageProcessor;
+    video.max_preprocessing_bytes = Some(715_827_880);
 
     let mut cases = 0;
     for entry in std::fs::read_dir(&root).unwrap() {
