@@ -79,7 +79,7 @@ impl M3Tools {
             .unwrap_or_else(|| Rc::new(RefScope::new(&NO_SCHEMA)));
         let mut parameters = parse_parameters_in(body, config, &scope)?;
         let mut arguments = String::from("{");
-        for (parameter, _) in parameter_values(body, config, &scope) {
+        for (parameter, _) in parameter_values(body, config, &scope)? {
             if let Some(value) = parameters.remove(parameter) {
                 if arguments.len() > 1 {
                     arguments.push(',');
@@ -183,9 +183,9 @@ fn parameter_values<'a>(
     body: &'a str,
     config: &MiniMaxM3ParserConfig,
     scope: &Rc<RefScope<'_>>,
-) -> Vec<(&'a str, &'a str)> {
+) -> anyhow::Result<Vec<(&'a str, &'a str)>> {
     let parameter_start = parameter_start(config);
-    let close_tags = match_close_tags(body, &config.namespace_token, scope);
+    let close_tags = match_close_tags(body, &config.namespace_token, scope)?;
     let mut values = Vec::new();
     let mut cursor = 0;
     while let Some(start_rel) = body[cursor..].find(parameter_start.as_str()) {
@@ -206,17 +206,17 @@ fn parameter_values<'a>(
 
         let value_start = start + name_end_rel + 1;
         let parameter_end = format!("{}</{}>", config.namespace_token, parameter_name);
-        let Some(value_end) = close_tags.get(&value_start).copied().or_else(|| {
+        let Some((value_end, after_close)) = close_tags.get(&value_start).copied().or_else(|| {
             body[value_start..]
                 .find(parameter_end.as_str())
-                .map(|rel| value_start + rel)
+                .map(|rel| (value_start + rel, value_start + rel + parameter_end.len()))
         }) else {
             break;
         };
         values.push((parameter_name, &body[value_start..value_end]));
-        cursor = value_end + parameter_end.len();
+        cursor = after_close;
     }
-    values
+    Ok(values)
 }
 
 // Extracts MiniMax M3 parameter tags, where each parameter name is the tag name itself.
@@ -239,7 +239,7 @@ fn parse_parameters_in(
 ) -> anyhow::Result<ParsedObject> {
     let mut parameters = ParsedObject::new();
 
-    for (parameter_name, raw_value) in parameter_values(body, config, scope) {
+    for (parameter_name, raw_value) in parameter_values(body, config, scope)? {
         let schema = parameter_schema_in(scope, parameter_name);
         let value = parse_parameter_value(raw_value, schema.as_deref(), scope, config);
         insert_parameter(&mut parameters, parameter_name.to_string(), value);
@@ -408,6 +408,19 @@ fn schema_kind<'a>(scope: &Rc<RefScope<'a>>, schema: &'a Value) -> M3ParameterKi
     }
 }
 
+fn closing_tag_matches(open: &str, close: &str) -> bool {
+    if open == close {
+        return true;
+    }
+    let mut chars = open.chars();
+    close.chars().all(|ch| match chars.next() {
+        Some('_') => chars
+            .next()
+            .is_some_and(|next| next.to_ascii_uppercase() == ch),
+        next => next == Some(ch),
+    }) && chars.next().is_none()
+}
+
 // Maps each tag's value start to its matching same-name close tag. Nested objects render
 // recursively, so a child may reuse its parent's tag name; a per-name stack pairs them in
 // one pass. Unbalanced openers have no entry, and callers fall back to the first close tag.
@@ -415,10 +428,10 @@ fn match_close_tags(
     body: &str,
     namespace_token: &str,
     scope: &Rc<RefScope<'_>>,
-) -> HashMap<usize, usize> {
+) -> anyhow::Result<HashMap<usize, (usize, usize)>> {
     let mut open: HashMap<&str, Vec<usize>> = HashMap::new();
     let mut matched = HashMap::new();
-    let mut path = Vec::new();
+    let mut path: Vec<String> = Vec::new();
     let mut cursor = 0;
     while let Some(tag_rel) = body[cursor..].find(namespace_token) {
         let tag_start = cursor + tag_rel;
@@ -431,11 +444,23 @@ fn match_close_tags(
         };
         match tag[..name_end].strip_prefix('/') {
             Some(name) => {
-                if let Some(at) = path.iter().rposition(|part| part == name) {
+                if let Some(at) = path
+                    .iter()
+                    .rposition(|part| closing_tag_matches(part, name))
+                {
+                    let opener = &path[at];
+                    if let Some(value_start) = open.get_mut(opener.as_str()).and_then(Vec::pop) {
+                        matched.insert(value_start, (tag_start, cursor + name_end + 2));
+                    }
+                    for skipped in path.drain(at + 1..) {
+                        open.get_mut(skipped.as_str()).and_then(Vec::pop);
+                    }
                     path.truncate(at);
-                }
-                if let Some(value_start) = open.get_mut(name).and_then(Vec::pop) {
-                    matched.insert(value_start, tag_start);
+                } else if path.len() > 1 {
+                    return Err(crate::unified::MalformedToolCall {
+                        reason: "unknown nested XML closing tag",
+                    }
+                    .into());
                 }
             }
             None => {
@@ -446,7 +471,7 @@ fn match_close_tags(
                     let close = format!("{namespace_token}</{name}>");
                     if let Some(at) = body[value_start..].find(&close) {
                         let at = value_start + at;
-                        matched.insert(value_start, at);
+                        matched.insert(value_start, (at, at + close.len()));
                         cursor = at + close.len();
                         path.pop();
                         continue;
@@ -456,7 +481,7 @@ fn match_close_tags(
             }
         }
     }
-    matched
+    Ok(matched)
 }
 
 // Preserves duplicate XML tags by collecting repeated values into arrays.
@@ -572,7 +597,10 @@ fn parse_nested_in<'a>(
             let (tag, trailing_text) = split_end_tag_chunk(chunk);
             while stack.len() > 1 {
                 let item = stack.pop().expect("stack has child item");
-                let matched = item.tag.as_deref() == Some(tag.as_str());
+                let matched = item
+                    .tag
+                    .as_deref()
+                    .is_some_and(|open| closing_tag_matches(open, &tag));
                 stack
                     .last_mut()
                     .expect("stack has parent item")
@@ -946,6 +974,72 @@ mod tests {
     use super::*;
     use crate::tool_calling::arguments::MAX_SCHEMA_WORK;
     use serde_json::json;
+
+    #[test]
+    fn closing_tag_variants_preserve_later_parameters_and_reject_unknown_nested_closers() {
+        use crate::unified::{
+            MalformedToolCall, UnifiedParserOutput, assemble, create_unified_parser_for_family,
+        };
+        let tools = [crate::Tool {
+            name: "run".into(),
+            description: None,
+            strict: None,
+            parameters: json!({"properties": {
+                "timeout_ms": {"type": "integer"},
+                "workdir": {"type": "string"}, "payload": {"type": "object"}
+            }}),
+        }];
+        let ns = "]<]minimax[>[";
+        for (body, expected) in [
+            (
+                format!("{ns}<timeout_ms>10800000{ns}</timeoutMs>{ns}<workdir>/tmp{ns}</workdir>"),
+                Some(json!({"timeout_ms":10800000,"workdir":"/tmp"})),
+            ),
+            (
+                format!("{ns}<payload>{ns}<broken>1{ns}</wrong>raw-text-not-xml{ns}</payload>"),
+                None,
+            ),
+            (
+                format!(
+                    "{ns}<payload>{ns}<timeout_ms>1{ns}</payload>{ns}<timeout_ms>2{ns}</timeout_ms>"
+                ),
+                Some(json!({"payload":{"timeout_ms":"1"},"timeout_ms":2})),
+            ),
+        ] {
+            let input = format!(
+                "{ns}<tool_call>{ns}<invoke name=\"run\">{body}{ns}</invoke>{ns}</tool_call>"
+            );
+            for width in [1, 3, 7, input.len()] {
+                let mut parser = create_unified_parser_for_family("minimax_m3", &tools).unwrap();
+                let mut output = UnifiedParserOutput::default();
+                let result = input
+                    .as_bytes()
+                    .chunks(width)
+                    .try_for_each(|chunk| {
+                        parser.parse_into(std::str::from_utf8(chunk).unwrap(), &mut output)
+                    })
+                    .and_then(|()| {
+                        parser
+                            .finish_at_eos()
+                            .map(|mut tail| output.append(&mut tail))
+                    });
+                if let Some(expected) = &expected {
+                    result.unwrap();
+                    assert_eq!(
+                        assemble(&output.events),
+                        [crate::UnifiedEvent::ToolCall {
+                            name: "run".into(),
+                            arguments: expected.clone(),
+                        }]
+                    );
+                } else {
+                    assert!(result.unwrap_err().is::<MalformedToolCall>());
+                    assert!(assemble(&output.events).is_empty());
+                    assert!(parser.reset().contains(&body));
+                }
+            }
+        }
+    }
 
     #[test]
     fn unquoted_invoke_names_reject_escaped_quotation() {
