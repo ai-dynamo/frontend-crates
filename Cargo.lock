@@ -1296,7 +1296,7 @@ dependencies = [
 
 [[package]]
 name = "dynamo-parsers"
-version = "13.0.0"
+version = "13.1.0"
 dependencies = [
  "aho-corasick",
  "anyhow",
@@ -1367,7 +1367,7 @@ dependencies = [
 
 [[package]]
 name = "dynamo-renderer"
-version = "11.2.0"
+version = "11.3.0"
 dependencies = [
  "aho-corasick",
  "anyhow",
