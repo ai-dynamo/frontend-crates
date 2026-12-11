@@ -2106,6 +2106,72 @@ fn v41_argument_exclusion_does_not_leak_xgrammar() {
     );
 }
 
+#[test]
+#[ignore = "requires lean Python verifier; see tests/check_structural_tag_xgrammar.py"]
+fn deepseek_unenforced_tool_accepts_any_parameter_name_xgrammar() {
+    let bar = V41_BAR;
+    let tool = Tool {
+        name: "reply".into(),
+        description: None,
+        strict: Some(false),
+        parameters: json!({"type":"object"}),
+    };
+    let mut cases = Vec::new();
+    for (family, gap, block) in [
+        ("deepseek_v4", "", "tool_calls"),
+        ("deepseek_v41", " ", "calls"),
+    ] {
+        let grammar = structural_tag_builder_for_family(family)
+            .expect("deepseek builder")
+            .build(&StructuralTagContext {
+                tools: std::slice::from_ref(&tool),
+                tool_choice: StructuralTagToolChoice::Named("reply"),
+                parallel_tool_calls: Some(false),
+                schema_mode: StructuralTagSchemaMode::Auto,
+                structured_output_schema: None,
+                starts_in_reasoning: false,
+            })
+            .unwrap()
+            .expect("constrained request");
+        for name in ["auto_renew", "auto-renew", "größe", "2fa_code", "a<b"] {
+            cases.push(Case {
+                id: format!("{family}/unenforced-name/{name}"),
+                family,
+                grammar: grammar.clone(),
+                input: format!(
+                    "\n\n<{bar}DSML{bar}{gap}{block}>\n<{bar}DSML{bar}{gap}invoke name=\"reply\">\n<{bar}DSML{bar}{gap}parameter name=\"{name}\" string=\"false\">true</{bar}DSML{bar}{gap}parameter>\n</{bar}DSML{bar}{gap}invoke>\n</{bar}DSML{bar}{gap}{block}>"
+                ),
+                expected: (!name.contains('<')).then(|| {
+                    vec![UnifiedEvent::ToolCall {
+                        name: "reply".into(),
+                        arguments: json!({name: true}),
+                    }]
+                }),
+                tools: vec![tool.clone()],
+                reasoning: false,
+            });
+        }
+    }
+    let requests = cases
+        .iter()
+        .map(|case| json!({"id":case.id,"grammar":case.grammar,"input":case.input}))
+        .collect();
+    let expected: Vec<_> = cases
+        .iter()
+        .map(|case| {
+            (
+                case.id.clone(),
+                case.expected.is_some(),
+                case.expected.is_some(),
+            )
+        })
+        .collect();
+    check_cases(&run_xgrammar(requests), &expected);
+    for case in cases.iter().filter(|case| case.expected.is_some()) {
+        assert_parser(case);
+    }
+}
+
 fn muse_city_tools(city: Value) -> Vec<Tool> {
     vec![Tool {
         name: "weather".into(),
