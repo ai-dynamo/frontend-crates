@@ -33,6 +33,41 @@ mod tests {
     };
 
     #[test]
+    fn rejecting_finish_recovers_only_uncommitted_bytes() {
+        use crate::unified::{
+            MalformedToolCall, MalformedToolCallPolicy, ToolCallPolicy, UnifiedParserOutput,
+        };
+        let input = "<tool_call>run<arg_key>cmd</arg_key><arg_value>literal </tool_call> text <tool_call>get_time";
+        for width in [1, 3, 7, input.len()] {
+            for eos in [false, true] {
+                let mut parser = glm47_unified(&tools());
+                parser
+                    .set_tool_call_policy(ToolCallPolicy {
+                        malformed: MalformedToolCallPolicy::Reject,
+                        ..Default::default()
+                    })
+                    .unwrap();
+                let mut out = UnifiedParserOutput::default();
+                for chunk in input.as_bytes().chunks(width) {
+                    parser
+                        .parse_into(std::str::from_utf8(chunk).unwrap(), &mut out)
+                        .unwrap();
+                }
+                let before = out.events.clone();
+                let error = if eos {
+                    parser.finish_at_eos()
+                } else {
+                    parser.finish()
+                }
+                .unwrap_err();
+                assert!(error.is::<MalformedToolCall>());
+                assert_eq!(out.events, before);
+                assert_eq!(parser.reset(), "<tool_call>get_time");
+            }
+        }
+    }
+
+    #[test]
     fn native_completion_reports_a_call_discarded_at_eof() {
         use crate::unified::{NativeToolCompletion, UnifiedParserOutput};
         let mut parser = glm47_unified(&tools());
@@ -65,6 +100,69 @@ mod tests {
             )
             .unwrap();
         assert!(parser.has_pending_native_tool_call());
+    }
+
+    #[test]
+    fn rejected_unclosed_call_retains_committed_output_and_reset_bytes() {
+        use crate::unified::{MalformedToolCall, MalformedToolCallPolicy, ToolCallPolicy};
+        let tail = "<tool_call>run<arg_key>cmd</arg_key><arg_value>echo partial";
+        let input = format!("<tool_call>get_time</tool_call>{tail}");
+        for width in [1, 3, 7, input.len()] {
+            for eos in [false, true] {
+                let mut parser = glm47_unified(&tools());
+                parser
+                    .set_tool_call_policy(ToolCallPolicy {
+                        malformed: MalformedToolCallPolicy::Reject,
+                        ..Default::default()
+                    })
+                    .unwrap();
+                let mut events = Vec::new();
+                for chunk in input.as_bytes().chunks(width) {
+                    events.extend(parser.push(std::str::from_utf8(chunk).unwrap()).unwrap());
+                }
+                let error = if eos {
+                    parser.finish_at_eos()
+                } else {
+                    parser.finish()
+                }
+                .unwrap_err();
+                assert!(error.downcast_ref::<MalformedToolCall>().is_some());
+                assert_eq!(
+                    assemble(&events),
+                    vec![UnifiedEvent::ToolCall {
+                        name: "get_time".into(),
+                        arguments: serde_json::json!({}),
+                    }]
+                );
+                assert_eq!(parser.reset(), tail);
+                parser.push("<tool_call>get_time</tool_call>").unwrap();
+                parser.finish_at_eos().unwrap();
+            }
+        }
+    }
+
+    #[test]
+    fn reject_incomplete_terminal_delta_preserves_bytes_across_chunks() {
+        use crate::unified::{MalformedToolCall, MalformedToolCallPolicy, ToolCallPolicy};
+        let prefix = "<tool_call>run<arg_key>cmd</arg_key><arg_value>echo</arg_value>";
+        let input = format!("{prefix}<arg_key>broken</tool_call>");
+        for at in [0, prefix.len()] {
+            let mut parser = glm47_unified(&tools());
+            parser
+                .set_tool_call_policy(ToolCallPolicy {
+                    malformed: MalformedToolCallPolicy::Reject,
+                    ..Default::default()
+                })
+                .unwrap();
+            let events = parser.push(&input[..at]).unwrap();
+            let error = parser.push(&input[at..]).unwrap_err();
+            assert_eq!(
+                error.downcast_ref::<MalformedToolCall>().unwrap().reason,
+                "malformed tool-call body"
+            );
+            assert!(assemble(&events).is_empty());
+            assert_eq!(parser.reset(), input);
+        }
     }
 
     fn tools() -> Vec<Tool> {

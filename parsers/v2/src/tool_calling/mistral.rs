@@ -303,7 +303,17 @@ impl CallScan {
             Phase::Name => {
                 let name = text[self.name_start..].trim();
                 if !is_tool_name(name) {
+                    if let Some(at) = name.find('[')
+                        && !name[..at].trim().is_empty()
+                        && is_tool_name(name[..at].trim())
+                        && [ARGS, CALL_ID, TOOL_CALLS]
+                            .iter()
+                            .any(|marker| marker.starts_with(&name[at..]))
+                    {
+                        return None;
+                    }
                     self.rejected += 1;
+                    self.phase = Some(Phase::Lead);
                     return None;
                 }
                 (!name.is_empty()).then_some(text.len())
@@ -351,10 +361,10 @@ impl InvokeBoundary for MistralBoundary {
         true
     }
 
-    /// Leftover text after the last call is the previous arguments slot, not a
-    /// dropped call. A truncated JSON body still reaches the scanner's warning.
+    /// Only leftover text after a completed call or rejected name closes at EOF;
+    /// an unfinished header or JSON body still belongs to an incomplete call.
     fn block_ends_at_eof(&self) -> bool {
-        self.scan.phase != Some(Phase::Json)
+        self.scan.phase == Some(Phase::Lead)
     }
 
     fn end_append(

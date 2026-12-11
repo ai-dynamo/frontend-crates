@@ -1302,6 +1302,11 @@ pub(crate) trait InvokeBoundary: Send {
         false
     }
 
+    /// Whether this candidate includes its grammar's explicit call terminator.
+    fn has_terminator(&self, invoke: &str, terminator: &str) -> bool {
+        invoke.ends_with(terminator)
+    }
+
     /// Locate an opener-less invoke owned by this family.
     fn bare_invoke_start(&self, _text: &str) -> Option<usize> {
         None
@@ -2475,6 +2480,17 @@ impl<E: InvokeEmitter> WrappedBlockScanner<E> {
         Ok(())
     }
 
+    fn drop_incomplete_call(&mut self) -> anyhow::Result<()> {
+        self.dropped_incomplete_call = true;
+        if self.policy.malformed == MalformedToolCallPolicy::Reject {
+            return Err(MalformedToolCall {
+                reason: "unterminated tool call",
+            }
+            .into());
+        }
+        Ok(())
+    }
+
     pub(crate) fn dropped_incomplete_call(&self) -> bool {
         self.dropped_incomplete_call
     }
@@ -2595,7 +2611,27 @@ impl<E: InvokeEmitter> WrappedBlockScanner<E> {
         invoke: &str,
         tool_index: usize,
     ) -> anyhow::Result<Option<Vec<ToolCallDelta>>> {
+        if self.policy.malformed == MalformedToolCallPolicy::Reject
+            && !self.finish_at_eos
+            && !self.invoke_boundary.as_ref().map_or_else(
+                || invoke.ends_with(&self.spec.invoke_end),
+                |boundary| boundary.has_terminator(invoke, &self.spec.invoke_end),
+            )
+        {
+            self.drop_incomplete_call()?;
+        }
         match self.emitter.parse_invoke_deltas(invoke, tool_index) {
+            Ok(ref deltas)
+                if self.policy.malformed == MalformedToolCallPolicy::Reject
+                    && !deltas
+                        .as_ref()
+                        .is_some_and(|deltas| deltas.iter().any(|delta| delta.complete)) =>
+            {
+                Err(MalformedToolCall {
+                    reason: "malformed tool-call body",
+                }
+                .into())
+            }
             Ok(Some(deltas)) if !deltas.is_empty() => {
                 if let Some(deferred) = self.pending_parse_error.take() {
                     tracing::warn!(
@@ -2607,7 +2643,19 @@ impl<E: InvokeEmitter> WrappedBlockScanner<E> {
                 }
                 Ok(Some(deltas))
             }
-            Err(error) if self.emitter.defer_parse_error(invoke, &error) => {
+            Err(error) if self.policy.malformed == MalformedToolCallPolicy::Reject => {
+                Err(if error.is::<MalformedToolCall>() {
+                    error
+                } else {
+                    error.context(MalformedToolCall {
+                        reason: "malformed tool-call body",
+                    })
+                })
+            }
+            Err(error)
+                if self.policy.malformed == MalformedToolCallPolicy::Drop
+                    && self.emitter.defer_parse_error(invoke, &error) =>
+            {
                 let deferred = self
                     .pending_parse_error
                     .get_or_insert_with(|| DeferredParseError {
@@ -3774,6 +3822,20 @@ impl<E: InvokeEmitter> WrappedBlockScanner<E> {
                     && !self.block_is_invoke()
                     && let Some((end_pos, end_len)) = self.closing_block_end(invoke_start)
                 {
+                    let held = self
+                        .spec
+                        .block_starts
+                        .iter()
+                        .find_map(|opener| self.uncommitted_block.strip_prefix(opener))
+                        .unwrap_or(&self.uncommitted_block);
+                    if self.policy.malformed == MalformedToolCallPolicy::Reject
+                        && (!held.trim().is_empty() || !self.buffer[..end_pos].trim().is_empty())
+                    {
+                        return Err(MalformedToolCall {
+                            reason: "tool-call block contains no invocation",
+                        }
+                        .into());
+                    }
                     // Complete block fully closed: drop its markup and resume
                     // keeping natural text (inter-block / trailing). Any later
                     // block re-enters `in_block` and re-suppresses its markup.
@@ -3795,7 +3857,7 @@ impl<E: InvokeEmitter> WrappedBlockScanner<E> {
                         if !self.uncommitted_block.trim().is_empty()
                             || !self.buffer.trim().is_empty()
                         {
-                            self.dropped_incomplete_call = true;
+                            self.drop_incomplete_call()?;
                         }
                         tracing::warn!(
                             why = %format!("{}_block_without_complete_invoke", self.spec.family),
@@ -3838,7 +3900,7 @@ impl<E: InvokeEmitter> WrappedBlockScanner<E> {
                         break;
                     }
                     if let Some(next_block) = self.resync_block_start(flush) {
-                        self.dropped_incomplete_call = true;
+                        self.drop_incomplete_call()?;
                         tracing::warn!(
                             why = %format!("{}_resynchronized_after_incomplete_invoke", self.spec.family),
                             skipped_bytes = next_block,
@@ -3878,7 +3940,7 @@ impl<E: InvokeEmitter> WrappedBlockScanner<E> {
                                 self.spec.block_ends.iter().map(String::as_str),
                             )
                         {
-                            self.dropped_incomplete_call = true;
+                            self.drop_incomplete_call()?;
                             tracing::warn!(
                                 why = %format!("{}_incomplete_invoke", self.spec.family),
                                 "stream dropped invoke with no evidence it ever closed before the block end"
@@ -3902,7 +3964,7 @@ impl<E: InvokeEmitter> WrappedBlockScanner<E> {
                                 "stream closed an unterminated block at EOF"
                             );
                         } else {
-                            self.dropped_incomplete_call = true;
+                            self.drop_incomplete_call()?;
                             tracing::warn!(
                                 why = %format!("{}_incomplete_invoke", self.spec.family),
                                 "stream dropped incomplete invoke at EOF"
@@ -3941,7 +4003,7 @@ impl<E: InvokeEmitter> WrappedBlockScanner<E> {
                     )
                     && be_pos < end
                 {
-                    self.dropped_incomplete_call = true;
+                    self.drop_incomplete_call()?;
                     tracing::warn!(
                         why = %format!("{}_incomplete_invoke", self.spec.family),
                         "stream dropped invoke missing its close before the block end"
@@ -4107,7 +4169,7 @@ impl<E: InvokeEmitter> WrappedBlockScanner<E> {
                             break;
                         }
                         if flush {
-                            self.dropped_incomplete_call = true;
+                            self.drop_incomplete_call()?;
                             tracing::warn!(
                                 why = %format!("{}_incomplete_bare_invoke", self.spec.family),
                                 "stream dropped incomplete bare invoke at EOF"

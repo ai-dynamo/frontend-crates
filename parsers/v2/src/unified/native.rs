@@ -82,8 +82,13 @@ impl<E: InvokeEmitter + Send> NativeUnified for ScannerUnified<E> {
     }
 
     fn set_tool_policy(&mut self, policy: ToolCallPolicy) -> bool {
+        if !self.scanner.has_envelope()
+            && policy.argument_framing != super::ArgumentFraming::Lenient
+        {
+            return false;
+        }
         self.scanner.set_tool_policy(policy);
-        self.scanner.has_envelope()
+        true
     }
 
     fn apply_native_init(&mut self, init: &UnifiedParserInit) -> Result<()> {
@@ -785,5 +790,270 @@ impl<N: NativeUnified + Send + 'static> UnifiedParser for GuidedRouted<N> {
             };
         }
         self.native.tool_call_id(tool_index)
+    }
+}
+
+#[cfg(test)]
+mod reject_tests {
+    use super::*;
+    use crate::Tool;
+    use crate::unified::{
+        MalformedToolCall, MalformedToolCallPolicy, UnifiedEvent, assemble,
+        create_unified_parser_for_family,
+    };
+    use serde_json::json;
+
+    fn parser(family: &str) -> Box<dyn UnifiedParser> {
+        let mut parser = create_unified_parser_for_family(family, &[Tool {
+            name: "get_weather".into(), description: None, strict: None,
+            parameters: json!({"type":"object","properties":{"city":{"type":"string"}},"required":["city"]}),
+        }]).unwrap();
+        parser
+            .set_tool_call_policy(ToolCallPolicy {
+                malformed: MalformedToolCallPolicy::Reject,
+                ..Default::default()
+            })
+            .unwrap();
+        parser
+    }
+
+    fn feed(
+        parser: &mut dyn UnifiedParser,
+        input: &str,
+        width: usize,
+        out: &mut UnifiedParserOutput,
+    ) -> Result<()> {
+        for chunk in input.chars().collect::<Vec<_>>().chunks(width) {
+            parser.parse_into(&chunk.iter().collect::<String>(), out)?;
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn scanner_families_reject_truncation_and_require_explicit_or_eos_terminators() {
+        // Body, call terminator, wrapper closer, and whether native EOS can close the body.
+        let cases = [
+            (
+                "beam",
+                "<|start|>assistant to=get_weather<|channel|>analysis <|constrain|>xml<|message|><rfl:parameter name=\"city\">\nParis\n</rfl:parameter>",
+                "<|call|>",
+                "",
+                true,
+            ),
+            (
+                "deepseek_v4",
+                "<｜DSML｜tool_calls><｜DSML｜invoke name=\"get_weather\"><｜DSML｜parameter name=\"city\" string=\"true\">Paris</｜DSML｜parameter>",
+                "</｜DSML｜invoke>",
+                "</｜DSML｜tool_calls>",
+                false,
+            ),
+            (
+                "deepseek_v41",
+                "<｜DSML｜ calls><｜DSML｜ invoke name=\"get_weather\"><｜DSML｜ parameter name=\"city\" string=\"true\">Paris</｜DSML｜ parameter>",
+                "</｜DSML｜ invoke>",
+                "</｜DSML｜ calls>",
+                false,
+            ),
+            (
+                "gemma4",
+                "<|tool_call>call:get_weather{city:<|\"|>Paris<|\"|>}",
+                "<tool_call|>",
+                "",
+                true,
+            ),
+            (
+                "glm47",
+                "<tool_call>get_weather<arg_key>city</arg_key><arg_value>Paris</arg_value>",
+                "</tool_call>",
+                "",
+                true,
+            ),
+            (
+                "hermes",
+                "<tool_call>{\"name\":\"get_weather\",\"arguments\":{\"city\":\"Paris\"}}",
+                "</tool_call>",
+                "",
+                true,
+            ),
+            (
+                "kimi_k2",
+                "<|tool_calls_section_begin|><|tool_call_begin|>functions.get_weather:0<|tool_call_argument_begin|>{\"city\":\"Paris\"}",
+                "<|tool_call_end|>",
+                "<|tool_calls_section_end|>",
+                true,
+            ),
+            (
+                "minimax_m3",
+                "]<]minimax[>[<tool_call>]<]minimax[>[<invoke name=\"get_weather\">]<]minimax[>[<city>Paris]<]minimax[>[</city>",
+                "]<]minimax[>[</invoke>",
+                "]<]minimax[>[</tool_call>",
+                false,
+            ),
+            (
+                "mistral_4",
+                "[TOOL_CALLS]get_weather[ARGS]{\"city\":\"Paris\"",
+                "}",
+                "",
+                false,
+            ),
+            (
+                "qwen3",
+                "<tool_call><function=get_weather><parameter=city>Paris</parameter>",
+                "</function>",
+                "</tool_call>",
+                false,
+            ),
+            (
+                "qwen3_coder",
+                "<tool_call><function=get_weather><parameter=city>Paris</parameter>",
+                "</function>",
+                "</tool_call>",
+                false,
+            ),
+            (
+                "nemotron_v3",
+                "<tool_call><function=get_weather><parameter=city>Paris</parameter>",
+                "</function>",
+                "</tool_call>",
+                false,
+            ),
+            (
+                "solar_open2",
+                "<|tool_call:start|>get_weather\n<|tool_arg:start|>city<|tool_arg:value|>Paris<|tool_arg:end|>",
+                "<|tool_call:end|>",
+                "",
+                false,
+            ),
+        ];
+        for (family, body, terminator, wrapper, implicit_eos) in cases {
+            for width in [1, 3, 7, usize::MAX] {
+                for eos in [false, true] {
+                    for complete in [false, true] {
+                        let input = if complete {
+                            format!("{body}{terminator}{wrapper}")
+                        } else {
+                            body.into()
+                        };
+                        let mut parser = parser(family);
+                        let mut out = UnifiedParserOutput::default();
+                        let result =
+                            feed(parser.as_mut(), &input, width, &mut out).and_then(|()| {
+                                if eos {
+                                    parser.finish_at_eos()
+                                } else {
+                                    parser.finish()
+                                }
+                            });
+                        if complete || (eos && implicit_eos) {
+                            out.append(&mut result.unwrap_or_else(|e| {
+                                panic!(
+                                    "{family} width={width} eos={eos} complete={complete}: {e:#}"
+                                )
+                            }));
+                            assert_eq!(
+                                assemble(&out.events),
+                                vec![UnifiedEvent::ToolCall {
+                                    name: "get_weather".into(),
+                                    arguments: json!({"city":"Paris"}),
+                                }],
+                                "{family}"
+                            );
+                        } else {
+                            let error = result.unwrap_err();
+                            assert!(
+                                error.downcast_ref::<MalformedToolCall>().is_some(),
+                                "{family}: {error:#}"
+                            );
+                            assert_eq!(parser.reset(), input, "{family}");
+                            assert!(assemble(&out.events).is_empty(), "{family}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn reject_nonblank_closed_wrappers_preserves_bytes() {
+        for (family, open, close) in [
+            ("qwen3_coder", "<tool_call>", "</tool_call>"),
+            (
+                "kimi_k2",
+                "<|tool_calls_section_begin|>",
+                "<|tool_calls_section_end|>",
+            ),
+        ] {
+            for text in [
+                " \n\t",
+                "garbage",
+                "\n{\"name\": \"get_weather\", \"arguments\": {\"city\": \"Paris\"}}\n",
+            ] {
+                let input = format!("{open}{text}{close}");
+                for width in [1, 3, 7, usize::MAX] {
+                    let mut parser = parser(family);
+                    let mut out = UnifiedParserOutput::default();
+                    let result = feed(parser.as_mut(), &input, width, &mut out)
+                        .and_then(|()| parser.finish());
+                    if text.trim().is_empty() {
+                        assert!(result.unwrap().events.is_empty());
+                        assert_eq!(parser.reset(), "");
+                    } else {
+                        assert!(result.unwrap_err().is::<MalformedToolCall>());
+                        assert_eq!(parser.reset(), input);
+                    }
+                    assert!(out.events.is_empty());
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn reject_wraps_deepseek_emitter_errors_and_accepts_both_v4_dialects() {
+        for body in [
+            "{",
+            "<｜DSML｜ parameter name=\"city\" string=\"true\">Paris",
+        ] {
+            let input = format!(
+                "<｜DSML｜ calls><｜DSML｜ invoke name=\"get_weather\">{body}</｜DSML｜ invoke>"
+            );
+            for width in [1, 3, 7, usize::MAX] {
+                let mut parser = parser("deepseek_v41");
+                let mut out = UnifiedParserOutput::default();
+                let error = feed(parser.as_mut(), &input, width, &mut out)
+                    .and_then(|()| parser.finish())
+                    .unwrap_err();
+                assert!(
+                    error.downcast_ref::<MalformedToolCall>().is_some(),
+                    "{error:#}"
+                );
+                assert_eq!(parser.reset(), input);
+            }
+        }
+        let mut parser = crate::unified::deepseek_v4::deepseek_dsml_unified(true);
+        parser
+            .set_tool_call_policy(ToolCallPolicy {
+                malformed: MalformedToolCallPolicy::Reject,
+                ..Default::default()
+            })
+            .unwrap();
+        let mut out = UnifiedParserOutput::default();
+        feed(parser.as_mut(), "<｜DSML｜ calls><｜DSML｜ invoke name=\"get_weather\"><｜DSML｜ parameter name=\"city\" string=\"true\">Paris</｜DSML｜ parameter></｜DSML｜ invoke></｜DSML｜ calls>", 1, &mut out).unwrap();
+        out.append(&mut parser.finish().unwrap());
+        assert_eq!(assemble(&out.events).len(), 1);
+    }
+
+    #[test]
+    fn muse_scanners_explicitly_decline_reject_policy() {
+        for family in ["muse_glimmer", "muse_spark"] {
+            let mut parser = create_unified_parser_for_family(family, &[]).unwrap();
+            assert!(
+                parser
+                    .set_tool_call_policy(ToolCallPolicy {
+                        malformed: MalformedToolCallPolicy::Reject,
+                        ..Default::default()
+                    })
+                    .is_err()
+            );
+        }
     }
 }
