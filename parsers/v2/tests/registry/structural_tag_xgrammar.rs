@@ -2106,6 +2106,33 @@ fn v41_argument_exclusion_does_not_leak_xgrammar() {
     );
 }
 
+#[test]
+#[ignore = "requires lean Python verifier; see tests/check_structural_tag_xgrammar.py"]
+fn v41_enforced_array_without_items_accepts_items_xgrammar() {
+    let mut requests = Vec::new();
+    let mut expected = Vec::new();
+    for (labels, accepted) in [
+        (json!({"type":"array"}), true),
+        (json!({"type":["array","null"]}), true),
+        (json!({"type":"array","prefixItems":[{}]}), true),
+        (json!({"prefixItems":[{}]}), true),
+        (json!({"type":"array","maxItems":1}), false),
+        (json!({"type":"array","items":false}), false),
+        (json!({"type":"array","unevaluatedItems":false}), false),
+    ] {
+        let id = labels.to_string();
+        let tool = v41_tool(json!({"type":"object","properties":{"labels":labels}}));
+        let call = v41_parameter("labels", false, r#"["urgent","billing"]"#);
+        requests.push(json!({
+            "id":id,
+            "grammar":v41_grammar(&tool, StructuralTagToolChoice::Named("reply"), true, Some(false), None),
+            "input":v41_block(&v41_invoke("reply", &call)),
+        }));
+        expected.push((id, accepted, accepted));
+    }
+    check_cases(&run_xgrammar(requests), &expected);
+}
+
 fn muse_city_tools(city: Value) -> Vec<Tool> {
     vec![Tool {
         name: "weather".into(),
