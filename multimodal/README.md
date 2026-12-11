@@ -1714,7 +1714,9 @@ The `mm_parity` test replays the 59 cases of
 `video_processor` knobs of `processor_config.json` (`max_soft_tokens`,
 `num_frames`). The resolver leaves video off (`capabilities()` reports none)
 for a block that it cannot honor, for `gemma4_unified`, and for a checkpoint
-without `video_token_id`. `Gemma4VideoSpec` selects each behavior by a field.
+without `video_token_id`. In a model directory, the tokenizer's `<|video|>`
+must also have that id, because the model finds video slots by it.
+`Gemma4VideoSpec` selects each behavior by a field.
 The defaults follow transformers' `Gemma4VideoProcessor`:
 
 - **Frames.** `frame_pick = stride` gives `FrameRule::Stride`: frame `i` of

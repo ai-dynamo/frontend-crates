@@ -2355,10 +2355,12 @@ pub fn spec_from_model_dir(dir: &std::path::Path) -> Result<ProcessorSpec> {
             ] {
                 config[field] = json!(token(key)?);
             }
-            // Gemma4Processor names <|video|> itself; without it the video stays off.
-            config["video_token_id"] = added
-                .token_id("<|video|>")
-                .map_or(Value::Null, |id| json!(id));
+            // Gemma4Processor names <|video|> itself, and the model finds video slots by
+            // config.json's video_token_id: unless both name one token, the video stays off.
+            let video = (added.token_id("<|video|>").ok())
+                .map(|id| json!(id))
+                .filter(|id| *id == config["video_token_id"]);
+            config["video_token_id"] = video.unwrap_or(Value::Null);
             resolve_gemma4(&config, &sources, &selectors).map(ProcessorSpec::Gemma4)
         }
         _ => spec_from_sources(&config, &processor_sources(dir)?),
@@ -6950,6 +6952,17 @@ mod tests {
             assert_eq!(
                 in_dir(&config.to_string(), GEMMA4_PROCESSOR, &json!({})).unwrap(),
                 expected,
+                "{config}"
+            );
+        }
+        // The model finds video slots by config.json's video_token_id.
+        for config in [
+            GEMMA4_CONFIG.replace("258884", "258885"),
+            GEMMA4_CONFIG.replace(r#", "video_token_id": 258884"#, ""),
+        ] {
+            assert_eq!(
+                in_dir(&config, GEMMA4_PROCESSOR, &json!({})).unwrap(),
+                image_only,
                 "{config}"
             );
         }
