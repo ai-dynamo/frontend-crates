@@ -148,6 +148,7 @@ impl<E: InvokeEmitter + Send> NativeUnified for ScannerUnified<E> {
 /// tool grammar. Muse Glimmer is where the two came apart — its reasoning channel
 /// is routed by a dynamic header, so it has its own state machine, and the only
 /// way to serve it guided output was to copy the overlay beside it.
+#[cfg_attr(not(feature = "harmony"), allow(dead_code))]
 pub(crate) enum GuidedPrefilledHeader {
     Pending,
     Complete {

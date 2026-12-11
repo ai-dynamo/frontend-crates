@@ -11,6 +11,8 @@ exclude = ["tests/glm47/**"]
 default-run = "dynamo-parsers-v2"
 
 [features]
+default = ["harmony"]
+harmony = ["dep:openai-harmony"]
 test-utils = []
 quote-aware-default = []
 arbitrary-precision = ["serde_json/arbitrary_precision"]
@@ -18,10 +20,10 @@ arbitrary-precision = ["serde_json/arbitrary_precision"]
 [dependencies]
 sha2 = "0.10"
 dynamo-structural-tag.workspace = true
-openai-harmony = { workspace = true }
+openai-harmony = { workspace = true, optional = true }
 anyhow = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
-serde_json = { workspace = true, features = ["raw_value"] }
+serde_json = { workspace = true, features = ["raw_value", "preserve_order"] }
 serde_yaml = "0.9"
 regex = { workspace = true }
 tracing = { workspace = true }
@@ -38,6 +40,7 @@ path = "tests/registry/structural_tag_xgrammar.rs"
 
 [[test]]
 name = "harmony_continuation_allocations"
+required-features = ["harmony"]
 path = "tests/gpt_oss/harmony_continuation_allocations.rs"
 
 [[test]]

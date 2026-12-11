@@ -56,6 +56,7 @@ pub mod ergo;
 pub mod gemma4;
 pub mod glm47;
 mod guided_cursor;
+#[cfg(feature = "harmony")]
 pub mod harmony;
 pub mod hermes;
 pub mod kimi_k2;
@@ -75,9 +76,9 @@ use crate::tool_calling::json_prefix::JsonPrefixState;
 
 pub use guided_cursor::{CommittedCall, GuidedJsonCursor};
 
-use crate::tool_calling::scan::{
-    GuidedInvokePrefix, GuidedInvokePrefixContext, marker_prefix_suffix_len,
-};
+#[cfg(feature = "harmony")]
+use crate::tool_calling::scan::marker_prefix_suffix_len;
+use crate::tool_calling::scan::{GuidedInvokePrefix, GuidedInvokePrefixContext};
 use crate::tool_calling::traits::{Result, Tool};
 
 #[cfg(test)]
@@ -107,7 +108,9 @@ mod output;
 pub(crate) use output::Kind;
 pub use output::{UnifiedParserOutput, assemble, assemble_with_tool_indices, tool_arguments_raw};
 mod native;
-pub(crate) use native::{GuidedPrefilledHeader, GuidedRouted, NativeUnified, ScannerUnified};
+#[cfg(feature = "harmony")]
+pub(crate) use native::GuidedPrefilledHeader;
+pub(crate) use native::{GuidedRouted, NativeUnified, ScannerUnified};
 
 mod guided_channel;
 pub(crate) use guided_channel::{
@@ -487,9 +490,15 @@ pub fn validate_auto_unified_pair_in(
 /// `qwen3` while the tool-only registry calls it `qwen3_coder`, and callers should
 /// not have to know which name they arrived with.
 macro_rules! unified_registry {
-    ($($family:literal $(| $alias:literal)* => ($ctor:path, $configure:expr)),+ $(,)?) => {
+    (@collect [$($entries:tt)*] #[cfg($cfg:meta)] $family:literal $(| $alias:literal)* => ($ctor:path, $configure:expr) $(, $($rest:tt)*)?) => {
+        unified_registry!(@collect [$($entries)* ($cfg) $family $(| $alias)* => ($ctor, $configure),] $($($rest)*)?);
+    };
+    (@collect [$($entries:tt)*] $family:literal $(| $alias:literal)* => ($ctor:path, $configure:expr) $(, $($rest:tt)*)?) => {
+        unified_registry!(@collect [$($entries)* (all()) $family $(| $alias)* => ($ctor, $configure),] $($($rest)*)?);
+    };
+    (@collect [$(( $cfg:meta ) $family:literal $(| $alias:literal)* => ($ctor:path, $configure:expr),)+]) => {
         /// Built-in native grammar names, including compatibility aliases.
-        pub const REGISTERED_UNIFIED_FAMILIES: &[&str] = &[$($family, $($alias,)*)+];
+        pub const REGISTERED_UNIFIED_FAMILIES: &[&str] = &[$(#[cfg($cfg)] $family, $(#[cfg($cfg)] $alias,)*)+];
 
         /// Every built-in selector, excluding vendor registrations.
         pub fn builtin_unified_families() -> &'static [&'static str] {
@@ -500,13 +509,13 @@ macro_rules! unified_registry {
         pub fn canonical_unified_family(family: &str) -> Option<&'static str> {
             match family {
                 "ergo" => Some("ergo"),
-                $($family $(| $alias)* => Some($family),)+
+                $(#[cfg($cfg)] $family $(| $alias)* => Some($family),)+
                 _ => None,
             }
         }
 
         pub(crate) fn builtin_unified_registrations() -> &'static [UnifiedParserRegistration] {
-            static ENTRIES: std::sync::LazyLock<Vec<UnifiedParserRegistration>> = std::sync::LazyLock::new(|| vec![$(UnifiedParserRegistration {
+            static ENTRIES: std::sync::LazyLock<Vec<UnifiedParserRegistration>> = std::sync::LazyLock::new(|| vec![$(#[cfg($cfg)] UnifiedParserRegistration {
                 descriptor: UnifiedParserDescriptor::builtin($family, &[$($alias),*], $configure),
                 factory: registration::Factory::Linked(|tools| Ok($ctor(tools))),
                 vendor: false,
@@ -523,6 +532,10 @@ macro_rules! unified_registry {
             if let Some(registration) = resolve_unified_parser(family) {
                 return registration.create(tools);
             }
+            #[cfg(not(feature = "harmony"))]
+            if matches!(family, "gpt_oss" | "harmony") {
+                anyhow::bail!("family '{family}' requires the 'harmony' feature");
+            }
             if canonical_unified_family(family) == Some("ergo") {
                 anyhow::bail!(
                     "Ergo requires validated model CONTROL ids and token-native input; \
@@ -538,6 +551,9 @@ macro_rules! unified_registry {
                 vendor_unified_families(),
             )
         }
+    };
+    ($($entries:tt)*) => {
+        unified_registry!(@collect [] $($entries)*);
     };
 }
 
@@ -693,6 +709,7 @@ unified_registry! {
         d.discard_native_flush_calls_on_truncation = true;
         d.guidance.mistral_lark = true;
     }),
+    #[cfg(feature = "harmony")]
     "gpt_oss" | "harmony" => (harmony::gpt_oss_unified, |d| {
         d.thinking = thinking::ThinkingDecl::new(&[], thinking::Thinking::On);
         d.thinking.reasoning_when_off = thinking::ReasoningWhenOff::AlwaysParse;
@@ -754,7 +771,10 @@ mod tests {
     // forwarding require calls to the token-ID API itself.
     #[test]
     fn token_capabilities_and_rejection_match_through_debug_wrapper() {
+        #[cfg(feature = "harmony")]
         let ids = harmony::encode_harmony("hello").unwrap();
+        #[cfg(not(feature = "harmony"))]
+        let ids = [0];
         for family in builtin_unified_families() {
             let supports_tokens = matches!(*family, "gpt_oss" | "harmony");
             let mut reference = create_unified_parser_for_family(family, &[]).unwrap();
@@ -1530,6 +1550,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "harmony")]
     #[test]
     fn guided_native_json_body_scans_only_new_bytes() {
         let prefix = "<|start|>assistant to=functions.f<|channel|>commentary<|message|>";
