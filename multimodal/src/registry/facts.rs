@@ -6,9 +6,10 @@
 //! the same facts.
 
 use super::ProcessorSpec;
+use crate::models::gemma4::Gemma4FramePick;
 use crate::models::glm5_next::Glm5NextImageSpec;
 use crate::models::qwen_vl::{QWEN3_VL_FRAMES, Resampler};
-use crate::video::sample::{FrameRule, GlmWalk, SparseClip};
+use crate::video::sample::{FrameRule, GlmWalk, LinspaceFrames, SparseClip, StrideFrames};
 use crate::{MmError, Result};
 
 /// What a host reads around the processor.
@@ -158,6 +159,7 @@ impl ProcessorSpec {
                 Rope1D,
                 ImageProcessor,
                 MediaTokenIds {
+                    video: spec.video.as_ref().map(|video| video.video_token_id),
                     image_start: Some(spec.boi_token_id),
                     image_end: Some(spec.eoi_token_id),
                     ..ids(spec.image_token_id)
@@ -225,6 +227,18 @@ impl ProcessorSpec {
                 spec.video.as_ref().ok_or_else(no_video)?;
                 None
             }
+            ProcessorSpec::Gemma4(spec) => {
+                let video = spec.video.as_ref().ok_or_else(no_video)?;
+                Some(match video.frame_pick {
+                    Gemma4FramePick::Stride => FrameRule::Stride(StrideFrames {
+                        num_frames: video.num_frames,
+                    }),
+                    Gemma4FramePick::Linspace => FrameRule::Linspace(LinspaceFrames {
+                        num_frames: Some(video.num_frames),
+                        fps: None,
+                    }),
+                })
+            }
             ProcessorSpec::KimiK3(_)
             | ProcessorSpec::KimiK25(_)
             | ProcessorSpec::Pixtral(_)
@@ -235,7 +249,6 @@ impl ProcessorSpec {
             | ProcessorSpec::Llava(_)
             | ProcessorSpec::Phi3V(_)
             | ProcessorSpec::Step3Vl(_)
-            | ProcessorSpec::Gemma4(_)
             | ProcessorSpec::LlavaNext(_)
             | ProcessorSpec::Llama4(_)
             | ProcessorSpec::HyV4Vl(_) => return Err(no_video()),
