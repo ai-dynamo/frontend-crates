@@ -19,6 +19,7 @@ against the mirrored HF processor.
 | `video-decode` | off | `video_decode`: MP4 / WebM / Matroska demuxing and decoding to RGB frames, through NVDEC or (VP8 / VP9) libvpx, both loaded at runtime; links `matroska-demuxer`. 64-bit Linux only |
 | `audio` | off | experimental, model-independent PCM validation/import, mono conversion, explicit Rubato FFT resampling, length planning and configurable CPU log-mel features |
 | `audio-decode` | off | includes `audio`; in-memory WAV/FLAC/MP3/Ogg-Vorbis decoding through Symphonia; preserves source rate and mono/stereo channels |
+| `vllm-python` | off | includes `video-decode`; `vllm_python`: the installed vLLM's own multimodal processor, for models the crate has no family for (§2.6); links CPython through PyO3 |
 
 **The boundary.** The crate carries what HF ships, plus what a router and an
 engine must compute *identically* or routing keys and token accounting
@@ -431,6 +432,40 @@ capture scripts. PCM imported from a future SHM snapshot enters at stage 1
 and bypasses container decoding; mapping validation and read receipts stay
 with the host. No SHM transport changes are part of this crate.
 
+### 2.6 A model with no family (feature `vllm-python`)
+
+`vllm_python::VllmPythonProcessor` runs the installed vLLM's own processor in
+the caller's process, so a Rust frontend can serve a model this crate has no
+family for. The model rules stay in vLLM; the crate supplies decoded media.
+
+| when | call | what |
+|---|---|---|
+| per model | `VllmPythonProcessor::load(engine_args)` | vLLM `EngineArgs` keyword arguments, matching the engine's → the processor and its `metadata()`: enabled modalities and limits, placeholder strings, `max_model_len`, dtype, vLLM version |
+| per request | `prepare(VllmProcessorRequest::new(ids, media))` | prompt ids and ordered `MediaInput`s (packed RGB images, encoded video with an optional fps, mono f32 PCM) → expanded ids and, per item, its placement (`offset`, `length`, `is_embed`) and `kwargs_msgpack` |
+
+- **Outputs are vLLM's.** `kwargs_msgpack` is what vLLM's `MsgpackEncoder`
+  writes for one item, for the engine to read as it is; only the vLLM version
+  that wrote it can read it.
+- **Video.** vLLM's loader for the model picks the frames, and the crate
+  decodes them: the wrapper registers `video_decode` as vLLM decoder backend
+  `dynamo`. Images and audio arrive decoded; vLLM resamples audio to the
+  model's rate.
+- **Errors.** `load` returns `Unsupported` when vLLM has no multimodal
+  processor for the model, `InvalidInput` for arguments vLLM rejects, and
+  `Internal` when vLLM is missing or lacks an internal the wrapper uses. In
+  `prepare`, a decoder error keeps its kind however vLLM wraps it; otherwise
+  a Python `ValueError` or `TypeError` is `InvalidInput`, and anything else
+  `Internal`.
+- **Versions.** The wrapper is tested with vLLM
+  `vllm_python::TESTED_VLLM_VERSION` (0.35.0). It also uses vLLM internals,
+  which `src/vllm_python.py` lists, so another release can fail at `load`.
+- **Threads.** `prepare` holds the GIL for the processor call and releases it
+  while the crate decodes video. Calls are serialized per processor. Call
+  `load` and `prepare` without holding the GIL.
+- **Build.** PyO3 links the Python that `PYO3_PYTHON` names; at run time that
+  Python must import vLLM, and must be `python3` on `PATH`: vLLM runs some
+  model inspection in a `sys.executable` subprocess.
+
 ## 3. Python-parity map
 
 Each item reproduces a specific Python behavior, most of them **bit-exactly**:
@@ -503,7 +538,8 @@ these EXIF APIs; Pillow also supports that separate fallback.
 
 ## 4. Testing
 
-Three layers, all pinned to bitwise-equality:
+Three layers, all pinned to bitwise-equality, and a fourth for the vLLM
+wrapper:
 
 1. **Crate-local unit tests** — smart_resize against Python-derived reference
    values (including rounding ties), patchify layout, normalize-LUT
@@ -535,6 +571,19 @@ Three layers, all pinned to bitwise-equality:
    with `.tobytes()` equality, plus a GPU e2e test and an MMMU accuracy gate
    (a systematic skew reads as fluent text; only the benchmark catches it
    end-to-end).
+4. **vLLM wrapper (`vllm-python`)** — vLLM computes the outputs, so CI,
+   which has no vLLM, tests what the crate owns: the unit tests in
+   `src/vllm_python/tests.rs` run the Rust–Python glue on a stand-in
+   processor, and `probe_matches_vllm_opencv` replays the frame count and
+   fps that vLLM's loader samples from, recorded from vLLM. On demand, when
+   `TESTED_VLLM_VERSION` changes, the ignored `tests/vllm_python_parity.rs`
+   gives the wrapper and the installed vLLM's own processor the same prompt
+   and media, and compares expanded ids, placements and every kwargs field:
+   equal for images and audio, within 0.04 for video, whose frames come from
+   another decoder. Its module docs list the setup: a venv with that vLLM
+   (`PYO3_PYTHON`, `PYTHONPATH`, `LD_LIBRARY_PATH`, and the venv first on
+   `PATH`) and the processor files of three pinned checkpoints. End-to-end
+   serving parity belongs to the consumer's CI, as in layer 3.
 
 ## 5. DSV4.1 image planning and preprocessing
 

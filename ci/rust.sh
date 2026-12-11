@@ -62,8 +62,8 @@ multimodal_checks() {
   run 'Multimodal fetch on rustls' cargo nextest run -p dynamo-multimodal --lib --features fetch --locked fetch::
   run 'Multimodal fetch on native TLS' cargo nextest run -p dynamo-multimodal --lib --features fetch-native-tls --locked fetch::
   run 'Native TLS fetch has no rustls or ring' native_tls_graph
-  # The ignored video_decode tests need an NVIDIA GPU.
-  run 'Multimodal ignored tests' cargo nextest run -p dynamo-multimodal --all-targets --all-features --locked --run-ignored only --no-tests=warn -E 'not test(/^video_decode::/)'
+  # The ignored video_decode tests need an NVIDIA GPU; vllm_python_parity needs vLLM (multimodal/README.md §4).
+  run 'Multimodal ignored tests' cargo nextest run -p dynamo-multimodal --all-targets --all-features --locked --run-ignored only --no-tests=warn -E 'not test(/^video_decode::/) and not binary(vllm_python_parity)'
 }
 
 # Keep this mode the dynamo-multimodal part of the steps below. It skips cargo deny and the dev-dependency check: ci/scope.sh selects all when their inputs change.
