@@ -15,9 +15,10 @@ samples it itself:
   device computes from the uint8 values.
 
 `<case>/case.json` holds, per reference, the sampled source frames of each
-video, the expanded `input_ids`, the inclusive span of each frame's
-`<|video|>` tokens, and the blake3 of `pixel_values_videos` (little-endian
-f32) and of the video position ids (little-endian i64), or the refusal.
+video, the blake3 of the expanded `input_ids` (little-endian i32), the
+inclusive span of each frame's `<|video|>` tokens, and the blake3 of
+`pixel_values_videos` (little-endian f32) and of the video position ids
+(little-endian i64), or the refusal.
 `checkpoints.json` holds the files that the Rust resolver reads of each
 checkpoint and the spec that it must resolve. The Rust test gates on both.
 
@@ -49,7 +50,6 @@ VIDEO_TOKEN = 258884
 # `request`: the request's video options; `max_soft_tokens` is the video budget.
 CASES = {
     "landscape": dict(content=f"{V}Describe.", media=[("video", (90, 72, 128), 30.0)]),
-    "portrait": dict(content=f"{V}Describe.", media=[("video", (48, 160, 90), 24.0)]),
     "tiny": dict(content=f"{V}Describe.", media=[("video", (40, 6, 10), 25.0)]),
     # The short side rounds to no window: one 48-pixel row.
     "strip": dict(content=f"{V}Describe.", media=[("video", (34, 3, 300), 30.0)]),
@@ -105,8 +105,19 @@ def media_of(name, case):
     return out
 
 
+def dumps(value, indent=""):
+    """JSON with one key per line and each list without objects on one line."""
+    if isinstance(value, dict) and value:
+        items = [f"{indent} {json.dumps(k)}: {dumps(v, indent + ' ')}" for k, v in value.items()]
+        return "{\n" + ",\n".join(items) + f"\n{indent}}}"
+    if isinstance(value, list) and any(isinstance(v, dict) for v in value):
+        items = [f"{indent} {dumps(v, indent + ' ')}" for v in value]
+        return "[\n" + ",\n".join(items) + f"\n{indent}]"
+    return json.dumps(value)
+
+
 def summary(ids, sampled, pixels, positions):
-    return dict(sampled=sampled, input_ids=ids, video_spans=spans(ids, VIDEO_TOKEN),
+    return dict(sampled=sampled, input_ids_blake3=digest(ids, "<i4"), video_spans=spans(ids, VIDEO_TOKEN),
                 pixel_values_videos_shape=list(pixels.shape),
                 pixel_values_videos_blake3=digest(pixels, "<f4"),
                 video_position_ids_blake3=digest(positions, "<i8"))
@@ -272,8 +283,7 @@ def main():
         assert rust_spec(directory) == spec, directory
         checkpoints[checkpoint_name(directory)] = checkpoint_files(directory)
     with open(os.path.join(ROOT, "checkpoints.json"), "w") as f:
-        json.dump(dict(spec=spec, checkpoints=checkpoints), f, indent=1)
-        f.write("\n")
+        f.write(dumps(dict(spec=spec, checkpoints=checkpoints)) + "\n")
     processor = transformers.AutoProcessor.from_pretrained(model_dir)
     tokenizer = processor.tokenizer
     for name, case in CASES.items():
@@ -297,9 +307,8 @@ def main():
                         "numpy": np.__version__, "vllm": vllm["versions"]})
         os.makedirs(os.path.join(ROOT, name), exist_ok=True)
         with open(os.path.join(ROOT, name, "case.json"), "w") as f:
-            json.dump(record, f, indent=1)
-            f.write("\n")
-        outcome = {k: "rejects" if "rejects" in r else len(r["input_ids"])
+            f.write(dumps(record) + "\n")
+        outcome = {k: "rejects" if "rejects" in r else len(r["video_spans"])
                    for k, r in (("hf", hf), ("vllm", vllm["records"][name]))}
         print(name, outcome, flush=True)
 

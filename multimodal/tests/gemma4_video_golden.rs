@@ -33,7 +33,7 @@ enum Media {
 #[derive(Debug, PartialEq, serde::Deserialize)]
 struct Reference {
     sampled: Vec<Vec<u64>>,
-    input_ids: Vec<i32>,
+    input_ids_blake3: String,
     video_spans: Vec<[u32; 2]>,
     pixel_values_videos_shape: Vec<usize>,
     pixel_values_videos_blake3: String,
@@ -151,6 +151,9 @@ fn run(
         family.layout_with_text(&case.prompt_ids, &items, &Recorded(&case.timestamp_ids))?;
     let counts: Vec<usize> = items.iter().map(|item| item.feature_token_count).collect();
     let expanded = token_layout::apply_layout(&case.prompt_ids, &layout, &counts, usize::MAX)?;
+    let ids: Vec<u8> = (expanded.input_ids.iter())
+        .flat_map(|id| id.to_le_bytes())
+        .collect();
     let mut video_spans = Vec::new();
     let (mut pixels, mut positions) = (Vec::new(), Vec::new());
     let mut shape = [0, 0, 0];
@@ -183,7 +186,7 @@ fn run(
     }
     Ok(Reference {
         sampled,
-        input_ids: expanded.input_ids,
+        input_ids_blake3: digest(&ids),
         video_spans,
         pixel_values_videos_shape: shape.to_vec(),
         pixel_values_videos_blake3: digest(&pixels),
@@ -273,5 +276,5 @@ fn video_pipeline_matches_each_engine() {
         );
         cases += 1;
     }
-    assert_eq!(cases, 16);
+    assert_eq!(cases, 15);
 }

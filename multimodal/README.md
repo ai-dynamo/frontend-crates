@@ -1749,7 +1749,7 @@ The defaults follow transformers' `Gemma4VideoProcessor`:
   `Unsupported`.
 
 The `gemma4_video_golden` test checks that the 31B-it, 26B-A4B NVFP4 and 31B
-NVFP4 checkpoints resolve one spec, and replays the 16 cases of
+NVFP4 checkpoints resolve one spec, and replays the 15 cases of
 `tests/fixtures/gemma4_video` against HF and vLLM.
 
 Not implemented: audio. The resolver accepts the `feature_extractor` entry
