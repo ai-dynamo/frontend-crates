@@ -214,7 +214,10 @@ enum Member<'v> {
 // Calls `visit` with every object schema reachable through schema keywords and
 // the index of the resource enclosing it, and returns each resource's JSON
 // Pointer, the root's first. Iterative, so deep schemas cannot exhaust the stack.
-fn visit_schemas<'v>(root: &'v Value, mut visit: impl FnMut(&'v Value, usize)) -> Vec<String> {
+pub(crate) fn visit_schemas<'v>(
+    root: &'v Value,
+    mut visit: impl FnMut(&'v Value, usize),
+) -> Vec<String> {
     let mut pointers = vec![String::new()];
     let mut steps: Vec<Step<'v>> = Vec::new();
     // Each pending schema, its enclosing resource, and the step that reached it.

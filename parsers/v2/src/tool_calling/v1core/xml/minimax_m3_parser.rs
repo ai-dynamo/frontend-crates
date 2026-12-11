@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     ops::Deref,
     rc::Rc,
     sync::{Arc, OnceLock},
@@ -12,8 +12,10 @@ use serde_json::Value;
 
 use super::super::ToolDefinition;
 use super::super::config::MiniMaxM3ParserConfig;
-use crate::tool_calling::arguments::schema::literals_contradict_type;
-use crate::tool_calling::arguments::schema::scope::{Composed, RefScope, SchemaIndex};
+use crate::tool_calling::arguments::schema::scope::{
+    Composed, RefScope, SchemaIndex, visit_schemas,
+};
+use crate::tool_calling::arguments::schema::{MAX_SCHEMA_WORK, literals_contradict_type};
 use crate::tool_calling::arguments::{
     MAX_SCHEMA_DEPTH, NativeText, ParsedObject, ParsedValue, SchemaFacts, coerce_integral_number,
     normalize_decimal_spelling, parsed_json_literal, raw_number_literal,
@@ -241,7 +243,8 @@ fn parse_parameters_in(
 
     for (parameter_name, raw_value) in parameter_values(body, config, scope) {
         let schema = parameter_schema_in(scope, parameter_name);
-        let value = parse_parameter_value(raw_value, schema.as_deref(), scope, config);
+        let value =
+            parse_parameter_value(parameter_name, raw_value, schema.as_deref(), scope, config);
         insert_parameter(&mut parameters, parameter_name.to_string(), value);
     }
 
@@ -485,6 +488,7 @@ fn insert_parameter(parameters: &mut ParsedObject, key: String, value: ParsedVal
 
 // Chooses scalar conversion or nested XML parsing based on whether the value contains M3 tags.
 fn parse_parameter_value<'a>(
+    name: &str,
     raw: &str,
     schema: Option<&'a Value>,
     scope: &Rc<RefScope<'a>>,
@@ -496,9 +500,238 @@ fn parse_parameter_value<'a>(
         && !walker.has_type(schema, "array");
     if !literal_string && raw.contains(parameter_start(config).as_str()) {
         parse_nested_in(raw, schema, scope, config)
+    } else if literal_string
+        && let Some(value) = nested_markup_as_json_text(
+            name,
+            raw,
+            &schema.into_iter().collect::<Vec<_>>(),
+            scope,
+            config,
+        )
+    {
+        value
     } else {
         convert_scalar_value_in(raw, schema, scope)
     }
+}
+
+// The declared string type wins, but namespace markers are special tokens and
+// must not reach the client: a string body made only of balanced nested tags
+// becomes that structure's JSON text. Top-level `<item>` children alone form an
+// array; any other top level forms an object, so no element name is dropped. The
+// rewrite applies only when no schema that could apply to the value constrains
+// the string's content, so it cannot break a `const`, `pattern`, length, or
+// similar constraint, wherever it is declared.
+fn nested_markup_as_json_text<'a>(
+    name: &str,
+    raw: &str,
+    schemas: &[&'a Value],
+    scope: &Rc<RefScope<'a>>,
+    config: &MiniMaxM3ParserConfig,
+) -> Option<ParsedValue> {
+    let only_items = nested_markup_items(raw, &config.namespace_token)?;
+    let mut work = 0;
+    if !schemas
+        .iter()
+        .all(|schema| string_content_unconstrained(schema, scope, 0, &mut work))
+        || !named_string_content_unconstrained(name, scope)
+    {
+        return None;
+    }
+    let shape = if only_items {
+        serde_json::json!({})
+    } else {
+        serde_json::json!({"type": "object"})
+    };
+    parse_nested_in(raw, Some(&shape), &Rc::new(RefScope::new(&shape)), config)
+        .json_text()
+        .ok()
+        .map(|text| ParsedValue::from(Value::String(text)))
+}
+
+// True when `schema` says nothing about a string's content, through `$ref` and
+// every `allOf`/`anyOf`/`oneOf` branch. References resolve in the resource that
+// declares them; unresolvable, dynamic, or over-budget schemas count as
+// constrained.
+fn string_content_unconstrained(
+    schema: &Value,
+    scope: &RefScope<'_>,
+    depth: usize,
+    work: &mut usize,
+) -> bool {
+    const CONTENT_KEYWORDS: [&str; 12] = [
+        "const",
+        "enum",
+        "pattern",
+        "format",
+        "minLength",
+        "maxLength",
+        "contentEncoding",
+        "contentMediaType",
+        "not",
+        "if",
+        "$dynamicRef",
+        "$recursiveRef",
+    ];
+    *work += 1;
+    if depth > MAX_SCHEMA_DEPTH || *work > MAX_SCHEMA_WORK {
+        return false;
+    }
+    let Some(object) = schema.as_object() else {
+        return schema != &Value::Bool(false);
+    };
+    if CONTENT_KEYWORDS.iter().any(|key| object.contains_key(*key)) {
+        return false;
+    }
+    if let Some(reference) = object.get("$ref") {
+        let Some(target) = reference
+            .as_str()
+            .and_then(|reference| scope.resolve(schema, reference))
+        else {
+            return false;
+        };
+        if !string_content_unconstrained(target, scope, depth + 1, work) {
+            return false;
+        }
+    }
+    ["allOf", "anyOf", "oneOf"].iter().all(|key| {
+        object
+            .get(*key)
+            .and_then(Value::as_array)
+            .is_none_or(|branches| {
+                branches
+                    .iter()
+                    .all(|branch| string_content_unconstrained(branch, scope, depth + 1, work))
+            })
+    })
+}
+
+// True when no schema anywhere in the tool schema that could describe a value
+// named `name` constrains string content: every `properties.<name>`,
+// `patternProperties`, and object-valued `additionalProperties` or
+// `unevaluatedProperties`, plus every item schema for `<item>`. Schema lookup
+// skips ambiguous `anyOf`/`oneOf` branches, so this ignores where the
+// declarations sit. A structured `const`/`enum` (which can pin a nested string),
+// `uniqueItems` (two bodies can share one JSON text), references that do not
+// resolve locally, and over-budget checks count as constrained.
+fn named_string_content_unconstrained(name: &str, scope: &RefScope<'_>) -> bool {
+    const ITEM_KEYWORDS: [&str; 5] = [
+        "items",
+        "prefixItems",
+        "additionalItems",
+        "unevaluatedItems",
+        "contains",
+    ];
+    let structured = |value: &Value| value.is_object() || value.is_array();
+    let mut unconstrained = true;
+    let mut work = 0;
+    visit_schemas(scope.root(), |node, _| {
+        let Some(object) = node.as_object().filter(|_| unconstrained) else {
+            return;
+        };
+        if object.get("$ref").is_some_and(|reference| {
+            reference
+                .as_str()
+                .and_then(|reference| scope.resolve(node, reference))
+                .is_none()
+        }) || ["$dynamicRef", "$recursiveRef"]
+            .iter()
+            .any(|key| object.contains_key(*key))
+            || object.get("const").is_some_and(structured)
+            || object
+                .get("enum")
+                .and_then(Value::as_array)
+                .is_some_and(|values| values.iter().any(structured))
+            || object.get("uniqueItems") == Some(&Value::Bool(true))
+        {
+            unconstrained = false;
+            return;
+        }
+        let mut candidates: Vec<&Value> = object
+            .get("properties")
+            .and_then(|properties| properties.get(name))
+            .into_iter()
+            .chain(
+                object
+                    .get("patternProperties")
+                    .and_then(Value::as_object)
+                    .into_iter()
+                    .flat_map(|patterns| patterns.values()),
+            )
+            .chain(
+                ["additionalProperties", "unevaluatedProperties"]
+                    .iter()
+                    .filter_map(|key| object.get(*key))
+                    .filter(|schema| schema.is_object()),
+            )
+            .collect();
+        if name == "item" {
+            for key in ITEM_KEYWORDS {
+                match object.get(key) {
+                    Some(Value::Array(schemas)) => candidates.extend(schemas),
+                    Some(schema) => candidates.push(schema),
+                    None => {}
+                }
+            }
+        }
+        unconstrained = candidates
+            .iter()
+            .all(|schema| string_content_unconstrained(schema, scope, 0, &mut work));
+    });
+    unconstrained
+}
+
+// Converts only bodies the JSON text represents without loss: balanced
+// namespace-prefixed elements with no text outside them, no element holding both
+// text and child elements, repeated names only as adjacent siblings (JSON groups
+// repeats, which would hide interleaving), and nesting within `MAX_SCHEMA_DEPTH`.
+// Returns whether every top-level element is `<item>`; anything else stays
+// literal string data.
+fn nested_markup_items(raw: &str, namespace_token: &str) -> Option<bool> {
+    #[derive(Default)]
+    struct Element<'s> {
+        name: &'s str,
+        text: bool,
+        children: HashSet<&'s str>,
+        last_child: Option<&'s str>,
+    }
+    // Text before the first marker would be lost.
+    if !raw.trim_start().starts_with(namespace_token) {
+        return None;
+    }
+    // The first entry stands for the parameter body itself.
+    let mut open = vec![Element::default()];
+    for chunk in raw.split(namespace_token).skip(1) {
+        let tag = chunk.strip_prefix('<')?;
+        let end = tag.find('>')?;
+        let (name, text) = (&tag[..end], !tag[end + 1..].trim().is_empty());
+        if let Some(name) = name.strip_prefix('/') {
+            if open.len() == 1 {
+                return None;
+            }
+            let closed = open.pop().filter(|element| element.name == name)?;
+            if closed.text && !closed.children.is_empty() {
+                return None;
+            }
+            open.last_mut()?.text |= text;
+        } else if name.trim().is_empty() || open.len() > MAX_SCHEMA_DEPTH {
+            return None;
+        } else {
+            let parent = open.last_mut()?;
+            if parent.last_child != Some(name) && !parent.children.insert(name) {
+                return None;
+            }
+            parent.last_child = Some(name);
+            open.push(Element {
+                name,
+                text,
+                ..Element::default()
+            });
+        }
+    }
+    let body = open.pop().filter(|_| open.is_empty())?;
+    (!body.text && !body.children.is_empty())
+        .then(|| body.children.iter().all(|name| *name == "item"))
 }
 
 fn is_literal_string<'a>(schema: Option<&'a Value>, scope: &Rc<RefScope<'a>>) -> bool {
@@ -524,7 +757,7 @@ fn parse_nested_in<'a>(
     raw: &str,
     schema: Option<&'a Value>,
     scope: &Rc<RefScope<'a>>,
-    config: &MiniMaxM3ParserConfig,
+    config: &'a MiniMaxM3ParserConfig,
 ) -> ParsedValue {
     let chunks: Vec<&str> = raw.split(config.namespace_token.as_str()).collect();
     let leading_text = chunks.first().copied().unwrap_or_default();
@@ -551,6 +784,7 @@ fn parse_nested_in<'a>(
         schema: schema.into_iter().collect(),
         scope: Rc::clone(scope),
         array_parent_schemas: None,
+        config,
     }];
 
     for (chunk_index, chunk) in chunks.iter().enumerate().skip(1) {
@@ -636,6 +870,7 @@ fn parse_nested_in<'a>(
                 schema: child_schemas,
                 scope: Rc::clone(scope),
                 array_parent_schemas,
+                config,
             });
         } else if !chunk.trim().is_empty() {
             stack
@@ -686,6 +921,7 @@ struct StackItem<'a> {
     schema: Vec<&'a Value>,
     scope: Rc<RefScope<'a>>,
     array_parent_schemas: Option<Vec<&'a Value>>,
+    config: &'a MiniMaxM3ParserConfig,
 }
 
 impl<'a> StackItem<'a> {
@@ -694,6 +930,21 @@ impl<'a> StackItem<'a> {
         match self.value {
             None => {
                 let text = self.texts.join("");
+                if let Some(name) = self.tag.as_deref()
+                    && self
+                        .schema
+                        .iter()
+                        .any(|schema| is_literal_string(Some(schema), &self.scope))
+                    && let Some(value) = nested_markup_as_json_text(
+                        name,
+                        &text,
+                        &self.schema,
+                        &self.scope,
+                        self.config,
+                    )
+                {
+                    return value;
+                }
                 if let Some(parent_schemas) = &self.array_parent_schemas {
                     convert_array_item_scalar(&text, parent_schemas, &self.schema, &self.scope)
                 } else {
@@ -1982,6 +2233,237 @@ mod tests {
             let args: Value = serde_json::from_str(&arguments).unwrap();
             assert_eq!(args, expected);
         }
+    }
+
+    fn keys_argument(keys_schema: Value, body: &str) -> Value {
+        keys_argument_in(
+            json!({"type": "object", "properties": {"keys": keys_schema}}),
+            body,
+        )
+    }
+
+    fn keys_argument_in(parameters: Value, body: &str) -> Value {
+        let tools = vec![ToolDefinition {
+            name: "f".into(),
+            parameters: Some(parameters),
+        }];
+        let wire = format!("{TOK}<invoke name=\"f\">{TOK}<keys>{body}{TOK}</keys>{TOK}</invoke>");
+        let (_, arguments) = M3Tools::new(tools.into())
+            .parse_invoke(&wire, &MiniMaxM3ParserConfig::default())
+            .unwrap()
+            .unwrap();
+        serde_json::from_str::<Value>(&arguments).unwrap()["keys"].take()
+    }
+
+    #[test]
+    fn string_typed_nested_markup_keeps_type_without_namespace_markers() {
+        // A string-typed parameter whose whole body is balanced nested tags keeps
+        // its declared type, as the structure's JSON text. Bodies the JSON text
+        // cannot represent without loss stay literal.
+        let nested = |depth: usize| {
+            format!(
+                "{}v{}",
+                format!("{TOK}<a>").repeat(depth),
+                format!("{TOK}</a>").repeat(depth)
+            )
+        };
+        let nested_json =
+            |depth: usize| format!("{}\"v\"{}", r#"{"a":"#.repeat(depth), "}".repeat(depth));
+        for (body, expected) in [
+            (
+                format!("{TOK}<item>a{TOK}</item>{TOK}<item>b{TOK}</item>"),
+                json!(r#"["a","b"]"#),
+            ),
+            (format!("{TOK}<k>v{TOK}</k>"), json!(r#"{"k":"v"}"#)),
+            // Mixed top-level siblings form an object, in either order.
+            (
+                format!("{TOK}<item>a{TOK}</item>{TOK}<k>b{TOK}</k>"),
+                json!(r#"{"item":"a","k":"b"}"#),
+            ),
+            (
+                format!("{TOK}<k>b{TOK}</k>{TOK}<item>a{TOK}</item>"),
+                json!(r#"{"k":"b","item":"a"}"#),
+            ),
+            (
+                format!("see {TOK}<item>a{TOK}</item>"),
+                json!(format!("see {TOK}<item>a{TOK}</item>")),
+            ),
+            (format!("{TOK}<item>a"), json!(format!("{TOK}<item>a"))),
+            (
+                format!("{TOK}< >v{TOK}</ >"),
+                json!(format!("{TOK}< >v{TOK}</ >")),
+            ),
+            // The renderer writes a key with a space as the tag name verbatim.
+            (format!("{TOK}<a b>v{TOK}</a b>"), json!(r#"{"a b":"v"}"#)),
+            // Indentation between tags is formatting; a whitespace-only leaf is data.
+            (
+                format!("\n  {TOK}<item>a{TOK}</item>\n  {TOK}<item> {TOK}</item>\n"),
+                json!(r#"["a"," "]"#),
+            ),
+            // Text beside child elements would lose its position.
+            (
+                format!("{TOK}<a>x{TOK}<b>y{TOK}</b>z{TOK}</a>"),
+                json!(format!("{TOK}<a>x{TOK}<b>y{TOK}</b>z{TOK}</a>")),
+            ),
+            // Adjacent repeats group into an array; interleaved repeats would lose order.
+            (
+                format!("{TOK}<a>x{TOK}</a>{TOK}<a>z{TOK}</a>{TOK}<b>y{TOK}</b>"),
+                json!(r#"{"a":["x","z"],"b":"y"}"#),
+            ),
+            (
+                format!("{TOK}<a>x{TOK}</a>{TOK}<b>y{TOK}</b>{TOK}<a>z{TOK}</a>"),
+                json!(format!(
+                    "{TOK}<a>x{TOK}</a>{TOK}<b>y{TOK}</b>{TOK}<a>z{TOK}</a>"
+                )),
+            ),
+            (
+                nested(MAX_SCHEMA_DEPTH),
+                json!(nested_json(MAX_SCHEMA_DEPTH)),
+            ),
+            (
+                nested(MAX_SCHEMA_DEPTH + 1),
+                json!(nested(MAX_SCHEMA_DEPTH + 1)),
+            ),
+        ] {
+            assert_eq!(
+                keys_argument(json!({"type": "string"}), &body),
+                expected,
+                "body={body:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn string_typed_nested_markup_stays_literal_when_the_schema_constrains_content() {
+        let body = format!("{TOK}<k>v{TOK}</k>");
+        for schema in [
+            json!({"type": "string", "const": body}),
+            json!({"type": "string", "enum": [body, "other"]}),
+            json!({"type": "string", "minLength": 20}),
+            json!({"type": "string", "pattern": "^x"}),
+            json!({"type": "string", "allOf": [{"maxLength": 100}]}),
+        ] {
+            assert_eq!(
+                keys_argument(schema.clone(), &body),
+                json!(body),
+                "{schema}"
+            );
+        }
+        // Constraints from branches the schema lookup skips still count.
+        for parameters in [
+            json!({"type": "object", "properties": {"keys": {"type": "string"}}, "anyOf": [
+                {"properties": {"keys": {"minLength": 20}}},
+                {"not": {"required": ["alternate"]}}
+            ]}),
+            json!({"type": "object", "properties": {"keys": {"type": "string"}},
+                "enum": [{"keys": "x"}]}),
+            // A dynamic reference cannot be resolved here, so it may pin the value.
+            json!({"type": "object", "properties": {"keys": {"type": "string"}},
+            "$defs": {"pinned": {"$dynamicAnchor": "pinned", "const": body}},
+            "anyOf": [
+                {"properties": {"keys": {"$dynamicRef": "#pinned"}}},
+                {"required": ["alternate"]}
+            ]}),
+            // A reference resolves in the field's own `$id` resource, not the root.
+            json!({"type": "object", "$defs": {"limit": {}}, "properties": {"keys": {
+                "$id": "https://example.test/keys", "type": "string",
+                "$defs": {"limit": {"minLength": 20}}, "$ref": "#/$defs/limit"
+            }}}),
+        ] {
+            assert_eq!(
+                keys_argument_in(parameters.clone(), &body),
+                json!(body),
+                "{parameters}"
+            );
+        }
+        let described = json!({"type": "string", "description": "Java array as a string"});
+        assert_eq!(keys_argument(described, &body), json!(r#"{"k":"v"}"#));
+        // Strict schemas and constraints on other parameters do not block conversion.
+        let strict = json!({
+            "type": "object",
+            "properties": {"keys": {"type": "string"}, "op": {"type": "string", "enum": ["AND", "OR"]}},
+            "required": ["keys", "op"],
+            "additionalProperties": false
+        });
+        assert_eq!(keys_argument_in(strict, &body), json!(r#"{"k":"v"}"#));
+        // A property named `const` is a property, not a `const` keyword.
+        let sibling = json!({"type": "object", "properties": {
+            "keys": {"type": "string"}, "const": {"type": "string"}
+        }});
+        assert_eq!(keys_argument_in(sibling, &body), json!(r#"{"k":"v"}"#));
+    }
+
+    #[test]
+    fn string_typed_child_nested_markup_keeps_type_without_namespace_markers() {
+        // A string-typed field inside an object takes the nested path; the same
+        // rule applies there.
+        let tools = vec![ToolDefinition {
+            name: "f".into(),
+            parameters: Some(json!({"type": "object", "properties": {"q": {
+                "type": "object", "properties": {"keys": {"type": "string"}}
+            }}})),
+        }];
+        let wire = format!(
+            "{TOK}<invoke name=\"f\">{TOK}<q>{TOK}<keys>{TOK}<item>a{TOK}</item>{TOK}<item>b{TOK}</item>{TOK}</keys>{TOK}</q>{TOK}</invoke>"
+        );
+        let (_, arguments) = M3Tools::new(tools.into())
+            .parse_invoke(&wire, &MiniMaxM3ParserConfig::default())
+            .unwrap()
+            .unwrap();
+        let args: Value = serde_json::from_str(&arguments).unwrap();
+        assert_eq!(args, json!({"q": {"keys": r#"["a","b"]"#}}));
+
+        // A `const` from the parent's `allOf` or `anyOf` constrains the field as
+        // much as a direct one.
+        let pinned = format!("{TOK}<k>v{TOK}</k>");
+        for combinator in [
+            json!({"allOf": [{"properties": {"keys": {"const": pinned}}}]}),
+            json!({"anyOf": [
+                {"properties": {"keys": {"const": pinned}}},
+                {"not": {"required": ["alternate"]}}
+            ]}),
+        ] {
+            let mut q = json!({"type": "object", "properties": {"keys": {"type": "string"}}});
+            q.as_object_mut()
+                .unwrap()
+                .extend(combinator.as_object().unwrap().clone());
+            let tools = vec![ToolDefinition {
+                name: "f".into(),
+                parameters: Some(json!({"type": "object", "properties": {"q": q}})),
+            }];
+            let wire = format!(
+                "{TOK}<invoke name=\"f\">{TOK}<q>{TOK}<keys>{pinned}{TOK}</keys>{TOK}</q>{TOK}</invoke>"
+            );
+            let (_, arguments) = M3Tools::new(tools.into())
+                .parse_invoke(&wire, &MiniMaxM3ParserConfig::default())
+                .unwrap()
+                .unwrap();
+            let args: Value = serde_json::from_str(&arguments).unwrap();
+            assert_eq!(args, json!({"q": {"keys": pinned}}), "{combinator}");
+        }
+
+        // Two items that differ only in indentation would become equal under
+        // an enclosing `uniqueItems`.
+        let tools = vec![ToolDefinition {
+            name: "f".into(),
+            parameters: Some(json!({"type": "object", "properties": {"rows": {
+                "type": "array", "uniqueItems": true,
+                "items": {"type": "object", "properties": {"keys": {"type": "string"}}}
+            }}})),
+        }];
+        let wire = format!(
+            "{TOK}<invoke name=\"f\">{TOK}<rows>{TOK}<item>{TOK}<keys>{pinned}{TOK}</keys>{TOK}</item>\
+             {TOK}<item>{TOK}<keys> {pinned}{TOK}</keys>{TOK}</item>{TOK}</rows>{TOK}</invoke>"
+        );
+        let (_, arguments) = M3Tools::new(tools.into())
+            .parse_invoke(&wire, &MiniMaxM3ParserConfig::default())
+            .unwrap()
+            .unwrap();
+        let args: Value = serde_json::from_str(&arguments).unwrap();
+        assert_eq!(
+            args,
+            json!({"rows": [{"keys": pinned}, {"keys": format!(" {pinned}")}]})
+        );
     }
 
     #[test]

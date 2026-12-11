@@ -719,6 +719,13 @@ tools:
         enum_text:
           $ref: '#/$defs/EnumAlias'
           nullable: true
+  tools_3c7386a94fda54ea:
+  - name: lookup
+    parameters:
+      type: object
+      properties:
+        keys:
+          type: string
   tools_e4f3ce0956c11ca0:
   - name: get_weather
     parameters:
@@ -4298,6 +4305,10 @@ requests:
     - 1
     - 12
     finish_step: true
+  5d13c5caf43ceb66e7293b66a343f245bf2de665e365ac8b59b1273ef0463ca0:
+    input: ']<]minimax[>[<tool_call>]<]minimax[>[<invoke name="lookup">]<]minimax[>[<keys>]<]minimax[>[<item>a]<]minimax[>[</item>]<]minimax[>[<item>b]<]minimax[>[</item>]<]minimax[>[</keys>]<]minimax[>[</invoke>]<]minimax[>[</tool_call>'
+    finish_reason: tool_calls
+    tools: tools_3c7386a94fda54ea
   5ef69f045812758bcb2c6827fefe07ff1fd43883ddce85d39d9e4e5b3e2bd17a:
     init:
       starting_state: None
@@ -13394,3 +13405,16 @@ cases:
         q: literal </mm:think> suffix
     - kind: text
       text: Answer
+  minimax_m3_string_typed_nested_items:
+    description: Authored repro, not a live model run, shaped like BFCL simple_java_35, which declares keys as a string. The model writes the list as nested <item> tags inside the string-typed keys. The argument stays a string, holding the list's JSON text, and no namespace marker reaches the client.
+    policy:
+    - I3
+    - I5
+    - I7
+    display_id: UNIFIED.minimax_m3-minimax_m3_string_typed_nested_items
+    request: 5d13c5caf43ceb66e7293b66a343f245bf2de665e365ac8b59b1273ef0463ca0
+    golden:
+    - kind: tool_call
+      name: lookup
+      arguments:
+        keys: '["a","b"]'

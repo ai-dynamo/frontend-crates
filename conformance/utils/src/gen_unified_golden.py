@@ -2874,6 +2874,33 @@ EDGE.append((
     }}],
 ))
 
+# M3 renders a list as namespace-prefixed `<item>` tags. When a model writes one into a
+# string-typed argument, the declared string type wins and the special-token markers
+# must not reach the client. Only M3 renders structured values as namespaced nested
+# tags; the other families render arrays as JSON text, which a string argument keeps.
+EDGE.append((
+    "minimax_m3_string_typed_nested_items",
+    "Authored repro, not a live model run, shaped like BFCL simple_java_35, which declares keys as a string. The model writes the list as nested <item> tags inside the string-typed keys. The argument stays a string, holding the list's JSON text, and no namespace marker reaches the client.",
+    ["I3", "I5", "I7"],
+    [
+        {"kind": "tool_call", "name": "lookup", "arguments": {"keys": '["a","b"]'}},
+    ],
+    {"starting_state": "None", "tool_output_mode": "Native", "named_tool": None},
+    {"finish_reason": "tool_calls"},
+    OnlyFamilies({"minimax_m3": (
+        r_tool_arguments(
+            "minimax_m3", "lookup", {"keys": '["a","b"]'}, 0,
+            raw_arguments={"keys": "]<]minimax[>[<item>a]<]minimax[>[</item>"
+                                   "]<]minimax[>[<item>b]<]minimax[>[</item>"},
+        ),
+        D("UNSUPPORTED", "vLLM does not capture this MiniMax M3 nested-string repro."),
+        M,
+    )}),
+    [{"name": "lookup", "parameters": {
+        "type": "object", "properties": {"keys": {"type": "string"}},
+    }}],
+))
+
 # A control marker in a response that the prompt already opened is text, not structure.
 # Muse exercises this through its unframed recipient headers; marker-pair families use
 # their reasoning envelope. The bytes differ, but each variant tests the same request

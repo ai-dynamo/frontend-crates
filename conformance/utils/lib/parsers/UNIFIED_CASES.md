@@ -764,6 +764,13 @@ the recovered native call. Separate M3 split tests cover early arguments,
 parallel indices, named-tool rejection, reset, and literal native headers
 inside JSON strings.
 
+`minimax_m3-minimax_m3_string_typed_nested_items` covers a list written as
+nested `<item>` tags inside a string-typed argument: the argument stays a
+string holding the list's JSON text, with no namespace marker. It is scoped to
+M3 because only M3 renders structured values as namespace-prefixed nested
+tags; the other families render arrays as JSON text, which a string argument
+already keeps.
+
 The Kimi K3 response recovery follow-ups add published indices 25-27: `kimi-typed_response_argument_literal` preserves the original typed string when later XTML argument headers are literal data; `kimi-direct_typed_response_recovery` and `kimi-direct_json_response_recovery` recover direct calls entered from Response without exposing the response header. Structural whitespace before the recovered header is consumed with the call. These require K3 nested argument/JSON channels and its Response-prefilled direct-call routing; the other registered families retain their grammar-native marker and next-message cases.
 
 Known limitation: an unterminated typed string without an argument close, followed by a framed response, remains ambiguous and can yield no events at EOF. The unfinished-string recovery described above applies to the raw-JSON channel only. The argument-header literal cases above retain their complete string payload. A string combining an apparent argument close, response header, and nested call header can still be split into spurious calls; this pre-existing nested-call ambiguity is outside those argument-header cases. A downstream Dynamo dependency update is separate from this unpublished parser fix.

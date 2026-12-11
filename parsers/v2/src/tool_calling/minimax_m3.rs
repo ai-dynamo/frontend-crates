@@ -607,4 +607,24 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn string_typed_nested_items_do_not_leak_namespace_markers() {
+        let tools = vec![Tool {
+            name: "f".to_string(),
+            description: None,
+            parameters: serde_json::json!({"type":"object","properties":{"keys":{"type":"string"}}}),
+            strict: None,
+        }];
+        let wire = format!(
+            "{BLOCK_START}{NS}<invoke name=\"f\">{NS}<keys>{NS}<item>a{NS}</item>\
+             {NS}<item>b{NS}</item>{NS}</keys>{NS}</invoke>{BLOCK_END}"
+        );
+        let chars: Vec<String> = wire.chars().map(String::from).collect();
+        let chars: Vec<&str> = chars.iter().map(String::as_str).collect();
+        for chunks in [vec![wire.as_str()], chars] {
+            let merged = parse_chunks(&tools, &chunks).coalesce_calls();
+            assert_eq!(merged.calls[0].arguments, r#"{"keys":"[\"a\",\"b\"]"}"#);
+        }
+    }
 }

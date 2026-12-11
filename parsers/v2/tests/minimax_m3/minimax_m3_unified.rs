@@ -1276,3 +1276,34 @@ fn intersected_child_declarations_keep_their_enclosing_id_resource() {
         [expected(json!({"payload": {"value": "42"}}))]
     );
 }
+
+#[test]
+fn string_typed_nested_items_do_not_leak_namespace_markers() {
+    let body = "]<]minimax[>[<keys>]<]minimax[>[<item>user:online:today]<]minimax[>[</item>]<]minimax[>[<item>user:online:yesterday]<]minimax[>[</item>]<]minimax[>[</keys>";
+    assert_splits(
+        &call(body),
+        json!({"type":"object","properties":{"keys":{"type":"string"}}}),
+        UnifiedParserInit::default(),
+        &[expected(
+            json!({"keys":r#"["user:online:today","user:online:yesterday"]"#}),
+        )],
+    );
+}
+
+#[test]
+fn string_typed_nested_items_stream_converted_when_the_parameter_closes() {
+    let mut p = parser(json!({"type":"object","properties":{"keys":{"type":"string"}}}));
+    let open = p
+        .push("]<]minimax[>[<tool_call>]<]minimax[>[<invoke name=\"record\">]<]minimax[>[<keys>]<]minimax[>[<item>a]<]minimax[>[</item>")
+        .unwrap();
+    assert!(
+        !open.iter().any(|event| matches!(event, UnifiedParserEvent::ToolCall(call) if call.arguments.contains("keys"))),
+        "{open:?}"
+    );
+    let closed = p.push("]<]minimax[>[</keys>").unwrap();
+    assert!(
+        closed.iter().any(|event| matches!(event, UnifiedParserEvent::ToolCall(call)
+            if call.arguments.contains(r#""keys":"[\"a\"]""#) && !call.arguments.contains("minimax") && !call.complete)),
+        "{closed:?}"
+    );
+}

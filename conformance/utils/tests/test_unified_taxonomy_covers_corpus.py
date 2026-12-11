@@ -2706,6 +2706,21 @@ def _assert_ergo_admitted_events(case):
     return output
 
 
+def _assert_m3_string_typed_nested_items(family: str, case: dict) -> None:
+    # A string-typed argument written as nested `<item>` tags keeps its string
+    # type: the value is the list's JSON text, with no namespace marker.
+    assert family == "minimax_m3"
+    marker = "]<]minimax[>["
+    [call] = _native_input_calls(family, case["input"], case.get("tools", []), exact_numbers=True)
+    body = call["arguments"]["keys"]
+    items = [chunk.removeprefix("<item>") for chunk in body.split(marker) if chunk.startswith("<item>")]
+    assert body == "".join(f"{marker}<item>{item}{marker}</item>" for item in items)
+    assert case["golden"] == [{
+        "kind": "tool_call", "name": call["name"],
+        "arguments": {"keys": json.dumps(items, separators=(",", ":"))},
+    }]
+
+
 def _assert_input_carries_events(family: str, scenario: str, case: dict) -> None:
     if family == "ergo":
         actual = _assert_ergo_admitted_events(case)
@@ -2753,6 +2768,9 @@ def _assert_input_carries_events(family: str, scenario: str, case: dict) -> None
         _assert_kimi_native_golden(scenario, case)
     if scenario in G.OPEN_PARAMETER_BOUNDARY_SCENARIOS:
         _assert_open_parameter_boundary(family, scenario, case)
+        return
+    if scenario == "minimax_m3_string_typed_nested_items":
+        _assert_m3_string_typed_nested_items(family, case)
         return
     raw = case["input"]
     tools = [event for event in case["golden"] if event["kind"] == "tool_call"]
