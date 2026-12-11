@@ -304,6 +304,7 @@ impl CallScan {
                 let name = text[self.name_start..].trim();
                 if !is_tool_name(name) {
                     self.rejected += 1;
+                    self.phase = Some(Phase::Lead);
                     return None;
                 }
                 (!name.is_empty()).then_some(text.len())
