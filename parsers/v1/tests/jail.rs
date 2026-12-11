@@ -3634,6 +3634,75 @@ mod tests {
         }
     }
 
+    async fn assert_kimi_k3_regression_chunks(input: &str, expected_text: &str) {
+        let one_char_chunks = input
+            .char_indices()
+            .map(|(start, ch)| &input[start..start + ch.len_utf8()])
+            .collect();
+        let split_chunks = input
+            .char_indices()
+            .skip(1)
+            .map(|(split, _)| vec![&input[..split], &input[split..]]);
+        for (index, chunks) in [vec![input], one_char_chunks]
+            .into_iter()
+            .chain(split_chunks)
+            .enumerate()
+        {
+            let stream = chunks
+                .into_iter()
+                .map(|chunk| create_mock_response_chunk(chunk.into(), 0))
+                .chain([create_final_response_chunk(0)])
+                .collect::<Vec<_>>();
+            let results: Vec<_> = JailedStream::builder()
+                .tool_call_parser("kimi_k3")
+                .build()
+                .apply_with_finish_reason(stream::iter(stream))
+                .collect()
+                .await;
+            assert!(
+                results
+                    .iter()
+                    .filter_map(|result| result.data.as_ref())
+                    .flat_map(|data| &data.choices)
+                    .all(|choice| choice.delta.tool_calls.as_ref().is_none_or(Vec::is_empty)),
+                "chunking {index} emitted a tool call"
+            );
+            assert_eq!(
+                reconstruct_content(&results),
+                expected_text,
+                "chunking {index}"
+            );
+            assert_eq!(
+                finish_reasons(&results),
+                [FinishReason::Stop],
+                "chunking {index}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn test_kimi_k3_regression_literal_call_opener_is_prose() {
+        let input = "To show syntax, print `<|open|>call` as written.";
+        assert_kimi_k3_regression_chunks(input, input).await;
+    }
+
+    #[tokio::test]
+    async fn test_kimi_k3_regression_argument_response_closer_does_not_finish_tools() {
+        for input in [
+            concat!(
+                "<|open|>tools<|sep|><|open|>call tool=\"echo\"<|sep|>",
+                "<|open|>argument key=\"x\"<|sep|>a<|close|>response<|sep|>b"
+            ),
+            concat!(
+                "<|open|>tools<|sep|><|open|>call tool=\"echo\" index=\"1\"<|sep|>",
+                "<|open|>argument key=\"message\" type=\"string\"<|sep|>",
+                "literal <|close|>response<|sep|> here"
+            ),
+        ] {
+            assert_kimi_k3_regression_chunks(input, "").await;
+        }
+    }
+
     #[tokio::test]
     async fn test_kimi_k3_abandoned_call_keeps_only_the_retry() {
         const PREFIX: &str = concat!(

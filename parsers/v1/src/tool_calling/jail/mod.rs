@@ -51,6 +51,7 @@ use crate::tool_calling::harmony::payload::{HarmonyPayload, HarmonyVisible};
 use crate::tool_calling::json::base_json_parser::parse_indexed_calls;
 use crate::tool_calling::json::{JsonParserType, try_tool_call_parse_basic_json};
 use crate::tool_calling::parsers::get_tool_parser_map;
+use crate::tool_calling::xtml::{RESPONSE_CLOSE, SPACED_RESPONSE_CLOSE};
 use crate::tool_calling::{
     ToolCallResponse, detect_tool_call_start, find_tool_call_end_position,
     try_tool_call_parse_aggregate, try_tool_call_parse_aggregate_finalize,
@@ -2989,6 +2990,25 @@ impl JailedStream {
                                 };
                                 stop.end()
                             } else {
+                                // A response close can be inside an open K3 argument.
+                                if is_kimi_k3_parser(self.tool_call_parser.as_deref())
+                                    && matches!(
+                                        self.completion_strategy,
+                                        CompletionStrategy::ParserDriven
+                                    )
+                                    && [RESPONSE_CLOSE, SPACED_RESPONSE_CLOSE].iter().any(
+                                        |marker| accumulated_content[..end_pos].ends_with(marker),
+                                    )
+                                    && find_tool_call_end_position(
+                                        accumulated_content,
+                                        self.tool_call_parser.as_deref(),
+                                    )
+                                    .is_none()
+                                {
+                                    progress.pending_end_marker = None;
+                                    progress.next_end_search_start = accumulated_content.len();
+                                    return JailCompletion::Incomplete;
+                                }
                                 end_pos
                             };
                             return JailCompletion::Complete(CompletedJail {
