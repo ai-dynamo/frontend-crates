@@ -2359,7 +2359,15 @@ pub fn spec_from_model_dir(dir: &std::path::Path) -> Result<ProcessorSpec> {
                 ("boi_token_id", "boi_token"),
                 ("eoi_token_id", "eoi_token"),
             ] {
-                config[field] = json!(token(key)?);
+                let id = json!(token(key)?);
+                // The model finds image slots by config.json's image_token_id.
+                if field == "image_token_id" && !config[field].is_null() && config[field] != id {
+                    return Err(MmError::invalid_input(format!(
+                        "gemma4: config.json image_token_id = {} but the tokenizer's image_token is {id}",
+                        config[field]
+                    )));
+                }
+                config[field] = id;
             }
             // Gemma4Processor names <|video|> itself, and the model finds video slots by
             // config.json's video_token_id: unless both name one token, the video stays off.
@@ -6991,6 +6999,16 @@ mod tests {
         let moved = GEMMA4_CONFIG.replace("258884", "258885");
         let video = in_dir(&moved, GEMMA4_PROCESSOR, &json!({})).unwrap().video;
         assert_eq!(video.unwrap().video_token_id, 258885);
+        let vocab =
+            GEMMA4_TOKENIZER.replacen('{', r#"{"model": {"vocab": {"<|image|>": 258885}}, "#, 1);
+        std::fs::write(dir.join("tokenizer.json"), vocab).unwrap();
+        assert!(matches!(
+            in_dir(GEMMA4_CONFIG, GEMMA4_PROCESSOR, &json!({})),
+            Err(MmError::InvalidInput { .. })
+        ));
+        let moved = GEMMA4_CONFIG.replace("258880", "258885");
+        let spec = in_dir(&moved, GEMMA4_PROCESSOR, &json!({})).unwrap();
+        assert_eq!(spec.image_token_id, 258885);
         std::fs::write(dir.join("tokenizer.json"), GEMMA4_TOKENIZER).unwrap();
         // A named extra_special_tokens entry replaces the top-level marker; either
         // may be an AddedToken. The list form names no marker.
