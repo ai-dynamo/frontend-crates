@@ -622,6 +622,7 @@ fn all_starting_channels_keep_long_field_progress_and_argument_order() {
             "gpt_oss" => "<|end|>",
             "kimi_k3" => "<|close|>think<|sep|>",
             "muse_glimmer" | "muse_spark" => "<|eom|>",
+            "solar_open2" => "<|think:end|>",
             _ => "</think>",
         };
         for named in [false, true] {

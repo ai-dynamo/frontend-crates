@@ -25,7 +25,7 @@
 //! that can move is where held whitespace sits relative to an earlier reasoning or
 //! call event, because it is released in front of the visible text that decided it.
 //!
-//! # Why a wrapper in the factory, and only for Nemotron V3
+//! # Why a wrapper in the factory, and only for some families
 //!
 //! The rule is about the turn, not a grammar: whether whitespace is framing depends
 //! on bytes that have not arrived yet (a later call, or later prose), which no single
@@ -37,6 +37,16 @@
 //! and dropping them costs no prefix-cache reuse. Templates that render content
 //! verbatim would lose reuse at that turn on every later request, so other families
 //! keep their output unchanged (see [`applies_to`]).
+//!
+//! Solar Open2 gets the rule too, and more. Its template renders `message.content`
+//! verbatim in front of the call list and writes the newline between and after
+//! calls itself, so whitespace echoed back as content would be rendered on top of
+//! that framing and change the history prompt. Solar therefore also drops
+//! whitespace that follows a completed call even when the turn has prose:
+//! `Checking both.<call>\n<call>\n` keeps only `Checking both.` as content. Each
+//! completed call drops the whitespace held so far and starts holding again;
+//! whitespace followed by visible text is still released in front of it
+//! (`<call>\nDone.` keeps `\nDone.`). The supplier vLLM parser does the same.
 
 use super::{
     NativeToolCompletion, ReasoningPrefillState, ToolCallPolicy, UnifiedParser, UnifiedParserEvent,
@@ -49,7 +59,7 @@ pub(crate) const MAX_HELD_BLANK_BYTES: usize = 4096;
 
 /// Families that get the tool-only-turn rule. Keyed by canonical family name.
 pub(crate) fn applies_to(canonical_family: &str) -> bool {
-    canonical_family == "nemotron_v3"
+    matches!(canonical_family, "nemotron_v3" | "solar_open2")
 }
 
 /// Wrap `inner` with the tool-only-turn whitespace rule if its family gets it.
@@ -60,7 +70,9 @@ pub(crate) fn wrap(
     if !applies_to(canonical_family) {
         return inner;
     }
-    Box::new(BlankToolTurn::new(inner))
+    let mut wrapped = BlankToolTurn::new(inner);
+    wrapped.drop_after_each_call = canonical_family == "solar_open2";
+    Box::new(wrapped)
 }
 
 /// Holds whitespace-only text until the turn shows whether it is framing.
@@ -74,6 +86,9 @@ struct BlankToolTurn {
     /// `assemble` drops a call that never completes (truncated, or invalidated by
     /// a duplicate parameter), and the turn then has no call to frame.
     made_tool_call: bool,
+    /// Solar Open2: a completed call drops held whitespace and holding restarts,
+    /// so whitespace between and after calls goes even when the turn has prose.
+    drop_after_each_call: bool,
 }
 
 impl BlankToolTurn {
@@ -83,6 +98,7 @@ impl BlankToolTurn {
             held: String::new(),
             closed: false,
             made_tool_call: false,
+            drop_after_each_call: false,
         }
     }
 
@@ -104,6 +120,10 @@ impl BlankToolTurn {
                 UnifiedParserEvent::ToolCall(call) => {
                     // Same rule `assemble` uses to keep a call.
                     self.made_tool_call |= call.complete;
+                    if call.complete && self.drop_after_each_call {
+                        self.held.clear();
+                        self.closed = false;
+                    }
                     output.push_call(call);
                 }
                 other => output.push_event(other),
@@ -301,8 +321,9 @@ mod tests {
     }
 
     #[test]
-    fn applies_only_to_nemotron_v3() {
+    fn applies_only_to_nemotron_v3_and_solar_open2() {
         assert!(applies_to("nemotron_v3"));
+        assert!(applies_to("solar_open2"));
         for family in [
             "qwen3",
             "qwen3_coder",
