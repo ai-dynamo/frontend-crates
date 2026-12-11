@@ -115,7 +115,6 @@ mod tests {
         let mut msgs = make_tool_call_messages(&format!("{{\"id\": {big_int}}}"));
         normalize_tool_call_arguments(&mut msgs).unwrap();
         let id_slot = &msgs[0]["tool_calls"][0]["function"]["arguments"]["id"];
-        // parse_args_object stores it as Value::String when f64 would lose precision.
         let preserved = id_slot
             .as_str()
             .map(|s| s.to_string())
@@ -166,7 +165,6 @@ mod tests {
         );
     }
 
-    /// Well-formed object arguments pass through unchanged.
     #[test]
     fn normalize_valid_object_passes_through() {
         let mut msgs = make_tool_call_messages(r#"{"city": "Paris", "unit": "celsius"}"#);

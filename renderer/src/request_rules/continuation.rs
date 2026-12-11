@@ -406,11 +406,18 @@ mod tests {
 
     #[test]
     fn continue_final_message_continues_final_user_message() {
-        let rendered = continue_rendered(RenderedPrompt::text(format!(
-            "hello world{}extra",
-            TEST_MARKER
-        )));
-        assert_eq!(rendered.as_str(), "hello world");
+        let continuation = Continuation::new("test");
+        let mut messages = serde_json::json!([{"role": "user", "content": "hello world"}]);
+        continuation.prepare(&mut messages).unwrap();
+
+        let output = minijinja::Environment::new()
+            .render_str(
+                "{{ messages[0].content }}<|im_end|>",
+                minijinja::context!(messages => messages),
+            )
+            .unwrap();
+        let (prompt, _) = continuation.finish(RenderedPrompt::text(output)).unwrap();
+        assert_eq!(prompt.as_str(), "hello world");
     }
 
     /// Raw turns `same / previous / same`; rendered last turn is `SAME`.
