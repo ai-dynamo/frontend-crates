@@ -23,6 +23,9 @@ use crate::models::llava_next::{LlavaNextProcessor, LlavaNextSpec};
 use crate::models::muse_spark::{
     MuseSparkAudioSpec, MuseSparkOmniSpec, MuseSparkProcessor, MuseSparkSpec, MuseSparkVideoSpec,
 };
+use crate::models::nemotron_shortcut::{
+    NemotronShortcutProcessor, NemotronShortcutSpec, NemotronShortcutVideoSpec,
+};
 use crate::models::nemotron_vl::{
     NemotronVlBudget, NemotronVlMissingFps, NemotronVlProcessor, NemotronVlPrunedTokens,
     NemotronVlSpec, NemotronVlTileRule, NemotronVlVideoPrompt, NemotronVlVideoSpec,
@@ -77,6 +80,8 @@ pub enum ProcessorSpec {
     NemotronVl(NemotronVlSpec),
     /// HF `PixtralProcessor` image pipeline (Mistral Large 4).
     Pixtral(PixtralSpec),
+    /// Nemotron Shortcut images as its HF processor runs them.
+    NemotronShortcut(NemotronShortcutSpec),
     /// Muse Spark Omni images: one token per pixel cell, Pillow's Lanczos resize
     /// and planar f32 pixels. Parity reference: SGLang `muse_spark_omni.py` blob
     /// `bef644bb`.
@@ -161,6 +166,13 @@ impl TryFrom<Value> for ProcessorSpec {
                 serde_json::from_value(value).map(Self::NemotronVl)
             }
             Some("pixtral") => serde_json::from_value(value).map(Self::Pixtral),
+            Some("nemotron_shortcut") => {
+                // `NemotronShortcutSpec` refuses unknown keys, the tag included.
+                if let Some(spec) = value.as_object_mut() {
+                    spec.remove("family");
+                }
+                serde_json::from_value(value).map(Self::NemotronShortcut)
+            }
             Some("muse_spark")
                 if ["video", "audio"]
                     .iter()
@@ -203,6 +215,9 @@ pub fn build_processor(
         ProcessorSpec::KimiK25(spec) => Ok(Box::new(KimiK25Processor::new(spec)?)),
         ProcessorSpec::NemotronVl(spec) => Ok(Box::new(NemotronVlProcessor::new(spec)?)),
         ProcessorSpec::Pixtral(spec) => Ok(Box::new(PixtralProcessor::new(spec)?)),
+        ProcessorSpec::NemotronShortcut(spec) => {
+            Ok(Box::new(NemotronShortcutProcessor::new(spec)?))
+        }
         ProcessorSpec::MuseSpark(spec) => Ok(Box::new(MuseSparkProcessor::new(spec)?)),
         ProcessorSpec::MuseSparkOmni(spec) => Ok(Box::new(MuseSparkProcessor::omni(spec)?)),
         ProcessorSpec::Llava(spec) => Ok(Box::new(LlavaProcessor::new(spec)?)),
@@ -359,6 +374,10 @@ fn spec_from_sources(config: &Value, sources: &ProcessorSources) -> Result<Proce
             sources,
             !sources.processor.is_empty(),
         )?)),
+        Some("nemotron4") => Err(MmError::unsupported(
+            "nemotron4 keeps its <nemo:img_break> and <nemo:/img> ids in tokenizer.json; use \
+             spec_from_model_dir",
+        )),
         Some(model_type @ ("nemotron_h_omni" | NANO_OMNI)) => Err(MmError::unsupported(format!(
             "{model_type} keeps its <img> and </img> ids in tokenizer.json; use spec_from_model_dir"
         ))),
@@ -2103,6 +2122,10 @@ pub fn spec_from_model_dir(dir: &std::path::Path) -> Result<ProcessorSpec> {
             })?;
             resolve_nemotron_nano_omni(&config, knobs, &tokenizer()?).map(ProcessorSpec::NemotronVl)
         }
+        Some("nemotron4") => {
+            resolve_nemotron_shortcut(&config, &processor_sources(dir)?, &tokenizer()?)
+                .map(ProcessorSpec::NemotronShortcut)
+        }
         Some("nemotron_h_omni") => {
             resolve_nemotron_vl(&config, &processor_sources(dir)?, &tokenizer()?)
                 .map(ProcessorSpec::NemotronVl)
@@ -3538,6 +3561,192 @@ fn resolve_pixtral(
         )));
     }
     Ok(spec)
+}
+
+/// Image processor knobs that `Nemotron4ImageProcessor` hard-codes or ignores.
+/// It always resizes with `cv2.INTER_AREA`, so `resample` is not consulted.
+const NEMOTRON_SHORTCUT_PINNED: &[(&str, Predicate)] = &[
+    ("image_processor_type", |v| {
+        matches!(
+            v.as_str(),
+            Some("Nemotron4ImageProcessor" | "Nemotron4ImageProcessorPil")
+        )
+    }),
+    ("do_resize", |v| v.as_bool() == Some(true)),
+    ("do_rescale", |v| v.as_bool() == Some(true)),
+    ("do_normalize", |v| v.as_bool() == Some(true)),
+    ("do_convert_rgb", |v| v.as_bool() == Some(true)),
+    ("rescale_factor", |v| v.as_f64() == Some(1.0 / 255.0)),
+    ("resample", |_| true),
+    ("auto_map", |_| true),
+    ("default_to_square", |_| true),
+];
+
+/// `model_type` `nemotron4`: the ids from `tokenizer.json` (its
+/// `tokenizer_config.json` lists none), the geometry from `processor_config.json`.
+fn resolve_nemotron_shortcut(
+    config: &Value,
+    sources: &ProcessorSources,
+    tokenizer_json: &str,
+) -> Result<NemotronShortcutSpec> {
+    let fail = |what: String| Err(MmError::unsupported(format!("nemotron4: {what}")));
+    let top = &sources.processor;
+    if top.get("processor_class") != Some(&json!("Nemotron4Processor")) {
+        return fail("processor_config.json processor_class must be Nemotron4Processor".into());
+    }
+    let tokenizer = NemotronTokenizer::<serde::de::IgnoredAny>::parse(tokenizer_json)?;
+    let token = |key: &str| -> Result<i32> {
+        let content = top.get(key).and_then(Value::as_str).ok_or_else(|| {
+            MmError::invalid_input(format!("nemotron4: processor_config.json lacks {key}"))
+        })?;
+        (tokenizer.added_tokens.iter())
+            .find(|token| token.content == content)
+            .map(|token| token.id)
+            .ok_or_else(|| {
+                MmError::invalid_input(format!("nemotron4: tokenizer.json has no {content}"))
+            })
+    };
+    let ids = [
+        token("image_token")?,
+        token("image_break_token")?,
+        token("image_end_token")?,
+    ];
+    // `Nemotron4Config` defaults: image_token_id 18, spatial_merge_size 2.
+    let model = |key: &str, default: u64| config.get(key).cloned().unwrap_or(json!(default));
+    if model("image_token_id", 18) != json!(ids[0]) {
+        return Err(MmError::invalid_input(format!(
+            "nemotron4: config.json image_token_id = {} but tokenizer.json gives {}",
+            model("image_token_id", 18),
+            ids[0]
+        )));
+    }
+    let u32_of = |value: Option<&Value>, what: &str| {
+        (value.and_then(Value::as_u64))
+            .and_then(|v| u32::try_from(v).ok())
+            .ok_or_else(|| MmError::invalid_input(format!("nemotron4: {what} must be a u32")))
+    };
+    let patch_size = u32_of(top.get("patch_size"), "processor_config.json patch_size")?;
+    let spatial_merge_size = u32_of(
+        top.get("spatial_merge_size"),
+        "processor_config.json spatial_merge_size",
+    )?;
+    if (config.pointer("/vision_config/patch_size")).is_some_and(|p| *p != json!(patch_size))
+        || model("spatial_merge_size", 2) != json!(spatial_merge_size)
+    {
+        return fail(
+            "config.json patch_size or spatial_merge_size disagrees with processor_config.json"
+                .into(),
+        );
+    }
+    // `video_temporal_patch_size` is read by video only.
+    let known = [
+        "processor_class",
+        "patch_size",
+        "spatial_merge_size",
+        "image_token",
+        "image_break_token",
+        "image_end_token",
+        "image_processor",
+        "auto_map",
+        "video_temporal_patch_size",
+    ];
+    check_nemotron_knobs("nemotron4", top, &known, &[])?;
+    let knobs = sources.image_knobs()?;
+    if !knobs.contains_key("image_processor_type") {
+        return fail("the image processor needs an image_processor_type".into());
+    }
+    // The processor passes `patch_size * spatial_merge_size` on every call,
+    // so the image processor's own `patch_size` is never read.
+    let known = ["size", "patch_size", "image_mean", "image_std"];
+    check_nemotron_knobs("nemotron4", knobs, &known, NEMOTRON_SHORTCUT_PINNED)?;
+    let longest_edge = u32_of(
+        knobs.get("size").and_then(|size| size.get("longest_edge")),
+        "image processor size.longest_edge",
+    )?;
+    if knobs["size"].as_object().map(Map::len) != Some(1) {
+        return fail("image processor size must hold only longest_edge".into());
+    }
+    // A video config the crate cannot honor leaves video off; it must not fail the image spec.
+    let video = resolve_nemotron_shortcut_video(
+        config,
+        top,
+        &tokenizer.added_tokens,
+        patch_size,
+        spatial_merge_size,
+    );
+    let mut spec = NemotronShortcutSpec {
+        video: video.ok().flatten(),
+        image_token_id: ids[0],
+        image_break_token_id: ids[1],
+        image_end_token_id: ids[2],
+        patch_size,
+        spatial_merge_size,
+        longest_edge,
+        image_mean: rgb_knob("image processor", knobs, "image_mean")?,
+        image_std: rgb_knob("image processor", knobs, "image_std")?,
+    };
+    if NemotronShortcutProcessor::new(spec.clone()).is_err() {
+        spec.video = None;
+    }
+    Ok(spec)
+}
+
+/// vLLM's video settings: `<nemo:video>` from `tokenizer.json`, the tubelet
+/// from `processor_config.json`, and square frames of `video_target_num_patches`
+/// (default 1024) from `config.json`. `None` without a video token; a
+/// `video_maintain_aspect_ratio` frame size is not supported.
+fn resolve_nemotron_shortcut_video(
+    config: &Value,
+    processor: &Map<String, Value>,
+    added_tokens: &[AddedToken],
+    patch_size: u32,
+    spatial_merge_size: u32,
+) -> Result<Option<NemotronShortcutVideoSpec>> {
+    let Some(video_token_id) = (added_tokens.iter())
+        .find(|token| token.content == "<nemo:video>")
+        .map(|token| token.id)
+    else {
+        return Ok(None);
+    };
+    let tubelet = processor
+        .get("video_temporal_patch_size")
+        .cloned()
+        .unwrap_or(json!(1));
+    if config
+        .get("video_temporal_patch_size")
+        .is_some_and(|t| *t != tubelet)
+    {
+        return Err(MmError::invalid_input(
+            "nemotron4: config.json and processor_config.json video_temporal_patch_size disagree",
+        ));
+    }
+    let temporal_patch_size = (tubelet.as_u64())
+        .and_then(|t| u32::try_from(t).ok())
+        .ok_or_else(|| MmError::invalid_input("nemotron4: invalid video_temporal_patch_size"))?;
+    if config
+        .get("video_maintain_aspect_ratio")
+        .is_some_and(|v| *v != json!(false))
+    {
+        return Ok(None);
+    }
+    let target = match config.get("video_target_num_patches") {
+        None => 1024,
+        Some(value) => (value.as_u64())
+            .ok_or_else(|| MmError::invalid_input("nemotron4: invalid video_target_num_patches"))?,
+    };
+    // vLLM `get_video_target_size_and_feature_size`: `isqrt(target)` patches rounded
+    // down to a multiple of the merge size, at least one merge.
+    let merge = u64::from(spatial_merge_size);
+    let side = (target.isqrt() / merge * merge).max(merge);
+    let frame_size = (u64::from(patch_size) * side)
+        .try_into()
+        .map_err(|_| MmError::invalid_input("nemotron4: video frame size overflows"))?;
+    Ok(Some(NemotronShortcutVideoSpec {
+        video_token_id,
+        temporal_patch_size,
+        frame_size,
+        pruning_rate: 0.0,
+    }))
 }
 
 /// `preprocessor_config.json` knobs that the LLaVA resolvers honor with one
