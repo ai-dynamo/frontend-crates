@@ -81,6 +81,10 @@ pub struct Glm5NextVideoSpec {
     /// Sampled frames per second of source time.
     pub fps: f64,
     pub max_frames: u32,
+    /// The host samples the frames, as HF does with `do_sample_frames=False`,
+    /// so the spec has no frame rule.
+    #[serde(default)]
+    pub pre_sampled: bool,
     #[serde(flatten)]
     pub geometry: Glm5NextGeometrySpec,
     pub image_mean: [f32; 3],
@@ -154,7 +158,7 @@ impl Glm5NextProcessor {
                     "glm5_next: video merge_size must equal the image merge_size",
                 ));
             }
-            // SGLang's clip budget leaves the expand factor out of each token's pixels.
+            // The clip budget counts the pixels of each token without the expand factor.
             if video.geometry.patch_expand_factor != 1 {
                 return Err(MmError::unsupported(
                     "glm5_next: video patch_expand_factor must be 1",
@@ -422,11 +426,11 @@ pub struct Glm5NextVideoPlan {
     pub tokens_per_group: u32,
 }
 
-/// The geometry SGLang gives `num_frames` sampled frames: one canvas from
+/// The geometry of `num_frames` sampled frames: one canvas from
 /// [`smart_resize`] under the budget for the whole clip, `temporal_patch_size`
 /// frames per group (the last frame repeats to fill the last group).
-/// Unsupported when HF's video processor, which SGLang runs on the frames it
-/// resized to that canvas, plans a different canvas from it.
+/// Unsupported when HF's video processor, run on the frames resized to that
+/// canvas, plans a different canvas from it. Parity reference: SGLang 25c1c439.
 pub fn plan_video_grid(
     num_frames: u32,
     width: u32,
@@ -449,7 +453,7 @@ pub fn plan_video_grid(
     let (resized_height, resized_width) = canvas(height, width)?;
     if canvas(resized_height, resized_width)? != (resized_height, resized_width) {
         return Err(MmError::unsupported(
-            "glm5_next: SGLang would resize this clip a second time",
+            "glm5_next: the video processor would resize this clip a second time",
         ));
     }
     let grid_h = resized_height / spec.patch_size;

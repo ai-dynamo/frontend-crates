@@ -3,11 +3,10 @@
 
 //! Per-request video options: frame sampling and pixel budgets.
 //!
-//! The sampling options (`fps`, `max_frames`, `num_frames`) are vLLM's
-//! `media_io_kwargs.video` keys. The pixel budgets (`total_pixels`,
-//! `max_pixels_per_frame`) are specific to this crate: vLLM passes
-//! `mm_processor_kwargs` through to the HF processor, whose Qwen3-VL video
-//! keys are `size` (`shortest_edge` / `longest_edge`) and `max_video_tokens`.
+//! The sampling options are the request keys `fps`, `max_frames` and
+//! `num_frames`. The pixel budgets (`total_pixels`, `max_pixels_per_frame`)
+//! are specific to this crate. The HF Qwen3-VL video processor takes `size`
+//! (`shortest_edge` / `longest_edge`) and `max_video_tokens` instead.
 //! See [`VideoPixelBudget`] for how the two map. A router deserializes each
 //! namespace into [`VideoOptions`] and [`VideoPixelBudget`]; the crate turns
 //! them into a frame count ([`resolve_num_frames`]) and, per model family, a
@@ -29,12 +28,12 @@ pub mod sample;
 ///
 /// Either `fps` (optionally capped by `max_frames`) or `num_frames`, as in
 /// Dynamo's video decoder: `num_frames` with `fps` or `max_frames` is
-/// rejected. vLLM instead accepts `fps` with `num_frames` and samples the
-/// fewer of the two. With none set, every frame is requested.
+/// rejected. With none set, every frame is requested.
 ///
-/// Each field defaults to unset (`None`), which is what vLLM spells `-1`: all
-/// frames, at the source frame rate. A literal `-1` in the request is accepted
-/// and read as unset, so vLLM-shaped payloads deserialize unchanged.
+/// Each field defaults to unset (`None`): all frames, at the source frame
+/// rate. A literal `-1` in the request is accepted and read as unset.
+/// Parity reference: vLLM's `media_io_kwargs.video`, which spells unset `-1`
+/// and also accepts `fps` with `num_frames`.
 /// Deserialization runs [`VideoOptions::validate`], so options that fail it
 /// never deserialize.
 #[derive(Clone, Debug, Default, PartialEq, serde::Deserialize)]
@@ -73,7 +72,7 @@ impl TryFrom<RawVideoOptions> for VideoOptions {
     }
 }
 
-/// vLLM's `-1` (and JSON `null`) as unset; any other negative count is an error.
+/// `-1` and JSON `null` as unset; any other negative count is an error.
 fn unset_if_minus_one_u64<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
 ) -> std::result::Result<Option<u64>, D::Error> {
@@ -86,8 +85,8 @@ fn unset_if_minus_one_u64<'de, D: serde::Deserializer<'de>>(
     }
 }
 
-/// vLLM's `-1` (and JSON `null`) as unset; other values are checked by
-/// [`VideoOptions::validate`].
+/// `-1` and JSON `null` as unset; [`VideoOptions::validate`] checks the
+/// other values.
 fn unset_if_minus_one_f64<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
 ) -> std::result::Result<Option<f64>, D::Error> {
@@ -96,8 +95,8 @@ fn unset_if_minus_one_f64<'de, D: serde::Deserializer<'de>>(
 }
 
 /// Per-request pixel budgets, both optional. These keys are specific to this
-/// crate, not vLLM or HF keys; a router forwarding a request to vLLM must not
-/// pass them on as they are. Their HF Qwen3-VL equivalents:
+/// crate. A router removes them before it forwards a request to an engine
+/// that does not read them. Their HF Qwen3-VL equivalents:
 ///
 /// * `total_pixels`: the video processor's `size["longest_edge"]` (named
 ///   after qwen-vl-utils' per-video `total_pixels`).
@@ -157,6 +156,13 @@ impl VideoPixelBudget {
         }
         Ok(())
     }
+}
+
+/// The feature tokens that EVS keeps of a video of `groups` frame groups, each
+/// of `per_group` tokens, at pruning rate `rate`: vLLM's
+/// `compute_retained_tokens_count`. It never keeps less than one whole group.
+pub(crate) fn evs_retained_tokens(per_group: u64, groups: u64, rate: f64) -> u64 {
+    ((per_group.saturating_mul(groups) as f64 * (1.0 - rate)) as u64).max(per_group)
 }
 
 /// How many frames to sample from a video of `duration_secs` seconds holding

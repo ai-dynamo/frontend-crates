@@ -1787,11 +1787,12 @@
         }
       ]
     },
-    "value": "42",
+    "value": 42,
+    "v1_value": "42",
     "raw": "42",
     "grammar": false,
     "conformance": false,
-    "note": "Existing unrestricted string hint wins; parser-only compatibility control, string 42 is schema-invalid."
+    "note": "The enum restricts the string branch to \"auto\", so only the integer admits 42. v1 keeps its legacy string hint, the schema-invalid \"42\" (v1_value)."
   },
   {
     "name": "type_array_string_integer",
@@ -1802,6 +1803,7 @@
       ]
     },
     "value": "42",
+    "text_value": 42,
     "raw": "42"
   },
   {
@@ -1873,6 +1875,7 @@
       ]
     },
     "value": "42",
+    "text_value": 42,
     "raw": "42"
   },
   {
@@ -1888,6 +1891,9 @@
       ]
     },
     "value": "{\"x\":1}",
+    "text_value": {
+      "x": 1
+    },
     "raw": "{\"x\":1}",
     "xgrammar_min": "0.2.7"
   },

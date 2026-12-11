@@ -12,7 +12,20 @@ use crate::processor::{
     ExpansionPart, Geometry, Modality, ProcessedItem, Tensor, TensorData, TextEncoder,
 };
 use crate::video::VideoPixelBudget;
+use crate::video::sample::{CountRule, Rounding, UniformFrames};
 use crate::{MmError, Result};
+
+/// The frames that HF's `Qwen3VLVideoProcessor.sample_frames` keeps at its
+/// class defaults. The registry resolves video only for a checkpoint that keeps
+/// them.
+pub const QWEN3_VL_FRAMES: UniformFrames = UniformFrames {
+    fps: 2.0,
+    min_frames: 4,
+    max_frames: 768,
+    num_frames: None,
+    count: CountRule::Trunc,
+    rounding: Rounding::RoundF64,
+};
 
 impl QwenVlProcessor {
     /// The frame size, `[t, h, w]` grid and temporal-patch timestamps that
@@ -94,7 +107,7 @@ impl QwenVlProcessor {
             Ok::<_, crate::MmError>(if (th, tw) == (h, w) {
                 frame.into()
             } else {
-                resize::resize_rgb(frame, h, w, th, tw, resize::Resample::AtenU8).into()
+                resize::try_resize_rgb(frame, h, w, th, tw, resize::Resample::AtenU8)?.into()
             })
         })?;
         let sizing = &video.processor;
@@ -132,8 +145,7 @@ impl QwenVlProcessor {
                 "qwen_vl: video item for a spec without video",
             ));
         };
-        let m = self.spec.merge_size;
-        let per_patch = grid[1] as usize * grid[2] as usize / (m * m);
+        let per_patch = self.tokens_per_image(&[1, grid[1], grid[2]])?;
         let mut parts = Vec::with_capacity(4 * timestamps.len());
         for seconds in timestamps {
             parts.push(ExpansionPart::Literal(
@@ -471,7 +483,9 @@ mod tests {
     use super::super::tests::tiny_spec;
     use super::super::{QwenVlMedia, QwenVlSpec, QwenVlVideoSpec};
     use super::*;
-    use crate::processor::{DecodedMedia, MmFamilyProcessor, Segment};
+    use crate::processor::{DecodedMedia, MediaMetadata, MmFamilyProcessor, Segment};
+    use crate::registry::ProcessorSpec;
+    use crate::video::sample::FrameRule;
 
     /// Qwen3-VL-8B-Instruct's `video_preprocessor_config.json`, verbatim.
     const QWEN3_VL_8B_VIDEO_CONFIG: &str = r#"{
@@ -712,6 +726,15 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_spec_without_frame_sampling_has_no_frame_rule() {
+        let mut spec = video_spec();
+        let rule = |spec: &QwenVlSpec| ProcessorSpec::QwenVl(spec.clone()).frame_rule().unwrap();
+        assert_eq!(rule(&spec), Some(FrameRule::Uniform(QWEN3_VL_FRAMES)));
+        spec.video.as_mut().unwrap().pre_sampled = true;
+        assert_eq!(rule(&spec), None);
+    }
+
     fn video_spec() -> QwenVlSpec {
         QwenVlSpec {
             video: Some(QwenVlVideoSpec {
@@ -720,6 +743,7 @@ mod tests {
                 vision_end_token_id: 4,
                 processor: Qwen3VlVideo::new(2, 2, 2, 16, 1 << 20).unwrap(),
                 pre_resized: false,
+                pre_sampled: false,
                 image_mean: [0.0; 3],
                 image_std: [1.0; 3],
             }),
@@ -774,6 +798,21 @@ mod tests {
         let mut spec = video_spec();
         spec.video.as_mut().unwrap().processor = Qwen3VlVideo::new(2, 1, 2, 16, 1 << 20).unwrap();
         assert!(QwenVlProcessor::new(spec).is_err(), "merge sizes differ");
+    }
+
+    #[test]
+    fn layout_from_metadata_refuses_a_video() {
+        let proc = QwenVlProcessor::new(video_spec()).unwrap();
+        let video = MediaMetadata::Video {
+            width: 4,
+            height: 4,
+            num_frames: 2,
+        };
+        assert!(matches!(
+            proc.layout_from_metadata(&[2], &[video]),
+            Err(MmError::Unsupported { message, .. })
+                if message == "qwen_vl: metadata covers images only"
+        ));
     }
 
     #[test]

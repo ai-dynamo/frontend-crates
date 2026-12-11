@@ -4,7 +4,6 @@
 //! Compact catalog preparation. Historical YAML never crosses the Python boundary.
 use crate::{
     codec::sha256,
-    history::Release,
     resources::{MemoryBudget, Policy, Reservation},
     source::{self, STORE},
     yaml::{self, Node},
@@ -153,9 +152,7 @@ fn document(name: &str, bytes: &[u8]) -> Result<(Value, Option<Value>, Option<Va
         indexed["active_cases"] = json!(active);
         family = Some(json!({"family":name,"active_cases":active}));
     } else if let ["families", family, file] = parts.as_slice() {
-        let stem = file.strip_suffix(".yaml").context("non YAML source")?;
-        let (implementation, version) = stem.split_once('-').context("invalid capture identity")?;
-        Release::parse(version)?;
+        let (implementation, version, _) = source::capture_identity(file)?;
         if node.get("schema_version") != Some(&Node::Int(2.into()))
             && !crate::normalization::is_normalized(&node)
         {
@@ -249,14 +246,10 @@ fn valid_document(name: &str, result: &(Value, Option<Value>, Option<Value>)) ->
                 })
         }
         ["families", name, file] => {
-            let Some((implementation, version)) = file
-                .strip_suffix(".yaml")
-                .and_then(|stem| stem.split_once('-'))
-            else {
+            let Ok((implementation, version, _)) = source::capture_identity(file) else {
                 return false;
             };
             family.is_none()
-                && Release::parse(version).is_ok()
                 && indexed
                     .get("execution")
                     .is_some_and(|execution| execution.is_null() || execution.is_string())
@@ -400,12 +393,8 @@ pub fn index_cached(root: &Path, workers: &str, cache: Option<&Path>) -> Result<
                 if parts[2] == "inputs_and_golden.yaml" {
                     row["kind"] = json!("inputs-and-golden");
                 } else {
-                    let (implementation, version) = parts[2]
-                        .strip_suffix(".yaml")
-                        .context("invalid capture extension")?
-                        .split_once('-')
-                        .context("invalid capture name")?;
-                    row["kind"] = json!("history");
+                    let (implementation, version, kind) = source::capture_identity(parts[2])?;
+                    row["kind"] = json!(kind);
                     row["implementation"] = json!(implementation);
                     row["version"] = json!(version);
                 }

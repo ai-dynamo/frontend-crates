@@ -891,5 +891,13 @@ mod tests {
             assert_eq!(whole_text.media_message_order(&request), order);
         }
         assert!(crate::native_formatter_for_with(&None, "inkling-nvfp4", false).is_none());
+
+        // Ergo's encoder tokenizes each segment on its own, so it keeps them.
+        let ergo = Some("ergo".to_string());
+        let PromptFormatter::OAI(formatter) =
+            crate::native_formatter_for_with(&ergo, "renamed", false).unwrap();
+        let request = Request::new(json!([{"role": "user", "content": "<ctrl0>hi"}]));
+        let prompt = formatter.render_prompt(&request).unwrap();
+        assert!(prompt.segments().is_some());
     }
 }

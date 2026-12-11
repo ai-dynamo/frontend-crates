@@ -146,6 +146,18 @@ class VllmPath:
             output["image_grid_thw"] = [grid.data.tolist() for grid in grids]
         if items and all("image_sizes" in item for item in items):
             output["image_sizes"] = [item["image_sizes"].data.flatten().tolist() for item in items]
+        if items and all("num_patches" in item for item in items):
+            # Step3-VL's crop fields. Other families' items can hold num_patches without
+            # them; generate.py keeps only the fields that a table records.
+            output["num_patches"] = [item["num_patches"].data.flatten().tolist() for item in items]
+            patches = [item.get("patch_pixel_values") for item in items]
+            output["patch_pixel_values_sha256"] = [
+                sha256([] if p is None else p.data.numpy(), "<f4") for p in patches
+            ]
+            masks = [item.get("patch_newline_mask") for item in items]
+            output["patch_newline_mask"] = [
+                [] if m is None else [int(flag) for flag in m.data.tolist()] for m in masks
+            ]
         positions = [item.get("pixel_position_ids") for item in items]
         if items and None not in positions:
             output["image_position_ids_sha256"] = [sha256(p.data.numpy(), "<i8") for p in positions]

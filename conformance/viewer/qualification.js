@@ -261,7 +261,7 @@ const { createNodeResourceStore } = await import('./data.js');
 const { initializeDevelopmentParser } = await import('./yaml_data.js');
 const { FixtureResources } = await import('./resources.js');
 const { sourceCapturesFamily } = await import('./model.js');
-const { compareVersions, resolveUnifiedSeries } = await import('./model.js');
+const { NATIVE_LATEST, compareVersions, resolveUnifiedSeries } = await import('./model.js');
 const { sameValue } = await import('./values.js');
 const { mappingEntries, deleteField, getField, hasField, setField } = await import('./values.js');
 const { boundOracleRecord, sourceReference, validateResolvedUnified, validateUnifiedCapture, validateUnifiedInputs } = await import('./resources.js');
@@ -313,7 +313,7 @@ async function readOracleCapture(reader, file, input) {
     const authoredResource = originals.find(item => item.path === inputPath && item.kind === 'inputs-and-golden');
     assert(authoredResource, `normalized request library not indexed: ${inputPath}`);
     const authored = await reader.yaml(authoredResource, null, true);
-    value = await expandSnapshot(value, authored.value);
+    value = await expandSnapshot(value, authored.value, file.path);
   }
   const document = await validateUnifiedCapture(value, input, file, execution);
   return { ...file, document, bytes: parsed.sourceBytes };
@@ -338,8 +338,8 @@ for (const inputResource of inputResources) {
 
 const histories = new Map();
 const earliestVersions = new Map();
-for (const resource of originals.filter(item => item.kind === 'history')) {
-  const key = `${resource.family}\0${resource.implementation}`;
+for (const resource of originals.filter(item => ['history', 'native-latest'].includes(item.kind))) {
+  const key = `${resource.family}\0${resource.version === NATIVE_LATEST ? NATIVE_LATEST : resource.implementation}`;
   if (!histories.has(key)) histories.set(key, []);
   histories.get(key).push(resource);
   if (!earliestVersions.has(key) || compareVersions(resource.version, earliestVersions.get(key)) < 0) earliestVersions.set(key, resource.version);
@@ -348,7 +348,7 @@ const expectedSelections = new Set();
 const selectionIdentity = (implementation, version, family) => JSON.stringify([implementation, version, family]);
 for (const candidate of catalog.sources.candidates.filter(item => item.mode === 'unified')) {
   for (const family of authoredFamilies) {
-    const earliest = earliestVersions.get(`${family}\0${candidate.implementation}`);
+    const earliest = earliestVersions.get(`${family}\0${candidate.version === NATIVE_LATEST ? NATIVE_LATEST : candidate.implementation}`);
     if (sourceCapturesFamily(candidate, family, { nativeOnly: false }) && earliest && compareVersions(earliest, candidate.version) <= 0) {
       expectedSelections.add(selectionIdentity(candidate.implementation, candidate.version, family));
     }
@@ -391,21 +391,23 @@ for (const [implementation, assigned] of implementations) {
     retainedCaptureBundles += 1;
     peakRetainedCaptureBundles = Math.max(peakRetainedCaptureBundles, retainedCaptureBundles);
     for (const family of resource.families || [resource.family]) {
-      if (!families.has(family)) {
+      const group = resource.version === NATIVE_LATEST ? NATIVE_LATEST : implementation;
+      const key = `${family}\0${group}`;
+      if (!families.has(key)) {
         const { value: input, sourceResource: originalInput } = await reader.unifiedInputs(family);
-        const descriptors = [...(histories.get(`${family}\0${implementation}`) || [])]
+        const descriptors = [...(histories.get(key) || [])]
           .sort((left, right) => compareVersions(left.version, right.version));
         const first = await readOracleCapture(reader, descriptors[0], input);
         const versions = allResources.filter(item => (item.families || [item.family]).includes(family)).map(item => item.version);
         if (first.document.schema_version === 2 || first.document.schema_version === 2n) {
-          families.set(family, { input, originalInput, descriptors, complete: true, originIndex: 0 });
+          families.set(key, { input, originalInput, descriptors, complete: true, originIndex: 0 });
         } else {
           const yamlHistory = await Promise.all(descriptors.map(item => readOracleCapture(reader, item, input)));
-          families.set(family, { input, history: yamlHistory, byPath: new Map(yamlHistory.map(item => [item.path, item])),
+          families.set(key, { input, history: yamlHistory, byPath: new Map(yamlHistory.map(item => [item.path, item])),
             series: resolveUnifiedSeries(yamlHistory, versions), originByCase: new Map(), originIndex: 0 });
         }
       }
-      const context = families.get(family);
+      const context = families.get(key);
       let resolved;
       if (context.complete) {
         while (context.originIndex < context.descriptors.length
@@ -485,7 +487,7 @@ const { FixtureResources, materializeUnifiedRecord } = await import('./resources
 const { buildPage, buildTab, pageMetadata, unifiedComparisonFailure } = await import('./presentation.js');
 
 const { tabCandidates, selectedUnifiedFamilies, unifiedDisplayFamilyPredicate } = await import('./model.js');
-const { classifyUnified, compareLegacyVersions, compareVersions, resolveUnified } = await import('./model.js');
+const { classifyUnified, NATIVE_LATEST, compareLegacyVersions, compareVersions, resolveUnified } = await import('./model.js');
 const { leafCells } = await import('./model.js');
 const { columnKeysFor, tabPresentation } = await import('./presentation.js');
 const { sameValue } = await import('./values.js');
@@ -547,14 +549,17 @@ function validateTab(tab, loadedKeys = null) {
     const prior = sources.get(owner);
     if (prior) assert.ok(compareVersions(prior, descriptor.source.version) >= 0);
     sources.set(owner, descriptor.source.version);
-    assert.ok(descriptor.control.label.includes(descriptor.source.release_choice || descriptor.source.version));
+    if (descriptor.source.version === NATIVE_LATEST) {
+      assert.equal(descriptor.control.label, `main (${catalog.metadata.dynamo_v2_producer.crate_version})`);
+    } else {
+      assert.ok(descriptor.control.label.includes(descriptor.source.release_choice || descriptor.source.version));
+    }
     assert.ok(!descriptor.control.label.includes('+source.'));
     if (spec.mode === 'stream') assert.ok(!descriptor.source.version.match(/\.patch\d+$/));
   }
   for (const column of tab.columns) {
     if (!/^unified_g\d+(?:_|$)/.test(column.group_key)) continue;
-    const families = new Set(tab.rows.filter(row => row.family && row.cells[column.sub]
-      && row.cells[column.sub].status !== 'na' && ['cell', 'missing'].includes(row.cells[column.sub].kind)).map(row => row.family));
+    const families = new Set(catalog.metadata.unified_presentation.scenario_families[column.sub]);
     assert.ok(families.size > 1, `${column.sub}: single-family generic column: ${[...families]}`);
   }
   for (const row of tab.rows) {
@@ -668,7 +673,7 @@ for (const implementation of new Set(unifiedDescriptors.map(item => item.source.
   const versions = unifiedDescriptors.filter(item => item.source.implementation === implementation);
   for (const descriptor of [versions[0], versions.at(-1)]) singletonKeys.add(descriptor.control.key);
 }
-const testedKeys = new Set(), testedFamilies = new Set(), testedScenarios = new Set();
+const testedKeys = new Set(), testedFamilies = new Set(), testedScenarios = new Set(), testedDottedFamilies = new Set();
 let checkedRebaseContracts = false;
 async function checkRebaseContracts(tab, reader) {
   if (checkedRebaseContracts) return;
@@ -697,8 +702,13 @@ async function checkRebaseContracts(tab, reader) {
       .filter(([, families]) => families.includes(row.family)).map(([scenario]) => scenario).sort();
     assert.deepEqual(actual, expected, `${row.family}: every applicable shared variant remains a leaf`);
   }
-  for (const scenario of ['default_reasoning_without_opener', 'default_reasoning_tool_without_closer']) {
-    assert.equal(columns.get(scenario).group_key, 'unified_gnemotron_v3');
+  // Ergo shares default reasoning, but not Nemotron's tool-in-reasoning behavior.
+  for (const [scenario, group, families] of [
+    ['default_reasoning_without_opener', 'unified_g10', ['ergo', 'nemotron_v3']],
+    ['default_reasoning_tool_without_closer', 'unified_gnemotron_v3', ['nemotron_v3']],
+  ]) {
+    assert.equal(columns.get(scenario).group_key, group);
+    assert.deepEqual([...catalog.metadata.unified_presentation.scenario_families[scenario]].sort(), families);
   }
   const groups = new Map(tab.column_groups.map(group => [group.key, group]));
   const argumentGroups = tab.column_groups.filter(group => group.key.startsWith('unified_g7_'));
@@ -733,7 +743,7 @@ async function checkRebaseContracts(tab, reader) {
   const toolSchemas = columns.get('tool_body_whitespace').schemas;
   assert.equal(toolSchemas.length, 1);
   assert.deepEqual(toolSchemas[0].tools, [{ name: 'get_weather', parameters: { type: 'object', properties: { city: { type: 'string' } } } }]);
-  assert.deepEqual([...toolSchemas[0].families].sort(), modelContracts.nativeReviewFamilies.whitespace.filter(family => family !== 'gpt_oss'));
+  assert.deepEqual([...toolSchemas[0].families].sort(), modelContracts.nativeReviewFamilies.whitespace.filter(family => family !== 'gpt_oss' && tab.rows.some(row => row.family === family)));
   assert.equal(toolSchemas[0].cases, undefined, 'schema differences do not fold cases');
   assert.ok(columns.get('schema_declared_integer').schemas.length);
 
@@ -766,7 +776,8 @@ async function checkDottedNameContracts(tab, loadedKeys, reader) {
   const capturesFamily = unifiedDisplayFamilyPredicate(catalog, allUnifiedDescriptors);
   for (const family of families) {
     const row = tab.rows.find(item => item.family === family);
-    assert.ok(row, `${family}: dotted-name family is rendered`);
+    if (!row) continue;
+    testedDottedFamilies.add(family);
     const { value: document } = await reader.unifiedInputs(family);
     const authored = new Map(Object.entries(document.cases).filter(([, input]) => input.lifecycle === 'active').map(([id, input]) => [input.scenario, { id, input }]));
     for (const [scenario, expected] of Object.entries(cases)) {
@@ -802,6 +813,12 @@ async function checkDottedNameContracts(tab, loadedKeys, reader) {
         } else if (source && !capturesFamily(source, family)) {
           assert.equal(other.block.unavailable, `No parser for ${family}`);
           assert.equal(Object.hasOwn(other.block, 'events'), false);
+        } else if (descriptor.source.release_choice === 'Latest'
+          && catalog.metadata.unified_capture_policy[descriptor.source.implementation]?.no_parser_families?.includes(family)) {
+          // Declared unavailable in v1: no Latest file, a synthesized unsupported cell.
+          assert.equal(getField(other.block.unavailable, 'code'), 'unsupported_family', `${family}/${scenario}/${other.key}: declared unsupported`);
+          assert.equal(other.block.unavailable_code, catalog.metadata.unavailable_categories?.unsupported_family || 'unsupported_family');
+          assert.equal(Object.hasOwn(other.block, 'events'), false);
         } else {
           assert.equal(other.block.unavailable_code, 'missing_capture', `${family}/${scenario}/${other.key}: unmeasured capture`);
           assert.equal(Object.hasOwn(other.block, 'events'), false);
@@ -809,7 +826,7 @@ async function checkDottedNameContracts(tab, loadedKeys, reader) {
       }
       if (family === 'gpt_oss') {
         assert.equal(candidate.parse_mode, 'unified');
-        assert.ok(candidate.label.includes('UnifiedParser'));
+        assert.equal(candidate.label, defaultDescriptor.control.label);
         for (const [key, mode] of [['dynamo@0.7.27', 'split'], ['dynamo@0.7.28', 'unified']]) {
           if (!loadedKeys.has(key)) continue;
           const historical = cell.tooltip.candidates.find(item => item.key === key);
@@ -838,7 +855,7 @@ async function checkUnifiedBatch(batch) {
       for (const scenario of ['glm_ref_object', 'glm_ref_encoded_targets', 'glm_ref_json_looking_strings', 'glm_ref_scalar_types']) {
         const cell = leafCells(beam).get(scenario);
         assert.equal(cell.cmp[defaultKey].na, 0, `Beam ${scenario}: current capture is measured`);
-        for (const descriptor of batch.filter(item => catalog.capture_generation?.mode !== 'latest' && item.source.implementation === 'dynamo_v2' && compareLegacyVersions(item.source.version, '0.7.29') < 0)) {
+        for (const descriptor of batch.filter(item => catalog.capture_generation?.mode !== 'latest' && item.source.implementation === 'dynamo_v2' && item.source.version !== NATIVE_LATEST && compareLegacyVersions(item.source.version, '0.7.29') < 0)) {
           const comparison = cell.cmp[descriptor.control.key];
           assert.equal(comparison.na, 1, `Beam ${scenario}: ${descriptor.source.version} predates its introduction`);
           assert.equal(selectedCaptureOutcome(cell, descriptor.control.key), 'missing');
@@ -870,6 +887,7 @@ for (let offset = 0; offset < unifiedDescriptors.length; offset += 16) {
 }
 assert.deepEqual([...testedKeys].sort(), unifiedDescriptors.map(item => item.control.key).sort());
 assert.deepEqual([...testedFamilies].sort(), [...selectedUnifiedFamilies(catalog, unifiedDescriptors)].sort());
+assert.deepEqual([...testedDottedFamilies].sort(), modelContracts.nativeReviewFamilies.dotted.filter(family => testedFamilies.has(family)));
 assert.deepEqual([...testedScenarios].sort(), catalog.metadata.unified_presentation.authored_scenarios.filter(scenario => catalog.metadata.unified_presentation.scenario_families[scenario]?.some(family => testedFamilies.has(family))).sort());
 assert.equal(singletonKeys.size, 0);
 assert.equal(pageMetadata(catalog).schema, 1);

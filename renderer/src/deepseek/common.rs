@@ -10,7 +10,7 @@ use serde_json::Value as JsonValue;
 use std::fmt::Write;
 
 use crate::PromptBuilder;
-use crate::python::PyJsonFormatter;
+use crate::python::json_dumps;
 
 /// Special tokens for DeepSeek prompt formatting.
 pub mod tokens {
@@ -132,26 +132,11 @@ pub(crate) enum NormalizeNonText {
     LeaveUntouched,
 }
 
-// Serialize a JSON value to match Python's `json.dumps(ensure_ascii=False)` spacing
-// and float spelling. We use a custom `Formatter` so escape sequences inside strings
-// can't confuse state tracking.
-pub(crate) fn to_json(value: &JsonValue) -> String {
-    use serde::Serialize;
-
-    // Serializing a JsonValue into Vec<u8> is infallible; the output is always UTF-8.
-    let mut buf = Vec::with_capacity(64);
-    let mut ser = serde_json::Serializer::with_formatter(&mut buf, PyJsonFormatter::default());
-    value
-        .serialize(&mut ser)
-        .expect("JsonValue serialization to Vec<u8> is infallible");
-    String::from_utf8(buf).expect("serde_json output is always valid UTF-8")
-}
-
 pub(crate) fn render_tools(prompt: &mut PromptBuilder, template: &str, tools: &[JsonValue]) {
     let tools_json: Vec<String> = tools
         .iter()
         .filter_map(|tool| tool.get("function"))
-        .map(to_json)
+        .map(json_dumps)
         .collect();
     let tool_schemas = tools_json.join("\n");
 
@@ -224,7 +209,7 @@ pub(crate) fn extract_visible_text(content: &JsonValue) -> String {
                 None
             })
             .collect::<String>(),
-        _ => to_json(content),
+        _ => json_dumps(content),
     }
 }
 
@@ -273,7 +258,7 @@ pub(crate) fn encode_arguments_to_dsml(
         let value_str = if let Some(vs) = value.as_str() {
             vs.to_string()
         } else {
-            to_json(value)
+            json_dumps(value)
         };
         push_dsml(prompt, "<");
         write!(
@@ -629,9 +614,9 @@ pub(crate) fn inject_tools_and_response_format(
 mod tests {
 
     #[test]
-    fn to_json_writes_python_floats() {
+    fn json_dumps_writes_python_floats() {
         let value = serde_json::json!({"a": 0.000001, "b": [1e16, 3]});
-        assert_eq!(to_json(&value), r#"{"a": 1e-06, "b": [1e+16, 3]}"#);
+        assert_eq!(json_dumps(&value), r#"{"a": 1e-06, "b": [1e+16, 3]}"#);
     }
 
     use super::*;

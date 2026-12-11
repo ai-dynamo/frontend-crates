@@ -107,6 +107,31 @@ fn is_kimi_k3(model_type_lower: &Option<String>, display_name_lower: &str) -> bo
     }
 }
 
+/// If the model is Qwen4 (`model_type: qwen4_moe`), return its native formatter. The
+/// checkpoint ships no Jinja chat template at its root; its reference encoder must keep
+/// special-vs-ordinary segment boundaries until tokenization.
+///
+/// Selection is by the `config.json` model type only. The previous generation
+/// (`qwen4_exp`) ships a Jinja template and keeps using it.
+///
+/// Like Kimi K3, Qwen4 is not selected by [`native_formatter_for`]: the caller states here
+/// whether `tool_choice: "none"` drops the tools from the prompt.
+pub fn qwen4_formatter_for(
+    model_type_lower: &Option<String>,
+    exclude_tools_when_tool_choice_none: bool,
+) -> Option<PromptFormatter> {
+    if model_type_lower.as_deref() != Some("qwen4_moe") {
+        return None;
+    }
+    tracing::info!(
+        model_type = ?model_type_lower,
+        "Detected Qwen4 model, using native Rust formatter",
+    );
+    Some(PromptFormatter::OAI(Arc::new(
+        super::qwen4::Qwen4Formatter::new(exclude_tools_when_tool_choice_none),
+    )))
+}
+
 /// Select a native formatter for model families that do not ship a usable HF
 /// `chat_template`.
 ///
@@ -118,6 +143,12 @@ pub fn native_formatter_for(
     model_type_lower: &Option<String>,
     display_name_lower: &str,
 ) -> Option<PromptFormatter> {
+    // Ergo has no HF chat template and needs native CONTROL-token framing.
+    // Select by the checkpoint's model_type so served-name aliases cannot
+    // change which prompt protocol is used.
+    if model_type_lower.as_deref() == Some("ergo") {
+        return Some(PromptFormatter::OAI(Arc::new(super::ergo::ErgoFormatter)));
+    }
     if model_type_lower.as_deref() == Some("inkling_mm_model") {
         tracing::info!(
             model_type = ?model_type_lower,
@@ -137,7 +168,9 @@ pub fn native_formatter_for(
 /// These formatters return a segmented prompt, so a control-token spelling in
 /// request text encodes as ordinary text. `false` turns that off: the prompt
 /// comes back as one text and the tokenizer matches every spelling in it, as
-/// before the formatters returned segments.
+/// before the formatters returned segments. Ergo keeps its segments either
+/// way: its encoder tokenizes each segment on its own, so one text would give
+/// other token IDs.
 pub fn native_formatter_for_with(
     model_type_lower: &Option<String>,
     display_name_lower: &str,
@@ -145,7 +178,9 @@ pub fn native_formatter_for_with(
 ) -> Option<PromptFormatter> {
     let PromptFormatter::OAI(formatter) =
         native_formatter_for(model_type_lower, display_name_lower)?;
-    Some(PromptFormatter::OAI(if request_control_tokens_as_text {
+    let keeps_segments =
+        request_control_tokens_as_text || model_type_lower.as_deref() == Some("ergo");
+    Some(PromptFormatter::OAI(if keeps_segments {
         formatter
     } else {
         Arc::new(WholeText(formatter))

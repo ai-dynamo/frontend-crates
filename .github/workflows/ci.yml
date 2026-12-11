@@ -28,7 +28,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       validation_matrix: ${{ steps.validation.outputs.matrix }}
-      conformance: ${{ steps.scope.outputs.conformance }}
+      conformance: ${{ steps.scope.outputs.scope != 'multimodal' }}
     steps:
       - name: Checkout
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
@@ -40,21 +40,13 @@ jobs:
         run: |
           matrix=$(python3 conformance/utils/src/ci_plan.py --matrix)
           printf 'matrix=%s\n' "$matrix" >> "$GITHUB_OUTPUT"
-      # No conformance input or workspace crate reads multimodal/; the rust job tests it.
-      # A paths filter sees the mirror push diff, not the pull request diff, so diff from the merge base.
-      - name: Skip conformance for multimodal-only pull requests
+      - name: Select CI scope
         id: scope
-        run: |
-          conformance=true
-          if [[ "$GITHUB_REF_NAME" == pull-request/* ]] &&
-            files=$(git diff --no-renames --name-only "$(git merge-base origin/main HEAD)" HEAD) &&
-            [[ -n "$files" ]] && ! grep -qv '^multimodal/' <<< "$files"; then
-            conformance=false
-          fi
-          printf 'conformance=%s\n' "$conformance" >> "$GITHUB_OUTPUT"
+        run: printf 'scope=%s\n' "$(ci/scope.sh)" >> "$GITHUB_OUTPUT"
 
   structural-tag-compat:
     needs: prepare
+    if: ${{ needs.prepare.outputs.conformance != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -117,9 +109,14 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-workspace-v2-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-
 
+      # A skipped job reports success, so the required job selects its scope here and always runs.
+      - name: Select Rust scope
+        id: scope
+        run: printf 'scope=%s\n' "$(ci/scope.sh)" >> "$GITHUB_OUTPUT"
+
       - name: Rust checks
         id: rust
-        run: ci/rust.sh
+        run: ci/rust.sh ${{ steps.scope.outputs.scope }}
 
       - name: Retain executed capture comparisons
         if: ${{ !cancelled() && steps.rust.outputs.capture_report_directory != '' }}
@@ -130,6 +127,7 @@ jobs:
           retention-days: 7
           if-no-files-found: error
       - name: Run parser arbitrary-precision feature mode
+        if: ${{ steps.scope.outputs.scope != 'multimodal' }}
         run: cargo test --locked -p dynamo-parsers-v2 --features arbitrary-precision --lib --test harmony_continuation_allocations
 
   # Validate the maintained conformance viewer and its source resources.
@@ -217,6 +215,9 @@ jobs:
     if: ${{ needs.prepare.outputs.conformance != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read
     env:
       CONFORMANCE_SELECTION_DIR: /tmp/conformance-selection
     steps:
@@ -231,8 +232,12 @@ jobs:
 
       - name: Build isolated-fixture publisher
         run: cargo build --locked --release -p conformance-publisher
+      - name: Install fixture dependencies
+        run: python3 conformance/utils/src/ci_plan.py --setup
       - name: Fixture-only checks (start alongside publication)
-        run: python3 conformance/utils/src/ci_plan.py --setup --run fixtures
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 conformance/utils/src/ci_plan.py --run fixtures
       - name: Retain complete collection baseline
         if: ${{ always() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

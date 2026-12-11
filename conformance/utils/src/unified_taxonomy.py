@@ -28,6 +28,11 @@ from schema_cases import ARGUMENT_SECTIONS, CONFORMANCE_CASES, SCHEMA_GROUPS, XM
 from numeric_cases import NUMERIC_VARIANTS, OVERFLOW_SIBLING_VARIANTS
 
 UNIFIED_TAX = {
+    "ergo_control_identity_vs_literal": ("ergo", "control_identity_vs_literal"),
+    "ergo_admitted_stop_prefix": ("ergo", "admitted_stop_prefix"),
+    "ergo_control_releases_prior_reasoning": ("ergo", "control_releases_prior_reasoning"),
+    "ergo_disabled_tool_parsing": ("ergo", "disabled_tool_parsing"),
+    "ergo_admitted_replacement_character": ("ergo", "admitted_replacement_character"),
     "inch_mark_before_reasoning_closer": (40, "inch_mark_before_reasoning_closer"),
     "decade_apostrophe_before_reasoning_closer": (40, "decade_apostrophe_before_reasoning_closer"),
     "decade_apostrophe_before_reasoning_closer_mixed_quotes": (40, "decade_apostrophe_before_reasoning_closer_mixed_quotes"),
@@ -211,6 +216,7 @@ UNIFIED_TAX = {
     "kimi_k3_short_reasoning_close": ("kimi", "31"),
     "kimi_k3_repeated_think_to_response_handoff_split_markers": ("kimi", "32"),
     "kimi_k3_short_reasoning_close_split_before_gt": ("kimi", "33"),
+    "kimi_k3_abandoned_argument_then_retry": ("kimi", "34"),
     **{scenario: ("mistral", str(index)) for index, scenario in enumerate([
         "mistral_text_after_call_dropped", "mistral_reasoning_after_call_dropped",
         "mistral_call_inside_reasoning_ends_thought", "mistral_brace_fallback_calls",
@@ -231,6 +237,15 @@ UNIFIED_TAX = {
         "mistral_unclosed_string_marker_at_eof",
         "mistral_escaped_call_in_unclosed_string",
         "mistral_closed_string_marker_before_recovery",
+    ], 1)},
+    **{scenario: ("solar", str(index)) for index, scenario in enumerate([
+        "solar_open2_reasoning_then_call_template_framing", "solar_open2_parallel_calls_newline_framing",
+        "solar_open2_low_effort_response", "solar_open2_schema_typed_values",
+        "solar_open2_value_newlines_and_markers", "solar_open2_markers_split_across_chunks",
+        "solar_open2_framing_newlines_with_prose", "solar_open2_unclosed_second_call_dropped",
+        "solar_open2_argument_without_value_marker_then_call", "solar_open2_name_whitespace_trimmed",
+        "solar_open2_call_inside_default_thought", "solar_open2_unknown_tool_untyped_values",
+        "solar_open2_boolean_aliases", "solar_open2_unknown_tool_null_value",
     ], 1)},
     # Group 30 — Guided decoding: baseline and argument fidelity.
     "guided_json_named_tool": (30, "1"), "guided_json_required_tool": (30, "2"),
@@ -635,11 +650,13 @@ def legacy_case_label(scenario):
 
 
 GROUP_DESCRIPTION_PREFIXES = {
+    "ergo": ("ergo_",),
     "v1_split": ("v1_split_",),
     "kimi": ("kimi_k3_",),
     "gemma": ("gemma4_",),
     "glm5": ("glm47_",),
     "mistral": ("mistral_",),
+    "solar": ("solar_open2_",),
     "deepseek": ("deepseek_v41_",),
     "muse": ("muse_",),
     "dsml": ("dsml_",),

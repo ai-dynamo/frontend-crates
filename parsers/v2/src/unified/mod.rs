@@ -52,6 +52,7 @@ pub mod beam;
 mod blank_tool_turn;
 pub mod deepseek_v4;
 pub mod deepseek_v41;
+pub mod ergo;
 pub mod gemma4;
 pub mod glm47;
 mod guided_cursor;
@@ -65,6 +66,7 @@ pub mod muse_glimmer;
 pub mod muse_spark;
 pub mod qwen3;
 mod shared_input;
+pub mod solar_open2;
 #[cfg(test)]
 mod streaming_checkpoints;
 
@@ -136,6 +138,15 @@ pub fn inspect_reasoning_prefill(family: &str, rendered: &str) -> Option<Reasoni
 /// a factory cannot capture per-request state by accident — the per-stream state
 /// belongs in the parser the factory returns (`I4`).
 pub type UnifiedParserFactory = fn(&[Tool]) -> Result<Box<dyn UnifiedParser>>;
+
+/// Built-in token-native families that require a model-bound decoder and
+/// validated control IDs rather than the context-free tool-only factory.
+pub const TOKEN_NATIVE_UNIFIED_FAMILIES: &[&str] = &["ergo"];
+
+/// Whether a family must be constructed with its model's token protocol.
+pub fn is_token_native_unified_family(family: &str) -> bool {
+    TOKEN_NATIVE_UNIFIED_FAMILIES.contains(&family)
+}
 
 /// Vendor-supplied families, consulted BEFORE the built-in table.
 ///
@@ -270,6 +281,7 @@ macro_rules! unified_registry {
         /// shadow one routing name and not its sibling.
         pub fn canonical_unified_family(family: &str) -> Option<&'static str> {
             match family {
+                "ergo" => Some("ergo"),
                 $($family $(| $alias)* => Some($family),)+
                 _ => None,
             }
@@ -278,10 +290,12 @@ macro_rules! unified_registry {
         /// Create the unified parser for a family.
         ///
         /// A vendor registration wins over the built-in of the same name — see
-        /// [`register_unified_parser`]. For Nemotron V3, both branches apply the
-        /// tool-only-turn whitespace rule (issue #406): whitespace-only text is dropped
-        /// from a turn that calls tools and shows no visible text. Other families are
-        /// returned unwrapped. Selection is observable through the
+        /// [`register_unified_parser`]. For Nemotron V3 and Solar Open2, both branches
+        /// apply the tool-only-turn whitespace rule (issue #406): whitespace-only text
+        /// is dropped from a turn that calls tools and shows no visible text. Solar
+        /// Open2 also drops whitespace after a completed call when the turn has
+        /// visible text, keeping whitespace in front of later prose. Other families
+        /// are returned unwrapped. Selection is observable through the
         /// `tracing::debug!` event emitted here, and it reports vendor and built-in
         /// on the same terms.
         pub fn create_unified_parser_for_family(
@@ -311,6 +325,10 @@ macro_rules! unified_registry {
             }
 
             let parser = match family {
+                "ergo" => anyhow::bail!(
+                    "Ergo requires validated model CONTROL ids and token-native input; \
+                     construct unified::ergo::ErgoParser with its model protocol"
+                ),
                 $($family $(| $alias)* => $ctor(tools),)+
                 other => anyhow::bail!(
                     "no unified parser for family '{other}'. Built-in: {:?}. \
@@ -326,8 +344,8 @@ macro_rules! unified_registry {
             // cannot see that the `bail!` above already returned.
             let canonical = canonical_unified_family(family).unwrap_or(family);
             // Applied here rather than in the scanner: whether whitespace is call
-            // framing depends on the rest of the turn. Only Nemotron V3 is wrapped;
-            // see `blank_tool_turn` for why.
+            // framing depends on the rest of the turn. Only Nemotron V3 and Solar
+            // Open2 are wrapped; see `blank_tool_turn` for why.
             let parser = blank_tool_turn::wrap(canonical, parser);
 
             // Parser construction happens per request, so keep the selection signal
@@ -356,6 +374,7 @@ unified_registry! {
     "gemma4" => gemma4::gemma4_unified,
     "glm47" => glm47::glm47_unified,
     "hermes" => hermes::hermes_unified,
+    "solar_open2" => solar_open2::solar_open2_unified,
     "qwen3" | "qwen3_coder" => qwen3::qwen3_unified,
     "nemotron_v3" | "nemotron3" => qwen3::nemotron_v3_unified,
     "minimax_m3" | "minimax-m3" => minimax_m3::minimax_m3_unified,

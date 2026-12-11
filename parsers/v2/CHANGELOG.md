@@ -7,6 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.10.23](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-parsers-v2-v0.10.22...dynamo-parsers-v2-v0.10.23) - 2026-12-11
+
+### Documentation
+
+- Fix stale agent and conformance instructions, add PR and capture rules ([#768](https://github.com/ai-dynamo/frontend-crates/pull/768))
+
+### Features
+
+- *(parsers-v2)* Add Solar Open2 unified parser ([#754](https://github.com/ai-dynamo/frontend-crates/pull/754))
+
+## [0.10.22] - Unreleased
+
+### Features
+
+- *(parsers-v2)* Type GLM-4.7 and MiniMax-M3 native argument text JSON-first through the shared schema facts: text that is valid JSON and provably fits the parameter schema becomes that value, otherwise text the schema admits as a string stays verbatim. Numeric bounds are evaluated exactly, MiniMax-M3 array items follow the same policy as scalars when every item shares one item schema, and a string-only schema keeps text whose JSON reading it does not type.
+- *(parsers-v2)* Resolve a schema `$ref` against the nearest enclosing `$id` resource, or the root when there is none, in every schema walk, with no limit on schema size.
+
+## [0.10.21](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-parsers-v2-v0.10.20...dynamo-parsers-v2-v0.10.21) - 2026-12-09
+
+### Features
+
+- Add native Ergo tokenizer, renderer and parser support ([#717](https://github.com/ai-dynamo/frontend-crates/pull/717))
+
 ## [0.10.19](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-parsers-v2-v0.10.18...dynamo-parsers-v2-v0.10.19) - 2026-12-08
 
 ### Bug fixes

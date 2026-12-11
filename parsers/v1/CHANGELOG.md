@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [12.0.3](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-parsers-v12.0.2...dynamo-parsers-v12.0.3) - 2026-12-08
+
+### Bug fixes
+
+- *(kimi-k3)* Recover abandoned tool calls (DIS-3537) ([#647](https://github.com/ai-dynamo/frontend-crates/pull/647))
+
 ## [12.0.2](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-parsers-v12.0.1...dynamo-parsers-v12.0.2) - 2026-12-07
 
 ### Bug fixes

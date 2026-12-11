@@ -137,7 +137,7 @@ Reasoning families:
 | **Gemma 4 channel** | `<\|channel>thought\n...<channel\|>` with role-label prefix stripped | `gemma4_parser.rs` | Google Gemma 4 thinking models |
 | **ATEM channel** | `<\|start\|>assistant to=self<\|message\|>...<\|eom\|>` — the recipient picks the channel, so there is no delimiter pair; Muse Spark additionally reserves `commentary` as visible text | No v1 implementation; v2 `unified/muse_glimmer.rs`, `unified/muse_spark.rs` | Muse Glimmer, Muse Spark |
 
-The built-in Unified registry in `src/unified/mod.rs` contains `deepseek_v4`, `deepseek_v41`, `gemma4`, `glm47`, `qwen3` / `qwen3_coder`, `nemotron_v3` / `nemotron3`, `muse_glimmer`, `muse_spark` / `muse_spark_open`, `beam`, `kimi_k2`, `kimi_k3` / `kimi-k3`, `mistral_4`, and `gpt_oss` / `harmony`. `builtin_unified_families()` includes aliases; `canonical_unified_family()` resolves them. The separate tool-only registry is `src/tool_calling/registry.rs` and also includes MiniMax M2/M3; their presence there does not imply Unified support.
+The built-in Unified registry in `src/unified/mod.rs` contains `deepseek_v4`, `deepseek_v41`, `gemma4`, `glm47`, `qwen3` / `qwen3_coder`, `nemotron_v3` / `nemotron3`, `muse_glimmer`, `muse_spark` / `muse_spark_open`, `beam`, `kimi_k2`, `kimi_k3` / `kimi-k3`, `mistral_4`, `solar_open2`, and `gpt_oss` / `harmony`. `builtin_unified_families()` includes aliases; `canonical_unified_family()` resolves them. The separate tool-only registry is `src/tool_calling/registry.rs` and also includes MiniMax M2/M3; their presence there does not imply Unified support.
 
 DeepSeek V4.1 uses Unified family `deepseek_v41` for its distinct reasoning and JSON-body behavior. The legacy tool-only `deepseek_v4` selector also accepts spaced V4.1 DSML tags; that compatibility is not a replacement for the Unified V4.1 factory.
 
@@ -148,6 +148,10 @@ MiniMax M3 uses Unified family `minimax_m3` for reasoning and tool calls. Native
 ## Nemotron 3 Ultra
 
 Nemotron 3 Ultra 550B-A55B uses Unified family `nemotron_v3` (alias `nemotron3`), combining `nemotron_v3` reasoning with `qwen3_coder` XML tool calls. It shares the Qwen scanner, emitter, guided-prefix handling, and guided router. With no explicit starting state, output begins in reasoning; `Reasoning` preserves that channel and `Response` disables reasoning-marker interpretation. Reset retains the request configuration. Complete native calls are extracted even when `</think>` is omitted, and reasoning resumes after the call. Reasoning-looking markers inside argument values remain literal data. Older Deci/Ultra 253B formats use their existing separate families. This adds parser-library support only; serving integration is separate.
+
+## Solar Open2
+
+Solar Open2 uses Unified family `solar_open2`. Its [chat template](https://huggingface.co/nota-ai/Solar-Open2-250B-Nota-NVFP4/blob/3cc673335f4c2f41181e05a98fc2b8324d586a64/chat_template.jinja) reasons inside `<|think:start|>...<|think:end|>` and writes each call as `<|tool_call:start|>NAME\n` followed by `<|tool_arg:start|>KEY<|tool_arg:value|>VALUE<|tool_arg:end|>` pairs and `<|tool_call:end|>`, with parallel calls separated by a newline. These markers are ordinary tokens. The prompt decides the starting state: medium and high reasoning effort end the prompt with `<|think:start|>`, so serving passes `Reasoning`; low effort closes the thought in the prompt. Values are literal text typed by the tool schema with the converter Qwen XML uses, so markers inside a value are data. Unclosed and malformed calls are dropped, whitespace-only text in a tool-only turn is dropped as in Nemotron V3, whitespace after a completed call is dropped even when the turn has prose (whitespace in front of later prose is kept), and under guided JSON a native call written before the payload is stripped whole. There is no structural-tag builder or v1 parser.
 
 ## Why It Mimics vLLM Rust
 
@@ -242,7 +246,7 @@ Rules:
 
 New cases, capture jobs, and normal reports use `UNIFIED.*`. Register the family in `conformance/utils/src/parser_families.yaml`, author applicable family-native scenarios and independent GOLDEN expectations in `conformance/utils/src/gen_unified_golden.py`, and document their contracts in `conformance/utils/lib/parsers/UNIFIED_CASES.md`. Preserve published IDs and expectations. New IDs use `UNIFIED.<group>-<description>` through `conformance/utils/src/unified_taxonomy.py`; existing numeric IDs retain their aliases.
 
-Keep authored requests/GOLDEN in `conformance/fixtures-unified-v2/families/<family>/inputs_and_golden.yaml`. Latest parser tests read versionless recorded observations from `conformance/fixtures-unified-v2/families/<family>/<implementation>.yaml`. Contributors run latest tests, recapture affected latest snapshots through the [latest capture plan](../../docs/CONFORMANCE-LATEST-PLAN.md), and generate the latest report.
+Keep authored requests and GOLDEN in `conformance/fixtures-unified-v2/families/<family>/inputs_and_golden.yaml`. Refresh the affected versionless `dynamo_v2.yaml` from the current parser through the [capture and replay workflow](../../conformance/README.md#parser-behavior-changes-and-recorded-yaml). Generate and inspect the report from the resulting candidate.
 
 The `TOOLCALLING.*` archive corpus is removed. Preserve historical Unified captures and Dynamo v1 comparisons measured against Unified requests. Latest-only generation does not read historical captures or derive GOLDEN from recorded results.
 
@@ -262,7 +266,7 @@ In order:
 4. Review the GOLDEN test set before implementation. When working with an agent, pause for humans to approve inputs, settings, expected events, exclusions, and recovery decisions. Never change GOLDEN just to match a parser result; document and review the reason for a deliberate change.
 5. Implement or extend one shared v2 grammar owner and Unified factory. Add or reuse a structural-tag builder for that grammar under `src/structural_tag/builders/`, register its lookup, and test generation constraints as described below. Document any unsupported request modes and their fallback. Register through `unified_registry!` in `src/unified/mod.rs`. If a caller needs tool-only compatibility, project Unified events and register through `family_registry!` in `src/tool_calling/registry.rs`; do not introduce a second state machine. Declare token-input capabilities on the API that accepts them.
 6. Run focused and applicable shared v2 tests, including structural-tag, streaming, recovery, and performance checks below. Fixed fixtures must be sufficient; live model generation is optional.
-7. Recapture affected latest Dynamo v2 observations through the [GOLDEN and latest-capture workflow](../../conformance/README.md#prepare-golden-and-refresh-latest-dynamo-v2-observations), generate the [latest report](../../conformance/README.md#generate-the-latest-or-history-report), and provide its local HTTP URL. Inspect every affected case's input, initialization, chunks, GOLDEN, and actual output. Pause for human visual review before calling the work complete. Historical backfills are separate work.
+7. Recapture native Latest through the [capture workflow](../../conformance/README.md#prepare-golden-and-refresh-latest-dynamo-v2-observations). Generate and serve the [latest report](../../conformance/README.md#generate-the-latest-or-history-report). Inspect inputs, initialization, chunks, GOLDEN, and output, then pause for human visual review.
 
 ### Unified parser validation
 
@@ -305,13 +309,11 @@ Inspect emissions after each advance. Decided text and tool updates should arriv
 
 ### Measure performance
 
-Passing GOLDEN does not establish that AI-generated code is efficient. Run release-build microbenchmarks on plain text, complete calls, long arguments, and malformed input, with large, tiny, and mixed chunks. Measure throughput, time to the first committed event, and allocations or peak memory where tooling permits. Record the source revision, commands, input sizes, chunk schedules, build profile, hardware, and repeated measurements. Compare before and after a shared-parser change under the same setup; for a new grammar, record a baseline without claiming equivalence to a different format.
-
-Double input lengths and inspect scaling. Repeatedly rescanning or copying a growing buffer can produce disproportionate runtime or allocation growth. Investigate that behavior rather than relying on one small successful timing. Do not invent benchmark commands or add a dependency just to satisfy this checklist; use an existing harness where available, otherwise report the minimal dependency-free probe and its limitations. Include results and any unmeasured performance risks in the handoff.
+Follow the [parser performance rule](../../AGENTS.md#parser-performance). Use release builds and comparable inputs covering plain text, calls, long arguments, malformed input, and large, tiny, and mixed chunks. Measure throughput, time to first committed event, and memory where possible. Double input lengths to check scaling. Record revisions, commands, input sizes, chunk schedules, build profile, hardware, and repeated measurements. Reuse an existing harness or report a dependency-free probe and its limits.
 
 ## Which Fixture Do I Edit?
 
-Use the [fixture files](#fixture-files-to-add) above for new families and scenarios. Preserve authored requests and independent GOLDEN; historical backfills are separate reviewed changes.
+Use the [fixture workflow](#fixture-files-to-add) for new families and scenarios. Preserve authored inputs and independent GOLDEN. See the [capture rules](../../AGENTS.md#conformance-captures).
 
 ### Retained historical fixture paths
 
@@ -332,7 +334,7 @@ A divergent peer block with no `reason:` renders `?` (research needed) — never
 
 For a new parser family, done means:
 
-- Focused parser and applicable shared v2 tests pass; streaming emissions and recovery are checked, and performance measurements or explicit unmeasured risks are reported.
+- Focused and shared v2 tests check emissions and recovery. The PR includes the required [performance measurements](../../AGENTS.md#parser-performance).
 - Applicable Unified scenarios have family-native authored inputs and independent GOLDEN. Grammar exclusions have explicit explanations, and the family's `markers:` are declared in `parser_families.yaml`.
 - The latest report is regenerated locally and affected cases are inspected for tool-call markup leaks, undeclared tokens, and mismatches against GOLDEN. Missing recorded observations are recaptured in the same PR.
 - Case descriptions exist for every new scenario, and its stable ID is declared in the Unified taxonomy.
@@ -351,7 +353,7 @@ Run this fixture-based check for committed YAML:
 cargo test --locked -p dynamo-conformance-fixtures-v2 -- --nocapture
 ```
 
-Generate and serve the [latest report](../../conformance/README.md#generate-the-latest-or-history-report) after parser, authored input, or metadata changes. Capture updates and historical backfills use the [latest capture plan](../../docs/CONFORMANCE-LATEST-PLAN.md).
+Generate and serve the [latest report](../../conformance/README.md#generate-the-latest-or-history-report). Follow the [capture workflow](../../conformance/README.md#parser-behavior-changes-and-recorded-yaml) for changed observations.
 
 Use the [current qualification instructions](../../conformance/README.md#current-parser-tests-and-qualification) for publisher/model/browser checks rather than retired stream-on-batch Python tests.
 

@@ -28,11 +28,11 @@ Parser bug fixes must complete all five subsections below before requesting revi
 
 ### 4. Unified Regression Cases
 
-<!-- Parser bug fixes: add UNIFIED.* regression cases/test columns and list exact IDs, meanings, applicable families, and exclusions. Demonstrate before/after with identical input, tools, initialization, chunks, and expected output. Back-capture is useful but optional; no need to rerun every historical version. For streaming timing, include a regression assertion at the relevant pause rather than relying only on final-output cell colors. -->
+<!-- List new UNIFIED.* case IDs, meanings, applicable families, and grammar/mode exclusions. Show before/after with identical inputs, tools, initialization, chunks, and GOLDEN. For streaming timing, assert progress at the relevant pause. Follow the capture rules in AGENTS.md. -->
 
 ### 5. Visual Conformance Verification
 
-<!-- Parser bug fixes: regenerate conformance/CONFORMANCE_v2.html from the final candidate, open it in a browser, and inspect the affected columns and input/output popups. Record versions, families, case IDs, and before/after results; confirm zero red and zero empty current Dynamo cells for the affected family. Do not commit generated HTML/JSON. -->
+<!-- Include changed native Latest YAML in this PR. Regenerate conformance/CONFORMANCE_v2.html and inspect it over HTTP. Record versions, families, case IDs, before/after results, and zero red or empty current Dynamo cells. Keep generated HTML/JSON out of Git. -->
 
 ## Validation
 

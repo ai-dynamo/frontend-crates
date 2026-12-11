@@ -26,6 +26,9 @@ pub enum UnifiedParserEvent {
     /// A tool-call update. Carries the tool-only [`ToolCallDelta`] verbatim so
     /// the two surfaces cannot drift in how a call is described.
     ToolCall(ToolCallDelta),
+    /// A provisional tool call was abandoned when native parsing resynchronized.
+    /// Streaming consumers must discard any buffered fragments for this index.
+    ToolCallAbandoned { tool_index: usize },
 }
 
 /// Explicit recipient of a visible assistant message; never inferred from its text.

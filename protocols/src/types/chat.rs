@@ -35,7 +35,7 @@ pub use async_openai::types::chat::{
     ChatCompletionRequestFunctionMessage, ChatCompletionRequestFunctionMessageArgs,
     ChatCompletionRequestMessageContentPartAudio, ChatCompletionRequestMessageContentPartRefusal,
     ChatCompletionRequestMessageContentPartText, ChatCompletionRequestSystemMessageContent,
-    ChatCompletionRequestSystemMessageContentPart, ChatCompletionResponseMessageAudio, Choice,
+    ChatCompletionRequestSystemMessageContentPart, ChatCompletionResponseMessageAudio,
     CompletionFinishReason, CompletionTokensDetails, CompletionUsage, ImageDetail, InputAudio,
     InputAudioFormat, Logprobs, PredictionContent, PredictionContentContent, Prompt,
     PromptTokensDetails, ResponseFormat, ResponseFormatJsonSchema, Role, ServiceTier,
@@ -143,16 +143,25 @@ pub type FunctionType = ChatCompletionToolType;
 /// async-openai versions used by some Dynamo builds do not include `max`, but
 /// DeepSeek-V4 compatible clients may send it by default. Keep this local enum
 /// wire-compatible with upstream values and include `max`.
+///
+/// `off` is accepted as a spelling of `none`: it is Qwen4's name for the effort that
+/// disables thinking. The model card sets it in `chat_template_kwargs`; SGLang's guide
+/// for the model sends it as the top-level `reasoning_effort`.
+///
+/// `ultra` is accepted as a spelling of `xhigh`: SGLang's request schema has it, and
+/// SGLang maps it to `xhigh` for Qwen4.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 #[cfg_attr(feature = "protocol-schema", derive(utoipa::ToSchema))]
 #[cfg_attr(feature = "protocol-schema", schema(as = dynamo_protocols::chat::ReasoningEffort))]
 pub enum ReasoningEffort {
+    #[serde(alias = "off")]
     None,
     Minimal,
     Low,
     Medium,
     High,
+    #[serde(alias = "ultra")]
     Xhigh,
     Max,
 }
@@ -1536,6 +1545,14 @@ pub struct ChatChoice {
     pub finish_reason: Option<FinishReason>,
     #[cfg_attr(feature = "protocol-schema", schema(required))]
     pub logprobs: Option<ChatChoiceLogprobs>,
+    /// Generated token ids for this choice, when the request set
+    /// `return_token_ids`. Streaming carries the per-chunk delta, never a
+    /// running total.
+    ///
+    /// Unlike the two fields above, this key is omitted when absent, so a
+    /// response is byte-identical for every client that did not opt in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub token_ids: Option<Vec<u32>>,
 }
 
 /// Serializes `usage` through a shadow struct that omits absent optional
@@ -1697,6 +1714,14 @@ pub struct ChatChoiceStream {
     pub finish_reason: Option<FinishReason>,
     #[cfg_attr(feature = "protocol-schema", schema(required))]
     pub logprobs: Option<ChatChoiceLogprobs>,
+    /// Generated token ids for this choice, when the request set
+    /// `return_token_ids`. Streaming carries the per-chunk delta, never a
+    /// running total.
+    ///
+    /// Unlike the two fields above, this key is omitted when absent, so a
+    /// response is byte-identical for every client that did not opt in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub token_ids: Option<Vec<u32>>,
 }
 
 /// Streaming chat completion response with extended choices.
@@ -1918,6 +1943,37 @@ mod tests {
             .unwrap();
 
         assert_eq!(request.reasoning_effort, Some(ReasoningEffort::High));
+    }
+
+    #[test]
+    fn reasoning_effort_accepts_off_and_ultra_aliases() {
+        let effort = |body: serde_json::Value| {
+            serde_json::from_value::<CreateChatCompletionRequest>(body)
+                .map(|request| request.reasoning_effort)
+        };
+        let body = |effort: &str| {
+            serde_json::json!({
+                "model": "m",
+                "messages": [{"role": "user", "content": "hi"}],
+                "reasoning_effort": effort
+            })
+        };
+
+        assert_eq!(effort(body("off")).unwrap(), Some(ReasoningEffort::None));
+        assert_eq!(effort(body("none")).unwrap(), Some(ReasoningEffort::None));
+        assert_eq!(effort(body("xhigh")).unwrap(), Some(ReasoningEffort::Xhigh));
+        assert_eq!(effort(body("ultra")).unwrap(), Some(ReasoningEffort::Xhigh));
+        assert!(effort(body("OFF")).is_err());
+        assert!(effort(body("ULTRA")).is_err());
+        // The aliases are input-only: values are written back in the OpenAI spelling.
+        assert_eq!(
+            serde_json::to_value(ReasoningEffort::None).unwrap(),
+            serde_json::json!("none")
+        );
+        assert_eq!(
+            serde_json::to_value(ReasoningEffort::Xhigh).unwrap(),
+            serde_json::json!("xhigh")
+        );
     }
 
     #[test]
@@ -2468,6 +2524,7 @@ mod tests {
                 },
                 finish_reason: Some(FinishReason::Stop),
                 logprobs: None,
+                token_ids: None,
             }],
             created: 0,
             model: "dummy-model".into(),
@@ -2485,6 +2542,10 @@ mod tests {
         let choice = &json["choices"][0];
         assert_eq!(choice["finish_reason"], "stop");
         assert_eq!(choice["logprobs"], serde_json::Value::Null);
+        assert!(
+            choice.get("token_ids").is_none(),
+            "token_ids should be omitted when the request did not opt in"
+        );
         let message = &choice["message"];
         assert_eq!(message["refusal"], serde_json::Value::Null);
         for absent in ["tool_calls", "function_call", "audio", "reasoning_content"] {
@@ -2511,6 +2572,7 @@ mod tests {
                 },
                 finish_reason: None,
                 logprobs: None,
+                token_ids: None,
             }],
             created: 0,
             model: "dummy-model".into(),
@@ -2525,6 +2587,70 @@ mod tests {
         for absent in ["usage", "service_tier", "system_fingerprint"] {
             assert!(json.get(absent).is_none(), "{absent} should be omitted");
         }
+        assert!(
+            json["choices"][0].get("token_ids").is_none(),
+            "token_ids should be omitted when the request did not opt in"
+        );
+    }
+
+    #[test]
+    fn chat_choice_round_trips_token_ids() {
+        let mut choice = ChatChoice {
+            index: 0,
+            message: ChatCompletionResponseMessage {
+                content: Some(ChatCompletionMessageContent::Text("hi".into())),
+                refusal: None,
+                tool_calls: None,
+                role: Role::Assistant,
+                function_call: None,
+                audio: None,
+                reasoning_content: None,
+            },
+            finish_reason: Some(FinishReason::Stop),
+            logprobs: None,
+            token_ids: Some(vec![1, 2, 3]),
+        };
+
+        let json = serde_json::to_value(&choice).expect("serialize");
+        assert_eq!(json["token_ids"], serde_json::json!([1, 2, 3]));
+        let back: ChatChoice = serde_json::from_value(json).expect("deserialize");
+        assert_eq!(back.token_ids, Some(vec![1, 2, 3]));
+
+        // The same value without the opt-in is byte-identical to a pre-field payload.
+        choice.token_ids = None;
+        let legacy = serde_json::to_value(&choice).expect("serialize");
+        assert!(legacy.get("token_ids").is_none());
+        let back: ChatChoice = serde_json::from_value(legacy).expect("deserialize legacy");
+        assert!(back.token_ids.is_none());
+    }
+
+    #[test]
+    fn stream_choice_round_trips_token_ids() {
+        let mut choice = ChatChoiceStream {
+            index: 0,
+            delta: ChatCompletionStreamResponseDelta {
+                content: Some(ChatCompletionMessageContent::Text("hi".into())),
+                function_call: None,
+                tool_calls: None,
+                role: None,
+                refusal: None,
+                reasoning_content: None,
+            },
+            finish_reason: None,
+            logprobs: None,
+            token_ids: Some(vec![7, 8]),
+        };
+
+        let json = serde_json::to_value(&choice).expect("serialize");
+        assert_eq!(json["token_ids"], serde_json::json!([7, 8]));
+        let back: ChatChoiceStream = serde_json::from_value(json).expect("deserialize");
+        assert_eq!(back.token_ids, Some(vec![7, 8]));
+
+        choice.token_ids = None;
+        let legacy = serde_json::to_value(&choice).expect("serialize");
+        assert!(legacy.get("token_ids").is_none());
+        let back: ChatChoiceStream = serde_json::from_value(legacy).expect("deserialize legacy");
+        assert!(back.token_ids.is_none());
     }
 
     #[test]

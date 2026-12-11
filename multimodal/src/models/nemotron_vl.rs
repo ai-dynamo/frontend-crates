@@ -6,30 +6,31 @@
 // nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-BF16@fb0ee0bc6b3f70342afd8d84cb80dbadbaa8a1fe, with
 // its processing_nemotron_h_omni.py. Video math adapted from SGLang's nano_nemotron_vl.py,
 // internvl_utils.py and evs_core.py (Apache-2.0), pinned source
-// sgl-project/sglang@25c1c439424d0d781d409c462e944cf6197b250c. The request budget of
-// `sizing = vllm` adapted from vLLM's transformers_utils/processors/nano_nemotron_vl.py
+// sgl-project/sglang@25c1c439424d0d781d409c462e944cf6197b250c. The strict request budget and
+// the inline video prompt adapted from vLLM's transformers_utils/processors/nano_nemotron_vl.py
 // (Apache-2.0) at vllm-project/vllm@v0.34.0.
 
-//! Nemotron 3.5 Super VL (`nemotron_h_omni`) images and videos, and Nemotron 3
-//! Nano Omni (`NemotronH_Nano_Omni_Reasoning_V3`) images as vLLM sizes them.
+//! Nemotron 3.5 Super VL (`nemotron_h_omni`) and Nemotron 3 Nano Omni
+//! (`NemotronH_Nano_Omni_Reasoning_V3`) images and videos.
 //!
 //! Each image becomes one dynamic-resolution tile, and its `<image>`
 //! placeholder expands to `<img>`, one `<image>` per feature token, `</img>`.
-//! SGLang's Python processor and the checkpoint's HF remote-code processor
-//! pick different tile sizes and resize kernels, so the spec names the
-//! reference to mirror ([`NemotronVlSizing`]).
+//! The spec selects each rule by a field: [`NemotronVlTileRule`] sets the tile
+//! size and the resize kernel, and [`NemotronVlBudget`] sets how the images of
+//! a request share the context. The crate README lists the covered profiles.
 //!
 //! The tile size depends on the whole request, so `process_item` is
 //! `Unsupported`: engines call [`MmFamilyProcessor::process_items`]. Routers
 //! call `layout_from_metadata`, which is exact for the request; its `Feature`
 //! parts, like [`NemotronVlProcessor::plan_images`], hold the feature counts.
-//! `num_media_tokens` is `Unsupported` with `sglang` and `vllm` sizing, because
-//! an image's span depends on the request; with `hf` sizing it is the feature
-//! tokens and the two markers.
+//! `num_media_tokens` is `Unsupported` with a shared request budget, because
+//! an image's span depends on the request; with `request_budget = per_image` it
+//! is the feature tokens and the two markers.
 //!
 //! A video's placeholder is `<image>` too, as the model sees it;
 //! [`MmFamilyProcessor::rewrite_prompt`] turns the chat template's `<video>`
-//! into it. Each group
+//! into it. With `prompt = inline_replacement`, [`NemotronVlProcessor::rewrite_video_prompt`]
+//! turns it into [`VIDEO_SLOT_MARKER`], and `rewrite_prompt` refuses a video. Each group
 //! of `temporal_patch_size` frames expands to its frame label, `<img>`, its
 //! `<image>` run and `</img>`, with the groups joined by a newline. The host
 //! samples the frames. Labels are text, so a video layout needs the host's
@@ -45,27 +46,96 @@ use crate::processor::{
     Capabilities, DecodedMedia, ExpansionPart, Geometry, MediaMetadata, MmFamilyProcessor,
     Modality, ProcessedItem, Tensor, TensorData, TextEncoder, TokenLayout,
 };
-use crate::token_layout::layout_by_placeholder_with;
+use crate::token_layout::layout_by_placeholder_reserving;
+use crate::video::evs_retained_tokens;
 use crate::{MmError, Result};
 
-/// The reference that decides tile sizes.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)]
+/// How an image's tile size follows its pixel size.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum NemotronVlSizing {
-    /// SGLang's `NanoNemotronVLImageProcessor` on a prompt of token ids: the
-    /// full pixel path, with the request budget `max_model_len - text tokens`.
-    /// SGLang counts the text of a string prompt another way; that is not mirrored.
-    Sglang,
-    /// The HF remote-code image processor. Sizes and token counts only: its
-    /// float resize kernel is not mirrored. vLLM shares the size formula but
-    /// shrinks the images of a request to fit its budget, which this mode does
-    /// not do; [`NemotronVlProcessor::vllm`] does.
-    Hf,
+pub enum NemotronVlTileRule {
+    /// The closest patch grid, scaled into the patch limit. Sizes and token
+    /// counts only: the float resize kernel is not mirrored. A video frame does
+    /// not use this rule. Its grid starts from `target_num_patches` at the frame's
+    /// aspect ratio, then rounds each side to an even count of at least 2, so a
+    /// very wide or tall frame can get another ratio and more patches than the
+    /// target. With `maintain_aspect_ratio` false, the grid is square. Parity
+    /// reference: the checkpoint's HF remote code.
+    #[default]
+    ClosestPatch,
+    /// The native patch grid, each side rounded half to even, scaled into the
+    /// patch limit. It enables the pixel path, which resizes 8-bit pixels with
+    /// PIL's bicubic. With `target_num_patches = 0`, each video frame is one
+    /// square `image_size` tile. Parity reference: SGLang 25c1c439.
+    NativeRound,
 }
 
-/// Resolved parameters; `sizing` and `max_model_len` are the consumer's to set
-/// for the server it routes to.
+/// How the images of a request share `max_model_len`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NemotronVlBudget {
+    /// Every image gets the same patch limit, and no image shrinks for the
+    /// others. Parity reference: the checkpoint's HF remote code.
+    #[default]
+    PerImage,
+    /// The images share `max_model_len` less the text ids of the prompt. Up to
+    /// 10 rounds shrink the images toward that budget, and the last sizes serve,
+    /// over budget or not. Parity reference: SGLang 25c1c439 on a prompt of
+    /// token ids; it counts the text of a string prompt another way.
+    TextAware,
+    /// The images share `max_model_len - 4` tokens, and text does not count. The
+    /// budget is never less than `min_num_patches / 4` tokens for each image. To
+    /// count text, lower `max_model_len` by the text ids. Up to 10 rounds
+    /// shrink the images toward that budget. A round where no limit shrinks
+    /// gives every image `min_num_patches`. After 10 rounds the request is
+    /// `InvalidInput`. Parity reference: vLLM 0.34.0.
+    Strict,
+}
+
+/// Where the video `<image>` tokens that EVS keeps go, with `pruning_rate > 0`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NemotronVlPrunedTokens {
+    /// An even share in each frame group, and the remainder in the last group.
+    /// Parity reference: SGLang 25c1c439.
+    #[default]
+    Spread,
+    /// Every kept token in the first frame group. Parity reference: vLLM 0.34.0.
+    FirstGroup,
+}
+
+/// The frame labels of a video whose fps is 0 (unknown).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NemotronVlMissingFps {
+    /// Labels without a time. Parity reference: the checkpoint's HF remote code.
+    #[default]
+    Omit,
+    /// Labels at 0.00 seconds. Parity reference: SGLang 25c1c439.
+    Zero,
+    /// `InvalidInput`. Parity reference: vLLM 0.34.0.
+    Refuse,
+}
+
+/// How the prompt holds each video before its layout.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NemotronVlVideoPrompt {
+    /// [`MmFamilyProcessor::rewrite_prompt`] puts `<image>` at each video, and
+    /// each span between the videos encodes alone. Parity reference: SGLang 25c1c439.
+    #[default]
+    SplitSpans,
+    /// [`NemotronVlProcessor::rewrite_video_prompt`] puts [`VIDEO_SLOT_MARKER`] at
+    /// each video, and the text next to a video encodes with the video's
+    /// replacement text in place. A request cannot mix images and videos.
+    /// Parity reference: vLLM 0.34.0.
+    InlineReplacement,
+}
+
+/// Resolved parameters. The host sets the rule fields and `max_model_len`
+/// for the context it serves.
 #[derive(Clone, Debug, PartialEq, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct NemotronVlSpec {
     /// `<image>`: the chat-template placeholder and the expanded feature id.
     pub image_token_id: i32,
@@ -78,43 +148,60 @@ pub struct NemotronVlSpec {
     pub downsample_factor: u32,
     pub min_num_patches: u32,
     pub max_num_patches: u32,
-    /// SGLang: `--context-length`, or 8192 when unset. HF: the image
-    /// processor's `max_model_len`. vLLM: `--max-model-len`.
+    /// The context length of the request budget. The HF image processor
+    /// reads it from its `max_model_len`.
     pub max_model_len: u32,
     pub image_mean: [f32; 3],
     pub image_std: [f32; 3],
-    pub sizing: NemotronVlSizing,
+    #[serde(default)]
+    pub tile_rule: NemotronVlTileRule,
+    #[serde(default)]
+    pub request_budget: NemotronVlBudget,
     /// Absent: images only.
     #[serde(default)]
     pub video: Option<NemotronVlVideoSpec>,
 }
 
-/// Video parameters. HF reads them from the processor files, SGLang from
-/// `config.json`.
+/// Video parameters, from the checkpoint's processor files or `config.json`.
 #[derive(Clone, Debug, PartialEq, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct NemotronVlVideoSpec {
-    /// Frames per group: HF's `video_temporal_patch_dim`, SGLang's
-    /// `video_temporal_patch_size`. Must be at least 2.
+    /// Frames per group: `video_temporal_patch_dim` in the processor files,
+    /// `video_temporal_patch_size` in `config.json`. Must be at least 2.
     pub temporal_patch_size: u32,
-    /// `video_target_num_patches`. SGLang reads it from `vision_config` in
-    /// `config.json`, and with 0 makes each frame one square `image_size` tile.
+    /// `video_target_num_patches`. With 0 and `tile_rule = native_round`,
+    /// each frame is one square `image_size` tile.
     pub target_num_patches: u32,
     pub maintain_aspect_ratio: bool,
-    /// SGLang's `vision_config.image_size`.
+    /// `vision_config.image_size`.
     pub image_size: u32,
-    /// SGLang's `video_pruning_rate`. Above 0, the prompt holds only the
-    /// feature tokens that EVS keeps; HF writes them all.
+    /// The EVS pruning rate that the host serves. Above 0, the prompt holds
+    /// only the feature tokens that EVS keeps. The HF profile needs 0, because
+    /// its processor writes every token.
     pub pruning_rate: f64,
+    #[serde(default)]
+    pub pruned_tokens: NemotronVlPrunedTokens,
+    #[serde(default)]
+    pub missing_fps: NemotronVlMissingFps,
     /// `video_context_token`: the chat template's video text, which is not one
-    /// token. [`MmFamilyProcessor::rewrite_prompt`] replaces it with `<image>`.
+    /// token. [`MmFamilyProcessor::rewrite_prompt`] replaces it with `<image>`;
+    /// with `prompt = inline_replacement`, [`NemotronVlProcessor::rewrite_video_prompt`]
+    /// replaces it with [`VIDEO_SLOT_MARKER`].
     #[serde(default = "default_video_placeholder")]
     pub placeholder: String,
+    #[serde(default)]
+    pub prompt: NemotronVlVideoPrompt,
 }
 
 /// `NemotronH_Nano_VL_V2_Config`'s `video_context_token`.
 pub(crate) fn default_video_placeholder() -> String {
     "<video>".to_owned()
 }
+
+/// The id that [`NemotronVlProcessor::rewrite_video_prompt`] puts at each video
+/// with `prompt = inline_replacement`. No tokenizer gives a negative id, so a
+/// literal `<image>` in the text stays text. The video layout replaces each marker.
+pub const VIDEO_SLOT_MARKER: i32 = -1;
 
 impl NemotronVlVideoSpec {
     pub(crate) fn validate(&self) -> Result<()> {
@@ -149,7 +236,8 @@ pub struct NemotronVlVideoPlan {
     pub group_tokens: Vec<u32>,
 }
 
-/// One video of a request, for [`NemotronVlProcessor::video_layout`].
+/// One video of a request, for [`NemotronVlProcessor::rewrite_video_prompt`] and
+/// [`NemotronVlProcessor::video_layout`].
 #[derive(Clone, Copy, Debug)]
 pub struct NemotronVlVideo<'a> {
     pub width: u32,
@@ -161,15 +249,16 @@ pub struct NemotronVlVideo<'a> {
     pub fps: f64,
 }
 
-/// Counts and layout for every reference; pixels for `sizing = sglang`.
+/// Counts and layout for every profile; pixels for `tile_rule = native_round`.
 ///
 /// ```
 /// use dynamo_multimodal::processor::{ExpansionPart, MediaMetadata, Segment};
 /// use dynamo_multimodal::{Result, registry, token_layout};
 /// # fn main() -> Result<()> {
-/// // SGLang with `--context-length 16384`; ids from the checkpoint's tokenizer.json.
+/// // A host that serves 16384 tokens; ids from the checkpoint's tokenizer.json.
 /// let family = registry::processor_from_spec(r#"{
-///     "family": "nemotron_vl", "sizing": "sglang", "max_model_len": 16384,
+///     "family": "nemotron_vl", "tile_rule": "native_round", "request_budget": "text_aware",
+///     "max_model_len": 16384,
 ///     "image_token_id": 18, "image_start_token_id": 19, "image_end_token_id": 20,
 ///     "patch_size": 16, "downsample_factor": 2,
 ///     "min_num_patches": 1024, "max_num_patches": 13312,
@@ -187,22 +276,24 @@ pub struct NemotronVlVideo<'a> {
 ///     }).sum()),
 ///     _ => None,
 /// }).collect();
-/// assert_eq!(counts, [880]); // 1280x704 tile; the HF processor gives 920
+/// assert_eq!(counts, [880]); // 1280x704 tile; closest_patch gives 920
 /// assert!(family.num_media_tokens(&media[0]).is_err()); // the request decides the span
 /// let expanded = token_layout::apply_layout(&ids, &layout, &counts, 16384)?;
 /// assert_eq!(expanded.offsets, [(1, 882)]); // <img> ... </img>
-/// assert_eq!(expanded.feature_ranges[0][0], 2..882); // SGLang's offsets: (2, 881)
+/// assert_eq!(expanded.feature_ranges[0][0], 2..882); // parity reference SGLang: (2, 881)
 /// # Ok(())
 /// # }
 /// ```
 pub struct NemotronVlProcessor {
     spec: NemotronVlSpec,
+    video_rules: VideoRules,
     /// Per-channel u8 to normalized bfloat16 bits.
     lut: [[u16; 256]; 3],
-    vllm: bool,
 }
 
 impl NemotronVlProcessor {
+    /// Refuses a field combination that no parity reference covers. The crate
+    /// README lists the covered profiles.
     pub fn new(spec: NemotronVlSpec) -> Result<Self> {
         if [
             spec.image_token_id,
@@ -226,14 +317,11 @@ impl NemotronVlProcessor {
                 "nemotron_vl: only downsample_factor = 2 is supported",
             ));
         }
-        if spec.sizing == NemotronVlSizing::Sglang && spec.max_model_len == 0 {
-            return Err(MmError::invalid_input(
-                "nemotron_vl: max_model_len must be positive; SGLang uses 8192 with no --context-length",
-            ));
-        }
-        if spec.sizing == NemotronVlSizing::Sglang && spec.min_num_patches == 0 {
+        let video_rules = check_profile(&spec)?;
+        check_context(spec.request_budget, spec.max_model_len)?;
+        if spec.tile_rule == NemotronVlTileRule::NativeRound && spec.min_num_patches == 0 {
             return Err(MmError::unsupported(
-                "nemotron_vl: min_num_patches = 0 selects SGLang's tile path, which is not implemented",
+                "nemotron_vl: min_num_patches = 0 selects the InternVL tile path, which is not implemented",
             ));
         }
         if spec
@@ -252,12 +340,18 @@ impl NemotronVlProcessor {
         }
         if let Some(video) = &spec.video {
             video.validate()?;
-            if spec.sizing == NemotronVlSizing::Sglang
+            if spec.tile_rule == NemotronVlTileRule::NativeRound
                 && video.target_num_patches == 0
                 && video.image_size / spec.patch_size < 2
             {
                 return Err(MmError::invalid_input(
                     "nemotron_vl: image_size must hold at least 2 patches per side",
+                ));
+            }
+            if video_rules.tile_sized_frames && video.target_num_patches == 0 {
+                return Err(MmError::unsupported(
+                    "nemotron_vl: the selected profile sizes a video with target_num_patches = 0 \
+                     by the image tile, which is not implemented",
                 ));
             }
         }
@@ -267,37 +361,30 @@ impl NemotronVlProcessor {
         });
         Ok(Self {
             spec,
+            video_rules,
             lut,
-            vllm: false,
-        })
-    }
-
-    /// vLLM's `DynamicResolutionImageTiler` on an `hf` spec without video:
-    /// HF's size formula, then up to 10 rounds that shrink the images of a
-    /// request toward `max_model_len - 4` tokens. Sizes and token counts only.
-    /// vLLM 0.34.0 counts no text in that budget, because its processor sees
-    /// dummy text; to mirror a budget that counts text, lower `max_model_len`
-    /// by the text tokens. A JSON spec selects it with `"sizing": "vllm"`.
-    pub fn vllm(spec: NemotronVlSpec) -> Result<Self> {
-        if spec.sizing != NemotronVlSizing::Hf || spec.video.is_some() {
-            return Err(MmError::unsupported(
-                "nemotron_vl: vllm sizing needs an hf spec without video",
-            ));
-        }
-        Ok(Self {
-            vllm: true,
-            ..Self::new(spec)?
         })
     }
 
     /// One plan per image of a request, in prompt order; `sizes` are
-    /// `(width, height)`. SGLang sizing reads the text length off `input_ids`;
-    /// HF and vLLM sizing ignore `input_ids`.
+    /// `(width, height)`. `request_budget = text_aware` reads the text length
+    /// off `input_ids`; the other budgets ignore `input_ids`.
     pub fn plan_images(
         &self,
         input_ids: &[i32],
         sizes: &[(u32, u32)],
     ) -> Result<Vec<NemotronVlImagePlan>> {
+        self.plan_images_with_context(input_ids, sizes, self.spec.max_model_len)
+    }
+
+    /// [`Self::plan_images`] under `max_model_len` instead of the spec's.
+    pub fn plan_images_with_context(
+        &self,
+        input_ids: &[i32],
+        sizes: &[(u32, u32)],
+        max_model_len: u32,
+    ) -> Result<Vec<NemotronVlImagePlan>> {
+        check_context(self.spec.request_budget, max_model_len)?;
         if sizes
             .iter()
             .any(|&(width, height)| width == 0 || height == 0)
@@ -306,31 +393,54 @@ impl NemotronVlProcessor {
                 "nemotron_vl: image dimensions must be positive",
             ));
         }
-        match self.spec.sizing {
-            NemotronVlSizing::Sglang => self.plan_sglang(input_ids, sizes),
-            NemotronVlSizing::Hf => self.plan_tiler(sizes),
+        match self.spec.request_budget {
+            NemotronVlBudget::TextAware => self.plan_text_aware(input_ids, sizes, max_model_len),
+            NemotronVlBudget::PerImage | NemotronVlBudget::Strict => {
+                self.plan_tiler(sizes, max_model_len)
+            }
         }
     }
 
-    /// `compute_budgeted_image_sizes` under the processor's budget.
-    fn plan_sglang(
+    /// [`MmFamilyProcessor::layout_from_metadata`] under `max_model_len`
+    /// instead of the spec's.
+    pub fn layout_with_context(
+        &self,
+        input_ids: &[i32],
+        media: &[MediaMetadata],
+        max_model_len: u32,
+    ) -> Result<TokenLayout> {
+        let sizes = media
+            .iter()
+            .map(|item| match item {
+                MediaMetadata::Image { width, height } => Ok((*width, *height)),
+                _ => Err(MmError::unsupported(
+                    "nemotron_vl: metadata covers images only; for a video call video_layout",
+                )),
+            })
+            .collect::<Result<Vec<_>>>()?;
+        let counts: Vec<usize> = self
+            .plan_images_with_context(input_ids, &sizes, max_model_len)?
+            .iter()
+            .map(|plan| plan.num_image_tokens as usize)
+            .collect();
+        self.expand(input_ids, &counts, Vec::new())
+    }
+
+    /// `compute_budgeted_image_sizes` under `max_model_len`.
+    fn plan_text_aware(
         &self,
         input_ids: &[i32],
         sizes: &[(u32, u32)],
+        max_model_len: u32,
     ) -> Result<Vec<NemotronVlImagePlan>> {
         let spec = &self.spec;
         let text_tokens = input_ids
             .iter()
             .filter(|&&id| id != spec.image_token_id)
             .count();
-        let budget = i64::from(spec.max_model_len) - text_tokens as i64;
+        let budget = i64::from(max_model_len) - text_tokens as i64;
         let first = u64::from(spec.max_num_patches);
-        self.rescale(
-            sizes,
-            budget * self.shuffle(),
-            first,
-            |width, height, max| self.plan_sglang_image(width, height, max),
-        )
+        self.rescale(sizes, budget * self.shuffle(), first)
     }
 
     /// Patches per feature token.
@@ -346,8 +456,8 @@ impl NemotronVlProcessor {
         sizes: &[(u32, u32)],
         budget: i64,
         first: u64,
-        plan: impl Fn(u32, u32, u64) -> Result<NemotronVlImagePlan>,
     ) -> Result<Vec<NemotronVlImagePlan>> {
+        let strict = self.spec.request_budget == NemotronVlBudget::Strict;
         let min_patches = i64::from(self.spec.min_num_patches);
         let patches =
             |plan: &NemotronVlImagePlan| i64::from(plan.num_image_tokens) * self.shuffle();
@@ -357,7 +467,7 @@ impl NemotronVlProcessor {
             plans = sizes
                 .iter()
                 .zip(&limits)
-                .map(|(&(width, height), &limit)| plan(width, height, limit))
+                .map(|(&(width, height), &limit)| self.plan_image(width, height, limit))
                 .collect::<Result<Vec<_>>>()?;
             let total: i64 = plans.iter().map(patches).sum();
             if total <= budget {
@@ -371,22 +481,30 @@ impl NemotronVlProcessor {
                 shrank |= scaled < *limit;
                 *limit = scaled;
             }
-            // vLLM gives every image the minimum once no limit shrinks.
-            if self.vllm && !shrank {
+            if strict && !shrank {
                 limits.fill(min_patches as u64);
             }
         }
-        if self.vllm {
+        if strict {
             return Err(MmError::invalid_input(
-                "nemotron_vl: vLLM finds no image sizes within the request budget in 10 rounds",
+                "nemotron_vl: the strict request budget finds no image sizes in 10 rounds",
             ));
         }
-        // SGLang serves the last sizes, over budget or not.
+        // A text-aware budget serves the last sizes, over budget or not.
         Ok(plans)
     }
 
+    fn plan_image(&self, width: u32, height: u32, max_patches: u64) -> Result<NemotronVlImagePlan> {
+        match self.spec.tile_rule {
+            NemotronVlTileRule::ClosestPatch => self.plan_hf_image(width, height, max_patches),
+            NemotronVlTileRule::NativeRound => {
+                self.plan_native_round_image(width, height, max_patches)
+            }
+        }
+    }
+
     /// `compute_dynamic_image_size`.
-    fn plan_sglang_image(
+    fn plan_native_round_image(
         &self,
         width: u32,
         height: u32,
@@ -418,24 +536,28 @@ impl NemotronVlProcessor {
         self.plan(w, h)
     }
 
-    /// vLLM's `compute_params`. HF's `_preprocess` runs only its first round:
-    /// every image of the call gets the same patch budget.
-    fn plan_tiler(&self, sizes: &[(u32, u32)]) -> Result<Vec<NemotronVlImagePlan>> {
+    /// The first patch limit from `max_model_len`. A strict budget then shrinks
+    /// the images together, as vLLM's `compute_params` does. A per-image budget
+    /// gives every image that limit, as HF's `_preprocess` does.
+    fn plan_tiler(
+        &self,
+        sizes: &[(u32, u32)],
+        max_model_len: u32,
+    ) -> Result<Vec<NemotronVlImagePlan>> {
         let spec = &self.spec;
         let min_patches = i64::from(spec.min_num_patches);
-        let budget = ((i64::from(spec.max_model_len) - 4) * self.shuffle())
+        let budget = ((i64::from(max_model_len) - 4) * self.shuffle())
             .max(min_patches.saturating_mul(sizes.len() as i64));
         let mut first = budget;
         if spec.max_num_patches > 0 {
             first = first.min(i64::from(spec.max_num_patches));
         }
         let first = first.max(min_patches) as u64;
-        let plan = |width, height, limit| self.plan_hf_image(width, height, limit);
-        if self.vllm {
-            self.rescale(sizes, budget, first, plan)
+        if spec.request_budget == NemotronVlBudget::Strict {
+            self.rescale(sizes, budget, first)
         } else {
             (sizes.iter())
-                .map(|&(width, height)| plan(width, height, first))
+                .map(|&(width, height)| self.plan_image(width, height, first))
                 .collect()
         }
     }
@@ -569,12 +691,12 @@ impl NemotronVlProcessor {
         }
         let target = f64::from(video.target_num_patches);
         let aspect = f64::from(width) / f64::from(height);
-        let frame = match self.spec.sizing {
-            NemotronVlSizing::Hf => {
+        let frame = match self.spec.tile_rule {
+            NemotronVlTileRule::ClosestPatch => {
                 let (w, h) = hf_video_patches(video, aspect);
                 self.plan(w, h)?
             }
-            NemotronVlSizing::Sglang if video.target_num_patches > 0 => {
+            NemotronVlTileRule::NativeRound if video.target_num_patches > 0 => {
                 // `get_video_target_size_and_feature_size`.
                 let snap = |patches: f64| ((patches / 2.0).round_ties_even() as u64 * 2).max(2);
                 let (w, h) = if video.maintain_aspect_ratio {
@@ -586,7 +708,7 @@ impl NemotronVlProcessor {
                 };
                 self.plan(w, h)?
             }
-            NemotronVlSizing::Sglang => {
+            NemotronVlTileRule::NativeRound => {
                 // One `image_size` tile; the prompt holds `rows * cols` of its tokens.
                 let side = u64::from(video.image_size / self.spec.patch_size);
                 let rows = (side * side / 4).isqrt();
@@ -602,7 +724,7 @@ impl NemotronVlProcessor {
         let groups = num_frames.div_ceil(video.temporal_patch_size as usize);
         let per_group = frame.num_image_tokens;
         let limit = || MmError::limit_exceeded("nemotron_vl: video token count exceeds u32 range");
-        let total = u64::from(per_group)
+        u64::from(per_group)
             .checked_mul(groups as u64)
             .filter(|total| *total <= u64::from(u32::MAX))
             .ok_or_else(limit)?;
@@ -611,13 +733,19 @@ impl NemotronVlProcessor {
             .try_reserve_exact(groups)
             .map_err(|_| limit())?;
         group_tokens.resize(groups, per_group);
-        if self.spec.sizing == NemotronVlSizing::Sglang && video.pruning_rate > 0.0 {
-            // `tokens_per_frame`: EVS keeps this many in all, the remainder in the last group.
-            let kept =
-                ((total as f64 * (1.0 - video.pruning_rate)) as u64).max(u64::from(per_group));
-            let base = kept / groups as u64;
-            group_tokens.fill(base as u32);
-            group_tokens[groups - 1] = (base + kept % groups as u64) as u32;
+        if video.pruning_rate > 0.0 {
+            let kept = evs_retained_tokens(u64::from(per_group), groups as u64, video.pruning_rate);
+            match video.pruned_tokens {
+                NemotronVlPrunedTokens::FirstGroup => {
+                    group_tokens.fill(0);
+                    group_tokens[0] = kept as u32;
+                }
+                NemotronVlPrunedTokens::Spread => {
+                    let base = kept / groups as u64;
+                    group_tokens.fill(base as u32);
+                    group_tokens[groups - 1] = (base + kept % groups as u64) as u32;
+                }
+            }
         }
         Ok(NemotronVlVideoPlan {
             resized_width: frame.resized_width,
@@ -626,16 +754,23 @@ impl NemotronVlProcessor {
         })
     }
 
-    /// Each frame's timestamp, `index * int(1000 / fps) / 1000` seconds. With
-    /// fps 0, HF prints none and SGLang prints 0.
+    /// Each frame's timestamp, `index * int(1000 / fps) / 1000` seconds.
     fn frame_timestamps(&self, frame_indices: &[u64], fps: f64) -> Result<Vec<Option<f64>>> {
         if !(fps.is_finite() && fps >= 0.0) {
             return Err(MmError::invalid_input(
                 "nemotron_vl: video fps must be finite and nonnegative",
             ));
         }
-        if fps == 0.0 && self.spec.sizing == NemotronVlSizing::Hf {
-            return Ok(vec![None; frame_indices.len()]);
+        if fps == 0.0 {
+            match self.video()?.missing_fps {
+                NemotronVlMissingFps::Omit => return Ok(vec![None; frame_indices.len()]),
+                NemotronVlMissingFps::Zero => {}
+                NemotronVlMissingFps::Refuse => {
+                    return Err(MmError::invalid_input(
+                        "nemotron_vl: missing_fps = refuse needs the video fps",
+                    ));
+                }
+            }
         }
         let exact = |value: f64| value < (1u64 << 53) as f64;
         let ms = if fps > 0.0 {
@@ -674,23 +809,8 @@ impl NemotronVlProcessor {
         }
         let mut parts = Vec::with_capacity(4 * tokens.len());
         for (index, &n) in tokens.iter().enumerate() {
-            let first = index * group;
-            let label = (first..(first + group).min(timestamps.len()))
-                .map(|frame| {
-                    let prefix = if frame == first { "Frame" } else { "frame" };
-                    match timestamps[frame] {
-                        Some(seconds) => {
-                            format!("{prefix} {} sampled at {seconds:.2} seconds", frame + 1)
-                        }
-                        None => format!("{prefix} {}", frame + 1),
-                    }
-                })
-                .collect::<Vec<_>>()
-                .join(" and ");
-            let separator = if index == 0 { "" } else { "\n" };
-            parts.push(ExpansionPart::Literal(
-                text.encode(&format!("{separator}{label}: "))?,
-            ));
+            let separator = group_separator(index, group, timestamps);
+            parts.push(ExpansionPart::Literal(text.encode(&separator)?));
             parts.push(ExpansionPart::Literal(vec![spec.image_start_token_id]));
             parts.push(ExpansionPart::Feature {
                 id: spec.image_token_id,
@@ -699,6 +819,31 @@ impl NemotronVlProcessor {
             parts.push(ExpansionPart::Literal(vec![spec.image_end_token_id]));
         }
         Ok(parts)
+    }
+
+    /// The inline replacement of a video with these `<image>` counts and frame
+    /// timestamps, with one `<image>` for each frame group that keeps tokens.
+    fn inline_replacement(
+        &self,
+        group_tokens: &[u32],
+        timestamps: &[Option<f64>],
+        text: &dyn TextEncoder,
+    ) -> Result<InlineReplacement> {
+        let spec = &self.spec;
+        let group = self.video()?.temporal_patch_size as usize;
+        let mut ids = Vec::new();
+        for (index, &n) in group_tokens.iter().enumerate() {
+            ids.extend(text.encode(&group_separator(index, group, timestamps))?);
+            ids.push(spec.image_start_token_id);
+            if n > 0 {
+                ids.push(spec.image_token_id);
+            }
+            ids.push(spec.image_end_token_id);
+        }
+        Ok(InlineReplacement {
+            text: text.decode(&ids)?,
+            ids,
+        })
     }
 
     /// `process_mm_data_async` for one video: `[frames, 3, H, W]` bfloat16.
@@ -745,8 +890,8 @@ impl NemotronVlProcessor {
     }
 
     /// The prompt layout of a request whose placeholders are all videos, from
-    /// metadata alone, for both sizings. `input_ids` come from
-    /// [`MmFamilyProcessor::rewrite_prompt`].
+    /// metadata alone, for every profile. `input_ids` come from
+    /// [`Self::rewrite_video_prompt`].
     pub fn video_layout(
         &self,
         input_ids: &[i32],
@@ -772,24 +917,23 @@ impl NemotronVlProcessor {
         self.expand(input_ids, &counts, expansions)
     }
 
-    /// The HF processor expands only the first video of a prompt, and SGLang
-    /// with `target_num_patches` sizes every video by the first one.
     fn check_video_sizes(&self, sizes: &[(u32, u32)]) -> Result<()> {
         let video = self.video()?;
-        match self.spec.sizing {
-            NemotronVlSizing::Hf if sizes.len() > 1 => Err(MmError::unsupported(
-                "nemotron_vl: the HF processor expands only the first video of a prompt",
-            )),
-            NemotronVlSizing::Sglang
-                if video.target_num_patches > 0 && sizes.iter().any(|size| *size != sizes[0]) =>
-            {
-                Err(MmError::unsupported(
-                    "nemotron_vl: SGLang sizes every video by the first one; \
-                     videos of different frame sizes are not supported",
-                ))
-            }
-            _ => Ok(()),
+        if self.video_rules.first_video_only && sizes.len() > 1 {
+            return Err(MmError::unsupported(
+                "nemotron_vl: the selected profile expands only the first video of a prompt",
+            ));
         }
+        if self.spec.tile_rule == NemotronVlTileRule::NativeRound
+            && video.target_num_patches > 0
+            && sizes.iter().any(|size| *size != sizes[0])
+        {
+            return Err(MmError::unsupported(
+                "nemotron_vl: tile_rule = native_round sizes every video by the first one; \
+                 videos of different frame sizes are not supported",
+            ));
+        }
+        Ok(())
     }
 
     /// Wraps each image in `<img>` and `</img>`; `videos[item]` replaces a video's expansion.
@@ -800,7 +944,24 @@ impl NemotronVlProcessor {
         mut videos: Vec<Option<Vec<ExpansionPart>>>,
     ) -> Result<TokenLayout> {
         let spec = &self.spec;
-        layout_by_placeholder_with(input_ids, spec.image_token_id, counts.len(), |item| {
+        let has_video = videos.iter().any(Option::is_some);
+        let inline = self.inline_prompt();
+        if inline && has_video && videos.iter().any(Option::is_none) {
+            return Err(MmError::unsupported(
+                "nemotron_vl: a request with both images and videos is not supported",
+            ));
+        }
+        let placeholder = if has_video {
+            self.video_placeholder()
+        } else {
+            spec.image_token_id
+        };
+        let reserved = if inline {
+            VIDEO_SLOT_MARKER
+        } else {
+            placeholder
+        };
+        layout_by_placeholder_reserving(input_ids, placeholder, reserved, counts.len(), |item| {
             Ok(videos
                 .get_mut(item)
                 .and_then(Option::take)
@@ -816,24 +977,165 @@ impl NemotronVlProcessor {
                 }))
         })
     }
+
+    /// [`MmFamilyProcessor::rewrite_prompt`] for a request whose media are all
+    /// `videos`, and the only rewrite with `prompt = inline_replacement`: that rule
+    /// writes each video's replacement into the prompt and encodes the prompt whole,
+    /// so the ids of the text next to a video depend on the video. `text` must
+    /// implement `decode`.
+    pub fn rewrite_video_prompt(
+        &self,
+        input_ids: &[i32],
+        videos: &[NemotronVlVideo<'_>],
+        text: &dyn TextEncoder,
+    ) -> Result<Vec<i32>> {
+        let frames = if self.inline_prompt() {
+            (videos.iter())
+                .map(|video| {
+                    let plan =
+                        self.plan_video(video.width, video.height, video.frame_indices.len())?;
+                    let timestamps = self.frame_timestamps(video.frame_indices, video.fps)?;
+                    Ok((plan.group_tokens, timestamps))
+                })
+                .collect::<Result<Vec<_>>>()?
+        } else {
+            Vec::new()
+        };
+        self.rewrite_videos(input_ids, videos.len(), &frames, text)
+    }
+
+    /// Puts the video placeholder at the first `<video>` of each video.
+    /// `frames[i]`, with `prompt = inline_replacement`, is video i's `<image>`
+    /// count for each frame group and its frame timestamps.
+    fn rewrite_videos(
+        &self,
+        input_ids: &[i32],
+        videos: usize,
+        frames: &[(Vec<u32>, Vec<Option<f64>>)],
+        text: &dyn TextEncoder,
+    ) -> Result<Vec<i32>> {
+        let video = self.video()?;
+        if videos == 0 {
+            return Ok(input_ids.to_vec());
+        }
+        let inline = self.inline_prompt();
+        if inline
+            && let Some(ids) = self.match_video_ids(input_ids, videos, &video.placeholder, text)?
+        {
+            return Ok(ids);
+        }
+        let prompt = text.decode(input_ids)?;
+        let spans = prompt.splitn(videos + 1, video.placeholder.as_str());
+        if !inline {
+            let mut ids = Vec::with_capacity(input_ids.len());
+            for (index, span) in spans.enumerate() {
+                if index > 0 {
+                    ids.push(self.video_placeholder());
+                }
+                ids.extend(text.encode(span)?);
+            }
+            return Ok(ids);
+        }
+        // The prompt encodes whole with each replacement's decoded text in place, so
+        // each span encodes between its two replacements and must keep their ids.
+        let targets = prompt
+            .matches(video.placeholder.as_str())
+            .take(videos)
+            .count();
+        let replacements = (frames.iter().take(targets))
+            .map(|(tokens, timestamps)| self.inline_replacement(tokens, timestamps, text))
+            .collect::<Result<Vec<_>>>()?;
+        let mut ids = Vec::with_capacity(input_ids.len());
+        let mut spans = spans.enumerate().peekable();
+        while let Some((index, span)) = spans.next() {
+            let before = index.checked_sub(1).map(|video| &replacements[video]);
+            let after = replacements.get(index).filter(|_| spans.peek().is_some());
+            let (before_text, before_ids) = before.map_or(("", &[][..]), InlineReplacement::whole);
+            let (after_text, after_ids) = after.map_or(("", &[][..]), InlineReplacement::whole);
+            let joined = text.encode(&format!("{before_text}{span}{after_text}"))?;
+            let span_ids = (joined.strip_prefix(before_ids))
+                .and_then(|ids| ids.strip_suffix(after_ids))
+                .ok_or_else(|| {
+                    MmError::invalid_input(
+                        "nemotron_vl: the encoded prompt does not hold a video's replacement, which inline_replacement needs",
+                    )
+                })?;
+            if index > 0 {
+                ids.push(VIDEO_SLOT_MARKER);
+            }
+            ids.extend_from_slice(span_ids);
+        }
+        Ok(ids)
+    }
+
+    fn video_placeholder(&self) -> i32 {
+        if self.inline_prompt() {
+            VIDEO_SLOT_MARKER
+        } else {
+            self.spec.image_token_id
+        }
+    }
+
+    fn inline_prompt(&self) -> bool {
+        (self.spec.video.as_ref())
+            .is_some_and(|video| video.prompt == NemotronVlVideoPrompt::InlineReplacement)
+    }
+
+    /// The first step of the inline rule: the first run of the ids of `<video>`
+    /// for each video becomes [`VIDEO_SLOT_MARKER`]. `None` when the prompt holds
+    /// fewer runs: the rule then replaces the text. The template's `<video>\n` merges the
+    /// newline into the last id of `<video>`, so the text path is the usual one.
+    fn match_video_ids(
+        &self,
+        input_ids: &[i32],
+        videos: usize,
+        placeholder: &str,
+        text: &dyn TextEncoder,
+    ) -> Result<Option<Vec<i32>>> {
+        let target = text.encode(placeholder)?;
+        if target.is_empty() {
+            return Err(MmError::invalid_input(
+                "nemotron_vl: the video placeholder encodes to no ids",
+            ));
+        }
+        let mut starts = Vec::with_capacity(videos);
+        let mut from = 0;
+        while starts.len() < videos {
+            let mut window = input_ids[from..].windows(target.len());
+            let Some(at) = window.position(|ids| ids == target) else {
+                return Ok(None);
+            };
+            starts.push(from + at);
+            from += at + target.len();
+        }
+        let mut ids = Vec::with_capacity(input_ids.len() - videos * (target.len() - 1));
+        let mut from = 0;
+        for start in starts {
+            ids.extend_from_slice(&input_ids[from..start]);
+            ids.push(VIDEO_SLOT_MARKER);
+            from = start + target.len();
+        }
+        ids.extend_from_slice(&input_ids[from..]);
+        Ok(Some(ids))
+    }
 }
 
 impl MmFamilyProcessor for NemotronVlProcessor {
     fn capabilities(&self) -> Capabilities {
         let capabilities = Capabilities::new(true, self.spec.video.is_some(), false);
-        match self.spec.sizing {
-            NemotronVlSizing::Sglang => capabilities,
-            NemotronVlSizing::Hf => capabilities.counts_only(),
+        match self.spec.tile_rule {
+            NemotronVlTileRule::NativeRound => capabilities,
+            NemotronVlTileRule::ClosestPatch => capabilities.counts_only(),
         }
     }
 
     fn num_media_tokens(&self, media: &MediaMetadata) -> Result<usize> {
         match media {
             MediaMetadata::Image { .. }
-                if self.spec.sizing == NemotronVlSizing::Sglang || self.vllm =>
+                if self.spec.request_budget != NemotronVlBudget::PerImage =>
             {
                 Err(MmError::unsupported(
-                    "nemotron_vl: with sglang or vllm sizing an image's span depends on the \
+                    "nemotron_vl: with a shared request budget an image's span depends on the \
                      request; use layout_from_metadata",
                 ))
             }
@@ -852,21 +1154,7 @@ impl MmFamilyProcessor for NemotronVlProcessor {
         input_ids: &[i32],
         media: &[MediaMetadata],
     ) -> Result<TokenLayout> {
-        let sizes = media
-            .iter()
-            .map(|item| match item {
-                MediaMetadata::Image { width, height } => Ok((*width, *height)),
-                _ => Err(MmError::unsupported(
-                    "nemotron_vl: metadata covers images only; for a video call video_layout",
-                )),
-            })
-            .collect::<Result<Vec<_>>>()?;
-        let counts: Vec<usize> = self
-            .plan_images(input_ids, &sizes)?
-            .iter()
-            .map(|plan| plan.num_image_tokens as usize)
-            .collect();
-        self.expand(input_ids, &counts, Vec::new())
+        self.layout_with_context(input_ids, media, self.spec.max_model_len)
     }
 
     fn process_item(&self, _media: &DecodedMedia) -> Result<ProcessedItem> {
@@ -875,8 +1163,9 @@ impl MmFamilyProcessor for NemotronVlProcessor {
         ))
     }
 
-    /// SGLang's `nano_nemotron_vl.py` text path, taken because `video_context_token`
-    /// is not one token: each span between placeholders encodes alone.
+    /// `prompt = split_spans`: each span between placeholders encodes alone,
+    /// because `video_context_token` is not one token. With `prompt = inline_replacement`
+    /// a video is `Unsupported`: call [`NemotronVlProcessor::rewrite_video_prompt`].
     fn rewrite_prompt(
         &self,
         input_ids: &[i32],
@@ -886,21 +1175,16 @@ impl MmFamilyProcessor for NemotronVlProcessor {
         let videos = (modalities.iter())
             .filter(|&&m| m == Modality::Video)
             .count();
-        let Some(video) = self.spec.video.as_ref().filter(|_| videos > 0) else {
-            return Ok(None);
-        };
-        let prompt = text.decode(input_ids)?;
-        let mut ids = Vec::with_capacity(input_ids.len());
-        for (index, span) in prompt
-            .splitn(videos + 1, video.placeholder.as_str())
-            .enumerate()
-        {
-            if index > 0 {
-                ids.push(self.spec.image_token_id);
-            }
-            ids.extend(text.encode(span)?);
+        if videos > 0 && self.inline_prompt() {
+            return Err(MmError::unsupported(
+                "nemotron_vl: with prompt = inline_replacement the rewrite needs each video's \
+                 frames; call rewrite_video_prompt",
+            ));
         }
-        Ok(Some(ids))
+        if videos == 0 || self.spec.video.is_none() {
+            return Ok(None);
+        }
+        self.rewrite_videos(input_ids, videos, &[], text).map(Some)
     }
 
     fn process_items(
@@ -908,10 +1192,10 @@ impl MmFamilyProcessor for NemotronVlProcessor {
         input_ids: &[i32],
         media: &[DecodedMedia],
     ) -> Result<Vec<ProcessedItem>> {
-        if self.spec.sizing != NemotronVlSizing::Sglang {
+        if self.spec.tile_rule != NemotronVlTileRule::NativeRound {
             return Err(MmError::unsupported(
-                "nemotron_vl: hf and vllm sizing are metadata-only; pixel preprocessing needs \
-                 sizing = sglang",
+                "nemotron_vl: tile_rule = closest_patch is metadata-only; pixel preprocessing \
+                 needs tile_rule = native_round",
             ));
         }
         let placeholders = input_ids
@@ -1012,6 +1296,38 @@ impl MmFamilyProcessor for NemotronVlProcessor {
     }
 }
 
+struct InlineReplacement {
+    /// The decoded `ids`, which the prompt holds in place of the video. Decoding can
+    /// change a frame label: it drops the space before a token added with `lstrip`.
+    text: String,
+    /// The replacement's ids, with one `<image>` for each frame group that keeps
+    /// tokens: each frame label encoded alone, then the markers.
+    ids: Vec<i32>,
+}
+
+impl InlineReplacement {
+    fn whole(&self) -> (&str, &[i32]) {
+        (&self.text, &self.ids)
+    }
+}
+
+/// Frame group `index`'s text before its `<img>`.
+fn group_separator(index: usize, group: usize, timestamps: &[Option<f64>]) -> String {
+    let first = index * group;
+    let label = (first..(first + group).min(timestamps.len()))
+        .map(|frame| {
+            let prefix = if frame == first { "Frame" } else { "frame" };
+            match timestamps[frame] {
+                Some(seconds) => format!("{prefix} {} sampled at {seconds:.2} seconds", frame + 1),
+                None => format!("{prefix} {}", frame + 1),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" and ");
+    let newline = if index == 0 { "" } else { "\n" };
+    format!("{newline}{label}: ")
+}
+
 /// `_compute_target_patches_video`: `(w, h)` in patches.
 fn hf_video_patches(video: &NemotronVlVideoSpec, aspect: f64) -> (u64, u64) {
     let target = u64::from(video.target_num_patches);
@@ -1034,6 +1350,82 @@ fn feature_buffer(len: Option<usize>) -> Result<Vec<u16>> {
     len.and_then(|len| feature.try_reserve_exact(len).ok())
         .ok_or_else(|| MmError::limit_exceeded("nemotron_vl: feature allocation failed"))?;
     Ok(feature)
+}
+
+/// The video rules of a covered profile. They come from the whole profile, not
+/// from one field, so a new profile states its own.
+#[derive(Clone, Copy, Debug, Default)]
+struct VideoRules {
+    /// The processor expands only the first video of a prompt.
+    first_video_only: bool,
+    /// The processor writes every video token, so `pruning_rate` must be 0.
+    unpruned: bool,
+    /// A video with `target_num_patches = 0` takes the image tile, which is
+    /// not implemented.
+    tile_sized_frames: bool,
+}
+
+fn check_profile(spec: &NemotronVlSpec) -> Result<VideoRules> {
+    let video = (spec.video.as_ref()).map(|video| {
+        let pruned_tokens = (video.pruning_rate > 0.0).then_some(video.pruned_tokens);
+        (pruned_tokens, video.missing_fps, video.prompt)
+    });
+    let rules = match ((spec.tile_rule, spec.request_budget), video) {
+        (
+            (NemotronVlTileRule::ClosestPatch, NemotronVlBudget::PerImage),
+            None | Some((_, NemotronVlMissingFps::Omit, NemotronVlVideoPrompt::SplitSpans)),
+        ) => VideoRules {
+            first_video_only: true,
+            unpruned: true,
+            tile_sized_frames: false,
+        },
+        (
+            (NemotronVlTileRule::NativeRound, NemotronVlBudget::TextAware),
+            None
+            | Some((
+                None | Some(NemotronVlPrunedTokens::Spread),
+                NemotronVlMissingFps::Zero,
+                NemotronVlVideoPrompt::SplitSpans,
+            )),
+        ) => VideoRules::default(),
+        (
+            (NemotronVlTileRule::ClosestPatch, NemotronVlBudget::Strict),
+            None
+            | Some((
+                None | Some(NemotronVlPrunedTokens::FirstGroup),
+                NemotronVlMissingFps::Refuse,
+                NemotronVlVideoPrompt::InlineReplacement,
+            )),
+        ) => VideoRules {
+            tile_sized_frames: true,
+            ..VideoRules::default()
+        },
+        _ => {
+            return Err(MmError::unsupported(
+                "nemotron_vl: tile_rule, request_budget, pruned_tokens, missing_fps and prompt must be \
+                 (closest_patch, per_image, any, omit, split_spans), \
+                 (native_round, text_aware, spread, zero, split_spans) or \
+                 (closest_patch, strict, first_group, refuse, inline_replacement); \
+                 pruned_tokens counts only when pruning_rate > 0, and a spec without video needs only \
+                 tile_rule and request_budget",
+            ));
+        }
+    };
+    if rules.unpruned && (spec.video.as_ref()).is_some_and(|video| video.pruning_rate > 0.0) {
+        return Err(MmError::unsupported(
+            "nemotron_vl: the selected profile writes every video token, so pruning_rate must be 0",
+        ));
+    }
+    Ok(rules)
+}
+
+fn check_context(budget: NemotronVlBudget, max_model_len: u32) -> Result<()> {
+    if budget == NemotronVlBudget::TextAware && max_model_len == 0 {
+        return Err(MmError::invalid_input(
+            "nemotron_vl: request_budget = text_aware needs a positive max_model_len",
+        ));
+    }
+    Ok(())
 }
 
 /// Python's `int / int` equals the f64 division only while both ints convert

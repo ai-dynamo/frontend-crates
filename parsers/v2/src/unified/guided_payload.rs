@@ -2372,6 +2372,14 @@ impl GuidedState {
                     if prefix_boundary.is_some() {
                         return regular;
                     }
+                    // A family-owned prefix still walking a native envelope
+                    // inside a thought owns everything after it: markers there
+                    // are its argument data until the envelope resolves.
+                    if matches!(boundary_prefix, Some(GuidedInvokePrefix::Pending))
+                        && self.mode != GuidedMode::OutsideReasoning
+                    {
+                        return regular.filter(|(regular_at, _)| *regular_at < at);
+                    }
                     if !guided_prefix_at_payload_boundary {
                         cursor = at + invoke_len;
                         continue;
@@ -2382,6 +2390,18 @@ impl GuidedState {
                     return regular
                         .filter(|(regular_at, _)| *regular_at < at)
                         .or(Some((at, len)));
+                }
+                // The same envelope still open at EOF is a truncated call (P2):
+                // drop it whole, so marker-looking bytes in its arguments can
+                // neither end the thought nor dispatch the JSON after them.
+                Some(GuidedPrefix::Pending)
+                    if matches!(boundary_prefix, Some(GuidedInvokePrefix::Pending))
+                        && self.mode != GuidedMode::OutsideReasoning =>
+                {
+                    self.reset_invoke_candidate();
+                    return regular
+                        .filter(|(regular_at, _)| *regular_at < at)
+                        .or(Some((at, suffix.len())));
                 }
                 Some(GuidedPrefix::Pending | GuidedPrefix::NoMatch) | None => {}
             }
@@ -3662,10 +3682,14 @@ impl GuidedState {
                     // append released its raw header as reasoning instead of taking
                     // the same EOF recovery path as a whole input. The native scan is
                     // advanced above, so decide this only after it has seen the chunk.
+                    // A family-owned guided prefix still walking a native call
+                    // (Solar's envelope, whose values may hold `<|think:end|>`)
+                    // owns its bytes the same way.
                     let owned_len = self
                         .invoke_candidate
                         .len
-                        .max(self.native_header.holdback_len);
+                        .max(self.native_header.holdback_len)
+                        .max(self.invoke_prefix_candidate.len);
                     let marker_owns = |at: usize| {
                         marker.is_some_and(|(start, len)| start < at && at < start + len)
                     };

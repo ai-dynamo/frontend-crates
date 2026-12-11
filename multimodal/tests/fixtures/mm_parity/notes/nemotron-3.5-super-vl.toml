@@ -4,9 +4,10 @@
 # gives the format. A comment names the code that the sentence rests on.
 
 ["dynamo-multimodal"]
-# multimodal/README.md, the Nemotron section: the `sizing` field.
-features = "In the `sizing = sglang` mode that this table checks, the crate resizes 8-bit pixels with PIL's bicubic and gives bfloat16, where HF resizes in float32 with torch's antialiased bicubic."
-"shapes, ids, offsets" = "In that mode, the crate sizes all images together against the context less the text, where HF sizes each image alone; the `sizing = hf` mode gives HF's sizes and token counts."
+# multimodal/src/models/nemotron_vl.rs: `append_pixels`, the pixel path of `NemotronVlTileRule::NativeRound`.
+features = "With `tile_rule = native_round`, which this table checks, the crate resizes 8-bit pixels with PIL's bicubic and gives bfloat16, where HF resizes in float32 with torch's antialiased bicubic."
+# nemotron_vl.rs: `plan_native_round_image`, and `plan_text_aware` under `NemotronVlBudget::TextAware`.
+"shapes, ids, offsets" = "With `tile_rule = native_round` and `request_budget = text_aware`, the crate rounds the native patch grid half to even and sizes all images together against the context less the text, where HF sizes each image alone; `closest_patch` with `per_image` gives HF's sizes and token counts."
 rejects = "The crate refuses a prompt whose `<image>` count differs from the image count, which HF's processor does not check."
 
 [sglang]
