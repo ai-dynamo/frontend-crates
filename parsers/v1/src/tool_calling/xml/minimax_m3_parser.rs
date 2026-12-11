@@ -253,33 +253,32 @@ fn parse_parameters(
     let mut cursor = 0;
 
     while let Some(start_rel) = body[cursor..].find(parameter_start.as_str()) {
-        let start = cursor + start_rel + parameter_start.len();
-        if body[start..].starts_with('/') {
+        let tag_start = cursor + start_rel;
+        let Some((parameter_name, value_start)) = complete_tag(body, tag_start, &parameter_start)
+        else {
+            cursor = tag_start + parameter_start.len();
+            continue;
+        };
+        if parameter_name.starts_with('/') {
             return Ok(None);
         }
-
-        let Some(name_end_rel) = body[start..].find('>') else {
-            break;
-        };
-        let parameter_name = &body[start..start + name_end_rel];
         if parameter_name.is_empty() || parameter_name.contains(char::is_whitespace) {
-            cursor = start + name_end_rel + 1;
+            cursor = value_start;
             continue;
         }
 
-        let value_start = start + name_end_rel + 1;
-        let string_only = param_config.get(parameter_name).is_some_and(|schema| {
-            let mut walker = SchemaWalker::new(root_schema);
-            walker.has_type(Some(schema), "string")
-                && !walker.has_type(Some(schema), "object")
-                && !walker.has_type(Some(schema), "array")
+        // An undeclared opener frames its value by a declared alternate spelling,
+        // which its closer may confirm as the key.
+        let framing_schema = param_config.get(parameter_name).or_else(|| {
+            alternate_spellings(parameter_name).find_map(|spelling| param_config.get(&spelling))
         });
         let (value_end, after_close) = match parameter_value_end(
             body,
             value_start,
             &config.namespace_token,
             parameter_name,
-            string_only,
+            framing_schema,
+            root_schema,
         ) {
             ValueEnd::Closed(value_end, after_close) => (value_end, after_close),
             ValueEnd::Unclosed => break,
@@ -323,37 +322,39 @@ enum ValueEnd {
     Malformed,
 }
 
-// Where the value of parameter `name` ends. A string ends at its first closer that
-// names it; any other value pairs its nested tags on a stack, so a child may reuse
-// the parameter's name.
+// Where the value of parameter `name` ends. A string, at any depth, ends at its
+// first closer that names it; other values pair their nested tags on a stack, so a
+// child may reuse the parameter's name.
 fn parameter_value_end(
     body: &str,
     value_start: usize,
     namespace_token: &str,
     name: &str,
-    string_only: bool,
+    schema: Option<&Value>,
+    root_schema: &Value,
 ) -> ValueEnd {
-    if string_only {
+    if is_string_only(schema, root_schema) {
         return first_matching_closer(body, value_start, namespace_token, name)
             .map_or(ValueEnd::Unclosed, |(end, after)| {
                 ValueEnd::Closed(end, after)
             });
     }
-    let mut open = vec![name];
+    let tag_open = format!("{namespace_token}<");
+    let mut open = vec![(name, schema)];
     let mut cursor = value_start;
-    while let Some(rel) = body[cursor..].find(namespace_token) {
+    while let Some(rel) = body[cursor..].find(tag_open.as_str()) {
         let tag_start = cursor + rel;
-        cursor = tag_start + namespace_token.len();
-        let Some(tag) = body[cursor..].strip_prefix('<') else {
+        let Some((tag, tag_end)) = complete_tag(body, tag_start, &tag_open) else {
+            cursor = tag_start + tag_open.len();
             continue;
         };
-        let Some(name_end) = tag.find('>') else {
-            return ValueEnd::Unclosed;
-        };
-        let tag_end = cursor + name_end + 2;
-        match tag[..name_end].strip_prefix('/') {
+        cursor = tag_end;
+        match tag.strip_prefix('/') {
             Some(close) => {
-                let Some(at) = open.iter().rposition(|tag| closing_tag_matches(tag, close)) else {
+                let Some(at) = open
+                    .iter()
+                    .rposition(|(tag, _)| closing_tag_matches(tag, close))
+                else {
                     return ValueEnd::Malformed;
                 };
                 if at == 0 {
@@ -361,52 +362,88 @@ fn parameter_value_end(
                 }
                 open.truncate(at);
             }
-            None => open.push(&tag[..name_end]),
+            None => {
+                let parent = open.last().and_then(|(_, schema)| *schema);
+                let mut walker = SchemaWalker::new(root_schema);
+                let child = match walker.array_item(parent) {
+                    Some(item) if tag == "item" => Some(item),
+                    _ => parent.and_then(|schema| walker.object_child(schema, tag)),
+                };
+                if !is_string_only(child, root_schema) {
+                    open.push((tag, child));
+                    continue;
+                }
+                let Some((_, end)) = first_matching_closer(body, tag_end, namespace_token, tag)
+                else {
+                    return ValueEnd::Unclosed;
+                };
+                cursor = end;
+            }
         }
-        cursor = tag_end;
     }
     ValueEnd::Unclosed
 }
 
-// Whether a closer names its opener: the same name, or one is the camelCase
-// spelling of the other (`timeout_ms` and `timeoutMs`, in either order).
+// Whether a closer names its opener: the same name once each `_x` is read as `X`,
+// so `timeout_ms` and `timeoutMs` match in either order.
 fn closing_tag_matches(open: &str, close: &str) -> bool {
-    open == close || is_camel_case_of(open, close) || is_camel_case_of(close, open)
+    camel_case_chars(open).eq(camel_case_chars(close))
 }
 
-// Whether `camel` spells `snake` with each `_x` written as `X`.
-fn is_camel_case_of(snake: &str, camel: &str) -> bool {
-    let mut chars = snake.chars();
-    camel.chars().all(|ch| match chars.next() {
-        Some('_') => chars
-            .next()
-            .is_some_and(|next| next.to_ascii_uppercase() == ch),
-        next => next == Some(ch),
-    }) && chars.next().is_none()
+fn camel_case_chars(name: &str) -> impl Iterator<Item = char> + '_ {
+    let mut chars = name.chars();
+    std::iter::from_fn(move || match chars.next()? {
+        '_' => Some(chars.next().map_or('_', |next| next.to_ascii_uppercase())),
+        ch => Some(ch),
+    })
+}
+
+// The other spellings `closing_tag_matches` accepts for `name`.
+fn alternate_spellings(name: &str) -> impl Iterator<Item = String> + '_ {
+    let mut snake = String::with_capacity(name.len() + 4);
+    for ch in name.chars() {
+        if ch.is_ascii_uppercase() {
+            snake.push('_');
+        }
+        snake.push(ch.to_ascii_lowercase());
+    }
+    [camel_case_chars(name).collect::<String>(), snake]
+        .into_iter()
+        .filter(move |spelling| spelling != name && closing_tag_matches(name, spelling))
+}
+
+// The complete tag that starts at `tag_start` (a `{namespace_token}<` opener), as the
+// text between `<` and `>` and the tag's end. `None` when no `>` arrives before the next
+// tag opener: those bytes are text, not a tag. The bound keeps every scan linear.
+fn complete_tag<'b>(body: &'b str, tag_start: usize, tag_open: &str) -> Option<(&'b str, usize)> {
+    let name_start = tag_start + tag_open.len();
+    let limit = body[name_start..]
+        .find(tag_open)
+        .map_or(body.len(), |at| name_start + at);
+    let gt = name_start + body[name_start..limit].find('>')?;
+    Some((&body[name_start..gt], gt + 1))
 }
 
 // The first closer at or after `from` whose name `closing_tag_matches` `name`, as
-// (closer start, closer end). Each '>' search stops at the next namespace token.
+// (closer start, closer end).
 fn first_matching_closer(
     text: &str,
     from: usize,
     namespace_token: &str,
     name: &str,
 ) -> Option<(usize, usize)> {
-    let prefix = format!("{namespace_token}</");
+    let tag_open = format!("{namespace_token}<");
     let mut cursor = from;
-    while let Some(rel) = text[cursor..].find(prefix.as_str()) {
+    while let Some(rel) = text[cursor..].find(tag_open.as_str()) {
         let start = cursor + rel;
-        let name_start = start + prefix.len();
-        let limit = text[name_start..]
-            .find(namespace_token)
-            .map_or(text.len(), |at| name_start + at);
-        if let Some(gt) = text[name_start..limit].find('>')
-            && closing_tag_matches(name, &text[name_start..name_start + gt])
+        if let Some((tag, end)) = complete_tag(text, start, &tag_open)
+            && tag
+                .strip_prefix('/')
+                .is_some_and(|close| closing_tag_matches(name, close))
         {
-            return Some((start, name_start + gt + 1));
+            return Some((start, end));
         }
-        cursor = name_start;
+        cursor = start + tag_open.len();
     }
     None
 }
@@ -434,11 +471,19 @@ fn parse_parameter_value(
     root_schema: &Value,
     config: &MiniMaxM3ParserConfig,
 ) -> Value {
-    if raw.contains(parameter_start(config).as_str()) {
+    if !is_string_only(schema, root_schema) && raw.contains(parameter_start(config).as_str()) {
         parse_nested_minimax_xml(raw, schema, root_schema, config)
     } else {
         convert_scalar_value(raw, schema, root_schema)
     }
+}
+
+// A string owns its bytes, markers included, up to its own closer.
+fn is_string_only(schema: Option<&Value>, root_schema: &Value) -> bool {
+    let mut walker = SchemaWalker::new(root_schema);
+    walker.has_type(schema, "string")
+        && !walker.has_type(schema, "object")
+        && !walker.has_type(schema, "array")
 }
 
 // Parses nested parameter bodies such as arrays of `<item>` objects into JSON values.
@@ -473,7 +518,21 @@ fn parse_nested_minimax_xml(
     }];
 
     for (chunk_index, chunk) in chunks.iter().enumerate().skip(1) {
-        if chunk.starts_with("</") {
+        // A string owns its bytes, markers included, up to its own complete closer.
+        if let Some(item) = stack.last_mut()
+            && let Some(tag) = &item.tag
+            && is_string_only(item.schema, root_schema)
+            && !chunk.find('>').is_some_and(|gt| {
+                chunk[..gt]
+                    .strip_prefix("</")
+                    .is_some_and(|close| closing_tag_matches(tag, close))
+            })
+        {
+            item.append_text(&config.namespace_token);
+            item.append_text(chunk);
+            continue;
+        }
+        if chunk.starts_with("</") && chunk.contains('>') {
             let (tag, trailing_text) = split_end_tag_chunk(chunk);
             while stack.len() > 1 {
                 let item = stack.pop().expect("stack has child item");
@@ -497,7 +556,7 @@ fn parse_nested_minimax_xml(
                     .expect("stack has current item")
                     .append_text(trailing_text);
             }
-        } else if chunk.starts_with('<') {
+        } else if chunk.starts_with('<') && !chunk.starts_with("</") {
             let (tag, trailing_text) = split_start_tag_chunk(chunk);
             if tag.is_empty() {
                 continue;
@@ -1115,6 +1174,10 @@ mod tests {
                 "camel",
                 serde_json::json!({"properties": {"timeoutMs": {"type": "integer"}}}),
             ),
+            tool(
+                "dir",
+                serde_json::json!({"properties": {"workDir": {"type": "string"}}}),
+            ),
         ];
         let invoke =
             |name: &str, body: &str| format!("{ns}<invoke name=\"{name}\">{body}{ns}</invoke>");
@@ -1171,6 +1234,35 @@ mod tests {
                     &format!("{ns}<cfg>{ns}<time_out>5{ns}</timeOut>{ns}</cfg>"),
                 ),
                 vec![("run", serde_json::json!({"cfg":{"time_out":5}}))],
+            ),
+            (
+                invoke(
+                    "dir",
+                    &format!("{ns}<work_dir>a{ns}</other>b{ns}</workDir>"),
+                ),
+                vec![(
+                    "dir",
+                    serde_json::json!({"workDir": format!("a{ns}</other>b")}),
+                )],
+            ),
+            (
+                invoke(
+                    "run",
+                    &format!(
+                        "{ns}<work_dir>/a{ns}</work_dir>{ns}</unfinished{ns}<timeout_ms>1{ns}</timeout_ms>"
+                    ),
+                ),
+                vec![("run", serde_json::json!({"work_dir":"/a","timeout_ms":1}))],
+            ),
+            (
+                invoke(
+                    "run",
+                    &format!("{ns}<cfg>{ns}<work_dir>a{ns}</other> b{ns}</work_dir>{ns}</cfg>"),
+                ),
+                vec![(
+                    "run",
+                    serde_json::json!({"cfg": {"work_dir": format!("a{ns}</other> b")}}),
+                )],
             ),
             // A same-name child pairs with its own closer, not the parameter's.
             (
@@ -1233,6 +1325,22 @@ mod tests {
             assert_eq!(actual, expected, "{message:?}");
             assert_eq!(normal.as_deref(), Some("Before."), "{message:?}");
         }
+
+        // An empty namespace token is plain XML; every scan still advances.
+        let config = MiniMaxM3ParserConfig {
+            namespace_token: String::new(),
+            ..MiniMaxM3ParserConfig::default()
+        };
+        let (calls, _) = try_tool_call_parse_minimax_m3(
+            "<tool_call><invoke name=\"run\"><timeout_ms>1</timeoutMs><work_dir>/tmp</work_dir></invoke></tool_call>",
+            &config,
+            Some(&tools),
+        )
+        .unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(&calls[0].function.arguments).unwrap(),
+            serde_json::json!({"timeout_ms":1,"work_dir":"/tmp"})
+        );
     }
 
     use super::*;

@@ -4112,6 +4112,10 @@ impl<E: InvokeEmitter> WrappedBlockScanner<E> {
                                 why = %format!("{}_incomplete_bare_invoke", self.spec.family),
                                 "stream dropped incomplete bare invoke at EOF"
                             );
+                            // A held error surfaces at EOF; `reset` must return these too.
+                            if self.pending_parse_error.is_some() {
+                                self.uncommitted_block.push_str(&self.buffer);
+                            }
                             self.consume_buffer_prefix(self.buffer.len());
                             self.abandon_invoke();
                             self.clear_uncommitted_block();

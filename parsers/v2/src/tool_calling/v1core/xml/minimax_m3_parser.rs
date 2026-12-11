@@ -376,7 +376,11 @@ fn path_kind(scope: &Rc<RefScope<'_>>, path: &[String]) -> M3ParameterKind {
     let Some(first) = path.first() else {
         return M3ParameterKind::Buffered;
     };
-    let Some(schema) = parameter_schema_in(scope, first) else {
+    // An undeclared opener frames its value by a declared alternate spelling, which
+    // its closer may confirm as the key.
+    let Some(schema) = parameter_schema_in(scope, first).or_else(|| {
+        alternate_spellings(first).find_map(|spelling| parameter_schema_in(scope, &spelling))
+    }) else {
         return M3ParameterKind::Buffered;
     };
     if path.len() == 1 {
@@ -419,47 +423,72 @@ fn schema_kind<'a>(scope: &Rc<RefScope<'a>>, schema: &'a Value) -> M3ParameterKi
     }
 }
 
-// Whether a closer names its opener: the same name, or one is the camelCase
-// spelling of the other (`timeout_ms` and `timeoutMs`, in either order).
+// Whether a closer names its opener: the same name once each `_x` is read as `X`,
+// so `timeout_ms` and `timeoutMs` match in either order.
 pub(crate) fn closing_tag_matches(open: &str, close: &str) -> bool {
-    open == close || is_camel_case_of(open, close) || is_camel_case_of(close, open)
+    camel_case_chars(open).eq(camel_case_chars(close))
 }
 
-// Whether `camel` spells `snake` with each `_x` written as `X`.
-fn is_camel_case_of(snake: &str, camel: &str) -> bool {
-    let mut chars = snake.chars();
-    camel.chars().all(|ch| match chars.next() {
-        Some('_') => chars
-            .next()
-            .is_some_and(|next| next.to_ascii_uppercase() == ch),
-        next => next == Some(ch),
-    }) && chars.next().is_none()
+// The key `closing_tag_matches` compares: each `_x` written as `X`.
+pub(crate) fn camel_case_name(name: &str) -> String {
+    camel_case_chars(name).collect()
+}
+
+fn camel_case_chars(name: &str) -> impl Iterator<Item = char> + '_ {
+    let mut chars = name.chars();
+    std::iter::from_fn(move || match chars.next()? {
+        '_' => Some(chars.next().map_or('_', |next| next.to_ascii_uppercase())),
+        ch => Some(ch),
+    })
+}
+
+// The other spellings `closing_tag_matches` accepts for `name`.
+fn alternate_spellings(name: &str) -> impl Iterator<Item = String> + '_ {
+    let mut snake = String::with_capacity(name.len() + 4);
+    for ch in name.chars() {
+        if ch.is_ascii_uppercase() {
+            snake.push('_');
+        }
+        snake.push(ch.to_ascii_lowercase());
+    }
+    [camel_case_name(name), snake]
+        .into_iter()
+        .filter(move |spelling| spelling != name && closing_tag_matches(name, spelling))
+}
+
+// The complete tag that starts at `tag_start` (a `{namespace_token}<` opener), as the
+// text between `<` and `>` and the tag's end. `None` when no `>` arrives before the next
+// tag opener: those bytes are text, not a tag. The bound keeps every scan linear.
+fn complete_tag<'b>(body: &'b str, tag_start: usize, tag_open: &str) -> Option<(&'b str, usize)> {
+    let name_start = tag_start + tag_open.len();
+    let limit = body[name_start..]
+        .find(tag_open)
+        .map_or(body.len(), |at| name_start + at);
+    let gt = name_start + body[name_start..limit].find('>')?;
+    Some((&body[name_start..gt], gt + 1))
 }
 
 // The first closer at or after `from` whose name `closing_tag_matches` `name`, as
 // (closer start, closer end). A string value ends there: the template writes strings
-// unescaped, so an equivalent closer inside one is reserved. Each '>' search stops at
-// the next namespace token, so the scan is linear in the scanned text.
+// unescaped, so an equivalent closer inside one is reserved.
 pub(crate) fn first_matching_closer(
     text: &str,
     from: usize,
     namespace_token: &str,
     name: &str,
 ) -> Option<(usize, usize)> {
-    let prefix = format!("{namespace_token}</");
+    let tag_open = format!("{namespace_token}<");
     let mut cursor = from;
-    while let Some(rel) = text[cursor..].find(prefix.as_str()) {
+    while let Some(rel) = text[cursor..].find(tag_open.as_str()) {
         let start = cursor + rel;
-        let name_start = start + prefix.len();
-        let limit = text[name_start..]
-            .find(namespace_token)
-            .map_or(text.len(), |at| name_start + at);
-        if let Some(gt) = text[name_start..limit].find('>')
-            && closing_tag_matches(name, &text[name_start..name_start + gt])
+        if let Some((tag, end)) = complete_tag(text, start, &tag_open)
+            && tag
+                .strip_prefix('/')
+                .is_some_and(|close| closing_tag_matches(name, close))
         {
-            return Some((start, name_start + gt + 1));
+            return Some((start, end));
         }
-        cursor = name_start;
+        cursor = start + tag_open.len();
     }
     None
 }
@@ -475,17 +504,16 @@ fn match_close_tags(
     let mut open: HashMap<&str, Vec<usize>> = HashMap::new();
     let mut matched = HashMap::new();
     let mut path: Vec<String> = Vec::new();
+    let tag_open = format!("{namespace_token}<");
     let mut cursor = 0;
-    while let Some(tag_rel) = body[cursor..].find(namespace_token) {
+    while let Some(tag_rel) = body[cursor..].find(tag_open.as_str()) {
         let tag_start = cursor + tag_rel;
-        cursor = tag_start + namespace_token.len();
-        let Some(tag) = body[cursor..].strip_prefix('<') else {
+        let Some((tag, tag_end)) = complete_tag(body, tag_start, &tag_open) else {
+            cursor = tag_start + tag_open.len();
             continue;
         };
-        let Some(name_end) = tag.find('>') else {
-            break;
-        };
-        match tag[..name_end].strip_prefix('/') {
+        cursor = tag_end;
+        match tag.strip_prefix('/') {
             Some(name) => {
                 if let Some(at) = path
                     .iter()
@@ -493,7 +521,7 @@ fn match_close_tags(
                 {
                     let opener = &path[at];
                     if let Some(value_start) = open.get_mut(opener.as_str()).and_then(Vec::pop) {
-                        matched.insert(value_start, (tag_start, cursor + name_end + 2));
+                        matched.insert(value_start, (tag_start, tag_end));
                     }
                     for skipped in path.drain(at + 1..) {
                         open.get_mut(skipped.as_str()).and_then(Vec::pop);
@@ -507,8 +535,8 @@ fn match_close_tags(
                 }
             }
             None => {
-                let name = &tag[..name_end];
-                let value_start = cursor + name_end + 2;
+                let name = tag;
+                let value_start = tag_end;
                 path.push(name.to_string());
                 if matches!(path_kind(scope, &path), M3ParameterKind::LiteralString)
                     && let Some((at, end)) =
@@ -629,13 +657,19 @@ fn parse_nested_in<'a>(
                 .schema
                 .iter()
                 .any(|schema| is_literal_string(Some(schema), scope))
-            && !(chunk.starts_with("</") && closing_tag_matches(tag, &split_end_tag_chunk(chunk).0))
+            && !chunk.find('>').is_some_and(|gt| {
+                chunk
+                    .get(..gt)
+                    .and_then(|tag_text| tag_text.strip_prefix("</"))
+                    .is_some_and(|close| closing_tag_matches(tag, close))
+            })
         {
             item.append_text(&config.namespace_token);
             item.append_text(chunk);
             continue;
         }
-        if chunk.starts_with("</") {
+        // A closer without its `>` is text, as in `match_close_tags`.
+        if chunk.starts_with("</") && chunk.contains('>') {
             let (tag, trailing_text) = split_end_tag_chunk(chunk);
             while stack.len() > 1 {
                 let item = stack.pop().expect("stack has child item");
@@ -659,7 +693,7 @@ fn parse_nested_in<'a>(
                     .expect("stack has current item")
                     .append_text(trailing_text);
             }
-        } else if chunk.starts_with('<') {
+        } else if chunk.starts_with('<') && !chunk.starts_with("</") {
             let (tag, trailing_text) = split_start_tag_chunk(chunk);
             if tag.is_empty() {
                 continue;
@@ -1017,7 +1051,7 @@ mod tests {
     use crate::tool_calling::arguments::MAX_SCHEMA_WORK;
     use serde_json::json;
 
-    fn closer_tools() -> [crate::Tool; 2] {
+    fn closer_tools() -> [crate::Tool; 3] {
         let tool = |name: &str, parameters| crate::Tool {
             name: name.into(),
             description: None,
@@ -1040,6 +1074,10 @@ mod tests {
             tool(
                 "camel",
                 json!({"properties": {"timeoutMs": {"type": "integer"}}}),
+            ),
+            tool(
+                "dir",
+                json!({"properties": {"workDir": {"type": "string"}}}),
             ),
         ]
     }
@@ -1153,6 +1191,64 @@ mod tests {
                     call("run", json!({"work_dir":"/var"})),
                 ]),
             ),
+            // A renamed string is framed as the declared string it becomes.
+            (
+                invoke(
+                    "dir",
+                    &format!("{ns}<work_dir>a{ns}</other>b{ns}</workDir>"),
+                ),
+                Some(vec![call(
+                    "dir",
+                    json!({"workDir": format!("a{ns}</other>b")}),
+                )]),
+            ),
+            // A closer without its `>` is text, inside a string or between arguments.
+            (
+                invoke(
+                    "run",
+                    &format!(
+                        "{ns}<work_dir>x{ns}</unfinished{ns}</workDir>{ns}<timeout_ms>1{ns}</timeout_ms>"
+                    ),
+                ),
+                Some(vec![call(
+                    "run",
+                    json!({"work_dir": format!("x{ns}</unfinished"), "timeout_ms": 1}),
+                )]),
+            ),
+            (
+                invoke(
+                    "run",
+                    &format!(
+                        "{ns}<work_dir>/a{ns}</work_dir>{ns}</unfinished{ns}<timeout_ms>1{ns}</timeout_ms>"
+                    ),
+                ),
+                Some(vec![call("run", json!({"work_dir":"/a","timeout_ms":1}))]),
+            ),
+            // A nested string owns markers that do not close it.
+            (
+                invoke(
+                    "run",
+                    &format!("{ns}<cfg>{ns}<work_dir>a{ns}</other> b{ns}</work_dir>{ns}</cfg>"),
+                ),
+                Some(vec![call(
+                    "run",
+                    json!({"cfg": {"work_dir": format!("a{ns}</other> b")}}),
+                )]),
+            ),
+            // After a malformed closer, a later string still owns a quoted invoke.
+            (
+                format!(
+                    "{}{}",
+                    invoke(
+                        "run",
+                        &format!(
+                            "{ns}<payload>{ns}<broken>1{ns}</wrong>{ns}</payload>{ns}<workdir>x{ns}</invoke>{ns}<invoke name=\"run\">{ns}<timeout_ms>9{ns}</timeout_ms> y{ns}</workdir>"
+                        ),
+                    ),
+                    invoke("run", &format!("{ns}<timeout_ms>2{ns}</timeout_ms>"))
+                ),
+                Some(vec![call("run", json!({"timeout_ms":2}))]),
+            ),
             // A known ancestor's closer recovers past an unclosed child.
             (
                 invoke(
@@ -1217,12 +1313,18 @@ mod tests {
         );
         let good =
             format!("{ns}<invoke name=\"run\">{ns}<timeout_ms>2{ns}</timeout_ms>{ns}</invoke>");
+        // A truncated call after the held one stays recoverable too.
+        let truncated = format!("{ns}<invoke name=\"run\">{ns}<timeout_ms>3");
         for (bare, wrapped) in [
             (
                 format!("{bad}{good}"),
                 format!("{ns}<tool_call>{bad}{good}{ns}</tool_call>"),
             ),
             (bad.clone(), format!("{ns}<tool_call>{bad}{ns}</tool_call>")),
+            (
+                format!("{bad}{truncated}"),
+                format!("{ns}<tool_call>{bad}{truncated}"),
+            ),
         ] {
             for input in [bare, wrapped] {
                 for width in [1, input.len()] {
