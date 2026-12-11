@@ -4877,7 +4877,8 @@ fn resolve_minimax_m3(
             "image_processor_type" => value.is_null() || value == "MiniMaxM3VLImageProcessor",
             "do_resize" => value == true,
             "temporal_patch_size" => value.as_u64().is_some_and(|size| size > 0),
-            "auto_map" | "patch_size" | "merge_size" | "max_pixels" => true,
+            "auto_map" => true,
+            "patch_size" | "merge_size" | "max_pixels" => !value.is_null(),
             knob => MINIMAX_M3_INERT.contains(&knob) || value.is_null(),
         };
         if !honored {
@@ -4899,11 +4900,7 @@ fn resolve_minimax_m3(
             ))
         })
     };
-    let knob = |name: &str, default: Value| {
-        (knobs.get(name).filter(|value| !value.is_null()))
-            .cloned()
-            .unwrap_or(default)
-    };
+    let knob = |name: &str, default: Value| knobs.get(name).cloned().unwrap_or(default);
     let spec: MiniMaxM3Spec = serde_json::from_value(json!({
         "image_token_id": token_id("]<]image[>[")?,
         "image_start_token_id": token_id("]<]start of image[>[")?,

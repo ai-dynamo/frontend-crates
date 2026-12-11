@@ -1239,6 +1239,9 @@ fn minimax_m3_refuses_a_file_it_cannot_honor() {
             "unsupported",
         ),
         (1, &["temporal_patch_size"], json!(null), "unsupported"),
+        (1, &["patch_size"], json!(null), "unsupported"),
+        (1, &["merge_size"], json!(null), "unsupported"),
+        (1, &["max_pixels"], json!(null), "unsupported"),
         (
             1,
             &["input_data_format"],
