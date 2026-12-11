@@ -12,6 +12,12 @@
 
 - Measure a parser change against the other parsers on the same inputs. It must not be more than 3x slower than comparable parsers, and its time must grow linearly, O(n), with input length. Put the measurements in the PR description.
 
+## Model onboarding
+
+- When adding an image-capable model or changing its chat template or formatter, add or update its coverage in `renderer/tests/tool_media_order.rs`. For HF/Jinja models, check in the published template under `renderer/tests/fixtures/chat_templates/`, record its source repository/revision, and register its image placeholder in `TEMPLATES`. For native formatters, register the actual formatter in the shared family cases and classify new implementations in `FORMATTERS`. Check image ownership with typed/raw requests, out-of-order parallel results, multiple images per result, and relevant supported request settings; image counts alone are insufficient. Run `cargo test --locked -p dynamo-renderer --test tool_media_order`. New HF models require explicit fixture registration; `every_formatter_is_classified` checks formatter types only. Document and test unsupported tool-result images explicitly rather than weakening the checks.
+
+- When configuring a model for Dynamo's E2E Custom suite, declare `vision` in its request contract when the deployment supports images, and verify selection of the configured `capability_cases.vision` group in streaming and nonstreaming modes. Use capability-based selection rather than a model-name allowlist, retain the shared out-of-order text-results case for all models, and verify the selected test revision contains these cases. Do not remove `vision` merely to hide failing tool-image cases; document unsupported behavior explicitly.
+
 ## Conformance captures
 
 - Before conformance work, read [Latest captures and retained history](conformance/README.md#latest-captures-and-retained-history). Latest YAML lives in `conformance/fixtures-unified-v2/families/<family>/<implementation>.yaml`. Latest-only tests and generation must work without reading retained history or archives. Preserve historical files.
