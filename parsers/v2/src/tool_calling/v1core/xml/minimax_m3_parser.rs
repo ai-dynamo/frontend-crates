@@ -503,6 +503,7 @@ fn parse_parameter_value<'a>(
     } else if literal_string
         && let Some(value) = nested_markup_as_json_text(
             name,
+            false,
             raw,
             &schema.into_iter().collect::<Vec<_>>(),
             scope,
@@ -517,42 +518,47 @@ fn parse_parameter_value<'a>(
 
 // The declared string type wins, but namespace markers are special tokens and
 // must not reach the client: a string body made only of balanced nested tags
-// becomes that structure's JSON text. Top-level `<item>` children alone form an
-// array; any other top level forms an object, so no element name is dropped. The
-// rewrite applies only when no schema that could apply to the value constrains
-// the string's content, so it cannot break a `const`, `pattern`, length, or
-// similar constraint, wherever it is declared.
+// becomes the JSON text of the value those tags spell. The rewrite applies only
+// when no schema that could apply to the value constrains the string's content,
+// so it cannot break a `const`, `pattern`, length, or similar constraint,
+// wherever it is declared. `array_element` says the value is placed into an
+// array, where item schemas apply whatever its tag is called.
 fn nested_markup_as_json_text<'a>(
     name: &str,
+    array_element: bool,
     raw: &str,
     schemas: &[&'a Value],
     scope: &Rc<RefScope<'a>>,
     config: &MiniMaxM3ParserConfig,
 ) -> Option<ParsedValue> {
-    let only_items = nested_markup_items(raw, &config.namespace_token)?;
+    let value = nested_markup_value(raw, &config.namespace_token)?;
     let mut work = 0;
     if !schemas
         .iter()
         .all(|schema| string_content_unconstrained(schema, scope, 0, &mut work))
-        || !named_string_content_unconstrained(name, scope)
+        || !named_string_content_unconstrained(name, array_element, scope)
     {
         return None;
     }
-    let shape = if only_items {
-        serde_json::json!({})
-    } else {
-        serde_json::json!({"type": "object"})
-    };
-    parse_nested_in(raw, Some(&shape), &Rc::new(RefScope::new(&shape)), config)
+    value
         .json_text()
         .ok()
         .map(|text| ParsedValue::from(Value::String(text)))
 }
 
+// The schema a fragment reference points to. Other references resolve here by
+// their written `$id`, not against the declaring base, so they count as unknown.
+fn fragment_target<'a>(scope: &RefScope<'a>, from: &Value, reference: &Value) -> Option<&'a Value> {
+    reference
+        .as_str()
+        .filter(|reference| reference.starts_with('#'))
+        .and_then(|reference| scope.resolve(from, reference))
+}
+
 // True when `schema` says nothing about a string's content, through `$ref` and
-// every `allOf`/`anyOf`/`oneOf` branch. References resolve in the resource that
-// declares them; unresolvable, dynamic, or over-budget schemas count as
-// constrained.
+// every `allOf`/`anyOf`/`oneOf` branch. Fragment references resolve in the
+// resource that declares them; other, unresolvable, dynamic, or over-budget
+// schemas count as constrained.
 fn string_content_unconstrained(
     schema: &Value,
     scope: &RefScope<'_>,
@@ -584,10 +590,7 @@ fn string_content_unconstrained(
         return false;
     }
     if let Some(reference) = object.get("$ref") {
-        let Some(target) = reference
-            .as_str()
-            .and_then(|reference| scope.resolve(schema, reference))
-        else {
+        let Some(target) = fragment_target(scope, schema, reference) else {
             return false;
         };
         if !string_content_unconstrained(target, scope, depth + 1, work) {
@@ -609,12 +612,17 @@ fn string_content_unconstrained(
 // True when no schema anywhere in the tool schema that could describe a value
 // named `name` constrains string content: every `properties.<name>`,
 // `patternProperties`, and object-valued `additionalProperties` or
-// `unevaluatedProperties`, plus every item schema for `<item>`. Schema lookup
-// skips ambiguous `anyOf`/`oneOf` branches, so this ignores where the
-// declarations sit. A structured `const`/`enum` (which can pin a nested string),
-// `uniqueItems` (two bodies can share one JSON text), references that do not
-// resolve locally, and over-budget checks count as constrained.
-fn named_string_content_unconstrained(name: &str, scope: &RefScope<'_>) -> bool {
+// `unevaluatedProperties`, plus every item schema for `<item>` or an array
+// element. Schema lookup skips ambiguous `anyOf`/`oneOf` branches, so this
+// ignores where the declarations sit. A structured `const`/`enum` (which can pin
+// a nested string), `uniqueItems` (two bodies can share one JSON text), a
+// reference this walk cannot follow to a schema it visits, and over-budget
+// checks count as constrained.
+fn named_string_content_unconstrained(
+    name: &str,
+    array_element: bool,
+    scope: &RefScope<'_>,
+) -> bool {
     const ITEM_KEYWORDS: [&str; 5] = [
         "items",
         "prefixItems",
@@ -625,16 +633,23 @@ fn named_string_content_unconstrained(name: &str, scope: &RefScope<'_>) -> bool 
     let structured = |value: &Value| value.is_object() || value.is_array();
     let mut unconstrained = true;
     let mut work = 0;
+    let mut visited = HashSet::new();
+    let mut targets = Vec::new();
     visit_schemas(scope.root(), |node, _| {
+        visited.insert(std::ptr::from_ref(node));
         let Some(object) = node.as_object().filter(|_| unconstrained) else {
             return;
         };
-        if object.get("$ref").is_some_and(|reference| {
-            reference
-                .as_str()
-                .and_then(|reference| scope.resolve(node, reference))
-                .is_none()
-        }) || ["$dynamicRef", "$recursiveRef"]
+        if let Some(reference) = object.get("$ref") {
+            match fragment_target(scope, node, reference) {
+                Some(target) => targets.push(std::ptr::from_ref(target)),
+                None => {
+                    unconstrained = false;
+                    return;
+                }
+            }
+        }
+        if ["$dynamicRef", "$recursiveRef"]
             .iter()
             .any(|key| object.contains_key(*key))
             || object.get("const").is_some_and(structured)
@@ -665,7 +680,7 @@ fn named_string_content_unconstrained(name: &str, scope: &RefScope<'_>) -> bool 
                     .filter(|schema| schema.is_object()),
             )
             .collect();
-        if name == "item" {
+        if name == "item" || array_element {
             for key in ITEM_KEYWORDS {
                 match object.get(key) {
                     Some(Value::Array(schemas)) => candidates.extend(schemas),
@@ -678,22 +693,41 @@ fn named_string_content_unconstrained(name: &str, scope: &RefScope<'_>) -> bool 
             .iter()
             .all(|schema| string_content_unconstrained(schema, scope, 0, &mut work));
     });
-    unconstrained
+    // A target outside the schema keywords, such as under `x-defs`, was never
+    // checked.
+    unconstrained && targets.iter().all(|target| visited.contains(target))
 }
 
-// Converts only bodies the JSON text represents without loss: balanced
-// namespace-prefixed elements with no text outside them, no element holding both
-// text and child elements, repeated names only as adjacent siblings (JSON groups
-// repeats, which would hide interleaving), and nesting within `MAX_SCHEMA_DEPTH`.
-// Returns whether every top-level element is `<item>`; anything else stays
-// literal string data.
-fn nested_markup_items(raw: &str, namespace_token: &str) -> Option<bool> {
+// The value a body made only of namespace-prefixed elements spells, when it
+// represents the body without loss: balanced elements with only whitespace
+// outside them, no element holding both text and child elements, repeated names
+// only as adjacent siblings (grouped into an array, as repeated parameters are),
+// and nesting within `MAX_SCHEMA_DEPTH`. Elements whose children are all
+// `<item>` are lists, as the renderer writes them; other children form objects.
+// Leaves keep their exact text. Anything else stays literal string data.
+fn nested_markup_value(raw: &str, namespace_token: &str) -> Option<ParsedValue> {
     #[derive(Default)]
     struct Element<'s> {
         name: &'s str,
-        text: bool,
-        children: HashSet<&'s str>,
-        last_child: Option<&'s str>,
+        // Text after the start tag: the value of a leaf, formatting otherwise.
+        text: &'s str,
+        children: Vec<(&'s str, ParsedValue)>,
+        names: HashSet<&'s str>,
+    }
+    impl Element<'_> {
+        fn into_value(self) -> ParsedValue {
+            if self.children.is_empty() {
+                return ParsedValue::from(Value::String(self.text.to_string()));
+            }
+            if self.children.iter().all(|(name, _)| *name == "item") {
+                return ParsedValue::Array(self.children.into_iter().map(|(_, v)| v).collect());
+            }
+            let mut object = ParsedObject::new();
+            for (name, value) in self.children {
+                insert_parameter(&mut object, name.to_string(), value);
+            }
+            ParsedValue::Object(object)
+        }
     }
     // Text before the first marker would be lost.
     if !raw.trim_start().starts_with(namespace_token) {
@@ -704,24 +738,24 @@ fn nested_markup_items(raw: &str, namespace_token: &str) -> Option<bool> {
     for chunk in raw.split(namespace_token).skip(1) {
         let tag = chunk.strip_prefix('<')?;
         let end = tag.find('>')?;
-        let (name, text) = (&tag[..end], !tag[end + 1..].trim().is_empty());
+        let (name, text) = (&tag[..end], &tag[end + 1..]);
         if let Some(name) = name.strip_prefix('/') {
-            if open.len() == 1 {
+            // Text after a closing tag sits beside its siblings.
+            if open.len() == 1 || !text.trim().is_empty() {
                 return None;
             }
             let closed = open.pop().filter(|element| element.name == name)?;
-            if closed.text && !closed.children.is_empty() {
-                return None;
-            }
-            open.last_mut()?.text |= text;
+            open.last_mut()?.children.push((name, closed.into_value()));
         } else if name.trim().is_empty() || open.len() > MAX_SCHEMA_DEPTH {
             return None;
         } else {
             let parent = open.last_mut()?;
-            if parent.last_child != Some(name) && !parent.children.insert(name) {
+            if !parent.text.trim().is_empty()
+                || (parent.children.last().map(|(last, _)| *last) != Some(name)
+                    && !parent.names.insert(name))
+            {
                 return None;
             }
-            parent.last_child = Some(name);
             open.push(Element {
                 name,
                 text,
@@ -730,8 +764,7 @@ fn nested_markup_items(raw: &str, namespace_token: &str) -> Option<bool> {
         }
     }
     let body = open.pop().filter(|_| open.is_empty())?;
-    (!body.text && !body.children.is_empty())
-        .then(|| body.children.iter().all(|name| *name == "item"))
+    (!body.children.is_empty()).then(|| body.into_value())
 }
 
 fn is_literal_string<'a>(schema: Option<&'a Value>, scope: &Rc<RefScope<'a>>) -> bool {
@@ -888,7 +921,7 @@ fn parse_nested_in<'a>(
             .append(item);
     }
 
-    stack.pop().expect("root item exists").into_value()
+    stack.pop().expect("root item exists").into_value(false)
 }
 
 // Splits a start-tag chunk into its tag name and any text after `>`.
@@ -925,18 +958,23 @@ struct StackItem<'a> {
 }
 
 impl<'a> StackItem<'a> {
-    // Converts a stack node into the JSON value it represents.
-    fn into_value(self) -> ParsedValue {
+    // Converts a stack node into the JSON value it represents; `array_element`
+    // says it is placed into an array.
+    fn into_value(self, array_element: bool) -> ParsedValue {
         match self.value {
             None => {
                 let text = self.texts.join("");
                 if let Some(name) = self.tag.as_deref()
+                    && text
+                        .trim_start()
+                        .starts_with(self.config.namespace_token.as_str())
                     && self
                         .schema
                         .iter()
                         .any(|schema| is_literal_string(Some(schema), &self.scope))
                     && let Some(value) = nested_markup_as_json_text(
                         name,
+                        array_element,
                         &text,
                         &self.schema,
                         &self.scope,
@@ -971,7 +1009,7 @@ impl<'a> StackItem<'a> {
     // Attaches a completed child node to the current object, array, or implicit object.
     fn append(&mut self, item: StackItem) {
         let key = item.tag.clone().unwrap_or_default();
-        let value = item.into_value();
+        let value = item.into_value(matches!(self.value, Some(StackValue::Array(_))));
         match self.value.as_mut() {
             None => {
                 let mut map = ParsedObject::new();
@@ -2295,6 +2333,15 @@ mod tests {
             ),
             // The renderer writes a key with a space as the tag name verbatim.
             (format!("{TOK}<a b>v{TOK}</a b>"), json!(r#"{"a b":"v"}"#)),
+            // Children that are all `<item>` form a list at every depth.
+            (
+                format!("{TOK}<item>{TOK}<item>a{TOK}</item>{TOK}<item>b{TOK}</item>{TOK}</item>"),
+                json!(r#"[["a","b"]]"#),
+            ),
+            (
+                format!("{TOK}<k>{TOK}<item>a{TOK}</item>{TOK}</k>"),
+                json!(r#"{"k":["a"]}"#),
+            ),
             // Indentation between tags is formatting; a whitespace-only leaf is data.
             (
                 format!("\n  {TOK}<item>a{TOK}</item>\n  {TOK}<item> {TOK}</item>\n"),
@@ -2369,6 +2416,20 @@ mod tests {
                 "$id": "https://example.test/keys", "type": "string",
                 "$defs": {"limit": {"minLength": 20}}, "$ref": "#/$defs/limit"
             }}}),
+            // `value` resolves against the field's base to the pinned schema, but a
+            // lookup by the written `$id` finds the unconstrained one.
+            json!({"type": "object",
+            "$defs": {
+                "other": {"$id": "value"},
+                "pinned": {"$id": "https://example.test/b/value", "const": body}
+            },
+            "properties": {"keys": {
+                "$id": "https://example.test/b/field", "type": "string", "$ref": "value"
+            }}}),
+            // A target outside the schema keywords is not walked.
+            json!({"type": "object", "properties": {"keys": {"type": "string"}},
+                "anyOf": [{"$ref": "#/x-defs/pin"}, {"required": ["alternate"]}],
+                "x-defs": {"pin": {"properties": {"keys": {"const": body}}}}}),
         ] {
             assert_eq!(
                 keys_argument_in(parameters.clone(), &body),
@@ -2464,6 +2525,26 @@ mod tests {
             args,
             json!({"rows": [{"keys": pinned}, {"keys": format!(" {pinned}")}]})
         );
+
+        // A child appended to an array meets the item schemas, whatever its tag.
+        let tools = vec![ToolDefinition {
+            name: "f".into(),
+            parameters: Some(json!({"type": "object", "properties": {"rows": {
+                "type": "array", "items": {"minLength": 20},
+                "properties": {"detail": {"type": "string"}}
+            }}})),
+        }];
+        let first = "x".repeat(20);
+        let wire = format!(
+            "{TOK}<invoke name=\"f\">{TOK}<rows>{TOK}<item>{first}{TOK}</item>\
+             {TOK}<detail>{pinned}{TOK}</detail>{TOK}</rows>{TOK}</invoke>"
+        );
+        let (_, arguments) = M3Tools::new(tools.into())
+            .parse_invoke(&wire, &MiniMaxM3ParserConfig::default())
+            .unwrap()
+            .unwrap();
+        let args: Value = serde_json::from_str(&arguments).unwrap();
+        assert_eq!(args, json!({"rows": [first, pinned]}));
     }
 
     #[test]

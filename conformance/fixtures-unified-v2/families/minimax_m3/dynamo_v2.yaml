@@ -11228,7 +11228,7 @@ records:
       - expected: []
   minimax_m3_string_typed_nested_items:
     case_key: UNIFIED.minimax_m3-minimax_m3_string_typed_nested_items
-    request: 5d13c5caf43ceb66e7293b66a343f245bf2de665e365ac8b59b1273ef0463ca0
+    request: 71f1dde6eb19c1fb026f809bcebe1b54ddf3d6578cb085611f62731ed4b420e1
     output:
       assembled:
       - kind: tool_call

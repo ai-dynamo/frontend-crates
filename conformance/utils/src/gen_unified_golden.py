@@ -2886,7 +2886,7 @@ EDGE.append((
         {"kind": "tool_call", "name": "lookup", "arguments": {"keys": '["a","b"]'}},
     ],
     {"starting_state": "None", "tool_output_mode": "Native", "named_tool": None},
-    {"finish_reason": "tool_calls"},
+    {"finish_reason": "stop"},
     OnlyFamilies({"minimax_m3": (
         r_tool_arguments(
             "minimax_m3", "lookup", {"keys": '["a","b"]'}, 0,
