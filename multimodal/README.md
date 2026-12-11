@@ -1920,8 +1920,9 @@ quarter for random noise.
 - **Decode.** `decode_rgb_exif_transposed`, as `load_image` does. The rule
   is symmetric in height and width, so the orientation does not change the
   count.
-- **Resolver.** It reads the three token ids from `tokenizer.json`, and
-  `patch_size`, `merge_size` and `max_pixels` from the image processor,
+- **Resolver.** It reads the three token ids from `tokenizer.json`, with a
+  marker's `model.vocab` id over its `added_tokens` id as the tokenizer does,
+  and `patch_size`, `merge_size` and `max_pixels` from the image processor,
   with the class defaults 14, 2 and 451,584. It refuses as `Unsupported` a
   remote-code reference other than the four classes of the checkpoint, a
   processor class other than `MiniMaxVLProcessor`, an image processor class

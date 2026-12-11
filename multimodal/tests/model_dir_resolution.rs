@@ -1281,6 +1281,12 @@ fn minimax_m3_refuses_a_file_it_cannot_honor() {
             json!(4),
             "unsupported",
         ),
+        (
+            2,
+            &["model", "vocab", "]<]image[>["],
+            json!(199999),
+            "invalid",
+        ),
         (0, &["image_token_index"], json!(200026), "invalid"),
         (1, &["max_pixels"], json!(0), "invalid"),
     ];
@@ -1298,6 +1304,11 @@ fn minimax_m3_refuses_a_file_it_cannot_honor() {
         };
         assert!(matched, "{path:?}: {refused:?}");
     }
+    let mut checkpoint = minimax_m3();
+    checkpoint.files[2].1["model"]["vocab"]["]<]image[>["] = json!(199999);
+    checkpoint.files[0].1["image_token_index"] = json!(199999);
+    let spec = minimax_m3_spec(&checkpoint.files).unwrap();
+    assert_eq!(spec.image_token_id, 199999);
     // The vision tower packs 2 frames when config.json leaves temporal_patch_size out.
     let mut checkpoint = minimax_m3();
     let merge = json!({"image_token_compression_method": "patch_merge", "spatial_merge_size": 2});

@@ -2309,16 +2309,7 @@ pub fn spec_from_model_dir(dir: &std::path::Path) -> Result<ProcessorSpec> {
                         "hy_v4_vl: tokenizer_config.json added_tokens_decoder gives {token} another id than tokenizer.json, which cannot be honored"
                     )));
                 }
-                // The tokenizer encodes the token by its `model.vocab` entry when it has one,
-                // the last one in a Unigram list.
-                let vocab = &tokenizer.model["vocab"];
-                let entry = match vocab.as_array() {
-                    Some(pieces) => (pieces.iter())
-                        .rposition(|piece| piece[0] == token)
-                        .map(|at| json!(at)),
-                    None => vocab.get(&token).cloned(),
-                };
-                if let Some(vocab) = entry
+                if let Some(vocab) = vocab_id(&tokenizer.model, &token)
                     && vocab.as_i64() != Some(mapped.into())
                 {
                     return Err(MmError::unsupported(format!(
@@ -2816,6 +2807,18 @@ fn loaded_ids<'a>(
         ids.insert(content, id);
     }
     ids
+}
+
+/// The tokenizer encodes a token by its `model.vocab` entry when it has one, the last one
+/// in a Unigram list.
+fn vocab_id(model: &Value, token: &str) -> Option<Value> {
+    let vocab = &model["vocab"];
+    match vocab.as_array() {
+        Some(pieces) => (pieces.iter())
+            .rposition(|piece| piece[0] == token)
+            .map(|at| json!(at)),
+        None => vocab.get(token).cloned(),
+    }
 }
 
 /// The parts of a Nemotron `tokenizer.json` that resolution reads. The image
@@ -4883,16 +4886,28 @@ fn resolve_minimax_m3(
             )));
         }
     }
-    let tokenizer = NemotronTokenizer::<serde::de::IgnoredAny>::parse(tokenizer)?;
+    let tokenizer = NemotronTokenizer::<Value>::parse(tokenizer)?;
+    // The tokenizer encodes a marker by its `model.vocab` id when the vocabulary has one.
+    let token_id = |marker: &str| {
+        let added = tokenizer.token_id(marker)?;
+        let Some(vocab) = vocab_id(&tokenizer.model, marker) else {
+            return Ok(added);
+        };
+        (vocab.as_i64().and_then(|id| i32::try_from(id).ok())).ok_or_else(|| {
+            MmError::invalid_input(format!(
+                "minimax_m3_vl: tokenizer.json model.vocab maps {marker} to {vocab}"
+            ))
+        })
+    };
     let knob = |name: &str, default: Value| {
         (knobs.get(name).filter(|value| !value.is_null()))
             .cloned()
             .unwrap_or(default)
     };
     let spec: MiniMaxM3Spec = serde_json::from_value(json!({
-        "image_token_id": tokenizer.token_id("]<]image[>[")?,
-        "image_start_token_id": tokenizer.token_id("]<]start of image[>[")?,
-        "image_end_token_id": tokenizer.token_id("]<]end of image[>[")?,
+        "image_token_id": token_id("]<]image[>[")?,
+        "image_start_token_id": token_id("]<]start of image[>[")?,
+        "image_end_token_id": token_id("]<]end of image[>[")?,
         // `MiniMaxM3VLImageProcessor`'s class defaults.
         "patch_size": knob("patch_size", json!(14)),
         "merge_size": knob("merge_size", json!(2)),
