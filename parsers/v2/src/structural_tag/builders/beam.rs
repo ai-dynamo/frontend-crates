@@ -667,7 +667,9 @@ fn json_value_schema(schema: &Value, parameters: &Map<String, Value>) -> Value {
         }
     }
     if !merged.is_empty()
-        && schema.len() == 1
+        && schema
+            .keys()
+            .all(|key| key == "type" || (key != "$id" && ANNOTATIONS.contains(&key.as_str())))
         && schema.get("type").is_some_and(|ty| ty == "object")
     {
         merged.insert("additionalProperties".to_string(), Value::Bool(true));
