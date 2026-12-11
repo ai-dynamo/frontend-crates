@@ -289,6 +289,10 @@ def test_rust_ci_retains_real_receipts_only_after_tests_start(tmp_path, fault, c
         assert [item["args"] for item in cargo] == [
             ["machete"], ["deny", "--all-features", "check", "bans", "licenses"],
             ["metadata", "--no-deps", "--format-version", "1", "--locked"], ["fmt", "--all", "--", "--check"],
+            ["test", "-p", "dynamo-tokenizers", "--all-targets", "--no-default-features", "--locked"],
+            ["tree", "--locked", "-p", "dynamo-tokenizers", "--no-default-features", "-e", "normal",
+             "--prefix", "none", "--format", "{p}"],
+            ["test", "-p", "dynamo-tokenizers", "--all-targets", "--no-default-features", "--features", "hf", "--locked"],
             ["test", "--locked", "-p", "dynamo-parsers-v2", "--test", "structural_tag_xgrammar", "--", "--ignored", "--nocapture"],
             ["test", "--workspace", "--all-targets", "--locked", "--no-run"],
             ["nextest", "run", "--workspace", "--all-targets", "--locked"],

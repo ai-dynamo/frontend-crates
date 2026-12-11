@@ -15,6 +15,28 @@ encode/decode/sequence API designed for streaming detokenization.
 - **Prefix caching.** `CachedTokenizer` records prefix tokenizations at special-token boundaries; repeated prompts that share a system prefix re-encode only the trailing suffix, turning O(N) work into O(suffix_len).
 - **Hash verification.** Detect tokenizer drift across model versions.
 
+## Cargo features
+
+The default features are `parallel`, `hf`, `fastokens`, and `baseten`, preserving
+all backends and their existing batch behavior.
+
+| Feature | Enables |
+| --- | --- |
+| `parallel` | Rayon batch encoding for TikToken, Tekken, Ergo, and fastokens |
+| `hf` | Hugging Face backend and `Encoding::Hf` |
+| `fastokens` | FastTokenizer and FastTikTokenTokenizer; includes `hf` for decoding |
+| `baseten` | BasetenTokenizer |
+
+With `default-features = false`, TikToken, Tekken, Ergo SentencePiece, caching,
+and streaming remain available. Batch encoding runs sequentially, and the normal
+dependency graph contains no Rayon. Loading a Hugging Face JSON tokenizer through
+the file factory requires `hf`; Tekken JSON files remain supported.
+
+Hugging Face `tokenizers 0.23`, `fastokens`, and `basetenkenizer` each depend on
+Rayon independently of `parallel`. Enabling these backend features brings Rayon
+back. Cargo unifies features, so every dependency on `dynamo-tokenizers` in a build
+must disable defaults to retain the minimal graph.
+
 ## Segmented prompts
 
 `BasetenTokenizer` supports segmented encoding for renderers such as Kimi K3's

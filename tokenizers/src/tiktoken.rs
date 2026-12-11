@@ -6,6 +6,7 @@ use std::path::Path;
 
 use aho_corasick::{AhoCorasick, MatchKind};
 use base64::Engine as _;
+#[cfg(feature = "parallel")]
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 use tiktoken_rs::CoreBPE;
@@ -20,11 +21,28 @@ use super::{
 const DEFAULT_NUM_RESERVED_SPECIAL_TOKENS: u32 = 256;
 
 /// Kimi BPE pattern. `fastokens` takes its Kimi scanner fast path only for this exact string.
-const KIMI_PATTERN: &str = fastokens::tiktoken::KIMI_PATTERN;
+const KIMI_PATTERN: &str = concat!(
+    r"[\p{Han}]+",
+    r"|[^\r\n\p{L}\p{N}]?[\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}&&[^\p{Han}]]*[\p{Ll}\p{Lm}\p{Lo}\p{M}&&[^\p{Han}]]+(?i:'s|'t|'re|'ve|'m|'ll|'d)?",
+    r"|[^\r\n\p{L}\p{N}]?[\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}&&[^\p{Han}]]+[\p{Ll}\p{Lm}\p{Lo}\p{M}&&[^\p{Han}]]*(?i:'s|'t|'re|'ve|'m|'ll|'d)?",
+    r"|\p{N}{1,3}",
+    r"| ?[^\s\p{L}\p{N}]+[\r\n]*",
+    r"|\s*[\r\n]+",
+    r"|\s+(?!\S)",
+    r"|\s+",
+);
 
 /// Qwen4 BPE pattern: the `pat_str` of the checkpoint's `tokenization_qwen4.py`, which is
 /// the Qwen3.5 pattern. `fastokens` takes its scanner fast path only for this exact string.
-const QWEN4_PATTERN: &str = fastokens::tiktoken::QWEN35_PATTERN;
+const QWEN4_PATTERN: &str = concat!(
+    r"(?i:'s|'t|'re|'ve|'m|'ll|'d)",
+    r"|[^\r\n\p{L}\p{N}]?[\p{L}\p{M}]+",
+    r"|\p{N}",
+    r"| ?[^\s\p{L}\p{M}\p{N}]+[\r\n]*",
+    r"|\s*[\r\n]+",
+    r"|\s+(?!\S)",
+    r"|\s+",
+);
 
 /// Special-token slots the Qwen4 reference tokenizer reserves above its base vocabulary
 /// (`num_reserved_special_tokens` in `tokenization_qwen4.py`).
@@ -195,6 +213,7 @@ impl Encoder for TikTokenTokenizer {
         Ok(Encoding::Sp(token_ids))
     }
 
+    #[cfg(feature = "parallel")]
     fn encode_batch(&self, inputs: &[&str]) -> Result<Vec<Encoding>> {
         inputs.par_iter().map(|input| self.encode(input)).collect()
     }
@@ -557,6 +576,13 @@ pub(crate) fn load_added_tokens(
     Ok(AddedTokens { tokens, skip_ids })
 }
 
+#[cfg(all(test, feature = "fastokens"))]
+#[test]
+fn patterns_match_fastokens_scanner_dispatch() {
+    assert_eq!(KIMI_PATTERN, fastokens::tiktoken::KIMI_PATTERN);
+    assert_eq!(QWEN4_PATTERN, fastokens::tiktoken::QWEN35_PATTERN);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -693,11 +719,7 @@ mod tests {
         assert!(tokenizer.special_tokens().is_empty());
         let encoding = tokenizer.encode("hello").unwrap();
 
-        // Verify it produces the Sp variant
-        match &encoding {
-            Encoding::Sp(_) => {}
-            other => panic!("Expected Encoding::Sp, got {:?}", other),
-        }
+        assert!(matches!(encoding, Encoding::Sp(_)));
     }
 
     #[test]
