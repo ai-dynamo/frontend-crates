@@ -440,7 +440,7 @@ def test_release_runs_full_cargo_checks_before_publishing_without_cache_restore(
     assert cargo_tools["uses"] == rust_cargo_tools["uses"]
     assert cargo_tools["with"] == rust_cargo_tools["with"]
     assert release["env"] == ci_rust["env"]
-    assert full_cargo["run"] == "ci/rust.sh full"
+    assert full_cargo["run"] == "tools/rust.sh full"
     full_cargo_index = steps.index(full_cargo)
     assert full_cargo_index < bump < publish
     assert full_cargo.get("continue-on-error") is not True
@@ -516,7 +516,7 @@ def test_workflow_publishes_before_qualification_and_requires_every_lane():
     assert jobs["conformance-fixtures"]["needs"] == "prepare"
     assert jobs["rust"]["needs"] == "prepare"
     assert "if" not in jobs["rust"]
-    assert jobs["rust"]["steps"][0]["name"] == "Report Rust checks already passed for unchanged inputs"
+    assert jobs["rust"]["steps"][0]["name"] == "Report unchanged Cargo inputs"
     assert jobs["rust"]["steps"][0]["if"] == "${{ needs.prepare.outputs.rust == 'false' }}"
     matrix = jobs["conformance-check"]
     assert set(matrix["needs"]) == {"prepare", "pages-build"}
@@ -559,23 +559,39 @@ def test_workflow_publishes_before_qualification_and_requires_every_lane():
     assert conversion < phase("catalog") < phase("publish") < phase("verify")
 
 
-@pytest.mark.parametrize(("paths", "ref_name", "conformance", "rust", "before_valid", "previous_rust_success", "diff_error"), [
-    (["multimodal/src/lib.rs"], "pull-request/123", "false", "true", True, True, False),
-    (["multimodal/src/lib.rs", "protocols/src/lib.rs"], "pull-request/123", "true", "true", True, True, False),
-    (["docs/ci.md"], "pull-request/123", "true", "false", True, True, False),
-    (["parsers/v2/CUSTOM_PARSERS.md"], "pull-request/123", "true", "true", True, True, False),
-    (["parsers/v2/src/lib.rs"], "pull-request/123", "true", "true", True, True, False),
-    (["unknown.data"], "pull-request/123", "true", "true", True, True, False),
-    ([], "pull-request/123", "true", "false", True, True, False),
-    (["docs/ci.md"], "pull-request/123", "true", "true", True, False, False),
-    ([], "pull-request/123", "true", "true", True, False, False),
-    (["docs/ci.md"], "pull-request/123", "true", "true", False, True, False),
-    (["docs/ci.md"], "feature", "true", "true", True, True, True),
-    (["multimodal/src/lib.rs"], "main", "true", "true", True, False, False),
+@pytest.mark.parametrize(("paths", "conformance", "rust", "compat", "options"), [
+    ([".github/CODEOWNERS"], False, False, False, {}),
+    (["README.md"], False, False, False, {}),
+    (["docs/x.md"], False, False, False, {}),
+    (["AGENTS.md"], False, False, False, {}),
+    (["LICENSE"], False, False, False, {}),
+    (["deny.toml"], False, False, False, {}),
+    (["parsers/v2/CUSTOM_PARSERS.md"], False, True, False, {}),
+    (["conformance/README.md"], True, False, False, {}),
+    (["multimodal/src/x.rs"], False, True, False, {}),
+    (["parsers/v2/src/lib.rs"], True, True, True, {}),
+    ([".github/workflows/ci.yml"], True, True, True, {}),
+    (["Cargo.lock"], True, True, True, {}),
+    (["tools/rust.sh"], True, True, True, {}),
+    (["MODULE.bazel"], True, True, True, {}),
+    (["README.md"], True, False, False, {"ref": "refs/heads/main"}),
+    (["parsers/v2/src/tool_calling/qwen3_coder.rs"], True, True, True, {"ref": "refs/heads/main"}),
+    (["README.md"], True, True, True, {"ref": "refs/heads/main", "before": ""}),
+    (["README.md"], True, True, True, {"ref": "refs/heads/main", "before": "0" * 40}),
+    (["README.md"], True, True, True, {"ref": "refs/heads/main", "before": "unrelated"}),
+    (["README.md"], True, True, True, {"event": "schedule"}),
+    (["README.md"], True, True, True, {"event": "workflow_dispatch"}),
+    (["README.md"], True, True, True, {"diff_error": True}),
+    (["README.md"], True, True, True, {"query_error": "sources"}),
+    (["Cargo.lock"], True, True, True, {"query_error": "rdeps"}),
+    (["README.md"], True, True, True, {"before": "missing-before-object"}),
+    (["README.md"], False, False, False, {"before": "0" * 40}),
+    ([], True, True, True, {}),
+    (["README.md"], True, False, True, {"prior_change": True, "previous_success": True}),
+    (["README.md"], True, True, True, {"prior_change": True}),
+    (["README.md"], True, True, True, {"prior_change": True, "empty_push": True, "previous_success": True}),
 ])
-def test_bazel_scope_preserves_multimodal_pruning_and_selects_rust_for_push_delta(
-        tmp_path, paths, ref_name, conformance, rust, before_valid,
-        previous_rust_success, diff_error):
+def test_bazel_scope_uses_task_dependencies_and_fails_closed(tmp_path, paths, conformance, rust, compat, options):
     root = Path(__file__).resolve().parents[3]
     repo = tmp_path / "repo"
     repo.mkdir()
@@ -593,38 +609,128 @@ def test_bazel_scope_preserves_multimodal_pruning_and_selects_rust_for_push_delt
                             capture_output=True, text=True).stdout.strip()
     subprocess.run(["git", "update-ref", "refs/remotes/origin/main", "HEAD"], cwd=repo, check=True)
     subprocess.run(["git", "checkout", "-b", "change"], cwd=repo, check=True, capture_output=True)
-    for path in paths:
-        target = repo / path
-        target.write_text("changed again\n")
+    if options.get("prior_change"):
+        prior = repo / "parsers/v2/src/lib.rs"
+        prior.parent.mkdir(parents=True)
+        prior.write_text("prior Rust change\n")
+        subprocess.run(["git", "add", "."], cwd=repo, check=True)
+        subprocess.run(["git", "commit", "-m", "prior change"], cwd=repo, check=True, capture_output=True)
+        before = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=repo, text=True).strip()
+    if not options.get("empty_push"):
+        for path in paths:
+            (repo / path).write_text("changed again\n")
     subprocess.run(["git", "add", "."], cwd=repo, check=True)
-    if paths:
-        subprocess.run(["git", "commit", "-m", "change"], cwd=repo, check=True, capture_output=True)
-    else:
-        subprocess.run(["git", "commit", "--allow-empty", "-m", "empty push"], cwd=repo,
-                       check=True, capture_output=True)
+    subprocess.run(["git", "commit", "--allow-empty", "-m", "push"], cwd=repo, check=True, capture_output=True)
+    event_before = options.get("before", before)
+    if event_before == "unrelated":
+        event_before = subprocess.check_output(
+            ["git", "commit-tree", "-m", "unrelated", "HEAD^{tree}"], cwd=repo, text=True,
+        ).strip()
+
     output = tmp_path / "github-output"
-    event_before = before if before_valid else "missing-before-object"
-    event_name = "push"
-    ref = "refs/heads/main" if ref_name == "main" else "refs/heads/pull-request/123"
-    environment = {**os.environ, "GITHUB_EVENT_NAME": event_name,
+    commands = tmp_path / "commands"
+    commands.mkdir()
+    bazel = commands / "bazel"
+    bazel.write_text(
+        "#!/usr/bin/env python3\n"
+        "import os, sys\n"
+        "query = sys.argv[-1]\n"
+        "common = {'//:.github/workflows/ci.yml', '//:Cargo.lock', '//:tools/rust.sh'}\n"
+        "parser = '//:parsers/v2/src/lib.rs'\n"
+        "qwen = '//:parsers/v2/src/tool_calling/qwen3_coder.rs'\n"
+        "doc = '//:parsers/v2/CUSTOM_PARSERS.md'\n"
+        "corpus = '//:conformance/README.md'\n"
+        "tasks = {\n"
+        "    'cargo_rust': common | {parser, qwen, doc, '//:multimodal/src/x.rs'},\n"
+        "    'conformance': common | {parser, qwen, corpus},\n"
+        "    'structural_tag_compat': common | {parser, qwen},\n"
+        "}\n"
+        "if 'kind(' in query:\n"
+        "    if os.environ.get('FAKE_SCOPE_ERROR') == 'sources': sys.exit(7)\n"
+        "    print(*sorted(set.union(*tasks.values())), sep='\\n')\n"
+        "elif 'rdeps(' in query:\n"
+        "    if os.environ.get('FAKE_SCOPE_ERROR') == 'rdeps': sys.exit(7)\n"
+        "    changed = set(query.rsplit('set(', 1)[1].rstrip(')').split())\n"
+        "    assert changed <= set.union(*tasks.values()), changed\n"
+        "    print(*(f'//tools/bazel:{task}' for task, labels in tasks.items() if labels & changed), sep='\\n')\n"
+        "else:\n"
+        "    sys.exit(8)\n"
+    )
+    bazel.chmod(0o755)
+    environment = {**os.environ, "GITHUB_EVENT_NAME": options.get("event", "push"),
                    "CI_PUSH_BEFORE": event_before,
-                   "CI_PREVIOUS_RUST_SUCCESS": str(previous_rust_success).lower(),
-                   "GITHUB_REF": ref, "GITHUB_REF_NAME": ref_name,
-                   "GITHUB_OUTPUT": str(output)}
-    if diff_error:
+                   "CI_PREVIOUS_RUST_SUCCESS": str(options.get("previous_success", False)).lower(),
+                   "GITHUB_REF": options.get("ref", "refs/heads/pull-request/123"),
+                   "GITHUB_ACTIONS": "false",
+                   "GITHUB_OUTPUT": str(output),
+                   "FAKE_SCOPE_ERROR": options.get("query_error", ""),
+                   "PATH": str(commands) + os.pathsep + os.environ["PATH"]}
+    if options.get("diff_error"):
         real_git = shutil.which("git")
         assert real_git
-        commands = tmp_path / "commands"
-        commands.mkdir()
         git = commands / "git"
-        git.write_text(f'#!/bin/sh\nif [ "$1" = diff ]; then exit 2; fi\nexec {real_git} "$@"\n')
+        git.write_text(f'#!/bin/sh\nif [ "$3" = diff ]; then exit 2; fi\nexec {real_git} "$@"\n')
         git.chmod(0o755)
-        environment["PATH"] = str(commands) + os.pathsep + environment["PATH"]
     result = subprocess.run(["bash", str(root / "tools/bazel/ci.sh"), "scope"], cwd=repo,
                             env=environment,
                             capture_output=True, text=True)
     assert result.returncode == 0, result.stdout + result.stderr
-    assert output.read_text().splitlines() == [f"conformance={conformance}", f"rust={rust}"]
+    assert output.read_text().splitlines() == [
+        f"conformance={str(conformance).lower()}", f"rust={str(rust).lower()}",
+        f"structural_tag_compat={str(compat).lower()}",
+    ]
+
+
+def test_ci_task_graph_matches_repository_readers():
+    bazel = os.environ.get("CI_SCOPE_TEST_BAZEL")
+    if not bazel:
+        pytest.skip("Set CI_SCOPE_TEST_BAZEL to the Bazel 9.3.2 executable to audit the real graph")
+    root = Path(__file__).resolve().parents[3]
+
+    def sources(target):
+        result = subprocess.run(
+            [bazel, "--host_jvm_args=-XX:ActiveProcessorCount=8", "--nohome_rc", "--nosystem_rc",
+             "query", "--output=label", f'filter("^//", kind("source file", deps({target})))'],
+            cwd=root, text=True, capture_output=True, check=True, timeout=120,
+        )
+        return {label[2:].replace(":", "/", 1).lstrip("/") for label in result.stdout.splitlines()}
+
+    tracked = set(subprocess.check_output(["git", "ls-files", "-z"], cwd=root).decode().split("\0")) - {""}
+    publication = {path for path in tracked if ci_publication_cache.is_publication_input(path)}
+    assert sources("//:publication_inputs") & tracked == publication
+    replay = {path for path in tracked
+              if any(path == item or path.startswith(item + "/") for item in ci_plan.REPLAY_INPUTS)}
+    cargo = sources("//tools/bazel:cargo_rust")
+    conformance = sources("//tools/bazel:conformance")
+    compat = sources("//tools/bazel:structural_tag_compat")
+    assert (publication | replay) <= conformance
+    for path in sorted(cargo & tracked):
+        reader = Path(path)
+        if reader.suffix != ".rs":
+            continue
+        source = re.sub(r"(?m)^\s*//.*$", "", (root / reader).read_text())
+        for relative in re.findall(r'include_(?:str|bytes)!\(\s*"([^"\n]+)"', source):
+            declared = os.path.normpath(reader.parent / relative)
+            if declared in tracked:
+                assert declared in cargo, f"{path} reads {declared}, missing from cargo_rust"
+    assert {"tools/rust.sh", "conformance/utils/src/gen_unified_golden.py",
+            "conformance/utils/src/report_capture_verification.py", "conformance/utils/structural-tag-requirements.in",
+            "conformance/utils/src/parser_families.yaml", "parsers/v2/CUSTOM_PARSERS.md",
+            "parsers/v2-py/Cargo.toml", "multimodal/src/lib.rs"} <= cargo
+    assert {"parsers/v2/tests/check_structural_tag_xgrammar.py", "conformance/utils/structural-tag-requirements.in",
+            "parsers/v2/src/tool_calling/qwen3_coder.rs"} <= compat
+    assert {"parsers/v2/tests/check_structural_tag_xgrammar.py"} <= sources(
+        "//:parsers_v2_xgrammar_0_2_7_structural_tag_xgrammar"
+    )
+    for target in ("parsers_v1_unit_test", "parsers_v2_structural_tag_xgrammar"):
+        assert "parsers/v2/tests/check_structural_tag_xgrammar.py" in sources(f"//:{target}")
+    assert {"parsers/v2/CUSTOM_PARSERS.md"} <= sources("//:parsers_v2_vendor_parser_example")
+    assert {"deny.toml", "Cargo.lock"} <= sources("//:cargo_deny")
+    assert not (cargo | conformance | compat) & {
+        ".github/CODEOWNERS", "AGENTS.md", "LICENSE", "README.md", "deny.toml",
+    }
+    assert "multimodal/src/lib.rs" not in conformance
+    assert "parsers/v2/CUSTOM_PARSERS.md" not in conformance
 
 
 @pytest.mark.parametrize(("run_id", "job_result", "api_error", "expected"), [
@@ -960,7 +1066,7 @@ def test_bazel_ci_requires_linux_sandbox_and_runs_the_isolation_canary(tmp_path)
         assert "--spawn_strategy=linux-sandbox" in args
         assert "--experimental_use_hermetic_linux_sandbox" not in args
         assert not any(argument.startswith("--sandbox_block_path=") for argument in args)
-    assert "//ci/bazel:linux_sandbox_canary_test" in calls[1]
+    assert "//tools/bazel:linux_sandbox_canary_test" in calls[1]
     assert "--nocache_test_results" in calls[1].split("\0")
     assert any(argument.startswith("--test_env=BAZEL_HOST_TMP_PROBE=") for argument in calls[1].split("\0"))
     summary = (tmp_path / "summary").read_text()
@@ -1002,7 +1108,7 @@ def test_bazel_ci_fails_when_linux_sandbox_falls_back_to_processwrapper(tmp_path
         "GITHUB_STEP_SUMMARY": str(tmp_path / "summary"),
         "SUDO_ARGS": str(tmp_path / "sudo-args"),
     }
-    result = subprocess.run(["bash", str(root / "ci/bazel/ci.sh"), "test"], cwd=root,
+    result = subprocess.run(["bash", str(root / "tools/bazel/ci.sh"), "test"], cwd=root,
                             env=environment, capture_output=True, text=True)
     assert result.returncode != 0, result.stdout + result.stderr
 

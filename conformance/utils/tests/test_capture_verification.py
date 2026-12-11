@@ -102,8 +102,9 @@ def test_required_rust_job_runs_full_checks_on_schedule_and_manual_dispatch():
     # their scripts must run both checks without path-based admission.
     assert workflow["jobs"]["rust"]["needs"] == "prepare"
     assert "if" not in workflow["jobs"]["rust"]
-    assert steps[0]["name"] == "Report Rust checks already passed for unchanged inputs"
-    assert "if" not in workflow["jobs"]["bazel-rust"]
+    assert steps[0]["name"] == "Report unchanged Cargo inputs"
+    for name in ("structural-tag-compat", "bazel-rust"):
+        assert "if" not in workflow["jobs"][name]
     assert not (root / ".github/workflows/capture-approval.yml").exists()
 
 
@@ -330,9 +331,13 @@ def test_rust_ci_retains_real_receipts_only_after_tests_start(tmp_path, fault, c
         environment["GITHUB_ACTIONS"] = "true"
     elif fault == "false-actions":
         environment["GITHUB_ACTIONS"] = "false"
+    command = [str(root / "tools/rust.sh")]
+    if fault == "before-tests":
+        command.append("full")
+    elif fault.startswith("multimodal"):
+        command.append("multimodal")
     for _ in range(2 if fault == "managed-grammar" else 1):
-        mode = ["multimodal"] if fault.startswith("multimodal") else ["full"] if fault == "success" else []
-        result = subprocess.run([str(root / "tools/rust.sh"), *mode], capture_output=True, text=True, env=environment)
+        result = subprocess.run(command, capture_output=True, text=True, env=environment)
         assert result.returncode == code, result.stdout + result.stderr
     assert ("Capture verification" in (tmp_path / "summary").read_text()) == started
     outputs = tmp_path / "outputs"
@@ -359,7 +364,6 @@ def test_rust_ci_retains_real_receipts_only_after_tests_start(tmp_path, fault, c
                        "--test", "capture_cross_version", "--test", "unified_parity"]
         assert [item["args"] for item in cargo] == [
             ["metadata", "--no-deps", "--format-version", "1", "--locked"],
-            ["fmt", "--all", "--", "--check"],
             ["test", "--locked", *conformance, "--no-run"],
             ["nextest", "run", "--locked", *conformance,
              "-E", "not binary(unified_parity) or test(/^unified_parser_matches_the_golden_oracle::/)"],
@@ -377,7 +381,7 @@ def test_rust_ci_retains_real_receipts_only_after_tests_start(tmp_path, fault, c
              "-p", "dynamo-decisions", "-p", "dynamo-parsers-v2", "--", "-D", "warnings"],
             ["publish", "--workspace", "--dry-run", "--locked"],
         ]
-        assert len({item["golden_root"] for item in cargo[2:]}) == 1
+        assert len({item["golden_root"] for item in cargo[1:]}) == 1
     if fault.startswith("multimodal"):
         args = [item["args"] for item in trace]
         tests = ["nextest", "run", "--workspace", "--all-targets", "--locked", "-E", "package(dynamo-multimodal)"]
