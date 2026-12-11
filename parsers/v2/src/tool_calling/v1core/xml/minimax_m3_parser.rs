@@ -376,11 +376,7 @@ fn path_kind(scope: &Rc<RefScope<'_>>, path: &[String]) -> M3ParameterKind {
     let Some(first) = path.first() else {
         return M3ParameterKind::Buffered;
     };
-    // An undeclared opener frames its value by a declared alternate spelling, which
-    // its closer may confirm as the key.
-    let Some(schema) = parameter_schema_in(scope, first).or_else(|| {
-        alternate_spellings(first).find_map(|spelling| parameter_schema_in(scope, &spelling))
-    }) else {
+    let Some(schema) = parameter_schema_in(scope, first) else {
         return M3ParameterKind::Buffered;
     };
     if path.len() == 1 {
@@ -442,27 +438,18 @@ fn camel_case_chars(name: &str) -> impl Iterator<Item = char> + '_ {
     })
 }
 
-// The other spellings `closing_tag_matches` accepts for `name`.
-fn alternate_spellings(name: &str) -> impl Iterator<Item = String> + '_ {
-    let mut snake = String::with_capacity(name.len() + 4);
-    for ch in name.chars() {
-        if ch.is_ascii_uppercase() {
-            snake.push('_');
-        }
-        snake.push(ch.to_ascii_lowercase());
-    }
-    [camel_case_name(name), snake]
-        .into_iter()
-        .filter(move |spelling| spelling != name && closing_tag_matches(name, spelling))
-}
-
 // The complete tag that starts at `tag_start` (a `{namespace_token}<` opener), as the
 // text between `<` and `>` and the tag's end. `None` when no `>` arrives before the next
-// tag opener: those bytes are text, not a tag. The bound keeps every scan linear.
+// namespace token: those bytes are text, not a tag. The bound keeps every scan linear.
 fn complete_tag<'b>(body: &'b str, tag_start: usize, tag_open: &str) -> Option<(&'b str, usize)> {
     let name_start = tag_start + tag_open.len();
+    // `tag_open` is the namespace token plus `<`; with no token, stop at `<`.
+    let bound = tag_open
+        .strip_suffix('<')
+        .filter(|token| !token.is_empty())
+        .unwrap_or(tag_open);
     let limit = body[name_start..]
-        .find(tag_open)
+        .find(bound)
         .map_or(body.len(), |at| name_start + at);
     let gt = name_start + body[name_start..limit].find('>')?;
     Some((&body[name_start..gt], gt + 1))
@@ -693,7 +680,7 @@ fn parse_nested_in<'a>(
                     .expect("stack has current item")
                     .append_text(trailing_text);
             }
-        } else if chunk.starts_with('<') && !chunk.starts_with("</") {
+        } else if chunk.starts_with('<') && !chunk.starts_with("</") && chunk.contains('>') {
             let (tag, trailing_text) = split_start_tag_chunk(chunk);
             if tag.is_empty() {
                 continue;
@@ -1191,16 +1178,53 @@ mod tests {
                     call("run", json!({"work_dir":"/var"})),
                 ]),
             ),
-            // A renamed string is framed as the declared string it becomes.
+            // A renamed parameter takes the declared key; repeats aggregate under it.
+            (
+                invoke("dir", &format!("{ns}<work_dir>/tmp{ns}</workDir>")),
+                Some(vec![call("dir", json!({"workDir": "/tmp"}))]),
+            ),
             (
                 invoke(
-                    "dir",
-                    &format!("{ns}<work_dir>a{ns}</other>b{ns}</workDir>"),
+                    "camel",
+                    &format!("{ns}<timeout_ms>1{ns}</timeoutMs>{ns}<timeoutMs>2{ns}</timeoutMs>"),
+                ),
+                Some(vec![call("camel", json!({"timeoutMs": [1, 2]}))]),
+            ),
+            // A closer is complete only before the next namespace token.
+            (
+                invoke(
+                    "run",
+                    &format!(
+                        "{ns}<work_dir>/a{ns}</work_dir>{ns}</unfinished{ns} text{ns}<timeout_ms>1{ns}</timeout_ms>"
+                    ),
+                ),
+                Some(vec![call("run", json!({"work_dir":"/a","timeout_ms":1}))]),
+            ),
+            // An opener without its `>` is text, so a nested string keeps its schema.
+            (
+                invoke(
+                    "run",
+                    &format!(
+                        "{ns}<cfg>{ns}<unfinished{ns}<work_dir>a{ns}</other>b{ns}</workDir>{ns}</cfg>"
+                    ),
                 ),
                 Some(vec![call(
-                    "dir",
-                    json!({"workDir": format!("a{ns}</other>b")}),
+                    "run",
+                    json!({"cfg": {"$text": "<unfinished", "work_dir": format!("a{ns}</other>b")}}),
                 )]),
+            ),
+            // An unknown closer keeps the schema path, so a nested name is no
+            // top-level string and the invoke still ends at its own `</invoke>`.
+            (
+                format!(
+                    "{}{}",
+                    invoke(
+                        "run",
+                        &format!("{ns}<payload>{ns}</wrong>{ns}<workdir>1{ns}</payload>"),
+                    ),
+                    workdir
+                ),
+                Some(vec![call("run", json!({"workdir":"/tmp"}))]),
             ),
             // A closer without its `>` is text, inside a string or between arguments.
             (

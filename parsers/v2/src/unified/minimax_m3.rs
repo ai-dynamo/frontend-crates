@@ -38,8 +38,6 @@ const BLOCK_END: &str = "]<]minimax[>[</tool_call>";
 /// malformed nameless `<invoke>` (whose parse yields no call and is dropped).
 pub(super) const FUNCTION_START: &str = "]<]minimax[>[<invoke";
 const FUNCTION_END: &str = "]<]minimax[>[</invoke>";
-/// Every tag starts with this.
-const TAG_OPEN: &str = "]<]minimax[>[<";
 /// Every closing tag starts with this.
 const CLOSE_PREFIX: &str = "]<]minimax[>[</";
 
@@ -225,19 +223,17 @@ impl InvokeBoundary for M3InvokeBoundary {
                 let start = self.cursor + relative;
                 let name_start = start + CLOSE_PREFIX.len();
                 let scan_from = self.tag_scanned.max(name_start);
-                // A tag opener still arriving holds a '>' that ends no closer.
+                // A namespace still arriving holds a '>' that ends no closer.
                 let settled =
-                    candidate.len() - marker_prefix_suffix_len(&candidate[scan_from..], [TAG_OPEN]);
-                let next_tag = candidate[scan_from..]
-                    .find(TAG_OPEN)
-                    .map(|at| scan_from + at);
+                    candidate.len() - marker_prefix_suffix_len(&candidate[scan_from..], [NS]);
+                let next_tag = candidate[scan_from..].find(NS).map(|at| scan_from + at);
                 let Some(gt) = candidate[scan_from..next_tag.unwrap_or(settled)]
                     .find('>')
                     .map(|at| scan_from + at)
                 else {
                     self.literal_name = Some(open);
                     if next_tag.is_some() {
-                        // A tag opener before '>': these bytes are not a closer.
+                        // A namespace before '>': these bytes are not a closer.
                         self.tag_scanned = 0;
                         self.cursor = name_start;
                         continue;
@@ -356,13 +352,11 @@ impl InvokeBoundary for M3InvokeBoundary {
                     }
                 } else {
                     // A closer that names no open tag makes the invoke malformed.
-                    // It most likely closes the innermost tag, so popping that tag
-                    // keeps later strings' ownership of their bytes.
+                    // The schema path stays until a known closer unwinds it.
                     self.malformed = true;
                     if self.parameter_only {
                         return None;
                     }
-                    self.truncate_tags(self.path.len().saturating_sub(1));
                 }
             } else if !tag.is_empty() {
                 self.push_tag(tag);

@@ -3,6 +3,7 @@
 
 use percent_encoding::percent_decode_str;
 use serde_json::{Map, Number, Value};
+use std::borrow::Cow;
 use uuid::Uuid;
 
 use super::super::ToolDefinition;
@@ -245,10 +246,7 @@ fn parse_parameters(
         .get("properties")
         .filter(|value| value.is_object())
         .unwrap_or(root_schema);
-    let declared = |name: &str| {
-        let (required, alternatives) = SchemaWalker::new(root_schema).parameter_schemas(name);
-        !required.is_empty() || !alternatives.is_empty() || param_config.get(name).is_some()
-    };
+    let declared = |name: &str| parameter_schema(root_schema, param_config, name).is_some();
     let mut parameters = Map::new();
     let mut cursor = 0;
 
@@ -267,17 +265,13 @@ fn parse_parameters(
             continue;
         }
 
-        // An undeclared opener frames its value by a declared alternate spelling,
-        // which its closer may confirm as the key.
-        let framing_schema = param_config.get(parameter_name).or_else(|| {
-            alternate_spellings(parameter_name).find_map(|spelling| param_config.get(&spelling))
-        });
+        let framing_schema = parameter_schema(root_schema, param_config, parameter_name);
         let (value_end, after_close) = match parameter_value_end(
             body,
             value_start,
             &config.namespace_token,
             parameter_name,
-            framing_schema,
+            framing_schema.as_deref(),
             root_schema,
         ) {
             ValueEnd::Closed(value_end, after_close) => (value_end, after_close),
@@ -293,25 +287,30 @@ fn parse_parameters(
             } else {
                 parameter_name
             };
-        let (required, alternatives) =
-            SchemaWalker::new(root_schema).parameter_schemas(parameter_name);
-        let union;
-        let schema = match (required.first(), alternatives.as_slice()) {
-            (Some(schema), _) => Some(*schema),
-            (None, []) => param_config.get(parameter_name),
-            (None, [schema]) => Some(*schema),
-            (None, _) => {
-                union = serde_json::json!({ "anyOf": alternatives });
-                Some(&union)
-            }
-        };
-        let value = parse_parameter_value(raw_value, schema, root_schema, config);
+        let schema = parameter_schema(root_schema, param_config, parameter_name);
+        let value = parse_parameter_value(raw_value, schema.as_deref(), root_schema, config);
         insert_parameter(&mut parameters, parameter_name.to_string(), value);
 
         cursor = after_close;
     }
 
     Ok(Some(parameters))
+}
+
+// A parameter's schema: its required declaration, else its property, else the union
+// of its alternatives. Framing and conversion share this lookup.
+fn parameter_schema<'a>(
+    root_schema: &'a Value,
+    param_config: &'a Value,
+    name: &str,
+) -> Option<Cow<'a, Value>> {
+    let (required, alternatives) = SchemaWalker::new(root_schema).parameter_schemas(name);
+    match (required.first(), alternatives.as_slice()) {
+        (Some(schema), _) => Some(Cow::Borrowed(*schema)),
+        (None, []) => param_config.get(name).map(Cow::Borrowed),
+        (None, [schema]) => Some(Cow::Borrowed(*schema)),
+        (None, _) => Some(Cow::Owned(serde_json::json!({ "anyOf": alternatives }))),
+    }
 }
 
 enum ValueEnd {
@@ -325,13 +324,13 @@ enum ValueEnd {
 // Where the value of parameter `name` ends. A string, at any depth, ends at its
 // first closer that names it; other values pair their nested tags on a stack, so a
 // child may reuse the parameter's name.
-fn parameter_value_end(
+fn parameter_value_end<'v>(
     body: &str,
     value_start: usize,
     namespace_token: &str,
     name: &str,
-    schema: Option<&Value>,
-    root_schema: &Value,
+    schema: Option<&'v Value>,
+    root_schema: &'v Value,
 ) -> ValueEnd {
     if is_string_only(schema, root_schema) {
         return first_matching_closer(body, value_start, namespace_token, name)
@@ -398,27 +397,18 @@ fn camel_case_chars(name: &str) -> impl Iterator<Item = char> + '_ {
     })
 }
 
-// The other spellings `closing_tag_matches` accepts for `name`.
-fn alternate_spellings(name: &str) -> impl Iterator<Item = String> + '_ {
-    let mut snake = String::with_capacity(name.len() + 4);
-    for ch in name.chars() {
-        if ch.is_ascii_uppercase() {
-            snake.push('_');
-        }
-        snake.push(ch.to_ascii_lowercase());
-    }
-    [camel_case_chars(name).collect::<String>(), snake]
-        .into_iter()
-        .filter(move |spelling| spelling != name && closing_tag_matches(name, spelling))
-}
-
 // The complete tag that starts at `tag_start` (a `{namespace_token}<` opener), as the
 // text between `<` and `>` and the tag's end. `None` when no `>` arrives before the next
 // tag opener: those bytes are text, not a tag. The bound keeps every scan linear.
 fn complete_tag<'b>(body: &'b str, tag_start: usize, tag_open: &str) -> Option<(&'b str, usize)> {
     let name_start = tag_start + tag_open.len();
+    // `tag_open` is the namespace token plus `<`; with no token, stop at `<`.
+    let bound = tag_open
+        .strip_suffix('<')
+        .filter(|token| !token.is_empty())
+        .unwrap_or(tag_open);
     let limit = body[name_start..]
-        .find(tag_open)
+        .find(bound)
         .map_or(body.len(), |at| name_start + at);
     let gt = name_start + body[name_start..limit].find('>')?;
     Some((&body[name_start..gt], gt + 1))
@@ -556,7 +546,7 @@ fn parse_nested_minimax_xml(
                     .expect("stack has current item")
                     .append_text(trailing_text);
             }
-        } else if chunk.starts_with('<') && !chunk.starts_with("</") {
+        } else if chunk.starts_with('<') && !chunk.starts_with("</") && chunk.contains('>') {
             let (tag, trailing_text) = split_start_tag_chunk(chunk);
             if tag.is_empty() {
                 continue;
@@ -1178,6 +1168,12 @@ mod tests {
                 "dir",
                 serde_json::json!({"properties": {"workDir": {"type": "string"}}}),
             ),
+            tool(
+                "composed",
+                serde_json::json!({"allOf": [{"properties": {"cfg": {
+                    "type": "object", "properties": {"work_dir": {"type": "string"}}
+                }}}]}),
+            ),
         ];
         let invoke =
             |name: &str, body: &str| format!("{ns}<invoke name=\"{name}\">{body}{ns}</invoke>");
@@ -1236,13 +1232,34 @@ mod tests {
                 vec![("run", serde_json::json!({"cfg":{"time_out":5}}))],
             ),
             (
+                invoke("dir", &format!("{ns}<work_dir>/tmp{ns}</workDir>")),
+                vec![("dir", serde_json::json!({"workDir": "/tmp"}))],
+            ),
+            (
                 invoke(
-                    "dir",
-                    &format!("{ns}<work_dir>a{ns}</other>b{ns}</workDir>"),
+                    "camel",
+                    &format!("{ns}<timeout_ms>1{ns}</timeoutMs>{ns}<timeoutMs>2{ns}</timeoutMs>"),
+                ),
+                vec![("camel", serde_json::json!({"timeoutMs": [1, 2]}))],
+            ),
+            (
+                invoke(
+                    "run",
+                    &format!(
+                        "{ns}<work_dir>/a{ns}</work_dir>{ns}</unfinished{ns} text{ns}<timeout_ms>1{ns}</timeout_ms>"
+                    ),
+                ),
+                vec![("run", serde_json::json!({"work_dir":"/a","timeout_ms":1}))],
+            ),
+            // Framing finds a property declared through `allOf`, as conversion does.
+            (
+                invoke(
+                    "composed",
+                    &format!("{ns}<cfg>{ns}<work_dir>a{ns}</other>b{ns}</workDir>{ns}</cfg>"),
                 ),
                 vec![(
-                    "dir",
-                    serde_json::json!({"workDir": format!("a{ns}</other>b")}),
+                    "composed",
+                    serde_json::json!({"cfg": {"work_dir": format!("a{ns}</other>b")}}),
                 )],
             ),
             (
