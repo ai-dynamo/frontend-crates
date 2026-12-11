@@ -55,6 +55,10 @@ enum Within {
 struct SolarProgress {
     cursor: usize,
     within: Within,
+    /// Accept only argument triples, whitespace and the closer after the name
+    /// line; anything else sets `not_a_call`.
+    strict: bool,
+    not_a_call: bool,
 }
 
 impl SolarProgress {
@@ -77,11 +81,23 @@ impl SolarProgress {
                 continue;
             }
             // Outside a value every marker starts with `<|`; classify each in turn.
-            let Some(at) = tail.find("<|") else {
+            let found = tail.find("<|");
+            if self.strict && self.within == Within::Call {
+                let between = &tail[..found.unwrap_or(tail.len())];
+                if !between.trim_end_matches('<').trim().is_empty() {
+                    self.not_a_call = true;
+                    return None;
+                }
+            }
+            let Some(at) = found else {
                 self.cursor = candidate.len() - usize::from(tail.ends_with('<'));
                 return None;
             };
             let marker = &tail[at..];
+            if self.strict && !self.strict_allows(marker) {
+                self.not_a_call = true;
+                return None;
+            }
             if marker.starts_with(CALL_END) {
                 return Some(self.cursor + at + CALL_END.len());
             }
@@ -121,6 +137,19 @@ impl SolarProgress {
             };
             self.cursor += at + step;
         }
+    }
+
+    /// Whether `marker` can continue a well-formed call: the next argument or
+    /// the closer between arguments, the separator after a key, or a marker
+    /// still arriving.
+    fn strict_allows(&self, marker: &str) -> bool {
+        let allowed: &[&str] = match self.within {
+            Within::Key => &[ARG_VALUE],
+            _ => &[ARG_START, CALL_END, CALL_START],
+        };
+        allowed
+            .iter()
+            .any(|full| marker.starts_with(full) || full.starts_with(marker))
     }
 }
 
@@ -208,16 +237,27 @@ impl InvokeBoundary for SolarBoundary {
         }
         // Inside reasoning only a real call header, a name line as `split_call`
         // reads it, is a native call; a narrated bare opener is stray markup.
+        // It owns the bytes after its name line only while they are argument
+        // triples: a `<|think:end|>` or prose between arguments cannot be argument
+        // data, so the opener is narration and the thought goes on past it.
         if !context.outside_reasoning {
             match name_line(body) {
                 None => return Some(GuidedInvokePrefix::Pending),
                 Some(false) => return Some(GuidedInvokePrefix::Strip(CALL_START.len())),
                 Some(true) => {}
             }
+            if !self.guided.strict {
+                let name_end = body.find('\n').map_or(body.len(), |at| at + 1);
+                self.guided.cursor = CALL_START.len() + name_end;
+                self.guided.strict = true;
+            }
         }
-        self.guided
-            .end(candidate)
-            .map(GuidedInvokePrefix::Strip)
+        let end = self.guided.end(candidate);
+        if self.guided.not_a_call {
+            self.guided = SolarProgress::default();
+            return Some(GuidedInvokePrefix::Strip(CALL_START.len()));
+        }
+        end.map(GuidedInvokePrefix::Strip)
             .or(Some(GuidedInvokePrefix::Pending))
     }
 

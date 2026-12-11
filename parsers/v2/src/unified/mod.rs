@@ -292,8 +292,10 @@ macro_rules! unified_registry {
         /// A vendor registration wins over the built-in of the same name — see
         /// [`register_unified_parser`]. For Nemotron V3 and Solar Open2, both branches
         /// apply the tool-only-turn whitespace rule (issue #406): whitespace-only text
-        /// is dropped from a turn that calls tools and shows no visible text. Other
-        /// families are returned unwrapped. Selection is observable through the
+        /// is dropped from a turn that calls tools and shows no visible text. Solar
+        /// Open2 also drops whitespace after a completed call when the turn has
+        /// visible text, keeping whitespace in front of later prose. Other families
+        /// are returned unwrapped. Selection is observable through the
         /// `tracing::debug!` event emitted here, and it reports vendor and built-in
         /// on the same terms.
         pub fn create_unified_parser_for_family(

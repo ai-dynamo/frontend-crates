@@ -274,6 +274,44 @@ fn guided_native_call_in_reasoning_truncated_at_eof_is_dropped() {
     }
 }
 
+/// A call header inside a thought owns only argument triples. Prose or a
+/// `<|think:end|>` between arguments is not argument data, so the thought ends
+/// there and the guided payload after it still dispatches.
+#[test]
+fn guided_header_in_reasoning_without_arguments_does_not_own_the_stream() {
+    for (input, thought) in [
+        (
+            "Plan: <|tool_call:start|>get_weather\nNeed the city first.<|think:end|>{\"city\":\"Seoul\"}",
+            "Plan: get_weather\nNeed the city first.",
+        ),
+        (
+            "Plan: <|tool_call:start|>get_weather\n<|tool_arg:start|>city<|tool_arg:value|>Seoul<|tool_arg:end|>\n<|think:end|>{\"city\":\"Seoul\"}",
+            "Plan: get_weather\n<|tool_arg:start|>city<|tool_arg:value|>Seoul<|tool_arg:end|>\n",
+        ),
+    ] {
+        for policy in [
+            InvalidGuidedPayloadPolicy::StreamBestEffort,
+            InvalidGuidedPayloadPolicy::RecoverAsText,
+        ] {
+            every_split_init(
+                input,
+                &UnifiedParserInit {
+                    starting_state: UnifiedParserStartingState::Reasoning,
+                    tool_output_mode: UnifiedToolOutputMode::GuidedJson {
+                        named_tool: Some("get_weather".into()),
+                    },
+                    invalid_guided_payload: policy,
+                    ..Default::default()
+                },
+                &[
+                    reasoning(thought),
+                    call("get_weather", json!({"city": "Seoul"})),
+                ],
+            );
+        }
+    }
+}
+
 fn guided_reasoning_case(input: &str) {
     for policy in [
         InvalidGuidedPayloadPolicy::StreamBestEffort,
