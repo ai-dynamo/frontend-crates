@@ -40,8 +40,10 @@ use crate::models::step3_vl::{Step3VlProcessor, Step3VlSizing, Step3VlSpec};
 use crate::{MmError, Result};
 use serde_json::{Map, Value, json};
 
+mod entry;
 mod facts;
 mod media_settings;
+pub use entry::{Marker, ModalityEntry};
 pub use facts::{MediaTokenIds, ModelFacts, PositionKind, ResizeOwner};
 pub use media_settings::{
     MediaSettings, MediaSpecs, MediaStage, MediaStageKind, ModalitySettings, ModalitySpec,
