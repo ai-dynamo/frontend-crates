@@ -2,6 +2,7 @@
   "parsers": [
     {
       "family": "beam",
+      "display_label": null,
       "aliases": [],
       "legacy_configuration_selectors": [],
       "compatible_tool_selectors": [],
@@ -42,6 +43,13 @@
       "errors_are_fatal": true,
       "preserve_message_phases": false,
       "legacy_backend_completion": false,
+      "native_tool_index_allocation": "preserve_source",
+      "require_complete_native_tool_calls": false,
+      "responses_preserve_bare_tool_spelling": false,
+      "retain_for_content_when_tool_calls_disabled": false,
+      "aggregate_content_fallback": "never",
+      "retain_parser_confirmed_calls": false,
+      "render_named_tool_eagerly": false,
       "guidance": {
         "structural_tag": true,
         "whole_turn": true,
@@ -52,12 +60,17 @@
         "forced_tool_choice": "native",
         "from_reasoning_selector": false,
         "owns_reasoning_boundary": false,
-        "frames_structured_output": false
+        "frames_structured_output": false,
+        "required_parallel_tool_calls_as_array": false,
+        "reasoning_aware_json": false,
+        "ignore_backend_reasoning_exclusion": false,
+        "supports_tool_arguments_any_order": true
       },
       "source": "builtin"
     },
     {
       "family": "deepseek_v4",
+      "display_label": null,
       "aliases": [
         "deepseek-v4",
         "deepseekv4"
@@ -127,6 +140,13 @@
       "errors_are_fatal": false,
       "preserve_message_phases": false,
       "legacy_backend_completion": false,
+      "native_tool_index_allocation": "preserve_source",
+      "require_complete_native_tool_calls": false,
+      "responses_preserve_bare_tool_spelling": false,
+      "retain_for_content_when_tool_calls_disabled": false,
+      "aggregate_content_fallback": "never",
+      "retain_parser_confirmed_calls": false,
+      "render_named_tool_eagerly": false,
       "guidance": {
         "structural_tag": true,
         "whole_turn": false,
@@ -137,12 +157,17 @@
         "forced_tool_choice": "generic",
         "from_reasoning_selector": false,
         "owns_reasoning_boundary": false,
-        "frames_structured_output": false
+        "frames_structured_output": false,
+        "required_parallel_tool_calls_as_array": false,
+        "reasoning_aware_json": false,
+        "ignore_backend_reasoning_exclusion": false,
+        "supports_tool_arguments_any_order": true
       },
       "source": "builtin"
     },
     {
       "family": "deepseek_v41",
+      "display_label": null,
       "aliases": [],
       "legacy_configuration_selectors": [],
       "compatible_tool_selectors": [],
@@ -209,6 +234,13 @@
       "errors_are_fatal": false,
       "preserve_message_phases": false,
       "legacy_backend_completion": true,
+      "native_tool_index_allocation": "preserve_source",
+      "require_complete_native_tool_calls": false,
+      "responses_preserve_bare_tool_spelling": false,
+      "retain_for_content_when_tool_calls_disabled": false,
+      "aggregate_content_fallback": "never",
+      "retain_parser_confirmed_calls": false,
+      "render_named_tool_eagerly": false,
       "guidance": {
         "structural_tag": true,
         "whole_turn": false,
@@ -219,12 +251,17 @@
         "forced_tool_choice": "generic",
         "from_reasoning_selector": false,
         "owns_reasoning_boundary": false,
-        "frames_structured_output": false
+        "frames_structured_output": false,
+        "required_parallel_tool_calls_as_array": false,
+        "reasoning_aware_json": false,
+        "ignore_backend_reasoning_exclusion": false,
+        "supports_tool_arguments_any_order": true
       },
       "source": "builtin"
     },
     {
       "family": "ergo",
+      "display_label": null,
       "aliases": [],
       "legacy_configuration_selectors": [],
       "compatible_tool_selectors": [],
@@ -265,6 +302,13 @@
       "errors_are_fatal": false,
       "preserve_message_phases": false,
       "legacy_backend_completion": false,
+      "native_tool_index_allocation": "preserve_source",
+      "require_complete_native_tool_calls": false,
+      "responses_preserve_bare_tool_spelling": false,
+      "retain_for_content_when_tool_calls_disabled": false,
+      "aggregate_content_fallback": "never",
+      "retain_parser_confirmed_calls": false,
+      "render_named_tool_eagerly": false,
       "guidance": {
         "structural_tag": false,
         "whole_turn": false,
@@ -275,12 +319,17 @@
         "forced_tool_choice": "generic",
         "from_reasoning_selector": false,
         "owns_reasoning_boundary": false,
-        "frames_structured_output": false
+        "frames_structured_output": false,
+        "required_parallel_tool_calls_as_array": false,
+        "reasoning_aware_json": false,
+        "ignore_backend_reasoning_exclusion": false,
+        "supports_tool_arguments_any_order": true
       },
       "source": "builtin"
     },
     {
       "family": "gemma4",
+      "display_label": null,
       "aliases": [
         "gemma-4"
       ],
@@ -335,6 +384,13 @@
       "errors_are_fatal": false,
       "preserve_message_phases": false,
       "legacy_backend_completion": false,
+      "native_tool_index_allocation": "preserve_source",
+      "require_complete_native_tool_calls": false,
+      "responses_preserve_bare_tool_spelling": false,
+      "retain_for_content_when_tool_calls_disabled": false,
+      "aggregate_content_fallback": "never",
+      "retain_parser_confirmed_calls": false,
+      "render_named_tool_eagerly": false,
       "guidance": {
         "structural_tag": false,
         "whole_turn": false,
@@ -345,12 +401,17 @@
         "forced_tool_choice": "generic",
         "from_reasoning_selector": false,
         "owns_reasoning_boundary": false,
-        "frames_structured_output": false
+        "frames_structured_output": false,
+        "required_parallel_tool_calls_as_array": false,
+        "reasoning_aware_json": false,
+        "ignore_backend_reasoning_exclusion": false,
+        "supports_tool_arguments_any_order": true
       },
       "source": "builtin"
     },
     {
       "family": "glm47",
+      "display_label": null,
       "aliases": [
         "glm45"
       ],
@@ -405,6 +466,13 @@
       "errors_are_fatal": false,
       "preserve_message_phases": false,
       "legacy_backend_completion": false,
+      "native_tool_index_allocation": "preserve_source",
+      "require_complete_native_tool_calls": false,
+      "responses_preserve_bare_tool_spelling": false,
+      "retain_for_content_when_tool_calls_disabled": false,
+      "aggregate_content_fallback": "never",
+      "retain_parser_confirmed_calls": false,
+      "render_named_tool_eagerly": false,
       "guidance": {
         "structural_tag": true,
         "whole_turn": false,
@@ -415,12 +483,17 @@
         "forced_tool_choice": "generic",
         "from_reasoning_selector": false,
         "owns_reasoning_boundary": false,
-        "frames_structured_output": false
+        "frames_structured_output": false,
+        "required_parallel_tool_calls_as_array": false,
+        "reasoning_aware_json": false,
+        "ignore_backend_reasoning_exclusion": false,
+        "supports_tool_arguments_any_order": true
       },
       "source": "builtin"
     },
     {
       "family": "gpt_oss",
+      "display_label": null,
       "aliases": [
         "harmony"
       ],
@@ -463,6 +536,13 @@
       "errors_are_fatal": false,
       "preserve_message_phases": false,
       "legacy_backend_completion": false,
+      "native_tool_index_allocation": "preserve_source",
+      "require_complete_native_tool_calls": false,
+      "responses_preserve_bare_tool_spelling": false,
+      "retain_for_content_when_tool_calls_disabled": true,
+      "aggregate_content_fallback": "when_native_markers_are_present",
+      "retain_parser_confirmed_calls": false,
+      "render_named_tool_eagerly": false,
       "guidance": {
         "structural_tag": true,
         "whole_turn": false,
@@ -473,12 +553,17 @@
         "forced_tool_choice": "generic",
         "from_reasoning_selector": false,
         "owns_reasoning_boundary": false,
-        "frames_structured_output": true
+        "frames_structured_output": true,
+        "required_parallel_tool_calls_as_array": true,
+        "reasoning_aware_json": false,
+        "ignore_backend_reasoning_exclusion": true,
+        "supports_tool_arguments_any_order": true
       },
       "source": "builtin"
     },
     {
       "family": "hermes",
+      "display_label": null,
       "aliases": [],
       "legacy_configuration_selectors": [],
       "compatible_tool_selectors": [],
@@ -522,6 +607,13 @@
       "errors_are_fatal": false,
       "preserve_message_phases": false,
       "legacy_backend_completion": false,
+      "native_tool_index_allocation": "preserve_source",
+      "require_complete_native_tool_calls": false,
+      "responses_preserve_bare_tool_spelling": false,
+      "retain_for_content_when_tool_calls_disabled": false,
+      "aggregate_content_fallback": "never",
+      "retain_parser_confirmed_calls": false,
+      "render_named_tool_eagerly": false,
       "guidance": {
         "structural_tag": false,
         "whole_turn": false,
@@ -532,12 +624,17 @@
         "forced_tool_choice": "generic",
         "from_reasoning_selector": false,
         "owns_reasoning_boundary": false,
-        "frames_structured_output": false
+        "frames_structured_output": false,
+        "required_parallel_tool_calls_as_array": false,
+        "reasoning_aware_json": false,
+        "ignore_backend_reasoning_exclusion": false,
+        "supports_tool_arguments_any_order": true
       },
       "source": "builtin"
     },
     {
       "family": "kimi_k2",
+      "display_label": null,
       "aliases": [
         "kimi_k25"
       ],
@@ -592,6 +689,13 @@
       "errors_are_fatal": false,
       "preserve_message_phases": false,
       "legacy_backend_completion": false,
+      "native_tool_index_allocation": "preserve_source",
+      "require_complete_native_tool_calls": false,
+      "responses_preserve_bare_tool_spelling": false,
+      "retain_for_content_when_tool_calls_disabled": false,
+      "aggregate_content_fallback": "never",
+      "retain_parser_confirmed_calls": false,
+      "render_named_tool_eagerly": false,
       "guidance": {
         "structural_tag": true,
         "whole_turn": false,
@@ -602,12 +706,17 @@
         "forced_tool_choice": "prefer_tag_for_forced",
         "from_reasoning_selector": false,
         "owns_reasoning_boundary": false,
-        "frames_structured_output": false
+        "frames_structured_output": false,
+        "required_parallel_tool_calls_as_array": false,
+        "reasoning_aware_json": false,
+        "ignore_backend_reasoning_exclusion": false,
+        "supports_tool_arguments_any_order": true
       },
       "source": "builtin"
     },
     {
       "family": "kimi_k3",
+      "display_label": null,
       "aliases": [
         "kimi-k3"
       ],
@@ -659,6 +768,13 @@
       "errors_are_fatal": false,
       "preserve_message_phases": false,
       "legacy_backend_completion": false,
+      "native_tool_index_allocation": "sequential",
+      "require_complete_native_tool_calls": true,
+      "responses_preserve_bare_tool_spelling": true,
+      "retain_for_content_when_tool_calls_disabled": true,
+      "aggregate_content_fallback": "always",
+      "retain_parser_confirmed_calls": false,
+      "render_named_tool_eagerly": false,
       "guidance": {
         "structural_tag": true,
         "whole_turn": false,
@@ -669,12 +785,17 @@
         "forced_tool_choice": "prefer_tag_for_named",
         "from_reasoning_selector": false,
         "owns_reasoning_boundary": false,
-        "frames_structured_output": false
+        "frames_structured_output": false,
+        "required_parallel_tool_calls_as_array": false,
+        "reasoning_aware_json": true,
+        "ignore_backend_reasoning_exclusion": false,
+        "supports_tool_arguments_any_order": true
       },
       "source": "builtin"
     },
     {
       "family": "minimax_m3",
+      "display_label": null,
       "aliases": [
         "minimax-m3"
       ],
@@ -745,6 +866,13 @@
       "errors_are_fatal": false,
       "preserve_message_phases": false,
       "legacy_backend_completion": false,
+      "native_tool_index_allocation": "preserve_source",
+      "require_complete_native_tool_calls": false,
+      "responses_preserve_bare_tool_spelling": false,
+      "retain_for_content_when_tool_calls_disabled": false,
+      "aggregate_content_fallback": "never",
+      "retain_parser_confirmed_calls": false,
+      "render_named_tool_eagerly": false,
       "guidance": {
         "structural_tag": true,
         "whole_turn": false,
@@ -755,12 +883,17 @@
         "forced_tool_choice": "generic",
         "from_reasoning_selector": false,
         "owns_reasoning_boundary": false,
-        "frames_structured_output": false
+        "frames_structured_output": false,
+        "required_parallel_tool_calls_as_array": false,
+        "reasoning_aware_json": false,
+        "ignore_backend_reasoning_exclusion": false,
+        "supports_tool_arguments_any_order": true
       },
       "source": "builtin"
     },
     {
       "family": "mistral_4",
+      "display_label": null,
       "aliases": [],
       "legacy_configuration_selectors": [
         "mistral"
@@ -823,6 +956,13 @@
       "errors_are_fatal": false,
       "preserve_message_phases": false,
       "legacy_backend_completion": false,
+      "native_tool_index_allocation": "preserve_source",
+      "require_complete_native_tool_calls": false,
+      "responses_preserve_bare_tool_spelling": false,
+      "retain_for_content_when_tool_calls_disabled": false,
+      "aggregate_content_fallback": "never",
+      "retain_parser_confirmed_calls": true,
+      "render_named_tool_eagerly": false,
       "guidance": {
         "structural_tag": false,
         "whole_turn": false,
@@ -833,12 +973,17 @@
         "forced_tool_choice": "generic",
         "from_reasoning_selector": false,
         "owns_reasoning_boundary": false,
-        "frames_structured_output": false
+        "frames_structured_output": false,
+        "required_parallel_tool_calls_as_array": false,
+        "reasoning_aware_json": false,
+        "ignore_backend_reasoning_exclusion": false,
+        "supports_tool_arguments_any_order": true
       },
       "source": "builtin"
     },
     {
       "family": "muse_glimmer",
+      "display_label": null,
       "aliases": [
         "muse"
       ],
@@ -886,6 +1031,13 @@
       "errors_are_fatal": false,
       "preserve_message_phases": false,
       "legacy_backend_completion": true,
+      "native_tool_index_allocation": "preserve_source",
+      "require_complete_native_tool_calls": false,
+      "responses_preserve_bare_tool_spelling": false,
+      "retain_for_content_when_tool_calls_disabled": false,
+      "aggregate_content_fallback": "never",
+      "retain_parser_confirmed_calls": false,
+      "render_named_tool_eagerly": false,
       "guidance": {
         "structural_tag": false,
         "whole_turn": false,
@@ -896,12 +1048,17 @@
         "forced_tool_choice": "generic",
         "from_reasoning_selector": false,
         "owns_reasoning_boundary": false,
-        "frames_structured_output": false
+        "frames_structured_output": false,
+        "required_parallel_tool_calls_as_array": false,
+        "reasoning_aware_json": false,
+        "ignore_backend_reasoning_exclusion": false,
+        "supports_tool_arguments_any_order": true
       },
       "source": "builtin"
     },
     {
       "family": "muse_spark",
+      "display_label": "Muse Spark",
       "aliases": [
         "muse_spark_open"
       ],
@@ -947,6 +1104,13 @@
       "errors_are_fatal": false,
       "preserve_message_phases": true,
       "legacy_backend_completion": false,
+      "native_tool_index_allocation": "preserve_source",
+      "require_complete_native_tool_calls": false,
+      "responses_preserve_bare_tool_spelling": false,
+      "retain_for_content_when_tool_calls_disabled": false,
+      "aggregate_content_fallback": "never",
+      "retain_parser_confirmed_calls": false,
+      "render_named_tool_eagerly": true,
       "guidance": {
         "structural_tag": true,
         "whole_turn": false,
@@ -957,12 +1121,17 @@
         "forced_tool_choice": "require_tag_for_forced",
         "from_reasoning_selector": true,
         "owns_reasoning_boundary": true,
-        "frames_structured_output": false
+        "frames_structured_output": false,
+        "required_parallel_tool_calls_as_array": false,
+        "reasoning_aware_json": false,
+        "ignore_backend_reasoning_exclusion": false,
+        "supports_tool_arguments_any_order": false
       },
       "source": "builtin"
     },
     {
       "family": "nemotron_v3",
+      "display_label": null,
       "aliases": [
         "nemotron3"
       ],
@@ -1020,6 +1189,13 @@
       "errors_are_fatal": false,
       "preserve_message_phases": false,
       "legacy_backend_completion": false,
+      "native_tool_index_allocation": "preserve_source",
+      "require_complete_native_tool_calls": false,
+      "responses_preserve_bare_tool_spelling": false,
+      "retain_for_content_when_tool_calls_disabled": false,
+      "aggregate_content_fallback": "never",
+      "retain_parser_confirmed_calls": false,
+      "render_named_tool_eagerly": false,
       "guidance": {
         "structural_tag": true,
         "whole_turn": false,
@@ -1030,12 +1206,17 @@
         "forced_tool_choice": "generic",
         "from_reasoning_selector": false,
         "owns_reasoning_boundary": false,
-        "frames_structured_output": false
+        "frames_structured_output": false,
+        "required_parallel_tool_calls_as_array": false,
+        "reasoning_aware_json": false,
+        "ignore_backend_reasoning_exclusion": false,
+        "supports_tool_arguments_any_order": true
       },
       "source": "builtin"
     },
     {
       "family": "qwen3",
+      "display_label": null,
       "aliases": [
         "qwen3_coder"
       ],
@@ -1092,6 +1273,13 @@
       "errors_are_fatal": false,
       "preserve_message_phases": false,
       "legacy_backend_completion": false,
+      "native_tool_index_allocation": "preserve_source",
+      "require_complete_native_tool_calls": false,
+      "responses_preserve_bare_tool_spelling": false,
+      "retain_for_content_when_tool_calls_disabled": false,
+      "aggregate_content_fallback": "never",
+      "retain_parser_confirmed_calls": false,
+      "render_named_tool_eagerly": false,
       "guidance": {
         "structural_tag": true,
         "whole_turn": false,
@@ -1102,12 +1290,17 @@
         "forced_tool_choice": "generic",
         "from_reasoning_selector": false,
         "owns_reasoning_boundary": false,
-        "frames_structured_output": false
+        "frames_structured_output": false,
+        "required_parallel_tool_calls_as_array": false,
+        "reasoning_aware_json": false,
+        "ignore_backend_reasoning_exclusion": false,
+        "supports_tool_arguments_any_order": true
       },
       "source": "builtin"
     },
     {
       "family": "solar_open2",
+      "display_label": null,
       "aliases": [],
       "legacy_configuration_selectors": [],
       "compatible_tool_selectors": [],
@@ -1165,6 +1358,13 @@
       "errors_are_fatal": false,
       "preserve_message_phases": false,
       "legacy_backend_completion": false,
+      "native_tool_index_allocation": "preserve_source",
+      "require_complete_native_tool_calls": false,
+      "responses_preserve_bare_tool_spelling": false,
+      "retain_for_content_when_tool_calls_disabled": false,
+      "aggregate_content_fallback": "never",
+      "retain_parser_confirmed_calls": false,
+      "render_named_tool_eagerly": false,
       "guidance": {
         "structural_tag": false,
         "whole_turn": false,
@@ -1175,7 +1375,11 @@
         "forced_tool_choice": "generic",
         "from_reasoning_selector": false,
         "owns_reasoning_boundary": false,
-        "frames_structured_output": false
+        "frames_structured_output": false,
+        "required_parallel_tool_calls_as_array": false,
+        "reasoning_aware_json": false,
+        "ignore_backend_reasoning_exclusion": false,
+        "supports_tool_arguments_any_order": true
       },
       "source": "builtin"
     }

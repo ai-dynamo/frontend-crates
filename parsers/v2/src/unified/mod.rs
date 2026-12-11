@@ -94,8 +94,9 @@ pub use events::{
 pub mod prefill;
 mod registration;
 pub use registration::{
-    AutoSelection, BatchPrefill, ForcedToolGuidance, Guidance, NativeGrammar, NativeToolBoundary,
-    RequiredVocabularyToken, TokenPromptPrefix, UnifiedParserDescriptor, UnifiedParserRegistration,
+    AggregateContentFallback, AutoSelection, BatchPrefill, ForcedToolGuidance, Guidance,
+    NativeGrammar, NativeToolBoundary, RequiredVocabularyToken, TokenPromptPrefix,
+    ToolIndexAllocation, UnifiedParserDescriptor, UnifiedParserRegistration,
 };
 pub use thinking::{
     DisabledStart, GrammarScope, KeyRead, OutputStart, ReasoningWhenOff, SilentStart, SwitchKey,
@@ -629,10 +630,12 @@ unified_registry! {
         d.deprecation_note = Some("Muse Spark Open is a different parser: `muse_spark_open`".into());
     }),
     "muse_spark" | "muse_spark_open" => (muse_spark::muse_spark_unified, |d| {
+        d.display_label = Some("Muse Spark".into());
         d.thinking = thinking::ThinkingDecl::new(&[], thinking::Thinking::On);
         d.thinking.reasoning_when_off = thinking::ReasoningWhenOff::AlwaysParse;
         d.native_response_prefix = Some(|output| (output.trim_start(), "to="));
         d.guidance.forced_tool_choice = ForcedToolGuidance::RequireTagForForced;
+        d.guidance.supports_tool_arguments_any_order = false;
         d.guidance.from_reasoning_selector = true;
         d.guidance.owns_reasoning_boundary = true;
         d.preserve_message_phases = true;
@@ -641,6 +644,7 @@ unified_registry! {
         d.batch_markers = Some(("<|start|>", "<|eom|>"));
         d.marker_free_batch_response = false;
         d.native_tool_call_marker = Some("<atem:invoke");
+        d.render_named_tool_eagerly = true;
         d.structural_tag_builder = Some(&crate::structural_tag::builders::MUSE_SPARK);
     }),
     "beam" => (beam::beam_unified, |d| {
@@ -666,11 +670,17 @@ unified_registry! {
         d.structural_tag_builder = Some(&crate::structural_tag::builders::KIMI_K2);
     }),
     "kimi_k3" | "kimi-k3" => (kimi_k3::kimi_k3_unified, |d| {
+        d.native_tool_index_allocation = ToolIndexAllocation::Sequential;
+        d.require_complete_native_tool_calls = true;
+        d.responses_preserve_bare_tool_spelling = true;
+        d.retain_for_content_when_tool_calls_disabled = true;
+        d.aggregate_content_fallback = AggregateContentFallback::Always;
         d.thinking = thinking::ThinkingDecl::new(thinking::BOOL_SWITCH_KEYS, thinking::Thinking::On);
         d.thinking.forward_open_reasoning = true;
         d.thinking.materialize_default = true;
         d.thinking.disable_for_named_tool = true;
         d.guidance.forced_tool_choice = ForcedToolGuidance::PreferTagForNamed;
+        d.guidance.reasoning_aware_json = true;
         d.prompt_style = prefill::PromptStyle::NamedChannels;
         d.reasoning_markers = None;
         d.batch_prefill = BatchPrefill::NamedChannels;
@@ -678,6 +688,7 @@ unified_registry! {
         d.structural_tag_builder = Some(&crate::structural_tag::builders::KIMI_K3);
     }),
     "mistral_4" => (mistral::mistral_unified, |d| {
+        d.retain_parser_confirmed_calls = true;
         d.native_response_prefix = Some(|output| (output.trim_start_matches([' ', '\r', '\n', '\t']), "[THINK]"));
         d.thinking = thinking::ThinkingDecl::new(thinking::EFFORT_SWITCH_KEYS, thinking::Thinking::Off);
         d.thinking.reasoning_when_off = thinking::ReasoningWhenOff::AlwaysParse;
@@ -694,11 +705,15 @@ unified_registry! {
         d.guidance.mistral_lark = true;
     }),
     "gpt_oss" | "harmony" => (harmony::gpt_oss_unified, |d| {
+        d.retain_for_content_when_tool_calls_disabled = true;
+        d.aggregate_content_fallback = AggregateContentFallback::WhenNativeMarkersArePresent;
         d.thinking = thinking::ThinkingDecl::new(&[], thinking::Thinking::On);
         d.thinking.reasoning_when_off = thinking::ReasoningWhenOff::AlwaysParse;
         d.continuation = true;
         d.token_prompt_prefix = Some(harmony::TOKEN_PROMPT_PREFIX);
         d.guidance.frames_structured_output = true;
+        d.guidance.required_parallel_tool_calls_as_array = true;
+        d.guidance.ignore_backend_reasoning_exclusion = true;
         d.prompt_style = prefill::PromptStyle::Harmony;
         d.reasoning_markers = None;
         d.batch_prefill = BatchPrefill::ModelOpensChannels;
@@ -711,6 +726,80 @@ unified_registry! {
 mod tests {
     use super::*;
     use std::cell::Cell;
+
+    #[test]
+    fn registered_descriptors_declare_host_integration_behavior() {
+        let registrations = unified_parser_registrations();
+        let descriptor = |selector: &str| {
+            &registrations
+                .iter()
+                .find(|registration| registration.descriptor.accepts(selector))
+                .unwrap_or_else(|| panic!("missing registration for {selector}"))
+                .descriptor
+        };
+
+        let kimi = descriptor("kimi-k3");
+        assert_eq!(
+            kimi.native_tool_index_allocation,
+            ToolIndexAllocation::Sequential
+        );
+        assert!(kimi.require_complete_native_tool_calls);
+        assert!(kimi.responses_preserve_bare_tool_spelling);
+        assert!(kimi.retain_for_content_when_tool_calls_disabled);
+        assert_eq!(
+            kimi.aggregate_content_fallback,
+            AggregateContentFallback::Always
+        );
+        assert!(kimi.guidance.reasoning_aware_json);
+
+        let mistral = descriptor("mistral_4");
+        assert!(mistral.retain_parser_confirmed_calls);
+        assert!(
+            mistral
+                .required_tokens
+                .iter()
+                .any(|required| required.token == "[ARGS]")
+        );
+
+        let harmony = descriptor("harmony");
+        assert!(harmony.retain_for_content_when_tool_calls_disabled);
+        assert_eq!(
+            harmony.aggregate_content_fallback,
+            AggregateContentFallback::WhenNativeMarkersArePresent
+        );
+        assert!(harmony.guidance.required_parallel_tool_calls_as_array);
+        assert!(harmony.guidance.ignore_backend_reasoning_exclusion);
+
+        let muse = descriptor("muse_spark_open");
+        assert_eq!(muse.display_label.as_deref(), Some("Muse Spark"));
+        assert!(!muse.guidance.supports_tool_arguments_any_order);
+        assert!(muse.render_named_tool_eagerly);
+        assert!(
+            descriptor("qwen3")
+                .guidance
+                .supports_tool_arguments_any_order
+        );
+
+        let default = UnifiedParserDescriptor::new("vendor");
+        assert_eq!(
+            default.native_tool_index_allocation,
+            ToolIndexAllocation::PreserveSource
+        );
+        assert!(!default.require_complete_native_tool_calls);
+        assert!(!default.responses_preserve_bare_tool_spelling);
+        assert!(!default.retain_for_content_when_tool_calls_disabled);
+        assert_eq!(
+            default.aggregate_content_fallback,
+            AggregateContentFallback::Never
+        );
+        assert!(!default.retain_parser_confirmed_calls);
+        assert!(!default.render_named_tool_eagerly);
+        assert!(default.display_label.is_none());
+        assert!(!default.guidance.required_parallel_tool_calls_as_array);
+        assert!(!default.guidance.reasoning_aware_json);
+        assert!(!default.guidance.ignore_backend_reasoning_exclusion);
+        assert!(default.guidance.supports_tool_arguments_any_order);
+    }
 
     #[test]
     fn auto_selection_enforces_descriptor_tool_selector_requirements() {
