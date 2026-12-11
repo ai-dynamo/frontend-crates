@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.11.1](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-parsers-v2-v0.11.0...dynamo-parsers-v2-v0.11.1) - 2026-12-11
+
+### Bug fixes
+
+- *(beam)* Keep bare object parameters open when copying definitions ([#817](https://github.com/ai-dynamo/frontend-crates/pull/817))
+
 ## [0.10.23](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-parsers-v2-v0.10.22...dynamo-parsers-v2-v0.10.23) - 2026-12-11
 
 ### Documentation
