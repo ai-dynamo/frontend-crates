@@ -11,3 +11,6 @@ LICENSE          @ai-dynamo/dynamo-ops-codeowners @ai-dynamo/contributors-fronte
 release-plz.toml @ai-dynamo/dynamo-ops-codeowners @ai-dynamo/contributors-frontend-crates
 RELEASING.md     @ai-dynamo/dynamo-ops-codeowners @ai-dynamo/contributors-frontend-crates
 SECURITY.md      @ai-dynamo/dynamo-ops-codeowners @ai-dynamo/contributors-frontend-crates
+
+# Dynamo Ops owns GitHub workflow definitions. Frontend owns /ci/.
+/.github/workflows/ @ai-dynamo/dynamo-ops-codeowners
