@@ -2716,11 +2716,11 @@ def _assert_m3_string_typed_nested_items(family: str, case: dict) -> None:
     items = [chunk.removeprefix("<item>") for chunk in body.split(marker) if chunk.startswith("<item>")]
     assert items and body == "".join(f"{marker}<item>{item}{marker}</item>" for item in items)
     # Only `keys` changes: every other decoded argument must appear in GOLDEN as is.
-    converted = {**call["arguments"], "keys": json.dumps(items, separators=(",", ":"))}
+    converted = {**call["arguments"], "keys": json.dumps(items, ensure_ascii=False, separators=(",", ":"))}
     assert case["golden"] == [{**call, "arguments": converted}]
-    # The converted text must still satisfy the offered schema.
+    # The converted arguments must still satisfy the offered schema.
     parameters = next(tool for tool in case["tools"] if tool["name"] == call["name"])["parameters"]
-    assert matches_schema(converted["keys"], _fixture_property_schema(parameters, "keys"), parameters)
+    assert matches_schema(converted, parameters, parameters)
 
 
 def _assert_input_carries_events(family: str, scenario: str, case: dict) -> None:
