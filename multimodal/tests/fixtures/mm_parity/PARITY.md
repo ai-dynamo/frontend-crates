@@ -29,6 +29,8 @@ included, and one for each known gap of the crate.
 | [Phi-3.5-vision-instruct](parity/phi-3.5-vision.md) | 34 | 0 | same | - | - | - |
 | [Qwen2-VL-2B-Instruct](parity/qwen2-vl.md) | 5 | 0 | same | same | same | omits mrope, features |
 | [Qwen3-Omni-30B-A3B-Instruct](parity/qwen3-omni.md) | 15 | 2 | known gaps | - | - | cannot run |
+| [Step-3.7-Flash](parity/step-3.7-flash.md) | 20 | 0 | features, ids, offsets, grid | - | features, ids, offsets, grid | - |
+| [step3](parity/step3.md) | 37 | 0 | same | - | features, ids, offsets, grid | - |
 
 A framework cell lists the fields where the framework differs from HF. The model
 page gives the reason for each. `same`: no difference. `known gaps`: the crate

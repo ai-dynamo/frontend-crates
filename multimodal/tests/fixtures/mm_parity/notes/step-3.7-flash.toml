@@ -1,0 +1,18 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+# One sentence for each difference from HF in step-3.7-flash.json. README.md, "The report",
+# gives the format. A comment names the code that the sentence rests on.
+
+["dynamo-multimodal"]
+# multimodal/src/models/step3_vl.rs: `window` tests `long < GLOBAL` for `Step3VlSizing::Vllm`,
+# and `plan` cuts no windows when `enable_patch` is false.
+features = "With `sizing = vllm`, the crate cuts 504-pixel crops from an image whose long side is exactly 728 and whose aspect ratio is at most 4, as vLLM does, where the checkpoint's processor cuts crops of the short side or none, and with `enable_patch = false` it cuts no crops, which the checkpoint's processor has no option for."
+"ids, offsets, grid" = "With `sizing = vllm`, the crate gives the 728x20 image, which pads to 728x728, four 504-pixel crops and their tokens, as vLLM does, where HF gives it none, and with `enable_patch = false` it gives the 800x600 image no crops, where HF gives it two."
+
+[vllm]
+# vllm 4e3463c87: transformers_utils/processors/step3_vl.py ImagePatcher.determine_window_size
+# tests `long < 728`, and get_num_patches and __call__ cut no patches when enable_patch is
+# false; models/step3_vl.py get_image_processor takes enable_patch from the request's
+# mm_processor_kwargs before vision_config.
+features = "vLLM cuts 504-pixel crops from an image whose long side is exactly 728 and whose aspect ratio is at most 4, where the checkpoint's processor cuts crops of the short side or none, and it cuts no crops when the request sets `enable_patch` to false, which the checkpoint's processor ignores."
+"ids, offsets, grid" = "vLLM tests `long < 728` where the checkpoint's processor tests `long <= 728`, so it gives the 728x20 image, which pads to 728x728, four 504-pixel crops and their tokens, where HF gives it none, and a request that sets `enable_patch` to false gets no crops and no crop tokens."

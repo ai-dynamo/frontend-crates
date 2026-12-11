@@ -146,6 +146,14 @@ impl ProcessorSpec {
             ProcessorSpec::Inkling2(spec) => (Rope1D, Family, ids(spec.image_token_id)),
             ProcessorSpec::Llava(spec) => (Rope1D, ImageProcessor, ids(spec.image_token_id)),
             ProcessorSpec::Phi3V(spec) => (Rope1D, Family, ids(spec.image_token_id)),
+            ProcessorSpec::Step3Vl(spec) => (
+                Rope1D,
+                Family,
+                MediaTokenIds {
+                    image_end: Some(spec.image_end_token_id),
+                    ..ids(spec.image_token_id)
+                },
+            ),
             ProcessorSpec::Gemma4(spec) => (
                 Rope1D,
                 ImageProcessor,
@@ -226,6 +234,7 @@ impl ProcessorSpec {
             | ProcessorSpec::Inkling2(_)
             | ProcessorSpec::Llava(_)
             | ProcessorSpec::Phi3V(_)
+            | ProcessorSpec::Step3Vl(_)
             | ProcessorSpec::Gemma4(_)
             | ProcessorSpec::LlavaNext(_)
             | ProcessorSpec::Llama4(_)
@@ -267,7 +276,8 @@ fn resampler(spec: &mut ProcessorSpec) -> Option<&mut Resampler> {
         | ProcessorSpec::MuseSparkOmni(_)
         | ProcessorSpec::Inkling(_)
         | ProcessorSpec::Inkling2(_)
-        | ProcessorSpec::Phi3V(_) => None,
+        | ProcessorSpec::Phi3V(_)
+        | ProcessorSpec::Step3Vl(_) => None,
         #[cfg(feature = "audio")]
         ProcessorSpec::Qwen3Asr(_) => None,
     }
