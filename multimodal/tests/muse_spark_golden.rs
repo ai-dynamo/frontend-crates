@@ -12,12 +12,16 @@
 
 mod common;
 
+use common::{
+    muse_spark_audio_spec as audio_spec, muse_spark_fixture as fixture,
+    muse_spark_video_spec as video_spec,
+};
+
 use std::collections::VecDeque;
-use std::path::Path;
 
 use dynamo_multimodal::image::decode::DecodeLimits;
 use dynamo_multimodal::models::muse_spark::{
-    MuseSparkAudioSpec, MuseSparkOmniSpec, MuseSparkProcessor, MuseSparkSpec,
+    MuseSparkAudioSpec, MuseSparkProcessor, MuseSparkSpec,
 };
 use dynamo_multimodal::processor::{
     DecodedMedia, Geometry, MediaMetadata, MmFamilyProcessor, Modality, TensorData, TextEncoder,
@@ -25,14 +29,6 @@ use dynamo_multimodal::processor::{
 use dynamo_multimodal::registry::{ProcessorSpec, processor_from_spec, spec_from_model_dir};
 use dynamo_multimodal::{MmError, token_layout};
 use serde_json::{Value, json};
-
-fn fixture(name: &str) -> Value {
-    common::read_json(
-        &Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/fixtures/muse_spark")
-            .join(name),
-    )
-}
 
 /// Cases that SGLang serves and the crate refuses with `InvalidInput`; the
 /// test fails when one starts to pass.
@@ -449,26 +445,6 @@ fn ids_resolve_from_a_unigram_vocabulary() {
     assert_eq!(ids_from_tokenizer("unigram", tokenizer), (1, 2, 3));
 }
 
-/// The checkpoint's video values, as `generate_video.py` sets them.
-fn video_spec() -> MuseSparkOmniSpec {
-    let spec = serde_json::from_value(json!({
-        "family": "muse_spark",
-        "image_token_id": 200092, "image_start_token_id": 200080, "image_end_token_id": 200081,
-        "patch_size": 14, "merge_size": 2, "min_image_tokens": 1, "max_image_tokens": 4096,
-        "image_mean": [0.5, 0.5, 0.5], "image_std": [0.5, 0.5, 0.5],
-        "video": {
-            "video_token_id": 200091, "video_start_token_id": 200082, "video_end_token_id": 200083,
-            "frame_separator_token_id": 200087, "patch_temporal": 2, "sampling_fps": 2.0,
-            "max_frames": 600, "max_tokens_per_frame": 256,
-            "timestamp_format": "Time: {timestamp:.2f}s"
-        }
-    }));
-    let Ok(ProcessorSpec::MuseSparkOmni(spec)) = spec else {
-        panic!("a spec with video is ProcessorSpec::MuseSparkOmni");
-    };
-    spec
-}
-
 #[test]
 fn video_spec_gives_the_video_token_id_in_its_facts() {
     let facts = ProcessorSpec::MuseSparkOmni(video_spec())
@@ -578,21 +554,6 @@ fn video_features_match_sglang() {
             2 + 2 + clips * (2 + per_clip) + clips - 1
         );
         assert_eq!(expanded.feature_ranges[0].len(), clips);
-    }
-}
-
-/// `video_spec` with the checkpoint's audio values, as `audio.json` records them.
-fn audio_spec() -> MuseSparkOmniSpec {
-    let audio = fixture("audio.json");
-    let id = |key: &str| i32::try_from(audio["ids"][key].as_i64().unwrap()).unwrap();
-    MuseSparkOmniSpec {
-        audio: Some(MuseSparkAudioSpec {
-            audio_token_id: id("audio"),
-            audio_start_token_id: id("audio_start"),
-            audio_end_token_id: id("audio_end"),
-            samples_per_token: u32::try_from(audio["samples_per_token"].as_u64().unwrap()).unwrap(),
-        }),
-        ..video_spec()
     }
 }
 
