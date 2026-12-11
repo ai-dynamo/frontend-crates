@@ -1355,7 +1355,7 @@ fn feature_buffer(len: Option<usize>) -> Result<Vec<u16>> {
 /// The video rules of a covered profile. They come from the whole profile, not
 /// from one field, so a new profile states its own.
 #[derive(Clone, Copy, Debug, Default)]
-struct VideoRules {
+pub(crate) struct VideoRules {
     /// The processor expands only the first video of a prompt.
     first_video_only: bool,
     /// The processor writes every video token, so `pruning_rate` must be 0.
@@ -1365,7 +1365,7 @@ struct VideoRules {
     tile_sized_frames: bool,
 }
 
-fn check_profile(spec: &NemotronVlSpec) -> Result<VideoRules> {
+pub(crate) fn check_profile(spec: &NemotronVlSpec) -> Result<VideoRules> {
     let video = (spec.video.as_ref()).map(|video| {
         let pruned_tokens = (video.pruning_rate > 0.0).then_some(video.pruned_tokens);
         (pruned_tokens, video.missing_fps, video.prompt)
