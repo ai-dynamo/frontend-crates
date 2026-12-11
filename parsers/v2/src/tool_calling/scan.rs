@@ -1302,6 +1302,11 @@ pub(crate) trait InvokeBoundary: Send {
         false
     }
 
+    /// Whether this candidate includes its grammar's explicit call terminator.
+    fn has_terminator(&self, invoke: &str, terminator: &str) -> bool {
+        invoke.ends_with(terminator)
+    }
+
     /// Locate an opener-less invoke owned by this family.
     fn bare_invoke_start(&self, _text: &str) -> Option<usize> {
         None
@@ -2605,6 +2610,15 @@ impl<E: InvokeEmitter> WrappedBlockScanner<E> {
         invoke: &str,
         tool_index: usize,
     ) -> anyhow::Result<Option<Vec<ToolCallDelta>>> {
+        if self.policy.malformed == MalformedToolCallPolicy::Reject
+            && !self.finish_at_eos
+            && !self.invoke_boundary.as_ref().map_or_else(
+                || invoke.ends_with(&self.spec.invoke_end),
+                |boundary| boundary.has_terminator(invoke, &self.spec.invoke_end),
+            )
+        {
+            self.drop_incomplete_call()?;
+        }
         match self.emitter.parse_invoke_deltas(invoke, tool_index) {
             Ok(ref deltas)
                 if self.policy.malformed == MalformedToolCallPolicy::Reject
@@ -2627,6 +2641,15 @@ impl<E: InvokeEmitter> WrappedBlockScanner<E> {
                     );
                 }
                 Ok(Some(deltas))
+            }
+            Err(error) if self.policy.malformed == MalformedToolCallPolicy::Reject => {
+                Err(if error.is::<MalformedToolCall>() {
+                    error
+                } else {
+                    error.context(MalformedToolCall {
+                        reason: "malformed tool-call body",
+                    })
+                })
             }
             Err(error)
                 if self.policy.malformed == MalformedToolCallPolicy::Drop
@@ -3798,6 +3821,20 @@ impl<E: InvokeEmitter> WrappedBlockScanner<E> {
                     && !self.block_is_invoke()
                     && let Some((end_pos, end_len)) = self.closing_block_end(invoke_start)
                 {
+                    let held = self
+                        .spec
+                        .block_starts
+                        .iter()
+                        .find_map(|opener| self.uncommitted_block.strip_prefix(opener))
+                        .unwrap_or(&self.uncommitted_block);
+                    if self.policy.malformed == MalformedToolCallPolicy::Reject
+                        && (!held.trim().is_empty() || !self.buffer[..end_pos].trim().is_empty())
+                    {
+                        return Err(MalformedToolCall {
+                            reason: "tool-call block contains no invocation",
+                        }
+                        .into());
+                    }
                     // Complete block fully closed: drop its markup and resume
                     // keeping natural text (inter-block / trailing). Any later
                     // block re-enters `in_block` and re-suppresses its markup.

@@ -369,6 +369,68 @@ mod tests {
     }
 
     #[test]
+    fn default_completion_tracks_open_mistral_headers() {
+        use crate::unified::NativeToolCompletion;
+        for prefix in ["", "[TOOL_CALLS]f[ARGS]{}"] {
+            for tail in ["", "g", "g[CALL_ID]abc", "g[ARGS]", "g[ARGS]{"] {
+                for eos in [false, true] {
+                    let mut parser = mistral_unified(&[]);
+                    parser.push(&format!("{prefix}[TOOL_CALLS]{tail}")).unwrap();
+                    assert!(parser.has_pending_native_tool_call(), "{tail}");
+                    if tail.is_empty() {
+                        if eos {
+                            parser.finish_at_eos().unwrap();
+                        } else {
+                            parser.finish().unwrap();
+                        }
+                        assert_eq!(
+                            parser.native_tool_completion(),
+                            Some(NativeToolCompletion::IncompleteCall)
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn reject_partial_marker_after_a_name_retains_the_incomplete_call() {
+        use crate::unified::{MalformedToolCall, MalformedToolCallPolicy, ToolCallPolicy};
+        for marker in ["[AR", "[CALL_", "[TOOL_"] {
+            let tail = format!("[TOOL_CALLS]g{marker}");
+            let input = format!("[TOOL_CALLS]f[ARGS]{{\"x\": \"1\"}}{tail}");
+            for width in [1, 3, 7, input.len()] {
+                for eos in [false, true] {
+                    let mut parser = mistral_unified(&[]);
+                    parser
+                        .set_tool_call_policy(ToolCallPolicy {
+                            malformed: MalformedToolCallPolicy::Reject,
+                            ..Default::default()
+                        })
+                        .unwrap();
+                    let mut events = Vec::new();
+                    for chunk in input.as_bytes().chunks(width) {
+                        events.extend(parser.push(std::str::from_utf8(chunk).unwrap()).unwrap());
+                    }
+                    assert!(parser.has_pending_native_tool_call());
+                    let error = if eos {
+                        parser.finish_at_eos()
+                    } else {
+                        parser.finish()
+                    }
+                    .unwrap_err();
+                    assert!(error.is::<MalformedToolCall>());
+                    assert_eq!(
+                        assemble(&events),
+                        vec![call("f", serde_json::json!({"x":"1"}))]
+                    );
+                    assert_eq!(parser.reset(), tail);
+                }
+            }
+        }
+    }
+
+    #[test]
     fn reasoning_then_call() {
         assert_every_split(
             r#"[THINK]Need the weather.[/THINK][TOOL_CALLS]get_weather[ARGS]{"city": "Paris"}"#,

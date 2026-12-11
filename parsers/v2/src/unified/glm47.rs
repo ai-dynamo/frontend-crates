@@ -33,6 +33,41 @@ mod tests {
     };
 
     #[test]
+    fn rejecting_finish_recovers_only_uncommitted_bytes() {
+        use crate::unified::{
+            MalformedToolCall, MalformedToolCallPolicy, ToolCallPolicy, UnifiedParserOutput,
+        };
+        let input = "<tool_call>run<arg_key>cmd</arg_key><arg_value>literal </tool_call> text <tool_call>get_time";
+        for width in [1, 3, 7, input.len()] {
+            for eos in [false, true] {
+                let mut parser = glm47_unified(&tools());
+                parser
+                    .set_tool_call_policy(ToolCallPolicy {
+                        malformed: MalformedToolCallPolicy::Reject,
+                        ..Default::default()
+                    })
+                    .unwrap();
+                let mut out = UnifiedParserOutput::default();
+                for chunk in input.as_bytes().chunks(width) {
+                    parser
+                        .parse_into(std::str::from_utf8(chunk).unwrap(), &mut out)
+                        .unwrap();
+                }
+                let before = out.events.clone();
+                let error = if eos {
+                    parser.finish_at_eos()
+                } else {
+                    parser.finish()
+                }
+                .unwrap_err();
+                assert!(error.is::<MalformedToolCall>());
+                assert_eq!(out.events, before);
+                assert_eq!(parser.reset(), "<tool_call>get_time");
+            }
+        }
+    }
+
+    #[test]
     fn native_completion_reports_a_call_discarded_at_eof() {
         use crate::unified::{NativeToolCompletion, UnifiedParserOutput};
         let mut parser = glm47_unified(&tools());

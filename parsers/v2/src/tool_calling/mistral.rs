@@ -303,6 +303,15 @@ impl CallScan {
             Phase::Name => {
                 let name = text[self.name_start..].trim();
                 if !is_tool_name(name) {
+                    if let Some(at) = name.find('[')
+                        && !name[..at].trim().is_empty()
+                        && is_tool_name(name[..at].trim())
+                        && [ARGS, CALL_ID, TOOL_CALLS]
+                            .iter()
+                            .any(|marker| marker.starts_with(&name[at..]))
+                    {
+                        return None;
+                    }
                     self.rejected += 1;
                     self.phase = Some(Phase::Lead);
                     return None;

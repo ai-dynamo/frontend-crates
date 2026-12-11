@@ -112,8 +112,10 @@ pub trait UnifiedParser: Send {
     /// Flush buffered partial state at end of stream.
     ///
     /// Open reasoning is promoted here rather than dropped or leaked as text,
-    /// and an unrecoverable partial tool call is dropped without erroring
-    /// (policy P2 — best-effort recovery).
+    /// and the default policy drops an unrecoverable partial tool call (policy P2).
+    /// Under Reject, malformed calls error. An error returns no output from this
+    /// advance, including events committed before it; `reset` recovers only bytes
+    /// that remain uncommitted, not those earlier events.
     ///
     /// The peer traits give this a default that returns nothing. It is REQUIRED here:
     /// the signature a caller sees is identical, but a family that forgets to flush
