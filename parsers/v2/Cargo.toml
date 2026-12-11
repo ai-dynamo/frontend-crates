@@ -2,15 +2,17 @@
 # SPDX-License-Identifier: Apache-2.0
 [package]
 name = "dynamo-parsers-v2"
-version = "0.10.23"
+version = "0.11.0"
 edition.workspace = true
 license = "Apache-2.0"
 description = "Token-incremental tool-call streaming parsers for Dynamo"
 # The GLM matrix test includes shared workspace inputs outside this crate.
 exclude = ["tests/glm47/**"]
+default-run = "dynamo-parsers-v2"
 
 [features]
 test-utils = []
+quote-aware-default = []
 arbitrary-precision = ["serde_json/arbitrary_precision"]
 
 [dependencies]

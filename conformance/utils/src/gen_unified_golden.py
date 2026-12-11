@@ -2849,6 +2849,31 @@ for _named in [False, True]:
         )}),
     ))
 
+# Qi's constructed review repro combines an argument-owned closer with the real
+# reasoning closer after a bare invoke. No live MiniMax model output was captured.
+EDGE.append((
+    "minimax_m3_bare_invoke_reasoning_close_after_call",
+    "Authored 2026-12-05 from Qi's constructed review repro, not a live model run. With prompt-prefilled reasoning, Plan. precedes a bare lookup invoke whose q string contains a literal </mm:think>; the real closer follows </invoke>. Keep Plan. in reasoning, preserve the argument marker, emit lookup, and expose Answer as text. Model output is unverified.",
+    ["I2", "I5", "P6", "I7"],
+    [
+        {"kind": "reasoning", "text": "Plan. "},
+        {"kind": "tool_call", "name": "lookup", "arguments": {"q": "literal </mm:think> suffix"}},
+        {"kind": "text", "text": "Answer"},
+    ],
+    {"starting_state": "Reasoning", "tool_output_mode": "Native", "named_tool": None},
+    {"finish_reason": "stop"},
+    OnlyFamilies({"minimax_m3": (
+        'Plan. ]<]minimax[>[<invoke name="lookup">'
+        "]<]minimax[>[<q>literal </mm:think> suffix]<]minimax[>[</q>]"
+        "<]minimax[>[</invoke></mm:think>Answer",
+        D("UNSUPPORTED", "vLLM does not capture this MiniMax native-prefill repro."),
+        M,
+    )}),
+    [{"name": "lookup", "parameters": {
+        "type": "object", "properties": {"q": {"type": "string"}},
+    }}],
+))
+
 # A control marker in a response that the prompt already opened is text, not structure.
 # Muse exercises this through its unframed recipient headers; marker-pair families use
 # their reasoning envelope. The bytes differ, but each variant tests the same request

@@ -69,6 +69,7 @@ mod shared_input;
 pub mod solar_open2;
 #[cfg(test)]
 mod streaming_checkpoints;
+pub mod thinking;
 
 use crate::tool_calling::json_prefix::JsonPrefixState;
 
@@ -89,6 +90,16 @@ pub use events::{
     MalformedToolCall, MalformedToolCallPolicy, MessagePhase, NativeToolCompletion,
     ReasoningPrefillState, ToolCallPolicy, UnifiedEvent, UnifiedParserEvent, UnifiedParserInit,
     UnifiedParserInputCapabilities, UnifiedParserStartingState, UnifiedToolOutputMode,
+};
+pub mod prefill;
+mod registration;
+pub use registration::{
+    AutoSelection, BatchPrefill, ForcedToolGuidance, Guidance, NativeGrammar, NativeToolBoundary,
+    RequiredVocabularyToken, TokenPromptPrefix, UnifiedParserDescriptor, UnifiedParserRegistration,
+};
+pub use thinking::{
+    DisabledStart, GrammarScope, KeyRead, OutputStart, ReasoningWhenOff, SilentStart, SwitchKey,
+    Thinking, ThinkingDecl, ThinkingError, ThinkingRequest,
 };
 mod parser;
 pub use parser::{UnifiedParser, UnifiedParserContinuation, UnifiedParserExt};
@@ -148,6 +159,22 @@ pub fn is_token_native_unified_family(family: &str) -> bool {
     TOKEN_NATIVE_UNIFIED_FAMILIES.contains(&family)
 }
 
+/// Descriptors for built-ins that need model-bound token protocols instead of the
+/// context-free tools factory. They are discoverable, but intentionally excluded
+/// from [`unified_parser_registrations`] because their protocol is request-specific.
+pub fn token_native_unified_descriptors() -> Vec<UnifiedParserDescriptor> {
+    TOKEN_NATIVE_UNIFIED_FAMILIES
+        .iter()
+        .map(|family| {
+            let mut descriptor = UnifiedParserDescriptor::new(*family);
+            descriptor.text_input = false;
+            descriptor.token_id_input = true;
+            descriptor.preserve_special_tokens = true;
+            descriptor
+        })
+        .collect()
+}
+
 /// Vendor-supplied families, consulted BEFORE the built-in table.
 ///
 /// Checking this first is what makes "implement your own version of a family we
@@ -155,7 +182,7 @@ pub fn is_token_native_unified_family(family: &str) -> bool {
 /// whole process, and unregistering restores it. An add-only registry would force a
 /// vendor who disagrees with one of our families to fork the crate.
 static VENDOR_PARSERS: std::sync::LazyLock<
-    std::sync::RwLock<std::collections::HashMap<String, UnifiedParserFactory>>,
+    std::sync::RwLock<std::collections::HashMap<String, UnifiedParserRegistration>>,
 > = std::sync::LazyLock::new(|| std::sync::RwLock::new(std::collections::HashMap::new()));
 
 /// Register `factory` for `family`, returning whatever it displaced.
@@ -165,6 +192,10 @@ static VENDOR_PARSERS: std::sync::LazyLock<
 /// still there and returns as soon as this registration is removed. Callers that
 /// care whether they are shadowing should ask
 /// [`builtin_unified_families`] first.
+///
+/// Factory-only overrides retain selector routing. The host can call
+/// [`UnifiedParserRegistration::preserves_special_tokens`] to query the factory.
+/// Use [`register_unified_parser_with_descriptor`] for additional integration policy.
 ///
 /// # Startup-only
 ///
@@ -181,67 +212,266 @@ pub fn register_unified_parser(
     family: &str,
     factory: UnifiedParserFactory,
 ) -> Option<UnifiedParserFactory> {
-    // Register under the CANONICAL name. A built-in family can be reached by more
-    // than one routing name (`qwen3` and `qwen3_coder` are one grammar), and keying
-    // on the caller's spelling shadowed only the spelling they happened to use:
-    // `register_unified_parser("qwen3", ..)` left `qwen3_coder` on the built-in, so
-    // the same family silently ran two different parsers depending on how the
-    // request was routed. Canonicalizing on both sides is what makes "replace a
-    // family this crate ships" true for every name that family answers to.
-    let key = canonical_unified_family(family).unwrap_or(family);
-    let previous = VENDOR_PARSERS
-        .write()
-        .unwrap_or_else(|e| e.into_inner())
-        .insert(key.to_string(), factory);
+    let mut descriptor = UnifiedParserDescriptor::new(family);
+    if let Some(active) = resolve_unified_parser_pair(Some(family), None) {
+        descriptor.compatible_tool_selectors = active.descriptor.compatible_tool_selectors;
+        descriptor.legacy_configuration_selectors =
+            active.descriptor.legacy_configuration_selectors;
+        descriptor.auto_selection = active.descriptor.auto_selection;
+        descriptor.auto_without_tool_selectors = active.descriptor.auto_without_tool_selectors;
+    }
+    register_linked_unified_parser(descriptor, registration::Factory::LegacyLinked(factory))
+        .expect("an existing or default descriptor is valid")
+        .and_then(|entry| entry.factory.linked())
+}
+
+/// Register metadata and factory atomically during startup. Aliases may not steal another family.
+pub fn register_unified_parser_with_descriptor(
+    descriptor: UnifiedParserDescriptor,
+    factory: UnifiedParserFactory,
+) -> Result<Option<UnifiedParserRegistration>> {
+    register_linked_unified_parser(descriptor, registration::Factory::Linked(factory))
+}
+
+fn register_linked_unified_parser(
+    mut descriptor: UnifiedParserDescriptor,
+    factory: registration::Factory,
+) -> Result<Option<UnifiedParserRegistration>> {
+    let requested = descriptor.family.clone();
+    anyhow::ensure!(
+        !descriptor.family.is_empty(),
+        "parser family must not be empty"
+    );
+    if let Some(builtin) = builtin_unified_registrations()
+        .iter()
+        .find(|entry| {
+            entry
+                .descriptor
+                .claims_configured_selector(&descriptor.family)
+        })
+        .cloned()
+    {
+        descriptor.family = builtin.descriptor.family;
+        descriptor.aliases.extend(builtin.descriptor.aliases);
+        descriptor
+            .legacy_configuration_selectors
+            .extend(builtin.descriptor.legacy_configuration_selectors);
+    }
+    descriptor.guidance.structural_tag = descriptor.structural_tag_builder.is_some();
+    descriptor.guidance.whole_turn = descriptor
+        .structural_tag_builder
+        .is_some_and(|builder| builder.constrains_every_turn());
+    let mut vendors = VENDOR_PARSERS.write().unwrap_or_else(|e| e.into_inner());
+    if let Some(previous) = vendors.values().find(|entry| {
+        entry
+            .descriptor
+            .claims_configured_selector(&descriptor.family)
+    }) {
+        descriptor.family = previous.descriptor.family.clone();
+        descriptor
+            .aliases
+            .extend(previous.descriptor.aliases.clone());
+        descriptor.legacy_configuration_selectors.extend(
+            previous
+                .descriptor
+                .legacy_configuration_selectors
+                .iter()
+                .cloned(),
+        );
+    }
+    descriptor.aliases.sort();
+    descriptor.aliases.dedup();
+    descriptor.legacy_configuration_selectors.sort();
+    descriptor.legacy_configuration_selectors.dedup();
+    descriptor.validate()?;
+    let builtins = builtin_unified_registrations();
+    for name in descriptor.configured_selectors() {
+        anyhow::ensure!(!name.is_empty(), "parser alias must not be empty");
+        let collision = builtins.iter().chain(vendors.values()).any(|entry| {
+            entry.descriptor.family != descriptor.family
+                && entry.descriptor.claims_configured_selector(name)
+        });
+        anyhow::ensure!(
+            !collision,
+            "parser selector '{name}' belongs to another family"
+        );
+    }
+    let family = descriptor.family.clone();
+    let shadows_builtin = builtin_unified_registrations()
+        .iter()
+        .any(|entry| entry.descriptor.claims_configured_selector(&requested));
+    let previous = vendors.insert(
+        family.clone(),
+        UnifiedParserRegistration {
+            descriptor,
+            factory,
+            vendor: true,
+            requested_selector: None,
+        },
+    );
     tracing::info!(
         target: "dynamo_parsers_v2",
-        family = key,
-        requested = family,
-        shadows_builtin = canonical_unified_family(family).is_some(),
+        family = %family,
+        requested = %requested,
+        shadows_builtin,
         replaced_vendor = previous.is_some(),
         "unified parser registered"
     );
-    previous
+    Ok(previous)
 }
 
-/// Remove a vendor registration, returning it. A shadowed built-in becomes
-/// reachable again.
-///
-/// Accepts any alias of the family, matching [`register_unified_parser`], and
-/// inherits its STARTUP-ONLY guidance: a create that read the table before this call
-/// can still finish building the parser it removes, so the returned factory may be used
-/// once more after this returns.
+/// Remove a startup registration through its canonical name or alias.
 pub fn unregister_unified_parser(family: &str) -> Option<UnifiedParserFactory> {
-    let key = canonical_unified_family(family).unwrap_or(family);
-    VENDOR_PARSERS
-        .write()
-        .unwrap_or_else(|e| e.into_inner())
-        .remove(key)
+    let mut vendors = VENDOR_PARSERS.write().unwrap_or_else(|e| e.into_inner());
+    let key = vendors
+        .values()
+        .find(|entry| entry.descriptor.claims_configured_selector(family))?
+        .descriptor
+        .family
+        .clone();
+    vendors
+        .remove(&key)
+        .and_then(|entry| entry.factory.linked())
 }
 
 /// Families currently registered by a vendor, sorted.
 pub fn vendor_unified_families() -> Vec<String> {
-    let mut v: Vec<String> = VENDOR_PARSERS
+    let mut names: Vec<_> = VENDOR_PARSERS
         .read()
         .unwrap_or_else(|e| e.into_inner())
         .keys()
         .cloned()
         .collect();
-    v.sort();
-    v
+    names.sort();
+    names
 }
 
-/// Look up a vendor factory without constructing anything.
-///
-/// Canonicalizes first, so every alias of a built-in family resolves to the same
-/// vendor registration.
-fn vendor_factory(family: &str) -> Option<UnifiedParserFactory> {
-    let key = canonical_unified_family(family).unwrap_or(family);
-    VENDOR_PARSERS
-        .read()
-        .unwrap_or_else(|e| e.into_inner())
-        .get(key)
-        .copied()
+/// Snapshot effective registrations without constructing parser state.
+pub fn unified_parser_registrations() -> Vec<UnifiedParserRegistration> {
+    let vendors = VENDOR_PARSERS.read().unwrap_or_else(|e| e.into_inner());
+    let mut entries = builtin_unified_registrations().to_vec();
+    entries.retain(|entry| !vendors.contains_key(&entry.descriptor.family));
+    entries.extend(vendors.values().cloned());
+    entries.sort_by(|a, b| a.descriptor.family.cmp(&b.descriptor.family));
+    entries
+}
+
+/// Resolve aliases against the same effective factory and metadata snapshot.
+pub fn resolve_unified_parser(selector: &str) -> Option<UnifiedParserRegistration> {
+    let vendors = VENDOR_PARSERS.read().unwrap_or_else(|e| e.into_inner());
+    let mut entry = vendors
+        .values()
+        .find(|entry| entry.descriptor.accepts(selector))
+        .cloned()
+        .or_else(|| {
+            builtin_unified_registrations()
+                .iter()
+                .find(|entry| entry.descriptor.accepts(selector))
+                .cloned()
+        });
+    drop(vendors);
+    if let Some(entry) = &mut entry {
+        entry.requested_selector = Some(selector.to_owned());
+    }
+    entry
+}
+
+/// Resolve compatible selectors, preferring the reasoning grammar when it borrows tool syntax.
+pub fn resolve_unified_parser_pair(
+    tool: Option<&str>,
+    reasoning: Option<&str>,
+) -> Option<UnifiedParserRegistration> {
+    let mut entry =
+        resolve_unified_parser_pair_in(&unified_parser_registrations(), tool, reasoning)?.clone();
+    entry.requested_selector = Some(format!("tool={tool:?}, reasoning={reasoning:?}"));
+    Some(entry)
+}
+
+fn configured_selector_family<'a>(
+    entries: &'a [UnifiedParserRegistration],
+    selector: &str,
+) -> Option<&'a str> {
+    if let Some(entry) = entries
+        .iter()
+        .find(|entry| entry.descriptor.accepts(selector))
+    {
+        return Some(&entry.descriptor.family);
+    }
+    let mut matches = entries
+        .iter()
+        .filter(|entry| entry.descriptor.claims_configured_selector(selector));
+    let entry = matches.next()?;
+    matches.next().is_none().then_some(&entry.descriptor.family)
+}
+
+/// Resolve a selector pair using one host-retained effective catalog.
+pub fn resolve_unified_parser_pair_in<'a>(
+    entries: &'a [UnifiedParserRegistration],
+    tool: Option<&str>,
+    reasoning: Option<&str>,
+) -> Option<&'a UnifiedParserRegistration> {
+    let canonical = |selector| configured_selector_family(entries, selector);
+    let tool = match tool {
+        Some(selector) => Some(canonical(selector)?),
+        None => None,
+    };
+    let reasoning = match reasoning {
+        Some(selector) => Some(canonical(selector)?),
+        None => None,
+    };
+    entries.iter().find(|entry| {
+        let descriptor = &entry.descriptor;
+        match (tool, reasoning) {
+            (Some(tool), Some(reasoning)) => {
+                descriptor.family == reasoning
+                    && (descriptor.family == tool
+                        || descriptor
+                            .compatible_tool_selectors
+                            .iter()
+                            .any(|selector| canonical(selector) == Some(tool)))
+            }
+            (Some(selector), None) | (None, Some(selector)) => descriptor.family == selector,
+            (None, None) => false,
+        }
+    })
+}
+
+/// Enforce descriptor-owned restrictions before automatic generation selection.
+pub fn validate_auto_unified_pair(tool: Option<&str>, reasoning: Option<&str>) -> Result<()> {
+    validate_auto_unified_pair_in(&unified_parser_registrations(), tool, reasoning)
+}
+
+/// Validate automatic selection against the same retained catalog as pair resolution.
+pub fn validate_auto_unified_pair_in(
+    entries: &[UnifiedParserRegistration],
+    tool: Option<&str>,
+    reasoning: Option<&str>,
+) -> Result<()> {
+    let tool_family = tool.and_then(|selector| configured_selector_family(entries, selector));
+    let reasoning_family =
+        reasoning.and_then(|selector| configured_selector_family(entries, selector));
+    for entry in entries {
+        let descriptor = &entry.descriptor;
+        let family = Some(descriptor.family.as_str());
+        if reasoning_family == family && descriptor.requires_tool_selector_in_auto(reasoning) {
+            anyhow::ensure!(
+                tool_family.is_some()
+                    && resolve_unified_parser_pair_in(entries, tool, reasoning).is_some(),
+                "family '{}' requires a compatible --dyn-tool-call-parser when selected by --dyn-reasoning-parser in Auto mode",
+                descriptor.family
+            );
+        }
+        if descriptor.auto_selection == AutoSelection::RequiresBothSelectors
+            && (tool_family == family || reasoning_family == family)
+        {
+            anyhow::ensure!(
+                tool_family == family && reasoning_family == family,
+                "family '{}' requires both --dyn-tool-call-parser and --dyn-reasoning-parser to select that family",
+                descriptor.family
+            );
+        }
+    }
+    Ok(())
 }
 
 /// THE built-in registry. One line per family — adding a family is adding a line
@@ -257,28 +487,16 @@ fn vendor_factory(family: &str) -> Option<UnifiedParserFactory> {
 /// `qwen3` while the tool-only registry calls it `qwen3_coder`, and callers should
 /// not have to know which name they arrived with.
 macro_rules! unified_registry {
-    ($($family:literal $(| $alias:literal)* => $ctor:path),+ $(,)?) => {
-        /// Every family `create_unified_parser_for_family` accepts, aliases included.
-        /// Tests iterate this, so a family here without conformance coverage fails the
-        /// suite instead of silently skipping.
+    ($($family:literal $(| $alias:literal)* => ($ctor:path, $configure:expr)),+ $(,)?) => {
+        /// Built-in native grammar names, including compatibility aliases.
         pub const REGISTERED_UNIFIED_FAMILIES: &[&str] = &[$($family, $($alias,)*)+];
 
-        /// Every family built INTO this crate, aliases included.
-        ///
-        /// Deliberately excludes vendor registrations: the conformance suite
-        /// iterates this, and a vendor parser has no corpus here to be measured
-        /// against. Ask [`vendor_unified_families`] for those.
+        /// Every built-in selector, excluding vendor registrations.
         pub fn builtin_unified_families() -> &'static [&'static str] {
             REGISTERED_UNIFIED_FAMILIES
         }
 
-        /// The canonical name of a built-in family, given any of its aliases.
-        ///
-        /// `None` for a name this crate does not ship, which is how a vendor family
-        /// keeps its own spelling. Generated from the same list as the constructor,
-        /// so an alias cannot exist for dispatch but be invisible to the vendor
-        /// registry — that split is exactly what made `register_unified_parser`
-        /// shadow one routing name and not its sibling.
+        /// Canonical built-in grammar name. Use `resolve_unified_parser` for vendor discovery.
         pub fn canonical_unified_family(family: &str) -> Option<&'static str> {
             match family {
                 "ergo" => Some("ergo"),
@@ -287,110 +505,219 @@ macro_rules! unified_registry {
             }
         }
 
-        /// Create the unified parser for a family.
-        ///
-        /// A vendor registration wins over the built-in of the same name — see
-        /// [`register_unified_parser`]. For Nemotron V3 and Solar Open2, both branches
-        /// apply the tool-only-turn whitespace rule (issue #406): whitespace-only text
-        /// is dropped from a turn that calls tools and shows no visible text. Solar
-        /// Open2 also drops whitespace after a completed call when the turn has
-        /// visible text, keeping whitespace in front of later prose. Other families
-        /// are returned unwrapped. Selection is observable through the
-        /// `tracing::debug!` event emitted here, and it reports vendor and built-in
-        /// on the same terms.
+        pub(crate) fn builtin_unified_registrations() -> &'static [UnifiedParserRegistration] {
+            static ENTRIES: std::sync::LazyLock<Vec<UnifiedParserRegistration>> = std::sync::LazyLock::new(|| vec![$(UnifiedParserRegistration {
+                descriptor: UnifiedParserDescriptor::builtin($family, &[$($alias),*], $configure),
+                factory: registration::Factory::Linked(|tools| Ok($ctor(tools))),
+                vendor: false,
+                requested_selector: None,
+            }),+]);
+            &ENTRIES
+        }
+
+        /// Construct fresh state from the effective startup registration.
         pub fn create_unified_parser_for_family(
             family: &str,
             tools: &[Tool],
         ) -> Result<Box<dyn UnifiedParser>> {
-            if let Some(factory) = vendor_factory(family) {
-                let key = canonical_unified_family(family).unwrap_or(family);
-                // A vendor parser for Nemotron V3 gets the same tool-only-turn rule as
-                // the built-in it may shadow, so routing never decides the answer.
-                let parser = blank_tool_turn::wrap(key, factory(tools)?);
-                tracing::debug!(
-                    target: "dynamo_parsers_v2",
-                    family = key,
-                    requested = family,
-                    source = "vendor",
-                    "v2 UNIFIED parser active"
-                );
-                if crate::tool_calling::debug::debug_enabled() {
-                    // Owned, NOT leaked. Construction is per REQUEST, so `Box::leak`
-                    // here grew the process without bound for as long as debug mode
-                    // stayed on -- the diagnostic aid became the fault. `DebugToolParser`
-                    // already stores an owned `String`; this now matches it.
-                    return Ok(DebugUnifiedParser::wrap(key, parser));
-                }
-                return Ok(parser);
+            if let Some(registration) = resolve_unified_parser(family) {
+                return registration.create(tools);
             }
-
-            let parser = match family {
-                "ergo" => anyhow::bail!(
+            if canonical_unified_family(family) == Some("ergo") {
+                anyhow::bail!(
                     "Ergo requires validated model CONTROL ids and token-native input; \
                      construct unified::ergo::ErgoParser with its model protocol"
-                ),
-                $($family $(| $alias)* => $ctor(tools),)+
-                other => anyhow::bail!(
-                    "no unified parser for family '{other}'. Built-in: {:?}. \
-                     Vendor-registered: {:?}. To supply your own, call \
-                     dynamo_parsers_v2::register_unified_parser(\"{other}\", your_factory) \
-                     before serving.",
-                    REGISTERED_UNIFIED_FAMILIES,
-                    vendor_unified_families(),
-                ),
-            };
-            // Same helper the vendor branch above uses. A second generated match cost an
-            // arm per family plus an `unreachable!` that existed only because the compiler
-            // cannot see that the `bail!` above already returned.
-            let canonical = canonical_unified_family(family).unwrap_or(family);
-            // Applied here rather than in the scanner: whether whitespace is call
-            // framing depends on the rest of the turn. Only Nemotron V3 and Solar
-            // Open2 are wrapped; see `blank_tool_turn` for why.
-            let parser = blank_tool_turn::wrap(canonical, parser);
-
-            // Parser construction happens per request, so keep the selection signal
-            // at debug level. Operators can enable the target when diagnosing routing
-            // without adding one production info line for every generation.
-            tracing::debug!(
-                target: "dynamo_parsers_v2",
-                family = canonical,
-                requested = family,
-                "v2 UNIFIED parser active"
-            );
-
-            // Optional stderr instrumentation, same contract as the tool-only
-            // registry: a host WITHOUT a tracing subscriber can still confirm it.
-            if crate::tool_calling::debug::debug_enabled() {
-                return Ok(DebugUnifiedParser::wrap(canonical, parser));
+                );
             }
-            Ok(parser)
+            anyhow::bail!(
+                "no unified parser for family '{family}'. Built-in: {:?}. \
+                 Vendor-registered: {:?}. To supply your own, call \
+                 dynamo_parsers_v2::register_unified_parser(\"{family}\", your_factory) \
+                 before serving.",
+                REGISTERED_UNIFIED_FAMILIES,
+                vendor_unified_families(),
+            )
         }
     };
 }
 
 unified_registry! {
-    "deepseek_v4" => deepseek_v4::deepseek_v4_unified,
-    "deepseek_v41" => deepseek_v41::deepseek_v41_unified,
-    "gemma4" => gemma4::gemma4_unified,
-    "glm47" => glm47::glm47_unified,
-    "hermes" => hermes::hermes_unified,
-    "solar_open2" => solar_open2::solar_open2_unified,
-    "qwen3" | "qwen3_coder" => qwen3::qwen3_unified,
-    "nemotron_v3" | "nemotron3" => qwen3::nemotron_v3_unified,
-    "minimax_m3" | "minimax-m3" => minimax_m3::minimax_m3_unified,
-    "muse_glimmer" => muse_glimmer::muse_glimmer_unified,
-    "muse_spark" | "muse_spark_open" => muse_spark::muse_spark_unified,
-    "beam" => beam::beam_unified,
-    "kimi_k2"              => kimi_k2::kimi_k2_unified,
-    "kimi_k3" | "kimi-k3"   => kimi_k3::kimi_k3_unified,
-    "mistral_4" => mistral::mistral_unified,
-    "gpt_oss" | "harmony"   => harmony::gpt_oss_unified,
+    "deepseek_v4" | "deepseek-v4" | "deepseekv4" => (deepseek_v4::deepseek_v4_unified, |d| {
+        d.thinking = thinking::ThinkingDecl::new(thinking::DEEPSEEK_SWITCH_KEYS, thinking::Thinking::On);
+        d.native_tool_call_marker = Some("<｜DSML｜tool_calls>");
+        d.structural_tag_builder = Some(&crate::structural_tag::builders::DEEPSEEK_DSML);
+    }),
+    "deepseek_v41" => (deepseek_v41::deepseek_v41_unified, |d| {
+        d.legacy_backend_completion = true;
+        d.thinking = thinking::ThinkingDecl::new(thinking::DEEPSEEK_SWITCH_KEYS, thinking::Thinking::On);
+        d.thinking.forward_open_reasoning = true;
+        d.native_tool_call_marker = Some("<｜DSML｜ calls>");
+        d.structural_tag_builder = Some(&crate::structural_tag::builders::DEEPSEEK_DSML_V41);
+    }),
+    "gemma4" | "gemma-4" => (gemma4::gemma4_unified, |d| {
+        d.thinking = thinking::ThinkingDecl::new(thinking::BOOL_SWITCH_KEYS, thinking::Thinking::Off);
+        d.thinking.reasoning_when_off = thinking::ReasoningWhenOff::WithMatchingTool;
+        d.thinking.disabled_start = thinking::DisabledStart::Response;
+        d.prompt_style = prefill::PromptStyle::PartialThought;
+        d.reasoning_markers = Some(("<|channel>", "<channel|>"));
+        d.marker_free_batch_response = false;
+        d.native_tool_call_marker = Some("<|tool_call>");
+    }),
+    "glm47" | "glm45" => (glm47::glm47_unified, |d| {
+        d.native_grammar = NativeGrammar::GlmXml;
+        d.thinking = thinking::ThinkingDecl::new(thinking::BOOL_SWITCH_KEYS, thinking::Thinking::On);
+        d.thinking.reasoning_when_off = thinking::ReasoningWhenOff::AlwaysParse;
+        d.prompt_closure = prefill::PromptClosure::ClosedWhenPresent;
+        d.native_tool_call_marker = Some("<tool_call>");
+        d.structural_tag_builder = Some(&crate::structural_tag::builders::GLM47);
+    }),
+    "hermes" => (hermes::hermes_unified, |_| {}),
+    "solar_open2" => (solar_open2::solar_open2_unified, |d| {
+        d.thinking = thinking::ThinkingDecl::new(thinking::SOLAR_SWITCH_KEYS, thinking::Thinking::On);
+        d.thinking.effort_levels = Some(&["medium", "high"]);
+        d.preserve_special_tokens = false;
+        d.prompt_style = prefill::PromptStyle::Marker;
+        d.prompt_closure = prefill::PromptClosure::ClosedWhenPresent;
+        d.reasoning_markers = Some((solar_open2::REASONING_START, solar_open2::REASONING_END));
+        d.batch_prefill = BatchPrefill::ModelOpensChannels;
+        d.marker_free_batch_response = false;
+        d.native_tool_call_marker = Some(solar_open2::CALL_START);
+    }),
+    "qwen3" | "qwen3_coder" => (qwen3::qwen3_unified, |d| {
+        d.thinking = thinking::ThinkingDecl::new(thinking::BOOL_SWITCH_KEYS, thinking::Thinking::On);
+        d.native_tool_boundary = Some(crate::tool_calling::qwen3_coder::native_tool_boundary);
+        d.auto_without_tool_selectors.push("qwen3_coder".into());
+        d.native_grammar = NativeGrammar::QwenXml;
+        d.native_tool_call_marker = Some("<tool_call>");
+        d.auto_selection = AutoSelection::RequiresToolSelector;
+        d.structural_tag_builder = Some(&crate::structural_tag::builders::QWEN3_CODER);
+    }),
+    "nemotron_v3" | "nemotron3" => (qwen3::nemotron_v3_unified, |d| {
+        d.thinking = thinking::ThinkingDecl::new(thinking::BOOL_SWITCH_KEYS, thinking::Thinking::On);
+        d.native_tool_boundary = Some(crate::tool_calling::qwen3_coder::native_tool_boundary);
+        d.native_grammar = NativeGrammar::QwenXml;
+        d.native_tool_call_marker = Some("<tool_call>");
+        d.thinking.silent = thinking::SilentStart::InReasoning;
+        d.thinking.disabled_start = thinking::DisabledStart::Response;
+        d.compatible_tool_selectors.extend(["qwen3", "qwen3_coder"].map(str::to_owned));
+        d.auto_selection = AutoSelection::RequiresToolSelector;
+        d.structural_tag_builder = Some(&crate::structural_tag::builders::QWEN3_CODER);
+    }),
+    "minimax_m3" | "minimax-m3" => (minimax_m3::minimax_m3_unified, |d| {
+        d.thinking = thinking::ThinkingDecl::new(thinking::MINIMAX_SWITCH_KEYS, thinking::Thinking::ModelDecides);
+        d.thinking.forward_open_reasoning = true;
+        d.thinking.disable_for_constrained_generation = true;
+        d.thinking.disabled_start = thinking::DisabledStart::Response;
+        d.prompt_style = prefill::PromptStyle::Marker;
+        d.prompt_closure = prefill::PromptClosure::OpenUnlessClosed;
+        d.reasoning_markers = Some(("<mm:think>", "</mm:think>"));
+        d.native_tool_call_marker = Some(minimax_m3::BLOCK_START);
+        d.native_bare_invoke_marker = Some(minimax_m3::FUNCTION_START);
+        d.native_call_owns_following_markers = true;
+        d.batch_native_call_end = Some(minimax_m3::batch_native_call_end);
+        d.structural_tag_builder = Some(&crate::structural_tag::builders::MINIMAX_M3);
+    }),
+    "muse_glimmer" | "muse" => (muse_glimmer::muse_glimmer_unified, |d| {
+        d.legacy_backend_completion = true;
+        d.prompt_style = prefill::PromptStyle::RecipientChannels;
+        d.reasoning_markers = None;
+        d.batch_prefill = BatchPrefill::MarkerPair;
+        d.batch_markers = Some(("<|start|>", "<|eom|>"));
+        d.marker_free_batch_response = false;
+        d.native_tool_call_marker = Some("<atem:invoke");
+        d.deprecated_aliases.push("muse".into());
+        d.deprecation_note = Some("Muse Spark Open is a different parser: `muse_spark_open`".into());
+    }),
+    "muse_spark" | "muse_spark_open" => (muse_spark::muse_spark_unified, |d| {
+        d.thinking = thinking::ThinkingDecl::new(&[], thinking::Thinking::On);
+        d.thinking.reasoning_when_off = thinking::ReasoningWhenOff::AlwaysParse;
+        d.native_response_prefix = Some(|output| (output.trim_start(), "to="));
+        d.guidance.forced_tool_choice = ForcedToolGuidance::RequireTagForForced;
+        d.guidance.from_reasoning_selector = true;
+        d.guidance.owns_reasoning_boundary = true;
+        d.preserve_message_phases = true;
+        d.reasoning_markers = None;
+        d.batch_prefill = BatchPrefill::MarkerPair;
+        d.batch_markers = Some(("<|start|>", "<|eom|>"));
+        d.marker_free_batch_response = false;
+        d.native_tool_call_marker = Some("<atem:invoke");
+        d.structural_tag_builder = Some(&crate::structural_tag::builders::MUSE_SPARK);
+    }),
+    "beam" => (beam::beam_unified, |d| {
+        d.thinking = thinking::ThinkingDecl::new(&[], thinking::Thinking::On);
+        d.thinking.reasoning_when_off = thinking::ReasoningWhenOff::AlwaysParse;
+        d.guidance.forced_tool_choice = ForcedToolGuidance::Native;
+        d.errors_are_fatal = true;
+        d.reasoning_mandatory = true;
+        d.guidance.argument_framing = Some(ArgumentFraming::SchemaConstrained);
+        d.guidance.reject_malformed_calls = true;
+        d.guidance.eos_completes_calls = true;
+        d.prompt_style = prefill::PromptStyle::WholeTurnChannels;
+        d.reasoning_markers = None;
+        d.batch_prefill = BatchPrefill::HarmonyChannels;
+        d.native_tool_call_marker = Some("<|start|>assistant to=");
+        d.auto_selection = AutoSelection::RequiresBothSelectors;
+        d.structural_tag_builder = Some(&crate::structural_tag::builders::BEAM);
+    }),
+    "kimi_k2" | "kimi_k25" => (kimi_k2::kimi_k2_unified, |d| {
+        d.thinking = thinking::ThinkingDecl::new(thinking::BOOL_SWITCH_KEYS, thinking::Thinking::ModelDecides);
+        d.guidance.forced_tool_choice = ForcedToolGuidance::PreferTagForForced;
+        d.native_tool_call_marker = Some("<|tool_call_begin|>");
+        d.structural_tag_builder = Some(&crate::structural_tag::builders::KIMI_K2);
+    }),
+    "kimi_k3" | "kimi-k3" => (kimi_k3::kimi_k3_unified, |d| {
+        d.thinking = thinking::ThinkingDecl::new(thinking::BOOL_SWITCH_KEYS, thinking::Thinking::On);
+        d.thinking.forward_open_reasoning = true;
+        d.thinking.materialize_default = true;
+        d.thinking.disable_for_named_tool = true;
+        d.guidance.forced_tool_choice = ForcedToolGuidance::PreferTagForNamed;
+        d.prompt_style = prefill::PromptStyle::NamedChannels;
+        d.reasoning_markers = None;
+        d.batch_prefill = BatchPrefill::NamedChannels;
+        d.native_tool_call_marker = Some("<|open|>call");
+        d.structural_tag_builder = Some(&crate::structural_tag::builders::KIMI_K3);
+    }),
+    "mistral_4" => (mistral::mistral_unified, |d| {
+        d.native_response_prefix = Some(|output| (output.trim_start_matches([' ', '\r', '\n', '\t']), "[THINK]"));
+        d.thinking = thinking::ThinkingDecl::new(thinking::EFFORT_SWITCH_KEYS, thinking::Thinking::Off);
+        d.thinking.reasoning_when_off = thinking::ReasoningWhenOff::AlwaysParse;
+        d.reasoning_markers = Some(("[THINK]", "[/THINK]"));
+        d.marker_free_batch_response = false;
+        let legacy_selector = "mistral";
+        d.legacy_configuration_selectors.push(legacy_selector.into());
+        d.required_tokens.push(RequiredVocabularyToken {
+            token: "[ARGS]".into(),
+            tokenizer_description: "Mistral tokenizer v11 or later".into(),
+            legacy_parser: Some(legacy_selector.into()),
+        });
+        d.discard_native_flush_calls_on_truncation = true;
+        d.guidance.mistral_lark = true;
+    }),
+    "gpt_oss" | "harmony" => (harmony::gpt_oss_unified, |d| {
+        d.thinking = thinking::ThinkingDecl::new(&[], thinking::Thinking::On);
+        d.thinking.reasoning_when_off = thinking::ReasoningWhenOff::AlwaysParse;
+        d.continuation = true;
+        d.token_prompt_prefix = Some(harmony::TOKEN_PROMPT_PREFIX);
+        d.guidance.frames_structured_output = true;
+        d.prompt_style = prefill::PromptStyle::Harmony;
+        d.reasoning_markers = None;
+        d.batch_prefill = BatchPrefill::ModelOpensChannels;
+        d.token_id_input = true;
+        d.structural_tag_builder = Some(&crate::structural_tag::builders::HARMONY);
+    }),
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::cell::Cell;
+
+    #[test]
+    fn auto_selection_enforces_descriptor_tool_selector_requirements() {
+        assert!(validate_auto_unified_pair(None, Some("qwen3")).is_err());
+        assert!(validate_auto_unified_pair(Some("qwen3_coder"), Some("qwen3")).is_ok());
+        assert!(validate_auto_unified_pair(None, Some("qwen3_coder")).is_ok());
+    }
 
     #[test]
     fn rendered_prefill_uses_the_selected_parser_reasoning_markers() {
@@ -1200,6 +1527,56 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    #[test]
+    fn guided_native_json_body_scans_only_new_bytes() {
+        let prefix = "<|start|>assistant to=functions.f<|channel|>commentary<|message|>";
+        let mut previous_work = 0;
+        for repeats in [256, 512] {
+            let body = serde_json::to_string(&(0..repeats).collect::<Vec<_>>()).unwrap();
+            let fallback = r#"[{"name":"f","arguments":{"x":"ok"}}]"#;
+            let input = format!("{prefix}{body}<|call|> {fallback}");
+            let init = UnifiedParserInit {
+                tool_output_mode: UnifiedToolOutputMode::GuidedJson { named_tool: None },
+                ..Default::default()
+            };
+            let mut streamed = create_unified_parser_for_family("harmony", &[]).unwrap();
+            streamed.initialize_request(init).unwrap();
+            reset_guided_prefix_examined_bytes();
+            let mut events = Vec::new();
+            for character in input.chars() {
+                events.extend(streamed.push(&character.to_string()).unwrap());
+            }
+            events.extend(streamed.finish().unwrap().events);
+
+            assert_eq!(
+                assemble(&events),
+                vec![UnifiedEvent::ToolCall {
+                    name: "f".into(),
+                    arguments: serde_json::json!({"x":"ok"})
+                }]
+            );
+            let work = guided_prefix_examined_bytes();
+            println!(
+                "harmony JSON body: {work} examined bytes for {} input bytes (body {})",
+                input.len(),
+                body.len()
+            );
+            assert!(work >= body.len(), "JSON body bytes were not measured");
+            assert!(
+                work < input.len() * 200,
+                "{work} examined bytes for {} input bytes",
+                input.len()
+            );
+            if previous_work > 0 {
+                assert!(
+                    work <= previous_work * 2 + 256,
+                    "JSON body scan is not linear: {previous_work} -> {work}"
+                );
+            }
+            previous_work = work;
         }
     }
 
@@ -2188,6 +2565,56 @@ mod tests {
             debug.finish().unwrap().events
         );
         assert_eq!(plain.reset(), debug.reset());
+    }
+
+    #[test]
+    fn debug_wrapper_preserves_native_completion_metadata() {
+        let partial = "<tool_call><function=get_weather><parameter=city>Paris";
+        let mut plain = qwen3::qwen3_unified(&[]);
+        let mut debug: Box<dyn UnifiedParser> = Box::new(DebugUnifiedParser {
+            family: "qwen3".into(),
+            inner: qwen3::qwen3_unified(&[]),
+        });
+        let mut plain_output = UnifiedParserOutput::default();
+        let mut debug_output = UnifiedParserOutput::default();
+
+        plain.parse_into(partial, &mut plain_output).unwrap();
+        debug.parse_into(partial, &mut debug_output).unwrap();
+        assert_eq!(plain_output, debug_output);
+        assert_eq!(
+            plain.has_pending_native_tool_call(),
+            debug.has_pending_native_tool_call()
+        );
+        assert_eq!(
+            plain.native_tool_completion(),
+            debug.native_tool_completion()
+        );
+
+        assert_eq!(plain.finish().unwrap(), debug.finish().unwrap());
+        assert_eq!(
+            plain.native_tool_completion(),
+            debug.native_tool_completion()
+        );
+        assert!(!plain.has_pending_native_tool_call());
+        assert!(!debug.has_pending_native_tool_call());
+    }
+
+    #[test]
+    fn debug_wrapper_preserves_message_phase_events() {
+        let mut plain = muse_spark::muse_spark_unified(&[]);
+        let mut debug: Box<dyn UnifiedParser> = Box::new(DebugUnifiedParser {
+            family: "muse_spark".into(),
+            inner: muse_spark::muse_spark_unified(&[]),
+        });
+        plain.preserve_message_phases(true);
+        debug.preserve_message_phases(true);
+        let input = concat!(
+            "<|start|>assistant to=commentary<|message|>Checking.<|eom|>",
+            "<|start|>assistant to=user<|message|>Done.<|eot|>"
+        );
+
+        assert_eq!(plain.push(input).unwrap(), debug.push(input).unwrap());
+        assert_eq!(plain.finish().unwrap(), debug.finish().unwrap());
     }
 
     #[test]

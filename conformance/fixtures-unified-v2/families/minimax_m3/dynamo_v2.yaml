@@ -11203,3 +11203,26 @@ records:
         - kind: reasoning
           text: Let me think, I should run this command "grep -v '
       - expected: []
+  minimax_m3_bare_invoke_reasoning_close_after_call:
+    case_key: UNIFIED.minimax_m3-minimax_m3_bare_invoke_reasoning_close_after_call
+    request: 26b0a7a7a5edb997c67b7aa45cd257ab846c48c232b996b397fae0e958af6d22
+    output:
+      assembled:
+      - kind: reasoning
+        text: 'Plan. '
+      - kind: tool_call
+        name: lookup
+        arguments: '{"q":"literal </mm:think> suffix"}'
+      - kind: text
+        text: Answer
+      chunks:
+      - expected:
+        - kind: reasoning
+          text: 'Plan. '
+        - kind: tool_call
+          name: lookup
+          arguments: '{"q":"literal </mm:think> suffix"}'
+          complete: true
+        - kind: text
+          text: Answer
+      - expected: []
