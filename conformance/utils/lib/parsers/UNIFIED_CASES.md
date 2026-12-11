@@ -190,10 +190,10 @@ These two invocation-boundary scenarios differ from `missing_inner_closers_then_
 - **`8-native_quoted_control_then_call`** (`native_quoted_control_then_call`) An incomplete quoted opener owns malformed call bytes; recover a following complete call without leaking markup or corrupting its name.
 - **`8-native_unmatched_quote_then_call`** (`native_unmatched_quote_then_call`) An unmatched quote before a real control marker cannot hide the following call.
 - **`8-native_quoted_incomplete_header`** (`native_quoted_incomplete_header`) An incomplete native tool header inside quoted response text is structural; its unrecoverable body is dropped.
-- **`8-blank_framing_tool_only`** (`blank_framing_tool_only`) A tool-only turn frames its call with a newline on each side; Nemotron V3 and Nemotron Shortcut emit no text, other families keep the newlines (P8).
-- **`8-blank_framing_between_calls_single_chunk`** (`blank_framing_between_calls_single_chunk`) Newlines before, between, and after two calls, delivered in one push; Nemotron V3 and Nemotron Shortcut emit no text, other families keep the newlines (P8).
-- **`8-blank_framing_with_prose`** (`blank_framing_with_prose`) Prose before the call makes the turn visible, so every whitespace byte is kept (P8).
-- **`8-blank_framing_prose_after_call`** (`blank_framing_prose_after_call`) A framing newline, a call, then prose: every whitespace byte is kept; Nemotron V3 releases the held newline in front of the prose, after the call (P8).
+- **`8-blank_framing_tool_only`** (`blank_framing_tool_only`) A tool-only turn puts a newline on each side of the call. Nemotron V3, Nemotron Shortcut, and Solar Open2 omit those newlines from the emitted text (P8).
+- **`8-blank_framing_between_calls_single_chunk`** (`blank_framing_between_calls_single_chunk`) One push delivers newlines before, between, and after two calls. Nemotron V3, Nemotron Shortcut, and Solar Open2 omit those newlines from the emitted text (P8).
+- **`8-blank_framing_with_prose`** (`blank_framing_with_prose`) Prose precedes a call with a trailing newline. Nemotron Shortcut and Solar Open2 drop the newline after the call (P8).
+- **`8-blank_framing_prose_after_call`** (`blank_framing_prose_after_call`) A framing newline precedes a call, and a newline precedes the prose after it. Nemotron V3 emits both newlines before the prose. Nemotron Shortcut and Solar Open2 emit only the newline that follows the call (P8).
 - **`8-native_single_quote_contraction_response`** (`native_single_quote_contraction_response`) A control marker inside a contraction-bearing quotation is structural under the default policy.
 
 ### Group 10 — Reasoning span (`REASONING.*`)
@@ -213,7 +213,7 @@ These two invocation-boundary scenarios differ from `missing_inner_closers_then_
 - **`11-content_then_reason`** (`content_then_reason`) content → reasoning → content. Class ORDER.
 - **`11-reason_tool_reason_tool_reason`** (`reason_tool_reason_tool_reason`) Each call wrapped by its own thought, trailing thought too. Class MERGE.
 - **`11-reason_between_calls`** (`reason_between_calls`) call → reasoning → call; reasoning survives BETWEEN two calls. Class MERGE.
-- **`11-blank_framing_after_reasoning`** (`blank_framing_after_reasoning`) Reasoning, then a newline-framed call and nothing visible: reasoning and the call survive; for Nemotron V3 the framing is not text, other families keep it (P8). Nemotron Shortcut writes one thought per turn, so the second `<think>` span and the newlines after it are visible text.
+- **`11-blank_framing_after_reasoning`** (`blank_framing_after_reasoning`) A thought precedes a call framed by newlines. Nemotron V3 and Solar Open2 emit the thought and call and omit the framing. Nemotron Shortcut emits the second `<think>` span and the newlines after it as visible text (P8).
 - **`11-text_reason_tool_text_reason_tool`** (`text_reason_tool_text_reason_tool`) Deep well-formed interleave — text → reason → tool → text → reason → tool; user text, reasoning, and calls all mix in one stream, every segment in order. Class MERGE (batch hoists both thoughts).
 
 ### Group 12 — Adversarial nesting (a marker of one channel inside another; P7)
