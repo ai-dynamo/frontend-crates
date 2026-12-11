@@ -1,15 +1,15 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-# Dynamo Ops and Frontend Crates share ownership of CI/CD, supply-chain
-# configuration, and repository policy.
-/.github/        @ai-dynamo/dynamo-ops-codeowners @ai-dynamo/contributors-frontend-crates
-CONTRIBUTING.md  @ai-dynamo/dynamo-ops-codeowners @ai-dynamo/contributors-frontend-crates
-deny.toml        @ai-dynamo/dynamo-ops-codeowners @ai-dynamo/contributors-frontend-crates
-LICENSE          @ai-dynamo/dynamo-ops-codeowners @ai-dynamo/contributors-frontend-crates
-release-plz.toml @ai-dynamo/dynamo-ops-codeowners @ai-dynamo/contributors-frontend-crates
-RELEASING.md     @ai-dynamo/dynamo-ops-codeowners @ai-dynamo/contributors-frontend-crates
-SECURITY.md      @ai-dynamo/dynamo-ops-codeowners @ai-dynamo/contributors-frontend-crates
+# Require review from ai-dynamo/dynamo-ops-codeowners for CI/CD, supply-chain config,
+# and changes to this CODEOWNERS file itself.
+/.github/        @ai-dynamo/dynamo-ops-codeowners
+CONTRIBUTING.md  @ai-dynamo/dynamo-ops-codeowners
+deny.toml        @ai-dynamo/dynamo-ops-codeowners
+LICENSE          @ai-dynamo/dynamo-ops-codeowners
+release-plz.toml @ai-dynamo/dynamo-ops-codeowners
+RELEASING.md     @ai-dynamo/dynamo-ops-codeowners
+SECURITY.md      @ai-dynamo/dynamo-ops-codeowners
 
 # Tool-calling / reasoning parser crates and their conformance tests.
 # parsers/ holds all three crates: v1 (dynamo-parsers), v2 (dynamo-parsers-v2),
