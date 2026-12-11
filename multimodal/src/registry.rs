@@ -2360,11 +2360,12 @@ pub fn spec_from_model_dir(dir: &std::path::Path) -> Result<ProcessorSpec> {
                 ("eoi_token_id", "eoi_token"),
             ] {
                 let id = json!(token(key)?);
-                // The model finds image slots by config.json's image_token_id.
-                if field == "image_token_id" && !config[field].is_null() && config[field] != id {
+                // The model finds image slots by config.json's image_token_id, which
+                // Gemma4Config sets to 258880 when absent.
+                let model_id = config.get(field).cloned().unwrap_or_else(|| json!(258_880));
+                if field == "image_token_id" && !model_id.is_null() && model_id != id {
                     return Err(MmError::invalid_input(format!(
-                        "gemma4: config.json image_token_id = {} but the tokenizer's image_token is {id}",
-                        config[field]
+                        "gemma4: the model's image_token_id {model_id} is not the tokenizer's image_token {id}"
                     )));
                 }
                 config[field] = id;
@@ -7002,10 +7003,18 @@ mod tests {
         let vocab =
             GEMMA4_TOKENIZER.replacen('{', r#"{"model": {"vocab": {"<|image|>": 258885}}, "#, 1);
         std::fs::write(dir.join("tokenizer.json"), vocab).unwrap();
-        assert!(matches!(
-            in_dir(GEMMA4_CONFIG, GEMMA4_PROCESSOR, &json!({})),
-            Err(MmError::InvalidInput { .. })
-        ));
+        for config in [
+            GEMMA4_CONFIG.to_owned(),
+            GEMMA4_CONFIG.replace(r#""image_token_id": 258880,"#, ""),
+        ] {
+            assert!(
+                matches!(
+                    in_dir(&config, GEMMA4_PROCESSOR, &json!({})),
+                    Err(MmError::InvalidInput { .. })
+                ),
+                "{config}"
+            );
+        }
         let moved = GEMMA4_CONFIG.replace("258880", "258885");
         let spec = in_dir(&moved, GEMMA4_PROCESSOR, &json!({})).unwrap();
         assert_eq!(spec.image_token_id, 258885);
