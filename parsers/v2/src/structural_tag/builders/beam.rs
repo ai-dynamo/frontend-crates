@@ -23,6 +23,9 @@
 //! - a JSON value is held only when its schema uses keywords XGrammar compiles, where the
 //!   serving layer compiles the schema to find out.
 //!
+//! A bare dictionary parameter with inherited definitions is explicitly open. This keeps
+//! copying tool-level definitions from changing which dictionaries XGrammar accepts.
+//!
 //! Under automatic choice, held names must be ASCII: XGrammar cannot exclude a
 //! non-ASCII name from the loose fallback without weakening its argument schema.
 //!
@@ -662,6 +665,12 @@ fn json_value_schema(schema: &Value, parameters: &Map<String, Value>) -> Value {
         if let Some(definitions) = parameters.get(key) {
             merged.insert(key.to_string(), definitions.clone());
         }
+    }
+    if !merged.is_empty()
+        && schema.len() == 1
+        && schema.get("type").is_some_and(|ty| ty == "object")
+    {
+        merged.insert("additionalProperties".to_string(), Value::Bool(true));
     }
     if schema.get("nullable").is_some_and(truthy) {
         // XGrammar ignores `nullable`.
