@@ -395,6 +395,35 @@ fn kimi_honors_top_level_effort_when_the_default_is_omitted() {
 }
 
 #[test]
+fn kimi_uses_the_configured_default_for_non_native_top_level_efforts() {
+    for formatter in [KimiK3Formatter::new(true), KimiK3Formatter::new_k31(true)] {
+        let mut request = user_request();
+        for emit in [true, false] {
+            request
+                .args
+                .insert("emit_default_thinking_effort".into(), json!(emit));
+            request.effort = None;
+            let default = formatter.render(&request).unwrap();
+            for effort in ["none", "minimal", "medium", "xhigh"] {
+                request.effort = Some(json!(effort));
+                assert_eq!(formatter.render(&request).unwrap(), default, "{effort}");
+            }
+        }
+        request.effort = Some(json!("medium"));
+        request
+            .args
+            .insert("reasoning_effort".into(), json!("medium"));
+        assert!(
+            formatter
+                .render(&request)
+                .unwrap_err()
+                .to_string()
+                .contains("thinking_effort=\"medium\"")
+        );
+    }
+}
+
+#[test]
 fn deepseek_v4_omits_only_the_default_effort_prefix() {
     let formatter = DeepSeekV4Formatter::new_thinking();
     let mut request = user_request();
@@ -425,6 +454,9 @@ fn template_default_effort_preserves_explicit_effort_and_message_text() {
         {%- endmacro -%}{{ build_system_message() }}"#;
     let beam = r#"{%- macro build_system_message(builtin_tool_definitions) -%}
         {%- if reasoning_effort is not defined or reasoning_effort is none %}{%- set reasoning_effort = 512 %}{%- endif %}
+        {%- if reasoning_effort is string and reasoning_effort not in ["minimal","low","medium","high","xhigh","max"] -%}
+            {{- raise_exception("unsupported Beam reasoning_effort") -}}
+        {%- endif -%}
         {{- "\n\nReasoning effort: " + (reasoning_effort | string) }}
         {%- endmacro -%}{{ build_system_message([]) }}"#;
     let glm52 = r"[gMASK]<sop>
@@ -500,6 +532,22 @@ fn template_default_effort_preserves_explicit_effort_and_message_text() {
             formatter.render(&req).unwrap(),
             baseline.replacen(instruction, "", 1)
         );
+        if source == beam {
+            req.effort = Some(json!("none"));
+            assert_eq!(
+                formatter.render(&req).unwrap(),
+                baseline.replacen(instruction, "", 1)
+            );
+            req.args.insert(key.into(), json!("none"));
+            let error = formatter.render(&req).unwrap_err();
+            assert!(
+                error
+                    .to_string()
+                    .contains("unsupported Beam reasoning_effort")
+            );
+            req.args.remove(key);
+            req.effort = None;
+        }
         req.args.insert(key.into(), default);
         assert_eq!(formatter.render(&req).unwrap(), baseline);
         req.args.insert(key.into(), alternate.clone());
