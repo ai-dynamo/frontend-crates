@@ -4923,11 +4923,21 @@ fn resolve_minimax_m3(
         &config["vision_config"]["img_token_compression_config"],
     ];
     let merged = |merge: &&Value| {
-        merge.is_null()
-            || (merge["spatial_merge_size"] == spec.merge_size
-                && merge["image_token_compression_method"] == "patch_merge")
+        merge.is_null() || merge["image_token_compression_method"] == "patch_merge"
     };
-    if patch != spec.patch_size || merges[0].is_null() || !merges.iter().all(merged) {
+    // SGLang reads the sizes in `vision_config.img_token_compression_config` and vLLM reads them
+    // in `vision_config`. Both use 2 for a size that the file leaves out.
+    let sizes = |key: &str| {
+        [merges[0], merges[1], &config["vision_config"]]
+            .map(|cell| cell.get(key).cloned().unwrap_or(json!(2)))
+    };
+    if patch != spec.patch_size
+        || merges[0].is_null()
+        || !merges.iter().all(merged)
+        || sizes("spatial_merge_size")
+            .iter()
+            .any(|size| *size != spec.merge_size)
+    {
         return Err(MmError::unsupported(format!(
             "minimax_m3_vl: config.json vision_config patch_size {patch} or \
              img_token_compression_config {} does not take {}x{} patches merged {}x{}",
@@ -4937,13 +4947,13 @@ fn resolve_minimax_m3(
     // The vision tower unpacks the frames that the image processor packs in groups of
     // `temporal_patch_size`.
     let temporal = knob("temporal_patch_size", json!(2));
-    if let Some(model) = (merges.iter())
-        .filter_map(|merge| merge.get("temporal_patch_size"))
-        .find(|size| **size != temporal)
+    if let Some(model) = sizes("temporal_patch_size")
+        .into_iter()
+        .find(|size| *size != temporal)
     {
         return Err(MmError::unsupported(format!(
-            "minimax_m3_vl: image processor temporal_patch_size {temporal} is not \
-             config.json img_token_compression_config temporal_patch_size {model}"
+            "minimax_m3_vl: image processor temporal_patch_size {temporal} is not the vision \
+             tower's temporal_patch_size {model}"
         )));
     }
     Ok(spec)

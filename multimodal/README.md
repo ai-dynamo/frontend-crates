@@ -1928,8 +1928,9 @@ quarter for random noise.
   other than `MiniMaxM3VLImageProcessor`, a `do_resize` other than true, an
   unknown image processor key, an image key or `fast_tokenizer_files` in
   `tokenizer_config.json`, a `config.json` `configuration_files`, and a
-  `vision_config.patch_size` or `img_token_compression_config` that does not
-  fit the image processor. A
+  patch, merge or temporal size in `config.json` that does not fit the image
+  processor. It reads a merge or temporal size that `config.json` leaves out
+  as 2, as vLLM and SGLang do. A
   `config.json` `image_token_index` other than the tokenizer's image id is
   `InvalidInput`.
 

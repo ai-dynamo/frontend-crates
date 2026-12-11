@@ -1269,6 +1269,18 @@ fn minimax_m3_refuses_a_file_it_cannot_honor() {
             json!(3),
             "unsupported",
         ),
+        (
+            0,
+            &["vision_config", "spatial_merge_size"],
+            json!(3),
+            "unsupported",
+        ),
+        (
+            0,
+            &["vision_config", "temporal_patch_size"],
+            json!(4),
+            "unsupported",
+        ),
         (0, &["image_token_index"], json!(200026), "invalid"),
         (1, &["max_pixels"], json!(0), "invalid"),
     ];
@@ -1286,6 +1298,15 @@ fn minimax_m3_refuses_a_file_it_cannot_honor() {
         };
         assert!(matched, "{path:?}: {refused:?}");
     }
+    // The vision tower packs 2 frames when config.json leaves temporal_patch_size out.
+    let mut checkpoint = minimax_m3();
+    let merge = json!({"image_token_compression_method": "patch_merge", "spatial_merge_size": 2});
+    checkpoint.files[0].1["img_token_compression_config"] = merge.clone();
+    checkpoint.files[0].1["vision_config"]["img_token_compression_config"] = merge;
+    assert!(minimax_m3_spec(&checkpoint.files).is_ok());
+    checkpoint.files[1].1["temporal_patch_size"] = json!(4);
+    let refused = minimax_m3_spec(&checkpoint.files);
+    assert!(matches!(refused, Err(MmError::Unsupported { .. })));
     let checkpoint = minimax_m3();
     let [config, processor] = [0, 1].map(|file| checkpoint.files[file].1.to_string());
     let refused = spec_from_hf_configs(&config, &processor);
