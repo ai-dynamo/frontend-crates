@@ -55,6 +55,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           CI_PUSH_BEFORE: ${{ github.event.before || '' }}
         run: tools/bazel/ci.sh previous-rust
+      - name: Select Cargo mode
+        id: rust-mode
+        run: printf 'mode=%s\n' "$(tools/scope.sh)" >> "$GITHUB_OUTPUT"
       - name: Select CI scopes
         id: scope
         env:
@@ -147,9 +150,9 @@ jobs:
       group: Fastchecker
     timeout-minutes: 60
     steps:
-      - name: Report Rust checks already passed for unchanged inputs
+      - name: Report unchanged Cargo inputs
         if: ${{ needs.prepare.outputs.rust == 'false' }}
-        run: echo "The preceding commit passed Rust checks, and this push changes no Rust check inputs."
+        run: echo "Bazel found no changed Cargo job inputs that require this run."
 
       - name: Checkout
         if: ${{ needs.prepare.outputs.rust != 'false' }}

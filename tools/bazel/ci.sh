@@ -7,7 +7,7 @@
 #
 #   tools/bazel/ci.sh install  install Bazelisk for a release workflow
 #   tools/bazel/ci.sh plan   install Bazelisk; emit cache key, restore prefix, and paths
-#   tools/bazel/ci.sh scope  select CI scopes for pull-request mirror pushes
+#   tools/bazel/ci.sh scope  select CI tasks for main and pull-request mirror pushes
 #   tools/bazel/ci.sh prune-pr-cache <pr-number> [latest|all] maintain one entry for a PR
 #   tools/bazel/ci.sh prune-main-cache maintain three entries for the default branch
 #   tools/bazel/ci.sh affected [base] print test targets affected by local changes
@@ -98,34 +98,114 @@ plan() {
     } >> "$GITHUB_OUTPUT"
 }
 
-# Preserve the complete Cargo lane and the existing multimodal shortcut.
-# The stacked Bazel migration can consume prior results once it has task targets.
-scope() {
-    local conformance=true rust=true rust_mode files before
-    rust_mode=$("$(dirname "$0")/../scope.sh")
-    if [[ "$rust_mode" == multimodal ]]; then
-        conformance=false
+# Resolve changes before querying: a modified graph can drop its own inputs.
+scope_changed_paths() {
+    local revision=$1 status path changes
+    changes=$(git -c core.quotePath=true diff --no-renames --name-status "$revision" HEAD) || return 1
+    if [[ -z "$changes" ]]; then
+        [[ "$(git rev-parse --verify HEAD)" == "$revision" ]]
+        return
     fi
+    while IFS=$'\t' read -r status path; do
+        # Deletions or changes to graph definitions can remove dependencies.
+        [[ "$status" == A || "$status" == M ]] || return 1
+        [[ "$path" =~ ^[a-zA-Z0-9_./+-]+$ ]] || return 1
+        case "$path" in
+            BUILD|*/BUILD|BUILD.bazel|*/BUILD.bazel|*.bzl|.bazel*|MODULE.bazel*|WORKSPACE*|REPO.bazel)
+                return 1 ;;
+        esac
+        printf '%s\n' "$path"
+    done <<< "$changes"
+}
 
-    # Mirror pushes are incremental. Skip Rust only when this push changes
-    # nothing, or changes Markdown directly under top-level docs, and the
-    # preceding commit's complete Rust job passed.
-    if [[ "${GITHUB_EVENT_NAME:-}" == push && "${GITHUB_REF:-}" =~ ^refs/heads/pull-request/[0-9]+$ ]]; then
-        before=${CI_PUSH_BEFORE:-}
-        if [[ "${CI_PREVIOUS_RUST_SUCCESS:-false}" == true && -n "$before" ]] &&
-            git rev-parse --verify "$before^{commit}" >/dev/null 2>&1 &&
-            files=$(git diff --no-renames --name-only "$before" HEAD); then
-            rust=false
-            if [[ -n "$files" ]] && grep -qvE '^docs/[^/]+\.md$' <<< "$files"; then
-                rust=true
-            fi
+scope_tasks() {
+    local path
+    local -a labels=()
+    # Only query labels that resolve in the task graph. Unreferenced paths
+    # have no task consumer; they need not be exported as Bazel targets.
+    while IFS= read -r path; do
+        if [[ -n "$path" && -v 'task_source_labels[$path]' ]]; then
+            labels+=("${task_source_labels[$path]}")
+        fi
+    done <<< "$1"
+    if (( ${#labels[@]} > 0 )); then
+        "${scope_bazel[@]}" "set($ci_tasks) intersect rdeps(set($ci_tasks), set(${labels[*]}))"
+    fi
+}
+
+push_scope() {
+    local base before="${CI_PUSH_BEFORE:-}" binary=bazel sources label path changes affected pushed="" incremental
+    local conformance=false rust=false structural_tag_compat=false
+    local rust_unchanged=false
+    local ci_tasks='//tools/bazel:cargo_rust //tools/bazel:structural_tag_compat //tools/bazel:conformance'
+    local -A task_source_labels=()
+    local -a scope_bazel
+    if is_main_push; then
+        [[ -n "$before" && ! "$before" =~ ^0+$ ]] || return 1
+        base=$(git rev-parse --verify "$before^{commit}") || return 1
+        git merge-base --is-ancestor "$base" HEAD || return 1
+    else
+        base=$(git merge-base origin/main HEAD) || return 1
+    fi
+    changes=$(scope_changed_paths "$base") || return 1
+    [[ -n "$changes" ]] || return 1
+    if ! is_main_push; then
+        if [[ -n "$before" && ! "$before" =~ ^0+$ ]]; then
+            before=$(git rev-parse --verify "$before^{commit}") || return 1
+            pushed=$(scope_changed_paths "$before") || return 1
+        elif [[ "${CI_PREVIOUS_RUST_SUCCESS:-false}" == true ]]; then
+            return 1
         fi
     fi
-    {
-        printf 'conformance=%s\n' "$conformance"
-        printf 'rust=%s\n' "$rust"
-        printf 'rust_mode=%s\n' "$rust_mode"
-    } >> "$GITHUB_OUTPUT"
+    if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
+        install_bazelisk >&2 || return 1
+        binary="$RUNNER_TEMP/bin/bazel"
+    fi
+    scope_bazel=(timeout --kill-after=5s 80s "$binary" --host_jvm_args=-XX:ActiveProcessorCount=8
+        --nohome_rc --nosystem_rc query --output=label)
+    sources=$("${scope_bazel[@]}" "filter('^//', kind('source file', deps(set($ci_tasks))))") || return 1
+    [[ -n "$sources" ]] || return 1
+    while IFS= read -r label; do
+        path=${label#//}
+        path=${path/:/\/}
+        path=${path#/}
+        task_source_labels["$path"]=$label
+    done <<< "$sources"
+
+    affected=$(scope_tasks "$changes") || return 1
+    # A previous actual pass still helps on a later update to a branch
+    # whose full diff hits Cargo inputs. Use the graph for that delta too.
+    if is_main_push; then
+        # Only the exact main tip may deploy. A newer, otherwise unaffected
+        # push must replace a candidate it supersedes before deployment.
+        conformance=true
+    elif [[ "${CI_PREVIOUS_RUST_SUCCESS:-false}" == true && "$affected" == *//tools/bazel:cargo_rust* ]]; then
+        incremental=$(scope_tasks "$pushed") || return 1
+        if [[ "$incremental" != *//tools/bazel:cargo_rust* ]]; then
+            rust_unchanged=true
+        fi
+    fi
+
+    while IFS= read -r label; do
+        case "$label" in
+            //tools/bazel:cargo_rust)
+                if [[ "$rust_unchanged" == false ]]; then rust=true; fi ;;
+            //tools/bazel:structural_tag_compat) structural_tag_compat=true ;;
+            //tools/bazel:conformance) conformance=true ;;
+            "") ;;
+            *) return 1 ;;
+        esac
+    done <<< "$affected"
+    printf 'conformance=%s\nrust=%s\nstructural_tag_compat=%s\n' "$conformance" "$rust" "$structural_tag_compat"
+}
+
+scope() {
+    local selected
+    if { is_main_push || [[ -n "$(pull_request_number)" ]]; } && selected=$(push_scope); then
+        printf '%s\n' "$selected"
+    else
+        printf 'conformance=true\nrust=true\nstructural_tag_compat=true\n'
+    fi >> "$GITHUB_OUTPUT"
 }
 
 previous_rust() {
@@ -254,7 +334,7 @@ run_tests() {
     if [[ "${GITHUB_ACTIONS:-}" == true && "$status" == 0 ]]; then
         local canary_log="$RUNNER_TEMP/bazel-sandbox-canary.log" canary_status=0
         timeout --signal=INT --kill-after=2m "$TEST_BUDGET" \
-            bazel --nohome_rc --nosystem_rc test //ci/bazel:linux_sandbox_canary_test --config=ci \
+            bazel --nohome_rc --nosystem_rc test //tools/bazel:linux_sandbox_canary_test --config=ci \
                 --nocache_test_results \
                 --disk_cache="$CACHE_ROOT/actions" \
                 --repository_cache="$CACHE_ROOT/repository" \

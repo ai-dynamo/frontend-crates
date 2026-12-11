@@ -69,12 +69,12 @@ cargo deny --all-features check bans licenses
 
 ## Bazel
 
-CI builds and tests the Rust crates through Bazel in the required `bazel-rust` job. Bazel keys each compile and test step by its inputs, so a push only rebuilds and reruns what it changed. Cargo stays the dependency authority: [`MODULE.bazel`](./MODULE.bazel) reads `Cargo.toml` and `Cargo.lock`, and the targets live in [`BUILD.bazel`](./BUILD.bazel) and [`tools/bazel/rust.bzl`](./tools/bazel/rust.bzl). Python-backed tests use a pinned CPython 3.12 and hash-pinned wheels from [`tools/bazel/requirements.txt`](./tools/bazel/requirements.txt). The `rust` job ([`tools/rust.sh`](./tools/rust.sh)) runs only what Bazel doesn't: `multimodal`, `parsers/v2-py`, the `conformance` report tests (`unified_render`, `capture_cross_version`, and the golden-oracle receipt), clippy for non-default features, formatting, and `cargo publish --dry-run`.
+CI builds and tests the Rust crates through Bazel in the required `bazel-rust` job. Bazel keys each compile and test step by its inputs, so a push only rebuilds and reruns what it changed. Cargo stays the dependency authority: [`MODULE.bazel`](./MODULE.bazel) reads `Cargo.toml` and `Cargo.lock`, and the targets live in [`BUILD.bazel`](./BUILD.bazel) and [`tools/bazel/rust.bzl`](./tools/bazel/rust.bzl). Python-backed tests use a pinned CPython 3.12 and hash-pinned wheels from [`tools/bazel/requirements.txt`](./tools/bazel/requirements.txt). The `rust` job ([`tools/rust.sh`](./tools/rust.sh)) runs only what Bazel doesn't: `multimodal`, `parsers/v2-py`, the `conformance` report tests (`unified_render`, `capture_cross_version`, and the golden-oracle receipt), clippy for non-default features, and `cargo publish --dry-run`.
 
 ```bash
 bazelisk test //... --disk_cache=$HOME/.cache/frontend-crates-bazel/actions
 ```
 
-Add `--config=ci` to also run clippy and rustfmt on every Rust target, the way CI does. Doctests, the `test-utils` feature tests, `cargo machete`, and `cargo deny` are regular Bazel tests, so they rerun only when their inputs change.
+Add `--config=ci` to run clippy on Bazel Rust targets. The `//:cargo_fmt` Bazel test checks formatting across the Cargo workspace, including Cargo-only crates. Doctests, the `test-utils` feature tests, `cargo machete`, and `cargo deny` are also Bazel tests, so they can reuse cached results when their inputs stay unchanged.
 
 New `tests/*.rs` and `src/bin/*.rs` files are picked up without BUILD edits. After changing `Cargo.toml` or `Cargo.lock`, run `bazelisk mod deps --lockfile_mode=update` and commit the updated `MODULE.bazel.lock`.

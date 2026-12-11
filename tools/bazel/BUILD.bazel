@@ -33,6 +33,22 @@ toolchain_tool(name = "cargo", tool = "cargo", visibility = ["//visibility:publi
 
 toolchain_tool(name = "rustc", tool = "rustc", visibility = ["//visibility:public"])
 
+filegroup(
+    name = "ci_helpers",
+    srcs = glob(["**"], exclude = ["**/__pycache__/**"]),
+    visibility = ["//visibility:public"],
+)
+
+filegroup(name = "cargo_rust", srcs = ["//:ci_job_inputs", "//:cargo_job_inputs"])
+
+filegroup(
+    name = "structural_tag_compat",
+    testonly = True,
+    srcs = ["//:ci_job_inputs", "//:structural_tag_job_inputs"],
+)
+
+filegroup(name = "conformance", srcs = ["//:ci_job_inputs", "//:conformance_job_inputs"])
+
 # `python3` with the oldest supported XGrammar, for the compatibility contracts.
 python_env(
     name = "xgrammar_0_2_7_python",

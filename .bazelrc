@@ -8,8 +8,8 @@ test --test_output=errors
 test --sandbox_default_allow_network=false
 test --sandbox_tmpfs_path=/tmp
 
-# CI also runs clippy and rustfmt on every Rust target; results are cached like
-# any other action. Matches `cargo clippy -- -D warnings` and `cargo fmt --check`.
-build:ci --aspects=@rules_rust//rust:defs.bzl%rust_clippy_aspect,@rules_rust//rust:defs.bzl%rustfmt_aspect
-build:ci --output_groups=+clippy_checks,+rustfmt_checks
+# CI runs clippy on every Bazel Rust target. The cargo_fmt test covers
+# formatting for the whole workspace, including Cargo-only crates.
+build:ci --aspects=@rules_rust//rust:defs.bzl%rust_clippy_aspect
+build:ci --output_groups=+clippy_checks
 build:ci --@rules_rust//rust/settings:clippy_flag=-Dwarnings

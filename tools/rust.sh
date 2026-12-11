@@ -96,14 +96,13 @@ fi
 # Bazel (tools/bazel/ci.sh) owns machete, deny, clippy and rustfmt for its crates,
 # doctests, the XGrammar contracts, and every test it can run hermetically. This
 # script keeps what Bazel can't: native video libs, PyO3, non-default features,
-# git provenance, and the capture receipts. Formatting stays here because it
-# also covers files outside Bazel targets and takes seconds.
+# git provenance, and the capture receipts.
 if [[ "$mode" == full ]]; then
   run 'Unused dependencies' cargo machete
   run 'Dependency policy' cargo deny --all-features check bans licenses
+  run 'Formatting' cargo fmt --all -- --check
 fi
 run 'Dev-dependency versions' python3 tools/check_dev_dependencies.py
-run 'Formatting' cargo fmt --all -- --check
 export CONFORMANCE_GOLDEN_ROOT="$runtime/unified-golden"
 run 'Authored oracle preparation' python3 conformance/utils/src/gen_unified_golden.py --output "$CONFORMANCE_GOLDEN_ROOT"
 if [[ -z "${CONFORMANCE_GRAMMAR_PYTHON:-}" ]]; then
