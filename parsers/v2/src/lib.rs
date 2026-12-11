@@ -47,10 +47,11 @@ pub use unified::{
 };
 
 pub use unified::{
-    AutoSelection, BatchPrefill, Guidance, RequiredVocabularyToken, UnifiedParserDescriptor,
-    UnifiedParserRegistration, register_unified_parser_with_descriptor, resolve_unified_parser,
-    resolve_unified_parser_pair, resolve_unified_parser_pair_in, unified_parser_registrations,
-    validate_auto_unified_pair, validate_auto_unified_pair_in,
+    AggregateContentFallback, AutoSelection, BatchPrefill, Guidance, RequiredVocabularyToken,
+    ToolIndexAllocation, UnifiedParserDescriptor, UnifiedParserRegistration,
+    register_unified_parser_with_descriptor, resolve_unified_parser, resolve_unified_parser_pair,
+    resolve_unified_parser_pair_in, unified_parser_registrations, validate_auto_unified_pair,
+    validate_auto_unified_pair_in,
 };
 
 #[cfg(test)]

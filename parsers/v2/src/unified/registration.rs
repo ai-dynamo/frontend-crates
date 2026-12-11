@@ -94,6 +94,8 @@ pub struct UnifiedParserDescriptor {
     // Identity and selection.
     /// Parser family name; both constructors use their family argument.
     pub family: String,
+    /// Optional human-readable label used in user-facing diagnostics; None by default.
+    pub display_label: Option<String>,
     /// Alternate selectors; new starts empty and builtin copies its aliases argument.
     pub aliases: Vec<String>,
     /// Older model-config names used by the host to find this parser; empty in both constructors.
@@ -176,6 +178,20 @@ pub struct UnifiedParserDescriptor {
     pub preserve_message_phases: bool,
     /// Whether legacy parsing clears pending backend tool-call arguments at terminal or EOF when parser v2 is not selected; false in both constructors.
     pub legacy_backend_completion: bool,
+    /// How native tool-call indices are assigned; preserve source indices by default.
+    pub native_tool_index_allocation: ToolIndexAllocation,
+    /// Whether native calls must be complete before they are emitted; false by default.
+    pub require_complete_native_tool_calls: bool,
+    /// Whether Responses output preserves a bare tool name instead of normalizing it; false by default.
+    pub responses_preserve_bare_tool_spelling: bool,
+    /// Whether the parser remains active for content decoding when tool calls are disabled; false by default.
+    pub retain_for_content_when_tool_calls_disabled: bool,
+    /// When decoded content replaces raw aggregate text; never by default.
+    pub aggregate_content_fallback: AggregateContentFallback,
+    /// Whether calls explicitly confirmed by the parser survive finalization; false by default.
+    pub retain_parser_confirmed_calls: bool,
+    /// Whether named tool definitions are rendered eagerly for Responses; false by default.
+    pub render_named_tool_eagerly: bool,
 
     // Guided output.
     /// Builder for constrained structural-tag guidance; None in both constructors.
@@ -198,7 +214,7 @@ pub enum BatchPrefill {
 }
 
 /// Constraint formats a parser can consume without changing its native wire format.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[non_exhaustive]
 pub struct Guidance {
     /// Whether structural-tag guidance is available; false by default and derived from the builder in builtin.
@@ -221,6 +237,56 @@ pub struct Guidance {
     pub owns_reasoning_boundary: bool,
     /// Whether structured output uses parser-defined frames; false by default and in builtin.
     pub frames_structured_output: bool,
+    /// Whether required parallel tool calls use a JSON array; false by default.
+    pub required_parallel_tool_calls_as_array: bool,
+    /// Whether JSON guidance can be wrapped when generation starts inside reasoning; false by default.
+    pub reasoning_aware_json: bool,
+    /// Whether backend reasoning-exclusion metadata is ignored; false by default.
+    pub ignore_backend_reasoning_exclusion: bool,
+    /// Whether structural guidance accepts arguments in any key order; true by default.
+    pub supports_tool_arguments_any_order: bool,
+}
+
+impl Default for Guidance {
+    fn default() -> Self {
+        Self {
+            structural_tag: false,
+            whole_turn: false,
+            mistral_lark: false,
+            argument_framing: None,
+            reject_malformed_calls: false,
+            eos_completes_calls: false,
+            forced_tool_choice: ForcedToolGuidance::default(),
+            from_reasoning_selector: false,
+            owns_reasoning_boundary: false,
+            frames_structured_output: false,
+            required_parallel_tool_calls_as_array: false,
+            reasoning_aware_json: false,
+            ignore_backend_reasoning_exclusion: false,
+            supports_tool_arguments_any_order: true,
+        }
+    }
+}
+
+/// How parser events are mapped to externally visible tool-call indices.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum ToolIndexAllocation {
+    #[default]
+    PreserveSource,
+    Sequential,
+}
+
+/// When decoded content replaces the original text during aggregate finalization.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum AggregateContentFallback {
+    #[default]
+    Never,
+    WhenNativeMarkersArePresent,
+    Always,
 }
 
 /// Constraint needed for a forced tool choice on this parser's wire format.
@@ -255,6 +321,7 @@ impl UnifiedParserDescriptor {
         Self {
             // Identity and selection.
             family: family.into(),
+            display_label: None,
             aliases: Vec::new(),
             legacy_configuration_selectors: Vec::new(),
             compatible_tool_selectors: Vec::new(),
@@ -300,6 +367,13 @@ impl UnifiedParserDescriptor {
             errors_are_fatal: false,
             preserve_message_phases: false,
             legacy_backend_completion: false,
+            native_tool_index_allocation: ToolIndexAllocation::PreserveSource,
+            require_complete_native_tool_calls: false,
+            responses_preserve_bare_tool_spelling: false,
+            retain_for_content_when_tool_calls_disabled: false,
+            aggregate_content_fallback: AggregateContentFallback::Never,
+            retain_parser_confirmed_calls: false,
+            render_named_tool_eagerly: false,
 
             // Guided output.
             structural_tag_builder: None,

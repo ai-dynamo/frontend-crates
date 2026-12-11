@@ -99,6 +99,7 @@ fn cli_serializes_every_effective_descriptor_field() {
     let actual = registry["parsers"].as_array().unwrap();
 
     let expected_fields = [
+        "aggregate_content_fallback",
         "aliases",
         "auto_selection",
         "auto_without_tool_selectors",
@@ -108,6 +109,7 @@ fn cli_serializes_every_effective_descriptor_field() {
         "continuation",
         "deprecated_aliases",
         "deprecation_note",
+        "display_label",
         "discard_native_flush_calls_on_truncation",
         "errors_are_fatal",
         "family",
@@ -124,6 +126,12 @@ fn cli_serializes_every_effective_descriptor_field() {
         "preserve_special_tokens",
         "prompt_closure",
         "prompt_style",
+        "native_tool_index_allocation",
+        "require_complete_native_tool_calls",
+        "responses_preserve_bare_tool_spelling",
+        "retain_for_content_when_tool_calls_disabled",
+        "retain_parser_confirmed_calls",
+        "render_named_tool_eagerly",
         "reasoning_mandatory",
         "reasoning_markers",
         "required_tokens",
