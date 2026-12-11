@@ -2328,7 +2328,13 @@ pub fn spec_from_model_dir(dir: &std::path::Path) -> Result<ProcessorSpec> {
                 tokenizer_config.as_ref().and_then(Value::as_object),
             ];
             // Gemma4Processor takes its tokens from the tokenizer, not from config.json.
-            let added = NemotronTokenizer::<serde::de::IgnoredAny>::parse(&tokenizer()?)?;
+            let added = NemotronTokenizer::<ModelVocab>::parse(&tokenizer()?)?;
+            let token_id = |content: &str| match added.model.vocab[content].as_i64() {
+                Some(id) => i32::try_from(id).map_err(|_| {
+                    MmError::invalid_input(format!("gemma4: tokenizer.json maps {content} to {id}"))
+                }),
+                None => added.token_id(content),
+            };
             // A named extra_special_tokens entry replaces the top-level marker, and
             // either may be an AddedToken.
             fn marker(value: &Value) -> Option<&str> {
@@ -2345,7 +2351,7 @@ pub fn spec_from_model_dir(dir: &std::path::Path) -> Result<ProcessorSpec> {
                             "gemma4: tokenizer_config.json has no {key}"
                         ))
                     })?;
-                added.token_id(content)
+                token_id(content)
             };
             let mut config = config.clone();
             for (field, key) in [
@@ -2357,7 +2363,7 @@ pub fn spec_from_model_dir(dir: &std::path::Path) -> Result<ProcessorSpec> {
             }
             // Gemma4Processor names <|video|> itself, and the model finds video slots by
             // config.json's video_token_id: unless both name one token, the video stays off.
-            let video = (added.token_id("<|video|>").ok())
+            let video = (token_id("<|video|>").ok())
                 .map(|id| json!(id))
                 .filter(|id| *id == config["video_token_id"]);
             config["video_token_id"] = video.unwrap_or(Value::Null);
@@ -2795,6 +2801,14 @@ fn loaded_ids<'a>(
         ids.insert(content, id);
     }
     ids
+}
+
+/// The vocabulary of a `tokenizer.json` model. `tokenizers` gives an added
+/// token the vocabulary's id when the vocabulary has the token.
+#[derive(Default, serde::Deserialize)]
+struct ModelVocab {
+    #[serde(default)]
+    vocab: Value,
 }
 
 /// The parts of a Nemotron `tokenizer.json` that resolution reads. The image
@@ -6966,6 +6980,18 @@ mod tests {
                 "{config}"
             );
         }
+        // tokenizers takes the vocabulary's id when the vocabulary has the token.
+        let vocab =
+            GEMMA4_TOKENIZER.replacen('{', r#"{"model": {"vocab": {"<|video|>": 258885}}, "#, 1);
+        std::fs::write(dir.join("tokenizer.json"), vocab).unwrap();
+        assert_eq!(
+            in_dir(GEMMA4_CONFIG, GEMMA4_PROCESSOR, &json!({})).unwrap(),
+            image_only
+        );
+        let moved = GEMMA4_CONFIG.replace("258884", "258885");
+        let video = in_dir(&moved, GEMMA4_PROCESSOR, &json!({})).unwrap().video;
+        assert_eq!(video.unwrap().video_token_id, 258885);
+        std::fs::write(dir.join("tokenizer.json"), GEMMA4_TOKENIZER).unwrap();
         // A named extra_special_tokens entry replaces the top-level marker; either
         // may be an AddedToken. The list form names no marker.
         let added = json!({"__type": "AddedToken", "content": "<|video|>"});
