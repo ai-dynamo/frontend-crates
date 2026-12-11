@@ -486,6 +486,8 @@ Each item reproduces a specific Python behavior, most of them **bit-exactly**:
 | `models::phi3v::Phi3VProcessor::process_item` / `layout` | the remote-code `Phi3VProcessor` of Phi-3-Vision and Phi-3.5-Vision (transformers v5.19.0, torch 2.14.1) → `pixel_values`, `image_sizes`, expanded ids | **bitwise** against torch's AVX2 and AVX-512 CPU dispatch (§14) |
 | `models::llava_next::LlavaNextProcessor::process_item` / `num_media_tokens` | HF `LlavaNextProcessor` with `LlavaNextImageProcessor` / `LlavaNextImageProcessorPil` (transformers v5.19.0), on the CPU → `pixel_values`, `image_sizes`, expanded ids; `_get_num_multimodal_tokens` | **bitwise**, one `[1 + tiles, 3, H, W]` stack per image; counts from width and height alone (§15) |
 | `models::gemma4::Gemma4Processor::process_item` / `layout` | HF `Gemma4Processor` with `Gemma4ImageProcessor` / `Gemma4ImageProcessorPil`, and `Gemma4UnifiedProcessor` with `Gemma4UnifiedImageProcessor` (transformers v5.19.0, torch 2.14.1) → `pixel_values`, `image_position_ids`, expanded ids | **bitwise**, one `[1, rows, patch values]` item per image (§16) |
+| `image::decode::decode_rgb_on_white` | vLLM 0.35.0 `convert_image_mode(ImageOps.exif_transpose(Image.open(...)), "RGB")`: Pillow's `convert("RGBA")`, then a paste over white | the pixels of `decode_rgb_exif_transposed` with alpha over white; where Pillow keeps another transparency entry than the image crate, the pixels of that entry are white. The forms known to differ from Pillow are `Unsupported` (§17) |
+| `models::hy_v4_vl::HyV4VlProcessor::process_item` / `layout` / `positions` | the HY4-VL image processor, prompt expansion and M-RoPE positions of vLLM 0.35.0, the engine that serves Hy4 → `pixel_values`, `image_grid_thw`, expanded ids, M-RoPE. transformers v5.27.0 `HYV4VLProcessor` is a reference column only: it differs in the alpha decode, a request's `size` and the PIL backend | **bitwise** against vLLM in 63 of the 71 cases of the HY4 parity table, one `[patches, 768]` item per image; the other 8 are `Unsupported` (§17) |
 
 For workers that transpose EXIF, pair `dimensions_exif_transposed` for token
 accounting with `decode_rgb_exif_transposed` for pixels. Raw APIs remain
@@ -1681,7 +1683,80 @@ Not implemented: video and audio. The resolver accepts the
 `video_processor` and `feature_extractor` entries of
 `processor_config.json`, but the crate reads only the image processor.
 
-## 17. Roadmap
+## 17. HY4-VL images
+
+`models::hy_v4_vl::HyV4VlProcessor` (`ProcessorSpec::HyV4Vl`, JSON
+`"family": "hy_v4_vl"`) mirrors the image processor of vLLM 0.35.0, the engine
+that serves Hy4, for the images of `model_type: hy_v4_vl`. transformers'
+`HYV4VLProcessor` differs from it in the alpha decode, a request's `size` and
+the PIL backend. The resolver reads the image, start and end
+token ids from `config.json`, and the image processor from
+`processor_config.json`. A missing token id takes the `HYV4VLConfig`
+default: 120118 for the start, 120119 for the end and 120120 for the image. It refuses a `patch_size` or `merge_size` that does not fit
+the `vision_config` of `config.json`, where a missing key is 16 or 2 as in
+`HYV4VLVisionConfig`, a `num_channels` other than 3, and a temporal or spatial
+patch size other than 1, a `use_image_newline_token` other than true, and a
+token id at or above the text vocabulary size,
+which `HYV4VLConfig` takes from `text_config`, then from the top level. It refuses an `AutoConfig` reference and a non-null `configuration_files`
+entry, because transformers can then load another config in place of
+`config.json`. It also refuses a processor class
+other than `HYV4VLProcessor`, and a remote `AutoProcessor` reference, in the
+files that `AutoProcessor` reads, and an image processor class other than
+`HYV4VLImageProcessor` (`Pil` or `Fast` included), which `AutoImageProcessor`
+takes from `config.json` when the image processor does not name one. A model
+directory also needs `tokenizer.json`, because `HYV4VLProcessor` checks seven
+token ids: the image start, end, pad and newline, and the video start, end and
+pad. For each id, it takes the token that the tokenizer names, else the token
+of the id. That token must have the id of `config.json`, or the
+`HYV4VLConfig` default. The resolver reads that id from one source only:
+exactly one added token in `tokenizer.json`, with an id of its own, which
+`model.vocab` and `added_tokens_decoder` do not contradict. It refuses the
+other cases as `Unsupported`, because vLLM can take some of them: an id that
+is not an integer, an id or a named token without such an added token, a
+`model.vocab` or `added_tokens_decoder` id that differs, a null
+`added_tokens_decoder`, a map of `additional_special_tokens`, and an
+`extra_special_tokens` entry that is not a string. `tokenizer_config.json`
+must not name versioned tokenizer files. The resolver does not read the video
+processor.
+
+- **Image size.** Qwen2-VL's `smart_resize` with 32-pixel cells
+  (`patch_size * merge_size`), between `min_pixels` and `max_pixels`. The image
+  processor's `min_pixels` and `max_pixels` replace its `size`. vLLM also
+  replaces a request's `size` with them, and honors a request's `min_pixels`
+  and `max_pixels`. An aspect ratio over 200 is `InvalidInput`, and so is a
+  size whose area patch rounding takes past `max_pixels`, as in vLLM.
+- **Image pixels.** vLLM resizes with ATen's uint8 antialias bicubic
+  (`Resample::AtenU8`) and has no PIL backend. A `resample` of 1 (LANCZOS)
+  gives 3 (BICUBIC); the resolver refuses any other value. The
+  decode is `decode_rgb_on_white`, vLLM's `convert_image_mode`: Pillow's
+  `convert("RGBA")`, then a paste over white. For a palette tRNS chunk that
+  ends in a newline byte, a gray tRNS sample of 8 bits or fewer, and a GIF
+  whose extensions the decoder reads otherwise, Pillow keeps another
+  transparency entry than the image crate, so the decode paints that entry's
+  pixels white. It refuses a key color that another palette entry shares, a
+  black key when an index can pass the palette, and a tRNS chunk after IDAT,
+  because Pillow reads them otherwise. It also refuses the forms that
+  `decode_native` refuses: palette, RLE and 16-bit BMP, a gray-ramp GIF
+  local color table beside a global one, and a PNG text chunk named
+  `interlace`.
+- **Patches.** One f32 item per image, `[(H / 16) * (W / 16), 768]`: 16x16
+  patches in row order, each patch in CHW order. The aux tensor
+  `image_grid_thw` holds `[1, H / 16, W / 16]`.
+- **Prompt.** Each image placeholder expands to `rows * (cols + 1)` copies of
+  itself. The chat template puts the start and end tokens around each
+  placeholder.
+- **Positions.** M-RoPE as `HYV4VLModel.get_rope_index` gives it: text
+  advances the three axes by one, and an image lays its tokens from `base` on
+  every axis, plus the row on the height axis and the column on the width
+  axis. The next text starts at `base + max(rows, cols + 1)`.
+
+The `mm_parity` test replays the 71 cases of
+`tests/fixtures/mm_parity/hy4.json`.
+
+Not implemented: video. vLLM 0.35.0, the engine that serves Hy4, refuses the HF
+video layout.
+
+## 18. Roadmap
 
 The crate implements and golden-tests the image pipeline end to end
 for `models::qwen_vl`, `models::glm5_next` and `models::pixtral`. For video
@@ -1718,7 +1793,8 @@ What remains:
    `models::qwen_vl` (§2), LLaVA-1.5 has image preprocessing (§12), Llama 4
    has image preprocessing (§13), Phi-3-Vision and Phi-3.5-Vision have image
    preprocessing (§14), LLaVA-NeXT has image preprocessing and
-   metadata-only image counts (§15), and Gemma 4 has image preprocessing (§16).
+   metadata-only image counts (§15), Gemma 4 has image preprocessing (§16), and
+   HY4-VL has image preprocessing (§17).
 
 ### Video and audio: planned layout
 

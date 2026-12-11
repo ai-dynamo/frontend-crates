@@ -156,6 +156,15 @@ impl ProcessorSpec {
                 },
             ),
             ProcessorSpec::LlavaNext(spec) => (Rope1D, ImageProcessor, ids(spec.image_token_id)),
+            ProcessorSpec::HyV4Vl(spec) => (
+                MRope,
+                ImageProcessor,
+                MediaTokenIds {
+                    image_start: spec.image_start_token_id,
+                    image_end: spec.image_end_token_id,
+                    ..ids(spec.image_token_id)
+                },
+            ),
             ProcessorSpec::Llama4(spec) => (
                 Rope1D,
                 Family,
@@ -219,7 +228,8 @@ impl ProcessorSpec {
             | ProcessorSpec::Phi3V(_)
             | ProcessorSpec::Gemma4(_)
             | ProcessorSpec::LlavaNext(_)
-            | ProcessorSpec::Llama4(_) => return Err(no_video()),
+            | ProcessorSpec::Llama4(_)
+            | ProcessorSpec::HyV4Vl(_) => return Err(no_video()),
             #[cfg(feature = "audio")]
             ProcessorSpec::Qwen3Asr(_) => return Err(no_video()),
         })
@@ -245,6 +255,7 @@ fn resampler(spec: &mut ProcessorSpec) -> Option<&mut Resampler> {
         ProcessorSpec::Llava(spec) => Some(&mut spec.resample),
         ProcessorSpec::Gemma4(spec) => Some(&mut spec.resample),
         ProcessorSpec::LlavaNext(spec) => Some(&mut spec.resample),
+        ProcessorSpec::HyV4Vl(spec) => Some(&mut spec.resample),
         ProcessorSpec::Glm5Next(_)
         | ProcessorSpec::KimiK3(_)
         | ProcessorSpec::KimiK25(_)
