@@ -4901,15 +4901,33 @@ fn resolve_minimax_m3(
     }
     let tokenizer = NemotronTokenizer::<Value>::parse(tokenizer)?;
     // The tokenizer encodes a marker by its `model.vocab` id when the vocabulary has one.
+    // transformers also adds each token that `tokenizer_config.json` names.
+    let config_tokens = (tokenizer_config.as_object().into_iter().flatten())
+        .filter(|(key, _)| {
+            key.ends_with("_token") || key.ends_with("_tokens") || *key == "added_tokens_decoder"
+        })
+        .flat_map(|(key, value)| match value {
+            Value::Array(items) => items.iter().collect::<Vec<_>>(),
+            Value::Object(map) if !key.ends_with("_token") => map.values().collect(),
+            value => vec![value],
+        })
+        .filter_map(|value| {
+            let content = value.as_str().or_else(|| value["content"].as_str())?;
+            Some((content, value["single_word"] == true))
+        });
+    let tokens: Vec<_> = (tokenizer.added_tokens.iter())
+        .map(|token| (token.content.as_str(), token.single_word))
+        .chain(config_tokens)
+        .collect();
     let token_id = |marker: &str| {
-        // A word-boundary flag keeps the tokenizer from encoding a marker that touches text.
-        let decoder = tokenizer_config["added_tokens_decoder"].as_object();
-        if (tokenizer.added_tokens.iter()).any(|token| token.content == marker && token.single_word)
-            || (decoder.into_iter().flatten())
-                .any(|(_, token)| token["content"] == marker && token["single_word"] == true)
-        {
+        // A word-boundary flag on the marker, or another token that holds it, keeps the
+        // tokenizer from encoding a marker that touches text.
+        if (tokens.iter()).any(|(content, single_word)| match *content == marker {
+            true => *single_word,
+            false => content.contains(marker),
+        }) {
             return Err(MmError::unsupported(format!(
-                "minimax_m3_vl: the tokenizer sets single_word on {marker}, which cannot be honored"
+                "minimax_m3_vl: the tokenizer can encode {marker} as part of another token"
             )));
         }
         let added = tokenizer.token_id(marker)?;

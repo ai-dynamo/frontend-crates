@@ -1217,6 +1217,14 @@ fn minimax_m3_refuses_tokenizer_config_overrides() {
             "added_tokens_decoder",
             json!({"200025": {"content": "]<]image[>[", "single_word": true}}),
         ),
+        (
+            "added_tokens_decoder",
+            json!({"200061": {"content": "]<]image[>[Describe"}}),
+        ),
+        (
+            "additional_special_tokens",
+            json!(["]<]start of image[>[Describe"]),
+        ),
     ] {
         let mut checkpoint = minimax_m3();
         checkpoint
@@ -1326,6 +1334,13 @@ fn minimax_m3_refuses_a_file_it_cannot_honor() {
         .iter_mut()
         .find(|token| token["content"] == "]<]image[>[");
     marker.unwrap()["single_word"] = json!(true);
+    let refused = minimax_m3_spec(&checkpoint.files);
+    assert!(matches!(refused, Err(MmError::Unsupported { .. })));
+    let mut checkpoint = minimax_m3();
+    let added = checkpoint.files[2].1["added_tokens"]
+        .as_array_mut()
+        .unwrap();
+    added.push(json!({"id": 200061, "content": "]<]end of image[>[Describe"}));
     let refused = minimax_m3_spec(&checkpoint.files);
     assert!(matches!(refused, Err(MmError::Unsupported { .. })));
     let mut checkpoint = minimax_m3();
