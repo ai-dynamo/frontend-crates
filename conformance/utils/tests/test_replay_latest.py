@@ -227,5 +227,5 @@ def test_latest_v1_replay_matches_committed_yaml(tmp_path):
         pytest.skip(reason)
     root = Path(__file__).resolve().parents[3]
     result = replay_latest.replay(root, tmp_path / "latest-v1-replay", pin_test_release=True)
-    assert len(result) == 64
+    assert len(result) == 66
     assert all(sum(counts.values()) > 0 for counts in result.values())
