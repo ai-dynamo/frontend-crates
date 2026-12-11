@@ -12,9 +12,18 @@
 //! format node. Check the version bundled with the inference backend.
 //! XGrammar 0.1.32 also ignores JSON Schema `any_order`, so it does not honor
 //! reordered JSON keys requested by [`StructuralTagOptions::tool_arguments_any_order`].
+//!
+//! DeepSeek V4.1 tool arguments reserve the `</｜` closing-control prefix with
+//! `JSONSchemaFormat.excludes` when special-token exclusion is enabled. This is a
+//! generation restriction, not parser recovery. XGrammar 0.2.8 drops `minLength`/`maxLength`
+//! on strings while an exclusion is active (mlc-ai/xgrammar#912), so a tool whose schema
+//! declares either bound is left unguarded and keeps its bounds. XGrammar also leaves strings
+//! with `pattern` or `format` unfiltered, so those arguments are not guarded either.
+//! XGrammar 0.2.7 and older ignore `excludes`.
 
 pub(crate) mod builders;
 mod context;
+pub mod ergo;
 mod policy;
 mod wire;
 

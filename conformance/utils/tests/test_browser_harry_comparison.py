@@ -803,7 +803,7 @@ def test_stacked_dynamo_labels_include_generation(historical_published_viewer, v
     query = urlencode({'tab': 'tab-unified', 'vertical': int(vertical), 'layout_tab-unified': 'stacked',
                        'search_tab-unified': 'model:gpt_oss AND "tool_only"',
                        'slots_tab-unified': ','.join(keys)})
-    expected = ['Dynamo v2 ' + versions['dynamo_v2'], 'Dynamo v1 ' + versions['dynamo_v1'],
+    expected = ['Dynamo v2', 'Dynamo v1 ' + versions['dynamo_v1'],
                 'Dynamo v1 ' + versions['dynamo_v1_jail']]
     server, _ = _server(root=historical_published_viewer)
     driver = _driver()
@@ -811,9 +811,12 @@ def test_stacked_dynamo_labels_include_generation(historical_published_viewer, v
         driver.get(f'http://127.0.0.1:{server.server_port}/?{query}')
         _ready(driver, 'tab-unified')
         selector = '.matrix-capture-heading' if vertical else '.comparison-matrix tbody tr:not(.matrix-category-row) > th:first-child'
-        labels = [node.get_attribute('textContent').strip().rsplit(' / ', 1)[-1]
-                  for node in driver.find_elements('css selector', selector)]
+        headings = driver.find_elements('css selector', selector)
+        labels = [node.get_attribute('textContent').strip().rsplit(' / ', 1)[-1] for node in headings]
         assert sorted(labels) == sorted(expected)
+        version = catalog["metadata"]["dynamo_v2_producer"]["crate_version"]
+        latest = headings[labels.index('Dynamo v2')]
+        assert latest.get_attribute('aria-label').endswith(f'main ({version})')
     finally:
         driver.quit(); server.shutdown(); server.server_close()
 

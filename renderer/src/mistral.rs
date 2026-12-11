@@ -17,15 +17,12 @@
 
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
-use std::fmt;
 
 use anyhow::{Context, Result};
-use serde::de::{MapAccess, Visitor};
-use serde::{Deserialize, Serialize as _};
-use serde_json::value::RawValue;
+use serde::Deserialize;
 use serde_json::{Map, Value};
 
-use crate::python::PyJsonFormatter;
+use crate::python::json_dumps;
 use crate::{
     OAIChatLikeRequest, OAIPromptFormatter, PromptRenderError, RenderedPrompt, RenderedSegment,
 };
@@ -124,7 +121,7 @@ impl MistralFormatter {
         Ok(Self { version, settings })
     }
 
-    fn build_segments(&self, req: &dyn OAIChatLikeRequest) -> Result<Vec<RenderedSegment>> {
+    fn build_prompt(&self, req: &dyn OAIChatLikeRequest) -> Result<RenderedPrompt> {
         let messages =
             crate::messages_to_json(req).context("Failed to convert Mistral messages")?;
         crate::reject_unsupported_partial_assistant(&messages)?;
@@ -156,7 +153,12 @@ impl MistralFormatter {
             .transpose()
             .context("Failed to convert Mistral tools")?;
         let tools_json = render_tools(tools.as_ref())?;
-        let settings_json = self.render_settings(req)?;
+        let settings = self.model_settings(req)?;
+        let applied_thinking = settings
+            .get("reasoning_effort")
+            .and_then(Value::as_str)
+            .map(|effort| effort != "none");
+        let settings_json = (!settings.is_empty()).then(|| json_dumps(&Value::Object(settings)));
         let messages = aggregate_messages(messages, self.version);
         // Without a generation prompt, a final assistant turn is continued: it
         // renders as mistral-common's `prefix` message, open and without `</s>`.
@@ -224,14 +226,13 @@ impl MistralFormatter {
                 }
             }
         }
-        Ok(out.0)
+        Ok(RenderedPrompt::segmented(out.0).with_applied_thinking(applied_thinking))
     }
 
-    /// Render the `[MODEL_SETTINGS]` JSON, or `None` when no setting applies.
-    fn render_settings(&self, req: &dyn OAIChatLikeRequest) -> Result<Option<String>> {
+    fn model_settings(&self, req: &dyn OAIChatLikeRequest) -> Result<Map<String, Value>> {
         let Some(builder) = &self.settings else {
             // v13 prompts carry no settings; upstream vLLM ignores both fields.
-            return Ok(None);
+            return Ok(Map::new());
         };
 
         // Keys are emitted in sorted order, as mistral-common does.
@@ -271,7 +272,7 @@ impl MistralFormatter {
             }
         }
 
-        Ok((!settings.is_empty()).then(|| python_json(&Value::Object(settings))))
+        Ok(settings)
     }
 }
 
@@ -289,7 +290,7 @@ impl OAIPromptFormatter for MistralFormatter {
     }
 
     fn render_prompt(&self, req: &dyn OAIChatLikeRequest) -> Result<RenderedPrompt> {
-        Ok(RenderedPrompt::segmented(self.build_segments(req)?))
+        self.build_prompt(req)
     }
 
     /// Tool results are reordered by call order, and their images with them.
@@ -347,17 +348,6 @@ fn image_first(content: &AggregatedContent) -> Cow<'_, AggregatedContent> {
 
 fn invalid(message: impl Into<String>) -> anyhow::Error {
     PromptRenderError::invalid_request(message).into()
-}
-
-/// `json.dumps(value, ensure_ascii=False)`.
-fn python_json(value: &Value) -> String {
-    let mut buf = Vec::new();
-    let mut serializer =
-        serde_json::Serializer::with_formatter(&mut buf, PyJsonFormatter::default());
-    value
-        .serialize(&mut serializer)
-        .expect("serializing a JSON value into a Vec cannot fail");
-    String::from_utf8(buf).expect("serde_json writes UTF-8")
 }
 
 #[derive(Default)]
@@ -591,7 +581,7 @@ fn tool_call_from_openai(call: &Value) -> Result<ToolCall> {
     let arguments = match function.get("arguments") {
         None | Some(Value::Null) => String::new(),
         Some(Value::String(arguments)) => arguments.clone(),
-        Some(other) => python_json(other),
+        Some(other) => json_dumps(other),
     };
     Ok(ToolCall {
         id: call.get("id").and_then(Value::as_str).map(str::to_string),
@@ -949,106 +939,16 @@ fn normalize_arguments(arguments: &str) -> String {
 fn encoded_arguments(arguments: &str) -> String {
     match normalized_argument_json(arguments) {
         Ok(value) => value,
-        Err(_) => python_json(&Value::String(arguments.to_string())),
+        Err(_) => json_dumps(&Value::String(arguments.to_string())),
     }
 }
 
-/// Borrow JSON values before numeric conversion: Python preserves unbounded
-/// integers, while decimal/exponent forms still use its ordinary float formatting.
+/// Python-compatible JSON preserving arbitrary integer arguments.
 fn normalized_argument_json(arguments: &str) -> serde_json::Result<String> {
-    let value: &RawValue = serde_json::from_str(arguments)?;
-    let mut out = String::with_capacity(arguments.len());
-    write_argument_json(value, &mut out, 128)?;
-    Ok(out)
-}
-
-fn write_argument_json(
-    value: &RawValue,
-    out: &mut String,
-    remaining_depth: usize,
-) -> serde_json::Result<()> {
-    let raw = value.get();
-    // RawValue can borrow arbitrarily nested input; retain serde_json::Value's
-    // default depth bound before recursively formatting it.
-    if remaining_depth <= 1 && raw.starts_with(['{', '[']) {
-        return Err(<serde_json::Error as serde::de::Error>::custom(
-            "recursion limit exceeded",
-        ));
-    }
-    match raw.as_bytes()[0] {
-        b'{' => {
-            let object: ArgumentObject<'_> = serde_json::from_str(raw)?;
-            out.push('{');
-            for (index, (key, value)) in object.0.into_iter().enumerate() {
-                if index > 0 {
-                    out.push_str(", ");
-                }
-                out.push_str(&python_json(&Value::String(key)));
-                out.push_str(": ");
-                write_argument_json(value, out, remaining_depth - 1)?;
-            }
-            out.push('}');
-        }
-        b'[' => {
-            let values: Vec<&RawValue> = serde_json::from_str(raw)?;
-            out.push('[');
-            for (index, value) in values.into_iter().enumerate() {
-                if index > 0 {
-                    out.push_str(", ");
-                }
-                write_argument_json(value, out, remaining_depth - 1)?;
-            }
-            out.push(']');
-        }
-        b'-' | b'0'..=b'9' if !raw.contains(['.', 'e', 'E']) => {
-            out.push_str(if raw == "-0" { "0" } else { raw });
-        }
-        b'-' | b'0'..=b'9' => {
-            let number: f64 = serde_json::from_str(raw)?;
-            out.push_str(&python_json(&Value::from(number)));
-        }
-        _ => out.push_str(&python_json(&serde_json::from_str(raw)?)),
-    }
-    Ok(())
-}
-
-/// A Python dict keeps a duplicate key's first position and last value.
-struct ArgumentObject<'a>(Vec<(String, &'a RawValue)>);
-
-impl<'de> Deserialize<'de> for ArgumentObject<'de> {
-    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
-    where
-        D: serde::Deserializer<'de>,
-    {
-        struct ObjectVisitor;
-
-        impl<'de> Visitor<'de> for ObjectVisitor {
-            type Value = ArgumentObject<'de>;
-
-            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-                formatter.write_str("a JSON object")
-            }
-
-            fn visit_map<M>(self, mut map: M) -> std::result::Result<Self::Value, M::Error>
-            where
-                M: MapAccess<'de>,
-            {
-                let mut fields: Vec<(String, &'de RawValue)> = Vec::new();
-                let mut positions: HashMap<String, usize> = HashMap::new();
-                while let Some((key, value)) = map.next_entry::<String, &'de RawValue>()? {
-                    if let Some(&index) = positions.get(&key) {
-                        fields[index].1 = value;
-                    } else {
-                        positions.insert(key.clone(), fields.len());
-                        fields.push((key, value));
-                    }
-                }
-                Ok(ArgumentObject(fields))
-            }
-        }
-
-        deserializer.deserialize_map(ObjectVisitor)
-    }
+    // The existing JSON-formatting helper moved to renderer/src/python.rs so
+    // Ergo can reuse it with compact separators. Mistral keeps its original
+    // formatting; the renderer tests passed after the extraction.
+    crate::python::normalized_json(arguments, ", ", ": ")
 }
 
 /// `json.dumps` of the tools as mistral-common's `Tool.model_dump` (without
@@ -1087,7 +987,7 @@ fn render_tools(tools: Option<&Value>) -> Result<Option<String>> {
         tool.insert("function".to_string(), Value::Object(function));
         rendered.push(Value::Object(tool));
     }
-    Ok(Some(python_json(&Value::Array(rendered))))
+    Ok(Some(json_dumps(&Value::Array(rendered))))
 }
 
 /// The JSON schema a `response_format` asks for, following upstream vLLM's
@@ -1231,9 +1131,10 @@ mod tests {
             .args
             .insert("reasoning_effort".to_string(), json!("high"));
 
-        let rendered = v15().render(&request).unwrap();
+        let rendered = v15().render_prompt(&request).unwrap();
+        assert_eq!(rendered.applied_thinking(), Some(true));
         assert_eq!(
-            rendered,
+            rendered.as_str(),
             concat!(
                 "<s>[SYSTEM_PROMPT]S[/SYSTEM_PROMPT]",
                 r#"[AVAILABLE_TOOLS][{"type": "function", "function": {"name": "math_interpreter","#,
@@ -1362,12 +1263,12 @@ mod tests {
     fn tool_history_keeps_large_integers_and_python_float_normalization() {
         let arguments = concat!(
             r#"{"n":18446744073709551617,"nested":[-9223372036854775809,"#,
-            r#"0.1000000000000000055511151231257827,-0,-0.0,1E2],"#,
+            r#"0.1000000000000000055511151231257827,-0,-0.0,1E2,9007199254740993.0,-9007199254740993e0],"#,
             r#""duplicate":1,"last":"é","duplicate":18446744073709551618}"#,
         );
         let expected = concat!(
             r#"{"n": 18446744073709551617, "nested": [-9223372036854775809, "#,
-            r#"0.1, 0, -0.0, 100.0], "duplicate": 18446744073709551618, "last": "é"}"#,
+            r#"0.1, 0, -0.0, 100.0, 9007199254740992.0, -9007199254740992.0], "duplicate": 18446744073709551618, "last": "é"}"#,
         );
         assert_eq!(normalize_arguments(arguments), expected);
         assert_eq!(encoded_arguments(&normalize_arguments(arguments)), expected);

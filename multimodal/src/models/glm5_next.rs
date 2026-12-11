@@ -26,7 +26,7 @@ mod video;
 pub use image::{Glm5NextImageProcessor, Glm5NextImageSpec};
 
 use crate::processor::{
-    DecodedMedia, MediaMetadata, MmFamilyProcessor, ProcessedItem, TokenLayout,
+    Capabilities, DecodedMedia, MediaMetadata, MmFamilyProcessor, ProcessedItem, TokenLayout,
 };
 use crate::{MmError, Result};
 
@@ -57,6 +57,12 @@ pub struct Glm5NextSpec {
     /// are refused: their worker-side expansion reuses `image_token_id`.
     #[serde(default)]
     pub video_token_id: Option<i32>,
+    /// `<|begin_of_image|>` and `<|end_of_image|>`, which the chat template
+    /// puts around each image placeholder, when the checkpoint names them.
+    #[serde(default)]
+    pub image_start_token_id: Option<i32>,
+    #[serde(default)]
+    pub image_end_token_id: Option<i32>,
     #[serde(flatten)]
     pub geometry: Glm5NextGeometrySpec,
     /// The video processor, when the checkpoint ships one. Its pixel path
@@ -75,10 +81,45 @@ pub struct Glm5NextVideoSpec {
     /// Sampled frames per second of source time.
     pub fps: f64,
     pub max_frames: u32,
+    /// The host samples the frames, as HF does with `do_sample_frames=False`,
+    /// so the spec has no frame rule.
+    #[serde(default)]
+    pub pre_sampled: bool,
     #[serde(flatten)]
     pub geometry: Glm5NextGeometrySpec,
     pub image_mean: [f32; 3],
     pub image_std: [f32; 3],
+    #[serde(default)]
+    pub fit: Glm5NextVideoFit,
+    #[serde(default)]
+    pub budget: Glm5NextVideoBudget,
+}
+
+/// How each frame of a clip fills the clip's canvas.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Glm5NextVideoFit {
+    /// Stretched to the canvas by torchvision v1's float bicubic. Parity
+    /// reference: SGLang 25c1c439 with `resize_mode` "resize".
+    #[default]
+    Stretch,
+    /// Aspect kept and, above the token minimum, never upscaled: resized to the
+    /// content size by torchvision's uint8 bicubic, then zero-padded right and
+    /// bottom. Parity reference: transformers 5.19.0 `Glm5NextVideoProcessor`.
+    Pad,
+}
+
+/// How the videos of a request share `max_image_tokens`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Glm5NextVideoBudget {
+    /// Each of `n` videos gets `max_image_tokens / n`. Parity reference:
+    /// SGLang 25c1c439.
+    #[default]
+    Split,
+    /// Each video gets all of `max_image_tokens`. Parity reference:
+    /// transformers 5.19.0.
+    PerVideo,
 }
 
 /// GLM-5.3-Flash metadata-only processor. Pixel preprocessing is explicitly
@@ -148,7 +189,7 @@ impl Glm5NextProcessor {
                     "glm5_next: video merge_size must equal the image merge_size",
                 ));
             }
-            // SGLang's clip budget leaves the expand factor out of each token's pixels.
+            // The clip budget counts the pixels of each token without the expand factor.
             if video.geometry.patch_expand_factor != 1 {
                 return Err(MmError::unsupported(
                     "glm5_next: video patch_expand_factor must be 1",
@@ -164,6 +205,10 @@ impl Glm5NextProcessor {
 }
 
 impl MmFamilyProcessor for Glm5NextProcessor {
+    fn capabilities(&self) -> Capabilities {
+        Capabilities::default().counts_only()
+    }
+
     fn num_media_tokens(&self, media: &MediaMetadata) -> Result<usize> {
         match media {
             MediaMetadata::Image { width, height } => {
@@ -412,16 +457,18 @@ pub struct Glm5NextVideoPlan {
     pub tokens_per_group: u32,
 }
 
-/// The geometry SGLang gives `num_frames` sampled frames: one canvas from
+/// The geometry of `num_frames` sampled frames: one canvas from
 /// [`smart_resize`] under the budget for the whole clip, `temporal_patch_size`
 /// frames per group (the last frame repeats to fill the last group).
-/// Unsupported when HF's video processor, which SGLang runs on the frames it
-/// resized to that canvas, plans a different canvas from it.
+/// With [`Glm5NextVideoFit::Stretch`], unsupported when HF's video processor,
+/// run on the frames resized to that canvas, plans a different canvas from it.
+/// Parity reference: SGLang 25c1c439.
 pub fn plan_video_grid(
     num_frames: u32,
     width: u32,
     height: u32,
     spec: &Glm5NextGeometrySpec,
+    fit: Glm5NextVideoFit,
 ) -> Result<Glm5NextVideoPlan> {
     spec.validate()?;
     let factor = spec.alignment_factor()?;
@@ -437,9 +484,11 @@ pub fn plan_video_grid(
         )
     };
     let (resized_height, resized_width) = canvas(height, width)?;
-    if canvas(resized_height, resized_width)? != (resized_height, resized_width) {
+    if fit == Glm5NextVideoFit::Stretch
+        && canvas(resized_height, resized_width)? != (resized_height, resized_width)
+    {
         return Err(MmError::unsupported(
-            "glm5_next: SGLang would resize this clip a second time",
+            "glm5_next: the video processor would resize this clip a second time",
         ));
     }
     let grid_h = resized_height / spec.patch_size;
@@ -559,6 +608,8 @@ mod tests {
         let spec = Glm5NextSpec {
             image_token_id: 154854,
             video_token_id: Some(154855),
+            image_start_token_id: None,
+            image_end_token_id: None,
             geometry: glm53_flash(),
             video: None,
         };
@@ -595,14 +646,14 @@ mod tests {
             ..glm53_flash()
         };
         // 60 s of 1080p at 2 fps fits: sides align up to 28.
-        let plan = plan_video_grid(120, 1920, 1080, &spec).unwrap();
+        let plan = plan_video_grid(120, 1920, 1080, &spec, Glm5NextVideoFit::Stretch).unwrap();
         assert_eq!(
             (plan.resized_height, plan.resized_width, plan.grid_t),
             (1092, 1932, 60)
         );
         assert_eq!(plan.tokens_per_group, 39 * 69);
         // 2 minutes does not: one canvas for all frames, within the budget.
-        let plan = plan_video_grid(240, 1920, 1080, &spec).unwrap();
+        let plan = plan_video_grid(240, 1920, 1080, &spec, Glm5NextVideoFit::Stretch).unwrap();
         assert_eq!(plan.grid_t, 120);
         assert!(plan.grid_t * plan.tokens_per_group <= 240000);
         let step = u64::from(plan.resized_height + 28) * u64::from(plan.resized_width + 28);
@@ -627,9 +678,10 @@ mod tests {
             (28, 364)
         );
         assert!(matches!(
-            plan_video_grid(4, 16, 1, &spec),
+            plan_video_grid(4, 16, 1, &spec, Glm5NextVideoFit::Stretch),
             Err(MmError::Unsupported { .. })
         ));
+        assert!(plan_video_grid(4, 16, 1, &spec, Glm5NextVideoFit::Pad).is_ok());
     }
 
     #[test]
@@ -638,6 +690,8 @@ mod tests {
             planner: Glm5NextSpec {
                 image_token_id: 154854,
                 video_token_id: None,
+                image_start_token_id: None,
+                image_end_token_id: None,
                 geometry: glm53_flash(),
                 video: None,
             },

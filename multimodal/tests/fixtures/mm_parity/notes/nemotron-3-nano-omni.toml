@@ -1,0 +1,19 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+# One sentence for each difference from HF in nemotron-3-nano-omni.json. README.md, "The report",
+# gives the format. A comment names the code that the sentence rests on.
+
+["dynamo-multimodal"]
+# multimodal/src/models/nemotron_vl.rs: `plan_tiler` and `rescale` under `NemotronVlBudget::Strict`,
+# which registry.rs `resolve_nemotron_nano_omni` sets.
+"ids, offsets" = "With `request_budget = strict`, the crate shrinks all images together toward the context less 4 tokens, but to no less than `min_num_patches / 4` tokens per image, where HF gives each image the same patch limit and shrinks no image for the others."
+rejects = "The crate refuses a prompt whose `<image>` count differs from the image count, which HF's processor does not check."
+
+[vllm]
+# vllm v0.34.0: transformers_utils/processors/nano_nemotron_vl.py, `compute_params` and
+# `max_num_tokens_available`; models/nano_nemotron_vl.py gives the processor dummy text.
+ids = "When the images do not fit in the context less 4 tokens, vLLM shrinks all images together toward that budget, where HF sizes each image alone against the whole context."
+offsets = "vLLM shrinks the images when they do not fit in the context, and it gives a lone `<image>` id no span when the request has no image."
+# multimodal/processing/processor.py: each image needs a placeholder; a spare placeholder stays text.
+accepts = "With two `<image>` placeholders and one image, vLLM expands one placeholder and leaves the other as text, where HF fails with an IndexError."
+rejects = "vLLM refuses a prompt that has no placeholder for an image, where HF's processor returns the pixels."

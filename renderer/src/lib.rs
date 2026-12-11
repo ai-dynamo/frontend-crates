@@ -38,15 +38,19 @@ pub use dynamo_tokenizers;
 
 pub mod beam;
 pub mod deepseek;
+pub mod ergo;
 pub mod inkling;
 pub mod kimi_k3;
 pub mod mistral;
 mod python;
+pub mod qwen4;
 mod template;
+pub mod thinking;
 
 pub use template::{
     ChatTemplate, ChatTemplateContentFormat, ChatTemplateValue, ContextMixins, MediaPlaceholders,
     deepseek_formatter_for, kimi_k3_formatter_for, may_be_fix_tool_schema, native_formatter_for,
+    qwen4_formatter_for,
 };
 
 /// Selects which context-mixin behaviors a template renders with.
@@ -140,7 +144,7 @@ pub enum GenerationState {
     /// No claim about the continuation point, including arbitrary templates.
     #[default]
     Unknown,
-    /// An assistant prefix is open but no content channel has been selected.
+    /// The assistant turn comes next but no content channel has been selected.
     Unopened,
     /// Generation continues inside reasoning.
     Reasoning,
@@ -167,6 +171,8 @@ pub struct RenderedPrompt {
     /// segments belong to that stub so callers can apply the same convention
     /// without hardcoding a token count. Zero for every other prompt.
     pending_segments: usize,
+    /// Thinking state the selected formatter applied, when it can report one.
+    applied_thinking: Option<bool>,
 }
 
 impl RenderedPrompt {
@@ -176,6 +182,7 @@ impl RenderedPrompt {
             segments: None,
             generation_state: GenerationState::Unknown,
             pending_segments: 0,
+            applied_thinking: None,
         }
     }
 
@@ -205,6 +212,7 @@ impl RenderedPrompt {
             segments: Some(segments),
             generation_state: GenerationState::Unknown,
             pending_segments,
+            applied_thinking: None,
         }
     }
 
@@ -215,6 +223,19 @@ impl RenderedPrompt {
     pub fn with_generation_state(mut self, state: GenerationState) -> Self {
         self.generation_state = state;
         self
+    }
+
+    /// Attach the thinking state applied by this formatter.
+    /// Dynamo keeps its own request rules until it adopts parser preparation.
+    pub fn with_applied_thinking(mut self, thinking: Option<bool>) -> Self {
+        self.applied_thinking = thinking;
+        self
+    }
+
+    /// Thinking state applied by this formatter, or None when it cannot report one.
+    /// Dynamo keeps its own request rules until it adopts parser preparation.
+    pub fn applied_thinking(&self) -> Option<bool> {
+        self.applied_thinking
     }
 
     pub fn generation_state(&self) -> GenerationState {
@@ -345,6 +366,14 @@ pub trait OAIChatLikeRequest {
     }
 
     fn should_add_generation_prompt(&self) -> bool;
+
+    /// Whether the caller explicitly requested continuation of the final turn.
+    ///
+    /// This is distinct from suppressing a new generation prompt. Native
+    /// protocols can assign different semantics to those two operations.
+    fn continue_final_message(&self) -> bool {
+        false
+    }
 
     /// Optional additional args to merge into the chat template context
     fn chat_template_args(&self) -> Option<&HashMap<String, serde_json::Value>> {
@@ -578,6 +607,17 @@ mod rendered_prompt_tests {
             RenderedPrompt::text("a".to_string())
                 .pending_encode_segments()
                 .is_none()
+        );
+    }
+
+    #[test]
+    fn rendered_prompt_exposes_formatter_applied_thinking() {
+        let prompt =
+            RenderedPrompt::text("assistant".to_string()).with_applied_thinking(Some(true));
+        assert_eq!(prompt.applied_thinking(), Some(true));
+        assert_eq!(
+            RenderedPrompt::text("assistant".to_string()).applied_thinking(),
+            None
         );
     }
 

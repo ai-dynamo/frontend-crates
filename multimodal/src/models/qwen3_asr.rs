@@ -2,17 +2,17 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! Experimental Qwen3-ASR profile for mono 16 kHz PCM. This profile rejects
-//! clips longer than 30 seconds. For accepted clips, it follows SGLang's
-//! Python Whisper feature extraction: pad to 30 seconds and count
-//! `ceil(samples / 160)` valid frames. For a single clip, Hugging Face
+//! clips longer than 30 seconds. For accepted clips, it pads to 30 seconds and
+//! counts `ceil(samples / 160)` valid frames. For a single clip, Hugging Face
 //! `AutoProcessor` with `padding=True` can use `floor(samples / 160)` and
-//! produce one fewer audio token at a chunk or stride boundary.
+//! produce one fewer audio token at a chunk or stride boundary. Parity
+//! reference: SGLang's Python Whisper feature extraction.
 //! The caller provides resolved special token IDs and selects this profile
 //! explicitly.
 
 use crate::audio::features::{
-    CenterPadding, FeatureLimits, FftOutputPrecision, LogMelConfig, LogMelExtractor, MelScale,
-    WindowFunction,
+    CenterPadding, FeatureLimits, FftOutputPrecision, LogMelConfig, LogMelExtractor,
+    LogMelFeatures, MelScale, WindowFunction,
 };
 use crate::audio::waveform::{self, ResamplePolicy, WaveformConfig, WaveformLimits};
 use crate::processor::{
@@ -82,6 +82,20 @@ impl Qwen3AsrProcessor {
         Ok(Self { spec, extractor })
     }
 
+    fn extract_features(
+        &self,
+        samples: &[f32],
+        plan: &waveform::AudioPlan,
+    ) -> Result<LogMelFeatures> {
+        self.extractor.extract_with_right_padding(
+            &samples[..plan.valid_samples],
+            SAMPLE_RATE,
+            plan.valid_samples,
+            plan.output_samples,
+            &FEATURE_LIMITS,
+        )
+    }
+
     fn layout_with_counts(&self, ids: &[i32], counts: &[usize]) -> Result<TokenLayout> {
         let placeholder = [
             self.spec.audio_start_id,
@@ -142,17 +156,12 @@ impl MmFamilyProcessor for Qwen3AsrProcessor {
                 "qwen3_asr: expected mono 16 kHz PCM",
             ));
         };
-        let waveform = waveform::prepare(samples, SAMPLE_RATE, 1, &WAVEFORM, &WAVEFORM_LIMITS)?;
-        let features = self.extractor.extract(
-            &waveform.samples,
-            SAMPLE_RATE,
-            waveform.plan.valid_samples,
-            &FEATURE_LIMITS,
-        )?;
+        let plan = waveform::plan(samples.len(), SAMPLE_RATE, &WAVEFORM, &WAVEFORM_LIMITS)?;
+        let features = self.extract_features(samples, &plan)?;
         let frames = features.plan.num_frames;
         Ok(ProcessedItem {
             modality: Modality::Audio,
-            feature_token_count: encoder_tokens(waveform.plan.valid_samples),
+            feature_token_count: encoder_tokens(plan.valid_samples),
             feature: Tensor {
                 shape: vec![1, MELS, frames],
                 data: TensorData::F32(features.data),
@@ -268,6 +277,28 @@ mod tests {
         };
         assert_eq!(delta, 0);
         assert_eq!(positions, (0..18).cycle().take(54).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn truncation_discards_pcm_before_reflecting_the_last_window() {
+        let processor = Qwen3AsrProcessor::new(Qwen3AsrSpec {
+            audio_token_id: 2,
+            audio_start_id: 1,
+            audio_end_id: 3,
+        })
+        .unwrap();
+        let retained = 4 * HOP;
+        let waveform = WaveformConfig {
+            max_samples: Some(retained),
+            pad_to_samples: Some(retained),
+            ..WAVEFORM
+        };
+        let mut samples = vec![0.0; retained + N_FFT / 2];
+        samples[retained..].fill(1.0);
+        let plan = waveform::plan(samples.len(), SAMPLE_RATE, &waveform, &WAVEFORM_LIMITS).unwrap();
+        let features = processor.extract_features(&samples, &plan).unwrap();
+        assert_eq!(features.plan.num_frames, 4);
+        assert!(features.data.iter().all(|&value| value == -1.5));
     }
 
     #[test]

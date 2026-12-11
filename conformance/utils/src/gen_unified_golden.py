@@ -32,7 +32,7 @@ import yaml
 import markers
 from impls import unified_grammar_family
 from schema_cases import (
-    CONFORMANCE_CASES, XML_COMPATIBILITY_CASES, schema_description, schema_tools,
+    CONFORMANCE_CASES, XML_COMPATIBILITY_CASES, schema_arguments, schema_description, schema_tools,
     unified_schema_cases,
 )
 from unified_taxonomy import GPT_OSS_PR424_REQUEST_VARIANTS, RETIRED_SCENARIOS, numbered_id
@@ -60,6 +60,9 @@ from unified_tools import unified_tools
 # row there rather than editing three lists that had to agree.
 _REGISTRY = yaml.safe_load(markers.parser_families_path().read_text())
 _MANIFEST = _REGISTRY["unified"]
+# Printable-wire builders cannot encode token-native CONTROL identity.
+_TEXT_MANIFEST = {f: row for f, row in _MANIFEST.items()
+                  if row.get("input_mode") != "admitted_pieces"}
 NATIVE_SCENARIO_PARENTS = {
     "qwen25": "hermes",
     "qwen3_coder": "qwen3",
@@ -95,10 +98,8 @@ JSON_BODY_FAMILIES = frozenset({
 })
 _REGISTRY_UNIFIED_FAMILIES = {row.get("registry", family) for family, row in _MANIFEST.items()}
 MUSE_FAMILIES = {"muse_glimmer", "muse_spark"}
-# The v1 archive has native family captures for every registered parser family
-# except the Muse families, which were introduced only in the v2 parser registry. Keep
-# those captures alongside native Unified-v2 histories so the viewer can compare
-# the generations on the same family-specific stimulus.
+# Use the parser registry for split comparisons against Unified requests. Muse
+# families were introduced in v2 and have no v1 split implementation.
 V1_SPLIT_FAMILIES = frozenset(
     set(yaml.safe_load(markers.parser_families_path().read_text())["families"])
     - MUSE_FAMILIES
@@ -127,6 +128,7 @@ GRAMMAR_NOTE = {
     "mistral_4": "reasoning `[THINK]...[/THINK]`, tool `[TOOL_CALLS]NAME[ARGS]{json}` repeated per call with no end marker (v11+; `[TOOL_CALLS]NAME{json}` is also accepted). Text or reasoning after a call's JSON is that call's leftover and is dropped.",
     "muse_glimmer": "recipient-routed messages `<|start|>assistant to=RCPT<|message|>...<|eom|>`: `self` is reasoning, `user` is visible content, any other recipient opens a tool channel whose body is ATEM XML `<atem:function_calls><atem:invoke name=\"NAME\"><atem:parameter name=\"KEY\">VALUE</atem:parameter></atem:invoke></atem:function_calls>`. `<|eom|>` closes a message with more to follow, `<|eot|>` ends the turn. Spec: https://huggingface.co/meta-models/Muse-Glimmer-30B.",
     "gpt_oss": "GPT-OSS 20B and 120B templates allow `analysis`, `commentary`, and `final` channels. Reasoning uses `analysis`; visible output uses `final`; tool calls use `assistant to=functions.NAME<|channel|>commentary json<|message|>...<|call|>`. Specs: https://huggingface.co/openai/gpt-oss-20b/blob/main/chat_template.jinja and https://huggingface.co/openai/gpt-oss-120b/blob/main/chat_template.jinja.",
+    "solar_open2": "reasoning `<|think:start|>...<|think:end|>` (the medium/high-effort prompt ends with `<|think:start|>`, so output starts inside reasoning), tool `<|tool_call:start|>NAME\\n<|tool_arg:start|>KEY<|tool_arg:value|>VALUE<|tool_arg:end|>\\n...<|tool_call:end|>`, one envelope per call, parallel calls separated by `\\n`. Values are literal text typed by the tool schema. Markers are ordinary tokens. Spec: https://huggingface.co/nota-ai/Solar-Open2-250B-Nota-NVFP4/blob/3cc673335f4c2f41181e05a98fc2b8324d586a64/chat_template.jinja; supplier vLLM UpstageAI/vllm@00907fc9 `vllm/tool_parsers/solar_open2_tool_parser.py` and `vllm/reasoning/solar_open2_reasoning_parser.py`.",
     "muse_spark": "Muse Glimmer's recipient-routed ATEM grammar plus the reserved `commentary` recipient, which is user-visible intermediate text rather than a tool channel. `self` is reasoning and `user` is final visible content.",
 }
 
@@ -162,6 +164,8 @@ def r_reason(fam, text):
         return f"<|start|>assistant to=self<|message|>{text}<|eom|>"
     if fam == "mistral_4":
         return f"[THINK]{text}[/THINK]"
+    if fam == "solar_open2":
+        return f"<|think:start|>{text}<|think:end|>"
     return f"<think>{text}</think>"
 
 
@@ -352,6 +356,14 @@ def r_tool_arguments(fam, name, arguments, idx, raw_arguments=None):
         args = (json_with_numeric_literals(arguments) if _contains_numeric_literal(arguments)
                 else json.dumps(arguments, ensure_ascii=False))
         return f"[TOOL_CALLS]{name}[ARGS]{args}"
+    if fam == "solar_open2":
+        # The chat template writes a string value verbatim and any other value as JSON,
+        # each argument followed by a newline.
+        params = "".join(
+            f"<|tool_arg:start|>{key}<|tool_arg:value|>{value}<|tool_arg:end|>\n"
+            for key, value in raw.items()
+        )
+        return f"<|tool_call:start|>{name}\n{params}<|tool_call:end|>"
     if fam != "kimi_k2":
         return native_call_wire(fam, name, arguments, raw, r_tool_arguments)
     args = (json_with_numeric_literals(arguments) if _contains_numeric_literal(arguments)
@@ -568,6 +580,22 @@ GRAMMAR_EXCLUSIONS = {
 }
 
 
+# Solar's invoke header is the tool name right after `<|tool_call:start|>`, as GLM's is
+# after `<tool_call>`, so these guided crossings do not exist on its wire either.
+_SOLAR_BARE_NAME_NOTE = (
+    "Solar has no inner invoke header: the tool name follows `<|tool_call:start|>` directly, so without "
+    "that opener the name is plain thought text, not native markup (GLM is excluded likewise)."
+)
+GRAMMAR_EXCLUSIONS["solar_open2"] = {
+    "guided_json_native_parameter_body_inside_reasoning": _SOLAR_BARE_NAME_NOTE,
+    "guided_json_reasoning_markers_inside_native_parameter": _SOLAR_BARE_NAME_NOTE,
+    "guided_json_schema_error_not_a_call_bare_opener": (
+        "Solar's `<|tool_call:start|>` is itself the invoke opener, so the bare-header crossing is the bare "
+        "JSON input of `guided_json_invalid_call` (GLM is excluded likewise)."
+    ),
+}
+
+
 for _family in ("llama3_json", "phi4", "pythonic"):
     GRAMMAR_EXCLUSIONS.setdefault(_family, {}).update({
         scenario: "This grammar has no independent tool close marker; the retained opener/payload scenario owns this request."
@@ -779,6 +807,7 @@ def guided_named_invoke_prefix(fam):
         "muse_glimmer": '<atem:invoke name="get_weather"',
         "muse_spark": '<atem:invoke name="get_weather"',
         "qwen3": "<function=get_weather",
+        "solar_open2": "<|tool_call:start|>get_weather",
     }[fam]
 
 
@@ -853,6 +882,8 @@ _VLLM_CAVEATS = {
     "muse_glimmer": V_MUSE,
     "gpt_oss": "No GPT-OSS vLLM Unified capture is configured; Dynamo Unified is captured separately.",
     "muse_spark": V_MUSE_SPARK,
+    # Only the supplier's public vLLM fork (UpstageAI/vllm, branch v0.22.0-solar-open2) carries a Solar Open2 parser.
+    "solar_open2": D("UNSUPPORTED", "no released vLLM or SGLang Solar Open2 parser; supplier vLLM UpstageAI/vllm@00907fc9 is not captured, so no peer verdict is claimed"),
     # The model builder's reference is the grammar's source of truth, not a peer engine,
     # and no released vLLM or SGLang parser reads this channel grammar.
     "beam": D("UNSUPPORTED", "no released vLLM or SGLang Beam parser; no peer capture exists, so no peer verdict is claimed"),
@@ -920,11 +951,13 @@ CLEAN = [
     "muse_spark": V_MUSE_SPARK,
       "beam": VLLM_UNCAPTURABLE["beam"],
       "kimi_k3": M,
+      "solar_open2": M,
       "kimi_k2": D("LOSS", "kimi config stays in a tool state and SUPPRESSES trailing text -> arbitrary content dropped; violates best-effort recovery (preserve visible prose, conformance/README.md:142)")},
      {"gemma4": M, "qwen3": M, "minimax_m3": M,
       "beam": {"verdict": "match", "note": "the call ends at its own `<|call|>`; the following `final` message is ordinary content"},
       "muse_glimmer": {"verdict": "match", "note": "the tool channel closes at its own `<|eom|>`, so the following `to=user` message is ordinary content"},
       "kimi_k3": {"verdict": "match", "note": "K3 response framing preserves visible prose after the tools channel"},
+      "solar_open2": {"verdict": "match", "note": "the call ends at its own `<|tool_call:end|>`; the chat template forbids text after a call, but P1 keeps arbitrary trailing prose. Supplier vLLM streaming keeps it; its batch path keeps only text before the first call"},
       "kimi_k2": {"verdict": "match", "note": "P1 resolved by the v2 recovery contract: preserve trailing prose. Verify v2 kimi_k2 at capture time"},
       "gpt_oss": M}),
 
@@ -1013,6 +1046,8 @@ _MIXED_CONTROL_STRINGS = {
             "kimi_k3": k3_open("tools") + " " + k3_close("tools") + " " + k3_close("call"),
             "muse_glimmer": "<atem:function_calls> </atem:function_calls> </atem:invoke>",
             "mistral_4": "[TOOL_CALLS] [ARGS] [CALL_ID]",
+            # Every Solar marker but the value's own `<|tool_arg:end|>`.
+            "solar_open2": "<|tool_call:start|> <|tool_call:end|> <|tool_arg:start|> <|tool_arg:value|>",
             # Every Beam channel terminator, plus a header opener; only the parameter
             # closer is structural inside a value, so all of them stay data.
             "beam": "<|call|> <|end|> <|return|> <|start|>",
@@ -1022,10 +1057,13 @@ _MIXED_CONTROL_STRINGS = {
 }
 
 _MIXED_CONTROL_STRINGS["muse_spark"] = _MIXED_CONTROL_STRINGS["muse_glimmer"]
+# These are literal characters inside a JSON string, not framing. Actual Ergo
+# channel/call boundaries are carried only by the admitted-piece token chunks.
+_MIXED_CONTROL_STRINGS["ergo"] = ' <ctrl1>quoted<ctrl2> <ctrl3> <ctrl4> <ctrl100> &amp; "x"' + "\\" + "\n "
 
 OPEN_PARAMETER_BOUNDARY_FAMILIES = frozenset({
     "deepseek_v4", "deepseek_v41", "muse_glimmer", "muse_spark",
-    "qwen3", "nemotron_v3", "kimi_k3", "minimax_m3",
+    "qwen3", "nemotron_v3", "kimi_k3", "minimax_m3", "solar_open2",
 })
 OPEN_PARAMETER_BOUNDARY_SCENARIOS = (
     "invoke_close_inside_open_parameter_then_call",
@@ -1062,7 +1100,8 @@ def _open_parameter_boundary(family, empty):
         grammar = "qwen3" if family == "nemotron_v3" else family
         first = r_tool_arguments(grammar, "get_weather", {"city": "bad"}, 0)
         following = r_tool_arguments(grammar, "f", {}, 1) if empty else r_tool_arguments(grammar, "get_weather", {"city": "Paris"}, 1)
-        closer = {"qwen3": "</parameter>", "kimi_k3": k3_close("argument"), "minimax_m3": "]<]minimax[>[</city>"}[grammar]
+        closer = {"qwen3": "</parameter>", "kimi_k3": k3_close("argument"), "minimax_m3": "]<]minimax[>[</city>",
+                  "solar_open2": "<|tool_arg:end|>"}[grammar]
         if grammar == "qwen3":
             first, following = first.replace("\n", ""), following.replace("\n", "")
         prefix = first.replace(closer, "", 1)
@@ -1071,6 +1110,10 @@ def _open_parameter_boundary(family, empty):
             expected = [{"kind": "tool_call", "name": "f", "arguments": {}}] if empty else [
                 {"kind": "tool_call", "name": "get_weather", "arguments": {"city": "Paris"}}]
             policy = "The typed argument is incomplete at its call boundary; discard that call and recover the later complete typed call."
+        elif grammar == "solar_open2" and empty:
+            expected = []
+            policy = ("A Solar value runs to its own <|tool_arg:end|>, so the call markers after it are value data. No "
+                      "closer arrives, so the call is truncated at EOF and dropped (P2). The turn emits nothing.")
         elif empty:
             expected = [{"kind": "tool_call", "name": "get_weather", "arguments": {"city": "bad"} if grammar == "qwen3" else {}},
                         {"kind": "tool_call", "name": "f", "arguments": {}}]
@@ -1975,7 +2018,7 @@ EDGE = [
 
 
     ("prefilled_response_reasoning_markers_literal",
-     "A prefilled-Response case where starting_state=Response is observable. Response says the prompt already opened visible content, so this stream has no reasoning channel at all and `<think>`/`</think>` are ordinary characters the model happened to write — they must reach the user as text, markers and all. Marker-free prefilled-Response variants parse identically under starting_state=None and are deliberately omitted. This one does not.",
+     "A prefilled-Response case where starting_state=Response is observable. The prompt already opened visible content, so this stream has no reasoning channel. Literal marker-pair text stays visible; mode-owned structural controls, including Kimi K3 XTML, are stripped instead of opening a reasoning span. Marker-free prefilled-Response variants parse identically under starting_state=None and are deliberately omitted. This one does not.",
      ["P5"],
      # The literal text is the family's OWN reasoning markers, so the golden is
      # filled per family (below) rather than hardcoding one grammar's.
@@ -2013,7 +2056,7 @@ EDGE = [
         "kimi_k3": (k3_channel("think", "literal") + " then a call"
                     + r_tool("kimi_k3", "get_weather", "city", "Paris", 0),
                     M, M,
-                    k3_channel("think", "literal") + " then a call"),
+                    "literal then a call"),
         "mistral_4": ("[THINK]literal[/THINK] then a call" + r_tool("mistral_4", "get_weather", "city", "Paris", 0),
                     M,
                     {"verdict": "match", "note": "reasoning disabled, so the markers stay literal text"},
@@ -2370,12 +2413,16 @@ def _guided_response_markup(fam, recipient, after_payload=False):
     `to=…<|message|>` is the control marker that can be quoted for muse. Fixed
     marker-pair grammars cannot quote an opener without a response-state contract, so
     their family-equivalent input is their own reasoning envelope while Response is
-    prefilled. Return the expected visible text separately because muse strips its
-    special-token framing while the marker-pair families preserve their literal bytes.
+    prefilled. Return the expected visible text separately because Muse and Kimi K3
+    strip their structural controls while the other marker-pair families preserve
+    their literal bytes.
     """
     if fam in MUSE_FAMILIES:
         text = f"I mean to={recipient}literal"
         markup = f"I mean to={recipient}<|message|>literal<|eom|>"
+    elif fam == "kimi_k3":
+        text = f"I mean {recipient} literal"
+        markup = f"I mean {k3_open('think')}{recipient} literal{k3_close('think')}"
     else:
         reason_open, reason_close, _tool_open, _tool_close = control_tokens(fam)
         text = f"I mean {reason_open}{recipient} literal{reason_close}"
@@ -2424,7 +2471,10 @@ for _shape, _body in (
         _prefix, _visible = _guided_response_markup(_family, "self")
         _native_json_inputs[_family] = (
             _prefix.removesuffix(GUIDED_ONE_CALL)
-            + r_tool_arguments(_family, "f", {"x": json.loads(_body)}, 0, {"x": _body} if _family == "minimax_m3" else None)
+            # M3 and Solar write a string value verbatim, so the JSON spelling keeps the
+            # string shape distinct from the array shape on their wire.
+            + r_tool_arguments(_family, "f", {"x": json.loads(_body)}, 0,
+                               {"x": _body} if _family in {"minimax_m3", "solar_open2"} else None)
             + GUIDED_ONE_CALL,
             GUIDED_UNSUPPORTED, M, _visible,
         )
@@ -2798,6 +2848,31 @@ for _named in [False, True]:
             D("UNSUPPORTED", "vLLM base case does not use GuidedJson"), M,
         )}),
     ))
+
+# Qi's constructed review repro combines an argument-owned closer with the real
+# reasoning closer after a bare invoke. No live MiniMax model output was captured.
+EDGE.append((
+    "minimax_m3_bare_invoke_reasoning_close_after_call",
+    "Authored 2026-12-05 from Qi's constructed review repro, not a live model run. With prompt-prefilled reasoning, Plan. precedes a bare lookup invoke whose q string contains a literal </mm:think>; the real closer follows </invoke>. Keep Plan. in reasoning, preserve the argument marker, emit lookup, and expose Answer as text. Model output is unverified.",
+    ["I2", "I5", "P6", "I7"],
+    [
+        {"kind": "reasoning", "text": "Plan. "},
+        {"kind": "tool_call", "name": "lookup", "arguments": {"q": "literal </mm:think> suffix"}},
+        {"kind": "text", "text": "Answer"},
+    ],
+    {"starting_state": "Reasoning", "tool_output_mode": "Native", "named_tool": None},
+    {"finish_reason": "stop"},
+    OnlyFamilies({"minimax_m3": (
+        'Plan. ]<]minimax[>[<invoke name="lookup">'
+        "]<]minimax[>[<q>literal </mm:think> suffix]<]minimax[>[</q>]"
+        "<]minimax[>[</invoke></mm:think>Answer",
+        D("UNSUPPORTED", "vLLM does not capture this MiniMax native-prefill repro."),
+        M,
+    )}),
+    [{"name": "lookup", "parameters": {
+        "type": "object", "properties": {"q": {"type": "string"}},
+    }}],
+))
 
 # A control marker in a response that the prompt already opened is text, not structure.
 # Muse exercises this through its unframed recipient headers; marker-pair families use
@@ -3227,7 +3302,55 @@ EDGE.append((
 
 K3_RESPONSE_LITERAL = k3_close("argument") + r_text("kimi_k3", "literal") + "after"
 K3_MARKER_PROGRESS_ARGUMENTS = {"q": r_text("kimi_k3", "literal"), "content": "x" * 4096}
+KIMI_REPEATED_HANDOFF_CHUNKS = [
+    "Answer. .<|close|>think<|sep|>",
+    "<|open|>response<|sep|>.",
+]
+KIMI_REPEATED_HANDOFF_SPLIT_MARKER_CHUNKS = [
+    "Answer. .<|clo",
+    "se|>think<|sep|><|open",
+    "|>response<|sep|>.",
+]
+KIMI_ORPHAN_RESPONSE_NATIVE = (
+    "Answer: 天气。"
+    + k3_open("think") + "open"
+    + k3_close("think") + " \n"
+    + k3_open("response") + "closed"
+    + k3_close("think") + " again"
+    + k3_open("response") + "."
+)
+KIMI_REASONING_ORPHAN_NATIVE = (
+    "plan" + k3_open("response") + "body"
+    + k3_open("think") + "A"
+    + k3_close("think") + "B"
+    + k3_open("response") + "C"
+)
+KIMI_SHORT_REASONING_CLOSE_NATIVE = "plan<|close|>think>" + k3_open("response") + "answer"
 K3_RESPONSE_CASES = [
+    ("kimi_k3_repeated_think_to_response_handoff",
+     "Kimi K3/K3.1 starts in Response with no tools and repeats a complete XTML think-to-response handoff. Split at the marker boundary to retain pending syntax across pushes while preserving surrounding punctuation. Other registered families do not use K3's named XTML channel handoff; shared prefilled-response cases cover their standalone reasoning markers.",
+     "".join(KIMI_REPEATED_HANDOFF_CHUNKS),
+     [{"kind": "text", "text": "Answer. .."}]),
+    ("kimi_k3_orphan_response_reasoning_markers",
+     "Kimi K3 starts in Response with standalone think-open/think-close/response-open markers and a whitespace-separated handoff. Orphan XTML controls are structural noise and must not reach visible text; surrounding prose, punctuation, and whitespace survive. A think pair inside an open response does not re-enter reasoning without a new assistant turn, so its body stays visible, matching the shared prefilled-response marker convention. Other registered families do not use this named XTML channel grammar.",
+     KIMI_ORPHAN_RESPONSE_NATIVE,
+     [{"kind": "text", "text": "Answer: 天气。open \nclosed again."}]),
+    ("kimi_k3_reasoning_recovery_orphan_response_markers",
+     "Kimi K3 starts in Reasoning, recovers a response channel whose think close was elided, then encounters further reasoning/response markers in that response. Preserve the original reasoning and visible text while suppressing every later orphan control. Other registered families do not use this named XTML recovery grammar.",
+     KIMI_REASONING_ORPHAN_NATIVE,
+     [{"kind": "reasoning", "text": "plan"}, {"kind": "text", "text": "bodyABC"}]),
+    ("kimi_k3_short_reasoning_close",
+     "Kimi K3 emits the observed compact think close without the XTML separator, then opens a normal response. Treat that marker as a channel close; do not leave it or the response controls inside reasoning. The split-before-gt companion delivers the same input across the compact close. Other registered families do not use this exact malformed-marker compatibility rule.",
+     KIMI_SHORT_REASONING_CLOSE_NATIVE,
+     [{"kind": "reasoning", "text": "plan"}, {"kind": "text", "text": "answer"}]),
+    ("kimi_k3_repeated_think_to_response_handoff_split_markers",
+     "Same repeated Kimi K3/K3.1 think-to-response handoff as the boundary-split case, delivered with splits inside both the think-close and response-open markers. Partial XTML syntax must be held across pushes and consumed once complete, preserving surrounding punctuation. Other registered families do not use K3's named XTML channel handoff.",
+     "".join(KIMI_REPEATED_HANDOFF_SPLIT_MARKER_CHUNKS),
+     [{"kind": "text", "text": "Answer. .."}]),
+    ("kimi_k3_short_reasoning_close_split_before_gt",
+     "Same compact Kimi K3 think close as the single-chunk case, split after `<|close|>think` so the parser must hold it until `>` distinguishes the compact close from the XTML separator form. Do not leave the close or the response controls inside reasoning. Other registered families do not use this exact malformed-marker compatibility rule.",
+     KIMI_SHORT_REASONING_CLOSE_NATIVE,
+     [{"kind": "reasoning", "text": "plan"}, {"kind": "text", "text": "answer"}]),
     ("kimi_k3_typed_response_marker_payload",
      "Native K3 typed string contains an apparent argument close and a framed response before its real argument close. The response stays literal argument data.",
      r_tool_arguments("kimi_k3", "lookup", {"q": K3_RESPONSE_LITERAL}, 0),
@@ -3261,18 +3384,71 @@ K3_RESPONSE_CASES = [
      k3_call("lookup", 1, k3_json('{"q":"first"}'), close=False) + r_text("kimi_k3", "recovered"),
      [{"kind": "tool_call", "name": "lookup", "arguments": {"q": "first"}}, {"kind": "text", "text": "recovered"}]),
 ]
+K3_STARTING_STATES = {
+    "kimi_k3_repeated_think_to_response_handoff": "Response",
+    "kimi_k3_orphan_response_reasoning_markers": "Response",
+    "kimi_k3_reasoning_recovery_orphan_response_markers": "Reasoning",
+    "kimi_k3_short_reasoning_close": "Reasoning",
+    "kimi_k3_repeated_think_to_response_handoff_split_markers": "Response",
+    "kimi_k3_short_reasoning_close_split_before_gt": "Reasoning",
+    "kimi_k3_direct_typed_response_recovery": "Response",
+    "kimi_k3_direct_json_response_recovery": "Response",
+}
+K3_RESPONSE_CHUNKS = {
+    "kimi_k3_repeated_think_to_response_handoff": KIMI_REPEATED_HANDOFF_CHUNKS,
+    "kimi_k3_orphan_response_reasoning_markers": [KIMI_ORPHAN_RESPONSE_NATIVE],
+    "kimi_k3_reasoning_recovery_orphan_response_markers": [KIMI_REASONING_ORPHAN_NATIVE],
+    "kimi_k3_short_reasoning_close": [KIMI_SHORT_REASONING_CLOSE_NATIVE],
+    "kimi_k3_repeated_think_to_response_handoff_split_markers": KIMI_REPEATED_HANDOFF_SPLIT_MARKER_CHUNKS,
+    "kimi_k3_short_reasoning_close_split_before_gt": ["plan<|close|>think", ">", k3_open("response") + "answer"],
+}
+K3_NO_TOOLS = {
+    "kimi_k3_repeated_think_to_response_handoff",
+    "kimi_k3_orphan_response_reasoning_markers",
+    "kimi_k3_reasoning_recovery_orphan_response_markers",
+    "kimi_k3_short_reasoning_close",
+    "kimi_k3_repeated_think_to_response_handoff_split_markers",
+    "kimi_k3_short_reasoning_close_split_before_gt",
+}
+K3_NO_FINISH_STEP = {
+    "kimi_k3_repeated_think_to_response_handoff",
+    "kimi_k3_repeated_think_to_response_handoff_split_markers",
+}
 for scenario, description, native, golden in K3_RESPONSE_CASES:
     EDGE.append((
         scenario, description, ["I3", "I5", "I7"], golden,
-        {"starting_state": "Response" if scenario in {
-            "kimi_k3_direct_typed_response_recovery", "kimi_k3_direct_json_response_recovery",
-        } else "None", "tool_output_mode": "Native", "named_tool": None},
-        {"finish_reason": "stop", "finish_step": True, "input_chunks": {"kimi_k3": [native[offset:offset + 64] for offset in range(0, len(native), 64)]}},
+        {"starting_state": K3_STARTING_STATES.get(scenario, "None"), "tool_output_mode": "Native", "named_tool": None},
+        {"finish_reason": "stop", "finish_step": scenario not in K3_NO_FINISH_STEP, "input_chunks": {"kimi_k3": K3_RESPONSE_CHUNKS.get(scenario, [native[offset:offset + 64] for offset in range(0, len(native), 64)])}},
         OnlyFamilies({"kimi_k3": (native, D("UNSUPPORTED", "K3 XTML channel ownership is measured by Dynamo captures."), M)}),
-        [{"name": "lookup", "parameters": {"type": "object", "properties": {
+        [] if scenario in K3_NO_TOOLS else [
+         {"name": "lookup", "parameters": {"type": "object", "properties": {
             "q": {"type": "string"}, "content": {"type": "string"}}, "required": ["q"]}},
          {"name": "next", "parameters": {"type": "object", "properties": {"n": {"type": "integer"}}, "required": ["n"]}}],
     ))
+
+
+K3_ABANDONED_RETRY = (
+    "Thinking" + k3_close("think") + r_text("kimi_k3", "Visible text")
+    + k3_tools(k3_call("bash", 1, k3_argument("command", "string", "echo first")
+                      .removesuffix(k3_close("argument")), close=False), close=False)
+    + k3_close("response")
+    + k3_tools(k3_call("bash", 1, k3_argument("command", "string", "echo retry")))
+    + k3_close("message")
+)
+EDGE.append((
+    "kimi_k3_abandoned_argument_then_retry",
+    "Native K3 starts in Reasoning and abandons an open typed string at a stray response close. A fresh tools section closes normally and only its call completes.",
+    ["I3", "I5", "I7"],
+    [{"kind": "reasoning", "text": "Thinking"}, {"kind": "text", "text": "Visible text"},
+     {"kind": "tool_call", "name": "bash", "arguments": {"command": "echo retry"}}],
+    {"starting_state": "Reasoning", "tool_output_mode": "Native", "named_tool": None},
+    {"finish_reason": "stop", "finish_step": True,
+     "input_chunks": {"kimi_k3": [K3_ABANDONED_RETRY[offset:offset + 64]
+                                 for offset in range(0, len(K3_ABANDONED_RETRY), 64)]}},
+    OnlyFamilies({"kimi_k3": (K3_ABANDONED_RETRY, D("UNSUPPORTED", "K3 XTML channel ownership is measured by Dynamo captures."), M)}),
+    [{"name": "bash", "parameters": {"type": "object", "properties": {
+        "command": {"type": "string"}}, "required": ["command"]}}],
+))
 
 
 DEEPSEEK_V41_SCENARIOS = {
@@ -3335,7 +3511,7 @@ PARALLEL_BOUNDARY_CASES = json.loads(
 )
 for _scenario, _rows in PARALLEL_BOUNDARY_CASES.items():
     _count = 2 if _scenario == "adjacent_calls_partial_header" else 3
-    for _family in _MANIFEST:
+    for _family in _TEXT_MANIFEST:
         if _family in _rows:
             continue
         _names = list("fgh"[:_count])
@@ -3431,12 +3607,12 @@ EDGE += [
                 else r_tool(family, "get_weather", "city", value, 0),
                 D("UNSUPPORTED", f"No peer capture is recorded for this {family} reference-schema probe."), M,
             )
-            for family in sorted(set(_MANIFEST) - set(NATIVE_SCENARIO_PARENTS) | {"harmony", "harmony_text"})
+            for family in sorted(set(_TEXT_MANIFEST) - set(NATIVE_SCENARIO_PARENTS) | {"harmony", "harmony_text"})
         }),
         {family: [{"name": "get_weather", "parameters": {
             "type": "object", "$defs": {"City": schema},
             "properties": {"city": {"$ref": "#/$defs/City"}},
-        }}] for family in sorted(set(_MANIFEST) - set(NATIVE_SCENARIO_PARENTS) | {"harmony", "harmony_text"})},
+        }}] for family in sorted(set(_TEXT_MANIFEST) - set(NATIVE_SCENARIO_PARENTS) | {"harmony", "harmony_text"})},
     )
     for scenario, label, schema, value, detail in (
         ("arg_json_null_ref", "7-4.ref", {"type": ["string", "null"]}, None,
@@ -3459,9 +3635,9 @@ EDGE.append((
         "<arg_key>note</arg_key><arg_value>null</arg_value>"
         "<arg_key>literal</arg_key><arg_value>null</arg_value></tool_call>") if family == "glm47"
         else r_tool_arguments(family, "set_labels", MIXED_LABELS_ARGS, 0), M, M,
-    ) for family in sorted(_MANIFEST)}),
+    ) for family in sorted(_TEXT_MANIFEST)}),
     {family: [{"name": "set_labels", "parameters": MIXED_LABELS_SCHEMA}]
-     for family in sorted(_MANIFEST)},
+     for family in sorted(_TEXT_MANIFEST)},
 ))
 
 # Keep historical scenario IDs and raw spellings; applicability is shared.
@@ -3819,10 +3995,10 @@ EDGE += [
                              VLLM_UNCAPTURABLE.get(family, M), M,
                              [{"kind": "tool_call", "name": "get_weather",
                                 "arguments": arguments_json(unified_numeric_expected(family, label, raw, expected))}])
-                   for family in sorted(_MANIFEST) if applicable(family, label)}),
+                   for family in sorted(_TEXT_MANIFEST) if applicable(family, label)}),
      {family: [{"name": "get_weather", "parameters": {
          "type": "object", "properties": {"value": numeric_schema(family, label, schema)}}}]
-      for family in sorted(_MANIFEST) if applicable(family, label)})
+      for family in sorted(_TEXT_MANIFEST) if applicable(family, label)})
     for scenario, label, schema, raw, expected in NUMERIC_VARIANTS
 ]
 
@@ -3857,8 +4033,8 @@ EDGE.append((
         r_tool_arguments(family, "inspect", _NESTED_NUMERIC_ARGUMENTS, 0),
         VLLM_UNCAPTURABLE.get(family, M), M,
         [{"kind": "tool_call", "name": "inspect", "arguments": _NESTED_NUMERIC_GOLDEN}],
-    ) for family in sorted(_MANIFEST)}),
-    {family: _NESTED_NUMERIC_SCHEMA for family in sorted(_MANIFEST)},
+    ) for family in sorted(_TEXT_MANIFEST)}),
+    {family: _NESTED_NUMERIC_SCHEMA for family in sorted(_TEXT_MANIFEST)},
 ))
 
 
@@ -3882,8 +4058,8 @@ for variant, token in OVERFLOW_SIBLING_VARIANTS:
             r_tool_arguments(family, "echo", arguments, 0),
             VLLM_UNCAPTURABLE.get(family, M), M,
             [{"kind": "tool_call", "name": "echo", "arguments": golden}],
-        ) for family in sorted(_MANIFEST)}),
-        {family: tools for family in sorted(_MANIFEST)},
+        ) for family in sorted(_TEXT_MANIFEST)}),
+        {family: tools for family in sorted(_TEXT_MANIFEST)},
     ))
 EDGE.extend(OVERFLOW_SIBLING_CASES)
 
@@ -3905,7 +4081,7 @@ _NATIVE_QUOTED_CONTROL = {
 }
 
 _NATIVE_QUOTED_CONTROL["muse_spark"] = _NATIVE_QUOTED_CONTROL["muse_glimmer"]
-for _family in _MANIFEST:
+for _family in _TEXT_MANIFEST:
     if _family not in _NATIVE_QUOTED_CONTROL:
         _NATIVE_QUOTED_CONTROL[_family] = control_tokens(_family)[2]
 
@@ -4003,7 +4179,7 @@ def _default_structural_quote_cases():
     # families. A missing native implementation is missing evidence, not a
     # reason to omit an otherwise expressible request.
     families = sorted(
-        family for family, row in _MANIFEST.items()
+        family for family, row in _TEXT_MANIFEST.items()
         if row.get("reasoning_grammar") != "none"
     )
     for scenario, reasoning, answer, description in (
@@ -4047,7 +4223,7 @@ def _default_quoted_complete_call_case():
     inputs, chunks = {}, {}
     # MiniMax M2 uses the same tracker in its tool-only scanner, but has no
     # Unified implementation. Author its request without claiming a native run.
-    for family in sorted(UNIFIED_FAMILIES | {"minimax_m2"}):
+    for family in sorted((UNIFIED_FAMILIES & _TEXT_MANIFEST.keys()) | {"minimax_m2"}):
         prefix, suffix = 'Example: "', '".'
         pieces = [prefix, r_tool(family, "get_weather", "city", "Paris", 0), r_text(family, suffix)]
         golden = [
@@ -4077,7 +4253,7 @@ EDGE.append(_default_quoted_complete_call_case())
 
 def _quoted_name_possessive_cases() -> Iterator[tuple]:
     # Beam and Harmony consume control-token identities, not prose quote guesses.
-    families = sorted(UNIFIED_FAMILIES - {"beam", "gpt_oss", "qwen3_coder", "nemotron_v3"})
+    families = sorted((UNIFIED_FAMILIES & _TEXT_MANIFEST.keys()) - {"beam", "gpt_oss", "qwen3_coder", "nemotron_v3"})
     for span, quote in (("backtick", "`"), ("double_quote", '"')):
         name = f"{quote}load_config{quote}"
         tail = " check is fine, but `open('/tmp/x')` is not.\n"
@@ -4168,7 +4344,7 @@ ISSUE595_SCENARIOS = frozenset(
 
 def _issue595_cases():
     reasoning_families = sorted(
-        family for family, row in _MANIFEST.items()
+        family for family, row in _TEXT_MANIFEST.items()
         if row.get("reasoning_grammar") != "none"
     )
     for scenario, before, after, alternative in ISSUE595_REASONING_CASES:
@@ -4206,7 +4382,7 @@ def _issue595_cases():
         arguments = ({"path": "/tmp/literal.txt"} if with_path else {})
         arguments["content"] = "<think></think>answer"
         inputs, chunks = {}, {}
-        for family in sorted(_MANIFEST):
+        for family in sorted(_TEXT_MANIFEST):
             wire = r_tool_arguments(family, "write_file", arguments, 0)
             inputs[family] = (wire, M, M, [{"kind": "tool_call", "name": "write_file", "arguments": arguments}])
             chunks[family] = [wire]
@@ -4516,7 +4692,7 @@ def _dotted_native_input(family, calls):
     return text.removeprefix("<|start|>assistant") if family == "gpt_oss" else text
 
 
-for _scenario, _description, _calls in (
+_DOTTED_NAME_CASES = (
     ("dotted_name_minimal", "A native call to a.b preserves the complete name and empty arguments.",
      [("a.b", {})]),
     ("dotted_name_mixed_punctuation", "A native call to my-tool.v2 preserves both punctuation characters and its Beijing argument (#416, #423).",
@@ -4525,19 +4701,26 @@ for _scenario, _description, _calls in (
      [("server.tools.weather", {"location": "Beijing"})]),
     ("dotted_name_shared_prefix", "Two native calls preserve server.weather then server.time, with distinct arguments and no protocol text.",
      [("server.weather", {"location": "Beijing"}), ("server.time", {"timezone": "Asia/Shanghai"})]),
-):
+)
+
+
+def _dotted_tools(calls):
+    return [{"name": name, "parameters": {
+        "type": "object", "properties": {key: {"type": "string"} for key in arguments},
+        "required": list(arguments), "additionalProperties": False,
+    }} for name, arguments in calls]
+
+
+for _scenario, _description, _calls in _DOTTED_NAME_CASES:
     EDGE.append((
         _scenario, _description, [],
         [{"kind": "tool_call", "name": name, "arguments": arguments} for name, arguments in _calls],
         {"starting_state": "None", "tool_output_mode": "Native", "named_tool": None},
         {"finish_reason": "stop", "single_chunk_families": ["gpt_oss"], "finish_step": True},
         OnlyFamilies({family: (_dotted_native_input(family, _calls), M, M)
-                      for family in _MANIFEST
+                      for family in _TEXT_MANIFEST
                       if (family, _scenario) not in DOTTED_NAME_EXCLUSIONS}),
-        [{"name": name, "parameters": {
-            "type": "object", "properties": {key: {"type": "string"} for key in arguments},
-            "required": list(arguments), "additionalProperties": False,
-        }} for name, arguments in _calls],
+        _dotted_tools(_calls),
     ))
 
 
@@ -4569,7 +4752,7 @@ for _probe in XML_COMPATIBILITY_CASES:
             r_tool_arguments(_family, "schema_probe", {"value": _probe["value"]}, 0,
                              {"value": _probe["raw"]}),
             D("UNSUPPORTED", "No peer capture recorded for this quote compatibility probe."), M,
-        ) for _family in (sorted(set(_MANIFEST) - set(NATIVE_SCENARIO_PARENTS))
+        ) for _family in (sorted(set(_TEXT_MANIFEST) - set(NATIVE_SCENARIO_PARENTS))
                          if _probe["schema"]["type"] == "string" else ["qwen3"])}),
         schema_tools(_probe),
     ))
@@ -4668,6 +4851,51 @@ for _scenario in EDGE:
         _per_family["minimax_m3"] = (_input, M, M, *_rest)
 
 
+# Solar Open2 inputs for the shared edge scenarios, authored from the chat template
+# (`<|tool_call:start|>NAME\n` + one `<|tool_arg:start|>KEY<|tool_arg:value|>VALUE<|tool_arg:end|>\n`
+# per argument + `<|tool_call:end|>`). A value runs to its own `<|tool_arg:end|>`, so
+# every other marker inside it is data (`I7`).
+_SOLAR_WEATHER = r_tool("solar_open2", "get_weather", "city", "Paris", 0)
+_SOLAR_TRUNCATED = _SOLAR_WEATHER[:_SOLAR_WEATHER.index("Paris")] + "Par"
+_SOLAR_LITERAL_REASON = r_reason("solar_open2", "reconsider")
+_SOLAR_REASON_ARGUMENT = r_tool("solar_open2", "log", "note", _SOLAR_LITERAL_REASON, 0)
+_SOLAR_NESTED_REASON = "<|think:start|>I should check. " + _SOLAR_WEATHER + " now answer<|think:end|>"
+_SOLAR_LITERAL_MARKER = "git log <|tool_call:end|> --oneline"
+_SOLAR_MIXED_MARKERS = _MIXED_CONTROL_STRINGS["solar_open2"]
+_SOLAR_EDGE_INPUTS = {
+    "truncated_tool_eof": (r_reason("solar_open2", "ok") + _SOLAR_TRUNCATED,),
+    "reason_unterminated": ("<|think:start|>thinking but stream ends",),
+    "arg_marker_in_string": (r_tool("solar_open2", "run", "cmd", _SOLAR_LITERAL_MARKER, 0), _SOLAR_LITERAL_MARKER),
+    "orphan_close_after_prose": ("I will check that. <|tool_call:end|>",),
+    "empty_args": (r_tool_arguments("solar_open2", "get_weather", {}, 0),),
+    # Every argument is complete but `<|tool_call:end|>` never arrives. Solar has no
+    # inner call closer to confirm the call, so it is a truncated call (P2). Supplier
+    # vLLM's batch regex drops it too, but its stream has already sent the name and argument fragments (and never
+    # retracts them), so its two paths differ on a `max_tokens` cut.
+    "tool_no_close": (_SOLAR_WEATHER.removesuffix("<|tool_call:end|>"), []),
+    "reason_markup_in_arg": (_SOLAR_REASON_ARGUMENT, _SOLAR_LITERAL_REASON),
+    "tool_in_reason": (_SOLAR_NESTED_REASON,),
+    "reason_markup_in_arg_with_text": ("Logging now: " + _SOLAR_REASON_ARGUMENT + " done.", _SOLAR_LITERAL_REASON),
+    "tool_in_reason_with_text": ("Sure. " + _SOLAR_NESTED_REASON + " Here you go.",),
+    "two_adjacent_reason_spans": ("<|think:start|>first<|think:end|><|think:start|>\nsecond<|think:end|>done",),
+    "prefilled_reasoning_with_tool": ("checking weather<|think:end|>" + _SOLAR_WEATHER,),
+    "prefilled_reasoning_then_text_then_tool": ("weighing options<|think:end|>Here's what I found: " + _SOLAR_WEATHER,),
+    "prefilled_reasoning_then_text": ("no tool needed<|think:end|>The answer is 42.",),
+    "prefilled_reasoning_redundant_opener": (r_reason("solar_open2", "checking weather")
+                                             + r_tool("solar_open2", "get_weather", "city", "London", 0),),
+    "prefilled_reasoning_truncated": ("analyzing data<|think:end|>" + _SOLAR_TRUNCATED,),
+    "prefilled_response_reasoning_markers_literal": (
+        r_reason("solar_open2", "literal") + " then a call" + _SOLAR_WEATHER,
+        r_reason("solar_open2", "literal") + " then a call"),
+    "deepseek_v41_mixed_control_text_in_string": (r_tool("solar_open2", "f", "x", _SOLAR_MIXED_MARKERS, 0), _SOLAR_MIXED_MARKERS),
+}
+for _scenario in EDGE:
+    _per_family = _edge_case_family_policy(_scenario)
+    if _scenario[0] in _SOLAR_EDGE_INPUTS and not isinstance(_per_family, OnlyFamilies):
+        _input, *_rest = _SOLAR_EDGE_INPUTS[_scenario[0]]
+        _per_family["solar_open2"] = (_input, M, M, *_rest)
+
+
 DEFAULT_REASONING_CASES = [
     ("default_reasoning_without_opener", "The family starts in reasoning without an opener; the closer switches to visible Unicode content.",
      ["P5", "I5"], [{"kind": "reasoning", "text": "Check Montréal."}, {"kind": "text", "text": "雪"}],
@@ -4684,9 +4912,11 @@ DEFAULT_REASONING_CASES = [
 # visible text is call framing (P8). Nemotron frames each Qwen3-Coder call with a
 # newline on both sides, and its chat template renders assistant content as
 # `content | trim`, so dropping that whitespace re-renders the same prompt tokens.
-# Only `nemotron_v3` gets the rule: a template that renders content verbatim would
-# lose prefix-cache reuse at that turn, so every other family keeps its output, and
-# the case golden is that unchanged output. Nemotron inherits Qwen3's rows (input
+# Only `nemotron_v3` and `solar_open2` get the rule: a template that renders content
+# verbatim would lose prefix-cache reuse at that turn, so every other family keeps its
+# output, and the case golden is that unchanged output. Solar's template renders the
+# call list followed by `\n` and never places whitespace-only content around it, and
+# supplier vLLM (UpstageAI/vllm@00907fc9) drops whitespace-only content around calls. Nemotron inherits Qwen3's rows (input
 # bytes unchanged), and `INHERITED_GOLDEN` gives it its own golden.
 # Any turn with visible text keeps every whitespace byte, and whitespace with no
 # call is visible content, for every family.
@@ -4694,34 +4924,34 @@ DEFAULT_REASONING_CASES = [
 # Excluded: DeepSeek V4/V4.1 own their call framing (the `dsml-*` cases above keep
 # non-separator whitespace as content). GPT-OSS renders each run as a `final` message.
 _BLANK_INIT = {"starting_state": "None", "tool_output_mode": "Native", "named_tool": None}
-_BLANK_FAMILIES = [f for f in _MANIFEST if f not in ("deepseek_v3_2", "deepseek_v4", "deepseek_v41")]
+_BLANK_FAMILIES = [f for f in _TEXT_MANIFEST if f not in ("deepseek_v3_2", "deepseek_v4", "deepseek_v41")]
 _BLANK_CALL = ("tool", "get_weather", "city", "Paris")
 _BLANK_SECOND_CALL = ("tool", "get_weather", "city", "Tokyo")
 BLANK_FRAMING = [
     ("blank_framing_tool_only",
-     "A tool-only turn frames its call with a newline on each side, as Nemotron emits it. The tag-aligned schedule delivers each newline in its own chunk. Nemotron V3 emits no text; every other family keeps the newlines.",
+     "A tool-only turn frames its call with a newline on each side, as Nemotron emits it. The tag-aligned schedule delivers each newline in its own chunk. Nemotron V3 and Solar Open2 emit no text; every other family keeps the newlines.",
      ["P8", "I5"], [("text", "\n"), _BLANK_CALL, ("text", "\n")],
      [_BLANK_CALL], {"finish_reason": "stop"}, _BLANK_FAMILIES),
     ("blank_framing_between_calls_single_chunk",
-     "Two calls framed by newlines before, between, and after them, delivered in one push. Nemotron V3 emits no text; every other family keeps the newlines.",
+     "Two calls framed by newlines before, between, and after them, delivered in one push. Nemotron V3 and Solar Open2 emit no text; every other family keeps the newlines.",
      ["P8", "I6"], [("text", "\n"), _BLANK_CALL, ("text", "\n\n"), _BLANK_SECOND_CALL, ("text", "\n")],
      [_BLANK_CALL, _BLANK_SECOND_CALL], {"finish_reason": "stop", "single_chunk": True}, _BLANK_FAMILIES),
     ("blank_framing_with_prose",
-     "Visible prose before the call: the turn has visible text, so every whitespace byte, including the newline after the call, is kept by every family.",
+     "Visible prose before the call: the turn has visible text, so every whitespace byte, including the newline after the call, is kept by every family except Solar Open2, which drops the newline after the call because its template writes that framing itself.",
      ["P8", "I1"], [("text", "Pressing it now.\n\n"), _BLANK_CALL, ("text", "\n")],
      [("text", "Pressing it now.\n\n"), _BLANK_CALL, ("text", "\n")], {"finish_reason": "stop"}, _BLANK_FAMILIES),
     ("blank_framing_after_reasoning",
-     "Reasoning, then a newline-framed call and nothing visible: reasoning and the call survive. Nemotron V3 emits no framing text; every other family keeps it.",
+     "Reasoning, then a newline-framed call and nothing visible: reasoning and the call survive. Nemotron V3 and Solar Open2 emit no framing text; every other family keeps it.",
      ["P8", "I2"], [("reason", "Check weather."), ("text", "\n\n"), _BLANK_CALL, ("text", "\n")],
      [("reason", "Check weather."), _BLANK_CALL], {"finish_reason": "stop"}, _BLANK_FAMILIES),
     ("blank_framing_prose_after_call",
-     "Framing newline, a call, then visible prose: the turn has visible text, so every whitespace byte is kept. Nemotron V3 holds the leading newline and releases it in front of the prose, so its text follows the call; every other family keeps it before the call.",
+     "Framing newline, a call, then visible prose: the turn has visible text, so every whitespace byte is kept. Nemotron V3 holds the leading newline and releases it in front of the prose, so its text follows the call; Solar Open2 drops that framing newline at the call and keeps only the newline before the prose; every other family keeps it before the call.",
      ["P8", "I1"], [("text", "\n"), _BLANK_CALL, ("text", "\nDone.")],
      [_BLANK_CALL, ("text", "\n\nDone.")], {"finish_reason": "stop"}, _BLANK_FAMILIES),
     ("blank_output_without_call",
      "Whitespace-only output with no call is visible content and is kept unchanged by every family.",
      ["P8", "I1"], [("text", "\n\n")],
-     [("text", "\n\n")], {"finish_reason": "stop"}, sorted(_MANIFEST)),
+     [("text", "\n\n")], {"finish_reason": "stop"}, sorted(_TEXT_MANIFEST)),
 ]
 # A family that inherits a grammar copies that grammar's built cases (`build_cases`),
 # so a behavior that differs only in the inheriting family's parser is declared here:
@@ -4732,6 +4962,14 @@ for _scenario, _before, _after, _alternative in ISSUE595_REASONING_CASES:
         _declaration = next(edge for edge in EDGE if edge[0] == _scenario)
         INHERITED_GOLDEN[(_scenario, "mistral_4")] = deepcopy(_declaration[6]["mistral_4"][3])
 
+# Solar Open2's template renders content verbatim and writes the newline between and
+# after calls itself, so its rule also drops whitespace after a completed call when the
+# turn has prose; whitespace before later prose stays with that prose. Authored per
+# scenario where Solar differs from Nemotron V3.
+_SOLAR_BLANK_GOLDEN = {
+    "blank_framing_with_prose": [("text", "Pressing it now.\n\n"), _BLANK_CALL],
+    "blank_framing_prose_after_call": [_BLANK_CALL, ("text", "\nDone.")],
+}
 for _scenario, _description, _policy, _segments, _nemotron_golden, _stream, _families in BLANK_FRAMING:
     EDGE.append((
         _scenario, _description, _policy, golden_of(_segments), _BLANK_INIT, _stream,
@@ -4741,16 +4979,24 @@ for _scenario, _description, _policy, _segments, _nemotron_golden, _stream, _fam
     ))
     if golden_of(_nemotron_golden) != golden_of(_segments):
         INHERITED_GOLDEN[(_scenario, "nemotron_v3")] = golden_of(_nemotron_golden)
+    _solar_golden = _SOLAR_BLANK_GOLDEN.get(_scenario, _nemotron_golden)
+    if golden_of(_solar_golden) != golden_of(_segments):
+        # Solar owns its grammar, so its P8 golden is authored on its own row and
+        # declared here as the same family-scoped rule.
+        EDGE[-1][-1]["solar_open2"] = (*EDGE[-1][-1]["solar_open2"][:3], golden_of(_solar_golden))
+        INHERITED_GOLDEN[(_scenario, "solar_open2")] = golden_of(_solar_golden)
 
 # A framing newline before a call that never completes: no completed call, so the
 # whitespace is visible content for every family, Nemotron V3 included. Scoped to
-# the Qwen3 grammar (Nemotron inherits it): Qwen3 is the negative control and
-# Nemotron the family whose rule must not fire.
+# the Qwen3 grammar (Nemotron inherits it) and Solar Open2: Qwen3 is the negative
+# control, and Nemotron and Solar are the families whose rule must not fire.
 EDGE.append((
     "blank_framing_incomplete_call",
-    "A framing newline, then a call cut off mid-parameter at EOF. The call never completes, so the newline is kept as text and the partial call is dropped, for Nemotron V3 as for Qwen3.",
+    {"qwen3": "A framing newline, then a call cut off mid-parameter at EOF. The call never completes, so the newline is kept as text and the partial call is dropped, for Nemotron V3 as for Qwen3.",
+     "solar_open2": "A framing newline, then a call cut off mid-value at EOF. The call never completes, so the newline is kept as text and the partial call is dropped, although Solar drops whitespace around completed calls in a tool-only turn."},
     ["P8", "P2"], golden_of([("text", "\n")]), _BLANK_INIT, {"finish_reason": "stop"},
-    OnlyFamilies({"qwen3": ("\n<tool_call>\n<function=get_weather>\n<parameter=city>\nPar", M, M)}),
+    OnlyFamilies({"qwen3": ("\n<tool_call>\n<function=get_weather>\n<parameter=city>\nPar", M, M),
+                  "solar_open2": ("\n" + _SOLAR_TRUNCATED, M, M)}),
 ))
 
 
@@ -4759,7 +5005,7 @@ for _spec in EDGE:
     _policy = _edge_case_family_policy(_spec)
     if isinstance(_policy, OnlyFamilies) and not _policy.inherit_grammar:
         continue
-    for _family, _row in _MANIFEST.items():
+    for _family, _row in _TEXT_MANIFEST.items():
         _grammar = _row.get("grammar")
         if _grammar in _policy:
             _policy[_family] = _policy[_grammar]
@@ -5076,7 +5322,7 @@ def _native_review_variants(scenario):
         for family in TEMPLATE_FAMILIES:
             if family == "gpt_oss":
                 continue
-            value = "2" if family in {"beam", "qwen3", "glm47", "minimax_m3"} else 2
+            value = "2" if family in {"beam", "qwen3", "glm47", "minimax_m3", "solar_open2"} else 2
             golden = [{"kind": "tool_call", "name": "run", "arguments": {}},
                       {"kind": "tool_call", "name": "not_offered", "arguments": {"x": value}}]
             variants[family] = (r_tool_arguments(family, "run", {}, 0)
@@ -5110,6 +5356,12 @@ def _native_review_variants(scenario):
             "mistral_4": (r_tool_arguments("mistral_4", "bad", {}, 0).replace("{}", body, 1)
                           + r_tool_arguments("mistral_4", "get_weather", arguments, 1),
                           [{"kind": "tool_call", "name": "bad", "arguments": {}}] + following, M),
+            # Text where Solar's argument triples belong is not an argument list, so the
+            # closed call is malformed and dropped; the next call parses on its own.
+            "solar_open2": (r_tool_arguments("solar_open2", "bad", {}, 0).replace(
+                                "<|tool_call:end|>", body + "\n<|tool_call:end|>", 1)
+                            + "\n" + r_tool_arguments("solar_open2", "get_weather", arguments, 1),
+                            following, M),
         }
         for family in ("deepseek_v4", "deepseek_v41"):
             golden = ([{"kind": "tool_call", "name": "bad", "arguments": {}}]
@@ -5507,6 +5759,8 @@ for _index, _edge in enumerate(EDGE):
 
 
 for _family in FAMILIES:
+    if _MANIFEST[_family].get("input_mode") == "admitted_pieces":
+        continue
     if _MANIFEST[_family].get("scenario_profile") != "native" or _MANIFEST[_family].get("shared_scenarios"):
         continue
     _native_entries = _native_scenario_entries(_family)
@@ -5793,6 +6047,148 @@ EDGE += [
 ]
 
 
+# Solar Open2 cases for grammar the shared scenarios do not reach. The chat template
+# (nota-ai/Solar-Open2-250B-Nota-NVFP4@3cc67333 `chat_template.jinja`) ends the
+# medium/high-effort prompt with `<|think:start|>`; Dynamo then starts the parser in
+# Reasoning, so cases modelling that prompt declare it. The template renders each argument as KEY/VALUE triples, joins parallel
+# calls with `\n`, and ends the call list with `\n`. Supplier vLLM
+# (UpstageAI/vllm@00907fc9) is behavioral evidence only; no capture is recorded.
+_SOLAR_INIT = {"starting_state": "None", "tool_output_mode": "Native", "named_tool": None}
+_SOLAR_THOUGHT = {"starting_state": "Reasoning", "tool_output_mode": "Native", "named_tool": None}
+_SOLAR_SUPPLIER = D("UNSUPPORTED", "supplier vLLM UpstageAI/vllm@00907fc9 is not a released peer; no capture recorded")
+
+
+def _solar_call(name, raw_arguments):
+    """One Solar call with literal argument values, as the chat template writes it."""
+    return r_tool_arguments("solar_open2", name, dict(raw_arguments), 0, dict(raw_arguments))
+
+
+def _solar_case(name, description, golden, raw, policy=(), chunks=None, tools=None, init=_SOLAR_INIT):
+    finish = {"finish_reason": "stop"}
+    if chunks is not None:
+        assert "".join(chunks) == raw, name
+        finish["input_chunks"] = {"solar_open2": chunks}
+    case = (name, description, list(policy), golden, init, finish,
+            OnlyFamilies({"solar_open2": (raw, _SOLAR_SUPPLIER, M)}))
+    return case if tools is None else (*case, {"solar_open2": tools})
+
+
+def _solar_tool(name, properties):
+    return {"name": name, "parameters": {"type": "object", "properties": properties}}
+
+
+_SOLAR_PARIS = _solar_call("get_weather", {"city": "Paris"})
+_SOLAR_TOKYO = _solar_call("get_weather", {"city": "Tokyo"})
+_SOLAR_F = _solar_call("f", {"x": "1"})
+_SOLAR_CONTENT = "\nline one\n<|tool_call:end|>\n<|tool_call:start|>rm\n<|think:end|> line three\n"
+_SOLAR_TYPED_TOOL = _solar_tool("configure", {
+    "label": {"type": "string"}, "count": {"type": "integer"}, "ratio": {"type": "number"},
+    "enabled": {"type": "boolean"}, "tags": {"type": "array", "items": {"type": "string"}},
+    "options": {"type": "object"}, "note": {"type": ["string", "null"]},
+})
+SOLAR_CASES = [
+    _solar_case(
+        "solar_open2_reasoning_then_call_template_framing",
+        "The prompt ended with `<|think:start|>`, so the request starts in Reasoning and output has no opener. `<|think:end|>` hands off to one call, and the template's newline after the call list is framing in a tool-only turn (P5, P8).",
+        [{"kind": "reasoning", "text": "I should check the weather."}, _weather("Paris")],
+        "I should check the weather.<|think:end|>" + _SOLAR_PARIS + "\n",
+        ["P5", "P8"], init=_SOLAR_THOUGHT),
+    _solar_case(
+        "solar_open2_parallel_calls_newline_framing",
+        "Reasoning state: two parallel calls joined by the template's `\\n` and followed by its trailing `\\n`. The newlines are call framing in a tool-only turn, so neither surfaces as text (P8).",
+        [{"kind": "reasoning", "text": "Two cities."}, _weather("Paris"), _weather("Tokyo")],
+        "Two cities.<|think:end|>" + _SOLAR_PARIS + "\n" + _SOLAR_TOKYO + "\n",
+        ["P8", "I2"], init=_SOLAR_THOUGHT),
+    _solar_case(
+        "solar_open2_low_effort_response",
+        "Low reasoning effort: the prompt ends with `<|think:start|><|think:end|>`, so the request starts in Response with no reasoning, and the output is one call followed by the template's newline, which is framing in a tool-only turn (P5, P8).",
+        [_weather("Paris")],
+        _SOLAR_PARIS + "\n",
+        ["P5", "P8"], init={"starting_state": "Response", "tool_output_mode": "Native", "named_tool": None}),
+    _solar_case(
+        "solar_open2_schema_typed_values",
+        "Values are literal text typed by the offered schema: a string schema keeps `42` a string, integer and boolean text is converted, an integral `2.0` under `number` becomes 2, array and object values are JSON-decoded, and literal `null` under a nullable schema is null.",
+        [{"kind": "reasoning", "text": "Configure it."},
+         {"kind": "tool_call", "name": "configure", "arguments": {
+             "label": "42", "count": 7, "ratio": 2, "enabled": True, "tags": ["a", "b"],
+             "options": {"mode": "fast"}, "note": None}}],
+        "Configure it.<|think:end|>" + _solar_call("configure", {
+            "label": "42", "count": "7", "ratio": "2.0", "enabled": "true", "tags": '["a", "b"]',
+            "options": '{"mode": "fast"}', "note": "null"}) + "\n",
+        ["I7"], tools=[_SOLAR_TYPED_TOOL], init=_SOLAR_THOUGHT),
+    _solar_case(
+        "solar_open2_value_newlines_and_markers",
+        "A value runs to its own `<|tool_arg:end|>`: its leading and trailing newlines, inner newlines, and literal `<|tool_call:end|>`, `<|tool_call:start|>`, and `<|think:end|>` are argument data (`I7`).",
+        [{"kind": "reasoning", "text": "Write it."},
+         {"kind": "tool_call", "name": "write_file", "arguments": {"path": "notes.md", "content": _SOLAR_CONTENT}}],
+        "Write it.<|think:end|>" + _solar_call("write_file", {"path": "notes.md", "content": _SOLAR_CONTENT}) + "\n",
+        ["I7"], tools=[_solar_tool("write_file", {"path": {"type": "string"}, "content": {"type": "string"}})], init=_SOLAR_THOUGHT),
+    _solar_case(
+        "solar_open2_markers_split_across_chunks",
+        "Every Solar marker is split across deltas: `<|think:end|>`, both `<|tool_call:start|>`, `<|tool_arg:start|>`, `<|tool_arg:value|>`, `<|tool_arg:end|>`, and both `<|tool_call:end|>`, plus the name and a value (`I5`).",
+        [{"kind": "reasoning", "text": "plan"}, _weather("Paris"), _call("f", {"x": "1"})],
+        "plan<|think:end|>" + _SOLAR_PARIS + "\n" + _SOLAR_F + "\n",
+        ["I5"],
+        chunks=["plan<|think:", "end|><|tool_", "call:start|>get_wea", "ther\n<|tool_arg:st", "art|>city<|tool_arg:va",
+                "lue|>Par", "is<|tool_arg:e", "nd|>\n<|tool_call:e", "nd|>\n<",
+                "|tool_call:start|>f\n<|tool_arg:start|>x<|tool_arg:value|>1<|tool_arg:end|>\n<|tool_call:end|", ">\n"], init=_SOLAR_THOUGHT),
+    _solar_case(
+        "solar_open2_framing_newlines_with_prose",
+        "Visible text before two calls: the template's newline between the calls and after the last one is call framing even though the turn has visible text, so neither is returned as content (P8). The template renders content verbatim and writes those newlines itself; supplier vLLM returns `Checking both.` too.",
+        [{"kind": "text", "text": "Checking both."}, _weather("Paris"), _weather("Tokyo")],
+        "Checking both." + _SOLAR_PARIS + "\n" + _SOLAR_TOKYO + "\n",
+        ["P8", "I1"]),
+    _solar_case(
+        "solar_open2_unclosed_second_call_dropped",
+        "The second call's arguments are complete, but EOF arrives before its `<|tool_call:end|>`. That call is truncated and dropped (P2); the first call survives.",
+        [{"kind": "reasoning", "text": "Two."}, _call("f", {"x": "1"})],
+        "Two.<|think:end|>" + _SOLAR_F + "\n" + _solar_call("g", {"y": "2"}).removesuffix("<|tool_call:end|>"),
+        ["P2"], init=_SOLAR_THOUGHT),
+    _solar_case(
+        "solar_open2_argument_without_value_marker_then_call",
+        "A call whose argument triple lacks `<|tool_arg:value|>` is malformed and dropped at its `<|tool_call:end|>`; the following valid call parses on its own. Supplier vLLM streaming instead reads the next call's `<|tool_arg:value|>` as this argument's separator.",
+        [{"kind": "reasoning", "text": "Try."}, _weather("Paris")],
+        "Try.<|think:end|><|tool_call:start|>bad\n<|tool_arg:start|>city Paris<|tool_arg:end|>\n<|tool_call:end|>\n" + _SOLAR_PARIS + "\n",
+        ["P2", "I2"], init=_SOLAR_THOUGHT),
+    _solar_case(
+        "solar_open2_name_whitespace_trimmed",
+        "Whitespace around the tool name on its header line is not part of the name.",
+        [{"kind": "reasoning", "text": "x"}, _weather("Paris")],
+        "x<|think:end|><|tool_call:start|>  get_weather \n<|tool_arg:start|>city<|tool_arg:value|>Paris<|tool_arg:end|>\n<|tool_call:end|>\n",
+        ["P4"], init=_SOLAR_THOUGHT),
+    _solar_case(
+        "solar_open2_call_inside_default_thought",
+        "Reasoning state: a complete call inside the prompt-opened thought is structural (P7). Reasoning resumes after `<|tool_call:end|>`, then `<|think:end|>` hands off to the answer. Supplier vLLM's batch path moves the call after the content; its streaming path leaves it in reasoning.",
+        [{"kind": "reasoning", "text": "Let me check. "}, _weather("Paris"),
+         {"kind": "reasoning", "text": " Now answer."}, {"kind": "text", "text": "It is sunny."}],
+        "Let me check. " + _SOLAR_PARIS + " Now answer.<|think:end|>It is sunny.",
+        ["P7", "I2"], init=_SOLAR_THOUGHT),
+    _solar_case(
+        "solar_open2_unknown_tool_untyped_values",
+        "A call to a tool the request does not offer keeps its name, and with no schema these values stay the literal string. A literal `null` is the exception (`solar_open2_unknown_tool_null_value`).",
+        [{"kind": "reasoning", "text": "Look it up."},
+         {"kind": "tool_call", "name": "lookup_stock", "arguments": {"symbol": "NVDA", "count": "3", "live": "true"}}],
+        "Look it up.<|think:end|>" + _solar_call("lookup_stock", {"symbol": "NVDA", "count": "3", "live": "true"}) + "\n",
+        ["I7"], tools=[_solar_tool("get_weather", {"city": {"type": "string"}})], init=_SOLAR_THOUGHT),
+    _solar_case(
+        "solar_open2_unknown_tool_null_value",
+        "With no schema a literal `null` becomes JSON null, unlike every other schema-less value: Solar types values with the shared Qwen3 converter, which reads `null` before it looks for a schema.",
+        [{"kind": "reasoning", "text": "Look it up."},
+         {"kind": "tool_call", "name": "lookup_stock", "arguments": {"symbol": "NVDA", "venue": None}}],
+        "Look it up.<|think:end|>" + _solar_call("lookup_stock", {"symbol": "NVDA", "venue": "null"}) + "\n",
+        ["I7"], tools=[_solar_tool("get_weather", {"city": {"type": "string"}})], init=_SOLAR_THOUGHT),
+    _solar_case(
+        "solar_open2_boolean_aliases",
+        "Under a boolean schema Solar also reads `yes` and `1` as true, as the supplier parser does; `0` stays false. Other values keep the shared Qwen3 converter's typing.",
+        [{"kind": "reasoning", "text": "Set flags."},
+         {"kind": "tool_call", "name": "set_flags", "arguments": {"a": True, "b": True, "c": False}}],
+        "Set flags.<|think:end|>" + _solar_call("set_flags", {"a": "yes", "b": "1", "c": "0"}) + "\n",
+        ["I7"], tools=[_solar_tool("set_flags", {"a": {"type": "boolean"}, "b": {"type": "boolean"}, "c": {"type": "boolean"}})],
+        init=_SOLAR_THOUGHT),
+]
+EDGE += SOLAR_CASES
+
+
 
 def _native_parent_value(family, value):
     if isinstance(value, dict):
@@ -5813,6 +6209,225 @@ def _native_parent_value(family, value):
                 .replace("<function=", '<invoke name="')
                 .replace("<parameter=", '<parameter name="'))
     return value
+
+
+def _ergo_cases():
+    """Author the normal Unified cases at Ergo's admitted-piece parser boundary.
+
+    Framing IDs are explicit protocol data, never inferred from printable text.
+    Ordinary IDs are opaque synthetic identities: these fixtures test the same
+    post-decoder interface used by Dynamo, not SentencePiece or stop matching.
+    """
+    protocol = {
+        "interaction_open": 7, "interaction_close": 248,
+        "reasoning_open": 8, "reasoning_close": 9,
+        "tool_call_open": 10, "tool_call_close": 11, "eos": 1,
+    }
+
+    def chunk(pieces):
+        return {
+            "delta_text": "".join(text for _, text in pieces if text is not None),
+            "token_ids": [token for token, _ in pieces],
+            "admitted_pieces": [text for _, text in pieces],
+        }
+
+    def call(name, arguments):
+        return [(10, None), (1000, json_with_numeric_literals(
+            {"name": name, "arguments": arguments})), (11, None)]
+
+    def segments(segs):
+        pieces = []
+        for segment in segs:
+            if segment[0] == "tool":
+                pieces.extend(call(*tool_segment(segment)))
+            elif segment[0] == "reason":
+                pieces.extend([(8, None), (1000, segment[1]), (9, None)])
+            else:
+                assert segment[0] == "text"
+                pieces.append((1000, segment[1]))
+        return pieces
+
+    cases = {}
+
+    def add(name, description, pieces, golden, *, state="Response", parse_tools=True,
+            schedule=None, policy=(), case_tools=None, finish_step=False):
+        chunks = [chunk(pieces)] if schedule is None else [chunk(group) for group in schedule]
+        assert chunks and all(row["token_ids"] for row in chunks), name
+        cases[f"UNIFIED.{name}.ergo"] = {
+            "description": description, "policy": list(policy),
+            "input": "".join(row["delta_text"] for row in chunks),
+            "input_chunks": chunks, "golden": golden,
+            "init": {
+                "starting_state": state, "tool_output_mode": "Native", "named_tool": None,
+                "model_context": {"kind": "ergo", "input_mode": "admitted_pieces",
+                                  "protocol": dict(protocol), "parse_tool_calls": parse_tools},
+            },
+            "finish_reason": "stop",
+            "expect": {"vllm": D("UNSUPPORTED", "No token-context peer capture recorded."),
+                       "dynamo": dict(M)},
+        }
+        if case_tools is not None:
+            cases[f"UNIFIED.{name}.ergo"]["tools"] = case_tools
+        if finish_step:
+            cases[f"UNIFIED.{name}.ergo"]["finish_step"] = True
+
+    # Reuse the existing shared scenarios and their independently authored
+    # expected events, including incidental tool names, arguments and prose.
+    for name, description, policy, segs, _vllm, _dynamo in CLEAN:
+        add(name, description, segments(segs) + [(248, None)], golden_of(segs), policy=policy)
+    for name, description, calls in _DOTTED_NAME_CASES:
+        segs = [("tool", tool_name, arguments) for tool_name, arguments in calls]
+        add(name, description, segments(segs) + [(248, None)], golden_of(segs),
+            case_tools=_dotted_tools(calls), finish_step=True)
+
+    # JSON carries its types explicitly in Ergo. Reuse the shared schema
+    # requests and authored values, without pretending the parser generates or
+    # validates constrained output. The offered schemas stay in the request.
+    for probe in CONFORMANCE_CASES:
+        arguments = schema_arguments("ergo", probe)
+        add(f"schema_{probe['name']}", schema_description(probe),
+            call("schema_probe", arguments) + [(248, None)],
+            [_call("schema_probe", arguments)], policy=("I7",), case_tools=schema_tools(probe))
+    for probe in XML_COMPATIBILITY_CASES:
+        if probe["schema"].get("type") == "string":
+            arguments = {"value": probe["value"]}
+            add(probe["name"], "Quoted object-looking strings retain their exact characters.",
+                call("schema_probe", arguments) + [(248, None)], [_call("schema_probe", arguments)],
+                case_tools=schema_tools(probe), policy=("I7",))
+    for name, label, schema, raw, expected in NUMERIC_VARIANTS:
+        if applicable("ergo", label):
+            # Keep both authored numeric spellings as JSON tokens. Passing
+            # through Python floats would destroy the fidelity under test.
+            add(name, numeric_description(label),
+                call("get_weather", {"value": NumericLiteral(raw)}) + [(248, None)],
+                [_call("get_weather", arguments_json(
+                    unified_numeric_expected("ergo", label, raw, expected)))], policy=("I7",),
+                case_tools=[{"name": "get_weather", "parameters": {
+                    "type": "object", "properties": {"value": numeric_schema("ergo", label, schema)}}}])
+    for variant, token in OVERFLOW_SIBLING_VARIANTS:
+        # Keep the authored numeric token independent from Python float parsing,
+        # including overflow. The sibling field must survive typed projection.
+        arguments = {"city": "Paris", "value": NumericLiteral(token)}
+        raw_arguments = '{"city":"Paris","value":' + token + '}'
+        add(f"arg_numeric_overflow_siblings_{variant}",
+            f"Numeric token {token} preserves the sibling city argument without rounding raw deltas.",
+            call("echo", arguments) + [(248, None)],
+            [_call("echo", raw_arguments)], policy=("I7",),
+            case_tools=[{"name": "echo", "parameters": {
+                "type": "object", "properties": {
+                    "city": {"type": "string"}, "value": {"type": "number"}},
+                "required": ["city", "value"]}}])
+    for name, description, parameters, _raw_arguments, arguments in _REFERENCE_CASES:
+        add(name, description, call("capture_payload", arguments) + [(248, None)],
+            [_call("capture_payload", arguments)], policy=("I7",),
+            case_tools=[{"name": "capture_payload", "parameters": parameters}])
+    for name, label, schema, value, detail in NULL_VARIANTS:
+        add(name, null_description(label, detail),
+            call("get_weather", {"city": value}) + [(248, None)], [_weather(value)], policy=("I7",),
+            case_tools=[{"name": "get_weather", "parameters": {
+                "type": "object", "properties": {"city": schema}}}])
+    for name, value, schema in (("arg_json_null_ref", None, {"type": ["string", "null"]}),
+                                ("arg_string_null_ref", "null", {"type": "string"})):
+        add(name, "A referenced city schema keeps JSON null distinct from the string null.",
+            call("get_weather", {"city": value}) + [(248, None)], [_weather(value)],
+            policy=("I7",),
+            case_tools=[{"name": "get_weather", "parameters": {
+                "type": "object", "properties": {"city": {"$ref": "#/$defs/City"}},
+                "$defs": {"City": schema}}}])
+    add("arg_null_mixed_labels", "Typed null fields and the literal string null retain their values.",
+        call("get_weather", MIXED_LABELS_ARGS) + [(248, None)], [_call("get_weather", MIXED_LABELS_ARGS)],
+        policy=("I7",),
+        case_tools=[{"name": "get_weather", "parameters": MIXED_LABELS_SCHEMA}])
+
+    thought, answer = {"kind": "reasoning", "text": "checking"}, {"kind": "text", "text": "done"}
+    for name, tail, expected in (
+        ("prefilled_reasoning_with_tool", call("get_weather", {"city": "Paris"}), [_weather("Paris")]),
+        ("prefilled_reasoning_then_text", [(1001, "done")], [answer]),
+        ("prefilled_reasoning_then_text_then_tool", [(1001, "done")] + call("get_weather", {"city": "Paris"}),
+         [answer, _weather("Paris")]),
+    ):
+        add(name, "Reasoning opened by the prompt closes before the generated response.",
+            [(1000, "checking"), (9, None)] + tail + [(248, None)], [thought] + expected,
+            state="Reasoning", policy=("P5",))
+    add("prefilled_reasoning_redundant_opener", "A redundant native reasoning opener keeps one reasoning span.",
+        [(8, None), (1000, "checking"), (9, None), (1001, "done"), (248, None)],
+        [thought, answer], state="Reasoning")
+    add("default_reasoning_without_opener", "Ergo's default parser state is reasoning before an explicit close.",
+        [(1000, "checking"), (9, None), (1001, "done"), (248, None)], [thought, answer], state="None", policy=("P5", "I5"))
+
+    for suffix, before, after in [("", "", ""), ("_with_text", "before", "after")]:
+        payload = json_with_numeric_literals({"name": "get_weather", "arguments": {"city": "Paris"}})
+        # The native protocol ignores call CONTROL boundaries until reasoning
+        # closes. Its body remains reasoning, unlike text-framed families that
+        # recognize a nested tool envelope. Author that grammar distinction.
+        pieces = ([(1000, before)] if before else [])
+        pieces += [(8, None), *call("get_weather", {"city": "Paris"}), (9, None)]
+        pieces += ([(1000, after)] if after else [])
+        expected = ([{"kind": "text", "text": before}] if before else [])
+        expected += [{"kind": "reasoning", "text": payload}]
+        expected += ([{"kind": "text", "text": after}] if after else [])
+        add(f"tool_in_reason{suffix}",
+            "Ergo call framing inside reasoning is ignored until its reasoning closer; the body stays reasoning.",
+            pieces + [(248, None)], expected)
+
+    add("empty_args", "A closed native call accepts an empty argument object.",
+        call("get_weather", {}) + [(248, None)], [_call("get_weather", {})], policy=("P3",))
+    marker_value = "git log <ctrl4> --oneline"
+    add("arg_marker_in_string", "Printable CONTROL spellings inside arguments remain data.",
+        call("run", {"cmd": marker_value}) + [(248, None)],
+        [{"kind": "tool_call", "name": "run", "arguments": {"cmd": marker_value}}])
+    mixed = _MIXED_CONTROL_STRINGS["ergo"]
+    add("deepseek_v41_mixed_control_text_in_string",
+        "Literal reasoning/tool marker spellings, entity text, quotes, a backslash and newline stay inside the string argument.",
+        call("f", {"x": mixed}) + [(248, None)], [_call("f", {"x": mixed})], policy=("I7",))
+    for name, value in (("arg_object_quoted_parameter_close", {"note": "<ctrl4>"}),
+                        ("arg_array_quoted_parameter_close", ["<ctrl4>"])):
+        add(name, "Quoted closing-marker text inside a nested JSON value remains data.",
+            call("get_weather", {"value": value}) + [(248, None)],
+            [{"kind": "tool_call", "name": "get_weather", "arguments": {"value": value}}], policy=("I7",))
+    recovery = [("bad", {"value": RECOVERY_RAW}),
+                ("echo", {"value": "é"}), ("echo", {"value": "Café"})]
+    add("malformed_json_then_two_valid_calls",
+        "A JSON-looking unfinished string remains a string argument in a valid native envelope; both following Unicode calls survive one push.",
+        [piece for name, arguments in recovery for piece in call(name, arguments)] + [(248, None)],
+        [_call(name, arguments) for name, arguments in recovery],
+        policy=("I2", "I7", "P2"), case_tools=RECOVERY_TOOLS)
+    incomplete = '{"name":"get_weather","arguments":{"city":"Par'
+    complete = json.dumps({"name": "get_weather", "arguments": {"city": "Paris"}},
+                          separators=(",", ":"))
+    for name, payload, description in (
+        ("truncated_tool_eof", incomplete, "EOF preserves the incomplete native call payload as text."),
+        ("tool_no_close", complete, "A valid JSON body without its CONTROL closer remains text at EOF."),
+    ):
+        add(name, description, [(10, None), (1000, payload)],
+            [{"kind": "text", "text": payload}], policy=("P2",) if name == "truncated_tool_eof" else ())
+    add("tool_markup_only_emits_nothing", "A bare native call closer emits nothing.",
+        [(11, None), (248, None)], [], policy=("P2",))
+    add("reason_unterminated", "EOF retains an unfinished reasoning span in reasoning.",
+        [(8, None), (1000, "just thinking, no answer")],
+        [{"kind": "reasoning", "text": "just thinking, no answer"}])
+
+    # These requests exercise the model-bound admitted-piece contract. Other
+    # parsers' ordinary channel/call behavior stays in the shared cases above.
+    add("ergo_control_identity_vs_literal", "Literal <ctrl1> is visible; actual CONTROL IDs change channels. Empty admitted bytes retain their token identity.",
+        [], [{"kind": "text", "text": "<ctrl1> is literal. "},
+             {"kind": "reasoning", "text": "Let me think."},
+             {"kind": "text", "text": "The answer is 42."}],
+        schedule=[[(1000, "<ctrl1> is literal. "), (1003, "")],
+                  [(8, None), (1001, "Let me think."), (9, None)],
+                  [(1002, "The answer is 42."), (248, None)]])
+    add("ergo_admitted_stop_prefix", "A caller-admitted b from retained token 35791 must never be re-decoded as boxes.",
+        [(35791, "b")], [{"kind": "text", "text": "b"}])
+    add("ergo_control_releases_prior_reasoning", "Bytes released beside a closer belong to the channel before that CONTROL boundary.",
+        [], [{"kind": "reasoning", "text": "held thought"}, {"kind": "text", "text": "answer"}],
+        state="Reasoning", schedule=[[(9, "held thought")], [(1000, "answer"), (248, None)]])
+    add("ergo_disabled_tool_parsing", "Disabling tool parsing exposes a native call body as ordinary text.",
+        call("get_weather", {"city": "Paris"}) + [(248, None)],
+        [{"kind": "text", "text": complete}], parse_tools=False)
+    add("ergo_admitted_replacement_character", "A valid admitted U+FFFD is emitted in its data chunk before the interaction closes.",
+        [], [{"kind": "text", "text": "\ufffd"}],
+        schedule=[[(1000, "\ufffd")], [(248, None)]])
+    return cases
 
 
 def build_cases(fam):
@@ -5891,6 +6506,8 @@ def build_cases(fam):
 
 def _build_cases(fam):
     """Every CLEAN + EDGE scenario for one family, keyed by case id."""
+    if fam == "ergo":
+        return _ergo_cases()
     if _MANIFEST[fam].get("scenario_profile") == "native":
         cases = _registered_native_cases(fam)
         if fam in UNIFIED_FAMILIES:
@@ -6186,6 +6803,8 @@ def _template_scenario_families(scenario):
     """
     if scenario in RETIRED_SCENARIOS:
         return frozenset()
+    if scenario.startswith("ergo_") and f"UNIFIED.{scenario}.ergo" in _ergo_cases():
+        return frozenset({"ergo"})
     original = scenario.removesuffix("_pr424")
     if original != scenario and original in GPT_OSS_PR424_REQUEST_VARIANTS:
         return frozenset({"gpt_oss"}) if GPT_OSS_PR424_REQUEST_VARIANTS[original] else frozenset()
@@ -6286,7 +6905,12 @@ def emit_yaml(fam):
         lines.append(f"    expect: {json.dumps(c['expect'], ensure_ascii=False)}")
         if "input_chunks" in c:
             chunks = c["input_chunks"]
-            if not isinstance(chunks, list) or any(not isinstance(chunk, str) for chunk in chunks) or "".join(chunks) != c["input"]:
+            if c["init"].get("model_context") is not None:
+                # The same shared request validator used by captures binds token
+                # identities and admitted bytes; the display text alone is lossy.
+                from capture_stimulus import capture_input
+                capture_input({"input": c["input"], "chunks": chunks, "init": c["init"]})
+            elif not isinstance(chunks, list) or any(not isinstance(chunk, str) for chunk in chunks) or "".join(chunks) != c["input"]:
                 raise ValueError(f"{cid}: input_chunks must concatenate to input")
             lines.append(f"    input_chunks: {json.dumps(chunks, ensure_ascii=False)}")
         if c.get("tools") is not None:

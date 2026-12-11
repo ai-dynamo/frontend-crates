@@ -14,6 +14,7 @@ mod formatters;
 mod minimax_m2;
 mod oai;
 mod tokcfg;
+mod tool_result_order;
 
 use super::{OAIPromptFormatter, PromptFormatter};
 pub use oai::may_be_fix_tool_schema;
@@ -106,6 +107,31 @@ fn is_kimi_k3(model_type_lower: &Option<String>, display_name_lower: &str) -> bo
     }
 }
 
+/// If the model is Qwen4 (`model_type: qwen4_moe`), return its native formatter. The
+/// checkpoint ships no Jinja chat template at its root; its reference encoder must keep
+/// special-vs-ordinary segment boundaries until tokenization.
+///
+/// Selection is by the `config.json` model type only. The previous generation
+/// (`qwen4_exp`) ships a Jinja template and keeps using it.
+///
+/// Like Kimi K3, Qwen4 is not selected by [`native_formatter_for`]: the caller states here
+/// whether `tool_choice: "none"` drops the tools from the prompt.
+pub fn qwen4_formatter_for(
+    model_type_lower: &Option<String>,
+    exclude_tools_when_tool_choice_none: bool,
+) -> Option<PromptFormatter> {
+    if model_type_lower.as_deref() != Some("qwen4_moe") {
+        return None;
+    }
+    tracing::info!(
+        model_type = ?model_type_lower,
+        "Detected Qwen4 model, using native Rust formatter",
+    );
+    Some(PromptFormatter::OAI(Arc::new(
+        super::qwen4::Qwen4Formatter::new(exclude_tools_when_tool_choice_none),
+    )))
+}
+
 /// Select a native formatter for model families that do not ship a usable HF
 /// `chat_template`.
 ///
@@ -117,6 +143,12 @@ pub fn native_formatter_for(
     model_type_lower: &Option<String>,
     display_name_lower: &str,
 ) -> Option<PromptFormatter> {
+    // Ergo has no HF chat template and needs native CONTROL-token framing.
+    // Select by the checkpoint's model_type so served-name aliases cannot
+    // change which prompt protocol is used.
+    if model_type_lower.as_deref() == Some("ergo") {
+        return Some(PromptFormatter::OAI(Arc::new(super::ergo::ErgoFormatter)));
+    }
     if model_type_lower.as_deref() == Some("inkling_mm_model") {
         tracing::info!(
             model_type = ?model_type_lower,
@@ -213,6 +245,14 @@ struct JinjaEnvironment {
     env: Environment<'static>,
 }
 
+#[derive(Debug, Default, Clone, Copy)]
+enum DeveloperFallback {
+    #[default]
+    Preserve,
+    RewriteInPlace,
+    Consolidate,
+}
+
 /// Which message-shape restrictions one chat template enforces, probed once at
 /// load. Each rewrite in `normalize_system_messages` is gated on its own flag:
 /// the restrictions are independent, so a template that rejects a non-leading
@@ -220,8 +260,9 @@ struct JinjaEnvironment {
 /// separate instead of being reshaped for a rule it does not have.
 #[derive(Debug, Default, Clone, Copy)]
 struct SystemNormalization {
-    /// Template accepts `system` but rejects the equivalent `developer` turn.
-    fallback_developer: bool,
+    /// How to retain instructions the selected template omits or rejects.
+    fallback_developer: DeveloperFallback,
+    fallback_developer_in_history: DeveloperFallback,
     /// Template raises on a `system` turn that is not first.
     demote_nonleading_system: bool,
     /// Template raises on two adjacent `user` turns.
@@ -229,8 +270,29 @@ struct SystemNormalization {
 }
 
 impl SystemNormalization {
+    /// A developer rewritten in place becomes a non-leading `system` turn; when
+    /// this template demotes those to `user`, consolidate into the leading turn.
+    fn keep_rewritten_developers_as_system(&mut self) {
+        if self.demote_nonleading_system {
+            for fallback in [
+                &mut self.fallback_developer,
+                &mut self.fallback_developer_in_history,
+            ] {
+                if matches!(fallback, DeveloperFallback::RewriteInPlace) {
+                    *fallback = DeveloperFallback::Consolidate;
+                }
+            }
+        }
+    }
+
     fn is_required(&self) -> bool {
-        self.fallback_developer || self.demote_nonleading_system || self.coalesce_consecutive_users
+        !matches!(self.fallback_developer, DeveloperFallback::Preserve)
+            || !matches!(
+                self.fallback_developer_in_history,
+                DeveloperFallback::Preserve
+            )
+            || self.demote_nonleading_system
+            || self.coalesce_consecutive_users
     }
 }
 
@@ -252,6 +314,9 @@ struct HfTokenizerConfigJsonFormatter {
     /// [`ChatTemplate::with_request_control_tokens_as_text`] turns that off
     /// for a template without Harmony framing.
     control_markers: oai::ControlMarkers,
+    /// Marker rules for explicit reasoning in a template that skips inline
+    /// `<think>` parsing. All other template-readable markers stay visible.
+    explicit_reasoning_control_markers: Option<oai::ControlMarkers>,
     mixins: Arc<ContextMixins>,
     supports_add_generation_prompt: bool,
     /// How message content is shaped for the template. `Auto` uses
@@ -271,6 +336,10 @@ struct HfTokenizerConfigJsonFormatter {
     /// A capable default must not opt an older tool-use variant into native tools.
     default_template_handles_native_tools: bool,
     tool_use_template_handles_native_tools: bool,
+    /// Per selected template variant: true when the template puts each run of
+    /// tool results into call order (GLM-5.3-Flash), so media must follow it.
+    default_template_sorts_tool_results: bool,
+    tool_use_template_sorts_tool_results: bool,
     /// True if the `default` template natively references `reasoning_content`.
     /// When true and rendering through `default`, skip injection — the template
     /// handles it. Tracked separately for `default` and `tool_use` because HF
@@ -290,6 +359,10 @@ struct HfTokenizerConfigJsonFormatter {
     default_template_requires_reasoning_string: bool,
     /// See `default_template_requires_reasoning_string` for rationale.
     tool_use_template_requires_reasoning_string: bool,
+    /// Whether each variant keeps inline `<think>` spellings in content when
+    /// `reasoning_content` supplies the reasoning separately.
+    default_preserves_think_literals_with_reasoning: bool,
+    tool_use_preserves_think_literals_with_reasoning: bool,
     /// Per-family placeholder template for image content parts when flattening
     /// mixed text+image content arrays into a single string (`preserve_arrays`
     /// = false path). `{n}` in the template is substituted with the 1-based

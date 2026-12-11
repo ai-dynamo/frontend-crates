@@ -4,9 +4,9 @@ Rust parsers for ordered reasoning, text, and tool-call output. Includes Unified
 
 This guide covers parser goals, grammar families, and contributor workflows for both [v1](../v1/) and v2.
 
-**Crate versions and corpus names differ.** `dynamo-parsers` / `dynamo_v1` is the batch/jail implementation. `dynamo-parsers-v2` / `dynamo_v2` includes incremental tool-only and Unified parsers. In conformance, **streaming v1** means non-Unified (`fixtures-stream-v1`, `TOOLCALLING.streamv1.*`); **v2** means Unified (`fixtures-unified-v2`). A `dynamo_v2-*` capture in `fixtures-stream-v1` is therefore valid. See [migration terminology](../../docs/PARSERS-V2-MIGRATION-PLAN.md#terminology) for the naming history.
+**Crate versions and corpus names differ.** `dynamo-parsers` / `dynamo_v1` is the batch/jail implementation. `dynamo-parsers-v2` / `dynamo_v2` includes incremental tool-only and Unified parsers. In conformance, **streaming v1** means non-Unified (`TOOLCALLING.streamv1.*`, now retired); **v2** means Unified (`fixtures-unified-v2`). Both parser implementation generations now use Unified conformance YAML; the old corpus is removed. See [migration terminology](../../docs/PARSERS-V2-MIGRATION-PLAN.md#terminology) for the naming history.
 
-**Pin and test the version you integrate.** Dynamo uses this published crate for compatible configurations, but its `0.x` API can change between minor releases. The [Dynamo routing guide](https://github.com/ai-dynamo/dynamo/blob/main/docs/fern/pages/use-cases/tool-calling-and-reasoning/troubleshooting-tool-calls.md#parser-generation-routing) owns serving selection. Library families and vendor registrations do not automatically add serving adapters or qualification.
+**Pin and test the version you integrate.** Dynamo uses this published crate for compatible configurations, but its `0.x` API can change between minor releases. The [Dynamo routing guide](https://github.com/ai-dynamo/dynamo/blob/main/docs/fern/pages/use-cases/tool-calling-and-reasoning/troubleshooting-tool-calls.md#parser-generation-routing) owns serving selection. Hosts that consume registration descriptors can discover new families after a dependency upgrade and rebuild; registrations do not by themselves establish model or backend qualification.
 
 ## Using Unified Parsing
 
@@ -106,7 +106,15 @@ These goals govern every tool-calling and reasoning parser, v1 and v2, and are t
 
 The end-to-end workflow for adding a parser — fetch the chat template, identify the format, prefer an existing parser + config over new code, register, test, render — lives in the `tool-parser-generator` skill under `.agents/skills/tool-parser-generator/`. Adding a family to the **unified** path (one ordered reasoning + content + tool stream, rather than the reasoning-then-tool split) is a different workflow with its own tiers and traps — see [`UNIFIED_PORTING.md`](UNIFIED_PORTING.md). Reasoning parsers follow the same goals; see [`../v1/src/reasoning/README.md`](../v1/src/reasoning/README.md).
 
-To supply or replace a family without forking, implement `UnifiedParser` and call `register_unified_parser("family", factory)` at startup. Unregistering restores the built-in. See [CUSTOM_PARSERS.md](CUSTOM_PARSERS.md) for the contract and conformance enrollment.
+To add a parser for Dynamo, implement `UnifiedParser` and add its descriptor and factory to the linked registry. Publish a frontend-crates version; Dynamo discovers its names, aliases, capabilities, and factory after updating the dependency and lockfile and rebuilding. A parser that uses existing capabilities needs no Dynamo Rust source changes. `register_unified_parser` and `register_unified_parser_with_descriptor` remain startup override APIs for applications that provide their own linked Rust implementation.
+
+The optional `quote-aware-default` feature preserves integrations whose existing default treats markers inside complete quotes as literal data. `DYNAMO_PARSERS_DISABLE_QUOTE_AWARE_PARSING` overrides that default. Prompt and batch prefill inspection always distinguishes quoted data from channel evidence.
+
+`unified_parser_registrations()` returns effective descriptors and factories together without constructing parser state. Use `resolve_unified_parser_pair()` for selector compatibility, including vendor aliases and borrowed tool grammars. A host can retain the catalog and use `resolve_unified_parser_pair_in()` and `validate_auto_unified_pair_in()` so model setup and requests use the same policy. Call `registration.create(tools)` for fresh state per choice. Register custom capabilities with `register_unified_parser_with_descriptor(descriptor, factory)`; the factory-only API preserves existing selector routing and uses the default text descriptor. At model admission, call `registration.preserves_special_tokens()` so factory-only replacements can supply their original token-preservation behavior through the parser trait. Use an explicit descriptor for additional capabilities.
+
+Run `cargo run --locked -p dynamo-parsers-v2 -- --list-parsers` to print the registry as JSON without installing Dynamo.
+
+
 
 ## Parser families
 
@@ -137,7 +145,7 @@ Reasoning families:
 | **Gemma 4 channel** | `<\|channel>thought\n...<channel\|>` with role-label prefix stripped | `gemma4_parser.rs` | Google Gemma 4 thinking models |
 | **ATEM channel** | `<\|start\|>assistant to=self<\|message\|>...<\|eom\|>` — the recipient picks the channel, so there is no delimiter pair; Muse Spark additionally reserves `commentary` as visible text | No v1 implementation; v2 `unified/muse_glimmer.rs`, `unified/muse_spark.rs` | Muse Glimmer, Muse Spark |
 
-The built-in Unified registry in `src/unified/mod.rs` contains `deepseek_v4`, `deepseek_v41`, `gemma4`, `glm47`, `qwen3` / `qwen3_coder`, `nemotron_v3` / `nemotron3`, `muse_glimmer`, `muse_spark` / `muse_spark_open`, `beam`, `kimi_k2`, `kimi_k3` / `kimi-k3`, `mistral_4`, and `gpt_oss` / `harmony`. `builtin_unified_families()` includes aliases; `canonical_unified_family()` resolves them. The separate tool-only registry is `src/tool_calling/registry.rs` and also includes MiniMax M2/M3; their presence there does not imply Unified support.
+The built-in Unified registry in `src/unified/mod.rs` contains `deepseek_v4`, `deepseek_v41`, `gemma4`, `glm47`, `qwen3` / `qwen3_coder`, `nemotron_v3` / `nemotron3`, `muse_glimmer`, `muse_spark` / `muse_spark_open`, `beam`, `kimi_k2`, `kimi_k3` / `kimi-k3`, `mistral_4`, `solar_open2`, and `gpt_oss` / `harmony`. `builtin_unified_families()` includes aliases; `canonical_unified_family()` resolves them. The separate tool-only registry is `src/tool_calling/registry.rs` and also includes MiniMax M2/M3; their presence there does not imply Unified support.
 
 DeepSeek V4.1 uses Unified family `deepseek_v41` for its distinct reasoning and JSON-body behavior. The legacy tool-only `deepseek_v4` selector also accepts spaced V4.1 DSML tags; that compatibility is not a replacement for the Unified V4.1 factory.
 
@@ -148,6 +156,10 @@ MiniMax M3 uses Unified family `minimax_m3` for reasoning and tool calls. Native
 ## Nemotron 3 Ultra
 
 Nemotron 3 Ultra 550B-A55B uses Unified family `nemotron_v3` (alias `nemotron3`), combining `nemotron_v3` reasoning with `qwen3_coder` XML tool calls. It shares the Qwen scanner, emitter, guided-prefix handling, and guided router. With no explicit starting state, output begins in reasoning; `Reasoning` preserves that channel and `Response` disables reasoning-marker interpretation. Reset retains the request configuration. Complete native calls are extracted even when `</think>` is omitted, and reasoning resumes after the call. Reasoning-looking markers inside argument values remain literal data. Older Deci/Ultra 253B formats use their existing separate families. This adds parser-library support only; serving integration is separate.
+
+## Solar Open2
+
+Solar Open2 uses Unified family `solar_open2`. Its [chat template](https://huggingface.co/nota-ai/Solar-Open2-250B-Nota-NVFP4/blob/3cc673335f4c2f41181e05a98fc2b8324d586a64/chat_template.jinja) reasons inside `<|think:start|>...<|think:end|>` and writes each call as `<|tool_call:start|>NAME\n` followed by `<|tool_arg:start|>KEY<|tool_arg:value|>VALUE<|tool_arg:end|>` pairs and `<|tool_call:end|>`, with parallel calls separated by a newline. These markers are ordinary tokens. The prompt decides the starting state: medium and high reasoning effort end the prompt with `<|think:start|>`, so serving passes `Reasoning`; low effort closes the thought in the prompt. Values are literal text typed by the tool schema with the converter Qwen XML uses, so markers inside a value are data. Unclosed and malformed calls are dropped, whitespace-only text in a tool-only turn is dropped as in Nemotron V3, whitespace after a completed call is dropped even when the turn has prose (whitespace in front of later prose is kept), and under guided JSON a native call written before the payload is stripped whole. There is no structural-tag builder or v1 parser.
 
 ## Why It Mimics vLLM Rust
 
@@ -242,13 +254,13 @@ Rules:
 
 New cases, capture jobs, and normal reports use `UNIFIED.*`. Register the family in `conformance/utils/src/parser_families.yaml`, author applicable family-native scenarios and independent GOLDEN expectations in `conformance/utils/src/gen_unified_golden.py`, and document their contracts in `conformance/utils/lib/parsers/UNIFIED_CASES.md`. Preserve published IDs and expectations. New IDs use `UNIFIED.<group>-<description>` through `conformance/utils/src/unified_taxonomy.py`; existing numeric IDs retain their aliases.
 
-Keep authored requests/GOLDEN in `conformance/fixtures-unified-v2/families/<family>/inputs_and_golden.yaml`. Latest parser tests read versionless recorded observations from `conformance/fixtures-unified-v2/families/<family>/<implementation>.yaml`. Contributors run latest tests, recapture affected latest snapshots through the [latest capture plan](../../docs/CONFORMANCE-LATEST-PLAN.md), and generate the latest report.
+Keep authored requests and GOLDEN in `conformance/fixtures-unified-v2/families/<family>/inputs_and_golden.yaml`. Refresh the affected versionless `dynamo_v2.yaml` from the current parser through the [capture and replay workflow](../../conformance/README.md#parser-behavior-changes-and-recorded-yaml). Generate and inspect the report from the resulting candidate.
 
-Retain `TOOLCALLING.*` archives as historical evidence. Latest-only generation does not read them or derive GOLDEN from recorded results.
+The `TOOLCALLING.*` archive corpus is removed. Preserve historical Unified captures and Dynamo v1 comparisons measured against Unified requests. Latest-only generation does not read historical captures or derive GOLDEN from recorded results.
 
 ## Historical Fixture Format
 
-Historical archives use several schemas. Preserve their implementation keys, request bindings, and producer provenance; never relabel `dynamo_v2` as `dynamo_rust` or rewrite old observations into a current schema. See [fixture storage](../../conformance/fixtures/README.md) and the [capture plan](../../docs/CONFORMANCE-LATEST-PLAN.md).
+Historical Unified captures use several schemas. Preserve their implementation keys, request bindings, and producer provenance; never relabel `dynamo_v2` as `dynamo_rust` or rewrite old observations into a current schema. See [fixture storage](../../conformance/README.md#layout) and the [capture plan](../../docs/CONFORMANCE-LATEST-PLAN.md).
 
 ## Adding A Day-0 Tool-Calling Parser
 
@@ -262,7 +274,7 @@ In order:
 4. Review the GOLDEN test set before implementation. When working with an agent, pause for humans to approve inputs, settings, expected events, exclusions, and recovery decisions. Never change GOLDEN just to match a parser result; document and review the reason for a deliberate change.
 5. Implement or extend one shared v2 grammar owner and Unified factory. Add or reuse a structural-tag builder for that grammar under `src/structural_tag/builders/`, register its lookup, and test generation constraints as described below. Document any unsupported request modes and their fallback. Register through `unified_registry!` in `src/unified/mod.rs`. If a caller needs tool-only compatibility, project Unified events and register through `family_registry!` in `src/tool_calling/registry.rs`; do not introduce a second state machine. Declare token-input capabilities on the API that accepts them.
 6. Run focused and applicable shared v2 tests, including structural-tag, streaming, recovery, and performance checks below. Fixed fixtures must be sufficient; live model generation is optional.
-7. Recapture affected latest Dynamo v2 observations through the [GOLDEN and latest-capture workflow](../../conformance/README.md#prepare-golden-and-refresh-latest-dynamo-v2-observations), generate the [latest report](../../conformance/README.md#generate-the-latest-or-history-report), and provide its local HTTP URL. Inspect every affected case's input, initialization, chunks, GOLDEN, and actual output. Pause for human visual review before calling the work complete. Historical backfills are separate work.
+7. Recapture native Latest through the [capture workflow](../../conformance/README.md#prepare-golden-and-refresh-latest-dynamo-v2-observations). Generate and serve the [latest report](../../conformance/README.md#generate-the-latest-or-history-report). Inspect inputs, initialization, chunks, GOLDEN, and output, then pause for human visual review.
 
 ### Unified parser validation
 
@@ -279,7 +291,7 @@ Generate the [latest report](../../conformance/README.md#generate-the-latest-or-
 
 A structural-tag builder constrains model generation to the native tool-call format and supported argument schemas. It is separate from the parser that reads generated output. Structural tags are internal decoding constraints; API clients receive ordinary `message.tool_calls` rather than raw tag markup in `message.content`. Reuse a builder when its grammar matches; otherwise add one under `src/structural_tag/builders/`. Register it through the `family_registry!` entry in `src/tool_calling/registry.rs`, or `unified_only_builder` in `src/structural_tag/builders/mod.rs` for a Unified-only family. Verify `structural_tag_builder_for_family` resolves the new name and aliases. Do not add a tool-only parser solely to register a grammar.
 
-Add builder unit tests in `src/structural_tag/tests.rs` and executable grammar contracts following `tests/structural_tag_xgrammar.rs`. Build the actual registered grammar, compile it with XGrammar, test accepted and rejected streams, and pass accepted streams through the matching parser. Cover supported `auto`, `required`, named, and `none` tool choices, single/parallel calls, argument types and required fields, prompt-opened reasoning, and supported structured-response combinations. Test unsupported modes explicitly; a parser-only fixture cannot establish generation constraints. Document fallback or unsupported behavior when the grammar/backend cannot represent a request safely.
+Add builder unit tests in `src/structural_tag/tests.rs` and executable grammar contracts following `tests/registry/structural_tag_xgrammar.rs`. Build the actual registered grammar, compile it with XGrammar, test accepted and rejected streams, and pass accepted streams through the matching parser. Cover supported `auto`, `required`, named, and `none` tool choices, single/parallel calls, argument types and required fields, prompt-opened reasoning, and supported structured-response combinations. Test unsupported modes explicitly; a parser-only fixture cannot establish generation constraints. Document fallback or unsupported behavior when the grammar/backend cannot represent a request safely.
 
 From the repository root, install the pinned CPU verifier into an isolated Python environment and run the builder checks:
 
@@ -305,17 +317,15 @@ Inspect emissions after each advance. Decided text and tool updates should arriv
 
 ### Measure performance
 
-Passing GOLDEN does not establish that AI-generated code is efficient. Run release-build microbenchmarks on plain text, complete calls, long arguments, and malformed input, with large, tiny, and mixed chunks. Measure throughput, time to the first committed event, and allocations or peak memory where tooling permits. Record the source revision, commands, input sizes, chunk schedules, build profile, hardware, and repeated measurements. Compare before and after a shared-parser change under the same setup; for a new grammar, record a baseline without claiming equivalence to a different format.
-
-Double input lengths and inspect scaling. Repeatedly rescanning or copying a growing buffer can produce disproportionate runtime or allocation growth. Investigate that behavior rather than relying on one small successful timing. Do not invent benchmark commands or add a dependency just to satisfy this checklist; use an existing harness where available, otherwise report the minimal dependency-free probe and its limitations. Include results and any unmeasured performance risks in the handoff.
+Follow the [parser performance rule](../../AGENTS.md#parser-performance). Use release builds and comparable inputs covering plain text, calls, long arguments, malformed input, and large, tiny, and mixed chunks. Measure throughput, time to first committed event, and memory where possible. Double input lengths to check scaling. Record revisions, commands, input sizes, chunk schedules, build profile, hardware, and repeated measurements. Reuse an existing harness or report a dependency-free probe and its limits.
 
 ## Which Fixture Do I Edit?
 
-Use the [fixture files](#fixture-files-to-add) above for new families and scenarios. Preserve authored requests and independent GOLDEN; historical backfills are separate reviewed changes.
+Use the [fixture workflow](#fixture-files-to-add) for new families and scenarios. Preserve authored inputs and independent GOLDEN. See the [capture rules](../../AGENTS.md#conformance-captures).
 
 ### Retained historical fixture paths
 
-Historical batch, stream, batch-on-stream, and reasoning archives are retained under `conformance/fixtures/`; versioned Unified captures remain under `conformance/fixtures-unified-v2/`. See the [capture layout](../../conformance/README.md) for current ownership. These are retained observations, not seeds for new Unified GOLDEN or contributor capture requirements.
+The historical batch, stream, batch-on-stream, and Reasoning archive corpus is removed. Versioned Unified captures remain under `conformance/fixtures-unified-v2/`. See the [capture layout](../../conformance/README.md) for current ownership. These are retained observations, not seeds for new Unified GOLDEN or contributor capture requirements.
 
 ## How To Record Historical Divergences
 
@@ -332,7 +342,7 @@ A divergent peer block with no `reason:` renders `?` (research needed) — never
 
 For a new parser family, done means:
 
-- Focused parser and applicable shared v2 tests pass; streaming emissions and recovery are checked, and performance measurements or explicit unmeasured risks are reported.
+- Focused and shared v2 tests check emissions and recovery. The PR includes the required [performance measurements](../../AGENTS.md#parser-performance).
 - Applicable Unified scenarios have family-native authored inputs and independent GOLDEN. Grammar exclusions have explicit explanations, and the family's `markers:` are declared in `parser_families.yaml`.
 - The latest report is regenerated locally and affected cases are inspected for tool-call markup leaks, undeclared tokens, and mismatches against GOLDEN. Missing recorded observations are recaptured in the same PR.
 - Case descriptions exist for every new scenario, and its stable ID is declared in the Unified taxonomy.
@@ -351,13 +361,13 @@ Run this fixture-based check for committed YAML:
 cargo test --locked -p dynamo-conformance-fixtures-v2 -- --nocapture
 ```
 
-Generate and serve the [latest report](../../conformance/README.md#generate-the-latest-or-history-report) after parser, authored input, or metadata changes. Capture updates and historical backfills use the [latest capture plan](../../docs/CONFORMANCE-LATEST-PLAN.md).
+Generate and serve the [latest report](../../conformance/README.md#generate-the-latest-or-history-report). Follow the [capture workflow](../../conformance/README.md#parser-behavior-changes-and-recorded-yaml) for changed observations.
 
 Use the [current qualification instructions](../../conformance/README.md#current-parser-tests-and-qualification) for publisher/model/browser checks rather than retired stream-on-batch Python tests.
 
 ## Reasoning Migration Status
 
-Unified already owns ordered reasoning, text, and tool events for its registered families. Retained v1 reasoning archives preserve their original implementation keys and observations; do not relabel them as new measurements. New scenarios use authored Unified inputs/GOLDEN and explicit recorded implementation results. Historical backfills are separate reviewed changes.
+Unified already owns ordered reasoning, text, and tool events for its registered families. The old v1 Reasoning archive corpus is removed. Unified history preserves original implementation keys and observations, including Dynamo v1 comparisons; do not relabel them as new measurements. New scenarios use authored Unified inputs/GOLDEN and explicit recorded implementation results. Historical backfills are separate reviewed changes.
 
 ### Muse Spark Open structural tags
 

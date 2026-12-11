@@ -12,20 +12,61 @@ import yaml
 
 import report_capture_verification
 
+IGNORED_FILTER = "not (" + "|".join([
+    "binary_id(dynamo-parsers-v2::structural_tag_xgrammar)",
+    "package(dynamo-multimodal)",
+    "binary_id(dynamo-parsers) & test(=tool_calling::parsers::tests::test_ibm_granite_40_tiny_preview_simple)",
+    "binary_id(dynamo-parsers) & test(=tool_calling::parsers::tests::test_salesforce_llama_xlam_2_8b_fc_r_simple)",
+    "binary_id(dynamo-parsers::jail) & test(=tests::test_jailed_stream_mistral_false_positive_then_tool_calls_marker)",
+    "binary(glm47_schema_conformance) & test(=authored_schemas_accept_valid_and_reject_invalid_wires)",
+    "binary_id(dynamo-parsers-v2::glm47) & test(=glm47_schema_conformance::authored_schemas_accept_valid_and_reject_invalid_wires)",
+    "binary_id(dynamo-parsers) & test(=tool_calling::structural_tag::tests::empty_xml_tool_compiles_and_terminates)",
+    "binary_id(dynamo-parsers) & test(=tool_calling::structural_tag::tests::empty_xml_tool_rejects_argument_whitespace_loop)",
+    "binary_id(dynamo-parsers) & test(=tool_calling::structural_tag::tests::native_empty_qwen_call_preserves_nonempty_framing)",
+    "binary_id(dynamo-parsers::glm47_structural_tag) & test(=glm47_xgrammar_roundtrip)",
+    "binary_id(dynamo-parsers) & test(=tool_calling::xml::differential_sweep::sweep_schema_corpus)",
+    "binary_id(dynamo-parsers-v2) & test(=tool_calling::v1core::xml::differential_sweep::sweep_schema_corpus)",
+    "binary_id(dynamo-renderer) & test(=template::oai::tests::adaptive_system_corpus_audit)",
+    "binary_id(dynamo-renderer) & test(=template::oai::tests::dump_gptoss_tool_prompt)",
+    "binary_id(conformance-publisher::frozen_aliases) & test(=all_aliases_match_frozen_python)",
+    "binary_id(conformance-publisher::frozen_yaml) & test(=all_frozen_yaml_values_match)",
+    "binary_id(dynamo-parsers-v2) & test(=unified::harmony::encoding::tests::concurrent_real_loader_initializes_an_empty_cache)",
+    "binary_id(dynamo-renderer::qwen4_reference) & test(=formatter_and_tokenizer_match_the_python_reference)",
+]) + ")"
 
-@pytest.mark.parametrize("fault", [None, "golden", "recorded", "missing", "empty", "wrong_severity", "stale"])
+
+def write_expected_receipts(directory, fault=None):
+    for suite, blocking in report_capture_verification.SUITES.items():
+        families = report_capture_verification.EXPECTED_FAMILIES if suite in report_capture_verification.FAMILY_SUITES else (None,)
+        for family in families:
+            if fault == "missing" and suite == "recorded-capture":
+                continue
+            if fault == "partial" and suite == "recorded-capture" and family == "gemma4":
+                continue
+            if fault == "missing_ergo" and suite == "recorded-capture" and family == "ergo":
+                continue
+            differences = ["case: expected differs from actual"] if fault == ("recorded" if blocking else "golden") else []
+            document = {"schema": 1, "suite": suite, "checked": 1, "blocking": blocking,
+                        "differences": differences}
+            if family is not None:
+                document["family"] = family
+            suffix = f".{family}" if family is not None else ""
+            (directory / f"{suite}{suffix}.json").write_text(json.dumps(document))
+
+
+@pytest.mark.parametrize("fault", [None, "golden", "recorded", "missing", "partial", "missing_ergo", "empty", "wrong_severity", "stale"])
 def test_executed_receipts_warn_for_golden_and_fail_for_unverified_yaml(tmp_path, fault, monkeypatch):
     monkeypatch.delenv("CONFORMANCE_CANDIDATE_TREE", raising=False)
     monkeypatch.delenv("GITHUB_SHA", raising=False)
     if fault == "stale":
         monkeypatch.setenv("GITHUB_SHA", "new-head")
-    for suite, blocking in report_capture_verification.SUITES.items():
-        if fault == "missing" and blocking:
-            continue
-        differences = ["case: expected differs from actual"] if fault == ("recorded" if blocking else "golden") else []
-        document = {"schema": 1, "suite": suite, "checked": 0 if fault == "empty" else 1,
-                    "blocking": False if fault == "wrong_severity" else blocking, "differences": differences}
-        (tmp_path / f"{suite}.json").write_text(json.dumps(document))
+    write_expected_receipts(tmp_path, fault)
+    if fault in {"empty", "wrong_severity"}:
+        path = tmp_path / "recorded-capture.beam.json"
+        document = json.loads(path.read_text())
+        document["checked"] = 0 if fault == "empty" else 1
+        document["blocking"] = False if fault == "wrong_severity" else True
+        path.write_text(json.dumps(document))
     script = Path(report_capture_verification.__file__)
     result = subprocess.run([sys.executable, str(script), "--directory", str(tmp_path), "--summary", str(tmp_path / "summary")],
                             capture_output=True, text=True)
@@ -33,8 +74,10 @@ def test_executed_receipts_warn_for_golden_and_fail_for_unverified_yaml(tmp_path
     if fault == "golden":
         assert "::warning::" in result.stdout
         assert "::error::" not in result.stdout
-    if fault in {"recorded", "missing"}:
+    if fault in {"recorded", "missing", "partial", "missing_ergo"}:
         assert "::error::" in result.stdout
+    if fault == "missing_ergo":
+        assert "Missing executed comparison: recorded-capture.ergo" in result.stdout
     if fault in {None, "golden", "recorded", "missing"}:
         assert "recorded-capture" in (tmp_path / "summary").read_text()
 
@@ -44,16 +87,86 @@ def test_required_rust_job_publishes_executed_comparisons_even_after_failure():
     workflow = yaml.safe_load((root / ".github/workflows/ci.yml").read_text())
     steps = workflow["jobs"]["rust"]["steps"]
     execute = next(step for step in steps if step.get("id") == "rust")
-    assert execute["run"] == "ci/rust.sh"
+    assert execute["run"] == "ci/rust.sh ${{ steps.scope.outputs.scope }}"
+    scope = next(step for step in steps if step.get("id") == "scope")
+    assert scope["run"] == "printf 'scope=%s\\n' \"$(ci/scope.sh)\" >> \"$GITHUB_OUTPUT\""
+    parser = next(step for step in steps if step.get("name") == "Run parser arbitrary-precision feature mode")
+    assert parser["if"] == "${{ steps.scope.outputs.scope != 'multimodal' }}"
     upload = next(step for step in steps if step.get("name") == "Retain executed capture comparisons")
     assert upload["if"] == "${{ !cancelled() && steps.rust.outputs.capture_report_directory != '' }}"
     assert upload["with"]["path"] == "${{ steps.rust.outputs.capture_report_directory }}/*.json"
     assert upload["with"]["if-no-files-found"] == "error"
-    # These job IDs own executed receipts and grammar compatibility; changes to
-    # their scripts must run both checks without path-based admission.
-    for name in ("rust", "structural-tag-compat"):
-        assert "if" not in workflow["jobs"][name]
+    # The required job always runs, because a skipped job reports success.
+    assert "if" not in workflow["jobs"]["rust"]
     assert not (root / ".github/workflows/capture-approval.yml").exists()
+
+
+def test_receipt_inventory_matches_native_unified_family_manifest():
+    root = Path(__file__).resolve().parents[3]
+    manifest = yaml.safe_load((root / "conformance/utils/src/parser_families.yaml").read_text())
+    expected = {family for family, row in manifest["unified"].items() if row["native"]}
+    assert expected == set(report_capture_verification.EXPECTED_FAMILIES)
+
+
+def test_family_capture_receipts_all_reach_ci_summary(tmp_path, monkeypatch):
+    monkeypatch.delenv("CONFORMANCE_CANDIDATE_TREE", raising=False)
+    monkeypatch.delenv("GITHUB_SHA", raising=False)
+    for suite, blocking in report_capture_verification.SUITES.items():
+        families = report_capture_verification.EXPECTED_FAMILIES if suite in report_capture_verification.FAMILY_SUITES else (None,)
+        for family in families:
+            document = {"schema": 1, "suite": suite, "checked": 3, "blocking": blocking, "differences": []}
+            if family is not None:
+                document["family"] = family
+            suffix = f".{family}" if family is not None else ""
+            (tmp_path / f"{suite}{suffix}.json").write_text(json.dumps(document))
+    summary = tmp_path / "summary"
+    result = subprocess.run([sys.executable, str(report_capture_verification.__file__), "--directory", str(tmp_path),
+                             "--summary", str(summary)], capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+    text = summary.read_text()
+    assert "unified-golden / deepseek_v4" in text
+    assert "unified-golden / ergo" in text
+    assert "unified-golden / gemma4" in text
+    assert "recorded-capture / deepseek_v4" in text
+    assert "recorded-capture / ergo" in text
+    assert "recorded-capture / gemma4" in text
+
+
+def test_family_receipts_require_complete_and_unmixed_inventory(tmp_path, monkeypatch):
+    monkeypatch.delenv("CONFORMANCE_CANDIDATE_TREE", raising=False)
+    monkeypatch.delenv("GITHUB_SHA", raising=False)
+    for suite, blocking in report_capture_verification.SUITES.items():
+        if suite == "render-golden":
+            document = {"schema": 1, "suite": suite, "checked": 1, "blocking": blocking, "differences": []}
+            (tmp_path / f"{suite}.json").write_text(json.dumps(document))
+            continue
+        for family in ("deepseek_v4", "gemma4"):
+            document = {"schema": 1, "suite": suite, "family": family, "checked": 1,
+                        "blocking": blocking, "differences": []}
+            (tmp_path / f"{suite}.{family}.json").write_text(json.dumps(document))
+    result = subprocess.run([sys.executable, str(report_capture_verification.__file__), "--directory", str(tmp_path)],
+                            capture_output=True, text=True)
+    assert result.returncode != 0
+    assert "Missing executed comparison" in result.stdout
+
+
+def test_family_receipt_path_and_shape_must_match(tmp_path, monkeypatch):
+    monkeypatch.delenv("CONFORMANCE_CANDIDATE_TREE", raising=False)
+    monkeypatch.delenv("GITHUB_SHA", raising=False)
+    for suite, blocking in report_capture_verification.SUITES.items():
+        if suite == "render-golden":
+            document = {"schema": 1, "suite": suite, "checked": 1, "blocking": blocking, "differences": []}
+            (tmp_path / f"{suite}.json").write_text(json.dumps(document))
+            continue
+        document = {"schema": 1, "suite": suite, "family": "deepseek_v4", "checked": 1,
+                    "blocking": blocking, "differences": []}
+        (tmp_path / f"{suite}.gemma4.json").write_text(json.dumps(document))
+        (tmp_path / f"{suite}.json").write_text(json.dumps(document))
+    result = subprocess.run([sys.executable, str(report_capture_verification.__file__), "--directory", str(tmp_path)],
+                            capture_output=True, text=True)
+    assert result.returncode != 0
+    assert "Unexpected executed comparison" in result.stdout
+    assert "Comparison receipt family does not match path" in result.stdout
 
 
 @pytest.mark.parametrize("fault,code,started", [
@@ -62,6 +175,7 @@ def test_required_rust_job_publishes_executed_comparisons_even_after_failure():
     ("missing", 1, True), ("test-build", 101, False),
     ("managed-grammar", 0, True), ("grammar-setup", 23, False), ("grammar-deps", 23, False),
     ("actions", 0, True), ("actions-sudo", 100, True), ("local-sudo", 0, True), ("false-actions", 0, True),
+    ("multimodal", 0, False), ("multimodal-tests-fail", 24, False), ("multimodal-features-fail", 25, False),
 ])
 def test_rust_ci_retains_real_receipts_only_after_tests_start(tmp_path, fault, code, started):
     root = Path(__file__).resolve().parents[3]
@@ -102,17 +216,31 @@ def test_rust_ci_retains_real_receipts_only_after_tests_start(tmp_path, fault, c
         if tool == "sudo" and fault in {{"actions-sudo", "local-sudo", "false-actions"}}:
             sys.exit(100)
         if tool == "cargo":
+            if args[:1] == ["metadata"]:
+                print(json.dumps({{"workspace_root": "/", "packages": []}}))
             if fault == "test-build" and "--no-run" in args:
                 sys.exit(101)
-            if args[:2] == ["nextest", "run"]:
+            if args == ["nextest", "run", "--workspace", "--all-targets", "--locked"]:
                 assert Path(os.environ["CONFORMANCE_GOLDEN_ROOT"], "prepared").is_file()
                 directory = Path(os.environ["CONFORMANCE_CAPTURE_REPORT_DIR"])
                 for suite, blocking in {report_capture_verification.SUITES!r}.items():
-                    if fault in {{"missing", "during-tests-missing"}} and blocking:
-                        continue
-                    (directory / f"{{suite}}.json").write_text(json.dumps({{
-                        "schema": 1, "suite": suite, "checked": 1, "blocking": blocking, "differences": [],
-                    }}))
+                    families = ({report_capture_verification.EXPECTED_FAMILIES!r}
+                                if suite in {report_capture_verification.FAMILY_SUITES!r} else (None,))
+                    for family in families:
+                        if (fault in {{"missing", "during-tests-missing"}} and blocking
+                                and family == families[0]):
+                            continue
+                        receipt = {{
+                            "schema": 1, "suite": suite, "checked": 1, "blocking": blocking, "differences": [],
+                        }}
+                        if family is not None:
+                            receipt["family"] = family
+                        suffix = f".{{family}}" if family is not None else ""
+                        (directory / f"{{suite}}{{suffix}}.json").write_text(json.dumps(receipt))
+            if fault == "multimodal-tests-fail" and "package(dynamo-multimodal)" in args and "--no-run" not in args:
+                sys.exit(24)
+            if fault == "multimodal-features-fail" and args[:2] == ["test", "-p"] and "--all-features" in args:
+                sys.exit(25)
             if ((fault == "before-tests" and args[0] == "fmt")
                     or (fault in {{"during-tests", "during-tests-missing"}} and args[0] == "nextest")
                     or (fault == "after-tests" and args[0] == "publish")):
@@ -134,7 +262,8 @@ def test_rust_ci_retains_real_receipts_only_after_tests_start(tmp_path, fault, c
     elif fault == "false-actions":
         environment["GITHUB_ACTIONS"] = "false"
     for _ in range(2 if fault == "managed-grammar" else 1):
-        result = subprocess.run([str(root / "ci/rust.sh")], capture_output=True, text=True, env=environment)
+        mode = ["multimodal"] if fault.startswith("multimodal") else []
+        result = subprocess.run([str(root / "ci/rust.sh"), *mode], capture_output=True, text=True, env=environment)
         assert result.returncode == code, result.stdout + result.stderr
     assert ("Capture verification" in (tmp_path / "summary").read_text()) == started
     outputs = tmp_path / "outputs"
@@ -158,12 +287,21 @@ def test_rust_ci_retains_real_receipts_only_after_tests_start(tmp_path, fault, c
     if fault == "success":
         cargo = [item for item in trace if item["tool"] == "cargo"]
         assert [item["args"] for item in cargo] == [
-            ["machete"], ["deny", "--all-features", "check", "bans", "licenses"], ["fmt", "--all", "--", "--check"],
+            ["machete"], ["deny", "--all-features", "check", "bans", "licenses"],
+            ["metadata", "--no-deps", "--format-version", "1", "--locked"], ["fmt", "--all", "--", "--check"],
             ["test", "--locked", "-p", "dynamo-parsers-v2", "--test", "structural_tag_xgrammar", "--", "--ignored", "--nocapture"],
             ["test", "--workspace", "--all-targets", "--locked", "--no-run"],
             ["nextest", "run", "--workspace", "--all-targets", "--locked"],
+            ["nextest", "run", "--workspace", "--all-targets", "--locked", "--run-ignored", "only", "--no-tests=warn",
+             "-E", IGNORED_FILTER],
             ["test", "--workspace", "--locked", "--test", "unified_parity", "structural_response_case_checks_the_schema_before_parsing"],
             ["test", "-p", "dynamo-multimodal", "--all-targets", "--all-features", "--locked"],
+            ["nextest", "run", "-p", "dynamo-multimodal", "--lib", "--features", "fetch", "--locked", "fetch::"],
+            ["nextest", "run", "-p", "dynamo-multimodal", "--lib", "--features", "fetch-native-tls", "--locked", "fetch::"],
+            ["tree", "--locked", "-p", "dynamo-multimodal", "--features", "fetch-native-tls", "-e", "normal", "--target", "all",
+             "--prefix", "none", "--format", "{p}"],
+            ["nextest", "run", "-p", "dynamo-multimodal", "--all-targets", "--all-features", "--locked", "--run-ignored", "only",
+             "--no-tests=warn", "-E", "not test(/^video_decode::/)"],
             ["test", "--locked", "-p", "dynamo-parsers-v2", "--features", "test-utils", "--test", "gemma4_native_recovery"],
             ["test", "--workspace", "--doc", "--locked"], ["test", "-p", "dynamo-protocols", "--features", "protocol-schema", "--locked"],
             ["clippy", "--workspace", "--all-targets", "--all-features", "--locked", "--", "-D", "warnings"],
@@ -171,4 +309,31 @@ def test_rust_ci_retains_real_receipts_only_after_tests_start(tmp_path, fault, c
         ]
         optimized = next(item for item in cargo if "unified_parity" in item["args"])
         assert optimized["optimized"] == "1"
-        assert len({item["golden_root"] for item in cargo[3:]}) == 1
+        assert len({item["golden_root"] for item in cargo[4:]}) == 1
+    if fault.startswith("multimodal"):
+        args = [item["args"] for item in trace]
+        tests = ["nextest", "run", "--workspace", "--all-targets", "--locked", "-E", "package(dynamo-multimodal)"]
+        assert args[:3] == [["machete", "multimodal"], ["fmt", "-p", "dynamo-multimodal", "--", "--check"],
+                            [*tests, "--no-run"]]
+        # The default-feature suite races the doctest/all-feature lane, but
+        # must run exactly once and be joined even when the other lane fails.
+        assert args.count(tests) == 1
+        args.remove(tests)
+        multimodal_args = [
+            ["test", "--workspace", "--doc", "--locked"],
+            ["test", "-p", "dynamo-multimodal", "--all-targets", "--all-features", "--locked"],
+            ["nextest", "run", "-p", "dynamo-multimodal", "--lib", "--features", "fetch", "--locked", "fetch::"],
+            ["nextest", "run", "-p", "dynamo-multimodal", "--lib", "--features", "fetch-native-tls", "--locked", "fetch::"],
+            ["tree", "--locked", "-p", "dynamo-multimodal", "--features", "fetch-native-tls", "-e", "normal", "--target", "all",
+             "--prefix", "none", "--format", "{p}"],
+            ["nextest", "run", "-p", "dynamo-multimodal", "--all-targets", "--all-features", "--locked", "--run-ignored", "only",
+             "--no-tests=warn", "-E", "not test(/^video_decode::/)"],
+            ["clippy", "--workspace", "--all-targets", "--all-features", "--locked", "--", "-D", "warnings"],
+            ["publish", "-p", "dynamo-multimodal", "--dry-run", "--locked"],
+        ]
+        if fault == "multimodal-features-fail":
+            assert args[3:] == multimodal_args[:2]
+        elif fault == "multimodal-tests-fail":
+            assert args[3:] == multimodal_args[:-2]
+        else:
+            assert args[3:] == multimodal_args

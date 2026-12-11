@@ -2,6 +2,23 @@
 // SPDX-License-Identifier: Apache-2.0
 import { test } from 'node:test';
 
+await test('model-bound request identity retains protocol and admitted pieces', async () => {
+  const { default: assert } = await import('node:assert/strict');
+  const { unifiedComparisonFailure } = await import('./presentation.js');
+const tokenRequest = {input:'x',init:{model_context:{kind:'ergo',input_mode:'admitted_pieces',protocol:{interaction_open:0n,interaction_close:1n,reasoning_open:2n,reasoning_close:3n,tool_call_open:4n,tool_call_close:5n,eos:6n},parse_tool_calls:true}},finish_reason:'stop',tools:[],chunks:[{delta_text:'x',token_ids:[0n,20n],admitted_pieces:[null,'x']}]};
+assert.equal(unifiedComparisonFailure(tokenRequest,{capture_input:structuredClone(tokenRequest)}),null);
+for(const mutate of [
+  r=>{r.chunks[0].token_ids[1]=21n;},
+  r=>{r.chunks[0].admitted_pieces=['','x'];},
+  r=>{delete r.chunks[0].admitted_pieces;},
+  r=>{r.init.model_context.protocol.eos=7n;},
+  r=>{r.init.model_context.parse_tool_calls=false;},
+]) {
+  const changed=structuredClone(tokenRequest);mutate(changed);
+  assert.match(unifiedComparisonFailure(tokenRequest,{capture_input:changed}),/mismatch \((chunks|init)\)/);
+}
+});
+
 await test('unified_panel contracts', async () => {
 const savedGlobals = Object.getOwnPropertyDescriptors(globalThis);
 try {
@@ -376,6 +393,32 @@ for (const implementation of ['dynamo_v1', 'dynamo_v1_jail']) {
   assert.equal(toolOnlyCell(panel, firstFamily).tooltip.candidates.find(item => item.key === key).version, '10.0.1');
 }
 
+// A family declared unavailable in v1 has no v1 Latest file. Its cells read as the
+// recorded unsupported placeholder would, while an undeclared absence stays missing.
+for (const implementation of ['dynamo_v1', 'dynamo_v1_jail']) {
+  const fixture = coverageFixture([[firstFamily], [sharedFamily]]);
+  const recorded = coverageFamilies.filter(family => family !== lastFamily);
+  fixture.catalog.capture_generation.current = recorded.map(family => ({ family, implementation, version: '11.0.13' }));
+  fixture.catalog.sources.candidates = fixture.catalog.sources.candidates.filter(source => source.implementation === 'dynamo_v2');
+  fixture.catalog.sources.candidates.push({ mode: 'unified', implementation, version: '11.0.13', capture_families: recorded });
+  const key = `${implementation}@Latest`;
+  const cell = async declared => {
+    fixture.catalog.metadata.unified_capture_policy[implementation].no_parser_families = declared;
+    return toolOnlyCell(await unifiedPanel(fixture.catalog, fixture.reader, { selected: [key], reference: null }), lastFamily);
+  };
+  const undeclared = await cell([]);
+  assert.equal(undeclared.tooltip.candidates.find(item => item.key === key).block.unavailable, 'No current capture');
+  assert.equal(selectedCaptureOutcome(undeclared, key), 'missing');
+  const declared = await cell([lastFamily]);
+  assert.deepEqual(declared.tooltip.candidates.find(item => item.key === key).block, {
+    unavailable: { code: 'unsupported_family', detail: 'No registered reasoning + batch tool parser for this family' },
+    unavailable_code: catalog.metadata.unavailable_categories?.unsupported_family || 'unsupported_family',
+  });
+  assert.equal(selectedCaptureOutcome(declared, key), 'unsupported');
+  // The declared cell names the shared Latest release, as the recorded placeholder did.
+  assert.equal(declared.tooltip.candidates.find(item => item.key === key).version, '11.0.13');
+}
+
 const inventoryCatalog = structuredClone(scopedCatalog);
 inventoryCatalog.sources.candidates.find(item => item.implementation === 'dynamo_v2').capture_families.push(firstFamily);
 inventoryCatalog.sources.candidates.find(item => item.implementation === 'dynamo_v2').native_unified_families.push(firstFamily);
@@ -523,20 +566,10 @@ const local = createSourceLink('http://host.test/nested/');
 assert.equal(local('parsers/v1/src/tool_calling/config.rs'), 'http://host.test/nested/parsers/v1/src/tool_calling/config.rs');
 const catalog = JSON.parse(await readFile(new URL('conformance/viewer-catalog.json', root)));
 for (const target of Object.values(catalog.metadata.documentation)) await access(new URL(target, root));
-for (const [target, current] of [
-  ['conformance/toolcalling/fixtures-v1/', 'conformance/fixtures/toolcalling/fixtures-batch-v1/inputs.tar.gz'],
-  ['conformance/toolcalling/fixtures-stream-v1/', 'conformance/fixtures/toolcalling/fixtures-stream-v1/inputs.tar.gz'],
-  ['conformance/reasoning/fixtures/', 'conformance/fixtures/reasoning/fixtures-v1/inputs.tar.gz'],
-]) {
-  assert.equal(local(target), `http://host.test/nested/${current}`);
-  assert.equal(local(`${current}/`), local(target));
-  await access(new URL(current, root));
-}
 const publication = { schema: 1, revision: 'a'.repeat(40), catalog_revision: catalog.revision };
 const web = createSourceLink('http://host.test/nested/', publication, catalog.revision);
 assert.equal(web('parsers/v1/src/tool_calling/config.rs'), `https://github.com/ai-dynamo/frontend-crates/blob/${publication.revision}/parsers/v1/src/tool_calling/config.rs`);
 assert.ok(web('parsers/v1/src/tool_calling/').includes(`/tree/${publication.revision}/`));
-assert.equal(web('conformance/toolcalling/fixtures-v1/'), `https://github.com/ai-dynamo/frontend-crates/blob/${publication.revision}/conformance/fixtures/toolcalling/fixtures-batch-v1/inputs.tar.gz`);
 const cachedPublication = { ...publication, generated_revision: 'b'.repeat(40) };
 const cachedWeb = createSourceLink('http://host.test/nested/', cachedPublication, catalog.revision);
 assert.ok(cachedWeb('parsers/v1/src/tool_calling/config.rs').includes(`/${cachedPublication.revision}/`));

@@ -32,6 +32,7 @@
 //! Non-default requests are then recorded as unavailable, never as default-mode data.
 //! Builds predating UnifiedParser instead use `--cfg conformance_split_only`.
 //! Builds without ToolCallDelta::complete also require `--cfg conformance_legacy_terminal`.
+//! Builds without `UnifiedParserEvent::ToolCallAbandoned` also require `--cfg conformance_legacy_tool_abandon`.
 //! Builds without the reasoning-aware structural-tag API use `--cfg conformance_no_structural_tag`.
 //! Builds without message-phase events use `--cfg conformance_legacy_message_phases`.
 //!
@@ -45,7 +46,7 @@ use std::path::{Path, PathBuf};
 use dynamo_parsers::{ReasoningParser, ReasoningParserType};
 use dynamo_parsers_v2::create_tool_parser_for_family;
 #[cfg(not(conformance_split_only))]
-use dynamo_parsers_v2::{REGISTERED_UNIFIED_FAMILIES, create_unified_parser_for_family};
+use dynamo_parsers_v2::create_unified_parser_for_family;
 use serde_json::{Value, json};
 
 mod common;
@@ -126,6 +127,7 @@ fn requires_request_init(init: &common::Init) -> bool {
         || !matches!(init.tool_output_mode.as_str(), "" | "Native")
         || init.named_tool.is_some()
         || init.structural_tag.is_some()
+        || init.model_context.is_some()
 }
 
 fn unavailable_init(init: &common::Init, native: bool, family: &str) -> bool {
@@ -230,13 +232,6 @@ fn capture_producer_records_init_and_identity() {
         serde_yaml::to_string(&fixture).unwrap(),
     )
     .unwrap();
-    let missing = scratch.join("inputs/not_a_parser");
-    std::fs::create_dir_all(&missing).unwrap();
-    std::fs::write(
-        missing.join("missing.yaml"),
-        "cases:\n  absent:\n    input: test\n",
-    )
-    .unwrap();
     let output = scratch.join("output");
     let harmony = scratch.join("inputs/gpt_oss");
     std::fs::create_dir_all(&harmony).unwrap();
@@ -246,27 +241,28 @@ fn capture_producer_records_init_and_identity() {
             "input": "<|start|>assistant<|channel|>commentary to=functions.run <|constrain|>json<|message|>{\"cmd\": \"git log <|call|> --oneline\"}<|call|>"
         }}})).unwrap(),
     ).unwrap();
-    let result = std::process::Command::new(std::env::current_exe().unwrap())
-        .args([
-            "--exact",
-            "capture_this_build_against_the_current_corpus",
-            "--nocapture",
-        ])
-        .env("XVER_INPUTS", scratch.join("inputs"))
-        .env("XVER_OUT", &output)
-        .env("XVER_LABEL", "current")
-        .env(
-            "XVER_FAMILIES",
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("utils/src/parser_families.yaml"),
-        )
-        .output()
-        .unwrap();
-    assert!(
-        result.status.success(),
-        "{}\n{}",
-        String::from_utf8_lossy(&result.stdout),
-        String::from_utf8_lossy(&result.stderr)
-    );
+    for test_name in [
+        "capture_this_build_against_the_current_corpus::gemma4",
+        "capture_this_build_against_the_current_corpus::gpt_oss",
+    ] {
+        let result = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", test_name, "--nocapture"])
+            .env("XVER_INPUTS", scratch.join("inputs"))
+            .env("XVER_OUT", &output)
+            .env("XVER_LABEL", "current")
+            .env(
+                "XVER_FAMILIES",
+                Path::new(env!("CARGO_MANIFEST_DIR")).join("utils/src/parser_families.yaml"),
+            )
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "{}\n{}",
+            String::from_utf8_lossy(&result.stdout),
+            String::from_utf8_lossy(&result.stderr)
+        );
+    }
     for key in ["guided", "reasoning", "native", "implicit_finish"] {
         let doc: Value = serde_yaml::from_str(
             &std::fs::read_to_string(output.join(format!("gemma4/{key}.yaml"))).unwrap(),
@@ -337,18 +333,6 @@ fn capture_producer_records_init_and_identity() {
             assert_eq!(case["assembled"], expected, "{key}");
         }
     }
-    let missing_doc: Value = serde_yaml::from_str(
-        &std::fs::read_to_string(output.join("not_a_parser/absent.yaml")).unwrap(),
-    )
-    .unwrap();
-    assert_eq!(missing_doc["cases"]["absent"]["parser_path"], "split");
-    assert!(
-        missing_doc["cases"]["absent"]["unavailable"]
-            .as_str()
-            .unwrap()
-            .contains("no parser")
-    );
-    assert!(missing_doc["cases"]["absent"].get("assembled").is_none());
     // Python's YAML reader must retain argument fragments that look like YAML 1.1 booleans.
     let python = std::process::Command::new("python3")
         .args([
@@ -584,15 +568,7 @@ fn capture_marks_legacy_terminal_metadata_unavailable() {
 }
 
 fn native_family_registered(family: &str) -> bool {
-    #[cfg(not(conformance_split_only))]
-    {
-        REGISTERED_UNIFIED_FAMILIES.contains(&family)
-    }
-    #[cfg(conformance_split_only)]
-    {
-        let _ = family;
-        false
-    }
+    capture::native_family_registered(family)
 }
 
 fn family_registered(family: &str) -> bool {
@@ -811,49 +787,44 @@ fn native_capture(
 fn capture_case_with_chunks(
     family: &str,
     input: &str,
-    chunks: &[String],
+    chunks: &[capture::InputChunk],
     init: &common::Init,
     tool_schemas: &[dynamo_parsers_v2::Tool],
 ) -> Result<Captured, CaptureFailure> {
+    capture::validate_chunks(init, chunks)?;
     #[cfg(not(conformance_split_only))]
-    let native_error = match create_unified_parser_for_family(family, tool_schemas) {
-        Ok(mut parser) => {
-            if cfg!(conformance_no_structural_tag) && init.structural_tag.is_some() {
-                return Err(CaptureFailure::Unavailable(
-                    "this build has no reasoning-aware structural-tag request API".into(),
-                ));
-            }
-            if unavailable_init(init, true, family) {
-                return Err(CaptureFailure::Unavailable(
-                    "this build cannot apply the requested initialization".into(),
-                ));
-            }
-            #[cfg(not(conformance_legacy_init))]
-            capture_step(
-                init.validate_capture(family, tool_schemas, chunks),
-                "structural tag",
-            )?;
-            return native_capture(&mut parser, chunks, init);
+    if native_family_registered(family) || init.model_context.is_some() {
+        if cfg!(conformance_no_structural_tag) && init.structural_tag.is_some()
+            || unavailable_init(init, true, family)
+        {
+            return Err(CaptureFailure::Unavailable(
+                "this build cannot apply the requested initialization".into(),
+            ));
         }
-        Err(error) if REGISTERED_UNIFIED_FAMILIES.contains(&family) => {
-            return Err(CaptureFailure::Error(format!(
-                "registered native parser construction: {error:#}"
-            )));
-        }
-        Err(error) => format!("{error:#}"),
-    };
-    #[cfg(conformance_split_only)]
-    let native_error = "this build predates UnifiedParser";
-    let (reasoning, tool) = parsers_for(family).ok_or_else(|| {
-        CaptureFailure::Unavailable(format!("no parser for {family}: {native_error}"))
-    })?;
+        let (_, rows) = capture::capture_request(family, init, tool_schemas, chunks)?;
+        let deltas: Vec<_> = rows.iter().flatten().cloned().collect();
+        return Ok((
+            rows.iter()
+                .map(|row| row.iter().map(delta_to_yaml).collect())
+                .collect(),
+            capture::assembled_native_capture(&deltas).0,
+        ));
+    }
+    if init.model_context.is_some() {
+        return Err(CaptureFailure::Unavailable(
+            "this build has no model-bound admitted-pieces API".into(),
+        ));
+    }
+    let (reasoning, tool) = parsers_for(family)
+        .ok_or_else(|| CaptureFailure::Unavailable(format!("no parser for {family}")))?;
     if unavailable_init(init, false, family) {
         return Err(CaptureFailure::Unavailable(
             "split capture cannot apply the requested initialization".into(),
         ));
     }
+    let text_chunks: Vec<_> = chunks.iter().map(|row| row.delta_text.clone()).collect();
     let (rows, assembled) =
-        split_path_capture_with_schedule(&reasoning, &tool, input, chunks, tool_schemas)?;
+        split_path_capture_with_schedule(&reasoning, &tool, input, &text_chunks, tool_schemas)?;
     let rows = rows
         .into_iter()
         .map(|row| {
@@ -969,6 +940,10 @@ fn delta_to_yaml(d: &dynamo_parsers_v2::UnifiedParserEvent) -> serde_yaml::Value
             serde_json::json!({"kind": "text", "text": text})
         }
         dynamo_parsers_v2::UnifiedParserEvent::ToolCall(c) => tool_delta_json(c),
+        #[cfg(not(conformance_legacy_tool_abandon))]
+        dynamo_parsers_v2::UnifiedParserEvent::ToolCallAbandoned { tool_index } => {
+            serde_json::json!({"kind": "tool_call_abandoned", "tool_index": tool_index})
+        }
     };
     common::json_to_yaml_value(&v)
 }
@@ -1018,7 +993,7 @@ fn capture_rejects_missing_or_malformed_input_fields() {
         let output = std::process::Command::new(std::env::current_exe().unwrap())
             .args([
                 "--exact",
-                "capture_this_build_against_the_current_corpus",
+                "capture_this_build_against_the_current_corpus::gemma4",
                 "--nocapture",
             ])
             .env("XVER_INPUTS", root.join("inputs"))
@@ -1037,7 +1012,72 @@ fn capture_rejects_missing_or_malformed_input_fields() {
 }
 
 #[test]
-fn capture_this_build_against_the_current_corpus() {
+fn capture_rejects_unlisted_input_family_directories() {
+    let root = std::env::temp_dir().join(format!(
+        "dynamo-capture-unlisted-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos(),
+    ));
+    std::fs::create_dir_all(root.join("inputs/gemma4")).unwrap();
+    std::fs::create_dir_all(root.join("inputs/not_a_parser_family")).unwrap();
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "capture_this_build_against_the_current_corpus::gemma4",
+            "--nocapture",
+        ])
+        .env("XVER_INPUTS", root.join("inputs"))
+        .env("XVER_OUT", root.join("output"))
+        .env("XVER_LABEL", "current")
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("unlisted cross-version input family")
+    );
+    assert!(!root.join("output").exists());
+}
+
+#[test]
+fn capture_rejects_empty_input_inventory() {
+    for regular_file in [false, true] {
+        let root = std::env::temp_dir().join(format!(
+            "dynamo-capture-empty-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos(),
+        ));
+        std::fs::create_dir_all(root.join("inputs")).unwrap();
+        if regular_file {
+            std::fs::write(root.join("inputs/not_a_family.yaml"), "cases: {}\n").unwrap();
+        }
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "capture_this_build_against_the_current_corpus::gemma4",
+                "--nocapture",
+            ])
+            .env("XVER_INPUTS", root.join("inputs"))
+            .env("XVER_OUT", root.join("output"))
+            .env("XVER_LABEL", "current")
+            .output()
+            .unwrap();
+        assert!(!output.status.success(), "regular_file={regular_file}");
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains("no family directories"),
+            "regular_file={regular_file}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(!root.join("output").exists());
+    }
+}
+
+fn capture_this_build_for_family(family_filter: &str) {
     let Ok(inputs_root) = std::env::var("XVER_INPUTS") else {
         return; // not a cross-version run
     };
@@ -1052,6 +1092,22 @@ fn capture_this_build_against_the_current_corpus() {
         .filter(|p| p.is_dir())
         .collect();
     families.sort();
+    assert!(
+        !families.is_empty(),
+        "captured nothing — check XVER_INPUTS layout (no family directories)"
+    );
+
+    let registered = common::unified_families();
+    for directory in &families {
+        let name = directory
+            .file_name()
+            .expect("family directory name")
+            .to_string_lossy();
+        assert!(
+            registered.contains_key(name.as_ref()),
+            "unlisted cross-version input family: {name}"
+        );
+    }
 
     let mut total = 0usize;
     let selected_families = common::capture_families();
@@ -1065,11 +1121,24 @@ fn capture_this_build_against_the_current_corpus() {
             );
         }
     }
-    for fam_dir in families {
-        let family = fam_dir.file_name().unwrap().to_string_lossy().to_string();
+    if !families
+        .iter()
+        .any(|path| path.file_name().is_some_and(|name| name == family_filter))
+    {
         if selected_families
             .as_ref()
-            .is_some_and(|selected| !selected.contains(&family))
+            .is_some_and(|selected| selected.contains(family_filter))
+        {
+            panic!("requested capture family has no input directory: {family_filter}");
+        }
+        return;
+    }
+    for fam_dir in families {
+        let family = fam_dir.file_name().unwrap().to_string_lossy().to_string();
+        if family != family_filter
+            || selected_families
+                .as_ref()
+                .is_some_and(|selected| !selected.contains(&family))
         {
             continue;
         }
@@ -1129,18 +1198,12 @@ fn capture_this_build_against_the_current_corpus() {
                 );
                 // EOF output is recorded separately; an authored schedule remains exact.
                 let chunks: Vec<_> = match recorded {
-                    Some(rows) => rows
-                        .into_iter()
-                        .map(|row| row.delta_text)
-                        .collect::<Vec<_>>(),
+                    Some(rows) => rows,
                     None => schedule
                         .into_iter()
-                        .chain(std::iter::once("‹finish›".to_string()))
+                        .chain(std::iter::once("‹finish›".into()))
                         .collect(),
-                }
-                .into_iter()
-                .map(|text| serde_json::json!({"delta_text":text}))
-                .collect();
+                };
                 let stimulus = serde_json::json!({
                     "input":input,
                     "init": init.applied(),
@@ -1186,6 +1249,56 @@ fn capture_this_build_against_the_current_corpus() {
         common::dynamo_capture_provenance(Some(label)),
         provenance,
         "capture source changed during the run"
+    );
+}
+
+crate::unified_family_tests!(
+    capture_this_build_against_the_current_corpus,
+    capture_this_build_for_family
+);
+
+#[test]
+fn capture_unregistered_input_directory() {
+    if std::env::var_os("XVER_EXPECT_UNREGISTERED").is_some() {
+        capture_this_build_for_family("not_a_parser");
+        panic!("unregistered input family was accepted");
+    }
+
+    let scratch = std::env::temp_dir().join(format!(
+        "dynamo-unregistered-input-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let inputs = scratch.join("inputs/not_a_parser");
+    std::fs::create_dir_all(&inputs).unwrap();
+    let result = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "capture_unregistered_input_directory",
+            "--nocapture",
+        ])
+        .env("XVER_INPUTS", scratch.join("inputs"))
+        .env("XVER_OUT", scratch.join("output"))
+        .env("XVER_LABEL", "current")
+        .env("XVER_EXPECT_UNREGISTERED", "1")
+        .env(
+            "XVER_FAMILIES",
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("utils/src/parser_families.yaml"),
+        )
+        .output()
+        .unwrap();
+    assert!(
+        !result.status.success(),
+        "unregistered input family was accepted"
+    );
+    assert!(
+        String::from_utf8_lossy(&result.stderr)
+            .contains("unlisted cross-version input family: not_a_parser"),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
     );
 }
 
@@ -1289,23 +1402,17 @@ fn capture_family_jobs() {
         for case in job["cases"].as_array().expect("cases") {
             let request = &case["request"];
             let input = request["input"].as_str().expect("input");
-            let mut recorded = Vec::new();
-            let mut supported = true;
-            for row in request["chunks"].as_array().expect("chunks") {
-                if row
-                    .as_object()
-                    .expect("chunk")
-                    .keys()
-                    .any(|key| key != "delta_text")
-                {
-                    supported = false;
-                }
-                recorded.push(capture::InputChunk {
-                    delta_text: row["delta_text"].as_str().expect("chunk text").to_owned(),
-                });
-            }
-            let chunks = capture::replay_chunks(input, Some(&recorded));
+            let recorded: Result<Vec<capture::InputChunk>, _> =
+                serde_json::from_value(request["chunks"].clone());
             let init: common::Init = serde_json::from_value(request["init"].clone()).expect("init");
+            let supported = recorded.as_ref().is_ok_and(|rows| {
+                // EOF is display metadata, not a token chunk.
+                let rows = capture::replay_chunks(input, Some(rows));
+                capture::validate_chunks(&init, &rows).is_ok()
+            });
+            let chunks = recorded
+                .map(|rows| capture::replay_chunks(input, Some(&rows)))
+                .unwrap_or_default();
             let schemas = common::unified_tools_for_schemas(Some(&request["tools"]));
             let result = if !supported
                 || !matches!(
@@ -1313,7 +1420,7 @@ fn capture_family_jobs() {
                     Some("stop" | "length" | "tool_calls")
                 ) {
                 Err(CaptureFailure::Unavailable(
-                    "this text adapter cannot replay token or per-chunk finish metadata".into(),
+                    "this adapter cannot replay the requested chunk or finish metadata".into(),
                 ))
             } else {
                 match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -1352,4 +1459,71 @@ fn capture_family_jobs() {
         serde_json::to_vec(&families).expect("output JSON"),
     )
     .expect("write output");
+}
+
+#[test]
+fn family_jobs_preserve_model_context_and_admitted_chunk_identity() {
+    let request = json!({
+        "input":"held‹finish›�b",
+        "init": {"starting_state":"Reasoning","tool_output_mode":"Native","named_tool":null,
+            "model_context":{"kind":"ergo","input_mode":"admitted_pieces","parse_tool_calls":true,
+                "protocol":{"interaction_open":7,"interaction_close":248,"reasoning_open":8,
+                    "reasoning_close":9,"tool_call_open":10,"tool_call_close":11,"eos":1}}},
+        "tools":[],"finish_reason":"length",
+        "chunks":[
+            {"delta_text":"held","token_ids":[9],"admitted_pieces":["held"]},
+            {"delta_text":"‹finish›�b","token_ids":[1000,35791,1001,248],
+                "admitted_pieces":["‹finish›�","b","",null]},
+            {"delta_text":"‹finish›"}
+        ]
+    });
+    let scratch = std::env::temp_dir().join(format!("dynamo-token-jobs-{}", std::process::id()));
+    std::fs::create_dir_all(&scratch).unwrap();
+    let jobs = scratch.join("jobs.json");
+    let output = scratch.join("results.json");
+    std::fs::write(
+        &jobs,
+        serde_json::to_vec(&json!([
+            {"family":"ergo","cases":[{"id":"identity","request":request}]}
+        ]))
+        .unwrap(),
+    )
+    .unwrap();
+    let result = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "capture_family_jobs", "--nocapture"])
+        .env("XVER_JOBS", jobs)
+        .env("XVER_JSON_OUTPUT", &output)
+        .env(
+            "XVER_FAMILIES",
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("utils/src/parser_families.yaml"),
+        )
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let output: Value = serde_json::from_slice(&std::fs::read(output).unwrap()).unwrap();
+    let captured = &output["ergo"]["identity"];
+    assert_eq!(captured["capture_input"], request);
+    if cfg!(any(
+        conformance_no_ergo_tokens,
+        conformance_split_only,
+        conformance_legacy_init,
+        conformance_legacy_delta
+    )) {
+        assert!(captured["unavailable"].as_str().is_some(), "{captured}");
+        assert!(captured.get("assembled").is_none());
+    } else {
+        assert_eq!(captured["parser_path"], "unified");
+        assert_eq!(
+            captured["assembled"],
+            json!([
+                {"kind":"reasoning","text":"held"},{"kind":"text","text":"‹finish›�b"}
+            ])
+        );
+        assert_eq!(captured["chunks"].as_array().unwrap().len(), 3);
+    }
+    std::fs::remove_dir_all(scratch).unwrap();
 }

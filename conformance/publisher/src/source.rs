@@ -22,6 +22,7 @@ use std::{
     sync::{Arc, Mutex, OnceLock},
 };
 
+pub const NATIVE_LATEST: &str = "main";
 pub const STORE: &str = "conformance/fixtures-unified-v2";
 pub const MAX_ARTIFACT: u64 = 1_000_000_000;
 pub const MAX_ARCHIVE_COMPRESSED_BYTES: u64 = 32 * 1024 * 1024;
@@ -31,6 +32,18 @@ pub const MAX_ARCHIVE_EXTENSION_BYTES: u64 = 64 * 1024;
 pub const MAX_ARCHIVE_MEMBERS: usize = 4096;
 pub const MAX_ARCHIVE_MEMBER_PATH_BYTES: usize = 1024;
 pub const ARCHIVE_INVENTORY_RESERVATION_BYTES: u64 = 16 * 1024 * 1024;
+
+pub fn capture_identity(file: &str) -> Result<(&str, &str, &str)> {
+    if file == "dynamo_v2.yaml" {
+        return Ok(("dynamo_v2", NATIVE_LATEST, "native-latest"));
+    }
+    let (implementation, version) = file
+        .strip_suffix(".yaml")
+        .and_then(|stem| stem.split_once('-'))
+        .context("invalid capture identity")?;
+    Release::parse(version)?;
+    Ok((implementation, version, "history"))
+}
 
 pub fn archive_reservation_bytes(archive: u64, member: u64) -> Result<u64> {
     archive
@@ -667,19 +680,105 @@ fn component(value: &str) -> Result<()> {
     Ok(())
 }
 
-fn request(node: &Node) -> Result<()> {
+fn request(node: &Node, family: Option<&str>) -> Result<()> {
     fields(
         node,
         &["input", "init", "finish_reason", "tools", "chunks"],
         &[],
     )?;
-    node.field("input")?.string()?;
-    node.field("init")?.mapping()?;
+    let input = node.field("input")?.string()?;
+    let init = node.field("init")?;
+    init.mapping()?;
+    ensure!(
+        family != Some("ergo") || init.get("model_context").is_some(),
+        "Ergo requests require model_context"
+    );
     node.field("finish_reason")?.string()?;
     node.field("tools")?.array()?;
-    for chunk in node.field("chunks")?.array()? {
+    let chunks = node.field("chunks")?.array()?;
+    for chunk in chunks {
         chunk.mapping()?;
     }
+    let Some(context) = init.get("model_context") else {
+        ensure!(
+            !chunks
+                .iter()
+                .any(|chunk| chunk.get("admitted_pieces").is_some()),
+            "admitted pieces require model_context"
+        );
+        return Ok(());
+    };
+    fields(
+        context,
+        &["kind", "input_mode", "protocol", "parse_tool_calls"],
+        &[],
+    )?;
+    ensure!(
+        context.field("kind")?.string()? == "ergo"
+            && context.field("input_mode")?.string()? == "admitted_pieces"
+            && matches!(context.field("parse_tool_calls")?, Node::Bool(_)),
+        "invalid admitted-pieces model_context"
+    );
+    let names = [
+        "interaction_open",
+        "interaction_close",
+        "reasoning_open",
+        "reasoning_close",
+        "tool_call_open",
+        "tool_call_close",
+        "eos",
+    ];
+    let protocol = context.field("protocol")?;
+    fields(protocol, &names, &[])?;
+    let u32_id = |value: &Node| -> Result<u32> {
+        let Node::Int(value) = value else {
+            anyhow::bail!("token ID must be a u32 integer")
+        };
+        u32::try_from(value).context("token ID must be a u32 integer")
+    };
+    let ids = names
+        .iter()
+        .map(|name| u32_id(protocol.field(name)?))
+        .collect::<Result<BTreeSet<_>>>()?;
+    ensure!(
+        ids.len() == names.len(),
+        "protocol needs seven distinct u32 control IDs"
+    );
+    let mut admitted = String::new();
+    for (index, chunk) in chunks.iter().enumerate() {
+        if index + 1 == chunks.len()
+            && chunk.mapping()?.len() == 1
+            && chunk.field("delta_text")?.string()? == "‹finish›"
+        {
+            continue;
+        }
+        fields(chunk, &["delta_text", "token_ids", "admitted_pieces"], &[])?;
+        let delta = chunk.field("delta_text")?.string()?;
+        let token_ids = chunk.field("token_ids")?.array()?;
+        let pieces = chunk.field("admitted_pieces")?.array()?;
+        ensure!(
+            !token_ids.is_empty() && token_ids.len() == pieces.len(),
+            "token IDs and admitted pieces must be nonempty aligned arrays"
+        );
+        let mut text = String::new();
+        for (id, piece) in token_ids.iter().zip(pieces) {
+            u32_id(id)?;
+            match piece {
+                Node::Null => {}
+                Node::Str(piece) => text.push_str(piece),
+                _ => anyhow::bail!("admitted piece must be a string or null"),
+            }
+        }
+        ensure!(
+            text == delta,
+            "token chunk delta_text differs from admitted pieces"
+        );
+        admitted.push_str(&text);
+    }
+    ensure!(
+        admitted == input,
+        "input differs from its admitted token chunks"
+    );
     Ok(())
 }
 
@@ -918,7 +1017,16 @@ pub fn family(node: &Node, name: &str, alias_metadata: &Value) -> Result<()> {
             );
         }
         if active || case.field("request")? != &Node::Null {
-            request(case.field("request")?)?;
+            request(case.field("request")?, Some(name))?;
+            ensure!(
+                name == "ergo"
+                    || case
+                        .field("request")?
+                        .field("init")?
+                        .get("model_context")
+                        .is_none(),
+                "Ergo model_context belongs only to the ergo family"
+            );
         }
     }
     Ok(())
@@ -965,7 +1073,7 @@ fn origin(node: &Node, version: Option<&str>) -> Result<()> {
     Ok(())
 }
 
-fn stimulus(node: &Node, case: &Node) -> Result<()> {
+fn stimulus(node: &Node, case: &Node, family: Option<&str>) -> Result<()> {
     let states = ["ref", "inline", "partial", "error", "unavailable"];
     let selected = states
         .into_iter()
@@ -982,7 +1090,11 @@ fn stimulus(node: &Node, case: &Node) -> Result<()> {
         } else {
             value
         };
-        request(value)?;
+        request(value, family)?;
+        ensure!(
+            value.field("init")?.get("model_context").is_none() || family == Some("ergo"),
+            "Ergo model_context belongs only to the ergo family"
+        );
         if let Some(digest) = node.get("semantic_sha256").filter(|v| **v != Node::Null) {
             ensure!(
                 digest.string()? == request_digest(value)?,
@@ -1077,6 +1189,11 @@ fn capture_with_proof_requests(
         "repeated derived provenance"
     );
     let cases = authored.field("cases")?;
+    let family = authored
+        .get("input_document")
+        .and_then(|document| document.get("family"))
+        .map(Node::string)
+        .transpose()?;
     for (id, change) in node.field("changes")?.mapping()? {
         let case = cases.field(id.string()?)?;
         if change.mapping()?.len() == 1 && change.get("absent") == Some(&Node::Bool(true)) {
@@ -1088,7 +1205,7 @@ fn capture_with_proof_requests(
             component(key.string()?)?;
         }
         if let Some(value) = change.get("stimulus") {
-            stimulus(value, case)?;
+            stimulus(value, case, family)?;
         }
         if let Some(value) = change.get("observation") {
             observation(value)?;
@@ -1674,6 +1791,9 @@ pub fn resolved_snapshot<'a>(
     implementation: &str,
     version: &str,
 ) -> Result<&'a Node> {
+    if version == NATIVE_LATEST {
+        return node.field("records");
+    }
     fields(
         node,
         &["schema_version", "provenance", "document", "records"],
@@ -1716,7 +1836,11 @@ pub fn resolved_snapshot<'a>(
             &[],
         )?;
         component(value.field("case_key")?.string()?)?;
-        stimulus(value.field("stimulus")?, cases.field(case_id)?)?;
+        stimulus(
+            value.field("stimulus")?,
+            cases.field(case_id)?,
+            Some(family),
+        )?;
         observation(value.field("observation")?)?;
         let record_document = value.field("document")?;
         record_document.mapping()?;
@@ -1794,7 +1918,8 @@ pub fn load_history(
             .as_str()
             .context("missing capture version")?;
         ensure!(
-            member == format!("{STORE}/families/{family}/{implementation}-{version}.yaml"),
+            version == NATIVE_LATEST
+                || member == format!("{STORE}/families/{family}/{implementation}-{version}.yaml"),
             "capture path identity mismatch"
         );
         let bytes = verified(root, resource)?;
@@ -1813,20 +1938,29 @@ pub fn load_history(
         if raw.get("schema_version") == Some(&Node::Int(2.into())) {
             let records = resolved_snapshot(&raw, authored, family, implementation, version)
                 .with_context(|| member.to_string())?;
-            for (_, record) in records.mapping()? {
-                let source_path = record.field("member")?.string()?;
-                admitted_member(
-                    source_path,
-                    family,
-                    implementation,
-                    version,
-                    admission.index,
-                )?;
+            if version != NATIVE_LATEST {
+                for (_, record) in records.mapping()? {
+                    let source_path = record.field("member")?.string()?;
+                    admitted_member(
+                        source_path,
+                        family,
+                        implementation,
+                        version,
+                        admission.index,
+                    )?;
+                }
             }
             remaining = remaining
                 .checked_sub(raw.heap_bytes())
                 .context("expanded history exceeds its memory reservation")?;
-            let records = records.clone();
+            let mut records = records.clone();
+            if version == NATIVE_LATEST
+                && let Node::Map(rows) = &mut records
+            {
+                for (_, wrapped) in rows {
+                    wrapped.set("member", Node::Str(member.into()))?;
+                }
+            }
             captures.push(Capture {
                 id: format!("{implementation}-{version}"),
                 version: version.to_string(),
@@ -1956,7 +2090,13 @@ pub fn load_history(
         implementation: implementation.to_string(),
         captures,
     };
-    history.validate()?;
+    if history
+        .captures
+        .first()
+        .is_none_or(|capture| capture.version != NATIVE_LATEST)
+    {
+        history.validate()?;
+    }
     let sparse_proof = history.captures.iter().any(|capture| {
         capture.resolved_records.is_none() && capture.document.get("execution_proof").is_some()
     });
@@ -2093,6 +2233,104 @@ pub fn batch_records(records: &Node) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn ergo_requires_context_without_admitted_pieces() -> Result<()> {
+        let raw = "input_document: {family: ergo}\ngolden_document: {family: ergo}\ncases:\n  one:\n    lifecycle: active\n    scenario: text_only\n    description: one\n    policy: []\n    display_id: UNIFIED.1-text_only\n    historical_ids: []\n    request: {input: one, init: {}, finish_reason: stop, tools: [], chunks: [{delta_text: one}]}\n    golden: {assembled: []}\n";
+        let authored = yaml::load_str(raw)?;
+        assert!(family(&authored, "ergo", &serde_json::json!({})).is_err());
+        let case = &authored.field("cases")?.mapping()?[0].1;
+        for state in ["inline", "ref"] {
+            let mut input = Node::map();
+            input.set(
+                state,
+                if state == "inline" {
+                    case.field("request")?.clone()
+                } else {
+                    Node::Str("current".into())
+                },
+            )?;
+            assert!(stimulus(&input, case, Some("ergo")).is_err(), "{state}");
+            stimulus(&input, case, Some("qwen3"))?;
+        }
+        family(
+            &yaml::load_str(&raw.replace("family: ergo", "family: qwen3"))?,
+            "qwen3",
+            &serde_json::json!({}),
+        )?;
+        Ok(())
+    }
+
+    #[test]
+    fn admitted_token_request_validation_and_identity() -> Result<()> {
+        let raw = r#"
+input: prior🙂
+init:
+  model_context:
+    kind: ergo
+    input_mode: admitted_pieces
+    protocol: {interaction_open: 0, interaction_close: 1, reasoning_open: 2, reasoning_close: 3, tool_call_open: 4, tool_call_close: 5, eos: 6}
+    parse_tool_calls: true
+finish_reason: stop
+tools: []
+chunks:
+  - {delta_text: '', token_ids: [0, 20], admitted_pieces: [null, '']}
+  - {delta_text: prior🙂, token_ids: [6, 21], admitted_pieces: [prior, 🙂]}
+  - {delta_text: '‹finish›'}
+"#;
+        let original = yaml::load_str(raw)?;
+        request(&original, Some("ergo"))?;
+        let digest = request_digest(&original)?;
+        let mut inline = Node::map();
+        inline.set("inline", original.clone())?;
+        stimulus(&inline, &Node::map(), Some("ergo"))?;
+        assert!(stimulus(&inline, &Node::map(), Some("qwen3")).is_err());
+        for (from, to) in [
+            ("model_context:", "unrecognized_context:"),
+            ("parse_tool_calls: true", "parse_tool_calls: 1"),
+            ("eos: 6", "eos: 0"),
+            ("eos: 6", "eos: true"),
+            ("eos: 6", "eos: 6.0"),
+            ("eos: 6", "eos: -1"),
+            ("eos: 6", "eos: 4294967296"),
+            ("token_ids: [0, 20]", "token_ids: [true, 20]"),
+            ("token_ids: [0, 20]", "token_ids: [0.0, 20]"),
+            ("token_ids: [0, 20]", "token_ids: [-1, 20]"),
+            ("token_ids: [0, 20]", "token_ids: [4294967296, 20]"),
+            ("token_ids: [0, 20]", "token_ids: []"),
+            ("admitted_pieces: [null, '']", "admitted_pieces: [null]"),
+            ("admitted_pieces: [null, '']", "admitted_pieces: [null, 7]"),
+            ("delta_text: prior🙂", "delta_text: invented"),
+            ("input: prior🙂", "input: invented"),
+            (
+                "{delta_text: '‹finish›'}",
+                "{delta_text: '‹finish›', token_ids: [6]}",
+            ),
+        ] {
+            assert!(
+                request(&yaml::load_str(&raw.replace(from, to))?, Some("ergo")).is_err(),
+                "{to}"
+            );
+        }
+        // These preserve visible bytes but change the exact model-bound request.
+        for (from, to) in [
+            ("token_ids: [0, 20]", "token_ids: [0, 22]"),
+            ("admitted_pieces: [null, '']", "admitted_pieces: ['', null]"),
+            ("eos: 6", "eos: 7"),
+            ("parse_tool_calls: true", "parse_tool_calls: false"),
+        ] {
+            let changed = yaml::load_str(&raw.replace(from, to))?;
+            request(&changed, Some("ergo"))?;
+            assert_ne!(request_digest(&changed)?, digest);
+        }
+        request(
+            &yaml::load_str(
+                "input: ''\ninit: {}\nfinish_reason: stop\ntools: []\nchunks: [{delta_text: '', token_ids: [1]}]",
+            )?,
+            Some("qwen3"),
+        )?;
+        Ok(())
+    }
+
     #[test]
     fn one_request_and_oracle_per_active_identity() -> Result<()> {
         let raw = "input_document: {family: sample}\ngolden_document: {family: sample}\ncases:\n  one:\n    lifecycle: active\n    scenario: tool_only\n    description: one\n    policy: []\n    display_id: UNIFIED.1-tool_only\n    historical_ids: []\n    request: {input: one, init: {}, finish_reason: stop, tools: [], chunks: []}\n    golden: {assembled: []}\n";

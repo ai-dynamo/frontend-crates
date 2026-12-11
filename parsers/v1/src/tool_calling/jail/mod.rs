@@ -234,6 +234,11 @@ fn merge_choice(base: &mut ChatChoiceStream, extra: ChatChoiceStream) {
         delta,
         finish_reason,
         logprobs,
+        // Nothing in v1 populates token ids, so there is never a value to
+        // merge and `base` simply keeps its own. Carrying them through a
+        // jailed region would be a v1 feature change, which is out of scope
+        // here: this field exists for the v2 route.
+        token_ids: _,
     } = extra;
     #[allow(deprecated)]
     let ChatCompletionStreamResponseDelta {
@@ -473,6 +478,7 @@ struct JailCompletionProgress {
     pending_end_marker: Option<usize>,
     pending_parse: Option<ParsedToolCalls>,
     json: JsonCompletionProgress,
+    minimax: MinimaxCompletionProgress,
     harmony_json: HarmonyJsonProgress,
 }
 
@@ -482,7 +488,68 @@ impl JailCompletionProgress {
         self.pending_end_marker = None;
         self.pending_parse = None;
         self.json.reset();
+        self.minimax = MinimaxCompletionProgress::default();
         self.harmony_json = HarmonyJsonProgress::default();
+    }
+}
+
+#[derive(Debug, Clone, Default)]
+struct MinimaxCompletionProgress {
+    cursor: usize,
+    in_parameter: bool,
+    in_header: bool,
+}
+
+impl MinimaxCompletionProgress {
+    fn end_marker(&mut self, text: &str, markers: &[String]) -> Option<usize> {
+        const OPEN: &str = "<parameter name=";
+        const CLOSE: &str = "</parameter>";
+        let mut positions = vec![None; markers.len()];
+        while self.cursor < text.len() {
+            let tail = &text[self.cursor..];
+            if self.in_header {
+                if let Some(end) = tail.find('>') {
+                    self.cursor += end + 1;
+                    self.in_header = false;
+                    self.in_parameter = true;
+                } else {
+                    self.cursor = text.len();
+                    break;
+                }
+            } else if self.in_parameter {
+                if let Some(end) = tail.find(CLOSE) {
+                    self.cursor += end + CLOSE.len();
+                    self.in_parameter = false;
+                } else {
+                    self.cursor += tail.len().saturating_sub(CLOSE.len() - 1);
+                    while !text.is_char_boundary(self.cursor) {
+                        self.cursor -= 1;
+                    }
+                    break;
+                }
+            } else if tail.starts_with(OPEN) {
+                self.cursor += OPEN.len();
+                self.in_header = true;
+            } else {
+                for (index, marker) in markers.iter().enumerate() {
+                    if !marker.is_empty()
+                        && tail.starts_with(marker.as_str())
+                        && positions[index].is_none()
+                    {
+                        positions[index] = Some(self.cursor + marker.len());
+                    }
+                }
+                if OPEN.starts_with(tail)
+                    || markers
+                        .iter()
+                        .any(|marker| !marker.is_empty() && marker.starts_with(tail))
+                {
+                    break;
+                }
+                self.cursor += tail.chars().next().unwrap().len_utf8();
+            }
+        }
+        positions.into_iter().flatten().next()
     }
 }
 
@@ -782,6 +849,7 @@ fn create_choice_stream(
         },
         finish_reason,
         logprobs,
+        token_ids: None,
     }
 }
 
@@ -813,6 +881,7 @@ fn stream_choice_chunk_from_template(
         },
         finish_reason,
         logprobs: None,
+        token_ids: None,
     };
     response.choices = vec![choice];
     Annotated {
@@ -972,6 +1041,7 @@ impl ChoiceJailState {
             },
             finish_reason: None,
             logprobs: None,
+            token_ids: None,
         };
         Some(ChoiceEmission::PassThrough(choice))
     }
@@ -1152,6 +1222,7 @@ impl ChoiceJailState {
                 },
                 finish_reason: Some(finish_reason),
                 logprobs: None,
+                token_ids: None,
             };
             emissions.push(ChoiceEmission::PassThrough(terminal_choice));
             return;
@@ -2423,6 +2494,7 @@ impl JailedStream {
                                     // Finalization owns the terminal reason until buffered text drains.
                                     finish_reason: choice.finish_reason.filter(|_| !has_pending_buffered_output),
                                     logprobs,
+                                    token_ids: None,
                                 };
                                 if separates_k3_reasoning {
                                     if let Some(reasoning_emission) = choice_state.take_pending_reasoning_emission() {
@@ -2705,6 +2777,14 @@ impl JailedStream {
             return Some(end_pos);
         }
 
+        if self.tool_call_parser.as_deref() == Some("minimax_m2") {
+            let found = progress
+                .minimax
+                .end_marker(accumulated_content, &self.jail_end_sequences);
+            progress.pending_end_marker = found;
+            return found;
+        }
+
         if is_harmony_parser(self.tool_call_parser.as_deref()) {
             // Filter quoted stops before invoking the full Harmony parser.
             let end_pos = progress.harmony_json.find_end_marker(
@@ -2739,9 +2819,8 @@ impl JailedStream {
             .iter()
             .filter(|seq| !seq.is_empty())
             .find_map(|seq| {
-                accumulated_content[search_start..]
-                    .find(seq)
-                    .map(|pos| search_start + pos + seq.len())
+                let position = accumulated_content[search_start..].find(seq)? + search_start;
+                Some(position + seq.len())
             })
             .inspect(|end_pos| progress.pending_end_marker = Some(*end_pos));
 
@@ -4009,6 +4088,27 @@ where
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn minimax_completion_keeps_incremental_parameter_progress() {
+        let mut progress = super::MinimaxCompletionProgress::default();
+        let markers = vec!["</invoke>".to_string()];
+        let mut text = "<invoke name=\"echo\"><parameter name=\"text\">".to_string();
+        for _ in 0..4096 {
+            text.push_str("</invoke>");
+            assert_eq!(progress.end_marker(&text, &markers), None);
+            assert!(text.len() - progress.cursor <= "</parameter>".len());
+        }
+        for ch in "</parameter></invoke>".chars() {
+            text.push(ch);
+            let found = progress.end_marker(&text, &markers);
+            assert_eq!(
+                found,
+                text.ends_with("</parameter></invoke>")
+                    .then_some(text.len())
+            );
+        }
+    }
+
     use super::*;
     use futures::stream;
 
@@ -4029,6 +4129,7 @@ mod tests {
             },
             finish_reason: None,
             logprobs: None,
+            token_ids: None,
         };
 
         Annotated {
@@ -5250,6 +5351,7 @@ mod tests {
             },
             finish_reason: None,
             logprobs: Some(logprobs),
+            token_ids: None,
         };
 
         Annotated {
@@ -6441,8 +6543,12 @@ mod tests {
         }
     }
 
-    #[tokio::test]
-    async fn harmony_recovery_preserves_call_identity_and_wire_order() {
+    async fn run_harmony_recovery_preserves_call_identity_and_wire_order_case(
+        framing: &str,
+        ending: &str,
+        channel: &str,
+        constraint: &str,
+    ) {
         use crate::tool_calling::parsers::detect_and_parse_tool_call_with_recovery;
         use crate::{GptOssReasoningParser, ReasoningParser};
 
@@ -6450,92 +6556,203 @@ mod tests {
             .await
             .as_ref()
             .unwrap();
-        for framing in ["", "<|start|>assistant"] {
-            for ending in ["<|call|>", "<|return|>"] {
-                for channel in ["analysis", "commentary"] {
-                    for constraint in ["", "<|constrain|>json"] {
-                        let prior = format!(
-                            "{framing}<|channel|>commentary to=functions.first<|message|>{{}}{ending}"
-                        );
-                        let next = format!(
-                            "to=functions.lookup{constraint}<|channel|>{channel}<|message|>{{\"path\":\"雪\"}}{ending}"
-                        );
-                        for malformed in [
-                            r#"{"x":"#,
-                            r#"{"q":"<|channel|>commentary to=functions.fake"}"#,
-                        ] {
-                            let input = format!(
-                                "{prior}<|start|>assistant<|channel|>commentary to=functions.bad<|message|>{malformed}{next}"
-                            );
-                            let expected = vec![
-                                ("first".to_string(), "{}".to_string()),
-                                ("lookup".to_string(), r#"{"path":"雪"}"#.to_string()),
-                            ];
-                            for raw in [
-                                &input,
-                                &GptOssReasoningParser::new()
-                                    .unwrap()
-                                    .detect_and_parse_reasoning(&input, &[])
-                                    .normal_text,
-                            ] {
-                                let (calls, visible) = detect_and_parse_tool_call_with_recovery(
-                                    raw,
-                                    Some("harmony"),
-                                    None,
-                                )
-                                .await
-                                .unwrap();
-                                let actual: Vec<_> = calls
-                                    .into_iter()
-                                    .map(|call| (call.function.name, call.function.arguments))
-                                    .collect();
-                                assert_eq!(actual, expected, "direct/batch {input}");
-                                assert_eq!(visible.as_deref(), Some(""));
-                            }
-                            for finish in [
-                                FinishReason::Stop,
-                                FinishReason::Length,
-                                FinishReason::ToolCalls,
-                            ] {
-                                for split in
-                                    (0..=input.len()).filter(|&i| input.is_char_boundary(i))
-                                {
-                                    assert_eq!(
-                                        harmony_reasoning_jail_events(
-                                            vec![
-                                                (input[..split].to_string(), vec![]),
-                                                (input[split..].to_string(), vec![])
-                                            ],
-                                            finish
-                                        )
-                                        .await,
-                                        expected,
-                                        "text split {split}: {input}"
-                                    );
-                                }
-                                let tokens =
-                                    encoding.tokenizer().encode_with_special_tokens(&input);
-                                for split in 0..=tokens.len() {
-                                    assert_eq!(
-                                        harmony_reasoning_jail_events(
-                                            vec![
-                                                (String::new(), tokens[..split].to_vec()),
-                                                (String::new(), tokens[split..].to_vec())
-                                            ],
-                                            finish
-                                        )
-                                        .await,
-                                        expected,
-                                        "token split {split}: {input}"
-                                    );
-                                }
-                            }
-                        }
-                    }
+        for malformed in [
+            r#"{"x":"#,
+            r#"{"q":"<|channel|>commentary to=functions.fake"}"#,
+        ] {
+            let prior =
+                format!("{framing}<|channel|>commentary to=functions.first<|message|>{{}}{ending}");
+            let next = format!(
+                "to=functions.lookup{constraint}<|channel|>{channel}<|message|>{{\"path\":\"雪\"}}{ending}"
+            );
+            let input = format!(
+                "{prior}<|start|>assistant<|channel|>commentary to=functions.bad<|message|>{malformed}{next}"
+            );
+            let expected = vec![
+                ("first".to_string(), "{}".to_string()),
+                ("lookup".to_string(), r#"{"path":"雪"}"#.to_string()),
+            ];
+            let reasoning = GptOssReasoningParser::new()
+                .unwrap()
+                .detect_and_parse_reasoning(&input, &[])
+                .normal_text;
+            for raw in [&input, &reasoning] {
+                let (calls, visible) =
+                    detect_and_parse_tool_call_with_recovery(raw, Some("harmony"), None)
+                        .await
+                        .unwrap();
+                let actual: Vec<_> = calls
+                    .into_iter()
+                    .map(|call| (call.function.name, call.function.arguments))
+                    .collect();
+                assert_eq!(actual, expected, "direct/batch {input}");
+                assert_eq!(visible.as_deref(), Some(""), "direct/batch {input}");
+            }
+            let tokens = encoding.tokenizer().encode_with_special_tokens(&input);
+            for finish in [
+                FinishReason::Stop,
+                FinishReason::Length,
+                FinishReason::ToolCalls,
+            ] {
+                for split in (0..=input.len()).filter(|&i| input.is_char_boundary(i)) {
+                    assert_eq!(
+                        harmony_reasoning_jail_events(
+                            vec![
+                                (input[..split].to_string(), vec![]),
+                                (input[split..].to_string(), vec![])
+                            ],
+                            finish
+                        )
+                        .await,
+                        expected,
+                        "finish={finish:?}, text split {split}, framing={framing:?}, ending={ending:?}, channel={channel:?}, constraint={constraint:?}, malformed={malformed:?}"
+                    );
+                }
+                for split in 0..=tokens.len() {
+                    assert_eq!(
+                        harmony_reasoning_jail_events(
+                            vec![
+                                (String::new(), tokens[..split].to_vec()),
+                                (String::new(), tokens[split..].to_vec())
+                            ],
+                            finish
+                        )
+                        .await,
+                        expected,
+                        "finish={finish:?}, token split {split}, framing={framing:?}, ending={ending:?}, channel={channel:?}, constraint={constraint:?}, malformed={malformed:?}"
+                    );
                 }
             }
         }
     }
+
+    macro_rules! harmony_recovery_case {
+        ($name:ident, $framing:literal, $ending:literal, $channel:literal, $constraint:literal) => {
+            #[tokio::test]
+            async fn $name() {
+                run_harmony_recovery_preserves_call_identity_and_wire_order_case(
+                    $framing,
+                    $ending,
+                    $channel,
+                    $constraint,
+                )
+                .await;
+            }
+        };
+    }
+
+    harmony_recovery_case!(
+        harmony_recovery_preserves_call_identity_and_wire_order_unframed_call_analysis,
+        "",
+        "<|call|>",
+        "analysis",
+        ""
+    );
+    harmony_recovery_case!(
+        harmony_recovery_preserves_call_identity_and_wire_order_unframed_call_analysis_json,
+        "",
+        "<|call|>",
+        "analysis",
+        "<|constrain|>json"
+    );
+    harmony_recovery_case!(
+        harmony_recovery_preserves_call_identity_and_wire_order_unframed_call_commentary,
+        "",
+        "<|call|>",
+        "commentary",
+        ""
+    );
+    harmony_recovery_case!(
+        harmony_recovery_preserves_call_identity_and_wire_order_unframed_call_commentary_json,
+        "",
+        "<|call|>",
+        "commentary",
+        "<|constrain|>json"
+    );
+    harmony_recovery_case!(
+        harmony_recovery_preserves_call_identity_and_wire_order_unframed_return_analysis,
+        "",
+        "<|return|>",
+        "analysis",
+        ""
+    );
+    harmony_recovery_case!(
+        harmony_recovery_preserves_call_identity_and_wire_order_unframed_return_analysis_json,
+        "",
+        "<|return|>",
+        "analysis",
+        "<|constrain|>json"
+    );
+    harmony_recovery_case!(
+        harmony_recovery_preserves_call_identity_and_wire_order_unframed_return_commentary,
+        "",
+        "<|return|>",
+        "commentary",
+        ""
+    );
+    harmony_recovery_case!(
+        harmony_recovery_preserves_call_identity_and_wire_order_unframed_return_commentary_json,
+        "",
+        "<|return|>",
+        "commentary",
+        "<|constrain|>json"
+    );
+    harmony_recovery_case!(
+        harmony_recovery_preserves_call_identity_and_wire_order_framed_call_analysis,
+        "<|start|>assistant",
+        "<|call|>",
+        "analysis",
+        ""
+    );
+    harmony_recovery_case!(
+        harmony_recovery_preserves_call_identity_and_wire_order_framed_call_analysis_json,
+        "<|start|>assistant",
+        "<|call|>",
+        "analysis",
+        "<|constrain|>json"
+    );
+    harmony_recovery_case!(
+        harmony_recovery_preserves_call_identity_and_wire_order_framed_call_commentary,
+        "<|start|>assistant",
+        "<|call|>",
+        "commentary",
+        ""
+    );
+    harmony_recovery_case!(
+        harmony_recovery_preserves_call_identity_and_wire_order_framed_call_commentary_json,
+        "<|start|>assistant",
+        "<|call|>",
+        "commentary",
+        "<|constrain|>json"
+    );
+    harmony_recovery_case!(
+        harmony_recovery_preserves_call_identity_and_wire_order_framed_return_analysis,
+        "<|start|>assistant",
+        "<|return|>",
+        "analysis",
+        ""
+    );
+    harmony_recovery_case!(
+        harmony_recovery_preserves_call_identity_and_wire_order_framed_return_analysis_json,
+        "<|start|>assistant",
+        "<|return|>",
+        "analysis",
+        "<|constrain|>json"
+    );
+    harmony_recovery_case!(
+        harmony_recovery_preserves_call_identity_and_wire_order_framed_return_commentary,
+        "<|start|>assistant",
+        "<|return|>",
+        "commentary",
+        ""
+    );
+    harmony_recovery_case!(
+        harmony_recovery_preserves_call_identity_and_wire_order_framed_return_commentary_json,
+        "<|start|>assistant",
+        "<|return|>",
+        "commentary",
+        "<|constrain|>json"
+    );
 
     #[tokio::test]
     async fn harmony_reasoning_payloads_survive_public_batch_and_every_stream_split() {
@@ -6904,6 +7121,7 @@ mod tests {
             },
             logprobs: lp(tokens),
             finish_reason: None,
+            token_ids: None,
         };
 
         let mut emissions = Vec::new();
@@ -7286,6 +7504,7 @@ mod tests {
                     },
                     finish_reason: None,
                     logprobs: None,
+                    token_ids: None,
                 })
                 .collect();
         }

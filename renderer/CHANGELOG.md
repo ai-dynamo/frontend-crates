@@ -5,6 +5,75 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [11.3.0](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-renderer-v11.2.0...dynamo-renderer-v11.3.0) - 2026-12-11
+
+### Features
+
+- *(parsers)* Expose static parser registry capabilities (DIS-3562) ([#663](https://github.com/ai-dynamo/frontend-crates/pull/663))
+
+## [11.2.0](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-renderer-v11.1.0...dynamo-renderer-v11.2.0) - 2026-12-09
+
+### Features
+
+- Add Qwen4-35B tokenizer profile and native prompt formatter ([#738](https://github.com/ai-dynamo/frontend-crates/pull/738))
+
+## [11.1.0](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-renderer-v11.0.1...dynamo-renderer-v11.1.0) - 2026-12-09
+
+### Features
+
+- Add native Ergo tokenizer, renderer and parser support ([#717](https://github.com/ai-dynamo/frontend-crates/pull/717))
+
+### Chore
+
+- Release dynamo-parsers-v2 v0.10.19
+- Release dynamo-multimodal v0.2.37, dynamo-parsers-v2 v0.10.18
+
+## [11.0.1](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-renderer-v11.0.0...dynamo-renderer-v11.0.1) - 2026-12-07
+
+### Bug fixes
+
+- *(renderer)* End Inkling generation prompts after the last message ([#726](https://github.com/ai-dynamo/frontend-crates/pull/726))
+
+### Chore
+
+- Release dynamo-parsers-v2 v0.10.17
+
+## [10.7.3](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-renderer-v10.7.2...dynamo-renderer-v10.7.3) - 2026-12-04
+
+### Bug fixes
+
+- *(renderer)* Print lists and dicts with Python str in HF chat templates (DIS-3553) ([#657](https://github.com/ai-dynamo/frontend-crates/pull/657))
+
+### Chore
+
+- Release dynamo-parsers-v2 v0.10.15
+
+## [10.7.2](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-renderer-v10.7.1...dynamo-renderer-v10.7.2) - 2026-12-03
+
+### Bug fixes
+
+- *(renderer)* Align tool media with rendered order for Kimi K3 and GLM-5.3-Flash (DIS-3490) ([#283](https://github.com/ai-dynamo/frontend-crates/pull/283))
+
+### Chore
+
+- Release dynamo-parsers v11.0.17, dynamo-parsers-v2 v0.10.14
+
+## [10.7.1](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-renderer-v10.7.0...dynamo-renderer-v10.7.1) - 2026-11-30
+
+### Bug fixes
+
+- *(renderer)* Preserve literal controls in structured assistant history ([#674](https://github.com/ai-dynamo/frontend-crates/pull/674))
+
+### Chore
+
+- Release dynamo-parsers-v2 v0.10.13
+
+## [10.7.0](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-renderer-v10.6.0...dynamo-renderer-v10.7.0) - 2026-11-28
+
+### Features
+
+- *(frontend)* Expose parser evidence and fix Kimi marker leaks (DIS-3546) ([#648](https://github.com/ai-dynamo/frontend-crates/pull/648))
+
 ## [10.6.0](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-renderer-v10.5.1...dynamo-renderer-v10.6.0) - 2026-11-25
 
 ### Features

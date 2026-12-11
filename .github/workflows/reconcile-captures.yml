@@ -46,41 +46,6 @@ jobs:
           capture_bot_id=$(gh api "users/${CAPTURE_APP_SLUG}[bot]" --jq .id)
           printf 'id=%s\n' "$capture_bot_id" >> "$GITHUB_OUTPUT"
 
-      - name: Retain evidence from the pending bot PR
-        env:
-          GH_TOKEN: ${{ steps.capture-token.outputs.token }}
-          CAPTURE_APP_SLUG: ${{ steps.capture-token.outputs.app-slug }}
-        run: |
-          python3 - <<'PY'
-          import json
-          import os
-          from pathlib import Path
-          import subprocess
-
-          repository = os.environ['GITHUB_REPOSITORY']
-          pending = json.loads(subprocess.run([
-              'gh', 'pr', 'list', '--repo', repository, '--state', 'open',
-              '--head', 'automation/dynamo-captures', '--json', 'author,headRefOid',
-          ], check=True, capture_output=True, text=True).stdout)
-          if len(pending) > 1:
-              raise SystemExit('Multiple matching capture PRs')
-          if pending:
-              request = pending[0]
-              slug = os.environ['CAPTURE_APP_SLUG']
-              if not request['author']['is_bot'] or request['author']['login'] not in {slug + '[bot]', 'app/' + slug}:
-                  raise SystemExit('Capture PR is not owned by the capture app')
-              head = request['headRefOid']
-              subprocess.run(['git', 'fetch', 'origin', head], check=True)
-              base = subprocess.run(['git', 'merge-base', 'HEAD', head], check=True, capture_output=True, text=True).stdout.strip()
-              paths = subprocess.run(['git', 'diff', '--name-only', base, head], check=True, capture_output=True, text=True).stdout.splitlines()
-              if any(not (path.startswith('conformance/fixtures-unified-v2/') or path == 'conformance/dynamo-capture-inventory.yaml') for path in paths):
-                  raise SystemExit('Capture PR contains files outside capture ownership')
-              patch = Path(os.environ['RUNNER_TEMP']) / 'pending-capture.patch'
-              patch.write_bytes(subprocess.run(['git', 'diff', '--binary', base, head], check=True, capture_output=True).stdout)
-              if patch.stat().st_size:
-                  subprocess.run(['git', 'apply', '--3way', str(patch)], check=True)
-          PY
-
       - name: Install Rust
         run: rustup toolchain install
 
@@ -91,7 +56,7 @@ jobs:
         env:
           CARGO_TARGET_DIR: ${{ runner.temp }}/capture-target
           TMPDIR: ${{ runner.temp }}
-        run: python3 conformance/utils/src/reconcile_dynamo_captures.py --work "$RUNNER_TEMP/capture-reconciliation" --workers 4
+        run: python3 conformance/utils/src/reconcile_dynamo_captures.py --work "$RUNNER_TEMP/capture-reconciliation"
 
       - name: Generate fresh publication token
         id: capture-pr-token

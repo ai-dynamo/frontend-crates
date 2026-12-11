@@ -4,6 +4,183 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+## [0.2.50](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-multimodal-v0.2.49...dynamo-multimodal-v0.2.50) - 2026-12-11
+
+### Features
+
+- *(multimodal)* Select GLM video frame fit and token budget ([#792](https://github.com/ai-dynamo/frontend-crates/pull/792))
+
+## [0.2.49](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-multimodal-v0.2.48...dynamo-multimodal-v0.2.49) - 2026-12-11
+
+### Features
+
+- *(multimodal)* Select Nemotron VL rules by field, not by engine ([#787](https://github.com/ai-dynamo/frontend-crates/pull/787))
+
+## [0.2.48](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-multimodal-v0.2.47...dynamo-multimodal-v0.2.48) - 2026-12-11
+
+### Features
+
+- *(multimodal)* Add Step3-VL image preprocessing ([#782](https://github.com/ai-dynamo/frontend-crates/pull/782))
+
+## [0.2.47](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-multimodal-v0.2.46...dynamo-multimodal-v0.2.47) - 2026-12-11
+
+### Features
+
+- *(multimodal)* Add HY4-VL image support ([#781](https://github.com/ai-dynamo/frontend-crates/pull/781))
+
+## [0.2.46](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-multimodal-v0.2.45...dynamo-multimodal-v0.2.46) - 2026-12-10
+
+### Features
+
+- *(multimodal)* Add Inkling 2 support ([#776](https://github.com/ai-dynamo/frontend-crates/pull/776))
+
+## [0.2.45](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-multimodal-v0.2.44...dynamo-multimodal-v0.2.45) - 2026-12-10
+
+### Features
+
+- *(multimodal)* Add FrameRule and plan_frames for video frames ([#786](https://github.com/ai-dynamo/frontend-crates/pull/786))
+
+## [0.2.44](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-multimodal-v0.2.43...dynamo-multimodal-v0.2.44) - 2026-12-10
+
+### Features
+
+- *(multimodal)* Add fetch-native-tls for the system TLS library ([#783](https://github.com/ai-dynamo/frontend-crates/pull/783))
+
+## [0.2.43](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-multimodal-v0.2.42...dynamo-multimodal-v0.2.43) - 2026-12-09
+
+### Documentation
+
+- Replace the multimodal skill with AGENTS.md rules ([#759](https://github.com/ai-dynamo/frontend-crates/pull/759))
+
+### Features
+
+- *(multimodal)* Lay out Qwen-VL images from metadata ([#765](https://github.com/ai-dynamo/frontend-crates/pull/765))
+
+## [0.2.42](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-multimodal-v0.2.41...dynamo-multimodal-v0.2.42) - 2026-12-08
+
+### Bug fixes
+
+- *(multimodal)* Pick sample_indices frames as numpy linspace does ([#749](https://github.com/ai-dynamo/frontend-crates/pull/749))
+
+## [0.2.41](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-multimodal-v0.2.40...dynamo-multimodal-v0.2.41) - 2026-12-08
+
+### Refactoring
+
+- *(multimodal)* Build each media expansion once ([#751](https://github.com/ai-dynamo/frontend-crates/pull/751))
+
+## [0.2.40](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-multimodal-v0.2.39...dynamo-multimodal-v0.2.40) - 2026-12-08
+
+### Features
+
+- *(multimodal)* Add Gemma 4 image preprocessing (DIS-3637) ([#747](https://github.com/ai-dynamo/frontend-crates/pull/747))
+
+## [0.2.39](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-multimodal-v0.2.38...dynamo-multimodal-v0.2.39) - 2026-12-08
+
+### Features
+
+- *(multimodal)* Add LLaVA-NeXT image preprocessing (DIS-3638) ([#707](https://github.com/ai-dynamo/frontend-crates/pull/707))
+
+## [0.2.38](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-multimodal-v0.2.37...dynamo-multimodal-v0.2.38) - 2026-12-08
+
+### Features
+
+- *(multimodal)* Add Nemotron 3 Nano Omni image token accounting (DIS-3636) ([#712](https://github.com/ai-dynamo/frontend-crates/pull/712))
+
+## [0.2.37](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-multimodal-v0.2.36...dynamo-multimodal-v0.2.37) - 2026-12-07
+
+### Features
+
+- *(multimodal)* Serve Muse Spark video, audio and expanded spans (DIS-3639) ([#729](https://github.com/ai-dynamo/frontend-crates/pull/729))
+
+## [0.2.36](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-multimodal-v0.2.35...dynamo-multimodal-v0.2.36) - 2026-12-07
+
+### Features
+
+- *(multimodal)* Add Phi-3 and Phi-3.5 Vision image preprocessing ([#708](https://github.com/ai-dynamo/frontend-crates/pull/708))
+
+## [0.2.35](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-multimodal-v0.2.34...dynamo-multimodal-v0.2.35) - 2026-12-07
+
+### Features
+
+- *(multimodal)* Add `ProcessorSpec::model_facts` ([#685](https://github.com/ai-dynamo/frontend-crates/pull/685))
+
+## [0.2.34](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-multimodal-v0.2.33...dynamo-multimodal-v0.2.34) - 2026-12-07
+
+### Features
+
+- *(multimodal)* Check the Pillow release of each parity table ([#684](https://github.com/ai-dynamo/frontend-crates/pull/684))
+
+## [0.2.33](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-multimodal-v0.2.32...dynamo-multimodal-v0.2.33) - 2026-12-07
+
+### Bug fixes
+
+- *(multimodal)* Read processor files in the transformers v5 order ([#709](https://github.com/ai-dynamo/frontend-crates/pull/709))
+
+## [0.2.32](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-multimodal-v0.2.31...dynamo-multimodal-v0.2.32) - 2026-12-04
+
+### Features
+
+- *(multimodal)* Add Qwen4-35B-A3B image and video preprocessing ([#730](https://github.com/ai-dynamo/frontend-crates/pull/730))
+
+## [0.2.31](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-multimodal-v0.2.30...dynamo-multimodal-v0.2.31) - 2026-12-03
+
+### Bug fixes
+
+- *(multimodal)* Decode WebP with libwebp to match Pillow ([#692](https://github.com/ai-dynamo/frontend-crates/pull/692))
+
+## [0.2.30](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-multimodal-v0.2.29...dynamo-multimodal-v0.2.30) - 2026-12-02
+
+### Features
+
+- *(multimodal)* Add Llama 4 image preprocessing ([#706](https://github.com/ai-dynamo/frontend-crates/pull/706))
+
+## [0.2.29](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-multimodal-v0.2.28...dynamo-multimodal-v0.2.29) - 2026-12-02
+
+### Features
+
+- *(multimodal)* Add LLaVA-1.5 image preprocessing ([#705](https://github.com/ai-dynamo/frontend-crates/pull/705))
+
+## [0.2.28](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-multimodal-v0.2.27...dynamo-multimodal-v0.2.28) - 2026-12-02
+
+### Features
+
+- *(multimodal)* Add Kimi-K2.5 and Qwen3-Omni image preprocessing ([#691](https://github.com/ai-dynamo/frontend-crates/pull/691))
+
+## [0.2.27](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-multimodal-v0.2.26...dynamo-multimodal-v0.2.27) - 2026-12-02
+
+### Features
+
+- *(multimodal)* Decode 16-bit PNG samples as Pillow does ([#686](https://github.com/ai-dynamo/frontend-crates/pull/686))
+
+### Performance
+
+- *(multimodal)* Reduce FFT and PCM overhead in audio preprocessing ([#695](https://github.com/ai-dynamo/frontend-crates/pull/695))
+
+## [0.2.26](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-multimodal-v0.2.25...dynamo-multimodal-v0.2.26) - 2026-12-01
+
+### Features
+
+- *(multimodal)* Add Inkling image preprocessing ([#680](https://github.com/ai-dynamo/frontend-crates/pull/680))
+
+## [0.2.25](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-multimodal-v0.2.24...dynamo-multimodal-v0.2.25) - 2026-12-01
+
+### Features
+
+- *(multimodal)* Explain each parity difference once, per model ([#683](https://github.com/ai-dynamo/frontend-crates/pull/683))
+- *(multimodal)* Add Muse Spark Omni image preprocessing ([#681](https://github.com/ai-dynamo/frontend-crates/pull/681))
+
+## [0.2.24](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-multimodal-v0.2.23...dynamo-multimodal-v0.2.24) - 2026-12-01
+
+### Features
+
+- *(multimodal)* Map HF image processor classes to their resize kernel ([#682](https://github.com/ai-dynamo/frontend-crates/pull/682))
+
+## [0.2.23](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-multimodal-v0.2.22...dynamo-multimodal-v0.2.23) - 2026-12-01
+
+### Features
+
+- *(multimodal)* Add DeepSeek-V4.1 image preprocessing ([#679](https://github.com/ai-dynamo/frontend-crates/pull/679))
+
 ## [0.2.22](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-multimodal-v0.2.21...dynamo-multimodal-v0.2.22) - 2026-11-24
 
 ### Features

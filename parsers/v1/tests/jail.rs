@@ -555,6 +555,7 @@ mod tests {
                 },
                 finish_reason: None,
                 logprobs: None,
+                token_ids: None,
             };
 
             let response = dynamo_protocols::types::CreateChatCompletionStreamResponse {
@@ -606,6 +607,7 @@ mod tests {
                 },
                 finish_reason: Some(FinishReason::Stop),
                 logprobs: None,
+                token_ids: None,
             };
 
             let response = dynamo_protocols::types::CreateChatCompletionStreamResponse {
@@ -649,6 +651,7 @@ mod tests {
                 },
                 finish_reason: None,
                 logprobs: None,
+                token_ids: None,
             };
 
             let response = dynamo_protocols::types::CreateChatCompletionStreamResponse {
@@ -691,6 +694,7 @@ mod tests {
                         },
                         finish_reason: None,
                         logprobs: None,
+                        token_ids: None,
                     }
                 })
                 .collect();
@@ -735,6 +739,7 @@ mod tests {
                         },
                         finish_reason: Some(FinishReason::Stop),
                         logprobs: None,
+                        token_ids: None,
                     }
                 })
                 .collect();
@@ -938,6 +943,54 @@ mod tests {
 
     use serde_json::json;
     use test_utils::*;
+
+    #[tokio::test]
+    async fn minimax_literal_markers_survive_every_utf8_split() {
+        let value = "  Montréal &amp; a</invoke>b</minimax:tool_call>c<minimax:tool_call><invoke name=\"fake\"><parameter name=\"later\">literal\n  ";
+        let input = format!(
+            "<minimax:tool_call><invoke name=\"echo\"><parameter name=\"text\">{value}</parameter><parameter name=\"later\">ok</parameter></invoke></minimax:tool_call>"
+        );
+        for copies in [1, 2] {
+            let input = input.repeat(copies);
+            for split in (0..=input.len()).filter(|&at| input.is_char_boundary(at)) {
+                let chunks = vec![
+                    create_mock_response_chunk(input[..split].to_string(), 0),
+                    create_mock_response_chunk(input[split..].to_string(), 0),
+                    create_final_response_chunk(0),
+                ];
+                let jail = JailedStream::builder()
+                    .tool_call_parser("minimax_m2")
+                    .build();
+                let results: Vec<_> = jail
+                    .apply_with_finish_reason(stream::iter(chunks))
+                    .collect()
+                    .await;
+                let calls: Vec<_> = results
+                    .iter()
+                    .filter_map(|result| result.data.as_ref())
+                    .flat_map(|data| &data.choices)
+                    .filter_map(|choice| choice.delta.tool_calls.as_ref())
+                    .flatten()
+                    .collect();
+                assert_eq!(calls.len(), copies, "split {split}");
+                for call in calls {
+                    let function = call.function.as_ref().unwrap();
+                    assert_eq!(function.name.as_deref(), Some("echo"));
+                    let arguments: serde_json::Value =
+                        serde_json::from_str(function.arguments.as_deref().unwrap()).unwrap();
+                    assert_eq!(
+                        arguments,
+                        serde_json::json!({"text": value.trim(), "later": "ok"})
+                    );
+                }
+                assert_eq!(
+                    test_utils::reconstruct_content(&results),
+                    "",
+                    "split {split}"
+                );
+            }
+        }
+    }
 
     #[tokio::test]
     async fn test_jailed_stream_with_start_end_sequences() {
@@ -3581,6 +3634,108 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn test_kimi_k3_abandoned_call_keeps_only_the_retry() {
+        const PREFIX: &str = concat!(
+            "<|open|>response<|sep|>Visible text<|close|>response<|sep|>",
+            "<|open|>tools<|sep|><|open|>call tool=\"bash\" index=\"1\"<|sep|>",
+            "<|open|>argument key=\"command\" type=\"string\"<|sep|>echo first",
+            "<|close|>response<|sep|>"
+        );
+        const RETRY: &str = concat!(
+            "<|open|>call tool=\"bash\" index=\"1\"<|sep|>",
+            "<|open|>argument key=\"command\" type=\"string\"<|sep|>echo retry",
+            "<|close|>argument<|sep|><|close|>call<|sep|>"
+        );
+        let single_retry = format!("<|open|>tools<|sep|>{RETRY}<|close|>tools<|sep|>");
+        let second_call = RETRY.replace("echo retry", "echo again");
+        let two_retries =
+            format!("<|open|>tools<|sep|>\n {RETRY}\n{second_call}\n<|close|>tools<|sep|>");
+        let false_restart = format!(
+            "<|open|>tools<|sep|><|open|>call garbage<|close|>response<|sep|>{single_retry}"
+        );
+        for (retry, expected) in [
+            ("", &[][..]),
+            (false_restart.as_str(), &[r#"{"command":"echo retry"}"#][..]),
+            (single_retry.as_str(), &[r#"{"command":"echo retry"}"#][..]),
+            (
+                two_retries.as_str(),
+                &[r#"{"command":"echo retry"}"#, r#"{"command":"echo again"}"#][..],
+            ),
+        ] {
+            let input = format!("{PREFIX}{retry}<|close|>message<|sep|><|end_of_msg|>");
+            for split in 0..=input.len() {
+                let chunks = [
+                    create_mock_response_chunk(input[..split].into(), 0),
+                    create_mock_response_chunk(input[split..].into(), 0),
+                    create_final_response_chunk(0),
+                ];
+                let results: Vec<_> = JailedStream::builder()
+                    .tool_call_parser("kimi_k3")
+                    .build()
+                    .apply_with_finish_reason(stream::iter(chunks))
+                    .collect()
+                    .await;
+
+                assert_eq!(
+                    reconstruct_content(&results),
+                    "Visible text",
+                    "split {split}"
+                );
+                let arguments: Vec<_> = results
+                    .iter()
+                    .flat_map(|result| &result.data.as_ref().unwrap().choices)
+                    .filter_map(|choice| choice.delta.tool_calls.as_ref())
+                    .flatten()
+                    .filter_map(|call| call.function.as_ref()?.arguments.as_deref())
+                    .collect();
+                assert_eq!(arguments, expected, "split {split}");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn test_kimi_k3_response_close_keeps_completed_call_before_abandoned_call() {
+        let input = concat!(
+            "<|open|>response<|sep|>Visible text<|close|>response<|sep|>",
+            "<|open|>tools<|sep|>",
+            "<|open|>call tool=\"bash\" index=\"1\"<|sep|>",
+            "<|open|>argument key=\"command\" type=\"string\"<|sep|>ls",
+            "<|close|>argument<|sep|><|close|>call<|sep|>",
+            "<|open|>call tool=\"bash\" index=\"2\"<|sep|>",
+            "<|open|>argument key=\"command\" type=\"string\"<|sep|>echo first",
+            "<|close|>response<|sep|>"
+        );
+
+        for split in 0..=input.len() {
+            let chunks = [
+                create_mock_response_chunk(input[..split].into(), 0),
+                create_mock_response_chunk(input[split..].into(), 0),
+                create_final_response_chunk(0),
+            ];
+            let results: Vec<_> = JailedStream::builder()
+                .tool_call_parser("kimi_k3")
+                .build()
+                .apply_with_finish_reason(stream::iter(chunks))
+                .collect()
+                .await;
+
+            assert_eq!(
+                reconstruct_content(&results),
+                "Visible text",
+                "split {split}"
+            );
+            let arguments: Vec<_> = results
+                .iter()
+                .flat_map(|result| &result.data.as_ref().unwrap().choices)
+                .filter_map(|choice| choice.delta.tool_calls.as_ref())
+                .flatten()
+                .filter_map(|call| call.function.as_ref()?.arguments.as_deref())
+                .collect();
+            assert_eq!(arguments, [r#"{"command":"ls"}"#], "split {split}");
+        }
+    }
+
     // Review finding: the Nemotron change must not touch any other parser's chunk
     // sequence. After a Kimi K3 call, a terminal prefix of the orphan suffix is held
     // by `hold_terminal_suffix`, which leaves an empty delta that main emits.
@@ -4376,6 +4531,7 @@ mod parallel_jail_tests {
                     },
                     finish_reason: None,
                     logprobs: None,
+                    token_ids: None,
                 }
             })
             .collect();

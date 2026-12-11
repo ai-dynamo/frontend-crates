@@ -7,6 +7,7 @@ import argparse
 from collections import Counter
 import json
 from pathlib import Path
+import shutil
 
 import yaml
 
@@ -17,7 +18,7 @@ from capture_stimulus import (
     validate_execution,
 )
 from capture_unified_job import build_job
-from impls import parser_families_path
+from impls import V1_UNAVAILABLE_FAMILIES, parser_families_path
 import normalized_yaml
 from numeric_cases import canonical_arguments, canonical_events
 import unified_history
@@ -25,6 +26,8 @@ from viewer_codec import typed_equal
 
 
 ROOT = Path(__file__).resolve().parents[3]
+PINNED_LATEST_V1 = "11.0.13"
+LATEST_V1_LOCKFILE = Path(__file__).with_name("replay-latest.lock")
 
 
 def latest_records(root, family, implementation, *, catalog=None):
@@ -99,13 +102,39 @@ def compare_results(job, document, recorded, implementation, version, job_bytes)
     return dict(counts)
 
 
-def replay(root, work):
+def compare_unsupported(job, document, implementation, version, job_bytes):
+    """A family declared unavailable in v1 must stay unsupported in every case.
+
+    The probe checks only the family's configured v1 pipelines.
+    """
+    validate_execution(document, job, job_bytes, implementation, version)
+    if not job["cases"]:
+        raise ValueError("Latest authored requests are empty")
+    for case in job["cases"]:
+        outcome = execution_outcome(document["results"][case["id"]], "batch")
+        if outcome != ("unsupported_capability", "unsupported_family"):
+            raise ValueError(
+                f"{case['id']}: {job['family']} is declared unavailable in v1 but the "
+                f"published v1 crate returned {outcome}"
+            )
+    return {"unsupported_capability": len(job["cases"])}
+
+
+def replay(root, work, *, pin_test_release=False):
     store = root / capture_sources.STORE / "families"
     families = sorted(path.parent.name for path in store.glob("*/inputs_and_golden.yaml"))
-    registered = set(yaml.safe_load(parser_families_path().read_bytes())["unified"])
-    if set(families) != registered:
+    registered = yaml.safe_load(parser_families_path().read_bytes())["unified"]
+    if set(families) != set(registered):
         raise ValueError("Latest authored families differ from the registered corpus")
+    # Model-bound admitted pieces cannot run through the published v1 text API.
+    # Exclude that declared interface, never families with missing v1 evidence.
+    families = [family for family in families if registered[family].get("input_mode") != "admitted_pieces"]
     work.mkdir(parents=True, exist_ok=False)
+    if pin_test_release:
+        # Cargo runs under the temporary work directory, outside the checkout.
+        shutil.copyfile(root / "rust-toolchain.toml", work / "rust-toolchain.toml")
+        (work / ".cargo").mkdir()
+        (work / ".cargo/config.toml").write_text("[profile.dev]\ndebug = 0\n")
     catalog = capture_sources.current(root)
     jobs, recorded, versions = [], {}, set()
     for family in families:
@@ -115,12 +144,21 @@ def replay(root, work):
         path.write_text(json.dumps(job, ensure_ascii=False) + "\n")
         jobs.append(path)
         for implementation in ("dynamo_v1", "dynamo_v1_jail"):
+            if family in V1_UNAVAILABLE_FAMILIES:
+                # The replay checks the configured v1 adapter outcome. A missing
+                # pipeline supplies empty parser names.
+                if any(row["surface"] == "unified" and row["family"] == family
+                       and row["implementation"] == implementation for row in catalog["captures"]):
+                    raise ValueError(f"{family} is declared unavailable in v1 but has a {implementation} Latest")
+                continue
             version, records = latest_records(root, family, implementation, catalog=catalog)
             versions.add(version)
             recorded[family, implementation] = records
     if len(versions) != 1:
         raise ValueError("Latest v1 modes must select one published release")
     version = versions.pop()
+    if pin_test_release and version != PINNED_LATEST_V1:
+        raise ValueError(f"Latest v1 release {version} differs from the pinned replay {PINNED_LATEST_V1}")
     inventory = yaml.safe_load((root / "conformance/dynamo-capture-inventory.yaml").read_bytes())
     target = [row for row in inventory["targets"]
               if row["implementation"] == "dynamo_v1" and row["version"] == version]
@@ -132,7 +170,8 @@ def replay(root, work):
         outputs = batch.capture_jobs(
             version, jobs, work / implementation, work / "producers" / implementation,
             work / "target", jail_buffer=jail,
-            lockfile=work / "producers/dynamo_v1" / jobs[0].stem / "Cargo.lock" if jail else None,
+            lockfile=(work / "producers/dynamo_v1" / jobs[0].stem / "Cargo.lock" if jail else
+                      LATEST_V1_LOCKFILE if pin_test_release else None),
         )
         for job_path, output in zip(jobs, outputs, strict=True):
             job_bytes = job_path.read_bytes()
@@ -140,9 +179,13 @@ def replay(root, work):
             document = json.loads(output.read_bytes())
             if document["provenance"]["crate_checksum"] != target[0]["checksum"]:
                 raise ValueError("Latest v1 producer checksum differs from inventory")
-            summary[f"{job['family']}/{implementation}"] = compare_results(
-                job, document, recorded[job["family"], implementation], implementation, version, job_bytes,
-            )
+            if job["family"] in V1_UNAVAILABLE_FAMILIES:
+                result = compare_unsupported(job, document, implementation, version, job_bytes)
+            else:
+                result = compare_results(
+                    job, document, recorded[job["family"], implementation], implementation, version, job_bytes,
+                )
+            summary[f"{job['family']}/{implementation}"] = result
     (work / "comparison.json").write_text(json.dumps(summary, indent=2) + "\n")
     return summary
 

@@ -1573,7 +1573,7 @@ window.mountConformanceCaptureSlots = function (page, panel, onChange = () => {}
   const captureChoices = engine => {
     const choices = (byEngine.get(engine) || []).filter(item => !availableIdentities || availableIdentities.has(item.identity));
     if (engine !== 'dynamo') return choices;
-    const versioned = choices.filter(item => /^dynamo_v1(?:_|@)/.test(item.key) || isDynamoV2Choice(item));
+    const versioned = choices.filter(item => item.version && (/^dynamo_v1(?:_|@)/.test(item.key) || isDynamoV2Choice(item)));
     const latestByLine = new Map();
     const recentByProducer = new Map();
     for (const item of [...versioned].sort(compareVersions)) {
@@ -1614,7 +1614,8 @@ window.mountConformanceCaptureSlots = function (page, panel, onChange = () => {}
     if (!key || key === 'golden') return '';
     if (byKey.has(key)) return key;
     const identity = legacyCandidates.get(key) || key;
-    return byIdentity.get(identity) || byIdentity.get(key) || '';
+    const canonicalKey = key.replace(/^[^@]+(?=@)/, producer => producer.toLowerCase());
+    return byIdentity.get(identity) || byIdentity.get(key) || byIdentity.get(canonicalKey) || '';
   };
   const legacyTabs = [...new Set([initialTab, tab.id].filter(Boolean))];
   const legacyBaseParam = legacyTabs.map(id => 'base_' + id).find(key => params.has(key));

@@ -3,6 +3,7 @@
 
 pub mod basetenkenizer;
 pub mod cache;
+pub mod ergo;
 pub mod fastokens;
 pub mod hf;
 pub mod tekken;
@@ -24,6 +25,7 @@ pub use cache::{
     CacheTokenUsage, CacheTokenUsageFn, CachedTokenizer, L1CacheStats, OrdinaryChunking,
     SharedTokenizerCache, SharedTokenizerCacheStats,
 };
+pub use ergo::{ErgoControlProtocol, ErgoTokenizer};
 pub use fastokens::{FastTikTokenTokenizer, FastTokenizer};
 pub use hf::HuggingFaceTokenizer;
 pub use tekken::TekkenTokenizer;
@@ -127,9 +129,11 @@ pub mod traits {
         /// tool, or attribute content from becoming structural when it happens
         /// to resemble a control token.
         ///
-        /// The Baseten and TikToken backends preserve legacy tiktoken behavior
-        /// by splitting each segment into chunks of at most 400,000 characters
-        /// and splitting whitespace/non-whitespace runs at 25,000 characters.
+        /// The Baseten backend, and the TikToken backend for a Kimi checkpoint,
+        /// preserve legacy tiktoken behavior by splitting each segment into chunks
+        /// of at most 400,000 characters and splitting whitespace/non-whitespace
+        /// runs at 25,000 characters. For a Qwen4 checkpoint, TikToken applies only
+        /// the run split, and applies it in [`Encoder::encode`] as well.
         /// Baseten encodes independent chunks through the Rayon thread pool,
         /// then concatenates them in input order, and applies tokenizer
         /// post-processing once after all segment IDs have been joined.
@@ -431,7 +435,7 @@ pub struct TokenizerOptions {
     /// `encode_segments` calls.
     /// Defaults to `false`, the historical behavior.
     ///
-    /// Applicable to Hugging Face and Baseten tokenizers.
+    /// Applicable to Hugging Face, Baseten, and Ergo tokenizers.
     pub add_special_tokens: bool,
 }
 
@@ -489,9 +493,11 @@ where
 /// The file extension is used to determine the tokenizer type.
 /// Supported file types are:
 /// - `tekken.json` / `tekken_*.json`: Mistral Tekken tokenizer
+/// - `tokenizer.model` with an Ergo checkpoint declaration: native SentencePiece
 /// - json: HuggingFace tokenizer
 /// - model, tiktoken: tiktoken BPE tokenizer (requires `config.json` with a supported
-///   `model_type` in the same directory; currently: kimi, kimi_k2, kimi_k25, kimi_k3, kimi_k31)
+///   `model_type` in the same directory; currently: kimi, kimi_k2, kimi_k25, kimi_k3, kimi_k31,
+///   qwen4_moe)
 pub fn create_tokenizer_from_file(file_path: &str) -> Result<Arc<dyn traits::Tokenizer>> {
     create_tokenizer_from_file_with_options(file_path, Default::default())
 }
@@ -500,9 +506,11 @@ pub fn create_tokenizer_from_file(file_path: &str) -> Result<Arc<dyn traits::Tok
 /// The file extension is used to determine the tokenizer type.
 /// Supported file types are:
 /// - `tekken.json` / `tekken_*.json`: Mistral Tekken tokenizer
+/// - `tokenizer.model` with an Ergo checkpoint declaration: native SentencePiece
 /// - json: HuggingFace tokenizer
 /// - model, tiktoken: tiktoken BPE tokenizer (requires `config.json` with a supported
-///   `model_type` in the same directory; currently: kimi, kimi_k2, kimi_k25, kimi_k3, kimi_k31)
+///   `model_type` in the same directory; currently: kimi, kimi_k2, kimi_k25, kimi_k3, kimi_k31,
+///   qwen4_moe)
 pub fn create_tokenizer_from_file_with_options(
     file_path: &str,
     options: TokenizerOptions,
@@ -510,6 +518,15 @@ pub fn create_tokenizer_from_file_with_options(
     use traits::Tokenizer as _;
 
     let path = Path::new(file_path);
+    if path
+        .file_name()
+        .is_some_and(|name| name == "tokenizer.model")
+        && ErgoTokenizer::declared_in(path.parent().unwrap_or_else(|| Path::new(".")))?
+    {
+        return Ok(Arc::new(
+            ErgoTokenizer::from_file(file_path)?.with_options(options),
+        ));
+    }
     if TekkenTokenizer::is_tekken_file(path) {
         let tokenizer = TekkenTokenizer::from_file(file_path)?.with_options(options);
         return Ok(Arc::new(tokenizer));

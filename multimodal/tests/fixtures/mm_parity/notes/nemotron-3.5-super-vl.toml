@@ -1,0 +1,34 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+# One sentence for each difference from HF in nemotron-3.5-super-vl.json. README.md, "The report",
+# gives the format. A comment names the code that the sentence rests on.
+
+["dynamo-multimodal"]
+# multimodal/src/models/nemotron_vl.rs: `append_pixels`, the pixel path of `NemotronVlTileRule::NativeRound`.
+features = "With `tile_rule = native_round`, which this table checks, the crate resizes 8-bit pixels with PIL's bicubic and gives bfloat16, where HF resizes in float32 with torch's antialiased bicubic."
+# nemotron_vl.rs: `plan_native_round_image`, and `plan_text_aware` under `NemotronVlBudget::TextAware`.
+"shapes, ids, offsets" = "With `tile_rule = native_round` and `request_budget = text_aware`, the crate rounds the native patch grid half to even and sizes all images together against the context less the text, where HF sizes each image alone; `closest_patch` with `per_image` gives HF's sizes and token counts."
+rejects = "The crate refuses a prompt whose `<image>` count differs from the image count, which HF's processor does not check."
+
+[sglang]
+# sglang a2ffd21469: srt/multimodal/internvl_utils.py, processors/nano_nemotron_vl.py; the checkpoint's image_processing_nemotron_h_omni.py
+features = "SGLang resizes 8-bit pixels with PIL's bicubic and sends bfloat16, where HF resizes in float32 with torch's antialiased bicubic and keeps float32."
+# processors/nano_nemotron_vl.py: budget = context length less the text ids.
+"shapes, ids, offsets" = "SGLang picks the tile sizes by its own formula and sizes all images together against the context less the text, where HF sizes each image alone."
+# processors/nano_nemotron_vl.py sets Image.MAX_IMAGE_PIXELS = None.
+accepts = "SGLang turns off Pillow's decompression-bomb limit, so it accepts a 182-megapixel image that HF refuses."
+rejects = "SGLang refuses a prompt whose `<image>` count differs from the image count, which HF's processor does not check."
+
+[vllm]
+# vllm 4e3463c87: vllm/transformers_utils/processors/nano_nemotron_vl.py casts to config.dtype, and
+# vllm/multimodal/processing/context.py casts back to the model dtype. Read in the code, not run.
+features = "vLLM's Nemotron processor rounds the pixel values to bfloat16, the checkpoint's dtype, before the worker turns them back into float32, where HF keeps full float32 values."
+# nano_nemotron_vl.py: budget = context length less the text ids, for all images together.
+"shapes, ids" = "When the text and images do not fit in the context, vLLM shrinks all images together toward the context less the text, where HF gives each image the whole context."
+offsets = "vLLM shrinks the images when the text and images do not fit in the context, and it gives a lone `<image>` id no span when the request has no image."
+accepts = "With two `<image>` placeholders and one image, vLLM expands one placeholder and leaves the other as text, where HF fails with an IndexError."
+rejects = "vLLM refuses a prompt that has no placeholder for an image, where HF's processor returns the pixels."
+
+["llm-multimodal"]
+# llm-multimodal 1.15.0: src/registry/nemotron_omni.rs
+"n/a" = "llm-multimodal's Nemotron spec matches only the model type `NemotronH_Nano_Omni_Reasoning_V3`, and this checkpoint's type is `nemotron_h_omni`."

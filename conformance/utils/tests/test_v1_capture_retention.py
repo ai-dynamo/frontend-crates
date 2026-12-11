@@ -17,18 +17,22 @@ from test_import_peer_unified import _receipted_jobs
 from test_unified_history import _change, _write_capture, _write_family
 
 
-def test_reconciliation_selects_only_newest_stable_v1_but_all_v2():
+def test_reconciliation_selects_only_newest_stable_v2_automatically():
     targets = [{"implementation": implementation, "version": version, "source_kind": "crate", **extra}
                for implementation, version, extra in (
                    ("dynamo_v1", "10.0.0", {}), ("dynamo_v1", "11.0.9", {}),
                    ("dynamo_v1", "11.0.13", {}), ("dynamo_v1", "11.0.14", {"yanked": True}),
                    ("dynamo_v1", "12.0.0-rc.1", {}),
-                   ("dynamo_v2", "0.8.0", {}), ("dynamo_v2", "0.9.0", {}))]
+                   ("dynamo_v2", "0.8.0", {}), ("dynamo_v2", "0.9.0", {}),
+                   ("dynamo_v2", "0.9.1-rc.1", {}), ("dynamo_v2", "0.9.2", {"yanked": True}))]
     assert [(row["implementation"], row["version"]) for row in retention.selected_targets(targets)] == [
-        ("dynamo_v1", "11.0.13"), ("dynamo_v2", "0.8.0"), ("dynamo_v2", "0.9.0")]
+        ("dynamo_v2", "0.9.0")]
+    assert retention.selected_targets(targets[:5]) == []
     assert retention.selected_targets(targets, ["11.0.13"]) == [targets[2]]
-    with pytest.raises(ValueError, match="superseded"):
-        retention.selected_targets(targets, ["11.0.9"])
+    assert retention.selected_targets(targets, ["0.8.0"]) == [targets[5]]
+    assert retention.selected_targets(targets, ["11.0.9"]) == [targets[1]]
+    with pytest.raises(ValueError, match="absent"):
+        retention.selected_targets(targets, ["11.0.8"])
 
 
 def test_explicit_v2_selection_preserves_git_and_yanked_targets():
@@ -46,7 +50,7 @@ def test_retention_keeps_the_latest_modern_source_for_current_capture(tmp_path):
         _write_capture(root, version, {"text_only": _change(version)}, implementation="dynamo_v1")
     targets = [{"implementation": "dynamo_v1", "version": version, "source_kind": "crate", "yanked": yanked}
                for version, yanked in (("11.0.13", False), ("11.0.14", True))]
-    latest = retention.selected_targets(targets)[0]["version"]
+    latest = retention.newest_stable_target(targets, "dynamo_v1")["version"]
     assert retention.retain(root, latest=latest)["latest"] == latest
     assert set(unified_history.load_store(root).histories["gemma4", "dynamo_v1"].captures) == {
         "dynamo_v1-3.0.0", "dynamo_v1-11.0.13"}

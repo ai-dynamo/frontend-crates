@@ -2,18 +2,38 @@
 # SPDX-License-Identifier: Apache-2.0
 """Own conformance CI assignments and commands independently of GitHub orchestration."""
 import argparse
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 import hashlib
+from http.client import HTTPException
 import json
 import os
 from pathlib import Path
 import re
 import subprocess
 import sys
+import tempfile
+from urllib.error import HTTPError
+from urllib.parse import urlencode
+from urllib.request import Request, urlopen
+import uuid
+
+import dynamo_version
 
 
 ROOT = Path(__file__).resolve().parents[3]
 TESTS = "conformance/utils/tests"
+
+REPLAY_SKIP_REASON = "CONFORMANCE_V1_REPLAY_SKIP_REASON"
+REPLAY_REPOSITORY = "ai-dynamo/frontend-crates"
+REPLAY_WORKFLOW = ".github/workflows/ci.yml"
+REPLAY_INPUTS = (
+    "conformance/utils/src",  # Includes the release lockfile, registry and both Rust probes.
+    f"{TESTS}/test_replay_latest.py", f"{TESTS}/conftest.py", f"{TESTS}/fixture_test_support.py",
+    "conformance/utils/ci-requirements.in", "conformance/utils/publication-requirements.in",
+    "conformance/dynamo-capture-inventory.yaml",
+    "conformance/fixtures-unified-v2/families", "conformance/captures",
+    REPLAY_WORKFLOW, ".gitattributes", ".cargo", "rust-toolchain", "rust-toolchain.toml",
+)
 
 # These are the full test identities whose resource corpus is partitioned across
 # qualification runners. Other tests execute once, rather than once per shard.
@@ -43,6 +63,9 @@ class Lane:
     processes: int = 0
     bundler: bool = False
     partition: str = "none"
+    distribution: str = "loadfile"
+    default_seconds: int = 1
+    test_seconds: dict[str, int] = field(default_factory=dict)
 
 
 def qualification_nodes():
@@ -57,8 +80,13 @@ def plan(lanes=None):
            or type(lane.count) is not int or lane.count < 1
            or type(lane.processes) is not int or lane.processes < 0
            or type(lane.bundler) is not bool
-           or lane.partition not in {"none", "tests", "resources"} for lane in lanes):
-        raise ValueError("CI plan requires positive counts and nonnegative process limits")
+           or lane.partition not in {"none", "tests", "resources"}
+           or lane.distribution not in {"loadfile", "loadgroup"}
+           or type(lane.default_seconds) is not int or lane.default_seconds < 1
+           or not isinstance(lane.test_seconds, dict)
+           or any(not isinstance(node, str) or type(seconds) is not int or seconds < 1
+                  for node, seconds in lane.test_seconds.items()) for lane in lanes):
+        raise ValueError("CI plan requires valid partition, process limits and test durations")
     result = [{"id": f"{lane.name}-{index}", "lane": lane.name, "index": index,
                "count": lane.count, "bundler": lane.bundler}
               for lane in lanes for index in range(lane.count)]
@@ -106,6 +134,33 @@ def test_group(item):
     return f"{item['index']}/{item['count']}" if lane_config(item["lane"]).partition == "tests" else None
 
 
+def timing_key(node):
+    return node.removeprefix(TESTS + "/")
+
+
+def _test_seconds(node, lane):
+    # Initial weights came from CI run 46567442894. Unmeasured or new tests use the lane default.
+    return lane.test_seconds.get(timing_key(node), lane.default_seconds)
+
+
+def duration_order(nodes, lane):
+    return sorted(nodes, key=lambda node: -_test_seconds(node, lane))
+
+
+def select_test_group(nodes, index, count, lane=None):
+    nodes = sorted(nodes)
+    if lane is None or not lane.test_seconds:
+        return nodes[index::count]
+    # Longest first, with deterministic ties by test ID and then shard index.
+    groups = [[] for _ in range(count)]
+    totals = [0] * count
+    for node in duration_order(nodes, lane):
+        target = min(range(count), key=totals.__getitem__)
+        groups[target].append(node)
+        totals[target] += _test_seconds(node, lane)
+    return groups[index]
+
+
 def resource_shard(item):
     return {"index": item["index"], "count": item["count"]} if lane_config(item["lane"]).partition == "resources" else {"index": 0, "count": 1}
 
@@ -115,7 +170,8 @@ def pytest_arguments(lane):
     if lane in {"fixtures", "core"}:
         return [TESTS, "-q", "--conformance-scope", "fixtures" if lane == "fixtures" else "publication",
                 *[f"--ignore={TESTS}/{name}" for modules in BROWSER_MODULES.values() for name in modules],
-                *[f"--deselect={node}" for node in QUALIFICATION_NODES]]
+                *[f"--deselect={node}" for node in QUALIFICATION_NODES],
+                *(["--durations=25", "-vv"] if lane_config(lane).processes else [])]
     if lane == "qualification":
         return [*QUALIFICATION_NODES, "-vv", "-rP", "--durations=25"]
     if lane == "native-browser":
@@ -137,7 +193,8 @@ def pytest_arguments(lane):
 def plan_digest():
     lanes = (*LANES, FIXTURES)
     policy = {"lanes": [asdict(lane) for lane in lanes],
-              "pytest": {lane.name: pytest_arguments(lane.name) for lane in lanes}}
+              "pytest": {lane.name: pytest_arguments(lane.name) for lane in lanes},
+              "latest_v1_replay_inputs": REPLAY_INPUTS}
     return hashlib.sha256(json.dumps(policy, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
@@ -155,7 +212,7 @@ def lane_environment(item, environment):
     return environment
 
 
-def setup():
+def setup(*, export_git_facts=False):
     # RUNNER_TEMP is private to the GitHub job; use one environment across its
     # steps so publication, gate, and lane bootstraps cannot drift.
     runtime = Path(os.environ["RUNNER_TEMP"])
@@ -167,13 +224,21 @@ def setup():
     # GitHub command files affect later steps; same-process shell and Node
     # children must resolve the same Python environment immediately.
     os.environ["CONFORMANCE_CI_PYTHON"] = python
+    facts_path = None
+    if export_git_facts:
+        facts_path = runtime / "conformance-git-facts.json"
+        facts_path.write_text(json.dumps(dynamo_version.git_facts(ROOT), sort_keys=True) + "\n")
+        os.environ[dynamo_version.GIT_FACTS_ENV] = str(facts_path)
     if os.environ.get("PATH", "").split(os.pathsep, 1)[0] != str(binary):
         os.environ["PATH"] = str(binary) + os.pathsep + os.environ.get("PATH", "")
-    for variable, value in (("GITHUB_PATH", str(binary)),
-                            ("GITHUB_ENV", f"CONFORMANCE_CI_PYTHON={python}")):
-        if os.environ.get(variable):
-            with Path(os.environ[variable]).open("a") as output:
-                output.write(value + "\n")
+    if os.environ.get("GITHUB_PATH"):
+        with Path(os.environ["GITHUB_PATH"]).open("a") as output:
+            output.write(str(binary) + "\n")
+    if os.environ.get("GITHUB_ENV"):
+        with Path(os.environ["GITHUB_ENV"]).open("a") as output:
+            output.write(f"CONFORMANCE_CI_PYTHON={python}\n")
+            if facts_path:
+                output.write(f"{dynamo_version.GIT_FACTS_ENV}={facts_path}\n")
     return python
 
 
@@ -196,14 +261,91 @@ def baseline(python, environment):
                        env=baseline_environment, stdout=output, stderr=subprocess.STDOUT, check=True)
 
 
-def run_lane(lane, index=None, count=None, *, python=None):
+def _replay_actions(path, actions_token):
+    request = Request(f"https://api.github.com/repos/{REPLAY_REPOSITORY}/actions/{path}")
+    if actions_token:
+        request.add_unredirected_header("Authorization", f"Bearer {actions_token}")
+    # One retry absorbs a transient timeout like the one in run 47181242403. An HTTP
+    # status, such as a 401 or a rate limit, is a real answer and is not retried.
+    for attempt in range(2):
+        try:
+            with urlopen(request, timeout=5) as response:
+                return json.load(response)
+        except HTTPError:
+            raise
+        except (HTTPException, OSError):
+            if attempt:
+                raise
+
+
+def _checked_replay_inputs(git, branch, tip, actions_token):
+    query = urlencode({"branch": branch, "event": "push", "status": "completed", "per_page": 3})
+    for run in _replay_actions(f"workflows/ci.yml/runs?{query}", actions_token)["workflow_runs"]:
+        base = run["head_sha"]
+        if (run["path"] != REPLAY_WORKFLOW or run["event"] != "push" or run["head_branch"] != branch
+                or run["head_repository"]["full_name"] != REPLAY_REPOSITORY or run["status"] != "completed"
+                or re.fullmatch(r"[0-9a-f]{40}", base) is None):
+            continue
+        if git("merge-base", "--is-ancestor", base, tip, check=False).returncode != 0:
+            continue
+        diff = git("diff", "--quiet", "--no-ext-diff", "--no-textconv", "--no-renames", base, "--",
+                   *REPLAY_INPUTS, check=False)
+        if diff.returncode == 1:
+            continue
+        diff.check_returncode()
+
+        # A successful workflow can skip the fixtures job on some mirror pushes.
+        run_id, attempt = run["id"], run["run_attempt"]
+        if type(run_id) is not int or type(attempt) is not int:
+            continue
+        jobs = _replay_actions(f"runs/{run_id}/attempts/{attempt}/jobs?per_page=100", actions_token)["jobs"]
+        fixtures = [job for job in jobs if job["name"] == "conformance-fixtures"]
+        if len(fixtures) == 1:
+            job = fixtures[0]
+            if (job["head_sha"] == base and job["run_id"] == run_id and job["run_attempt"] == attempt
+                    and job["status"] == "completed" and job["conclusion"] == "success"):
+                return f"Latest v1 replay inputs unchanged from successful conformance-fixtures run {run_id}, attempt {attempt} ({base})"
+    return None
+
+
+def replay_skip_reason(environment, *, actions_token=None):
+    if environment.get("GITHUB_ACTIONS") != "true" or environment.get("GITHUB_REPOSITORY") != REPLAY_REPOSITORY:
+        return None
+    ref = environment.get("GITHUB_REF", "")
+    mirror = re.fullmatch(r"refs/heads/(pull-request/[0-9]+)", ref)
+    event = environment.get("GITHUB_EVENT_NAME")
+    if not (mirror and event in {"push", "workflow_dispatch"}):
+        return None
+
+    def git(*args, check=True):
+        return subprocess.run(["git", *args], cwd=ROOT, env=dynamo_version.git_subprocess_env(),
+                              capture_output=True, text=True, check=check)
+
+    try:
+        head = git("rev-parse", "HEAD").stdout.strip()
+        if head != environment.get("GITHUB_SHA"):
+            return None
+        main = git("rev-parse", "--verify", "refs/remotes/origin/main^{commit}").stdout.strip()
+        return (_checked_replay_inputs(git, "main", main, actions_token)
+                or _checked_replay_inputs(git, mirror[1], head, actions_token))
+    except (HTTPException, OSError, ValueError, KeyError, TypeError, subprocess.CalledProcessError) as error:
+        print(f"Latest v1 replay will run because prior CI validation could not be checked: {error}", file=sys.stderr)
+        return None
+
+
+def run_lane(lane, index=None, count=None, *, python=None, family=None, junit_xml=None):
+    actions_token = os.environ.pop("GH_TOKEN", None)
     environment = dict(os.environ)
+    environment.pop(REPLAY_SKIP_REASON, None)
+    junit_fallback = environment.get("CONFORMANCE_JUNIT_FALLBACK") == "true"
     python = python or environment.get("CONFORMANCE_CI_PYTHON", sys.executable)
     config = None if lane == "all" else lane_config(lane)
     # Local commands historically run the whole lane, with optional user-supplied
     # pytest filtering. Only explicit coordinates opt into the distributed plan.
     local_unplanned = environment.get("GITHUB_ACTIONS") != "true" and index is None and count is None
     arguments = pytest_arguments(lane)
+    if family is not None:
+        arguments.extend(["--family", family])
     if lane == "all" or local_unplanned:
         environment = {key: value for key, value in environment.items()
                        if not key.startswith("CONFORMANCE_PLAN_") and key != "CONFORMANCE_CI_LANE"}
@@ -231,18 +373,46 @@ def run_lane(lane, index=None, count=None, *, python=None):
         if group is not None:
             arguments.append(f"--conformance-group={group}")
     if config is not None and config.processes:
-        arguments.extend([f"--numprocesses={config.processes}", "--dist=loadfile"])
+        arguments.extend([f"--numprocesses={config.processes}", f"--dist={config.distribution}"])
         if config.partition != "resources":
-            arguments.extend(["--no-loadscope-reorder", "--durations=25", "-vv"])
+            arguments.append("--no-loadscope-reorder")
     if lane == "fixtures":
         baseline(python, environment)
+        skip_reason = replay_skip_reason(environment, actions_token=actions_token)
+        if skip_reason:
+            environment[REPLAY_SKIP_REASON] = skip_reason
+            # The receipt must distinguish an intentional pytest skip from a pass.
+            junit_fallback = True
+            arguments.append("-rs")
     if environment.get("GITHUB_ACTIONS") == "true":
         environment.update({"CONFORMANCE_INCLUDE_HISTORY": "true", "CONFORMANCE_COVERAGE": "exhaustive"})
     if lane in {"all", "core"}:
         history = ["--include-history"] if environment.get("CONFORMANCE_INCLUDE_HISTORY") == "true" else []
         subprocess.run([python, str(ROOT / "conformance/utils/src/viewer_catalog.py"), "--check", *history],
                        cwd=ROOT, env=environment, check=True)
-    subprocess.run([python, "-m", "pytest", *arguments], cwd=ROOT, env=environment, check=True)
+    if junit_xml is None and junit_fallback:
+        report_root = Path(environment.get("CONFORMANCE_JUNIT_DIR") or environment.get("RUNNER_TEMP") or tempfile.gettempdir())
+        report_root.mkdir(parents=True, exist_ok=True)
+        report_path = report_root / f"conformance-{lane}-{uuid.uuid4().hex}.xml"
+    elif junit_xml is not None:
+        report_path = Path(junit_xml).resolve()
+        report_path.parent.mkdir(parents=True, exist_ok=True)
+    command = [python, "-m", "pytest", *arguments]
+    include_junit = junit_xml is not None or junit_fallback
+    if include_junit:
+        command.extend(["--junitxml", str(report_path)])
+    result = subprocess.run(command, cwd=ROOT, env=environment, check=False)
+    selection_dir = environment.get("CONFORMANCE_SELECTION_DIR")
+    if selection_dir and include_junit and report_path.is_file():
+        report = report_path.read_text(encoding="utf-8")
+        for receipt_path in Path(selection_dir).glob("*.json"):
+            receipt = json.loads(receipt_path.read_bytes())
+            if receipt.get("plan", {}).get("entry") == environment.get("CONFORMANCE_PLAN_ENTRY"):
+                receipt["junit_xml"] = report
+                receipt_path.write_text(json.dumps(receipt, sort_keys=True))
+                break
+    if result is not None and result.returncode:
+        raise subprocess.CalledProcessError(result.returncode, command)
 
 
 def main():
@@ -252,17 +422,31 @@ def main():
     parser.add_argument("--run", choices=[*(lane.name for lane in LANES), "fixtures", "all"])
     parser.add_argument("--index", type=int)
     parser.add_argument("--count", type=int)
+    parser.add_argument("--family", help="run only parametrized cases labeled for this parser family")
+    parser.add_argument("--junit-xml", type=Path, help="write the lane report to this exact path")
+    parser.add_argument("--git-facts", type=Path, help="write the current checkout Git facts to this exact path")
+    parser.add_argument("--export-git-facts", action="store_true", help="export Git facts during setup")
     args = parser.parse_args()
     if args.matrix:
-        if args.setup or args.run or args.index is not None or args.count is not None:
+        if args.setup or args.run or args.index is not None or args.count is not None or args.family is not None or args.junit_xml is not None or args.git_facts is not None or args.export_git_facts:
             parser.error("--matrix cannot be combined with execution options")
         print(json.dumps(plan()))
         return
-    if not args.setup and not args.run or not args.run and (args.index is not None or args.count is not None):
+    if args.git_facts is not None:
+        if args.setup or args.run or args.index is not None or args.count is not None or args.family is not None or args.junit_xml is not None or args.export_git_facts:
+            parser.error("--git-facts cannot be combined with execution options")
+        args.git_facts.parent.mkdir(parents=True, exist_ok=True)
+        args.git_facts.write_text(json.dumps(dynamo_version.git_facts(ROOT), sort_keys=True) + "\n")
+        return
+    if args.setup and not args.run and args.junit_xml is not None:
+        parser.error("--junit-xml requires --run")
+    if not args.setup and not args.run or not args.run and (args.index is not None or args.count is not None or args.family is not None or args.junit_xml is not None):
         parser.error("--setup or --run is required; coordinates require --run")
-    python = setup() if args.setup else None
+    if args.export_git_facts and not args.setup:
+        parser.error("--export-git-facts requires --setup")
+    python = setup(export_git_facts=args.export_git_facts or os.environ.get("CONFORMANCE_EXPORT_GIT_FACTS") == "true") if args.setup else None
     if args.run:
-        run_lane(args.run, args.index, args.count, python=python)
+        run_lane(args.run, args.index, args.count, python=python, family=args.family, junit_xml=args.junit_xml)
 
 
 if __name__ == "__main__":

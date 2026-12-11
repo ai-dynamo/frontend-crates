@@ -1,16 +1,18 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-//! GLM-5.3-Flash video parity: each stage must equal what
-//! `tests/fixtures/glm5_next_video/generate.py` records from SGLang's GLM
-//! processor, the engine that consumes these items. The fixtures also record
-//! transformers' `Glm5NextProcessor` on the same clips; `KNOWN_GAPS` names the
-//! fields where SGLang, and so this crate, differ from it.
+//! GLM-5.3-Flash video parity: `tests/fixtures/glm5_next_video/generate.py`
+//! records SGLang's GLM processor and transformers' `Glm5NextProcessor` on the
+//! same clips. With its default fields and `SparseClip::Walk` the crate must
+//! equal SGLang at each stage; with transformers' fields and the checkpoint's
+//! frame rule it must equal transformers.
 
 use std::collections::HashMap;
 
 use dynamo_multimodal::MmError;
-use dynamo_multimodal::models::glm5_next::Glm5NextImageSpec;
+use dynamo_multimodal::models::glm5_next::{
+    Glm5NextImageSpec, Glm5NextVideoBudget, Glm5NextVideoFit,
+};
 use dynamo_multimodal::processor::{
     DecodedMedia, Modality, PositionOutput, ProcessedItem, TensorData, TextEncoder,
 };
@@ -18,7 +20,7 @@ use dynamo_multimodal::registry::{
     ProcessorSpec, build_processor, glm5_next_pixel_spec, spec_from_hf_configs,
 };
 use dynamo_multimodal::token_layout;
-use dynamo_multimodal::video::sample::glm_frame_indices;
+use dynamo_multimodal::video::sample::{FrameRule, GlmWalk, SparseClip, plan_frames};
 
 /// Per case, the fields where SGLang differs from HF. SGLang resizes the
 /// frames itself (stretched to the canvas, uint8 bicubic) before HF's
@@ -56,6 +58,7 @@ enum Media {
     },
 }
 
+/// HF's processor computes no positions, so only the SGLang arm records M-RoPE.
 #[derive(serde::Deserialize)]
 struct Reference {
     sampled: Vec<Vec<u64>>,
@@ -63,8 +66,15 @@ struct Reference {
     video_grids: Vec<Vec<i64>>,
     video_spans: Vec<Vec<[u32; 2]>>,
     pixel_values_videos_blake3: String,
-    mrope_blake3: String,
-    mrope_delta: i64,
+    mrope_blake3: Option<String>,
+    mrope_delta: Option<i64>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(untagged)]
+enum Outcome {
+    Rejects { rejects: String },
+    Items(Reference),
 }
 
 /// The checkpoint's `config.json` (the fields the resolver reads) and
@@ -83,6 +93,7 @@ struct Case {
     prompt_ids: Vec<i32>,
     timestamp_ids: HashMap<String, Vec<i32>>,
     sglang: Reference,
+    hf: Outcome,
     sglang_differs: Vec<String>,
 }
 
@@ -121,8 +132,125 @@ fn grid(item: &ProcessedItem) -> Vec<i64> {
     grid.clone()
 }
 
+/// The fields of transformers' `Glm5NextVideoProcessor`.
+fn follow_hf(mut pixels: Glm5NextImageSpec) -> Glm5NextImageSpec {
+    let video = pixels.planner.video.as_mut().unwrap();
+    video.fit = Glm5NextVideoFit::Pad;
+    video.budget = Glm5NextVideoBudget::PerVideo;
+    pixels
+}
+
+/// Runs `case` through `pixels`, with frames planned under `sparse_clip`, and
+/// checks each stage against `want`; the error is the crate's refusal.
+fn check(
+    name: &str,
+    case: &Case,
+    pixels: Glm5NextImageSpec,
+    sparse_clip: SparseClip,
+    want: &Reference,
+) -> Result<(), MmError> {
+    let spec = ProcessorSpec::Glm5NextImage(pixels);
+    let Some(FrameRule::GlmWalk(walk)) = spec.frame_rule()? else {
+        panic!("{name}: a glm5_next spec with video has a GLM walk");
+    };
+    let rule = FrameRule::GlmWalk(GlmWalk {
+        sparse_clip,
+        ..walk
+    });
+    let family = build_processor(spec)?;
+
+    let mut media = Vec::new();
+    let mut sampled = Vec::new();
+    for item in &case.media {
+        media.push(match item {
+            Media::Image {
+                shape: [h, w],
+                seed,
+            } => DecodedMedia::Image {
+                rgb: noise(h * w * 3, *seed),
+                height: *h,
+                width: *w,
+            },
+            Media::Video {
+                shape: [t, h, w],
+                seed,
+                fps,
+            } => {
+                let source = noise(t * h * w * 3, *seed);
+                let indices = plan_frames(&rule, *t as u64, *fps, Some(*t as f64 / *fps))?;
+                let frame = h * w * 3;
+                let rgb = (indices.iter())
+                    .flat_map(|&i| &source[i as usize * frame..][..frame])
+                    .copied()
+                    .collect();
+                sampled.push(indices.clone());
+                DecodedMedia::Video {
+                    rgb,
+                    height: *h,
+                    width: *w,
+                    frame_indices: indices,
+                    fps: *fps,
+                }
+            }
+        });
+    }
+    for item in media.iter().filter(|m| m.modality() == Modality::Video) {
+        assert!(
+            matches!(family.process_item(item), Err(MmError::Unsupported { .. })),
+            "{name}: a video needs its request (process_items)"
+        );
+    }
+
+    let items = family.process_items(&case.prompt_ids, &media)?;
+    assert_eq!(sampled, want.sampled, "{name}: sampled frames");
+    let videos: Vec<&ProcessedItem> = (items.iter())
+        .filter(|item| item.modality == Modality::Video)
+        .collect();
+    let grids: Vec<Vec<i64>> = videos.iter().map(|item| grid(item)).collect();
+    assert_eq!(grids, want.video_grids, "{name}: video_grid_thw");
+    let features: Vec<u8> = videos.iter().flat_map(|item| f32_bytes(item)).collect();
+    assert_eq!(
+        digest(&features),
+        want.pixel_values_videos_blake3,
+        "{name}: pixel_values_videos"
+    );
+
+    let layout = family.layout_with_text(
+        &case.prompt_ids,
+        &items,
+        &Recorded(case.timestamp_ids.clone()),
+    )?;
+    let counts: Vec<usize> = items.iter().map(|item| item.feature_token_count).collect();
+    let expanded = token_layout::apply_layout(&case.prompt_ids, &layout, &counts, usize::MAX)?;
+    assert_eq!(expanded.input_ids, want.input_ids, "{name}: input_ids");
+    let spans: Vec<Vec<[u32; 2]>> = (items.iter().zip(&expanded.feature_ranges))
+        .filter(|(item, _)| item.modality == Modality::Video)
+        .map(|(_, ranges)| ranges.iter().map(|r| [r.start, r.end - 1]).collect())
+        .collect();
+    assert_eq!(spans, want.video_spans, "{name}: video feature spans");
+
+    let (mrope_blake3, mrope_delta) = match (&want.mrope_blake3, want.mrope_delta) {
+        (Some(blake3), Some(delta)) => (blake3, delta),
+        (None, None) => return Ok(()),
+        _ => panic!("{name}: half an M-RoPE record"),
+    };
+    let PositionOutput::MRope { positions, delta } = family.positions_with_features(
+        expanded.input_ids.len(),
+        &expanded.offsets,
+        &expanded.feature_ranges,
+        &items,
+    )?
+    else {
+        panic!("{name}: expected M-RoPE");
+    };
+    let mrope: Vec<u8> = positions.iter().flat_map(|v| v.to_le_bytes()).collect();
+    assert_eq!(&digest(&mrope), mrope_blake3, "{name}: mrope");
+    assert_eq!(delta, mrope_delta, "{name}: mrope delta");
+    Ok(())
+}
+
 #[test]
-fn video_pipeline_matches_sglang() {
+fn video_pipeline_matches_sglang_and_hf() {
     let root =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/glm5_next_video");
     for (name, gaps) in KNOWN_GAPS {
@@ -140,99 +268,27 @@ fn video_pipeline_matches_sglang() {
         assert_eq!(planner, want.planner, "{name}: resolved planner");
         let pixels = glm5_next_pixel_spec(&config, &pre).unwrap();
         assert_eq!(pixels, want, "{name}: resolved pixel spec");
-        let family = build_processor(ProcessorSpec::Glm5NextImage(pixels)).unwrap();
-        let video = &case.spec["video"];
-        let (target_fps, max_frames) = (
-            video["fps"].as_f64().unwrap(),
-            video["max_frames"].as_u64().unwrap() as u32,
-        );
+        assert!(case.sglang.mrope_blake3.is_some(), "{name}: SGLang M-RoPE");
 
-        let mut media = Vec::new();
-        let mut sampled = Vec::new();
-        for item in &case.media {
-            media.push(match item {
-                Media::Image {
-                    shape: [h, w],
-                    seed,
-                } => DecodedMedia::Image {
-                    rgb: noise(h * w * 3, *seed),
-                    height: *h,
-                    width: *w,
-                },
-                Media::Video {
-                    shape: [t, h, w],
-                    seed,
-                    fps,
-                } => {
-                    let source = noise(t * h * w * 3, *seed);
-                    let indices =
-                        glm_frame_indices(*t as u64, *fps, target_fps, max_frames).unwrap();
-                    let frame = h * w * 3;
-                    let rgb = (indices.iter())
-                        .flat_map(|&i| &source[i as usize * frame..][..frame])
-                        .copied()
-                        .collect();
-                    sampled.push(indices.clone());
-                    DecodedMedia::Video {
-                        rgb,
-                        height: *h,
-                        width: *w,
-                        frame_indices: indices,
-                        fps: *fps,
-                    }
-                }
-            });
-        }
-        for item in media.iter().filter(|m| m.modality() == Modality::Video) {
-            assert!(
-                matches!(family.process_item(item), Err(MmError::Unsupported { .. })),
-                "{name}: a video needs its request (process_items)"
-            );
-        }
-        let want = &case.sglang;
-        assert_eq!(sampled, want.sampled, "{name}: sampled frames");
-
-        let items = family
-            .process_items(&case.prompt_ids, &media)
+        check(name, &case, pixels.clone(), SparseClip::Walk, &case.sglang)
             .unwrap_or_else(|e| panic!("{name}: {e}"));
-        let videos: Vec<&ProcessedItem> = (items.iter())
-            .filter(|item| item.modality == Modality::Video)
-            .collect();
-        let grids: Vec<Vec<i64>> = videos.iter().map(|item| grid(item)).collect();
-        assert_eq!(grids, want.video_grids, "{name}: video_grid_thw");
-        let features: Vec<u8> = videos.iter().flat_map(|item| f32_bytes(item)).collect();
-        assert_eq!(
-            digest(&features),
-            want.pixel_values_videos_blake3,
-            "{name}: pixel_values_videos"
-        );
-
-        let layout = family
-            .layout_with_text(&case.prompt_ids, &items, &Recorded(case.timestamp_ids))
-            .unwrap();
-        let counts: Vec<usize> = items.iter().map(|item| item.feature_token_count).collect();
-        let expanded = token_layout::apply_layout(&case.prompt_ids, &layout, &counts, usize::MAX)
-            .unwrap_or_else(|e| panic!("{name}: {e}"));
-        assert_eq!(expanded.input_ids, want.input_ids, "{name}: input_ids");
-        let spans: Vec<Vec<[u32; 2]>> = (items.iter().zip(&expanded.feature_ranges))
-            .filter(|(item, _)| item.modality == Modality::Video)
-            .map(|(_, ranges)| ranges.iter().map(|r| [r.start, r.end - 1]).collect())
-            .collect();
-        assert_eq!(spans, want.video_spans, "{name}: video feature spans");
-
-        let PositionOutput::MRope { positions, delta } = family
-            .positions_with_features(
-                expanded.input_ids.len(),
-                &expanded.offsets,
-                &expanded.feature_ranges,
-                &items,
+        let hf = follow_hf(pixels);
+        match &case.hf {
+            Outcome::Items(want) => check(
+                &format!("{name} (hf)"),
+                &case,
+                hf,
+                SparseClip::KeepAll,
+                want,
             )
-            .unwrap()
-        else {
-            panic!("{name}: expected M-RoPE");
-        };
-        let mrope: Vec<u8> = positions.iter().flat_map(|v| v.to_le_bytes()).collect();
-        assert_eq!(digest(&mrope), want.mrope_blake3, "{name}: mrope");
-        assert_eq!(delta, want.mrope_delta, "{name}: mrope delta");
+            .unwrap_or_else(|e| panic!("{name} (hf): {e}")),
+            Outcome::Rejects { rejects } => assert!(
+                matches!(
+                    check(name, &case, hf, SparseClip::KeepAll, &case.sglang),
+                    Err(MmError::InvalidInput { .. })
+                ),
+                "{name} (hf): HF rejects ({rejects}); the crate did not"
+            ),
+        }
     }
 }

@@ -4,14 +4,17 @@
 from copy import deepcopy
 import hashlib
 import json
+import os
 from pathlib import Path
 import shutil
+import tomllib
 
 import pytest
 
 from capture_stimulus import batch_final_events
 import replay_latest
 import capture_sources
+from ci_plan import REPLAY_SKIP_REASON
 import normalized_yaml
 import unified_history
 import yaml
@@ -36,6 +39,13 @@ def _execution(implementation="dynamo_v1"):
 
 def _compare(job, document, recorded, raw, implementation="dynamo_v1"):
     return replay_latest.compare_results(job, document, recorded, implementation, "11.0.13", raw)
+
+
+def test_latest_replay_lockfile_pins_the_checked_release():
+    lock = tomllib.loads(replay_latest.LATEST_V1_LOCKFILE.read_text())
+    package = next(row for row in lock["package"] if row["name"] == "dynamo-parsers")
+    assert replay_latest.PINNED_LATEST_V1 == "11.0.13"
+    assert package["version"] == replay_latest.PINNED_LATEST_V1
 
 
 def test_batch_and_jail_replay_accept_their_own_final_fields():
@@ -138,8 +148,84 @@ def test_latest_reader_rejects_tampered_expected_identity(tmp_path, mutation):
         replay_latest.latest_records(tmp_path, "jamba", "dynamo_v1")
 
 
-def test_latest_v1_replay_matches_committed_yaml(tmp_path):
+def test_latest_v1_replay_preserves_all_retained_text_families(tmp_path, monkeypatch):
     root = Path(__file__).resolve().parents[3]
-    result = replay_latest.replay(root, tmp_path / "latest-v1-replay")
-    assert len(result) == 62
+    catalog = capture_sources.current(root)
+    rows = [row for row in catalog["captures"]
+            if row["surface"] == "unified" and row["implementation"] in {"dynamo_v1", "dynamo_v1_jail"}]
+    expected = {row["family"] for row in rows}
+    assert len(expected) == 27 and len(rows) == 54
+    assert "ergo" not in expected
+    # Declared no-parser families have no Latest rows but still replay every case.
+    assert replay_latest.V1_UNAVAILABLE_FAMILIES == {"beam", "mistral_4", "muse_glimmer", "muse_spark", "solar_open2"}
+    assert not expected & replay_latest.V1_UNAVAILABLE_FAMILIES
+
+    class ProducerLaunchReached(Exception):
+        pass
+
+    def launch(version, jobs, *_args, **_kwargs):
+        # Keep real authoring, registry, capture identity and both-mode validation;
+        # only stop the subsequent published-producer build in this CPU test.
+        assert version == replay_latest.PINNED_LATEST_V1
+        assert {job.stem for job in jobs} == expected | replay_latest.V1_UNAVAILABLE_FAMILIES
+        raise ProducerLaunchReached
+
+    monkeypatch.setattr(replay_latest.batch, "capture_jobs", launch)
+    with pytest.raises(ProducerLaunchReached):
+        replay_latest.replay(root, tmp_path / "legacy-selection", pin_test_release=True)
+
+
+@pytest.mark.parametrize("mode", ["dynamo_v1", "dynamo_v1_jail"])
+@pytest.mark.parametrize("mutation", ["missing", "duplicate"])
+def test_latest_v1_replay_rejects_missing_or_duplicate_text_mode(tmp_path, monkeypatch, mode, mutation):
+    _assert_legacy_selection_is_mandatory(tmp_path, monkeypatch, mode, mutation)
+
+
+def test_latest_v1_replay_rejects_both_missing_text_modes(tmp_path, monkeypatch):
+    _assert_legacy_selection_is_mandatory(tmp_path, monkeypatch, None, "missing")
+
+
+def _assert_legacy_selection_is_mandatory(tmp_path, monkeypatch, mode, mutation):
+    root = Path(__file__).resolve().parents[3]
+    catalog = deepcopy(capture_sources.current(root))
+    selected = [row for row in catalog["captures"] if row["surface"] == "unified" and row["family"] == "hermes"
+                and row["implementation"] in ({mode} if mode else {"dynamo_v1", "dynamo_v1_jail"})]
+    assert len(selected) == (1 if mode else 2)
+    if mutation == "missing":
+        catalog["captures"] = [row for row in catalog["captures"] if row not in selected]
+    else:
+        catalog["captures"].extend(deepcopy(selected))
+    monkeypatch.setattr(capture_sources, "current", lambda _root: catalog)
+
+    def launch(*_args, **_kwargs):
+        pytest.fail("Missing or ambiguous text-family evidence must fail before producer launch")
+
+    monkeypatch.setattr(replay_latest.batch, "capture_jobs", launch)
+    with pytest.raises(ValueError, match="Latest has no unique recorded selection"):
+        replay_latest.replay(root, tmp_path / "invalid-selection", pin_test_release=True)
+
+
+@pytest.mark.parametrize("mode", ["dynamo_v1", "dynamo_v1_jail"])
+def test_latest_v1_replay_rejects_a_latest_for_a_declared_no_parser_family(tmp_path, monkeypatch, mode):
+    root = Path(__file__).resolve().parents[3]
+    catalog = deepcopy(capture_sources.current(root))
+    template = next(row for row in catalog["captures"]
+                    if row["surface"] == "unified" and row["family"] == "hermes" and row["implementation"] == mode)
+    catalog["captures"].append({**deepcopy(template), "family": "beam"})
+    monkeypatch.setattr(capture_sources, "current", lambda _root: catalog)
+
+    def launch(*_args, **_kwargs):
+        pytest.fail("A declared no-parser family with a Latest must fail before producer launch")
+
+    monkeypatch.setattr(replay_latest.batch, "capture_jobs", launch)
+    with pytest.raises(ValueError, match="declared unavailable in v1"):
+        replay_latest.replay(root, tmp_path / "declared-with-latest", pin_test_release=True)
+
+
+def test_latest_v1_replay_matches_committed_yaml(tmp_path):
+    if reason := os.environ.get(REPLAY_SKIP_REASON):
+        pytest.skip(reason)
+    root = Path(__file__).resolve().parents[3]
+    result = replay_latest.replay(root, tmp_path / "latest-v1-replay", pin_test_release=True)
+    assert len(result) == 64
     assert all(sum(counts.values()) > 0 for counts in result.values())

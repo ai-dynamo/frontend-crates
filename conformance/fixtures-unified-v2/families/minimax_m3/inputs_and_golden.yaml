@@ -2872,6 +2872,13 @@ requests:
     - 1
     - 12
     finish_step: true
+  26b0a7a7a5edb997c67b7aa45cd257ab846c48c232b996b397fae0e958af6d22:
+    input: Plan. ]<]minimax[>[<invoke name="lookup">]<]minimax[>[<q>literal </mm:think> suffix]<]minimax[>[</q>]<]minimax[>[</invoke></mm:think>Answer
+    init:
+      starting_state: Reasoning
+      tool_output_mode: Native
+      named_tool: null
+    tools: tools_81b3b17af2bd185e
   26d644d7f617f9818561b3b6d854773d0583a1c8de63661dc7c02405e5b7d32a:
     input: <mm:think>just thinking, no answer</mm:think>
     tools: tools_cbf47ccf5fd2ef00
@@ -11188,7 +11195,7 @@ cases:
     - kind: tool_call
       name: schema_probe
       arguments:
-        value: '42'
+        value: 42
   schema_union_anyof_array_reverse_string:
     scenario: schema_union_anyOf_array_reverse_string
     policy:
@@ -12455,7 +12462,7 @@ cases:
     policy:
     - P8
     - I5
-    description: A tool-only turn frames its call with a newline on each side, as Nemotron emits it. The tag-aligned schedule delivers each newline in its own chunk. Nemotron V3 emits no text; every other family keeps the newlines.
+    description: A tool-only turn frames its call with a newline on each side, as Nemotron emits it. The tag-aligned schedule delivers each newline in its own chunk. Nemotron V3 and Solar Open2 emit no text; every other family keeps the newlines.
     display_id: UNIFIED.8-blank_framing_tool_only
     request: de4ff590d7de3dab82726506bc6a378c15780319a3044c191f9ff959b64053d7
     golden:
@@ -12475,7 +12482,7 @@ cases:
     policy:
     - P8
     - I6
-    description: Two calls framed by newlines before, between, and after them, delivered in one push. Nemotron V3 emits no text; every other family keeps the newlines.
+    description: Two calls framed by newlines before, between, and after them, delivered in one push. Nemotron V3 and Solar Open2 emit no text; every other family keeps the newlines.
     display_id: UNIFIED.8-blank_framing_between_calls_single_chunk
     request: ceb17b015fed73f758cb17300d0d86fe45a8d016874883823cef09fdb34123c5
     golden:
@@ -12525,7 +12532,7 @@ cases:
     policy:
     - P8
     - I2
-    description: 'Reasoning, then a newline-framed call and nothing visible: reasoning and the call survive. Nemotron V3 emits no framing text; every other family keeps it.'
+    description: 'Reasoning, then a newline-framed call and nothing visible: reasoning and the call survive. Nemotron V3 and Solar Open2 emit no framing text; every other family keeps it.'
     display_id: UNIFIED.11-blank_framing_after_reasoning
     request: 8d40727d63ea4545d5594ed626afb71ce7bfb3958c42e4209ae62e0133c7ca21
     golden:
@@ -12548,7 +12555,7 @@ cases:
     policy:
     - P8
     - I1
-    description: 'Framing newline, a call, then visible prose: the turn has visible text, so every whitespace byte is kept. Nemotron V3 holds the leading newline and releases it in front of the prose, so its text follows the call; every other family keeps it before the call.'
+    description: 'Framing newline, a call, then visible prose: the turn has visible text, so every whitespace byte is kept. Nemotron V3 holds the leading newline and releases it in front of the prose, so its text follows the call; Solar Open2 drops that framing newline at the call and keeps only the newline before the prose; every other family keeps it before the call.'
     display_id: UNIFIED.8-blank_framing_prose_after_call
     request: 8cd3d2a2c23e905a5be2aa16178434a783d02a048b01dcb6b9db1517ac258c0e
     golden:
@@ -13369,3 +13376,21 @@ cases:
     golden:
     - kind: reasoning
       text: Let me think, I should run this command "grep -v '
+  minimax_m3_bare_invoke_reasoning_close_after_call:
+    description: Authored 2026-12-05 from Qi's constructed review repro, not a live model run. With prompt-prefilled reasoning, Plan. precedes a bare lookup invoke whose q string contains a literal </mm:think>; the real closer follows </invoke>. Keep Plan. in reasoning, preserve the argument marker, emit lookup, and expose Answer as text. Model output is unverified.
+    policy:
+    - I2
+    - I5
+    - P6
+    - I7
+    display_id: UNIFIED.minimax_m3-minimax_m3_bare_invoke_reasoning_close_after_call
+    request: 26b0a7a7a5edb997c67b7aa45cd257ab846c48c232b996b397fae0e958af6d22
+    golden:
+    - kind: reasoning
+      text: 'Plan. '
+    - kind: tool_call
+      name: lookup
+      arguments:
+        q: literal </mm:think> suffix
+    - kind: text
+      text: Answer

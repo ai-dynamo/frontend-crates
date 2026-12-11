@@ -1,14 +1,15 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-//! GLM-5.3-Flash video as SGLang's GLM processor runs it: one canvas for the
-//! clip, every frame stretched to it by torchvision v1's bicubic resize
-//! (SGLang's `resize_mode` "resize"), then
-//! `Glm5NextVideoProcessor`'s normalize and patch order, and
-//! `Glm5NextProcessor`'s expansion of each temporal group into image tokens and
-//! a timestamp.
+//! GLM-5.3-Flash video: one canvas for the clip, every frame fitted to it as
+//! [`Glm5NextVideoFit`] says, then `Glm5NextVideoProcessor`'s normalize and
+//! patch order, and `Glm5NextProcessor`'s expansion of each temporal group into
+//! image tokens and a timestamp. Parity reference: SGLang 25c1c439 with
+//! `resize_mode` "resize" by default, and transformers 5.19.0 through the
+//! [`Glm5NextVideoSpec`] fields.
 
-use super::{Glm5NextVideoSpec, plan_video_grid};
+use super::image::pad_to_canvas;
+use super::{Glm5NextVideoBudget, Glm5NextVideoFit, Glm5NextVideoSpec, plan_video_grid};
 use crate::image::resize::{Resample, resize_rgb};
 use crate::models::qwen_vl::patchify;
 use crate::processor::{
@@ -23,8 +24,8 @@ pub(super) struct VideoStage<'a> {
     pub(super) image_token_id: i32,
 }
 
-/// `videos` is the request's video count: SGLang gives each video an equal
-/// share of `max_image_tokens` when there are several.
+/// `videos` is the request's video count, which [`Glm5NextVideoBudget::Split`]
+/// divides `max_image_tokens` by.
 pub(super) fn process(
     stage: &VideoStage<'_>,
     rgb: &[u8],
@@ -57,27 +58,45 @@ pub(super) fn process(
     let frames_u32 = u32::try_from(num_frames)
         .map_err(|_| MmError::limit_exceeded("glm5_next: frame count exceeds u32"))?;
     let mut geometry = video.geometry.clone();
-    if videos > 1 {
+    if videos > 1 && video.budget == Glm5NextVideoBudget::Split {
         let share = u32::try_from(videos).unwrap_or(u32::MAX);
         geometry.max_image_tokens = (geometry.max_image_tokens / share).max(1);
     }
-    let plan = plan_video_grid(frames_u32, side(w)?, side(h)?, &geometry)?;
+    let plan = plan_video_grid(frames_u32, side(w)?, side(h)?, &geometry, video.fit)?;
     let (th, tw) = (plan.resized_height as usize, plan.resized_width as usize);
-    let frames: Vec<std::borrow::Cow<[u8]>> = rgb
-        .chunks_exact(h * w * 3)
-        .map(|frame| {
-            if (th, tw) == (h, w) {
-                frame.into()
-            } else {
-                resize_rgb(frame, h, w, th, tw, Resample::AtenF32Bicubic).into()
-            }
-        })
-        .collect();
     let (ps, m, tps) = (
         geometry.patch_size as usize,
         geometry.merge_size as usize,
         geometry.temporal_patch_size as usize,
     );
+    let frames: Vec<std::borrow::Cow<[u8]>> = match video.fit {
+        Glm5NextVideoFit::Stretch => (rgb.chunks_exact(h * w * 3))
+            .map(|frame| {
+                if (th, tw) == (h, w) {
+                    frame.into()
+                } else {
+                    resize_rgb(frame, h, w, th, tw, Resample::AtenF32Bicubic).into()
+                }
+            })
+            .collect(),
+        Glm5NextVideoFit::Pad => {
+            // `Glm5NextVideoProcessor.resize`: a clip above the token minimum is never upscaled.
+            let pixels_per_token = u128::from(geometry.temporal_patch_size)
+                * u128::from(geometry.patch_size).pow(2)
+                * u128::from(geometry.merge_size).pow(2);
+            let never_upscale = num_frames as u128 * h as u128 * w as u128
+                >= pixels_per_token * u128::from(geometry.min_image_tokens);
+            (rgb.chunks_exact(h * w * 3))
+                .map(|frame| {
+                    if (th, tw) == (h, w) {
+                        return Ok(frame.into());
+                    }
+                    pad_to_canvas(frame, (h, w), (th, tw), never_upscale, Resample::AtenU8)
+                        .map(Into::into)
+                })
+                .collect::<Result<_>>()?
+        }
+    };
     let padded: Vec<&[u8]> = (0..num_frames.div_ceil(tps) * tps)
         .map(|t| &*frames[t.min(num_frames - 1)])
         .collect();

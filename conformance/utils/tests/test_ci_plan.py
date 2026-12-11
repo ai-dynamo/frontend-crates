@@ -1,15 +1,101 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 from dataclasses import replace
+from http.client import BadStatusLine, IncompleteRead
+from io import BytesIO
 import json
 import os
+from pathlib import Path
 import subprocess
 import sys
+from urllib.error import HTTPError
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
 import ci_coverage
 import ci_plan
+import refresh_ci_timings
+import verify_ci_selection
+
+
+@pytest.mark.parametrize("filtered", [False, True])
+def test_timing_refresh_requires_the_full_lane(tmp_path, monkeypatch, capsys, filtered):
+    selections = tmp_path / "selections"
+    selections.mkdir()
+    all_ids = [f"{ci_plan.TESTS}/test_sample.py::{name}" for name in ("test_fast", "test_slow")]
+    selected = all_ids[:1] if filtered else all_ids
+    (selections / "fixtures.json").write_text(json.dumps({
+        "plan": {"id": ci_plan.plan_digest(), "entry": "fixtures-0", "lane": "fixtures"},
+        "revision": "a" * 40, "include_history": True, "coverage": "exhaustive",
+        "eligible": selected, "selected": selected,
+    }))
+    cases = "".join(
+        f'<testcase classname="conformance.utils.tests.test_sample" name="{node.split("::")[1]}" time="{duration}"/>'
+        for node, duration in zip(selected, (1, 30))
+    )
+    (tmp_path / "fixtures-0.xml").write_text(f"<testsuite>{cases}</testsuite>")
+
+    def collect_reference(command, *, cwd, env, **_):
+        assert command == [sys.executable, "-m", "pytest", "--collect-only", *ci_plan.pytest_arguments("fixtures")]
+        assert cwd == ci_plan.ROOT
+        inherited_filters = {"PYTEST_ADDOPTS", "PYTEST_XDIST_WORKER"}.intersection(env)
+        assert not inherited_filters
+        inventory = Path(env["CONFORMANCE_SELECTION_DIR"]) / "fixtures.json"
+        inventory.write_text(json.dumps({"eligible": all_ids}))
+
+    monkeypatch.setenv("PYTEST_ADDOPTS", "-k test_fast")
+    monkeypatch.setenv("PYTEST_XDIST_WORKER", "gw1")
+    monkeypatch.setattr(refresh_ci_timings.subprocess, "run", collect_reference)
+    monkeypatch.setattr(sys, "argv", ["refresh_ci_timings.py", "fixtures", str(selections), str(tmp_path)])
+
+    if filtered:
+        with pytest.raises(SystemExit) as error:
+            refresh_ci_timings.main()
+        assert error.value.code == 2
+        captured = capsys.readouterr()
+        assert captured.out == ""
+        assert "1 missing tests, 0 unexpected tests" in captured.err
+    else:
+        refresh_ci_timings.main()
+        assert json.loads(capsys.readouterr().out) == {"test_sample.py::test_fast": 1, "test_sample.py::test_slow": 30}
+
+
+@pytest.mark.parametrize("token,authorization", [(None, None), ("test-token", "Bearer test-token")])
+def test_replay_actions_authenticates_when_a_token_is_available(monkeypatch, token, authorization):
+    def open_request(request, *, timeout):
+        assert request.full_url == "https://api.github.com/repos/ai-dynamo/frontend-crates/actions/runs/1/jobs"
+        assert request.get_header("Authorization") == authorization
+        assert timeout == 5
+        return BytesIO(b'{"jobs": []}')
+
+    monkeypatch.setattr(ci_plan, "urlopen", open_request)
+    assert ci_plan._replay_actions("runs/1/jobs", token) == {"jobs": []}
+
+
+@pytest.mark.parametrize("failures,expected", [
+    ([TimeoutError("The read operation timed out")], {"jobs": []}),
+    ([IncompleteRead(b"")], {"jobs": []}),
+    ([TimeoutError("first"), TimeoutError("second")], TimeoutError),
+    ([HTTPError("url", 403, "API rate limit exceeded", {}, None)], HTTPError),
+])
+def test_replay_actions_retries_one_transient_failure(monkeypatch, failures, expected):
+    calls = []
+
+    def open_request(request, *, timeout):
+        calls.append(request.full_url)
+        if len(calls) <= len(failures):
+            raise failures[len(calls) - 1]
+        return BytesIO(b'{"jobs": []}')
+
+    monkeypatch.setattr(ci_plan, "urlopen", open_request)
+    if isinstance(expected, dict):
+        assert ci_plan._replay_actions("runs/1/jobs", None) == expected
+        assert len(calls) == 2
+    else:
+        with pytest.raises(expected):
+            ci_plan._replay_actions("runs/1/jobs", None)
+        assert len(calls) == (1 if expected is HTTPError else 2)
 
 
 def test_matrix_changes_group_count_without_workflow_changes(monkeypatch):
@@ -51,6 +137,9 @@ def test_plan_identity_includes_commands_and_worker_policy(monkeypatch):
     monkeypatch.setattr(ci_plan, "LANES", tuple(replace(lane, processes=lane.processes + 1)
                                              for lane in ci_plan.LANES))
     assert ci_plan.plan_digest() != after
+    after = ci_plan.plan_digest()
+    monkeypatch.setattr(ci_plan, "FIXTURES", replace(ci_plan.FIXTURES, test_seconds={"test_example.py::test_a": 7}))
+    assert ci_plan.plan_digest() != after
 
 
 @pytest.mark.parametrize("coordinate", ["negative", "outside", "wrong-count", "unknown"])
@@ -83,14 +172,28 @@ def test_core_runner_preserves_local_history_and_user_pytest_options(monkeypatch
     monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
     monkeypatch.setenv("CONFORMANCE_INCLUDE_HISTORY", str(history).lower())
     monkeypatch.setenv("PYTEST_ADDOPTS", "--maxfail=2")
+    monkeypatch.setenv("GH_TOKEN", "test-token")
     monkeypatch.setattr(ci_plan.subprocess, "run", lambda args, **kwargs: calls.append((args, kwargs)))
-    ci_plan.run_lane("core")
+    before = ci_plan.plan_digest()
+    ci_plan.run_lane("core", family="kimi_k2")
+    assert ci_plan.plan_digest() == before
     assert calls[0][0][1:] == [str(ci_plan.ROOT / "conformance/utils/src/viewer_catalog.py"), "--check",
                                    *(["--include-history"] if history else [])]
     command, options = calls[1]
     assert command[1:3] == ["-m", "pytest"]
+    assert "--durations=25" in ci_plan.pytest_arguments("core")
+    assert "-vv" in ci_plan.pytest_arguments("core")
+    core = ci_plan.lane_config("core")
+    monkeypatch.setattr(ci_plan, "LANES", tuple(replace(lane, processes=0) if lane is core else lane
+                                              for lane in ci_plan.LANES))
+    assert "--durations=25" not in ci_plan.pytest_arguments("core")
+    assert "-vv" not in ci_plan.pytest_arguments("core")
     assert options["env"]["PYTEST_ADDOPTS"] == "--maxfail=2"
     assert options["env"]["CONFORMANCE_INCLUDE_HISTORY"] == str(history).lower()
+    assert "GH_TOKEN" not in options["env"]
+    assert "GH_TOKEN" not in os.environ
+    family_index = command.index("--family")
+    assert command[family_index:family_index + 2] == ["--family", "kimi_k2"]
 
 
 def test_ci_runner_forces_history_and_clears_stale_resource_coordinates(monkeypatch):
@@ -118,6 +221,7 @@ def test_ci_runner_forces_history_and_clears_stale_resource_coordinates(monkeypa
 
 def test_fixture_baseline_is_unfiltered_and_has_no_worker_identity(tmp_path, monkeypatch):
     calls = []
+    monkeypatch.delenv("GITHUB_REF", raising=False)
     monkeypatch.setenv("GITHUB_ACTIONS", "true")
     monkeypatch.setenv("RUNNER_TEMP", str(tmp_path))
     monkeypatch.delenv("CONFORMANCE_BASELINE_DIR", raising=False)
@@ -132,7 +236,134 @@ def test_fixture_baseline_is_unfiltered_and_has_no_worker_identity(tmp_path, mon
     assert not any(name.startswith("CONFORMANCE_PLAN_") for name in baseline_environment)
     assert baseline_environment["CONFORMANCE_SELECTION_DIR"] == str(tmp_path / "baseline-selection")
     assert baseline_environment["CONFORMANCE_INCLUDE_HISTORY"] == "true"
+    assert "GH_TOKEN" not in baseline_environment
+    assert "GH_TOKEN" not in calls[1][1]["env"]
     assert calls[1][1]["env"]["CONFORMANCE_PLAN_ENTRY"] == ci_plan.entry("fixtures", 0, 1)["id"]
+
+
+@pytest.mark.parametrize("case,expected_branch", [
+    ("main_push", None), ("mirror_reuses_main", "main"), ("mirror_passed", "pull-request/123"),
+    ("main_dispatch", None),
+    ("mirror_dispatch", "pull-request/123"), ("changed", None), ("unrelated_history", None),
+    ("failed", None), ("skipped", None), ("wrong_attempt", None), ("stale_checkout", None),
+    ("network_error", None), ("incomplete_response", None), ("bad_status", None),
+    ("rate_limit", None), ("local", None),
+])
+def test_replay_skips_only_for_inputs_from_a_successful_fixture_job(monkeypatch, case, expected_branch):
+    head, main, upstream_run, mirror_run = [character * 40 for character in "abcd"]
+    is_main = case.startswith("main")
+    environment = {"GITHUB_ACTIONS": "false" if case == "local" else "true",
+                   "GITHUB_REPOSITORY": "ai-dynamo/frontend-crates",
+                   "GITHUB_EVENT_NAME": "workflow_dispatch" if case.endswith("dispatch") else "push",
+                   "GITHUB_REF": f"refs/heads/{'main' if is_main else 'pull-request/123'}",
+                   "GITHUB_SHA": main if case == "stale_checkout" else head}
+    api_calls = []
+    monkeypatch.delenv("GH_TOKEN", raising=False)
+
+    def git(command, **kwargs):
+        assert "GH_TOKEN" not in kwargs["env"]
+        args = command[1:]
+        if args == ["rev-parse", "HEAD"]:
+            return subprocess.CompletedProcess(command, 0, f"{head}\n")
+        if args == ["rev-parse", "--verify", "refs/remotes/origin/main^{commit}"]:
+            assert not is_main
+            return subprocess.CompletedProcess(command, 0, f"{main}\n")
+        if args[:2] == ["merge-base", "--is-ancestor"]:
+            base, tip = args[2:]
+            assert tip == (main if base == upstream_run else head)
+            return subprocess.CompletedProcess(command, int(case == "unrelated_history"))
+        assert args[:5] == ["diff", "--quiet", "--no-ext-diff", "--no-textconv", "--no-renames"]
+        base = args[5]
+        assert args[6:] == ["--", *ci_plan.REPLAY_INPUTS]
+        assert kwargs["check"] is False
+        changed = case == "changed" or (base == upstream_run and case in {"mirror_passed", "mirror_dispatch"})
+        return subprocess.CompletedProcess(command, int(changed))
+
+    def actions(path, actions_token):
+        assert actions_token == "test-token"
+        api_calls.append(path)
+        if case == "network_error":
+            raise OSError("unreachable")
+        if case == "incomplete_response":
+            raise IncompleteRead(b"{}")
+        if case == "bad_status":
+            raise BadStatusLine("malformed response")
+        if case == "rate_limit":
+            raise HTTPError(path, 403, "API rate limit exceeded", {}, None)
+        if path.startswith("workflows/"):
+            branch, = parse_qs(urlsplit(path).query)["branch"]
+            is_upstream = branch == "main"
+            return {"workflow_runs": [{
+                "path": ".github/workflows/ci.yml", "event": "push", "head_branch": branch,
+                "head_repository": {"full_name": "ai-dynamo/frontend-crates"}, "status": "completed",
+                "head_sha": upstream_run if is_upstream else mirror_run,
+                "id": 1 if is_upstream else 2, "run_attempt": 3,
+            }]}
+        run_id = int(path.split("/")[1])
+        assert path == f"runs/{run_id}/attempts/3/jobs?per_page=100"
+        return {"jobs": [{
+            "name": "conformance-fixtures", "head_sha": upstream_run if run_id == 1 else mirror_run,
+            "run_id": run_id, "run_attempt": 2 if case == "wrong_attempt" else 3, "status": "completed",
+            "conclusion": {"failed": "failure", "skipped": "skipped"}.get(case, "success"),
+        }]}
+
+    monkeypatch.setattr(ci_plan.subprocess, "run", git)
+    monkeypatch.setattr(ci_plan, "_replay_actions", actions)
+    reason = ci_plan.replay_skip_reason(environment, actions_token="test-token")
+    if expected_branch:
+        run_id, revision = (1, upstream_run) if expected_branch == "main" else (2, mirror_run)
+        assert reason == f"Latest v1 replay inputs unchanged from successful conformance-fixtures run {run_id}, attempt 3 ({revision})"
+    else:
+        assert reason is None
+    if case in {"main_push", "main_dispatch", "local", "stale_checkout"}:
+        assert api_calls == []
+    if case == "mirror_reuses_main":
+        assert len(api_calls) == 2
+        assert parse_qs(urlsplit(api_calls[0]).query)["branch"] == ["main"]
+        assert api_calls[1] == "runs/1/attempts/3/jobs?per_page=100"
+    if case in {"changed", "unrelated_history"}:
+        assert all(path.startswith("workflows/") for path in api_calls)
+
+
+def test_fixtures_receipt_counts_unchanged_replay_as_a_skip(tmp_path, monkeypatch):
+    node = f"{ci_plan.TESTS}/test_replay_latest.py::test_latest_v1_replay_matches_committed_yaml"
+    nested_runner = f"{ci_plan.TESTS}/test_ci_plan.py::test_all_keeps_local_full_suite_without_ci_partition"
+    reason = f"Latest v1 replay inputs unchanged since {'a' * 40}"
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    monkeypatch.setenv("RUNNER_TEMP", str(tmp_path))
+    monkeypatch.setenv("CONFORMANCE_SELECTION_DIR", str(tmp_path / "selections"))
+    monkeypatch.delenv("PYTEST_ADDOPTS", raising=False)
+    monkeypatch.setattr(ci_plan, "pytest_arguments", lambda _lane: [node, nested_runner])
+    monkeypatch.setattr(ci_plan, "baseline", lambda *_args: None)
+    monkeypatch.setenv("GH_TOKEN", "test-token")
+    real_run = subprocess.run
+    child_environments = []
+
+    def run_child(args, **kwargs):
+        child_environments.append(kwargs["env"])
+        return real_run(args, **kwargs)
+
+    monkeypatch.setattr(ci_plan.subprocess, "run", run_child)
+
+    def select_replay(environment, *, actions_token):
+        assert actions_token == "test-token"
+        assert "GH_TOKEN" not in environment
+        assert "GH_TOKEN" not in os.environ
+        assert "GH_TOKEN" not in ci_plan.dynamo_version.git_subprocess_env()
+        return reason
+
+    monkeypatch.setattr(ci_plan, "replay_skip_reason", select_replay)
+
+    ci_plan.run_lane("fixtures", python=sys.executable)
+
+    receipt, = verify_ci_selection.read_assignments(tmp_path / "selections")
+    assert "GH_TOKEN" not in os.environ
+    assert child_environments
+    assert all("GH_TOKEN" not in environment for environment in child_environments)
+    assert receipt["selected"] == sorted([node, nested_runner])
+    assert sorted(verify_ci_selection.assignment_nodes(receipt)) == receipt["selected"]
+    assert receipt["junit_passed"] == 1
+    assert reason in receipt["junit_xml"]
 
 
 def test_matrix_cli_uses_same_plan():
@@ -140,8 +371,114 @@ def test_matrix_cli_uses_same_plan():
     assert json.loads(result.stdout) == ci_plan.plan()
 
 
-def test_all_keeps_local_full_suite_without_ci_partition(monkeypatch):
+def test_setup_leaves_git_facts_to_git_by_default(monkeypatch, tmp_path):
+    runner = tmp_path / "runner"
+    runner.mkdir()
+    command_path = tmp_path / "github-path"
+    command_env = tmp_path / "github-env"
+    command_path.touch()
+    command_env.touch()
+    monkeypatch.setenv("RUNNER_TEMP", str(runner))
+    monkeypatch.setenv("GITHUB_PATH", str(command_path))
+    monkeypatch.setenv("GITHUB_ENV", str(command_env))
+    monkeypatch.setenv("PATH", os.environ["PATH"])
+    monkeypatch.setenv("CONFORMANCE_CI_PYTHON", os.environ.get("CONFORMANCE_CI_PYTHON", ""))
+    monkeypatch.setenv("CONFORMANCE_CI_PYTHON", "previous-python")
+    monkeypatch.delenv(ci_plan.dynamo_version.GIT_FACTS_ENV, raising=False)
+    monkeypatch.setattr(ci_plan.dynamo_version, "git_facts", lambda _root: {"git_commit": "abc"})
+    monkeypatch.setattr(ci_plan.subprocess, "run", lambda *_args, **_kwargs: None)
+
+    ci_plan.setup()
+
+    assert not (runner / "conformance-git-facts.json").exists()
+    assert ci_plan.dynamo_version.GIT_FACTS_ENV not in command_env.read_text()
+    assert ci_plan.dynamo_version.GIT_FACTS_ENV not in os.environ
+
+
+def test_setup_exports_git_facts_only_when_requested(monkeypatch, tmp_path):
+    runner = tmp_path / "runner"
+    runner.mkdir()
+    command_env = tmp_path / "github-env"
+    command_env.touch()
+    monkeypatch.setenv("RUNNER_TEMP", str(runner))
+    monkeypatch.setenv("GITHUB_ENV", str(command_env))
+    monkeypatch.setenv("PATH", os.environ["PATH"])
+    monkeypatch.delenv(ci_plan.dynamo_version.GIT_FACTS_ENV, raising=False)
+    monkeypatch.setattr(ci_plan.dynamo_version, "git_facts", lambda _root: {"git_commit": "abc"})
+    monkeypatch.setattr(ci_plan.subprocess, "run", lambda *_args, **_kwargs: None)
+
+    monkeypatch.setenv("CONFORMANCE_CI_PYTHON", os.environ.get("CONFORMANCE_CI_PYTHON", ""))
+    ci_plan.setup(export_git_facts=True)
+
+    facts = runner / "conformance-git-facts.json"
+    assert json.loads(facts.read_text()) == {"git_commit": "abc"}
+    assert f"{ci_plan.dynamo_version.GIT_FACTS_ENV}={facts}" in command_env.read_text().splitlines()
+    assert os.environ[ci_plan.dynamo_version.GIT_FACTS_ENV] == str(facts)
+    os.environ.pop(ci_plan.dynamo_version.GIT_FACTS_ENV, None)
+
+
+def test_junit_xml_cli_passes_the_exact_path(monkeypatch, tmp_path):
+    path = tmp_path / "reports" / "suite.xml"
     calls = []
+    monkeypatch.setattr(sys, "argv", [ci_plan.__file__, "--run", "all", "--junit-xml", str(path)])
+    monkeypatch.setattr(ci_plan, "run_lane", lambda *args, **kwargs: calls.append((args, kwargs)))
+    ci_plan.main()
+    assert calls == [(('all', None, None), {"python": None, "family": None, "junit_xml": path})]
+
+
+def test_git_facts_cli_output_reuses_release_fingerprint(monkeypatch, tmp_path):
+    path = tmp_path / "facts" / "git.json"
+    subprocess.run([sys.executable, ci_plan.__file__, "--git-facts", str(path)], check=True)
+    facts = json.loads(path.read_bytes())
+    assert facts["repo_root"] == str(ci_plan.ROOT.resolve())
+    monkeypatch.setenv(ci_plan.dynamo_version.GIT_FACTS_ENV, str(path))
+    source_revisions = []
+    source_fingerprint = ci_plan.dynamo_version.source_fingerprint
+
+    def record_source_fingerprint(root, revision=None, **kwargs):
+        source_revisions.append(revision)
+        return source_fingerprint(root, revision=revision, **kwargs)
+
+    monkeypatch.setattr(ci_plan.dynamo_version, "source_fingerprint", record_source_fingerprint)
+    provenance = ci_plan.dynamo_version.dynamo_v2_provenance(ci_plan.ROOT)
+    assert provenance["git_commit"] == facts["git_commit"]
+    assert provenance["git_head_tree"] == facts["git_head_tree"]
+    assert source_revisions == [None]
+
+
+def test_stale_git_facts_do_not_label_replaced_parser_source(tmp_path, monkeypatch):
+    root = tmp_path / "repo"
+    (root / "parsers/v2/src").mkdir(parents=True)
+    (root / "parsers/v2/Cargo.toml").write_text('[package]\nname = "dynamo-parsers-v2"\nversion = "0.10.14"\n')
+    source = root / "parsers/v2/src/lib.rs"
+    source.write_text("pub fn parser() {}\n")
+    subprocess.run(["git", "init", "-q", str(root)], check=True)
+    subprocess.run(["git", "-C", str(root), "add", "."], check=True)
+    subprocess.run(["git", "-C", str(root), "-c", "user.name=Fixture", "-c", "user.email=fixture@example.com",
+                    "commit", "-q", "-m", "release"], check=True)
+    subprocess.run(["git", "-C", str(root), "-c", "user.name=Fixture", "-c", "user.email=fixture@example.com",
+                    "tag", "-a", "dynamo-parsers-v2-v0.10.14", "-m", "release"], check=True)
+    stale_facts = ci_plan.dynamo_version.git_facts(root)
+    (root / "conformance-git-facts.json").write_text(json.dumps(stale_facts))
+    source.write_text("pub fn parser() { changed(); }\n")
+    subprocess.run(["git", "-C", str(root), "add", "."], check=True)
+    subprocess.run(["git", "-C", str(root), "-c", "user.name=Fixture", "-c", "user.email=fixture@example.com",
+                    "commit", "-q", "-m", "changed parser source"], check=True)
+    current_head = subprocess.run(["git", "-C", str(root), "rev-parse", "HEAD"], check=True,
+                                  capture_output=True, text=True).stdout.strip()
+    monkeypatch.setenv(ci_plan.dynamo_version.GIT_FACTS_ENV, str(root / "conformance-git-facts.json"))
+
+    provenance = ci_plan.dynamo_version.dynamo_v2_provenance(root)
+
+    assert provenance["kind"] == "unpublished"
+    assert provenance["label"] == f"0.10.14+source.{provenance['source_sha256']}"
+    assert provenance["source_sha256"] != stale_facts["source_sha256"]
+    assert provenance["git_commit"] == current_head
+
+
+def test_all_keeps_local_full_suite_without_ci_partition(monkeypatch, tmp_path):
+    calls = []
+    real_run = subprocess.run
     monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
     monkeypatch.setenv("CONFORMANCE_INCLUDE_HISTORY", "false")
     stale = str(len(ci_plan.plan()) + 1)
@@ -150,12 +487,40 @@ def test_all_keeps_local_full_suite_without_ci_partition(monkeypatch):
     monkeypatch.setenv("CONFORMANCE_PLAN_ENTRY", "stale")
     monkeypatch.setattr(ci_plan.subprocess, "run", lambda args, **kwargs: calls.append((args, kwargs)))
     ci_plan.run_lane("all")
-    assert calls[1][0][1:] == ["-m", "pytest", "conformance/utils/tests", "-q"]
+    assert calls[1][0][1:5] == ["-m", "pytest", "conformance/utils/tests", "-q"]
     environment = calls[1][1]["env"]
     assert environment["CONFORMANCE_PARITY_SHARD"] == "0"
     assert environment["CONFORMANCE_PARITY_SHARDS"] == "1"
     assert "CONFORMANCE_PLAN_ENTRY" not in environment
     assert environment["CONFORMANCE_INCLUDE_HISTORY"] == "false"
+    explicit_report = tmp_path / "reports" / "lane.xml"
+    ci_plan.run_lane("all", junit_xml=explicit_report)
+    assert calls[-1][0][-1] == str(explicit_report.resolve())
+    selection = tmp_path / "selections-default"
+    monkeypatch.setenv("CONFORMANCE_SELECTION_DIR", str(selection))
+    monkeypatch.setenv("CONFORMANCE_JUNIT_DIR", str(tmp_path / "junit"))
+    monkeypatch.setattr(ci_plan, "pytest_arguments", lambda _lane: [
+        "conformance/utils/tests/test_argument_folding.py", "-q",
+    ])
+    monkeypatch.setattr(ci_plan, "baseline", lambda *_args: None)
+    monkeypatch.setattr(ci_plan.subprocess, "run", real_run)
+    ci_plan.run_lane("fixtures")
+    default_receipt_path, = selection.glob("*.json")
+    default_receipt = json.loads(default_receipt_path.read_bytes())
+    assert "family" not in default_receipt
+    assert "junit_xml" not in default_receipt
+
+    selection = tmp_path / "selections-explicit"
+    monkeypatch.setenv("CONFORMANCE_SELECTION_DIR", str(selection))
+    explicit_report = tmp_path / "reports" / "fixtures.xml"
+    ci_plan.run_lane("fixtures", junit_xml=explicit_report)
+    assert explicit_report.is_file()
+    receipts = list(selection.glob("*.json"))
+    assert len(receipts) == 1
+    receipt = json.loads(receipts[0].read_bytes())
+    assert "family" not in receipt
+    assert receipt["junit_xml"].count("<testcase") == 2
+    assert 'name="nodeid"' in receipt["junit_xml"]
 
 
 def test_local_qualification_covers_full_corpus_until_sharding_is_explicit(monkeypatch):
@@ -187,41 +552,53 @@ def test_local_qualification_covers_full_corpus_until_sharding_is_explicit(monke
         assert 0 < len(selected(environment)) < len(resources)
 
 
-@pytest.mark.parametrize("lane", [lane for lane in ci_plan.LANES if lane.partition != "none"], ids=lambda lane: lane.name)
-def test_local_partitioned_lanes_run_fully_unless_coordinates_are_explicit(monkeypatch, lane):
+def lane_params(lanes):
+    groups = {}
+    for lane in lanes:
+        # Exercise native-browser under the existing viewer ID to preserve collection IDs.
+        identifier = "viewer" if lane.name == "native-browser" else lane.name
+        groups.setdefault(identifier, []).append(lane.name)
+    return [pytest.param(names, id=identifier) for identifier, names in groups.items()]
+
+
+@pytest.mark.parametrize("lanes", lane_params(lane for lane in ci_plan.LANES if lane.partition != "none"))
+def test_local_partitioned_lanes_run_fully_unless_coordinates_are_explicit(monkeypatch, lanes):
     calls = []
     monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
     monkeypatch.delenv("CONFORMANCE_PARITY_SHARD", raising=False)
     monkeypatch.delenv("CONFORMANCE_PARITY_SHARDS", raising=False)
-    # Keep an operator-supplied subset option without adding a competing group.
-    options = f"--conformance-group=0/{lane.count}" if lane.partition == "tests" else "--maxfail=2"
-    monkeypatch.setenv("PYTEST_ADDOPTS", options)
     monkeypatch.setattr(ci_plan.subprocess, "run", lambda args, **kwargs: calls.append((args, kwargs["env"])))
-    ci_plan.run_lane(lane.name)
-    command, environment = calls[-1]
-    assert not any(argument.startswith("--conformance-group") for argument in command)
-    assert environment["PYTEST_ADDOPTS"] == options
-    assert environment["CONFORMANCE_PARITY_SHARD"] == "0"
-    assert environment["CONFORMANCE_PARITY_SHARDS"] == "1"
-    assert not any(name.startswith("CONFORMANCE_PLAN_") for name in environment)
-    assert "CONFORMANCE_CI_LANE" not in environment
-    ci_plan.run_lane(lane.name, lane.count - 1, lane.count)
-    command, environment = calls[-1]
-    assert environment["CONFORMANCE_PLAN_ENTRY"] == ci_plan.entry(lane.name, lane.count - 1, lane.count)["id"]
-    if lane.partition == "tests":
-        assert f"--conformance-group={lane.count - 1}/{lane.count}" in command
-    else:
-        assert environment["CONFORMANCE_PARITY_SHARD"] == str(lane.count - 1)
-        assert environment["CONFORMANCE_PARITY_SHARDS"] == str(lane.count)
+    for name in lanes:
+        lane = ci_plan.lane_config(name)
+        # Keep an operator-supplied subset option without adding a competing group.
+        options = f"--conformance-group=0/{lane.count}" if lane.partition == "tests" else "--maxfail=2"
+        monkeypatch.setenv("PYTEST_ADDOPTS", options)
+        ci_plan.run_lane(lane.name)
+        command, environment = calls[-1]
+        assert not any(argument.startswith("--conformance-group") for argument in command)
+        assert environment["PYTEST_ADDOPTS"] == options
+        assert environment["CONFORMANCE_PARITY_SHARD"] == "0"
+        assert environment["CONFORMANCE_PARITY_SHARDS"] == "1"
+        assert not any(name.startswith("CONFORMANCE_PLAN_") for name in environment)
+        assert "CONFORMANCE_CI_LANE" not in environment
+        ci_plan.run_lane(lane.name, lane.count - 1, lane.count)
+        command, environment = calls[-1]
+        assert environment["CONFORMANCE_PLAN_ENTRY"] == ci_plan.entry(lane.name, lane.count - 1, lane.count)["id"]
+        if lane.partition == "tests":
+            assert f"--conformance-group={lane.count - 1}/{lane.count}" in command
+        else:
+            assert environment["CONFORMANCE_PARITY_SHARD"] == str(lane.count - 1)
+            assert environment["CONFORMANCE_PARITY_SHARDS"] == str(lane.count)
 
 
-@pytest.mark.parametrize("lane", [lane for lane in ci_plan.LANES if lane.count > 1], ids=lambda lane: lane.name)
-def test_multiworker_ci_requires_explicit_coordinates(monkeypatch, lane):
+@pytest.mark.parametrize("lanes", lane_params(lane for lane in ci_plan.LANES if lane.count > 1))
+def test_multiworker_ci_requires_explicit_coordinates(monkeypatch, lanes):
     monkeypatch.setenv("GITHUB_ACTIONS", "true")
     monkeypatch.delenv("CONFORMANCE_PARITY_SHARD", raising=False)
     monkeypatch.delenv("CONFORMANCE_PARITY_SHARDS", raising=False)
-    with pytest.raises(ValueError, match="require explicit coordinates"):
-        ci_plan.run_lane(lane.name)
+    for name in lanes:
+        with pytest.raises(ValueError, match="require explicit coordinates"):
+            ci_plan.run_lane(name)
 
 
 def test_local_resource_environment_preserves_unplanned_sharding(monkeypatch):
@@ -248,8 +625,10 @@ def test_setup_exposes_virtualenv_to_same_process_children(tmp_path, monkeypatch
     monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
     monkeypatch.setenv("PATH", os.environ["PATH"])
     monkeypatch.setenv("CONFORMANCE_CI_PYTHON", "previous-python")
+    monkeypatch.setattr(ci_plan.dynamo_version, "git_facts", lambda _root: {"git_commit": "abc"})
     monkeypatch.setattr(ci_plan.subprocess, "run", lambda args, **kwargs: calls.append((args, kwargs)))
-    monkeypatch.setattr(sys, "argv", [ci_plan.__file__, "--setup", "--run", "core"])
+    monkeypatch.setenv(ci_plan.dynamo_version.GIT_FACTS_ENV, "")
+    monkeypatch.setattr(sys, "argv", [ci_plan.__file__, "--setup", "--export-git-facts", "--run", "core"])
     ci_plan.main()
     binary = tmp_path / "conformance-ci-venv/bin"
     python = str(binary / "python3")
@@ -258,7 +637,11 @@ def test_setup_exposes_virtualenv_to_same_process_children(tmp_path, monkeypatch
         assert options["env"]["PATH"].split(os.pathsep)[0] == str(binary)
         assert options["env"]["CONFORMANCE_CI_PYTHON"] == python
     assert (tmp_path / "github-path").read_text().splitlines()[-1] == str(binary)
-    assert (tmp_path / "github-env").read_text().splitlines()[-1] == f"CONFORMANCE_CI_PYTHON={python}"
+    assert (tmp_path / "github-env").read_text().splitlines() == [
+        f"CONFORMANCE_CI_PYTHON={python}",
+        f"{ci_plan.dynamo_version.GIT_FACTS_ENV}={tmp_path / 'conformance-git-facts.json'}",
+    ]
+    os.environ.pop(ci_plan.dynamo_version.GIT_FACTS_ENV, None)
 
 
 @pytest.mark.parametrize("case", ["shard-only", "count-only", "custom", "negative-index", "outside", "zero-count", "negative-count"])
@@ -337,7 +720,8 @@ def test_lane_file_preserves_all_worker_defaults():
     lanes, fixtures = ci_plan.load_lanes()
     assert lanes == ci_plan.LANES
     assert fixtures == ci_plan.FIXTURES
-    assert len(ci_plan.plan()) == 16
+    assert not any(item["lane"] == fixtures.name for item in ci_plan.plan())
+    assert ci_plan.entry(fixtures.name)["id"] == "fixtures-0"
 
 
 def test_comparison_browser_module_uses_sharded_viewer_lane():

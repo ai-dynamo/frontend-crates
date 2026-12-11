@@ -23,8 +23,9 @@ from fixture_test_support import (assert_viewer_data_matches_history, capture_re
                                   identity_for_key)
 from test_browser_viewer import _driver, _ready, _server, _choose_engine
 from test_browser_smoke import _RECORD_FIRST_VISIBLE_MATRIX_JS
-import capture_sources
 import unified_history
+from normalized_yaml import NATIVE_LATEST_LABEL
+from fixture_test_support import latest_capture_version
 
 
 @pytest.mark.parametrize("protocol", ["file", "http"])
@@ -68,7 +69,11 @@ def test_latest_html_alone_compares_and_downloads_without_external_data(publishe
             visible_captures.update(available)
             for descriptor in (item for item in descriptors if item['key'] in available):
                 implementation, version = descriptor['identity'].split('@')
-                if implementation in {"dynamo_v1", "dynamo_v1_jail"}:
+                if implementation == "dynamo_v2":
+                    assert version == versions[implementation][-1] == NATIVE_LATEST_LABEL
+                    assert descriptor['release_choice'] == 'Latest'
+                    assert descriptor['version'] is None
+                elif implementation in {"dynamo_v1", "dynamo_v1_jail"}:
                     assert version == descriptor['release_choice'] == 'Latest'
                     assert descriptor['version'] == versions[implementation][-1]
                 else:
@@ -79,8 +84,8 @@ def test_latest_html_alone_compares_and_downloads_without_external_data(publishe
         policy = catalog["metadata"]["selection_policy"]["unified"]
         candidates = [row for row in catalog["sources"]["candidates"] if row["mode"] == "unified"]
         for candidate in candidates:
-            newest = max((row["version"] for row in candidates if row["implementation"] == candidate["implementation"]),
-                         key=unified_history._capture_release_sort_key)
+            newest = latest_capture_version(row["version"] for row in candidates
+                                            if row["implementation"] == candidate["implementation"])
             identity = f"{candidate['implementation']}@{candidate['version']}"
             if candidate["implementation"] == policy["reference"]:
                 key = "dynamo" if candidate["version"] == newest else f"dynamo@{candidate['version']}"
@@ -170,22 +175,24 @@ def test_full_history_selection_urls_and_original_downloads(history_source, hist
         _ready(driver, "tab-unified")
         assert driver.execute_script("return document.getElementById('tab-unified')._comparisonSelection.keys") == historical
         assert driver.execute_script("return [...document.querySelectorAll('#tab-unified .matrix-segments')].some(box => box.children.length === 2)")
-        inventory = capture_sources.verify(history_source, capture_sources.history_pin(Path(__file__).resolve().parents[3], history_source))
-        legacy = next(row for row in inventory["files"] if row["path"].startswith("conformance/fixtures/") and row["path"].endswith(".tar.gz"))
         current = next(row for row in catalog["capture_generation"]["current"]
                        if row["surface"] == "unified" and row["family"] == "qwen3" and row["implementation"] == "dynamo_v2")
         older = min((row for row in catalog["sources"]["original_unified"]
-                     if row["family"] == "qwen3" and row["implementation"] == "dynamo_v2"),
+                     if row["family"] == "qwen3" and row["implementation"] == "dynamo_v2"
+                     and row["kind"] == "history"),
                     key=lambda row: unified_history._capture_release_sort_key(row["version"]))
-        assert unified_history._capture_release_sort_key(older["version"]) < unified_history._capture_release_sort_key(current["version"])
+        assert current["version"] == NATIVE_LATEST_LABEL
+        assert older["version"] != current["version"]
         checkout = Path(__file__).resolve().parents[3]
         original = historical_source_bytes(history_source, older["path"])
         current_original = (checkout / current["yaml_path"]).read_bytes()
-        selection = json.loads((checkout / current["yaml_path"]).read_bytes().split(b"\n", 1)[0].removeprefix(b"capture_selection: "))
-        latest_payload = (checkout / current["yaml_path"]).read_bytes().split(b"\n", 1)[1]
-        assert hashlib.sha256(latest_payload).hexdigest() == selection["payload_sha256"]
-        for path, expected, size in ((legacy["path"], legacy["sha256"], legacy["size"]),
-                                     (older["path"], hashlib.sha256(original).hexdigest(), len(original)),
+        assert hashlib.sha256(current_original).hexdigest() == current["sha256"]
+        lineage = next(row for row in catalog['sources']['original_unified']
+                       if row['family'] == 'nemotron_v3' and row['implementation'] == 'vllm_rust'
+                       and row['version'] == '0.26.0')
+        lineage_original = historical_source_bytes(history_source, lineage['path'])
+        for path, expected, size in ((older["path"], hashlib.sha256(original).hexdigest(), len(original)),
+                                     (lineage['path'], hashlib.sha256(lineage_original).hexdigest(), len(lineage_original)),
                                      (current["source"], hashlib.sha256(current_original).hexdigest(), len(current_original))):
             before = len(requests)
             driver.get(url + "?" + urlencode({"raw": path}))

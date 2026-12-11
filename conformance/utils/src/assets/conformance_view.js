@@ -2,48 +2,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Maintained matrix view: mount the catalog shell, then update active tab models.
 (function () {
-  // --- Theme (light / dark) --------------------------------------------------
-  // The page was light while every popup was dark, so the two surfaces disagreed. One
-  // switch drives both via `data-theme` on <html>; CSS carries the per-surface overrides.
-  // Persisted in a COOKIE, not a URL param — the query string is reserved for the
-  // click-driven compare/selection state, and the theme must not be shareable noise.
-  var THEME_COOKIE = 'conformance_theme';
-  var THEME_GLYPH = { light: '\u25D1', dark: '\u25D0' };  // ◑ / ◐
-
-  function readCookie(name) {
-    var parts = String(document.cookie || '').split(';');
-    for (var i = 0; i < parts.length; i++) {
-      var kv = parts[i].split('=');
-      if (kv[0].trim() === name) { return decodeURIComponent((kv[1] || '').trim()); }
-    }
-    return null;
-  }
-  // localStorage backs the cookie because a `file://` page cannot set one — the rendered
-  // HTML is opened both ways (served over http, and straight off disk), and a preference
-  // that silently forgets itself in one of them is worse than no preference.
-  function readStored() {
-    try { return window.localStorage.getItem(THEME_COOKIE); } catch (e) { return null; }
-  }
-  function currentTheme() {
-    var t = readCookie(THEME_COOKIE) || readStored();
-    return t === 'dark' || t === 'light' ? t : 'light';
-  }
-  function applyTheme(theme) {
-    document.documentElement.setAttribute('data-theme', theme);
-    // 1 year, path=/ so it holds for every rendered page in the tree.
-    document.cookie = THEME_COOKIE + '=' + theme + ';path=/;max-age=31536000;samesite=lax';
-    try { window.localStorage.setItem(THEME_COOKIE, theme); } catch (e) { /* private mode */ }
-    var btns = document.querySelectorAll('[data-theme-toggle]');
-    for (var i = 0; i < btns.length; i++) { btns[i].textContent = THEME_GLYPH[theme]; }
-  }
-  // Apply before the table is built so there is no flash of the wrong theme.
-  applyTheme(currentTheme());
-  document.addEventListener('click', function (e) {
-    var b = e.target && e.target.closest ? e.target.closest('[data-theme-toggle]') : null;
-    if (!b) { return; }
-    applyTheme(currentTheme() === 'dark' ? 'light' : 'dark');
-  }, false);
-
   // --- Escaping helpers ------------------------------------------------------
   // Every plain-text value from the model is escaped before insertion. Fields
   // whose name ends in `_html` (label_html, model_label_html, legend_html,
@@ -394,10 +352,18 @@
   function chunkDeltaHtml(input, ctx) {
     var mc = (typeof window !== 'undefined') && window.__markupColorize;
     var chunks = input.chunks || [];
-    if (!mc) {
-      return chunks.map(function (ch) { return escapeHtml(ch.delta_text || ''); });
-    }
-    return mc.colorizeLinkedStreamDeltas(chunks, input.family == null ? null : input.family, _familyMarkers, ctx);
+    var text = mc
+      ? mc.colorizeLinkedStreamDeltas(chunks, input.family == null ? null : input.family, _familyMarkers, ctx)
+      : chunks.map(function (ch) { return escapeHtml(ch.delta_text || ''); });
+    return chunks.map(function (ch, index) {
+      if (!Array.isArray(ch.token_ids) || !Array.isArray(ch.admitted_pieces)) { return text[index]; }
+      // Token IDs and admitted bytes are independent inputs. Keep controls, null,
+      // empty strings and delayed byte releases visible without inventing text.
+      return '<span class="fldl">token_ids=[' + escapeHtml(ch.token_ids.map(String).join(', '))
+        + ']</span><br><span class="fldl">admitted_pieces=['
+        + escapeHtml(ch.admitted_pieces.map(function (piece) { return piece === null ? 'null' : JSON.stringify(piece); }).join(', '))
+        + ']</span><br>' + text[index];
+    });
   }
 
   function buildChartHtml(m, ctx) {
@@ -511,6 +477,12 @@
       key: 'structural_tag', optional: true,
       gloss: function () {
         return 'XGrammar checks the response schema and rejected streams before native parsing';
+      }
+    },
+    {
+      key: 'model_context', optional: true,
+      gloss: function () {
+        return 'model-bound control token IDs and admitted-piece input; IDs are not inferred from displayed text';
       }
     }
   ];
@@ -816,6 +788,7 @@
       // (markers and values must resolve over the WHOLE stream), but the reader still
       // needs to see where one chunk ended and the next began.
       var inp = (tip && tip.input) || {};
+      var tokenInput = (inp.chunks || []).some(function (ch) { return Array.isArray(ch.token_ids) && Array.isArray(ch.admitted_pieces); });
       rows.push({
         family: row.family || '',
         label: row.model_label || row.family || '',
@@ -824,9 +797,10 @@
         init: tip ? tip.init : null,
         description: variantTips.length > 1 && tip ? tip.description : null,
         text: text ? text : null,
+        tokenInput: tokenInput,
         chunks: (inp.chunks && inp.chunks.length) ? inp.chunks : null,
         blocks: blocks,
-        reason: text ? null : (text === '' ? 'empty input — this case tests empty model text'
+        reason: text || tokenInput ? null : (text === '' ? 'empty input — this case tests empty model text'
                                            : 'n/a — ' + naReason(cell, tip)),
       });
       });
@@ -892,7 +866,7 @@
         }
         currentVariant = r.variantKey;
       }
-      var cls = r.text ? '' : ' class="gr-na"';
+      var cls = r.text || r.tokenInput ? '' : ' class="gr-na"';
       var cell, outCell;
       // ONE context per row, seeded from that row's input: every family has its own
       // marker vocabulary, and seeding from the input is what makes a value carry the
@@ -904,7 +878,10 @@
         if (r.text) { mc.colorizeLinked(r.text, r.family || null, _familyMarkers, ctx); }
         mc.sealLinkCtx(ctx);
       }
-      if (r.text && r.chunks && mc) {
+      if (r.tokenInput) {
+        cell = chunkDeltaHtml({ chunks: r.chunks, family: r.family }, ctx)
+          .join('<span class="gr-chunk-sep" title="chunk boundary">\u2B90</span>');
+      } else if (r.text && r.chunks && mc) {
         // Slice the JOINED render back apart at the chunk boundaries and mark each seam,
         // so cross-chunk coloring stays correct while the chunking stays visible.
         var parts = mc.colorizeLinkedStreamDeltas(r.chunks, r.family || null, _familyMarkers, ctx);
@@ -1327,7 +1304,7 @@
     html += '<span class="tabs-right">'
       + '<label class="checkbox-option cmp-detailed"><input type="checkbox" data-view-detailed> Detailed</label>'
       + '<button type="button" class="theme-toggle" data-theme-toggle'
-      + ' title="Switch between light and dark">' + THEME_GLYPH[currentTheme()] + '</button>'
+      + ' aria-label="Switch between light and dark" title="Switch between light and dark"></button>'
       + '<label class="checkbox-option cmp-transpose"><input type="checkbox" data-transpose-toggle> Vertical</label>'
       + '<button type="button" class="cmp-reset" data-reset title="Clear all selections and reload defaults">Reset</button>'
       + '</span></div>';

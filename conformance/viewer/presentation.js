@@ -187,8 +187,18 @@ export async function unifiedPanel(catalog, reader, { selected = null, reference
         const parseMode = captureParserRoute(descriptor, family, metadata, capture?.parserPath);
         let failure = capture ? Object.fromEntries(['unavailable', 'unavailable_code', 'error'].filter((key) => hasField(capture.value, key)).map((key) => [key, getField(capture.value, key)])) : {};
         const isDynamo = control.impl === 'dynamo';
+        const declared = !capture && source.release_choice === 'Latest'
+          && metadata.unified_capture_policy?.[source.implementation]?.no_parser_families?.includes(family);
+        // Latest v1 rows share one release, and the replay runs declared families
+        // against it, so a declared cell stands for that release.
+        const latestReleases = declared ? [...new Set(Object.values(source.family_versions || {}))] : [];
+        const cellVersion = familySource?.version || (latestReleases.length === 1 ? latestReleases[0] : null);
         if (!capturesFamily(source, family)) {
           failure = { unavailable: `No parser for ${family}` };
+        } else if (declared) {
+          // A family declared unavailable in v1 has no Latest capture file.
+          failure = { unavailable: { code: 'unsupported_family', detail: 'No registered reasoning + batch tool parser for this family' },
+            unavailable_code: metadata.unavailable_categories?.unsupported_family || 'unsupported_family' };
         } else if (!capture) {
           failure = source.family_versions ? { unavailable: source.release_choice === 'Latest' ? 'No current capture' : 'No capture for this major', unavailable_code: 'missing_capture' } : missingCapture;
         }
@@ -219,16 +229,17 @@ export async function unifiedPanel(catalog, reader, { selected = null, reference
         for (const field of ['producer_origin', 'inherited_from']) {
           if (capture && hasField(capture.value, field)) block[field] = getField(capture.value, field);
         }
-        const familyLabel = source.family_versions && familySource ? control.label.replace(source.release_choice, familySource.version) : control.label;
+        const familyLabel = source.family_versions && cellVersion ? control.label.replace(source.release_choice, cellVersion) : control.label;
         const label = source.implementation === 'dynamo_v2' && parseMode
           ? control.label.replace(/recorded history|UnifiedParser/, parseMode === 'unified' ? 'UnifiedParser' : parseMode) : familyLabel;
-        results.set(control.key, { chunks, events, verdict, failure, block, syntheticFinish, parseMode, label, version: familySource?.version || null });
+        results.set(control.key, { chunks, events, verdict, failure, block, syntheticFinish, parseMode, label, version: cellVersion });
         comparisons[control.key] = { value: events !== null ? ['events', canonicalUnifiedEvents(events)] : failed && (isDynamo || Object.hasOwn(failure, 'error')) ? ['failure'] : ['absent'],
           leak: Number(verdict === 'LEAK'), err: Number(control.key === 'dynamo' ? failed : Object.hasOwn(failure, 'error')),
           na: Number(events === null && !Object.hasOwn(failure, 'error')) };
       }
       const init = getField(request, 'init') || {};
       const chunks = request.chunks.map((chunk, index) => ({ delta_text: getField(chunk, 'delta_text', ''), finish_reason: null,
+        ...Object.fromEntries(mappingEntries(chunk).filter(([key]) => ['token_ids', 'admitted_pieces'].includes(key))),
         expected: Object.fromEntries(chosen.map(({ control }) => [control.key, results.get(control.key).chunks[index] || []])) }));
       // Recorder-only finish output must remain visible without changing the authored chunk schedule.
       const finish = chosen.some(({ control }) => results.get(control.key).syntheticFinish)
@@ -283,19 +294,12 @@ export async function buildPage(catalog, reader, options = {}) {
   return { ...pageMetadata(catalog, options), tabs };
 }
 
-const sourceAliases = {
-  'conformance/toolcalling/fixtures-v1': 'conformance/fixtures/toolcalling/fixtures-batch-v1/inputs.tar.gz',
-  'conformance/toolcalling/fixtures-stream-v1': 'conformance/fixtures/toolcalling/fixtures-stream-v1/inputs.tar.gz',
-  'conformance/reasoning/fixtures': 'conformance/fixtures/reasoning/fixtures-v1/inputs.tar.gz',
-};
-
-
 export function createSourceLink(baseUrl, publication = null, catalogRevision = null) {
   if (publication) validatePublication(publication, catalogRevision);
   return path => {
     const normalized = path.replace(/\/$/, '');
     if (!normalized || normalized.startsWith('/') || normalized.includes(':') || normalized.includes('\\') || normalized.split('/').some(part => !part || part === '.' || part === '..')) throw new Error(`Invalid source target: ${path}`);
-    const target = sourceAliases[normalized] || normalized;
+    const target = normalized;
     if (publication) {
       const kind = /\.[a-z0-9]+$/i.test(target) ? 'blob' : 'tree';
       return `https://github.com/ai-dynamo/frontend-crates/${kind}/${publication.revision}/${target}`;
@@ -308,7 +312,7 @@ export function createSourceLink(baseUrl, publication = null, catalogRevision = 
 function requestIdentity(request) {
   return { input: getField(request, 'input', ''), init: getField(request, 'init') || { starting_state: 'None', tool_output_mode: 'Native', named_tool: null },
     finish_reason: getField(request, 'finish_reason') || 'stop', tools: getField(request, 'tools'),
-    chunks: (getField(request, 'chunks') || []).map((chunk) => Object.fromEntries(mappingEntries(chunk).filter(([key]) => ['delta_text', 'token_ids', 'finish_reason'].includes(key)))) };
+    chunks: (getField(request, 'chunks') || []).map((chunk) => Object.fromEntries(mappingEntries(chunk).filter(([key]) => ['delta_text', 'token_ids', 'admitted_pieces', 'finish_reason'].includes(key)))) };
 }
 
 function withoutSyntheticFinishStep(request) {
