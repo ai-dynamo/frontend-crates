@@ -3081,6 +3081,18 @@ def _set_capture_snapshot(history: History, capture_id: str, target: dict, previ
                 inheritance_changes[key] = key in suppressed
         if inheritance_changes:
             capture["inheritance_changes"] = inheritance_changes
+    else:
+        # An explicit null inherited_from must not sit behind an earlier explicit
+        # False flag: the native publisher lets that flag win and labels the
+        # record as inherited. Restate suppression so both readers agree.
+        state = copy.deepcopy(cursor.state)
+        history._apply_capture(state, capture_id)
+        stale = {key: True for key, override in document_overrides.items()
+                 if "inherited_from" in override.get("capture_provenance", {})
+                 and override["capture_provenance"]["inherited_from"] is None
+                 and state[key].get("_suppress_inherited_from") is False}
+        if stale:
+            capture["inheritance_changes"] = {**capture.get("inheritance_changes", {}), **stale}
     cursor.advance(capture_id)
 
 
