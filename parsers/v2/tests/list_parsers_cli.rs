@@ -5,6 +5,13 @@ use std::{collections::BTreeSet, process::Command};
 
 use serde_json::{Value, json};
 
+const SNAPSHOT: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/fixtures/list_parsers.json"
+);
+const UPDATE_SNAPSHOT: &str = "UPDATE_LIST_PARSERS_SNAPSHOT";
+
+/// A descriptor diff changes behavior Dynamo can pick up on its next crate bump.
 #[test]
 fn lists_builtin_descriptors() {
     let output = Command::new(env!("CARGO_BIN_EXE_dynamo-parsers-v2"))
@@ -12,61 +19,62 @@ fn lists_builtin_descriptors() {
         .output()
         .unwrap();
     assert!(output.status.success(), "{:?}", output.stderr);
-    let registry: Value = serde_json::from_slice(&output.stdout).unwrap();
-    let parsers = registry["parsers"].as_array().unwrap();
-    let find = |family| {
-        parsers
+    if std::env::var_os(UPDATE_SNAPSHOT).as_deref() == Some(std::ffi::OsStr::new("1")) {
+        std::fs::write(SNAPSHOT, &output.stdout).expect("write parser descriptor snapshot");
+        return;
+    }
+
+    let expected = std::fs::read(SNAPSHOT).expect("read parser descriptor snapshot");
+    if output.stdout != expected {
+        let expected: Value = serde_json::from_slice(&expected).expect("snapshot JSON");
+        let actual: Value = serde_json::from_slice(&output.stdout).expect("CLI JSON");
+        let expected_parsers = expected["parsers"].as_array().expect("snapshot parsers");
+        let actual_parsers = actual["parsers"].as_array().expect("CLI parsers");
+        let difference = expected_parsers
             .iter()
-            .find(|entry| entry["family"] == family)
-            .unwrap()
+            .chain(actual_parsers)
+            .find_map(|parser| {
+                let family = parser["family"].as_str().expect("parser family");
+                match (
+                    find_family(expected_parsers, family),
+                    find_family(actual_parsers, family),
+                ) {
+                    (Some(expected), Some(actual)) => first_changed_field(expected, actual)
+                        .map(|field| format!("family {family}, field {field}")),
+                    (Some(_), None) => Some(format!("family {family} removed")),
+                    (None, Some(_)) => Some(format!("family {family} added")),
+                    (None, None) => unreachable!("family comes from one of the two lists"),
+                }
+            });
+        let difference = difference.unwrap_or_else(|| {
+            first_changed_field(&expected, &actual)
+                .unwrap_or_else(|| "JSON formatting changed".to_owned())
+        });
+        panic!(
+            "--list-parsers snapshot changed: {difference}. If intentional, regenerate with \
+             {UPDATE_SNAPSHOT}=1 cargo test --locked -p dynamo-parsers-v2 --test list_parsers_cli lists_builtin_descriptors"
+        );
+    }
+}
+
+fn find_family<'a>(parsers: &'a [Value], family: &str) -> Option<&'a Value> {
+    parsers.iter().find(|entry| entry["family"] == family)
+}
+
+fn first_changed_field(expected: &Value, actual: &Value) -> Option<String> {
+    let (Some(expected), Some(actual)) = (expected.as_object(), actual.as_object()) else {
+        return None;
     };
-
-    let mistral = find("mistral_4");
-    assert_eq!(
-        mistral["legacy_configuration_selectors"],
-        json!(["mistral"])
-    );
-    assert_eq!(mistral["required_tokens"][0]["token"], "[ARGS]");
-
-    let gpt_oss = find("gpt_oss");
-    assert_eq!(gpt_oss["aliases"], json!(["harmony"]));
-    assert_eq!(gpt_oss["token_id_input"], true);
-    let ergo = find("ergo");
-    assert_eq!(ergo["text_input"], false);
-    assert_eq!(ergo["token_id_input"], true);
-    assert_eq!(ergo["preserve_special_tokens"], true);
-    assert_eq!(find("gemma4")["thinking"]["default"], "off");
-    assert_eq!(find("gemma4")["thinking"]["disabled_start"], "response");
-    assert_eq!(find("nemotron_v3")["thinking"]["silent"], "in_reasoning");
-    assert_eq!(find("minimax_m3")["thinking"]["default"], "model_decides");
-    assert_eq!(
-        find("minimax_m3")["thinking"]["disable_for_constrained_generation"],
-        true
-    );
-    assert_eq!(find("deepseek_v4")["thinking"]["default"], "on");
-    assert_eq!(find("glm47")["thinking"]["default"], "on");
-    assert_eq!(find("kimi_k3")["thinking"]["disable_for_named_tool"], true);
-    assert_eq!(find("kimi_k2")["thinking"]["materialize_default"], true);
-    assert_eq!(find("kimi_k3")["thinking"]["materialize_default"], true);
-    assert_eq!(
-        find("deepseek_v4")["thinking"]["forward_open_reasoning"],
-        false
-    );
-    assert_eq!(
-        find("deepseek_v41")["thinking"]["forward_open_reasoning"],
-        true
-    );
-    assert_eq!(
-        find("deepseek_v4")["thinking"]["materialize_default"],
-        false
-    );
-    assert_eq!(
-        find("mistral_4")["thinking"]["keys"][0]["name"],
-        "reasoning_effort"
-    );
-    assert_eq!(find("gpt_oss")["thinking"]["default"], "on");
-    assert_eq!(ergo["thinking"]["default"], "model_decides");
-    assert!(parsers.iter().all(|entry| entry["source"] == "builtin"));
+    expected.keys().chain(actual.keys()).find_map(|key| {
+        match (expected.get(key), actual.get(key)) {
+            (Some(before), Some(after)) if before == after => None,
+            (Some(before), Some(after)) => Some(
+                first_changed_field(before, after)
+                    .map_or_else(|| key.clone(), |field| format!("{key}.{field}")),
+            ),
+            _ => Some(key.clone()),
+        }
+    })
 }
 
 #[test]
