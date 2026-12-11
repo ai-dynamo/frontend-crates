@@ -255,14 +255,15 @@ fn parse_parameters_in(
 // Whether `name` is a declared property, not a schema keyword that the bare-map
 // fallback in `parameter_schema_in` would also find.
 fn declares_property(scope: &Rc<RefScope<'_>>, name: &str) -> bool {
+    let root = scope.root();
     let (required, alternatives) = SchemaFacts::shared(scope).parameter_schemas(name);
     !required.is_empty()
         || !alternatives.is_empty()
-        || scope
-            .root()
-            .get("properties")
-            .and_then(Value::as_object)
-            .is_some_and(|properties| properties.contains_key(name))
+        || match root.get("properties").and_then(Value::as_object) {
+            Some(properties) => properties.contains_key(name),
+            // A plain parameter map (no `properties` or `type`) declares its entries.
+            None => root.get("type").is_none() && root.get(name).is_some_and(Value::is_object),
+        }
 }
 
 // A parameter's schema: one declaration borrowed from the tool schema, or
@@ -496,8 +497,9 @@ fn match_close_tags(
     let mut matched = HashMap::new();
     let mut path: Vec<String> = Vec::new();
     let tag_open = format!("{namespace_token}<");
-    // Built on the first string value, so each string finds its closer in log time.
-    let mut closers: Option<HashMap<String, Vec<(usize, usize)>>> = None;
+    // Built on the first string value. Values only move forward, so a per-name
+    // cursor finds each string's closer in amortized constant time.
+    let mut closers: Option<CloserIndex> = None;
     let mut cursor = 0;
     while let Some(tag_rel) = body[cursor..].find(tag_open.as_str()) {
         let tag_start = cursor + tag_rel;
@@ -535,12 +537,18 @@ fn match_close_tags(
                 // A string value ends at its first equivalent closer: the template
                 // writes strings unescaped, so such a closer inside one is reserved.
                 if matches!(path_kind(scope, &path), M3ParameterKind::LiteralString)
-                    && let Some(&(at, end)) = closers
+                    && let Some((spans, next)) = closers
                         .get_or_insert_with(|| closer_index(body, &tag_open))
-                        .get(&camel_case_name(name))
-                        .and_then(|spans| {
-                            spans.get(spans.partition_point(|&(start, _)| start < value_start))
-                        })
+                        .get_mut(&camel_case_name(name))
+                    && let Some(&(at, end)) = {
+                        while spans
+                            .get(*next)
+                            .is_some_and(|&(start, _)| start < value_start)
+                        {
+                            *next += 1;
+                        }
+                        spans.get(*next)
+                    }
                 {
                     matched.insert(value_start, (at, end));
                     cursor = end;
@@ -554,9 +562,13 @@ fn match_close_tags(
     Ok(matched)
 }
 
-// Every complete closer in `body`, grouped by `camel_case_name` in text order.
-fn closer_index(body: &str, tag_open: &str) -> HashMap<String, Vec<(usize, usize)>> {
-    let mut closers: HashMap<String, Vec<(usize, usize)>> = HashMap::new();
+// Complete closers by `camel_case_name`: their (start, end) spans in text order, and
+// a cursor at the first span a lookup may still return.
+type CloserIndex = HashMap<String, (Vec<(usize, usize)>, usize)>;
+
+// Every complete closer in `body`, each group's cursor at its first span.
+fn closer_index(body: &str, tag_open: &str) -> CloserIndex {
+    let mut closers = CloserIndex::new();
     let mut cursor = 0;
     while let Some(rel) = body[cursor..].find(tag_open) {
         let start = cursor + rel;
@@ -567,6 +579,7 @@ fn closer_index(body: &str, tag_open: &str) -> HashMap<String, Vec<(usize, usize
             closers
                 .entry(camel_case_name(close))
                 .or_default()
+                .0
                 .push((start, end));
         }
     }
@@ -1070,7 +1083,7 @@ mod tests {
     use crate::tool_calling::arguments::MAX_SCHEMA_WORK;
     use serde_json::json;
 
-    fn closer_tools() -> [crate::Tool; 5] {
+    fn closer_tools() -> [crate::Tool; 6] {
         let tool = |name: &str, parameters| crate::Tool {
             name: name.into(),
             description: None,
@@ -1103,6 +1116,7 @@ mod tests {
                 "loose",
                 json!({"type": "object", "additionalProperties": {"type": "integer"}}),
             ),
+            tool("plain", json!({"timeoutMs": {"type": "integer"}})),
             tool(
                 "nest",
                 json!({"properties": {"work_dir": {
@@ -1110,6 +1124,29 @@ mod tests {
                 }}}),
             ),
         ]
+    }
+
+    #[test]
+    fn string_without_an_equivalent_closer_is_paired_structurally() {
+        use crate::unified::assemble;
+        let ns = "]<]minimax[>[";
+        // Streaming cannot know that no closer is coming, so the string holds its
+        // bytes until EOF; the call then recovers as the batch converter pairs it.
+        let input = format!(
+            "{ns}<tool_call>{ns}<invoke name=\"run\">{ns}<cfg>{ns}<work_dir>x{ns}</cfg>{ns}<timeout_ms>2{ns}</timeout_ms>{ns}</invoke>{ns}</tool_call>"
+        );
+        for width in [1, 3, input.len()] {
+            let (result, _, events) = stream_closer_case(&input, width);
+            result.unwrap();
+            assert_eq!(
+                assemble(&events),
+                [crate::UnifiedEvent::ToolCall {
+                    name: "run".into(),
+                    arguments: json!({"cfg":{"work_dir":"x"},"timeout_ms":2}),
+                }],
+                "width {width}"
+            );
+        }
     }
 
     #[test]
@@ -1380,6 +1417,17 @@ mod tests {
                     invoke("run", &format!("{ns}<timeout_ms>2{ns}</timeout_ms>"))
                 ),
                 vec![call("run", json!({"timeout_ms":2}))],
+            ),
+            // A plain parameter map declares its entries.
+            (
+                invoke("plain", &format!("{ns}<timeout_ms>1{ns}</timeoutMs>")),
+                vec![call("plain", json!({"timeoutMs":1}))],
+            ),
+            // A string with no equivalent closer is paired structurally, so an
+            // unknown closer after it makes the call malformed.
+            (
+                invoke("run", &format!("{ns}<work_dir>x{ns}</wrong>")),
+                vec![],
             ),
             // A nameless closer names no open tag, in batch and streaming alike.
             (invoke("run", &format!("{ns}<>{ns}</>")), vec![]),

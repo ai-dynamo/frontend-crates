@@ -3,7 +3,7 @@
 
 use percent_encoding::percent_decode_str;
 use serde_json::{Map, Number, Value};
-use std::borrow::Cow;
+use std::{borrow::Cow, collections::HashMap};
 use uuid::Uuid;
 
 use super::super::ToolDefinition;
@@ -251,11 +251,16 @@ fn parse_parameters(
         let (required, alternatives) = SchemaWalker::new(root_schema).parameter_schemas(name);
         !required.is_empty()
             || !alternatives.is_empty()
-            || root_schema
-                .get("properties")
-                .and_then(Value::as_object)
-                .is_some_and(|properties| properties.contains_key(name))
+            || match root_schema.get("properties").and_then(Value::as_object) {
+                Some(properties) => properties.contains_key(name),
+                // A plain parameter map (no `properties` or `type`) declares its entries.
+                None => {
+                    root_schema.get("type").is_none()
+                        && root_schema.get(name).is_some_and(Value::is_object)
+                }
+            }
     };
+    let mut closers = Closers::new(body, &config.namespace_token);
     let mut parameters = Map::new();
     let mut cursor = 0;
 
@@ -267,6 +272,11 @@ fn parse_parameters(
             continue;
         };
         if parameter_name.starts_with('/') {
+            // v1 skips a tag whose name holds whitespace, so it skips its closer too.
+            if parameter_name.contains(char::is_whitespace) {
+                cursor = value_start;
+                continue;
+            }
             return Ok(None);
         }
         if parameter_name.is_empty() || parameter_name.contains(char::is_whitespace) {
@@ -282,6 +292,7 @@ fn parse_parameters(
             parameter_name,
             framing_schema.as_deref(),
             root_schema,
+            &mut closers,
         ) {
             ValueEnd::Closed(value_end, after_close) => (value_end, after_close),
             ValueEnd::Unclosed => break,
@@ -340,12 +351,13 @@ fn parameter_value_end<'v>(
     name: &str,
     schema: Option<&'v Value>,
     root_schema: &'v Value,
+    closers: &mut Closers,
 ) -> ValueEnd {
-    if is_string_only(schema, root_schema) {
-        return first_matching_closer(body, value_start, namespace_token, name)
-            .map_or(ValueEnd::Unclosed, |(end, after)| {
-                ValueEnd::Closed(end, after)
-            });
+    // A string with no equivalent closer is paired structurally, as in v2.
+    if is_string_only(schema, root_schema)
+        && let Some((end, after)) = closers.first(name, value_start)
+    {
+        return ValueEnd::Closed(end, after);
     }
     let tag_open = format!("{namespace_token}<");
     let mut open = vec![(name, schema)];
@@ -379,15 +391,13 @@ fn parameter_value_end<'v>(
                     Some(item) if tag == "item" => Some(item),
                     _ => parent.and_then(|schema| walker.object_child(schema, tag)),
                 };
-                if !is_string_only(child, root_schema) {
+                if is_string_only(child, root_schema)
+                    && let Some((_, end)) = closers.first(tag, tag_end)
+                {
+                    cursor = end;
+                } else {
                     open.push((tag, child));
-                    continue;
                 }
-                let Some((_, end)) = first_matching_closer(body, tag_end, namespace_token, tag)
-                else {
-                    return ValueEnd::Unclosed;
-                };
-                cursor = end;
             }
         }
     }
@@ -424,28 +434,42 @@ fn complete_tag<'b>(body: &'b str, tag_start: usize, tag_open: &str) -> Option<(
     Some((&body[name_start..gt], gt + 1))
 }
 
-// The first closer at or after `from` whose name `closing_tag_matches` `name`, as
-// (closer start, closer end).
-fn first_matching_closer(
-    text: &str,
-    from: usize,
-    namespace_token: &str,
-    name: &str,
-) -> Option<(usize, usize)> {
-    let tag_open = format!("{namespace_token}<");
-    let mut cursor = from;
-    while let Some(rel) = text[cursor..].find(tag_open.as_str()) {
-        let start = cursor + rel;
-        if let Some((tag, end)) = complete_tag(text, start, &tag_open)
-            && tag
-                .strip_prefix('/')
-                .is_some_and(|close| closing_tag_matches(name, close))
-        {
-            return Some((start, end));
+// Complete closers in one invoke body by canonical name, each in text order, with a
+// cursor. Lookups move forward, so together they stay linear in the body.
+struct Closers(HashMap<String, (Vec<(usize, usize)>, usize)>);
+
+impl Closers {
+    fn new(body: &str, namespace_token: &str) -> Self {
+        let tag_open = format!("{namespace_token}<");
+        let mut closers: HashMap<String, (Vec<(usize, usize)>, usize)> = HashMap::new();
+        let mut cursor = 0;
+        while let Some(rel) = body[cursor..].find(tag_open.as_str()) {
+            let start = cursor + rel;
+            cursor = start + tag_open.len();
+            if let Some((tag, end)) = complete_tag(body, start, &tag_open)
+                && let Some(close) = tag.strip_prefix('/')
+            {
+                closers
+                    .entry(camel_case_chars(close).collect())
+                    .or_default()
+                    .0
+                    .push((start, end));
+            }
         }
-        cursor = start + tag_open.len();
+        Self(closers)
     }
-    None
+
+    // The first closer at or after `from` whose name `closing_tag_matches` `name`.
+    // `from` never decreases between lookups of one name.
+    fn first(&mut self, name: &str, from: usize) -> Option<(usize, usize)> {
+        let (spans, next) = self
+            .0
+            .get_mut(&camel_case_chars(name).collect::<String>())?;
+        while spans.get(*next).is_some_and(|&(start, _)| start < from) {
+            *next += 1;
+        }
+        spans.get(*next).copied()
+    }
 }
 
 // Preserves duplicate XML tags by collecting repeated values into arrays.
@@ -1185,6 +1209,10 @@ mod tests {
                 serde_json::json!({"type": "object", "additionalProperties": {"type": "integer"}}),
             ),
             tool(
+                "plain",
+                serde_json::json!({"timeoutMs": {"type": "integer"}}),
+            ),
+            tool(
                 "composed",
                 serde_json::json!({"allOf": [{"properties": {"cfg": {
                     "type": "object", "properties": {"work_dir": {"type": "string"}}
@@ -1275,6 +1303,36 @@ mod tests {
                 vec![("run", serde_json::json!({"work_dir":"x"}))],
             ),
             (invoke("run", &format!("{ns}<>{ns}</>")), vec![]),
+            (
+                invoke("plain", &format!("{ns}<timeout_ms>1{ns}</timeoutMs>")),
+                vec![("plain", serde_json::json!({"timeoutMs":1}))],
+            ),
+            (
+                invoke(
+                    "run",
+                    &format!(
+                        "{ns}<cfg>{ns}<work_dir>x{ns}</cfg>{ns}<timeout_ms>2{ns}</timeout_ms>"
+                    ),
+                ),
+                vec![(
+                    "run",
+                    serde_json::json!({"cfg":{"work_dir":"x"},"timeout_ms":2}),
+                )],
+            ),
+            (
+                invoke("run", &format!("{ns}<work_dir>x{ns}</wrong>")),
+                vec![],
+            ),
+            // v1 skips a name with whitespace, opener and closer alike.
+            (
+                invoke(
+                    "run",
+                    &format!(
+                        "{ns}<postal code>94107{ns}</postal code>{ns}<workdir>/tmp{ns}</workdir>"
+                    ),
+                ),
+                vec![("run", serde_json::json!({"workdir":"/tmp"}))],
+            ),
             (
                 invoke("run", &format!("{ns}<payload>{ns}<>{ns}</>{ns}</payload>")),
                 vec![],
