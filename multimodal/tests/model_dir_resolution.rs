@@ -1225,12 +1225,18 @@ fn minimax_m3_refuses_tokenizer_config_overrides() {
     }
 }
 
-/// Each edit sets a value that the resolver does not model, so it refuses the file.
 #[test]
 fn minimax_m3_refuses_a_file_it_cannot_honor() {
     let edits = [
         (1, &["do_resize"][..], json!(false), "unsupported"),
         (1, &["temporal_patch_size"], json!(0), "unsupported"),
+        (1, &["temporal_patch_size"], json!(4), "unsupported"),
+        (
+            0,
+            &["configuration_files"],
+            json!(["config.5.19.0.json"]),
+            "unsupported",
+        ),
         (1, &["temporal_patch_size"], json!(null), "unsupported"),
         (
             1,

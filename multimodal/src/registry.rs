@@ -4820,6 +4820,13 @@ fn resolve_minimax_m3(
     tokenizer: &str,
 ) -> Result<MiniMaxM3Spec> {
     check_minimax_m3_code("config.json", &config["auto_map"], &[])?;
+    // transformers loads the versioned config that `configuration_files` names for its version.
+    let versioned = &config["configuration_files"];
+    if !versioned.is_null() {
+        return Err(MmError::unsupported(format!(
+            "minimax_m3_vl: config.json configuration_files {versioned} cannot be honored"
+        )));
+    }
     // `MiniMaxVLProcessor` lets these tokenizer_config.json keys override the image
     // processor, and transformers loads the tokenizer that `fast_tokenizer_files` names.
     let overrides = [
@@ -4925,6 +4932,18 @@ fn resolve_minimax_m3(
             "minimax_m3_vl: config.json vision_config patch_size {patch} or \
              img_token_compression_config {} does not take {}x{} patches merged {}x{}",
             merges[0], spec.patch_size, spec.patch_size, spec.merge_size, spec.merge_size
+        )));
+    }
+    // The vision tower unpacks the frames that the image processor packs in groups of
+    // `temporal_patch_size`.
+    let temporal = knob("temporal_patch_size", json!(2));
+    if let Some(model) = (merges.iter())
+        .filter_map(|merge| merge.get("temporal_patch_size"))
+        .find(|size| **size != temporal)
+    {
+        return Err(MmError::unsupported(format!(
+            "minimax_m3_vl: image processor temporal_patch_size {temporal} is not \
+             config.json img_token_compression_config temporal_patch_size {model}"
         )));
     }
     Ok(spec)
