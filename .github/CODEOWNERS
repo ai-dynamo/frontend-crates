@@ -1,15 +1,15 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-# Require review from ai-dynamo/devops for CI/CD, supply-chain config,
+# Require review from ai-dynamo/dynamo-ops-codeowners for CI/CD, supply-chain config,
 # and changes to this CODEOWNERS file itself.
-/.github/        @ai-dynamo/devops
-CONTRIBUTING.md  @ai-dynamo/devops
-deny.toml        @ai-dynamo/devops
-LICENSE          @ai-dynamo/devops
-release-plz.toml @ai-dynamo/devops
-RELEASING.md     @ai-dynamo/devops
-SECURITY.md      @ai-dynamo/devops
+/.github/        @ai-dynamo/dynamo-ops-codeowners
+CONTRIBUTING.md  @ai-dynamo/dynamo-ops-codeowners
+deny.toml        @ai-dynamo/dynamo-ops-codeowners
+LICENSE          @ai-dynamo/dynamo-ops-codeowners
+release-plz.toml @ai-dynamo/dynamo-ops-codeowners
+RELEASING.md     @ai-dynamo/dynamo-ops-codeowners
+SECURITY.md      @ai-dynamo/dynamo-ops-codeowners
 
 # Tool-calling / reasoning parser crates and their conformance tests.
 # parsers/ holds all three crates: v1 (dynamo-parsers), v2 (dynamo-parsers-v2),
