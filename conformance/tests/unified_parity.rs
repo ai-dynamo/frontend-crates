@@ -1146,7 +1146,7 @@ fn native_review_variants_share_split_and_finish_coverage() {
             }
         }
     }
-    assert_eq!(checked, 22);
+    assert_eq!(checked, 23);
 }
 
 #[test]
