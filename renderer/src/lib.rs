@@ -44,6 +44,7 @@ pub mod kimi_k3;
 pub mod mistral;
 mod python;
 pub mod qwen4;
+pub mod request_rules;
 mod template;
 pub mod thinking;
 
