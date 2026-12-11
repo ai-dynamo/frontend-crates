@@ -20,6 +20,7 @@ use crate::models::kimi_k25::{KimiK25Processor, KimiK25Spec};
 use crate::models::llama4::{Llama4Processor, Llama4Spec};
 use crate::models::llava::{LlavaProcessor, LlavaSpec};
 use crate::models::llava_next::{LlavaNextProcessor, LlavaNextSpec};
+use crate::models::minimax_m3::{MiniMaxM3Processor, MiniMaxM3Spec};
 use crate::models::muse_spark::{
     MuseSparkAudioSpec, MuseSparkOmniSpec, MuseSparkProcessor, MuseSparkSpec, MuseSparkVideoSpec,
 };
@@ -99,6 +100,9 @@ pub enum ProcessorSpec {
     /// Step3-VL, Step3-VL-10B, Step-3.7-Flash and Step-5 images: the remote-code
     /// `Step3VLProcessor`.
     Step3Vl(Step3VlSpec),
+    /// MiniMax-M3 image counts as the checkpoint's remote-code `MiniMaxVLProcessor`
+    /// gives them; pixel processing is unsupported.
+    MiniMaxM3(MiniMaxM3Spec),
 }
 
 // serde's internally tagged enum buffer treats arbitrary-precision decimals
@@ -176,6 +180,13 @@ impl TryFrom<Value> for ProcessorSpec {
             Some("hy_v4_vl") => serde_json::from_value(value).map(Self::HyV4Vl),
             Some("llava_next") => serde_json::from_value(value).map(Self::LlavaNext),
             Some("step3_vl") => serde_json::from_value(value).map(Self::Step3Vl),
+            Some("minimax_m3") => {
+                // `MiniMaxM3Spec` refuses unknown keys, the tag included.
+                if let Some(spec) = value.as_object_mut() {
+                    spec.remove("family");
+                }
+                serde_json::from_value(value).map(Self::MiniMaxM3)
+            }
             _ => Err(serde::de::Error::custom(
                 "unknown or missing processor family",
             )),
@@ -212,6 +223,7 @@ pub fn build_processor(
         ProcessorSpec::HyV4Vl(spec) => Ok(Box::new(HyV4VlProcessor::new(spec)?)),
         ProcessorSpec::LlavaNext(spec) => Ok(Box::new(LlavaNextProcessor::new(spec)?)),
         ProcessorSpec::Step3Vl(spec) => Ok(Box::new(Step3VlProcessor::new(spec)?)),
+        ProcessorSpec::MiniMaxM3(spec) => Ok(Box::new(MiniMaxM3Processor::new(spec)?)),
     }
 }
 
@@ -375,6 +387,10 @@ fn spec_from_sources(config: &Value, sources: &ProcessorSources) -> Result<Proce
         Some(model_type) if STEP3_VL.contains(&model_type) => Err(MmError::unsupported(format!(
             "{model_type} keeps its image token ids in tokenizer.json; use spec_from_model_dir"
         ))),
+        Some("minimax_m3_vl") => Err(MmError::unsupported(
+            "minimax_m3_vl keeps its start and end of image ids in tokenizer.json; use \
+             spec_from_model_dir",
+        )),
         Some("mistral_large4") => Err(MmError::unsupported(
             "mistral_large4: the [IMG_BREAK] and [IMG_END] ids are only in params.json; \
              use spec_from_model_dir on a directory that holds it",
@@ -2112,6 +2128,17 @@ pub fn spec_from_model_dir(dir: &std::path::Path) -> Result<ProcessorSpec> {
                 MmError::invalid_input_with_source("invalid tokenizer.json", error)
             })?;
             resolve_llama4(&config, &processor_sources(dir)?, &tokenizer).map(ProcessorSpec::Llama4)
+        }
+        Some("minimax_m3_vl") => {
+            let tokenizer_config =
+                read_optional_json(dir, "tokenizer_config.json")?.unwrap_or_default();
+            resolve_minimax_m3(
+                &config,
+                &processor_sources(dir)?,
+                &tokenizer_config,
+                &tokenizer()?,
+            )
+            .map(ProcessorSpec::MiniMaxM3)
         }
         Some("phi3_v") => {
             let tokenizer: Value = serde_json::from_str(&tokenizer()?).map_err(|error| {
@@ -4707,6 +4734,197 @@ fn resolve_hy_v4_vl(config: &Value, sources: &ProcessorSources) -> Result<HyV4Vl
     {
         return Err(MmError::unsupported(format!(
             "hy_v4_vl: config.json vision_config use_image_newline_token {newline} cannot be honored"
+        )));
+    }
+    Ok(spec)
+}
+
+/// The remote code that MiniMax-M3 checkpoints name in `auto_map`: the classes whose
+/// rules [`MiniMaxM3Processor`] follows.
+const MINIMAX_M3_CODE: &[(&str, &str)] = &[
+    (
+        "AutoConfig",
+        "configuration_minimax_m3_vl.MiniMaxM3VLConfig",
+    ),
+    ("AutoProcessor", "processing_minimax.MiniMaxVLProcessor"),
+    (
+        "AutoImageProcessor",
+        "image_processor.MiniMaxM3VLImageProcessor",
+    ),
+    (
+        "AutoVideoProcessor",
+        "video_processor.MiniMaxM3VLVideoProcessor",
+    ),
+];
+
+/// Image processor knobs that do not change the token count: `_preprocess` reads
+/// `size` and the pixel knobs only for pixels, and the rest not at all.
+const MINIMAX_M3_INERT: &[&str] = &[
+    "size",
+    "image_mean",
+    "image_std",
+    "rescale_factor",
+    "do_rescale",
+    "do_normalize",
+    "do_convert_rgb",
+    "resample",
+    "process_image_mode",
+    "img_token_compression_config",
+    "add_start_end_special_tokens",
+    "disable_grouping",
+    "return_tensors",
+    "data_format",
+    "device",
+];
+
+/// `auto_map` of `file`: every reference must be one of [`MINIMAX_M3_CODE`], and
+/// `required` must be present.
+fn check_minimax_m3_code(file: &str, auto_map: &Value, required: &[&str]) -> Result<()> {
+    let map = match auto_map {
+        Value::Null => &Map::new(),
+        Value::Object(map) => map,
+        other => {
+            return Err(MmError::unsupported(format!(
+                "minimax_m3_vl: {file} auto_map {other} cannot be honored"
+            )));
+        }
+    };
+    for (key, class) in map {
+        if !class.is_null()
+            && !MINIMAX_M3_CODE.contains(&(key.as_str(), class.as_str().unwrap_or("")))
+        {
+            return Err(MmError::unsupported(format!(
+                "minimax_m3_vl: {file} auto_map {key} = {class} cannot be honored"
+            )));
+        }
+    }
+    match required
+        .iter()
+        .find(|key| map.get(**key).is_none_or(Value::is_null))
+    {
+        Some(key) => Err(MmError::unsupported(format!(
+            "minimax_m3_vl: {file} auto_map has no {key}"
+        ))),
+        None => Ok(()),
+    }
+}
+
+/// `minimax_m3_vl` (MiniMax-M3, MiniMax-M3.1-Flash): the checkpoint's remote-code
+/// `MiniMaxVLProcessor` and `MiniMaxM3VLImageProcessor` with the knobs of the image
+/// processor and their class defaults, the image token ids from `tokenizer.json`, and
+/// the vision geometry of `config.json`.
+fn resolve_minimax_m3(
+    config: &Value,
+    sources: &ProcessorSources,
+    tokenizer_config: &Value,
+    tokenizer: &str,
+) -> Result<MiniMaxM3Spec> {
+    check_minimax_m3_code("config.json", &config["auto_map"], &[])?;
+    // `MiniMaxVLProcessor` lets these tokenizer_config.json keys override the image
+    // processor, and transformers loads the tokenizer that `fast_tokenizer_files` names.
+    let overrides = [
+        "do_resize",
+        "patch_size",
+        "merge_size",
+        "max_pixels",
+        "temporal_patch_size",
+        "fast_tokenizer_files",
+        "input_data_format",
+    ];
+    if let Some(key) = overrides
+        .iter()
+        .find(|key| tokenizer_config.get(**key).is_some())
+    {
+        return Err(MmError::unsupported(format!(
+            "minimax_m3_vl: tokenizer_config.json {key} cannot be honored"
+        )));
+    }
+    for (key, value) in &sources.processor {
+        let honored = match key.as_str() {
+            "image_processor" | "video_processor" => true,
+            "auto_map" => {
+                check_minimax_m3_code("processor_config.json", value, &[])?;
+                true
+            }
+            "processor_class" => value == "MiniMaxVLProcessor",
+            _ => value.is_null(),
+        };
+        if !honored {
+            return Err(MmError::unsupported(format!(
+                "minimax_m3_vl: processor_config.json {key} = {value} cannot be honored"
+            )));
+        }
+    }
+    let knobs = sources.image_knobs()?;
+    check_minimax_m3_code(
+        "the image processor",
+        knobs.get("auto_map").unwrap_or(&Value::Null),
+        &["AutoProcessor", "AutoImageProcessor"],
+    )?;
+    for (knob, value) in knobs {
+        let honored = match knob.as_str() {
+            "processor_class" => value == "MiniMaxVLProcessor",
+            "image_processor_type" => value.is_null() || value == "MiniMaxM3VLImageProcessor",
+            "do_resize" => value.is_null() || value == true,
+            "temporal_patch_size" => value.as_u64().is_some_and(|size| size > 0),
+            "auto_map" | "patch_size" | "merge_size" | "max_pixels" => true,
+            knob => MINIMAX_M3_INERT.contains(&knob) || value.is_null(),
+        };
+        if !honored {
+            return Err(MmError::unsupported(format!(
+                "minimax_m3_vl: image processor knob {knob} = {value} cannot be honored"
+            )));
+        }
+    }
+    let tokenizer = NemotronTokenizer::<serde::de::IgnoredAny>::parse(tokenizer)?;
+    let knob = |name: &str, default: Value| {
+        (knobs.get(name).filter(|value| !value.is_null()))
+            .cloned()
+            .unwrap_or(default)
+    };
+    let spec: MiniMaxM3Spec = serde_json::from_value(json!({
+        "image_token_id": tokenizer.token_id("]<]image[>[")?,
+        "image_start_token_id": tokenizer.token_id("]<]start of image[>[")?,
+        "image_end_token_id": tokenizer.token_id("]<]end of image[>[")?,
+        // `MiniMaxM3VLImageProcessor`'s class defaults.
+        "patch_size": knob("patch_size", json!(14)),
+        "merge_size": knob("merge_size", json!(2)),
+        "max_pixels": knob("max_pixels", json!(451584)),
+    }))
+    .map_err(|error| {
+        MmError::invalid_input_with_source(
+            "minimax_m3_vl: the image processor's patch_size, merge_size or max_pixels is invalid",
+            error,
+        )
+    })?;
+    MiniMaxM3Processor::new(spec.clone())?;
+    // The model fills the positions of `image_token_index`, which `MiniMaxVLBaseConfig`
+    // defaults to 200025.
+    let model_id = (config.get("image_token_index").cloned()).unwrap_or(json!(200025));
+    if model_id != spec.image_token_id {
+        return Err(MmError::invalid_input(format!(
+            "minimax_m3_vl: config.json image_token_index {model_id} is not the tokenizer's \
+             ]<]image[>[ id {}",
+            spec.image_token_id
+        )));
+    }
+    // The vision tower embeds `vision_config.patch_size` patches (CLIP's default is 32)
+    // and merges the cells of `img_token_compression_config`.
+    let patch = (config["vision_config"].get("patch_size").cloned()).unwrap_or(json!(32));
+    let merges = [
+        &config["img_token_compression_config"],
+        &config["vision_config"]["img_token_compression_config"],
+    ];
+    let merged = |merge: &&Value| {
+        merge.is_null()
+            || (merge["spatial_merge_size"] == spec.merge_size
+                && merge["image_token_compression_method"] == "patch_merge")
+    };
+    if patch != spec.patch_size || merges[0].is_null() || !merges.iter().all(merged) {
+        return Err(MmError::unsupported(format!(
+            "minimax_m3_vl: config.json vision_config patch_size {patch} or \
+             img_token_compression_config {} does not take {}x{} patches merged {}x{}",
+            merges[0], spec.patch_size, spec.patch_size, spec.merge_size, spec.merge_size
         )));
     }
     Ok(spec)
