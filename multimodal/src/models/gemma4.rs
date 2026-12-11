@@ -32,6 +32,9 @@ use crate::{MmError, Result};
 /// The budgets that `Gemma4ImageProcessor` accepts.
 pub const MAX_SOFT_TOKENS: [u32; 5] = [70, 140, 280, 560, 1120];
 
+/// vLLM 7d68d76fe0's default `VLLM_MAX_MEDIA_PREPROCESSING_BYTES`.
+const MAX_VIDEO_PREPROCESSING_BYTES: usize = 715_827_880;
+
 /// Resolved processor params: the ids from `config.json`, the knobs from the
 /// image processor.
 #[derive(Clone, Debug, PartialEq, serde::Deserialize)]
@@ -348,6 +351,32 @@ impl Gemma4Processor {
         Ok(parts)
     }
 
+    /// vLLM 7d68d76fe0's video preprocessing check, before any frame is
+    /// patched: twice the padded patch bytes of the videos stay within
+    /// [`MAX_VIDEO_PREPROCESSING_BYTES`].
+    fn check_video_bytes(&self, media: &[DecodedMedia]) -> Result<()> {
+        let Some(video) = &self.spec.video else {
+            return Ok(());
+        };
+        let frames: usize = (media.iter())
+            .map(|item| match item {
+                DecodedMedia::Video { frame_indices, .. } => frame_indices.len(),
+                _ => 0,
+            })
+            .sum();
+        // An f32 for each of the 3 values of each pixel of each window.
+        let frame_bytes = video.max_soft_tokens as usize * self.window.pow(2) * 3 * 4;
+        if frames
+            .checked_mul(2 * frame_bytes)
+            .is_none_or(|bytes| bytes > MAX_VIDEO_PREPROCESSING_BYTES)
+        {
+            return Err(MmError::limit_exceeded(format!(
+                "gemma4: {frames} video frames exceed vLLM's {MAX_VIDEO_PREPROCESSING_BYTES} byte preprocessing limit"
+            )));
+        }
+        Ok(())
+    }
+
     /// `frames` frames of `h x w`, each resized to fit `windows` pooling
     /// windows: the `[frames, rows, values]` patches, the `[frames, rows, 2]`
     /// positions, and the feature tokens of one frame.
@@ -480,6 +509,7 @@ impl MmFamilyProcessor for Gemma4Processor {
             } => {
                 let video = (self.spec.video.as_ref())
                     .ok_or_else(|| MmError::unsupported("gemma4: the spec takes no video"))?;
+                self.check_video_bytes(std::slice::from_ref(media))?;
                 if frame_indices.is_empty()
                     || !(fps.is_finite() && *fps > 0.0)
                     || (frame_indices.iter()).any(|&i| !(i as f64 / fps).is_finite())
@@ -525,6 +555,16 @@ impl MmFamilyProcessor for Gemma4Processor {
             aux: vec![(name.to_string(), positions)],
             geometry,
         })
+    }
+
+    /// The videos pass the preprocessing check together before any is patched.
+    fn process_items(
+        &self,
+        _input_ids: &[i32],
+        media: &[DecodedMedia],
+    ) -> Result<Vec<ProcessedItem>> {
+        self.check_video_bytes(media)?;
+        media.iter().map(|item| self.process_item(item)).collect()
     }
 
     fn layout(&self, input_ids: &[i32], items: &[ProcessedItem]) -> Result<TokenLayout> {
@@ -726,5 +766,48 @@ mod tests {
             labels.0.into_inner(),
             ["00:00 ", " 01:01 ", " 2444444444444443:16 "]
         );
+    }
+
+    #[test]
+    fn videos_over_vllms_preprocessing_limit_fail_before_patching() {
+        let processor = Gemma4Processor::new(Gemma4Spec {
+            video: Some(Gemma4VideoSpec {
+                video_token_id: 258884,
+                max_soft_tokens: 70,
+                num_frames: 32,
+                frame_pick: Gemma4FramePick::Linspace,
+                frame_pixels: Gemma4FramePixels::ImageProcessor,
+            }),
+            ..spec(280)
+        })
+        .unwrap();
+        let video = |frames: u64| DecodedMedia::Video {
+            rgb: vec![0; frames as usize * 3],
+            height: 1,
+            width: 1,
+            frame_indices: (0..frames).collect(),
+            fps: 1.0,
+        };
+        // Twice 70 windows of 48 x 48 pixels, 3 f32 values each: 3870720 bytes
+        // a frame, so 184 frames fit in 715827880 bytes and 185 do not.
+        for (clips, fits) in [
+            (&[184][..], true),
+            (&[185], false),
+            (&[92, 92], true),
+            (&[92, 93], false),
+        ] {
+            let media: Vec<_> = clips.iter().map(|&frames| video(frames)).collect();
+            assert_eq!(
+                processor.check_video_bytes(&media).is_ok(),
+                fits,
+                "{clips:?}"
+            );
+        }
+        for result in [
+            processor.process_items(&[], &[video(92), video(93)]),
+            processor.process_item(&video(185)).map(|item| vec![item]),
+        ] {
+            assert!(matches!(result, Err(MmError::LimitExceeded { .. })));
+        }
     }
 }

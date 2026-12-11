@@ -1736,8 +1736,10 @@ The defaults follow transformers' `Gemma4VideoProcessor`:
   the image layout, with the aux tensor `video_position_ids`.
   `max_soft_tokens` is 70. A host that serves another budget builds the spec
   with it; vLLM gives every frame 70. Each frame pads to that size whatever
-  its pixels, so a host bounds the frame count, as vLLM's
-  `VLLM_MAX_MEDIA_PREPROCESSING_BYTES` does.
+  its pixels. As with vLLM's default `VLLM_MAX_MEDIA_PREPROCESSING_BYTES`, a
+  request whose video patches, counted twice, need more than 715,827,880
+  bytes is `LimitExceeded` before any frame is patched: at 70 tokens, 184
+  frames pass.
 - **Prompt.** `layout_with_text` replaces each `<|video|>` with, per frame,
   the host-encoded `"MM:SS "` (`" MM:SS "` after the first frame),
   `<|image>`, one `<|video|>` per window, and `<image|>`. The time is the
