@@ -104,7 +104,7 @@ impl ProcessorSpec {
             ),
             ProcessorSpec::KimiK3(spec) => (Rope1D, Family, ids(spec.image_token_id)),
             ProcessorSpec::KimiK25(spec) => (Rope1D, Family, ids(spec.image_token_id)),
-            ProcessorSpec::NemotronVl(spec) | ProcessorSpec::NemotronVlVllm(spec) => (
+            ProcessorSpec::NemotronVl(spec) => (
                 Rope1D,
                 Family,
                 MediaTokenIds {
@@ -217,7 +217,7 @@ impl ProcessorSpec {
                     sparse_clip: SparseClip::KeepAll,
                 }))
             }
-            ProcessorSpec::NemotronVl(spec) | ProcessorSpec::NemotronVlVllm(spec) => {
+            ProcessorSpec::NemotronVl(spec) => {
                 spec.video.as_ref().ok_or_else(no_video)?;
                 None
             }
@@ -270,7 +270,6 @@ fn resampler(spec: &mut ProcessorSpec) -> Option<&mut Resampler> {
         | ProcessorSpec::KimiK25(_)
         | ProcessorSpec::Llama4(_)
         | ProcessorSpec::NemotronVl(_)
-        | ProcessorSpec::NemotronVlVllm(_)
         | ProcessorSpec::DeepseekV41(_)
         | ProcessorSpec::MuseSpark(_)
         | ProcessorSpec::MuseSparkOmni(_)

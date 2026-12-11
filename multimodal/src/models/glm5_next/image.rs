@@ -2,9 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Adapted from sgl-project/sglang PR #46563 (Apache-2.0), by Kan Wu and Zhihan Guo.
 
-//! GLM-5.3-Flash images as SGLang's `Glm4vImageProcessor` runs transformers'
-//! `Glm5NextImageProcessor`: `smart_to_rgb` decode, resize to the content size,
-//! zero-pad to Dynamo's planned canvas, then Qwen-VL's normalize and patch order.
+//! GLM-5.3-Flash images: the edge-contrast alpha decode (`decode_rgb_smart`),
+//! resize to the content size, zero-pad to Dynamo's planned canvas, then
+//! Qwen-VL's normalize and patch order. Parity reference: SGLang a2ffd21469,
+//! `Glm4vImageProcessor` over transformers' `Glm5NextImageProcessor`.
 
 use crate::MmError;
 use crate::image::decode::{DecodeLimits, decode_rgb_smart};

@@ -24,7 +24,8 @@ use crate::models::muse_spark::{
     MuseSparkAudioSpec, MuseSparkOmniSpec, MuseSparkProcessor, MuseSparkSpec, MuseSparkVideoSpec,
 };
 use crate::models::nemotron_vl::{
-    NemotronVlProcessor, NemotronVlSizing, NemotronVlSpec, NemotronVlVideoSpec,
+    NemotronVlBudget, NemotronVlMissingFps, NemotronVlProcessor, NemotronVlPrunedTokens,
+    NemotronVlSpec, NemotronVlTileRule, NemotronVlVideoPrompt, NemotronVlVideoSpec,
     default_video_placeholder,
 };
 use crate::models::phi3v::{Phi3VProcessor, Phi3VSpec};
@@ -51,7 +52,7 @@ pub enum ProcessorSpec {
     #[cfg(feature = "audio")]
     Qwen3Asr(Qwen3AsrSpec),
     /// DeepSeek-V4.1 images: metadata-only accounting and layout, and the
-    /// pixel path of SGLang's processor.
+    /// pixel path of the checkpoint's `inference/image_processor.py`.
     DeepseekV41(DeepseekV41Spec),
     /// Metadata-only GLM-5.3-Flash image accounting and layout; pixel
     /// processing and video layout are unsupported.
@@ -59,7 +60,8 @@ pub enum ProcessorSpec {
     /// Full GLM image and video pipeline, selected by `glm5_next` specs with
     /// pixel knobs; [`glm5_next_pixel_spec`] resolves it from a checkpoint.
     Glm5NextImage(Glm5NextImageSpec),
-    /// Inkling and Inkling-Small images as SGLang's `InklingImageProcessor` gives them.
+    /// Inkling and Inkling-Small images: a Lanczos rescale of the long edge, no
+    /// EXIF transpose, and bfloat16 patches. Parity reference: SGLang a8f2d96a8f.
     Inkling(InklingSpec),
     /// Inkling 2 image counts as transformers' `Inkling2Processor` gives them;
     /// pixel processing is unsupported.
@@ -70,14 +72,14 @@ pub enum ProcessorSpec {
     KimiK3(KimiK3Spec),
     /// Kimi-K2.5 and K2.6 images: the pad run alone, no size header.
     KimiK25(KimiK25Spec),
-    /// Nemotron 3.5 Super VL images and videos; `sizing` names the mirrored reference.
+    /// Nemotron 3.5 Super VL and Nemotron 3 Nano Omni images and videos; the
+    /// rule fields of the spec select the profile.
     NemotronVl(NemotronVlSpec),
-    /// Nemotron 3 Nano Omni images and videos as vLLM sizes them: [`NemotronVlProcessor::vllm`]
-    /// on an `hf` spec. JSON selects it with `nemotron_vl` and `"sizing": "vllm"`.
-    NemotronVlVllm(NemotronVlSpec),
     /// HF `PixtralProcessor` image pipeline (Mistral Large 4).
     Pixtral(PixtralSpec),
-    /// Muse Spark Omni images as SGLang's processor runs them.
+    /// Muse Spark Omni images: one token per pixel cell, Pillow's Lanczos resize
+    /// and planar f32 pixels. Parity reference: SGLang `muse_spark_omni.py` blob
+    /// `bef644bb`.
     MuseSpark(MuseSparkSpec),
     /// Muse Spark Omni images with video or audio, selected by `muse_spark`
     /// specs with a `video` or `audio` key.
@@ -151,12 +153,13 @@ impl TryFrom<Value> for ProcessorSpec {
                 }
                 serde_json::from_value(value).map(Self::KimiK25)
             }
-            // vLLM's tiler is `hf` sizing plus a request budget, which the variant selects.
-            Some("nemotron_vl") if value["sizing"] == "vllm" => {
-                value["sizing"] = "hf".into();
-                serde_json::from_value(value).map(Self::NemotronVlVllm)
+            Some("nemotron_vl") => {
+                // `NemotronVlSpec` refuses unknown keys, the tag included.
+                if let Some(spec) = value.as_object_mut() {
+                    spec.remove("family");
+                }
+                serde_json::from_value(value).map(Self::NemotronVl)
             }
-            Some("nemotron_vl") => serde_json::from_value(value).map(Self::NemotronVl),
             Some("pixtral") => serde_json::from_value(value).map(Self::Pixtral),
             Some("muse_spark")
                 if ["video", "audio"]
@@ -199,7 +202,6 @@ pub fn build_processor(
         ProcessorSpec::KimiK3(spec) => Ok(Box::new(KimiK3Processor::new(spec)?)),
         ProcessorSpec::KimiK25(spec) => Ok(Box::new(KimiK25Processor::new(spec)?)),
         ProcessorSpec::NemotronVl(spec) => Ok(Box::new(NemotronVlProcessor::new(spec)?)),
-        ProcessorSpec::NemotronVlVllm(spec) => Ok(Box::new(NemotronVlProcessor::vllm(spec)?)),
         ProcessorSpec::Pixtral(spec) => Ok(Box::new(PixtralProcessor::new(spec)?)),
         ProcessorSpec::MuseSpark(spec) => Ok(Box::new(MuseSparkProcessor::new(spec)?)),
         ProcessorSpec::MuseSparkOmni(spec) => Ok(Box::new(MuseSparkProcessor::omni(spec)?)),
@@ -409,9 +411,9 @@ fn resolve_deepseek_v41(config: &Value, pre: &Value) -> Result<DeepseekV41Spec> 
     let knobs = pre
         .as_object()
         .ok_or_else(|| MmError::invalid_input("preprocessor_config.json is not an object"))?;
-    // This family mirrors the checkpoint-config-driven SGLang processor, not
-    // a pixel pipeline selected by preprocessor_config.json. Refuse overrides
-    // rather than silently applying unrelated resize/crop arithmetic.
+    // The family reads its geometry only from config.json, so it refuses every
+    // set knob but `processor_class` instead of applying unrelated resize or crop
+    // arithmetic.
     for (name, value) in knobs {
         if name != "processor_class" && !value.is_null() {
             return Err(MmError::unsupported(format!(
@@ -513,8 +515,8 @@ const GLM5_NEXT_PIXEL_PINNED: &[(&str, Predicate)] = &[
     ("resample", |v| v.as_u64() == Some(3)),
 ];
 
-/// `Glm5NextVideoProcessor` knobs with one honored value. SGLang samples
-/// frames itself, so HF's `max_duration` cap must stay off.
+/// `Glm5NextVideoProcessor` knobs with one honored value. The host samples
+/// the frames, so HF's `max_duration` cap must stay off.
 const GLM5_NEXT_VIDEO_PINNED: &[(&str, Predicate)] = &[
     ("video_processor_type", |v| {
         v.as_str() == Some("Glm5NextVideoProcessor")
@@ -522,7 +524,7 @@ const GLM5_NEXT_VIDEO_PINNED: &[(&str, Predicate)] = &[
     ("max_duration", |v| v.is_null() || v.as_f64() == Some(0.0)),
 ];
 
-/// Video knobs SGLang's GLM processor never reads: it samples frames itself,
+/// Video knobs that the video path never reads: the host samples the frames,
 /// and `max_image_size` is a sentinel.
 const GLM5_NEXT_VIDEO_INERT: &[&str] = &["num_frames", "max_image_size", "return_metadata"];
 
@@ -687,8 +689,7 @@ fn resolve_glm5_next_video(
             .and_then(|id| i32::try_from(id).ok())
             .ok_or_else(|| MmError::invalid_input(format!("config.json needs an i32 {field}")))
     };
-    // GLM-5.3-Flash's block omits `max_frames`, so the class value applies, as
-    // SGLang reads it from the processor.
+    // GLM-5.3-Flash's block omits `max_frames`, so the class default applies.
     let max_frames = match knobs.get("max_frames") {
         None | Some(Value::Null) => 2048,
         Some(value) => (value.as_u64())
@@ -803,9 +804,9 @@ fn glm5_next_pixels(
     Ok(spec)
 }
 
-/// SGLang's `InklingMultimodalProcessor` reads only `config.json`; the other
-/// values are the defaults of its `InklingImageProcessor`, so the
-/// checkpoint's processor file plays no part.
+/// Reads only `config.json`; the other values are fixed defaults, so the
+/// checkpoint's processor file plays no part. Parity reference: SGLang
+/// a8f2d96a8f, `InklingMultimodalProcessor` and `InklingImageProcessor`.
 fn resolve_inkling(config: &Value) -> Result<InklingSpec> {
     let vision = &config["vision_config"];
     if vision["decoder_dmodel"].is_null() {
@@ -822,7 +823,8 @@ fn resolve_inkling(config: &Value) -> Result<InklingSpec> {
                 MmError::invalid_input("inkling_mm_model: vision_config.patch_size is not a u32")
             })?,
     };
-    // SGLang's `IMAGE_TOKEN_ID`, the renderer's placeholder.
+    // The renderer's placeholder, a negative id that no tokenizer gives.
+    // Parity reference: SGLang's `IMAGE_TOKEN_ID`.
     let image_token_id = match &config["image_token_id"] {
         Value::Null => -101,
         value => (value.as_i64())
@@ -2018,8 +2020,8 @@ pub fn processor_sources(dir: &std::path::Path) -> Result<ProcessorSources> {
 /// the crate cannot honor leaves it `None`. `nemotron_h_omni`, `llama4`, `phi3_v`
 /// and the Step3-VL family (`step3_vl`, `step3p7`, `step5_vl` and `step_robotics`)
 /// also need `tokenizer.json`. `NemotronH_Nano_Omni_Reasoning_V3` also needs
-/// `tokenizer.json`, and resolves to [`ProcessorSpec::NemotronVlVllm`] at vLLM's default
-/// `--max-model-len` and `--video-pruning-rate`. It reads only the image settings it
+/// `tokenizer.json`, and resolves to the strict request budget, the only profile that the
+/// crate implements for it, with no video pruning. It reads only the image settings it
 /// checks: the nested entry when `processor_config.json` parses and holds one, else
 /// `preprocessor_config.json`, which may be absent. A `gemma4` or `gemma4_unified`
 /// directory also reads `tokenizer_config.json`, where `AutoProcessor` looks
@@ -2080,8 +2082,8 @@ pub fn spec_from_model_dir(dir: &std::path::Path) -> Result<ProcessorSpec> {
             ))
         }
         Some(NANO_OMNI) => {
-            // vLLM reads neither processor file, so a file that is not selected
-            // must not refuse the checkpoint.
+            // The profile reads its geometry from config.json alone, so a processor
+            // file that is not selected must not refuse the checkpoint.
             let nested = (read_optional_json(dir, "processor_config.json")
                 .ok()
                 .flatten())
@@ -2097,8 +2099,7 @@ pub fn spec_from_model_dir(dir: &std::path::Path) -> Result<ProcessorSpec> {
                     "no image processor object in preprocessor_config.json or processor_config.json",
                 )
             })?;
-            resolve_nemotron_nano_omni(&config, knobs, &tokenizer()?)
-                .map(ProcessorSpec::NemotronVlVllm)
+            resolve_nemotron_nano_omni(&config, knobs, &tokenizer()?).map(ProcessorSpec::NemotronVl)
         }
         Some("nemotron_h_omni") => {
             resolve_nemotron_vl(&config, &processor_sources(dir)?, &tokenizer()?)
@@ -2870,7 +2871,7 @@ fn check_nemotron_knobs(
     Ok(())
 }
 
-/// The spec of the checkpoint's HF processor. SGLang reads the same geometry
+/// The spec of the checkpoint's HF processor. A host can also read the geometry
 /// from `config.json`, so the files must agree.
 fn resolve_nemotron_vl(
     config: &Value,
@@ -2909,7 +2910,7 @@ fn resolve_nemotron_vl(
         )));
     }
     let vision = &config["vision_config"];
-    for (sglang, knob) in [
+    for (from_config, knob) in [
         (&vision["patch_size"], "patch_size"),
         (&vision["min_num_patches"], "min_num_patches"),
         (&vision["max_num_patches"], "max_num_patches"),
@@ -2917,9 +2918,9 @@ fn resolve_nemotron_vl(
         (&config["norm_mean"], "norm_mean"),
         (&config["norm_std"], "norm_std"),
     ] {
-        if *sglang != pre[knob] {
+        if *from_config != pre[knob] {
             return Err(MmError::invalid_input(format!(
-                "nemotron_h_omni: {knob} is {sglang} in config.json and {} in the \
+                "nemotron_h_omni: {knob} is {from_config} in config.json and {} in the \
                  processor config",
                 pre[knob]
             )));
@@ -2939,9 +2940,10 @@ fn resolve_nemotron_vl(
         max_model_len: knobs.max_model_len,
         image_mean: knobs.norm_mean,
         image_std: knobs.norm_std,
-        sizing: NemotronVlSizing::Hf,
-        // SGLang splices a placeholder that is one token, and an empty one puts every
-        // video at the prompt start; `rewrite_prompt` mirrors neither, so video stays off.
+        tile_rule: NemotronVlTileRule::ClosestPatch,
+        request_budget: NemotronVlBudget::PerImage,
+        // A placeholder that is one token or empty takes another expansion, which
+        // `rewrite_prompt` does not implement, so video stays off.
         video: resolve_nemotron_vl_video(config, &sources.processor, pre).filter(|video| {
             let text = video.placeholder.as_str();
             let vocab = &tokenizer.model["vocab"];
@@ -2957,9 +2959,9 @@ fn resolve_nemotron_vl(
 /// `model_type` of Nemotron 3 Nano Omni.
 const NANO_OMNI: &str = "NemotronH_Nano_Omni_Reasoning_V3";
 
-/// Knobs vLLM's tiler never reads: names, the InternVL tile path of the FP8
-/// and NVFP4 processor, the fixed budget of the BF16 one, and video, which
-/// vLLM reads from `config.json`.
+/// Knobs that the strict profile never reads: names, the InternVL tile path of
+/// the FP8 and NVFP4 processor, the fixed budget of the BF16 one, and video,
+/// which it reads from `config.json`.
 const NANO_OMNI_INERT: &[&str] = &[
     "auto_map",
     "processor_class",
@@ -2975,9 +2977,9 @@ const NANO_OMNI_PINNED: &[(&str, Predicate)] = &[("image_processor_type", |v| {
     v.as_str() == Some("NemotronH_Nano_Omni_Reasoning_V3ImageProcessor")
 })];
 
-/// The spec of vLLM's tiler: the geometry from `config.json`, which vLLM
-/// reads, and vLLM's default `--max-model-len`. vLLM never reads the processor
-/// file, so it only has to agree with `config.json`.
+/// The strict profile, the only one that the crate implements for Nano Omni:
+/// the geometry from `config.json`, and the checkpoint's context length. The
+/// processor file only has to agree with `config.json`. Parity reference: vLLM 0.34.0.
 fn resolve_nemotron_nano_omni(
     config: &Value,
     knobs: &Map<String, Value>,
@@ -3012,8 +3014,8 @@ fn resolve_nemotron_nano_omni(
     check_nemotron_knobs(NANO_OMNI, knobs, &known, NANO_OMNI_PINNED)?;
     if args.get("min_num_patches").is_none() {
         return Err(MmError::unsupported(format!(
-            "{NANO_OMNI}: without vision_config.args.min_num_patches vLLM takes the InternVL \
-             tile path, which is not implemented"
+            "{NANO_OMNI}: without vision_config.args.min_num_patches the checkpoint takes the \
+             InternVL tile path, which is not implemented"
         )));
     }
     for (knob, value) in &geometry {
@@ -3036,7 +3038,7 @@ fn resolve_nemotron_nano_omni(
             geometry.downsample_ratio
         )));
     }
-    // vLLM derives its default `--max-model-len` from this key alone for these checkpoints.
+    // The checkpoint's context length; vLLM 0.34.0 derives its default from this key alone.
     let max_model_len = (config["llm_config"]["max_position_embeddings"].as_u64())
         .and_then(|len| u32::try_from(len).ok())
         .ok_or_else(|| {
@@ -3058,15 +3060,15 @@ fn resolve_nemotron_nano_omni(
         max_model_len,
         image_mean: geometry.norm_mean,
         image_std: geometry.norm_std,
-        sizing: NemotronVlSizing::Hf,
+        tile_rule: NemotronVlTileRule::ClosestPatch,
+        request_budget: NemotronVlBudget::Strict,
         video: resolve_nano_omni_video(config),
     })
 }
 
-/// vLLM's video settings from `vision_config` in `config.json`, or `None`, so
-/// video is off and images still resolve, when the crate cannot mirror them.
-/// The rate is 0, as for vLLM without `--video-pruning-rate`: vLLM reads that
-/// flag, not the `video_pruning_rate` of `config.json`, which SGLang reads.
+/// The video settings of `vision_config` in `config.json`, or `None`, so video
+/// is off and images still resolve, when the crate cannot mirror them. The rate
+/// is 0: the host sets the rate it serves.
 fn resolve_nano_omni_video(config: &Value) -> Option<NemotronVlVideoSpec> {
     let vision = &config["vision_config"];
     if !vision["video_target_img_size"].is_null() {
@@ -3082,13 +3084,17 @@ fn resolve_nano_omni_video(config: &Value) -> Option<NemotronVlVideoSpec> {
         },
         image_size: 0,
         pruning_rate: 0.0,
+        pruned_tokens: NemotronVlPrunedTokens::FirstGroup,
+        missing_fps: NemotronVlMissingFps::Refuse,
         placeholder: default_video_placeholder(),
+        prompt: NemotronVlVideoPrompt::InlineReplacement,
     })
     .filter(|video| video.validate().is_ok())
 }
 
 /// `None`, so video is off and images still resolve, when a video knob is
-/// malformed or refused, or SGLang would group frames differently.
+/// malformed or refused, or `config.json` groups frames differently. The rate
+/// is 0, because the HF processor writes every token.
 fn resolve_nemotron_vl_video(
     config: &Value,
     processor: &Map<String, Value>,
@@ -3100,7 +3106,7 @@ fn resolve_nemotron_vl_video(
         None => 2,
         Some(value) => count(value)?,
     };
-    // SGLang reads only this key and defaults it to 1.
+    // Parity reference SGLang reads only this key and defaults it to 1.
     if count(&vision["video_temporal_patch_size"])? != temporal_patch_size {
         return None;
     }
@@ -3120,25 +3126,26 @@ fn resolve_nemotron_vl_video(
             Some(value) => value.as_bool()?,
         },
         image_size,
-        pruning_rate: match config.get("video_pruning_rate") {
-            None => 0.0,
-            Some(value) => value.as_f64()?,
-        },
+        pruning_rate: 0.0,
+        pruned_tokens: NemotronVlPrunedTokens::default(),
+        missing_fps: NemotronVlMissingFps::Omit,
         placeholder: match config.get("video_context_token") {
             None => default_video_placeholder(),
             Some(value) => value.as_str()?.to_owned(),
         },
+        prompt: NemotronVlVideoPrompt::SplitSpans,
     })
     .filter(|video| video.validate().is_ok())
 }
 
-/// What SGLang's Muse processor reads: the ids from `tokenizer.json`, the cell
-/// from `config.json` `vision_config`, its own `PreprocessConfig` bounds and
-/// normalization, and the `video_processor` values of `processor_config.json`.
-/// It reads no image processor file, so neither does this. Video or audio is
-/// off when the tokenizer lacks one of its ids, when an id is past i32 or
-/// repeats another modality's, or when one of its settings is malformed.
+/// Reads the ids from `tokenizer.json`, the cell from `config.json`
+/// `vision_config`, and the `video_processor` values of `processor_config.json`.
+/// The image bounds and normalization are fixed, and no image processor file is
+/// read. Video or audio is off when the tokenizer lacks one of its ids, when an
+/// id is past i32 or repeats another modality's, or when one of its settings is
+/// malformed.
 /// Images resolve either way, to [`ProcessorSpec::MuseSpark`] when both are off.
+/// Parity reference: SGLang `muse_spark_omni.py` blob `bef644bb`.
 fn resolve_muse_spark(
     config: &Value,
     processor: &Result<Option<Value>>,
@@ -3316,7 +3323,7 @@ fn resolve_muse_spark(
     })
 }
 
-/// SGLang's audio values: the three audio ids, which a tokenizer may leave as
+/// The audio values: the three audio ids, which a tokenizer may leave as
 /// reserved placeholders, and the product of `audio_config.patch_sizes`,
 /// `MuseSparkAudioConfig`'s `[16, 6, 5, 4]` when omitted.
 fn resolve_muse_spark_audio(
@@ -3338,10 +3345,10 @@ fn resolve_muse_spark_audio(
     })
 }
 
-/// SGLang's `_load_video_processor_config` over `PreprocessConfig`'s defaults:
-/// `num_frames` 96, `max_video_frame_tokens` 144, `fps` 2 and
-/// `"Time: {s:.1f}s"` for a missing key, and `vision_config.patch_temporal`, 2
-/// when omitted.
+/// The `video_processor` values over fixed defaults: `num_frames` 96,
+/// `max_video_frame_tokens` 144, `fps` 2 and `"Time: {s:.1f}s"` for a missing
+/// key, and `vision_config.patch_temporal`, 2 when omitted. Parity reference:
+/// SGLang's `_load_video_processor_config` over `PreprocessConfig`.
 fn resolve_muse_spark_video(
     ids: [Option<i32>; 4],
     vision: &Value,
@@ -3365,7 +3372,7 @@ fn resolve_muse_spark_video(
     let sampling_fps = match value("fps") {
         None => Some(2.0),
         Some(Value::Null) => None,
-        // A zero rate is falsy in SGLang, which then keeps every frame.
+        // A zero rate means no rate: the count starts from every frame.
         Some(fps) => Some(fps.as_f64()?).filter(|fps| *fps != 0.0),
     };
     Some(MuseSparkVideoSpec {
@@ -3384,7 +3391,7 @@ fn resolve_muse_spark_video(
         },
         max_tokens_per_frame: match value("max_video_frame_tokens") {
             None => 144,
-            // SGLang bounds frames by `max_video_tokens` unless this is positive.
+            // 0 or less becomes 0, which bounds frames by `MAX_VIDEO_TOKENS` instead.
             Some(tokens) => u32::try_from(tokens.as_i64()?.max(0)).ok()?,
         },
         timestamp_format: match value("frame_timestamp_format") {
@@ -3882,10 +3889,10 @@ fn auto_config<'a>(model_type: &str, config: &'a Value) -> Result<&'a Value> {
 }
 
 /// The LLaVA fields of a checkpoint with a CLIP vision tower, and its image
-/// processor knobs. The placeholder count comes from the model, as vLLM
-/// counts it: the tower's patch size, its CLS and the model's strategy. The
-/// HF processor counts with `processor_config.json` instead, so a value there
-/// that disagrees is refused: the model rejects that count. The loaders check
+/// processor knobs. The placeholder count comes from the model config: the
+/// tower's patch size, its CLS and the model's strategy. The HF processor
+/// counts with `processor_config.json` instead, so a value there that
+/// disagrees is refused: the model rejects that count. The loaders check
 /// only the processor class that `AutoProcessor` selects.
 fn resolve_llava_fields<'a>(
     classes: &LlavaClasses,

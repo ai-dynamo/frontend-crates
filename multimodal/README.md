@@ -216,7 +216,7 @@ decoded media or a passthrough URL.
 | boot, per model | `registry::spec_from_model_dir`, then `ProcessorSpec::model_facts` | config dir → `ProcessorSpec` and its `ModelFacts`; `Err` = model unsupported |
 | boot, per worker pool | `registry::build_processor` | spec pre-resolved by the engine's gate or config dir → `Box<dyn MmFamilyProcessor>` |
 | boot | `image::mirrors_pillow` | the engine's `PIL.__version__` → whether the crate gives the same pixels as that Pillow release (`image::PILLOW_VERSIONS`) |
-| per image without a supplied hash | `content_hash_bytes` | encoded bytes → SGLang's fallback `u64` identity |
+| per image without a supplied hash | `content_hash_bytes` | encoded bytes → a `u64` identity of the image |
 | per image | `MmFamilyProcessor::decode_image` | bytes + `DecodeLimits` → `DecodedMedia::Image`, or `DecodedMedia::ImageRgba` for a family that composites alpha after its resize (8-bit samples and 16-bit PNG, header-checked caps, family-specific EXIF and alpha policy) |
 | per image | `MmFamilyProcessor::process_item` | `DecodedMedia` → `ProcessedItem` (preserves modality, feature-token count, tensors, and optional geometry) |
 | per request, in place of the per-image call | `MmFamilyProcessor::process_items` | unexpanded input_ids + every `DecodedMedia` of the request → `ProcessedItem`s. The same result for most families; a family that sizes media by the whole request needs it and refuses `process_item` (§8) |
@@ -464,12 +464,12 @@ Each item reproduces a specific Python behavior, most of them **bit-exactly**:
 | `video::sample::plan_frames` with `FloorToFactor(2)` and `TruncF64Unique`, then `models::qwen_vl::VideoPreResize` | a pre-resize before `Qwen3VLVideoProcessor`: `smart_nframes`, `np.unique(np.linspace(..., dtype=np.int64))`, then `smart_resize` under the clip budget | exact kept frames and frame size (SGLang 1.0.0 `preprocess_video_sync` goldens in `tests/fixtures/video/even_frames_pre_resize.txt`) |
 | `video::sample::plan_frames` with `FrameRule::GlmWalk` and `SparseClip::Walk`, `models::glm5_next::plan_video_grid`, `Glm5NextImageProcessor` video | SGLang's GLM processor (`glm_sample_frame_indices`, the canvas pre-resize, then `Glm5NextVideoProcessor` and `Glm5NextProcessor`) | **bitwise** sampled frames, grids, `pixel_values_videos`, ids, feature spans and M-RoPE (SGLang 25c1c439 goldens in `tests/fixtures/glm5_next_video`, which also record where HF differs) |
 | `image::resize::resize_rgb(AtenF32Bicubic)` | torchvision v1 `transforms.functional.resize(BICUBIC, antialias=True)` on a uint8 tensor (f32, then clamp and round) | **bitwise** against torch 2.14.1's AVX2 and AVX-512 CPU dispatch for outputs at least 2 pixels wide (a 45-size sweep of upscales and integer and non-integer downscales); torch's DEFAULT dispatch can differ by one |
-| `models::nemotron_vl::NemotronVlProcessor` with `sizing = sglang` | SGLang `NanoNemotronVLImageProcessor.process_mm_data_async` → `[1, 3, H, W]` bfloat16 features, expanded ids, item offsets (`feature_ranges`) | **bitwise** for a prompt given as token ids, including the request budget |
-| `models::nemotron_vl::NemotronVlProcessor` with `sizing = hf` | the checkpoint's `image_processing_nemotron_h_omni.py` `_preprocess` sizes and `num_tokens` | exact tile sizes and token counts; no pixel path |
-| `models::nemotron_vl::NemotronVlProcessor::vllm` (`sizing = vllm`) | vLLM 0.34.0 `DynamicResolutionImageTiler.compute_params` (`transformers_utils/processors/nano_nemotron_vl.py`) for Nemotron 3 Nano Omni | exact tile sizes and token counts for the whole request, from sizes alone; no pixel path |
-| `NemotronVlProcessor` video with `sizing = sglang` | SGLang `NanoNemotronVLImageProcessor.process_mm_data_async` with `video_data`, on the frames it sampled → `[frames, 3, H, W]` bfloat16, expanded ids, item offsets | **bitwise**, including the processor's EVS split of the `<image>` counts, which the engine changes after pruning (§8; SGLang 25c1c439 goldens in `tests/fixtures/nemotron_vl_video`) |
-| `NemotronVlProcessor` video with `sizing = hf` | the checkpoint's `processing_nemotron_h_omni.py` with `videos=` and `video_metadata` | exact frame size, token counts and expanded ids; no pixel path |
-| `NemotronVlProcessor::vllm` video | vLLM 0.34.0 Nano Omni video sizing and `get_video_replacement`, with EVS at `--video-pruning-rate` | exact frame size, token counts and expanded ids from sizes alone; no pixel path. vLLM 0.34.0 goldens for chat prompts with the checkpoint's tokenizer (`tests/fixtures/nemotron_vl_video/vllm_nano_omni_prompts.json`), and the layouts of Dynamo's copy of the rule (`vllm_nano_omni.json`) |
+| `models::nemotron_vl::NemotronVlProcessor` with the SGLang profile (§8) | SGLang `NanoNemotronVLImageProcessor.process_mm_data_async` → `[1, 3, H, W]` bfloat16 features, expanded ids, item offsets (`feature_ranges`) | **bitwise** for a prompt given as token ids, including the request budget |
+| `models::nemotron_vl::NemotronVlProcessor` with the HF profile (§8) | the checkpoint's `image_processing_nemotron_h_omni.py` `_preprocess` sizes and `num_tokens` | exact tile sizes and token counts; no pixel path |
+| `models::nemotron_vl::NemotronVlProcessor` with the vLLM profile (§8) | vLLM 0.34.0 `DynamicResolutionImageTiler.compute_params` (`transformers_utils/processors/nano_nemotron_vl.py`) for Nemotron 3 Nano Omni | exact tile sizes and token counts for the whole request, from sizes alone; no pixel path |
+| `NemotronVlProcessor` video with the SGLang profile | SGLang `NanoNemotronVLImageProcessor.process_mm_data_async` with `video_data`, on the frames it sampled → `[frames, 3, H, W]` bfloat16, expanded ids, item offsets | **bitwise**, including the processor's EVS split of the `<image>` counts, which the engine changes after pruning (§8; SGLang 25c1c439 goldens in `tests/fixtures/nemotron_vl_video`) |
+| `NemotronVlProcessor` video with the HF profile | the checkpoint's `processing_nemotron_h_omni.py` with `videos=` and `video_metadata` | exact frame size, token counts and expanded ids; no pixel path |
+| `NemotronVlProcessor` video with the vLLM profile | vLLM 0.34.0 Nano Omni video sizing and `get_video_replacement`, with EVS at `--video-pruning-rate` | exact frame size, token counts and expanded ids from sizes alone; no pixel path. vLLM 0.34.0 goldens for chat prompts with the checkpoint's tokenizer (`tests/fixtures/nemotron_vl_video/vllm_nano_omni_prompts.json`), and the layouts of Dynamo's copy of the rule (`vllm_nano_omni.json`) |
 | `models::qwen_vl::mrope_image_only` | `get_rope_index` (in transformers' Qwen model code; image-only branch, identical across Qwen generations) | exact, optional model-input preparation beyond strict `AutoProcessor` parity |
 | `image::resize::resize_rgba` | `PIL.Image.resize` on an RGBA or LA image (BICUBIC, u8) | **bitwise** against Pillow 12.3 (Pillow resizes premultiplied `RGBa` and divides back with truncation) |
 | `models::kimi_k3::KimiK3Processor::decode_image` | `PIL.Image.open(...)` and `load()`, then `convert("RGBA")` when the mode has alpha or a `transparency` entry and is not RGB, else `convert("RGB")` | no EXIF transpose. JPEG and WebP: same pixels (libjpeg-turbo and libwebp on both sides). PNG, BMP, GIF: no known difference on the forms the gate accepts; the 6 forms known to differ are an error, and an unknown one would decode with other pixels (§7) |
@@ -673,8 +673,8 @@ return `Unsupported`.
 **Video.** `Glm5NextImageProcessor` takes video when `Glm5NextSpec.video` holds
 the `video_processor` knobs (`fps`, `max_frames`, the six geometry knobs with
 a budget for the whole clip, `image_mean`, `image_std`) and the
-`<|begin_of_image|>` / `<|end_of_image|>` ids. It mirrors SGLang's GLM
-processor, the engine that consumes it:
+`<|begin_of_image|>` / `<|end_of_image|>` ids. The video path follows these
+rules:
 
 - `video::sample::plan_frames(&rule, total_frames, fps, duration)`, with the
   `FrameRule::GlmWalk` that `ProcessorSpec::frame_rule` gives, picks the
@@ -700,12 +700,12 @@ processor, the engine that consumes it:
   the frame count; each frame is stretched to it with torchvision v1's float
   bicubic (`Resample::AtenF32Bicubic`), normalized, and patchified two frames
   per temporal group into `pixel_values_videos` and `video_grid_thw`. It
-  refuses a clip when HF's video processor, which SGLang runs on the resized
-  frames, plans a different canvas from them.
+  refuses a clip when HF's video processor, run on the resized frames, plans a
+  different canvas from them.
   `process_items` gives each of a request's videos `max_image_tokens / count`;
   `process_item` refuses a video, because its size depends on the request.
   A cache of processed video items must therefore key on that count too.
-  SGLang's per-request `max_tokens_per_frame` and `max_image_tokens` are not
+  The per-request `max_tokens_per_frame` and `max_image_tokens` are not
   inputs here: the spec values apply, so a host refuses a request that sets
   them. Through `FrameRule::limit`, a request's `fps` replaces the frame
   rule's rate and its `max_frames` can only lower the rule's cap.
@@ -897,41 +897,60 @@ CUDA_VISIBLE_DEVICES="" python multimodal/tests/fixtures/mm_parity/generate.py \
 `models::nemotron_vl` serves `model_type = "nemotron_h_omni"`
 (NVIDIA-Nemotron-3.5-Super-VL-120B-A12B, BF16 and NVFP4), images and videos.
 It also serves the images and videos of `model_type = "NemotronH_Nano_Omni_Reasoning_V3"`
-(Nemotron-3-Nano-Omni-30B-A3B-Reasoning, BF16, FP8 and NVFP4), as vLLM sizes
-them; "Nemotron 3 Nano Omni" below gives the details. Each image becomes
+(Nemotron-3-Nano-Omni-30B-A3B-Reasoning, BF16, FP8 and NVFP4) with the strict
+request budget; "Nemotron 3 Nano Omni" below gives the details. Each image becomes
 one dynamic-resolution tile. Its `<image>` placeholder expands to `<img>`,
 one `<image>` per feature token, and `</img>`.
 
-SGLang's Python processor and the checkpoint's HF remote-code processor do
-not agree for this model. They use different size formulas and different
-resize kernels: a 1280x720 image gives 880 tokens in SGLang and 920 in HF.
-The spec field `sizing` names the reference to mirror:
+The spec selects each rule by a field: `tile_rule` sets the tile size and the
+resize kernel, `request_budget` sets how the images of a request share the
+context, and the video fields `pruned_tokens`, `missing_fps` and `prompt`
+set the video rules. The rustdoc of each field type states its rule. The rules
+give different tiles: a 1280x720 image gives 920 tokens with
+`tile_rule = closest_patch` and 880 with `native_round`.
+`NemotronVlProcessor::new` accepts only the profiles that a parity table
+covers, and returns `Unsupported` for any other combination. A spec without
+video needs only a covered `tile_rule` and `request_budget`. With
+`pruning_rate` 0, `pruned_tokens` can take any value. A JSON spec
+without the fields is the HF profile. A JSON spec with the key `sizing` is
+`InvalidInput`.
 
-| `sizing` | reference | parity |
-| --- | --- | --- |
-| `sglang` | SGLang `NanoNemotronVLImageProcessor` on a prompt of token ids | **bitwise**, full pixel path: SGLang's size math and request budget, PIL bicubic on u8, the per-channel normalize table, planar `[1, 3, H, W]` bfloat16 (`TensorData::Bf16`), 1-D positions |
-| `hf` | `image_processing_nemotron_h_omni.py` in the checkpoint | exact tile sizes and token counts. `process_items` returns `Unsupported`, because the float32 antialias bicubic kernel is not mirrored. vLLM uses the same size formula, then shrinks the images of a request toward its budget, which this mode does not do: for 3 x 1920x1080 at `max_model_len` 4096, vLLM 0.34.0 gives 1323 tokens each and `hf` 2040 |
-| `vllm` | vLLM 0.34.0 `DynamicResolutionImageTiler` and video sizing, for Nemotron 3 Nano Omni | exact tile sizes, token counts and video layouts for the whole request, from sizes alone. `process_items` returns `Unsupported`. JSON only: the typed spec is `ProcessorSpec::NemotronVlVllm` with `sizing = hf`, which `NemotronVlProcessor::vllm` builds |
+| profile (parity reference) | `tile_rule` | `request_budget` | `pruned_tokens` | `missing_fps` | `prompt` | parity |
+| --- | --- | --- | --- | --- | --- | --- |
+| HF: `image_processing_nemotron_h_omni.py` in the checkpoint | `closest_patch` | `per_image` | any; `pruning_rate` must be 0 | `omit` | `split_spans` | exact tile sizes and token counts. `process_items` returns `Unsupported`, because the float32 antialias bicubic kernel is not mirrored |
+| SGLang 25c1c439: `NanoNemotronVLImageProcessor` on a prompt of token ids | `native_round` | `text_aware` | `spread` | `zero` | `split_spans` | **bitwise**, full pixel path: the size math and request budget, PIL bicubic on u8, the per-channel normalize table, planar `[1, 3, H, W]` bfloat16 (`TensorData::Bf16`), 1-D positions |
+| vLLM 0.34.0: `DynamicResolutionImageTiler` and video sizing, for Nemotron 3 Nano Omni | `closest_patch` | `strict` | `first_group` | `refuse` | `inline_replacement` | exact tile sizes, token counts and video layouts for the whole request, from sizes alone. `process_items` returns `Unsupported` |
 
-`spec_from_model_dir` resolves the spec of the HF processor: `sizing = hf`,
-and `max_model_len` from the image-processor knobs. As transformers 5.19.0
-does, it takes them from the `image_processor` object of
-`processor_config.json` when that file has one, else from
+Three video rules come from the whole profile, not from one field. The HF
+profile expands only the first video of a prompt and needs `pruning_rate` 0.
+The vLLM profile refuses a video with `target_num_patches = 0`, which vLLM sizes
+by the image tile. A new profile states its own video rules.
+
+The strict budget shrinks the images of a request toward the context, which the
+per-image budget does not do: for 3 x 1920x1080 at `max_model_len` 4096,
+`strict` gives 1323 tokens each and `per_image` 2040.
+
+`spec_from_model_dir` resolves the HF profile: `tile_rule = closest_patch`,
+`request_budget = per_image`, and `max_model_len` from the image-processor
+knobs. As transformers 5.19.0 does, it takes them from the `image_processor`
+object of `processor_config.json` when that file has one, else from
 `preprocessor_config.json`. It also reads `tokenizer.json`, because the
 `<img>` and `</img>` ids are in no config file. `spec_from_hf_configs`
-returns `Unsupported` for this model type. A consumer that routes to SGLang
-sets two public fields before `build_processor`:
-`sizing = NemotronVlSizing::Sglang`, and `max_model_len` = SGLang's
-`--context-length`, or 8192 when the flag is not set (0 is refused). SGLang
-reads the geometry from `config.json`, so resolution refuses a checkpoint
-where `config.json` disagrees with the knobs that HF loads.
+returns `Unsupported` for this model type. The host sets the fields of its
+profile's row before `build_processor`, `max_model_len` to the context length
+that it serves, and `video.pruning_rate` to the rate that it serves.
+`spec_from_model_dir` gives `pruning_rate` 0, and SGLang reads
+`video_pruning_rate` from `config.json`. For SGLang, the context length is
+`--context-length`, or 8192 when the flag is not set (0 is refused). A host
+can also read the geometry from `config.json`, so resolution refuses a
+checkpoint where `config.json` disagrees with the knobs that HF loads.
 
-The tile size depends on the whole request. With `sglang` sizing, the images
-share `max_model_len` minus the text tokens; each id that is not `<image>` is
-a text token. SGLang shrinks the images for at most 10 rounds and then serves
-the last sizes. A tile can thus end below `min_num_patches`, and the prompt
-can stay longer than the context. With `hf` sizing, the patch budget of each
-image depends on the number of images in the call. As a result:
+The tile size depends on the whole request. With `request_budget = text_aware`,
+the images share `max_model_len` minus the text tokens; each id that is not
+`<image>` is a text token. The images shrink for at most 10 rounds, and the
+last sizes serve. A tile can thus end below `min_num_patches`, and the prompt
+can stay longer than the context. With `request_budget = per_image`, the patch
+budget of each image depends on the number of images in the call. As a result:
 
 - An engine calls `process_items(input_ids, media)` with the ids of the
   request; a placeholder count that differs from the image count is
@@ -941,23 +960,23 @@ image depends on the number of images in the call. As a result:
   text)` and expands the ids it returns. The chat template writes
   `video_context_token` (`<video>`) as text, not as one token. The family
   replaces the first one per video with `<image>` and encodes the text
-  between, as SGLang's text path does. `text` must implement `decode`.
-  With `vllm` sizing, `rewrite_prompt` returns `Unsupported` for a video, and
-  the host calls `NemotronVlProcessor::rewrite_video_prompt(input_ids, videos,
-  text)` with the request's videos instead. It puts `VLLM_VIDEO_MARKER`, an id
-  that no tokenizer gives, at each video, so a literal `<image>` in the text
-  stays text, as in vLLM. It first replaces the first run of the ids of
-  `<video>` for each video, as vLLM does. When the prompt holds fewer runs, it
-  takes the text path, as vLLM does too. The tokenizer merges the newline after
-  `<video>` into its last id, so the text path is the usual one. vLLM builds
-  a video's replacement from ids: each frame label, such as `Frame 1 sampled at
-  0.00 seconds and frame 2 sampled at 0.03 seconds: `, encoded alone, then
-  `<img>`, the `<image>` run and `</img>`. On the text path it writes the
-  decoded replacement into the prompt, encodes the prompt whole, and fails
-  unless it finds each replacement's ids, in order. The crate decodes each
-  replacement too, encodes each span of text between the replacements on either
-  side of it, and checks both ends. Its replacements hold one `<image>` for each
-  frame group that keeps tokens. So a request fails in both when a token crosses
+  between (`prompt = split_spans`). `text` must implement `decode`.
+  With `prompt = inline_replacement`, `rewrite_prompt` returns `Unsupported`
+  for a video, and the host calls `NemotronVlProcessor::rewrite_video_prompt(input_ids,
+  videos, text)` with the request's videos instead. It puts `VIDEO_SLOT_MARKER`,
+  an id that no tokenizer gives, at each video, so a literal `<image>` in the
+  text stays text. It first replaces the first run of the ids of `<video>` for
+  each video. When the prompt holds fewer runs, it takes the text path. The
+  tokenizer merges the newline after `<video>` into its last id, so the text
+  path is the usual one. A video's replacement is built from ids: each frame
+  label, such as `Frame 1 sampled at 0.00 seconds and frame 2 sampled at 0.03
+  seconds: `, encoded alone, then `<img>`, the `<image>` run and `</img>`.
+  On the text path, the decoded replacement goes into the prompt, and the
+  prompt encodes whole, so it must hold each replacement's ids, in order. The
+  crate decodes each replacement, encodes each span of text between the
+  replacements on either side of it, and checks both ends. Its replacements
+  hold one `<image>` for each frame group that keeps tokens. Parity reference:
+  vLLM 0.34.0. So a request fails in both when a token crosses
   into, out of or inside a replacement, as in `Look <video>`, or when a decoded
   label encodes to other ids, as with a token added with `lstrip` and
   `single_word`. This assumes that no added token holds part of `<image>`, and
@@ -966,21 +985,21 @@ image depends on the number of images in the call. As a result:
   `Feature` part of each segment holds the feature count of that item, and
   `apply_layout` takes those counts. `NemotronVlProcessor::plan_images` gives
   the same counts and the tile sizes, also with no pixel work.
-- `num_media_tokens` is `Unsupported` with `sglang` sizing, because the
-  request decides each image's span. With `hf` sizing it is the feature tokens
-  plus the two markers (922 for 1280x720).
+- `num_media_tokens` is `Unsupported` with a shared request budget, because
+  the request decides each image's span. With `request_budget = per_image` it
+  is the feature tokens plus the two markers (922 for 1280x720).
 - `apply_layout` returns `offsets` that span `<img>` to `</img>`. The item
   offsets of SGLang are the `<image>` run, which is `feature_ranges`.
 
-Limits. Audio and SGLang's InternVL tile path (`min_num_patches = 0`)
-are `Unsupported`, and `downsample_factor` must be 2. `sglang` sizing mirrors
-SGLang's processor for a prompt of token ids. That processor also takes the
+Limits. Audio and the InternVL tile path (`min_num_patches = 0`)
+are `Unsupported`, and `downsample_factor` must be 2. The SGLang profile
+mirrors SGLang's processor for a prompt of token ids. That processor also takes the
 prompt as text, which SGLang's Python chat serving sends for this model, and
 it then counts the text tokens on the prompt with `<image>` removed. The two
 counts can differ (31 ids and 30 text tokens for one two-image chat prompt),
 and when the budget binds the tiles differ too: at `--context-length 2078`
-with 2 x 1024x1024, ids give 961 tokens each and text gives 1024 each. With `hf` sizing, an
-image too thin for a tile is `InvalidInput`: there the HF processor raises
+with 2 x 1024x1024, ids give 961 tokens each and text gives 1024 each. With
+`tile_rule = closest_patch`, an image too thin for a tile is `InvalidInput`: there the HF processor raises
 `ZeroDivisionError` or asks torch for an empty resize. SGLang turns off
 Pillow's decompression-bomb limit for this model. The crate applies the
 `DecodeLimits` of the driver, but its PNG, WebP and BMP decoder refuses a
@@ -989,31 +1008,32 @@ GIF has no allocation budget of its own: only the `DecodeLimits` of the driver
 bound the canvas that a GIF header asks for.
 
 Videos. `NemotronVlSpec.video` turns them on; `spec_from_model_dir` resolves
-it from the HF processor files, plus SGLang's `image_size` and
-`video_pruning_rate` from `config.json`, read as SGLang reads them. A video
-knob that is malformed or out of range (`video_pruning_rate` outside [0, 1),
-groups of 1 frame), or a `vision_config.video_temporal_patch_size` that
+it from the HF processor files, plus `image_size` from `config.json`. It sets
+`pruning_rate` to 0, because the HF processor writes every token. A video
+knob that is malformed or out of range (groups of 1 frame), or a `vision_config.video_temporal_patch_size` that
 is missing (SGLang then groups 1 frame) or differs from HF's, leaves `video`
 unset; images still resolve. The host samples the frames (the
 model card: 2 fps, up to 256 frames; SGLang: 2 fps, up to 128) and passes
-their source indices and the source fps. For `sizing = sglang`, pass the fps
+their source indices and the source fps. For the SGLang profile, pass the fps
 that SGLang reads, torchcodec's `average_fps`
 (`video_decode::VideoInfo::average_fps`): a small difference can change
 `int(1000 / fps)` and so every timestamp. In the prompt ids, a video's
-placeholder is `<image>`, one id per video (`VLLM_VIDEO_MARKER` with `vllm`
-sizing), in place of the template's
+placeholder is `<image>`, one id per video (`VIDEO_SLOT_MARKER` with
+`prompt = inline_replacement`), in place of the template's
 `<video>` text, for which the tokenizer has no token. A request holds images
-or videos, not both. With `sizing = hf` it holds at most one video, because
-the HF processor expands only the first `<video>`. With `vllm` sizing, the
-crate plans each video alone, as vLLM does. On a cold cache, vLLM 0.34.0 fails a
-request whose videos get different frame sizes, because it concatenates their frames. With `sizing = sglang`
-and `target_num_patches` above 0, its videos must share one frame size,
-because SGLang sizes every video by the first one. Each group of `temporal_patch_size` frames expands to a
+or videos, not both. In the HF profile it holds at most one video, as the
+HF processor expands only the first `<video>`. With
+`prompt = inline_replacement`, the crate plans each video alone. On a cold cache,
+vLLM 0.34.0 fails a request whose videos get different frame sizes, because it
+concatenates their frames. With `tile_rule = native_round` and
+`target_num_patches` above 0, the videos must share one frame size, because
+that rule sizes every video by the first one. Each group of `temporal_patch_size` frames expands to a
 label such as `Frame 1 sampled at 0.00 seconds and frame 2 sampled at 0.63
 seconds: `, then `<img>`, the `<image>` run and `</img>`; groups are joined
 by a newline, and an odd last group has one frame. A timestamp is
-`index * int(1000 / fps) / 1000`. With fps 0, HF writes `Frame 1 and frame 2`
-and SGLang writes 0.00. vLLM raises, and `vllm` sizing returns `InvalidInput`. The host's `TextEncoder` encodes each label with the
+`index * int(1000 / fps) / 1000`. With fps 0, `video.missing_fps` decides:
+`omit` writes `Frame 1 and frame 2`, `zero` writes 0.00, and `refuse` returns
+`InvalidInput`. The host's `TextEncoder` encodes each label with the
 newline before it. The ids equal the references' when newlines surround the
 placeholder, as the chat template writes them.
 
@@ -1025,7 +1045,7 @@ The two references differ for videos too:
 | `<image>` per group | 49, then EVS keeps `max(49, int(49 * groups * (1 - 0.7)))` in all, the remainder in the last group: 24 and 25 for 4 frames | 252 for 16:9, no pruning in the prompt |
 | pixels | PIL bicubic, bfloat16, mirrored bitwise | torch antialias bicubic in float32, not mirrored |
 
-With `sizing = sglang`, set `video.target_num_patches` to the value SGLang
+For the SGLang profile, set `video.target_num_patches` to the value SGLang
 resolves (0 for these checkpoints). `process_items` returns
 `[frames, 3, H, W]` bfloat16 per video, with `Geometry::FrameGroups`.
 With EVS (`pruning_rate` above 0), the `<image>` count of each group is
@@ -1036,10 +1056,10 @@ For that step it needs the expanded ids and, for each video, the number of
 groups and the frame height and width in feature tokens
 (`H / patch_size / 2`, `W / patch_size / 2`).
 `NemotronVlProcessor::video_layout` gives the same layout from the frame
-size, indices and fps alone, for both sizings, and `plan_video` gives the
+size, indices and fps alone, for every profile, and `plan_video` gives the
 frame size and the count of each group. `num_media_tokens` and
 `layout_from_metadata` return `Unsupported` for a video, because its labels
-need the tokenizer. With `sizing = hf`, `process_items` stays
+need the tokenizer. With `tile_rule = closest_patch`, `process_items` stays
 `Unsupported`.
 
 `tests/nemotron_vl_video_golden.rs` replays
@@ -1051,10 +1071,11 @@ SGLang request (two frame sizes; one size with `video_target_num_patches`
 1024).
 
 Nemotron 3 Nano Omni. `spec_from_model_dir` resolves
-`model_type = "NemotronH_Nano_Omni_Reasoning_V3"` to `ProcessorSpec::NemotronVlVllm`.
-vLLM reads the image geometry from `config.json`
+`model_type = "NemotronH_Nano_Omni_Reasoning_V3"` to `ProcessorSpec::NemotronVl`
+with the vLLM 0.34.0 profile, the only profile that the crate implements for
+this checkpoint. That profile reads the image geometry from `config.json`
 (`patch_size`, `downsample_ratio`, `norm_mean`, `norm_std`, and
-`vision_config.args.min_num_patches` and `max_num_patches`). It never reads
+`vision_config.args.min_num_patches` and `max_num_patches`), never from
 `preprocessor_config.json`. Resolution reads the same keys. It refuses a
 processor file that disagrees with them (`InvalidInput`), that names another
 `image_processor_type`, or that holds an unknown knob (`Unsupported`). The
@@ -1062,13 +1083,14 @@ BF16 checkpoint ships a dynamic-resolution processor file, and the FP8 and
 NVFP4 checkpoints ship InternVL tile knobs (`image_size`, `max_num_tiles`,
 `use_thumbnail`). All three resolve to the same spec, and so does a directory
 without a processor file. Without
-`vision_config.args.min_num_patches`, vLLM takes its InternVL tile path, which
-is `Unsupported`. `max_model_len` is vLLM's default `--max-model-len`,
-`llm_config.max_position_embeddings` (262144). A consumer that starts vLLM
-with `--max-model-len` sets the field to the same value.
+`vision_config.args.min_num_patches`, the checkpoint takes the InternVL tile
+path, which is `Unsupported`. `max_model_len` is the checkpoint's context
+length, `llm_config.max_position_embeddings` (262144), which is also vLLM's
+default `--max-model-len`. A host that serves another length sets the field
+to that length.
 `spec_from_hf_configs` returns `Unsupported`, as for Super VL.
 
-With `vllm` sizing, the images of a request share a budget of
+With `request_budget = strict`, the images of a request share a budget of
 `(max_model_len - 4) * 4` patches, and at least `min_num_patches` per image.
 Each image first gets a limit of the whole budget, capped at
 `max_num_patches`, and HF's size formula. Then, for at most 10 rounds, vLLM
@@ -1077,7 +1099,7 @@ scales the limit of each image by the budget over the total, with
 each image gets `min_num_patches`. When no round fits the budget, vLLM raises,
 and the crate returns `InvalidInput`. A small image does not grow to its
 limit: in a request over the budget, `tiny_10x10.png` gets 1 token. An image
-too thin for a tile is `InvalidInput`, as with `hf` sizing. vLLM 0.34.0
+too thin for a tile is `InvalidInput`, as with the HF profile. vLLM 0.34.0
 counts no text in the budget, because its processor sees dummy text in place
 of the prompt, so the crate ignores the text ids. To mirror a budget that
 counts text, as Dynamo's in-tree counter does, lower `max_model_len` by the
@@ -1106,7 +1128,7 @@ Without it, the frame is square (512x512, 256 tokens). A group of
 
 vLLM prunes video tokens by its `--video-pruning-rate` `q` (EVS; off by
 default). With `q` above 0, it keeps `max(per_group, int(per_group * groups * (1 - q)))`
-tokens and writes all of them in the first group. Each other group keeps its label,
+tokens and writes all of them in the first group (`pruned_tokens = first_group`). Each other group keeps its label,
 `<img>` and `</img>`, with no `<image>`. For 8 frames of 512x512 with
 `temporal_patch_size` 2, there are 4 groups of 256 tokens. At `q` 0.75,
 vLLM keeps 256 and writes [256, 0, 0, 0], where SGLang's split writes
@@ -1227,11 +1249,12 @@ table from the HF processor.
 
 `models::muse_spark::MuseSparkProcessor` (`ProcessorSpec::MuseSpark` for images,
 `ProcessorSpec::MuseSparkOmni` with video or audio; JSON `"family": "muse_spark"`,
-with `video` and `audio` keys beside the image fields) mirrors SGLang's
-`MuseSpark1xOmniMultimodalProcessor`
-on the CPU. Transformers has no `MuseSparkProcessor`. Its
+with `video` and `audio` keys beside the image fields) follows the rules
+below. Transformers has no `MuseSparkProcessor`. Its
 `MuseGlimmerImageProcessor`, which the checkpoint names, sizes without the
-token minimum and with another fallback, so SGLang is the reference.
+token minimum and with another fallback. Parity reference: SGLang's
+`MuseSpark1xOmniMultimodalProcessor` on the CPU (`muse_spark_omni.py` blob
+`bef644bb`).
 
 - **Size.** One token per `patch_size * merge_size` (28) pixel cell. The
   ideal grid is the image in cells, scaled at its aspect ratio into
@@ -1242,10 +1265,10 @@ token minimum and with another fallback, so SGLang is the reference.
   decided by CPython's iteration order of the `set` that holds them, which
   `grid` reproduces.
 - **Pixels.** `decode_image` is the trait default (PIL `convert("RGB")`, no
-  EXIF transpose, as SGLang's loader). `process_item` resizes with Pillow's
+  EXIF transpose). `process_item` resizes with Pillow's
   Lanczos (`image::resize`), normalizes `(v / 255 - mean) / std` in f32, and
-  returns planar `[3, H, W]` f32 with no model kwargs. Both SGLang image
-  backends resize with Lanczos.
+  returns planar `[3, H, W]` f32 with no model kwargs. Parity reference:
+  SGLang's two image backends, which both resize with Lanczos.
 - **Prompt.** The chat template writes one `<|patch|>` per image. The layout
   replaces it with `<|image_start|>`, one `<|patch|>` per cell, and
   `<|image_end|>`; the `<|patch|>` run takes the embeddings. Positions are
@@ -1264,7 +1287,7 @@ token minimum and with another fallback, so SGLang is the reference.
   timestamp text of the clip's first frame and one `<|video|>` per cell, then
   `<|vid_end|>`. The host encodes the timestamp text through
   `layout_with_text`.
-- **Audio.** `process_item` takes PCM at 24 kHz, SGLang's `AUDIO_SAMPLE_RATE`,
+- **Audio.** `process_item` takes PCM at 24 kHz (`MuseSparkAudioSpec::SAMPLE_RATE`),
   and averages up to 4 channels to one mono `[n]` f32 waveform as torch's
   `mean(dim=0)` does (a sum in channel order, then a division). Torch sums
   more channels in another order, so more are `InvalidInput`. The item
@@ -1275,15 +1298,14 @@ token minimum and with another fallback, so SGLang is the reference.
   feature-token runs equal the item's, one run per image, clip or audio, as
   SGLang's `_find_runs` checks. Any other span is `InvalidInput`.
 
-`spec_from_model_dir` reads what SGLang reads: the ids from `tokenizer.json`,
+`spec_from_model_dir` reads the ids from `tokenizer.json`,
 the cell and `patch_temporal` from `config.json` `vision_config`, and
 `fps`, `num_frames`, `max_video_frame_tokens` and `frame_timestamp_format`
 from the `video_processor` entry of `processor_config.json`, with
 `PreprocessConfig`'s defaults (2, 96, 144 and `Time: {s:.1f}s`) for a
-missing key. The image bounds and normalization are SGLang's (1 to 4096
-tokens, mean and std 0.5). SGLang reads no image processor file for Muse,
-so neither does the resolver. The spec takes no video when the tokenizer
-lacks a video id, or when `processor_config.json`, its `video_processor`
+missing key. The image bounds and normalization are fixed (1 to 4096
+tokens, mean and std 0.5). The resolver reads no image processor file. The
+spec takes no video when the tokenizer lacks a video id, or when `processor_config.json`, its `video_processor`
 entry or a video value is malformed. Images resolve in each case.
 `samples_per_token` is the
 product of `config.json` `audio_config.patch_sizes` (1920 when omitted), and
@@ -1305,11 +1327,12 @@ layout, so a host that resamples or downmixes another way gives other samples.
 decodes the frames `frame_indices` picks. SGLang samples a frame list that a
 host decoded itself a second time; this crate does not.
 
-Not implemented: SGLang's text placeholders `<image>`, `<video>` and `<audio>`
-in a raw prompt are `InvalidInput`. SGLang expands them; the chat template
-writes `<|patch|>`, `<|video|>` and `<|audio|>` instead, and escapes `<image>`
-in user text. A media token with no item is `InvalidInput` too, where SGLang
-leaves its text placeholder in the prompt.
+Not implemented: the text placeholders `<image>`, `<video>` and `<audio>`
+in a raw prompt stay text, so their media items are `InvalidInput`. SGLang
+expands them; the chat template writes `<|patch|>`, `<|video|>` and
+`<|audio|>` instead, and escapes `<image>` in user text. A media token with no
+item is `InvalidInput` too, where SGLang leaves its text placeholder in the
+prompt.
 
 SGLang's optional GPU resize gives other pixel values. Pillow 12.1 and 13
 order the two Lanczos passes differently from Pillow 12.2 and 12.3, which
@@ -1354,11 +1377,11 @@ PYTHONPATH=<sglang>/python python multimodal/tests/fixtures/muse_spark/generate_
 ## 11. Inkling images
 
 `models::inkling::InklingProcessor` (`ProcessorSpec::Inkling`, JSON
-`"family": "inkling"`) mirrors SGLang's `InklingImageProcessor`
+`"family": "inkling"`) serves `inkling_mm_model`: Inkling and Inkling-Small.
+Inkling 2 has another processor, which this family does not mirror. Parity
+reference: SGLang a8f2d96a8f, `InklingImageProcessor`
 (`python/sglang/srt/multimodal/inkling/image_processing.py`) and its default
-sglang-mm kernel, which give the same values. It serves `inkling_mm_model`:
-Inkling and Inkling-Small. Inkling 2 has another processor, which this
-family does not mirror.
+sglang-mm kernel, which give the same values.
 
 - **Size.** The long edge grows by `rescale_image_frac` (2), to at most
   `rescale_image_max_upscaled_long_edge` (2048) pixels. An image that is
@@ -1369,17 +1392,17 @@ family does not mirror.
   `ceil(h / patch_size)` rows and `w / patch_size + 1` columns, so the last
   column always holds pad. Each value is `(x / 255 - mean) / std` in f32,
   rounded to bfloat16; a pad position takes `x / 255 = -1 / 255`. The
-  feature is `[patches, 2, patch_size, patch_size, 3]` bfloat16, because
-  SGLang repeats each patch on a time axis of 2 for the model's hMLP.
+  feature is `[patches, 2, patch_size, patch_size, 3]` bfloat16: each patch
+  repeats on a time axis of 2 for the model's hMLP.
 - **Prompt.** Each placeholder becomes a run of one placeholder per patch,
   with no literal ids. Positions are 1-D.
-- **Spec.** SGLang's processor reads only `config.json`:
+- **Spec.** The resolver reads only `config.json`:
   `vision_config.patch_size` (16 when absent, `InklingVisionConfig`'s
-  default) and `image_token_id` (-101 when absent, the placeholder of
-  SGLang's Inkling renderer). A `vision_config` without `decoder_dmodel`
-  takes no images, which is `Unsupported`. The rescale knobs, the mean and
-  the std are the defaults of SGLang's `InklingImageProcessor`; the
-  checkpoint's `processor_config.json` plays no part.
+  default) and `image_token_id` (-101 when absent: the renderer's
+  placeholder, a negative id that no tokenizer gives). A `vision_config`
+  without `decoder_dmodel` takes no images, which is `Unsupported`. The rescale knobs, the mean and
+  the std are fixed defaults; the checkpoint's `processor_config.json` plays
+  no part.
 
 transformers' `InklingImageProcessor` gives other values: its default does
 not rescale, the checkpoint's `resample: 3` selects bicubic for a rescale,
@@ -1880,8 +1903,8 @@ frames into tensors yet:
   through libvpx when NVDEC cannot (both loaded at runtime; 64-bit Linux).
   `decode_frames` keeps the frames the caller names and resizes each to the
   size a `video_decode::Fit` gives. The decoder itself knows no model.
-- `video`: per-request options. `VideoOptions` (`fps`, `max_frames`,
-  `num_frames`, vLLM's `media_io_kwargs.video` keys) and `resolve_num_frames`
+- `video`: per-request options. `VideoOptions` (the request keys `fps`,
+  `max_frames` and `num_frames`) and `resolve_num_frames`
   give the frame count, and `video::sample::plan_frames` gives the frames of a
   model's `FrameRule`; `VideoPixelBudget` (`total_pixels`,
   `max_pixels_per_frame`, specific to this crate) carries pixel budgets.
@@ -1921,9 +1944,9 @@ or the existing JSON spec with `audio_token_id`, `audio_start_id` and
 `audio::decode::decode_wav_pcm16` with `audio-decode` before processing.
 
 The profile rejects clips longer than 30 seconds. For accepted clips, it pads
-to 30 seconds and counts `ceil(samples / 160)` valid frames, following SGLang's
-Python processor. Hugging Face `AutoProcessor` with `padding=True` can count
-`floor(samples / 160)` frames for a single clip. For example, 160,096 samples
+to 30 seconds and counts `ceil(samples / 160)` valid frames. Parity reference:
+SGLang's Python processor. Hugging Face `AutoProcessor` with `padding=True` can
+count `floor(samples / 160)` frames for a single clip. For example, 160,096 samples
 give 131 audio tokens with this profile and 130 with that AutoProcessor path.
 
 As in [#607](https://github.com/ai-dynamo/frontend-crates/issues/607), metadata
