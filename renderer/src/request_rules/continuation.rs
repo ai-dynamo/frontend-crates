@@ -6,46 +6,75 @@ use anyhow::Result;
 use crate::{RenderedPrompt, RenderedSegment};
 
 /// Emulate continuation for a formatter that does not leave the final turn open.
-#[derive(Default)]
 pub struct Continuation<'a> {
+    marker: String,
     boundary: Option<(&'a str, FinalMessageTags)>,
 }
 
 impl<'a> Continuation<'a> {
-    /// Also locate a protocol header before the final message body. Use a fresh
-    /// nonce for each request. The returned offset is in the finalized prompt.
-    pub fn track_header(header: &'a str, nonce: &str) -> Self {
+    /// Use a fresh, server-generated nonce for each request so an older
+    /// message cannot be mistaken for the marked final turn.
+    pub fn new(nonce: &str) -> Self {
+        // Uppercase keeps the marker recognizable in templates that uppercase
+        // the last message, just as with the fixed Transformers marker.
         Self {
-            boundary: Some((header, FinalMessageTags::new(nonce))),
+            marker: format!("CONTINUE_FINAL_MESSAGE_{}_TAG ", nonce.to_ascii_uppercase()),
+            boundary: None,
         }
+    }
+
+    /// Also locate a protocol header before the final message body. The caller
+    /// supplies a fresh server-generated nonce. The offset is in the final prompt.
+    pub fn track_header(header: &'a str, nonce: &str) -> Self {
+        let mut continuation = Self::new(nonce);
+        continuation.boundary = Some((header, FinalMessageTags::new(&nonce.to_ascii_uppercase())));
+        continuation
     }
 
     /// Mark the last text part before rendering.
     pub fn prepare(&self, messages: &mut serde_json::Value) -> Result<()> {
-        append_continue_final_message_tag(messages, self.boundary.as_ref().map(|(_, tags)| tags))
+        append_continue_final_message_tag(
+            messages,
+            &self.marker,
+            self.boundary.as_ref().map(|(_, tags)| tags),
+        )
     }
 
     /// End the rendered prompt at the marked body, preserving trust segments.
     /// Returns the optional byte offset immediately after the protocol header.
     pub fn finish(&self, prompt: RenderedPrompt) -> Result<(RenderedPrompt, Option<usize>)> {
-        let prompt = apply_continue_final_message(prompt)?;
-        match &self.boundary {
-            Some((header, tags)) => {
-                let (prompt, end) = resolve_final_message_boundary(prompt, tags, header)?;
-                Ok((prompt, Some(end)))
+        let rendered = prompt.as_str();
+        let at = rendered
+            .rfind(self.marker.trim_end())
+            .ok_or_else(|| anyhow::anyhow!(CONTINUE_FINAL_MESSAGE_NOT_FOUND))?;
+        let trimmed_marker = !rendered[at..].starts_with(&self.marker);
+        if let Some((header, tags)) = &self.boundary {
+            let prompt = truncate_rendered_prompt(prompt, at);
+            let (prompt, header_end) =
+                resolve_final_message_boundary(prompt, tags, header, &self.marker)?;
+            // A tracking end marker can sit between the body's whitespace and
+            // the continuation marker. Trim only after removing tracking tags.
+            if trimmed_marker {
+                let end = prompt.as_str().trim_end().len();
+                return Ok((
+                    truncate_rendered_prompt(prompt, end),
+                    Some(header_end.min(end)),
+                ));
             }
-            None => Ok((prompt, None)),
+            Ok((prompt, Some(header_end)))
+        } else {
+            let end = if trimmed_marker {
+                rendered[..at].trim_end().len()
+            } else {
+                at
+            };
+            Ok((truncate_rendered_prompt(prompt, end), None))
         }
     }
 }
 
 const CONTINUE_FINAL_MESSAGE_NOT_FOUND: &str =
     "Unable to continue the final message because it was not found in the rendered chat template.";
-
-/// HuggingFace `render_jinja_template` marker. Appended to last-message content
-/// before render so truncation uniquely identifies the final turn even when the
-/// template rewrites or repeats earlier text.
-const CONTINUE_FINAL_MESSAGE_TAG: &str = "CONTINUE_FINAL_MESSAGE_TAG ";
 
 struct FinalMessageTags {
     pub start: String,
@@ -61,10 +90,11 @@ impl FinalMessageTags {
     }
 }
 
-/// Append [`CONTINUE_FINAL_MESSAGE_TAG`] to the last message's text content.
+/// Append the request-local continuation marker to the final text.
 /// Array content uses the last non-empty `text` part, matching Transformers.
 fn append_continue_final_message_tag(
     messages: &mut serde_json::Value,
+    marker: &str,
     tags: Option<&FinalMessageTags>,
 ) -> Result<()> {
     let Some(last) = messages.as_array_mut().and_then(|arr| arr.last_mut()) else {
@@ -76,7 +106,7 @@ fn append_continue_final_message_tag(
                 text.insert_str(text.len() - text.trim_start().len(), &tags.start);
                 text.push_str(&tags.end);
             }
-            text.push_str(CONTINUE_FINAL_MESSAGE_TAG);
+            text.push_str(marker);
             Ok(())
         }
         Some(serde_json::Value::Array(parts)) => {
@@ -98,7 +128,7 @@ fn append_continue_final_message_tag(
                     if let Some(tags) = tags {
                         text.push_str(&tags.end);
                     }
-                    text.push_str(CONTINUE_FINAL_MESSAGE_TAG);
+                    text.push_str(marker);
                     return Ok(());
                 }
             }
@@ -108,41 +138,13 @@ fn append_continue_final_message_tag(
     }
 }
 
-/// HuggingFace `apply_chat_template(continue_final_message=True)`: after render,
-/// drop the marker and any tokens after it so the prompt ends at the last
-/// message text.
-///
-/// The renderer must have seen [`CONTINUE_FINAL_MESSAGE_TAG`] in the last
-/// message. Searching for the raw last-message string cannot prove the match
-/// belongs to the final turn (a template may rewrite or repeat earlier copies).
-///
-/// When the renderer returned segment boundaries (Kimi K3 XTML), keep them so
-/// tokenization still uses `encode_segments` instead of flattening to plain text.
-/// Missing marker, empty content, or a template that dropped the marker is an
-/// invalid request rather than silently returning the closed prompt.
-fn apply_continue_final_message(prompt: RenderedPrompt) -> Result<RenderedPrompt> {
-    let rendered = prompt.as_str();
-    let tag = CONTINUE_FINAL_MESSAGE_TAG;
-    let tag_name = tag.trim_end();
-    let Some(tag_loc) = rendered.rfind(tag_name) else {
-        anyhow::bail!(CONTINUE_FINAL_MESSAGE_NOT_FOUND);
-    };
-    // Transformers: if the full tag (including trailing space) survived, cut
-    // at the tag. If the template trimmed that space, also rstrip the prefix.
-    let end = if rendered[tag_loc..].starts_with(tag) {
-        tag_loc
-    } else {
-        rendered[..tag_loc].trim_end().len()
-    };
-    Ok(truncate_rendered_prompt(prompt, end))
-}
-
 /// Recover the rendered content boundary without interpreting marker-looking body data.
 /// Preserve tokenization trust segments when removing the temporary render marker.
 fn resolve_final_message_boundary(
     prompt: RenderedPrompt,
     tags: &FinalMessageTags,
     header_marker: &str,
+    marker: &str,
 ) -> Result<(RenderedPrompt, usize)> {
     let rendered = prompt.as_str();
     let mut bodies = Vec::new();
@@ -160,10 +162,10 @@ fn resolve_final_message_boundary(
         bodies.push(start..end + tags.end.len());
         removals.push(start..body_start);
         let mut end_marker_end = end + tags.end.len();
-        if rendered[end_marker_end..].starts_with(CONTINUE_FINAL_MESSAGE_TAG) {
-            end_marker_end += CONTINUE_FINAL_MESSAGE_TAG.len();
-        } else if rendered[end_marker_end..].starts_with(CONTINUE_FINAL_MESSAGE_TAG.trim_end()) {
-            end_marker_end += CONTINUE_FINAL_MESSAGE_TAG.trim_end().len();
+        if rendered[end_marker_end..].starts_with(marker) {
+            end_marker_end += marker.len();
+        } else if rendered[end_marker_end..].starts_with(marker.trim_end()) {
+            end_marker_end += marker.trim_end().len();
         }
         removals.push(end..end_marker_end);
     }
@@ -257,6 +259,40 @@ fn truncate_rendered_prompt(prompt: RenderedPrompt, end: usize) -> RenderedPromp
 mod tests {
     use super::*;
 
+    const TEST_MARKER: &str = "CONTINUE_FINAL_MESSAGE_TEST_TAG ";
+    const OLD_MARKER: &str = "CONTINUE_FINAL_MESSAGE_TAG ";
+
+    #[test]
+    fn continuation_ignores_the_old_marker_in_earlier_text() {
+        let continuation = Continuation::new("test");
+        let output = RenderedPrompt::text(format!(
+            "Earlier {OLD_MARKER}then the final truncated text."
+        ));
+        assert!(continuation.finish(output).is_err());
+    }
+
+    #[test]
+    fn header_tracking_preserves_trimmed_body_and_trust_segments() {
+        let continuation = Continuation::track_header("HEADER", "test");
+        let mut messages = serde_json::json!([{"role":"assistant","content":"hello   "}]);
+        continuation.prepare(&mut messages).unwrap();
+        let body = messages[0]["content"].as_str().unwrap().trim();
+        let output = RenderedPrompt::segmented(vec![
+            RenderedSegment::new("HEADER", true),
+            RenderedSegment::new(body, false),
+        ]);
+        let (prompt, end) = continuation.finish(output).unwrap();
+        assert_eq!(prompt.as_str(), "HEADERhello");
+        assert_eq!(end, Some("HEADER".len()));
+        assert_eq!(
+            prompt.segments().unwrap(),
+            [
+                RenderedSegment::new("HEADER", true),
+                RenderedSegment::new("hello", false)
+            ]
+        );
+    }
+
     #[test]
     fn final_message_start_removal_preserves_segments_and_repeated_content() {
         let tags = super::FinalMessageTags {
@@ -269,24 +305,27 @@ mod tests {
                 allow_special: true,
             },
             RenderedSegment {
-                text: "GINfirstFINISHCONTINUE_FINAL_MESSAGE_TAG BEGINsecondFINISH".into(),
+                text: format!("GINfirstFINISH{TEST_MARKER}BEGINsecondFINISH"),
                 allow_special: false,
             },
         ]);
         let (prompt, header_end) =
-            super::resolve_final_message_boundary(prompt, &tags, "HEADER").unwrap();
+            super::resolve_final_message_boundary(prompt, &tags, "HEADER", TEST_MARKER).unwrap();
         assert_eq!(header_end, "éHEADER".len());
         assert_eq!(prompt.as_str(), "éHEADERfirstsecond");
         let segments = prompt.segments().unwrap();
         assert!(segments[0].allow_special);
         assert!(!segments[1].allow_special);
-        assert!(super::resolve_final_message_boundary(prompt, &tags, "HEADER").is_err());
+        assert!(
+            super::resolve_final_message_boundary(prompt, &tags, "HEADER", TEST_MARKER).is_err()
+        );
         for malformed in ["HEADERBEGINunfinished", "HEADERBEGINBEGINnestedFINISH"] {
             assert!(
                 super::resolve_final_message_boundary(
                     RenderedPrompt::text(malformed.into()),
                     &tags,
-                    "HEADER"
+                    "HEADER",
+                    TEST_MARKER
                 )
                 .is_err()
             );
@@ -294,14 +333,14 @@ mod tests {
     }
 
     fn continue_rendered(prompt: crate::RenderedPrompt) -> crate::RenderedPrompt {
-        super::apply_continue_final_message(prompt).unwrap()
+        Continuation::new("test").finish(prompt).unwrap().0
     }
 
     #[test]
     fn continue_final_message_truncates_after_last_assistant_text() {
         let rendered = continue_rendered(RenderedPrompt::text(format!(
             "user text<|im_end|>LLM-Native Interaction{}<|im_end|><|im_start|>assistant",
-            super::CONTINUE_FINAL_MESSAGE_TAG
+            TEST_MARKER
         )));
         assert_eq!(
             rendered.as_str(),
@@ -314,8 +353,8 @@ mod tests {
         // Transformers: if the template drops the marker's trailing space, also
         // rstrip the prefix (the template likely trimmed message trailing space).
         let rendered = continue_rendered(RenderedPrompt::text(format!(
-            "hello world{}extra",
-            super::CONTINUE_FINAL_MESSAGE_TAG.trim_end()
+            "hello world   {}extra",
+            TEST_MARKER.trim_end()
         )));
         assert_eq!(rendered.as_str(), "hello world");
     }
@@ -324,7 +363,7 @@ mod tests {
     fn continue_final_message_marker_survives_repeated_last_text() {
         let rendered = continue_rendered(RenderedPrompt::text(format!(
             "LLM-Native Interaction in the user turn. LLM-Native Interaction{}<|im_end|>",
-            super::CONTINUE_FINAL_MESSAGE_TAG
+            TEST_MARKER
         )));
         assert_eq!(
             rendered.as_str(),
@@ -341,10 +380,10 @@ mod tests {
                 {"type": "text", "text": "Design"}
             ]
         }]);
-        super::append_continue_final_message_tag(&mut messages, None).unwrap();
+        Continuation::new("test").prepare(&mut messages).unwrap();
         assert_eq!(
             messages[0]["content"][1]["text"].as_str().unwrap(),
-            format!("Design{}", super::CONTINUE_FINAL_MESSAGE_TAG)
+            format!("Design{}", TEST_MARKER)
         );
         assert_eq!(messages[0]["content"][0]["text"], "ignored");
     }
@@ -358,10 +397,10 @@ mod tests {
                 {"type": "text", "text": "Design"}
             ]
         }]);
-        super::append_continue_final_message_tag(&mut messages, None).unwrap();
+        Continuation::new("test").prepare(&mut messages).unwrap();
         assert_eq!(
             messages[0]["content"][1]["text"].as_str().unwrap(),
-            format!("Design{}", super::CONTINUE_FINAL_MESSAGE_TAG)
+            format!("Design{}", TEST_MARKER)
         );
     }
 
@@ -369,7 +408,7 @@ mod tests {
     fn continue_final_message_continues_final_user_message() {
         let rendered = continue_rendered(RenderedPrompt::text(format!(
             "hello world{}extra",
-            super::CONTINUE_FINAL_MESSAGE_TAG
+            TEST_MARKER
         )));
         assert_eq!(rendered.as_str(), "hello world");
     }
@@ -380,7 +419,7 @@ mod tests {
     fn continue_final_message_marker_survives_rewritten_final_turn() {
         let rendered = continue_rendered(RenderedPrompt::text(format!(
             "same|PREVIOUS|SAME{}|closed",
-            super::CONTINUE_FINAL_MESSAGE_TAG
+            TEST_MARKER
         )));
         assert_eq!(rendered.as_str(), "same|PREVIOUS|SAME");
     }
@@ -392,24 +431,24 @@ mod tests {
             {"role": "user", "content": "hello"},
             {"role": "assistant", "content": "   "}
         ]);
-        super::append_continue_final_message_tag(&mut messages, None).unwrap();
+        Continuation::new("test").prepare(&mut messages).unwrap();
         assert_eq!(
             messages[1]["content"].as_str().unwrap(),
-            format!("   {}", super::CONTINUE_FINAL_MESSAGE_TAG)
+            format!("   {}", TEST_MARKER)
         );
 
         let rendered = continue_rendered(RenderedPrompt::text(format!(
             "hello   world   {}extra",
-            super::CONTINUE_FINAL_MESSAGE_TAG
+            TEST_MARKER
         )));
         assert_eq!(rendered.as_str(), "hello   world   ");
     }
 
     #[test]
     fn continue_final_message_errors_when_marker_is_missing() {
-        let err =
-            super::apply_continue_final_message(RenderedPrompt::text("unchanged".to_string()))
-                .unwrap_err();
+        let err = Continuation::new("test")
+            .finish(RenderedPrompt::text("unchanged".to_string()))
+            .unwrap_err();
         assert!(
             err.to_string()
                 .contains("not found in the rendered chat template"),
@@ -420,7 +459,9 @@ mod tests {
     #[test]
     fn continue_final_message_errors_when_final_content_is_empty() {
         let mut messages = serde_json::json!([{"role": "assistant", "content": ""}]);
-        let err = super::append_continue_final_message_tag(&mut messages, None).unwrap_err();
+        let err = Continuation::new("test")
+            .prepare(&mut messages)
+            .unwrap_err();
         assert!(
             err.to_string()
                 .contains("not found in the rendered chat template"),
@@ -436,10 +477,7 @@ mod tests {
                 allow_special: true,
             },
             RenderedSegment {
-                text: format!(
-                    "LLM-Native Interaction{}",
-                    super::CONTINUE_FINAL_MESSAGE_TAG
-                ),
+                text: format!("LLM-Native Interaction{}", TEST_MARKER),
                 allow_special: false,
             },
             RenderedSegment {
@@ -473,7 +511,7 @@ mod tests {
                 allow_special: true,
             },
             RenderedSegment {
-                text: format!("hello world{}extra", super::CONTINUE_FINAL_MESSAGE_TAG),
+                text: format!("hello world{}extra", TEST_MARKER),
                 allow_special: false,
             },
         ]));

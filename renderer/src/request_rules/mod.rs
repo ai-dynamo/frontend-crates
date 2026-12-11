@@ -132,7 +132,7 @@ mod tests {
             r#"{"query":"hello"}prefix<eot>"#
         );
         let mut open = completed;
-        let continuation = Continuation::default();
+        let continuation = Continuation::new("test");
         prepare_messages(&mut open, true, Some(&continuation));
         let result = formatter.render_prompt(&Chat(open)).unwrap();
         assert_eq!(
@@ -163,7 +163,7 @@ mod tests {
         .unwrap();
         let PromptFormatter::OAI(formatter) =
             PromptFormatter::from_parts(config, ContextMixins::default(), false).unwrap();
-        let continuation = Continuation::default();
+        let continuation = Continuation::new("test");
         prepare_messages(&mut messages, false, Some(&continuation));
         let raw = formatter.render_prompt(&Chat(messages)).unwrap();
         assert_eq!(
