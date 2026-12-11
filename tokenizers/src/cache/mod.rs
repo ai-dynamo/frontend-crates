@@ -440,7 +440,7 @@ impl Tokenizer for CachedTokenizer {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "hf"))]
 mod tests {
     use super::*;
     use crate::HuggingFaceTokenizer;
@@ -726,13 +726,17 @@ mod tests {
         }
     }
 
-    fn fast_inner() -> Arc<dyn Tokenizer> {
-        Arc::new(crate::FastTokenizer::from_file(TINYLLAMA_PATH).expect("load TinyLlama"))
+    fn prefix_backends() -> Vec<Arc<dyn Tokenizer>> {
+        vec![
+            inner(),
+            #[cfg(feature = "fastokens")]
+            Arc::new(crate::FastTokenizer::from_file(TINYLLAMA_PATH).expect("load TinyLlama")),
+        ]
     }
 
     #[test]
     fn backends_that_share_prefixes_encode_a_special_segment_like_plain_text() {
-        for tokenizer in [inner(), fast_inner()] {
+        for tokenizer in prefix_backends() {
             tokenizer
                 .validate_segment_prefix_cache()
                 .expect("backend shares prefix entries with segments");
@@ -756,7 +760,7 @@ mod tests {
 
     #[test]
     fn growing_last_segment_reuses_its_prefix_and_matches_inner() {
-        for tokenizer in [inner(), fast_inner()] {
+        for tokenizer in prefix_backends() {
             for extend_on_hit in [false, true] {
                 let (cached, events) = collect_token_usage(
                     CachedTokenizer::new(tokenizer.clone(), specials(), 1 << 20)
@@ -802,7 +806,7 @@ mod tests {
 
     #[test]
     fn segment_continues_from_a_prefix_that_encode_cached() {
-        for tokenizer in [inner(), fast_inner()] {
+        for tokenizer in prefix_backends() {
             let (cached, events) = collect_token_usage(
                 CachedTokenizer::new(tokenizer.clone(), specials(), 1 << 20)
                     .expect("TinyLlama must support prefix caching"),
@@ -948,15 +952,18 @@ mod tests {
         ];
 
         let temp = tempfile::tempdir().unwrap();
-        for (i, (json, input, fastokens)) in cases.into_iter().enumerate() {
+        for (i, case) in cases.into_iter().enumerate() {
+            let input = case.1;
             let path = temp.path().join(format!("{i}.json"));
-            std::fs::write(&path, serde_json::to_vec(&json).unwrap()).unwrap();
+            std::fs::write(&path, serde_json::to_vec(&case.0).unwrap()).unwrap();
             let path = path.to_str().unwrap();
-            let mut backends: Vec<Arc<dyn Tokenizer>> =
-                vec![Arc::new(HuggingFaceTokenizer::from_file(path).unwrap())];
-            if fastokens {
-                backends.push(Arc::new(crate::FastTokenizer::from_file(path).unwrap()));
-            }
+            let backends = std::iter::once(
+                Arc::new(HuggingFaceTokenizer::from_file(path).unwrap()) as Arc<dyn Tokenizer>,
+            );
+            #[cfg(feature = "fastokens")]
+            let backends = backends.chain(case.2.then(|| {
+                Arc::new(crate::FastTokenizer::from_file(path).unwrap()) as Arc<dyn Tokenizer>
+            }));
             for inner in backends {
                 let expected = inner.encode(input).unwrap();
                 let cached = CachedTokenizer::new(inner, specials(), 64 * 1024).unwrap();

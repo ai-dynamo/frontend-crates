@@ -20,6 +20,7 @@ use aho_corasick::{AhoCorasick, MatchKind};
 use anyhow::Context as _;
 use base64::Engine as _;
 use fancy_regex::Regex;
+#[cfg(feature = "parallel")]
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 use serde::Deserialize;
@@ -322,6 +323,7 @@ impl Encoder for TekkenTokenizer {
         Ok(Encoding::Sp(token_ids))
     }
 
+    #[cfg(feature = "parallel")]
     fn encode_batch(&self, inputs: &[&str]) -> Result<Vec<Encoding>> {
         inputs.par_iter().map(|input| self.encode(input)).collect()
     }
@@ -438,6 +440,13 @@ mod tests {
         let expected: Vec<ExpectedIds> =
             serde_json::from_str(&std::fs::read_to_string(EXPECTED_IDS).unwrap()).unwrap();
         assert!(!expected.is_empty());
+        let inputs: Vec<_> = expected.iter().map(|case| case.text.as_str()).collect();
+        let batch = tokenizer.encode_batch(&inputs).unwrap();
+        assert_eq!(batch.len(), expected.len());
+        for (encoding, case) in batch.iter().zip(&expected) {
+            assert_eq!(encoding.token_ids(), case.ids.as_slice());
+        }
+        assert!(tokenizer.encode_batch(&[]).unwrap().is_empty());
         for case in expected {
             let ids = tokenizer.encode(&case.text).unwrap();
             assert_eq!(ids.token_ids(), case.ids.as_slice(), "text {:?}", case.text);

@@ -19,13 +19,20 @@ include = [
   "README.md",
 ]
 
+[features]
+default = ["parallel", "hf", "fastokens", "baseten"]
+parallel = ["dep:rayon"]
+hf = ["dep:tokenizers"]
+fastokens = ["dep:fastokens", "hf"]
+baseten = ["dep:basetenkenizer"]
+
 [dependencies]
 aho-corasick.workspace = true
 anyhow.workspace = true
-basetenkenizer.workspace = true
+basetenkenizer = { workspace = true, optional = true }
 blake3.workspace = true
 moka = { workspace = true, features = ["sync"] }
-fastokens.workspace = true
+fastokens = { workspace = true, optional = true }
 fancy-regex = "0.13"
 serde = { workspace = true, features = ["derive", "rc"] }
 serde_json.workspace = true
@@ -35,10 +42,10 @@ strum = { workspace = true, features = ["derive"] }
 tracing.workspace = true
 
 base64.workspace = true
-rayon.workspace = true
+rayon = { workspace = true, optional = true }
 rustc-hash.workspace = true
 tiktoken-rs.workspace = true
-tokenizers = { workspace = true, features = [
+tokenizers = { workspace = true, optional = true, features = [
   "onig",
   "esaxx_fast",
   "rustls-tls",

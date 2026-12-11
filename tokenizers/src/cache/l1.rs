@@ -240,7 +240,7 @@ pub(super) fn first_unsafe_overlap(special_tokens: &[String]) -> Option<(&str, &
 
 /// Test-only reference: build a one-off automaton and find boundaries. Production goes
 /// through [`L1Cache::boundaries`], which reuses a process-once automaton.
-#[cfg(test)]
+#[cfg(all(test, feature = "hf"))]
 fn find_special_token_boundaries(text: &str, special_tokens: &[&str]) -> Vec<usize> {
     if special_tokens.is_empty() {
         return Vec::new();
@@ -668,7 +668,7 @@ pub struct L1CacheStats {
     pub hit_rate: f64,
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "hf"))]
 mod tests {
     use std::sync::Arc;
 

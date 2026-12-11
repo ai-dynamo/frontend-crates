@@ -13,6 +13,7 @@
 use std::collections::HashSet;
 use std::path::Path;
 
+#[cfg(feature = "parallel")]
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 
@@ -86,6 +87,7 @@ impl Encoder for FastTokenizer {
         fast_encode(&self.fast_encoder, input)
     }
 
+    #[cfg(feature = "parallel")]
     fn encode_batch(&self, inputs: &[&str]) -> Result<Vec<Encoding>> {
         inputs.par_iter().map(|input| self.encode(input)).collect()
     }
@@ -230,6 +232,7 @@ impl Encoder for FastTikTokenTokenizer {
         fast_encode(&self.inner, input)
     }
 
+    #[cfg(feature = "parallel")]
     fn encode_batch(&self, inputs: &[&str]) -> Result<Vec<Encoding>> {
         inputs.par_iter().map(|input| self.encode(input)).collect()
     }
