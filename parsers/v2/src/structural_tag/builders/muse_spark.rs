@@ -14,7 +14,7 @@ use crate::structural_tag::policy::{
 };
 use crate::structural_tag::wire::{
     AnyTextFormat, ConstStringFormat, Format, GrammarFormat, JsonSchemaFormat, JsonSchemaStyle,
-    OrFormat, RegexFormat, RepeatFormat, SequenceFormat, TagFormat,
+    MAX_JSON_WHITESPACE, OrFormat, RegexFormat, RepeatFormat, SequenceFormat, TagFormat,
 };
 
 pub(crate) static MUSE_SPARK: StructuralTagBuilder = StructuralTagBuilder::new(&MuseSparkGrammar);
@@ -331,7 +331,7 @@ fn value_format(schema: &Value, root: &Value, any_order: bool) -> anyhow::Result
         json_schema: scoped,
         style: JsonSchemaStyle::Json,
         any_order,
-        max_whitespace_cnt: None,
+        max_whitespace_cnt: Some(MAX_JSON_WHITESPACE),
         excludes: Vec::new(),
     }))
 }

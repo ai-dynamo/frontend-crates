@@ -1339,6 +1339,7 @@ mod tests {
             Format::JsonSchema(crate::format::JsonSchemaFormat {
                 json_schema: schema,
                 style: crate::format::JsonSchemaStyle::Json,
+                max_whitespace_cnt: None,
             })
         };
         let mut format = Format::Sequence(crate::format::SequenceFormat {

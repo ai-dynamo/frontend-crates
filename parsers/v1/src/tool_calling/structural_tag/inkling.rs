@@ -9,13 +9,12 @@ use std::sync::LazyLock;
 
 use super::builder::{ToolCallFormatBuildContext, resolve_tool_schema, resolve_tools_to_include};
 use super::format::{
-    ConstStringFormat, Format, JsonSchemaFormat, JsonSchemaStyle, OrFormat, RegexFormat,
-    SequenceFormat, StructuralTag, TagFormat, TriggeredTagsFormat,
+    ConstStringFormat, Format, JsonSchemaFormat, JsonSchemaStyle, MAX_JSON_WHITESPACE, OrFormat,
+    RegexFormat, SequenceFormat, StructuralTag, TagFormat, TriggeredTagsFormat,
 };
 use crate::tool_calling::inkling::MESSAGE_MODEL;
 
 const INVOKE: &str = "<|content_invoke_tool_json|>";
-const WS: &str = r"[ \t\r\n]*";
 pub(crate) static BAN_TOKENS: LazyLock<Vec<String>> = LazyLock::new(|| vec![INVOKE.to_string()]);
 
 pub(crate) fn build_inkling(
@@ -26,27 +25,29 @@ pub(crate) fn build_inkling(
     if tools.is_empty() {
         return Ok(None);
     }
+    let ws = format!(r"[ \t\r\n]{{0,{MAX_JSON_WHITESPACE}}}");
     let elements: Vec<Format> = tools
         .iter()
         .map(|tool| {
             Format::Sequence(SequenceFormat {
                 elements: vec![
                     Format::Regex(RegexFormat {
-                        pattern: format!(r#"{WS}\{{{WS}"name"{WS}:{WS}"#),
+                        pattern: format!(r#"{ws}\{{{ws}"name"{ws}:{ws}"#),
                     }),
                     Format::ConstString(ConstStringFormat {
                         value: serde_json::Value::String(tool.name.clone()).to_string(),
                     }),
                     Format::Regex(RegexFormat {
-                        pattern: format!(r#"{WS},{WS}"args"{WS}:{WS}"#),
+                        pattern: format!(r#"{ws},{ws}"args"{ws}:{ws}"#),
                     }),
                     // Keep argument schemas standalone so local references retain their root.
                     Format::JsonSchema(JsonSchemaFormat {
                         json_schema: resolve_tool_schema(tool, ctx.strict_schema()),
                         style: JsonSchemaStyle::Json,
+                        max_whitespace_cnt: Some(MAX_JSON_WHITESPACE),
                     }),
                     Format::Regex(RegexFormat {
-                        pattern: format!(r"{WS}\}}{WS}"),
+                        pattern: format!(r"{ws}\}}{ws}"),
                     }),
                 ],
             })
@@ -244,12 +245,6 @@ mod tests {
     #[test]
     #[ignore = "requires lean CPU XGrammar; uses the shared v2 verifier"]
     fn inkling_json_whitespace_xgrammar() {
-        use serde_json::Value;
-        use std::{
-            io::Write,
-            process::{Command, Stdio},
-        };
-
         let mut requests = Vec::new();
         let mut expected = Vec::new();
         for name in ["get_weather", "get-weather"] {
@@ -393,29 +388,8 @@ mod tests {
                 }
             }
         }
-        let mut child = Command::new(
-            std::env::var_os("CONFORMANCE_GRAMMAR_PYTHON").unwrap_or_else(|| "python3".into()),
-        )
-        .arg(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../v2/tests/check_structural_tag_xgrammar.py"
-        ))
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::inherit())
-        .spawn()
-        .expect("start XGrammar verifier");
-        let mut stdin = child.stdin.take().unwrap();
-        let writer = std::thread::spawn(move || {
-            stdin
-                .write_all(&serde_json::to_vec(&requests).unwrap())
-                .unwrap();
-        });
-        let output = child.wait_with_output().unwrap();
-        writer.join().unwrap();
-        assert!(output.status.success(), "XGrammar verifier failed");
-        let results: Vec<Value> = serde_json::from_slice(&output.stdout).unwrap();
-        assert_eq!(results.len(), expected.len(), "verifier skipped cases");
+        assert_eq!(requests.len(), expected.len());
+        let results = super::super::tests::run_xgrammar(requests);
         for ((id, accepted), result) in expected.iter().zip(results) {
             assert_eq!(result["id"], *id);
             assert_eq!(

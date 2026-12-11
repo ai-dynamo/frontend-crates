@@ -34,6 +34,7 @@ use serde_json::{Map, Value, json};
 
 use super::{StructuralTagBuilder, TurnGrammar};
 use crate::Tool;
+use crate::structural_tag::wire::MAX_JSON_WHITESPACE;
 use crate::structural_tag::{PromptChannel, StructuralTagContext, StructuralTagToolChoice};
 use crate::tool_calling::beam_body::{NAME_NEGATED_CLASS, NAME_PATTERN, is_valid_recipient};
 
@@ -622,7 +623,11 @@ fn parameter(key: &str, value: &ValueFormat, last: bool) -> Result<Option<Value>
     let content = match value {
         ValueFormat::Text => value_text(),
         ValueFormat::Regex(pattern) => regex(pattern),
-        ValueFormat::Json(schema) => json_schema_format(schema),
+        ValueFormat::Json(schema) => {
+            let mut format = json_schema_format(schema);
+            format["max_whitespace_cnt"] = json!(MAX_JSON_WHITESPACE);
+            format
+        }
         ValueFormat::Choices(choices) => {
             // Optional framing whitespace must not change a text choice, and a choice must
             // not end the value or the call early. The parser closes at the BARE tag, so
@@ -1129,18 +1134,44 @@ mod tests {
     use super::*;
     use crate::structural_tag::StructuralTagSchemaMode;
 
+    // Only tool parameters put JSON inside a tag. Final JSON is a sequence element.
+    fn apply_dynamo_whitespace_limit(format: &mut Value) {
+        if format["type"] == "tag" && format["content"]["type"] == "json_schema" {
+            format["content"]["max_whitespace_cnt"] = json!(16);
+            return;
+        }
+        if format["type"] == "json_schema" {
+            return;
+        }
+        match format {
+            Value::Object(fields) => {
+                for field in fields.values_mut() {
+                    apply_dynamo_whitespace_limit(field);
+                }
+            }
+            Value::Array(elements) => {
+                for element in elements {
+                    apply_dynamo_whitespace_limit(element);
+                }
+            }
+            _ => {}
+        }
+    }
+
     /// Each fixture, as the serving layer's `BeamDetector.get_structural_tag` produced it
     /// for the tools, `tool_choice` and `parallel_tool_calls` recorded beside it in
     /// `tests/data/structural_tags/beam/README.index.json`.
     macro_rules! fixture {
-        ($name:literal) => {
-            serde_json::from_str::<Value>(include_str!(concat!(
+        ($name:literal) => {{
+            let mut expected = serde_json::from_str::<Value>(include_str!(concat!(
                 "../../../tests/data/structural_tags/beam/",
                 $name,
                 ".json"
             )))
-            .expect("fixture is JSON")
-        };
+            .expect("fixture is JSON");
+            apply_dynamo_whitespace_limit(&mut expected);
+            expected
+        }};
     }
 
     fn tool(name: &str, parameters: Option<Value>, strict: bool) -> Tool {
