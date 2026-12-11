@@ -1277,6 +1277,7 @@ dependencies = [
  "libwebp-sys",
  "matroska-demuxer",
  "png",
+ "pyo3",
  "rayon",
  "rcgen",
  "realfft",
