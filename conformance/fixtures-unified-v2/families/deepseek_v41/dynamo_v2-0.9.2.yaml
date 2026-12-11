@@ -9,69 +9,7 @@ provenance:
 document:
   mode: unified
 changes:
-  arg_numeric_overflow_siblings_finite:
-    case_key: UNIFIED.7-arg_numeric_overflow_siblings_finite
-    stimulus:
-      semantic_sha256: 2f21de3e9c10b9e9b664e1bbb851e7c19888fb7638659aa4eec11b2aef1caaa2
-      inline:
-        input: <｜DSML｜ calls><｜DSML｜ invoke name="echo"><｜DSML｜ parameter name="city" string="true">Paris</｜DSML｜ parameter><｜DSML｜ parameter name="value" string="false">1.5</｜DSML｜ parameter></｜DSML｜ invoke></｜DSML｜ calls>
-        init:
-          starting_state: None
-          tool_output_mode: Native
-          named_tool: null
-        finish_reason: stop
-        tools:
-        - name: echo
-          parameters:
-            type: object
-            properties:
-              city:
-                type: string
-              value:
-                type: number
-            required:
-            - city
-            - value
-        chunks:
-        - delta_text: <｜DSML｜ calls><｜DSML｜ invoke name="echo"><｜DSML｜ parameter name="city" string="true">Paris</｜DSML｜ parameter><｜DSML｜ parameter name="value" string="false">1.5</｜DSML｜ parameter></｜DSML｜ invoke></｜DSML｜ calls>
-    observation:
-      value:
-        assembled:
-        - arguments: '{"city":"Paris","value":1.5}'
-          kind: tool_call
-          name: echo
-        chunks:
-        - expected:
-          - arguments: '{"city":"Paris","value":1.5}'
-            complete: true
-            kind: tool_call
-            name: echo
-        - expected: []
   arg_numeric_overflow_siblings_negative:
-    case_key: UNIFIED.7-arg_numeric_overflow_siblings_negative
-    stimulus:
-      semantic_sha256: f16fa7fd36817ae8c67614aca86ccb946691a96aa39472076864f582bd473c5d
-      inline:
-        input: <｜DSML｜ calls><｜DSML｜ invoke name="echo"><｜DSML｜ parameter name="city" string="true">Paris</｜DSML｜ parameter><｜DSML｜ parameter name="value" string="false">-1E+400</｜DSML｜ parameter></｜DSML｜ invoke></｜DSML｜ calls>
-        init:
-          starting_state: None
-          tool_output_mode: Native
-          named_tool: null
-        finish_reason: stop
-        tools:
-        - name: echo
-          parameters:
-            type: object
-            properties:
-              city:
-                type: string
-              value:
-                type: number
-            required:
-            - city
-            - value
-        chunks:
-        - delta_text: <｜DSML｜ calls><｜DSML｜ invoke name="echo"><｜DSML｜ parameter name="city" string="true">Paris</｜DSML｜ parameter><｜DSML｜ parameter name="value" string="false">-1E+400</｜DSML｜ parameter></｜DSML｜ invoke></｜DSML｜ calls>
     observation:
       value:
         assembled:
@@ -86,30 +24,6 @@ changes:
             name: echo
         - expected: []
   arg_numeric_overflow_siblings_positive:
-    case_key: UNIFIED.7-arg_numeric_overflow_siblings_positive
-    stimulus:
-      semantic_sha256: 210722724348030a5193d10cc5139a1e34bef32d6bb2bc81f2bfd4368fc90a17
-      inline:
-        input: <｜DSML｜ calls><｜DSML｜ invoke name="echo"><｜DSML｜ parameter name="city" string="true">Paris</｜DSML｜ parameter><｜DSML｜ parameter name="value" string="false">1e400</｜DSML｜ parameter></｜DSML｜ invoke></｜DSML｜ calls>
-        init:
-          starting_state: None
-          tool_output_mode: Native
-          named_tool: null
-        finish_reason: stop
-        tools:
-        - name: echo
-          parameters:
-            type: object
-            properties:
-              city:
-                type: string
-              value:
-                type: number
-            required:
-            - city
-            - value
-        chunks:
-        - delta_text: <｜DSML｜ calls><｜DSML｜ invoke name="echo"><｜DSML｜ parameter name="city" string="true">Paris</｜DSML｜ parameter><｜DSML｜ parameter name="value" string="false">1e400</｜DSML｜ parameter></｜DSML｜ invoke></｜DSML｜ calls>
     observation:
       value:
         assembled:
@@ -123,25 +37,7 @@ changes:
             kind: tool_call
             name: echo
         - expected: []
-metadata_changes:
-  arg_numeric_overflow_siblings_finite:
-    parser_path: unified
-    init:
-      named_tool: null
-      starting_state: None
-      tool_output_mode: Native
-  arg_numeric_overflow_siblings_negative:
-    parser_path: unified
-    init:
-      named_tool: null
-      starting_state: None
-      tool_output_mode: Native
-  arg_numeric_overflow_siblings_positive:
-    parser_path: unified
-    init:
-      named_tool: null
-      starting_state: None
-      tool_output_mode: Native
+metadata_changes: {}
 document_overrides:
   arg_numeric_overflow_siblings_finite:
     capture_provenance:
@@ -176,3 +72,5 @@ document_overrides:
         adapter_sha256: 0367946deb6ec8b8bbf5405947170f59b6489be0035de52debdd00d381f3ea12
         job_sha256: a209a2f4ed9038f333e8a13a399ffd8ca080ba046711973decac67c3f1344eb5
       inherited_from: null
+member_changes:
+  arg_numeric_overflow_siblings_finite: conformance/fixtures-unified-v2/families/deepseek_v41/dynamo_v2-0.9.2.yaml

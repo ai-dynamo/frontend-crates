@@ -202,37 +202,8 @@ metadata_changes:
       named_tool: null
       starting_state: None
       tool_output_mode: Native
-document_overrides:
-  arg_numeric_overflow_siblings_finite:
-    capture_provenance:
-      captured_with:
-        dynamo_v2: 0.8.8
-      capture_origin:
-        git_commit: 2072cb430eb2fef09321da941d779f7aae778e17
-        source_sha256: 4acb0ac2667eec3765625baa4b52d0a2f219398f7033b7c4af8b6b7763f271dc
-        adapter_sha256: 0367946deb6ec8b8bbf5405947170f59b6489be0035de52debdd00d381f3ea12
-        job_sha256: 07149d5ed2555093f290c170e3c3002cc6ac7205326ea5a12c7412968c0a9e49
-        crate_version: 0.8.8
-      inherited_from: null
-  arg_numeric_overflow_siblings_negative:
-    capture_provenance:
-      captured_with:
-        dynamo_v2: 0.8.8
-      capture_origin:
-        git_commit: 2072cb430eb2fef09321da941d779f7aae778e17
-        source_sha256: 4acb0ac2667eec3765625baa4b52d0a2f219398f7033b7c4af8b6b7763f271dc
-        adapter_sha256: 0367946deb6ec8b8bbf5405947170f59b6489be0035de52debdd00d381f3ea12
-        job_sha256: 07149d5ed2555093f290c170e3c3002cc6ac7205326ea5a12c7412968c0a9e49
-        crate_version: 0.8.8
-      inherited_from: null
-  arg_numeric_overflow_siblings_positive:
-    capture_provenance:
-      captured_with:
-        dynamo_v2: 0.8.8
-      capture_origin:
-        git_commit: 2072cb430eb2fef09321da941d779f7aae778e17
-        source_sha256: 4acb0ac2667eec3765625baa4b52d0a2f219398f7033b7c4af8b6b7763f271dc
-        adapter_sha256: 0367946deb6ec8b8bbf5405947170f59b6489be0035de52debdd00d381f3ea12
-        job_sha256: 07149d5ed2555093f290c170e3c3002cc6ac7205326ea5a12c7412968c0a9e49
-        crate_version: 0.8.8
-      inherited_from: null
+document_overrides: {}
+inheritance_changes:
+  arg_numeric_overflow_siblings_finite: true
+  arg_numeric_overflow_siblings_negative: true
+  arg_numeric_overflow_siblings_positive: true
