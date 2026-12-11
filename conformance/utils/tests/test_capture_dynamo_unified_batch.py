@@ -275,6 +275,10 @@ def test_context_probe_propagates_build_failures_instead_of_claiming_legacy(tmp_
     ({"mod.rs": "pub mod parser;", "parser.rs": "pub trait UnifiedParser { fn initialize_request(&mut self); }"}, True),
     ({"mod.rs": "pub trait UnifiedParser { fn parse(&mut self); }",
       "gemma4.rs": "impl Other for X { fn initialize_request(&mut self) {} }"}, False),
+    ({"mod.rs": "pub trait UnifiedParser { fn parse(&mut self); }\nimpl Other { fn initialize_request(&mut self) {} }",
+      "parser.rs": "pub trait UnifiedParser { fn initialize_request(&mut self); }"}, False),
+    ({"mod.rs": "pub mod traits;", "traits.rs": 'pub trait UnifiedParser {\n'
+      '    fn helper(&self) { let _ = "}"; } // }\n    fn initialize_request(&mut self);\n}'}, True),
     ({}, False),
 ])
 def test_request_init_detection_follows_the_unified_parser_trait(tmp_path, files, expected):

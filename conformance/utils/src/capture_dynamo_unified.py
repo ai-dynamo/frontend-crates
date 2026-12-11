@@ -105,10 +105,27 @@ def legacy_tool_abandon_cfg(source: Path, lib: str) -> list[str]:
 
 
 def declares_request_init(source: Path) -> bool:
-    # 0.10.16 moved the UnifiedParser trait from src/unified/mod.rs to src/unified/parser.rs.
-    trait = re.compile(r"\btrait UnifiedParser\b")
-    return any(trait.search(text) and "fn initialize_request" in text
-               for text in (path.read_text() for path in sorted((source / "src/unified").glob("*.rs"))))
+    # Look in the original module first, then in the split modules used since 0.10.16.
+    trait = re.compile(r"(?m)^[ \t]*(?:pub\s+)?trait\s+UnifiedParser\b[^{]*\{")
+    tokens = re.compile(r'//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\])*"|[{}]|\bfn\s+initialize_request\s*\(', re.S)
+    for path in sorted((source / "src/unified").glob("*.rs"), key=lambda p: (p.name != "mod.rs", p.name)):
+        text = path.read_text()
+        declaration = trait.search(text)
+        if declaration is None:
+            continue
+        depth = 1
+        for token in tokens.finditer(text, declaration.end()):
+            item = token.group()
+            if item == "{":
+                depth += 1
+            elif item == "}":
+                depth -= 1
+                if depth == 0:
+                    break
+            elif depth == 1 and item.startswith("fn"):
+                return True
+        return False
+    return False
 
 
 def prepare(target: dict, work: Path, target_dir: Path) -> dict:

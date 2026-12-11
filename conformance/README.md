@@ -63,7 +63,9 @@ A request stores its input once. `chunk_sizes` records Unicode scalar counts in 
 
 Latest files share the family’s frozen request library. Native `dynamo_v2.yaml` stores current observations and request bindings without a producer version, commit, source SHA, selection header, or previous recaptures. The writer validates coverage, requests, and chunks. Sealed v1 and peer files retain producer and selection metadata.
 
-The readers expand observations. Retained history preserves requests, results, source identity, and any recorded execution evidence. To check or normalize current YAML, run:
+Versioned and peer snapshots can retain more than one execution in `verified_recaptures`. An archived entry may use `result_ref` in place of its inline `result` when the full payload matches the active `verified_recapture.result` in the same context. The SHA-256 covers the request, tools, errors and ordered chunks. Each entry keeps its own provenance, resolution and position. The active result stays inline, so a downloaded snapshot can be read on its own.
+
+The Python, Rust and browser readers check the digest, mapping order and scalar types. References support string-key mappings, lists, strings, integers, booleans and null. Other payloads stay inline. Readers reject missing or damaged targets. Older readers require inline results. To check or normalize current YAML, run:
 
 ```bash
 python3 conformance/utils/src/normalize_current.py --root .
