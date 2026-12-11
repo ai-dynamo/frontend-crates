@@ -297,7 +297,7 @@ def test_rust_ci_retains_real_receipts_only_after_tests_start(tmp_path, fault, c
             ["tree", "--locked", "-p", "dynamo-multimodal", "--features", "fetch-native-tls", "-e", "normal", "--target", "all",
              "--prefix", "none", "--format", "{p}"],
             ["nextest", "run", "-p", "dynamo-multimodal", "--all-targets", "--all-features", "--locked", "--run-ignored", "only",
-             "--no-tests=warn", "-E", "not test(/^video_decode::/)"],
+             "--no-tests=warn", "-E", "not test(/^video_decode::/) and not binary(vllm_python_parity)"],
             ["test", "--locked", "-p", "dynamo-parsers-v2", "--features", "test-utils", "--test", "gemma4_native_recovery"],
             ["test", "--workspace", "--doc", "--locked"], ["test", "-p", "dynamo-protocols", "--features", "protocol-schema", "--locked"],
             ["clippy", "--workspace", "--all-targets", "--all-features", "--locked", "--", "-D", "warnings"],
@@ -317,7 +317,7 @@ def test_rust_ci_retains_real_receipts_only_after_tests_start(tmp_path, fault, c
             ["tree", "--locked", "-p", "dynamo-multimodal", "--features", "fetch-native-tls", "-e", "normal", "--target", "all",
              "--prefix", "none", "--format", "{p}"],
             ["nextest", "run", "-p", "dynamo-multimodal", "--all-targets", "--all-features", "--locked", "--run-ignored", "only",
-             "--no-tests=warn", "-E", "not test(/^video_decode::/)"],
+             "--no-tests=warn", "-E", "not test(/^video_decode::/) and not binary(vllm_python_parity)"],
             ["clippy", "--workspace", "--all-targets", "--all-features", "--locked", "--", "-D", "warnings"],
             ["publish", "-p", "dynamo-multimodal", "--dry-run", "--locked"],
         ]

@@ -72,13 +72,12 @@ fn rejects_truncated_empty_and_overflowing_rgb() {
 fn resident_export_preserves_association_masks_bytes_and_recovers_after_error() {
     let wrapper = wrapper();
     let inputs = [image(), image()];
-    assert!(
-        wrapper
-            .prepare(VllmProcessorRequest::new(&[0], &inputs))
-            .unwrap_err()
-            .to_string()
-            .contains("invalid prompt")
-    );
+    // The fixture's ValueError is the request's fault.
+    let error = wrapper
+        .prepare(VllmProcessorRequest::new(&[0], &inputs))
+        .unwrap_err();
+    assert!(matches!(error, MmError::InvalidInput { .. }), "{error}");
+    assert!(error.to_string().contains("invalid prompt"), "{error}");
     let first = wrapper
         .prepare(VllmProcessorRequest::new(&[9], &inputs))
         .unwrap();
@@ -228,24 +227,21 @@ fn declared_input_limit_is_checked_before_python() {
     );
 }
 
+/// vLLM treats a `ValueError` from a video loader as the request's fault.
 #[test]
-fn native_decoder_rejects_garbage_without_panicking() {
+fn native_decoder_reports_garbage_as_a_request_fault() {
     Python::with_gil(|py| {
         let decoder = Py::new(py, NativeVideoDecoder::default()).unwrap();
         let decoder = decoder.bind(py);
-        assert!(
-            decoder
-                .call_method1("probe", (PyBytes::new_bound(py, b"not a video"),))
-                .is_err()
-        );
-        assert!(
-            decoder
-                .call_method1(
-                    "decode",
-                    (PyBytes::new_bound(py, b"not a video"), vec![0u64])
-                )
-                .is_err()
-        );
+        let garbage = PyBytes::new_bound(py, b"not a video");
+        for call in [
+            decoder.call_method1("probe", (garbage.clone(),)),
+            decoder.call_method1("decode", (garbage.clone(), vec![0u64])),
+        ] {
+            let error = call.unwrap_err();
+            assert!(error.is_instance_of::<MediaInvalid>(py), "{error}");
+            assert!(error.is_instance_of::<PyValueError>(py), "{error}");
+        }
     });
 }
 
@@ -311,24 +307,6 @@ fn decoder_returns_frames_in_the_requested_order() {
         let requested = [7, 2, 7, 0];
         let one_by_one: Vec<u8> = requested.iter().flat_map(|&i| decode(vec![i])).collect();
         assert_eq!(decode(requested.to_vec()), one_by_one);
-    });
-}
-
-#[test]
-fn python_value_errors_are_request_faults_and_others_are_internal() {
-    let wrapper = wrapper();
-    // The fixture raises ValueError for prompt [0].
-    let error = wrapper
-        .prepare(VllmProcessorRequest::new(&[0], &[image()]))
-        .unwrap_err();
-    assert!(matches!(error, MmError::InvalidInput { .. }), "{error}");
-    assert!(matches!(
-        from_py(PyRuntimeError::new_err("cuda"), "processing"),
-        MmError::Internal { .. }
-    ));
-    Python::with_gil(|py| {
-        assert!(to_py(MmError::internal("nvdec")).is_instance_of::<PyRuntimeError>(py));
-        assert!(to_py(MmError::invalid_input("bad")).is_instance_of::<PyValueError>(py));
     });
 }
 
@@ -437,6 +415,7 @@ def suppressed(error):
             wrapped("suppressed", MmError::invalid_input("corrupt")),
             MmError::Internal { .. }
         ));
+        assert!(to_py(MmError::internal("nvdec")).is_instance_of::<PyRuntimeError>(py));
     });
 }
 

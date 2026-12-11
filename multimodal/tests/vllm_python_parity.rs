@@ -27,7 +27,6 @@
 #![cfg(feature = "vllm-python")]
 
 use dynamo_multimodal::MmError;
-use dynamo_multimodal::video_decode::{Video, VideoDecodeLimits};
 use dynamo_multimodal::vllm_python::{
     AudioWaveformInput, EncodedVideoInput, MediaInput, NativeVideoDecoder, RgbImageInput,
     VllmProcessorRequest, VllmPythonProcessor,
@@ -356,15 +355,7 @@ fn video_probe_matches_vllm_opencv() {
                     .unwrap(),
                 source.getattr("original_fps").unwrap().extract().unwrap(),
             );
-            let slice: &[u8] = &data;
-            let info = Video::open(&slice, &VideoDecodeLimits::default())
-                .unwrap()
-                .info();
-            eprintln!(
-                "{name}: probe ({count}, {fps}), vLLM OpenCV {expected:?}, crate fps {} \
-                 average_fps {} start {} duration {}",
-                info.fps, info.average_fps, info.start_time, info.duration
-            );
+            eprintln!("{name}: probe ({count}, {fps}), vLLM OpenCV {expected:?}");
             if count != expected.0 || (fps - expected.1).abs() > 1e-3 * expected.1 {
                 mismatches.push(name);
             }
