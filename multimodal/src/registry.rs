@@ -4872,7 +4872,7 @@ fn resolve_minimax_m3(
         let honored = match knob.as_str() {
             "processor_class" => value == "MiniMaxVLProcessor",
             "image_processor_type" => value.is_null() || value == "MiniMaxM3VLImageProcessor",
-            "do_resize" => value.is_null() || value == true,
+            "do_resize" => value == true,
             "temporal_patch_size" => value.as_u64().is_some_and(|size| size > 0),
             "auto_map" | "patch_size" | "merge_size" | "max_pixels" => true,
             knob => MINIMAX_M3_INERT.contains(&knob) || value.is_null(),

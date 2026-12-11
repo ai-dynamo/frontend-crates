@@ -1229,6 +1229,7 @@ fn minimax_m3_refuses_tokenizer_config_overrides() {
 fn minimax_m3_refuses_a_file_it_cannot_honor() {
     let edits = [
         (1, &["do_resize"][..], json!(false), "unsupported"),
+        (1, &["do_resize"], json!(null), "unsupported"),
         (1, &["temporal_patch_size"], json!(0), "unsupported"),
         (1, &["temporal_patch_size"], json!(4), "unsupported"),
         (
