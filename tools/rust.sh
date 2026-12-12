@@ -111,8 +111,11 @@ if [[ -z "${CONFORMANCE_GRAMMAR_PYTHON:-}" ]]; then
   export CONFORMANCE_GRAMMAR_PYTHON="$runtime/structural-tag-venv/bin/python"
 fi
 
-# These read git provenance or write the capture receipts the publication checks.
-conformance_tests=(-p dynamo-conformance-fixtures-v2 --test unified_render --test capture_cross_version --test unified_parity)
+# The report tests read git provenance or write capture receipts. Keep OpenPI
+# here because the protocol cases require the feature that Bazel does not select.
+cargo_tests=(-p dynamo-conformance-fixtures-v2 -p dynamo-protocols
+  --test unified_render --test capture_cross_version --test unified_parity
+  --test openpi_reference --test openpi)
 if [[ "$mode" == full ]]; then
   run 'Structural-tag contracts' cargo test --locked -p dynamo-parsers-v2 --test structural_tag_xgrammar -- --ignored --nocapture
   run 'Workspace test build' cargo test --workspace --all-targets --locked --no-run
@@ -126,13 +129,13 @@ if [[ "$mode" == full ]]; then
   run 'Parser recovery work bounds' cargo test --locked -p dynamo-parsers-v2 --features test-utils --test gemma4_native_recovery
   run 'Protocol schema' cargo test -p dynamo-protocols --features protocol-schema --locked
 else
-  run 'Conformance test build' cargo test --locked "${conformance_tests[@]}" --no-run
+  run 'Cargo-only test build' cargo test --locked "${cargo_tests[@]}" --no-run
   # Publish receipts after test failures, but never when an earlier check skipped the tests.
   tests_started=true
   if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
     printf 'capture_report_directory=%s\n' "$CONFORMANCE_CAPTURE_REPORT_DIR" >> "$GITHUB_OUTPUT"
   fi
-  run 'Conformance tests' cargo nextest run --locked "${conformance_tests[@]}" \
+  run 'Cargo-only tests' cargo nextest run --locked "${cargo_tests[@]}" \
     -E 'not binary(unified_parity) or test(/^unified_parser_matches_the_golden_oracle::/)'
 fi
 # CI runs every ignored test except these. Add a new exception here with its reason.

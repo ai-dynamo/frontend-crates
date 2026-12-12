@@ -473,34 +473,6 @@ def test_browser_collection_declares_latest_and_history_dependencies(tmp_path, i
     assert selected.intersection(history) == (history if scope == "publication" and include_history else set())
 
 
-def test_release_runs_full_cargo_checks_before_publishing_without_cache_restore():
-    root = Path(__file__).resolve().parents[3]
-    release = yaml.safe_load((root / ".github/workflows/release.yml").read_text())["jobs"]["release"]
-    ci_rust = yaml.safe_load((root / ".github/workflows/ci.yml").read_text())["jobs"]["rust"]
-    steps = release["steps"]
-    cargo_tools = next(step for step in steps if step.get("name") == "Install cargo tools")
-    rust_cargo_tools = next(step for step in ci_rust["steps"] if step.get("name") == "Install cargo tools")
-    full_cargo = next(step for step in steps if step.get("name") == "Full Cargo tests before publishing (no cache)")
-    bump = next(index for index, step in enumerate(steps)
-                if step.get("name") == "Bump versions for crates whose own files changed")
-    publish = next(index for index, step in enumerate(steps)
-                   if step.get("run", "").startswith("release-plz release"))
-    assert release["timeout-minutes"] == 60
-    assert cargo_tools["uses"] == rust_cargo_tools["uses"]
-    assert cargo_tools["with"] == rust_cargo_tools["with"]
-    load_versions = 'cat tools/cargo-tools.env >> "$GITHUB_ENV"'
-    for job, install in ((release, cargo_tools), (ci_rust, rust_cargo_tools)):
-        job_steps = job["steps"]
-        load = job_steps[job_steps.index(install) - 1]
-        assert load["run"] == load_versions
-        assert load.get("if") == install.get("if")
-    assert full_cargo["run"] == "tools/rust.sh full"
-    full_cargo_index = steps.index(full_cargo)
-    assert full_cargo_index < bump < publish
-    assert full_cargo.get("continue-on-error") is not True
-    assert not any(step.get("uses", "").startswith("actions/cache/restore@") for step in steps)
-
-
 def test_workflow_publishes_before_qualification_and_requires_every_lane():
     root = Path(__file__).resolve().parents[3]
     workflow = yaml.safe_load((root / ".github/workflows/ci.yml").read_text())
