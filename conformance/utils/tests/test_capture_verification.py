@@ -367,12 +367,13 @@ def test_rust_ci_retains_real_receipts_only_after_tests_start(tmp_path, fault, c
     assert sudo == (expected_sudo if fault == "actions" else expected_sudo[:1] if fault == "actions-sudo" else [])
     if fault == "success":
         cargo = [item for item in trace if item["tool"] == "cargo"]
-        conformance = ["-p", "dynamo-conformance-fixtures-v2", "--test", "unified_render",
-                       "--test", "capture_cross_version", "--test", "unified_parity"]
+        cargo_tests = ["-p", "dynamo-conformance-fixtures-v2", "-p", "dynamo-protocols",
+                       "--test", "unified_render", "--test", "capture_cross_version", "--test", "unified_parity",
+                       "--test", "openpi_reference", "--test", "openpi"]
         assert [item["args"] for item in cargo] == [
             ["metadata", "--no-deps", "--format-version", "1", "--locked"],
-            ["test", "--locked", *conformance, "--no-run"],
-            ["nextest", "run", "--locked", *conformance,
+            ["test", "--locked", *cargo_tests, "--no-run"],
+            ["nextest", "run", "--locked", *cargo_tests,
              "-E", "not binary(unified_parity) or test(/^unified_parser_matches_the_golden_oracle::/)"],
             ["nextest", "run", "--workspace", "--all-targets", "--locked", "--run-ignored", "only", "--no-tests=warn",
              "-E", IGNORED_FILTER],
