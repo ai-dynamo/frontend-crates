@@ -266,6 +266,15 @@ UNIFIED_TAX = {
     "guided_native_after_prefilled_reasoning_required": ("minimax_m3", "1"),
     "guided_native_after_prefilled_reasoning_named": ("minimax_m3", "2"),
     "minimax_m3_bare_invoke_reasoning_close_after_call": ("minimax_m3", "3"),
+    # Only MiniMax M3 repeats the parameter name in its closing tag.
+    "m3_closer_camel_case_closes_snake_case_opener": ("minimax_m3", "4"),
+    "m3_closer_snake_case_closes_camel_case_opener": ("minimax_m3", "5"),
+    "m3_closer_declared_spelling_names_the_argument": ("minimax_m3", "6"),
+    "m3_closer_camel_case_string_then_second_call": ("minimax_m3", "7"),
+    "m3_closer_camel_case_string_in_object": ("minimax_m3", "8"),
+    "m3_closer_unknown_top_level_closer_alone": ("minimax_m3", "9"),
+    "m3_closer_unknown_nested_closer_alone": ("minimax_m3", "10"),
+    "m3_closer_unknown_nested_closer_then_valid_call": ("minimax_m3", "11"),
     # Generated crossings (`_guided_product` in gen_unified_golden.py): payload
     # shape x surrounding grammar. The 31-12 through 31-20 rows are the quadrant that had ZERO
     # cases — markup present AND no call recoverable — where both the P2 recovery
@@ -662,6 +671,7 @@ GROUP_DESCRIPTION_PREFIXES = {
     "muse": ("muse_",),
     "dsml": ("dsml_",),
     "gpt_oss": ("gpt_oss_",),
+    "minimax_m3": ("m3_",),
 }
 
 

@@ -20,12 +20,15 @@ use crate::tool_calling::scan::{
 };
 use crate::tool_calling::v1core::{MiniMaxM3ParserConfig, ToolDefinition};
 
-use super::{GuidedRouted, ScannerUnified, UnifiedParser};
+use super::{GuidedRouted, MalformedToolCall, ScannerUnified, UnifiedParser};
 use crate::tool_calling::traits::{Tool, ToolCallDelta};
 use crate::tool_calling::v1core::xml::minimax_m3_parser::{
-    M3ParameterKind, M3Tools, parse_invoke_name,
+    M3ParameterKind, M3Tools, camel_case_name, closing_tag_matches, parse_invoke_name,
 };
-use std::{collections::HashSet, sync::Arc};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
 
 /// The namespace token emitted before every M3 tag.
 const NS: &str = "]<]minimax[>[";
@@ -35,6 +38,8 @@ const BLOCK_END: &str = "]<]minimax[>[</tool_call>";
 /// malformed nameless `<invoke>` (whose parse yields no call and is dropped).
 pub(super) const FUNCTION_START: &str = "]<]minimax[>[<invoke";
 const FUNCTION_END: &str = "]<]minimax[>[</invoke>";
+/// Every closing tag starts with this.
+const CLOSE_PREFIX: &str = "]<]minimax[>[</";
 
 pub(super) fn batch_native_call_end(input: &str) -> Option<usize> {
     fn invoke_end(input: &str) -> Option<usize> {
@@ -101,7 +106,14 @@ struct M3InvokeBoundary {
     cursor: usize,
     tag_scanned: usize,
     path: Vec<String>,
-    literal_close: Option<String>,
+    /// Open tags on `path` per `camel_case_name`, so a closer finds out in
+    /// constant time whether any open tag matches it.
+    open_names: HashMap<String, usize>,
+    /// The open string's tag; its first equivalent closer ends it.
+    literal_name: Option<String>,
+    /// A closer named no open tag, so the invoke is malformed and its next
+    /// `</invoke>` ends it.
+    malformed: bool,
     parameter_only: bool,
     fallback_end: Option<usize>,
     completed_end: Option<usize>,
@@ -110,6 +122,21 @@ struct M3InvokeBoundary {
     guided_native: bool,
     #[cfg(test)]
     examined: usize,
+}
+
+impl M3InvokeBoundary {
+    fn push_tag(&mut self, tag: &str) {
+        *self.open_names.entry(camel_case_name(tag)).or_default() += 1;
+        self.path.push(tag.to_string());
+    }
+
+    fn truncate_tags(&mut self, len: usize) {
+        for tag in self.path.drain(len..) {
+            if let Some(count) = self.open_names.get_mut(&camel_case_name(&tag)) {
+                *count -= 1;
+            }
+        }
+    }
 }
 
 impl InvokeBoundary for M3InvokeBoundary {
@@ -179,28 +206,59 @@ impl InvokeBoundary for M3InvokeBoundary {
         if let Some(end) = self.completed_end {
             return Some(end);
         }
+        // A malformed parameter never completes; the whole invoke reports it.
+        if self.parameter_only && self.malformed {
+            return None;
+        }
         loop {
-            if let Some(close) = &self.literal_close {
-                let tail = &candidate[self.cursor..];
-                if let Some(at) = tail.find(close) {
-                    self.cursor += at + close.len();
-                    self.literal_close = None;
-                    self.path.pop();
-                    self.fallback_end = None;
-                    if self.path.is_empty() && self.parameter_only {
-                        self.completed_end = Some(self.cursor);
-                        return self.completed_end;
+            if let Some(open) = self.literal_name.take() {
+                // Every byte of a string, markers included, is its value up to
+                // the first complete closer that names it.
+                let Some(relative) = candidate[self.cursor..].find(CLOSE_PREFIX) else {
+                    let tail = &candidate[self.cursor..];
+                    self.cursor = candidate.len() - marker_prefix_suffix_len(tail, [CLOSE_PREFIX]);
+                    self.literal_name = Some(open);
+                    return if flush { self.fallback_end } else { None };
+                };
+                let start = self.cursor + relative;
+                let name_start = start + CLOSE_PREFIX.len();
+                let scan_from = self.tag_scanned.max(name_start);
+                // A namespace still arriving holds a '>' that ends no closer.
+                let settled =
+                    candidate.len() - marker_prefix_suffix_len(&candidate[scan_from..], [NS]);
+                let next_tag = candidate[scan_from..].find(NS).map(|at| scan_from + at);
+                let Some(gt) = candidate[scan_from..next_tag.unwrap_or(settled)]
+                    .find('>')
+                    .map(|at| scan_from + at)
+                else {
+                    self.literal_name = Some(open);
+                    if next_tag.is_some() {
+                        // A namespace before '>': these bytes are not a closer.
+                        self.tag_scanned = 0;
+                        self.cursor = name_start;
+                        continue;
                     }
+                    self.cursor = start;
+                    self.tag_scanned = settled;
+                    return if flush { self.fallback_end } else { None };
+                };
+                self.tag_scanned = 0;
+                self.cursor = gt + 1;
+                let name = &candidate[name_start..gt];
+                if !closing_tag_matches(&open, name) {
+                    if name == "invoke" && self.fallback_end.is_none() {
+                        self.fallback_end = Some(self.cursor);
+                    }
+                    self.literal_name = Some(open);
                     continue;
                 }
-                if self.fallback_end.is_none() {
-                    self.fallback_end = tail
-                        .find(FUNCTION_END)
-                        .map(|at| self.cursor + at + FUNCTION_END.len());
+                self.truncate_tags(self.path.len() - 1);
+                self.fallback_end = None;
+                if self.path.is_empty() && self.parameter_only {
+                    self.completed_end = Some(self.cursor);
+                    return self.completed_end;
                 }
-                self.cursor = candidate.len()
-                    - marker_prefix_suffix_len(tail, [close.as_str(), FUNCTION_END]);
-                return if flush { self.fallback_end } else { None };
+                continue;
             }
             let Some(relative) = candidate[self.cursor..].find(NS) else {
                 break;
@@ -220,7 +278,11 @@ impl InvokeBoundary for M3InvokeBoundary {
                 continue;
             }
             let scan_from = self.tag_scanned.max(tag_start + 1);
-            let end = candidate[scan_from..].find('>').map(|at| scan_from + at);
+            // A namespace still arriving holds a '>' that ends no tag.
+            let settled = candidate.len() - marker_prefix_suffix_len(&candidate[scan_from..], [NS]);
+            let end = candidate[scan_from..settled]
+                .find('>')
+                .map(|at| scan_from + at);
             // A new namespace before the terminator belongs to a new tag. The
             // preceding unterminated tag-looking bytes are argument data.
             if let Some(next) = candidate[scan_from..].find(NS).map(|at| scan_from + at)
@@ -248,7 +310,7 @@ impl InvokeBoundary for M3InvokeBoundary {
             {
                 self.name = parse_invoke_name(attributes);
             } else if let Some(name) = tag.strip_prefix('/') {
-                if self.path.is_empty() && name == "invoke" {
+                if name == "invoke" && self.path.is_empty() {
                     if self.require_balanced_tags && self.name.as_deref().is_none_or(str::is_empty)
                     {
                         return None;
@@ -258,11 +320,25 @@ impl InvokeBoundary for M3InvokeBoundary {
                 }
                 // Without the schema, a mismatched closer may be literal
                 // data in the current parameter. It cannot confirm an end.
-                if self.require_balanced_tags && self.path.last().is_none_or(|part| part != name) {
+                if self.require_balanced_tags
+                    && self
+                        .path
+                        .last()
+                        .is_none_or(|part| !closing_tag_matches(part, name))
+                {
                     return None;
                 }
-                if let Some(at) = self.path.iter().rposition(|part| part == name) {
-                    self.path.truncate(at);
+                if self
+                    .open_names
+                    .get(&camel_case_name(name))
+                    .is_some_and(|count| *count > 0)
+                {
+                    let at = self
+                        .path
+                        .iter()
+                        .rposition(|part| closing_tag_matches(part, name))
+                        .expect("a counted open tag matches");
+                    self.truncate_tags(at);
                     if self.path.is_empty() {
                         self.fallback_end = None;
                         if self.parameter_only {
@@ -270,18 +346,33 @@ impl InvokeBoundary for M3InvokeBoundary {
                             return self.completed_end;
                         }
                     }
-                } else if name == "invoke" && self.fallback_end.is_none() {
-                    self.fallback_end = Some(self.cursor);
+                } else if name == "invoke" {
+                    // A malformed invoke ends at its first `</invoke>` that closes
+                    // no open parameter and lies outside a string.
+                    if self.malformed {
+                        self.completed_end = Some(self.cursor);
+                        return self.completed_end;
+                    }
+                    if self.fallback_end.is_none() {
+                        self.fallback_end = Some(self.cursor);
+                    }
+                } else {
+                    // A closer that names no open tag makes the invoke malformed.
+                    // The schema path stays until a known closer unwinds it.
+                    self.malformed = true;
+                    if self.parameter_only {
+                        return None;
+                    }
                 }
             } else if !tag.is_empty() {
-                self.path.push(tag.to_string());
+                self.push_tag(tag);
                 if self.name.as_deref().is_some_and(|name| {
                     matches!(
                         self.tools.path_kind(name, &self.path),
                         M3ParameterKind::LiteralString
                     )
                 }) {
-                    self.literal_close = Some(format!("{NS}</{tag}>"));
+                    self.literal_name = Some(tag.to_string());
                 }
             }
         }
@@ -340,6 +431,12 @@ struct PartialParameter {
 }
 
 impl InvokeEmitter for M3Emitter {
+    fn abandon_invoke(&mut self) {
+        self.partial = None;
+        self.header_scanned = 0;
+        self.header_rejected = false;
+    }
+
     fn parse_partial_invoke(
         &mut self,
         invoke: &str,
@@ -393,8 +490,13 @@ impl InvokeEmitter for M3Emitter {
                         &invoke[..partial.header_end],
                         &invoke[active.start..end]
                     );
-                    let Some((_, typed)) = self.tools.parse_invoke(&one_parameter, &self.config)?
-                    else {
+                    // A malformed parameter stops streaming; the completed invoke
+                    // then drops the call.
+                    let parsed = match self.tools.parse_invoke(&one_parameter, &self.config) {
+                        Err(error) if error.is::<MalformedToolCall>() => None,
+                        parsed => parsed?,
+                    };
+                    let Some((_, typed)) = parsed else {
                         partial.blocked = true;
                         break;
                     };
@@ -435,8 +537,21 @@ impl InvokeEmitter for M3Emitter {
                 continue;
             }
             let scan_from = partial.tag_scanned.max(tag_start + 1);
-            let Some(end) = invoke[scan_from..].find('>').map(|at| scan_from + at) else {
-                partial.tag_scanned = invoke.len();
+            // A tag ends before the next namespace token, whose own '>' (even one
+            // still streaming in) ends nothing.
+            let settled = invoke.len() - marker_prefix_suffix_len(&invoke[scan_from..], [NS]);
+            let next_ns = invoke[scan_from..settled].find(NS).map(|at| scan_from + at);
+            let Some(end) = invoke[scan_from..next_ns.unwrap_or(settled)]
+                .find('>')
+                .map(|at| scan_from + at)
+            else {
+                if let Some(next) = next_ns {
+                    // An unterminated tag is text; resume at the next namespace.
+                    partial.cursor = next;
+                    partial.tag_scanned = 0;
+                    continue;
+                }
+                partial.tag_scanned = settled;
                 break;
             };
             partial.tag_scanned = 0;
@@ -461,8 +576,9 @@ impl InvokeEmitter for M3Emitter {
                     name: Some(partial.name.clone()),
                     cursor: end + 1,
                     path: vec![parameter.to_string()],
-                    literal_close: matches!(kind, M3ParameterKind::LiteralString)
-                        .then(|| format!("{NS}</{parameter}>")),
+                    open_names: HashMap::from([(camel_case_name(parameter), 1)]),
+                    literal_name: matches!(kind, M3ParameterKind::LiteralString)
+                        .then(|| parameter.to_string()),
                     parameter_only: true,
                     ..Default::default()
                 },
@@ -488,13 +604,26 @@ impl InvokeEmitter for M3Emitter {
     ) -> anyhow::Result<Option<ToolCallDelta>> {
         self.header_scanned = 0;
         self.header_rejected = false;
-        let Some((name, arguments)) = self.tools.parse_invoke(invoke, &self.config)? else {
-            self.partial = None;
+        // Taken first: a malformed invoke must not leave its prefix to the next one.
+        let partial = self.partial.take();
+        let parsed = match self.tools.parse_invoke(invoke, &self.config) {
+            // M3 supports only the default `MalformedToolCallPolicy::Drop`: discard
+            // the malformed call and keep parsing.
+            Err(error) if error.is::<MalformedToolCall>() => {
+                tracing::warn!(
+                    why = "minimax_m3_malformed_call",
+                    %error,
+                    "stream dropped a malformed tool call"
+                );
+                return Ok(None);
+            }
+            parsed => parsed?,
+        };
+        let Some((name, arguments)) = parsed else {
             return Ok(None);
         };
         // Appended at the end, so the streamed prefix still holds.
         let arguments = self.tools.append_required_nulls(&name, arguments)?;
-        let partial = self.partial.take();
         let prefix = partial
             .as_ref()
             .map_or("", |partial| partial.emitted.as_str());
@@ -613,6 +742,13 @@ mod tests {
 
         let wrapped = format!("{BLOCK_START}{bare}{BLOCK_END}");
         assert_eq!(batch_native_call_end(&wrapped), Some(wrapped.len()));
+
+        // Either spelling of a name closes it.
+        for (open, close) in [("time_out", "timeOut"), ("timeOut", "time_out")] {
+            let variant =
+                format!("{FUNCTION_START} name=\"x\">{NS}<{open}>v{NS}</{close}>{FUNCTION_END}");
+            assert_eq!(batch_native_call_end(&variant), Some(variant.len()));
+        }
 
         let empty_name = format!("{FUNCTION_START} name=\"\">{NS}</invoke>");
         let mismatched_close =

@@ -2611,6 +2611,70 @@ def test_harmony_recovery_oracles_reject_changed_input_or_output(scenario):
             _assert_input_carries_events("gpt_oss", scenario, changed)
 
 
+# MiniMax M3 closer-spelling recovery. `_m3_input_calls` reads only closers that
+# repeat their opener's name, so these requests and events are stated exactly.
+M3_CLOSER_TOOLS = [
+    {"name": "run", "parameters": {"type": "object", "properties": {
+        "timeout_ms": {"type": "integer"}, "workdir": {"type": "string"},
+        "work_dir": {"type": "string"}, "payload": {"type": "object"},
+        "cfg": {"type": "object", "properties": {
+            "work_dir": {"type": "string"}, "time_out": {"type": "integer"}}},
+    }}},
+    {"name": "camel", "parameters": {"type": "object", "properties": {"timeoutMs": {"type": "integer"}}}},
+]
+M3_CLOSER_ORACLES = {
+    "m3_closer_camel_case_closes_snake_case_opener": (
+        [("run", "<timeout_ms>10800000</timeoutMs><workdir>/tmp</workdir>")],
+        [("run", {"timeout_ms": 10800000, "workdir": "/tmp"})],
+    ),
+    "m3_closer_snake_case_closes_camel_case_opener": (
+        [("run", "<timeoutMs>1</timeout_ms><workdir>/tmp</workdir>")],
+        [("run", {"timeout_ms": 1, "workdir": "/tmp"})],
+    ),
+    "m3_closer_declared_spelling_names_the_argument": (
+        [("camel", "<timeout_ms>1</timeoutMs>")], [("camel", {"timeoutMs": 1})],
+    ),
+    "m3_closer_camel_case_string_then_second_call": (
+        [("run", "<work_dir>/tmp</workDir>"), ("run", "<work_dir>/var</work_dir>")],
+        [("run", {"work_dir": "/tmp"}), ("run", {"work_dir": "/var"})],
+    ),
+    "m3_closer_camel_case_string_in_object": (
+        [("run", "<cfg><work_dir>/tmp</workDir></cfg>")], [("run", {"cfg": {"work_dir": "/tmp"}})],
+    ),
+    "m3_closer_unknown_top_level_closer_alone": (
+        [("run", "<timeout_ms>1</timeout><workdir>/tmp</workdir>")], [],
+    ),
+    "m3_closer_unknown_nested_closer_alone": (
+        [("run", "<payload><broken>1</wrong>raw-text-not-xml</payload>")], [],
+    ),
+    "m3_closer_unknown_nested_closer_then_valid_call": (
+        [("run", "<payload><broken>1</wrong>raw-text-not-xml</payload>"), ("run", "<workdir>/tmp</workdir>")],
+        [("run", {"workdir": "/tmp"})],
+    ),
+}
+
+
+def _assert_m3_closer_oracle(scenario: str, case: dict) -> None:
+    invokes, calls = M3_CLOSER_ORACLES[scenario]
+    body = "".join(f'<invoke name="{name}">{params}</invoke>' for name, params in invokes)
+    assert case["input"] == f"<tool_call>{body}</tool_call>".replace("<", "]<]minimax[>[<"), "M3 closer recovery input"
+    assert case["golden"] == [{"kind": "tool_call", "name": name, "arguments": arguments}
+                              for name, arguments in calls], "M3 closer recovery output"
+    assert case["tools"] == M3_CLOSER_TOOLS, "M3 closer recovery tools"
+    assert case["init"] == {"starting_state": "None", "tool_output_mode": "Native", "named_tool": None}, "M3 closer recovery mode"
+
+
+@pytest.mark.parametrize("scenario", sorted(M3_CLOSER_ORACLES))
+def test_m3_closer_oracles_reject_changed_input_or_output(scenario):
+    case = build_cases("minimax_m3")[f"UNIFIED.{scenario}.minimax_m3"]
+    _assert_input_carries_events("minimax_m3", scenario, case)
+    for field, replacement in [("input", case["input"].replace("<invoke", "<x")),
+                               ("golden", [{"kind": "text", "text": "invented"}]),
+                               ("tools", M3_CLOSER_TOOLS[:1])]:
+        with pytest.raises(AssertionError, match="M3 closer recovery"):
+            _assert_input_carries_events("minimax_m3", scenario, {**case, field: replacement})
+
+
 def _assert_structural_quoted_json_call(family: str, case: dict) -> None:
     literal = json.dumps(G.r_tool_arguments(family, "lookup", {"q": "x"}, 0), ensure_ascii=False) + " trailing"
     assert case["input"] == G.default_response_prefix(family) + G.r_text(family, literal)
@@ -2724,6 +2788,9 @@ def _assert_input_carries_events(family: str, scenario: str, case: dict) -> None
         assert case["golden"] == expected_events, "Harmony recovery output"
         assert case["init"] == {"starting_state": "None", "tool_output_mode": "Native", "named_tool": None}, "Harmony recovery mode"
         assert case["finish_reason"] == "stop", "Harmony recovery finish"
+        return
+    if family == "minimax_m3" and scenario in M3_CLOSER_ORACLES:
+        _assert_m3_closer_oracle(scenario, case)
         return
     if scenario == "gpt_oss_quoted_call_header_then_visible_prose":
         _assert_structural_quoted_json_call(request_family, case)
