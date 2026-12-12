@@ -26,6 +26,8 @@ workspace_crate(
     crate_name = "dynamo_parsers_v2",
     deps = [":parsers_structural-tag"],
     rustc_flags = ["-Copt-level=2"],
+    binaries = {"dynamo-parsers-v2": "src/main.rs"},
+    test_binaries = {"list_parsers_cli": ["dynamo-parsers-v2"]},
     # Keep in step with the [[test]] entries in parsers/v2/Cargo.toml.
     explicit_tests = {
         "structural_tag_xgrammar": "tests/registry/structural_tag_xgrammar.rs",

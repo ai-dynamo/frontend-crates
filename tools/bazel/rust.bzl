@@ -12,6 +12,7 @@ def workspace_crate(
         main_only = False,
         test_compile_data = {},
         test_binaries = {},
+        binaries = {},
         explicit_tests = {},
         test_data = [],
         rustc_flags = [],
@@ -73,8 +74,11 @@ def workspace_crate(
         rustc_env = environment,
         rustc_env_files = env_files,
     )
-    for source in native.glob([path + "/src/bin/*.rs"], allow_empty = True):
-        binary = source.removeprefix(path + "/src/bin/").removesuffix(".rs")
+    discovered = {
+        source.removeprefix(path + "/src/bin/").removesuffix(".rs"): source
+        for source in native.glob([path + "/src/bin/*.rs"], allow_empty = True)
+    }
+    for binary, source in (discovered | {name: path + "/" + file for name, file in binaries.items()}).items():
         rust_binary(
             name = binary,
             crate_root = source,
