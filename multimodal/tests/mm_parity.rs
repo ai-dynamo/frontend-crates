@@ -25,7 +25,7 @@ const CRATE: &str = "dynamo-multimodal";
 
 #[test]
 fn tables_match_their_reference() {
-    let tables = tables();
+    let tables = common::tables();
     assert!(!tables.is_empty());
     let record = std::env::var_os("MM_PARITY_RECORD_CRATE").map(PathBuf::from);
     let mut failures = Vec::new();
@@ -42,7 +42,7 @@ fn tables_match_their_reference() {
 
 #[test]
 fn tables_name_a_mirrored_pillow() {
-    let mut paths = tables();
+    let mut paths = common::tables();
     paths.push(common::mm_parity().join("decode.json"));
     let failures: Vec<String> = paths
         .iter()
@@ -63,17 +63,6 @@ fn tables_name_a_mirrored_pillow() {
         })
         .collect();
     assert!(failures.is_empty(), "\n{}", failures.join("\n"));
-}
-
-/// Every `*.json` but the decode stage tables.
-fn tables() -> Vec<PathBuf> {
-    let mut tables: Vec<PathBuf> = (std::fs::read_dir(common::mm_parity()).unwrap())
-        .map(|entry| entry.unwrap().path())
-        .filter(|path| path.extension().is_some_and(|ext| ext == "json"))
-        .filter(|path| !path.ends_with("decode.json") && !path.ends_with("decode_crate.json"))
-        .collect();
-    tables.sort();
-    tables
 }
 
 /// The failures, and the crate's cell for each case.
@@ -213,14 +202,7 @@ fn matches(case: &Value, outcome: dynamo_multimodal::Result<Value>) -> Result<()
 
 /// The fields `generate.py` records, computed through the public API.
 fn replay(fixture: &Value, case: &Value) -> dynamo_multimodal::Result<Value> {
-    // `spec_shared` holds the spec fields every case has.
-    let mut spec = fixture.get("spec_shared").cloned().unwrap_or(json!({}));
-    (spec.as_object_mut().unwrap()).extend(case["spec"].as_object().unwrap().clone());
-    let spec = if spec["family"] == "nemotron_vl" {
-        common::nemotron_vl_spec(&spec)
-    } else {
-        spec
-    };
+    let spec = common::case_spec(fixture, case);
     let family = processor_from_spec(&spec.to_string())?;
     // `text_table`: the tokenizer's ids of the text an expansion prints.
     let text = common::KimiK3Text::from_table(&fixture["text_table"]);
