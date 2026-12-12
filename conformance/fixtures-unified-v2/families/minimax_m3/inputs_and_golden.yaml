@@ -2872,6 +2872,13 @@ requests:
     - 1
     - 12
     finish_step: true
+  26b0a7a7a5edb997c67b7aa45cd257ab846c48c232b996b397fae0e958af6d22:
+    input: Plan. ]<]minimax[>[<invoke name="lookup">]<]minimax[>[<q>literal </mm:think> suffix]<]minimax[>[</q>]<]minimax[>[</invoke></mm:think>Answer
+    init:
+      starting_state: Reasoning
+      tool_output_mode: Native
+      named_tool: null
+    tools: tools_81b3b17af2bd185e
   26d644d7f617f9818561b3b6d854773d0583a1c8de63661dc7c02405e5b7d32a:
     input: <mm:think>just thinking, no answer</mm:think>
     tools: tools_cbf47ccf5fd2ef00
@@ -13369,3 +13376,21 @@ cases:
     golden:
     - kind: reasoning
       text: Let me think, I should run this command "grep -v '
+  minimax_m3_bare_invoke_reasoning_close_after_call:
+    description: Authored 2026-12-05 from Qi's constructed review repro, not a live model run. With prompt-prefilled reasoning, Plan. precedes a bare lookup invoke whose q string contains a literal </mm:think>; the real closer follows </invoke>. Keep Plan. in reasoning, preserve the argument marker, emit lookup, and expose Answer as text. Model output is unverified.
+    policy:
+    - I2
+    - I5
+    - P6
+    - I7
+    display_id: UNIFIED.minimax_m3-minimax_m3_bare_invoke_reasoning_close_after_call
+    request: 26b0a7a7a5edb997c67b7aa45cd257ab846c48c232b996b397fae0e958af6d22
+    golden:
+    - kind: reasoning
+      text: 'Plan. '
+    - kind: tool_call
+      name: lookup
+      arguments:
+        q: literal </mm:think> suffix
+    - kind: text
+      text: Answer

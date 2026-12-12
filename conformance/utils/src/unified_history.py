@@ -3179,9 +3179,10 @@ def _add_bound_legacy_cases(
     records: dict,
     additions: list[str],
 ) -> bool:
-    """Add only new, request-bound rows to a legacy checkpoint without rewriting old rows."""
+    """Add new request-bound rows without rewriting a checkpoint's prior evidence."""
     capture = history.captures[capture_id]
-    if capture["provenance"]["status"] != "legacy":
+    provenance_status = capture["provenance"]["status"]
+    if provenance_status not in {"legacy", "captured"}:
         return False
     if any(history.family.cases[case_id]["lifecycle"] != "active" for case_id in additions):
         return False
@@ -3193,6 +3194,7 @@ def _add_bound_legacy_cases(
             len(stimulus.keys() & {"ref", "inline"}) != 1
             or not isinstance(stimulus.get("semantic_sha256"), str)
             or not stimulus["semantic_sha256"]
+            or (provenance_status == "captured" and origin is None)
             or (origin is not None and origin.get("crate_version") != provenance_release_version(capture["runtime_version"]))
         ):
             return False

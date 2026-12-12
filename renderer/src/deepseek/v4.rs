@@ -497,7 +497,9 @@ pub(super) fn encode_owned_messages(
         )?;
     }
 
-    Ok(RenderedPrompt::text(prompt).with_generation_state(state))
+    Ok(RenderedPrompt::text(prompt)
+        .with_generation_state(state)
+        .with_applied_thinking(Some(thinking_mode == ThinkingMode::Thinking)))
 }
 
 /// DeepSeek V4 Prompt Formatter
@@ -1181,7 +1183,9 @@ mod tests {
             .with_chat_template_args(args);
 
             let formatter = DeepSeekV4Formatter::new_thinking();
-            let out = formatter.render(&req).unwrap();
+            let prompt = formatter.render_prompt(&req).unwrap();
+            let out = prompt.as_str();
+            assert_eq!(prompt.applied_thinking(), Some(true));
 
             assert!(out.starts_with(tokens::BOS));
             assert!(
@@ -1228,6 +1232,10 @@ mod tests {
         assert_eq!(
             out,
             "<｜begin▁of▁sentence｜><｜User｜>hi<｜Assistant｜></think>"
+        );
+        assert_eq!(
+            formatter.render_prompt(&req).unwrap().applied_thinking(),
+            Some(false)
         );
     }
 

@@ -175,7 +175,7 @@ def test_family_receipt_path_and_shape_must_match(tmp_path, monkeypatch):
     ("missing", 1, True), ("test-build", 101, False),
     ("managed-grammar", 0, True), ("grammar-setup", 23, False), ("grammar-deps", 23, False),
     ("actions", 0, True), ("actions-sudo", 100, True), ("local-sudo", 0, True), ("false-actions", 0, True),
-    ("multimodal", 0, False),
+    ("multimodal", 0, False), ("multimodal-tests-fail", 24, False), ("multimodal-features-fail", 25, False),
 ])
 def test_rust_ci_retains_real_receipts_only_after_tests_start(tmp_path, fault, code, started):
     root = Path(__file__).resolve().parents[3]
@@ -237,6 +237,10 @@ def test_rust_ci_retains_real_receipts_only_after_tests_start(tmp_path, fault, c
                             receipt["family"] = family
                         suffix = f".{{family}}" if family is not None else ""
                         (directory / f"{{suite}}{{suffix}}.json").write_text(json.dumps(receipt))
+            if fault == "multimodal-tests-fail" and "package(dynamo-multimodal)" in args and "--no-run" not in args:
+                sys.exit(24)
+            if fault == "multimodal-features-fail" and args[:2] == ["test", "-p"] and "--all-features" in args:
+                sys.exit(25)
             if ((fault == "before-tests" and args[0] == "fmt")
                     or (fault in {{"during-tests", "during-tests-missing"}} and args[0] == "nextest")
                     or (fault == "after-tests" and args[0] == "publish")):
@@ -258,7 +262,7 @@ def test_rust_ci_retains_real_receipts_only_after_tests_start(tmp_path, fault, c
     elif fault == "false-actions":
         environment["GITHUB_ACTIONS"] = "false"
     for _ in range(2 if fault == "managed-grammar" else 1):
-        mode = ["multimodal"] if fault == "multimodal" else []
+        mode = ["multimodal"] if fault.startswith("multimodal") else []
         result = subprocess.run([str(root / "ci/rust.sh"), *mode], capture_output=True, text=True, env=environment)
         assert result.returncode == code, result.stdout + result.stderr
     assert ("Capture verification" in (tmp_path / "summary").read_text()) == started
@@ -306,10 +310,16 @@ def test_rust_ci_retains_real_receipts_only_after_tests_start(tmp_path, fault, c
         optimized = next(item for item in cargo if "unified_parity" in item["args"])
         assert optimized["optimized"] == "1"
         assert len({item["golden_root"] for item in cargo[4:]}) == 1
-    if fault == "multimodal":
-        assert [item["args"] for item in trace] == [
-            ["machete", "multimodal"], ["fmt", "-p", "dynamo-multimodal", "--", "--check"],
-            ["nextest", "run", "--workspace", "--all-targets", "--locked", "-E", "package(dynamo-multimodal)"],
+    if fault.startswith("multimodal"):
+        args = [item["args"] for item in trace]
+        tests = ["nextest", "run", "--workspace", "--all-targets", "--locked", "-E", "package(dynamo-multimodal)"]
+        assert args[:3] == [["machete", "multimodal"], ["fmt", "-p", "dynamo-multimodal", "--", "--check"],
+                            [*tests, "--no-run"]]
+        # The default-feature suite races the doctest/all-feature lane, but
+        # must run exactly once and be joined even when the other lane fails.
+        assert args.count(tests) == 1
+        args.remove(tests)
+        multimodal_args = [
             ["test", "--workspace", "--doc", "--locked"],
             ["test", "-p", "dynamo-multimodal", "--all-targets", "--all-features", "--locked"],
             ["nextest", "run", "-p", "dynamo-multimodal", "--lib", "--features", "fetch", "--locked", "fetch::"],
@@ -321,3 +331,9 @@ def test_rust_ci_retains_real_receipts_only_after_tests_start(tmp_path, fault, c
             ["clippy", "--workspace", "--all-targets", "--all-features", "--locked", "--", "-D", "warnings"],
             ["publish", "-p", "dynamo-multimodal", "--dry-run", "--locked"],
         ]
+        if fault == "multimodal-features-fail":
+            assert args[3:] == multimodal_args[:2]
+        elif fault == "multimodal-tests-fail":
+            assert args[3:] == multimodal_args[:-2]
+        else:
+            assert args[3:] == multimodal_args
