@@ -146,34 +146,33 @@ run_tests() {
     return "$status"
 }
 
-prune_pr_cache() {
-    local pr_number=$1 mode=${2:-latest} repo cache_entries cache_ids cache_id
-    [[ "$pr_number" =~ ^[0-9]+$ ]] || { echo "invalid PR number: $pr_number" >&2; return 2; }
-    [[ "$mode" == latest || "$mode" == all ]] || { echo "invalid PR cache cleanup mode: $mode" >&2; return 2; }
+prune_cache_entries() {
+    local ref=$1 key_scope=$2 keep=$3 repo cache_entries cache_ids cache_id
     repo=${GITHUB_REPOSITORY:?GITHUB_REPOSITORY is required}
-    cache_entries=$(gh api --paginate "repos/${repo}/actions/caches?ref=refs/heads/pull-request/${pr_number}&per_page=100" \
-        --jq ".actions_caches[] | select((.key | startswith(\"bazel-${CACHE_VERSION}-\")) and (.key | contains(\"-pr-${pr_number}-\"))) | [.created_at, .id] | @tsv")
-    if [[ "$mode" == all ]]; then
-        cache_ids=$(cut -f2 <<< "$cache_entries")
-    else
-        cache_ids=$(sort -r <<< "$cache_entries" | tail -n +2 | cut -f2)
+    cache_entries=$(gh api --paginate "repos/${repo}/actions/caches?ref=${ref}&per_page=100" \
+        --jq ".actions_caches[] | select((.key | startswith(\"bazel-${CACHE_VERSION}-\")) and (.key | contains(\"${key_scope}\"))) | [.created_at, .id] | @tsv")
+    if (( keep > 0 )); then
+        cache_entries=$(sort -r <<< "$cache_entries" | tail -n "+$((keep + 1))")
     fi
+    cache_ids=$(cut -f2 <<< "$cache_entries")
     while IFS= read -r cache_id; do
         [[ -n "$cache_id" ]] || continue
         gh api --method DELETE "repos/${repo}/actions/caches/${cache_id}"
     done <<< "$cache_ids"
 }
 
+prune_pr_cache() {
+    local pr_number=$1 mode=${2:-latest} keep=1
+    [[ "$pr_number" =~ ^[0-9]+$ ]] || { echo "invalid PR number: $pr_number" >&2; return 2; }
+    [[ "$mode" == latest || "$mode" == all ]] || { echo "invalid PR cache cleanup mode: $mode" >&2; return 2; }
+    if [[ "$mode" == all ]]; then
+        keep=0
+    fi
+    prune_cache_entries "refs/heads/pull-request/${pr_number}" "-pr-${pr_number}-" "$keep"
+}
+
 prune_main_cache() {
-    local repo cache_entries cache_ids cache_id
-    repo=${GITHUB_REPOSITORY:?GITHUB_REPOSITORY is required}
-    cache_entries=$(gh api --paginate "repos/${repo}/actions/caches?ref=refs/heads/main&per_page=100" \
-        --jq ".actions_caches[] | select((.key | startswith(\"bazel-${CACHE_VERSION}-\")) and (.key | contains(\"-main-\"))) | [.created_at, .id] | @tsv")
-    cache_ids=$(sort -r <<< "$cache_entries" | tail -n +4 | cut -f2)
-    while IFS= read -r cache_id; do
-        [[ -n "$cache_id" ]] || continue
-        gh api --method DELETE "repos/${repo}/actions/caches/${cache_id}"
-    done <<< "$cache_ids"
+    prune_cache_entries refs/heads/main -main- 3
 }
 
 case "${1:-}" in

@@ -464,7 +464,12 @@ def test_release_runs_full_cargo_checks_before_publishing_without_cache_restore(
     assert release["timeout-minutes"] == 60
     assert cargo_tools["uses"] == rust_cargo_tools["uses"]
     assert cargo_tools["with"] == rust_cargo_tools["with"]
-    assert release["env"] == ci_rust["env"]
+    load_versions = 'cat tools/cargo-tools.env >> "$GITHUB_ENV"'
+    for job, install in ((release, cargo_tools), (ci_rust, rust_cargo_tools)):
+        job_steps = job["steps"]
+        load = job_steps[job_steps.index(install) - 1]
+        assert load["run"] == load_versions
+        assert load.get("if") == install.get("if")
     assert full_cargo["run"] == "tools/rust.sh full"
     full_cargo_index = steps.index(full_cargo)
     assert full_cargo_index < bump < publish
