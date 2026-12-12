@@ -302,6 +302,8 @@ def test_rust_ci_retains_real_receipts_only_after_tests_start(tmp_path, fault, c
              "--prefix", "none", "--format", "{p}"],
             ["nextest", "run", "-p", "dynamo-multimodal", "--all-targets", "--all-features", "--locked", "--run-ignored", "only",
              "--no-tests=warn", "-E", "not test(/^video_decode::/)"],
+            ["test", "-p", "dynamo-parsers-v2", "--no-default-features", "--all-targets", "--locked"],
+            ["test", "-p", "dynamo-parsers-v2", "--no-default-features", "--doc", "--locked"],
             ["test", "--locked", "-p", "dynamo-parsers-v2", "--features", "test-utils", "--test", "gemma4_native_recovery"],
             ["test", "--workspace", "--doc", "--locked"], ["test", "-p", "dynamo-protocols", "--features", "protocol-schema", "--locked"],
             ["clippy", "--workspace", "--all-targets", "--all-features", "--locked", "--", "-D", "warnings"],

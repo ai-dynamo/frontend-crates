@@ -293,6 +293,7 @@ fn unknown_family_error_explains_how_to_register() {
     assert!(err.contains("no_such_family"), "{err}");
 }
 
+#[cfg(feature = "harmony")]
 #[test]
 fn factory_override_keeps_aliases_without_claiming_harmony_capabilities() {
     use dynamo_parsers_v2::{register_unified_parser, resolve_unified_parser};

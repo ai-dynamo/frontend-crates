@@ -4,6 +4,13 @@ Rust parsers for ordered reasoning, text, and tool-call output. Includes Unified
 
 This guide covers parser goals, grammar families, and contributor workflows for both [v1](../v1/) and v2.
 
+The default `harmony` feature enables GPT-OSS/Harmony parsing. Set
+`default-features = false` to omit `openai-harmony` and its transitive runtime
+and image dependencies. This removes `gpt_oss` / `harmony` from the Unified
+registry and `harmony` / `harmony_text` from the tool-only registry; requesting
+them returns an error identifying the required feature. Other families remain
+available, with JSON argument key order preserved in both configurations.
+
 **Crate versions and corpus names differ.** `dynamo-parsers` / `dynamo_v1` is the batch/jail implementation. `dynamo-parsers-v2` / `dynamo_v2` includes incremental tool-only and Unified parsers. In conformance, **streaming v1** means non-Unified (`TOOLCALLING.streamv1.*`, now retired); **v2** means Unified (`fixtures-unified-v2`). Both parser implementation generations now use Unified conformance YAML; the old corpus is removed. See [migration terminology](../../docs/PARSERS-V2-MIGRATION-PLAN.md#terminology) for the naming history.
 
 **Pin and test the version you integrate.** Dynamo uses this published crate for compatible configurations, but its `0.x` API can change between minor releases. The [Dynamo routing guide](https://github.com/ai-dynamo/dynamo/blob/main/docs/fern/pages/use-cases/tool-calling-and-reasoning/troubleshooting-tool-calls.md#parser-generation-routing) owns serving selection. Hosts that consume registration descriptors can discover new families after a dependency upgrade and rebuild; registrations do not by themselves establish model or backend qualification.

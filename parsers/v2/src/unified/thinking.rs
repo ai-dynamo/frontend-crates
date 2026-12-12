@@ -636,7 +636,14 @@ mod tests {
         always_parse.sort_unstable();
         assert_eq!(
             always_parse,
-            ["beam", "glm47", "gpt_oss", "mistral_4", "muse_spark"]
+            [
+                "beam",
+                "glm47",
+                #[cfg(feature = "harmony")]
+                "gpt_oss",
+                "mistral_4",
+                "muse_spark",
+            ]
         );
 
         let qwen = super::super::resolve_unified_parser("qwen3").unwrap();

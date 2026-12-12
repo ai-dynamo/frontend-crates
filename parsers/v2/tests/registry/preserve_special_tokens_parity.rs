@@ -36,3 +36,45 @@ fn alias_matches_the_tool_only_adapter() {
         "the alias must agree with the canonical family and the tool-only adapter"
     );
 }
+
+#[test]
+fn harmony_feature_controls_registry_availability() {
+    use dynamo_parsers_v2::{
+        REGISTERED_FAMILIES, builtin_unified_families, canonical_unified_family,
+        create_tool_parser_for_family, create_unified_parser_for_family, resolve_unified_parser,
+        structural_tag_builder_for_family,
+    };
+
+    let enabled = cfg!(feature = "harmony");
+    for family in ["gpt_oss", "harmony"] {
+        assert_eq!(builtin_unified_families().contains(&family), enabled);
+        assert_eq!(
+            canonical_unified_family(family),
+            enabled.then_some("gpt_oss")
+        );
+        assert_eq!(resolve_unified_parser(family).is_some(), enabled);
+        assert_eq!(structural_tag_builder_for_family(family).is_some(), enabled);
+        match create_unified_parser_for_family(family, &[]) {
+            Ok(_) => assert!(enabled),
+            Err(error) => {
+                assert!(!enabled);
+                assert!(error.to_string().contains("requires the 'harmony' feature"));
+            }
+        }
+    }
+    for family in ["harmony", "harmony_text"] {
+        assert_eq!(REGISTERED_FAMILIES.contains(&family), enabled);
+        assert_eq!(structural_tag_builder_for_family(family).is_some(), enabled);
+        match create_tool_parser_for_family(family, &[]) {
+            Ok(_) => assert!(enabled),
+            Err(error) => {
+                assert!(!enabled);
+                assert!(error.to_string().contains("requires the 'harmony' feature"));
+            }
+        }
+    }
+    for family in ["kimi_k3", "qwen3_coder", "deepseek_v41"] {
+        assert!(create_unified_parser_for_family(family, &[]).is_ok());
+        assert!(structural_tag_builder_for_family(family).is_some());
+    }
+}

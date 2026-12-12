@@ -9,6 +9,7 @@ const SNAPSHOT: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/tests/fixtures/list_parsers.json"
 );
+#[cfg(feature = "harmony")]
 const UPDATE_SNAPSHOT: &str = "UPDATE_LIST_PARSERS_SNAPSHOT";
 
 /// A descriptor diff changes behavior Dynamo can pick up on its next crate bump.
@@ -19,12 +20,24 @@ fn lists_builtin_descriptors() {
         .output()
         .unwrap();
     assert!(output.status.success(), "{:?}", output.stderr);
+    #[cfg(feature = "harmony")]
     if std::env::var_os(UPDATE_SNAPSHOT).as_deref() == Some(std::ffi::OsStr::new("1")) {
         std::fs::write(SNAPSHOT, &output.stdout).expect("write parser descriptor snapshot");
         return;
     }
 
     let expected = std::fs::read(SNAPSHOT).expect("read parser descriptor snapshot");
+    #[cfg(not(feature = "harmony"))]
+    {
+        let mut expected: Value = serde_json::from_slice(&expected).expect("snapshot JSON");
+        expected["parsers"]
+            .as_array_mut()
+            .expect("snapshot parsers")
+            .retain(|parser| parser["family"] != "gpt_oss");
+        let actual: Value = serde_json::from_slice(&output.stdout).expect("CLI JSON");
+        assert_eq!(actual, expected);
+    }
+    #[cfg(feature = "harmony")]
     if output.stdout != expected {
         let expected: Value = serde_json::from_slice(&expected).expect("snapshot JSON");
         let actual: Value = serde_json::from_slice(&output.stdout).expect("CLI JSON");
@@ -57,10 +70,12 @@ fn lists_builtin_descriptors() {
     }
 }
 
+#[cfg(feature = "harmony")]
 fn find_family<'a>(parsers: &'a [Value], family: &str) -> Option<&'a Value> {
     parsers.iter().find(|entry| entry["family"] == family)
 }
 
+#[cfg(feature = "harmony")]
 fn first_changed_field(expected: &Value, actual: &Value) -> Option<String> {
     let (Some(expected), Some(actual)) = (expected.as_object(), actual.as_object()) else {
         return None;
