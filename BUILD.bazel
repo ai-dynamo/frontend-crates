@@ -30,6 +30,7 @@ workspace_crate(
     explicit_tests = {
         "structural_tag_xgrammar": "tests/registry/structural_tag_xgrammar.rs",
         "harmony_continuation_allocations": "tests/gpt_oss/harmony_continuation_allocations.rs",
+        "native_text_allocations": "tests/shared/native_text_allocations.rs",
         "gemma4_native_recovery": "tests/gemma4/gemma4_native_recovery.rs",
         "vendor_registry": "tests/registry/vendor_registry.rs",
         "blank_tool_turn_vendor": "tests/registry/blank_tool_turn_vendor.rs",
