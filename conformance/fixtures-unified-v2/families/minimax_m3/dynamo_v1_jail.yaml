@@ -1,4 +1,4 @@
-capture_selection: {"family":"minimax_m3","implementation":"dynamo_v1_jail","lineage":[{"family":"minimax_m3","implementation":"dynamo_v1_jail","kind":"history","path":"conformance/fixtures-unified-v2/families/minimax_m3/dynamo_v1_jail-11.0.13.yaml","version":"11.0.13"}],"mode":"unified","payload_sha256":"13e7de643bb7135b9cef2fca1632ba777f63bb79ee0466f0f93e00f68f38ebf4","source":"conformance/fixtures-unified-v2/families/minimax_m3/dynamo_v1_jail-11.0.13.yaml","surface":"unified","version":"11.0.13"}
+capture_selection: {"family":"minimax_m3","implementation":"dynamo_v1_jail","lineage":[{"family":"minimax_m3","implementation":"dynamo_v1_jail","kind":"history","path":"conformance/fixtures-unified-v2/families/minimax_m3/dynamo_v1_jail-11.0.13.yaml","version":"11.0.13"}],"mode":"unified","payload_sha256":"e35452853005394f737534cca70f3bd9c1d1969da7b6733fe63b2bf13340dfe6","source":"conformance/fixtures-unified-v2/families/minimax_m3/dynamo_v1_jail-11.0.13.yaml","surface":"unified","version":"11.0.13"}
 document:
   mode: unified
 schema_version: 3
@@ -58613,9 +58613,7 @@ records:
     case_key: m3_closer_camel_case_closes_snake_case_opener
     producer: producer_327dba2d191e041a
     context: context_9c483d4fa94dd997
-    stimulus:
-      ref: current
-      semantic_sha256: a09a756eddb7e2937b9c2a5b34b91fe820e4aa6fc9fc6c3f7cbb9cdc7c7f3f94
+    request: a09a756eddb7e2937b9c2a5b34b91fe820e4aa6fc9fc6c3f7cbb9cdc7c7f3f94
     output:
       assembled:
       - kind: tool_call
@@ -58625,9 +58623,7 @@ records:
     case_key: m3_closer_camel_case_string_in_object
     producer: producer_327dba2d191e041a
     context: context_ba421820a2f35a7d
-    stimulus:
-      ref: current
-      semantic_sha256: 89ebb0345d2574c7580c4c310760d2623cea35777ce2758ada17b66e99ed2472
+    request: 89ebb0345d2574c7580c4c310760d2623cea35777ce2758ada17b66e99ed2472
     output:
       assembled:
       - kind: tool_call
@@ -58637,9 +58633,7 @@ records:
     case_key: m3_closer_camel_case_string_then_second_call
     producer: producer_327dba2d191e041a
     context: context_4147ad263883b1cb
-    stimulus:
-      ref: current
-      semantic_sha256: 7cc39a6b3d33d6f6f2adff2f02ac078e748df648a38949964b18d2e1c9051013
+    request: 7cc39a6b3d33d6f6f2adff2f02ac078e748df648a38949964b18d2e1c9051013
     output:
       assembled:
       - kind: tool_call
@@ -58652,9 +58646,7 @@ records:
     case_key: m3_closer_declared_spelling_names_the_argument
     producer: producer_327dba2d191e041a
     context: context_348e88809fc07e23
-    stimulus:
-      ref: current
-      semantic_sha256: 59007af4cfa534eee753f8cdeca1add763013a7e8f9b3f0704a1e00c57c795ca
+    request: 59007af4cfa534eee753f8cdeca1add763013a7e8f9b3f0704a1e00c57c795ca
     output:
       assembled:
       - kind: tool_call
@@ -58664,9 +58656,7 @@ records:
     case_key: m3_closer_snake_case_closes_camel_case_opener
     producer: producer_327dba2d191e041a
     context: context_9c483d4fa94dd997
-    stimulus:
-      ref: current
-      semantic_sha256: e5008ad577ffc08e6e4bc390b234961eaee1f4cf0756a561b6e450b63fb4744a
+    request: e5008ad577ffc08e6e4bc390b234961eaee1f4cf0756a561b6e450b63fb4744a
     output:
       assembled:
       - kind: tool_call
@@ -58676,9 +58666,7 @@ records:
     case_key: m3_closer_unknown_nested_closer_alone
     producer: producer_327dba2d191e041a
     context: context_3d9d244a81ff0776
-    stimulus:
-      ref: current
-      semantic_sha256: 8a021f3a5c4c19b082c4b0273fbcb207415e2a2c81108b6398f109afdcb52929
+    request: 8a021f3a5c4c19b082c4b0273fbcb207415e2a2c81108b6398f109afdcb52929
     output:
       assembled:
       - kind: tool_call
@@ -58688,9 +58676,7 @@ records:
     case_key: m3_closer_unknown_nested_closer_then_valid_call
     producer: producer_327dba2d191e041a
     context: context_afe9fee88d71fc7c
-    stimulus:
-      ref: current
-      semantic_sha256: 86504750db38e95c5cd22418ba0324814e0a574d2e97d2d79f014ea8b2e08992
+    request: 86504750db38e95c5cd22418ba0324814e0a574d2e97d2d79f014ea8b2e08992
     output:
       assembled:
       - kind: tool_call
@@ -58703,9 +58689,7 @@ records:
     case_key: m3_closer_unknown_top_level_closer_alone
     producer: producer_327dba2d191e041a
     context: context_9c483d4fa94dd997
-    stimulus:
-      ref: current
-      semantic_sha256: 3e2ede8916176ca3956d02834142ca117733519af882574fba2dced9ac748044
+    request: 3e2ede8916176ca3956d02834142ca117733519af882574fba2dced9ac748044
     output:
       assembled:
       - kind: tool_call
