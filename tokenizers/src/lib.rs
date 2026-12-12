@@ -6,6 +6,8 @@ pub mod cache;
 pub mod ergo;
 pub mod fastokens;
 pub mod hf;
+mod stop_gate;
+pub use stop_gate::{StopGate, StopGateDecision, StopGateStep, VisibleStop};
 pub mod tekken;
 pub mod tiktoken;
 
@@ -29,7 +31,7 @@ pub use ergo::{ErgoControlProtocol, ErgoTokenizer};
 pub use fastokens::{FastTikTokenTokenizer, FastTokenizer};
 pub use hf::HuggingFaceTokenizer;
 pub use tekken::TekkenTokenizer;
-pub use tiktoken::TikTokenTokenizer;
+pub use tiktoken::{RawVocabView, TikTokenTokenizer};
 pub use traits::{DecodeResult, PrefixSplitRules};
 
 pub type TokenIdType = u32;
@@ -240,6 +242,11 @@ pub mod traits {
     }
 
     pub trait Tokenizer: Encoder + Decoder {
+        /// Ordinary byte pieces for decoders equivalent to concatenation plus UTF-8.
+        fn try_raw_vocab_view(&self) -> Option<Arc<RawVocabView>> {
+            None
+        }
+
         /// Validate that this tokenizer can be safely wrapped in the prefix cache.
         ///
         /// Implementations must explicitly opt in by returning `Ok(())`, or
@@ -737,6 +744,7 @@ mod decode_stream_unicode_tests {
             ))
             .unwrap(),
         );
+        assert!(tokenizer.try_raw_vocab_view().is_none());
         for prompt_len in [0usize, 1, 4, 5, 6, 775_168] {
             let prompt: Vec<_> = (0..prompt_len)
                 .map(|index| 1 + (index % 22) as u32)

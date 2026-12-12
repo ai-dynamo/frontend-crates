@@ -33,6 +33,7 @@
 //! exact JSON string in the model-emitted order (the order vLLM's Rust parser also
 //! preserves), so order has to be pinned to source order.
 
+use super::kimi_progress::KimiProgress;
 use std::cell::RefCell;
 
 use crate::tool_calling::scan::{
@@ -595,6 +596,13 @@ fn gemma4_invoke_boundary() -> Box<dyn InvokeBoundary> {
 /// parser below and by the unified parser, so the grammar cannot drift between
 /// the two surfaces.
 pub(crate) fn gemma4_scanner(tools: &[Tool]) -> WrappedBlockScanner<Gemma4InvokeEmitter> {
+    gemma4_scanner_for_input(tools, false)
+}
+
+pub(crate) fn gemma4_scanner_for_input(
+    tools: &[Tool],
+    token_input: bool,
+) -> WrappedBlockScanner<Gemma4InvokeEmitter> {
     WrappedBlockScanner::new(
         WrappedBlockSpec {
             family: "gemma4",
@@ -624,6 +632,9 @@ pub(crate) fn gemma4_scanner(tools: &[Tool]) -> WrappedBlockScanner<Gemma4Invoke
             narrated_invoke_header_end: None,
         },
         Gemma4InvokeEmitter {
+            token_input,
+            quote_scan: Some(0),
+            string: None,
             tools: tools.iter().map(ToolDefinition::from).collect(),
         },
     )
@@ -857,9 +868,80 @@ mod boundary_tests {
 /// block to the v1 batch parser, then restore source key order.
 pub(crate) struct Gemma4InvokeEmitter {
     tools: Vec<ToolDefinition>,
+    token_input: bool,
+    quote_scan: Option<usize>,
+    string: Option<Box<StringProgress>>,
+}
+
+struct StringProgress {
+    cursor: usize,
+    wire: KimiProgress,
 }
 
 impl InvokeEmitter for Gemma4InvokeEmitter {
+    fn requires_wrapper(&self) -> bool {
+        self.token_input
+    }
+
+    fn abandon_invoke(&mut self) {
+        self.quote_scan = Some(0);
+        self.string = None;
+    }
+
+    fn reset(&mut self) {
+        self.abandon_invoke();
+    }
+
+    // A dedicated quote ID makes the first string value streamable. The
+    // batch parser still owns typing and the rest of the object at close.
+    fn parse_partial_invoke(
+        &mut self,
+        invoke: &str,
+        tool_index: usize,
+    ) -> anyhow::Result<Option<ToolCallDelta>> {
+        if !self.token_input {
+            return Ok(None);
+        }
+        let mut fragment = String::new();
+        if self.string.is_none() {
+            // Dedicated delimiters arrive atomically. Scan each header once.
+            let Some(start) = self.quote_scan.take() else {
+                return Ok(None);
+            };
+            if !invoke[start..].contains(STRING_DELIM) {
+                self.quote_scan = Some(invoke.len());
+                return Ok(None);
+            }
+            let Some((name, body)) = invoke
+                .strip_prefix(CALL_PREFIX)
+                .and_then(|s| s.split_once('{'))
+            else {
+                return Ok(None);
+            };
+            let body = body.trim_start();
+            let Some(end) = argument_key_end(body) else {
+                return Ok(None);
+            };
+            let Some(value) = body[end + 1..].trim_start().strip_prefix(STRING_DELIM) else {
+                return Ok(None);
+            };
+            fragment = format!("{{{}:\"", serde_json::to_string(body[..end].trim())?);
+            self.string = Some(Box::new(StringProgress {
+                cursor: invoke.len() - value.len(),
+                wire: KimiProgress::new(tool_index, name.to_owned()),
+            }));
+        }
+        let state = self.string.as_mut().unwrap();
+        let rest = &invoke[state.cursor..];
+        let value = rest.split_once(STRING_DELIM).map_or(rest, |(head, _)| head);
+        if !value.is_empty() {
+            let escaped = serde_json::to_string(value)?;
+            fragment.push_str(&escaped[1..escaped.len() - 1]);
+            state.cursor += value.len();
+        }
+        Ok((!fragment.is_empty()).then(|| state.wire.delta(fragment, false)))
+    }
+
     fn parse_invoke(
         &mut self,
         invoke: &str,
@@ -880,10 +962,14 @@ impl InvokeEmitter for Gemma4InvokeEmitter {
             );
             return Ok(None);
         };
+        let arguments = reorder_arguments(&call.function.arguments, &source_key_order(invoke));
+        if let Some(state) = &mut self.string {
+            return Ok(state.wire.finish_json(&arguments));
+        }
         Ok(Some(ToolCallDelta {
             tool_index,
             name: Some(call.function.name),
-            arguments: reorder_arguments(&call.function.arguments, &source_key_order(invoke)),
+            arguments,
             complete: true,
         }))
     }

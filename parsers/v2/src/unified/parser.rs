@@ -109,6 +109,16 @@ pub trait UnifiedParser: Send {
         anyhow::bail!("this unified parser does not support token-id ingestion")
     }
 
+    /// Admit one final ordinary ID up to a decoded UTF-8 byte boundary, then finish.
+    fn parse_token_prefix_into(
+        &mut self,
+        _id: u32,
+        _bytes: usize,
+        _output: &mut UnifiedParserOutput,
+    ) -> Result<()> {
+        anyhow::bail!("this unified parser does not support partial token input")
+    }
+
     /// Flush buffered partial state at end of stream.
     ///
     /// Open reasoning is promoted here rather than dropped or leaked as text,

@@ -66,6 +66,8 @@ pub mod muse_glimmer;
 pub mod muse_spark;
 pub mod qwen3;
 mod shared_input;
+mod token_input;
+pub use token_input::{OrdinaryDecoder, TokenDecoder};
 pub mod solar_open2;
 #[cfg(test)]
 mod streaming_checkpoints;

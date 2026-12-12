@@ -25,8 +25,10 @@ use crate::tool_calling::scan::{
 };
 use crate::tool_calling::traits::{Tool, ToolCallDelta};
 use crate::unified::{
-    GuidedChannel, GuidedChannelState, GuidedGrammar, GuidedReasoning, GuidedRouted, NativeUnified,
-    UnifiedParser, UnifiedParserInit, UnifiedParserOutput, UnifiedParserStartingState,
+    GuidedChannel, GuidedChannelState, GuidedGrammar, GuidedReasoning, GuidedRouted,
+    MalformedToolCall, MalformedToolCallPolicy, NativeToolCompletion, NativeUnified,
+    ToolCallPolicy, UnifiedParser, UnifiedParserInit, UnifiedParserOutput,
+    UnifiedParserStartingState,
 };
 
 const OPEN: &str = "<|open|>";
@@ -1719,6 +1721,8 @@ impl InvokeBoundary for KimiK3CallBoundary {
 
 /// K3-owned native state. [`GuidedRouted`] adds the shared guided-JSON mode.
 pub(crate) struct KimiK3Native {
+    token_policy: Option<MalformedToolCallPolicy>,
+    incomplete: bool,
     buffer: String,
     prose: ProseControlState,
     mode: Mode,
@@ -1735,6 +1739,8 @@ pub(crate) struct KimiK3Native {
 impl KimiK3Native {
     fn new() -> Self {
         Self {
+            token_policy: None,
+            incomplete: false,
             buffer: String::new(),
             prose: ProseControlState::default(),
             mode: Mode::Idle,
@@ -2122,6 +2128,10 @@ impl KimiK3Native {
                 false
             }
             CallBoundary::Pending | CallBoundary::Malformed => {
+                self.incomplete = true;
+                if self.token_policy == Some(MalformedToolCallPolicy::Reject) {
+                    return false;
+                }
                 tracing::warn!(
                     why = "kimi_k3_incomplete_call",
                     buffered_bytes = self.buffer.len(),
@@ -2412,6 +2422,7 @@ impl KimiK3Native {
     }
 
     fn reset_state(&mut self) {
+        self.incomplete = false;
         self.prose.clear();
         self.mode = Mode::Idle;
         self.active_call = None;
@@ -2426,6 +2437,28 @@ impl KimiK3Native {
 }
 
 impl NativeUnified for KimiK3Native {
+    fn has_pending_native_tool_call(&self) -> bool {
+        self.token_policy.is_some() && self.active_call.is_some()
+    }
+
+    fn set_tool_policy(&mut self, policy: ToolCallPolicy) -> bool {
+        let Some(malformed) = &mut self.token_policy else {
+            return false;
+        };
+        *malformed = policy.malformed;
+        true
+    }
+
+    fn native_tool_completion(&self) -> Option<NativeToolCompletion> {
+        self.token_policy.map(|_| {
+            if self.incomplete {
+                NativeToolCompletion::IncompleteCall
+            } else {
+                NativeToolCompletion::NoIncompleteCall
+            }
+        })
+    }
+
     fn preserve_special_tokens(&self) -> bool {
         true
     }
@@ -2494,6 +2527,12 @@ impl NativeUnified for KimiK3Native {
 
     fn finish_native(&mut self, output: &mut UnifiedParserOutput) -> anyhow::Result<()> {
         self.drain(true, output);
+        if self.incomplete && self.token_policy == Some(MalformedToolCallPolicy::Reject) {
+            return Err(MalformedToolCall {
+                reason: "incomplete Kimi K3 call",
+            }
+            .into());
+        }
         match self.mode {
             Mode::Idle | Mode::Response => output.push_text(std::mem::take(&mut self.buffer)),
             Mode::Reasoning => output.push_reasoning(std::mem::take(&mut self.buffer)),
@@ -2515,6 +2554,13 @@ impl NativeUnified for KimiK3Native {
         self.reset_state();
         buffered
     }
+}
+
+/// Bind a Kimi K3 vocabulary for native or guided token input.
+pub fn with_token_decoder(decoder: super::TokenDecoder) -> Box<dyn UnifiedParser> {
+    let mut native = KimiK3Native::new();
+    native.token_policy = Some(MalformedToolCallPolicy::Drop);
+    Box::new(GuidedRouted::new(native).with_decoder(decoder))
 }
 
 /// Build a native and guided Kimi K3 parser for one request stream.
