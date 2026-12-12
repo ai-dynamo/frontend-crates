@@ -151,10 +151,6 @@ jobs:
     runs-on:
       group: Fastchecker
     timeout-minutes: 60
-    env:
-      CARGO_DENY_VERSION: "0.19.4"
-      CARGO_MACHETE_VERSION: "0.9.2"
-      CARGO_NEXTEST_VERSION: "0.9.145"
     steps:
       - name: Report unchanged Cargo inputs
         if: ${{ needs.prepare.outputs.rust == 'false' }}
@@ -173,6 +169,10 @@ jobs:
       - name: Install Rust
         if: ${{ needs.prepare.outputs.rust != 'false' }}
         run: rustup toolchain install
+
+      - name: Load Cargo tool versions
+        if: ${{ needs.prepare.outputs.rust != 'false' }}
+        run: cat tools/cargo-tools.env >> "$GITHUB_ENV"
 
       - name: Install cargo tools
         if: ${{ needs.prepare.outputs.rust != 'false' }}
