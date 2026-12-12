@@ -150,6 +150,19 @@ impl UnifiedParser for DebugUnifiedParser {
         result
     }
 
+    fn parse_token_prefix_into(
+        &mut self,
+        id: u32,
+        bytes: usize,
+        output: &mut UnifiedParserOutput,
+    ) -> Result<()> {
+        let mut mine = UnifiedParserOutput::default();
+        let result = self.inner.parse_token_prefix_into(id, bytes, &mut mine);
+        self.log("push_tokens", &mine.events);
+        output.append(&mut mine);
+        result
+    }
+
     fn finish(&mut self) -> Result<UnifiedParserOutput> {
         let out = self.inner.finish()?;
         self.log("finish", &out.events);

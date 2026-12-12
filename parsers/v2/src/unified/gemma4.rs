@@ -40,7 +40,7 @@
 //! inside a quoted argument value is data and survives byte-exact (`I7`, case
 //! `12-1`).
 
-use crate::tool_calling::gemma4::{gemma4_scanner, is_gemma_call_prefix_boundary};
+use crate::tool_calling::gemma4::{gemma4_scanner_for_input, is_gemma_call_prefix_boundary};
 use crate::tool_calling::scan::ReasoningSpec;
 use crate::tool_calling::traits::Tool;
 use crate::unified::{
@@ -164,23 +164,38 @@ impl GuidedPrefixScanner for GemmaGuidedPrefix {
 }
 
 /// Build the Gemma 4 unified parser for one stream.
+/// Bind a Gemma 4 vocabulary for native or guided token input.
+pub fn with_token_decoder(tools: &[Tool], decoder: super::TokenDecoder) -> Box<dyn UnifiedParser> {
+    build(tools, Some(decoder))
+}
+
 pub(crate) fn gemma4_unified(tools: &[Tool]) -> Box<dyn UnifiedParser> {
+    build(tools, None)
+}
+
+fn build(tools: &[Tool], decoder: Option<super::TokenDecoder>) -> Box<dyn UnifiedParser> {
     // `preserve_special_tokens` must match the TOOL-ONLY parser for this same
     // grammar (`Gemma4ToolStreamParser` answers `true`): gemma4's markers ARE
     // tokenizer special tokens, so a host told `false` would strip them and the
     // calls would vanish on the unified path only.
-    Box::new(GuidedRouted::new(
-        ScannerUnified::new(gemma4_scanner(tools).with_reasoning(ReasoningSpec {
-            start: REASONING_START,
-            end: REASONING_END,
-            start_label: Some(REASONING_START_LABEL),
-            // Gemma 4 emits its own `<|channel>`; the template does not pre-fill
-            // one, so the stream starts in visible content (policy P5).
-            forced_start: false,
-            preserve_special_tokens: true,
-        }))
+    let parser = GuidedRouted::new(
+        ScannerUnified::new(
+            gemma4_scanner_for_input(tools, decoder.is_some()).with_reasoning(ReasoningSpec {
+                start: REASONING_START,
+                end: REASONING_END,
+                start_label: Some(REASONING_START_LABEL),
+                // Gemma 4 emits its own `<|channel>`; the template does not pre-fill
+                // one, so the stream starts in visible content (policy P5).
+                forced_start: false,
+                preserve_special_tokens: true,
+            }),
+        )
         .with_guided_prefix_policy(guided_call_prefix, gemma_guided_prefix),
-    ))
+    );
+    Box::new(match decoder {
+        Some(decoder) => parser.with_decoder(decoder),
+        None => parser,
+    })
 }
 
 #[cfg(test)]

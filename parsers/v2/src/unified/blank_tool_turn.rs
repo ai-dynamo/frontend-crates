@@ -187,6 +187,21 @@ impl UnifiedParser for BlankToolTurn {
         result
     }
 
+    fn parse_token_prefix_into(
+        &mut self,
+        id: u32,
+        bytes: usize,
+        output: &mut UnifiedParserOutput,
+    ) -> Result<()> {
+        let mut advanced = UnifiedParserOutput::default();
+        let result = self.inner.parse_token_prefix_into(id, bytes, &mut advanced);
+        self.filter(advanced, output);
+        if result.is_err() {
+            self.release(output);
+        }
+        result
+    }
+
     fn parse_into(&mut self, delta: &str, output: &mut UnifiedParserOutput) -> Result<()> {
         let mut advanced = UnifiedParserOutput::default();
         let result = self.inner.parse_into(delta, &mut advanced);

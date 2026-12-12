@@ -3,6 +3,7 @@
 
 use std::collections::HashSet;
 use std::path::Path;
+use std::sync::Arc;
 
 use aho_corasick::{AhoCorasick, MatchKind};
 use base64::Engine as _;
@@ -66,7 +67,39 @@ const QWEN4_PROFILE: TiktokenProfile = TiktokenProfile {
     segment_cut: SegmentCut::LongRuns,
 };
 
+/// Ordinary pieces indexed by rank, including sparse byte fallback IDs.
+pub struct RawVocabView(FxHashMap<u32, Box<[u8]>>);
+
+impl RawVocabView {
+    fn new(
+        encoder: &FxHashMap<Vec<u8>, u32>,
+        added: &FxHashMap<String, u32>,
+        skip: &HashSet<u32>,
+    ) -> Arc<Self> {
+        let mut pieces: FxHashMap<_, _> = encoder
+            .iter()
+            .map(|(piece, &id)| (id, Box::from(piece.as_slice())))
+            .collect();
+        for (text, &id) in added {
+            if skip.contains(&id) {
+                pieces.remove(&id);
+            } else {
+                pieces
+                    .entry(id)
+                    .or_insert_with(|| Box::from(text.as_bytes()));
+            }
+        }
+        Arc::new(Self(pieces))
+    }
+
+    /// Special IDs and ranks outside the vocabulary have no ordinary piece.
+    pub fn piece(&self, id: u32) -> Option<&[u8]> {
+        self.0.get(&id).map(AsRef::as_ref)
+    }
+}
+
 pub struct TikTokenTokenizer {
+    raw_vocab: Arc<RawVocabView>,
     bpe: CoreBPE,
     special_token_ids: HashSet<u32>,
     special_tokens: Vec<String>,
@@ -118,10 +151,12 @@ impl TikTokenTokenizer {
         let special_token_ids: HashSet<u32> = special_tokens.values().copied().collect();
         let special_token_strings = sorted_special_token_strings(&special_tokens);
 
+        let raw_vocab = RawVocabView::new(&encoder, &special_tokens, &special_token_ids);
         let bpe = CoreBPE::new(encoder, special_tokens, pattern)
             .map_err(|err| Error::msg(format!("Error creating tiktoken BPE: {err}")))?;
 
         Ok(Self {
+            raw_vocab,
             bpe,
             special_token_ids,
             special_tokens: special_token_strings,
@@ -155,10 +190,12 @@ impl TikTokenTokenizer {
             SegmentCut::LongRuns => special_token_matcher(&special_token_strings)?,
         };
 
+        let raw_vocab = RawVocabView::new(&encoder, &tokens, &skip_ids);
         let bpe = CoreBPE::new(encoder, tokens, profile.pattern)
             .map_err(|err| Error::msg(format!("Error creating tiktoken BPE: {err}")))?;
 
         Ok(Self {
+            raw_vocab,
             bpe,
             special_token_ids: skip_ids,
             special_tokens: special_token_strings,
@@ -381,10 +418,10 @@ impl Tokenizer for TikTokenTokenizer {
         Ok(())
     }
 
-    // `tiktoken_rs::CoreBPE`'s `encoder` field is `pub(crate)`, so this
-    // crate has no way to enumerate, size, or look up ids in the vocab.
-    // `token_to_id` is left at the trait default (unsupported) for the
-    // same reason.
+    fn try_raw_vocab_view(&self) -> Option<Arc<RawVocabView>> {
+        Some(Arc::clone(&self.raw_vocab))
+    }
+
     fn vocab_size(&self) -> Option<usize> {
         None
     }
@@ -1114,6 +1151,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let tokenizer = create_tokenizer_with_non_special_added_tokens(dir.path());
 
+        let view = tokenizer.try_raw_vocab_view().unwrap();
+        assert_eq!(view.piece(21), None);
+        assert_eq!(view.piece(22), Some("<|open|>".as_bytes()));
         let encoding = tokenizer.encode("<|open|>hello").unwrap();
         assert_eq!(encoding.token_ids(), &[22, 19]);
 
@@ -1215,6 +1255,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let tokenizer = create_byte_token_tokenizer(dir.path());
 
+        let view = tokenizer.try_raw_vocab_view().unwrap();
+        assert_eq!(view.piece(100), Some(&[0xe4][..]));
+        assert_eq!(view.piece(99), None);
         let result = tokenizer.decode(&[100], false);
         assert!(
             result.is_ok(),
