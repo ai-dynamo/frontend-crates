@@ -431,6 +431,10 @@ impl Tokenizer for CachedTokenizer {
         self.inner.token_to_id(token)
     }
 
+    fn added_token_to_id(&self, token: &str) -> Result<Option<TokenIdType>> {
+        self.inner.added_token_to_id(token)
+    }
+
     fn special_token_ids(&self) -> Result<Vec<TokenIdType>> {
         self.inner.special_token_ids()
     }
@@ -1048,9 +1052,22 @@ mod tests {
             tok.token_to_id("<s>").unwrap()
         );
         assert_eq!(
+            cached.added_token_to_id("<s>").unwrap(),
+            tok.added_token_to_id("<s>").unwrap()
+        );
+        assert_eq!(cached.added_token_to_id("<s>").unwrap(), Some(1));
+        assert!(cached.token_to_id("▁hello").unwrap().is_some());
+        assert_eq!(cached.added_token_to_id("▁hello").unwrap(), None);
+        assert_eq!(cached.added_token_to_id("<|missing|>").unwrap(), None);
+        assert_eq!(
             cached.special_token_ids().unwrap(),
             tok.special_token_ids().unwrap()
         );
+
+        // Inner trait-default Err must also propagate through CachedTokenizer.
+        let unsupported = CachedTokenizer::new(Arc::new(SegmentTokenizer), specials(), 4096)
+            .expect("SegmentTokenizer opts into prefix caching");
+        assert!(unsupported.added_token_to_id("<s>").is_err());
     }
 
     #[test]
@@ -1079,6 +1096,7 @@ mod tests {
         let tokenizer = SegmentTokenizer;
         assert_eq!(tokenizer.vocab_size(), None);
         assert!(tokenizer.token_to_id("anything").is_err());
+        assert!(tokenizer.added_token_to_id("anything").is_err());
         assert!(tokenizer.special_token_ids().is_err());
         assert!(tokenizer.num_special_tokens_added().is_err());
     }

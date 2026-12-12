@@ -300,6 +300,26 @@ pub mod traits {
             ))
         }
 
+        /// Resolve an explicitly declared added token string to its vocabulary
+        /// id, matching Hugging Face's `get_added_vocab().get(token)` semantics.
+        ///
+        /// Returns `Ok(Some(id))` for any explicitly declared added token (both
+        /// `special: true` and `special: false`, including entries reusing a
+        /// base-vocabulary token id). Returns `Ok(None)` for ordinary
+        /// base-vocabulary-only tokens, auto-generated reserved/filler slots,
+        /// backends with no separate added vocabulary, and unknown tokens.
+        /// Returns `Err` when this backend cannot perform added-token lookup at
+        /// all — kept distinct from `Ok(None)` so callers can tell
+        /// "unsupported" from "looked up, not an added token".
+        ///
+        /// Defaults to unsupported, matching `token_to_id`: only backends that
+        /// can inspect their added vocabulary need to override it.
+        fn added_token_to_id(&self, _token: &str) -> Result<Option<TokenIdType>> {
+            Err(Error::msg(
+                "tokenizer backend does not support added token lookup",
+            ))
+        }
+
         /// Ids of added tokens marked special (e.g. BOS/EOS/PAD/control
         /// tokens), as distinct from ordinary vocabulary tokens. `Ok(vec![])`
         /// for backends that genuinely have none, or that do not distinguish
@@ -832,6 +852,27 @@ mod decode_stream_unicode_tests {
 
         assert_eq!(stream.step(1).unwrap(), Some("abcde".to_string()));
         assert_eq!(stream.step(2).unwrap(), Some("XY".to_string()));
+    }
+
+    #[test]
+    fn tokenizer_wrapper_exposes_added_token_to_id_and_default_errors() {
+        let hf_wrapper = super::Tokenizer::from_file(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/data/sample-models/TinyLlama_v1.1/tokenizer.json"
+        ))
+        .unwrap();
+        assert_eq!(hf_wrapper.added_token_to_id("<s>").unwrap(), Some(1));
+        assert!(hf_wrapper.token_to_id("▁hello").unwrap().is_some());
+        assert_eq!(hf_wrapper.added_token_to_id("▁hello").unwrap(), None);
+        assert_eq!(hf_wrapper.added_token_to_id("<|missing|>").unwrap(), None);
+
+        let default_wrapper: super::Tokenizer = Arc::new(RewritingTokenizer {
+            prefix_text: "a",
+            rewritten_text: "ab",
+            prefix_is_partial: false,
+        })
+        .into();
+        assert!(default_wrapper.added_token_to_id("<s>").is_err());
     }
 }
 

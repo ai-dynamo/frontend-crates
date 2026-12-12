@@ -301,6 +301,14 @@ impl Tokenizer for ErgoTokenizer {
         Ok(self.piece_ids.get(text).copied())
     }
 
+    // Native SentencePiece `.model` files carry no separate added-token
+    // vocabulary; all pieces (including `CONTROL` and `UNKNOWN`) belong to
+    // the base `ModelProto` and are queried via `token_to_id` /
+    // `special_token_ids`.
+    fn added_token_to_id(&self, _token: &str) -> Result<Option<TokenIdType>> {
+        Ok(None)
+    }
+
     fn special_token_ids(&self) -> Result<Vec<TokenIdType>> {
         Ok(self.special_ids.clone())
     }
@@ -511,5 +519,31 @@ mod tests {
         let mut bytes = MODEL.to_vec();
         bytes[offset..offset + before.len()].copy_from_slice(b"<other>");
         assert!(ErgoTokenizer::from_serialized(&bytes).is_err());
+    }
+
+    #[test]
+    fn added_token_to_id_is_always_none_for_native_sentencepiece() {
+        let tokenizer = tokenizer();
+        let ctrl_id = tokenizer.control_protocol().function_open_id;
+
+        // Ordinary, byte-fallback, and CONTROL pieces live in the base ModelProto.
+        assert!(tokenizer.token_to_id("▁").unwrap().is_some());
+        assert_eq!(tokenizer.added_token_to_id("▁").unwrap(), None);
+
+        assert!(tokenizer.token_to_id("<0x61>").unwrap().is_some());
+        assert_eq!(tokenizer.added_token_to_id("<0x61>").unwrap(), None);
+
+        assert_eq!(tokenizer.token_to_id("<ctrl3>").unwrap(), Some(ctrl_id));
+        assert!(tokenizer.special_token_ids().unwrap().contains(&ctrl_id));
+        assert_eq!(tokenizer.added_token_to_id("<ctrl3>").unwrap(), None);
+
+        assert_eq!(
+            tokenizer.token_to_id("<ctrl0>").unwrap(),
+            Some(tokenizer.control_protocol().open_id)
+        );
+        assert_eq!(tokenizer.added_token_to_id("<ctrl0>").unwrap(), None);
+
+        // Unknown token.
+        assert_eq!(tokenizer.added_token_to_id("<|missing|>").unwrap(), None);
     }
 }

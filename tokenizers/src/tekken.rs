@@ -92,6 +92,10 @@ pub struct TekkenTokenizer {
     special_token_matcher: AhoCorasick,
     ordinary_token_ids: FxHashMap<Vec<u8>, TokenIdType>,
     num_special_tokens: u32,
+    /// Number of explicitly declared entries in `special_tokens`; ids in
+    /// `0..explicit_special_tokens` are explicit, while
+    /// `explicit_special_tokens..num_special_tokens` are auto-generated `<SPECIAL_n>` fillers.
+    explicit_special_tokens: u32,
     vocab_size: u32,
     special_token_ids: FxHashMap<String, TokenIdType>,
     kept_on_skip: Vec<TokenIdType>,
@@ -139,6 +143,7 @@ impl TekkenTokenizer {
                 specials.len()
             );
         }
+        let explicit_special_tokens = specials.len() as u32;
         let Some(inner_vocab_size) = default_vocab_size.checked_sub(default_num_special_tokens)
         else {
             anyhow::bail!("tekken default_vocab_size is smaller than its special tokens");
@@ -232,6 +237,7 @@ impl TekkenTokenizer {
             special_token_matcher,
             ordinary_token_ids,
             num_special_tokens,
+            explicit_special_tokens,
             vocab_size,
             special_token_ids,
             kept_on_skip,
@@ -391,6 +397,14 @@ impl Tokenizer for TekkenTokenizer {
             &[id] => Some(id),
             _ => None,
         })
+    }
+
+    fn added_token_to_id(&self, token: &str) -> Result<Option<TokenIdType>> {
+        Ok(self
+            .special_token_ids
+            .get(token)
+            .copied()
+            .filter(|&id| id < self.explicit_special_tokens))
     }
 
     fn special_token_ids(&self) -> Result<Vec<TokenIdType>> {
@@ -662,5 +676,60 @@ mod tests {
         assert!(!TekkenTokenizer::is_tekken_file(Path::new(
             "/m/tekken.model"
         )));
+    }
+
+    #[test]
+    fn added_token_to_id_contract() {
+        let tokenizer = fixture();
+
+        // Ordinary base-vocab token -> Ok(None), while token_to_id resolves it.
+        assert_eq!(
+            tokenizer.token_to_id("a").unwrap(),
+            Some(40 + u32::from(b'a'))
+        );
+        assert_eq!(tokenizer.added_token_to_id("a").unwrap(), None);
+
+        // Explicit control tokens -> Ok(Some(id)).
+        assert_eq!(tokenizer.added_token_to_id("<s>").unwrap(), Some(1));
+        assert_eq!(tokenizer.added_token_to_id("[INST]").unwrap(), Some(3));
+
+        // Explicitly declared non-control tokens (is_control: false) -> Ok(Some(id)).
+        assert_eq!(tokenizer.added_token_to_id("[THINK]").unwrap(), Some(34));
+        assert_eq!(tokenizer.added_token_to_id("[/THINK]").unwrap(), Some(35));
+
+        // Auto-generated fillers (<SPECIAL_38>, <SPECIAL_39>) -> Ok(None),
+        // even though token_to_id resolves them; explicitly listed <SPECIAL_20> -> Ok(Some(20)).
+        assert_eq!(tokenizer.token_to_id("<SPECIAL_38>").unwrap(), Some(38));
+        assert_eq!(tokenizer.token_to_id("<SPECIAL_39>").unwrap(), Some(39));
+        assert_eq!(tokenizer.added_token_to_id("<SPECIAL_38>").unwrap(), None);
+        assert_eq!(tokenizer.added_token_to_id("<SPECIAL_39>").unwrap(), None);
+        assert_eq!(
+            tokenizer.added_token_to_id("<SPECIAL_20>").unwrap(),
+            Some(20)
+        );
+
+        // Unknown token -> Ok(None).
+        assert_eq!(tokenizer.added_token_to_id("<|missing|>").unwrap(), None);
+
+        // Custom Tekken JSON explicitly declaring <SPECIAL_1> in special_tokens.
+        let mut custom_json: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(FIXTURE).unwrap()).unwrap();
+        custom_json["special_tokens"] = serde_json::json!([
+            {"rank": 0, "token_str": "<unk>", "is_control": true},
+            {"rank": 1, "token_str": "<SPECIAL_1>", "is_control": true}
+        ]);
+        let custom_file: TekkenFile = serde_json::from_value(custom_json.clone()).unwrap();
+        let custom = TekkenTokenizer::from_parts(custom_file).unwrap();
+        assert_eq!(custom.added_token_to_id("<unk>").unwrap(), Some(0));
+        assert_eq!(custom.added_token_to_id("<SPECIAL_1>").unwrap(), Some(1));
+        assert_eq!(custom.token_to_id("<SPECIAL_2>").unwrap(), Some(2));
+        assert_eq!(custom.added_token_to_id("<SPECIAL_2>").unwrap(), None);
+
+        // Empty special_tokens list: every filler slot returns Ok(None).
+        custom_json["special_tokens"] = serde_json::json!([]);
+        let empty_file: TekkenFile = serde_json::from_value(custom_json).unwrap();
+        let empty = TekkenTokenizer::from_parts(empty_file).unwrap();
+        assert_eq!(empty.token_to_id("<SPECIAL_0>").unwrap(), Some(0));
+        assert_eq!(empty.added_token_to_id("<SPECIAL_0>").unwrap(), None);
     }
 }
