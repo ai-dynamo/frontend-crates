@@ -367,6 +367,7 @@ filegroup(
         "Cargo.lock",
         "rust-toolchain.toml",
         "//tools/bazel:scope_inputs",
+        "tools/scope.sh",
     ],
     visibility = ["//tools/bazel:__pkg__"],
 )
@@ -392,6 +393,7 @@ filegroup(
         "**/target/**",
     ]) + [
         "tools/rust.sh",
+        "tools/check_dev_dependencies.py",
         ":decisions",
         ":examples_dynamo-demo-server",
         ":parsers_v1",
@@ -408,6 +410,7 @@ filegroup(
     name = "structural_tag_job_inputs",
     testonly = True,
     srcs = [
+        ":parsers_v1_unit_test",
         ":parsers_v2_xgrammar_0_2_7_structural_tag_xgrammar",
         "conformance/utils/structural-tag-requirements.in",
         "parsers/structural-tag/Cargo.toml",

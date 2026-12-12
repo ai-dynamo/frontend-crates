@@ -122,6 +122,8 @@ def test_rust_ci_full_mode_runs_the_pre_bazel_cargo_set_and_publishes_receipts(t
         args = sys.argv[1:]
         with open(os.environ["RUST_CI_TRACE"], "a") as trace:
             trace.write(json.dumps(args) + "\\n")
+        if args[:1] == ["metadata"]:
+            print(json.dumps({"workspace_root": "/", "packages": []}))
         if args == ["nextest", "run", "--workspace", "--all-targets", "--locked"]:
             directory = Path(os.environ["CONFORMANCE_CAPTURE_REPORT_DIR"])
             for row in json.loads(os.environ["RUST_CI_RECEIPTS"]):
@@ -155,6 +157,7 @@ def test_rust_ci_full_mode_runs_the_pre_bazel_cargo_set_and_publishes_receipts(t
         ["machete"],
         ["deny", "--all-features", "check", "bans", "licenses"],
         ["fmt", "--all", "--", "--check"],
+        ["metadata", "--no-deps", "--format-version", "1", "--locked"],
         ["test", "--locked", "-p", "dynamo-parsers-v2", "--test", "structural_tag_xgrammar", "--", "--ignored", "--nocapture"],
         ["test", "--workspace", "--all-targets", "--locked", "--no-run"],
         ["nextest", "run", "--workspace", "--all-targets", "--locked"],
@@ -163,7 +166,11 @@ def test_rust_ci_full_mode_runs_the_pre_bazel_cargo_set_and_publishes_receipts(t
         ["test", "-p", "dynamo-protocols", "--features", "protocol-schema", "--locked"],
         ["nextest", "run", "--workspace", "--all-targets", "--locked", "--run-ignored", "only", "--no-tests=warn", "-E", IGNORED_FILTER],
         ["test", "-p", "dynamo-multimodal", "--all-targets", "--all-features", "--locked"],
-        ["nextest", "run", "-p", "dynamo-multimodal", "--all-targets", "--all-features", "--locked", "--run-ignored", "only", "--no-tests=warn", "-E", "not test(/^video_decode::/)"] ,
+        ["nextest", "run", "-p", "dynamo-multimodal", "--lib", "--features", "fetch", "--locked", "fetch::"],
+        ["nextest", "run", "-p", "dynamo-multimodal", "--lib", "--features", "fetch-native-tls", "--locked", "fetch::"],
+        ["tree", "--locked", "-p", "dynamo-multimodal", "--features", "fetch-native-tls", "-e", "normal", "--target", "all",
+         "--prefix", "none", "--format", "{p}"],
+        ["nextest", "run", "-p", "dynamo-multimodal", "--all-targets", "--all-features", "--locked", "--run-ignored", "only", "--no-tests=warn", "-E", "not test(/^video_decode::/)"],
         ["test", "--workspace", "--doc", "--locked"],
         ["clippy", "--workspace", "--all-targets", "--all-features", "--locked", "--", "-D", "warnings"],
         ["publish", "--workspace", "--dry-run", "--locked"],
@@ -290,7 +297,7 @@ def test_rust_ci_retains_real_receipts_only_after_tests_start(tmp_path, fault, c
                 print(json.dumps({{"workspace_root": "/", "packages": []}}))
             if fault == "test-build" and "--no-run" in args:
                 sys.exit(101)
-            if args == ["nextest", "run", "--workspace", "--all-targets", "--locked"]:
+            if args[:2] == ["nextest", "run"] and "--test" in args and "unified_parity" in args:
                 assert Path(os.environ["CONFORMANCE_GOLDEN_ROOT"], "prepared").is_file()
                 directory = Path(os.environ["CONFORMANCE_CAPTURE_REPORT_DIR"])
                 for suite, blocking in {report_capture_verification.SUITES!r}.items():
