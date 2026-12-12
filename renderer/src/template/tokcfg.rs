@@ -750,3 +750,37 @@ mod tojson_tests {
         );
     }
 }
+
+/// `dict()` must keep insertion order, matching Jinja2 / Python. Without
+/// minijinja's `preserve_order` feature the map sorts its keys, so this
+/// would render `a=2;b=1;` instead of `b=1;a=2;`.
+#[cfg(test)]
+mod preserve_order_tests {
+    #[test]
+    fn dict_keeps_insertion_order() {
+        let rendered = minijinja::Environment::new()
+            .render_str(
+                "{% set d = dict(b=1, a=2) %}{% for k in d %}{{ k }}={{ d[k] }};{% endfor %}",
+                (),
+            )
+            .unwrap();
+        assert_eq!(rendered, "b=1;a=2;");
+    }
+
+    /// The runtime check above stays green in a workspace build even if
+    /// renderer drops the feature, because basetenkenizer unifies it in.
+    /// Check renderer's own manifest so the pin cannot be removed silently.
+    #[test]
+    fn manifest_asks_for_preserve_order() {
+        let manifest = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml"));
+        let line = manifest
+            .lines()
+            .map(str::trim)
+            .find(|l| l.starts_with("minijinja ") || l.starts_with("minijinja="))
+            .expect("renderer/Cargo.toml declares minijinja");
+        assert!(
+            line.contains("\"preserve_order\""),
+            "renderer/Cargo.toml must enable minijinja's preserve_order feature itself: {line}"
+        );
+    }
+}
