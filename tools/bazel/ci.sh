@@ -5,10 +5,10 @@
 # Steps of the bazel-rust CI job. The workflow keeps only checkout and
 # actions/cache, so tool versions, cache keys, and Bazel flags change here.
 #
-#   ci/bazel/ci.sh install  install Bazelisk for a release workflow
-#   ci/bazel/ci.sh plan   install Bazelisk; emit cache key, restore prefix, and paths
-#   ci/bazel/ci.sh scope  select CI scopes for pull-request mirror pushes
-#   ci/bazel/ci.sh test   run every Bazel test and summarize action reuse
+#   tools/bazel/ci.sh install  install Bazelisk for a release workflow
+#   tools/bazel/ci.sh plan   install Bazelisk; emit cache key, restore prefix, and paths
+#   tools/bazel/ci.sh scope  select CI scopes for pull-request mirror pushes
+#   tools/bazel/ci.sh test   run every Bazel test and summarize action reuse
 set -euo pipefail
 
 BAZELISK_VERSION=1.28.1

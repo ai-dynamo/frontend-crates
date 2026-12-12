@@ -39,7 +39,7 @@ What the deployed policy then does with an accepted request is out of scope and 
 cargo test --locked -p dynamo-conformance-fixtures-v2 --test openpi_reference
 ```
 
-`tests/openpi_reference.rs` runs every frame through `RequestEnvelope::decode` and fails on any difference from the recorded observation that is not listed in `known-differences.yaml`. The list is exact in both directions: an unlisted difference fails, and a listed case that agrees fails as stale. The same test checks that `RequestEnvelope::peek` gives the same answer as the full decode on every frame, except where the frame fails only on a NumPy marker or nesting budget inside a value that `peek` steps over. The workspace test run in `ci/rust.sh` includes it; it needs no Python.
+`tests/openpi_reference.rs` runs every frame through `RequestEnvelope::decode` and fails on any difference from the recorded observation that is not listed in `known-differences.yaml`. The list is exact in both directions: an unlisted difference fails, and a listed case that agrees fails as stale. The same test checks that `RequestEnvelope::peek` gives the same answer as the full decode on every frame, except where the frame fails only on a NumPy marker or nesting budget inside a value that `peek` steps over. The workspace test run in `tools/rust.sh` includes it; it needs no Python.
 
 ## Optional HTML report
 

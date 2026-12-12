@@ -478,7 +478,7 @@ def test_workflow_publishes_before_qualification_and_requires_every_lane():
     prepare = jobs["prepare"]
     assert any("ci_plan.py --matrix" in step.get("run", "") for step in prepare["steps"])
     scope = next(step for step in prepare["steps"] if step.get("id") == "scope")
-    assert scope["run"] == "ci/bazel/ci.sh scope"
+    assert scope["run"] == "tools/bazel/ci.sh scope"
     assert prepare["outputs"]["rust"] == "${{ steps.scope.outputs.rust }}"
     publication = json.dumps(jobs["pages-build"])
     assert "snapshot_parity" not in publication
@@ -518,14 +518,14 @@ def test_bazel_scope_preserves_multimodal_pruning_and_outputs_rust(tmp_path, pat
         target.write_text("changed again\n")
     subprocess.run(["git", "add", "."], cwd=repo, check=True)
     subprocess.run(["git", "commit", "-m", "change"], cwd=repo, check=True, capture_output=True)
-    (repo / "ci/bazel").mkdir(parents=True)
-    (repo / "ci/bazel/ci.sh").write_bytes((root / "ci/bazel/ci.sh").read_bytes())
-    scope = repo / "ci/scope.sh"
-    scope.write_bytes((root / "ci/scope.sh").read_bytes())
+    (repo / "tools/bazel").mkdir(parents=True)
+    (repo / "tools/bazel/ci.sh").write_bytes((root / "tools/bazel/ci.sh").read_bytes())
+    scope = repo / "tools/scope.sh"
+    scope.write_bytes((root / "tools/scope.sh").read_bytes())
     scope.chmod(0o755)
     (repo / "Cargo.lock").write_text('name = "dynamo-multimodal"\n')
     output = tmp_path / "github-output"
-    result = subprocess.run(["bash", "ci/bazel/ci.sh", "scope"], cwd=repo,
+    result = subprocess.run(["bash", "tools/bazel/ci.sh", "scope"], cwd=repo,
                             env={**os.environ, "GITHUB_EVENT_NAME": "push", "GITHUB_REF": f"refs/heads/{ref_name}",
                                  "GITHUB_OUTPUT": str(output)},
                             capture_output=True, text=True)
@@ -571,7 +571,7 @@ def test_bazel_scheduled_and_dispatched_tests_ignore_test_result_cache(tmp_path)
             "GITHUB_STEP_SUMMARY": str(tmp_path / f"{event}-summary"),
             "BAZEL_ARGS": str(arguments),
         }
-        result = subprocess.run(["bash", str(root / "ci/bazel/ci.sh"), "test"], cwd=root,
+        result = subprocess.run(["bash", str(root / "tools/bazel/ci.sh"), "test"], cwd=root,
                                 env=environment, capture_output=True, text=True)
         assert result.returncode == 0, result.stdout + result.stderr
         assert ("--nocache_test_results" in arguments.read_text().splitlines()) is expected
