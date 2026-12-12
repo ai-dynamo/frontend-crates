@@ -28,9 +28,12 @@ crate.annotation(crate = "regex-automata", rustc_flags = ["-Copt-level=3"])
 crate.annotation(crate = "regex-syntax", rustc_flags = ["-Copt-level=3"])
 crate.annotation(crate = "openai-harmony", rustc_flags = ["-Copt-level=2"])
 crate.annotation(crate = "tiktoken-rs", rustc_flags = ["-Copt-level=2"])
-# CMake finds its modules relative to its executable. Use /usr/bin so it
-# resolves /usr/share/cmake-* even when the sandbox mounts /bin separately.
-crate.annotation(crate = "sentencepiece-sys", build_script_env = {"CMAKE": "/usr/bin/cmake"})
+crate.annotation(
+    crate = "sentencepiece-sys",
+    build_script_env = {"CMAKE": "$(execpath @cmake//:bin/cmake)"},
+    build_script_tools = ["@cmake//:bin/cmake", "@cmake//:modules"],
+    label_injections = {"@cmake//:bin/cmake": "@cmake"},
+)
 crate.from_cargo(
     name = "crates",
     cargo_lockfile = "//:Cargo.lock",
@@ -58,7 +61,7 @@ pip.parse(
 )
 use_repo(pip, "pypi", "pypi_xgrammar_0_2_7")
 
-# Cargo hygiene tools, pinned to their published release checksums.
+# Host tools and test assets, pinned to their published checksums.
 http_archive = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
 http_file = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_file")
 
@@ -67,6 +70,20 @@ http_file(
     urls = ["https://openaipublic.blob.core.windows.net/encodings/o200k_base.tiktoken"],
     sha256 = "446a9538cb6c348e3516120d7c08b09f57c36495e2acfffe59a5bf8b0cfb1a2d",
     downloaded_file_path = "o200k_base.tiktoken",
+)
+
+http_archive(
+    name = "cmake",
+    build_file_content = """
+exports_files(["bin/cmake"])
+filegroup(name = "modules", srcs = glob(["share/**"]), visibility = ["//visibility:public"])
+""",
+    sha256 = "931e3c0d546ee03ca72bb147ccd9b49e3b6252f765f66bf21b9d165519940458",
+    strip_prefix = "cmake-3.28.6-linux-x86_64",
+    urls = [
+        "https://cmake.org/files/v3.28/cmake-3.28.6-linux-x86_64.tar.gz",
+        "https://github.com/Kitware/CMake/releases/download/v3.28.6/cmake-3.28.6-linux-x86_64.tar.gz",
+    ],
 )
 
 http_archive(

@@ -20,7 +20,6 @@ test:hermetic-linux --sandbox_add_mount_pair=/lib64
 test:hermetic-linux --sandbox_add_mount_pair=/usr/lib64
 test:hermetic-linux --sandbox_add_mount_pair=/usr/libexec
 test:hermetic-linux --sandbox_add_mount_pair=/usr/include
-test:hermetic-linux --sandbox_add_mount_pair=/usr/share
 test:hermetic-linux --sandbox_add_mount_pair=/etc/alternatives
 # Do not accept test results produced under the old sandbox policy.
 test:hermetic-linux --test_env=BAZEL_SANDBOX_POLICY=hermetic-linux-v1
