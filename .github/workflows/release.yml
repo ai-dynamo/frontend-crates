@@ -115,7 +115,7 @@ jobs:
           tool: cargo-deny@${{ env.CARGO_DENY_VERSION }},cargo-machete@${{ env.CARGO_MACHETE_VERSION }},cargo-nextest@${{ env.CARGO_NEXTEST_VERSION }}
 
       - name: Full Cargo tests before publishing (no cache)
-        run: ci/rust.sh full
+        run: tools/rust.sh full
 
       # Path-scoped auto-bump; see the script header. Generated major
       # versions are rejected by the preview job before merge, so this step
