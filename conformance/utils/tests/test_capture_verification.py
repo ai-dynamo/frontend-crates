@@ -82,22 +82,29 @@ def test_executed_receipts_warn_for_golden_and_fail_for_unverified_yaml(tmp_path
         assert "recorded-capture" in (tmp_path / "summary").read_text()
 
 
-def test_required_rust_job_publishes_executed_comparisons_even_after_failure():
+def test_required_rust_job_runs_full_checks_on_schedule_and_manual_dispatch():
     root = Path(__file__).resolve().parents[3]
     workflow = yaml.safe_load((root / ".github/workflows/ci.yml").read_text())
     steps = workflow["jobs"]["rust"]["steps"]
     execute = next(step for step in steps if step.get("id") == "rust")
-    assert execute["run"] == "ci/rust.sh ${{ steps.scope.outputs.scope }}"
-    scope = next(step for step in steps if step.get("id") == "scope")
-    assert scope["run"] == "printf 'scope=%s\\n' \"$(ci/scope.sh)\" >> \"$GITHUB_OUTPUT\""
+    assert execute["run"] == 'tools/rust.sh "$RUST_MODE"'
+    assert execute["env"]["RUST_MODE"].endswith("|| needs.prepare.outputs.rust_mode }}")
+    triggers = workflow.get("on", workflow.get(True))
+    assert triggers["schedule"] == [{"cron": "17 6 * * *"}]
+    assert "workflow_dispatch" in triggers
     parser = next(step for step in steps if step.get("name") == "Run parser arbitrary-precision feature mode")
-    assert parser["if"] == "${{ steps.scope.outputs.scope != 'multimodal' }}"
+    assert parser["if"] == "${{ needs.prepare.outputs.rust != 'false' && needs.prepare.outputs.rust_mode != 'multimodal' }}"
     upload = next(step for step in steps if step.get("name") == "Retain executed capture comparisons")
-    assert upload["if"] == "${{ !cancelled() && steps.rust.outputs.capture_report_directory != '' }}"
+    assert upload["if"] == "${{ needs.prepare.outputs.rust != 'false' && !cancelled() && steps.rust.outputs.capture_report_directory != '' }}"
     assert upload["with"]["path"] == "${{ steps.rust.outputs.capture_report_directory }}/*.json"
     assert upload["with"]["if-no-files-found"] == "error"
-    # The required job always runs, because a skipped job reports success.
+    # These job IDs own executed receipts and grammar compatibility; changes to
+    # their scripts must run both checks without path-based admission.
+    assert workflow["jobs"]["rust"]["needs"] == "prepare"
     assert "if" not in workflow["jobs"]["rust"]
+    assert steps[0]["name"] == "Report unchanged Cargo inputs"
+    for name in ("structural-tag-compat", "bazel-rust"):
+        assert "if" not in workflow["jobs"][name]
     assert not (root / ".github/workflows/capture-approval.yml").exists()
 
 
@@ -262,8 +269,8 @@ def test_rust_ci_retains_real_receipts_only_after_tests_start(tmp_path, fault, c
     elif fault == "false-actions":
         environment["GITHUB_ACTIONS"] = "false"
     for _ in range(2 if fault == "managed-grammar" else 1):
-        mode = ["multimodal"] if fault.startswith("multimodal") else []
-        result = subprocess.run([str(root / "ci/rust.sh"), *mode], capture_output=True, text=True, env=environment)
+        mode = ["multimodal"] if fault.startswith("multimodal") else ["full"] if fault == "success" else []
+        result = subprocess.run([str(root / "tools/rust.sh"), *mode], capture_output=True, text=True, env=environment)
         assert result.returncode == code, result.stdout + result.stderr
     assert ("Capture verification" in (tmp_path / "summary").read_text()) == started
     outputs = tmp_path / "outputs"

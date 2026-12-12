@@ -4,10 +4,10 @@
 set -euo pipefail
 mode=${1:-all}
 if [[ "$mode" == --help ]]; then
-  echo 'usage: ci/rust.sh [all|multimodal]'
+  echo 'usage: tools/rust.sh [all|multimodal|full]'
   exit 0
 fi
-[[ $# -le 1 && "$mode" =~ ^(all|multimodal)$ ]] || exit 2
+[[ $# -le 1 && "$mode" =~ ^(all|multimodal|full)$ ]] || exit 2
 cd "$(dirname "$0")/.."
 
 runtime=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/rust-ci.XXXXXX")
@@ -66,7 +66,7 @@ multimodal_checks() {
   run 'Multimodal ignored tests' cargo nextest run -p dynamo-multimodal --all-targets --all-features --locked --run-ignored only --no-tests=warn -E 'not test(/^video_decode::/)'
 }
 
-# Keep this mode the dynamo-multimodal part of the steps below. It skips cargo deny and the dev-dependency check: ci/scope.sh selects all when their inputs change.
+# Keep this mode the dynamo-multimodal part of the steps below. It skips cargo deny and the dev-dependency check: tools/scope.sh selects all when their inputs change.
 if [[ "$mode" == multimodal ]]; then
   run 'Unused dependencies' cargo machete multimodal
   run 'Formatting' cargo fmt -p dynamo-multimodal -- --check
@@ -95,7 +95,7 @@ if [[ "$mode" == multimodal ]]; then
 fi
 run 'Unused dependencies' cargo machete
 run 'Dependency policy' cargo deny --all-features check bans licenses
-run 'Dev-dependency versions' python3 ci/check_dev_dependencies.py
+run 'Dev-dependency versions' python3 tools/check_dev_dependencies.py
 run 'Formatting' cargo fmt --all -- --check
 export CONFORMANCE_GOLDEN_ROOT="$runtime/unified-golden"
 run 'Authored oracle preparation' python3 conformance/utils/src/gen_unified_golden.py --output "$CONFORMANCE_GOLDEN_ROOT"

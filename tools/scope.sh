@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 set -euo pipefail
 if [[ "${1:-}" == --help ]]; then
-  echo 'usage: ci/scope.sh'
+  echo 'usage: tools/scope.sh'
   echo 'Prints multimodal for a pull request that changes only dynamo-multimodal, else all.'
   exit 0
 fi

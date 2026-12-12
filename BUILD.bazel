@@ -1,0 +1,77 @@
+# Cargo workspace members built and tested by Bazel. Cargo.toml remains the
+# dependency authority; packages that need Python or native media libraries
+# (conformance, multimodal, parsers/v2-py) stay Cargo-only for now.
+load("//tools/bazel:rust.bzl", "workspace_crate")
+
+workspace_crate(path = "protocols", crate_name = "dynamo_protocols")
+
+workspace_crate(path = "decisions", crate_name = "dynamo_decisions", deps = [":protocols"])
+
+workspace_crate(path = "tokenizers", crate_name = "dynamo_tokenizers")
+
+workspace_crate(path = "parsers/structural-tag", crate_name = "dynamo_structural_tag")
+
+workspace_crate(
+    path = "parsers/v1",
+    crate_name = "dynamo_parsers",
+    deps = [":parsers_structural-tag", ":protocols"],
+    test_compile_data = {"glm47_schema_conformance": [":glm47_schema_matrix"]},
+    # One libtest target holds about 1,100 cases; Cargo nextest schedules them
+    # individually, so give the package more time than a leaf test.
+    unit_size = "enormous",
+)
+
+workspace_crate(
+    path = "parsers/v2",
+    crate_name = "dynamo_parsers_v2",
+    deps = [":parsers_structural-tag"],
+    rustc_flags = ["-Copt-level=2"],
+    binaries = {"dynamo-parsers-v2": "src/main.rs"},
+    test_binaries = {"list_parsers_cli": ["dynamo-parsers-v2"]},
+    # Keep in step with the [[test]] entries in parsers/v2/Cargo.toml.
+    explicit_tests = {
+        "structural_tag_xgrammar": "tests/registry/structural_tag_xgrammar.rs",
+        "harmony_continuation_allocations": "tests/gpt_oss/harmony_continuation_allocations.rs",
+        "native_text_allocations": "tests/shared/native_text_allocations.rs",
+        "gemma4_native_recovery": "tests/gemma4/gemma4_native_recovery.rs",
+        "vendor_registry": "tests/registry/vendor_registry.rs",
+        "blank_tool_turn_vendor": "tests/registry/blank_tool_turn_vendor.rs",
+        "vendor_parser_example": "tests/registry/vendor_parser_example.rs",
+        "kimi_structural_tag": "tests/shared/kimi_structural_tag.rs",
+    },
+    test_compile_data = {
+        "glm47": [":glm47_schema_matrix", "parsers/v2/tests/glm47/glm47_v2_schema_cases.json"],
+        "vendor_parser_example": ["parsers/v2/CUSTOM_PARSERS.md"],
+    },
+)
+
+workspace_crate(
+    path = "renderer",
+    crate_name = "dynamo_renderer",
+    deps = [":protocols", ":tokenizers"],
+    dev_deps = [":parsers_v2"],
+    # tool_media_order scans the formatter sources to check each one is classified.
+    test_data = glob(["renderer/src/**/*.rs"]),
+)
+
+workspace_crate(
+    path = "server",
+    crate_name = "dynamo_server",
+    deps = [":protocols", ":parsers_v1", ":parsers_v2", ":renderer", ":tokenizers"],
+)
+
+workspace_crate(
+    path = "examples/dynamo-demo-server",
+    crate_name = "dynamo_demo_server",
+    main_only = True,
+    deps = [":server"],
+)
+
+filegroup(
+    name = "glm47_schema_matrix",
+    srcs = [
+        "conformance/utils/src/glm47_schema_cases.json",
+        "parsers/tests/check_glm47_schema_roundtrip.py",
+        "parsers/tests/glm47_schema_matrix.rs",
+    ],
+)

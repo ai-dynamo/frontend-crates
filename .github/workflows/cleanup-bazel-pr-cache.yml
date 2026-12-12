@@ -1,0 +1,54 @@
+name: cleanup Bazel caches
+
+on:
+  pull_request:
+    types: [closed]
+  workflow_run:
+    workflows: [ci]
+    types: [completed]
+
+permissions:
+  contents: read
+
+jobs:
+  cleanup:
+    if: >-
+      ${{ github.event_name == 'pull_request' ||
+          (github.event.workflow_run.head_repository.full_name == github.repository &&
+           (github.event.workflow_run.head_branch == 'main' ||
+            startsWith(github.event.workflow_run.head_branch, 'pull-request/'))) }}
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - name: Checkout trusted workflow revision
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+
+      - name: Prune older Bazel caches
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          PR_NUMBER: ${{ github.event.pull_request.number || '' }}
+          HEAD_BRANCH: ${{ github.event.workflow_run.head_branch || '' }}
+        run: |
+          if [[ "$EVENT_NAME" == pull_request ]]; then
+            mode=all
+          elif [[ "$HEAD_BRANCH" == main ]]; then
+            tools/bazel/ci.sh prune-main-cache
+            exit 0
+          elif [[ "$HEAD_BRANCH" =~ ^pull-request/([0-9]+)$ ]]; then
+            PR_NUMBER=${BASH_REMATCH[1]}
+            if [[ "$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}" --jq .state)" == closed ]]; then
+              mode=all
+            else
+              mode=latest
+            fi
+          else
+            echo "workflow_run is not for an internal pull-request branch" >&2
+            exit 1
+          fi
+          tools/bazel/ci.sh prune-pr-cache "$PR_NUMBER" "$mode"

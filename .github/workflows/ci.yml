@@ -8,6 +8,8 @@ on:
     branches:
       - main
       - "pull-request/[0-9]+"
+  schedule:
+    - cron: "17 6 * * *"
   workflow_dispatch:
 
 permissions:
@@ -26,9 +28,15 @@ jobs:
   prepare:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
     outputs:
       validation_matrix: ${{ steps.validation.outputs.matrix }}
-      conformance: ${{ steps.scope.outputs.scope != 'multimodal' }}
+      conformance: ${{ steps.scope.outputs.conformance }}
+      rust: ${{ steps.scope.outputs.rust }}
+      rust_mode: ${{ steps.rust-mode.outputs.mode }}
+      structural_tag_compat: ${{ steps.scope.outputs.structural_tag_compat }}
     steps:
       - name: Checkout
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
@@ -40,26 +48,47 @@ jobs:
         run: |
           matrix=$(python3 conformance/utils/src/ci_plan.py --matrix)
           printf 'matrix=%s\n' "$matrix" >> "$GITHUB_OUTPUT"
-      - name: Select CI scope
+      - name: Check preceding CI job results
+        id: previous-results
+        if: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/heads/pull-request/') }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CI_PUSH_BEFORE: ${{ github.event.before || '' }}
+        run: tools/bazel/ci.sh previous-results
+      - name: Select Cargo mode
+        id: rust-mode
+        run: printf 'mode=%s\n' "$(tools/scope.sh)" >> "$GITHUB_OUTPUT"
+      - name: Select CI scopes
         id: scope
-        run: printf 'scope=%s\n' "$(ci/scope.sh)" >> "$GITHUB_OUTPUT"
+        env:
+          CI_PUSH_BEFORE: ${{ github.event.before || '' }}
+          CI_PREVIOUS_RUST_SUCCESS: ${{ steps.previous-results.outputs.rust }}
+          CI_PREVIOUS_CONFORMANCE_SUCCESS: ${{ steps.previous-results.outputs.conformance }}
+          CI_PREVIOUS_COMPAT_SUCCESS: ${{ steps.previous-results.outputs.structural_tag_compat }}
+        run: tools/bazel/ci.sh scope
 
   structural-tag-compat:
     needs: prepare
-    if: ${{ needs.prepare.outputs.conformance != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
+      - name: Report unchanged structural tag inputs
+        if: ${{ needs.prepare.outputs.structural_tag_compat == 'false' }}
+        run: echo "Bazel found no changed structural tag compatibility inputs."
       - name: Checkout
+        if: ${{ needs.prepare.outputs.structural_tag_compat != 'false' }}
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
       - name: Install Rust
+        if: ${{ needs.prepare.outputs.structural_tag_compat != 'false' }}
         run: rustup toolchain install
       - name: Install lean XGrammar 0.2.7 compatibility verifier
+        if: ${{ needs.prepare.outputs.structural_tag_compat != 'false' }}
         run: |
           python3 -m venv /tmp/structural-tag-compat
           /tmp/structural-tag-compat/bin/pip install --no-deps -r conformance/utils/structural-tag-requirements.in
           /tmp/structural-tag-compat/bin/pip install --no-deps xgrammar==0.2.7
       - name: Execute structural-tag contracts
+        if: ${{ needs.prepare.outputs.structural_tag_compat != 'false' }}
         env:
           CONFORMANCE_GRAMMAR_PYTHON: /tmp/structural-tag-compat/bin/python
           CONFORMANCE_GRAMMAR_VERSION: "0.2.7"
@@ -67,16 +96,68 @@ jobs:
           cargo test --locked -p dynamo-parsers-v2 --test structural_tag_xgrammar -- --ignored --nocapture
           cargo test --locked -p dynamo-parsers --lib -- --ignored _xgrammar --nocapture
 
-  rust:
+  # Required by conformance-table; Bazel validates XGrammar 0.2.8, and
+  # structural-tag-compat retains the XGrammar 0.2.7 compatibility contracts.
+  bazel-rust:
     runs-on:
       group: Fastchecker
     timeout-minutes: 60
-    env:
-      CARGO_DENY_VERSION: "0.19.4"
-      CARGO_MACHETE_VERSION: "0.9.2"
-      CARGO_NEXTEST_VERSION: "0.9.145"
+    concurrency:
+      group: bazel-cache-${{ github.ref }}
+      cancel-in-progress: false
     steps:
       - name: Checkout
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          lfs: true
+
+      - name: Install Bazelisk and plan caches
+        id: plan
+        run: tools/bazel/ci.sh plan
+
+      - name: Restore main Bazel cache
+        id: main-cache
+        uses: actions/cache/restore@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
+        continue-on-error: true
+        with:
+          path: ${{ steps.plan.outputs.paths }}
+          key: ${{ steps.plan.outputs.main-key }}
+          restore-keys: ${{ steps.plan.outputs.main-restore-prefix }}
+
+      - name: Restore this PR's Bazel cache
+        id: pr-cache
+        if: ${{ steps.plan.outputs.pr-number != '' }}
+        uses: actions/cache/restore@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
+        continue-on-error: true
+        with:
+          path: ${{ steps.plan.outputs.paths }}
+          key: ${{ steps.plan.outputs.pr-key }}
+          restore-keys: ${{ steps.plan.outputs.pr-restore-prefix }}
+
+      - name: Build and test with Bazel
+        run: tools/bazel/ci.sh test
+
+      - name: Save Bazel caches
+        id: save-cache
+        if: ${{ !cancelled() && steps.plan.outputs.save == 'true' && ((steps.plan.outputs.pr-number != '' && steps.pr-cache.outputs.cache-hit != 'true') || (steps.plan.outputs.pr-number == '' && steps.main-cache.outputs.cache-hit != 'true')) }}
+        uses: actions/cache/save@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
+        continue-on-error: true
+        with:
+          path: ${{ steps.plan.outputs.paths }}
+          key: ${{ steps.plan.outputs.pr-number != '' && steps.pr-cache.outputs.cache-primary-key || steps.main-cache.outputs.cache-primary-key }}
+
+  rust:
+    needs: prepare
+    runs-on:
+      group: Fastchecker
+    timeout-minutes: 60
+    steps:
+      - name: Report unchanged Cargo inputs
+        if: ${{ needs.prepare.outputs.rust == 'false' }}
+        run: echo "Bazel found no changed Cargo job inputs that require this run."
+
+      - name: Checkout
+        if: ${{ needs.prepare.outputs.rust != 'false' }}
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
           # Current fixture YAML is local; cargo tests materialize it without
@@ -86,40 +167,41 @@ jobs:
           fetch-depth: 0
 
       - name: Install Rust
+        if: ${{ needs.prepare.outputs.rust != 'false' }}
         run: rustup toolchain install
 
+      - name: Load Cargo tool versions
+        if: ${{ needs.prepare.outputs.rust != 'false' }}
+        run: cat tools/cargo-tools.env >> "$GITHUB_ENV"
+
       - name: Install cargo tools
+        if: ${{ needs.prepare.outputs.rust != 'false' }}
         uses: taiki-e/install-action@9114bf4d891761788c546334fd37538eae1bf8b3 # v2.87.16
         with:
           tool: cargo-deny@${{ env.CARGO_DENY_VERSION }},cargo-machete@${{ env.CARGO_MACHETE_VERSION }},cargo-nextest@${{ env.CARGO_NEXTEST_VERSION }}
 
-      - name: Cache workspace compilation
-        uses: actions/cache@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
+      - name: Restore workspace compilation cache
+        id: cargo-cache
+        if: ${{ needs.prepare.outputs.rust != 'false' }}
+        uses: actions/cache/restore@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
         with:
           path: |
             ~/.cargo/registry
-            ~/.cargo/git
             target/debug/.fingerprint
             target/debug/build
             target/debug/deps
-            target/release/.fingerprint
-            target/release/build
-            target/release/deps
-          key: ${{ runner.os }}-workspace-v2-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-${{ github.sha }}
-          restore-keys: |
-            ${{ runner.os }}-workspace-v2-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-
-
-      # A skipped job reports success, so the required job selects its scope here and always runs.
-      - name: Select Rust scope
-        id: scope
-        run: printf 'scope=%s\n' "$(ci/scope.sh)" >> "$GITHUB_OUTPUT"
+          key: ${{ runner.os }}-workspace-v3-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: ${{ runner.os }}-workspace-v3-
 
       - name: Rust checks
         id: rust
-        run: ci/rust.sh ${{ steps.scope.outputs.scope }}
+        if: ${{ needs.prepare.outputs.rust != 'false' }}
+        env:
+          RUST_MODE: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 'full' || needs.prepare.outputs.rust_mode }}
+        run: tools/rust.sh "$RUST_MODE"
 
       - name: Retain executed capture comparisons
-        if: ${{ !cancelled() && steps.rust.outputs.capture_report_directory != '' }}
+        if: ${{ needs.prepare.outputs.rust != 'false' && !cancelled() && steps.rust.outputs.capture_report_directory != '' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: capture-verification
@@ -127,8 +209,19 @@ jobs:
           retention-days: 7
           if-no-files-found: error
       - name: Run parser arbitrary-precision feature mode
-        if: ${{ steps.scope.outputs.scope != 'multimodal' }}
+        if: ${{ needs.prepare.outputs.rust != 'false' && needs.prepare.outputs.rust_mode != 'multimodal' }}
         run: cargo test --locked -p dynamo-parsers-v2 --features arbitrary-precision --lib --test harmony_continuation_allocations
+
+      - name: Save workspace compilation cache
+        if: ${{ needs.prepare.outputs.rust != 'false' && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.cargo-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
+        with:
+          path: |
+            ~/.cargo/registry
+            target/debug/.fingerprint
+            target/debug/build
+            target/debug/deps
+          key: ${{ runner.os }}-workspace-v3-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
 
   # Validate the maintained conformance viewer and its source resources.
   # Python + PyYAML/Selenium — no engines (vLLM/SGLang conformance runs in
@@ -214,7 +307,8 @@ jobs:
     needs: prepare
     if: ${{ needs.prepare.outputs.conformance != 'false' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    # Temporary: raised from 20 until the upcoming build speedups land.
+    timeout-minutes: 45
     permissions:
       contents: read
       actions: read
@@ -262,7 +356,8 @@ jobs:
     permissions:
       contents: read
       actions: read
-    timeout-minutes: 20
+    # Temporary: raised from 20 until the upcoming build speedups land.
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -296,7 +391,7 @@ jobs:
 
 
   conformance-table:
-    needs: [prepare, rust, structural-tag-compat, pages-build, conformance-fixtures, conformance-check]
+    needs: [prepare, rust, structural-tag-compat, bazel-rust, pages-build, conformance-fixtures, conformance-check]
     if: ${{ always() && needs.prepare.outputs.conformance != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -452,3 +547,26 @@ jobs:
         env:
           ARTIFACT_ID: ${{ steps.publication.outputs.artifact-id }}
         run: python3 conformance/utils/src/ci_publication_finalize.py announce --artifact-id "$ARTIFACT_ID"
+
+  report-nightly-failure:
+    needs: [prepare, structural-tag-compat, bazel-rust, rust, pages-build, conformance-fixtures, conformance-check, conformance-table, deploy-pages, finalize-publication]
+    if: ${{ always() && github.event_name == 'schedule' && contains(needs.*.result, 'failure') }}
+    runs-on: ubuntu-24.04
+    permissions:
+      issues: write
+    steps:
+      - name: Open or update the nightly failure issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          title='Nightly CI failed on main'
+          body=$(printf 'The scheduled CI run failed on main: %s\n\nOwner: @keivenchang' "$RUN_URL")
+          issue_number=$(gh api --paginate "repos/${GH_REPO}/issues?state=open&per_page=100" \
+            --jq '.[] | select(.title == "Nightly CI failed on main") | select(.pull_request == null) | .number' | head -n 1)
+          if [[ -n "$issue_number" ]]; then
+            gh api --method POST "repos/${GH_REPO}/issues/${issue_number}/comments" -f body="$body"
+          else
+            gh api --method POST "repos/${GH_REPO}/issues" -f title="$title" -f body="$body"
+          fi
