@@ -174,6 +174,8 @@ audio knobs of its `preprocessor_config.json` and ignores them.
 An Inkling directory needs only `config.json` (§11), and so does a
 DeepSeek-V4 or V4.1 directory without a processor file. An Inkling 2
 directory also needs `tokenizer.json` for the id of its image token (§11.1).
+A MiniMax-M3 directory needs `tokenizer.json` for its image, start and end
+ids, so `spec_from_hf_configs` refuses it (§19).
 
 A host that loads another image processor class than a default host, for
 example SGLang under `--image-processor-backend pil`, calls
@@ -490,6 +492,7 @@ Each item reproduces a specific Python behavior, most of them **bit-exactly**:
 | `image::decode::decode_rgb_on_white` | vLLM 0.35.0 `convert_image_mode(ImageOps.exif_transpose(Image.open(...)), "RGB")`: Pillow's `convert("RGBA")`, then a paste over white | the pixels of `decode_rgb_exif_transposed` with alpha over white; where Pillow keeps another transparency entry than the image crate, the pixels of that entry are white. The forms known to differ from Pillow are `Unsupported` (§17) |
 | `models::hy_v4_vl::HyV4VlProcessor::process_item` / `layout` / `positions` | the HY4-VL image processor, prompt expansion and M-RoPE positions of vLLM 0.35.0, the engine that serves Hy4 → `pixel_values`, `image_grid_thw`, expanded ids, M-RoPE. transformers v5.27.0 `HYV4VLProcessor` is a reference column only: it differs in the alpha decode, a request's `size` and the PIL backend | **bitwise** against vLLM in 63 of the 71 cases of the HY4 parity table, one `[patches, 768]` item per image; the other 8 are `Unsupported` (§17) |
 | `models::step3_vl::Step3VlProcessor::process_item` / `layout` | `hf` sizing: the remote-code `Step3VLProcessor` of Step3-VL, Step3-VL-10B and Step-3.7-Flash (transformers v5.19.0, torch 2.14.1, Pillow 12.3.0); `vllm` sizing: vLLM 4e3463c87's port with Pillow 12.3.0, for Step-3.7-Flash, Step3-VL and Step-5 → `pixel_values`, `patch_pixel_values`, `num_patches`, `patch_newline_mask`, expanded ids | **bitwise** against torch's AVX2 CPU dispatch, one `[1, 3, 728, 728]` global view and its crops per image (§18) |
+| `models::minimax_m3::MiniMaxM3Processor::decode_image` / `num_media_tokens` / `layout_from_metadata` | the remote-code `MiniMaxVLProcessor` of MiniMax-M3 (transformers v5.19.0) after `load_image`: the expanded image placeholders | exact token counts and offsets from the EXIF-oriented image size; no pixel path (§19) |
 
 For workers that transpose EXIF, pair `dimensions_exif_transposed` for token
 accounting with `decode_rgb_exif_transposed` for pixels. Raw APIs remain
@@ -1895,7 +1898,64 @@ with Pillow 13 (vLLM requires it) a stretch such as 800x600 to 1008x504
 changes some crop bytes by one level: 2% of them for the corpus photo, and a
 quarter for random noise.
 
-## 19. Roadmap
+## 19. MiniMax-M3 images
+
+`models::minimax_m3::MiniMaxM3Processor` (`ProcessorSpec::MiniMaxM3`, JSON
+`"family": "minimax_m3"`) gives the image token counts of
+`MiniMaxVLProcessor`, the remote code of `MiniMaxAI/MiniMax-M3`
+(`model_type: minimax_m3_vl`). It has no pixel path: `process_item` and
+`layout` return `Unsupported`.
+
+- **Count.** The image processor's `smart_resize` with 28-pixel cells
+  (`patch_size * merge_size`). Each side rounds to the nearest multiple of
+  28, half to even, and is at least 28. Above `max_pixels` (451,584, which
+  is 672x672, by default), both sides scale down by the square root of the
+  area ratio and round down to 28. Below 3,136 pixels, they scale up and
+  round up. The image takes one feature token per cell. An aspect ratio over
+  200 is `InvalidInput`, as in the processor, and so is a size that the
+  `max_pixels` bound takes to a side of 0, where the processor fails.
+- **Prompt.** Each `]<]image[>[` expands to `]<]start of image[>[`, one
+  `]<]image[>[` per cell, and `]<]end of image[>[`. `num_media_tokens`
+  counts the start and end tokens. The counts and offsets are exact when the
+  prompt encodes each `]<]image[>[` as its own token, and the prompt that the
+  reference processor expands encodes each start and end marker as its own
+  token. A token from the text before a marker can cross into it. The stock
+  `]~b]` does so after text that ends in `]~b`: the prompt then holds no
+  image id, and `layout_from_metadata` refuses it. An added token such as
+  `Understood]<]start` crosses only into the expanded start marker, so the
+  reference offsets differ from the planner's, with no error. When a token
+  can cross either boundary, use the reference processor, because it expands
+  the markers before it encodes the prompt.
+- **Decode.** `decode_rgb_exif_transposed`, as `load_image` does. The rule
+  is symmetric in height and width, so the orientation does not change the
+  count.
+- **Resolver.** It reads the three token ids from `tokenizer.json`, with a
+  marker's `model.vocab` id over its `added_tokens` id as the tokenizer does,
+  and `patch_size`, `merge_size` and `max_pixels` from the image processor,
+  with the class defaults 14, 2 and 451,584. It refuses as `Unsupported` a
+  remote-code reference other than the four classes of the checkpoint, a
+  processor class other than `MiniMaxVLProcessor`, an image processor class
+  other than `MiniMaxM3VLImageProcessor`, a `do_resize` other than true, a
+  null `patch_size`, `merge_size` or `max_pixels`, a
+  `vision_config.num_channels` other than 3, a marker with `single_word` set
+  or inside another token, a `split_special_tokens` other than false, an
+  unknown image processor key, an image key or `fast_tokenizer_files` in
+  `tokenizer_config.json`, a `config.json` `configuration_files`, and a
+  patch, merge or temporal size in `config.json` that does not fit the image
+  processor. It reads a merge or temporal size that `config.json` leaves out
+  as 2, as vLLM and SGLang do. A
+  `config.json` `image_token_index` other than the tokenizer's image id is
+  `InvalidInput`.
+
+vLLM and SGLang size images with rules of their own, so their counts differ
+from these on most sizes. SGLang follows `smart_resize` when the server sets an
+image `max_pixels` and the image item sets no `max_long_side_pixel`. `tests/fixtures/mm_parity/parity/minimax-m3.md` gives each
+difference. The `mm_parity` test replays the 36 cases of
+`tests/fixtures/mm_parity/minimax-m3.json` from image sizes, and
+`tests/model_dir_resolution.rs` resolves
+`tests/fixtures/minimax_m3/checkpoint.json`.
+
+## 20. Roadmap
 
 The crate implements and golden-tests the image pipeline end to end
 for `models::qwen_vl`, `models::glm5_next` and `models::pixtral`. For video
@@ -1933,8 +1993,9 @@ What remains:
    has image preprocessing (§13), Phi-3-Vision and Phi-3.5-Vision have image
    preprocessing (§14), LLaVA-NeXT has image preprocessing and
    metadata-only image counts (§15), Gemma 4 has image preprocessing (§16),
-   HY4-VL has image preprocessing (§17), and Step3-VL has image preprocessing
-   and metadata-only image counts (§18).
+   HY4-VL has image preprocessing (§17), Step3-VL has image preprocessing and
+   metadata-only image counts (§18), and MiniMax-M3 has metadata-only image
+   counts (§19).
 
 ### Video and audio: planned layout
 
