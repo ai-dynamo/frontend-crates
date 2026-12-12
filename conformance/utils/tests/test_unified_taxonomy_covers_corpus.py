@@ -2722,7 +2722,6 @@ def _assert_m3_string_typed_nested_items(family: str, case: dict) -> None:
     assert arguments["keys"] == json.dumps(items, ensure_ascii=False, separators=(",", ":"))
     raw = {**arguments, "keys": "".join(f"{marker}<item>{item}{marker}</item>" for item in items)}
     assert case["input"] == G.r_tool_arguments(family, event["name"], arguments, 0, raw_arguments=raw)
-    # The converted arguments must still satisfy the offered schema.
     parameters = next(tool for tool in case["tools"] if tool["name"] == event["name"])["parameters"]
     assert matches_schema(arguments, parameters, parameters)
 

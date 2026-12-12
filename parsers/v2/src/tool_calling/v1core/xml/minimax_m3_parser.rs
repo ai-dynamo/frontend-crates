@@ -735,7 +735,8 @@ fn named_string_content_unconstrained(
 // and nesting within `MAX_SCHEMA_DEPTH`. Elements whose children are all
 // `<item>` are lists, as the renderer writes them; other children form objects
 // in source order. Leaves keep their exact text. Anything else stays literal
-// string data.
+// string data. The caller ensures `raw` starts with a marker after leading
+// whitespace, since text before the first marker would be lost.
 fn nested_markup_json(raw: &str, namespace_token: &str) -> Option<String> {
     #[derive(Default)]
     struct Element<'s> {
@@ -780,10 +781,6 @@ fn nested_markup_json(raw: &str, namespace_token: &str) -> Option<String> {
             json.push(if list { ']' } else { '}' });
             json
         }
-    }
-    // Text before the first marker would be lost.
-    if !raw.trim_start().starts_with(namespace_token) {
-        return None;
     }
     // The first entry stands for the parameter body itself.
     let mut open = vec![Element::default()];
