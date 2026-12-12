@@ -1,1 +1,61 @@
-# Package marker for the shared Rust macros in rust.bzl.
+# Bazel package for the workspace Rust macro and CI helpers.
+load("@rules_shell//shell:sh_test.bzl", "sh_test")
+load(":python.bzl", "python_env")
+load(":rust.bzl", "toolchain_tool")
+
+exports_files([
+    "requirements-xgrammar-0.2.7.txt",
+    "requirements.txt",
+    "linux_sandbox_canary.sh",
+    "tool_test.sh",
+])
+
+sh_test(
+    name = "linux_sandbox_canary_test",
+    srcs = ["linux_sandbox_canary.sh"],
+    tags = ["manual"],
+)
+
+# `python3` for tests and build steps that run repository Python: PyYAML for
+# the conformance tooling and XGrammar for the structural-tag worker.
+python_env(
+    name = "test_python",
+    visibility = ["//visibility:public"],
+    packages = [
+        "@pypi//apache_tvm_ffi:extracted_whl_files",
+        "@pypi//pyyaml:extracted_whl_files",
+        "@pypi//typing_extensions:extracted_whl_files",
+        "@pypi//xgrammar:extracted_whl_files",
+    ],
+)
+
+toolchain_tool(name = "cargo", tool = "cargo", visibility = ["//visibility:public"])
+
+toolchain_tool(name = "rustc", tool = "rustc", visibility = ["//visibility:public"])
+
+filegroup(
+    name = "scope_inputs",
+    srcs = ["BUILD.bazel", "ci.sh"],
+    visibility = ["//:__pkg__"],
+)
+
+filegroup(name = "cargo_rust", srcs = ["//:ci_job_inputs", "//:cargo_job_inputs"])
+
+filegroup(
+    name = "structural_tag_compat",
+    testonly = True,
+    srcs = ["//:ci_job_inputs", "//:structural_tag_job_inputs"],
+)
+
+filegroup(name = "conformance", srcs = ["//:ci_job_inputs", "//:conformance_job_inputs"])
+
+# `python3` with the oldest supported XGrammar, for the compatibility contracts.
+python_env(
+    name = "xgrammar_0_2_7_python",
+    visibility = ["//visibility:public"],
+    packages = [
+        "@pypi_xgrammar_0_2_7//apache_tvm_ffi:extracted_whl_files",
+        "@pypi_xgrammar_0_2_7//typing_extensions:extracted_whl_files",
+        "@pypi_xgrammar_0_2_7//xgrammar:extracted_whl_files",
+    ],
+)

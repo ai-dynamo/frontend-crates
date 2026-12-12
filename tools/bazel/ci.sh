@@ -10,6 +10,7 @@
 #   tools/bazel/ci.sh scope  select CI tasks for main and pull-request mirror pushes
 #   tools/bazel/ci.sh prune-pr-cache <pr-number> [latest|all] maintain one entry for a PR
 #   tools/bazel/ci.sh prune-main-cache maintain three entries for the default branch
+#   tools/bazel/ci.sh affected [base] print test targets affected by local changes
 #   tools/bazel/ci.sh test   run every Bazel test and summarize action reuse
 set -euo pipefail
 
@@ -97,36 +98,294 @@ plan() {
     } >> "$GITHUB_OUTPUT"
 }
 
-# Preserve the complete Cargo lane and the existing multimodal shortcut.
-# The stacked Bazel migration can consume prior results once it has task targets.
-scope() {
-    local conformance=true
-    if [[ "$("$(dirname "$0")/../scope.sh")" == multimodal ]]; then
-        conformance=false
+# Resolve changes before querying: a modified graph can drop its own inputs.
+scope_changed_paths() {
+    local revision=$1 status path changes
+    changes=$(git -c core.quotePath=true diff --no-renames --name-status "$revision" HEAD) || return 1
+    if [[ -z "$changes" ]]; then
+        [[ "$(git rev-parse --verify HEAD)" == "$revision" ]]
+        return
     fi
-    printf 'conformance=%s\nrust=true\nstructural_tag_compat=%s\n' "$conformance" "$conformance" >> "$GITHUB_OUTPUT"
+    while IFS=$'\t' read -r status path; do
+        # Deletions or changes to graph definitions can remove dependencies.
+        [[ "$status" == A || "$status" == M ]] || return 1
+        [[ "$path" =~ ^[a-zA-Z0-9_./+-]+$ ]] || return 1
+        case "$path" in
+            tools/bazel/python.bzl|tools/bazel/rust.bzl) ;;  # Bazel actions, not CI task definitions.
+            BUILD|*/BUILD|BUILD.bazel|*/BUILD.bazel|*.bzl|.bazel*|MODULE.bazel*|WORKSPACE*|REPO.bazel)
+                return 1 ;;
+        esac
+        printf '%s\n' "$path"
+    done <<< "$changes"
+}
+
+scope_tasks() {
+    local path
+    local -a labels=()
+    # Only query labels that resolve in the task graph. Unreferenced paths
+    # have no task consumer; they need not be exported as Bazel targets.
+    while IFS= read -r path; do
+        if [[ -n "$path" && -v 'task_source_labels[$path]' ]]; then
+            labels+=("${task_source_labels[$path]}")
+        fi
+    done <<< "$1"
+    if (( ${#labels[@]} > 0 )); then
+        "${scope_bazel[@]}" "set(${ci_tasks[*]}) intersect rdeps(set(${ci_tasks[*]}), set(${labels[*]}))"
+    fi
+}
+
+branch_scope_changes() {
+    local base
+    if is_main_push; then
+        local before=${CI_PUSH_BEFORE:-}
+        [[ -n "$before" && ! "$before" =~ ^0+$ ]] || return 1
+        base=$(git rev-parse --verify "$before^{commit}") || return 1
+        git merge-base --is-ancestor "$base" HEAD || return 1
+    else
+        base=$(git merge-base origin/main HEAD) || return 1
+    fi
+    scope_changed_paths "$base"
+}
+
+push_scope() {
+    local before=${CI_PUSH_BEFORE:-} binary=bazel sources label path changes pushed incremental
+    local conformance=false rust=false structural_tag_compat=false
+    local delta_read=false
+    local -A previous_pass=(
+        [//tools/bazel:cargo_rust]="${CI_PREVIOUS_RUST_SUCCESS:-false}"
+        [//tools/bazel:conformance]="${CI_PREVIOUS_CONFORMANCE_SUCCESS:-false}"
+        [//tools/bazel:structural_tag_compat]="${CI_PREVIOUS_COMPAT_SUCCESS:-false}"
+    )
+    local -a ci_tasks=(//tools/bazel:cargo_rust //tools/bazel:structural_tag_compat //tools/bazel:conformance)
+    local -a pending=()
+    local -A task_source_labels=()
+    local -a scope_bazel
+
+    # Establish the new delta before inspecting the rest of a PR. An older
+    # graph edit or deletion cannot invalidate a verified preceding pass.
+    if ! is_main_push && [[ " ${previous_pass[*]} " == *" true "* ]] &&
+        [[ -n "$before" && ! "$before" =~ ^0+$ ]] &&
+        before=$(git rev-parse --verify "$before^{commit}") &&
+        pushed=$(scope_changed_paths "$before"); then
+        delta_read=true
+    else
+        changes=$(branch_scope_changes) || return 1
+        [[ -n "$changes" ]] || return 1
+    fi
+
+    if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
+        install_bazelisk >&2 || return 1
+        binary="$RUNNER_TEMP/bin/bazel"
+    fi
+    scope_bazel=(timeout --kill-after=5s 80s "$binary" --host_jvm_args=-XX:ActiveProcessorCount=8
+        --nohome_rc --nosystem_rc query --output=label)
+    sources=$("${scope_bazel[@]}" "filter('^//', kind('source file', deps(set(${ci_tasks[*]}))))") || return 1
+    [[ -n "$sources" ]] || return 1
+    while IFS= read -r label; do
+        path=${label#//}
+        path=${path/:/\/}
+        path=${path#/}
+        task_source_labels["$path"]=$label
+    done <<< "$sources"
+
+    if [[ "$delta_read" == true ]] && incremental=$(scope_tasks "$pushed"); then
+        for label in "${ci_tasks[@]}"; do
+            if [[ "${previous_pass[$label]}" != true ||
+                $'\n'"$incremental"$'\n' == *$'\n'"$label"$'\n'* ]]; then
+                pending+=("$label")
+            fi
+        done
+    else
+        pending=("${ci_tasks[@]}")
+    fi
+
+    if (( ${#pending[@]} > 0 )); then
+        if [[ "$delta_read" == true ]]; then
+            changes=$(branch_scope_changes) || changes=""
+        fi
+        local affected
+        if [[ -z "$changes" ]] || ! affected=$(scope_tasks "$changes"); then
+            # Keep prior passes established by the delta. Widen only jobs
+            # whose current eligibility still depends on the whole diff.
+            affected=$(printf '%s\n' "${pending[@]}")
+        fi
+        for label in "${pending[@]}"; do
+            [[ $'\n'"$affected"$'\n' == *$'\n'"$label"$'\n'* ]] || continue
+            case "$label" in
+                //tools/bazel:cargo_rust) rust=true ;;
+                //tools/bazel:structural_tag_compat) structural_tag_compat=true ;;
+                //tools/bazel:conformance) conformance=true ;;
+            esac
+        done
+    fi
+    if is_main_push; then
+        # Only the exact main tip may deploy. A newer, otherwise unaffected
+        # push must replace a candidate it supersedes before deployment.
+        conformance=true
+    fi
+    printf 'conformance=%s\nrust=%s\nstructural_tag_compat=%s\n' "$conformance" "$rust" "$structural_tag_compat"
+}
+
+scope() {
+    local selected
+    if { is_main_push || [[ -n "$(pull_request_number)" ]]; } && selected=$(push_scope); then
+        printf '%s\n' "$selected"
+    else
+        printf 'conformance=true\nrust=true\nstructural_tag_compat=true\n'
+    fi >> "$GITHUB_OUTPUT"
 }
 
 previous_results() {
-    # This branch does not use preceding workflow results for admission.
-    printf 'rust=false\nconformance=false\nstructural_tag_compat=false\n' >> "$GITHUB_OUTPUT"
+    local run_ref run_id run_attempt repository
+    repository=${GITHUB_REPOSITORY:?GITHUB_REPOSITORY is required}
+    local results=$'rust=false\nconformance=false\nstructural_tag_compat=false'
+    if [[ -n "${CI_PUSH_BEFORE:-}" ]] &&
+        run_ref=$(gh api --paginate \
+            "repos/${repository}/actions/workflows/ci.yml/runs?head_sha=${CI_PUSH_BEFORE}&branch=${GITHUB_REF_NAME}&event=push&per_page=100" \
+            2>/dev/null | jq -sr '[.[].workflow_runs[] | select(.head_sha == env.CI_PUSH_BEFORE and .head_branch == env.GITHUB_REF_NAME and .event == "push")] | sort_by([.run_number, .run_attempt]) | last | select(.status == "completed" and .conclusion == "success") | [.id, .run_attempt] | @tsv'); then
+        IFS=$'\t' read -r run_id run_attempt <<< "$run_ref"
+        if [[ "$run_id" =~ ^[0-9]+$ && "$run_attempt" =~ ^[0-9]+$ ]]; then
+            local found
+            if found=$(gh api --paginate \
+                "repos/${repository}/actions/runs/${run_id}/attempts/${run_attempt}/jobs?per_page=100" \
+                2>/dev/null | jq -sr '
+                    def passed($job; $steps):
+                        any(.[]; . as $candidate | .name == $job and .conclusion == "success"
+                            and all($steps[]; . as $step | any($candidate.steps[]; .name == $step and .conclusion == "success")));
+                    [.[].jobs[]] |
+                    "rust=\(passed("rust"; ["Rust checks", "Run parser arbitrary-precision feature mode"]))",
+                    "conformance=\(passed("conformance-table"; []))",
+                    "structural_tag_compat=\(passed("structural-tag-compat"; ["Execute structural-tag contracts"]))"'); then
+                results=$found
+            fi
+        fi
+    fi
+    printf '%s\n' "$results" >> "$GITHUB_OUTPUT"
+}
+
+affected() {
+    local base=${1:-origin/main} changed source_files path label source_path
+    local all_tests=false label_set test_targets query
+    local -a changed_paths=() source_labels=()
+    local -A source_label_by_path=()
+
+    git rev-parse --verify "$base^{commit}" >/dev/null
+    changed=$( { git diff --name-only --no-renames "$base" --; git ls-files --others --exclude-standard; } | LC_ALL=C sort -u)
+    if [[ -z "$changed" ]]; then
+        echo "No changed files relative to $base."
+        return 0
+    fi
+
+    mapfile -t changed_paths <<< "$changed"
+    source_files=$(bazel --nohome_rc --nosystem_rc query --output=label \
+        'kind("source file", deps(kind(".*_test rule", //...)))')
+    while IFS= read -r label; do
+        if [[ "$label" == //:* ]]; then
+            source_path=${label#//:}
+        elif [[ "$label" == //*:* ]]; then
+            source_path=${label#//}
+            source_path=${source_path/:/\/}
+        else
+            continue
+        fi
+        source_label_by_path["$source_path"]=$label
+    done <<< "$source_files"
+
+    for path in "${changed_paths[@]}"; do
+        # Build, workspace, and Cargo lock inputs can change target graphs or
+        # repository contents without appearing as ordinary test source files.
+        if [[ "$path" == BUILD.bazel || "$path" == */BUILD.bazel || "$path" == *.bzl ||
+              "$path" == .bazelrc || "$path" == .bazelversion || "$path" == MODULE.bazel* ||
+              "$path" == Cargo.toml || "$path" == */Cargo.toml || "$path" == Cargo.lock ]]; then
+            all_tests=true
+            break
+        fi
+        if [[ ! -e "$path" || ! "$path" =~ ^[A-Za-z0-9._/-]+$ ]]; then
+            all_tests=true
+            break
+        fi
+        label=${source_label_by_path[$path]:-}
+        if [[ -n "$label" ]]; then
+            source_labels+=("$label")
+        fi
+    done
+
+    if [[ "$all_tests" == true ]]; then
+        bazel --nohome_rc --nosystem_rc query --output=label 'kind(".*_test rule", //...)'
+    elif ((${#source_labels[@]} == 0)); then
+        echo "No Bazel test targets depend on the changed files."
+    else
+        label_set=$(printf '%s ' "${source_labels[@]}")
+        label_set=${label_set% }
+        query="kind(\".*_test rule\", rdeps(//..., set($label_set)))"
+        test_targets=$(bazel --nohome_rc --nosystem_rc query --output=label "$query")
+        if [[ -n "$test_targets" ]]; then
+            printf '%s\n' "$test_targets"
+        else
+            echo "No Bazel test targets depend on the changed files."
+        fi
+    fi
 }
 
 run_tests() {
     local log="$RUNNER_TEMP/bazel.log" status=0 cache_cutoff=""
-    local test_result_cache_args=()
+    local test_result_cache_args=() sandbox_args=() canary_tmp_probe="" userns_restriction=""
     if [[ "${GITHUB_EVENT_NAME:-}" == schedule || "${GITHUB_EVENT_NAME:-}" == workflow_dispatch ]]; then
         test_result_cache_args+=(--nocache_test_results)
+    fi
+    if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
+        userns_restriction=$(sysctl -n kernel.apparmor_restrict_unprivileged_userns)
+        [[ "$userns_restriction" == 0 || "$userns_restriction" == 1 ]] || {
+            echo "unexpected user namespace sysctl value: $userns_restriction" >&2
+            return 1
+        }
+        trap "sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=$userns_restriction" EXIT
+        sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+        # Bazel stages declared source inputs as symlinks into the checkout, so
+        # blocking the whole checkout also blocks those inputs in linux-sandbox.
+        sandbox_args+=(--spawn_strategy=linux-sandbox)
+        canary_tmp_probe=$(mktemp /tmp/frontend-crates-bazel-host-tmp.XXXXXX)
+        trap "rm -f '$canary_tmp_probe'; sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=$userns_restriction" EXIT
+        printf 'host temporary directory sentinel\n' > "$canary_tmp_probe"
     fi
     if is_cache_push; then
         cache_cutoff=$(mktemp "$RUNNER_TEMP/bazel-cache-cutoff.XXXXXX")
     fi
     timeout --signal=INT --kill-after=2m "$TEST_BUDGET" \
-        bazel --nohome_rc --nosystem_rc test //... \
+        bazel --nohome_rc --nosystem_rc test //... --config=ci \
             --disk_cache="$CACHE_ROOT/actions" \
             --repository_cache="$CACHE_ROOT/repository" \
             --lockfile_mode=update \
-            --keep_going "${test_result_cache_args[@]}" 2>&1 | tee "$log" || status=$?
+            --keep_going "${sandbox_args[@]}" "${test_result_cache_args[@]}" 2>&1 | tee "$log" || status=$?
+    if [[ "${GITHUB_ACTIONS:-}" == true ]] &&
+        grep -qE '^INFO: [0-9,]+ processes?:.*processwrapper-sandbox' "$log"; then
+        echo "Bazel used processwrapper-sandbox in CI; linux-sandbox is required." >&2
+        status=1
+    fi
+    if [[ "${GITHUB_ACTIONS:-}" == true && "$status" == 0 ]]; then
+        local canary_log="$RUNNER_TEMP/bazel-sandbox-canary.log" canary_status=0
+        timeout --signal=INT --kill-after=2m "$TEST_BUDGET" \
+            bazel --nohome_rc --nosystem_rc test //tools/bazel:linux_sandbox_canary_test --config=ci \
+                --nocache_test_results \
+                --disk_cache="$CACHE_ROOT/actions" \
+                --repository_cache="$CACHE_ROOT/repository" \
+                --lockfile_mode=update \
+                --spawn_strategy=linux-sandbox \
+                "--test_env=BAZEL_HOST_TMP_PROBE=$canary_tmp_probe" 2>&1 | tee "$canary_log" || canary_status=$?
+        if ! grep -qE '^INFO: [0-9,]+ processes?:.*linux-sandbox' "$canary_log"; then
+            echo "isolation canary did not run in linux-sandbox" >&2
+            canary_status=1
+        fi
+        {
+            echo "### Linux sandbox isolation canary"
+            echo '```'
+            grep -E '^INFO: ([0-9,]+ processes|Elapsed time|Build completed)|isolation canary passed' "$canary_log" || true
+            echo '```'
+        } >> "$GITHUB_STEP_SUMMARY"
+        if ((canary_status != 0)); then
+            status=$canary_status
+        fi
+    fi
     if [[ -n "$cache_cutoff" ]]; then
         prune_unused_cache_entries "$cache_cutoff"
     fi
@@ -140,9 +399,19 @@ run_tests() {
     {
         echo "### Bazel action reuse"
         echo '```'
-        grep -E '^INFO: ([0-9,]+ processes|Elapsed time|Build completed)|Executed [0-9]+ out of' "$log" || true
+        grep -E '^INFO: ([0-9,]+ processes|Elapsed time|Build completed)|Executed [0-9,]+ out of' "$log" || true
         echo '```'
     } >> "$GITHUB_STEP_SUMMARY"
+    local test_counts
+    test_counts=$(grep -Eo 'Executed [0-9,]+ out of [0-9,]+ tests?' "$log" | tail -n 1 || true)
+    if [[ "$test_counts" =~ ^Executed[[:space:]]+([0-9,]+)[[:space:]]+out[[:space:]]+of[[:space:]]+([0-9,]+)[[:space:]]+tests?$ ]]; then
+        local ran=${BASH_REMATCH[1]} total=${BASH_REMATCH[2]}
+        local ran_value=$((10#${ran//,/})) total_value=$((10#${total//,/}))
+        printf 'Ran %s of %s test targets; the remaining %s were unaffected and reused cached results.\n' \
+            "$ran" "$total" "$((total_value - ran_value))" >> "$GITHUB_STEP_SUMMARY"
+    else
+        echo "Bazel did not report completed test target counts." >> "$GITHUB_STEP_SUMMARY"
+    fi
     return "$status"
 }
 
@@ -182,6 +451,7 @@ case "${1:-}" in
     prune-pr-cache) prune_pr_cache "${2:?PR number required}" "${3:-latest}" ;;
     prune-main-cache) prune_main_cache ;;
     scope) scope ;;
+    affected) affected "${2:-origin/main}" ;;
     test) run_tests ;;
-    *) echo "usage: $0 install|plan|previous-results|prune-pr-cache <pr-number> [latest|all]|prune-main-cache|scope|test" >&2; exit 2 ;;
+    *) echo "usage: $0 install|plan|previous-results|prune-pr-cache <pr-number> [latest|all]|prune-main-cache|scope|affected [base]|test" >&2; exit 2 ;;
 esac

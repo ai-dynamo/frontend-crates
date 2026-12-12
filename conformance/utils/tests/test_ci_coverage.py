@@ -5,6 +5,7 @@ from dataclasses import replace
 import os
 import platform
 import re
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -423,32 +424,6 @@ def test_qualification_matrix_installs_the_bundler_before_execution():
     assert "matrix.bundler" in steps[installation]["if"]
 
 
-@pytest.mark.parametrize("include_history", [False, True])
-@pytest.mark.parametrize("scope", ["fixtures", "publication"])
-def test_browser_collection_declares_latest_and_history_dependencies(tmp_path, include_history, scope):
-    root = Path(__file__).resolve().parents[3]
-    command = [sys.executable, "-m", "pytest", "conformance/utils/tests/test_browser_viewer.py",
-               "--collect-only", "-q", "--conformance-scope", scope]
-    if include_history:
-        command.append("--include-history")
-    result = subprocess.run(command, cwd=root, capture_output=True, text=True,
-                            env={"PATH": os.environ["PATH"], "CONFORMANCE_INCLUDE_HISTORY": "false",
-                                 "CONFORMANCE_SELECTION_DIR": str(tmp_path)})
-    assert result.returncode in (0, 5), result.stdout + result.stderr
-    receipts = list(tmp_path.glob("*.json"))
-    assert len(receipts) == 1
-    receipt = json.loads(receipts[0].read_bytes())
-    assert receipt["include_history"] is include_history
-    assert receipt["coverage"] == "exhaustive"
-    selected = {node.split("::")[-1] for node in receipt["selected"]}
-    latest = {"test_original_yaml_view_and_blob_download_preserve_source_bytes",
-              "test_muse_spark_popup_preserves_message_phases"}
-    history = {"test_historical_yaml_view_and_blob_download_preserve_source_bytes",
-               "test_historical_muse_spark_popup_preserves_message_phases"}
-    assert selected.intersection(latest) == (latest if scope == "publication" else set())
-    assert selected.intersection(history) == (history if scope == "publication" and include_history else set())
-
-
 def test_release_runs_full_cargo_checks_before_publishing_without_cache_restore():
     root = Path(__file__).resolve().parents[3]
     release = yaml.safe_load((root / ".github/workflows/release.yml").read_text())["jobs"]["release"]
@@ -475,6 +450,32 @@ def test_release_runs_full_cargo_checks_before_publishing_without_cache_restore(
     assert full_cargo_index < bump < publish
     assert full_cargo.get("continue-on-error") is not True
     assert not any(step.get("uses", "").startswith("actions/cache/restore@") for step in steps)
+
+
+@pytest.mark.parametrize("include_history", [False, True])
+@pytest.mark.parametrize("scope", ["fixtures", "publication"])
+def test_browser_collection_declares_latest_and_history_dependencies(tmp_path, include_history, scope):
+    root = Path(__file__).resolve().parents[3]
+    command = [sys.executable, "-m", "pytest", "conformance/utils/tests/test_browser_viewer.py",
+               "--collect-only", "-q", "--conformance-scope", scope]
+    if include_history:
+        command.append("--include-history")
+    result = subprocess.run(command, cwd=root, capture_output=True, text=True,
+                            env={"PATH": os.environ["PATH"], "CONFORMANCE_INCLUDE_HISTORY": "false",
+                                 "CONFORMANCE_SELECTION_DIR": str(tmp_path)})
+    assert result.returncode in (0, 5), result.stdout + result.stderr
+    receipts = list(tmp_path.glob("*.json"))
+    assert len(receipts) == 1
+    receipt = json.loads(receipts[0].read_bytes())
+    assert receipt["include_history"] is include_history
+    assert receipt["coverage"] == "exhaustive"
+    selected = {node.split("::")[-1] for node in receipt["selected"]}
+    latest = {"test_original_yaml_view_and_blob_download_preserve_source_bytes",
+              "test_muse_spark_popup_preserves_message_phases"}
+    history = {"test_historical_yaml_view_and_blob_download_preserve_source_bytes",
+               "test_historical_muse_spark_popup_preserves_message_phases"}
+    assert selected.intersection(latest) == (latest if scope == "publication" else set())
+    assert selected.intersection(history) == (history if scope == "publication" and include_history else set())
 
 
 def test_workflow_publishes_before_qualification_and_requires_every_lane():
@@ -537,54 +538,261 @@ def test_workflow_publishes_before_qualification_and_requires_every_lane():
     assert conversion < phase("catalog") < phase("publish") < phase("verify")
 
 
-@pytest.mark.parametrize(("paths", "ref_name", "conformance"), [
-    (["multimodal/src/lib.rs"], "pull-request/123", "false"),
-    (["multimodal/src/lib.rs", "protocols/src/lib.rs"], "pull-request/123", "true"),
-    (["multimodal/src/lib.rs"], "main", "true"),
-    (["multimodal/Cargo.toml"], "pull-request/123", "true"),
+@pytest.mark.parametrize(("paths", "conformance", "rust", "compat", "options"), [
+    ([".github/CODEOWNERS"], False, False, False, {}),
+    (["README.md"], False, False, False, {}),
+    (["docs/x.md"], False, False, False, {}),
+    (["AGENTS.md"], False, False, False, {}),
+    (["LICENSE"], False, False, False, {}),
+    (["deny.toml"], False, False, False, {}),
+    (["parsers/v2/CUSTOM_PARSERS.md"], False, True, False, {}),
+    (["conformance/README.md"], True, False, False, {}),
+    (["multimodal/src/x.rs"], False, True, False, {}),
+    (["parsers/v2/src/lib.rs"], True, True, True, {}),
+    ([".github/workflows/ci.yml"], True, True, True, {}),
+    (["Cargo.lock"], True, True, True, {}),
+    (["tools/rust.sh"], False, True, False, {}),
+    (["tools/bazel/ci.sh"], True, True, True, {}),
+    (["tools/bazel/BUILD.bazel"], True, True, True, {}),
+    (["tools/bazel/requirements.txt"], False, False, False, {}),
+    (["tools/bazel/rust.bzl"], False, False, False, {}),
+    (["parsers/v2/README.md"], False, True, False, {}),
+    (["MODULE.bazel"], True, True, True, {}),
+    (["README.md"], True, False, False, {"ref": "refs/heads/main"}),
+    (["parsers/v2/src/tool_calling/qwen3_coder.rs"], True, True, True, {"ref": "refs/heads/main"}),
+    (["README.md"], True, True, True, {"ref": "refs/heads/main", "before": ""}),
+    (["README.md"], True, True, True, {"ref": "refs/heads/main", "before": "0" * 40}),
+    (["README.md"], True, True, True, {"ref": "refs/heads/main", "before": "unrelated"}),
+    (["README.md"], True, True, True, {"event": "schedule"}),
+    (["README.md"], True, True, True, {"event": "workflow_dispatch"}),
+    (["README.md"], True, True, True, {"diff_error": True}),
+    (["README.md"], True, True, True, {"query_error": "sources"}),
+    (["Cargo.lock"], True, True, True, {"query_error": "rdeps"}),
+    (["Cargo.lock"], True, True, True, {"before": "missing-before-object", "previous_success": True}),
+    (["README.md"], False, False, False, {"before": "0" * 40}),
+    ([], True, True, True, {}),
+    (["README.md"], True, False, True, {"prior_change": True, "previous_success": True}),
+    (["README.md"], False, False, False, {"prior_graph": True, "previous_success": True,
+                                           "previous_conformance": True, "previous_compat": True}),
+    (["README.md"], False, True, False, {"prior_graph": True, "previous_conformance": True,
+                                          "previous_compat": True}),
+    (["README.md"], True, True, True, {"prior_graph": True, "delta_delete": True, "previous_success": True,
+                                         "previous_conformance": True, "previous_compat": True}),
+    (["README.md"], True, True, True, {"prior_change": True}),
+    (["README.md"], True, True, True, {"prior_change": True, "previous_conformance": False}),
+    (["README.md"], False, True, True, {"prior_change": True, "previous_conformance": True}),
+    (["README.md"], False, False, False, {"prior_change": True, "previous_success": True,
+                                           "previous_conformance": True, "previous_compat": True}),
+    (["parsers/v2/src/lib.rs"], True, True, True, {"prior_parser_delta": True, "previous_success": True,
+                                                  "previous_conformance": True, "previous_compat": True}),
+    (["README.md"], True, True, True, {"prior_change": True, "empty_push": True, "previous_success": True}),
 ])
-def test_bazel_scope_preserves_multimodal_pruning_and_outputs_rust(tmp_path, paths, ref_name, conformance):
+def test_bazel_scope_uses_task_dependencies_and_fails_closed(tmp_path, paths, conformance, rust, compat, options):
     root = Path(__file__).resolve().parents[3]
     repo = tmp_path / "repo"
     repo.mkdir()
     subprocess.run(["git", "init", "--initial-branch=main"], cwd=repo, check=True, capture_output=True)
     subprocess.run(["git", "config", "user.email", "ci@example.com"], cwd=repo, check=True)
     subprocess.run(["git", "config", "user.name", "CI"], cwd=repo, check=True)
+    (repo / "baseline.txt").write_text("baseline\n")
+    if options.get("prior_graph"):
+        for path in ("BUILD.bazel", "MODULE.bazel", "deleted-earlier.md"):
+            (repo / path).write_text("base version\n")
     for path in paths:
         target = repo / path
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text("changed\n")
     subprocess.run(["git", "add", "."], cwd=repo, check=True)
     subprocess.run(["git", "commit", "-m", "base"], cwd=repo, check=True, capture_output=True)
+    before = subprocess.run(["git", "rev-parse", "HEAD"], cwd=repo, check=True,
+                            capture_output=True, text=True).stdout.strip()
     subprocess.run(["git", "update-ref", "refs/remotes/origin/main", "HEAD"], cwd=repo, check=True)
     subprocess.run(["git", "checkout", "-b", "change"], cwd=repo, check=True, capture_output=True)
-    for path in paths:
-        target = repo / path
-        target.write_text("changed again\n")
+    if options.get("prior_graph"):
+        for path in ("BUILD.bazel", "MODULE.bazel"):
+            (repo / path).write_text("graph changes on this branch\n")
+        (repo / "deleted-earlier.md").unlink()
+        subprocess.run(["git", "add", "-A"], cwd=repo, check=True)
+        subprocess.run(["git", "commit", "-m", "prior graph changes"], cwd=repo, check=True, capture_output=True)
+        before = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=repo, text=True).strip()
+    if options.get("prior_change") or options.get("prior_parser_delta"):
+        prior = repo / "parsers/v2/src/lib.rs"
+        prior.parent.mkdir(parents=True, exist_ok=True)
+        prior.write_text("prior Rust change\n")
+        subprocess.run(["git", "add", "."], cwd=repo, check=True)
+        subprocess.run(["git", "commit", "-m", "prior change"], cwd=repo, check=True, capture_output=True)
+        before = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=repo, text=True).strip()
+    if options.get("delta_delete"):
+        (repo / "baseline.txt").unlink()
+    elif not options.get("empty_push"):
+        for path in paths:
+            (repo / path).write_text("changed again\n")
     subprocess.run(["git", "add", "."], cwd=repo, check=True)
-    subprocess.run(["git", "commit", "-m", "change"], cwd=repo, check=True, capture_output=True)
-    (repo / "tools/bazel").mkdir(parents=True)
-    (repo / "tools/bazel/ci.sh").write_bytes((root / "tools/bazel/ci.sh").read_bytes())
-    scope = repo / "tools/scope.sh"
-    scope.write_bytes((root / "tools/scope.sh").read_bytes())
-    scope.chmod(0o755)
-    (repo / "Cargo.lock").write_text('name = "dynamo-multimodal"\n')
+    subprocess.run(["git", "commit", "--allow-empty", "-m", "push"], cwd=repo, check=True, capture_output=True)
+    event_before = options.get("before", before)
+    if event_before == "unrelated":
+        event_before = subprocess.check_output(
+            ["git", "commit-tree", "-m", "unrelated", "HEAD^{tree}"], cwd=repo, text=True,
+        ).strip()
+
     output = tmp_path / "github-output"
-    result = subprocess.run(["bash", "tools/bazel/ci.sh", "scope"], cwd=repo,
-                            env={**os.environ, "GITHUB_EVENT_NAME": "push", "GITHUB_REF": f"refs/heads/{ref_name}",
-                                 "GITHUB_OUTPUT": str(output)},
+    commands = tmp_path / "commands"
+    commands.mkdir()
+    bazel = commands / "bazel"
+    bazel.write_text(
+        "#!/usr/bin/env python3\n"
+        "import os, sys\n"
+        "query = sys.argv[-1]\n"
+        "common = {'//:.github/workflows/ci.yml', '//:Cargo.lock', '//tools/bazel:ci.sh'}\n"
+        "parser = '//:parsers/v2/src/lib.rs'\n"
+        "qwen = '//:parsers/v2/src/tool_calling/qwen3_coder.rs'\n"
+        "doc = '//:parsers/v2/CUSTOM_PARSERS.md'\n"
+        "corpus = '//:conformance/README.md'\n"
+        "tasks = {\n"
+        "    'cargo_rust': common | {parser, qwen, doc, '//:parsers/v2/README.md', '//:tools/rust.sh', '//:multimodal/src/x.rs'},\n"
+        "    'conformance': common | {parser, qwen, corpus},\n"
+        "    'structural_tag_compat': common | {parser, qwen},\n"
+        "}\n"
+        "if 'kind(' in query:\n"
+        "    if os.environ.get('FAKE_SCOPE_ERROR') == 'sources': sys.exit(7)\n"
+        "    print(*sorted(set.union(*tasks.values())), sep='\\n')\n"
+        "elif 'rdeps(' in query:\n"
+        "    if os.environ.get('FAKE_SCOPE_ERROR') == 'rdeps': sys.exit(7)\n"
+        "    changed = set(query.rsplit('set(', 1)[1].rstrip(')').split())\n"
+        "    assert changed <= set.union(*tasks.values()), changed\n"
+        "    print(*(f'//tools/bazel:{task}' for task, labels in tasks.items() if labels & changed), sep='\\n')\n"
+        "else:\n"
+        "    sys.exit(8)\n"
+    )
+    bazel.chmod(0o755)
+    environment = {**os.environ, "GITHUB_EVENT_NAME": options.get("event", "push"),
+                   "CI_PUSH_BEFORE": event_before,
+                   "CI_PREVIOUS_RUST_SUCCESS": str(options.get("previous_success", False)).lower(),
+                   "CI_PREVIOUS_CONFORMANCE_SUCCESS": str(options.get("previous_conformance", False)).lower(),
+                   "CI_PREVIOUS_COMPAT_SUCCESS": str(options.get("previous_compat", False)).lower(),
+                   "GITHUB_REF": options.get("ref", "refs/heads/pull-request/123"),
+                   "GITHUB_ACTIONS": "false",
+                   "GITHUB_OUTPUT": str(output),
+                   "FAKE_SCOPE_ERROR": options.get("query_error", ""),
+                   "PATH": str(commands) + os.pathsep + os.environ["PATH"]}
+    if options.get("diff_error"):
+        real_git = shutil.which("git")
+        assert real_git
+        git = commands / "git"
+        git.write_text(f'#!/bin/sh\nif [ "$3" = diff ]; then exit 2; fi\nexec {real_git} "$@"\n')
+        git.chmod(0o755)
+    result = subprocess.run(["bash", str(root / "tools/bazel/ci.sh"), "scope"], cwd=repo,
+                            env=environment,
                             capture_output=True, text=True)
     assert result.returncode == 0, result.stdout + result.stderr
-    assert output.read_text().splitlines() == [f"conformance={conformance}", "rust=true", f"structural_tag_compat={conformance}"]
-
-
-def test_bazel_previous_results_conservatively_reports_no_prior_pass(tmp_path):
-    root = Path(__file__).resolve().parents[3]
-    output = tmp_path / "github-output"
-    subprocess.run(["bash", "tools/bazel/ci.sh", "previous-results"], cwd=root,
-                   env={**os.environ, "GITHUB_OUTPUT": str(output)}, check=True)
     assert output.read_text().splitlines() == [
-        "rust=false", "conformance=false", "structural_tag_compat=false",
+        f"conformance={str(conformance).lower()}", f"rust={str(rust).lower()}",
+        f"structural_tag_compat={str(compat).lower()}",
+    ]
+
+
+def test_ci_task_graph_matches_repository_readers():
+    bazel = os.environ.get("CI_SCOPE_TEST_BAZEL")
+    if not bazel:
+        pytest.skip("Set CI_SCOPE_TEST_BAZEL to the Bazel 9.3.2 executable to audit the real graph")
+    root = Path(__file__).resolve().parents[3]
+
+    def sources(target):
+        result = subprocess.run(
+            [bazel, "--host_jvm_args=-XX:ActiveProcessorCount=8", "--nohome_rc", "--nosystem_rc",
+             "query", "--output=label", f'filter("^//", kind("source file", deps({target})))'],
+            cwd=root, text=True, capture_output=True, check=True, timeout=120,
+        )
+        return {label[2:].replace(":", "/", 1).lstrip("/") for label in result.stdout.splitlines()}
+
+    tracked = set(subprocess.check_output(["git", "ls-files", "-z"], cwd=root).decode().split("\0")) - {""}
+    publication = {path for path in tracked if ci_publication_cache.is_publication_input(path)}
+    assert sources("//:publication_inputs") & tracked == publication
+    replay = {path for path in tracked
+              if any(path == item or path.startswith(item + "/") for item in ci_plan.REPLAY_INPUTS)}
+    cargo = sources("//tools/bazel:cargo_rust")
+    conformance = sources("//tools/bazel:conformance")
+    compat = sources("//tools/bazel:structural_tag_compat")
+    assert (publication | replay) <= conformance
+    for path in sorted(cargo & tracked):
+        reader = Path(path)
+        if reader.suffix != ".rs":
+            continue
+        source = re.sub(r"(?m)^\s*//.*$", "", (root / reader).read_text())
+        for relative in re.findall(r'include_(?:str|bytes)!\(\s*"([^"\n]+)"', source):
+            declared = os.path.normpath(reader.parent / relative)
+            if declared in tracked:
+                assert declared in cargo, f"{path} reads {declared}, missing from cargo_rust"
+    assert {"tools/rust.sh", "tools/cargo-tools.env", "conformance/utils/src/gen_unified_golden.py",
+            "conformance/utils/src/report_capture_verification.py", "conformance/utils/structural-tag-requirements.in",
+            "conformance/utils/src/parser_families.yaml", "parsers/v2/CUSTOM_PARSERS.md",
+            "parsers/v2-py/Cargo.toml", "multimodal/src/lib.rs"} <= cargo
+    assert {"parsers/v2/tests/check_structural_tag_xgrammar.py", "conformance/utils/structural-tag-requirements.in",
+            "parsers/v2/src/tool_calling/qwen3_coder.rs"} <= compat
+    assert {"parsers/v2/tests/check_structural_tag_xgrammar.py"} <= sources(
+        "//:parsers_v2_xgrammar_0_2_7_structural_tag_xgrammar"
+    )
+    for target in ("parsers_v1_unit_test", "parsers_v2_structural_tag_xgrammar"):
+        assert "parsers/v2/tests/check_structural_tag_xgrammar.py" in sources(f"//:{target}")
+    assert {"parsers/v2/CUSTOM_PARSERS.md"} <= sources("//:parsers_v2_vendor_parser_example")
+    assert {"deny.toml", "Cargo.lock"} <= sources("//:cargo_deny")
+    assert not (cargo | conformance | compat) & {
+        ".github/CODEOWNERS", "AGENTS.md", "LICENSE", "README.md", "deny.toml",
+    }
+    assert {"tools/bazel/ci.sh", "tools/bazel/BUILD.bazel"} <= cargo & conformance & compat
+    assert "tools/rust.sh" not in conformance | compat
+    assert "parsers/v2/README.md" in cargo
+    assert not {"tools/bazel/requirements.txt", "tools/bazel/requirements-xgrammar-0.2.7.txt",
+                "tools/bazel/linux_sandbox_canary.sh", "tools/bazel/tool_test.sh"} & (cargo | conformance | compat)
+    assert "multimodal/src/lib.rs" not in conformance
+    assert "parsers/v2/CUSTOM_PARSERS.md" not in conformance
+
+
+@pytest.mark.parametrize(("run_status", "jobs_ok", "api_error", "expected"), [
+    ("missing", True, "", (False, False, False)),
+    ("in_progress", True, "", (False, False, False)),
+    ("wrong_sha", True, "", (False, False, False)),
+    ("completed", False, "", (False, False, False)),
+    ("completed", True, "", (True, True, True)),
+    ("completed", True, "runs", (False, False, False)),
+    ("completed", True, "jobs", (False, False, False)),
+])
+def test_bazel_previous_results_require_actual_success(tmp_path, run_status, jobs_ok, api_error, expected):
+    root = Path(__file__).resolve().parents[3]
+    gh = tmp_path / "gh"
+    gh.write_text(
+        "#!/usr/bin/env python3\n"
+        "import json, os, sys\n"
+        "query = sys.argv[-1]\n"
+        "if '/workflows/ci.yml/runs?' in query:\n"
+        "    if os.environ['FAKE_API_ERROR'] == 'runs': sys.exit(1)\n"
+        "    status = os.environ['FAKE_RUN_STATUS']\n"
+        "    run = dict(id=123, run_attempt=2, run_number=1, head_branch='pull-request/678', event='push',\n"
+        "               head_sha=os.environ['CI_PUSH_BEFORE'] if status != 'wrong_sha' else 'b' * 40,\n"
+        "               status='completed' if status == 'wrong_sha' else status, conclusion='success')\n"
+        "    print(json.dumps({'workflow_runs': [] if status == 'missing' else [run]}))\n"
+        "elif '/actions/runs/123/attempts/2/jobs?' in query:\n"
+        "    if os.environ['FAKE_API_ERROR'] == 'jobs': sys.exit(1)\n"
+        "    outcome = os.environ['FAKE_JOB_OUTCOME']\n"
+        "    rust = [dict(name=n, conclusion=outcome) for n in ('Rust checks', 'Run parser arbitrary-precision feature mode')]\n"
+        "    print(json.dumps({'jobs': [dict(name='rust', conclusion='success', steps=rust),\n"
+        "         dict(name='structural-tag-compat', conclusion='success',\n"
+        "              steps=[dict(name='Execute structural-tag contracts', conclusion=outcome)]),\n"
+        "         dict(name='conformance-table', conclusion=outcome)]}))\n"
+        "else: sys.exit(2)\n"
+    )
+    gh.chmod(0o755)
+    output = tmp_path / "github-output"
+    environment = {**os.environ, "PATH": str(tmp_path) + os.pathsep + os.environ["PATH"],
+                   "GITHUB_OUTPUT": str(output), "GITHUB_REPOSITORY": "ai-dynamo/frontend-crates",
+                   "GITHUB_REF_NAME": "pull-request/678", "CI_PUSH_BEFORE": "a" * 40,
+                   "FAKE_RUN_STATUS": run_status, "FAKE_JOB_OUTCOME": "success" if jobs_ok else "skipped",
+                   "FAKE_API_ERROR": api_error}
+    result = subprocess.run(["bash", str(root / "tools/bazel/ci.sh"), "previous-results"],
+                            cwd=tmp_path, env=environment, capture_output=True, text=True)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert output.read_text().splitlines() == [
+        f"{job}={str(ok).lower()}" for job, ok in zip(("rust", "conformance", "structural_tag_compat"), expected, strict=True)
     ]
 
 
@@ -771,14 +979,29 @@ def test_bazel_cache_workflow_restores_main_before_pr_and_keeps_cache_failures_n
     assert prune["run"].strip().endswith('tools/bazel/ci.sh prune-pr-cache "$PR_NUMBER" "$mode"')
 
 
+@pytest.mark.parametrize(("tool", "tag_prefix"), [("cargo-deny", ""), ("cargo-machete", "v")])
+def test_bazel_cargo_tool_versions_match_workflow_pins(tool, tag_prefix):
+    root = Path(__file__).resolve().parents[3]
+    pins = dict(line.split("=", 1) for line in (root / "tools/cargo-tools.env").read_text().splitlines())
+    module = (root / "MODULE.bazel").read_text()
+    name = tool.replace("-", "_")
+    version = pins[f"{name.upper()}_VERSION"]
+    archive = re.search(rf'^http_archive\(\n    name = "{name}",\n(.*?)^\)', module, re.S | re.M)
+    assert archive is not None, tool
+    assert f"/releases/download/{tag_prefix}{version}/" in archive[1], tool
+
+
 def test_bazel_explicit_tests_match_cargo_test_targets():
     import tomllib
     root = Path(__file__).resolve().parents[3]
     build = (root / "BUILD.bazel").read_text()
+    named = {name: body for name, body in re.findall(r"^(\w+) = \{(.*?)\n\}", build, flags=re.S | re.M)}
     for call in re.findall(r"workspace_crate\((.*?)\n\)", build, flags=re.S):
         path = re.search(r'path = "([^"]+)"', call).group(1)
-        block = re.search(r"explicit_tests = \{(.*?)\}", call, flags=re.S)
-        bazel = dict(re.findall(r'"([^"]+)": "([^"]+)"', block.group(1))) if block else {}
+        literal = re.search(r"explicit_tests = \{(.*?)\}", call, flags=re.S)
+        reference = re.search(r"explicit_tests = (\w+),", call)
+        body = literal.group(1) if literal else named[reference.group(1)] if reference else ""
+        bazel = dict(re.findall(r'"([^"]+)": "([^"]+)"', body))
         manifest = tomllib.loads((root / path / "Cargo.toml").read_text())
         cargo = {test["name"]: test["path"] for test in manifest.get("test", [])}
         assert bazel == cargo, path
@@ -793,17 +1016,22 @@ def test_bazel_scheduled_and_dispatched_tests_ignore_test_result_cache(tmp_path)
         "#!/usr/bin/env bash\n"
         "printf '%s\\n' \"$@\" > \"$BAZEL_ARGS\"\n"
         "printf 'INFO: 1 processes\\nINFO: Elapsed time: 1.0s, Critical Path: 0.1s\\n'\n"
-        "printf 'Build completed successfully\\nExecuted 1 out of 1 test: 1 test passes.\\n'\n"
+        "printf 'Build completed successfully\\nExecuted 2 out of 5 tests: 2 tests pass.\\n'\n"
     )
     bazel.chmod(0o755)
     runner_temp = tmp_path / "runner"
     runner_temp.mkdir()
+    home = tmp_path / "home"
+    home.mkdir()
     for event, expected in (("schedule", True), ("workflow_dispatch", True), ("push", False)):
         arguments = tmp_path / f"{event}-arguments"
         environment = {
             **os.environ,
             "PATH": f"{commands}{os.pathsep}{os.defpath}",
+            "GITHUB_ACTIONS": "false",
             "GITHUB_EVENT_NAME": event,
+            "GITHUB_REF": "refs/heads/pull-request/678",
+            "HOME": str(home),
             "RUNNER_TEMP": str(runner_temp),
             "GITHUB_STEP_SUMMARY": str(tmp_path / f"{event}-summary"),
             "BAZEL_ARGS": str(arguments),
@@ -812,6 +1040,182 @@ def test_bazel_scheduled_and_dispatched_tests_ignore_test_result_cache(tmp_path)
                                 env=environment, capture_output=True, text=True)
         assert result.returncode == 0, result.stdout + result.stderr
         assert ("--nocache_test_results" in arguments.read_text().splitlines()) is expected
+        assert "Ran 2 of 5 test targets; the remaining 3 were unaffected and reused cached results." in (
+            tmp_path / f"{event}-summary").read_text()
+
+
+def test_bazel_ci_requires_linux_sandbox_and_runs_the_isolation_canary(tmp_path):
+    root = Path(__file__).resolve().parents[3]
+    commands = tmp_path / "commands"
+    commands.mkdir()
+    sudo = commands / "sudo"
+    sudo.write_text("#!/usr/bin/env bash\nprintf '%s\\0' '--CALL--' \"$@\" >> \"$SUDO_ARGS\"\n")
+    sudo.chmod(0o755)
+    sysctl = commands / "sysctl"
+    sysctl.write_text("#!/usr/bin/env bash\nprintf '1\\n'\n")
+    sysctl.chmod(0o755)
+    bazel = commands / "bazel"
+    bazel.write_text(
+        "#!/usr/bin/env bash\n"
+        "printf '%s\\0' '--CALL--' \"$@\" >> \"$BAZEL_ARGS\"\n"
+        "if [[ \"$*\" == *linux_sandbox_canary_test* ]]; then\n"
+        "  printf 'INFO: 1 processes: 1 linux-sandbox.\\nINFO: Elapsed time: 0.1s, Critical Path: 0.1s\\nBuild completed successfully\\nExecuted 1 out of 1 tests: 1 test passes.\\nlinux-sandbox isolation canary passed\\n'\n"
+        "else\n"
+        "  printf 'INFO: 1 processes: 1 linux-sandbox.\\nINFO: Elapsed time: 1.0s, Critical Path: 0.1s\\nBuild completed successfully\\nExecuted 2 out of 5 tests: 2 tests pass.\\n'\n"
+        "fi\n"
+    )
+    bazel.chmod(0o755)
+    runner_temp = tmp_path / "runner"
+    runner_temp.mkdir()
+    args_path = tmp_path / "bazel-args"
+    environment = {
+        **os.environ,
+        "PATH": f"{commands}{os.pathsep}{os.defpath}",
+        "GITHUB_ACTIONS": "true",
+        "GITHUB_WORKSPACE": str(root),
+        "GITHUB_EVENT_NAME": "push",
+        "GITHUB_REF": "refs/heads/pull-request/678",
+        "GITHUB_REPOSITORY": "ai-dynamo/frontend-crates",
+        "RUNNER_TEMP": str(runner_temp),
+        "GITHUB_STEP_SUMMARY": str(tmp_path / "summary"),
+        "BAZEL_ARGS": str(args_path),
+        "SUDO_ARGS": str(tmp_path / "sudo-args"),
+    }
+    result = subprocess.run(["bash", str(root / "tools/bazel/ci.sh"), "test"], cwd=root,
+                            env=environment, capture_output=True, text=True)
+    assert result.returncode == 0, result.stdout + result.stderr
+    sudo_calls = (tmp_path / "sudo-args").read_bytes().decode().split("--CALL--\0")[1:]
+    assert [call.split("\0")[:-1] for call in sudo_calls] == [
+        ["sysctl", "-w", "kernel.apparmor_restrict_unprivileged_userns=0"],
+        ["sysctl", "-w", "kernel.apparmor_restrict_unprivileged_userns=1"],
+    ]
+    calls = args_path.read_bytes().decode().split("--CALL--\0")[1:]
+    assert len(calls) == 2
+    for call in calls:
+        args = call.split("\0")[:-1]
+        assert "--spawn_strategy=linux-sandbox" in args
+        assert "--experimental_use_hermetic_linux_sandbox" not in args
+        assert not any(argument.startswith("--sandbox_block_path=") for argument in args)
+    assert "//tools/bazel:linux_sandbox_canary_test" in calls[1]
+    assert "--nocache_test_results" in calls[1].split("\0")
+    assert any(argument.startswith("--test_env=BAZEL_HOST_TMP_PROBE=") for argument in calls[1].split("\0"))
+    summary = (tmp_path / "summary").read_text()
+    assert "Ran 2 of 5 test targets; the remaining 3 were unaffected and reused cached results." in summary
+    assert "### Linux sandbox isolation canary" in summary
+
+
+def test_bazel_ci_fails_when_linux_sandbox_falls_back_to_processwrapper(tmp_path):
+    root = Path(__file__).resolve().parents[3]
+    commands = tmp_path / "commands"
+    commands.mkdir()
+    sudo = commands / "sudo"
+    sudo.write_text("#!/usr/bin/env bash\nprintf '%s\\0' '--CALL--' \"$@\" >> \"$SUDO_ARGS\"\n")
+    sudo.chmod(0o755)
+    sysctl = commands / "sysctl"
+    sysctl.write_text("#!/usr/bin/env bash\nprintf '1\\n'\n")
+    sysctl.chmod(0o755)
+    bazel = commands / "bazel"
+    bazel.write_text(
+        "#!/usr/bin/env bash\n"
+        "printf 'INFO: 3 processes: 3 processwrapper-sandbox.\\n'\n"
+        "printf 'INFO: Elapsed time: 0.1s, Critical Path: 0.1s\\nBuild completed successfully\\nExecuted 1 out of 1 tests: 1 test passes.\\nlinux-sandbox isolation canary passed\\n'\n"
+    )
+    bazel.chmod(0o755)
+    runner_temp = tmp_path / "runner"
+    runner_temp.mkdir()
+    home = tmp_path / "home"
+    home.mkdir()
+    environment = {
+        **os.environ,
+        "PATH": f"{commands}{os.pathsep}{os.defpath}",
+        "GITHUB_ACTIONS": "true",
+        "GITHUB_WORKSPACE": str(root),
+        "GITHUB_EVENT_NAME": "push",
+        "GITHUB_REF": "refs/heads/pull-request/678",
+        "GITHUB_REPOSITORY": "ai-dynamo/frontend-crates",
+        "HOME": str(home),
+        "RUNNER_TEMP": str(runner_temp),
+        "GITHUB_STEP_SUMMARY": str(tmp_path / "summary"),
+        "SUDO_ARGS": str(tmp_path / "sudo-args"),
+    }
+    result = subprocess.run(["bash", str(root / "tools/bazel/ci.sh"), "test"], cwd=root,
+                            env=environment, capture_output=True, text=True)
+    assert result.returncode != 0, result.stdout + result.stderr
+
+
+def test_bazel_pr_run_prunes_old_action_cache_entries_and_keeps_hits(tmp_path):
+    root = Path(__file__).resolve().parents[3]
+    commands = tmp_path / "commands"
+    commands.mkdir()
+    bazel = commands / "bazel"
+    bazel.write_text(
+        "#!/usr/bin/env bash\n"
+        "mkdir -p \"$HOME/.cache/frontend-crates-bazel/actions/ac\" \"$HOME/.cache/frontend-crates-bazel/actions/cas\"\n"
+        "printf hit > \"$HOME/.cache/frontend-crates-bazel/actions/ac/new-hit\"\n"
+        "printf 'INFO: 1 processes\\nINFO: Elapsed time: 1.0s, Critical Path: 0.1s\\n'\n"
+        "printf 'Build completed successfully\\nExecuted 2 out of 5 tests: 2 tests pass.\\n'\n"
+    )
+    bazel.chmod(0o755)
+    home = tmp_path / "home"
+    cache_root = home / ".cache/frontend-crates-bazel/actions"
+    (cache_root / "ac").mkdir(parents=True)
+    (cache_root / "cas").mkdir(parents=True)
+    old_ac = cache_root / "ac/old-entry"
+    old_cas = cache_root / "cas/old-entry"
+    old_ac.write_text("old")
+    old_cas.write_text("old")
+    runner_temp = tmp_path / "runner"
+    runner_temp.mkdir()
+    environment = {
+        **os.environ,
+        "PATH": f"{commands}{os.pathsep}{os.defpath}",
+        "GITHUB_ACTIONS": "false",
+        "HOME": str(home),
+        "RUNNER_TEMP": str(runner_temp),
+        "GITHUB_EVENT_NAME": "push",
+        "GITHUB_REF": "refs/heads/pull-request/678",
+        "GITHUB_STEP_SUMMARY": str(tmp_path / "summary"),
+    }
+    result = subprocess.run(["bash", str(root / "tools/bazel/ci.sh"), "test"], cwd=root,
+                            env=environment, capture_output=True, text=True)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert not old_ac.exists()
+    assert not old_cas.exists()
+    assert (cache_root / "ac/new-hit").read_text() == "hit"
+
+
+def test_bazel_affected_reports_reverse_dependencies_for_local_changes(tmp_path):
+    root = Path(__file__).resolve().parents[3]
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    subprocess.run(["git", "init", "--initial-branch=main"], cwd=repo, check=True, capture_output=True)
+    subprocess.run(["git", "config", "user.email", "ci@example.com"], cwd=repo, check=True)
+    subprocess.run(["git", "config", "user.name", "CI"], cwd=repo, check=True)
+    source = repo / "src.rs"
+    source.write_text("before\n")
+    subprocess.run(["git", "add", "src.rs"], cwd=repo, check=True)
+    subprocess.run(["git", "commit", "-m", "base"], cwd=repo, check=True, capture_output=True)
+    subprocess.run(["git", "update-ref", "refs/remotes/origin/main", "HEAD"], cwd=repo, check=True)
+    source.write_text("after\n")
+
+    commands = tmp_path / "commands"
+    commands.mkdir()
+    bazel = commands / "bazel"
+    bazel.write_text(
+        "#!/usr/bin/env bash\n"
+        "query=\"${@: -1}\"\n"
+        "case \"$query\" in\n"
+        "  *'source file'*) printf '//:src.rs\\n' ;;\n"
+        "  *rdeps*) printf '//:src_test\\n' ;;\n"
+        "  *) exit 3 ;;\n"
+        "esac\n"
+    )
+    bazel.chmod(0o755)
+    result = subprocess.run(["bash", str(root / "tools/bazel/ci.sh"), "affected"], cwd=repo,
+                            env={**os.environ, "PATH": f"{commands}{os.pathsep}{os.defpath}"},
+                            capture_output=True, text=True)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert result.stdout.splitlines() == ["//:src_test"]
 
 
 @pytest.mark.parametrize("arguments", [[], ["--baseline", "."], ["--shard-matrix", "--selections", "."]])

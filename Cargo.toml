@@ -84,7 +84,8 @@ prost-types = "0.14.4"
 pyo3 = { version = "0.22", features = ["extension-module"] }
 rayon = "1"
 regex = "1"
-rstest = "0.25"
+# The dependency name is fixed as `rstest`; avoid crate-name's manifest read in Bazel tests.
+rstest = { version = "0.25", default-features = false, features = ["async-timeout"] }
 rustc-hash = "1.1"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 rustls-pemfile = "2"

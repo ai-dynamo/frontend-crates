@@ -2,10 +2,14 @@ module(name = "frontend_crates")
 
 bazel_dep(name = "rules_rust", version = "0.75.0")
 bazel_dep(name = "platforms", version = "1.1.0")
+bazel_dep(name = "rules_python", version = "1.7.0")
+bazel_dep(name = "rules_shell", version = "0.6.1")
 
 rust = use_extension("@rules_rust//rust:extensions.bzl", "rust")
 rust.toolchain(
     edition = "2024",
+    # rules_rust defaults rustfmt to a nightly; match rust-toolchain.toml instead.
+    rustfmt_version = "1.96.1",
     versions = ["1.96.1"],
 )
 use_repo(rust, "rust_toolchains")
@@ -33,3 +37,47 @@ crate.from_cargo(
     supported_platform_triples = ["x86_64-unknown-linux-gnu"],
 )
 use_repo(crate, "crates")
+
+# Python for tests that start a Python worker, with hash-pinned wheels.
+python = use_extension("@rules_python//python/extensions:python.bzl", "python")
+python.toolchain(python_version = "3.12")
+
+pip = use_extension("@rules_python//python/extensions:pip.bzl", "pip")
+pip.parse(
+    hub_name = "pypi",
+    python_version = "3.12",
+    requirements_lock = "//tools/bazel:requirements.txt",
+)
+pip.parse(
+    hub_name = "pypi_xgrammar_0_2_7",
+    python_version = "3.12",
+    requirements_lock = "//tools/bazel:requirements-xgrammar-0.2.7.txt",
+)
+use_repo(pip, "pypi", "pypi_xgrammar_0_2_7")
+
+# Cargo hygiene tools, pinned to their published release checksums.
+http_archive = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
+http_file = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_file")
+
+http_file(
+    name = "o200k_base_tiktoken",
+    urls = ["https://openaipublic.blob.core.windows.net/encodings/o200k_base.tiktoken"],
+    sha256 = "446a9538cb6c348e3516120d7c08b09f57c36495e2acfffe59a5bf8b0cfb1a2d",
+    downloaded_file_path = "o200k_base.tiktoken",
+)
+
+http_archive(
+    name = "cargo_machete",
+    build_file_content = 'exports_files(["cargo-machete"])',
+    sha256 = "48200087f54c55aabcd4db4af1e25742b49846c02a1b1bfa134711945b35b2e9",
+    strip_prefix = "cargo-machete-v0.9.2-x86_64-unknown-linux-musl",
+    urls = ["https://github.com/bnjbvr/cargo-machete/releases/download/v0.9.2/cargo-machete-v0.9.2-x86_64-unknown-linux-musl.tar.gz"],
+)
+
+http_archive(
+    name = "cargo_deny",
+    build_file_content = 'exports_files(["cargo-deny"])',
+    sha256 = "3bd58b784e83715b86ddbc9deac591890372ec77fda5741bb0826970b958506f",
+    strip_prefix = "cargo-deny-0.19.4-x86_64-unknown-linux-musl",
+    urls = ["https://github.com/EmbarkStudios/cargo-deny/releases/download/0.19.4/cargo-deny-0.19.4-x86_64-unknown-linux-musl.tar.gz"],
+)

@@ -7,3 +7,9 @@ build --symlink_prefix=/
 test --test_output=errors
 test --sandbox_default_allow_network=false
 test --sandbox_tmpfs_path=/tmp
+
+# CI runs clippy on every Bazel Rust target. The cargo_fmt test covers
+# formatting for the whole workspace, including Cargo-only crates.
+build:ci --aspects=@rules_rust//rust:defs.bzl%rust_clippy_aspect
+build:ci --output_groups=+clippy_checks
+build:ci --@rules_rust//rust/settings:clippy_flag=-Dwarnings
