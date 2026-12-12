@@ -1063,7 +1063,7 @@ _MIXED_CONTROL_STRINGS["ergo"] = ' <ctrl1>quoted<ctrl2> <ctrl3> <ctrl4> <ctrl100
 
 OPEN_PARAMETER_BOUNDARY_FAMILIES = frozenset({
     "deepseek_v4", "deepseek_v41", "muse_glimmer", "muse_spark",
-    "qwen3", "nemotron_v3", "kimi_k3", "minimax_m3", "solar_open2",
+    "qwen3", "nemotron_v3", "nemotron_shortcut", "kimi_k3", "minimax_m3", "solar_open2",
 })
 OPEN_PARAMETER_BOUNDARY_SCENARIOS = (
     "invoke_close_inside_open_parameter_then_call",
@@ -1097,7 +1097,7 @@ def _open_parameter_boundary(family, empty):
         if empty:
             policy += " The turn emits nothing."
     else:
-        grammar = "qwen3" if family == "nemotron_v3" else family
+        grammar = "qwen3" if family in {"nemotron_v3", "nemotron_shortcut"} else family
         first = r_tool_arguments(grammar, "get_weather", {"city": "bad"}, 0)
         following = r_tool_arguments(grammar, "f", {}, 1) if empty else r_tool_arguments(grammar, "get_weather", {"city": "Paris"}, 1)
         closer = {"qwen3": "</parameter>", "kimi_k3": k3_close("argument"), "minimax_m3": "]<]minimax[>[</city>",
@@ -3583,6 +3583,10 @@ for _scenario, _rows in PARALLEL_BOUNDARY_CASES.items():
     for _family in _TEXT_MANIFEST:
         if _family in _rows:
             continue
+        if _MANIFEST[_family].get("grammar") in _rows:
+            # A grammar-inheriting family replays its grammar's authored stimulus.
+            _rows[_family] = deepcopy(_rows[_MANIFEST[_family]["grammar"]])
+            continue
         _names = list("fgh"[:_count])
         _keys = list("ab") if _count == 2 else ["x"] * 3
         _arguments = [{key: str(index + 1)} for index, key in enumerate(_keys)]
@@ -5055,6 +5059,129 @@ for _scenario, _description, _policy, _segments, _nemotron_golden, _stream, _fam
         EDGE[-1][-1]["solar_open2"] = (*EDGE[-1][-1]["solar_open2"][:3], golden_of(_solar_golden))
         INHERITED_GOLDEN[(_scenario, "solar_open2")] = golden_of(_solar_golden)
 
+# Nemotron Shortcut inherits Qwen3's rows. Its chat template opens one `<think>` in
+# the prompt and writes one thought per assistant turn, and its tokenizer writes
+# `<think>`, `</think>`, `<tool_call>` and `</tool_call>` as single tokens. Each
+# override below names the rule it follows; `INHERITED_NOTE` adds it to the case
+# description. Rules:
+#   ONE_THOUGHT  reasoning ends at the first `</think>`; later think markers are text.
+#   MARKUP_TEXT  `<tool_call>` opens a call only when `<function=NAME>` follows it;
+#                otherwise it, and a `</tool_call>` with no open call, is text.
+#   DRAFT        a call inside the thought that more reasoning follows is a draft and
+#                stays reasoning, verbatim.
+#   BLANK        the content before the first call, and the content after it, are
+#                each kept only when they hold visible text (P8).
+#   BLOCK_END    `</function>` then `</tool_call>` ends a call whose parameter is
+#                still open, so the next block is its own call.
+_SHORTCUT_RULES = {
+    "ONE_THOUGHT": "Nemotron Shortcut writes one thought per turn: reasoning ends at the first `</think>`, and later `<think>`/`</think>` are visible text.",
+    "MARKUP_TEXT": "Nemotron Shortcut: `<tool_call>` opens a call only when `<function=NAME>` follows it; otherwise it, and a `</tool_call>` with no open call, are visible text.",
+    "DRAFT": "Nemotron Shortcut: a call inside the thought that more reasoning follows is a draft and stays reasoning, verbatim, including markers inside its values.",
+    "BLANK": "Nemotron Shortcut: the content before the first call, and the content after it, are each kept only when they hold visible text.",
+    "BLOCK_END": "Nemotron Shortcut: `</function>` followed by `</tool_call>` ends a call whose parameter is still open; the next block is its own call.",
+}
+def _R(text):
+    return {"kind": "reasoning", "text": text}
+
+
+def _T(text):
+    return {"kind": "text", "text": text}
+
+
+def _C(name, **arguments):
+    return {"kind": "tool_call", "name": name, "arguments": arguments}
+
+
+_PARIS = _C("get_weather", city="Paris")
+_F1, _G2 = _C("f", x="1"), _C("g", y="2")
+_LITERAL = 'The literal "<tool_call>" marker is part of the explanation.'
+_NARRATED = "<function=queue_label_print_job>label_count=48</function>"
+_QUOTED_TAIL = " marker' stays quoted.</think>\n\nI've found the bug in `app.py`."
+SHORTCUT_INHERITED_GOLDEN = {
+    "ONE_THOUGHT": {
+        "blank_framing_after_reasoning": [_T("<think>Check weather.</think>\n\n"), _PARIS],
+        "content_then_reason": [_T("Hello there. <think>let me recall</think>The capital is Paris.")],
+        "content_then_reason_then_tool": [_T("Sure, one sec. <think>checking the forecast</think>"), _PARIS],
+        "interstitial_text": [_T("<think>a</think>Here you go: "), _PARIS],
+        "narrated_bare_invoke_in_unterminated_thought": [_T(f"<think>Plan: {_NARRATED} Done. Proceeds. {_NARRATED} matches. {_NARRATED}")],
+        "narrated_bare_invoke_then_wrapped_call": [_T(f"<think>plan {_NARRATED} more</think>"), _C("queue_label_print_job", label_count=48)],
+        "reason_after_tool": [_T("<think>Look it up.</think>"), _PARIS, _T("<think>Now answer.</think>It's 18C.")],
+        "reason_between_calls": [_F1, _T("<think>mid</think>"), _G2],
+        "reason_interleaved": [_T("<think>A</think>"), _F1, _T("<think>B</think>"), _G2],
+        "reason_only": [_T("<think>just thinking, no answer</think>")],
+        "reason_then_content": [_T("<think>let me think</think>The answer is 42.")],
+        "reason_then_tool": [_T("<think>Check weather.</think>"), _PARIS],
+        "reason_tool_reason_tool_reason": [_T("<think>A</think>"), _F1, _T("<think>B</think>"), _G2, _T("<think>C</think>")],
+        "reason_tool_text_reason_tool": [_T("<think>A</think>"), _F1, _T("working on it<think>B</think>"), _G2],
+        "reason_unterminated": [_T("<think>thinking but stream ends")],
+        "text_reason_tool_text_reason_tool": [_T("Sure. <think>check A</think>"), _F1, _T(" and <think>check B</think>"), _G2],
+        "tool_in_reason": [_T("<think>I should check. "), _PARIS, _T(" now answer</think>")],
+        "tool_in_reason_with_text": [_T("Sure. <think>I should check. "), _PARIS, _T(" now answer</think> Here you go.")],
+        "truncated_tool_eof": [_T("<think>ok</think>")],
+        "two_adjacent_reason_spans": [_T("<think>first</think><think>\nsecond</think>done")],
+        "two_reason_spans": [_T("<think>first thought</think>interlude <think>second thought</think>done")],
+        "native_quoted_reasoning_closer_then_answer": [_R("'"), _T("'</think>Answer")],
+        "native_unquoted_reasoning_closer_in_sentence_then_closer": [_R("Let me think, user is asking if "), _T(" is special</think>Yes")],
+        "quoted_name_backtick_nonpossessive_s_name": [_R("`load_config`'s_name "), _T(_QUOTED_TAIL)],
+        "quoted_name_backtick_nonpossessive_some": [_R("`load_config`'some "), _T(_QUOTED_TAIL)],
+        "quoted_name_double_quote_nonpossessive_s_name": [_R('"load_config"\'s_name '), _T(_QUOTED_TAIL)],
+        "quoted_name_double_quote_nonpossessive_some": [_R('"load_config"\'some '), _T(_QUOTED_TAIL)],
+    },
+    "MARKUP_TEXT": {
+        "native_quoted_control_in_reasoning": [_R(_LITERAL)],
+        "native_quoted_control_in_response": [_T(_LITERAL)],
+        "native_quoted_control_then_call": [_T(_LITERAL), _PARIS],
+        "native_quoted_control_then_call_progress": [_T(_LITERAL + " "), _C("run", cmd="Paris")],
+        "native_single_quote_contraction_reasoning": [_R("The literal 'doesn't <tool_call> marker' stays quoted.")],
+        "native_single_quote_contraction_response": [_T("The literal 'doesn't <tool_call> marker' stays quoted.")],
+        "native_single_quoted_word_control": [_T("The literal 'example <tool_call> marker' is part of the explanation.")],
+        "gpt_oss_quoted_call_header_then_visible_prose": [_T('"<tool_call>\\n<function=lookup>\\n<parameter=q>\\nx\\n</parameter>\\n</function>\\n</tool_call>" trailing')],
+        "orphan_close_after_prose": [_T("I will check that. </tool_call>")],
+        "tool_markup_only_emits_nothing": [_T("</tool_call>")],
+        "tool_block_never_closed_then_text": [_T("<tool_call>still thinking about it")],
+    },
+    "DRAFT": {
+        "default_reasoning_tool_without_closer": [_R("Check.<tool_call>\n<function=log>\n<parameter=note>\n<think>雪</think>\n</parameter>\n</function>\n</tool_call>Then.")],
+    },
+    "BLANK": {
+        "blank_framing_tool_only": [_PARIS],
+        "blank_framing_between_calls_single_chunk": [_PARIS, _C("get_weather", city="Tokyo")],
+        "blank_framing_with_prose": [_T("Pressing it now.\n\n"), _PARIS],
+        "blank_framing_prose_after_call": [_PARIS, _T("\nDone.")],
+    },
+    "BLOCK_END": {
+        "invoke_close_inside_open_parameter_then_call": [_C("get_weather", city="bad"), _PARIS],
+    },
+}
+INHERITED_NOTE = {}
+for _rule, _goldens in SHORTCUT_INHERITED_GOLDEN.items():
+    for _scenario, _golden in _goldens.items():
+        INHERITED_GOLDEN[(_scenario, "nemotron_shortcut")] = _golden
+        INHERITED_NOTE[(_scenario, "nemotron_shortcut")] = _SHORTCUT_RULES[_rule]
+
+# Nemotron Shortcut-only cases. They follow from the one-thought template, which no
+# other registered family has: Nemotron V3 resumes reasoning after a call in the
+# thought (`default_reasoning_tool_without_closer`), and Qwen3 starts outside it.
+_SHORTCUT_INIT = {"starting_state": "None", "tool_output_mode": "Native", "named_tool": None}
+_SHORTCUT_CALL = "<tool_call>\n<function=get_weather>\n<parameter=city>\nParis\n</parameter>\n</function>\n</tool_call>"
+SHORTCUT_CASES = [
+    ("nemotron_shortcut_calls_end_unclosed_thought",
+     "The model skips `</think>` and writes complete calls that finish the output: the thought ends where the calls start, and the calls are emitted.",
+     ["P5", "I2"], [_R("I need weather.\n"), _PARIS], _SHORTCUT_INIT,
+     OnlyFamilies({"nemotron_shortcut": ("I need weather.\n" + _SHORTCUT_CALL, M, M)}, inherit_grammar=False)),
+    ("nemotron_shortcut_draft_call_in_thought",
+     "A complete call inside the thought, then more reasoning and `</think>`: the call is a draft. It stays reasoning verbatim and is not emitted.",
+     ["P5", "I2"], [_R("Maybe I call " + _SHORTCUT_CALL + " but no tool is needed.\n"), _T("\nIt is sunny.")], _SHORTCUT_INIT,
+     OnlyFamilies({"nemotron_shortcut": ("Maybe I call " + _SHORTCUT_CALL + " but no tool is needed.\n</think>\nIt is sunny.", M, M)}, inherit_grammar=False)),
+    ("nemotron_shortcut_replayed_opener",
+     "The output repeats the `<think>` the prompt already opened: the opener and the one newline after it are dropped, and the thought continues.",
+     ["P5", "I5"], [_R("Plan.\n"), _T("\nAnswer.")], _SHORTCUT_INIT,
+     OnlyFamilies({"nemotron_shortcut": ("<think>\nPlan.\n</think>\nAnswer.", M, M)}, inherit_grammar=False)),
+]
+# The shared input checks assume a closer before content; these declare their own oracle.
+for _case in SHORTCUT_CASES:
+    INHERITED_GOLDEN[(_case[0], "nemotron_shortcut")] = _case[3]
+
 # A framing newline before a call that never completes: no completed call, so the
 # whitespace is visible content for every family, Nemotron V3 included. Scoped to
 # the Qwen3 grammar (Nemotron inherits it) and Solar Open2: Qwen3 is the negative
@@ -5082,6 +5209,7 @@ for _spec in EDGE:
             _spec[-1][_family] = _spec[-1][_grammar]
 
 EDGE.extend(DEFAULT_REASONING_CASES)
+EDGE.extend(SHORTCUT_CASES)
 
 def default_response_prefix(fam):
     return control_tokens(fam)[1] if _MANIFEST[fam].get("default_reasoning") else ""
@@ -6510,8 +6638,6 @@ def build_cases(fam):
             if fam not in scenario_families(scenario):
                 continue
             case = json.loads(json.dumps(original))
-            if (scenario, fam) in INHERITED_GOLDEN:
-                case["golden"] = json.loads(json.dumps(INHERITED_GOLDEN[(scenario, fam)]))
             # Shared Qwen scenarios begin outside reasoning; Ultra's empty thought
             # closes that default channel without disabling later reasoning markers.
             if (case.get("init") or {}).get("starting_state", "None") == "None":
@@ -6519,7 +6645,13 @@ def build_cases(fam):
                 if "input_chunks" in case:
                     case["input_chunks"][0] = default_response_prefix(fam) + case["input_chunks"][0]
             cases[key.rsplit(".", 1)[0] + "." + fam] = case
-        cases.update(_build_edge_cases(fam, DEFAULT_REASONING_CASES))
+        cases.update(_build_edge_cases(fam, DEFAULT_REASONING_CASES + SHORTCUT_CASES))
+        for key, case in cases.items():
+            scenario = key[len("UNIFIED."):].rsplit(".", 1)[0]
+            if (scenario, fam) in INHERITED_GOLDEN:
+                case["golden"] = json.loads(json.dumps(INHERITED_GOLDEN[(scenario, fam)]))
+            if (scenario, fam) in INHERITED_NOTE:
+                case["description"] += " " + INHERITED_NOTE[(scenario, fam)]
         _apply_numeric_tool_schemas(cases, fam)
         _preserve_historical_requests(cases, fam)
         cases = _apply_unified_numeric_goldens(cases, fam)
@@ -6580,11 +6712,14 @@ def _build_cases(fam):
     if _MANIFEST[fam].get("scenario_profile") == "native":
         cases = _registered_native_cases(fam)
         if fam in UNIFIED_FAMILIES:
-            grammar = next(
+            candidates = [
                 shared for shared in FAMILIES
                 if _MANIFEST[shared].get("registry") == _MANIFEST[fam].get("registry")
                 and _MANIFEST[shared].get("native")
-            )
+            ]
+            # Prefer a family whose vLLM annotations come from vLLM captures.
+            grammar = next((shared for shared in candidates
+                            if _MANIFEST[shared].get("capture_pipelines", {}).get("vllm_python")), candidates[0])
             cases.update({
                 key.rsplit(".", 1)[0] + "." + fam: case
                 for key, case in _build_edge_cases(grammar, OVERFLOW_SIBLING_CASES).items()

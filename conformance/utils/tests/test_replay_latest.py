@@ -154,7 +154,7 @@ def test_latest_v1_replay_preserves_all_retained_text_families(tmp_path, monkeyp
     rows = [row for row in catalog["captures"]
             if row["surface"] == "unified" and row["implementation"] in {"dynamo_v1", "dynamo_v1_jail"}]
     expected = {row["family"] for row in rows}
-    assert len(expected) == 27 and len(rows) == 54
+    assert len(expected) == 28 and len(rows) == 56
     assert "ergo" not in expected
     # Declared no-parser families have no Latest rows but still replay every case.
     assert replay_latest.V1_UNAVAILABLE_FAMILIES == {"beam", "mistral_4", "muse_glimmer", "muse_spark", "solar_open2"}
@@ -227,5 +227,5 @@ def test_latest_v1_replay_matches_committed_yaml(tmp_path):
         pytest.skip(reason)
     root = Path(__file__).resolve().parents[3]
     result = replay_latest.replay(root, tmp_path / "latest-v1-replay", pin_test_release=True)
-    assert len(result) == 64
+    assert len(result) == 66
     assert all(sum(counts.values()) > 0 for counts in result.values())

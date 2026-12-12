@@ -301,7 +301,9 @@ def test_three_call_boundary_holds_the_middle_call_before_the_partial_third_head
     original = json.loads((SRC / "unified_parallel_boundary_cases.json").read_text())["three_calls_partial_header"]
     # A token-native opener is atomic; the declared text-header scenario scope
     # excludes it rather than inventing a partial printable CONTROL token.
-    for family in set(G.scenario_families("three_calls_partial_header")) - set(original):
+    # Grammar-inheriting families replay their grammar's authored row.
+    inherited = {family for family in FAMILIES if G._MANIFEST[family].get("grammar") in original}
+    for family in set(G.scenario_families("three_calls_partial_header")) - set(original) - inherited:
         case = G.PARALLEL_BOUNDARY_CASES["three_calls_partial_header"][family]
         first = G.r_tool(family, "f", "x", "1", 0)
         middle = G.r_tool(family, "g", "x", "2", 1)
@@ -1173,6 +1175,7 @@ def test_deferred_case_ids_are_not_in_the_active_taxonomy():
     }
     assert numbered_id("kimi_k3_abandoned_argument_then_retry") == "UNIFIED.kimi-abandoned_argument_then_retry"
     assert {entry[0] for entry in G.SOLAR_CASES} <= set(UNIFIED_TAX)
+    assert {entry[0] for entry in G.SHORTCUT_CASES} <= set(UNIFIED_TAX)
     assert not {f"UNIFIED.{case_id}" for case_id in deferred} & {
         numbered_id(scenario) for scenario in UNIFIED_TAX
     }
@@ -2678,6 +2681,10 @@ def test_m3_closer_oracles_reject_changed_input_or_output(scenario):
 def _assert_structural_quoted_json_call(family: str, case: dict) -> None:
     literal = json.dumps(G.r_tool_arguments(family, "lookup", {"q": "x"}, 0), ensure_ascii=False) + " trailing"
     assert case["input"] == G.default_response_prefix(family) + G.r_text(family, literal)
+    if family == "nemotron_shortcut":
+        # Its `<tool_call>` opens a call only before `<function=`; the escaped newline keeps it text.
+        assert case["golden"] == [{"kind": "text", "text": literal}]
+        return
     family = G.unified_grammar_family(family)
     # Serialized newlines are the two literal bytes backslash+n. Attribute and
     # JSON-string escapes instead make the native payload malformed.
@@ -2782,6 +2789,21 @@ def _assert_input_carries_events(family: str, scenario: str, case: dict) -> None
     request_family = family
     default_reasoning = bool(G.default_response_prefix(family))
     family = G.unified_grammar_family(family)
+    if (scenario, request_family) in G.INHERITED_GOLDEN:
+        assert case["golden"] == G.INHERITED_GOLDEN[(scenario, request_family)], (scenario, request_family, "inherited golden")
+    if scenario in {spec[0] for spec in G.SHORTCUT_CASES}:
+        # The shared oracle expects a reasoning closer before calls; these family
+        # cases start in reasoning without one. Every emitted text and call value
+        # must come from the input, verbatim or with the reasoning markers removed.
+        stripped = case["input"]
+        for marker in control_tokens(request_family)[:2]:
+            stripped = stripped.replace(marker, "")
+        for event in case["golden"]:
+            pieces = [event["text"]] if "text" in event else [event["name"], *event["arguments"], *(
+                str(value) for value in event["arguments"].values())]
+            assert all(piece in case["input"] or piece in stripped for piece in pieces), (
+                scenario, request_family, "event not in input", event)
+        return
     if family == "gpt_oss" and scenario in GPT_OSS_RECOVERY_ORACLES:
         expected_input, expected_events = GPT_OSS_RECOVERY_ORACLES[scenario]
         assert case["input"] == expected_input, "Harmony recovery input"
@@ -2819,7 +2841,7 @@ def _assert_input_carries_events(family: str, scenario: str, case: dict) -> None
     if scenario.startswith("kimi_native_"):
         _assert_kimi_native_golden(scenario, case)
     if scenario in G.OPEN_PARAMETER_BOUNDARY_SCENARIOS:
-        _assert_open_parameter_boundary(family, scenario, case)
+        _assert_open_parameter_boundary(request_family, scenario, case)
         return
     raw = case["input"]
     tools = [event for event in case["golden"] if event["kind"] == "tool_call"]
@@ -3092,6 +3114,11 @@ def _assert_cross_family_contract(corpus):
                 assert init == {"starting_state": "Reasoning", "tool_output_mode": "Native", "named_tool": None}
                 assert not case["input"].startswith("<think>"), (family, scenario, "prefilled opener must be absent")
                 init["starting_state"] = "None"
+            if (scenario, family) in G.INHERITED_GOLDEN:
+                # A family-scoped rule declares this cell's golden; the shared event
+                # normalizations below describe the inherited oracle, not this one.
+                by_scenario[scenario][family] = (case["golden"], init, case["finish_reason"], case["policy"], None)
+                continue
             events = (_assert_open_parameter_boundary(family, scenario, case) if scenario in G.OPEN_PARAMETER_BOUNDARY_SCENARIOS
                       else _assert_malformed_recovery(family, case) if scenario == "malformed_json_then_two_valid_calls"
                       else _assert_missing_inner_closers(family, case)
@@ -3304,6 +3331,9 @@ def _assert_cross_family_contract(corpus):
             and not (family == "ergo" and ergo_example is not None)
             and (scenario, family) not in G.INHERITED_GOLDEN
         ]
+        if not contracts:
+            # A family-specific scenario whose only cell declares its own golden.
+            continue
         first_family, reference = contracts[0]
         if ergo_example is not None and "ergo" in families:
             # The sample output can differ; request mode, finish, policy and
@@ -3311,6 +3341,10 @@ def _assert_cross_family_contract(corpus):
             assert families["ergo"][1:] == reference[1:], (scenario, "retained Ergo request policy")
         for family, contract in contracts[1:]:
             assert contract == reference, (scenario, first_family, family, "cross-family contract", reference, contract)
+        # A declared golden replaces only the events; the request still follows the shared contract.
+        for family, contract in families.items():
+            if (scenario, family) in G.INHERITED_GOLDEN:
+                assert contract[1:4] == reference[1:4], (scenario, first_family, family, "inherited request contract")
 
 
 def test_all_scenarios_preserve_cross_family_input_and_output_contracts():
@@ -3368,10 +3402,10 @@ def test_generic_case_scope_rejects_single_family_semantic_variants(monkeypatch)
 
 def test_default_reasoning_display_matches_its_actual_family_scope():
     shared = "default_reasoning_without_opener"
-    assert G.scenario_families(shared) == {"ergo", "nemotron_v3"}
+    assert G.scenario_families(shared) == {"ergo", "nemotron_shortcut", "nemotron_v3"}
     assert taxonomy.display_tax(shared)[0] == taxonomy.tax(shared)[0] == 10
     scoped = "default_reasoning_tool_without_closer"
-    assert G.scenario_families(scoped) == {"nemotron_v3"}
+    assert G.scenario_families(scoped) == {"nemotron_shortcut", "nemotron_v3"}
     assert taxonomy.display_tax(scoped)[0] == "nemotron_v3"
     assert taxonomy.tax(scoped)[0] == 12
 
@@ -3628,7 +3662,7 @@ def _assert_open_parameter_boundary(family, scenario, case):
     if family in {"muse_glimmer", "muse_spark"}:
         parameter, closer, invocation_end = '<atem:parameter name="', '</atem:parameter>', '</atem:invoke>'
         tool, key = ("get_weather", "city") if empty else ("f", "x")
-    elif family in {"qwen3", "nemotron_v3"}:
+    elif family in {"qwen3", "nemotron_v3", "nemotron_shortcut"}:
         parameter, closer, invocation_end = '<parameter=', '</parameter>', '</function>'
         tool, key = "get_weather", "city"
     elif family == "minimax_m3":
@@ -3654,8 +3688,10 @@ def _assert_open_parameter_boundary(family, scenario, case):
         # ATEM and Solar values own the later call markers; with no closer the call is
         # truncated at EOF.
         expected = [] if family in {"muse_glimmer", "muse_spark", "solar_open2"} else [
-            {"kind": "tool_call", "name": tool, "arguments": {"city": "bad"} if family in {"qwen3", "nemotron_v3"} else {}},
+            {"kind": "tool_call", "name": tool, "arguments": {"city": "bad"} if family in {"qwen3", "nemotron_v3", "nemotron_shortcut"} else {}},
             {"kind": "tool_call", "name": "f", "arguments": {}}]
+    elif (scenario, family) in G.INHERITED_GOLDEN:
+        expected = G.INHERITED_GOLDEN[(scenario, family)]
     else:
         assert parameter_at > invocation_at
         value = raw[value_at:parameter_at]

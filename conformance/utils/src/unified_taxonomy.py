@@ -56,6 +56,9 @@ UNIFIED_TAX = {
     "reason_markup_in_arg_empty_span_then_text_with_path": (12, "reason_markup_in_arg_empty_span_then_text_with_path"),
     "default_reasoning_without_opener": (10, "6"),
     "default_reasoning_tool_without_closer": (12, "5"),
+    "nemotron_shortcut_calls_end_unclosed_thought": ("nemotron_shortcut", "1"),
+    "nemotron_shortcut_draft_call_in_thought": ("nemotron_shortcut", "2"),
+    "nemotron_shortcut_replayed_opener": ("nemotron_shortcut", "3"),
     "structured_response_after_reasoning": (36, "1"),
     'harmony_guided_json_gt_in_argument_bare_opener': ("gpt_oss", "1"),
     'harmony_guided_json_gt_in_argument_named_bare_opener': ("gpt_oss", "2"),
@@ -672,6 +675,7 @@ GROUP_DESCRIPTION_PREFIXES = {
     "dsml": ("dsml_",),
     "gpt_oss": ("gpt_oss_",),
     "minimax_m3": ("m3_",),
+    "nemotron_shortcut": ("nemotron_shortcut_",),
 }
 
 

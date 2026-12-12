@@ -146,7 +146,7 @@
     }
   },
   "nativeReviewFamilies": {
-    "customXml": ["minimax_m2", "nemotron_nano", "nemotron_v3", "qwen3", "qwen3_coder"],
+    "customXml": ["minimax_m2", "nemotron_nano", "nemotron_shortcut", "nemotron_v3", "qwen3", "qwen3_coder"],
     "whitespace": [
       "deepseek_v3",
       "deepseek_v3_1",
@@ -207,6 +207,7 @@
       "muse_spark",
       "nemotron_deci",
       "nemotron_nano",
+      "nemotron_shortcut",
       "nemotron_v3",
       "phi4",
       "qwen25",

@@ -538,6 +538,56 @@ pub fn type_raw_arguments(
     Ok(serde_json::to_string(&parameters)?)
 }
 
+/// Type already-delimited Qwen-format parameter values, in source order, as a JSON
+/// object. For grammar owners that bound values themselves (a closing tag can be
+/// value data) and so cannot hand `parse_qwen_invoke` a re-delimitable invoke.
+pub(crate) fn type_qwen_arguments(
+    name: &str,
+    parameters: &[(String, String)],
+    tools: &[ToolDefinition],
+) -> anyhow::Result<String> {
+    let config = get_arguments_config(name, Some(tools));
+    let mut json = String::from("{");
+    for (i, (key, raw)) in parameters.iter().enumerate() {
+        if i > 0 {
+            json.push(',');
+        }
+        json.push_str(&serde_json::to_string(key)?);
+        json.push(':');
+        json.push_str(
+            &convert_prepared_param_value(raw.clone(), key, &config, name, &[]).json_text()?,
+        );
+    }
+    json.push('}');
+    Ok(json)
+}
+
+/// Whether [`type_qwen_arguments`] types every value of this parameter as its raw
+/// text (a JSON string), so a prefix of the value can stream before it ends.
+pub(crate) fn qwen_value_is_raw_string(name: &str, key: &str, tools: &[ToolDefinition]) -> bool {
+    // The schema `get_arguments_config` reads for `key`, without its warning for an
+    // unknown tool (this check repeats while a value arrives).
+    let Some(params) = tools
+        .iter()
+        .find(|tool| tool.name == name)
+        .and_then(|tool| tool.parameters.as_ref())
+    else {
+        return false;
+    };
+    let schema = match params.get("properties") {
+        Some(properties) => properties.get(key),
+        None => params.get(key),
+    };
+    // Mirrors `convert_prepared_param_value`: `null` stays text only when String is
+    // allowed and Null is not, and a direct `string` type is used only when allowed.
+    schema.is_some_and(|schema| {
+        let schema = SchemaCoercion::new(schema, params, &mut 4096);
+        schema.direct_type.as_deref() == Some("string")
+            && schema.allowed_types.contains(&SchemaType::String)
+            && !schema.allowed_types.contains(&SchemaType::Null)
+    })
+}
+
 /// Extract argument configuration for a function from the tool definitions.
 /// Returns bounded coercion hints for each parameter without expanding references.
 fn get_arguments_config(
@@ -1151,6 +1201,15 @@ fn normalize_python_literal(s: &str) -> String {
             out.push('"');
             string_delim = Some(c);
         } else {
+            if c == ']' || c == '}' {
+                // Python allows one trailing comma (`[1, 2,]`, `{'a': 1,}`); `[,]` stays invalid.
+                let body = out.trim_end();
+                if let Some(head) = body.strip_suffix(',')
+                    && !head.trim_end().ends_with(['[', '{', ','])
+                {
+                    out.truncate(head.len());
+                }
+            }
             out.push(c);
         }
     }
@@ -1236,6 +1295,17 @@ mod coderabbit_fix_tests {
         assert_eq!(ser(&pv), r#"{"message":"True story"}"#);
         // The previously-wrong "true story" must NOT appear.
         assert!(!ser(&pv).contains("true story"));
+    }
+
+    #[test]
+    fn python_literal_trailing_commas() {
+        let v = try_literal_eval("{'year': 2026, 'tags': ['gpu', 'mem',],}").unwrap();
+        assert_eq!(v, json!({"year": 2026, "tags": ["gpu", "mem"]}));
+        assert_eq!(try_literal_eval("[1 , ]").unwrap(), json!([1]));
+        assert_eq!(try_literal_eval("['a,]']").unwrap(), json!(["a,]"]));
+        for bad in ["[,]", "[1,,]", "{,}"] {
+            assert!(try_literal_eval(bad).is_err(), "{bad}");
+        }
     }
 
     #[test]

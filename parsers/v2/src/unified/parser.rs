@@ -109,6 +109,19 @@ pub trait UnifiedParser: Send {
         anyhow::bail!("this unified parser does not support token-id ingestion")
     }
 
+    /// Feed one chunk as the decoded texts of the tokens that produced it, in order.
+    ///
+    /// A family whose control markers are single tokens reads the boundaries to tell a
+    /// marker token from the same spelling written with ordinary tokens (prose that
+    /// quotes the markup). The default parses the joined text.
+    fn parse_token_texts_into(
+        &mut self,
+        token_texts: &[&str],
+        output: &mut UnifiedParserOutput,
+    ) -> Result<()> {
+        self.parse_into(&token_texts.concat(), output)
+    }
+
     /// Flush buffered partial state at end of stream.
     ///
     /// Open reasoning is promoted here rather than dropped or leaked as text,

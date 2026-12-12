@@ -703,9 +703,10 @@ async function checkRebaseContracts(tab, reader) {
     assert.deepEqual(actual, expected, `${row.family}: every applicable shared variant remains a leaf`);
   }
   // Ergo shares default reasoning, but not Nemotron's tool-in-reasoning behavior.
+  // Nemotron Shortcut runs both with its own golden for the tool case.
   for (const [scenario, group, families] of [
-    ['default_reasoning_without_opener', 'unified_g10', ['ergo', 'nemotron_v3']],
-    ['default_reasoning_tool_without_closer', 'unified_gnemotron_v3', ['nemotron_v3']],
+    ['default_reasoning_without_opener', 'unified_g10', ['ergo', 'nemotron_shortcut', 'nemotron_v3']],
+    ['default_reasoning_tool_without_closer', 'unified_gnemotron_v3', ['nemotron_shortcut', 'nemotron_v3']],
   ]) {
     assert.equal(columns.get(scenario).group_key, group);
     assert.deepEqual([...catalog.metadata.unified_presentation.scenario_families[scenario]].sort(), families);

@@ -138,6 +138,18 @@ impl UnifiedParser for DebugUnifiedParser {
         r
     }
 
+    fn parse_token_texts_into(
+        &mut self,
+        token_texts: &[&str],
+        output: &mut UnifiedParserOutput,
+    ) -> Result<()> {
+        let mut mine = UnifiedParserOutput::default();
+        let result = self.inner.parse_token_texts_into(token_texts, &mut mine);
+        self.log("push_token_texts", &mine.events);
+        output.append(&mut mine);
+        result
+    }
+
     fn parse_token_ids_into(
         &mut self,
         token_ids: &[u32],

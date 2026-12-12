@@ -962,6 +962,74 @@
       "source": "builtin"
     },
     {
+      "family": "nemotron_shortcut",
+      "aliases": [],
+      "legacy_configuration_selectors": [],
+      "compatible_tool_selectors": [],
+      "auto_selection": "unified",
+      "auto_without_tool_selectors": [],
+      "deprecated_aliases": [],
+      "deprecation_note": null,
+      "required_tokens": [],
+      "text_input": true,
+      "token_id_input": false,
+      "continuation": false,
+      "preserve_special_tokens": true,
+      "thinking": {
+        "keys": [
+          {
+            "name": "thinking",
+            "read": "bool"
+          },
+          {
+            "name": "enable_thinking",
+            "read": "bool"
+          }
+        ],
+        "default": "on",
+        "materialize_default": false,
+        "forward_open_reasoning": false,
+        "silent": "in_reasoning",
+        "disabled_start": "response",
+        "reasoning_when_off": "disabled",
+        "disable_for_named_tool": false,
+        "disable_for_constrained_generation": false,
+        "effort_levels": null
+      },
+      "reasoning_mandatory": false,
+      "reasoning_markers": [
+        "<think>",
+        "</think>"
+      ],
+      "prompt_style": "think",
+      "prompt_closure": "unspecified",
+      "native_grammar": "opaque",
+      "native_tool_call_marker": "<tool_call>",
+      "native_bare_invoke_marker": null,
+      "batch_prefill": "marker_pair",
+      "batch_markers": null,
+      "marker_free_batch_response": true,
+      "native_call_owns_following_markers": false,
+      "notify_model_eos": true,
+      "discard_native_flush_calls_on_truncation": false,
+      "errors_are_fatal": false,
+      "preserve_message_phases": false,
+      "legacy_backend_completion": false,
+      "guidance": {
+        "structural_tag": false,
+        "whole_turn": false,
+        "mistral_lark": false,
+        "argument_framing": null,
+        "reject_malformed_calls": false,
+        "eos_completes_calls": false,
+        "forced_tool_choice": "generic",
+        "from_reasoning_selector": false,
+        "owns_reasoning_boundary": false,
+        "frames_structured_output": false
+      },
+      "source": "builtin"
+    },
+    {
       "family": "nemotron_v3",
       "aliases": [
         "nemotron3"

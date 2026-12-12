@@ -733,6 +733,7 @@ fn missing_inner_closers_obey_family_argument_ownership() {
             "minimax_m3",
             "muse_glimmer",
             "muse_spark",
+            "nemotron_shortcut",
             "nemotron_v3",
             "qwen3",
             "qwen3_coder",
@@ -1135,7 +1136,7 @@ fn native_review_variants_share_split_and_finish_coverage() {
             }
         }
     }
-    assert_eq!(checked, 22);
+    assert_eq!(checked, 23);
 }
 
 #[test]
@@ -1253,6 +1254,7 @@ fn reference_argument_and_dotted_name_cases_preserve_results_at_every_split() {
         "mistral_4",
         "muse_glimmer",
         "muse_spark",
+        "nemotron_shortcut",
         "nemotron_v3",
         "qwen3",
         "qwen3_coder",
