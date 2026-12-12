@@ -40,7 +40,7 @@ workspace_crate(
         "kimi_structural_tag": "tests/shared/kimi_structural_tag.rs",
     },
     test_compile_data = {
-        "glm47": [":glm47_schema_matrix"],
+        "glm47": [":glm47_schema_matrix", "parsers/v2/tests/glm47/glm47_v2_schema_cases.json"],
         "vendor_parser_example": ["parsers/v2/CUSTOM_PARSERS.md"],
     },
 )
