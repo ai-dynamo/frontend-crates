@@ -4,10 +4,10 @@
 set -euo pipefail
 mode=${1:-all}
 if [[ "$mode" == --help ]]; then
-  echo 'usage: tools/rust.sh [all|multimodal]'
+  echo 'usage: tools/rust.sh [all|multimodal|full]'
   exit 0
 fi
-[[ $# -le 1 && "$mode" =~ ^(all|multimodal)$ ]] || exit 2
+[[ $# -le 1 && "$mode" =~ ^(all|multimodal|full)$ ]] || exit 2
 cd "$(dirname "$0")/.."
 
 runtime=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/rust-ci.XXXXXX")
