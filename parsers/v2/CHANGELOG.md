@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.11.2](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-parsers-v2-v0.11.1...dynamo-parsers-v2-v0.11.2) - 2026-12-12
+
+### Bug fixes
+
+- *(parsers)* Pair MiniMax M3 closing tags both ways and drop malformed calls ([#805](https://github.com/ai-dynamo/frontend-crates/pull/805))
+
 ## [0.11.1](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-parsers-v2-v0.11.0...dynamo-parsers-v2-v0.11.1) - 2026-12-11
 
 ### Bug fixes
