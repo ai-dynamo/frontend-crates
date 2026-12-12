@@ -439,7 +439,12 @@ def test_release_runs_full_cargo_checks_before_publishing_without_cache_restore(
     assert release["timeout-minutes"] == 60
     assert cargo_tools["uses"] == rust_cargo_tools["uses"]
     assert cargo_tools["with"] == rust_cargo_tools["with"]
-    assert release["env"] == ci_rust["env"]
+    load_versions = 'cat tools/cargo-tools.env >> "$GITHUB_ENV"'
+    for job, install in ((release, cargo_tools), (ci_rust, rust_cargo_tools)):
+        job_steps = job["steps"]
+        load = job_steps[job_steps.index(install) - 1]
+        assert load["run"] == load_versions
+        assert load.get("if") == install.get("if")
     assert full_cargo["run"] == "tools/rust.sh full"
     full_cargo_index = steps.index(full_cargo)
     assert full_cargo_index < bump < publish
@@ -718,7 +723,7 @@ def test_ci_task_graph_matches_repository_readers():
             declared = os.path.normpath(reader.parent / relative)
             if declared in tracked:
                 assert declared in cargo, f"{path} reads {declared}, missing from cargo_rust"
-    assert {"tools/rust.sh", "conformance/utils/src/gen_unified_golden.py",
+    assert {"tools/rust.sh", "tools/cargo-tools.env", "conformance/utils/src/gen_unified_golden.py",
             "conformance/utils/src/report_capture_verification.py", "conformance/utils/structural-tag-requirements.in",
             "conformance/utils/src/parser_families.yaml", "parsers/v2/CUSTOM_PARSERS.md",
             "parsers/v2-py/Cargo.toml", "multimodal/src/lib.rs"} <= cargo
@@ -972,6 +977,18 @@ def test_bazel_cache_workflow_restores_main_before_pr_and_keeps_cache_failures_n
     assert 'HEAD_BRANCH" == main' in prune["run"]
     assert "prune-main-cache" in prune["run"]
     assert prune["run"].strip().endswith('tools/bazel/ci.sh prune-pr-cache "$PR_NUMBER" "$mode"')
+
+
+@pytest.mark.parametrize(("tool", "tag_prefix"), [("cargo-deny", ""), ("cargo-machete", "v")])
+def test_bazel_cargo_tool_versions_match_workflow_pins(tool, tag_prefix):
+    root = Path(__file__).resolve().parents[3]
+    pins = dict(line.split("=", 1) for line in (root / "tools/cargo-tools.env").read_text().splitlines())
+    module = (root / "MODULE.bazel").read_text()
+    name = tool.replace("-", "_")
+    version = pins[f"{name.upper()}_VERSION"]
+    archive = re.search(rf'^http_archive\(\n    name = "{name}",\n(.*?)^\)', module, re.S | re.M)
+    assert archive is not None, tool
+    assert f"/releases/download/{tag_prefix}{version}/" in archive[1], tool
 
 
 def test_bazel_explicit_tests_match_cargo_test_targets():

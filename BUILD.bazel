@@ -393,6 +393,7 @@ filegroup(
         "**/target/**",
     ]) + [
         "tools/rust.sh",
+        "tools/cargo-tools.env",
         "tools/check_dev_dependencies.py",
         ":decisions",
         ":examples_dynamo-demo-server",
