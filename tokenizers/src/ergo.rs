@@ -12,6 +12,7 @@ use std::path::Path;
 
 use anyhow::Context as _;
 use prost::Message as _;
+#[cfg(feature = "parallel")]
 use rayon::prelude::*;
 use sentencepiece::SentencePieceProcessor;
 
@@ -231,6 +232,7 @@ impl Encoder for ErgoTokenizer {
         self.with_bos(ids)
     }
 
+    #[cfg(feature = "parallel")]
     fn encode_batch(&self, inputs: &[&str]) -> Result<Vec<Encoding>> {
         inputs.par_iter().map(|input| self.encode(input)).collect()
     }

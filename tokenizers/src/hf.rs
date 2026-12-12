@@ -30,6 +30,7 @@ pub struct HuggingFaceTokenizer {
 
 impl HuggingFaceTokenizer {
     /// Every added-token id of this vocabulary, `special: true` or not.
+    #[cfg(feature = "fastokens")]
     pub(crate) fn added_ids(&self) -> &HashSet<u32> {
         &self.added_ids
     }

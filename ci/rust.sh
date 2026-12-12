@@ -51,6 +51,12 @@ native_tls_graph() {
   ! grep -E '^(ring|rustls) ' <<< "$graph"
 }
 
+tokenizer_minimal_graph() {
+  local graph
+  graph=$(cargo tree --locked -p dynamo-tokenizers --no-default-features -e normal --prefix none --format '{p}') || return
+  ! grep -E '^rayon(-core)? ' <<< "$graph"
+}
+
 multimodal_checks() {
   # Video tests use libvpx for CPU decoding on runners without an NVIDIA GPU.
   if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
@@ -99,6 +105,9 @@ run 'Dev-dependency versions' python3 ci/check_dev_dependencies.py
 run 'Formatting' cargo fmt --all -- --check
 export CONFORMANCE_GOLDEN_ROOT="$runtime/unified-golden"
 run 'Authored oracle preparation' python3 conformance/utils/src/gen_unified_golden.py --output "$CONFORMANCE_GOLDEN_ROOT"
+run 'Tokenizer minimal features' cargo test -p dynamo-tokenizers --all-targets --no-default-features --locked
+run 'Tokenizer minimal graph has no rayon' tokenizer_minimal_graph
+run 'Tokenizer HF feature' cargo test -p dynamo-tokenizers --all-targets --no-default-features --features hf --locked
 if [[ -z "${CONFORMANCE_GRAMMAR_PYTHON:-}" ]]; then
   run 'Grammar environment' python3 -m venv "$runtime/structural-tag-venv"
   run 'Grammar dependencies' "$runtime/structural-tag-venv/bin/pip" install --no-deps -r conformance/utils/structural-tag-requirements.in

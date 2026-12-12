@@ -241,7 +241,7 @@ impl Tokenizer for BasetenTokenizer {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "hf"))]
 mod tests {
     use std::sync::Arc;
 
