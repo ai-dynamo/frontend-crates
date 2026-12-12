@@ -180,16 +180,3 @@ def workspace_crate(
 
 def _library(main_only):
     return rust_binary if main_only else rust_library
-
-def _toolchain_tool_impl(ctx):
-    toolchain = ctx.toolchains["@rules_rust//rust:toolchain_type"]
-    tool = {"cargo": toolchain.cargo, "rustc": toolchain.rustc}[ctx.attr.tool]
-    return [DefaultInfo(files = depset([tool]), runfiles = ctx.runfiles(transitive_files = toolchain.rustc_lib))]
-
-# Exposes the registered toolchain's cargo or rustc, so Cargo-only checks use
-# the same pinned Rust as every Bazel build.
-toolchain_tool = rule(
-    implementation = _toolchain_tool_impl,
-    attrs = {"tool": attr.string(values = ["cargo", "rustc"], mandatory = True)},
-    toolchains = ["@rules_rust//rust:toolchain_type"],
-)

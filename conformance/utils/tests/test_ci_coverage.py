@@ -544,7 +544,7 @@ def test_workflow_publishes_before_qualification_and_requires_every_lane():
     (["docs/x.md"], False, False, False, {}),
     (["AGENTS.md"], False, False, False, {}),
     (["LICENSE"], False, False, False, {}),
-    (["deny.toml"], False, False, False, {}),
+    (["deny.toml"], False, True, False, {}),
     (["parsers/v2/CUSTOM_PARSERS.md"], False, True, False, {}),
     (["conformance/README.md"], True, False, False, {}),
     (["multimodal/src/x.rs"], False, True, False, {}),
@@ -649,7 +649,7 @@ def test_bazel_scope_uses_task_dependencies_and_fails_closed(tmp_path, paths, co
         "doc = '//:parsers/v2/CUSTOM_PARSERS.md'\n"
         "corpus = '//:conformance/README.md'\n"
         "tasks = {\n"
-        "    'cargo_rust': common | {parser, qwen, doc, '//:parsers/v2/README.md', '//:tools/rust.sh', '//:multimodal/src/x.rs'},\n"
+        "    'cargo_rust': common | {parser, qwen, doc, '//:deny.toml', '//:parsers/v2/README.md', '//:tools/rust.sh', '//:multimodal/src/x.rs'},\n"
         "    'conformance': common | {parser, qwen, corpus},\n"
         "    'structural_tag_compat': common | {parser, qwen},\n"
         "}\n"
@@ -723,21 +723,22 @@ def test_ci_task_graph_matches_repository_readers():
             declared = os.path.normpath(reader.parent / relative)
             if declared in tracked:
                 assert declared in cargo, f"{path} reads {declared}, missing from cargo_rust"
-    assert {"tools/rust.sh", "tools/cargo-tools.env", "conformance/utils/src/gen_unified_golden.py",
+    assert {"deny.toml", "tools/rust.sh", "tools/cargo-tools.env", "conformance/utils/src/gen_unified_golden.py",
             "conformance/utils/src/report_capture_verification.py", "conformance/utils/structural-tag-requirements.in",
             "conformance/utils/src/parser_families.yaml", "parsers/v2/CUSTOM_PARSERS.md",
             "parsers/v2-py/Cargo.toml", "multimodal/src/lib.rs"} <= cargo
     assert {"parsers/v2/tests/check_structural_tag_xgrammar.py", "conformance/utils/structural-tag-requirements.in",
             "parsers/v2/src/tool_calling/qwen3_coder.rs"} <= compat
-    assert {"parsers/v2/tests/check_structural_tag_xgrammar.py"} <= sources(
-        "//:parsers_v2_xgrammar_0_2_7_structural_tag_xgrammar"
-    )
-    for target in ("parsers_v1_unit_test", "parsers_v2_structural_tag_xgrammar"):
-        assert "parsers/v2/tests/check_structural_tag_xgrammar.py" in sources(f"//:{target}")
+    xgrammar_inputs = {"parsers/v2/tests/check_structural_tag_xgrammar.py",
+                       "conformance/utils/structural-tag-requirements.in"}
+    for target in ("parsers_v1_unit_test", "parsers_v2_structural_tag_xgrammar",
+                   "parsers_v2_xgrammar_structural_tag_xgrammar",
+                   "parsers_v2_xgrammar_0_2_7_structural_tag_xgrammar"):
+        assert xgrammar_inputs <= sources(f"//:{target}"), target
     assert {"parsers/v2/CUSTOM_PARSERS.md"} <= sources("//:parsers_v2_vendor_parser_example")
-    assert {"deny.toml", "Cargo.lock"} <= sources("//:cargo_deny")
+    assert "deny.toml" not in conformance | compat
     assert not (cargo | conformance | compat) & {
-        ".github/CODEOWNERS", "AGENTS.md", "LICENSE", "README.md", "deny.toml",
+        ".github/CODEOWNERS", "AGENTS.md", "LICENSE", "README.md",
     }
     assert {"tools/bazel/ci.sh", "tools/bazel/BUILD.bazel"} <= cargo & conformance & compat
     assert "tools/rust.sh" not in conformance | compat
@@ -979,16 +980,13 @@ def test_bazel_cache_workflow_restores_main_before_pr_and_keeps_cache_failures_n
     assert prune["run"].strip().endswith('tools/bazel/ci.sh prune-pr-cache "$PR_NUMBER" "$mode"')
 
 
-@pytest.mark.parametrize(("tool", "tag_prefix"), [("cargo-deny", ""), ("cargo-machete", "v")])
-def test_bazel_cargo_tool_versions_match_workflow_pins(tool, tag_prefix):
+def test_bazel_cargo_machete_version_matches_workflow_pin():
     root = Path(__file__).resolve().parents[3]
     pins = dict(line.split("=", 1) for line in (root / "tools/cargo-tools.env").read_text().splitlines())
     module = (root / "MODULE.bazel").read_text()
-    name = tool.replace("-", "_")
-    version = pins[f"{name.upper()}_VERSION"]
-    archive = re.search(rf'^http_archive\(\n    name = "{name}",\n(.*?)^\)', module, re.S | re.M)
-    assert archive is not None, tool
-    assert f"/releases/download/{tag_prefix}{version}/" in archive[1], tool
+    archive = re.search(r'^http_archive\(\n    name = "cargo_machete",\n(.*?)^\)', module, re.S | re.M)
+    assert archive is not None
+    assert f"/releases/download/v{pins['CARGO_MACHETE_VERSION']}/" in archive[1]
 
 
 def test_bazel_explicit_tests_match_cargo_test_targets():
@@ -1044,8 +1042,8 @@ def test_bazel_scheduled_and_dispatched_tests_ignore_test_result_cache(tmp_path)
             tmp_path / f"{event}-summary").read_text()
 
 
-def test_bazel_ci_requires_linux_sandbox_and_runs_the_isolation_canary(tmp_path):
-    root = Path(__file__).resolve().parents[3]
+@pytest.fixture
+def linux_ci_commands(tmp_path):
     commands = tmp_path / "commands"
     commands.mkdir()
     sudo = commands / "sudo"
@@ -1054,6 +1052,15 @@ def test_bazel_ci_requires_linux_sandbox_and_runs_the_isolation_canary(tmp_path)
     sysctl = commands / "sysctl"
     sysctl.write_text("#!/usr/bin/env bash\nprintf '1\\n'\n")
     sysctl.chmod(0o755)
+    readlink = commands / "readlink"
+    readlink.write_text("#!/usr/bin/env bash\nprintf 'net:[12345]\\n'\n")
+    readlink.chmod(0o755)
+    return commands
+
+
+def test_bazel_ci_requires_linux_sandbox_and_runs_the_isolation_canary(tmp_path, linux_ci_commands):
+    root = Path(__file__).resolve().parents[3]
+    commands = linux_ci_commands
     bazel = commands / "bazel"
     bazel.write_text(
         "#!/usr/bin/env bash\n"
@@ -1093,27 +1100,24 @@ def test_bazel_ci_requires_linux_sandbox_and_runs_the_isolation_canary(tmp_path)
     assert len(calls) == 2
     for call in calls:
         args = call.split("\0")[:-1]
-        assert "--spawn_strategy=linux-sandbox" in args
-        assert "--experimental_use_hermetic_linux_sandbox" not in args
+        assert "--config=hermetic-linux" in args
         assert not any(argument.startswith("--sandbox_block_path=") for argument in args)
+    config = (root / ".bazelrc").read_text().splitlines()
+    assert "test:hermetic-linux --spawn_strategy=linux-sandbox" in config
+    assert "test:hermetic-linux --experimental_use_hermetic_linux_sandbox" in config
     assert "//tools/bazel:linux_sandbox_canary_test" in calls[1]
     assert "--nocache_test_results" in calls[1].split("\0")
     assert any(argument.startswith("--test_env=BAZEL_HOST_TMP_PROBE=") for argument in calls[1].split("\0"))
+    assert "--test_env=BAZEL_HOST_NETNS=net:[12345]" in calls[1].split("\0")
+    assert f"--test_env=BAZEL_CHECKOUT_PROBE={root / 'README.md'}" in calls[1].split("\0")
     summary = (tmp_path / "summary").read_text()
     assert "Ran 2 of 5 test targets; the remaining 3 were unaffected and reused cached results." in summary
     assert "### Linux sandbox isolation canary" in summary
 
 
-def test_bazel_ci_fails_when_linux_sandbox_falls_back_to_processwrapper(tmp_path):
+def test_bazel_ci_fails_when_linux_sandbox_falls_back_to_processwrapper(tmp_path, linux_ci_commands):
     root = Path(__file__).resolve().parents[3]
-    commands = tmp_path / "commands"
-    commands.mkdir()
-    sudo = commands / "sudo"
-    sudo.write_text("#!/usr/bin/env bash\nprintf '%s\\0' '--CALL--' \"$@\" >> \"$SUDO_ARGS\"\n")
-    sudo.chmod(0o755)
-    sysctl = commands / "sysctl"
-    sysctl.write_text("#!/usr/bin/env bash\nprintf '1\\n'\n")
-    sysctl.chmod(0o755)
+    commands = linux_ci_commands
     bazel = commands / "bazel"
     bazel.write_text(
         "#!/usr/bin/env bash\n"
@@ -1141,6 +1145,7 @@ def test_bazel_ci_fails_when_linux_sandbox_falls_back_to_processwrapper(tmp_path
     result = subprocess.run(["bash", str(root / "tools/bazel/ci.sh"), "test"], cwd=root,
                             env=environment, capture_output=True, text=True)
     assert result.returncode != 0, result.stdout + result.stderr
+    assert "Bazel used processwrapper-sandbox in CI" in result.stderr
 
 
 def test_bazel_pr_run_prunes_old_action_cache_entries_and_keeps_hits(tmp_path):

@@ -93,13 +93,16 @@ if [[ "$mode" == multimodal ]]; then
   run 'Publishability' cargo publish -p dynamo-multimodal --dry-run --locked
   exit 0
 fi
-# Bazel (tools/bazel/ci.sh) owns machete, deny, clippy and rustfmt for its crates,
+# Bazel (tools/bazel/ci.sh) owns machete, clippy and rustfmt for its crates,
 # doctests, the XGrammar contracts, and every test it can run hermetically. This
 # script keeps what Bazel can't: native video libs, PyO3, non-default features,
 # git provenance, and the capture receipts.
 if [[ "$mode" == full ]]; then
   run 'Unused dependencies' cargo machete
-  run 'Dependency policy' cargo deny --all-features check bans licenses
+fi
+# Cargo deny resolves the full workspace against the crates.io registry.
+run 'Dependency policy' cargo deny --all-features check bans licenses
+if [[ "$mode" == full ]]; then
   run 'Formatting' cargo fmt --all -- --check
 fi
 run 'Dev-dependency versions' python3 tools/check_dev_dependencies.py

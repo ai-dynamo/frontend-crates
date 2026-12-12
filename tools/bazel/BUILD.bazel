@@ -1,7 +1,6 @@
 # Bazel package for the workspace Rust macro and CI helpers.
 load("@rules_shell//shell:sh_test.bzl", "sh_test")
 load(":python.bzl", "python_env")
-load(":rust.bzl", "toolchain_tool")
 
 exports_files([
     "requirements-xgrammar-0.2.7.txt",
@@ -28,10 +27,6 @@ python_env(
         "@pypi//xgrammar:extracted_whl_files",
     ],
 )
-
-toolchain_tool(name = "cargo", tool = "cargo", visibility = ["//visibility:public"])
-
-toolchain_tool(name = "rustc", tool = "rustc", visibility = ["//visibility:public"])
 
 filegroup(
     name = "scope_inputs",

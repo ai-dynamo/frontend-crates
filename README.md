@@ -75,6 +75,6 @@ CI builds and tests the Rust crates through Bazel in the required `bazel-rust` j
 bazelisk test //... --disk_cache=$HOME/.cache/frontend-crates-bazel/actions
 ```
 
-Add `--config=ci` to run clippy on Bazel Rust targets. The `//:cargo_fmt` Bazel test checks formatting across the Cargo workspace, including Cargo-only crates. Doctests, the `test-utils` feature tests, `cargo machete`, and `cargo deny` are also Bazel tests, so they can reuse cached results when their inputs stay unchanged.
+Add `--config=ci` to run clippy on Bazel Rust targets. On Linux with user namespaces enabled, add `--config=hermetic-linux` to use CI's sandbox, which blocks undeclared reads from the checkout. The `//:cargo_fmt` Bazel test checks formatting across the Cargo workspace, including Cargo-only crates. Doctests, the `test-utils` feature tests, and `cargo machete` can reuse cached results when their inputs stay unchanged. `tools/rust.sh` runs `cargo deny`, which needs the Cargo registry to resolve the workspace.
 
 New `tests/*.rs` and `src/bin/*.rs` files are picked up without BUILD edits. After changing `Cargo.toml` or `Cargo.lock`, run `bazelisk mod deps --lockfile_mode=update` and commit the updated `MODULE.bazel.lock`.

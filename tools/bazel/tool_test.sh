@@ -7,12 +7,6 @@
 set -euo pipefail
 tool=$(realpath "$1")
 shift
-# Toolchain paths are runfiles-relative; resolve them before leaving the runfiles root.
-for name in CARGO RUSTC; do
-    if [[ -n "${!name:-}" ]]; then
-        export "$name=$(realpath "${!name}")"
-    fi
-done
 export CARGO_HOME="$TEST_TMPDIR/cargo-home"
 work="$TEST_TMPDIR/workspace"
 mkdir -p "$work"

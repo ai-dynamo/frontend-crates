@@ -28,6 +28,9 @@ crate.annotation(crate = "regex-automata", rustc_flags = ["-Copt-level=3"])
 crate.annotation(crate = "regex-syntax", rustc_flags = ["-Copt-level=3"])
 crate.annotation(crate = "openai-harmony", rustc_flags = ["-Copt-level=2"])
 crate.annotation(crate = "tiktoken-rs", rustc_flags = ["-Copt-level=2"])
+# CMake finds its modules relative to its executable. Use /usr/bin so it
+# resolves /usr/share/cmake-* even when the sandbox mounts /bin separately.
+crate.annotation(crate = "sentencepiece-sys", build_script_env = {"CMAKE": "/usr/bin/cmake"})
 crate.from_cargo(
     name = "crates",
     cargo_lockfile = "//:Cargo.lock",
@@ -72,12 +75,4 @@ http_archive(
     sha256 = "48200087f54c55aabcd4db4af1e25742b49846c02a1b1bfa134711945b35b2e9",
     strip_prefix = "cargo-machete-v0.9.2-x86_64-unknown-linux-musl",
     urls = ["https://github.com/bnjbvr/cargo-machete/releases/download/v0.9.2/cargo-machete-v0.9.2-x86_64-unknown-linux-musl.tar.gz"],
-)
-
-http_archive(
-    name = "cargo_deny",
-    build_file_content = 'exports_files(["cargo-deny"])',
-    sha256 = "3bd58b784e83715b86ddbc9deac591890372ec77fda5741bb0826970b958506f",
-    strip_prefix = "cargo-deny-0.19.4-x86_64-unknown-linux-musl",
-    urls = ["https://github.com/EmbarkStudios/cargo-deny/releases/download/0.19.4/cargo-deny-0.19.4-x86_64-unknown-linux-musl.tar.gz"],
 )

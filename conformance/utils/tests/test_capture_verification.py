@@ -371,6 +371,7 @@ def test_rust_ci_retains_real_receipts_only_after_tests_start(tmp_path, fault, c
                        "--test", "unified_render", "--test", "capture_cross_version", "--test", "unified_parity",
                        "--test", "openpi_reference", "--test", "openpi"]
         assert [item["args"] for item in cargo] == [
+            ["deny", "--all-features", "check", "bans", "licenses"],
             ["metadata", "--no-deps", "--format-version", "1", "--locked"],
             ["test", "--locked", *cargo_tests, "--no-run"],
             ["nextest", "run", "--locked", *cargo_tests,
@@ -389,7 +390,7 @@ def test_rust_ci_retains_real_receipts_only_after_tests_start(tmp_path, fault, c
              "-p", "dynamo-decisions", "-p", "dynamo-parsers-v2", "--", "-D", "warnings"],
             ["publish", "--workspace", "--dry-run", "--locked"],
         ]
-        assert len({item["golden_root"] for item in cargo[1:]}) == 1
+        assert len({item["golden_root"] for item in cargo[2:]}) == 1
     if fault.startswith("multimodal"):
         args = [item["args"] for item in trace]
         tests = ["nextest", "run", "--workspace", "--all-targets", "--locked", "-E", "package(dynamo-multimodal)"]

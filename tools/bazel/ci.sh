@@ -328,8 +328,8 @@ affected() {
 }
 
 run_tests() {
-    local log="$RUNNER_TEMP/bazel.log" status=0 cache_cutoff=""
-    local test_result_cache_args=() sandbox_args=() canary_tmp_probe="" userns_restriction=""
+    local log="$RUNNER_TEMP/bazel.log" status=0 cache_cutoff="" userns_restriction=""
+    local test_result_cache_args=() sandbox_args=() canary_tmp_probe="" canary_checkout_probe="" host_netns=""
     if [[ "${GITHUB_EVENT_NAME:-}" == schedule || "${GITHUB_EVENT_NAME:-}" == workflow_dispatch ]]; then
         test_result_cache_args+=(--nocache_test_results)
     fi
@@ -341,9 +341,13 @@ run_tests() {
         }
         trap "sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=$userns_restriction" EXIT
         sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-        # Bazel stages declared source inputs as symlinks into the checkout, so
-        # blocking the whole checkout also blocks those inputs in linux-sandbox.
-        sandbox_args+=(--spawn_strategy=linux-sandbox)
+        sandbox_args+=(--config=hermetic-linux)
+        canary_checkout_probe="${GITHUB_WORKSPACE:?GITHUB_WORKSPACE is required}/README.md"
+        if [[ "$canary_checkout_probe" != /* || ! -r "$canary_checkout_probe" ]]; then
+            echo "Cannot read the absolute checkout path for the sandbox canary: $canary_checkout_probe" >&2
+            return 1
+        fi
+        host_netns=$(readlink /proc/self/ns/net)
         canary_tmp_probe=$(mktemp /tmp/frontend-crates-bazel-host-tmp.XXXXXX)
         trap "rm -f '$canary_tmp_probe'; sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=$userns_restriction" EXIT
         printf 'host temporary directory sentinel\n' > "$canary_tmp_probe"
@@ -370,8 +374,10 @@ run_tests() {
                 --disk_cache="$CACHE_ROOT/actions" \
                 --repository_cache="$CACHE_ROOT/repository" \
                 --lockfile_mode=update \
-                --spawn_strategy=linux-sandbox \
-                "--test_env=BAZEL_HOST_TMP_PROBE=$canary_tmp_probe" 2>&1 | tee "$canary_log" || canary_status=$?
+                "${sandbox_args[@]}" --test_output=all \
+                "--test_env=BAZEL_HOST_TMP_PROBE=$canary_tmp_probe" \
+                "--test_env=BAZEL_HOST_NETNS=$host_netns" \
+                "--test_env=BAZEL_CHECKOUT_PROBE=$canary_checkout_probe" 2>&1 | tee "$canary_log" || canary_status=$?
         if ! grep -qE '^INFO: [0-9,]+ processes?:.*linux-sandbox' "$canary_log"; then
             echo "isolation canary did not run in linux-sandbox" >&2
             canary_status=1
