@@ -143,7 +143,9 @@
     },
     {
       "family": "deepseek_v41",
-      "aliases": [],
+      "aliases": [
+        "deepseekv41"
+      ],
       "legacy_configuration_selectors": [],
       "compatible_tool_selectors": [],
       "auto_selection": "unified",
