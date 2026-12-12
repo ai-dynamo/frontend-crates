@@ -104,7 +104,7 @@ jobs:
         run: .github/scripts/install-release-tools.sh
 
       - name: Install Bazelisk
-        run: ci/bazel/ci.sh install
+        run: tools/bazel/ci.sh install
 
       # Path-scoped auto-bump; see the script header. Generated major
       # versions are rejected by the preview job before merge, so this step

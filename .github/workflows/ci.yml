@@ -46,7 +46,7 @@ jobs:
           printf 'matrix=%s\n' "$matrix" >> "$GITHUB_OUTPUT"
       - name: Select CI scopes
         id: scope
-        run: ci/bazel/ci.sh scope
+        run: tools/bazel/ci.sh scope
 
   structural-tag-compat:
     needs: prepare
@@ -85,7 +85,7 @@ jobs:
 
       - name: Install Bazelisk and plan caches
         id: plan
-        run: ci/bazel/ci.sh plan
+        run: tools/bazel/ci.sh plan
 
       - name: Restore Bazel caches
         id: cache
@@ -96,7 +96,7 @@ jobs:
           restore-keys: ${{ steps.plan.outputs.restore-prefix }}
 
       - name: Build and test with Bazel
-        run: ci/bazel/ci.sh test
+        run: tools/bazel/ci.sh test
 
       - name: Save Bazel caches
         if: ${{ !cancelled() && steps.plan.outputs.save == 'true' && steps.cache.outputs.cache-hit != 'true' }}
@@ -149,7 +149,7 @@ jobs:
         id: rust
         env:
           RUST_MODE: ${{ needs.prepare.outputs.rust_mode }}
-        run: ci/rust.sh "$RUST_MODE"
+        run: tools/rust.sh "$RUST_MODE"
 
       - name: Retain executed capture comparisons
         if: ${{ !cancelled() && steps.rust.outputs.capture_report_directory != '' }}

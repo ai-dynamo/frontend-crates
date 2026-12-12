@@ -1,7 +1,7 @@
 # Cargo workspace members built and tested by Bazel. Cargo.toml remains the
 # dependency authority; packages that need Python or native media libraries
 # (conformance, multimodal, parsers/v2-py) stay Cargo-only for now.
-load("//ci/bazel:rust.bzl", "workspace_crate")
+load("//tools/bazel:rust.bzl", "workspace_crate")
 
 workspace_crate(path = "protocols", crate_name = "dynamo_protocols")
 

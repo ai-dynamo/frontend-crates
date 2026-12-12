@@ -87,7 +87,7 @@ def test_required_rust_job_runs_standard_checks_and_publishes_executed_compariso
     workflow = yaml.safe_load((root / ".github/workflows/ci.yml").read_text())
     steps = workflow["jobs"]["rust"]["steps"]
     execute = next(step for step in steps if step.get("id") == "rust")
-    assert execute["run"] == 'ci/rust.sh "$RUST_MODE"'
+    assert execute["run"] == 'tools/rust.sh "$RUST_MODE"'
     assert execute["env"] == {"RUST_MODE": "${{ needs.prepare.outputs.rust_mode }}"}
     triggers = workflow.get("on", workflow.get(True))
     assert triggers["schedule"] == [{"cron": "17 6 * * *"}]
@@ -268,7 +268,7 @@ def test_rust_ci_retains_real_receipts_only_after_tests_start(tmp_path, fault, c
         environment["GITHUB_ACTIONS"] = "false"
     for _ in range(2 if fault == "managed-grammar" else 1):
         mode = ["multimodal"] if fault.startswith("multimodal") else []
-        result = subprocess.run([str(root / "ci/rust.sh"), *mode], capture_output=True, text=True, env=environment)
+        result = subprocess.run([str(root / "tools/rust.sh"), *mode], capture_output=True, text=True, env=environment)
         assert result.returncode == code, result.stdout + result.stderr
     assert ("Capture verification" in (tmp_path / "summary").read_text()) == started
     outputs = tmp_path / "outputs"
