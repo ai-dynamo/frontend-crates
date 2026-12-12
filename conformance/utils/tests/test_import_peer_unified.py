@@ -94,6 +94,7 @@ def test_fresh_unchanged_observation_restates_suppressed_inheritance(tmp_path):
     assert added["inheritance_changes"] == {"text_only": True}
     history = unified_history.load_store(store).histories["gemma4", "dynamo_v2"]
     assert "inherited_from" not in history.resolve("dynamo_v2-0.27.0")["text_only"]["document"]
+    assert history.complete_snapshot("dynamo_v2-0.27.0")["records"]["text_only"].get("suppress_inherited_from") is True
 
 
 def test_grouped_expected_jobs_are_owned_by_each_history_and_transaction(tmp_path, monkeypatch):
