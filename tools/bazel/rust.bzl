@@ -5,7 +5,7 @@ load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_doc_test", "rust_library
 load(":libtest.bzl", "configured_rust_test")
 
 def _workspace_test(name, per_crate_rustc_flags, shard_count, **kwargs):
-    if not per_crate_rustc_flags and shard_count <= 1:
+    if not per_crate_rustc_flags and shard_count <= 1 and not kwargs.get("args"):
         rust_test(name = name, **kwargs)
         return
     binary = name + "_binary"

@@ -133,6 +133,7 @@ if [[ "$mode" == all ]]; then
     -E 'not binary(unified_parity) or test(/^unified_parser_matches_the_golden_oracle::/)'
   run 'Clippy' cargo clippy --all-targets --all-features --locked -p dynamo-parsers-v2-py \
     -p dynamo-parsers-v2 -- -D warnings
+  run 'Publishability' cargo publish --workspace --dry-run --locked
   exit 0
 fi
 

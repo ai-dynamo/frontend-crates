@@ -19,16 +19,13 @@ def _configured_libtest_impl(ctx):
     output = ctx.actions.declare_file(ctx.label.name)
     test_binary = info.files_to_run.executable
     runfiles = info.default_runfiles
-    if ctx.attr.shard_count > 1:
-        ctx.actions.expand_template(
-            template = ctx.file._shard_launcher,
-            output = output,
-            substitutions = {"%{binary}": test_binary.short_path},
-            is_executable = True,
-        )
-        runfiles = runfiles.merge(ctx.runfiles(files = [test_binary]))
-    else:
-        ctx.actions.symlink(output = output, target_file = test_binary, is_executable = True)
+    ctx.actions.expand_template(
+        template = ctx.file._launcher,
+        output = output,
+        substitutions = {"%{binary}": test_binary.short_path},
+        is_executable = True,
+    )
+    runfiles = runfiles.merge(ctx.runfiles(files = [test_binary]))
     return [
         DefaultInfo(executable = output, runfiles = runfiles),
         binary[RunEnvironmentInfo],
@@ -45,7 +42,7 @@ configured_rust_test = rule(
             mandatory = True,
         ),
         "per_crate_rustc_flags": attr.string_list(mandatory = True),
-        "_shard_launcher": attr.label(allow_single_file = True, default = Label(":libtest.sh")),
+        "_launcher": attr.label(allow_single_file = True, default = Label(":libtest.sh")),
         "_allowlist_function_transition": attr.label(
             default = "@bazel_tools//tools/allowlists/function_transition_allowlist",
         ),
