@@ -443,7 +443,11 @@ filegroup(
 filegroup(
     name = "conformance_test_inputs",
     srcs = [
+        ".github/actions/conformance-publication/action.yml",
         ".github/workflows/ci.yml",
+        ".github/workflows/cleanup-bazel-pr-cache.yml",
+        ".github/workflows/conformance-cleanup.yml",
+        ".github/workflows/reconcile-captures.yml",
         ".github/workflows/release.yml",
         "MODULE.bazel",
         "rust-toolchain.toml",

@@ -59,6 +59,30 @@ BAZEL_FIXTURE_REMAINDER = (
     f"{TESTS}/test_replay_latest.py::test_latest_v1_replay_matches_committed_yaml",
     f"{TESTS}/test_ci_plan.py::test_git_facts_cli_output_reuses_release_fingerprint",
     f"{TESTS}/test_ci_plan.py::test_fixture_tests_are_owned_by_bazel_or_ci_remainder",
+    # These cases inspect the live workspace or invoke its checkout-level CI commands.
+    f"{TESTS}/test_capture_sources.py::test_current_source_status_rejects_stale_catalog_and_cleans_view",
+    f"{TESTS}/test_capture_verification.py::test_rust_ci_retains_real_receipts_only_after_tests_start",
+    f"{TESTS}/test_ci_coverage.py::test_bazel_cache_plan_separates_main_and_pr_namespaces",
+    f"{TESTS}/test_ci_coverage.py::test_bazel_cache_workflow_restores_main_before_pr_and_keeps_cache_failures_nonfatal",
+    f"{TESTS}/test_ci_coverage.py::test_bazel_ci_fails_when_linux_sandbox_falls_back_to_processwrapper",
+    f"{TESTS}/test_ci_coverage.py::test_bazel_ci_requires_linux_sandbox_and_runs_the_isolation_canary",
+    f"{TESTS}/test_ci_coverage.py::test_bazel_explicit_tests_match_cargo_test_targets",
+    f"{TESTS}/test_ci_coverage.py::test_bazel_multimodal_feature_repositories_use_workspace_cargo_checksums",
+    f"{TESTS}/test_ci_coverage.py::test_bazel_pr_run_prunes_old_action_cache_entries_and_keeps_hits",
+    f"{TESTS}/test_ci_coverage.py::test_bazel_scheduled_and_dispatched_tests_ignore_test_result_cache",
+    # These history assertions depend on Git metadata that Bazel runfiles omit.
+    f"{TESTS}/test_expanded_case_display.py::test_expanded_single_family_cases_have_named_sections",
+    f"{TESTS}/test_expanded_case_display.py::test_gpt_oss_historical_route_boundary_reaches_the_viewer",
+    # These tests launch Node, which is not a declared Bazel runtime dependency.
+    f"{TESTS}/test_execution_manifests.py::test_ordinary_verified_import_retains_receipt_without_duplicate_proof",
+    f"{TESTS}/test_execution_manifests.py::test_proof_only_unchanged_checkpoint_preserves_full_records_and_shared_readers",
+    f"{TESTS}/test_execution_manifests.py::test_python_and_javascript_read_the_same_compact_yaml",
+    f"{TESTS}/test_model.py::test_column_popup_groups_variants_before_families",
+    f"{TESTS}/test_model.py::test_unavailable_popup_renders_detail_or_code",
+    f"{TESTS}/test_model.py::test_text_and_reasoning_output_do_not_red_highlight_marker_shaped_content",
+    f"{TESTS}/test_model.py::test_admitted_token_input_shows_exact_ids_pieces_and_protocol",
+    f"{TESTS}/test_viewer_data.py::test_browser_data_primitives_and_tar_guards",
+    f"{TESTS}/test_viewer_data.py::test_python_codec_decodes_to_lossless_javascript_values",
 )
 
 
@@ -80,11 +104,23 @@ def qualification_nodes():
 
 def bazel_owned_fixture_tests(fixture_nodes):
     fixture_nodes = set(fixture_nodes)
-    remainder = set(BAZEL_FIXTURE_REMAINDER)
-    missing = sorted(remainder - fixture_nodes)
+    remainder = bazel_fixture_remainder_nodes(fixture_nodes)
+    return fixture_nodes - remainder
+
+
+def bazel_fixture_remainder_nodes(fixture_nodes):
+    fixture_nodes = set(fixture_nodes)
+    matched = set()
+    missing = []
+    for selector in BAZEL_FIXTURE_REMAINDER:
+        nodes = {node for node in fixture_nodes
+                 if node == selector or node.startswith(selector + "[")}
+        if not nodes:
+            missing.append(selector)
+        matched.update(nodes)
     if missing:
         raise ValueError(f"Bazel fixture remainder is absent from fixture inventory: {missing}")
-    return fixture_nodes - remainder
+    return matched
 
 
 def bazel_fixture_deselections():

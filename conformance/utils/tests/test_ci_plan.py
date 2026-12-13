@@ -49,7 +49,11 @@ def test_fixture_tests_are_owned_by_bazel_or_ci_remainder(tmp_path):
 
     target_deselected = {argument.removeprefix("--deselect=") for argument in ci_plan.bazel_fixture_deselections()}
     assert target_deselected == set(ci_plan.BAZEL_FIXTURE_REMAINDER)
-    assert target_deselected <= collected.keys()
+    remainder_nodes = ci_plan.bazel_fixture_remainder_nodes(collected.keys())
+    assert remainder_nodes <= collected.keys()
+    assert any(node.startswith(
+        f"{ci_plan.TESTS}/test_ci_coverage.py::test_bazel_cache_plan_separates_main_and_pr_namespaces["
+    ) for node in remainder_nodes)
 
     family_root = ci_plan.ROOT / "conformance/fixtures-unified-v2/families"
     bazel_families = {
@@ -58,10 +62,10 @@ def test_fixture_tests_are_owned_by_bazel_or_ci_remainder(tmp_path):
     assert bazel_families
     bazel_owned = {
         node for node, owners in collected.items()
-        if node not in target_deselected and (not owners or owners.intersection(bazel_families))
+        if node not in remainder_nodes and (not owners or owners.intersection(bazel_families))
     }
-    assert collected.keys() == bazel_owned | target_deselected
-    assert not bazel_owned.intersection(target_deselected)
+    assert collected.keys() == bazel_owned | remainder_nodes
+    assert not bazel_owned.intersection(remainder_nodes)
 
 
 def test_bazel_fixture_ownership_requires_every_ci_remainder_node():
@@ -69,6 +73,23 @@ def test_bazel_fixture_ownership_requires_every_ci_remainder_node():
     assert ci_plan.bazel_owned_fixture_tests(fixture_nodes) == {"conformance/utils/tests/test_sample.py::test_bazel"}
     with pytest.raises(ValueError, match="remainder is absent"):
         ci_plan.bazel_owned_fixture_tests(fixture_nodes - {ci_plan.BAZEL_FIXTURE_REMAINDER[0]})
+
+
+def test_bazel_fixture_remainder_matches_parameterized_nodes(monkeypatch):
+    selector = "conformance/utils/tests/test_sample.py::test_bazel"
+    monkeypatch.setattr(ci_plan, "BAZEL_FIXTURE_REMAINDER", (selector,))
+    fixture_nodes = {
+        selector,
+        selector + "[first]",
+        selector + "[second]",
+        "conformance/utils/tests/test_sample.py::test_other",
+    }
+    assert ci_plan.bazel_fixture_remainder_nodes(fixture_nodes) == fixture_nodes - {
+        "conformance/utils/tests/test_sample.py::test_other"
+    }
+    assert ci_plan.bazel_owned_fixture_tests(fixture_nodes) == {
+        "conformance/utils/tests/test_sample.py::test_other"
+    }
 
 
 def test_bazel_fixture_guard_rejects_removed_target_missing_shard_and_deselection():
