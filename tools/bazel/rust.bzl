@@ -4,8 +4,8 @@ load("@crates//:crates.bzl", "aliases", "all_crate_deps")
 load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_doc_test", "rust_library", "rust_test")
 load(":libtest.bzl", "configured_rust_test")
 
-def _workspace_test(name, per_crate_rustc_flags, **kwargs):
-    if not per_crate_rustc_flags:
+def _workspace_test(name, per_crate_rustc_flags, shard_count, **kwargs):
+    if not per_crate_rustc_flags and shard_count <= 1:
         rust_test(name = name, **kwargs)
         return
     binary = name + "_binary"
@@ -14,6 +14,7 @@ def _workspace_test(name, per_crate_rustc_flags, **kwargs):
         name = name,
         binary = ":" + binary,
         size = kwargs["size"],
+        shard_count = shard_count,
         args = kwargs.get("args", []),
         per_crate_rustc_flags = per_crate_rustc_flags,
     )
@@ -33,6 +34,7 @@ def workspace_crate(
         suffix = "",
         crate_features = [],
         test_sizes = {},
+        test_shards = {},
         tests = None,
         unit_test = True,
         doc_test = True,
@@ -111,6 +113,7 @@ def workspace_crate(
             name = name + "_unit_test",
             per_crate_rustc_flags = per_crate_rustc_flags,
             size = unit_size,
+            shard_count = test_shards.get("unit_test", 1),
             crate = library,
             crate_features = crate_features,
             rustc_flags = rustc_flags,
@@ -184,6 +187,7 @@ def workspace_crate(
             name = name + "_" + test,
             per_crate_rustc_flags = per_crate_rustc_flags,
             size = test_sizes.get(test, "medium"),
+            shard_count = test_shards.get(test, 1),
             crate_name = test,
             crate_root = source,
             srcs = depset([source] + local + shared).to_list(),

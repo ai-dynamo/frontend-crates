@@ -5,6 +5,7 @@ load(":python.bzl", "python_env")
 exports_files([
     "requirements-xgrammar-0.2.7.txt",
     "requirements.txt",
+    "libtest.sh",
     "linux_sandbox_canary.sh",
     "tool_test.sh",
 ])

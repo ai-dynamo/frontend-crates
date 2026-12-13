@@ -1,4 +1,4 @@
-"""Run a Rust test binary with a target-local dependency configuration."""
+"""Run a Rust test binary with a target-local configuration or Bazel shards."""
 
 load("@rules_rust//rust:defs.bzl", "rust_clippy_aspect")
 
@@ -17,9 +17,20 @@ def _configured_libtest_impl(ctx):
     binary = ctx.attr.binary[0]
     info = binary[DefaultInfo]
     output = ctx.actions.declare_file(ctx.label.name)
-    ctx.actions.symlink(output = output, target_file = info.files_to_run.executable, is_executable = True)
+    test_binary = info.files_to_run.executable
+    runfiles = info.default_runfiles
+    if ctx.attr.shard_count > 1:
+        ctx.actions.expand_template(
+            template = ctx.file._shard_launcher,
+            output = output,
+            substitutions = {"%{binary}": test_binary.short_path},
+            is_executable = True,
+        )
+        runfiles = runfiles.merge(ctx.runfiles(files = [test_binary]))
+    else:
+        ctx.actions.symlink(output = output, target_file = test_binary, is_executable = True)
     return [
-        DefaultInfo(executable = output, runfiles = info.default_runfiles),
+        DefaultInfo(executable = output, runfiles = runfiles),
         binary[RunEnvironmentInfo],
         OutputGroupInfo(clippy_checks = binary[OutputGroupInfo].clippy_checks),
     ]
@@ -34,6 +45,7 @@ configured_rust_test = rule(
             mandatory = True,
         ),
         "per_crate_rustc_flags": attr.string_list(mandatory = True),
+        "_shard_launcher": attr.label(allow_single_file = True, default = Label(":libtest.sh")),
         "_allowlist_function_transition": attr.label(
             default = "@bazel_tools//tools/allowlists/function_transition_allowlist",
         ),

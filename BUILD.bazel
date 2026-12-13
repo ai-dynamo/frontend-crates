@@ -110,6 +110,7 @@ workspace_crate(
     # One libtest target holds about 1,100 cases; Cargo nextest schedules them
     # individually, so give the package more time than a leaf test.
     unit_size = "enormous",
+    test_shards = {"unit_test": 8},
     test_data_by_test = _O200K_TEST_DATA_BY_TEST | {
         "unit_test": _O200K_TEST_DATA + _XGRAMMAR_TEST_DATA,
     },
@@ -126,6 +127,7 @@ workspace_crate(
     binaries = {"dynamo-parsers-v2": "src/main.rs"},
     test_binaries = {"list_parsers_cli": ["dynamo-parsers-v2"]},
     explicit_tests = _V2_EXPLICIT_TESTS,
+    test_shards = {"unit_test": 4},
     test_compile_data = {
         "glm47": [":glm47_schema_matrix", "parsers/v2/tests/glm47/glm47_v2_schema_cases.json"],
         "vendor_parser_example": ["parsers/v2/CUSTOM_PARSERS.md"],
@@ -179,7 +181,7 @@ workspace_crate(
 # keep the failing, external and manually driven ignored cases out of CI.
 configured_rust_test(
     name = "parsers_v1_ignored_test",
-    binary = ":parsers_v1_unit_test",
+    binary = ":parsers_v1_unit_test_binary",
     args = [
         "--ignored",
         "--exact",
@@ -329,6 +331,7 @@ workspace_crate(
     dev_deps = [":parsers_v1", ":parsers_v2", ":protocols", ":renderer"],
     tests = _CONFORMANCE_TESTS,
     test_sizes = {"unified_parity": "large"},
+    test_shards = {"unified_parity": 4},
     test_deps_exclude = {"unit_test": [":parsers_v1"], "doc_test": [":parsers_v1"]} | {
         test: [":parsers_v1"]
         for test in _CONFORMANCE_TESTS
