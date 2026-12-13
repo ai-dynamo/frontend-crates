@@ -164,6 +164,8 @@ def test_rust_ci_full_mode_runs_the_pre_bazel_cargo_set_and_publishes_receipts(t
         ["test", "--workspace", "--locked", "--test", "unified_parity", "structural_response_case_checks_the_schema_before_parsing"],
         ["test", "--locked", "-p", "dynamo-parsers-v2", "--features", "test-utils", "--test", "gemma4_native_recovery"],
         ["test", "-p", "dynamo-protocols", "--features", "protocol-schema", "--locked"],
+        ["test", "--locked", "-p", "dynamo-parsers-v2", "--features", "arbitrary-precision",
+         "--lib", "--test", "harmony_continuation_allocations"],
         ["nextest", "run", "--workspace", "--all-targets", "--locked", "--run-ignored", "only", "--no-tests=warn", "-E", IGNORED_FILTER],
         ["test", "-p", "dynamo-multimodal", "--all-targets", "--all-features", "--locked"],
         ["nextest", "run", "-p", "dynamo-multimodal", "--lib", "--features", "fetch", "--locked", "fetch::"],
@@ -251,7 +253,7 @@ def test_family_receipt_path_and_shape_must_match(tmp_path, monkeypatch):
     ("after-tests", 23, True), ("during-tests-missing", 23, True),
     ("missing", 1, True), ("test-build", 101, False),
     ("managed-grammar", 0, True), ("grammar-setup", 23, False), ("grammar-deps", 23, False),
-    ("actions", 0, True), ("actions-sudo", 100, True), ("local-sudo", 0, True), ("false-actions", 0, True),
+    ("actions", 0, True), ("multimodal-actions-sudo", 100, False), ("local-sudo", 0, True), ("false-actions", 0, True),
     ("multimodal", 0, False), ("multimodal-tests-fail", 24, False), ("multimodal-features-fail", 25, False),
 ])
 def test_rust_ci_retains_real_receipts_only_after_tests_start(tmp_path, fault, code, started):
@@ -290,7 +292,7 @@ def test_rust_ci_retains_real_receipts_only_after_tests_start(tmp_path, fault, c
             os.execv(sys.executable, [sys.executable, *args])
         if tool == "pip" and fault == "grammar-deps":
             sys.exit(23)
-        if tool == "sudo" and fault in {{"actions-sudo", "local-sudo", "false-actions"}}:
+        if tool == "sudo" and fault in {{"multimodal-actions-sudo", "local-sudo", "false-actions"}}:
             sys.exit(100)
         if tool == "cargo":
             if args[:1] == ["metadata"]:
@@ -320,7 +322,7 @@ def test_rust_ci_retains_real_receipts_only_after_tests_start(tmp_path, fault, c
                 sys.exit(25)
             if ((fault == "before-tests" and args[0] == "fmt")
                     or (fault in {{"during-tests", "during-tests-missing"}} and args[0] == "nextest")
-                    or (fault == "after-tests" and args[0] == "publish")):
+                    or (fault == "after-tests" and args[0] == "clippy")):
                 sys.exit(23)
         """)
     for name in ("cargo", "sudo", "python3"):
@@ -334,7 +336,7 @@ def test_rust_ci_retains_real_receipts_only_after_tests_start(tmp_path, fault, c
     }
     if fault not in {"managed-grammar", "grammar-setup", "grammar-deps"}:
         environment["CONFORMANCE_GRAMMAR_PYTHON"] = sys.executable
-    if fault in {"actions", "actions-sudo"}:
+    if fault in {"actions", "multimodal-actions-sudo"}:
         environment["GITHUB_ACTIONS"] = "true"
     elif fault == "false-actions":
         environment["GITHUB_ACTIONS"] = "false"
@@ -364,35 +366,24 @@ def test_rust_ci_retains_real_receipts_only_after_tests_start(tmp_path, fault, c
         assert "::error::" in result.stdout
     sudo = [item["args"] for item in trace if item["tool"] == "sudo"]
     expected_sudo = [["apt-get", "update"], ["apt-get", "install", "-y", "--no-install-recommends", "libvpx9"]]
-    assert sudo == (expected_sudo if fault == "actions" else expected_sudo[:1] if fault == "actions-sudo" else [])
+    assert sudo == (expected_sudo[:1] if fault == "multimodal-actions-sudo" else [])
     if fault == "success":
         cargo = [item for item in trace if item["tool"] == "cargo"]
-        cargo_tests = ["-p", "dynamo-conformance-fixtures-v2", "-p", "dynamo-protocols",
-                       "--test", "unified_render", "--test", "capture_cross_version", "--test", "unified_parity",
-                       "--test", "openpi_reference", "--test", "openpi"]
+        cargo_tests = ["-p", "dynamo-conformance-fixtures-v2",
+                       "--test", "unified_render", "--test", "capture_cross_version", "--test", "unified_parity"]
         assert [item["args"] for item in cargo] == [
             ["deny", "--all-features", "check", "bans", "licenses"],
             ["metadata", "--no-deps", "--format-version", "1", "--locked"],
             ["test", "--locked", *cargo_tests, "--no-run"],
             ["nextest", "run", "--locked", *cargo_tests,
              "-E", "not binary(unified_parity) or test(/^unified_parser_matches_the_golden_oracle::/)"],
-            ["nextest", "run", "--workspace", "--all-targets", "--locked", "--run-ignored", "only", "--no-tests=warn",
-             "-E", IGNORED_FILTER],
-            ["test", "-p", "dynamo-multimodal", "--all-targets", "--all-features", "--locked"],
-            ["nextest", "run", "-p", "dynamo-multimodal", "--lib", "--features", "fetch", "--locked", "fetch::"],
-            ["nextest", "run", "-p", "dynamo-multimodal", "--lib", "--features", "fetch-native-tls", "--locked", "fetch::"],
-            ["tree", "--locked", "-p", "dynamo-multimodal", "--features", "fetch-native-tls", "-e", "normal", "--target", "all",
-             "--prefix", "none", "--format", "{p}"],
-            ["nextest", "run", "-p", "dynamo-multimodal", "--all-targets", "--all-features", "--locked", "--run-ignored", "only",
-             "--no-tests=warn", "-E", "not test(/^video_decode::/)"],
-            ["test", "--doc", "--locked", "-p", "dynamo-multimodal", "-p", "dynamo-parsers-v2-py"],
-            ["clippy", "--all-targets", "--all-features", "--locked", "-p", "dynamo-multimodal", "-p", "dynamo-parsers-v2-py",
-             "-p", "dynamo-decisions", "-p", "dynamo-parsers-v2", "--", "-D", "warnings"],
-            ["publish", "--workspace", "--dry-run", "--locked"],
+            ["test", "--doc", "--locked", "-p", "dynamo-parsers-v2-py"],
+            ["clippy", "--all-targets", "--all-features", "--locked", "-p", "dynamo-parsers-v2-py",
+             "-p", "dynamo-parsers-v2", "--", "-D", "warnings"],
         ]
         assert len({item["golden_root"] for item in cargo[2:]}) == 1
     if fault.startswith("multimodal"):
-        args = [item["args"] for item in trace]
+        args = [item["args"] for item in trace if item["tool"] == "cargo"]
         tests = ["nextest", "run", "--workspace", "--all-targets", "--locked", "-E", "package(dynamo-multimodal)"]
         assert args[:3] == [["machete", "multimodal"], ["fmt", "-p", "dynamo-multimodal", "--", "--check"],
                             [*tests, "--no-run"]]
@@ -412,7 +403,9 @@ def test_rust_ci_retains_real_receipts_only_after_tests_start(tmp_path, fault, c
             ["clippy", "--workspace", "--all-targets", "--all-features", "--locked", "--", "-D", "warnings"],
             ["publish", "-p", "dynamo-multimodal", "--dry-run", "--locked"],
         ]
-        if fault == "multimodal-features-fail":
+        if fault == "multimodal-actions-sudo":
+            assert args[3:] == multimodal_args[:1]
+        elif fault == "multimodal-features-fail":
             assert args[3:] == multimodal_args[:2]
         elif fault == "multimodal-tests-fail":
             assert args[3:] == multimodal_args[:-2]

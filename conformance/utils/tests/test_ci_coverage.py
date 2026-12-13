@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import tomllib
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -538,6 +539,31 @@ def test_workflow_publishes_before_qualification_and_requires_every_lane():
     assert conversion < phase("catalog") < phase("publish") < phase("verify")
 
 
+def test_bazel_multimodal_feature_repositories_use_workspace_cargo_checksums():
+    root = Path(__file__).resolve().parents[3]
+    cargo = tomllib.loads((root / "Cargo.lock").read_text())
+    checksums = {(pkg["name"], pkg["version"]): pkg["checksum"]
+                 for pkg in cargo["package"] if "checksum" in pkg}
+    lock = json.loads((root / "MODULE.bazel.lock").read_text())
+    variants = {"multimodal_feature_deps", "reqwest_native_tls", "reqwest_both_tls"}
+    verified = set()
+    for extension, platforms in lock["moduleExtensions"].items():
+        if not extension.endswith("%crate"):
+            continue
+        for platform_build in platforms.values():
+            for repo, spec in platform_build["generatedRepoSpecs"].items():
+                variant, separator, _ = repo.partition("__")
+                if not separator or variant not in variants:
+                    continue
+                attributes = spec["attributes"]
+                url = attributes["urls"][0]
+                registry, package, version, filename = url.rsplit("/", 3)
+                assert (registry, filename) == ("https://static.crates.io/crates", "download"), repo
+                assert checksums[package, version] == attributes["sha256"], repo
+                verified.add(variant)
+    assert verified == variants
+
+
 @pytest.mark.parametrize(("paths", "conformance", "rust", "compat", "options"), [
     ([".github/CODEOWNERS"], False, False, False, {}),
     (["README.md"], False, False, False, {}),
@@ -547,7 +573,8 @@ def test_workflow_publishes_before_qualification_and_requires_every_lane():
     (["deny.toml"], False, True, False, {}),
     (["parsers/v2/CUSTOM_PARSERS.md"], False, True, False, {}),
     (["conformance/README.md"], True, False, False, {}),
-    (["multimodal/src/x.rs"], False, True, False, {}),
+    (["multimodal/src/x.rs"], False, False, False, {}),
+    (["multimodal/Cargo.toml"], False, True, False, {}),
     (["parsers/v2/src/lib.rs"], True, True, True, {}),
     ([".github/workflows/ci.yml"], True, True, True, {}),
     (["Cargo.lock"], True, True, True, {}),
@@ -649,7 +676,7 @@ def test_bazel_scope_uses_task_dependencies_and_fails_closed(tmp_path, paths, co
         "doc = '//:parsers/v2/CUSTOM_PARSERS.md'\n"
         "corpus = '//:conformance/README.md'\n"
         "tasks = {\n"
-        "    'cargo_rust': common | {parser, qwen, doc, '//:deny.toml', '//:parsers/v2/README.md', '//:tools/rust.sh', '//:multimodal/src/x.rs'},\n"
+        "    'cargo_rust': common | {parser, qwen, doc, '//:deny.toml', '//:parsers/v2/README.md', '//:tools/rust.sh', '//:multimodal/Cargo.toml'},\n"
         "    'conformance': common | {parser, qwen, corpus},\n"
         "    'structural_tag_compat': common | {parser, qwen},\n"
         "}\n"
@@ -726,7 +753,8 @@ def test_ci_task_graph_matches_repository_readers():
     assert {"deny.toml", "tools/rust.sh", "tools/cargo-tools.env", "conformance/utils/src/gen_unified_golden.py",
             "conformance/utils/src/report_capture_verification.py", "conformance/utils/structural-tag-requirements.in",
             "conformance/utils/src/parser_families.yaml", "parsers/v2/CUSTOM_PARSERS.md",
-            "parsers/v2-py/Cargo.toml", "multimodal/src/lib.rs"} <= cargo
+            "parsers/v2-py/Cargo.toml", "multimodal/Cargo.toml"} <= cargo
+    assert "multimodal/src/lib.rs" not in cargo
     assert {"parsers/v2/tests/check_structural_tag_xgrammar.py", "conformance/utils/structural-tag-requirements.in",
             "parsers/v2/src/tool_calling/qwen3_coder.rs"} <= compat
     xgrammar_inputs = {"parsers/v2/tests/check_structural_tag_xgrammar.py",

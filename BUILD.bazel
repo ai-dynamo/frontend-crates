@@ -1,8 +1,9 @@
 # Cargo workspace members built and tested by Bazel, plus Cargo hygiene checks.
-# Cargo.toml remains the dependency authority. multimodal (native media
-# libraries), parsers/v2-py (PyO3), and the conformance report tests stay
-# Cargo-only for now.
+# Cargo.toml remains the dependency authority. The PyO3 and Git-backed
+# conformance report checks still run in Cargo.
 load("@rules_shell//shell:sh_test.bzl", "sh_test")
+load("//tools/bazel:libtest.bzl", "configured_rust_test")
+load("//tools/bazel:multimodal.bzl", "multimodal_tests")
 load("//tools/bazel:python.bzl", "python_output_dir")
 load("//tools/bazel:rust.bzl", "workspace_crate")
 
@@ -86,7 +87,18 @@ workspace_crate(path = "protocols", crate_name = "dynamo_protocols")
 
 workspace_crate(path = "decisions", crate_name = "dynamo_decisions", deps = [":protocols"])
 
+workspace_crate(
+    path = "decisions",
+    crate_name = "dynamo_decisions",
+    suffix = "_utoipa",
+    crate_features = ["utoipa"],
+    deps = [":protocols_schema"],
+    doc_test = False,
+)
+
 workspace_crate(path = "tokenizers", crate_name = "dynamo_tokenizers")
+
+multimodal_tests()
 
 workspace_crate(path = "parsers/structural-tag", crate_name = "dynamo_structural_tag")
 
@@ -128,6 +140,22 @@ workspace_crate(
 
 # Feature builds that the Cargo job runs with --features.
 workspace_crate(
+    path = "parsers/v2",
+    crate_name = "dynamo_parsers_v2",
+    deps = [":parsers_structural-tag"],
+    explicit_tests = _V2_EXPLICIT_TESTS,
+    suffix = "_arbitrary_precision",
+    crate_features = ["arbitrary-precision"],
+    # Match Cargo feature unification, including serde_json used transitively.
+    per_crate_rustc_flags = ['external/rules_rust++crate+crates__serde_json-@--cfg=feature="arbitrary_precision"'],
+    rustc_flags = ["-Copt-level=2"],
+    tests = ["harmony_continuation_allocations"],
+    doc_test = False,
+    test_data_by_test = _O200K_TEST_DATA_BY_TEST,
+    test_env_by_test = _O200K_TEST_ENV_BY_TEST,
+)
+
+workspace_crate(
     path = "protocols",
     crate_name = "dynamo_protocols",
     suffix = "_schema",
@@ -135,6 +163,30 @@ workspace_crate(
     # Optional in [dependencies]; protocols lists it as a dev-dependency too so
     # Bazel's default-feature resolution includes it.
     deps = ["@crates//:utoipa"],
+)
+
+workspace_crate(
+    path = "protocols",
+    crate_name = "dynamo_protocols",
+    suffix = "_experimental_openpi",
+    crate_features = ["experimental-openpi"],
+    tests = ["openpi"],
+    unit_test = False,
+    doc_test = False,
+)
+
+# These cases need the lean Python verifier. The exclusions in tools/rust.sh
+# keep the failing, external and manually driven ignored cases out of CI.
+configured_rust_test(
+    name = "parsers_v1_ignored_test",
+    binary = ":parsers_v1_unit_test",
+    args = [
+        "--ignored",
+        "--exact",
+        "tool_calling::structural_tag::inkling::tests::inkling_json_whitespace_xgrammar",
+        "tool_calling::structural_tag::tests::escaped_local_ref_xml_xgrammar",
+    ],
+    per_crate_rustc_flags = [],
 )
 
 workspace_crate(
@@ -307,6 +359,22 @@ workspace_crate(
     test_env_by_test = _O200K_TEST_ENV_BY_TEST,
 )
 
+workspace_crate(
+    path = "conformance",
+    crate_name = "dynamo_conformance_fixtures_v2",
+    suffix = "_openpi",
+    dev_deps = [":protocols_experimental_openpi"],
+    tests = ["openpi_reference"],
+    unit_test = False,
+    doc_test = False,
+    test_compile_data = {"openpi_reference": [
+        "conformance/fixtures-openpi/inputs.jsonl",
+        "conformance/fixtures-openpi/known-differences.yaml",
+        "conformance/fixtures-openpi/server-frames.jsonl",
+        "conformance/fixtures-openpi/vllm_omni.jsonl",
+    ]},
+)
+
 filegroup(
     name = "glm47_schema_matrix",
     srcs = [
@@ -350,13 +418,9 @@ filegroup(
     name = "cargo_job_inputs",
     srcs = glob([
         "conformance/**",
-        "decisions/**",
-        "examples/dynamo-demo-server/**",
-        "multimodal/**",
         "parsers/**",
         "protocols/**",
         "renderer/**",
-        "server/**",
         "tokenizers/**",
     ], exclude = [
         "conformance/CONFORMANCE_v2.html",
@@ -366,17 +430,18 @@ filegroup(
         "**/__pycache__/**",
         "**/target/**",
     ]) + [
+        "decisions/Cargo.toml",
+        "examples/dynamo-demo-server/Cargo.toml",
+        "multimodal/Cargo.toml",
+        "server/Cargo.toml",
         "deny.toml",
         "tools/rust.sh",
         "tools/cargo-tools.env",
         "tools/check_dev_dependencies.py",
-        ":decisions",
-        ":examples_dynamo-demo-server",
         ":parsers_v1",
         ":parsers_v2",
         ":protocols",
         ":renderer",
-        ":server",
         ":tokenizers",
     ],
     visibility = ["//tools/bazel:__pkg__"],

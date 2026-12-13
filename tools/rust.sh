@@ -66,7 +66,7 @@ multimodal_checks() {
   run 'Multimodal ignored tests' cargo nextest run -p dynamo-multimodal --all-targets --all-features --locked --run-ignored only --no-tests=warn -E 'not test(/^video_decode::/)'
 }
 
-# Keep this mode the dynamo-multimodal part of the steps below. It skips cargo deny and the dev-dependency check: tools/scope.sh selects all when their inputs change.
+# Cargo-only fallback for multimodal. Manifest and policy changes select all.
 if [[ "$mode" == multimodal ]]; then
   run 'Unused dependencies' cargo machete multimodal
   run 'Formatting' cargo fmt -p dynamo-multimodal -- --check
@@ -93,10 +93,8 @@ if [[ "$mode" == multimodal ]]; then
   run 'Publishability' cargo publish -p dynamo-multimodal --dry-run --locked
   exit 0
 fi
-# Bazel (tools/bazel/ci.sh) owns machete, clippy and rustfmt for its crates,
-# doctests, the XGrammar contracts, and every test it can run hermetically. This
-# script keeps what Bazel can't: native video libs, PyO3, non-default features,
-# git provenance, and the capture receipts.
+# The normal push lane keeps registry policy, Git-backed capture checks and
+# the Cargo lint/doc configurations that the Bazel graph does not cover.
 if [[ "$mode" == full ]]; then
   run 'Unused dependencies' cargo machete
 fi
@@ -114,33 +112,36 @@ if [[ -z "${CONFORMANCE_GRAMMAR_PYTHON:-}" ]]; then
   export CONFORMANCE_GRAMMAR_PYTHON="$runtime/structural-tag-venv/bin/python"
 fi
 
-# The report tests read git provenance or write capture receipts. Keep OpenPI
-# here because the protocol cases require the feature that Bazel does not select.
-cargo_tests=(-p dynamo-conformance-fixtures-v2 -p dynamo-protocols
-  --test unified_render --test capture_cross_version --test unified_parity
-  --test openpi_reference --test openpi)
+# The report tests read Git provenance or write capture receipts.
+cargo_tests=(-p dynamo-conformance-fixtures-v2
+  --test unified_render --test capture_cross_version --test unified_parity)
 if [[ "$mode" == full ]]; then
   run 'Structural-tag contracts' cargo test --locked -p dynamo-parsers-v2 --test structural_tag_xgrammar -- --ignored --nocapture
   run 'Workspace test build' cargo test --workspace --all-targets --locked --no-run
-  # Publish receipts after test failures, but never when an earlier check skipped the tests.
-  tests_started=true
-  if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
-    printf 'capture_report_directory=%s\n' "$CONFORMANCE_CAPTURE_REPORT_DIR" >> "$GITHUB_OUTPUT"
-  fi
-  run 'Workspace tests' cargo nextest run --workspace --all-targets --locked
-  run 'Optimized Python grammar' env PYTHONOPTIMIZE=1 cargo test --workspace --locked --test unified_parity structural_response_case_checks_the_schema_before_parsing
-  run 'Parser recovery work bounds' cargo test --locked -p dynamo-parsers-v2 --features test-utils --test gemma4_native_recovery
-  run 'Protocol schema' cargo test -p dynamo-protocols --features protocol-schema --locked
 else
-  run 'Cargo-only test build' cargo test --locked "${cargo_tests[@]}" --no-run
-  # Publish receipts after test failures, but never when an earlier check skipped the tests.
-  tests_started=true
-  if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
-    printf 'capture_report_directory=%s\n' "$CONFORMANCE_CAPTURE_REPORT_DIR" >> "$GITHUB_OUTPUT"
-  fi
-  run 'Cargo-only tests' cargo nextest run --locked "${cargo_tests[@]}" \
-    -E 'not binary(unified_parity) or test(/^unified_parser_matches_the_golden_oracle::/)'
+  run 'Capture test build' cargo test --locked "${cargo_tests[@]}" --no-run
 fi
+
+# Publish receipts after test failures, but never when an earlier check skipped the tests.
+tests_started=true
+if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
+  printf 'capture_report_directory=%s\n' "$CONFORMANCE_CAPTURE_REPORT_DIR" >> "$GITHUB_OUTPUT"
+fi
+
+if [[ "$mode" == all ]]; then
+  run 'Capture tests' cargo nextest run --locked "${cargo_tests[@]}" \
+    -E 'not binary(unified_parity) or test(/^unified_parser_matches_the_golden_oracle::/)'
+  run 'Doctests' cargo test --doc --locked -p dynamo-parsers-v2-py
+  run 'Clippy' cargo clippy --all-targets --all-features --locked -p dynamo-parsers-v2-py \
+    -p dynamo-parsers-v2 -- -D warnings
+  exit 0
+fi
+
+run 'Workspace tests' cargo nextest run --workspace --all-targets --locked
+run 'Optimized Python grammar' env PYTHONOPTIMIZE=1 cargo test --workspace --locked --test unified_parity structural_response_case_checks_the_schema_before_parsing
+run 'Parser recovery work bounds' cargo test --locked -p dynamo-parsers-v2 --features test-utils --test gemma4_native_recovery
+run 'Protocol schema' cargo test -p dynamo-protocols --features protocol-schema --locked
+run 'Parser arbitrary precision' cargo test --locked -p dynamo-parsers-v2 --features arbitrary-precision --lib --test harmony_continuation_allocations
 # CI runs every ignored test except these. Add a new exception here with its reason.
 not_run=(
   # Other steps run these.
@@ -171,14 +172,7 @@ not_run=(
 )
 run 'Ignored tests' cargo nextest run --workspace --all-targets --locked --run-ignored only --no-tests=warn -E "$(IFS='|'; echo "not (${not_run[*]})")"
 multimodal_checks
-if [[ "$mode" == full ]]; then
-  # nextest excludes doctests, so they need their own invocation.
-  run 'Doctests' cargo test --workspace --doc --locked
-  run 'Clippy' cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
-else
-  run 'Doctests' cargo test --doc --locked -p dynamo-multimodal -p dynamo-parsers-v2-py
-  # Bazel lints default features; these crates have the other features or aren't in Bazel.
-  run 'Clippy' cargo clippy --all-targets --all-features --locked -p dynamo-multimodal -p dynamo-parsers-v2-py \
-    -p dynamo-decisions -p dynamo-parsers-v2 -- -D warnings
-fi
+# Nextest excludes doctests, so they need their own invocation.
+run 'Doctests' cargo test --workspace --doc --locked
+run 'Clippy' cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
 run 'Publishability' cargo publish --workspace --dry-run --locked

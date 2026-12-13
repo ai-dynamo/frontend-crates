@@ -771,6 +771,16 @@ async fn resolve_filtered(
     host: &str,
     allow_private: bool,
 ) -> Result<Vec<SocketAddr>, Box<dyn std::error::Error + Send + Sync>> {
+    // Loopback HTTP fixtures also run in sandboxes without /etc/hosts.
+    #[cfg(test)]
+    if host == "localhost" {
+        let answer = SocketAddr::from(([127, 0, 0, 1], 0));
+        return Ok(filter_resolved(
+            host,
+            std::iter::once(answer),
+            allow_private,
+        )?);
+    }
     let answers = tokio::net::lookup_host((host, 0_u16)).await?;
     Ok(filter_resolved(host, answers, allow_private)?)
 }
@@ -1132,8 +1142,7 @@ mod fetcher_tests {
 
     #[tokio::test]
     async fn resolver_refuses_a_name_that_resolves_to_loopback() {
-        // `localhost` resolves to loopback on every platform; this is the code
-        // path reqwest's resolver hook runs for each connection.
+        // Use the loopback fixture through the same filter as reqwest's resolver hook.
         let err = resolve_filtered("localhost", false).await.unwrap_err();
         assert!(err.downcast_ref::<Rejected>().is_some(), "{err}");
         assert!(
