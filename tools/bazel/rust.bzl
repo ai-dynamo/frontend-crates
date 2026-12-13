@@ -22,6 +22,7 @@ def _workspace_test(name, per_crate_rustc_flags, shard_count, **kwargs):
 def workspace_crate(
         path,
         crate_name,
+        bazel_path = None,
         deps = [],
         dev_deps = [],
         main_only = False,
@@ -61,10 +62,12 @@ def workspace_crate(
     for `[[bin]]` entries with an explicit path (name -> path under the package).
     `compile_data` lists files the library embeds with include_str!.
 
-    All packages share the root BUILD file, so `path` replaces the Bazel package
-    for source globs, Cargo dependency lookup, and CARGO_MANIFEST_DIR.
+    `path` identifies the Cargo workspace path and dependency metadata. `bazel_path`
+    identifies source paths relative to the BUILD package; it defaults to `path`.
     """
     base = path.replace("/", "_")
+    source_path = path if bazel_path == None else bazel_path
+    source_prefix = source_path + "/" if source_path else ""
     name = base + suffix
     environment = {"CARGO_MANIFEST_DIR": path}
 
@@ -88,16 +91,16 @@ def workspace_crate(
         excluded = test_deps_exclude.get(test, [])
         return {alias: dep for alias, dep in test_aliases.items() if dep not in excluded}
 
-    fixtures = native.glob([path + "/tests/fixtures/**", path + "/tests/data/**"], allow_empty = True) if include_package_fixtures else []
-    support = native.glob([path + "/tests/support/**", path + "/tests/common/**"], allow_empty = True)
+    fixtures = native.glob([source_prefix + "tests/fixtures/**", source_prefix + "tests/data/**"], allow_empty = True) if include_package_fixtures else []
+    support = native.glob([source_prefix + "tests/support/**", source_prefix + "tests/common/**"], allow_empty = True)
 
     library = ":" + (name if crate_features or not suffix else base)
     if library == ":" + name:
         _library(main_only)(
             name = name,
             crate_name = crate_name,
-            crate_root = path + ("/src/main.rs" if main_only else "/src/lib.rs"),
-            srcs = native.glob([path + "/src/**/*.rs"], exclude = [path + "/src/bin/**"]),
+            crate_root = source_prefix + ("src/main.rs" if main_only else "src/lib.rs"),
+            srcs = native.glob([source_prefix + "src/**/*.rs"], exclude = [source_prefix + "src/bin/**"]),
             edition = "2024",
             crate_features = crate_features,
             rustc_flags = rustc_flags,
@@ -128,10 +131,10 @@ def workspace_crate(
         )
     if not suffix:
         discovered = {
-            source.removeprefix(path + "/src/bin/").removesuffix(".rs"): source
-            for source in native.glob([path + "/src/bin/*.rs"], allow_empty = True)
+            source.removeprefix(source_prefix + "src/bin/").removesuffix(".rs"): source
+            for source in native.glob([source_prefix + "src/bin/*.rs"], allow_empty = True)
         }
-        for binary, source in (discovered | {name: path + "/" + file for name, file in binaries.items()}).items():
+        for binary, source in (discovered | {name: source_prefix + file for name, file in binaries.items()}).items():
             binary_deps = [":" + name] + normal
             binary_test_name = binary + "_unit_test"
             rust_binary(
@@ -168,19 +171,19 @@ def workspace_crate(
             # to resolve transitive workspace-crate metadata.
             rustdoc_flags = ["-Ldependency=."],
         )
-    shared = native.glob([path + "/tests/common/**/*.rs", path + "/tests/support/**/*.rs"], allow_empty = True)
+    shared = native.glob([source_prefix + "tests/common/**/*.rs", source_prefix + "tests/support/**/*.rs"], allow_empty = True)
     roots = {}
-    for source in native.glob([path + "/tests/*.rs"], allow_empty = True):
-        roots[source.removeprefix(path + "/tests/").removesuffix(".rs")] = (source, [])
-    standalone = [path + "/" + source for source in explicit_tests.values()]
-    for source in native.glob([path + "/tests/*/main.rs"], allow_empty = True):
+    for source in native.glob([source_prefix + "tests/*.rs"], allow_empty = True):
+        roots[source.removeprefix(source_prefix + "tests/").removesuffix(".rs")] = (source, [])
+    standalone = [source_prefix + source for source in explicit_tests.values()]
+    for source in native.glob([source_prefix + "tests/*/main.rs"], allow_empty = True):
         directory = source.removesuffix("/main.rs")
-        roots[directory.removeprefix(path + "/tests/")] = (
+        roots[directory.removeprefix(source_prefix + "tests/")] = (
             source,
             native.glob([directory + "/**/*.rs"], exclude = standalone),
         )
     for test, relative in explicit_tests.items():
-        roots[test] = (path + "/" + relative, [])
+        roots[test] = (source_prefix + relative, [])
     for test, (source, local) in roots.items():
         if tests != None and test not in tests:
             continue

@@ -34,6 +34,13 @@ from conformance.utils.tests import MODEL_CONTRACTS
 from conformance.utils.tests.test_unified_history import _change, _request, _write_capture, _write_family
 
 ROOT = Path(__file__).resolve().parents[3]
+STORE = ROOT / "conformance/fixtures-unified-v2"
+REGISTRY_PATH = ROOT / "conformance/utils/src/parser_families.yaml"
+_V1_REGISTRY = yaml.safe_load(REGISTRY_PATH.read_text())["unified"]
+V1_BATCH_FAMILIES = sorted(
+    family for family, entry in _V1_REGISTRY.items()
+    if entry.get("input_mode") != "admitted_pieces"
+)
 
 
 @pytest.mark.parametrize("source_kind,expected", [("absent", False), ("unsupported", True), ("supported", False)])
@@ -160,15 +167,9 @@ def test_all_engine_inventory_retains_stable_releases_yanks_and_source_blockers(
             assert all(len(artifact["sha256"]) == 64 and isinstance(artifact["yanked"], bool) for artifact in target["artifacts"])
 
 
-def test_v1_history_covers_registered_families_and_refreshes_current_snapshots():
-    store = ROOT / "conformance/fixtures-unified-v2"
-    registry = yaml.safe_load((ROOT / "conformance/utils/src/parser_families.yaml").read_text())["unified"]
-    legacy_families = {
-        family for family, entry in registry.items()
-        if entry["native"] is False
-        and not (store / "families" / family / "dynamo_v2.yaml").exists()
-    }
-    families = {path.parent.name for path in (store / "families").glob("*/inputs_and_golden.yaml")}
+def test_v1_history_registry_matches_authored_families():
+    registry = yaml.safe_load(REGISTRY_PATH.read_text())["unified"]
+    families = {path.parent.name for path in (STORE / "families").glob("*/inputs_and_golden.yaml")}
     assert families == set(registry)
     # Published v1 probes consume text; model-bound admitted pieces have no v1 capture.
     batch_families = {family for family in families
@@ -179,38 +180,51 @@ def test_v1_history_covers_registered_families_and_refreshes_current_snapshots()
     implementations = {"dynamo_v1", "dynamo_v1_jail"}
     for family in no_parser:
         for implementation in implementations:
-            latest = store / "families" / family / f"{implementation}.yaml"
+            latest = STORE / "families" / family / f"{implementation}.yaml"
             assert not latest.exists(), latest
         assert "dynamo_v1" not in registry[family].get("capture_pipelines", {}), family
-    batch_families -= no_parser
+    legacy_families = {
+        family for family in ("llama3_json", "qwen25")
+        if registry[family]["native"] is False
+        and not (STORE / "families" / family / "dynamo_v2.yaml").exists()
+    }
     assert {"llama3_json", "qwen25"} <= legacy_families
-    for path in (store / "families").glob("*/dynamo_v1*.yaml"):
-        identity = unified_history.source_identity(path.relative_to(store).as_posix())
+
+
+@pytest.mark.parametrize("family", V1_BATCH_FAMILIES)
+def test_v1_history_refreshes_current_family_snapshots(family):
+    registry = yaml.safe_load(REGISTRY_PATH.read_text())["unified"]
+    family_root = STORE / "families" / family
+    implementations = {"dynamo_v1", "dynamo_v1_jail"}
+    if family in V1_UNAVAILABLE_FAMILIES:
+        return
+    legacy = registry[family]["native"] is False and not (family_root / "dynamo_v2.yaml").exists()
+    for path in family_root.glob("dynamo_v1*.yaml"):
+        identity = unified_history.source_identity(path.relative_to(STORE).as_posix())
         if identity["implementation"] in implementations:
             assert int(identity["version"].split(".")[0]) < 11, path
-    current = capture_sources.current(ROOT)
+    current = capture_sources.current(ROOT, family)
     assert {(row["family"], row["implementation"], row["version"]) for row in current["captures"]
             if row["implementation"] in implementations} == {
-        (family, implementation, PINNED_LATEST_V1) for family in batch_families for implementation in implementations
+        (family, implementation, PINNED_LATEST_V1) for implementation in implementations
     }
-    for family in sorted(batch_families):
-        authored = unified_history.load_yaml(store / "families" / family / "inputs_and_golden.yaml")
-        active = {key: case for key, case in authored["cases"].items() if case["lifecycle"] == "active"}
-        if family in legacy_families:
-            assert {case["scenario"] for case in active.values()} == {
-                case_id[len("UNIFIED."):].rsplit(".", 1)[0] for case_id in golden.build_cases(family)
-            }
-        for implementation in implementations:
-            version, records = latest_records(ROOT, family, implementation, catalog=current)
-            assert version == PINNED_LATEST_V1
-            assert records.keys() == active.keys()
-            for key, record in records.items():
-                assert typed_equal(record["capture_input"], active[key]["request"])
-                origin = record.get("producer_origin") or record[f"{implementation}_capture_provenance"]
-                assert origin["version"] == version
-                assert origin["implementation"] == implementation
-                assert len(origin["results_sha256"]) == 64
-                assert execution_outcome(record, "batch")[0] != "source_build_blocker"
+    authored = unified_history.load_yaml(family_root / "inputs_and_golden.yaml")
+    active = {key: case for key, case in authored["cases"].items() if case["lifecycle"] == "active"}
+    if legacy:
+        assert {case["scenario"] for case in active.values()} == {
+            case_id[len("UNIFIED."):].rsplit(".", 1)[0] for case_id in golden.build_cases(family)
+        }
+    for implementation in implementations:
+        version, records = latest_records(ROOT, family, implementation, catalog=current)
+        assert version == PINNED_LATEST_V1
+        assert records.keys() == active.keys()
+        for key, record in records.items():
+            assert typed_equal(record["capture_input"], active[key]["request"])
+            origin = record.get("producer_origin") or record[f"{implementation}_capture_provenance"]
+            assert origin["version"] == version
+            assert origin["implementation"] == implementation
+            assert len(origin["results_sha256"]) == 64
+            assert execution_outcome(record, "batch")[0] != "source_build_blocker"
 
 
 def test_wrong_published_artifact_is_rejected_before_unpacking(monkeypatch, tmp_path):

@@ -1,0 +1,259 @@
+load("//tools/bazel:python.bzl", "python_output_dir")
+load("//tools/bazel:rust.bzl", "workspace_crate")
+load(":pytest_targets.bzl", "conformance_pytest_targets")
+load("@rules_python//python:defs.bzl", "py_test")
+
+filegroup(
+    name = "conformance_files",
+    srcs = glob(["**"], exclude = [
+        "CONFORMANCE_v2.html",
+        "unified/**",
+        "**/__pycache__/**",
+        "**/target/**",
+    ]),
+    visibility = ["//:__pkg__", "//tools/bazel:__pkg__"],
+)
+
+filegroup(
+    name = "structural_tag_requirements",
+    srcs = ["utils/structural-tag-requirements.in"],
+    visibility = ["//:__pkg__", "//tools/bazel:__pkg__"],
+)
+
+filegroup(
+    name = "glm47_schema_cases",
+    srcs = ["utils/src/glm47_schema_cases.json"],
+    visibility = ["//:__pkg__"],
+)
+
+python_output_dir(
+    name = "unified_golden",
+    args = ["--output", "{output}"],
+    python = "//tools/bazel:test_python",
+    script = "utils/src/gen_unified_golden.py",
+    srcs = [":conformance_files"],
+    visibility = ["//:__pkg__"],
+)
+
+_CONFORMANCE_TESTS = [
+    "beam_original_fixtures",
+    "beam_reference_goldens",
+    "dsml_roundtrip",
+    "guided_streaming_contract",
+    "unified_parity",
+    "unified_schema_roundtrip",
+]
+
+_CONFORMANCE_ENV = {
+    "CONFORMANCE_GOLDEN_ROOT": "$(rootpath :unified_golden)",
+    "PATH": "tools/bazel/test_python:/usr/bin:/bin",
+}
+
+workspace_crate(
+    path = "conformance",
+    bazel_path = "",
+    crate_name = "dynamo_conformance_fixtures_v2",
+    dev_deps = ["//:parsers_v1", "//:parsers_v2", "//:protocols", "//:renderer"],
+    tests = _CONFORMANCE_TESTS,
+    test_sizes = {"unified_parity": "large"},
+    test_shards = {"unified_parity": 4},
+    test_deps_exclude = {"unit_test": ["//:parsers_v1"], "doc_test": ["//:parsers_v1"]} | {
+        test: ["//:parsers_v1"]
+        for test in _CONFORMANCE_TESTS
+    },
+    test_compile_data = {test: [":conformance_files"] for test in _CONFORMANCE_TESTS},
+    test_data = [":conformance_files", ":unified_golden", "//tools/bazel:test_python"],
+    test_data_by_test = {
+        "beam_original_fixtures": ["@o200k_base_tiktoken//file"],
+        "beam_reference_goldens": ["@o200k_base_tiktoken//file"],
+    },
+    test_env = _CONFORMANCE_ENV,
+    test_env_by_test = {
+        "beam_original_fixtures": {"TIKTOKEN_ENCODINGS_BASE": "../+http_file+o200k_base_tiktoken/file"},
+        "beam_reference_goldens": {"TIKTOKEN_ENCODINGS_BASE": "../+http_file+o200k_base_tiktoken/file"},
+    },
+)
+
+workspace_crate(
+    path = "conformance",
+    bazel_path = "",
+    crate_name = "dynamo_conformance_fixtures_v2",
+    suffix = "_optimized",
+    dev_deps = ["//:parsers_v1", "//:parsers_v2", "//:protocols", "//:renderer"],
+    tests = ["unified_parity"],
+    unit_test = False,
+    doc_test = False,
+    test_deps_exclude = {"unified_parity": ["//:parsers_v1"]},
+    test_args = ["structural_response_case_checks_the_schema_before_parsing"],
+    test_compile_data = {"unified_parity": [":conformance_files"]},
+    test_data = [":conformance_files", ":unified_golden", "//tools/bazel:test_python"],
+    test_env = _CONFORMANCE_ENV | {"PYTHONOPTIMIZE": "1"},
+)
+
+workspace_crate(
+    path = "conformance/publisher",
+    bazel_path = "publisher",
+    crate_name = "conformance_publisher",
+    binaries = {"conformance-publish": "src/main.rs"},
+    compile_data = ["src/normalization.rs", "utils/tests/fixtures/normalized.yaml"],
+    test_binaries = {"publication": ["conformance-publish"]},
+)
+
+workspace_crate(
+    path = "conformance",
+    bazel_path = "",
+    crate_name = "dynamo_conformance_fixtures_v2",
+    suffix = "_openpi",
+    dev_deps = ["//:protocols_experimental_openpi"],
+    tests = ["openpi_reference"],
+    unit_test = False,
+    doc_test = False,
+    test_compile_data = {"openpi_reference": [
+        "fixtures-openpi/inputs.jsonl",
+        "fixtures-openpi/known-differences.yaml",
+        "fixtures-openpi/server-frames.jsonl",
+        "fixtures-openpi/vllm_omni.jsonl",
+    ]},
+)
+
+filegroup(
+    name = "cargo_workspace",
+    srcs = glob(["**/Cargo.toml", "**/*.rs"], exclude = ["**/target/**"]),
+    visibility = ["//:__pkg__"],
+)
+
+filegroup(
+    name = "workspace_rust_sources",
+    srcs = glob(["**/*.rs"], exclude = ["utils/**", "**/tests/fixtures/**", "**/target/**"]),
+    visibility = ["//:__pkg__"],
+)
+
+filegroup(
+    name = "cargo_job_inputs",
+    srcs = glob(["**"], exclude = [
+        "CONFORMANCE_v2.html",
+        "README.md",
+        "numeric-failures.md",
+        "unified/**",
+        "**/__pycache__/**",
+        "**/target/**",
+    ]),
+    visibility = ["//:__pkg__"],
+)
+
+filegroup(
+    name = "publication_inputs",
+    srcs = glob(["**"], exclude = [
+        ".CONFORMANCE_v2-*.json",
+        "CONFORMANCE_v2.html",
+        "CONFORMANCE_v2.json",
+        "fixtures/**",
+        "fixtures-unified-v2/**",
+        "historic-baseline.json",
+        "historic/**",
+        "publication-context.json",
+        "unified/**",
+        "utils/ci-lanes.json",
+        "viewer-catalog.json",
+        "viewer-data/**",
+        "viewer-latest-catalog.json",
+        "viewer-publication.json",
+        "viewer-resolved-catalog.json",
+        "viewer-resolved-catalog.json.gz",
+        "viewer-unified-catalog.json",
+        "**/*.md",
+        "**/*.rst",
+        "**/*.test.js",
+        "**/*.txt",
+        "**/__pycache__/**",
+        "**/node_modules/**",
+        "**/tests/**",
+    ]) + glob(["fixtures-unified-v2/**/*.yaml"], exclude = [
+        "fixtures-unified-v2/**/*-*.yaml",
+    ]) + [
+        "README.md",
+        "utils/lib/parsers/REASONING_CASES.md",
+        "utils/lib/parsers/TOOLCALLING_CASES.md",
+        "utils/lib/parsers/TOOLCALLING_STREAMING_V1_CASES.md",
+        "utils/lib/parsers/UNIFIED_CASES.md",
+    ],
+    visibility = ["//:__pkg__"],
+)
+
+filegroup(
+    name = "conformance_job_inputs",
+    srcs = glob([
+        "captures/**",
+        "fixtures*/**",
+        "utils/tests/**",
+        "viewer/**/*.test.js",
+    ], exclude = [
+        "unified/**",
+        "**/__pycache__/**",
+        "**/target/**",
+    ], allow_empty = True) + [
+        "utils/ci-lanes.json",
+        ":publication_inputs",
+        ":workspace_rust_sources",
+    ],
+    visibility = ["//:__pkg__"],
+)
+
+filegroup(
+    name = "common_fixtures",
+    srcs = glob([
+        "fixtures/**",
+        "fixtures-beam/**",
+        "fixtures-unified-v2/*.json",
+        "fixtures-unified-v2/*.yaml",
+        "fixtures-manifest.json",
+        "historic-baseline.json",
+        "history-datasets.json",
+        "all-capture-inventory.yaml",
+        "dynamo-capture-inventory.yaml",
+        "utils/ci-lanes.json",
+        "utils/replay-latest.lock",
+        "viewer/**/*.js",
+        "viewer/**/*.css",
+    ], exclude = ["**/__pycache__/**"], allow_empty = True) + ["//:.github/workflows/ci.yml"],
+)
+
+filegroup(
+    name = "pytest_sources",
+    srcs = glob(["utils/src/**", "utils/tests/**"], exclude = ["**/__pycache__/**"]),
+)
+
+filegroup(
+    name = "history_fixtures",
+    srcs = glob(["historic/**", "history-datasets/**", "history-datasets.json"], allow_empty = True),
+)
+
+filegroup(
+    name = "cross_family_inputs",
+    srcs = glob([
+        "captures/**",
+        "fixtures-unified-v2/families/**",
+        "history-datasets/**",
+    ], allow_empty = True),
+)
+
+_FAMILY_INPUTS = {
+    path.split("/")[-2]: glob([
+        "captures/" + path.split("/")[-2] + "/**",
+        "fixtures-unified-v2/families/" + path.split("/")[-2] + "/**",
+        "history-datasets/*/conformance/fixtures-unified-v2/families/" + path.split("/")[-2] + "/**",
+    ], allow_empty = True)
+    for path in glob(["fixtures-unified-v2/families/*/inputs_and_golden.yaml"])
+}
+
+conformance_pytest_targets(_FAMILY_INPUTS)
+
+filegroup(
+    name = "conformance_ci",
+    srcs = [":fixture_cross_family"] + [":fixture_" + family for family in sorted(_FAMILY_INPUTS.keys())] + [
+        "//:conformance_job_inputs",
+        "//tools/bazel:requirements.txt",
+        "//tools/bazel:scope_inputs",
+    ],
+    visibility = ["//visibility:public"],
+)

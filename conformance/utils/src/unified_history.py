@@ -1444,13 +1444,15 @@ def mutate_authored_store(root: Path, mutate: Callable[[Store], Any]) -> list[Pa
         return [destination for _candidate, destination in pairs]
 
 
-def load_store(root: Path) -> Store:
+def load_store(root: Path, family: str | None = None) -> Store:
     root = _canonical_store_root(root)
     checkout = root.parent.parent
     if capture_sources.is_current(checkout):
-        document = capture_sources.current(checkout)
+        document = capture_sources.current(checkout, family)
         implementations = sorted({row["implementation"] for row in document["captures"] if row["surface"] == "unified"})
-        store, _ = selected_materialization_store(root, [f"latest:{implementation}" for implementation in implementations])
+        store, _ = selected_materialization_store(
+            root, [f"latest:{implementation}" for implementation in implementations], family=family,
+        )
         return store
     if (checkout / capture_sources.DATASETS).is_file():
         return _routed_history_store(root)
@@ -2458,7 +2460,7 @@ def source_identity(relative: str) -> dict:
     }
 
 
-def selected_materialization_store(root: Path, captures: list[str]) -> tuple[Store, dict[str, str]]:
+def selected_materialization_store(root: Path, captures: list[str], *, family: str | None = None) -> tuple[Store, dict[str, str]]:
     """Inventory each archive once, retaining and decoding only selected members."""
     checkout = root.parent.parent
     if capture_sources.is_current(checkout):
@@ -2467,8 +2469,10 @@ def selected_materialization_store(root: Path, captures: list[str]) -> tuple[Sto
         requested = {capture.removeprefix("latest:") for capture in captures}
         if len(requested) != len(captures):
             raise ValueError("request one selected version per implementation")
-        current = capture_sources.current(checkout)
-        rows = [row for row in current["captures"] if row["surface"] == "unified" and row["implementation"] in requested]
+        current = capture_sources.current(checkout, family)
+        rows = [row for row in current["captures"]
+                if row["surface"] == "unified" and row["implementation"] in requested
+                and (family is None or row["family"] == family)]
         targets = {}
         for implementation in requested:
             versions = [row["version"] for row in rows if row["implementation"] == implementation]
@@ -2477,7 +2481,7 @@ def selected_materialization_store(root: Path, captures: list[str]) -> tuple[Sto
             if normalized_yaml.NATIVE_LATEST_LABEL not in versions:
                 targets[implementation] = max(versions, key=_capture_release_sort_key)
         resources, source_data = [], {}
-        for name, data in capture_sources.authored_sources(checkout):
+        for name, data in capture_sources.authored_sources(checkout, family):
             source_data[name.removeprefix(capture_sources.STORE + "/")] = data
             resources.append({**source_identity(name.removeprefix(capture_sources.STORE + "/")), "path": name})
         for row in rows:
@@ -2486,7 +2490,7 @@ def selected_materialization_store(root: Path, captures: list[str]) -> tuple[Sto
             resources.append({**source_identity(name.removeprefix(capture_sources.STORE + "/")), "path": name})
         store = selected_store(root, resources, targets, source_data=source_data,
                                preselected=True, lineage=current["lineage"])
-        if capture_sources.current(checkout) != current:
+        if capture_sources.current(checkout, family) != current:
             raise ValueError("current capture changed during direct fixture read")
         return store, targets
     requested = {}

@@ -5,8 +5,9 @@ load("@rules_rust//rust:defs.bzl", "rust_test")
 load("@rules_shell//shell:sh_test.bzl", "sh_test")
 load("//tools/bazel:libtest.bzl", "configured_rust_test")
 load("//tools/bazel:multimodal.bzl", "multimodal_tests")
-load("//tools/bazel:python.bzl", "python_output_dir")
 load("//tools/bazel:rust.bzl", "workspace_crate")
+
+exports_files([".github/workflows/ci.yml"])
 
 _O200K_TEST_NAMES = [
     "beam_original_fixtures",
@@ -65,7 +66,7 @@ _O200K_TEST_ENV_BY_TEST = {
 }
 _XGRAMMAR_TEST_INPUTS = [
     "parsers/v2/tests/check_structural_tag_xgrammar.py",
-    "conformance/utils/structural-tag-requirements.in",
+    "//conformance:structural_tag_requirements",
 ]
 _XGRAMMAR_TEST_DATA = _XGRAMMAR_TEST_INPUTS + ["//tools/bazel:test_python"]
 _XGRAMMAR_TEST_ENV = {
@@ -310,110 +311,10 @@ workspace_crate(
     test_env_by_test = _O200K_TEST_ENV_BY_TEST,
 )
 
-workspace_crate(
-    path = "conformance/publisher",
-    crate_name = "conformance_publisher",
-    binaries = {"conformance-publish": "src/main.rs"},
-    compile_data = [
-        "conformance/src/normalization.rs",
-        "conformance/utils/tests/fixtures/normalized.yaml",
-    ],
-    test_binaries = {"publication": ["conformance-publish"]},
-)
-
-# Conformance tests that read only repository files and the authored golden
-# corpus. unified_render and capture_cross_version also read git provenance
-# and write the published report, so they stay Cargo-only for now.
-_CONFORMANCE_TESTS = [
-    "beam_original_fixtures",
-    "beam_reference_goldens",
-    "dsml_roundtrip",
-    "guided_streaming_contract",
-    "unified_parity",
-    "unified_schema_roundtrip",
-]
-
-# Tests and scripts read conformance files through __file__ and
-# CARGO_MANIFEST_DIR, so the whole tree (minus generated output) is an input.
-filegroup(
-    name = "conformance_files",
-    srcs = glob(["conformance/**"], exclude = [
-        "conformance/unified/**",
-        "**/__pycache__/**",
-    ]),
-)
-
-_CONFORMANCE_ENV = {
-    "CONFORMANCE_GOLDEN_ROOT": "$(rootpath :unified_golden)",
-    # Tests start `python3` by name; the pinned launcher comes first.
-    "PATH": "tools/bazel/test_python:/usr/bin:/bin",
-}
-
-python_output_dir(
-    name = "unified_golden",
-    args = ["--output", "{output}"],
-    python = "//tools/bazel:test_python",
-    script = "conformance/utils/src/gen_unified_golden.py",
-    srcs = [":conformance_files"],
-)
-
-workspace_crate(
-    path = "conformance",
-    crate_name = "dynamo_conformance_fixtures_v2",
-    dev_deps = [":parsers_v1", ":parsers_v2", ":protocols", ":renderer"],
-    tests = _CONFORMANCE_TESTS,
-    test_sizes = {"unified_parity": "large"},
-    test_shards = {"unified_parity": 4},
-    test_deps_exclude = {"unit_test": [":parsers_v1"], "doc_test": [":parsers_v1"]} | {
-        test: [":parsers_v1"]
-        for test in _CONFORMANCE_TESTS
-    },
-    # include_str! embeds conformance files at compile time.
-    test_compile_data = {test: [":conformance_files"] for test in _CONFORMANCE_TESTS},
-    test_data = [":conformance_files", ":unified_golden", "//tools/bazel:test_python"],
-    test_data_by_test = _O200K_TEST_DATA_BY_TEST,
-    test_env = _CONFORMANCE_ENV,
-    test_env_by_test = _O200K_TEST_ENV_BY_TEST,
-)
-
-# The Cargo job reruns one schema check with PYTHONOPTIMIZE=1 so asserts are stripped.
-workspace_crate(
-    path = "conformance",
-    crate_name = "dynamo_conformance_fixtures_v2",
-    suffix = "_optimized",
-    dev_deps = [":parsers_v1", ":parsers_v2", ":protocols", ":renderer"],
-    tests = ["unified_parity"],
-    unit_test = False,
-    doc_test = False,
-    test_deps_exclude = {"unified_parity": [":parsers_v1"]},
-    test_args = ["structural_response_case_checks_the_schema_before_parsing"],
-    test_compile_data = {"unified_parity": [":conformance_files"]},
-    test_data = [":conformance_files", ":unified_golden", "//tools/bazel:test_python"],
-    test_data_by_test = _O200K_TEST_DATA_BY_TEST,
-    test_env = _CONFORMANCE_ENV | {"PYTHONOPTIMIZE": "1"},
-    test_env_by_test = _O200K_TEST_ENV_BY_TEST,
-)
-
-workspace_crate(
-    path = "conformance",
-    crate_name = "dynamo_conformance_fixtures_v2",
-    suffix = "_openpi",
-    dev_deps = [":protocols_experimental_openpi"],
-    tests = ["openpi_reference"],
-    unit_test = False,
-    doc_test = False,
-    test_compile_data = {"openpi_reference": [
-        "conformance/fixtures-openpi/inputs.jsonl",
-        "conformance/fixtures-openpi/known-differences.yaml",
-        "conformance/fixtures-openpi/server-frames.jsonl",
-        "conformance/fixtures-openpi/vllm_omni.jsonl",
-    ]},
-)
-
 filegroup(
     name = "glm47_schema_matrix",
     srcs = [
-        "conformance/utils/src/glm47_schema_cases.json",
+        "//conformance:glm47_schema_cases",
         "parsers/tests/check_glm47_schema_roundtrip.py",
         "parsers/tests/glm47_schema_matrix.rs",
     ],
@@ -423,7 +324,7 @@ filegroup(
 # They rerun only when a manifest, Rust source, or policy file changes.
 filegroup(
     name = "cargo_workspace",
-    srcs = glob(["**/Cargo.toml", "**/*.rs"], exclude = ["target/**"]) + ["Cargo.lock"],
+    srcs = glob(["**/Cargo.toml", "**/*.rs"], exclude = ["target/**"]) + ["Cargo.lock", "//conformance:cargo_workspace"],
 )
 
 sh_test(
@@ -452,20 +353,16 @@ filegroup(
 filegroup(
     name = "cargo_job_inputs",
     srcs = glob([
-        "conformance/**",
         "parsers/**",
         "protocols/**",
         "renderer/**",
         "tokenizers/**",
     ], exclude = [
-        "conformance/CONFORMANCE_v2.html",
-        "conformance/README.md",
-        "conformance/numeric-failures.md",
-        "conformance/unified/**",
         "parsers/v1/tests/**",
         "**/__pycache__/**",
         "**/target/**",
     ]) + [
+        "//conformance:cargo_job_inputs",
         "decisions/Cargo.toml",
         "examples/dynamo-demo-server/Cargo.toml",
         "multimodal/Cargo.toml",
@@ -489,7 +386,7 @@ filegroup(
     srcs = [
         ":parsers_v1_unit_test",
         ":parsers_v2_xgrammar_0_2_7_structural_tag_xgrammar",
-        "conformance/utils/structural-tag-requirements.in",
+        "//conformance:structural_tag_requirements",
         "parsers/structural-tag/Cargo.toml",
         "parsers/v2/Cargo.toml",
     ],
@@ -499,42 +396,10 @@ filegroup(
 # Checked against ci_publication_cache.is_publication_input by the graph audit.
 filegroup(
     name = "publication_inputs",
-    srcs = glob(["conformance/**"], exclude = [
-        "conformance/.CONFORMANCE_v2-*.json",
-        "conformance/CONFORMANCE_v2.html",
-        "conformance/CONFORMANCE_v2.json",
-        "conformance/fixtures/**",
-        "conformance/fixtures-unified-v2/**",
-        "conformance/historic-baseline.json",
-        "conformance/historic/**",
-        "conformance/publication-context.json",
-        "conformance/unified/**",
-        "conformance/utils/ci-lanes.json",
-        "conformance/viewer-catalog.json",
-        "conformance/viewer-data/**",
-        "conformance/viewer-latest-catalog.json",
-        "conformance/viewer-publication.json",
-        "conformance/viewer-resolved-catalog.json",
-        "conformance/viewer-resolved-catalog.json.gz",
-        "conformance/viewer-unified-catalog.json",
-        "**/*.md",
-        "**/*.rst",
-        "**/*.test.js",
-        "**/*.txt",
-        "**/__pycache__/**",
-        "**/node_modules/**",
-        "**/tests/**",
-    ]) + glob(["conformance/fixtures-unified-v2/**/*.yaml"], exclude = [
-        "conformance/fixtures-unified-v2/**/*-*.yaml",
-    ]) + [
+    srcs = ["//conformance:publication_inputs"] + [
         ".gitattributes",
         "Cargo.lock",
         "Cargo.toml",
-        "conformance/README.md",
-        "conformance/utils/lib/parsers/REASONING_CASES.md",
-        "conformance/utils/lib/parsers/TOOLCALLING_CASES.md",
-        "conformance/utils/lib/parsers/TOOLCALLING_STREAMING_V1_CASES.md",
-        "conformance/utils/lib/parsers/UNIFIED_CASES.md",
         "index.html",
         "parsers/v1/src/tool_calling/config.rs",
         "parsers/v1/src/tool_calling/parsers.rs",
@@ -548,23 +413,18 @@ filegroup(
     name = "conformance_job_inputs",
     srcs = glob([
         ".github/actions/**",
-        "conformance/captures/**",
-        "conformance/fixtures*/**",
-        "conformance/utils/tests/**",
-        "conformance/viewer/**/*.test.js",
         "parsers/**/Cargo.toml",
         "parsers/**/src/**",
     ], exclude = [
-        "conformance/unified/**",
         "**/__pycache__/**",
         "**/target/**",
         "parsers/v2-py/**",
     ], allow_empty = True) + [
+        "//conformance:conformance_job_inputs",
         ".github/workflows/cleanup-bazel-pr-cache.yml",
         ".github/workflows/conformance-cleanup.yml",
         ".github/workflows/reconcile-captures.yml",
         ".github/workflows/release.yml",
-        "conformance/utils/ci-lanes.json",
         ":publication_inputs",
         ":renderer",
         ":protocols",
@@ -579,7 +439,7 @@ filegroup(
         "conformance/utils/**",
         "multimodal/tests/fixtures/**",
         "**/target/**",
-    ]),
+    ]) + ["//conformance:workspace_rust_sources"],
 )
 
 sh_test(

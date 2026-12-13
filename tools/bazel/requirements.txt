@@ -3,6 +3,8 @@
 # hashes are the PyPI SHA-256 for the Linux x86_64 CPython 3.12 wheels.
 apache-tvm-ffi==0.1.15 \
     --hash=sha256:ad968f1164b11ed969ae78c172518d2825e15177b681465bf4c46cbf30e932ef
+execnet==2.1.2 \
+    --hash=sha256:67fba928dd5a544b783f6056f449e5e3931a5c378b128bc18501f7ea79e296ec
 iniconfig==2.3.0 \
     --hash=sha256:f631c04d2c48c52b84d0d0549c99ff3859c98df65b3101406327ecc7d53fbf12
 packaging==24.0 \
@@ -13,6 +15,8 @@ pygments==2.17.2 \
     --hash=sha256:b27c2826c47d0f3219f29554824c30c5e8945175d888647acd804ddd04af846c
 pytest==9.0.2 \
     --hash=sha256:711ffd45bf766d5264d487b917733b453d917afd2b0ad65223959f59089f875b
+pytest-xdist==3.8.0 \
+    --hash=sha256:202ca578cfeb7370784a8c33d6d05bc6e13b4f25b5053c30a152269fd10f0b88
 pyyaml==6.0.1 \
     --hash=sha256:6c22bec3fbe2524cde73d7ada88f6566758a8f7227bfbf93a408a9d86bcc12a0
 typing-extensions==4.16.0 \

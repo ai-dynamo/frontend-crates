@@ -463,7 +463,8 @@ def test_browser_collection_declares_latest_and_history_dependencies(tmp_path, i
         command.append("--include-history")
     result = subprocess.run(command, cwd=root, capture_output=True, text=True,
                             env={"PATH": os.environ["PATH"], "CONFORMANCE_INCLUDE_HISTORY": "false",
-                                 "CONFORMANCE_SELECTION_DIR": str(tmp_path)})
+                                 "CONFORMANCE_SELECTION_DIR": str(tmp_path),
+                                 "PYTHONPATH": os.environ.get("PYTHONPATH", "")})
     assert result.returncode in (0, 5), result.stdout + result.stderr
     receipts = list(tmp_path.glob("*.json"))
     assert len(receipts) == 1
@@ -477,6 +478,37 @@ def test_browser_collection_declares_latest_and_history_dependencies(tmp_path, i
                "test_historical_muse_spark_popup_preserves_message_phases"}
     assert selected.intersection(latest) == (latest if scope == "publication" else set())
     assert selected.intersection(history) == (history if scope == "publication" and include_history else set())
+
+
+@pytest.mark.parametrize("node", [
+    "test_capture_sources.py::test_history_generation_pairs_latest_readers_without_ci_copy",
+    "test_generation_workers.py::test_serial_parallel_store_and_bundle_bytes",
+    "test_check_dev_dependencies.py::test_dev_dependency_on_a_workspace_crate_must_have_only_a_path",
+    "test_ci_coverage.py::test_publication_context_survives_tag_creation_and_rejects_tampering",
+    "test_viewer_publication.py::test_publication_source_integrity_and_revision",
+    "test_viewer_snapshot_parity.py::test_compact_snapshot_parity_uses_validated_capture_reader",
+])
+def test_rust_publisher_tests_are_owned_by_publication_scope(tmp_path, node):
+    root = Path(__file__).resolve().parents[3]
+    selected_by_scope = {}
+    for scope in ("fixtures", "publication"):
+        selection_dir = tmp_path / scope
+        result = subprocess.run(
+            [sys.executable, "-m", "pytest", f"conformance/utils/tests/{node}",
+             "--collect-only", "-q", "--conformance-scope", scope],
+            cwd=root, capture_output=True, text=True,
+            env={**os.environ, "CONFORMANCE_INCLUDE_HISTORY": "false",
+                 "CONFORMANCE_SELECTION_DIR": str(selection_dir)},
+        )
+        assert result.returncode in (0, 5), result.stdout + result.stderr
+        receipts = list(selection_dir.glob("*.json"))
+        assert len(receipts) == 1
+        selected = json.loads(receipts[0].read_bytes())["selected"]
+        selected_by_scope[scope] = any(
+            item.split("::")[-1].split("[")[0] == node.split("::")[-1]
+            for item in selected
+        )
+    assert selected_by_scope == {"fixtures": False, "publication": True}, node
 
 
 def test_workflow_publishes_before_qualification_and_requires_every_lane():
@@ -687,7 +719,7 @@ def test_bazel_scope_uses_task_dependencies_and_fails_closed(tmp_path, paths, co
         "    if os.environ.get('FAKE_SCOPE_ERROR') == 'rdeps': sys.exit(7)\n"
         "    changed = set(query.rsplit('set(', 1)[1].rstrip(')').split())\n"
         "    assert changed <= set.union(*tasks.values()), changed\n"
-        "    print(*(f'//tools/bazel:{task}' for task, labels in tasks.items() if labels & changed), sep='\\n')\n"
+        "    print(*({'//conformance:conformance_ci' if task == 'conformance' else f'//tools/bazel:{task}' for task, labels in tasks.items() if labels & changed}), sep='\\n')\n"
         "else:\n"
         "    sys.exit(8)\n"
     )
@@ -738,7 +770,7 @@ def test_ci_task_graph_matches_repository_readers():
     replay = {path for path in tracked
               if any(path == item or path.startswith(item + "/") for item in ci_plan.REPLAY_INPUTS)}
     cargo = sources("//tools/bazel:cargo_rust")
-    conformance = sources("//tools/bazel:conformance")
+    conformance = sources("//conformance:conformance_ci")
     compat = sources("//tools/bazel:structural_tag_compat")
     assert (publication | replay) <= conformance
     for path in sorted(cargo & tracked):
@@ -784,7 +816,8 @@ def test_ci_task_graph_matches_repository_readers():
     assert {"tools/bazel/ci.sh", "tools/bazel/BUILD.bazel"} <= cargo & conformance & compat
     assert "tools/rust.sh" not in conformance | compat
     assert "parsers/v2/README.md" in cargo
-    assert not {"tools/bazel/requirements.txt", "tools/bazel/requirements-xgrammar-0.2.7.txt",
+    assert {"tools/bazel/requirements.txt"} <= conformance
+    assert not {"tools/bazel/requirements-xgrammar-0.2.7.txt",
                 "tools/bazel/linux_sandbox_canary.sh", "tools/bazel/tool_test.sh"} & (cargo | conformance | compat)
     assert "multimodal/src/lib.rs" not in conformance
     assert "parsers/v2/CUSTOM_PARSERS.md" not in conformance

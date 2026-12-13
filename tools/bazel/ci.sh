@@ -153,10 +153,10 @@ push_scope() {
     local delta_read=false
     local -A previous_pass=(
         [//tools/bazel:cargo_rust]="${CI_PREVIOUS_RUST_SUCCESS:-false}"
-        [//tools/bazel:conformance]="${CI_PREVIOUS_CONFORMANCE_SUCCESS:-false}"
+        [//conformance:conformance_ci]="${CI_PREVIOUS_CONFORMANCE_SUCCESS:-false}"
         [//tools/bazel:structural_tag_compat]="${CI_PREVIOUS_COMPAT_SUCCESS:-false}"
     )
-    local -a ci_tasks=(//tools/bazel:cargo_rust //tools/bazel:structural_tag_compat //tools/bazel:conformance)
+    local -a ci_tasks=(//tools/bazel:cargo_rust //tools/bazel:structural_tag_compat //conformance:conformance_ci)
     local -a pending=()
     local -A task_source_labels=()
     local -a scope_bazel
@@ -214,7 +214,7 @@ push_scope() {
             case "$label" in
                 //tools/bazel:cargo_rust) rust=true ;;
                 //tools/bazel:structural_tag_compat) structural_tag_compat=true ;;
-                //tools/bazel:conformance) conformance=true ;;
+                //conformance:conformance_ci) conformance=true ;;
             esac
         done
     fi
