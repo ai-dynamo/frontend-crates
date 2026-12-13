@@ -1,31 +1,32 @@
 load("@rules_python//python:defs.bzl", "py_test")
 
-_PYTEST_DESELECT = [
-    # These checks need a checkout .git database or build/download the published
-    # v1 parser. The existing non-hermetic conformance lane still runs them.
-    "--deselect=conformance/utils/tests/test_capture_preservation.py::test_preserved_history_matches_committed_baseline",
-    "--deselect=conformance/utils/tests/test_replay_latest.py::test_latest_v1_replay_matches_committed_yaml",
-    "--deselect=conformance/utils/tests/test_ci_plan.py::test_git_facts_cli_output_reuses_release_fingerprint",
-    "--deselect=conformance/utils/tests/test_ci_plan.py::test_fixture_tests_are_owned_by_bazel_or_ci_remainder",
+_PYTEST_DEPS = [
+    "@pypi//execnet:pkg",
+    "@pypi//pygments:pkg",
+    "@pypi//pytest:pkg",
+    "@pypi//pytest_xdist:pkg",
+    "@pypi//pyyaml:pkg",
 ]
 
 def conformance_pytest_targets(family_inputs):
+    fixture_targets = []
     py_test(
         name = "fixture_cross_family",
         srcs = ["utils/tests/bazel_pytest.py"],
         main = "utils/tests/bazel_pytest.py",
-        args = ["--include-history", "--cross-family-only"] + _PYTEST_DESELECT,
-        data = [":pytest_sources", ":common_fixtures", ":history_fixtures", ":cross_family_inputs"],
-        shard_count = 8,
-        deps = [
-            "@pypi//execnet:pkg",
-            "@pypi//pygments:pkg",
-            "@pypi//pytest:pkg",
-            "@pypi//pytest_xdist:pkg",
-            "@pypi//pyyaml:pkg",
+        args = ["--include-history", "--cross-family-only"],
+        data = [
+            ":pytest_sources",
+            ":common_fixtures",
+            ":history_fixtures",
+            ":cross_family_inputs",
+            "//:conformance_test_inputs",
         ],
+        shard_count = 8,
+        deps = _PYTEST_DEPS,
         size = "large",
     )
+    fixture_targets.append(":fixture_cross_family")
 
     families = sorted(family_inputs.keys())
     for family in families:
@@ -37,14 +38,31 @@ def conformance_pytest_targets(family_inputs):
             name = "fixture_" + family,
             srcs = ["utils/tests/bazel_pytest.py"],
             main = "utils/tests/bazel_pytest.py",
-            args = ["--include-history", "--family=" + family] + _PYTEST_DESELECT,
-            data = [":pytest_sources", ":common_fixtures", ":" + family + "_inputs"],
-            deps = [
-                "@pypi//execnet:pkg",
-                "@pypi//pygments:pkg",
-                "@pypi//pytest:pkg",
-                "@pypi//pytest_xdist:pkg",
-                "@pypi//pyyaml:pkg",
+            args = ["--include-history", "--family=" + family],
+            data = [
+                ":pytest_sources",
+                ":common_fixtures",
+                ":history_fixtures",
+                ":" + family + "_inputs",
+                "//:conformance_test_inputs",
             ],
+            deps = _PYTEST_DEPS,
             size = "large",
         )
+        fixture_targets.append(":fixture_" + family)
+
+    py_test(
+        name = "bazel_fixture_inventory",
+        srcs = ["utils/tests/bazel_pytest.py"],
+        main = "utils/tests/bazel_pytest.py",
+        args = ["--emit-fixture-inventory"],
+        data = [
+            ":pytest_sources",
+            ":common_fixtures",
+            ":history_fixtures",
+            ":cross_family_inputs",
+            "//:conformance_test_inputs",
+        ] + fixture_targets,
+        deps = _PYTEST_DEPS,
+        size = "large",
+    )

@@ -11,6 +11,7 @@ import pytest
 import yaml
 
 import report_capture_verification
+from bazel_test_support import STUB_PYTHON
 
 IGNORED_FILTER = "not (" + "|".join([
     "binary_id(dynamo-parsers-v2::structural_tag_xgrammar)",
@@ -113,7 +114,7 @@ def test_rust_ci_full_mode_runs_the_pre_bazel_cargo_set_and_publishes_receipts(t
     commands = tmp_path / "commands"
     commands.mkdir()
     cargo = commands / "cargo"
-    cargo.write_text(f"#!{sys.executable}\n" + textwrap.dedent("""\
+    cargo.write_text(f"#!{STUB_PYTHON}\n" + textwrap.dedent("""\
         import json
         import os
         import sys
@@ -260,7 +261,7 @@ def test_rust_ci_retains_real_receipts_only_after_tests_start(tmp_path, fault, c
     root = Path(__file__).resolve().parents[3]
     commands = tmp_path / "commands"
     commands.mkdir()
-    stub = f"#!{sys.executable}\n" + textwrap.dedent(f"""\
+    stub = f"#!{STUB_PYTHON}\n" + textwrap.dedent(f"""\
         import json
         import os
         import sys

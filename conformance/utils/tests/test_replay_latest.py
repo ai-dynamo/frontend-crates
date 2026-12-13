@@ -154,6 +154,13 @@ def test_latest_v1_replay_registry_matches_the_authored_corpus():
     registered = yaml.safe_load(replay_latest.parser_families_path().read_bytes())["unified"]
     assert authored == set(registered)
     assert replay_latest.V1_UNAVAILABLE_FAMILIES == {"beam", "mistral_4", "muse_glimmer", "muse_spark", "solar_open2"}
+    catalog = capture_sources.current(root)
+    rows = [row for row in catalog["captures"]
+            if row["surface"] == "unified" and row["implementation"] in {"dynamo_v1", "dynamo_v1_jail"}]
+    recorded = {row["family"] for row in rows}
+    assert len(recorded) == 27 and len(rows) == 54
+    assert "ergo" not in recorded
+    assert not recorded & replay_latest.V1_UNAVAILABLE_FAMILIES
 
 
 REPLAY_FAMILIES = sorted(

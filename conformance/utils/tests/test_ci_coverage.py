@@ -1079,13 +1079,13 @@ def test_bazel_explicit_tests_match_cargo_test_targets():
         assert bazel == cargo, path
 
 
-def test_bazel_scheduled_and_dispatched_tests_ignore_test_result_cache(tmp_path):
+def test_bazel_scheduled_and_dispatched_tests_ignore_test_result_cache(tmp_path, linux_ci_commands):
     root = Path(__file__).resolve().parents[3]
-    commands = tmp_path / "commands"
-    commands.mkdir()
+    commands = linux_ci_commands
     bazel = commands / "bazel"
     bazel.write_text(
         "#!/usr/bin/env bash\n"
+        "if [[ \"$*\" == *\"info bazel-testlogs\"* ]]; then printf '%s\\n' \"$BAZEL_TESTLOGS\"; exit 0; fi\n"
         "printf '%s\\n' \"$@\" > \"$BAZEL_ARGS\"\n"
         "printf 'INFO: 1 processes\\nINFO: Elapsed time: 1.0s, Critical Path: 0.1s\\n'\n"
         "printf 'Build completed successfully\\nExecuted 2 out of 5 tests: 2 tests pass.\\n'\n"
@@ -1107,6 +1107,8 @@ def test_bazel_scheduled_and_dispatched_tests_ignore_test_result_cache(tmp_path)
             "RUNNER_TEMP": str(runner_temp),
             "GITHUB_STEP_SUMMARY": str(tmp_path / f"{event}-summary"),
             "BAZEL_ARGS": str(arguments),
+            "BAZEL_TESTLOGS": str(tmp_path / "testlogs"),
+            "BAZEL_COVERAGE_ARGS": str(tmp_path / f"{event}-coverage-args"),
         }
         result = subprocess.run(["bash", str(root / "tools/bazel/ci.sh"), "test"], cwd=root,
                                 env=environment, capture_output=True, text=True)
@@ -1129,6 +1131,9 @@ def linux_ci_commands(tmp_path):
     readlink = commands / "readlink"
     readlink.write_text("#!/usr/bin/env bash\nprintf 'net:[12345]\\n'\n")
     readlink.chmod(0o755)
+    python = commands / "python3"
+    python.write_text("#!/usr/bin/env bash\nprintf '%s\\0' \"$@\" >> \"$BAZEL_COVERAGE_ARGS\"\n")
+    python.chmod(0o755)
     return commands
 
 
@@ -1138,6 +1143,7 @@ def test_bazel_ci_requires_linux_sandbox_and_runs_the_isolation_canary(tmp_path,
     bazel = commands / "bazel"
     bazel.write_text(
         "#!/usr/bin/env bash\n"
+        "if [[ \"$*\" == *\"info bazel-testlogs\"* ]]; then printf '%s\\n' \"$BAZEL_TESTLOGS\"; exit 0; fi\n"
         "printf '%s\\0' '--CALL--' \"$@\" >> \"$BAZEL_ARGS\"\n"
         "if [[ \"$*\" == *linux_sandbox_canary_test* ]]; then\n"
         "  printf 'INFO: 1 processes: 1 linux-sandbox.\\nINFO: Elapsed time: 0.1s, Critical Path: 0.1s\\nBuild completed successfully\\nExecuted 1 out of 1 tests: 1 test passes.\\nlinux-sandbox isolation canary passed\\n'\n"
@@ -1160,11 +1166,14 @@ def test_bazel_ci_requires_linux_sandbox_and_runs_the_isolation_canary(tmp_path,
         "RUNNER_TEMP": str(runner_temp),
         "GITHUB_STEP_SUMMARY": str(tmp_path / "summary"),
         "BAZEL_ARGS": str(args_path),
+        "BAZEL_TESTLOGS": str(tmp_path / "testlogs"),
+        "BAZEL_COVERAGE_ARGS": str(tmp_path / "coverage-args"),
         "SUDO_ARGS": str(tmp_path / "sudo-args"),
     }
     result = subprocess.run(["bash", str(root / "tools/bazel/ci.sh"), "test"], cwd=root,
                             env=environment, capture_output=True, text=True)
     assert result.returncode == 0, result.stdout + result.stderr
+    assert b"verify_bazel_fixture_coverage.py\0--testlogs\0" in (tmp_path / "coverage-args").read_bytes()
     sudo_calls = (tmp_path / "sudo-args").read_bytes().decode().split("--CALL--\0")[1:]
     assert [call.split("\0")[:-1] for call in sudo_calls] == [
         ["sysctl", "-w", "kernel.apparmor_restrict_unprivileged_userns=0"],
@@ -1195,6 +1204,7 @@ def test_bazel_ci_fails_when_linux_sandbox_falls_back_to_processwrapper(tmp_path
     bazel = commands / "bazel"
     bazel.write_text(
         "#!/usr/bin/env bash\n"
+        "if [[ \"$*\" == *\"info bazel-testlogs\"* ]]; then printf '%s\\n' \"$BAZEL_TESTLOGS\"; exit 0; fi\n"
         "printf 'INFO: 3 processes: 3 processwrapper-sandbox.\\n'\n"
         "printf 'INFO: Elapsed time: 0.1s, Critical Path: 0.1s\\nBuild completed successfully\\nExecuted 1 out of 1 tests: 1 test passes.\\nlinux-sandbox isolation canary passed\\n'\n"
     )
@@ -1214,6 +1224,8 @@ def test_bazel_ci_fails_when_linux_sandbox_falls_back_to_processwrapper(tmp_path
         "HOME": str(home),
         "RUNNER_TEMP": str(runner_temp),
         "GITHUB_STEP_SUMMARY": str(tmp_path / "summary"),
+        "BAZEL_TESTLOGS": str(tmp_path / "testlogs"),
+        "BAZEL_COVERAGE_ARGS": str(tmp_path / "coverage-args"),
         "SUDO_ARGS": str(tmp_path / "sudo-args"),
     }
     result = subprocess.run(["bash", str(root / "tools/bazel/ci.sh"), "test"], cwd=root,
@@ -1222,13 +1234,13 @@ def test_bazel_ci_fails_when_linux_sandbox_falls_back_to_processwrapper(tmp_path
     assert "Bazel used processwrapper-sandbox in CI" in result.stderr
 
 
-def test_bazel_pr_run_prunes_old_action_cache_entries_and_keeps_hits(tmp_path):
+def test_bazel_pr_run_prunes_old_action_cache_entries_and_keeps_hits(tmp_path, linux_ci_commands):
     root = Path(__file__).resolve().parents[3]
-    commands = tmp_path / "commands"
-    commands.mkdir()
+    commands = linux_ci_commands
     bazel = commands / "bazel"
     bazel.write_text(
         "#!/usr/bin/env bash\n"
+        "if [[ \"$*\" == *\"info bazel-testlogs\"* ]]; then printf '%s\\n' \"$BAZEL_TESTLOGS\"; exit 0; fi\n"
         "mkdir -p \"$HOME/.cache/frontend-crates-bazel/actions/ac\" \"$HOME/.cache/frontend-crates-bazel/actions/cas\"\n"
         "printf hit > \"$HOME/.cache/frontend-crates-bazel/actions/ac/new-hit\"\n"
         "printf 'INFO: 1 processes\\nINFO: Elapsed time: 1.0s, Critical Path: 0.1s\\n'\n"
@@ -1254,6 +1266,8 @@ def test_bazel_pr_run_prunes_old_action_cache_entries_and_keeps_hits(tmp_path):
         "GITHUB_EVENT_NAME": "push",
         "GITHUB_REF": "refs/heads/pull-request/678",
         "GITHUB_STEP_SUMMARY": str(tmp_path / "summary"),
+        "BAZEL_TESTLOGS": str(tmp_path / "testlogs"),
+        "BAZEL_COVERAGE_ARGS": str(tmp_path / "coverage-args"),
     }
     result = subprocess.run(["bash", str(root / "tools/bazel/ci.sh"), "test"], cwd=root,
                             env=environment, capture_output=True, text=True)
@@ -1346,6 +1360,26 @@ def test_ci_accounting_rejects_lost_tests_and_incomplete_qualification(fault):
                   '<failure message="failed" /></testcase></testsuite>'}
         with pytest.raises(ValueError, match="did not succeed"):
             verify_ci_selection.assignment_nodes(failed)
+
+
+def test_ci_accounting_accepts_bazel_owned_fixture_tests_but_rejects_unowned_tests():
+    fixture_node = "conformance/utils/tests/test_sample.py::test_bazel"
+    remainder = list(ci_plan.BAZEL_FIXTURE_REMAINDER)
+    expected = [fixture_node, "browser", *remainder]
+    baseline = [{"selected": expected, "bazel_owned": [fixture_node]}]
+    assignments = [{"selected": ["browser", *remainder]}]
+    result = verify_ci_selection.verify(baseline, assignments)
+    assert result["unique_tests"] == len(expected)
+    assert result["test_assignments"] == len(assignments[0]["selected"])
+
+    baseline[0]["selected"].append("conformance/utils/tests/test_sample.py::test_unowned")
+    with pytest.raises(ValueError, match="CI selection mismatch"):
+        verify_ci_selection.verify(baseline, assignments)
+
+    baseline[0]["selected"].pop()
+    assignments[0]["selected"].append(fixture_node)
+    with pytest.raises(ValueError, match="also appear in CI assignments"):
+        verify_ci_selection.verify(baseline, assignments)
 
 
 def test_publication_gate_rejects_missing_skipped_failed_or_unrequired_jobs():

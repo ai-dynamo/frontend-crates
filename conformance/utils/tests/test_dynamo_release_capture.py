@@ -197,7 +197,7 @@ def test_v1_history_refreshes_current_family_snapshots(family):
     family_root = STORE / "families" / family
     implementations = {"dynamo_v1", "dynamo_v1_jail"}
     if family in V1_UNAVAILABLE_FAMILIES:
-        return
+        pytest.skip(f"v1 does not publish parser captures for {family}")
     legacy = registry[family]["native"] is False and not (family_root / "dynamo_v2.yaml").exists()
     for path in family_root.glob("dynamo_v1*.yaml"):
         identity = unified_history.source_identity(path.relative_to(STORE).as_posix())

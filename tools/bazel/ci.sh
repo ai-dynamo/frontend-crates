@@ -361,6 +361,16 @@ run_tests() {
             --repository_cache="$CACHE_ROOT/repository" \
             --lockfile_mode=update \
             --keep_going "${sandbox_args[@]}" "${test_result_cache_args[@]}" 2>&1 | tee "$log" || status=$?
+    if (( status == 0 )); then
+        local testlogs
+        if ! testlogs=$(bazel --nohome_rc --nosystem_rc info bazel-testlogs); then
+            echo "Could not locate Bazel test outputs for conformance ownership verification." >&2
+            status=1
+        elif ! python3 conformance/utils/tests/verify_bazel_fixture_coverage.py --testlogs "$testlogs"; then
+            echo "Bazel conformance fixture ownership verification failed." >&2
+            status=1
+        fi
+    fi
     if [[ "${GITHUB_ACTIONS:-}" == true ]] &&
         grep -qE '^INFO: [0-9,]+ processes?:.*processwrapper-sandbox' "$log"; then
         echo "Bazel used processwrapper-sandbox in CI; linux-sandbox is required." >&2

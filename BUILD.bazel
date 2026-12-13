@@ -441,6 +441,22 @@ filegroup(
 )
 
 filegroup(
+    name = "conformance_test_inputs",
+    srcs = [
+        ".github/workflows/ci.yml",
+        ".github/workflows/release.yml",
+        "parsers/v2/Cargo.toml",
+        "parsers/v2/CUSTOM_PARSERS.md",
+        "parsers/v2/README.md",
+        "parsers/v2/tests/glm47/glm47_v2_schema_cases.json",
+        "tools/cargo-tools.env",
+        "tools/rust.sh",
+        "//conformance:fixture_test_inputs",
+    ],
+    visibility = ["//conformance:__pkg__"],
+)
+
+filegroup(
     name = "workspace_rust_sources",
     srcs = glob(["**/*.rs"], exclude = [
         "conformance/utils/**",

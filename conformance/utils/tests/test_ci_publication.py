@@ -7,6 +7,7 @@ import subprocess
 import sys
 
 import pytest
+from bazel_test_support import STUB_PYTHON
 
 import ci_publication
 import ci_publication_cache
@@ -119,7 +120,7 @@ def test_generation_phases_reject_latest_mode_before_launching_tools(publication
 
 def test_publisher_failure_preserves_real_exit_code(publication):
     publication.publisher.parent.mkdir(parents=True, exist_ok=True)
-    publication.publisher.write_text(f"#!{sys.executable}\nraise SystemExit(23)\n")
+    publication.publisher.write_text(f"#!{STUB_PYTHON}\nraise SystemExit(23)\n")
     publication.publisher.chmod(0o700)
     with pytest.raises(subprocess.CalledProcessError) as failure:
         publication.publish()

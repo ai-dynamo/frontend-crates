@@ -78,6 +78,71 @@ def qualification_nodes():
     return QUALIFICATION_NODES
 
 
+def bazel_owned_fixture_tests(fixture_nodes):
+    fixture_nodes = set(fixture_nodes)
+    remainder = set(BAZEL_FIXTURE_REMAINDER)
+    missing = sorted(remainder - fixture_nodes)
+    if missing:
+        raise ValueError(f"Bazel fixture remainder is absent from fixture inventory: {missing}")
+    return fixture_nodes - remainder
+
+
+def bazel_fixture_deselections():
+    return [f"--deselect={node}" for node in BAZEL_FIXTURE_REMAINDER]
+
+
+def bazel_pytest_arguments(target_arguments, *, shard=None):
+    arguments = [*pytest_arguments("fixtures"), *bazel_fixture_deselections(), *target_arguments,
+                 "-p", "no:cacheprovider"]
+    if shard is not None:
+        index, count = shard
+        if type(index) is not int or type(count) is not int or count < 1 or not 0 <= index < count:
+            raise ValueError(f"invalid Bazel fixture shard coordinates: {index}/{count}")
+        if count > 1:
+            arguments.append(f"--conformance-group={index}/{count}")
+    return arguments
+
+
+def verify_bazel_fixture_coverage(fixture_nodes, target_specs, selections, expected_targets):
+    fixture_node_list = list(fixture_nodes)
+    if len(fixture_node_list) != len(set(fixture_node_list)):
+        raise ValueError("Bazel fixture inventory contains duplicate test selections")
+    fixture_nodes = set(fixture_node_list)
+    expected = bazel_owned_fixture_tests(fixture_nodes)
+    specs = {row["target"]: row for row in target_specs}
+    if len(specs) != len(target_specs) or set(specs) != set(expected_targets):
+        raise ValueError(f"declared Bazel fixture targets differ: expected={sorted(expected_targets)}, actual={sorted(specs)}")
+    selected = set()
+    coordinates = set()
+    for row in selections:
+        target = row["target"]
+        index, count = row["index"], row["count"]
+        if (target not in specs or count != specs[target]["shards"] or type(count) is not int
+                or type(index) is not int or count < 1 or not 0 <= index < count):
+            raise ValueError(f"invalid Bazel fixture shard receipt: {row}")
+        if row.get("arguments") != specs[target].get("arguments", []):
+            raise ValueError(f"Bazel fixture arguments differ from their declaration: {target}")
+        coordinate = (target, index)
+        if coordinate in coordinates:
+            raise ValueError(f"duplicate Bazel fixture shard receipt: {coordinate}")
+        coordinates.add(coordinate)
+        selected_nodes = row["selected"]
+        nodes = set(selected_nodes)
+        if len(nodes) != len(selected_nodes):
+            raise ValueError(f"Bazel fixture shard contains duplicate test selections: {target}/{index}")
+        if selected & nodes:
+            raise ValueError(f"Bazel fixture tests are assigned more than once: {sorted(selected & nodes)}")
+        selected.update(nodes)
+    required_coordinates = {(target, index) for target, spec in specs.items()
+                            for index in range(spec["shards"])}
+    if coordinates != required_coordinates:
+        raise ValueError(f"Bazel fixture shards differ: missing={sorted(required_coordinates - coordinates)}, extra={sorted(coordinates - required_coordinates)}")
+    if selected != expected:
+        raise ValueError(f"Bazel fixture selection differs: missing={sorted(expected - selected)}, extra={sorted(selected - expected)}")
+    return {"fixture_tests": len(fixture_nodes), "bazel_tests": len(expected), "targets": len(specs),
+            "shards": len(coordinates)}
+
+
 def plan(lanes=None):
     lanes = LANES if lanes is None else tuple(lanes)
     if not lanes or len({lane.name for lane in lanes}) != len(lanes):
@@ -268,6 +333,28 @@ def baseline(python, environment):
     with (path.parent / "test-inventory.log").open("w") as output:
         subprocess.run([python, "-m", "pytest", TESTS, "--collect-only", "-q"], cwd=ROOT,
                        env=baseline_environment, stdout=output, stderr=subprocess.STDOUT, check=True)
+    fixture_directory = path.parent / f"{path.name}-fixture-scope"
+    fixture_directory.mkdir(parents=True, exist_ok=True)
+    fixture_environment = dict(baseline_environment)
+    fixture_environment["CONFORMANCE_SELECTION_DIR"] = str(fixture_directory)
+    with (path.parent / "fixture-test-inventory.log").open("w") as output:
+        subprocess.run([python, "-m", "pytest", *pytest_arguments("fixtures"), "--collect-only"],
+                       cwd=ROOT, env=fixture_environment,
+                       stdout=output, stderr=subprocess.STDOUT, check=True)
+    fixture_documents = read_selection_documents(fixture_directory)
+    bazel_owned = sorted(bazel_owned_fixture_tests(
+        node for document in fixture_documents for node in document["selected"]))
+    for manifest in path.glob("*.json"):
+        document = json.loads(manifest.read_bytes())
+        document["bazel_owned"] = bazel_owned
+        manifest.write_text(json.dumps(document, sort_keys=True))
+
+
+def read_selection_documents(directory):
+    paths = sorted(directory.glob("*.json"))
+    if not paths:
+        raise ValueError(f"missing test selection manifests: {directory}")
+    return [json.loads(path.read_bytes()) for path in paths]
 
 
 def _replay_actions(path, actions_token):

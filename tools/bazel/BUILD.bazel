@@ -45,8 +45,6 @@ filegroup(
     srcs = ["//:ci_job_inputs", "//:structural_tag_job_inputs"],
 )
 
-filegroup(name = "conformance", srcs = ["//:ci_job_inputs", "//:conformance_job_inputs"])
-
 # `python3` with the oldest supported XGrammar, for the compatibility contracts.
 python_env(
     name = "xgrammar_0_2_7_python",

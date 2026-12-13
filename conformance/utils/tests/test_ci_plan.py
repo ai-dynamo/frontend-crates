@@ -18,6 +18,7 @@ import ci_coverage
 import ci_plan
 import refresh_ci_timings
 import verify_ci_selection
+from verify_bazel_fixture_coverage import fixture_target_specs
 
 
 def test_fixture_tests_are_owned_by_bazel_or_ci_remainder(tmp_path):
@@ -46,10 +47,7 @@ def test_fixture_tests_are_owned_by_bazel_or_ci_remainder(tmp_path):
     collected = {row["nodeid"]: set(row["families"]) for row in rows}
     assert collected, result.stdout
 
-    target_file = ci_plan.ROOT / "conformance/pytest_targets.bzl"
-    target_deselected = {
-        node for node in re.findall(r'"--deselect=([^"]+)"', target_file.read_text())
-    }
+    target_deselected = {argument.removeprefix("--deselect=") for argument in ci_plan.bazel_fixture_deselections()}
     assert target_deselected == set(ci_plan.BAZEL_FIXTURE_REMAINDER)
     assert target_deselected <= collected.keys()
 
@@ -64,6 +62,67 @@ def test_fixture_tests_are_owned_by_bazel_or_ci_remainder(tmp_path):
     }
     assert collected.keys() == bazel_owned | target_deselected
     assert not bazel_owned.intersection(target_deselected)
+
+
+def test_bazel_fixture_ownership_requires_every_ci_remainder_node():
+    fixture_nodes = {*ci_plan.BAZEL_FIXTURE_REMAINDER, "conformance/utils/tests/test_sample.py::test_bazel"}
+    assert ci_plan.bazel_owned_fixture_tests(fixture_nodes) == {"conformance/utils/tests/test_sample.py::test_bazel"}
+    with pytest.raises(ValueError, match="remainder is absent"):
+        ci_plan.bazel_owned_fixture_tests(fixture_nodes - {ci_plan.BAZEL_FIXTURE_REMAINDER[0]})
+
+
+def test_bazel_fixture_guard_rejects_removed_target_missing_shard_and_deselection():
+    remainder = list(ci_plan.BAZEL_FIXTURE_REMAINDER)
+    family_node = "conformance/utils/tests/test_sample.py::test_family"
+    cross_node = "conformance/utils/tests/test_sample.py::test_cross_family"
+    inventory = [*remainder, family_node, cross_node]
+    targets = [
+        {"target": "fixture_family", "shards": 1, "arguments": ["--family=family"]},
+        {"target": "fixture_cross_family", "shards": 2, "arguments": ["--cross-family-only"]},
+    ]
+    selections = [
+        {"target": "fixture_family", "index": 0, "count": 1,
+         "arguments": ["--family=family"], "selected": [family_node]},
+        {"target": "fixture_cross_family", "index": 0, "count": 2,
+         "arguments": ["--cross-family-only"], "selected": [cross_node]},
+        {"target": "fixture_cross_family", "index": 1, "count": 2,
+         "arguments": ["--cross-family-only"], "selected": []},
+    ]
+    expected_targets = {"fixture_family", "fixture_cross_family"}
+
+    result = ci_plan.verify_bazel_fixture_coverage(inventory, targets, selections, expected_targets)
+    assert result == {"fixture_tests": len(inventory), "bazel_tests": 2, "targets": 2, "shards": 3}
+
+    with pytest.raises(ValueError, match="declared Bazel fixture targets differ"):
+        ci_plan.verify_bazel_fixture_coverage(inventory, targets[1:], selections[1:], expected_targets)
+    with pytest.raises(ValueError, match="Bazel fixture shards differ"):
+        ci_plan.verify_bazel_fixture_coverage(inventory, targets, selections[:-1], expected_targets)
+    with pytest.raises(ValueError, match="Bazel fixture selection differs"):
+        ci_plan.verify_bazel_fixture_coverage(inventory, targets, [
+            selections[0], {**selections[1], "selected": []}, selections[2],
+        ], expected_targets)
+    with pytest.raises(ValueError, match="inventory contains duplicate"):
+        ci_plan.verify_bazel_fixture_coverage([*inventory, family_node], targets, selections, expected_targets)
+    with pytest.raises(ValueError, match="shard contains duplicate"):
+        ci_plan.verify_bazel_fixture_coverage(inventory, targets, [
+            {**selections[0], "selected": [family_node, family_node]}, *selections[1:],
+        ], expected_targets)
+
+
+def test_bazel_fixture_guard_reads_declared_args_and_shards_from_query_output():
+    output = '''py_test(
+  name = "fixture_cross_family",
+  shard_count = 8,
+  args = ["--include-history", "--cross-family-only"],
+)
+py_test(
+  name = "bazel_fixture_inventory",
+  args = ["--emit-fixture-inventory"],
+)'''
+    assert fixture_target_specs(output) == [{
+        "target": "fixture_cross_family", "shards": 8,
+        "arguments": ["--include-history", "--cross-family-only"],
+    }]
 
 
 @pytest.mark.parametrize("filtered", [False, True])
@@ -294,7 +353,24 @@ def test_fixture_baseline_is_unfiltered_and_has_no_worker_identity(tmp_path, mon
     monkeypatch.setenv("RUNNER_TEMP", str(tmp_path))
     monkeypatch.delenv("CONFORMANCE_BASELINE_DIR", raising=False)
     monkeypatch.setenv("PYTEST_ADDOPTS", "-k imaginary_subset")
-    monkeypatch.setattr(ci_plan.subprocess, "run", lambda args, **kwargs: calls.append((args, kwargs)))
+
+    def collect(args, **kwargs):
+        calls.append((args, kwargs))
+        environment = kwargs["env"]
+        selection_directory = environment.get("CONFORMANCE_SELECTION_DIR")
+        if selection_directory is None:
+            return
+        destination = Path(selection_directory)
+        destination.mkdir(parents=True, exist_ok=True)
+        if "--conformance-scope" in args:
+            nodes = [*ci_plan.BAZEL_FIXTURE_REMAINDER, "conformance/utils/tests/test_sample.py::test_bazel"]
+            document = {"selected": nodes}
+        else:
+            document = {"selected": [*ci_plan.BAZEL_FIXTURE_REMAINDER, "conformance/utils/tests/test_sample.py::test_bazel",
+                                      "conformance/utils/tests/test_sample.py::test_other"]}
+        (destination / "selection.json").write_text(json.dumps(document))
+
+    monkeypatch.setattr(ci_plan.subprocess, "run", collect)
     ci_plan.run_lane("fixtures")
     baseline_command, baseline_options = calls[0]
     assert baseline_command[1:] == ["-m", "pytest", "conformance/utils/tests", "--collect-only", "-q"]
@@ -305,8 +381,13 @@ def test_fixture_baseline_is_unfiltered_and_has_no_worker_identity(tmp_path, mon
     assert baseline_environment["CONFORMANCE_SELECTION_DIR"] == str(tmp_path / "baseline-selection")
     assert baseline_environment["CONFORMANCE_INCLUDE_HISTORY"] == "true"
     assert "GH_TOKEN" not in baseline_environment
-    assert "GH_TOKEN" not in calls[1][1]["env"]
-    assert calls[1][1]["env"]["CONFORMANCE_PLAN_ENTRY"] == ci_plan.entry("fixtures", 0, 1)["id"]
+    fixture_command, fixture_options = calls[1]
+    assert fixture_command[1:] == ["-m", "pytest", *ci_plan.pytest_arguments("fixtures"), "--collect-only"]
+    assert fixture_options["env"]["CONFORMANCE_SELECTION_DIR"].endswith("baseline-selection-fixture-scope")
+    assert "GH_TOKEN" not in calls[2][1]["env"]
+    assert calls[2][1]["env"]["CONFORMANCE_PLAN_ENTRY"] == ci_plan.entry("fixtures", 0, 1)["id"]
+    baseline = json.loads(next((tmp_path / "baseline-selection").glob("*.json")).read_bytes())
+    assert baseline["bazel_owned"] == ["conformance/utils/tests/test_sample.py::test_bazel"]
 
 
 @pytest.mark.parametrize("case,expected_branch", [

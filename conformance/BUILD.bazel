@@ -21,6 +21,12 @@ filegroup(
 )
 
 filegroup(
+    name = "fixture_test_inputs",
+    srcs = glob(["utils/lib/parsers/*.md"]),
+    visibility = ["//:__pkg__"],
+)
+
+filegroup(
     name = "glm47_schema_cases",
     srcs = ["utils/src/glm47_schema_cases.json"],
     visibility = ["//:__pkg__"],
@@ -245,6 +251,7 @@ _FAMILY_INPUTS = {
     path.split("/")[-2]: glob([
         "captures/" + path.split("/")[-2] + "/**",
         "fixtures-unified-v2/families/" + path.split("/")[-2] + "/**",
+        "historic/**/families/" + path.split("/")[-2] + "/**",
         "history-datasets/*/conformance/fixtures-unified-v2/families/" + path.split("/")[-2] + "/**",
     ], allow_empty = True)
     for path in glob(["fixtures-unified-v2/families/*/inputs_and_golden.yaml"])
@@ -255,7 +262,7 @@ conformance_pytest_targets(_FAMILY_INPUTS)
 filegroup(
     name = "conformance_ci",
     testonly = True,
-    srcs = [":fixture_cross_family"] + [":fixture_" + family for family in sorted(_FAMILY_INPUTS.keys())] + [
+    srcs = [":fixture_cross_family", ":bazel_fixture_inventory"] + [":fixture_" + family for family in sorted(_FAMILY_INPUTS.keys())] + [
         "//:ci_job_inputs",
         "//:conformance_job_inputs",
         "//tools/bazel:requirements.txt",
