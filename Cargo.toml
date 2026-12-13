@@ -23,7 +23,7 @@ homepage = "https://github.com/ai-dynamo/frontend-crates"
 repository = "https://github.com/ai-dynamo/frontend-crates.git"
 
 [workspace.dependencies]
-dynamo-structural-tag = { path = "parsers/structural-tag", version = "0.1.3" }
+dynamo-structural-tag = { path = "parsers/structural-tag", version = "0.1.4" }
 aho-corasick = "1"
 anyhow = "1"
 async-openai = { version = "0.42", default-features = false }

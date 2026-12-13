@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 Major versions are selected manually; minor releases may include API changes.
+## [0.1.4](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-structural-tag-v0.1.3...dynamo-structural-tag-v0.1.4) - 2026-12-12
+
+### Features
+
+- *(parsers-v2)* Optional non-empty required string arguments for Kimi K3 ([#828](https://github.com/ai-dynamo/frontend-crates/pull/828))
+
 ## [0.1.3](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-structural-tag-v0.1.2...dynamo-structural-tag-v0.1.3) - 2026-12-09
 
 ### Features
