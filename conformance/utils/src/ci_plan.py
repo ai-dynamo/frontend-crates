@@ -54,6 +54,12 @@ VIEWER_SMOKE_TESTS = (
     "test_popup_headings_include_compact_references",
 )
 FIRST_MATRIX_TEST = "test_first_visible_matrix_matches_transpose_url"
+BAZEL_FIXTURE_REMAINDER = (
+    f"{TESTS}/test_capture_preservation.py::test_preserved_history_matches_committed_baseline",
+    f"{TESTS}/test_replay_latest.py::test_latest_v1_replay_matches_committed_yaml",
+    f"{TESTS}/test_ci_plan.py::test_git_facts_cli_output_reuses_release_fingerprint",
+    f"{TESTS}/test_ci_plan.py::test_fixture_tests_are_owned_by_bazel_or_ci_remainder",
+)
 
 
 @dataclass(frozen=True)
@@ -165,8 +171,10 @@ def resource_shard(item):
     return {"index": item["index"], "count": item["count"]} if lane_config(item["lane"]).partition == "resources" else {"index": 0, "count": 1}
 
 
-def pytest_arguments(lane):
+def pytest_arguments(lane, *, bazel_remainder=False):
     smoke = f"{TESTS}/{BROWSER_MODULES['browser'][0]}"
+    if lane == "fixtures" and bazel_remainder:
+        return [*BAZEL_FIXTURE_REMAINDER, "-q"]
     if lane in {"fixtures", "core"}:
         return [TESTS, "-q", "--conformance-scope", "fixtures" if lane == "fixtures" else "publication",
                 *[f"--ignore={TESTS}/{name}" for modules in BROWSER_MODULES.values() for name in modules],
@@ -194,6 +202,7 @@ def plan_digest():
     lanes = (*LANES, FIXTURES)
     policy = {"lanes": [asdict(lane) for lane in lanes],
               "pytest": {lane.name: pytest_arguments(lane.name) for lane in lanes},
+              "bazel_fixture_remainder": pytest_arguments("fixtures", bazel_remainder=True),
               "latest_v1_replay_inputs": REPLAY_INPUTS}
     return hashlib.sha256(json.dumps(policy, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
@@ -333,7 +342,10 @@ def replay_skip_reason(environment, *, actions_token=None):
         return None
 
 
-def run_lane(lane, index=None, count=None, *, python=None, family=None, junit_xml=None):
+def run_lane(lane, index=None, count=None, *, python=None, family=None, junit_xml=None,
+             full_fixtures=False):
+    if full_fixtures and lane != "fixtures":
+        raise ValueError("--full-fixtures requires the fixtures lane")
     actions_token = os.environ.pop("GH_TOKEN", None)
     environment = dict(os.environ)
     environment.pop(REPLAY_SKIP_REASON, None)
@@ -343,7 +355,8 @@ def run_lane(lane, index=None, count=None, *, python=None, family=None, junit_xm
     # Local commands historically run the whole lane, with optional user-supplied
     # pytest filtering. Only explicit coordinates opt into the distributed plan.
     local_unplanned = environment.get("GITHUB_ACTIONS") != "true" and index is None and count is None
-    arguments = pytest_arguments(lane)
+    ci_remainder = lane == "fixtures" and environment.get("GITHUB_ACTIONS") == "true" and not full_fixtures
+    arguments = pytest_arguments(lane, bazel_remainder=True) if ci_remainder else pytest_arguments(lane)
     if family is not None:
         arguments.extend(["--family", family])
     if lane == "all" or local_unplanned:
@@ -423,30 +436,35 @@ def main():
     parser.add_argument("--index", type=int)
     parser.add_argument("--count", type=int)
     parser.add_argument("--family", help="run only parametrized cases labeled for this parser family")
+    parser.add_argument("--full-fixtures", action="store_true",
+                        help="run the complete fixture suite, including tests covered by Bazel")
     parser.add_argument("--junit-xml", type=Path, help="write the lane report to this exact path")
     parser.add_argument("--git-facts", type=Path, help="write the current checkout Git facts to this exact path")
     parser.add_argument("--export-git-facts", action="store_true", help="export Git facts during setup")
     args = parser.parse_args()
     if args.matrix:
-        if args.setup or args.run or args.index is not None or args.count is not None or args.family is not None or args.junit_xml is not None or args.git_facts is not None or args.export_git_facts:
+        if args.setup or args.run or args.index is not None or args.count is not None or args.family is not None or args.full_fixtures or args.junit_xml is not None or args.git_facts is not None or args.export_git_facts:
             parser.error("--matrix cannot be combined with execution options")
         print(json.dumps(plan()))
         return
     if args.git_facts is not None:
-        if args.setup or args.run or args.index is not None or args.count is not None or args.family is not None or args.junit_xml is not None or args.export_git_facts:
+        if args.setup or args.run or args.index is not None or args.count is not None or args.family is not None or args.full_fixtures or args.junit_xml is not None or args.export_git_facts:
             parser.error("--git-facts cannot be combined with execution options")
         args.git_facts.parent.mkdir(parents=True, exist_ok=True)
         args.git_facts.write_text(json.dumps(dynamo_version.git_facts(ROOT), sort_keys=True) + "\n")
         return
     if args.setup and not args.run and args.junit_xml is not None:
         parser.error("--junit-xml requires --run")
+    if args.full_fixtures and args.run != "fixtures":
+        parser.error("--full-fixtures requires --run fixtures")
     if not args.setup and not args.run or not args.run and (args.index is not None or args.count is not None or args.family is not None or args.junit_xml is not None):
         parser.error("--setup or --run is required; coordinates require --run")
     if args.export_git_facts and not args.setup:
         parser.error("--export-git-facts requires --setup")
     python = setup(export_git_facts=args.export_git_facts or os.environ.get("CONFORMANCE_EXPORT_GIT_FACTS") == "true") if args.setup else None
     if args.run:
-        run_lane(args.run, args.index, args.count, python=python, family=args.family, junit_xml=args.junit_xml)
+        run_lane(args.run, args.index, args.count, python=python, family=args.family,
+                 junit_xml=args.junit_xml, full_fixtures=args.full_fixtures)
 
 
 if __name__ == "__main__":

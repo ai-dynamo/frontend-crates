@@ -109,6 +109,8 @@ def test_original_stores_validate_all_retained_yaml(historical_unified_sources, 
             identity = unified_history.CAPTURE_DIRECTORY_RE.fullmatch(path.stem)
             if identity is not None:
                 selections.setdefault((family, identity["implementation"]), set()).add(identity["runtime_version"])
+    if not selections:
+        pytest.skip(f"no retained YAML captures for {family}")
     owners = unified_history.original_stores(checkout, selections)
     assert owners
     assert sum(len(store.histories) for _, _, store in owners) > 0

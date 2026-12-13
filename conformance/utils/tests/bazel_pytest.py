@@ -52,6 +52,14 @@ def main() -> int:
     arguments = ci_plan.pytest_arguments("fixtures")
     arguments.extend(["-p", "no:cacheprovider"])
     arguments.extend(sys.argv[1:])
+    total_shards = int(os.environ.get("TEST_TOTAL_SHARDS", "0"))
+    if total_shards > 1:
+        index = int(os.environ["TEST_SHARD_INDEX"])
+        if not 0 <= index < total_shards:
+            raise ValueError(f"invalid Bazel shard coordinates: {index}/{total_shards}")
+        Path(os.environ["TEST_SHARD_STATUS_FILE"]).write_text("")
+        os.environ["CONFORMANCE_CI_LANE"] = "fixtures"
+        arguments.append(f"--conformance-group={index}/{total_shards}")
     return int(pytest.main(arguments))
 
 

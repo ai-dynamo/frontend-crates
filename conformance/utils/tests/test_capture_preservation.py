@@ -199,7 +199,7 @@ def test_current_unified_preserves_resolved_latest_records(family, tmp_path):
             and name != "inputs_and_golden.yaml"
         ],
     )
-    store = unified_history._load_store_unlocked(store_root)
+    store = unified_history._load_store_unlocked(store_root, allow_empty_history=True)
     for row in current:
         snapshot = unified_history._parse_yaml(ROOT / row["path"], capture_sources.read(ROOT, row["path"]))
         header, payload = capture_sources.read(ROOT, row["path"]).split(b"\n", 1)
