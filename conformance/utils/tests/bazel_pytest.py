@@ -27,7 +27,7 @@ def _run_from_materialized_runfiles() -> int | None:
             runtime_paths.extend(inherited_paths.split(os.pathsep))
         environment["PYTHONPATH"] = os.pathsep.join(dict.fromkeys(runtime_paths))
         command = [sys.executable, str(root / "conformance/utils/tests/bazel_pytest.py"), *sys.argv[1:]]
-        return subprocess.run(command, env=environment, check=False).returncode
+        return subprocess.run(command, cwd=root, env=environment, check=False).returncode
 
 _RUNFILES_STATUS = _run_from_materialized_runfiles()
 if _RUNFILES_STATUS is not None:

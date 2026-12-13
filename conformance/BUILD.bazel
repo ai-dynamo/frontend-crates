@@ -216,6 +216,8 @@ filegroup(
         "fixtures-beam/**",
         "fixtures-unified-v2/*.json",
         "fixtures-unified-v2/*.yaml",
+        # Collection builds GPT-OSS cases even for targets scoped to another family.
+        "fixtures-unified-v2/families/gpt_oss/inputs_and_golden.yaml",
         "fixtures-manifest.json",
         "historic-baseline.json",
         "history-datasets.json",

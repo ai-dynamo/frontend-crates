@@ -240,6 +240,23 @@ def test_current_unified_preserves_resolved_latest_records(family, tmp_path):
         assert typed_equal(expected, snapshot), row["path"]
 
 
+def test_dataset_backed_history_resolves_current_snapshots(history_source):
+    with capture_sources.history_view(ROOT, history_source) as view:
+        if not (view / capture_sources.DATASETS).is_file():
+            pytest.skip("history source does not use datasets")
+        store = unified_history.load_store(view / capture_sources.STORE)
+        current = [row for row in capture_sources.current(ROOT)["captures"]
+                   if row["surface"] == "unified" and row["version"] != normalized_yaml.NATIVE_LATEST_LABEL]
+        for row in current:
+            history = store.histories[row["family"], row["implementation"]]
+            selected = f"{row['implementation']}-{row['version']}"
+            snapshot = unified_history._parse_yaml(ROOT / row["path"], capture_sources.read(ROOT, row["path"]))
+            expected = {case: record["value"] for case, record in snapshot["records"].items()}
+            assert typed_equal(expected, history.resolve(selected)), row["path"]
+            header, payload = capture_sources.read(ROOT, row["path"]).split(b"\n", 1)
+            assert json.loads(header.removeprefix(b"capture_selection: "))["payload_sha256"] == hashlib.sha256(payload).hexdigest()
+
+
 @pytest.mark.parametrize("suppressed", [False, True])
 def test_latest_selection_preserves_inheritance_suppression(tmp_path, suppressed):
     root = _store(tmp_path / "original")

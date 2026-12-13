@@ -445,6 +445,8 @@ filegroup(
     srcs = [
         ".github/workflows/ci.yml",
         ".github/workflows/release.yml",
+        "MODULE.bazel",
+        "rust-toolchain.toml",
         "parsers/v2/Cargo.toml",
         "parsers/v2/CUSTOM_PARSERS.md",
         "parsers/v2/README.md",

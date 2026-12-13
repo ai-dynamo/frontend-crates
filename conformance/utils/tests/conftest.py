@@ -19,6 +19,12 @@ import pytest
 REPO = Path(__file__).resolve().parents[3]
 SRC = REPO / "conformance/utils/src"
 FAMILY_ROOT = REPO / "conformance/fixtures-unified-v2/families"
+_CROSS_FAMILY_FIXTURE_TESTS = {
+    "test_cross_family_contract_rejects_prose_only_recipient_case",
+    "test_cross_family_contract_rejects_single_family_mutations",
+    "test_dsml_eof_contract_rejects_invented_success_or_changed_body",
+    "test_original_stores_validate_all_retained_yaml",
+}
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 if str(Path(__file__).parent) not in sys.path:
@@ -191,6 +197,8 @@ def pytest_configure(config):
 
 
 def item_families(item, known):
+    if item.name.partition("[")[0] in _CROSS_FAMILY_FIXTURE_TESTS:
+        return set()
     values = set()
     callspec = getattr(item, "callspec", None)
     if callspec is not None:
