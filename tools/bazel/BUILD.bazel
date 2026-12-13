@@ -34,7 +34,7 @@ python_env(
 filegroup(
     name = "scope_inputs",
     srcs = ["BUILD.bazel", "ci.sh"],
-    visibility = ["//:__pkg__"],
+    visibility = ["//:__pkg__", "//conformance:__pkg__"],
 )
 
 filegroup(name = "cargo_rust", srcs = ["//:ci_job_inputs", "//:cargo_job_inputs"])

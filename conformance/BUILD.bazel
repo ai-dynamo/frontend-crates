@@ -49,6 +49,14 @@ _CONFORMANCE_ENV = {
     "PATH": "tools/bazel/test_python:/usr/bin:/bin",
 }
 
+_O200K_TEST_NAMES = ["beam_original_fixtures", "beam_reference_goldens", "unified_parity"]
+_O200K_TEST_DATA = ["@o200k_base_tiktoken//file"]
+_O200K_TEST_DATA_BY_TEST = {test: _O200K_TEST_DATA for test in _O200K_TEST_NAMES}
+_O200K_TEST_ENV_BY_TEST = {
+    test: {"TIKTOKEN_ENCODINGS_BASE": "../+http_file+o200k_base_tiktoken/file"}
+    for test in _O200K_TEST_NAMES
+}
+
 workspace_crate(
     path = "conformance",
     bazel_path = "",
@@ -63,15 +71,9 @@ workspace_crate(
     },
     test_compile_data = {test: [":conformance_files"] for test in _CONFORMANCE_TESTS},
     test_data = [":conformance_files", ":unified_golden", "//tools/bazel:test_python"],
-    test_data_by_test = {
-        "beam_original_fixtures": ["@o200k_base_tiktoken//file"],
-        "beam_reference_goldens": ["@o200k_base_tiktoken//file"],
-    },
+    test_data_by_test = _O200K_TEST_DATA_BY_TEST,
     test_env = _CONFORMANCE_ENV,
-    test_env_by_test = {
-        "beam_original_fixtures": {"TIKTOKEN_ENCODINGS_BASE": "../+http_file+o200k_base_tiktoken/file"},
-        "beam_reference_goldens": {"TIKTOKEN_ENCODINGS_BASE": "../+http_file+o200k_base_tiktoken/file"},
-    },
+    test_env_by_test = _O200K_TEST_ENV_BY_TEST,
 )
 
 workspace_crate(
@@ -87,7 +89,9 @@ workspace_crate(
     test_args = ["structural_response_case_checks_the_schema_before_parsing"],
     test_compile_data = {"unified_parity": [":conformance_files"]},
     test_data = [":conformance_files", ":unified_golden", "//tools/bazel:test_python"],
+    test_data_by_test = _O200K_TEST_DATA_BY_TEST,
     test_env = _CONFORMANCE_ENV | {"PYTHONOPTIMIZE": "1"},
+    test_env_by_test = _O200K_TEST_ENV_BY_TEST,
 )
 
 workspace_crate(
@@ -250,7 +254,9 @@ conformance_pytest_targets(_FAMILY_INPUTS)
 
 filegroup(
     name = "conformance_ci",
+    testonly = True,
     srcs = [":fixture_cross_family"] + [":fixture_" + family for family in sorted(_FAMILY_INPUTS.keys())] + [
+        "//:ci_job_inputs",
         "//:conformance_job_inputs",
         "//tools/bazel:requirements.txt",
         "//tools/bazel:scope_inputs",

@@ -49,7 +49,8 @@ def workspace_crate(
         include_package_fixtures = True,
         unit_args = [],
         binaries = {},
-        test_deps_exclude = {}):
+        test_deps_exclude = {},
+        library_visibility = None):
     """Build one Cargo package at `path` as `//:<path with _><suffix>` plus its tests.
 
     Binaries and tests follow Cargo auto-discovery: `src/bin/*.rs`, `tests/*.rs`,
@@ -68,6 +69,9 @@ def workspace_crate(
     base = path.replace("/", "_")
     source_path = path if bazel_path == None else bazel_path
     source_prefix = source_path + "/" if source_path else ""
+    library_visibility_args = {}
+    if library_visibility != None:
+        library_visibility_args["visibility"] = library_visibility
     name = base + suffix
     environment = {"CARGO_MANIFEST_DIR": path}
 
@@ -110,6 +114,7 @@ def workspace_crate(
             rustc_env = environment,
             rustc_env_files = cargo_env_files,
             compile_data = compile_data,
+            **library_visibility_args
         )
     if unit_test:
         _workspace_test(

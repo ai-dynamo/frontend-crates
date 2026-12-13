@@ -87,7 +87,11 @@ _V2_EXPLICIT_TESTS = {
     "kimi_structural_tag": "tests/shared/kimi_structural_tag.rs",
 }
 
-workspace_crate(path = "protocols", crate_name = "dynamo_protocols")
+workspace_crate(
+    path = "protocols",
+    crate_name = "dynamo_protocols",
+    library_visibility = ["//conformance:__pkg__"],
+)
 
 workspace_crate(path = "decisions", crate_name = "dynamo_decisions", deps = [":protocols"])
 
@@ -152,6 +156,7 @@ workspace_crate(
 workspace_crate(
     path = "parsers/v2",
     crate_name = "dynamo_parsers_v2",
+    library_visibility = ["//conformance:__pkg__"],
     deps = [":parsers_structural-tag"],
     rustc_flags = ["-Copt-level=2"],
     binaries = {"dynamo-parsers-v2": "src/main.rs"},
@@ -204,6 +209,7 @@ workspace_crate(
     path = "protocols",
     crate_name = "dynamo_protocols",
     suffix = "_experimental_openpi",
+    library_visibility = ["//conformance:__pkg__"],
     crate_features = ["experimental-openpi"],
     tests = ["openpi"],
     unit_test = False,
@@ -277,6 +283,7 @@ workspace_crate(
 workspace_crate(
     path = "renderer",
     crate_name = "dynamo_renderer",
+    library_visibility = ["//conformance:__pkg__"],
     deps = [":protocols", ":tokenizers"],
     dev_deps = [":parsers_v2"],
     # tool_media_order scans the formatter sources to check each one is classified.
@@ -347,7 +354,7 @@ filegroup(
         "//tools/bazel:scope_inputs",
         "tools/scope.sh",
     ],
-    visibility = ["//tools/bazel:__pkg__"],
+    visibility = ["//tools/bazel:__pkg__", "//conformance:__pkg__"],
 )
 
 filegroup(
@@ -430,7 +437,7 @@ filegroup(
         ":protocols",
         ":tokenizers",
     ],
-    visibility = ["//tools/bazel:__pkg__"],
+    visibility = ["//tools/bazel:__pkg__", "//conformance:__pkg__"],
 )
 
 filegroup(
