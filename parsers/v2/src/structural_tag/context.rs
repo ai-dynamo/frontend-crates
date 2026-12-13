@@ -57,6 +57,17 @@ pub struct StructuralTagOptions {
     /// XGrammar 0.1.32 accepts the JSON Schema `any_order` field but does not
     /// allow reordered keys. Use a backend version that implements this field.
     pub tool_arguments_any_order: bool,
+    /// Reject an empty value for a required string tool argument whose schema
+    /// leaves its text unconstrained. Kimi K3 only; the other families that
+    /// take these options reject it.
+    ///
+    /// K3 writes a string argument as raw text, so a schema that only requires
+    /// the property lets the model close the argument at once. A string with an
+    /// `enum`, `const`, `pattern`, `minLength` or `maxLength` keeps exactly what
+    /// its schema allows, so `minLength: 0` still admits `""`. A value made only
+    /// of `<` and partial `<|close|>` markers cannot be generated either.
+    /// Cannot be combined with `tool_arguments_any_order`.
+    pub non_empty_required_string_arguments: bool,
 }
 
 /// Request-scoped inputs for building a model-family structural tag.
@@ -115,6 +126,13 @@ mod tests {
             ReasoningBoundary::StructuralTag
         );
         assert!(!StructuralTagOptions::default().tool_arguments_any_order);
+
+        let options: StructuralTagOptions = serde_json::from_value(json!({
+            "non_empty_required_string_arguments": true
+        }))
+        .expect("valid structural tag options should deserialize");
+        assert!(options.non_empty_required_string_arguments);
+        assert!(!StructuralTagOptions::default().non_empty_required_string_arguments);
 
         assert!(serde_json::from_value::<StructuralTagOptions>(json!({"unknown": true})).is_err());
     }

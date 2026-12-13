@@ -122,7 +122,8 @@ impl StructuralTagBuilder {
                 };
                 grammar.build_structured_output(schema)
             }
-            ResolvedToolCalling::Enabled(policy) => {
+            ResolvedToolCalling::Enabled(mut policy) => {
+                policy.non_empty_required_strings = options.non_empty_required_string_arguments;
                 match (policy.mode, context.structured_output_schema) {
                     (ToolCallingMode::Auto, Some(schema)) => grammar
                         .build_auto_with_structured_output(
@@ -165,8 +166,8 @@ impl StructuralTagBuilder {
 
 pub(super) trait ToolCallGrammar: Send + Sync {
     /// Native formats may reject options that only work with JSON-style calls.
-    fn validate_options(&self, _options: &StructuralTagOptions) -> anyhow::Result<()> {
-        Ok(())
+    fn validate_options(&self, options: &StructuralTagOptions) -> anyhow::Result<()> {
+        reject_non_empty_required_string_arguments(options)
     }
 
     /// Spark still needs its visible-message envelope when tool calls are disabled.
@@ -250,6 +251,18 @@ pub(super) trait TurnGrammar: Send + Sync {
         context: &StructuralTagContext<'_>,
         channel: PromptChannel,
     ) -> anyhow::Result<Option<Value>>;
+}
+
+/// Only Kimi K3 writes string arguments as raw text it can require a first
+/// character of; every other family must refuse the option instead of ignoring it.
+pub(super) fn reject_non_empty_required_string_arguments(
+    options: &StructuralTagOptions,
+) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        !options.non_empty_required_string_arguments,
+        "non_empty_required_string_arguments is only supported by the Kimi K3 grammar"
+    );
+    Ok(())
 }
 
 fn build_text_exclusion(excludes: &[&str]) -> Option<Format> {

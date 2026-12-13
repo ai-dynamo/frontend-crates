@@ -563,6 +563,7 @@ impl ToolCallGrammar for MuseSparkGrammar {
         &self,
         options: &crate::structural_tag::StructuralTagOptions,
     ) -> anyhow::Result<()> {
+        super::reject_non_empty_required_string_arguments(options)?;
         ensure!(
             !options.tool_arguments_any_order,
             "Muse Spark native ATEM does not support tool_arguments_any_order; required fields must retain their declared order"

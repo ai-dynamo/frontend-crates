@@ -40,6 +40,28 @@ const CALL_INDEX_PATTERN: &str = "[1-9][0-9]*";
 const MAX_SCHEMA_REF_DEPTH: usize = 16;
 const MAX_SCHEMA_NODES: usize = 4096;
 
+/// Optional restrictions on the arguments of a K3 call.
+///
+/// Non-exhaustive so that a later switch is not an API break: start from
+/// `ArgumentOptions::default()` and set the fields you need.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct ArgumentOptions {
+    /// Accept the declared arguments in any order; see [`call_tag`].
+    pub any_order: bool,
+    /// Reject an empty value for a required string argument whose schema leaves
+    /// its text unconstrained. A string with an `enum`, `const`, `pattern`,
+    /// `minLength` or `maxLength` keeps exactly what its schema allows, so an
+    /// explicit `minLength: 0` still admits `""`.
+    ///
+    /// The grammar proves non-emptiness on a short prefix that must not stop
+    /// inside a possible `<|close|>`, so a value made only of `<` and partial
+    /// `<|close|>` markers (`<`, `<<`, `<|clo`) cannot be generated either.
+    ///
+    /// Has no effect with `any_order`, which makes every argument optional.
+    pub non_empty_required_strings: bool,
+}
+
 fn escape_attr(value: &str) -> String {
     value.replace('&', "&amp;").replace('"', "&quot;")
 }
@@ -997,7 +1019,69 @@ fn schema_for_xtml_type(
     )))
 }
 
+/// Regex for the shortest non-empty prefix of a raw string after which no
+/// start of [`CLOSE`] is pending.
+///
+/// A raw string ends at the first [`CLOSE`]. The text after this prefix is
+/// matched by an `any_text` node that looks for the marker from scratch, so
+/// the prefix must not end inside a possible marker or that node would miss
+/// it. The pattern walks the marker's prefix automaton: `<` opens a candidate
+/// marker, another `<` restarts it, and any other mismatch ends the prefix.
+fn non_empty_prefix_regex() -> String {
+    let marker: Vec<char> = CLOSE.chars().collect();
+    let first = marker[0];
+    // The automaton below restarts only on the first character.
+    debug_assert!(!marker[1..].contains(&first));
+    let mut restarts = Vec::new();
+    let mut exits = Vec::new();
+    for matched in 1..marker.len() {
+        let pending: String = marker[1..matched]
+            .iter()
+            .map(|character| regex::escape(&character.to_string()))
+            .collect();
+        restarts.push(format!("{pending}{first}"));
+        exits.push(format!("{pending}[^{first}{}]", marker[matched]));
+    }
+    format!(
+        "[^{first}]|{first}(?:{})*(?:{})",
+        restarts.join("|"),
+        exits.join("|")
+    )
+}
+
+/// Requires at least one character wherever `content` accepts any raw text.
+/// Content the schema constrains is returned unchanged.
+fn non_empty_string_content(content: Format) -> Format {
+    match content {
+        Format::AnyText(text) => Format::Sequence(SequenceFormat {
+            elements: vec![
+                Format::Regex(RegexFormat {
+                    pattern: non_empty_prefix_regex(),
+                }),
+                Format::AnyText(text),
+            ],
+        }),
+        Format::Or(or) => Format::Or(OrFormat {
+            elements: or
+                .elements
+                .into_iter()
+                .map(non_empty_string_content)
+                .collect(),
+        }),
+        constrained => constrained,
+    }
+}
+
 fn argument_format(key: &str, schema: &Value, root: &Value) -> anyhow::Result<Option<Format>> {
+    argument_format_with(key, schema, root, false)
+}
+
+fn argument_format_with(
+    key: &str,
+    schema: &Value,
+    root: &Value,
+    non_empty_string: bool,
+) -> anyhow::Result<Option<Format>> {
     let mut alternatives = Vec::new();
     for xtml_type in xtml_types(schema, root) {
         let Some(schema) = schema_for_xtml_type(schema, root, xtml_type)
@@ -1011,7 +1095,11 @@ fn argument_format(key: &str, schema: &Value, root: &Value) -> anyhow::Result<Op
             else {
                 continue;
             };
-            content
+            if non_empty_string {
+                non_empty_string_content(content)
+            } else {
+                content
+            }
         } else {
             Format::JsonSchema(JsonSchemaFormat {
                 json_schema: schema,
@@ -1064,7 +1152,7 @@ fn canonical_required_arguments(
     })
 }
 
-fn arguments_block(tool: &Tool<'_>, any_order: bool) -> anyhow::Result<Format> {
+fn arguments_block(tool: &Tool<'_>, options: ArgumentOptions) -> anyhow::Result<Format> {
     let root = tool.parameters;
     let resolved_root = root
         .as_object()
@@ -1088,7 +1176,7 @@ fn arguments_block(tool: &Tool<'_>, any_order: bool) -> anyhow::Result<Format> {
         }
         Some(_) => return Ok(star(Format::Tag(permissive_argument_tag()))),
     };
-    if any_order {
+    if options.any_order {
         // Match v2's relaxed any-order contract: allow repeated declared arguments
         // in any order, including omission of required arguments. Keep each
         // argument's type and value constraints without enumerating permutations.
@@ -1118,7 +1206,7 @@ fn arguments_block(tool: &Tool<'_>, any_order: bool) -> anyhow::Result<Format> {
         if !matches!(schema, Value::Bool(_) | Value::Object(_)) {
             return Ok(star(Format::Tag(permissive_argument_tag())));
         }
-        let argument = argument_format(key, schema, root)?
+        let argument = argument_format_with(key, schema, root, options.non_empty_required_strings)?
             .with_context(|| format!("required argument {key} has no representable values"))?;
         arguments.push(argument);
     }
@@ -1166,6 +1254,20 @@ pub fn build_auto(tools: &[Tool<'_>], stop_after_first: bool) -> anyhow::Result<
 }
 
 pub fn call_tag(tool: &Tool<'_>, any_order: bool) -> anyhow::Result<TagFormat> {
+    call_tag_with_options(
+        tool,
+        ArgumentOptions {
+            any_order,
+            ..ArgumentOptions::default()
+        },
+    )
+}
+
+/// [`call_tag`] with every argument restriction selectable.
+pub fn call_tag_with_options(
+    tool: &Tool<'_>,
+    options: ArgumentOptions,
+) -> anyhow::Result<TagFormat> {
     let begin = format!("{OPEN}call tool=\"{}\" index=\"", escape_attr(tool.name));
     Ok(TagFormat {
         begin,
@@ -1177,7 +1279,7 @@ pub fn call_tag(tool: &Tool<'_>, any_order: bool) -> anyhow::Result<TagFormat> {
                 Format::ConstString(ConstStringFormat {
                     value: format!("\"{SEP}"),
                 }),
-                arguments_block(tool, any_order)
+                arguments_block(tool, options)
                     .with_context(|| format!("cannot constrain tool {}", tool.name))?,
             ],
         })),
@@ -1193,10 +1295,30 @@ pub fn build(
     response_content: Format,
     any_order: bool,
 ) -> anyhow::Result<StructuralTag> {
+    build_with_options(
+        tools,
+        at_least_one,
+        stop_after_first,
+        response_content,
+        ArgumentOptions {
+            any_order,
+            ..ArgumentOptions::default()
+        },
+    )
+}
+
+/// [`build`] with every argument restriction selectable.
+pub fn build_with_options(
+    tools: &[Tool<'_>],
+    at_least_one: bool,
+    stop_after_first: bool,
+    response_content: Format,
+    options: ArgumentOptions,
+) -> anyhow::Result<StructuralTag> {
     let calls = Format::TagsWithSeparator(TagsWithSeparatorFormat {
         tags: tools
             .iter()
-            .map(|tool| call_tag(tool, any_order))
+            .map(|tool| call_tag_with_options(tool, options))
             .collect::<anyhow::Result<_>>()?,
         separator: String::new(),
         at_least_one: true,
@@ -1613,5 +1735,175 @@ mod tests {
 
         assert_eq!(format["type"], "const_string");
         assert_eq!(format["value"], "code-42");
+    }
+
+    /// Length of the shortest non-empty prefix of `text` after which no start
+    /// of `CLOSE` is pending. `None` when the marker completes first or the
+    /// text ends inside a candidate marker. Written without the regex.
+    fn first_settled_prefix(text: &str) -> Option<usize> {
+        let marker: Vec<char> = CLOSE.chars().collect();
+        let mut matched = 0;
+        for (index, character) in text.char_indices() {
+            matched = if character == marker[matched] {
+                matched + 1
+            } else if character == marker[0] {
+                1
+            } else {
+                0
+            };
+            if matched == marker.len() {
+                return None;
+            }
+            if matched == 0 {
+                return Some(index + character.len_utf8());
+            }
+        }
+        None
+    }
+
+    #[test]
+    fn non_empty_prefix_regex_follows_the_close_marker() {
+        let pattern = non_empty_prefix_regex();
+        assert_eq!(
+            pattern,
+            concat!(
+                r"[^<]|<(?:<|\|<|\|c<|\|cl<|\|clo<|\|clos<|\|close<|\|close\|<)*",
+                r"(?:[^<|]|\|[^<c]|\|c[^<l]|\|cl[^<o]|\|clo[^<s]|\|clos[^<e]",
+                r"|\|close[^<|]|\|close\|[^<>])"
+            )
+        );
+        let prefix = regex::Regex::new(&format!("^(?:{pattern})")).unwrap();
+
+        // Every text of up to six characters over part of the marker's alphabet.
+        let mut texts = vec![String::new()];
+        let mut longest = vec![String::new()];
+        for _ in 0..6 {
+            longest = longest
+                .iter()
+                .flat_map(|text| ['<', '|', 'c', '>', 'x'].map(|next| format!("{text}{next}")))
+                .collect();
+            texts.extend(longest.iter().cloned());
+        }
+        // Every marker prefix, which the short texts above cannot reach, then a
+        // continuation that restarts, leaves or completes the marker.
+        for matched in 0..=CLOSE.len() {
+            for tail in [
+                "",
+                "x",
+                "<",
+                "<x",
+                "|",
+                ">",
+                "e",
+                "é",
+                "\n",
+                CLOSE,
+                "x<|close|>",
+            ] {
+                texts.push(format!("{}{tail}", &CLOSE[..matched]));
+                texts.push(format!("<|c{}{tail}", &CLOSE[..matched]));
+            }
+        }
+
+        for text in &texts {
+            assert_eq!(
+                prefix.find(text).map(|found| found.end()),
+                first_settled_prefix(text),
+                "{text:?}"
+            );
+        }
+        // The cases the option exists for, and the documented gap.
+        assert_eq!(first_settled_prefix(""), None);
+        assert_eq!(first_settled_prefix("<|close|>argument<|sep|>"), None);
+        assert_eq!(first_settled_prefix("<<|close|>argument<|sep|>"), None);
+        assert_eq!(first_settled_prefix("<|im_start|>"), Some(3));
+        assert_eq!(first_settled_prefix("<html>"), Some(2));
+    }
+
+    /// Content of the `key` argument tag of the given XTML type.
+    fn argument_content(tag: &Value, key: &str, kind: &str) -> Value {
+        let begin = format!("{OPEN}argument key=\"{key}\" type=\"{kind}\"{SEP}");
+        let mut pending = vec![tag];
+        while let Some(node) = pending.pop() {
+            if node["begin"] == begin.as_str() {
+                return node["content"].clone();
+            }
+            match node {
+                Value::Object(map) => pending.extend(map.values()),
+                Value::Array(array) => pending.extend(array),
+                _ => (),
+            }
+        }
+        panic!("no {kind} argument {key} in {tag}");
+    }
+
+    #[test]
+    fn non_empty_required_strings_leave_schema_constrained_strings_alone() {
+        let parameters = json!({
+            "type": "object",
+            "properties": {
+                "command": {"type": "string"},
+                "path": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+                "mode": {"type": "string", "enum": ["", "fast"]},
+                "prefix": {"type": "string", "minLength": 0},
+                "note": {"type": "string"}
+            },
+            "required": ["command", "path", "mode", "prefix"]
+        });
+        let tool = Tool {
+            name: "run",
+            parameters: &parameters,
+        };
+        let call = |options: ArgumentOptions| {
+            serde_json::to_value(Format::Tag(call_tag_with_options(&tool, options).unwrap()))
+                .unwrap()
+        };
+        let any_text = json!({"type": "any_text", "excludes": [CLOSE]});
+        let non_empty = json!({"type": "sequence", "elements": [
+            {"type": "regex", "pattern": non_empty_prefix_regex()},
+            any_text
+        ]});
+
+        let default = call(ArgumentOptions::default());
+        assert_eq!(
+            default,
+            serde_json::to_value(Format::Tag(call_tag(&tool, false).unwrap())).unwrap()
+        );
+        for key in ["command", "path", "note"] {
+            assert_eq!(argument_content(&default, key, "string"), any_text, "{key}");
+        }
+
+        let required = call(ArgumentOptions {
+            non_empty_required_strings: true,
+            ..ArgumentOptions::default()
+        });
+        for key in ["command", "path"] {
+            assert_eq!(
+                argument_content(&required, key, "string"),
+                non_empty,
+                "{key}"
+            );
+        }
+        // An optional argument and a string the schema constrains are unchanged.
+        for key in ["note", "mode", "prefix"] {
+            assert_eq!(
+                argument_content(&required, key, "string"),
+                argument_content(&default, key, "string"),
+                "{key}"
+            );
+        }
+
+        // Any-order arguments are all optional, so there is nothing to require.
+        let any_order = ArgumentOptions {
+            any_order: true,
+            ..ArgumentOptions::default()
+        };
+        assert_eq!(
+            call(ArgumentOptions {
+                non_empty_required_strings: true,
+                ..any_order
+            }),
+            call(any_order)
+        );
     }
 }

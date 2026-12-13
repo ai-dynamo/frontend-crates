@@ -10,6 +10,8 @@ K2 supports Instruct and prompt-opened K2.5/K2.6 reasoning. Original K2-Thinking
 
 K3 shares the upstream grammar for typed arguments, required-property order, schema references, unions, and positive call indices. Unsupported schema shapes retain the upstream fallback behavior. Native calls allow omitted response markers and EOS directly after the tools channel. K3 structured final responses retain their native response-channel envelope.
 
+K3 writes a string argument as raw text, so a schema that only requires the property lets the model close the argument at once and send `""`. `ArgumentOptions::non_empty_required_strings` (V2: `StructuralTagOptions::non_empty_required_string_arguments`) is off by default. When on, a required string whose schema leaves its text unconstrained needs at least one character. A string with an `enum`, `const`, `pattern`, `minLength` or `maxLength` keeps exactly what its schema allows, so `minLength: 0` still admits `""`, and optional arguments are unchanged. The check covers only a short prefix, so long values keep the unbounded-text path. That prefix cannot stop inside a possible `<|close|>`, so a value made only of `<` and partial `<|close|>` markers (`<`, `<<`, `<|clo`) cannot be generated while the option is on.
+
 The workspace release configuration includes this publishable crate through its defaults. Both consumers declare a path and a registry version, so the shared crate must be published before either consumer release.
 
 ## Backend compatibility
