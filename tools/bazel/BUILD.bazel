@@ -7,7 +7,9 @@ exports_files([
     "requirements.txt",
     "libtest.sh",
     "linux_sandbox_canary.sh",
+    "sentencepiece_static.patch",
     "tool_test.sh",
+    "v1_reasoning_test.rs",
 ])
 
 sh_test(

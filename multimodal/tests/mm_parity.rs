@@ -22,14 +22,34 @@ use dynamo_multimodal::{MmError, registry::processor_from_spec};
 use serde_json::{Value, json};
 
 const CRATE: &str = "dynamo-multimodal";
+const REPLAY_GROUPS: usize = 4;
 
 #[test]
-fn tables_match_their_reference() {
+fn tables_match_their_reference_0() {
+    check_tables(0);
+}
+
+#[test]
+fn tables_match_their_reference_1() {
+    check_tables(1);
+}
+
+#[test]
+fn tables_match_their_reference_2() {
+    check_tables(2);
+}
+
+#[test]
+fn tables_match_their_reference_3() {
+    check_tables(3);
+}
+
+fn check_tables(group: usize) {
     let tables = tables();
-    assert!(!tables.is_empty());
+    assert!(tables.len() >= REPLAY_GROUPS);
     let record = std::env::var_os("MM_PARITY_RECORD_CRATE").map(PathBuf::from);
     let mut failures = Vec::new();
-    for path in &tables {
+    for path in tables.iter().skip(group).step_by(REPLAY_GROUPS) {
         let (table_failures, cells) = check(&common::read_json(path), record.is_none());
         failures.extend(table_failures);
         if let Some(dir) = &record {

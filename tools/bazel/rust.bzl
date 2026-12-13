@@ -89,7 +89,7 @@ def workspace_crate(
         return {alias: dep for alias, dep in test_aliases.items() if dep not in excluded}
 
     fixtures = native.glob([path + "/tests/fixtures/**", path + "/tests/data/**"], allow_empty = True) if include_package_fixtures else []
-    support = native.glob([path + "/tests/support/**", path + "/tests/shared/**", path + "/tests/common/**"], allow_empty = True)
+    support = native.glob([path + "/tests/support/**", path + "/tests/common/**"], allow_empty = True)
 
     library = ":" + (name if crate_features or not suffix else base)
     if library == ":" + name:
@@ -168,17 +168,19 @@ def workspace_crate(
             # to resolve transitive workspace-crate metadata.
             rustdoc_flags = ["-Ldependency=."],
         )
-    shared = native.glob([path + "/tests/common/**/*.rs", path + "/tests/support/**/*.rs", path + "/tests/shared/**/*.rs"], allow_empty = True)
+    shared = native.glob([path + "/tests/common/**/*.rs", path + "/tests/support/**/*.rs"], allow_empty = True)
     roots = {}
     for source in native.glob([path + "/tests/*.rs"], allow_empty = True):
         roots[source.removeprefix(path + "/tests/").removesuffix(".rs")] = (source, [])
+    standalone = [path + "/" + source for source in explicit_tests.values()]
     for source in native.glob([path + "/tests/*/main.rs"], allow_empty = True):
         directory = source.removesuffix("/main.rs")
-        roots[directory.removeprefix(path + "/tests/")] = (source, native.glob([directory + "/**/*.rs"]))
+        roots[directory.removeprefix(path + "/tests/")] = (
+            source,
+            native.glob([directory + "/**/*.rs"], exclude = standalone),
+        )
     for test, relative in explicit_tests.items():
-        source = path + "/" + relative
-        directory = source.rpartition("/")[0]
-        roots[test] = (source, native.glob([directory + "/**/*.rs"]))
+        roots[test] = (path + "/" + relative, [])
     for test, (source, local) in roots.items():
         if tests != None and test not in tests:
             continue

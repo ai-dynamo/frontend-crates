@@ -764,6 +764,19 @@ def test_ci_task_graph_matches_repository_readers():
                    "parsers_v2_xgrammar_0_2_7_structural_tag_xgrammar"):
         assert xgrammar_inputs <= sources(f"//:{target}"), target
     assert {"parsers/v2/CUSTOM_PARSERS.md"} <= sources("//:parsers_v2_vendor_parser_example")
+    reasoning = "parsers/v1/src/reasoning/"
+    families = ("gemma4", "granite", "minimax_append_think")
+    implementations = {reasoning + family + "_parser.rs" for family in families}
+    for family in families:
+        private_inputs = sources(f"//:parsers_v1_reasoning_{family}")
+        assert private_inputs & implementations == {reasoning + family + "_parser.rs"}
+        assert reasoning + "contract.rs" in private_inputs
+        assert reasoning + "mod.rs" not in private_inputs
+    quote_policy = "parsers/v2/tests/shared/quote_policy.rs"
+    for target in ("hermes", "shared", "unit_test", "arbitrary_precision_unit_test"):
+        assert quote_policy in sources(f"//:parsers_v2_{target}"), target
+    assert "parsers/v2/tests/shared/native_text_allocations.rs" not in sources("//:parsers_v2_hermes")
+    assert "parsers/v2/tests/gpt_oss/harmony_continuation_allocations.rs" not in sources("//:parsers_v2_gpt_oss")
     assert "deny.toml" not in conformance | compat
     assert not (cargo | conformance | compat) & {
         ".github/CODEOWNERS", "AGENTS.md", "LICENSE", "README.md",

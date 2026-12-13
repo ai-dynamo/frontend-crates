@@ -55,6 +55,8 @@ def multimodal_tests():
         "unit_test": _fixtures("mm_parity/decode.json", "mm_parity/decode_crate.json") + parity_images,
         "video_golden": _fixtures("video/smart_resize.json"),
     }
+    # Keep one Bazel shard per replay group in tests/mm_parity.rs.
+    parity_shards = {"mm_parity": 4}
     workspace_crate(
         path = "multimodal",
         crate_name = "dynamo_multimodal",
@@ -64,6 +66,7 @@ def multimodal_tests():
         include_package_fixtures = False,
         test_compile_data = compile_data,
         test_data_by_test = test_data,
+        test_shards = parity_shards,
     )
     runtime_env = {"LD_LIBRARY_PATH": "../" + Label(_LIBVPX[0]).workspace_name}
     video_data = _fixtures("video_decode/**") + _LIBVPX
@@ -87,6 +90,7 @@ def multimodal_tests():
             "unit_test": test_data["unit_test"] + video_data,
         },
         test_env_by_test = {"armed_pool": runtime_env, "unit_test": runtime_env},
+        test_shards = parity_shards,
         doc_test = False,
     )
     for suffix, feature, reqwest in [

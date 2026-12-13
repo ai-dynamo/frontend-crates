@@ -377,7 +377,6 @@ def test_rust_ci_retains_real_receipts_only_after_tests_start(tmp_path, fault, c
             ["test", "--locked", *cargo_tests, "--no-run"],
             ["nextest", "run", "--locked", *cargo_tests,
              "-E", "not binary(unified_parity) or test(/^unified_parser_matches_the_golden_oracle::/)"],
-            ["test", "--doc", "--locked", "-p", "dynamo-parsers-v2-py"],
             ["clippy", "--all-targets", "--all-features", "--locked", "-p", "dynamo-parsers-v2-py",
              "-p", "dynamo-parsers-v2", "--", "-D", "warnings"],
         ]

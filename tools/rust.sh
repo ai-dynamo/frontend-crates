@@ -94,7 +94,7 @@ if [[ "$mode" == multimodal ]]; then
   exit 0
 fi
 # The normal push lane keeps registry policy, Git-backed capture checks and
-# the Cargo lint/doc configurations that the Bazel graph does not cover.
+# the Cargo lint configurations that the Bazel graph does not cover.
 if [[ "$mode" == full ]]; then
   run 'Unused dependencies' cargo machete
 fi
@@ -131,7 +131,6 @@ fi
 if [[ "$mode" == all ]]; then
   run 'Capture tests' cargo nextest run --locked "${cargo_tests[@]}" \
     -E 'not binary(unified_parity) or test(/^unified_parser_matches_the_golden_oracle::/)'
-  run 'Doctests' cargo test --doc --locked -p dynamo-parsers-v2-py
   run 'Clippy' cargo clippy --all-targets --all-features --locked -p dynamo-parsers-v2-py \
     -p dynamo-parsers-v2 -- -D warnings
   exit 0

@@ -43,6 +43,10 @@ crate.annotation(
     build_script_env = cmake_build_env,
     build_script_tools = cmake_build_tools,
     label_injections = cmake_labels,
+    # The Rust crate links statically. Omit unused shared-library symlinks
+    # from the output tree that Bazel restores from its disk cache.
+    patch_args = ["-p1"],
+    patches = ["//tools/bazel:sentencepiece_static.patch"],
 )
 crate.annotation(
     crate = "turbojpeg-sys",

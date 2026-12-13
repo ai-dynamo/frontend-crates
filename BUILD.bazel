@@ -1,6 +1,7 @@
 # Cargo workspace members built and tested by Bazel, plus Cargo hygiene checks.
 # Cargo.toml remains the dependency authority. The PyO3 and Git-backed
 # conformance report checks still run in Cargo.
+load("@rules_rust//rust:defs.bzl", "rust_test")
 load("@rules_shell//shell:sh_test.bzl", "sh_test")
 load("//tools/bazel:libtest.bzl", "configured_rust_test")
 load("//tools/bazel:multimodal.bzl", "multimodal_tests")
@@ -71,6 +72,8 @@ _XGRAMMAR_TEST_ENV = {
     "CONFORMANCE_GRAMMAR_PYTHON": "$(rootpath //tools/bazel:test_python)",
 }
 
+_V2_QUOTE_POLICY = ["parsers/v2/tests/shared/quote_policy.rs"]
+
 # Keep in step with the [[test]] entries in parsers/v2/Cargo.toml.
 _V2_EXPLICIT_TESTS = {
     "structural_tag_xgrammar": "tests/registry/structural_tag_xgrammar.rs",
@@ -102,15 +105,41 @@ multimodal_tests()
 
 workspace_crate(path = "parsers/structural-tag", crate_name = "dynamo_structural_tag")
 
+# These reasoning units use only the shared reasoning contract and their own
+# implementation. Keep separate binaries so a sibling family edit can reuse their results.
+_V1_REASONING_FAMILIES = ["gemma4", "granite", "minimax_append_think"]
+
+[
+    rust_test(
+        name = "parsers_v1_reasoning_" + family,
+        crate_root = "//tools/bazel:v1_reasoning_test.rs",
+        srcs = [
+            "//tools/bazel:v1_reasoning_test.rs",
+            "parsers/v1/src/reasoning/contract.rs",
+            "parsers/v1/src/reasoning/" + family + "_parser.rs",
+        ],
+        crate_features = [family],
+        edition = "2024",
+    )
+    for family in _V1_REASONING_FAMILIES
+]
+
 workspace_crate(
     path = "parsers/v1",
     crate_name = "dynamo_parsers",
+    # The exhaustive Harmony stream-split cases run parser code in tight loops.
+    rustc_flags = ["-Copt-level=2", "-Cdebug-assertions=yes", "-Coverflow-checks=yes"],
     deps = [":parsers_structural-tag", ":protocols"],
     test_compile_data = {"glm47_schema_conformance": [":glm47_schema_matrix"]},
     # One libtest target holds about 1,100 cases; Cargo nextest schedules them
     # individually, so give the package more time than a leaf test.
     unit_size = "enormous",
     test_shards = {"unit_test": 8},
+    unit_args = [
+        arg
+        for family in _V1_REASONING_FAMILIES
+        for arg in ["--skip", "reasoning::" + family + "_parser::tests::"]
+    ],
     test_data_by_test = _O200K_TEST_DATA_BY_TEST | {
         "unit_test": _O200K_TEST_DATA + _XGRAMMAR_TEST_DATA,
     },
@@ -130,6 +159,8 @@ workspace_crate(
     test_shards = {"unit_test": 4},
     test_compile_data = {
         "glm47": [":glm47_schema_matrix", "parsers/v2/tests/glm47/glm47_v2_schema_cases.json"],
+        "hermes": _V2_QUOTE_POLICY,
+        "unit_test": _V2_QUOTE_POLICY,
         "vendor_parser_example": ["parsers/v2/CUSTOM_PARSERS.md"],
     },
     test_data_by_test = _O200K_TEST_DATA_BY_TEST | {
@@ -152,6 +183,7 @@ workspace_crate(
     per_crate_rustc_flags = ['external/rules_rust++crate+crates__serde_json-@--cfg=feature="arbitrary_precision"'],
     rustc_flags = ["-Copt-level=2"],
     tests = ["harmony_continuation_allocations"],
+    test_compile_data = {"unit_test": _V2_QUOTE_POLICY},
     doc_test = False,
     test_data_by_test = _O200K_TEST_DATA_BY_TEST,
     test_env_by_test = _O200K_TEST_ENV_BY_TEST,
@@ -430,6 +462,7 @@ filegroup(
         "conformance/README.md",
         "conformance/numeric-failures.md",
         "conformance/unified/**",
+        "parsers/v1/tests/**",
         "**/__pycache__/**",
         "**/target/**",
     ]) + [
