@@ -138,6 +138,11 @@ pub(crate) struct JsonBodyState {
     unicode_digits: u8,
 }
 
+#[cfg(test)]
+std::thread_local! {
+    static JSON_BODY_BYTES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 impl JsonBodyState {
     pub(crate) fn reset(&mut self) {
         *self = Self::default();
@@ -153,6 +158,19 @@ impl JsonBodyState {
 
     /// Advance over body bytes that were emitted (or are about to be).
     pub(crate) fn advance(&mut self, text: &str) {
+        #[cfg(test)]
+        JSON_BODY_BYTES.with(|bytes| bytes.set(bytes.get() + text.len()));
+        // Between adjacent literal markers the string state usually cannot
+        // change. An unfinished escape still needs the full JSON rules.
+        if self.in_string
+            && !self.escaped
+            && self.unicode_digits == 0
+            && text
+                .bytes()
+                .all(|b| b >= b' ' && !matches!(b, b'"' | b'\\'))
+        {
+            return;
+        }
         for c in text.chars() {
             if self.shape.is_none() {
                 if matches!(c, ' ' | '\t' | '\n' | '\r') {
@@ -192,13 +210,6 @@ impl JsonBodyState {
                 self.in_string = !self.in_string;
             }
         }
-    }
-
-    /// Whether byte `at` of `buffer` (the unemitted rest of the body) falls inside an
-    /// open JSON string of a JSON-shaped body.
-    pub(crate) fn inside_string_at(mut self, buffer: &str, at: usize) -> bool {
-        self.advance(&buffer[..at]);
-        self.shape == Some(true) && self.in_string
     }
 }
 
@@ -804,6 +815,25 @@ pub(crate) fn envelope_guided_routing(
         .map(|h| (h.start, h.len))
 }
 
+/// A speculative scan of one marker's matches, in increasing byte order.
+/// The next span includes the previous match, which was literal data.
+struct JsonBodyCursor {
+    state: JsonBodyState,
+    offset: usize,
+}
+
+impl JsonBodyCursor {
+    fn new(state: JsonBodyState) -> Self {
+        Self { state, offset: 0 }
+    }
+
+    fn inside_string_at(&mut self, text: &str, at: usize) -> bool {
+        self.state.advance(&text[self.offset..at]);
+        self.offset = at;
+        self.state.shape == Some(true) && self.state.in_string
+    }
+}
+
 /// Earliest occurrence of any of `markers` outside every native body.
 fn envelope_free_marker<'a>(
     haystack: &str,
@@ -813,12 +843,15 @@ fn envelope_free_marker<'a>(
 ) -> Option<(usize, usize)> {
     markers
         .filter_map(|m| {
+            let mut scan = json.map(JsonBodyCursor::new);
             haystack
                 .match_indices(m)
                 .map(|(at, _)| at)
                 .find(|&at| {
                     resolved.free(at)
-                        && json.is_none_or(|state| !state.inside_string_at(haystack, at))
+                        && scan
+                            .as_mut()
+                            .is_none_or(|cursor| !cursor.inside_string_at(haystack, at))
                 })
                 .map(|at| (at, m.len()))
         })
@@ -3421,14 +3454,22 @@ impl<E: InvokeEmitter> WrappedBlockScanner<E> {
     ) -> bool {
         // The first marker that is not data: inside a JSON answer's open string a
         // marker is literal (`{"value":"<|return|>"}<|return|>` ends at the second).
-        let mut candidates: Vec<(usize, &'static str)> = markers
+        // One forward pass per marker. Taking the minimum preserves the
+        // (offset, marker) tie break without collecting or sorting matches.
+        let mut checked = JsonBodyCursor::new(self.env_json);
+        let found = markers
             .iter()
-            .flat_map(|m| self.buffer.match_indices(m).map(move |(at, _)| (at, *m)))
-            .collect();
-        candidates.sort_unstable();
-        let found = candidates.into_iter().find(|(at, _)| {
-            !(channel.json_body && self.env_json.inside_string_at(&self.buffer, *at))
-        });
+            .filter_map(|&marker| {
+                let mut scan = JsonBodyCursor::new(self.env_json);
+                let found = self.buffer.match_indices(marker).find(|&(at, _)| {
+                    !channel.json_body || !scan.inside_string_at(&self.buffer, at)
+                });
+                if scan.offset > checked.offset {
+                    checked = scan;
+                }
+                found.map(|(at, _)| (at, marker))
+            })
+            .min();
         if let Some((at, marker)) = found {
             push_run(out, kind, &self.buffer[..at]);
             self.env_json.reset_for(self.response_framing);
@@ -3448,7 +3489,13 @@ impl<E: InvokeEmitter> WrappedBlockScanner<E> {
         let emit = self.buffer.len() - keep;
         if emit > 0 {
             push_run(out, kind, &self.buffer[..emit]);
-            self.env_json.advance(&self.buffer[..emit]);
+            // A possible split marker can hold back bytes we inspected.
+            // Commit only the prefix that is actually leaving the buffer.
+            if checked.offset > emit {
+                checked = JsonBodyCursor::new(self.env_json);
+            }
+            checked.state.advance(&self.buffer[checked.offset..emit]);
+            self.env_json = checked.state;
             self.prose.consume(&self.buffer[..emit]);
             self.buffer.drain(..emit);
         }
@@ -4568,6 +4615,30 @@ mod tests {
             state.consume(&escaped);
             state.resolve_apostrophe(None);
             assert_eq!(state.quote, Some('\''), "{escaped:?}");
+        }
+    }
+
+    #[test]
+    fn beam_repeated_terminators_in_one_push_take_linear_json_work() {
+        use crate::{UnifiedEvent, UnifiedParserExt, assemble, create_unified_parser_for_family};
+
+        for (count, closer) in [(2048, "<|return|>"), (8192, "")] {
+            let answer = format!(r#""{}""#, "<|end|>".repeat(count));
+            let input = format!("<|channel|>final<|message|>{answer}{closer}");
+            let mut parser = create_unified_parser_for_family("beam", &[]).unwrap();
+            parser
+                .set_response_framing(ResponseFraming::ConstrainedJson)
+                .unwrap();
+            JSON_BODY_BYTES.with(|bytes| bytes.set(0));
+            let mut events = parser.push(&input).unwrap();
+            events.extend(parser.finish().unwrap().events);
+            assert_eq!(assemble(&events), [UnifiedEvent::Text { text: answer }]);
+            let scanned = JSON_BODY_BYTES.with(std::cell::Cell::get);
+            // At most one pass per Beam marker plus one to commit emitted text.
+            assert!(
+                scanned <= 5 * input.len(),
+                "{scanned} bytes for {count} markers"
+            );
         }
     }
 

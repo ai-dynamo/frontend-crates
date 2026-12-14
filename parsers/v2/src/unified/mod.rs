@@ -2820,6 +2820,24 @@ mod initialize_preflight_tests {
     }
 
     #[test]
+    fn beam_constrained_string_keeps_mixed_markers_until_the_real_terminator() {
+        let answer = r#""猫<|end|>\"<|call|>\\<|start|>\u263a<|return|>🙂<|end|>""#;
+        let input = format!("<|channel|>final<|message|>{answer}<|return|>");
+        assert_eq!(
+            constrained_json_parses(
+                "beam",
+                &[],
+                UnifiedParserStartingState::None,
+                ResponseFraming::ConstrainedJson,
+                &input,
+            ),
+            [UnifiedEvent::Text {
+                text: answer.into()
+            }]
+        );
+    }
+
+    #[test]
     fn constrained_json_answer_starts_at_the_parsers_own_reasoning_boundary() {
         use ResponseFraming::{ConstrainedJson, Lenient};
         use UnifiedParserStartingState::{None, Reasoning, Response};
