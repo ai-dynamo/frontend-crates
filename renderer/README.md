@@ -85,9 +85,11 @@ also handle future variants without assuming a response channel.
 
 ## Default thinking effort
 
-On a renderer that supports `emit_default_thinking_effort`, set the option to `false` to omit the default effort instruction when no effort is supplied. The renderer still applies its usual rules to an explicit effort. Set the option in `chat_template_kwargs` for one request, or start the Dynamo frontend with `--default-chat-template-kwargs '{"emit_default_thinking_effort":false}'` for a deployment-wide default.
+On a renderer that supports `emit_default_thinking_effort`, set the option to `false` to omit the default effort instruction when no effort is supplied. Set the option in `chat_template_kwargs` for one request, or start the Dynamo frontend with `--default-chat-template-kwargs '{"emit_default_thinking_effort":false}'` for a deployment-wide default.
 
 Thinking mode and the assistant generation prompt follow the model's usual rules. Dynamo clients can supply an explicit `reasoning_effort` on the request. With the option set to `false`, Muse Glimmer uses that effort when `reasoning_strength` is absent.
+
+When a direct caller supplies top-level `reasoning_effort`, Kimi K3 and K3.1 treat `medium` and `xhigh` as omitted. In thinking mode, Kimi returns an invalid-request error if the selected effort is `none` or `minimal`. The native `thinking_effort` template argument takes precedence. For the stock Beam template with `emit_default_thinking_effort=false`, top-level `"none"` leaves the default instruction suppressed. Explicit template arguments still follow each model's validation rules.
 
 | Renderer or stock chat template | Default effort | Template argument for an explicit effort | Implementation |
 | --- | --- | --- | --- |

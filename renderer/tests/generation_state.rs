@@ -395,19 +395,41 @@ fn kimi_honors_top_level_effort_when_the_default_is_omitted() {
 }
 
 #[test]
-fn kimi_uses_the_configured_default_for_non_native_top_level_efforts() {
+fn kimi_renders_top_level_medium_and_xhigh_like_omitted_effort() {
+    for formatter in [KimiK3Formatter::new(true), KimiK3Formatter::new_k31(true)] {
+        for emit in [true, false] {
+            for args in [
+                json!({}),
+                json!({"reasoning_effort": "low"}),
+                json!({"thinking_effort": null, "reasoning_effort": "low"}),
+            ] {
+                let mut request = user_request();
+                request.args = serde_json::from_value(args).unwrap();
+                request
+                    .args
+                    .insert("emit_default_thinking_effort".into(), json!(emit));
+                let omitted = formatter.render(&request).unwrap();
+                for effort in ["medium", "xhigh"] {
+                    request.effort = Some(json!(effort));
+                    assert_eq!(formatter.render(&request).unwrap(), omitted, "{effort}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn kimi_rejects_unsupported_explicit_effort() {
     for formatter in [KimiK3Formatter::new(true), KimiK3Formatter::new_k31(true)] {
         let mut request = user_request();
-        for emit in [true, false] {
-            request
-                .args
-                .insert("emit_default_thinking_effort".into(), json!(emit));
-            request.effort = None;
-            let default = formatter.render(&request).unwrap();
-            for effort in ["none", "minimal", "medium", "xhigh"] {
-                request.effort = Some(json!(effort));
-                assert_eq!(formatter.render(&request).unwrap(), default, "{effort}");
-            }
+        for effort in ["none", "minimal"] {
+            request.effort = Some(json!(effort));
+            let error = formatter.render(&request).unwrap_err();
+            assert!(
+                error
+                    .to_string()
+                    .contains(&format!("thinking_effort={effort:?}"))
+            );
         }
         request.effort = Some(json!("medium"));
         request
