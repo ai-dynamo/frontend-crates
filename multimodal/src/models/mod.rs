@@ -11,7 +11,9 @@ pub mod clip;
 pub mod deepseek_v41;
 pub mod gemma4;
 pub mod glm5_next;
+pub mod hy_v4_vl;
 pub mod inkling;
+pub mod inkling2;
 pub mod kimi_k25;
 pub mod kimi_k3;
 pub mod llama4;
@@ -25,3 +27,4 @@ pub mod pixtral;
 #[cfg(feature = "audio")]
 pub mod qwen3_asr;
 pub mod qwen_vl;
+pub mod step3_vl;

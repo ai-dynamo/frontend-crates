@@ -15,7 +15,7 @@ The crate gives the same result as vLLM in 33 of 35 cases; 2 cases are known gap
 
 | framework | difference | cases | why |
 | --- | --- | --- | --- |
-| dynamo-multimodal | ids, offsets | 3 of 30 | With `sizing = vllm`, the crate shrinks all images together toward the context less 4 tokens, as vLLM does, where HF sizes each image alone against the whole context. |
+| dynamo-multimodal | ids, offsets | 3 of 30 | With `request_budget = strict`, the crate shrinks all images together toward the context less 4 tokens, but to no less than `min_num_patches / 4` tokens per image, where HF gives each image the same patch limit and shrinks no image for the others. |
 | dynamo-multimodal | rejects | 1 of 31 | The crate refuses a prompt whose `<image>` count differs from the image count, which HF's processor does not check. |
 | vLLM | ids | 3 of 31 | When the images do not fit in the context less 4 tokens, vLLM shrinks all images together toward that budget, where HF sizes each image alone against the whole context. |
 | vLLM | offsets | 4 of 30 | vLLM shrinks the images when they do not fit in the context, and it gives a lone `<image>` id no span when the request has no image. |

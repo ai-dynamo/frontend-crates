@@ -1,0 +1,1183 @@
+{
+  "parsers": [
+    {
+      "family": "beam",
+      "aliases": [],
+      "legacy_configuration_selectors": [],
+      "compatible_tool_selectors": [],
+      "auto_selection": "requires_both_selectors",
+      "auto_without_tool_selectors": [],
+      "deprecated_aliases": [],
+      "deprecation_note": null,
+      "required_tokens": [],
+      "text_input": true,
+      "token_id_input": false,
+      "continuation": false,
+      "preserve_special_tokens": true,
+      "thinking": {
+        "keys": [],
+        "default": "on",
+        "materialize_default": false,
+        "forward_open_reasoning": false,
+        "silent": "watch",
+        "disabled_start": "infer",
+        "reasoning_when_off": "always_parse",
+        "disable_for_named_tool": false,
+        "disable_for_constrained_generation": false,
+        "effort_levels": null
+      },
+      "reasoning_mandatory": true,
+      "reasoning_markers": null,
+      "prompt_style": "whole_turn_channels",
+      "prompt_closure": "unspecified",
+      "native_grammar": "opaque",
+      "native_tool_call_marker": "<|start|>assistant to=",
+      "native_bare_invoke_marker": null,
+      "batch_prefill": "harmony_channels",
+      "batch_markers": null,
+      "marker_free_batch_response": true,
+      "native_call_owns_following_markers": false,
+      "notify_model_eos": false,
+      "discard_native_flush_calls_on_truncation": false,
+      "errors_are_fatal": true,
+      "preserve_message_phases": false,
+      "legacy_backend_completion": false,
+      "guidance": {
+        "structural_tag": true,
+        "whole_turn": true,
+        "mistral_lark": false,
+        "argument_framing": "schema_constrained",
+        "reject_malformed_calls": true,
+        "eos_completes_calls": true,
+        "forced_tool_choice": "native",
+        "from_reasoning_selector": false,
+        "owns_reasoning_boundary": false,
+        "frames_structured_output": false
+      },
+      "source": "builtin"
+    },
+    {
+      "family": "deepseek_v4",
+      "aliases": [
+        "deepseek-v4",
+        "deepseekv4"
+      ],
+      "legacy_configuration_selectors": [],
+      "compatible_tool_selectors": [],
+      "auto_selection": "unified",
+      "auto_without_tool_selectors": [],
+      "deprecated_aliases": [],
+      "deprecation_note": null,
+      "required_tokens": [],
+      "text_input": true,
+      "token_id_input": false,
+      "continuation": false,
+      "preserve_special_tokens": true,
+      "thinking": {
+        "keys": [
+          {
+            "name": "thinking",
+            "read": "bool"
+          },
+          {
+            "name": "enable_thinking",
+            "read": "bool"
+          },
+          {
+            "name": "thinking_mode",
+            "read": {
+              "values": {
+                "on": [
+                  "thinking"
+                ],
+                "off": [
+                  "chat"
+                ],
+                "model_decides": []
+              }
+            }
+          }
+        ],
+        "default": "on",
+        "materialize_default": false,
+        "forward_open_reasoning": false,
+        "silent": "watch",
+        "disabled_start": "infer",
+        "reasoning_when_off": "disabled",
+        "disable_for_named_tool": false,
+        "disable_for_constrained_generation": false,
+        "effort_levels": null
+      },
+      "reasoning_mandatory": false,
+      "reasoning_markers": [
+        "<think>",
+        "</think>"
+      ],
+      "prompt_style": "think",
+      "prompt_closure": "unspecified",
+      "native_grammar": "opaque",
+      "native_tool_call_marker": "<｜DSML｜tool_calls>",
+      "native_bare_invoke_marker": null,
+      "batch_prefill": "marker_pair",
+      "batch_markers": null,
+      "marker_free_batch_response": true,
+      "native_call_owns_following_markers": false,
+      "notify_model_eos": false,
+      "discard_native_flush_calls_on_truncation": false,
+      "errors_are_fatal": false,
+      "preserve_message_phases": false,
+      "legacy_backend_completion": false,
+      "guidance": {
+        "structural_tag": true,
+        "whole_turn": false,
+        "mistral_lark": false,
+        "argument_framing": null,
+        "reject_malformed_calls": false,
+        "eos_completes_calls": false,
+        "forced_tool_choice": "generic",
+        "from_reasoning_selector": false,
+        "owns_reasoning_boundary": false,
+        "frames_structured_output": false
+      },
+      "source": "builtin"
+    },
+    {
+      "family": "deepseek_v41",
+      "aliases": [],
+      "legacy_configuration_selectors": [],
+      "compatible_tool_selectors": [],
+      "auto_selection": "unified",
+      "auto_without_tool_selectors": [],
+      "deprecated_aliases": [],
+      "deprecation_note": null,
+      "required_tokens": [],
+      "text_input": true,
+      "token_id_input": false,
+      "continuation": false,
+      "preserve_special_tokens": true,
+      "thinking": {
+        "keys": [
+          {
+            "name": "thinking",
+            "read": "bool"
+          },
+          {
+            "name": "enable_thinking",
+            "read": "bool"
+          },
+          {
+            "name": "thinking_mode",
+            "read": {
+              "values": {
+                "on": [
+                  "thinking"
+                ],
+                "off": [
+                  "chat"
+                ],
+                "model_decides": []
+              }
+            }
+          }
+        ],
+        "default": "on",
+        "materialize_default": false,
+        "forward_open_reasoning": true,
+        "silent": "watch",
+        "disabled_start": "infer",
+        "reasoning_when_off": "disabled",
+        "disable_for_named_tool": false,
+        "disable_for_constrained_generation": false,
+        "effort_levels": null
+      },
+      "reasoning_mandatory": false,
+      "reasoning_markers": [
+        "<think>",
+        "</think>"
+      ],
+      "prompt_style": "think",
+      "prompt_closure": "unspecified",
+      "native_grammar": "opaque",
+      "native_tool_call_marker": "<｜DSML｜ calls>",
+      "native_bare_invoke_marker": null,
+      "batch_prefill": "marker_pair",
+      "batch_markers": null,
+      "marker_free_batch_response": true,
+      "native_call_owns_following_markers": false,
+      "notify_model_eos": false,
+      "discard_native_flush_calls_on_truncation": false,
+      "errors_are_fatal": false,
+      "preserve_message_phases": false,
+      "legacy_backend_completion": true,
+      "guidance": {
+        "structural_tag": true,
+        "whole_turn": false,
+        "mistral_lark": false,
+        "argument_framing": null,
+        "reject_malformed_calls": false,
+        "eos_completes_calls": false,
+        "forced_tool_choice": "generic",
+        "from_reasoning_selector": false,
+        "owns_reasoning_boundary": false,
+        "frames_structured_output": false
+      },
+      "source": "builtin"
+    },
+    {
+      "family": "ergo",
+      "aliases": [],
+      "legacy_configuration_selectors": [],
+      "compatible_tool_selectors": [],
+      "auto_selection": "unified",
+      "auto_without_tool_selectors": [],
+      "deprecated_aliases": [],
+      "deprecation_note": null,
+      "required_tokens": [],
+      "text_input": false,
+      "token_id_input": true,
+      "continuation": false,
+      "preserve_special_tokens": true,
+      "thinking": {
+        "keys": [],
+        "default": "model_decides",
+        "materialize_default": false,
+        "forward_open_reasoning": false,
+        "silent": "watch",
+        "disabled_start": "infer",
+        "reasoning_when_off": "disabled",
+        "disable_for_named_tool": false,
+        "disable_for_constrained_generation": false,
+        "effort_levels": null
+      },
+      "reasoning_mandatory": false,
+      "reasoning_markers": null,
+      "prompt_style": "no_prefill",
+      "prompt_closure": "unspecified",
+      "native_grammar": "opaque",
+      "native_tool_call_marker": null,
+      "native_bare_invoke_marker": null,
+      "batch_prefill": "model_opens_channels",
+      "batch_markers": null,
+      "marker_free_batch_response": false,
+      "native_call_owns_following_markers": false,
+      "notify_model_eos": false,
+      "discard_native_flush_calls_on_truncation": false,
+      "errors_are_fatal": false,
+      "preserve_message_phases": false,
+      "legacy_backend_completion": false,
+      "guidance": {
+        "structural_tag": false,
+        "whole_turn": false,
+        "mistral_lark": false,
+        "argument_framing": null,
+        "reject_malformed_calls": false,
+        "eos_completes_calls": false,
+        "forced_tool_choice": "generic",
+        "from_reasoning_selector": false,
+        "owns_reasoning_boundary": false,
+        "frames_structured_output": false
+      },
+      "source": "builtin"
+    },
+    {
+      "family": "gemma4",
+      "aliases": [
+        "gemma-4"
+      ],
+      "legacy_configuration_selectors": [],
+      "compatible_tool_selectors": [],
+      "auto_selection": "unified",
+      "auto_without_tool_selectors": [],
+      "deprecated_aliases": [],
+      "deprecation_note": null,
+      "required_tokens": [],
+      "text_input": true,
+      "token_id_input": false,
+      "continuation": false,
+      "preserve_special_tokens": true,
+      "thinking": {
+        "keys": [
+          {
+            "name": "thinking",
+            "read": "bool"
+          },
+          {
+            "name": "enable_thinking",
+            "read": "bool"
+          }
+        ],
+        "default": "off",
+        "materialize_default": false,
+        "forward_open_reasoning": false,
+        "silent": "watch",
+        "disabled_start": "response",
+        "reasoning_when_off": "with_matching_tool",
+        "disable_for_named_tool": false,
+        "disable_for_constrained_generation": false,
+        "effort_levels": null
+      },
+      "reasoning_mandatory": false,
+      "reasoning_markers": [
+        "<|channel>",
+        "<channel|>"
+      ],
+      "prompt_style": "partial_thought",
+      "prompt_closure": "unspecified",
+      "native_grammar": "opaque",
+      "native_tool_call_marker": "<|tool_call>",
+      "native_bare_invoke_marker": null,
+      "batch_prefill": "marker_pair",
+      "batch_markers": null,
+      "marker_free_batch_response": false,
+      "native_call_owns_following_markers": false,
+      "notify_model_eos": false,
+      "discard_native_flush_calls_on_truncation": false,
+      "errors_are_fatal": false,
+      "preserve_message_phases": false,
+      "legacy_backend_completion": false,
+      "guidance": {
+        "structural_tag": false,
+        "whole_turn": false,
+        "mistral_lark": false,
+        "argument_framing": null,
+        "reject_malformed_calls": false,
+        "eos_completes_calls": false,
+        "forced_tool_choice": "generic",
+        "from_reasoning_selector": false,
+        "owns_reasoning_boundary": false,
+        "frames_structured_output": false
+      },
+      "source": "builtin"
+    },
+    {
+      "family": "glm47",
+      "aliases": [
+        "glm45"
+      ],
+      "legacy_configuration_selectors": [],
+      "compatible_tool_selectors": [],
+      "auto_selection": "unified",
+      "auto_without_tool_selectors": [],
+      "deprecated_aliases": [],
+      "deprecation_note": null,
+      "required_tokens": [],
+      "text_input": true,
+      "token_id_input": false,
+      "continuation": false,
+      "preserve_special_tokens": true,
+      "thinking": {
+        "keys": [
+          {
+            "name": "thinking",
+            "read": "bool"
+          },
+          {
+            "name": "enable_thinking",
+            "read": "bool"
+          }
+        ],
+        "default": "on",
+        "materialize_default": false,
+        "forward_open_reasoning": false,
+        "silent": "watch",
+        "disabled_start": "infer",
+        "reasoning_when_off": "always_parse",
+        "disable_for_named_tool": false,
+        "disable_for_constrained_generation": false,
+        "effort_levels": null
+      },
+      "reasoning_mandatory": false,
+      "reasoning_markers": [
+        "<think>",
+        "</think>"
+      ],
+      "prompt_style": "think",
+      "prompt_closure": "closed_when_present",
+      "native_grammar": "glm_xml",
+      "native_tool_call_marker": "<tool_call>",
+      "native_bare_invoke_marker": null,
+      "batch_prefill": "marker_pair",
+      "batch_markers": null,
+      "marker_free_batch_response": true,
+      "native_call_owns_following_markers": false,
+      "notify_model_eos": false,
+      "discard_native_flush_calls_on_truncation": false,
+      "errors_are_fatal": false,
+      "preserve_message_phases": false,
+      "legacy_backend_completion": false,
+      "guidance": {
+        "structural_tag": true,
+        "whole_turn": false,
+        "mistral_lark": false,
+        "argument_framing": null,
+        "reject_malformed_calls": false,
+        "eos_completes_calls": false,
+        "forced_tool_choice": "generic",
+        "from_reasoning_selector": false,
+        "owns_reasoning_boundary": false,
+        "frames_structured_output": false
+      },
+      "source": "builtin"
+    },
+    {
+      "family": "gpt_oss",
+      "aliases": [
+        "harmony"
+      ],
+      "legacy_configuration_selectors": [],
+      "compatible_tool_selectors": [],
+      "auto_selection": "unified",
+      "auto_without_tool_selectors": [],
+      "deprecated_aliases": [],
+      "deprecation_note": null,
+      "required_tokens": [],
+      "text_input": true,
+      "token_id_input": true,
+      "continuation": true,
+      "preserve_special_tokens": true,
+      "thinking": {
+        "keys": [],
+        "default": "on",
+        "materialize_default": false,
+        "forward_open_reasoning": false,
+        "silent": "watch",
+        "disabled_start": "infer",
+        "reasoning_when_off": "always_parse",
+        "disable_for_named_tool": false,
+        "disable_for_constrained_generation": false,
+        "effort_levels": null
+      },
+      "reasoning_mandatory": false,
+      "reasoning_markers": null,
+      "prompt_style": "harmony",
+      "prompt_closure": "unspecified",
+      "native_grammar": "opaque",
+      "native_tool_call_marker": null,
+      "native_bare_invoke_marker": null,
+      "batch_prefill": "model_opens_channels",
+      "batch_markers": null,
+      "marker_free_batch_response": true,
+      "native_call_owns_following_markers": false,
+      "notify_model_eos": false,
+      "discard_native_flush_calls_on_truncation": false,
+      "errors_are_fatal": false,
+      "preserve_message_phases": false,
+      "legacy_backend_completion": false,
+      "guidance": {
+        "structural_tag": true,
+        "whole_turn": false,
+        "mistral_lark": false,
+        "argument_framing": null,
+        "reject_malformed_calls": false,
+        "eos_completes_calls": false,
+        "forced_tool_choice": "generic",
+        "from_reasoning_selector": false,
+        "owns_reasoning_boundary": false,
+        "frames_structured_output": true
+      },
+      "source": "builtin"
+    },
+    {
+      "family": "hermes",
+      "aliases": [],
+      "legacy_configuration_selectors": [],
+      "compatible_tool_selectors": [],
+      "auto_selection": "unified",
+      "auto_without_tool_selectors": [],
+      "deprecated_aliases": [],
+      "deprecation_note": null,
+      "required_tokens": [],
+      "text_input": true,
+      "token_id_input": false,
+      "continuation": false,
+      "preserve_special_tokens": true,
+      "thinking": {
+        "keys": [],
+        "default": "model_decides",
+        "materialize_default": false,
+        "forward_open_reasoning": false,
+        "silent": "watch",
+        "disabled_start": "infer",
+        "reasoning_when_off": "disabled",
+        "disable_for_named_tool": false,
+        "disable_for_constrained_generation": false,
+        "effort_levels": null
+      },
+      "reasoning_mandatory": false,
+      "reasoning_markers": [
+        "<think>",
+        "</think>"
+      ],
+      "prompt_style": "think",
+      "prompt_closure": "unspecified",
+      "native_grammar": "opaque",
+      "native_tool_call_marker": null,
+      "native_bare_invoke_marker": null,
+      "batch_prefill": "marker_pair",
+      "batch_markers": null,
+      "marker_free_batch_response": true,
+      "native_call_owns_following_markers": false,
+      "notify_model_eos": false,
+      "discard_native_flush_calls_on_truncation": false,
+      "errors_are_fatal": false,
+      "preserve_message_phases": false,
+      "legacy_backend_completion": false,
+      "guidance": {
+        "structural_tag": false,
+        "whole_turn": false,
+        "mistral_lark": false,
+        "argument_framing": null,
+        "reject_malformed_calls": false,
+        "eos_completes_calls": false,
+        "forced_tool_choice": "generic",
+        "from_reasoning_selector": false,
+        "owns_reasoning_boundary": false,
+        "frames_structured_output": false
+      },
+      "source": "builtin"
+    },
+    {
+      "family": "kimi_k2",
+      "aliases": [
+        "kimi_k25"
+      ],
+      "legacy_configuration_selectors": [],
+      "compatible_tool_selectors": [],
+      "auto_selection": "unified",
+      "auto_without_tool_selectors": [],
+      "deprecated_aliases": [],
+      "deprecation_note": null,
+      "required_tokens": [],
+      "text_input": true,
+      "token_id_input": false,
+      "continuation": false,
+      "preserve_special_tokens": true,
+      "thinking": {
+        "keys": [
+          {
+            "name": "thinking",
+            "read": "bool"
+          },
+          {
+            "name": "enable_thinking",
+            "read": "bool"
+          }
+        ],
+        "default": "model_decides",
+        "materialize_default": false,
+        "forward_open_reasoning": false,
+        "silent": "watch",
+        "disabled_start": "infer",
+        "reasoning_when_off": "disabled",
+        "disable_for_named_tool": false,
+        "disable_for_constrained_generation": false,
+        "effort_levels": null
+      },
+      "reasoning_mandatory": false,
+      "reasoning_markers": [
+        "<think>",
+        "</think>"
+      ],
+      "prompt_style": "think",
+      "prompt_closure": "unspecified",
+      "native_grammar": "opaque",
+      "native_tool_call_marker": "<|tool_call_begin|>",
+      "native_bare_invoke_marker": null,
+      "batch_prefill": "marker_pair",
+      "batch_markers": null,
+      "marker_free_batch_response": true,
+      "native_call_owns_following_markers": false,
+      "notify_model_eos": false,
+      "discard_native_flush_calls_on_truncation": false,
+      "errors_are_fatal": false,
+      "preserve_message_phases": false,
+      "legacy_backend_completion": false,
+      "guidance": {
+        "structural_tag": true,
+        "whole_turn": false,
+        "mistral_lark": false,
+        "argument_framing": null,
+        "reject_malformed_calls": false,
+        "eos_completes_calls": false,
+        "forced_tool_choice": "prefer_tag_for_forced",
+        "from_reasoning_selector": false,
+        "owns_reasoning_boundary": false,
+        "frames_structured_output": false
+      },
+      "source": "builtin"
+    },
+    {
+      "family": "kimi_k3",
+      "aliases": [
+        "kimi-k3"
+      ],
+      "legacy_configuration_selectors": [],
+      "compatible_tool_selectors": [],
+      "auto_selection": "unified",
+      "auto_without_tool_selectors": [],
+      "deprecated_aliases": [],
+      "deprecation_note": null,
+      "required_tokens": [],
+      "text_input": true,
+      "token_id_input": false,
+      "continuation": false,
+      "preserve_special_tokens": true,
+      "thinking": {
+        "keys": [
+          {
+            "name": "thinking",
+            "read": "bool"
+          },
+          {
+            "name": "enable_thinking",
+            "read": "bool"
+          }
+        ],
+        "default": "on",
+        "materialize_default": true,
+        "forward_open_reasoning": true,
+        "silent": "watch",
+        "disabled_start": "infer",
+        "reasoning_when_off": "disabled",
+        "disable_for_named_tool": true,
+        "disable_for_constrained_generation": false,
+        "effort_levels": null
+      },
+      "reasoning_mandatory": false,
+      "reasoning_markers": null,
+      "prompt_style": "named_channels",
+      "prompt_closure": "unspecified",
+      "native_grammar": "opaque",
+      "native_tool_call_marker": "<|open|>call",
+      "native_bare_invoke_marker": null,
+      "batch_prefill": "named_channels",
+      "batch_markers": null,
+      "marker_free_batch_response": true,
+      "native_call_owns_following_markers": false,
+      "notify_model_eos": false,
+      "discard_native_flush_calls_on_truncation": false,
+      "errors_are_fatal": false,
+      "preserve_message_phases": false,
+      "legacy_backend_completion": false,
+      "guidance": {
+        "structural_tag": true,
+        "whole_turn": false,
+        "mistral_lark": false,
+        "argument_framing": null,
+        "reject_malformed_calls": false,
+        "eos_completes_calls": false,
+        "forced_tool_choice": "prefer_tag_for_named",
+        "from_reasoning_selector": false,
+        "owns_reasoning_boundary": false,
+        "frames_structured_output": false
+      },
+      "source": "builtin"
+    },
+    {
+      "family": "minimax_m3",
+      "aliases": [
+        "minimax-m3"
+      ],
+      "legacy_configuration_selectors": [],
+      "compatible_tool_selectors": [],
+      "auto_selection": "unified",
+      "auto_without_tool_selectors": [],
+      "deprecated_aliases": [],
+      "deprecation_note": null,
+      "required_tokens": [],
+      "text_input": true,
+      "token_id_input": false,
+      "continuation": false,
+      "preserve_special_tokens": true,
+      "thinking": {
+        "keys": [
+          {
+            "name": "thinking",
+            "read": "bool"
+          },
+          {
+            "name": "enable_thinking",
+            "read": "bool"
+          },
+          {
+            "name": "thinking_mode",
+            "read": {
+              "values": {
+                "on": [
+                  "enabled"
+                ],
+                "off": [
+                  "disabled"
+                ],
+                "model_decides": [
+                  "adaptive"
+                ]
+              }
+            }
+          }
+        ],
+        "default": "model_decides",
+        "materialize_default": false,
+        "forward_open_reasoning": true,
+        "silent": "watch",
+        "disabled_start": "response",
+        "reasoning_when_off": "disabled",
+        "disable_for_named_tool": false,
+        "disable_for_constrained_generation": true,
+        "effort_levels": null
+      },
+      "reasoning_mandatory": false,
+      "reasoning_markers": [
+        "<mm:think>",
+        "</mm:think>"
+      ],
+      "prompt_style": "marker",
+      "prompt_closure": "open_unless_closed",
+      "native_grammar": "opaque",
+      "native_tool_call_marker": "]<]minimax[>[<tool_call>",
+      "native_bare_invoke_marker": "]<]minimax[>[<invoke",
+      "batch_prefill": "marker_pair",
+      "batch_markers": null,
+      "marker_free_batch_response": true,
+      "native_call_owns_following_markers": true,
+      "notify_model_eos": false,
+      "discard_native_flush_calls_on_truncation": false,
+      "errors_are_fatal": false,
+      "preserve_message_phases": false,
+      "legacy_backend_completion": false,
+      "guidance": {
+        "structural_tag": true,
+        "whole_turn": false,
+        "mistral_lark": false,
+        "argument_framing": null,
+        "reject_malformed_calls": false,
+        "eos_completes_calls": false,
+        "forced_tool_choice": "generic",
+        "from_reasoning_selector": false,
+        "owns_reasoning_boundary": false,
+        "frames_structured_output": false
+      },
+      "source": "builtin"
+    },
+    {
+      "family": "mistral_4",
+      "aliases": [],
+      "legacy_configuration_selectors": [
+        "mistral"
+      ],
+      "compatible_tool_selectors": [],
+      "auto_selection": "unified",
+      "auto_without_tool_selectors": [],
+      "deprecated_aliases": [],
+      "deprecation_note": null,
+      "required_tokens": [
+        {
+          "token": "[ARGS]",
+          "tokenizer_description": "Mistral tokenizer v11 or later",
+          "legacy_parser": "mistral"
+        }
+      ],
+      "text_input": true,
+      "token_id_input": false,
+      "continuation": false,
+      "preserve_special_tokens": true,
+      "thinking": {
+        "keys": [
+          {
+            "name": "reasoning_effort",
+            "read": {
+              "on_unless": {
+                "off": [
+                  "none"
+                ]
+              }
+            }
+          }
+        ],
+        "default": "off",
+        "materialize_default": false,
+        "forward_open_reasoning": false,
+        "silent": "watch",
+        "disabled_start": "infer",
+        "reasoning_when_off": "always_parse",
+        "disable_for_named_tool": false,
+        "disable_for_constrained_generation": false,
+        "effort_levels": null
+      },
+      "reasoning_mandatory": false,
+      "reasoning_markers": [
+        "[THINK]",
+        "[/THINK]"
+      ],
+      "prompt_style": "think",
+      "prompt_closure": "unspecified",
+      "native_grammar": "opaque",
+      "native_tool_call_marker": null,
+      "native_bare_invoke_marker": null,
+      "batch_prefill": "marker_pair",
+      "batch_markers": null,
+      "marker_free_batch_response": false,
+      "native_call_owns_following_markers": false,
+      "notify_model_eos": false,
+      "discard_native_flush_calls_on_truncation": true,
+      "errors_are_fatal": false,
+      "preserve_message_phases": false,
+      "legacy_backend_completion": false,
+      "guidance": {
+        "structural_tag": false,
+        "whole_turn": false,
+        "mistral_lark": true,
+        "argument_framing": null,
+        "reject_malformed_calls": false,
+        "eos_completes_calls": false,
+        "forced_tool_choice": "generic",
+        "from_reasoning_selector": false,
+        "owns_reasoning_boundary": false,
+        "frames_structured_output": false
+      },
+      "source": "builtin"
+    },
+    {
+      "family": "muse_glimmer",
+      "aliases": [
+        "muse"
+      ],
+      "legacy_configuration_selectors": [],
+      "compatible_tool_selectors": [],
+      "auto_selection": "unified",
+      "auto_without_tool_selectors": [],
+      "deprecated_aliases": [
+        "muse"
+      ],
+      "deprecation_note": "Muse Spark Open is a different parser: `muse_spark_open`",
+      "required_tokens": [],
+      "text_input": true,
+      "token_id_input": false,
+      "continuation": false,
+      "preserve_special_tokens": true,
+      "thinking": {
+        "keys": [],
+        "default": "model_decides",
+        "materialize_default": false,
+        "forward_open_reasoning": false,
+        "silent": "watch",
+        "disabled_start": "infer",
+        "reasoning_when_off": "disabled",
+        "disable_for_named_tool": false,
+        "disable_for_constrained_generation": false,
+        "effort_levels": null
+      },
+      "reasoning_mandatory": false,
+      "reasoning_markers": null,
+      "prompt_style": "recipient_channels",
+      "prompt_closure": "unspecified",
+      "native_grammar": "opaque",
+      "native_tool_call_marker": "<atem:invoke",
+      "native_bare_invoke_marker": null,
+      "batch_prefill": "marker_pair",
+      "batch_markers": [
+        "<|start|>",
+        "<|eom|>"
+      ],
+      "marker_free_batch_response": false,
+      "native_call_owns_following_markers": false,
+      "notify_model_eos": false,
+      "discard_native_flush_calls_on_truncation": false,
+      "errors_are_fatal": false,
+      "preserve_message_phases": false,
+      "legacy_backend_completion": true,
+      "guidance": {
+        "structural_tag": false,
+        "whole_turn": false,
+        "mistral_lark": false,
+        "argument_framing": null,
+        "reject_malformed_calls": false,
+        "eos_completes_calls": false,
+        "forced_tool_choice": "generic",
+        "from_reasoning_selector": false,
+        "owns_reasoning_boundary": false,
+        "frames_structured_output": false
+      },
+      "source": "builtin"
+    },
+    {
+      "family": "muse_spark",
+      "aliases": [
+        "muse_spark_open"
+      ],
+      "legacy_configuration_selectors": [],
+      "compatible_tool_selectors": [],
+      "auto_selection": "unified",
+      "auto_without_tool_selectors": [],
+      "deprecated_aliases": [],
+      "deprecation_note": null,
+      "required_tokens": [],
+      "text_input": true,
+      "token_id_input": false,
+      "continuation": false,
+      "preserve_special_tokens": true,
+      "thinking": {
+        "keys": [],
+        "default": "on",
+        "materialize_default": false,
+        "forward_open_reasoning": false,
+        "silent": "watch",
+        "disabled_start": "infer",
+        "reasoning_when_off": "always_parse",
+        "disable_for_named_tool": false,
+        "disable_for_constrained_generation": false,
+        "effort_levels": null
+      },
+      "reasoning_mandatory": false,
+      "reasoning_markers": null,
+      "prompt_style": "think",
+      "prompt_closure": "unspecified",
+      "native_grammar": "opaque",
+      "native_tool_call_marker": "<atem:invoke",
+      "native_bare_invoke_marker": null,
+      "batch_prefill": "marker_pair",
+      "batch_markers": [
+        "<|start|>",
+        "<|eom|>"
+      ],
+      "marker_free_batch_response": false,
+      "native_call_owns_following_markers": false,
+      "notify_model_eos": false,
+      "discard_native_flush_calls_on_truncation": false,
+      "errors_are_fatal": false,
+      "preserve_message_phases": true,
+      "legacy_backend_completion": false,
+      "guidance": {
+        "structural_tag": true,
+        "whole_turn": false,
+        "mistral_lark": false,
+        "argument_framing": null,
+        "reject_malformed_calls": false,
+        "eos_completes_calls": false,
+        "forced_tool_choice": "require_tag_for_forced",
+        "from_reasoning_selector": true,
+        "owns_reasoning_boundary": true,
+        "frames_structured_output": false
+      },
+      "source": "builtin"
+    },
+    {
+      "family": "nemotron_v3",
+      "aliases": [
+        "nemotron3"
+      ],
+      "legacy_configuration_selectors": [],
+      "compatible_tool_selectors": [
+        "qwen3",
+        "qwen3_coder"
+      ],
+      "auto_selection": "requires_tool_selector",
+      "auto_without_tool_selectors": [],
+      "deprecated_aliases": [],
+      "deprecation_note": null,
+      "required_tokens": [],
+      "text_input": true,
+      "token_id_input": false,
+      "continuation": false,
+      "preserve_special_tokens": true,
+      "thinking": {
+        "keys": [
+          {
+            "name": "thinking",
+            "read": "bool"
+          },
+          {
+            "name": "enable_thinking",
+            "read": "bool"
+          }
+        ],
+        "default": "on",
+        "materialize_default": false,
+        "forward_open_reasoning": false,
+        "silent": "in_reasoning",
+        "disabled_start": "response",
+        "reasoning_when_off": "disabled",
+        "disable_for_named_tool": false,
+        "disable_for_constrained_generation": false,
+        "effort_levels": null
+      },
+      "reasoning_mandatory": false,
+      "reasoning_markers": [
+        "<think>",
+        "</think>"
+      ],
+      "prompt_style": "think",
+      "prompt_closure": "unspecified",
+      "native_grammar": "qwen_xml",
+      "native_tool_call_marker": "<tool_call>",
+      "native_bare_invoke_marker": null,
+      "batch_prefill": "marker_pair",
+      "batch_markers": null,
+      "marker_free_batch_response": true,
+      "native_call_owns_following_markers": false,
+      "notify_model_eos": false,
+      "discard_native_flush_calls_on_truncation": false,
+      "errors_are_fatal": false,
+      "preserve_message_phases": false,
+      "legacy_backend_completion": false,
+      "guidance": {
+        "structural_tag": true,
+        "whole_turn": false,
+        "mistral_lark": false,
+        "argument_framing": null,
+        "reject_malformed_calls": false,
+        "eos_completes_calls": false,
+        "forced_tool_choice": "generic",
+        "from_reasoning_selector": false,
+        "owns_reasoning_boundary": false,
+        "frames_structured_output": false
+      },
+      "source": "builtin"
+    },
+    {
+      "family": "qwen3",
+      "aliases": [
+        "qwen3_coder"
+      ],
+      "legacy_configuration_selectors": [],
+      "compatible_tool_selectors": [],
+      "auto_selection": "requires_tool_selector",
+      "auto_without_tool_selectors": [
+        "qwen3_coder"
+      ],
+      "deprecated_aliases": [],
+      "deprecation_note": null,
+      "required_tokens": [],
+      "text_input": true,
+      "token_id_input": false,
+      "continuation": false,
+      "preserve_special_tokens": true,
+      "thinking": {
+        "keys": [
+          {
+            "name": "thinking",
+            "read": "bool"
+          },
+          {
+            "name": "enable_thinking",
+            "read": "bool"
+          }
+        ],
+        "default": "on",
+        "materialize_default": false,
+        "forward_open_reasoning": false,
+        "silent": "watch",
+        "disabled_start": "infer",
+        "reasoning_when_off": "disabled",
+        "disable_for_named_tool": false,
+        "disable_for_constrained_generation": false,
+        "effort_levels": null
+      },
+      "reasoning_mandatory": false,
+      "reasoning_markers": [
+        "<think>",
+        "</think>"
+      ],
+      "prompt_style": "think",
+      "prompt_closure": "unspecified",
+      "native_grammar": "qwen_xml",
+      "native_tool_call_marker": "<tool_call>",
+      "native_bare_invoke_marker": null,
+      "batch_prefill": "marker_pair",
+      "batch_markers": null,
+      "marker_free_batch_response": true,
+      "native_call_owns_following_markers": false,
+      "notify_model_eos": false,
+      "discard_native_flush_calls_on_truncation": false,
+      "errors_are_fatal": false,
+      "preserve_message_phases": false,
+      "legacy_backend_completion": false,
+      "guidance": {
+        "structural_tag": true,
+        "whole_turn": false,
+        "mistral_lark": false,
+        "argument_framing": null,
+        "reject_malformed_calls": false,
+        "eos_completes_calls": false,
+        "forced_tool_choice": "generic",
+        "from_reasoning_selector": false,
+        "owns_reasoning_boundary": false,
+        "frames_structured_output": false
+      },
+      "source": "builtin"
+    },
+    {
+      "family": "solar_open2",
+      "aliases": [],
+      "legacy_configuration_selectors": [],
+      "compatible_tool_selectors": [],
+      "auto_selection": "unified",
+      "auto_without_tool_selectors": [],
+      "deprecated_aliases": [],
+      "deprecation_note": null,
+      "required_tokens": [],
+      "text_input": true,
+      "token_id_input": false,
+      "continuation": false,
+      "preserve_special_tokens": false,
+      "thinking": {
+        "keys": [
+          {
+            "name": "reasoning_effort",
+            "read": {
+              "on_unless": {
+                "off": [
+                  "low"
+                ]
+              }
+            }
+          }
+        ],
+        "default": "on",
+        "materialize_default": false,
+        "forward_open_reasoning": false,
+        "silent": "watch",
+        "disabled_start": "infer",
+        "reasoning_when_off": "disabled",
+        "disable_for_named_tool": false,
+        "disable_for_constrained_generation": false,
+        "effort_levels": [
+          "medium",
+          "high"
+        ]
+      },
+      "reasoning_mandatory": false,
+      "reasoning_markers": [
+        "<|think:start|>",
+        "<|think:end|>"
+      ],
+      "prompt_style": "marker",
+      "prompt_closure": "closed_when_present",
+      "native_grammar": "opaque",
+      "native_tool_call_marker": "<|tool_call:start|>",
+      "native_bare_invoke_marker": null,
+      "batch_prefill": "model_opens_channels",
+      "batch_markers": null,
+      "marker_free_batch_response": false,
+      "native_call_owns_following_markers": false,
+      "notify_model_eos": false,
+      "discard_native_flush_calls_on_truncation": false,
+      "errors_are_fatal": false,
+      "preserve_message_phases": false,
+      "legacy_backend_completion": false,
+      "guidance": {
+        "structural_tag": false,
+        "whole_turn": false,
+        "mistral_lark": false,
+        "argument_framing": null,
+        "reject_malformed_calls": false,
+        "eos_completes_calls": false,
+        "forced_tool_choice": "generic",
+        "from_reasoning_selector": false,
+        "owns_reasoning_boundary": false,
+        "frames_structured_output": false
+      },
+      "source": "builtin"
+    }
+  ]
+}

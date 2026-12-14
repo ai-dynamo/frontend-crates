@@ -307,7 +307,7 @@ pub(crate) fn try_resize_rgb(
     resample: Resample,
 ) -> Result<Vec<u8>> {
     execution::in_pool(move || {
-        let float = |filter, avx2| Ok(f32_resize(src, h, w, out_h, out_w, filter, avx2));
+        let float = |filter, avx2| f32_resize(src, h, w, out_h, out_w, filter, avx2);
         let fixed = match resample {
             Resample::Pil(filter) => FixedPoint::Pil(filter),
             Resample::AtenU8 => FixedPoint::AtenU8(Filter::Bicubic),
@@ -444,20 +444,44 @@ fn f32_resize(
     out_w: usize,
     filter: F32Filter,
     fused: bool,
-) -> Vec<u8> {
-    let mut plane: Vec<f32> = src.iter().map(|&v| f32::from(v)).collect();
+) -> Result<Vec<u8>> {
+    let plane = src.iter().map(|&v| f32::from(v)).collect();
+    let plane = f32_passes(plane, (h, w), (out_h, out_w), filter, fused)?;
+    Ok(plane.iter().map(|&v| v.round_ties_even() as u8).collect())
+}
+
+/// ATen's float32 antialias bilinear of a flat HWC f32 RGB buffer, with no
+/// round to u8: torchvision v1 `resize` on a float tensor, summed as
+/// [`Resample::AtenF32BilinearAvx2`] sums it.
+pub(crate) fn resize_rgb_f32_bilinear(
+    src: Vec<f32>,
+    h: usize,
+    w: usize,
+    out_h: usize,
+    out_w: usize,
+) -> Result<Vec<f32>> {
+    execution::in_pool(move || f32_passes(src, (h, w), (out_h, out_w), F32Filter::Bilinear, true))
+}
+
+fn f32_passes(
+    mut plane: Vec<f32>,
+    (h, w): (usize, usize),
+    (out_h, out_w): (usize, usize),
+    filter: F32Filter,
+    fused: bool,
+) -> Result<Vec<f32>> {
     if out_w != w {
-        plane = f32_horizontal(&plane, (h, w, out_w), &f32_taps(w, out_w, filter), fused);
+        plane = f32_horizontal(&plane, (h, w, out_w), &f32_taps(w, out_w, filter)?, fused)?;
     }
     if out_h != h {
-        plane = f32_vertical(&plane, (out_w, out_h), &f32_taps(h, out_h, filter), fused);
+        plane = f32_vertical(&plane, (out_w, out_h), &f32_taps(h, out_h, filter)?, fused)?;
     }
-    plane.iter().map(|&v| v.round_ties_even() as u8).collect()
+    Ok(plane)
 }
 
 /// The f32/f64 mix mirrors ATen's promotions in
 /// `_compute_indices_min_size_weights_aa` and `aa_filter`.
-fn f32_taps(in_size: usize, out_size: usize, filter: F32Filter) -> Vec<(usize, Vec<f32>)> {
+fn f32_taps(in_size: usize, out_size: usize, filter: F32Filter) -> Result<Vec<(usize, Vec<f32>)>> {
     let scale = in_size as f32 / out_size as f32;
     let (support, invscale) = if scale >= 1.0 {
         (filter.half_size() * scale, (1.0 / f64::from(scale)) as f32)
@@ -465,22 +489,22 @@ fn f32_taps(in_size: usize, out_size: usize, filter: F32Filter) -> Vec<(usize, V
         (filter.half_size(), 1.0)
     };
     let max_taps = f64::from(support).ceil() as i64 * 2 + 1;
-    (0..out_size)
-        .map(|i| {
-            let center = (f64::from(scale) * (i as f64 + 0.5)) as f32;
-            let xmin = ((f64::from(center - support) + 0.5) as i64).max(0);
-            let xmax = ((f64::from(center + support) + 0.5) as i64).min(in_size as i64);
-            let mut weights: Vec<f32> = (xmin..xmin + (xmax - xmin).clamp(0, max_taps))
-                .map(|x| {
-                    let d = ((f64::from(x as f32 - center) + 0.5) * f64::from(invscale)) as f32;
-                    filter.weight(d)
-                })
-                .collect();
-            let total = weights.iter().fold(0.0f32, |sum, &w| sum + w);
-            weights.iter_mut().for_each(|w| *w /= total);
-            (xmin as usize, weights)
-        })
-        .collect()
+    let mut taps = try_filled(Some(out_size), (0, Vec::new()), ALLOCATION_FAILED)?;
+    for (i, tap) in taps.iter_mut().enumerate() {
+        let center = (f64::from(scale) * (i as f64 + 0.5)) as f32;
+        let xmin = ((f64::from(center - support) + 0.5) as i64).max(0);
+        let xmax = ((f64::from(center + support) + 0.5) as i64).min(in_size as i64);
+        let len = (xmax - xmin).clamp(0, max_taps) as usize;
+        let mut weights = try_filled(Some(len), 0.0f32, ALLOCATION_FAILED)?;
+        for (x, weight) in (xmin..).zip(&mut weights) {
+            let d = ((f64::from(x as f32 - center) + 0.5) * f64::from(invscale)) as f32;
+            *weight = filter.weight(d);
+        }
+        let total = weights.iter().fold(0.0f32, |sum, &w| sum + w);
+        weights.iter_mut().for_each(|w| *w /= total);
+        *tap = (xmin as usize, weights);
+    }
+    Ok(taps)
 }
 
 #[inline(always)]
@@ -498,20 +522,20 @@ fn f32_horizontal(
     (h, w, out_w): (usize, usize, usize),
     taps: &[(usize, Vec<f32>)],
     fused: bool,
-) -> Vec<f32> {
-    let mut out = vec![0.0f32; h * out_w * 3];
+) -> Result<Vec<f32>> {
+    let mut out = try_filled(h.checked_mul(out_w * 3), 0.0f32, ALLOCATION_FAILED)?;
     #[cfg(target_arch = "x86_64")]
     if fused && std::arch::is_x86_feature_detected!("fma") {
         execution::for_chunks_mut(&mut out, out_w * 3, |y, row| {
             // SAFETY: this CPU has FMA.
             unsafe { horizontal_row_fma(row, &src[y * w * 3..(y + 1) * w * 3], taps) }
         });
-        return out;
+        return Ok(out);
     }
     execution::for_chunks_mut(&mut out, out_w * 3, |y, row| {
         horizontal_row(row, &src[y * w * 3..(y + 1) * w * 3], taps, fused);
     });
-    out
+    Ok(out)
 }
 
 #[inline(always)]
@@ -536,20 +560,20 @@ fn f32_vertical(
     (w, out_h): (usize, usize),
     taps: &[(usize, Vec<f32>)],
     fused: bool,
-) -> Vec<f32> {
-    let mut out = vec![0.0f32; out_h * w * 3];
+) -> Result<Vec<f32>> {
+    let mut out = try_filled(out_h.checked_mul(w * 3), 0.0f32, ALLOCATION_FAILED)?;
     #[cfg(target_arch = "x86_64")]
     if fused && std::arch::is_x86_feature_detected!("fma") {
         execution::for_chunks_mut(&mut out, w * 3, |yy, row| {
             // SAFETY: this CPU has FMA.
             unsafe { vertical_row_fma(row, src, w, &taps[yy]) }
         });
-        return out;
+        return Ok(out);
     }
     execution::for_chunks_mut(&mut out, w * 3, |yy, row| {
         vertical_row(row, src, w, &taps[yy], fused);
     });
-    out
+    Ok(out)
 }
 
 #[inline(always)]
@@ -864,7 +888,7 @@ mod tests {
         let bits = |row: &[f32]| row.iter().map(|v| v.to_bits()).collect::<Vec<u32>>();
         let mut tails = [false; 4];
         for (out_h, out_w) in [(11, 17), (9, 13), (30, 41), (5, 7)] {
-            let taps = f32_taps(w, out_w, F32Filter::Bicubic);
+            let taps = f32_taps(w, out_w, F32Filter::Bicubic).unwrap();
             taps.iter()
                 .for_each(|(_, weights)| tails[(weights.len() - 1) % 4] = true);
             let (mut portable, mut fma) = (vec![0.0; out_w * 3], vec![0.0; out_w * 3]);
@@ -873,7 +897,7 @@ mod tests {
             unsafe { horizontal_row_fma(&mut fma, &src[..w * 3], &taps) };
             assert_eq!(bits(&portable), bits(&fma), "horizontal to {out_w}");
 
-            let taps = f32_taps(h, out_h, F32Filter::Bicubic);
+            let taps = f32_taps(h, out_h, F32Filter::Bicubic).unwrap();
             let (mut portable, mut fma) = (vec![0.0; w * 3], vec![0.0; w * 3]);
             vertical_row(&mut portable, &src, w, &taps[out_h / 2], true);
             // SAFETY: FMA was detected above.

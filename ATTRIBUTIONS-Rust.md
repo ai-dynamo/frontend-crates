@@ -74,11 +74,11 @@ dimensions, typed geometry results, and Python-derived parity fixtures.
 
 The tile size math in `multimodal/src/models/nemotron_vl.rs` is adapted from
 SGLang's `python/sglang/srt/multimodal/internvl_utils.py` at commit
-`a2ffd214696ea7144d3c237133a15df3315d900b` (`sizing = sglang`), and from
+`a2ffd214696ea7144d3c237133a15df3315d900b` (`tile_rule = native_round`), and from
 `image_processing_nemotron_h_omni.py` of
 `nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-BF16` at revision
-`fb0ee0bc6b3f70342afd8d84cb80dbadbaa8a1fe` (`sizing = hf`). The request budget and
-the video prompt of `sizing = vllm` (Nemotron 3 Nano Omni) are adapted from vLLM's
+`fb0ee0bc6b3f70342afd8d84cb80dbadbaa8a1fe` (`tile_rule = closest_patch`). The strict request
+budget and the inline video prompt (Nemotron 3 Nano Omni) are adapted from vLLM's
 `vllm/transformers_utils/processors/nano_nemotron_vl.py` at `v0.34.0`
 (commit `62d4bc3c7e33b1b6c906e233e6af2d3506c482ca`). `evs_retained_tokens` in
 `multimodal/src/video.rs` is adapted from `compute_retained_tokens_count`, which

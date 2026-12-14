@@ -30,8 +30,9 @@ const ROW_TOKENS: usize = 12;
 /// Resolved processor params from `preprocessor_config.json`.
 #[derive(Clone, Debug, PartialEq, serde::Deserialize)]
 pub struct Phi3VSpec {
-    /// `<|image|>` in tokenizer.json: the id vLLM writes at each feature
-    /// position, where HF's remote code writes `-k`.
+    /// `<|image|>` in tokenizer.json. The layout keeps `-k` at each feature
+    /// position of image `k`, as HF's remote code writes it. A host that writes
+    /// one id at every feature position writes this id.
     pub image_token_id: i32,
     /// The most tiles per image: 4 for Phi-3.5-Vision, 16 for Phi-3-Vision.
     pub num_crops: u32,

@@ -454,10 +454,11 @@ def test_workflow_publishes_before_qualification_and_requires_every_lane():
     workflow = yaml.safe_load((root / ".github/workflows/ci.yml").read_text())
     jobs = workflow["jobs"]
     assert jobs["conformance-table"]["if"] == "${{ always() && needs.prepare.outputs.conformance != 'false' }}"
-    for name in ("pages-build", "conformance-fixtures"):
+    skipped_for_multimodal = ("pages-build", "conformance-fixtures", "structural-tag-compat")
+    for name in skipped_for_multimodal:
         assert jobs[name]["if"] == "${{ needs.prepare.outputs.conformance != 'false' }}", name
     for name, job in jobs.items():
-        if name not in {"conformance-table", "deploy-pages", "finalize-publication", "pages-build", "conformance-fixtures"}:
+        if name not in {"conformance-table", "deploy-pages", "finalize-publication", *skipped_for_multimodal}:
             assert "if" not in job, name
     assert workflow["env"] == {"CONFORMANCE_INCLUDE_HISTORY": "true", "CONFORMANCE_COVERAGE": "exhaustive"}
     assert jobs["conformance-fixtures"]["needs"] == "prepare"

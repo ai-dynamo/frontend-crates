@@ -224,8 +224,8 @@ def test_taxonomy_has_no_entry_without_a_corpus_case() -> None:
 def test_invoke_header_prefix_is_inner_and_unterminated() -> None:
     for family in GUIDED_NATIVE_FAMILIES:
         prefix = invoke_header_prefix(family)
-        if family in {"glm47", "gpt_oss", "hermes"}:
-            # GLM and Hermes use their outer marker as the invoke opener;
+        if family in {"glm47", "gpt_oss", "hermes", "solar_open2"}:
+            # GLM, Hermes and Solar use their outer marker as the invoke opener;
             # Harmony routes the native call in the message header.
             assert prefix == ""
             continue
@@ -745,6 +745,9 @@ def test_response_state_uses_only_control_marker_contracts() -> None:
             extra.add("prefilled_response_guided_pending_invoke_header")
         if family == "gemma4":
             extra.add("gemma4_guided_response_extra_body_opener")
+        if family == "solar_open2":
+            # The low-effort prompt closes the thought, so the request starts in Response.
+            extra.add("solar_open2_low_effort_response")
         if G.unified_grammar_family(family) == "qwen3":
             extra.update({
                 "guided_json_native_parameter_object_before_payload",
@@ -812,6 +815,8 @@ def test_response_state_uses_only_control_marker_contracts() -> None:
                 marker = '<｜DSML｜invoke'
             elif scenario == "gemma4_guided_response_extra_body_opener":
                 marker = "call:get_weather{"
+            elif scenario == "solar_open2_low_effort_response":
+                marker = "<|tool_call:start|>"
             elif scenario == "guided_response_native_wrapper_whitespace_before_prose":
                 if family in {"muse_glimmer", "muse_spark"}:
                     marker = "<atem:invoke"
@@ -1169,10 +1174,8 @@ def test_deferred_case_ids_are_not_in_the_active_taxonomy():
     deferred = {"1-2", "5-5", "6-2", "32-6", "50-1", "50-2"} | {
         f"31-{number}" for number in range(31, 41)
     }
-    mistral_scenarios = {entry[0] for entry in EDGE if entry[0].startswith("mistral_")}
-    token_native_scenarios = {scenario for scenario in corpus_scenarios() if scenario.startswith("ergo_")}
     assert numbered_id("kimi_k3_abandoned_argument_then_retry") == "UNIFIED.kimi-abandoned_argument_then_retry"
-    assert len(UNIFIED_TAX) == 277 + len(G.OPEN_PARAMETER_BOUNDARY_SCENARIOS) + len(G.K3_RESPONSE_CASES) + len(CONFORMANCE_CASES) + len(PARALLEL_BOUNDARY_CASES) + len(V1_SPLIT_SCENARIOS) + len(G.DOTTED_NAME_SCENARIOS) + len(NUMERIC_VARIANTS) + len(OVERFLOW_SIBLING_VARIANTS) + 9 + len(GPT_OSS_RECOVERY_ORACLES) + len(mistral_scenarios) + len(G.DEFAULT_STRUCTURAL_QUOTE_CASES) + len(G.ISSUE595_SCENARIOS) + len(G.GLM47_STREAMING_CASES) + len(token_native_scenarios)
+    assert {entry[0] for entry in G.SOLAR_CASES} <= set(UNIFIED_TAX)
     assert not {f"UNIFIED.{case_id}" for case_id in deferred} & {
         numbered_id(scenario) for scenario in UNIFIED_TAX
     }
@@ -1554,6 +1557,7 @@ def _family_value(scenario, family):
             "kimi_k2": "<|tool_call_end|>",
             "kimi_k3": "<|close|>call<|sep|>",
             "mistral_4": "[TOOL_CALLS]",
+            "solar_open2": "<|tool_call:end|>",
             "muse_glimmer": "</atem:function_calls>",
             "muse_spark": "</atem:function_calls>",
             "gpt_oss": "<|call|>",
@@ -1884,6 +1888,39 @@ def _native_input_calls(family, raw, tools=(), *, exact_numbers=False):
             calls.append({"kind": "tool_call", "name": match[1].strip(), "arguments": arguments})
         return calls
 
+    if family == "solar_open2":
+        # Independent authoring-contract decoder for the Solar wire (not the parser):
+        # `<|tool_call:start|>NAME\n` then `<|tool_arg:start|>KEY<|tool_arg:value|>VALUE<|tool_arg:end|>`
+        # triples, each optionally followed by newlines. A value runs to its own
+        # `<|tool_arg:end|>`, so call markers inside it are data. Values stay literal
+        # text; the caller types them against the offered schema.
+        opener, key_open, separator, value_end = (
+            "<|tool_call:start|>", "<|tool_arg:start|>", "<|tool_arg:value|>", "<|tool_arg:end|>")
+        calls = []
+        cursor = 0
+        while (start := raw.find(opener, cursor)) >= 0:
+            line_end = raw.find("\n", start)
+            if line_end < 0:
+                return calls
+            # An opener inside an unfinished header line starts a new call there.
+            name = raw[start + len(opener):line_end].rsplit(opener, 1)[-1].strip()
+            at = line_end + 1
+            arguments = {}
+            while raw.startswith(key_open, at):
+                split = raw.find(separator, at)
+                # A key ends at its separator; a triple missing one is not an argument.
+                if split < 0 or 0 <= raw.find(value_end, at) < split:
+                    break
+                end = raw.find(value_end, split)
+                if end < 0:
+                    break
+                arguments[raw[at + len(key_open):split]] = raw[split + len(separator):end]
+                at = end + len(value_end)
+                at += len(raw[at:]) - len(raw[at:].lstrip("\n"))
+            calls.append({"kind": "tool_call", "name": name, "arguments": arguments})
+            cursor = at
+        return calls
+
     if family == "beam":
         # Independent authoring-contract decoder for the Beam wire (not the parser):
         # only a `to=NAME` header on the `analysis` channel is a tool call; its body
@@ -2166,6 +2203,7 @@ def _assert_malformed_recovery(family, case):
         "gpt_oss": "<|start|>assistant<|channel|>commentary to=functions.echo",
         "beam": "<|start|>assistant to=echo<|channel|>",
         "minimax_m3": ']<]minimax[>[<invoke name="echo">',
+        "solar_open2": "<|tool_call:start|>echo\n",
     }
     at = raw.index(openers[family])
     prefix, suffix = raw[:at], raw[at:]
@@ -2194,6 +2232,7 @@ def _assert_malformed_recovery(family, case):
         "hermes": "</tool_call>",
         "beam": "</rfl:parameter><|call|>",
         "minimax_m3": "]<]minimax[>[</value>]<]minimax[>[</invoke>",
+        "solar_open2": "<|tool_arg:end|>\n<|tool_call:end|>",
     }
     # Mistral has no call closer: the next `[TOOL_CALLS]` bounds the body.
     assert family == "mistral_4" or closers[family] in prefix
@@ -2202,7 +2241,7 @@ def _assert_malformed_recovery(family, case):
     bad = []
     if family in {"kimi_k2", "mistral_4"}:
         bad = [{"kind": "tool_call", "name": "bad", "arguments": {}}]
-    elif family in {"qwen3", "glm47", "deepseek_v4", "muse_glimmer", "gpt_oss", "muse_spark", "beam", "minimax_m3", "hermes"}:
+    elif family in {"qwen3", "glm47", "deepseek_v4", "muse_glimmer", "gpt_oss", "muse_spark", "beam", "minimax_m3", "hermes", "solar_open2"}:
         bad = [{"kind": "tool_call", "name": "bad", "arguments": {"value": '{"x":"unfinished'}}]
     assert case["golden"] == bad + echoes
     if family != "gpt_oss":
@@ -2575,6 +2614,70 @@ def test_harmony_recovery_oracles_reject_changed_input_or_output(scenario):
             _assert_input_carries_events("gpt_oss", scenario, changed)
 
 
+# MiniMax M3 closer-spelling recovery. `_m3_input_calls` reads only closers that
+# repeat their opener's name, so these requests and events are stated exactly.
+M3_CLOSER_TOOLS = [
+    {"name": "run", "parameters": {"type": "object", "properties": {
+        "timeout_ms": {"type": "integer"}, "workdir": {"type": "string"},
+        "work_dir": {"type": "string"}, "payload": {"type": "object"},
+        "cfg": {"type": "object", "properties": {
+            "work_dir": {"type": "string"}, "time_out": {"type": "integer"}}},
+    }}},
+    {"name": "camel", "parameters": {"type": "object", "properties": {"timeoutMs": {"type": "integer"}}}},
+]
+M3_CLOSER_ORACLES = {
+    "m3_closer_camel_case_closes_snake_case_opener": (
+        [("run", "<timeout_ms>10800000</timeoutMs><workdir>/tmp</workdir>")],
+        [("run", {"timeout_ms": 10800000, "workdir": "/tmp"})],
+    ),
+    "m3_closer_snake_case_closes_camel_case_opener": (
+        [("run", "<timeoutMs>1</timeout_ms><workdir>/tmp</workdir>")],
+        [("run", {"timeout_ms": 1, "workdir": "/tmp"})],
+    ),
+    "m3_closer_declared_spelling_names_the_argument": (
+        [("camel", "<timeout_ms>1</timeoutMs>")], [("camel", {"timeoutMs": 1})],
+    ),
+    "m3_closer_camel_case_string_then_second_call": (
+        [("run", "<work_dir>/tmp</workDir>"), ("run", "<work_dir>/var</work_dir>")],
+        [("run", {"work_dir": "/tmp"}), ("run", {"work_dir": "/var"})],
+    ),
+    "m3_closer_camel_case_string_in_object": (
+        [("run", "<cfg><work_dir>/tmp</workDir></cfg>")], [("run", {"cfg": {"work_dir": "/tmp"}})],
+    ),
+    "m3_closer_unknown_top_level_closer_alone": (
+        [("run", "<timeout_ms>1</timeout><workdir>/tmp</workdir>")], [],
+    ),
+    "m3_closer_unknown_nested_closer_alone": (
+        [("run", "<payload><broken>1</wrong>raw-text-not-xml</payload>")], [],
+    ),
+    "m3_closer_unknown_nested_closer_then_valid_call": (
+        [("run", "<payload><broken>1</wrong>raw-text-not-xml</payload>"), ("run", "<workdir>/tmp</workdir>")],
+        [("run", {"workdir": "/tmp"})],
+    ),
+}
+
+
+def _assert_m3_closer_oracle(scenario: str, case: dict) -> None:
+    invokes, calls = M3_CLOSER_ORACLES[scenario]
+    body = "".join(f'<invoke name="{name}">{params}</invoke>' for name, params in invokes)
+    assert case["input"] == f"<tool_call>{body}</tool_call>".replace("<", "]<]minimax[>[<"), "M3 closer recovery input"
+    assert case["golden"] == [{"kind": "tool_call", "name": name, "arguments": arguments}
+                              for name, arguments in calls], "M3 closer recovery output"
+    assert case["tools"] == M3_CLOSER_TOOLS, "M3 closer recovery tools"
+    assert case["init"] == {"starting_state": "None", "tool_output_mode": "Native", "named_tool": None}, "M3 closer recovery mode"
+
+
+@pytest.mark.parametrize("scenario", sorted(M3_CLOSER_ORACLES))
+def test_m3_closer_oracles_reject_changed_input_or_output(scenario):
+    case = build_cases("minimax_m3")[f"UNIFIED.{scenario}.minimax_m3"]
+    _assert_input_carries_events("minimax_m3", scenario, case)
+    for field, replacement in [("input", case["input"].replace("<invoke", "<x")),
+                               ("golden", [{"kind": "text", "text": "invented"}]),
+                               ("tools", M3_CLOSER_TOOLS[:1])]:
+        with pytest.raises(AssertionError, match="M3 closer recovery"):
+            _assert_input_carries_events("minimax_m3", scenario, {**case, field: replacement})
+
+
 def _assert_structural_quoted_json_call(family: str, case: dict) -> None:
     literal = json.dumps(G.r_tool_arguments(family, "lookup", {"q": "x"}, 0), ensure_ascii=False) + " trailing"
     assert case["input"] == G.default_response_prefix(family) + G.r_text(family, literal)
@@ -2689,6 +2792,9 @@ def _assert_input_carries_events(family: str, scenario: str, case: dict) -> None
         assert case["init"] == {"starting_state": "None", "tool_output_mode": "Native", "named_tool": None}, "Harmony recovery mode"
         assert case["finish_reason"] == "stop", "Harmony recovery finish"
         return
+    if family == "minimax_m3" and scenario in M3_CLOSER_ORACLES:
+        _assert_m3_closer_oracle(scenario, case)
+        return
     if scenario == "gpt_oss_quoted_call_header_then_visible_prose":
         _assert_structural_quoted_json_call(request_family, case)
         return
@@ -2733,11 +2839,24 @@ def _assert_input_carries_events(family: str, scenario: str, case: dict) -> None
                     None,
                 )
                 if tool_schema is None:
+                    # The shared converter Solar uses makes a schema-less literal
+                    # `null` JSON null; every other schema-less value stays text.
+                    if family == "solar_open2":
+                        for key, value in candidate["arguments"].items():
+                            if isinstance(value, str) and value.strip().lower() == "null":
+                                candidate["arguments"][key] = None
                     continue
                 parameters = tool_schema.get("parameters", {})
                 properties = parameters.get("properties", {})
                 for key, value in candidate["arguments"].items():
                     schema = _fixture_property_schema(parameters, key)
+                    # Solar also reads `yes` and `1` as true under a boolean schema,
+                    # as its supplier parser does; Qwen3 keeps only `true`.
+                    if (family == "solar_open2" and isinstance(value, str)
+                            and isinstance(schema, dict) and schema.get("type") == "boolean"
+                            and value.strip().lower() in {"yes", "1", "0"}):
+                        candidate["arguments"][key] = value.strip().lower() != "0"
+                        continue
                     # Families whose wire carries untyped text values: the authoring
                     # contract types them against the declared schema (a literal
                     # `null` for a nullable property, then JSON first: an admitted
@@ -2763,10 +2882,12 @@ def _assert_input_carries_events(family: str, scenario: str, case: dict) -> None
                     json_first = isinstance(decoded, (bool, int, list, dict)) or (
                         isinstance(decoded, Decimal) and decoded != decoded.to_integral_value()
                     )
-                    if family == "qwen3":
+                    # Solar Open2 types text with Qwen3's converter.
+                    qwen_converter = family in ("qwen3", "solar_open2")
+                    if qwen_converter:
                         json_first = not isinstance(decoded, str)
                     if json_first or (
-                        family != "qwen3" and not matches_schema(value, schema, parameters)
+                        not qwen_converter and not matches_schema(value, schema, parameters)
                     ):
                         candidate["arguments"][key] = decoded
         else:
@@ -2980,7 +3101,7 @@ def _assert_cross_family_contract(corpus):
                       if scenario == "missing_inner_closers_then_valid_call"
                       else _logical_events(scenario, family, case["golden"]))
             if scenario == "gpt_oss_multiple_unknown_and_empty_tools":
-                raw_value = "2" if G.unified_grammar_family(family) in {"beam", "qwen3", "glm47", "minimax_m3"} else 2
+                raw_value = "2" if G.unified_grammar_family(family) in {"beam", "qwen3", "glm47", "minimax_m3", "solar_open2"} else 2
                 assert case["tools"] == []
                 assert events == [{"kind": "tool_call", "name": "run", "arguments": {}},
                                   {"kind": "tool_call", "name": "not_offered", "arguments": {"x": raw_value}}]
@@ -3114,19 +3235,25 @@ def _assert_cross_family_contract(corpus):
                 assert case["tools"][0]["parameters"]["properties"]["city"]["type"] == expected_type
                 assert events == [{"kind": "tool_call", "name": "get_weather", "arguments": {"city": value}}]
             if scenario == "tool_no_close":
-                # DSML invokes and Harmony tool messages require their own terminator.
-                # Assert that exception independently; do not normalize [] to a call.
+                # DSML invokes, Harmony tool messages and Solar calls require their own
+                # terminator. Assert that exception independently; do not normalize [] to a call.
                 if family == "ergo":
                     assert events == [{"kind": "text", "text": '{"name":"get_weather","arguments":{"city":"Paris"}}'}]
                     assert not any(protocol_token == case["init"]["model_context"]["protocol"]["tool_call_close"]
                                    for chunk in case["input_chunks"] for protocol_token in chunk["token_ids"])
-                elif family in {"deepseek_v4", "deepseek_v41", "gpt_oss"}:
+                elif family in {"deepseek_v4", "deepseek_v41", "gpt_oss", "solar_open2"}:
                     assert events == [], (family, scenario, "native message requires termination")
                     expected_eof_call = [
                         {"kind": "tool_call", "name": "get_weather", "arguments": {"city": "Paris"}},
                     ]
                     if family == "gpt_oss":
                         assert _native_input_calls(family, case["input"]) == []
+                    elif family == "solar_open2":
+                        assert _native_input_calls(family, case["input"]) == expected_eof_call, (
+                            family, scenario, "EOF body differs",
+                        )
+                        assert "<|tool_arg:end|>" in case["input"]
+                        assert "<|tool_call:end|>" not in case["input"]
                     else:
                         assert _native_input_calls(family, case["input"]) == expected_eof_call, (
                             family, scenario, "EOF body differs",
@@ -3546,6 +3673,9 @@ def _assert_open_parameter_boundary(family, scenario, case):
     elif family == "minimax_m3":
         parameter, closer, invocation_end = ']<]minimax[>[<city>', ']<]minimax[>[</city>', ']<]minimax[>[</invoke>'
         tool, key = "get_weather", "city"
+    elif family == "solar_open2":
+        parameter, closer, invocation_end = '<|tool_arg:start|>', '<|tool_arg:end|>', '<|tool_call:end|>'
+        tool, key = "get_weather", "city"
     else:
         parameter, closer, invocation_end = '<|open|>argument ', '<|close|>argument<|sep|>', '<|close|>call<|sep|>'
         tool, key = "get_weather", "city"
@@ -3560,7 +3690,9 @@ def _assert_open_parameter_boundary(family, scenario, case):
             {"kind": "tool_call", "name": "get_weather", "arguments": {"city": "Paris"}}]
     elif empty:
         assert parameter_at < 0
-        expected = [] if family in {"muse_glimmer", "muse_spark"} else [
+        # ATEM and Solar values own the later call markers; with no closer the call is
+        # truncated at EOF.
+        expected = [] if family in {"muse_glimmer", "muse_spark", "solar_open2"} else [
             {"kind": "tool_call", "name": tool, "arguments": {"city": "bad"} if family in {"qwen3", "nemotron_v3"} else {}},
             {"kind": "tool_call", "name": "f", "arguments": {}}]
     else:

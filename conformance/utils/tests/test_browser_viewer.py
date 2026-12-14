@@ -2136,10 +2136,14 @@ def test_renamed_case_popup_urls_keep_the_same_case(published_viewer, vertical, 
 
 @pytest.mark.parametrize("implementation", ["dynamo_v1", "dynamo_v1_jail"])
 def test_v1_major_choices_preserve_golden_and_measured_family_versions(historical_published_viewer, implementation):
+    catalog = _published_catalog(historical_published_viewer)
+    current_versions = {row["family"]: row["version"] for row in catalog["capture_generation"]["current"]
+                        if row["implementation"] == implementation}
+    current_release = latest_capture_version(current_versions.values())
     server, _requests = _server(root=historical_published_viewer)
     driver = _driver()
     try:
-        query = urlencode({"slots_tab-unified": f"{implementation}@11.0.13,none,none"})
+        query = urlencode({"slots_tab-unified": f"{implementation}@{current_release},none,none"})
         driver.get(f"http://127.0.0.1:{server.server_port}/index.html?{query}")
         _ready(driver, "tab-unified")
         capture = driver.find_element("css selector", "[data-slot-capture='0']")
@@ -2161,7 +2165,7 @@ def test_v1_major_choices_preserve_golden_and_measured_family_versions(historica
         for family in ("pythonic", "qwen3_coder"):
             assert latest[family]
             assert any("events" in item["capture"]["block"] for item in latest[family])
-            assert all(item["capture"]["version"] == "11.0.13" for item in latest[family])
+            assert all(item["capture"]["version"] == current_versions[family] for item in latest[family])
         for major in ("10.x", "9.x", "5.x", "3.x"):
             Select(driver.find_element("css selector", "[data-slot-capture='0']")).select_by_value(f"{implementation}@{major}")
             _ready(driver, "tab-unified")

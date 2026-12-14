@@ -393,6 +393,32 @@ for (const implementation of ['dynamo_v1', 'dynamo_v1_jail']) {
   assert.equal(toolOnlyCell(panel, firstFamily).tooltip.candidates.find(item => item.key === key).version, '10.0.1');
 }
 
+// A family declared unavailable in v1 has no v1 Latest file. Its cells read as the
+// recorded unsupported placeholder would, while an undeclared absence stays missing.
+for (const implementation of ['dynamo_v1', 'dynamo_v1_jail']) {
+  const fixture = coverageFixture([[firstFamily], [sharedFamily]]);
+  const recorded = coverageFamilies.filter(family => family !== lastFamily);
+  fixture.catalog.capture_generation.current = recorded.map(family => ({ family, implementation, version: '11.0.13' }));
+  fixture.catalog.sources.candidates = fixture.catalog.sources.candidates.filter(source => source.implementation === 'dynamo_v2');
+  fixture.catalog.sources.candidates.push({ mode: 'unified', implementation, version: '11.0.13', capture_families: recorded });
+  const key = `${implementation}@Latest`;
+  const cell = async declared => {
+    fixture.catalog.metadata.unified_capture_policy[implementation].no_parser_families = declared;
+    return toolOnlyCell(await unifiedPanel(fixture.catalog, fixture.reader, { selected: [key], reference: null }), lastFamily);
+  };
+  const undeclared = await cell([]);
+  assert.equal(undeclared.tooltip.candidates.find(item => item.key === key).block.unavailable, 'No current capture');
+  assert.equal(selectedCaptureOutcome(undeclared, key), 'missing');
+  const declared = await cell([lastFamily]);
+  assert.deepEqual(declared.tooltip.candidates.find(item => item.key === key).block, {
+    unavailable: { code: 'unsupported_family', detail: 'No registered reasoning + batch tool parser for this family' },
+    unavailable_code: catalog.metadata.unavailable_categories?.unsupported_family || 'unsupported_family',
+  });
+  assert.equal(selectedCaptureOutcome(declared, key), 'unsupported');
+  // The declared cell names the shared Latest release, as the recorded placeholder did.
+  assert.equal(declared.tooltip.candidates.find(item => item.key === key).version, '11.0.13');
+}
+
 const inventoryCatalog = structuredClone(scopedCatalog);
 inventoryCatalog.sources.candidates.find(item => item.implementation === 'dynamo_v2').capture_families.push(firstFamily);
 inventoryCatalog.sources.candidates.find(item => item.implementation === 'dynamo_v2').native_unified_families.push(firstFamily);

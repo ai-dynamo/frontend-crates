@@ -190,7 +190,7 @@ def reconcile(root: Path, work: Path, *, workers=4, versions=None, discover=True
                     capture = run / "captures" / f"{implementation}-{target['version']}" / (family + ".json")
                     provenance = json.loads(capture.read_text())["provenance"]
                     groups.setdefault(implementation, []).append((job, capture, provenance))
-        import_peer_unified.import_capture_groups(staged_store, groups, compact_executions=True)
+        import_peer_unified.import_capture_groups(staged_store, groups)
         store = unified_history._load_store_unlocked(staged_store)
         if pending_targets(store, pending, jobs, adapters):
             raise ValueError("imported release lacks qualified execution evidence")
