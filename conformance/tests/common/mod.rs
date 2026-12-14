@@ -52,6 +52,10 @@ macro_rules! unified_family_tests {
                 $runner("deepseek_v41");
             }
             #[test]
+            fn ergo() {
+                $runner("ergo");
+            }
+            #[test]
             fn gemma4() {
                 $runner("gemma4");
             }
@@ -151,6 +155,10 @@ macro_rules! unified_family_tests {
             fn qwen3_coder() {
                 $runner("qwen3_coder");
             }
+            #[test]
+            fn solar_open2() {
+                $runner("solar_open2");
+            }
         }
     };
 }
@@ -172,6 +180,10 @@ macro_rules! native_family_tests {
             #[test]
             fn deepseek_v41() {
                 $runner("deepseek_v41");
+            }
+            #[test]
+            fn ergo() {
+                $runner("ergo");
             }
             #[test]
             fn gemma4() {
@@ -224,6 +236,10 @@ macro_rules! native_family_tests {
             #[test]
             fn qwen3_coder() {
                 $runner("qwen3_coder");
+            }
+            #[test]
+            fn solar_open2() {
+                $runner("solar_open2");
             }
         }
     };
@@ -1190,6 +1206,12 @@ pub struct Init {
     pub named_tool: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub structural_tag: Option<StructuralTagRequest>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "unified_capture::present"
+    )]
+    pub model_context: Option<unified_capture::ModelContext>,
 }
 
 #[derive(Debug, Clone, serde::Deserialize, serde::Serialize, PartialEq)]
@@ -1214,6 +1236,9 @@ impl Init {
         if let Some(request) = &self.structural_tag {
             value["structural_tag"] =
                 serde_json::to_value(request).expect("structural-tag request");
+        }
+        if let Some(context) = &self.model_context {
+            value["model_context"] = serde_json::to_value(context).expect("model context");
         }
         value
     }
@@ -1355,6 +1380,13 @@ impl Init {
     pub fn try_apply(
         &self,
         parser: &mut Box<dyn dynamo_parsers_v2::UnifiedParser>,
+    ) -> anyhow::Result<()> {
+        self.try_apply_to(parser.as_mut())
+    }
+
+    pub fn try_apply_to(
+        &self,
+        parser: &mut dyn dynamo_parsers_v2::UnifiedParser,
     ) -> anyhow::Result<()> {
         use dynamo_parsers_v2::{InvalidGuidedPayloadPolicy, UnifiedParserInit};
         #[cfg(not(conformance_legacy_message_phases))]

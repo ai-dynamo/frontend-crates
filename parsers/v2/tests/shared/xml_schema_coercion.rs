@@ -130,6 +130,16 @@ fn nullable_aliases_preserve_literal_constraints() {
     );
 }
 
+// A root `$id` names the document itself, so its fragment references resolve.
+#[test]
+fn root_id_keeps_local_references() {
+    assert_calls(
+        json!({"$id":"https://example.com/tool","type":"object","$defs":{"I":{"type":"integer"}},"properties":{"i":{"$ref":"#/$defs/I"}}}),
+        &[("i", "42")],
+        json!({"i":42}),
+    );
+}
+
 #[test]
 fn unsupported_reference_scope_preserves_local_constraints() {
     for scope in ["$id", "$dynamicRef", "$recursiveRef"] {

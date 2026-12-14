@@ -9553,7 +9553,7 @@ cases:
     policy:
     - P8
     - I5
-    description: A tool-only turn frames its call with a newline on each side, as Nemotron emits it. The tag-aligned schedule delivers each newline in its own chunk. Nemotron V3 emits no text; every other family keeps the newlines.
+    description: A tool-only turn frames its call with a newline on each side, as Nemotron emits it. The tag-aligned schedule delivers each newline in its own chunk. Nemotron V3 and Solar Open2 emit no text; every other family keeps the newlines.
     display_id: UNIFIED.8-blank_framing_tool_only
     request: a1b6dfd5ebcba51f7d16ee24f24c09f253dd36190c65bb8940cf138d89ac6aeb
     golden:
@@ -9573,7 +9573,7 @@ cases:
     policy:
     - P8
     - I6
-    description: Two calls framed by newlines before, between, and after them, delivered in one push. Nemotron V3 emits no text; every other family keeps the newlines.
+    description: Two calls framed by newlines before, between, and after them, delivered in one push. Nemotron V3 and Solar Open2 emit no text; every other family keeps the newlines.
     display_id: UNIFIED.8-blank_framing_between_calls_single_chunk
     request: ef4a4795b68a017ba4e9c2d078ccacfd9d5ab0c10ed8b3222a68eb86d1c6894a
     golden:
@@ -9623,7 +9623,7 @@ cases:
     policy:
     - P8
     - I2
-    description: 'Reasoning, then a newline-framed call and nothing visible: reasoning and the call survive. Nemotron V3 emits no framing text; every other family keeps it.'
+    description: 'Reasoning, then a newline-framed call and nothing visible: reasoning and the call survive. Nemotron V3 and Solar Open2 emit no framing text; every other family keeps it.'
     display_id: UNIFIED.11-blank_framing_after_reasoning
     request: 91613061bcf6105b20a0da7701ca645f661aa26503538e8ff9cc7d69899de649
     golden:
@@ -9646,7 +9646,7 @@ cases:
     policy:
     - P8
     - I1
-    description: 'Framing newline, a call, then visible prose: the turn has visible text, so every whitespace byte is kept. Nemotron V3 holds the leading newline and releases it in front of the prose, so its text follows the call; every other family keeps it before the call.'
+    description: 'Framing newline, a call, then visible prose: the turn has visible text, so every whitespace byte is kept. Nemotron V3 holds the leading newline and releases it in front of the prose, so its text follows the call; Solar Open2 drops that framing newline at the call and keeps only the newline before the prose; every other family keeps it before the call.'
     display_id: UNIFIED.8-blank_framing_prose_after_call
     request: 2e2bc267c32fd66f1cee9f7390b930af291fd551db48d4c10a2b3de44b2db21d
     golden:

@@ -1,4 +1,4 @@
-capture_selection: {"family":"kimi_k3","implementation":"dynamo_v1","lineage":[{"family":"kimi_k3","implementation":"dynamo_v1","kind":"history","path":"conformance/fixtures-unified-v2/families/kimi_k3/dynamo_v1-11.0.13.yaml","version":"11.0.13"}],"mode":"unified","payload_sha256":"a74d60a63aebf0f026893b35116281f3fc111e70621ab6ca67a684c32ddd748b","source":"conformance/fixtures-unified-v2/families/kimi_k3/dynamo_v1-11.0.13.yaml","surface":"unified","version":"11.0.13"}
+capture_selection: {"family":"kimi_k3","implementation":"dynamo_v1","lineage":[{"family":"kimi_k3","implementation":"dynamo_v1","kind":"history","path":"conformance/fixtures-unified-v2/families/kimi_k3/dynamo_v1-11.0.13.yaml","version":"11.0.13"}],"mode":"unified","payload_sha256":"e62d87b75b18f9581726b002a8c830cb61840095fe79b5858c85f9993eae4282","source":"conformance/fixtures-unified-v2/families/kimi_k3/dynamo_v1-11.0.13.yaml","surface":"unified","version":"11.0.13"}
 document:
   mode: unified
 schema_version: 3
@@ -41,6 +41,11 @@ origins:
     source_sha256: 98c5ce3fda5f4fd4bcc5d83068098c44a91a47a6b07c366be5ed09c183108ce1
     adapter_sha256: 79fc4d40273fef2b14b59052654583eb6c53cf85f72169a9f87d47d436ba4c8b
     job_sha256: a240540c5173dca1f0e3720b4f9b871fc4fe51d3a1cbdae90ef5ef43ea1a8d84
+  origin_50ad0bc2c1cb2375:
+    crate_version: 11.0.13
+    source_sha256: 6b14dc7f6a183ee3671e70f857537de5613784453475a3ace255fda05b1e92e8
+    adapter_sha256: 45d105366a5cdf7cf652f787fae94d1cf9d5db01f48982dd6e235dfebe9f3af1
+    job_sha256: ce6e14bb13e5ca31fad0534d64834a5939935248080edb461446790d4a25dfae
 producers:
   producer_0386ce4661353a4b:
     captured_with:
@@ -70,6 +75,10 @@ producers:
     captured_with:
       dynamo_v1: 11.0.7
     capture_origin: origin_7ffef1f70df7a27f
+  producer_e6a34ca7e196c207:
+    captured_with:
+      dynamo_v1: 11.0.13
+    capture_origin: origin_50ad0bc2c1cb2375
 contexts:
   context_a9431c96a969898d:
     mode: unified
@@ -95296,6 +95305,30 @@ contexts:
           source_sha256: 3293b68716832d1141103c503cf0632fb0abddb1ae4f91ff28404bf127e23576
           version: 11.0.13
         resolution: fresh_execution
+  context_50b1fb16c743a106:
+    mode: unified
+    record_metadata:
+      batch_final:
+        reasoning_text: Thinking
+        normal_text: Visible text
+        calls:
+        - name: bash
+          arguments: '{"command":"echo first<|close|>response<|sep|><|open|>tools<|sep|><|open|>call tool=\"bash\" index=\"1\"<|sep|><|open|>argument key=\"command\" type=\"string\"<|sep|>echo retry"}'
+      dynamo_v1_capture_provenance:
+        implementation: dynamo_v1
+        version: 11.0.13
+        source_sha256: 6b14dc7f6a183ee3671e70f857537de5613784453475a3ace255fda05b1e92e8
+        adapter_sha256: 45d105366a5cdf7cf652f787fae94d1cf9d5db01f48982dd6e235dfebe9f3af1
+        job_sha256: ce6e14bb13e5ca31fad0534d64834a5939935248080edb461446790d4a25dfae
+        crate_checksum: 5d539ebe2b7528a53e0b18cc833c7c51dac474172566c1249c82aa0f41705a90
+        cargo_lock_sha256: 5ed5dbe26a1298c727eec5c177bcc6b4454b53d3bbf6f4b55d1d389ad17fd209
+        compatibility_flags:
+        - conformance_async_tool_api
+        - conformance_tool_api_schemas
+        - conformance_gpt_oss_no_reasoning_init
+        - conformance_no_jail
+        - conformance_reasoning_context
+        results_sha256: 19ebe0ab118fc4333f6a99388e9b37a0764e9245b24c6e332e3a7f6f86bdedbd
 record_defaults:
   member: conformance/fixtures-unified-v2/families/kimi_k3/dynamo_v1-11.0.13.yaml
   producer: producer_0386ce4661353a4b
@@ -98643,3 +98676,17 @@ records:
       assembled:
       - kind: reasoning
         text: Let me think, I should run this command "grep -v '
+  kimi_k3_abandoned_argument_then_retry:
+    case_key: kimi_k3_abandoned_argument_then_retry
+    producer: producer_e6a34ca7e196c207
+    context: context_50b1fb16c743a106
+    request: faf047302df2e6ab6e7b3b77d488d01c84dce57cad840a9f993f58b1407cdb49
+    output:
+      assembled:
+      - kind: reasoning
+        text: Thinking
+      - kind: text
+        text: Visible text
+      - kind: tool_call
+        name: bash
+        arguments: '{"command":"echo first<|close|>response<|sep|><|open|>tools<|sep|><|open|>call tool=\"bash\" index=\"1\"<|sep|><|open|>argument key=\"command\" type=\"string\"<|sep|>echo retry"}'

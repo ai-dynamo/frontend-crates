@@ -70,6 +70,8 @@ imports!(
     FinishReason,
     CompletionUsage,
     Prompt,
+    CompletionFinishReason,
+    Logprobs,
 );
 
 /// Includes the enum discriminator so closed schemas accept tagged Custom parts.

@@ -27,6 +27,7 @@ pub(crate) struct NativeImage {
 /// forms known to differ from Pillow; an unknown form decodes.
 pub(crate) fn decode_native(data: &[u8], limits: &DecodeLimits) -> Result<NativeImage> {
     let format = format(data)?;
+    refuse_header_gaps(data, format)?;
     // The mode of a PNG, and the refusals a header decides, before any decode.
     let png = match format {
         // Pillow keeps a transparent index that a later extension clears.
@@ -36,20 +37,7 @@ pub(crate) fn decode_native(data: &[u8], limits: &DecodeLimits) -> Result<Native
             ));
         }
         ImageFormat::Jpeg | ImageFormat::Gif => None,
-        // Pillow keeps a text chunk in `info` under its keyword, and reads
-        // `interlace` back from there to choose the deinterlacing.
-        ImageFormat::Png if png_interlace_text(data) => {
-            return Err(MmError::unsupported(
-                "png: a text chunk named interlace is not mirrored",
-            ));
-        }
         ImageFormat::Png => Some(png_mode(data)?),
-        // Pillow reads palette BMP, RLE gaps and 16-bit fields in its own way.
-        ImageFormat::Bmp if !bmp_truecolor(data) => {
-            return Err(MmError::unsupported(
-                "bmp: only uncompressed 24-bit and 32-bit files are mirrored",
-            ));
-        }
         ImageFormat::Bmp | ImageFormat::WebP => None,
         other => {
             return Err(MmError::unsupported(format!(
@@ -71,21 +59,7 @@ pub(crate) fn decode_native(data: &[u8], limits: &DecodeLimits) -> Result<Native
         // Mode P, or L for a gray-ramp palette; neither is told apart here.
         ImageFormat::Gif => {
             let gif = GifImage::new(data)?;
-            // Pillow paints a frame whose own table is an identity gray ramp
-            // with the global table.
-            let ramp = |table: &[u8]| {
-                (table.chunks_exact(3).zip(0..=u8::MAX)).all(|(rgb, i)| rgb == [i; 3])
-            };
-            if gif.frame.palette.as_deref().is_some_and(ramp)
-                && gif
-                    .decoder
-                    .global_palette()
-                    .is_some_and(|table| !ramp(table))
-            {
-                return Err(MmError::unsupported(
-                    "gif: a gray-ramp local color table beside a global one is not mirrored",
-                ));
-            }
+            refuse_gray_ramp(&gif)?;
             if gif.frame.transparent.is_some() {
                 (gif.decode_rgba()?, true, false)
             } else {
@@ -167,6 +141,41 @@ fn png_mode(data: &[u8]) -> Result<(bool, bool)> {
 
 /// A tEXt, zTXt or iTXt chunk before IDAT with the keyword `interlace`. Pillow
 /// reads a chunk with no NUL as all keyword, so this does not parse the text.
+/// `Unsupported` for a PNG or BMP form whose pixels the image crate decodes
+/// otherwise than Pillow.
+pub(super) fn refuse_header_gaps(data: &[u8], format: ImageFormat) -> Result<()> {
+    match format {
+        // Pillow keeps a text chunk in `info` under its keyword, and reads
+        // `interlace` back from there to choose the deinterlacing.
+        ImageFormat::Png if png_interlace_text(data) => Err(MmError::unsupported(
+            "png: a text chunk named interlace is not mirrored",
+        )),
+        // Pillow reads palette BMP, RLE gaps and 16-bit fields in its own way.
+        ImageFormat::Bmp if !bmp_truecolor(data) => Err(MmError::unsupported(
+            "bmp: only uncompressed 24-bit and 32-bit files are mirrored",
+        )),
+        _ => Ok(()),
+    }
+}
+
+/// Pillow paints a frame whose own table is an identity gray ramp with the
+/// global table.
+pub(super) fn refuse_gray_ramp(gif: &GifImage) -> Result<()> {
+    let ramp =
+        |table: &[u8]| (table.chunks_exact(3).zip(0..=u8::MAX)).all(|(rgb, i)| rgb == [i; 3]);
+    if gif.frame.palette.as_deref().is_some_and(ramp)
+        && gif
+            .decoder
+            .global_palette()
+            .is_some_and(|table| !ramp(table))
+    {
+        return Err(MmError::unsupported(
+            "gif: a gray-ramp local color table beside a global one is not mirrored",
+        ));
+    }
+    Ok(())
+}
+
 fn png_interlace_text(data: &[u8]) -> bool {
     let mut rest = data.get(8..).unwrap_or_default();
     while let Some((head, body)) = rest.split_at_checked(8) {

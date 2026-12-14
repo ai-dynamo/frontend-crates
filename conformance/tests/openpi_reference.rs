@@ -19,7 +19,8 @@
 //! `fixtures-openpi/server-frames.jsonl` holds frames a live vLLM-Omni server sent; they
 //! must decode, and re-encode to the same bytes.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::io::{BufWriter, Write};
 
 use dynamo_protocols::experimental::openpi::{
     Actions, DTypeKind, Endpoint, Error, ErrorReply, PolicyServerConfig, Rejection,
@@ -45,7 +46,6 @@ struct Input {
     #[serde(default)]
     frame_spec: Option<Json>,
     #[serde(default)]
-    #[allow(dead_code)]
     note: Option<String>,
 }
 
@@ -254,8 +254,13 @@ fn request_frames_decode_as_vllm_omni_does() {
             "capture and inputs differ in length; recapture"
         );
 
+        let mut report = std::env::var_os("OPENPI_REPORT_JSONL").map(|path| {
+            let mut writer = BufWriter::new(std::fs::File::create(path).expect("create report"));
+            writeln!(writer, "{header}").expect("write report header");
+            writer
+        });
         let mut failures = Vec::new();
-        let mut differing = BTreeMap::new();
+        let mut listed_inputs = BTreeSet::new();
         let mut verdicts: BTreeMap<String, usize> = BTreeMap::new();
         for (input, record) in inputs.iter().zip(&observed) {
             let id = input.id.as_str();
@@ -270,6 +275,7 @@ fn request_frames_decode_as_vllm_omni_does() {
                 .entry(record["verdict"].as_str().unwrap_or("?").to_owned())
                 .or_default() += 1;
 
+            let first_failure = failures.len();
             let decoded = RequestEnvelope::decode(&frame);
             let seen = observe(&decoded);
             let want = expected(record);
@@ -292,49 +298,77 @@ fn request_frames_decode_as_vllm_omni_does() {
                 }
             }
 
-            if seen == want {
-                continue;
+            if known.cases.contains_key(id) {
+                listed_inputs.insert(id);
             }
-            let summary = match seen["session_id_unrepresentable"].as_bool() {
-                Some(true) => "infer, session_id unrepresentable".to_owned(),
-                _ => seen["verdict"].as_str().unwrap_or("?").to_owned(),
-            };
-            match known.cases.get(id) {
-                Some(entry) if entry.rust == summary => {
-                    // Everything but the pinned difference must still agree.
-                    let rest_agrees = match entry.class.as_str() {
-                        "session_id_text" => {
-                            let strip = |mut value: Json| {
-                                let fields = value.as_object_mut().expect("object");
-                                for key in [
-                                    "session_id",
-                                    "session_id_after_prev",
-                                    "session_id_unrepresentable",
-                                ] {
-                                    fields.remove(key);
-                                }
-                                value
-                            };
-                            strip(seen.clone()) == strip(want.clone())
+            if seen != want {
+                let summary = match seen["session_id_unrepresentable"].as_bool() {
+                    Some(true) => "infer, session_id unrepresentable".to_owned(),
+                    _ => seen["verdict"].as_str().unwrap_or("?").to_owned(),
+                };
+                match known.cases.get(id) {
+                    Some(entry) if entry.rust == summary => {
+                        // Everything but the pinned difference must still agree.
+                        let rest_agrees = match entry.class.as_str() {
+                            "session_id_text" => {
+                                let strip = |mut value: Json| {
+                                    let fields = value.as_object_mut().expect("object");
+                                    for key in [
+                                        "session_id",
+                                        "session_id_after_prev",
+                                        "session_id_unrepresentable",
+                                    ] {
+                                        fields.remove(key);
+                                    }
+                                    value
+                                };
+                                strip(seen.clone()) == strip(want.clone())
+                            }
+                            // The reference's own limit moves with its call stack; the Rust
+                            // limit is the one a live server showed.
+                            "interpreter_limit" => record["live"] == seen["verdict"],
+                            _ => true,
+                        };
+                        if !rest_agrees {
+                            failures.push(format!(
+                                "{id}: differs beyond its listed class {}: rust {seen}, vllm-omni {want}",
+                                entry.class
+                            ));
                         }
-                        // The reference's own limit moves with its call stack; the Rust
-                        // limit is the one a live server showed.
-                        "interpreter_limit" => record["live"] == seen["verdict"],
-                        _ => true,
-                    };
-                    if !rest_agrees {
-                        failures.push(format!(
-                            "{id}: differs beyond its listed class {}: rust {seen}, vllm-omni {want}",
-                            entry.class
-                        ));
                     }
-                    differing.insert(id.to_owned(), ());
+                    Some(entry) => failures.push(format!(
+                        "{id}: listed as `{}` but rust now reports `{summary}`: rust {seen}, vllm-omni {want}",
+                        entry.rust
+                    )),
+                    None => failures.push(format!("{id}: rust {seen}, vllm-omni {want}")),
                 }
-                Some(entry) => failures.push(format!(
-                    "{id}: listed as `{}` but rust now reports `{summary}`: rust {seen}, vllm-omni {want}",
-                    entry.rust
-                )),
-                None => failures.push(format!("{id}: rust {seen}, vllm-omni {want}")),
+            } else if known.cases.contains_key(id) {
+                failures.push(format!(
+                    "{id}: listed in known-differences.yaml but agrees with vllm-omni; remove it"
+                ));
+            }
+            if let Some(writer) = report.as_mut() {
+                let entry = known.cases.get(id);
+                let (status, reason) = if first_failure != failures.len() {
+                    ("unexpected", Some(failures[first_failure..].join("\n")))
+                } else if let Some(entry) = entry {
+                    ("known", known.classes.get(&entry.class).cloned())
+                } else {
+                    ("match", None)
+                };
+                let row = json!({
+                    "id": id,
+                    "status": status,
+                    "reason": reason,
+                    "class": entry.map(|entry| &entry.class),
+                    "note": input.note,
+                    "frame": input.frame,
+                    "frame_spec": input.frame_spec,
+                    "vllm_omni": want,
+                    "rust": seen,
+                    "live": record.get("live"),
+                });
+                writeln!(writer, "{row}").expect("write report case");
             }
         }
         for (id, entry) in &known.cases {
@@ -343,11 +377,14 @@ fn request_frames_decode_as_vllm_omni_does() {
                 "{id}: unknown class {}",
                 entry.class
             );
-            if !differing.contains_key(id) {
+            if !listed_inputs.contains(id.as_str()) {
                 failures.push(format!(
-                    "{id}: listed in known-differences.yaml but agrees with vllm-omni; remove it"
+                    "{id}: listed in known-differences.yaml but missing from inputs.jsonl"
                 ));
             }
+        }
+        if let Some(mut writer) = report {
+            writer.flush().expect("flush OpenPI report");
         }
         println!(
             "openpi: {} cases against vllm-omni {} ({verdicts:?}), {} known differences",
@@ -368,6 +405,42 @@ fn request_frames_decode_as_vllm_omni_does() {
                 .join("\n")
         );
     });
+}
+
+#[test]
+fn report_jsonl_has_one_status_per_request() {
+    let path =
+        std::env::temp_dir().join(format!("openpi-test-report-{}.jsonl", std::process::id()));
+    let result = std::process::Command::new(std::env::current_exe().expect("test executable"))
+        .args(["--exact", "request_frames_decode_as_vllm_omni_does"])
+        .env("OPENPI_REPORT_JSONL", &path)
+        .output()
+        .expect("run replay with report");
+    let report = std::fs::read_to_string(&path);
+    if report.is_ok() {
+        std::fs::remove_file(path).expect("remove report");
+    }
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stdout)
+    );
+    let report = report.expect("read report JSONL");
+    let mut rows = report
+        .lines()
+        .map(|line| serde_json::from_str::<Json>(line).expect("report record"));
+    let header = rows.next().expect("report header");
+    let ids: BTreeSet<_> = rows
+        .map(|row| {
+            assert!(matches!(
+                row["status"].as_str(),
+                Some("match" | "known" | "unexpected")
+            ));
+            row["id"].as_str().expect("case id").to_owned()
+        })
+        .collect();
+    assert_eq!(header["cases"].as_u64(), Some(ids.len() as u64));
+    assert_eq!(report.lines().count(), ids.len() + 1);
 }
 
 #[test]

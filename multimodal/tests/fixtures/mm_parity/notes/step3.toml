@@ -1,0 +1,14 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+# One sentence for each difference from HF in step3.json. README.md, "The report",
+# gives the format. A comment names the code that the sentence rests on.
+
+[vllm]
+# vllm 4e3463c87: vllm/multimodal/image.py rgba_to_rgb pastes an image with alpha over
+# (255, 255, 255); vllm/transformers_utils/processors/step3_vl.py
+# ImagePatcher.determine_window_size tests `long < 728`; the vllm column's versions
+# give Pillow 13.0.0, and src/image/mod.rs PILLOW_VERSIONS says why 13.0 resizes otherwise.
+features = "vLLM's pixels differ from HF's for three reasons: vLLM puts an image with transparency over white when it decodes, where HF's `load_image` drops alpha; vLLM cuts 504-pixel crops from an image whose long side is exactly 728 and whose aspect ratio is at most 4, where the checkpoint's processor cuts crops of the short side or none; and vLLM's environment has Pillow 13.0.0, which orders the two passes of a resize by other rules than Pillow 12.3.0, so its stretch of 800x600 to 1008x504 gives other bytes."
+# vllm/transformers_utils/processors/step3_vl.py ImagePatcher.determine_window_size;
+# the checkpoint's processing_step3.py tests `long <= 728`.
+"ids, offsets, grid" = "vLLM tests `long < 728` where the checkpoint's processor tests `long <= 728`, so vLLM gives the 728x20 image, which pads to 728x728, four 504-pixel crops and their tokens, where HF gives it none."

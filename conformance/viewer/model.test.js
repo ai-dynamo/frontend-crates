@@ -2,6 +2,47 @@
 // SPDX-License-Identifier: Apache-2.0
 import { test } from 'node:test';
 
+await test('native Latest uses each family current capture and preserves historical choices', async () => {
+  const { default: assert } = await import('node:assert/strict');
+  const { readFile } = await import('node:fs/promises');
+  const { NATIVE_LATEST, tabCandidates, familyCaptureSource, selectedUnifiedFamilies, canonicalUnifiedEvents } = await import('./model.js');
+  const { parseYaml } = await import('./yaml_data.js');
+  const { expandFamily, expandSnapshot } = await import('./normalization.js');
+  const families = ['gpt_oss', 'ergo'];
+  const captures = await Promise.all(families.map(async family => parseYaml(await readFile(
+    new URL(`../fixtures-unified-v2/families/${family}/dynamo_v2.yaml`, import.meta.url), 'utf8'), { unified: true })));
+  const current = families.map(family => ({ family, implementation: 'dynamo_v2', version: NATIVE_LATEST }));
+  const candidates = [NATIVE_LATEST, '0.10.15', '0.10.14'].map(version => ({ mode: 'unified', implementation: 'dynamo_v2', version,
+    capture_families: families, native_unified_families: families }));
+  const inputs = parseYaml(await readFile(new URL('../fixtures-unified-v2/families/gpt_oss/inputs_and_golden.yaml', import.meta.url), 'utf8'), { unified: true });
+  const expanded = await expandFamily(inputs);
+  const id = 'gpt_oss_native_builtin_recipient_json';
+  assert.ok(expanded.cases[id].request.input.includes('print(1)'));
+  const snapshot = await expandSnapshot(captures[0], inputs);
+  for (const mode of ['latest', 'history']) {
+    const catalog = {
+      capture_generation: { mode, current },
+      metadata: { dynamo_v2_producer: { crate_version: '0.10.15' }, selection_policy: { unified: { reference: 'dynamo_v2', implementation_order: ['dynamo_v2'], historical_control_aliases: {}, golden_bucket: 'B' } },
+        implementations: [], unified_capture_policy: {} },
+      sources: { candidates, unified: families.map(family => ({ kind: 'inputs-and-golden', family })) },
+    };
+    const choices = tabCandidates(catalog, { mode: 'unified' });
+    const latest = choices.find(item => item.control.key === 'dynamo');
+    const source = familyCaptureSource(latest.source, 'gpt_oss');
+    assert.equal(source.version, NATIVE_LATEST);
+    assert.equal(familyCaptureSource(latest.source, 'ergo').version, NATIVE_LATEST);
+    assert.equal(latest.source.id, `dynamo_v2@unified@${NATIVE_LATEST}`);
+    assert.equal(latest.control.label, 'main (0.10.15)');
+    assert.equal(choices.filter(item => item.source.version === NATIVE_LATEST).length, 1);
+    assert.deepEqual([...selectedUnifiedFamilies(catalog, [latest])].sort(), [...families].sort());
+    const observed = snapshot.records[id].value.observation.value.assembled;
+    assert.deepEqual(canonicalUnifiedEvents(observed), canonicalUnifiedEvents(expanded.cases[id].golden.assembled));
+    if (mode === 'history') for (const candidate of candidates.filter(item => item.version !== NATIVE_LATEST)) {
+      assert.ok(choices.some(item => item.control.key === `dynamo@${candidate.version}`));
+    }
+  }
+});
+
 await test('latest and history selectors accept only version numbers', async () => {
   const { default: assert } = await import('node:assert/strict');
   const { tabCandidates } = await import('./model.js');
@@ -76,6 +117,17 @@ await test('columns cannot omit, duplicate, replace, or combine authored cases',
     t=>{t.columns[0].schemas=[{families:['sample'],tools:[{name:'wrong',parameters:{}}]}];},
     t=>{t.rows=[];},t=>{t.rows[0].cells.one.status='na';},
   ]){const bad=structuredClone(tab);mutate(bad);assert.throws(()=>validateCaseColumns(bad,authored));}
+  const tokenTab=structuredClone(tab),tokenRequest=authored.get('sample').get('one').request;
+  tokenRequest.chunks=[{delta_text:'input',token_ids:[20n],admitted_pieces:['input']}];
+  tokenTab.rows[0].cells.one.tooltip.input.chunks=structuredClone(tokenRequest.chunks);
+  validateCaseColumns(tokenTab,authored);
+  for(const mutate of [
+    c=>{c.token_ids=[21n];},c=>{c.admitted_pieces=[null];},
+    c=>{delete c.token_ids;},c=>{delete c.admitted_pieces;},
+  ]){
+    const bad=structuredClone(tokenTab);mutate(bad.rows[0].cells.one.tooltip.input.chunks[0]);
+    assert.throws(()=>validateCaseColumns(bad,authored),/authored request configuration/);
+  }
 });
 
 await test('numeric contracts', async () => {
@@ -283,6 +335,12 @@ validateUnifiedKnownDivergences({ tabs: [expanded] }, registry, ['qwen3', 'deeps
 assert.throws(() => validateUnifiedKnownDivergences({ tabs: [expanded] }, registry, ['qwen3', 'deepseek_v3'], aliases), /empty=.*v1_split_parallel_tool_calls/);
 assert.throws(() => validateUnifiedKnownDivergences({ tabs: [folded] }, {}, ['qwen3'], aliases), /differs from known divergences/);
 assert.throws(() => validateUnifiedKnownDivergences({ tabs: [folded] }, { unknown: {} }, ['qwen3'], aliases), /unknown families/);
+// A family without a native Dynamo v2 parser is skipped; a native family with no Reference capture still fails.
+const v1Only = { ...folded, rows: [...folded.rows, { family: 'deepseek_v3', cells: { folded: { variants: [{ sub: 'nullable', kind: 'cell', status: 'ok', red_on_diff: true, cmp: { golden: clean } }] } } }] };
+assert.throws(() => validateUnifiedKnownDivergences({ tabs: [v1Only] }, registry, ['qwen3', 'deepseek_v3'], aliases), /deepseek_v3: empty=/);
+validateUnifiedKnownDivergences({ tabs: [v1Only] }, registry, ['qwen3', 'deepseek_v3'], aliases, [], new Set(['qwen3']));
+assert.throws(() => validateUnifiedKnownDivergences({ tabs: [v1Only] }, registry, ['qwen3', 'deepseek_v3'], aliases, [], new Set(['qwen3', 'deepseek_v3'])), /deepseek_v3: empty=/);
+assert.throws(() => validateUnifiedKnownDivergences({ tabs: [v1Only] }, { ...registry, deepseek_v3: registry.qwen3 }, ['qwen3', 'deepseek_v3'], aliases, [], new Set(['qwen3'])), /no native Dynamo v2 parser/);
 folded.rows[0].cells.folded.variants[1] = leaf('union', true);
 assert.throws(() => validateUnifiedKnownDivergences({ tabs: [folded] }, registry, ['qwen3'], aliases), /actual_red/);
 folded.rows[0].cells.folded.variants[1] = leaf('union', false);

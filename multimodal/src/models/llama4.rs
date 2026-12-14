@@ -15,10 +15,10 @@ use crate::image::decode::{DecodeLimits, decode_rgb_exif_transposed};
 use crate::image::resize::{Resample, resize_rgb};
 use crate::models::qwen_vl::bf16_bits;
 use crate::processor::{
-    DecodedMedia, ExpansionPart, Geometry, MediaMetadata, MmFamilyProcessor, ProcessedItem,
-    Segment, Tensor, TensorData, TokenLayout,
+    DecodedMedia, ExpansionPart, Geometry, MediaMetadata, MmFamilyProcessor, ProcessedItem, Tensor,
+    TensorData, TokenLayout,
 };
-use crate::token_layout::layout_by_placeholder;
+use crate::token_layout::layout_by_placeholder_with;
 use crate::{MmError, Result};
 
 /// Resolved processor params: token ids from `tokenizer.json`, knobs from
@@ -179,20 +179,13 @@ impl Llama4Processor {
 
     fn expand(&self, input_ids: &[i32], grids: &[(u32, u32)]) -> Result<TokenLayout> {
         let spec = &self.spec;
-        let mut layout = layout_by_placeholder(input_ids, spec.image_id, &vec![0; grids.len()])?;
         let patches = |n| ExpansionPart::Feature {
             id: spec.patch_id,
             n,
         };
         let n = spec.tokens_per_tile as usize;
-        for segment in &mut layout.segments {
-            let Segment::Media {
-                item, expansion, ..
-            } = segment
-            else {
-                continue;
-            };
-            let (rows, cols) = grids[*item];
+        layout_by_placeholder_with(input_ids, spec.image_id, grids.len(), |item| {
+            let (rows, cols) = grids[item];
             let mut parts = vec![ExpansionPart::Literal(vec![spec.image_start_id])];
             if rows * cols > 1 {
                 for _ in 0..rows {
@@ -208,9 +201,8 @@ impl Llama4Processor {
             parts.push(ExpansionPart::Literal(vec![spec.image_id]));
             parts.push(patches(n));
             parts.push(ExpansionPart::Literal(vec![spec.image_end_id]));
-            *expansion = parts;
-        }
-        Ok(layout)
+            Ok(parts)
+        })
     }
 
     /// One planar `[3, tile, tile]` bfloat16 tile from an HWC canvas of `width` pixels.

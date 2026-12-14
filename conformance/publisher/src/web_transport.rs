@@ -50,7 +50,7 @@ fn recent_captures(catalog: &Value) -> Result<BTreeSet<(String, String)>> {
             })
             .collect();
     }
-    let mut implementations = BTreeMap::<String, Vec<(Release, String)>>::new();
+    let mut implementations = BTreeMap::<String, Vec<((bool, Option<Release>), String)>>::new();
     for candidate in catalog["sources"]["candidates"]
         .as_array()
         .context("missing candidates")?
@@ -61,10 +61,15 @@ fn recent_captures(catalog: &Value) -> Result<BTreeSet<(String, String)>> {
             .as_str()
             .context("missing implementation")?;
         let version = candidate["version"].as_str().context("missing version")?;
+        let native = version == source::NATIVE_LATEST;
+        let order = (
+            native,
+            (!native).then(|| Release::parse(version)).transpose()?,
+        );
         implementations
             .entry(implementation.into())
             .or_default()
-            .push((Release::parse(version)?, version.into()));
+            .push((order, version.into()));
     }
     let mut selected = BTreeSet::new();
     for (implementation, mut versions) in implementations {
@@ -228,8 +233,13 @@ pub fn assemble(
         .iter()
         .filter(|c| c["implementation"] == reference)
         .map(|c| {
+            let version = c["version"].as_str().context("missing version")?;
+            let native = version == source::NATIVE_LATEST;
             Ok((
-                Release::parse(c["version"].as_str().context("missing version")?)?,
+                (
+                    native,
+                    (!native).then(|| Release::parse(version)).transpose()?,
+                ),
                 c,
             ))
         })
@@ -397,7 +407,7 @@ pub fn assemble(
     // The reader only needs these identities to validate resolved record members.
     catalog["sources"]["original_unified"] = json!(originals.iter()
         .chain(original["sources"]["lineage"].as_array().into_iter().flatten())
-        .filter(|r| r["kind"] == "history").map(|r| json!({"path":r["path"],"kind":r["kind"],"family":r["family"],"implementation":r["implementation"],"version":r["version"]})).collect::<Vec<_>>());
+        .filter(|r| r["kind"] == "history" || r["kind"] == "native-latest").map(|r| json!({"path":r["path"],"kind":r["kind"],"family":r["family"],"implementation":r["implementation"],"version":r["version"]})).collect::<Vec<_>>());
     for candidate in catalog["sources"]["candidates"].as_array_mut().unwrap() {
         candidate.as_object_mut().unwrap().remove("sources");
         candidate.as_object_mut().unwrap().remove("source");

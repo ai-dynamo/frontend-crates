@@ -327,25 +327,24 @@ fn refuses_missing_geometry_bad_ids_and_vision_config_drift() {
 }
 
 #[test]
-fn model_dir_resolution_falls_back_to_processor_config() {
+fn model_dir_resolution_reads_the_nested_entry_first() {
     let dir = std::env::temp_dir().join(format!("mm-glm5-next-test-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("config.json"), GLM53_CONFIG).unwrap();
     std::fs::write(dir.join("processor_config.json"), GLM53_PROCESSOR_CONFIG).unwrap();
-    let ProcessorSpec::Glm5Next(spec) = spec_from_model_dir(&dir).unwrap() else {
-        panic!("expected GLM spec");
+    let ProcessorSpec::Glm5NextImage(spec) = spec_from_model_dir(&dir).unwrap() else {
+        panic!("expected the GLM pixel spec");
     };
-    assert_eq!(spec.geometry.max_image_tokens, 8000);
-    // A flat preprocessor_config.json takes precedence when present.
-    std::fs::write(
-        dir.join("preprocessor_config.json"),
-        image_processor_object().to_string(),
-    )
-    .unwrap();
-    assert!(matches!(
-        spec_from_model_dir(&dir),
-        Ok(ProcessorSpec::Glm5Next(_))
-    ));
+    assert_eq!(spec.planner.geometry.max_image_tokens, 8000);
+    // transformers v5 loads the nested entry before a flat preprocessor_config.json.
+    let mut stale = image_processor_object();
+    stale["max_image_tokens"] = 1000.into();
+    std::fs::write(dir.join("preprocessor_config.json"), stale.to_string()).unwrap();
+    let ProcessorSpec::Glm5NextImage(spec) = spec_from_model_dir(&dir).unwrap() else {
+        panic!("expected the GLM pixel spec");
+    };
+    assert_eq!(spec.planner.geometry.max_image_tokens, 8000);
+    assert!(spec.planner.video.is_some());
     std::fs::remove_dir_all(&dir).unwrap();
 }
 #[test]
@@ -357,6 +356,7 @@ fn the_checkpoint_resolves_to_the_planner_with_its_video_part() {
         (BEGIN_OF_IMAGE, END_OF_IMAGE)
     );
     assert_eq!((video.fps, video.max_frames), (2.0, 2048));
+    assert!(!video.pre_sampled);
     assert_eq!(
         (
             video.geometry.min_image_tokens,
@@ -394,6 +394,8 @@ fn pixel_knobs_gate_only_the_pixel_spec() {
         glm5_next_pixel_spec(GLM53_CONFIG, &bilinear.to_string()),
         Err(MmError::Unsupported { .. })
     ));
+    // A flat image file gives the image settings only, so video stays off.
+    assert!(glm5_next_pixel_spec(GLM53_CONFIG, &image_processor_object().to_string()).is_ok());
     let mut no_mean = image_processor_object();
     no_mean.as_object_mut().unwrap().remove("image_mean");
     assert!(glm_spec(GLM53_CONFIG, &no_mean.to_string()).is_ok());
@@ -416,6 +418,24 @@ fn pixel_knobs_gate_only_the_pixel_spec() {
 }
 
 #[test]
+fn a_video_block_without_frame_sampling_has_no_frame_rule() {
+    let mut pre: serde_json::Value = serde_json::from_str(GLM53_PROCESSOR_CONFIG).unwrap();
+    for off in [false.into(), serde_json::Value::Null] {
+        pre["video_processor"]["do_sample_frames"] = off;
+        let spec = glm_spec(GLM53_CONFIG, &pre.to_string()).unwrap();
+        assert!(spec.video.as_ref().unwrap().pre_sampled);
+        assert_eq!(ProcessorSpec::Glm5Next(spec).frame_rule().unwrap(), None);
+    }
+    let spec = glm_spec(GLM53_CONFIG, GLM53_PROCESSOR_CONFIG).unwrap();
+    assert!(
+        ProcessorSpec::Glm5Next(spec)
+            .frame_rule()
+            .unwrap()
+            .is_some()
+    );
+}
+
+#[test]
 fn an_unhonored_video_block_leaves_video_off() {
     let with = |key: &str, value: serde_json::Value| {
         let mut pre: serde_json::Value = serde_json::from_str(GLM53_PROCESSOR_CONFIG).unwrap();
@@ -434,6 +454,7 @@ fn an_unhonored_video_block_leaves_video_off() {
         with("fps", serde_json::Value::Null),
         with("merge_size", 1.into()),
         with("patch_expand_factor", 2.into()),
+        with("do_sample_frames", 7.into()),
     ] {
         let planner = glm_spec(GLM53_CONFIG, &pre).unwrap();
         assert_eq!(planner.video, None, "{pre}");

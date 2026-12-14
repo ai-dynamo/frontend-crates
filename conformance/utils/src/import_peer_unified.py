@@ -14,7 +14,7 @@ import yaml_fast  # noqa: F401
 
 from capture_unified_job import build_job
 from capture_stimulus import execution_outcome, validate_dynamo_sglang_runtime
-from capture_stimulus import capture_input, select_peer_observation
+from capture_stimulus import request_for_case, select_peer_observation
 from explode_unified_fixtures import _peer_cell
 from impls import BATCH_SOURCE_BLOCKERS, UNIFIED_BATCH_IMPLS
 from capture_stimulus import assemble_stream
@@ -128,7 +128,7 @@ def import_capture(store_root: Path, job_path: Path, capture_path: Path, provena
     records = {}
     for key, result in capture["results"].items():
         case = by_id[key]
-        request = case["request"] if execution else capture_input({**case, "chunks": [{"delta_text": text} for text in case["chunks"]]})
+        request = case["request"] if execution else request_for_case(case)
         if not typed_equal(result.get("capture_input"), request):
             raise ValueError(f"capture request differs from job: {key}")
         if implementation == "dynamo_v2":

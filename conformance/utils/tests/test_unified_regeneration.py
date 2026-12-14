@@ -125,9 +125,12 @@ if any('extract_fixtures.py' in value for value in sys.argv):
     result = subprocess.run(["bash", "conformance/utils/regenerate_unified.sh"], cwd=ROOT, env=environment, capture_output=True, text=True)
     assert result.returncode == 0, result.stdout + result.stderr
     commands = [json.loads(line) for line in log.read_text().splitlines()]
-    materializations = [row for row in commands if "--materialize" in row["args"]]
-    assert len(materializations) == 2
-    assert commands.index(materializations[0]) < next(i for i, row in enumerate(commands) if row["tool"] == "cargo")
+    before, after = (i for i, row in enumerate(commands) if "--materialize" in row["args"])
+    assert "latest:dynamo_v2" not in commands[before]["args"]
+    assert "latest:dynamo_v2" in commands[after]["args"]
+    render = next(i for i, row in enumerate(commands) if row["tool"] == "cargo")
+    capture, = (i for i, row in enumerate(commands) if "--native-latest" in row["args"])
+    assert before < render < capture < after
     for row in commands:
         if row["tool"] == "cargo":
             assert row["fixtures"].startswith(str(tmp_path))
@@ -138,7 +141,7 @@ if any('extract_fixtures.py' in value for value in sys.argv):
 @pytest.mark.parametrize("retain_split", [False, True])
 def test_regeneration_id_gate_includes_retained_independent_regressions(retain_split):
     script = (ROOT / "conformance/utils/regenerate_unified.sh").read_text()
-    fragment = "expected = {" + script.split("expected = {", 1)[1].split("current_version =", 1)[0]
+    fragment = "expected = {" + script.split("expected = {", 1)[1].split("for family, case_ids in expected.items():", 1)[0]
     store = unified_history.load_authored_store(ROOT / "conformance/fixtures-unified-v2")
     split_id = numbered_id("v1_split_parallel_tool_calls")
     if retain_split:

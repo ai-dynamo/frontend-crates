@@ -35,6 +35,7 @@ const OMITS: [&str; 2] = ["mrope_sha256", "mrope_delta"];
 /// crate source); the crate has no switch, so every case runs it.
 fn resize_kernel(spec: &str) -> &'static str {
     match spec {
+        "gemma4" => "resize_bicubic_torch_aa",
         "glm53_flash" => "resize_bicubic_pil_rgb",
         "qwen_vl" => "resize_bicubic_torch_aa",
         _ => "unknown",
@@ -213,6 +214,34 @@ fn process(ctx: &Context, case: &Value) -> Result<Value, String> {
         ));
     }
 
+    let columns: usize = preprocessed.encoder_input.shape()[1..].iter().product();
+    let features = preprocessed
+        .encoder_input
+        .view()
+        .try_write_as(EncoderDtype::Float32)?;
+    // Gemma 4 gives one batch row per image and per-patch positions, no grid.
+    if let Some(positions) = preprocessed.model_specific.get("pixel_position_ids") {
+        let shape = preprocessed.encoder_input.shape();
+        let positions = int_tensor(Some(positions), "pixel_position_ids")?;
+        if shape[0] != images.len() || positions.len() % images.len() != 0 {
+            return Err(format!(
+                "ShapeMismatch: {shape:?} features and {} positions for {} images",
+                positions.len(),
+                images.len()
+            ));
+        }
+        let bytes: Vec<u8> = positions.iter().flat_map(|p| p.to_le_bytes()).collect();
+        return Ok(json!({
+            "input_ids": input_ids,
+            "offsets": offsets,
+            "feature_shapes": vec![[&[1], &shape[1..]].concat(); images.len()],
+            "feature_sha256": features.chunks(columns * 4).map(sha256_hex).collect::<Vec<_>>(),
+            "image_position_ids_sha256": bytes
+                .chunks(bytes.len() / images.len())
+                .map(sha256_hex)
+                .collect::<Vec<_>>(),
+        }));
+    }
     let grid = int_tensor(
         preprocessed.model_specific.get("image_grid_thw"),
         "image_grid_thw",
@@ -221,11 +250,6 @@ fn process(ctx: &Context, case: &Value) -> Result<Value, String> {
         preprocessed.model_specific.get("patches_per_image"),
         "patches_per_image",
     )?;
-    let columns: usize = preprocessed.encoder_input.shape()[1..].iter().product();
-    let features = preprocessed
-        .encoder_input
-        .view()
-        .try_write_as(EncoderDtype::Float32)?;
     let mut shapes = Vec::new();
     let mut hashes = Vec::new();
     let mut start = 0;

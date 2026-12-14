@@ -72,9 +72,23 @@ struct TekkenSpecialToken {
     token_str: String,
 }
 
+/// Number of independent split-regex copies the tokenizer keeps. A
+/// `fancy_regex::Regex` keeps one search-cache pool; threads other than its
+/// owner contend on it, so a shared copy stops scaling past a few concurrent
+/// encodes. Same scheme as tiktoken's `regex_tls`.
+const SPLIT_REGEX_COPY_COUNT: usize = 128;
+
+fn thread_slot() -> usize {
+    static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    thread_local! {
+        static SLOT: usize = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+    SLOT.with(|slot| *slot)
+}
+
 pub struct TekkenTokenizer {
     bpe: CoreBPE,
-    pattern: Regex,
+    split_regexes: Box<[Regex]>,
     special_token_matcher: AhoCorasick,
     ordinary_token_ids: FxHashMap<Vec<u8>, TokenIdType>,
     num_special_tokens: u32,
@@ -212,7 +226,9 @@ impl TekkenTokenizer {
 
         Ok(Self {
             bpe,
-            pattern,
+            split_regexes: (0..SPLIT_REGEX_COPY_COUNT)
+                .map(|_| pattern.clone())
+                .collect(),
             special_token_matcher,
             ordinary_token_ids,
             num_special_tokens,
@@ -264,7 +280,8 @@ impl TekkenTokenizer {
     }
 
     fn encode_ordinary_into(&self, input: &str, token_ids: &mut Vec<u32>) -> Result<()> {
-        for piece in self.pattern.find_iter(input) {
+        let split_regex = &self.split_regexes[thread_slot() % self.split_regexes.len()];
+        for piece in split_regex.find_iter(input) {
             let piece = piece.context("Failed to match tekken split regex")?;
             let bytes = piece.as_str().as_bytes();
             if let Some(&id) = self.ordinary_token_ids.get(bytes) {

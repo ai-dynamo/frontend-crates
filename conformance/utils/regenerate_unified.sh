@@ -16,12 +16,12 @@ run python3 conformance/utils/src/explode_unified_fixtures.py --authored-inputs
 materialized_history=$(mktemp -d "${TMPDIR:-/tmp}/dynamo-unified-history.XXXXXX")
 trap '\rm -rf "$materialized_history"' EXIT
 export CONFORMANCE_FIXTURES_ROOT="$materialized_history"
-run python3 conformance/utils/src/unified_history.py --materialize --store conformance/fixtures-unified-v2 --output "$materialized_history/unified" --capture latest:dynamo_v2 --capture latest:vllm_rust
+run python3 conformance/utils/src/unified_history.py --materialize --store conformance/fixtures-unified-v2 --output "$materialized_history/unified" --capture latest:vllm_rust
 
 if ! run cargo test --locked -p dynamo-conformance-fixtures-v2 --test unified_render -- --exact render_unified_conformance_html --nocapture; then
   exit 1
 fi
-if ! run python3 conformance/utils/src/explode_unified_fixtures.py; then
+if ! run python3 conformance/utils/src/explode_unified_fixtures.py --native-latest; then
   exit 1
 fi
 if ! run python3 conformance/utils/src/package_fixtures.py --unified-only; then
@@ -50,8 +50,7 @@ import sys
 
 sys.path.insert(0, "conformance/utils/src")
 import gen_unified_golden as golden
-from dynamo_version import dynamo_v2_label
-from unified_history import load_store, _capture_release_sort_key
+from unified_history import load_store, load_yaml
 from unified_taxonomy import numbered_id
 from explode_unified_fixtures import _split_only_cases
 from fixture_disposition import canonical_unified_case_key
@@ -69,37 +68,28 @@ for family in golden.scenario_families("v1_split_parallel_tool_calls"):
         for case in store.families[family].cases.values()
     ):
         expected[family].add(numbered_id("v1_split_parallel_tool_calls"))
-current_version = dynamo_v2_label(Path.cwd())
 for family, case_ids in expected.items():
     canonical = {
         canonical_unified_case_key(family, case["display_id"], case["scenario"])
         for case in store.families[family].cases.values()
         if case["lifecycle"] == "active"
     }
-    history = store.histories[(family, "dynamo_v2")]
-    current_captures = [
-        (capture_id, capture)
-        for capture_id, capture in history.captures.items()
-        if _capture_release_sort_key(capture["runtime_version"]) <= _capture_release_sort_key(current_version)
-    ]
-    if not current_captures:
-        raise SystemExit(f"missing generated Unified capture at or before {current_version}/{family}")
-    current_label, _capture = max(
-        current_captures,
-        key=lambda item: _capture_release_sort_key(item[1]["runtime_version"]),
-    )
-    captured = {
-        canonical_unified_case_key(family, history.family.cases[case_id]["display_id"],
-                                   history.family.cases[case_id]["scenario"])
-        for case_id in history.resolve(current_label)
-        if history.family.cases[case_id]["lifecycle"] == "active"
-    }
-    for kind, actual in (("inputs/golden", canonical), ("capture", captured)):
-        missing = sorted(case_ids - actual)
-        extra = sorted(actual - case_ids)
+    checks = [("inputs/golden", family, canonical, case_ids)]
+    # Families without a native Dynamo v2 parser, such as the v1-only families #560
+    # restored, have no v2 capture to compare.
+    if family in golden.UNIFIED_FAMILIES:
+        latest = load_yaml(root / "families" / family / "dynamo_v2.yaml")
+        checks.append(("capture", family, {
+            canonical_unified_case_key(family, store.families[family].cases[case_id]["display_id"],
+                                       store.families[family].cases[case_id]["scenario"])
+            for case_id in latest["records"]
+        }, case_ids - {numbered_id("v1_split_parallel_tool_calls")}))
+    for kind, label, actual, expected_ids in checks:
+        missing = sorted(expected_ids - actual)
+        extra = sorted(actual - expected_ids)
         if missing or extra:
             raise SystemExit(
-                f"{kind} {current_label}/{family} differs from generator; "
+                f"{kind} {label} differs from generator; "
                 f"missing={missing} extra={extra}"
             )
 

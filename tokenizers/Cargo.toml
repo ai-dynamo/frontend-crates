@@ -4,15 +4,20 @@
 [package]
 name = "dynamo-tokenizers"
 readme = "README.md"
-version = "4.3.2"
+version = "4.5.1"
 edition.workspace = true
-description = "Standalone HuggingFace, tiktoken, fastokens, and Baseten tokenizer implementations for LLM inference serving."
+description = "Standalone HuggingFace, SentencePiece, tiktoken, fastokens, and Baseten tokenizer implementations for LLM inference serving."
 authors.workspace = true
 license = "Apache-2.0"
 homepage.workspace = true
 repository.workspace = true
 keywords = ["llm", "tokenizer", "huggingface", "tiktoken", "inference"]
-include = ["src/**/*", "Cargo.toml", "README.md"]
+include = [
+  "src/**/*",
+  "tests/data/sample-models/mock-ergo/**",
+  "Cargo.toml",
+  "README.md",
+]
 
 [dependencies]
 aho-corasick.workspace = true
@@ -24,6 +29,8 @@ fastokens.workspace = true
 fancy-regex = "0.13"
 serde = { workspace = true, features = ["derive", "rc"] }
 serde_json.workspace = true
+sentencepiece = { version = "0.14.0", features = ["static"] }
+prost = "0.14"
 strum = { workspace = true, features = ["derive"] }
 tracing.workspace = true
 

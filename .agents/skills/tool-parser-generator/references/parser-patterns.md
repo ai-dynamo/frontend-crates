@@ -141,8 +141,4 @@ For JSON formats, check these keys in the template:
 - Arguments: Usually `arguments` or `parameters`
 - Structure: Array `[{...}]` or single object `{...}`
 
-## Matching Logic
-
-1. **Exact match** → Use existing config preset
-2. **Similar markers** → Create new config with same parser
-3. **New format** → Generate new parser implementation
+Use the [v2 family map](../../../../parsers/v2/README.md#parser-families) to find scanners, then confirm the full model grammar.

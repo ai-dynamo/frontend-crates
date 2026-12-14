@@ -42,12 +42,19 @@ fn checkpoint() -> [Value; 3] {
 
 fn resolve(files: &[(&str, &Value)]) -> dynamo_multimodal::Result<PixtralSpec> {
     static NEXT: AtomicUsize = AtomicUsize::new(0);
-    let dir = std::env::temp_dir().join(format!(
-        "mm-pixtral-test-{}-{}",
-        std::process::id(),
-        NEXT.fetch_add(1, Ordering::Relaxed)
-    ));
-    std::fs::create_dir_all(&dir).unwrap();
+    // `create_dir` fails on a directory that an earlier run with the same id left behind.
+    let dir = loop {
+        let dir = std::env::temp_dir().join(format!(
+            "mm-pixtral-test-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        match std::fs::create_dir(&dir) {
+            Ok(()) => break dir,
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(error) => panic!("{error}"),
+        }
+    };
     for (name, value) in files {
         std::fs::write(dir.join(name), value.to_string()).unwrap();
     }
@@ -90,6 +97,19 @@ fn resolves_both_checkpoint_layouts() {
     .unwrap();
     assert_eq!(nvfp4, expected);
     assert_eq!(fp8, expected);
+    // A transformers v4 save: the image processor in preprocessor_config.json.
+    let mut processor = processor_config.clone();
+    let image = processor
+        .as_object_mut()
+        .unwrap()
+        .remove("image_processor")
+        .unwrap();
+    let v4 = resolve(&[
+        ("params.json", &params),
+        ("preprocessor_config.json", &image),
+        ("processor_config.json", &processor),
+    ]);
+    assert_eq!(v4.unwrap(), expected);
     assert_eq!(
         (
             expected.image_token_id,

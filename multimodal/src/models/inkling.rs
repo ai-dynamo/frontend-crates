@@ -3,15 +3,14 @@
 // Adapted from SGLang's python/sglang/srt/multimodal/inkling/image_processing.py and
 // rust/sglang-mm/src/inkling/mod.rs (Apache-2.0).
 
-//! Inkling images (`inkling_mm_model`: Inkling, Inkling-Small) as SGLang's
-//! `InklingImageProcessor` gives them: scale the long edge by
-//! `rescale_image_frac` with PIL Lanczos, growing it to at most
+//! Inkling images (`inkling_mm_model`: Inkling, Inkling-Small): scale the long
+//! edge by `rescale_image_frac` with PIL Lanczos, growing it to at most
 //! `rescale_image_max_upscaled_long_edge` pixels, then cut the image into
 //! `patch_size` squares, `ceil(h / patch_size)` rows by `w / patch_size + 1`
 //! columns, and pad what lies outside the image with `-1/255`. Each patch is
 //! normalized in f32, rounded to bfloat16, and repeated on a time axis of 2, so
 //! an image is one `[patches, 2, patch_size, patch_size, 3]` tensor and one
-//! token per patch.
+//! token per patch. Parity reference: SGLang a8f2d96a8f, `InklingImageProcessor`.
 //! README section 11 compares it with transformers' `InklingImageProcessor`.
 
 use crate::image::resize::{scaled_dims, try_resize_lanczos_rgb};

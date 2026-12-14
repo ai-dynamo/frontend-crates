@@ -9,11 +9,13 @@ Releases of `dynamo-protocols`, `dynamo-parsers`, `dynamo-parsers-v2`, `dynamo-t
 
 ## Before merging a PR
 
-After a maintainer runs `/ok to test <sha>`, the `pull-request/<number>` mirror push runs the `release / preview` job. It builds the squash commit this PR would land (current `main` plus the PR diff, titled with the PR title) and runs the same bump script as publishing (`.github/scripts/bump-versions.sh`). It has read-only access, no release environment or credentials, and never commits, pushes, or publishes.
+Follow the [CI authorization rule](AGENTS.md#every-pr). The `pull-request/<number>` mirror push runs `release / preview` on the proposed squash of the PR into current `main`, using the publishing bump script with read-only permissions.
 
 If release-plz would generate a major-number change, the job fails and names each affected manifest. Either remove the breaking marker from the PR title, or explicitly edit the intended version and affected dependency requirements in the PR. A committed version is treated as pegged, so release-plz does not touch it. Editing only the PR title does not push to the mirror; rerun the job after changing the title.
 
 The preview assumes squash merges whose commit message is the PR title with a blank body. After merge, the release job publishes whatever was merged.
+
+A published crate's dev-dependency on another crate in this workspace must have only a `path`, with no `version`. `cargo publish` keeps a dev-dependency that has a version, so a version that matches it must already be on crates.io. `release-plz release` does not order crates by dev-dependencies, so when both crates release in one run, the dependent crate can go first and fail. The `Dev-dependency versions` step in `ci/rust.sh` enforces this rule. A test that uses such a dev-dependency does not build from the published crate. If it is an integration test, keep its file out of the package: add it to `exclude`, or leave it out of `include` when the crate has one.
 
 ## What happens on every push to `main`
 
@@ -31,9 +33,9 @@ The preview assumes squash merges whose commit message is the PR title with a bl
 5. The push from step 3 retriggers the workflow. A recursion guard on the
    `chore: release` commit message short-circuits the second run.
 
-## Manual version peg (fixture-synced releases)
+## Manual version peg
 
-To release a crate at a **specific, deliberate version** — e.g. so a conformance fixture snapshot (`conformance/fixtures/`, git-lfs) and the crates.io release carry the same pegged number — edit the crate's `version` in its `Cargo.toml` in your PR (any jump you want: patch, minor, major). On merge, the workflow sees the version differs from the last release tag, skips any auto-bump for that crate, and publishes exactly that version. `Cargo.toml` is the single source of truth: fixture provenance embeds the built crate's version, so both artifacts stay in sync by construction.
+To publish a crate at a deliberate version, edit its `Cargo.toml` version and affected dependency requirements in the PR. On merge, the workflow skips its automatic bump and publishes the committed version. Native Dynamo v2 Latest stores versionless observations. The viewer uses the version from `Cargo.toml` for its `main` label.
 
 For a crate's **first release**, set its intended version manually: the bump step skips crates with no release tag. See the bootstrap steps below.
 
@@ -131,15 +133,7 @@ If the workflow publishes `dynamo-protocols` but fails on
    `workflow_dispatch` trigger bypasses the recursion guard. `release-plz
    release` is idempotent: it checks crates.io and skips already-published
    crates, then retries the failed one.
-3. If the rerun still fails, publish manually from a local checkout:
-   ```
-   cargo publish -p dynamo-tokenizers --token "$CARGO_REGISTRY_TOKEN"
-   git tag -s -m "release dynamo-tokenizers <version>" \
-       dynamo-tokenizers-v<version>
-   git push origin dynamo-tokenizers-v<version>
-   ```
-   You'll need to recreate the `CARGO_REGISTRY_TOKEN` secret temporarily
-   for this, then remove it again.
+3. If the rerun fails, an authorized publisher uses the exact release commit and sets `CARGO_REGISTRY_TOKEN` in the environment. Run `cargo publish -p dynamo-tokenizers --locked`, verify the published version, and push a signed tag for that commit if missing. Revoke the temporary token.
 
 ## Manual hotfix
 

@@ -709,15 +709,7 @@ pub fn sample_indices(total: u64, n: u64) -> Result<Vec<u64>> {
             "cannot sample {n} frames from a video with {total}"
         )));
     }
-    if n == 1 {
-        return Ok(vec![0]);
-    }
-    let last = (total - 1) as f64;
-    Ok((0..n)
-        .map(|i| (last * i as f64 / (n - 1) as f64).round_ties_even() as u64)
-        // `last` is rounded to an f64 (from 2^53 up), which may round up.
-        .map(|index| index.min(total - 1))
-        .collect())
+    Ok(crate::video::sample::rounded_linspace(total, n).collect())
 }
 
 /// Collects the sampled frames as displayed frames arrive, each with its
@@ -1814,6 +1806,13 @@ mod tests {
         assert_eq!(sample(1, 1), vec![0]);
         // linspace(0, 5, 3) = [0, 2.5, 5]; 2.5 rounds to even.
         assert_eq!(sample(6, 3), vec![0, 2, 5]);
+        // numpy's linspace(0, 25, 23)[11] is 12.500000000000002, which rounds to 13.
+        assert_eq!(
+            sample(26, 23),
+            vec![
+                0, 1, 2, 3, 5, 6, 7, 8, 9, 10, 11, 13, 14, 15, 16, 17, 18, 19, 20, 22, 23, 24, 25
+            ]
+        );
         // A count outside 1..=total, or past the frame cap, is refused before
         // anything is allocated.
         for (total, n) in [

@@ -788,8 +788,8 @@ fn kimi_k3_json_string_keeps_complete_literal_call_passages() {
     let phases = [
         phase(
             format!("<|open|>tools<|sep|>{}", k3_named_call("echo", 1, &body)),
-            vec![],
-            &[],
+            vec![call(&value)],
+            &["echo:0"],
         ),
         phase("<|close|>tools<|sep|>", vec![call(&value)], &["echo:0"]),
     ];

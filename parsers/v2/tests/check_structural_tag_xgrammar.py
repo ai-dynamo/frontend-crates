@@ -21,6 +21,8 @@ The local byte vocabulary qualifies strings, not production tokenizer masks.
 A request may instead provide ``tokens``, decoded token strings appended to the
 byte vocabulary and fed through ``accept_token``. Every result reports the
 backend version and whether it honors ``JSONSchemaFormat.excludes``.
+An optional ``token_ids`` stream selects byte and appended vocabulary IDs
+explicitly, so native CONTROL identities stay separate from ordinary text.
 """
 
 import importlib.util
@@ -117,10 +119,12 @@ def main():
         if "tokens" in request:
             accepted = True
             rejected_at = None
-            for index in range(len(tokens)):
-                if not matcher.accept_token(len(BYTE_VOCAB) + index, False):
+            token_ids = request.get("token_ids", range(len(BYTE_VOCAB), len(BYTE_VOCAB) + len(tokens)))
+            for index, token_id in enumerate(token_ids):
+                if not matcher.accept_token(token_id, False):
                     accepted = False
-                    rejected_at = "".join(tokens[: index + 1])
+                    rejected_at = (f"token_ids[{index}]={token_id}" if "token_ids" in request
+                                   else "".join(tokens[: index + 1]))
                     break
         else:
             accepted = matcher.accept_string(request["input"], False)

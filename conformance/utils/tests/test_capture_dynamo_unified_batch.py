@@ -34,6 +34,24 @@ def test_native_assembly_cfg_uses_available_source_capabilities(symbols: str, le
     )
 
 
+@pytest.mark.parametrize(
+    ("lib", "event_source", "expected"),
+    [
+        ("", "", []),
+        ("UnifiedParserEvent", "enum Event { Text }", ["conformance_legacy_tool_abandon"]),
+        ("UnifiedParserEvent", "enum Event { ToolCallAbandoned }", []),
+    ],
+)
+def test_legacy_tool_abandon_cfg_tracks_source_capability(
+    tmp_path: Path, lib: str, event_source: str, expected: list[str]
+) -> None:
+    unified = tmp_path / "src/unified"
+    unified.mkdir(parents=True)
+    (unified / "events.rs").write_text(event_source)
+
+    assert unified_capture.legacy_tool_abandon_cfg(tmp_path, lib) == expected
+
+
 def test_probe_job_uses_registered_gpt_oss_pipeline_without_changing_request() -> None:
     job = {"family": "gpt_oss", "cases": [{"id": "UNIFIED.example.gpt_oss", "request": {"input": "authored"}}]}
 
@@ -250,3 +268,18 @@ def test_context_probe_propagates_build_failures_instead_of_claiming_legacy(tmp_
     monkeypatch.setattr(capture, "_cargo", compiler)
     with pytest.raises(RuntimeError, match="context capability probe"):
         capture.reasoning_context_flags("cargo", work_dir=tmp_path, env={}, jail_buffer=True)
+
+
+@pytest.mark.parametrize(("files", "expected"), [
+    ({"mod.rs": "pub trait UnifiedParser { fn initialize_request(&mut self); }"}, True),
+    ({"mod.rs": "pub mod parser;", "parser.rs": "pub trait UnifiedParser { fn initialize_request(&mut self); }"}, True),
+    ({"mod.rs": "pub trait UnifiedParser { fn parse(&mut self); }",
+      "gemma4.rs": "impl Other for X { fn initialize_request(&mut self) {} }"}, False),
+    ({}, False),
+])
+def test_request_init_detection_follows_the_unified_parser_trait(tmp_path, files, expected):
+    unified = tmp_path / "src/unified"
+    unified.mkdir(parents=True)
+    for name, text in files.items():
+        (unified / name).write_text(text)
+    assert unified_capture.declares_request_init(tmp_path) is expected

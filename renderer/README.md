@@ -12,6 +12,7 @@ It renders HuggingFace `chat_template` jinja2 (via `minijinja` + `minijinja-cont
 - **Native DeepSeek formatters**: Rust formatters for V4.1 / V4 / V3.2 families (under `deepseek`).
 - **Native Inkling formatter**: exact text, image, audio, reasoning, and tool-use framing for `inkling_mm_model` (under `inkling`). Media blocks contain only the marker token; the backend multimodal processor expands per-patch or per-frame placeholders later.
 - **Native Kimi K3 formatter**: XTML rendering with explicit trusted-control and ordinary-text segment boundaries (under `kimi_k3`).
+- **Native Qwen4 formatter**: a port of the checkpoint's Python chat encoder for `qwen4_moe`, with the same trusted-control and ordinary-text segment boundaries (under `qwen4`).
 - **Bring-your-own request type**: implement `OAIChatLikeRequest` for any request type, or use the ready-made impl for `dynamo-protocols`' OpenAI chat request.
 - **Self-contained**: no async runtime or networking; segment-aware prompts interoperate with `dynamo-tokenizers`.
 
@@ -45,21 +46,22 @@ are unchanged. `render()` and `into_text()` discard the metadata.
 | State | Meaning |
 | --- | --- |
 | `Unknown` | The renderer makes no claim about the continuation point. |
-| `Unopened` | An assistant prefix is open, but no content channel is selected. |
+| `Unopened` | The assistant turn comes next, but no content channel is selected. |
 | `Reasoning` | Generation continues inside reasoning. |
 | `Response` | Generation continues inside the response channel. |
 
 Existing `RenderedPrompt` constructors, arbitrary Jinja templates, and the no-op
 formatter return `Unknown`. Native endings without a supported continuation
 contract also return `Unknown`, including closed assistant turns and prompts
-without an assistant generation prefix. DeepSeek V3.2 and V4 still emit their
+that omit the expected generation prefix. DeepSeek V3.2 and V4 still emit their
 native transitions when `should_add_generation_prompt()` is false. V4.1 honors
 the flag and reports `Unknown` when its final generation prefix is suppressed.
 
 Kimi partial assistant continuation reports `Response`, including when thinking
-is enabled. A named tool choice also selects `Response`. Inkling's bare assistant
-role prefix reports `Unopened`. These facts come from the encoder branches that
-emit the structure, not from scanning user text for marker spellings.
+is enabled. A named tool choice also selects `Response`. These facts come from
+the encoder branches that emit the structure, not from scanning user text for
+marker spellings. An Inkling generation prompt ends after the last message,
+because the model samples its own assistant header. It reports `Unopened`.
 
 The serving adapter owns the translation into parser and constraint settings.
 Resolve known metadata once after all prompt transformations and carry the result

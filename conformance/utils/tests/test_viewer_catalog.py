@@ -88,26 +88,26 @@ def test_history_keeps_inputs_for_families_absent_from_latest(tmp_path, monkeypa
 
 def test_native_history_catalog_keeps_large_checkpoint_evidence_in_authenticated_fragments(tmp_path, monkeypatch, native_publisher):
     root = tmp_path / "source"
-    store_root = _store(root / capture_sources.STORE)
+    store_root = _store(root / capture_sources.STORE, implementation="vllm_rust")
     store = unified_history.load_store(store_root)
-    history = store.histories["gemma4", "dynamo_v2"]
-    snapshot = history.complete_snapshot("dynamo_v2-0.5.0")
+    history = store.histories["gemma4", "vllm_rust"]
+    snapshot = history.complete_snapshot("vllm_rust-0.5.0")
     snapshot["records"]["text_only"]["value"]["observation"] = _change("retained text " * 20000)["observation"]
-    selected = {"surface": "unified", "mode": "unified", "family": "gemma4", "implementation": "dynamo_v2",
-                "version": "0.5.0", "source": f"{capture_sources.STORE}/families/gemma4/dynamo_v2-0.5.0.yaml"}
-    current = store_root / "families/gemma4/dynamo_v2.yaml"
+    selected = {"surface": "unified", "mode": "unified", "family": "gemma4", "implementation": "vllm_rust",
+                "version": "0.5.0", "source": f"{capture_sources.STORE}/families/gemma4/vllm_rust-0.5.0.yaml"}
+    current = store_root / "families/gemma4/vllm_rust.yaml"
     current.write_bytes(capture_sources.selected_bytes(unified_history.dump_yaml(snapshot).encode(), selected, [],
         authored=store.families["gemma4"].document))
     snapshot = unified_history.load_yaml(current)
-    unified_history.preserve_current_snapshots(root, store, implementations=("dynamo_v2",))
+    unified_history.preserve_current_snapshots(root, store, implementations=("vllm_rust",))
     unified_history._commit_store_documents(store_root, unified_history._store_documents(store), expected_store=store)
-    catalog = fixture_catalog(root, {"metadata": {"unified_capture_policy": {"dynamo_v2": {"mode": "stream"}}}, "sources": {}})
+    catalog = fixture_catalog(root, {"metadata": {"unified_capture_policy": {"vllm_rust": {"mode": "stream"}}}, "sources": {}})
     cache = tmp_path / "cache"
     monkeypatch.setenv("CONFORMANCE_PUBLISHER", str(native_publisher))
     monkeypatch.setenv("CONFORMANCE_CONVERSION_CACHE", str(cache))
     _inventory, _documents, indexed = viewer_catalog._native_catalog_document_index(store_root,
         conversion_context={"dataset": "retained", "metadata": catalog["metadata"]})
-    rows = indexed["snapshots"]["gemma4", "dynamo_v2"]
+    rows = indexed["snapshots"]["gemma4", "vllm_rust"]
     assert len(capture_sources.encoded(rows)) < 4096
     assert all("capture" not in row for row in rows)
     first = next(row for row in rows if row["runtime_version"] == "0.5.0")

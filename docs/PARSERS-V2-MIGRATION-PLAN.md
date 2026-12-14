@@ -73,7 +73,7 @@ The `v1`/`v2` directory names are transitional; when the merge happens the survi
 
 ## Ownership
 
-Contributors edit parsers and authored inputs/GOLDEN, run [current qualification](../conformance/README.md#current-parser-tests-and-qualification), and [generate the latest report](../conformance/README.md#generate-the-latest-or-history-report). Refresh `conformance/CONFORMANCE_v2.html` and inspect it over HTTP; leave regenerated HTML unstaged unless explicitly requested. Recapture affected latest snapshots through the [capture plan](CONFORMANCE-LATEST-PLAN.md). Historical backfills and corrections use normal PR review and preserve request bindings and producer provenance.
+Follow the [capture and replay workflow](../conformance/README.md#parser-behavior-changes-and-recorded-yaml), then [generate the report](../conformance/README.md#generate-the-latest-or-history-report). Inspect `conformance/CONFORMANCE_v2.html` over HTTP and leave it unstaged unless requested. Follow the [repository capture rules](../AGENTS.md#conformance-captures).
 
 ## Version Pins
 

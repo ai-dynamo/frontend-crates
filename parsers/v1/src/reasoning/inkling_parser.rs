@@ -45,9 +45,9 @@ const CONTENT_MARKERS: [&str; 5] = [
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum State {
-    /// Start of the assistant turn. Inkling's generation-primer `<|message_model|>`
-    /// (add_generation_prompt) is consumed by the prompt, so the model's first block
-    /// arrives header-less. Re-insert the primer only once the block is confirmed
+    /// Start of the assistant turn. The model samples the first block's
+    /// `<|message_model|>` header unless the prompt already ends with it, so the
+    /// block can arrive header-less. Re-insert the header only once the block is confirmed
     /// structured, so marker-less plain text is never reframed as a tool block.
     Primed,
     Idle,

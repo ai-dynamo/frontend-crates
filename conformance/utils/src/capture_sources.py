@@ -240,6 +240,11 @@ def current(root: Path) -> dict:
             raise ValueError("capture publication is pending; run publish_current_capture.py --recover")
         name = path.relative_to(root).as_posix()
         data = read(root, name)
+        if path.name == normalized_yaml.NATIVE_LATEST:
+            captures.append({**identity(name, data), "source": name, "version": normalized_yaml.NATIVE_LATEST_LABEL,
+                             "surface": "unified", "mode": "unified", "family": path.parent.name,
+                             "implementation": path.stem})
+            continue
         if not data.startswith(b"capture_selection: "):
             raise ValueError(f"missing capture selection: {name}")
         header, body = data.split(b"\n", 1)

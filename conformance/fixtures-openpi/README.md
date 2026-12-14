@@ -7,7 +7,7 @@ SPDX-License-Identifier: Apache-2.0
 
 A differential corpus for `dynamo_protocols::experimental::openpi`, the Rust decoder for the OpenPI robot-policy WebSocket protocol that vLLM-Omni serves at `WS /v1/realtime/robot/openpi`. The goal is that the Rust decoder and vLLM-Omni make the same decision about every request frame.
 
-This corpus is separate from the Unified parser corpus. Its cases are binary MessagePack frames, not model text, and its observations are a verdict and four resolved request fields, not an event stream, so it does not use the `UNIFIED.*` YAML schema or the report viewer.
+This corpus is separate from the Unified parser corpus. Its cases are binary MessagePack frames, not model text, and its observations are a verdict and four resolved request fields, not an event stream, so it uses a separate corpus and report from Unified.
 
 ## Files
 
@@ -40,6 +40,18 @@ cargo test --locked -p dynamo-conformance-fixtures-v2 --test openpi_reference
 ```
 
 `tests/openpi_reference.rs` runs every frame through `RequestEnvelope::decode` and fails on any difference from the recorded observation that is not listed in `known-differences.yaml`. The list is exact in both directions: an unlisted difference fails, and a listed case that agrees fails as stale. The same test checks that `RequestEnvelope::peek` gives the same answer as the full decode on every frame, except where the frame fails only on a NumPy marker or nesting budget inside a value that `peek` steps over. The workspace test run in `ci/rust.sh` includes it; it needs no Python.
+
+## Optional HTML report
+
+From the repository root, run:
+
+```bash
+python3 conformance/utils/src/openpi_report.py
+```
+
+Open `conformance/CONFORMANCE_OpenPI.html`. The standalone page shows each request case, both observed results, the reason for any known difference, and the live server result where available. The same Rust replay classifies the rows and returns a failing exit status for unexpected differences. Use `--output` to choose a different destination.
+
+In GitHub Actions, run **OpenPI conformance report** manually and download the `openpi-conformance` artifact. The regular CI replay and GitHub Pages publication do not generate this report.
 
 ## Recapture
 

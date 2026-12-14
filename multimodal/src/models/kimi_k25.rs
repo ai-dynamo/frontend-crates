@@ -137,7 +137,7 @@ impl MmFamilyProcessor for KimiK25Processor {
         if (nh, nw) == (h, w) {
             return self.navit.item(rgb, &plan, width, height, "grid_thws");
         }
-        let resized = resize::resize_rgb(rgb, h, w, nh, nw, Resample::Pil(Filter::Bicubic));
+        let resized = resize::try_resize_rgb(rgb, h, w, nh, nw, Resample::Pil(Filter::Bicubic))?;
         self.navit.item(&resized, &plan, width, height, "grid_thws")
     }
 

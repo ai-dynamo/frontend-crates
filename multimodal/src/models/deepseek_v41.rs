@@ -6,9 +6,10 @@
 //! DSV4.1 image geometry and pixel preprocessing, shared by routers and encoders.
 //!
 //! Counting and prompt layout need only the image size. `process_item` turns
-//! decoded RGB into the bfloat16 ViT patches of SGLang's CPU path; it does not
-//! produce vision embeddings. Configuration is supplied explicitly so both
-//! consumers use the same model revision's rules.
+//! decoded RGB into the bfloat16 ViT patches of the checkpoint's
+//! `inference/image_processor.py`; it does not produce vision embeddings.
+//! Configuration is supplied explicitly so both consumers use the same model
+//! revision's rules.
 
 use crate::execution;
 use crate::image::resize::{self, Filter, Resample};
@@ -42,7 +43,8 @@ pub struct DeepseekV41Spec {
     pub geometry: DeepseekV41GeometrySpec,
 }
 
-/// DSV4.1 images: metadata-only planning, and SGLang's CPU pixel path.
+/// DSV4.1 images: metadata-only planning, and the pixel path of the checkpoint's
+/// `inference/image_processor.py`.
 ///
 /// ```
 /// use dynamo_multimodal::{Result, registry, token_layout};
@@ -153,14 +155,14 @@ impl MmFamilyProcessor for DeepseekV41Processor {
         feature.resize(len, 0);
         let resized;
         let pixels = if (at.height, at.width) != (height, width) {
-            resized = resize::resize_rgb(
+            resized = resize::try_resize_rgb(
                 rgb,
                 height,
                 width,
                 at.height,
                 at.width,
                 Resample::Pil(Filter::Bicubic),
-            );
+            )?;
             &resized
         } else {
             rgb.as_slice()

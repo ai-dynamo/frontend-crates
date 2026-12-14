@@ -193,12 +193,10 @@ fn parameterless_tools_and_non_strict_arguments_remain_usable() {
     assert!(!tag.to_string().contains("atem:parameter"));
 }
 
-#[test]
-fn unsupported_raw_string_constraints_are_errors_instead_of_weaker_grammars() {
+fn city_grammar(city: Value) -> Result<Value, String> {
     let mut tools = tools();
-    tools[0].parameters["properties"]["city"] =
-        json!({"type":"string", "pattern":"^A", "minLength":4, "contentMediaType":"text/plain"});
-    let error = structural_tag_builder_for_family("muse_spark_open")
+    tools[0].parameters["properties"]["city"] = city;
+    structural_tag_builder_for_family("muse_spark_open")
         .unwrap()
         .build(&StructuralTagContext {
             tool_choice: StructuralTagToolChoice::Required,
@@ -208,8 +206,61 @@ fn unsupported_raw_string_constraints_are_errors_instead_of_weaker_grammars() {
             structured_output_schema: None,
             starts_in_reasoning: false,
         })
-        .unwrap_err();
-    assert!(error.to_string().contains("unsupported"));
+        .map(Option::unwrap)
+        .map_err(|error| error.to_string())
+}
+
+#[test]
+fn raw_string_length_bounds_count_codepoints_and_exclude_delimiters() {
+    for (city, body) in [
+        (
+            json!({"type":"string", "minLength":3, "maxLength":8}),
+            "body[max_chars=8] ::= s3",
+        ),
+        (json!({"type":"string", "minLength":2}), "body ::= s2"),
+        (
+            json!({"type":"string", "maxLength":0}),
+            "body[max_chars=0] ::= a0",
+        ),
+        (
+            json!({"type":"string", "minLength":2, "contentMediaType":"text/plain"}),
+            "body ::= a2",
+        ),
+    ] {
+        let tag = city_grammar(city.clone()).unwrap().to_string();
+        assert!(tag.contains(body), "{city} -> {tag}");
+    }
+    let tag = city_grammar(json!({"type":"string", "minLength":3, "maxLength":8})).unwrap();
+    capture(
+        "string_length_bounds",
+        &tag,
+        vec![
+            call("Rome", "2", "<|eot|>"),
+            call("a < b", "2", "<|eot|>"),
+            call("<b>Rome", "2", "<|eot|>"),
+            call("東京🙂", "2", "<|eot|>"),
+        ],
+        vec![
+            call("Ro", "2", "<|eot|>"),
+            call("Rome, Italy", "2", "<|eot|>"),
+            call("a<</b>", "2", "<|eot|>"),
+            call("a<|eot|>", "2", "<|eot|>"),
+            call("\"Rome\"", "2", "<|eot|>"),
+        ],
+    );
+}
+
+#[test]
+fn raw_string_patterns_and_oversized_bounds_are_errors_instead_of_weaker_grammars() {
+    for city in [
+        json!({"type":"string", "pattern":"^A", "minLength":4, "contentMediaType":"text/plain"}),
+        json!({"type":"string", "pattern":".*"}),
+        json!({"type":"string", "maxLength":4097}),
+        json!({"type":"string", "minLength":65}),
+    ] {
+        let error = city_grammar(city.clone()).unwrap_err();
+        assert!(error.contains("unsupported"), "{city} -> {error}");
+    }
 }
 
 #[test]
@@ -338,32 +389,6 @@ fn none_uses_a_native_final_message_and_disallows_tool_channels() {
         vec![" to=user<|message|>Hello.<|eot|>".into()],
         vec![call("Paris", "2", "<|eot|>")],
     );
-}
-
-#[test]
-fn raw_string_constraints_that_cannot_exclude_xml_delimiters_are_rejected() {
-    for schema in [
-        json!({"type":"string","pattern":".*"}),
-        json!({"type":"string","minLength":1}),
-    ] {
-        let mut tools = tools();
-        tools[0].parameters["properties"]["city"] = schema;
-        tools[0].parameters["properties"]["city"]["contentMediaType"] = json!("text/plain");
-        let result = structural_tag_builder_for_family("muse_spark_open")
-            .unwrap()
-            .build(&StructuralTagContext {
-                tool_choice: StructuralTagToolChoice::Named("weather.lookup"),
-                tools: &tools,
-                parallel_tool_calls: None,
-                schema_mode: StructuralTagSchemaMode::Strict,
-                structured_output_schema: None,
-                starts_in_reasoning: false,
-            });
-        assert!(
-            result.is_err(),
-            "a raw-text regex must not admit parameter-closing delimiters as value data"
-        );
-    }
 }
 
 #[test]

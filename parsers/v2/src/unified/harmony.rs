@@ -85,12 +85,31 @@ fn restore_guided_literals(text: &str) -> String {
 fn harmony_encoding() -> Result<&'static HarmonyEncoding> {
     harmony_gpt_oss_encoding()
         .as_ref()
-        .map_err(|error| anyhow::anyhow!("Harmony encoding unavailable: {error}"))
+        .map_err(encoding_unavailable)
+}
+
+/// The load result is cached, so its error is only borrowed and cannot become this
+/// error's source. Format it with `{:#}` to keep its whole chain in the message: the
+/// outermost context alone ("loading GPT-OSS Harmony encoding") hides why the load
+/// failed, for example the DNS or HTTP error behind a failed vocabulary download.
+fn encoding_unavailable(error: &anyhow::Error) -> anyhow::Error {
+    anyhow::anyhow!("Harmony encoding unavailable: {error:#}")
 }
 
 /// Collected once: `CoreBPE::encode_with_special_tokens` rebuilds this set (~1,090 strings) per call.
 static GLOBAL_HARMONY_SPECIAL_TOKENS: std::sync::OnceLock<HashSet<&'static str>> =
     std::sync::OnceLock::new();
+
+pub(crate) const TOKEN_PROMPT_PREFIX: super::TokenPromptPrefix = super::TokenPromptPrefix {
+    encode: encode_harmony,
+    empty_assistant_prefix: "<|start|>assistant",
+    batch_prefix: |output| {
+        output
+            .trim_start()
+            .starts_with("to=")
+            .then_some("<|start|>assistant")
+    },
+};
 
 pub fn encode_harmony(text: &str) -> anyhow::Result<Vec<u32>> {
     let encoding = harmony_encoding()?;
@@ -1404,7 +1423,8 @@ impl NativeUnified for HarmonyNative {
                     call.arguments = restore_guided_literals(&call.arguments);
                 }
                 crate::unified::UnifiedParserEvent::MessageStart(_)
-                | crate::unified::UnifiedParserEvent::MessageEnd => {}
+                | crate::unified::UnifiedParserEvent::MessageEnd
+                | crate::unified::UnifiedParserEvent::ToolCallAbandoned { .. } => {}
             }
         }
     }
@@ -1749,6 +1769,19 @@ fn guided_strip_text(text: &str) -> String {
 mod tests {
     use super::*;
     use crate::unified::{UnifiedEvent, UnifiedParserEvent, UnifiedParserExt};
+
+    #[test]
+    fn encoding_unavailable_keeps_the_cause() {
+        let cause = anyhow::anyhow!("dns error: failed to lookup address information")
+            .context("error downloading or loading vocab file")
+            .context("loading GPT-OSS Harmony encoding");
+        assert_eq!(
+            encoding_unavailable(&cause).to_string(),
+            "Harmony encoding unavailable: loading GPT-OSS Harmony encoding: \
+             error downloading or loading vocab file: \
+             dns error: failed to lookup address information"
+        );
+    }
 
     #[test]
     fn incomplete_utf8_at_boundary_keeps_completed_tool_arguments() {
@@ -3663,8 +3696,19 @@ mod tests {
                 InvalidGuidedPayloadPolicy::StreamBestEffort,
                 InvalidGuidedPayloadPolicy::Reject,
             ] {
-                let rejected = policy == InvalidGuidedPayloadPolicy::Reject;
-                let expected = if rejected {
+                let quoted = crate::quote_aware_parsing();
+                let rejected = !quoted && policy == InvalidGuidedPayloadPolicy::Reject;
+                let expected = if quoted {
+                    vec![
+                        UnifiedEvent::Text {
+                            text: input.strip_suffix(payload).unwrap().into(),
+                        },
+                        UnifiedEvent::ToolCall {
+                            name: "get_weather".into(),
+                            arguments: serde_json::json!({"city":"Paris"}),
+                        },
+                    ]
+                } else if rejected {
                     Vec::new()
                 } else {
                     vec![UnifiedEvent::Text {
@@ -3707,7 +3751,11 @@ mod tests {
                     policy,
                     &[
                         UnifiedEvent::Text {
-                            text: "The literal \"".into(),
+                            text: if crate::quote_aware_parsing() {
+                                input.strip_suffix(payload).unwrap().into()
+                            } else {
+                                "The literal \"".into()
+                            },
                         },
                         UnifiedEvent::ToolCall {
                             name: "get_weather".into(),
