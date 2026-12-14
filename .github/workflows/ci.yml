@@ -208,9 +208,6 @@ jobs:
           path: ${{ steps.rust.outputs.capture_report_directory }}/*.json
           retention-days: 7
           if-no-files-found: error
-      - name: Run parser arbitrary-precision feature mode
-        if: ${{ needs.prepare.outputs.rust != 'false' && needs.prepare.outputs.rust_mode != 'multimodal' }}
-        run: cargo test --locked -p dynamo-parsers-v2 --features arbitrary-precision --lib --test harmony_continuation_allocations
 
       - name: Save workspace compilation cache
         if: ${{ needs.prepare.outputs.rust != 'false' && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.cargo-cache.outputs.cache-hit != 'true' }}

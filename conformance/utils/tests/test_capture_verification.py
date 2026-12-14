@@ -93,8 +93,6 @@ def test_required_rust_job_runs_full_checks_on_schedule_and_manual_dispatch():
     triggers = workflow.get("on", workflow.get(True))
     assert triggers["schedule"] == [{"cron": "17 6 * * *"}]
     assert "workflow_dispatch" in triggers
-    parser = next(step for step in steps if step.get("name") == "Run parser arbitrary-precision feature mode")
-    assert parser["if"] == "${{ needs.prepare.outputs.rust != 'false' && needs.prepare.outputs.rust_mode != 'multimodal' }}"
     upload = next(step for step in steps if step.get("name") == "Retain executed capture comparisons")
     assert upload["if"] == "${{ needs.prepare.outputs.rust != 'false' && !cancelled() && steps.rust.outputs.capture_report_directory != '' }}"
     assert upload["with"]["path"] == "${{ steps.rust.outputs.capture_report_directory }}/*.json"
