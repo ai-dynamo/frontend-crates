@@ -37,6 +37,8 @@ pub(crate) enum Format {
     JsonSchema(JsonSchemaFormat),
     AnyText(AnyTextFormat),
     AnyTokens(dynamo_structural_tag::format::AnyTokensFormat),
+    Token { token: &'static str },
+    TokenTriggeredTags(TokenTriggeredTagsFormat),
     Or(OrFormat),
     // Native ATEM needs repeated call messages with bounded cardinality.
     Repeat(RepeatFormat),
@@ -79,6 +81,29 @@ pub(crate) struct TriggeredTagsFormat {
     pub tags: Vec<TagFormat>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub excludes: Vec<String>,
+    pub at_least_one: bool,
+    pub stop_after_first: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(tag = "type", rename = "token")]
+pub(crate) struct TokenDelimiter {
+    pub token: &'static str,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(tag = "type", rename = "tag")]
+pub(crate) struct TokenTagFormat {
+    pub begin: TokenDelimiter,
+    pub content: Box<Format>,
+    pub end: TokenDelimiter,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub(crate) struct TokenTriggeredTagsFormat {
+    pub trigger_tokens: Vec<&'static str>,
+    pub tags: Vec<TokenTagFormat>,
+    pub exclude_tokens: Vec<&'static str>,
     pub at_least_one: bool,
     pub stop_after_first: bool,
 }
@@ -253,6 +278,11 @@ pub(super) fn reserve_v41_closing_prefix(format: &mut Format) {
                 reserve_v41_closing_prefix(&mut tag.content);
             }
         }
+        Format::TokenTriggeredTags(tags) => {
+            for tag in &mut tags.tags {
+                reserve_v41_closing_prefix(&mut tag.content);
+            }
+        }
         Format::TagsWithSeparator(tags) => {
             for tag in &mut tags.tags {
                 reserve_v41_closing_prefix(&mut tag.content);
@@ -276,6 +306,7 @@ pub(super) fn reserve_v41_closing_prefix(format: &mut Format) {
         | Format::Regex(_)
         | Format::AnyText(_)
         | Format::AnyTokens(_)
+        | Format::Token { .. }
         | Format::Grammar(_) => {}
     }
 }

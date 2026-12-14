@@ -223,15 +223,13 @@ impl GuidedPrefixScanner for QwenGuidedPrefix {
 }
 
 pub(crate) fn qwen3_unified(tools: &[Tool]) -> Box<dyn UnifiedParser> {
-    xml_unified(tools, false)
+    Box::new(GuidedRouted::new(qwen3_think_scanner(tools, false)))
 }
 
 pub(crate) fn nemotron_v3_unified(tools: &[Tool]) -> Box<dyn UnifiedParser> {
-    xml_unified(tools, true)
-}
-
-fn xml_unified(tools: &[Tool], forced_start: bool) -> Box<dyn UnifiedParser> {
-    Box::new(GuidedRouted::new(qwen3_think_scanner(tools, forced_start)))
+    Box::new(
+        GuidedRouted::new(qwen3_think_scanner(tools, true)).with_guided_reasoning_token_texts(),
+    )
 }
 
 /// The Qwen3-Coder scanner with `<think>` reasoning and the Qwen guided prefix policy.

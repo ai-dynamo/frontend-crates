@@ -5159,6 +5159,71 @@ for _rule, _goldens in SHORTCUT_INHERITED_GOLDEN.items():
         INHERITED_GOLDEN[(_scenario, "nemotron_shortcut")] = _golden
         INHERITED_NOTE[(_scenario, "nemotron_shortcut")] = _SHORTCUT_RULES[_rule]
 
+# The checkpoint closes the prompt's single thought at the first close marker.
+# Guided JSON is Dynamo's bridge, so subsequent visible text follows the bridge's
+# response handling: it strips malformed native tool framing and parses the JSON
+# payload. The flat-text cases cannot distinguish a literal spelling from a token.
+_SHORTCUT_GUIDED_TEXT_ORACLES = {
+    "guided_json_after_reasoning": (
+        "The next apparent thought is visible text after the first close marker. The bridge still reads the following JSON call.",
+        [_T("<think>checking</think>"), _PARIS],
+    ),
+    "guided_json_narrated_invoke_in_reasoning": (
+        "After the first close marker, the apparent thought is visible text. The bridge removes the stray tool wrapper and its following space.",
+        [_T("<think>I'll use next</think>"), _PARIS],
+    ),
+    "guided_json_narrated_prefix_inside_reasoning": (
+        "After the first close marker, the bridge removes the unfinished function prefix and keeps the rest as visible text before the JSON call.",
+        [_T("<think>I'll call get_weather</think>"), _PARIS],
+    ),
+    "guided_json_native_parameter_body_inside_reasoning": (
+        "After the first close marker, the bridge skips the XML invocation and its following space. The JSON in that invocation is not the guided payload.",
+        [_T("<think>before after</think>"), _PARIS],
+    ),
+    "guided_json_orphan_reason_close_before_payload": (
+        "The first close marker ends the prompt's thought. The next close marker is visible text before the JSON call.",
+        [_T("</think>"), _PARIS],
+    ),
+    "guided_json_prose_before_reasoning": (
+        "The second apparent thought stays with the preceding visible prose. The bridge still reads the following JSON call.",
+        [_T("Sure. <think>checking</think>"), _PARIS],
+    ),
+    "guided_json_reasoning_markers_inside_native_parameter": (
+        "The bridge skips the XML invocation and its following space. Reasoning markers inside its argument cannot reopen the closed thought.",
+        [_T("<think>before after</think>"), _PARIS],
+    ),
+    "guided_json_stray_prefix_before_reasoning": (
+        "The bridge removes a stray function prefix. The following apparent thought is visible text before the JSON call.",
+        [_T("<think>secret</think>"), _PARIS],
+    ),
+    "guided_json_unterminated_reasoning_then_wrapped_payload": (
+        "A later unmatched opener is visible text. The bridge removes the wrapper around the valid JSON call.",
+        [_T("<think>thinking"), _PARIS],
+    ),
+    "guided_quoted_reasoning_closer_named": (
+        "This flat-text input treats the first close spelling as a delimiter. A token-boundary test covers the literal spelling during inference.",
+        [_R("The literal 'doesn't "), _T(" marker' stays quoted.</think>"), _PARIS],
+    ),
+    "guided_quoted_reasoning_closer_required": (
+        "This flat-text input treats the first close spelling as a delimiter. A token-boundary test covers the literal spelling during inference.",
+        [_R("The literal 'doesn't "), _T(" marker' stays quoted.</think>"), _PARIS],
+    ),
+    "qwen3_guided_non_ascii_header_in_closed_reasoning": (
+        "The bridge skips the malformed native call after the first close marker. The apparent thought markers are visible text.",
+        [_T("<think></think>"), _PARIS],
+    ),
+    "qwen3_guided_non_ascii_header_in_truncated_reasoning": (
+        "At EOF the bridge removes the incomplete function prefix. The later opener and the rest of the text stay visible.",
+        [_T("<think>éaaaaaaaaax")],
+    ),
+    "qwen3_guided_reasoning_opener_inside_native_header": (
+        "The bridge removes the malformed function prefix. The later thought opener stays visible and the valid JSON call still runs.",
+        [_T("<think>x</function>"), _C("f")],
+    ),
+}
+for _scenario, (_description, _golden) in _SHORTCUT_GUIDED_TEXT_ORACLES.items():
+    INHERITED_GOLDEN[(_scenario, "nemotron_shortcut")] = _golden
+
 # Nemotron Shortcut-only cases. They follow from the one-thought template, which no
 # other registered family has: Nemotron V3 resumes reasoning after a call in the
 # thought (`default_reasoning_tool_without_closer`), and Qwen3 starts outside it.
@@ -6805,6 +6870,8 @@ def build_cases(fam):
                 case["golden"] = json.loads(json.dumps(INHERITED_GOLDEN[(scenario, fam)]))
             if (scenario, fam) in INHERITED_NOTE:
                 case["description"] += " " + INHERITED_NOTE[(scenario, fam)]
+            if fam == "nemotron_shortcut" and scenario in _SHORTCUT_GUIDED_TEXT_ORACLES:
+                case["description"] = _SHORTCUT_GUIDED_TEXT_ORACLES[scenario][0]
         _apply_numeric_tool_schemas(cases, fam)
         _preserve_historical_requests(cases, fam)
         cases = _apply_unified_numeric_goldens(cases, fam)

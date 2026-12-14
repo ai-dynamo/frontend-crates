@@ -65,7 +65,7 @@ pub mod minimax_m3;
 pub mod mistral;
 pub mod muse_glimmer;
 pub mod muse_spark;
-mod nemotron_shortcut;
+mod nemotron_v4;
 pub mod qwen3;
 mod shared_input;
 pub mod solar_open2;
@@ -618,13 +618,15 @@ unified_registry! {
         d.auto_selection = AutoSelection::RequiresToolSelector;
         d.structural_tag_builder = Some(&crate::structural_tag::builders::QWEN3_CODER);
     }),
-    "nemotron_shortcut" => (nemotron_shortcut::nemotron_shortcut_unified, |d| {
+    "nemotron_v4" => (nemotron_v4::nemotron_v4_unified, |d| {
         d.thinking = thinking::ThinkingDecl::new(thinking::BOOL_SWITCH_KEYS, thinking::Thinking::On);
         d.thinking.silent = thinking::SilentStart::InReasoning;
         d.thinking.disabled_start = thinking::DisabledStart::Response;
+        d.compatible_tool_selectors.push("qwen3_coder".into());
         // The native reader owns tool boundaries so it can use decoded token provenance.
         d.native_tool_call_marker = Some("<tool_call>");
         d.notify_model_eos = true;
+        d.structural_tag_builder = Some(&crate::structural_tag::builders::NEMOTRON_V4);
     }),
     "minimax_m3" | "minimax-m3" => (minimax_m3::minimax_m3_unified, |d| {
         d.thinking = thinking::ThinkingDecl::new(thinking::MINIMAX_SWITCH_KEYS, thinking::Thinking::ModelDecides);
@@ -741,6 +743,107 @@ mod tests {
         assert!(validate_auto_unified_pair(None, Some("qwen3")).is_err());
         assert!(validate_auto_unified_pair(Some("qwen3_coder"), Some("qwen3")).is_ok());
         assert!(validate_auto_unified_pair(None, Some("qwen3_coder")).is_ok());
+    }
+
+    #[test]
+    fn nemotron_v4_paired_selector_parses_qwen_structural_tags() {
+        use crate::structural_tag::{
+            StructuralTagContext, StructuralTagSchemaMode, StructuralTagToolChoice as Choice,
+        };
+        use serde_json::json;
+
+        let registration =
+            resolve_unified_parser_pair(Some("qwen3_coder"), Some("nemotron_v4")).unwrap();
+        assert_eq!(registration.descriptor.family, "nemotron_v4");
+        assert!(registration.descriptor.native_tool_boundary.is_none());
+        let tools = [Tool {
+            name: "weather".into(),
+            description: None,
+            parameters: json!({
+                "type": "object",
+                "properties": {"city": {"type": "string"}},
+                "required": ["city"],
+                "additionalProperties": false,
+            }),
+            strict: Some(true),
+        }];
+        let builder = crate::structural_tag_builder_for_family("nemotron_v4").unwrap();
+        let open = json!({"type": "token", "token": "<tool_call>"});
+        let close = json!({"type": "token", "token": "</tool_call>"});
+        for choice in [Choice::Named("weather"), Choice::Required, Choice::Auto] {
+            let tag = builder
+                .build(&StructuralTagContext {
+                    tool_choice: choice,
+                    tools: &tools,
+                    parallel_tool_calls: Some(false),
+                    schema_mode: StructuralTagSchemaMode::Auto,
+                    structured_output_schema: None,
+                    starts_in_reasoning: true,
+                })
+                .unwrap()
+                .unwrap();
+            let elements = &tag["format"]["elements"];
+            assert_eq!(
+                elements[0]["elements"][1],
+                json!({"type": "token", "token": "</think>"})
+            );
+            assert_eq!(elements[1]["value"], "\n\n");
+            let calls = &elements[2];
+            if choice == Choice::Named("weather") {
+                assert_eq!(calls["elements"][0], open);
+                assert_eq!(calls["elements"][2], close);
+            } else {
+                assert_eq!(calls["type"], "token_triggered_tags");
+                assert_eq!(calls["trigger_tokens"], json!(["<tool_call>"]));
+                assert_eq!(calls["at_least_one"], choice == Choice::Required);
+                assert_eq!(calls["tags"][0]["begin"], open);
+                assert_eq!(calls["tags"][0]["end"], close);
+            }
+        }
+
+        let body = "\n<function=weather>\n<parameter=city>\nParis\n</parameter>\n</function>\n";
+        let parse = |tokens: &[&str]| {
+            let mut parser = registration.create(&tools).unwrap();
+            let mut output = UnifiedParserOutput::default();
+            parser.parse_token_texts_into(tokens, &mut output).unwrap();
+            output.append(&mut parser.finish().unwrap());
+            assemble(&output.events)
+        };
+        assert_eq!(
+            parse(&[
+                "Thought",
+                "</",
+                "think>",
+                " quoted",
+                "</think>",
+                "\n\n",
+                "<tool_call>",
+                body,
+                "</tool_call>"
+            ]),
+            vec![
+                UnifiedEvent::Reasoning {
+                    text: "Thought</think> quoted".into()
+                },
+                UnifiedEvent::ToolCall {
+                    name: "weather".into(),
+                    arguments: json!({"city": "Paris"}),
+                },
+            ]
+        );
+        assert_eq!(
+            parse(&[
+                "Thought", "</think>", "<", "tool", "_call>", body, "</", "tool", "_call>"
+            ]),
+            vec![
+                UnifiedEvent::Reasoning {
+                    text: "Thought".into()
+                },
+                UnifiedEvent::Text {
+                    text: format!("<tool_call>{body}</tool_call>")
+                },
+            ]
+        );
     }
 
     #[test]

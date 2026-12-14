@@ -10427,12 +10427,12 @@ cases:
     - kind: text
       text: '"<tool_call>\n<function=lookup>\n<parameter=q>\nx\n</parameter>\n</function>\n</tool_call>" trailing'
   guided_json_after_reasoning:
-    description: A normal thought precedes the guided payload. The reasoning closes before the constrained call begins; both must survive in their original order.
+    description: The next apparent thought is visible text after the first close marker. The bridge still reads the following JSON call.
     display_id: UNIFIED.30-guided_json_after_reasoning
     request: c24c85a7d698e89ac9b4168656c020c4f46e44170d6047cd8dc3d9503fc6a708
     golden:
-    - kind: reasoning
-      text: checking
+    - kind: text
+      text: <think>checking</think>
     - kind: tool_call
       name: get_weather
       arguments:
@@ -10563,27 +10563,27 @@ cases:
       arguments:
         city: Paris
   guided_json_narrated_invoke_in_reasoning:
-    description: The model NARRATES a tool opener while thinking, then the real call arrives as JSON. Guided decoding leaves the reasoning channel unconstrained, so that markup is prose the model wrote — treating it as structure ends the turn and discards the payload.
+    description: After the first close marker, the apparent thought is visible text. The bridge removes the stray tool wrapper and its following space.
     policy:
     - P2
     display_id: UNIFIED.34-guided_json_narrated_invoke_in_reasoning
     request: 1b08a647366e27035953e708d26c44214b316c3ebdaca968af5324b968ef0f96
     golden:
-    - kind: reasoning
-      text: I'll use  next
+    - kind: text
+      text: <think>I'll use next</think>
     - kind: tool_call
       name: get_weather
       arguments:
         city: Paris
   guided_json_narrated_prefix_inside_reasoning:
-    description: The model NARRATES an invoke header inside its thought and never terminates it, so the only `>` in reach belongs to the thought's own closer. The header is literal text the model wrote, so it is stripped and the surrounding thought survives intact — it must not swallow the closer and it must not survive into the reasoning the user sees.
+    description: After the first close marker, the bridge removes the unfinished function prefix and keeps the rest as visible text before the JSON call.
     policy:
     - I3
     display_id: UNIFIED.34-guided_json_narrated_prefix_inside_reasoning
     request: 7f71c691c0034b42ee83d391075f1bf89a02eb56958ae2d7924bfece2041042d
     golden:
-    - kind: reasoning
-      text: I'll call get_weather
+    - kind: text
+      text: <think>I'll call get_weather</think>
     - kind: tool_call
       name: get_weather
       arguments:
@@ -10611,15 +10611,15 @@ cases:
       arguments:
         city: Paris
   guided_json_native_parameter_body_inside_reasoning:
-    description: Guided reasoning contains a complete native invocation with arguments, followed by the actual guided call. The native invocation is suppressed as one control span; its argument body must not leak when the header and body arrive separately. Each family uses its own native argument framing, and the native call differs from the guided call so it cannot substitute for the payload.
+    description: After the first close marker, the bridge skips the XML invocation and its following space. The JSON in that invocation is not the guided payload.
     policy:
     - I3
     - I5
     display_id: UNIFIED.34-guided_json_native_parameter_body_inside_reasoning
     request: d0886d82aeb522d72af19f0ac7e76c20827de755ffc720d048e9244149599295
     golden:
-    - kind: reasoning
-      text: before  after
+    - kind: text
+      text: <think>before after</think>
     - kind: tool_call
       name: get_weather
       arguments:
@@ -10667,12 +10667,14 @@ cases:
       arguments:
         city: Paris
   guided_json_orphan_reason_close_before_payload:
-    description: An orphan reasoning CLOSER with nothing open, ahead of the payload. The native scanner strips a stray closer wherever it appears before an opener; the guided path must agree or the same bytes read differently by request mode (`I3`).
+    description: The first close marker ends the prompt's thought. The next close marker is visible text before the JSON call.
     policy:
     - P2
     display_id: UNIFIED.34-guided_json_orphan_reason_close_before_payload
     request: 00279a0820042fa48084907c8f1737deb45c45a9c377f01c5360d33335beec6a
     golden:
+    - kind: text
+      text: </think>
     - kind: tool_call
       name: get_weather
       arguments:
@@ -10698,16 +10700,14 @@ cases:
     - kind: text
       text: '[{"name": "get_weather", "arguments": {"city": "Paris"}}, {"arguments": {"city": "Tokyo"}}]'
   guided_json_prose_before_reasoning:
-    description: Visible prose precedes a thought and the guided payload. The leading prose must not latch the payload buffer and cause later private reasoning to appear in the visible answer.
+    description: The second apparent thought stays with the preceding visible prose. The bridge still reads the following JSON call.
     policy:
     - P2
     display_id: UNIFIED.34-guided_json_prose_before_reasoning
     request: 062581406268a9e439cacca7055e21ecc5c326df3ae8416382c00dbc42357b32
     golden:
     - kind: text
-      text: 'Sure. '
-    - kind: reasoning
-      text: checking
+      text: Sure. <think>checking</think>
     - kind: tool_call
       name: get_weather
       arguments:
@@ -10739,15 +10739,15 @@ cases:
       arguments:
         city: Paris
   guided_json_reasoning_markers_inside_native_parameter:
-    description: 'Guided reasoning contains a complete native f(x) invocation whose parameter value quotes the family''s reasoning markers. The parameter owns those markers: they cannot close the surrounding thought or leak parameter tags into visible text. The native invocation is suppressed; only the following guided Paris call dispatches.'
+    description: The bridge skips the XML invocation and its following space. Reasoning markers inside its argument cannot reopen the closed thought.
     policy:
     - I3
     - I7
     display_id: UNIFIED.34-guided_json_reasoning_markers_inside_native_parameter
     request: 55352cdd65706c97a7f3b59a884bd2c694de4b682aca389c071a7925d90b8177
     golden:
-    - kind: reasoning
-      text: before  after
+    - kind: text
+      text: <think>before after</think>
     - kind: tool_call
       name: get_weather
       arguments:
@@ -10816,14 +10816,14 @@ cases:
     - kind: text
       text: '{"unexpected": "shape"}'
   guided_json_stray_prefix_before_reasoning:
-    description: 'A bare invoke HEADER with no terminator of its own sits before a reasoning span, so the only `>` in reach belongs to the thought opener. The header must NOT claim it: doing so consumed the opener, and the model''s private reasoning was emitted as user-visible text (`I3`, and a privacy failure, not just a cosmetic leak). The header is incomplete markup and is stripped; the thought stays a thought.'
+    description: The bridge removes a stray function prefix. The following apparent thought is visible text before the JSON call.
     policy:
     - I3
     display_id: UNIFIED.34-guided_json_stray_prefix_before_reasoning
     request: f22fda28b8d5112b1a8ae97bfbf16e3782d12e4b41cf7c3a00984d70ded25853
     golden:
-    - kind: reasoning
-      text: secret
+    - kind: text
+      text: <think>secret</think>
     - kind: tool_call
       name: get_weather
       arguments:
@@ -10891,15 +10891,15 @@ cases:
       arguments:
         cmd: git log
   guided_json_unterminated_reasoning_then_wrapped_payload:
-    description: A thought whose closer never arrives, running straight into native tool markup wrapping the guided payload. The model routed away from the reasoning channel and simply omitted the terminator, so the thought ends at that markup and the payload is a call. Contrast with `31-8`, where the same markup has PROSE behind it and is narration the model wrote while thinking — there the span stays open and the markup is stripped. What separates the two is whether the guided payload follows, not which marker appeared.
+    description: A later unmatched opener is visible text. The bridge removes the wrapper around the valid JSON call.
     policy:
     - P2
     - I6
     display_id: UNIFIED.34-guided_json_unterminated_reasoning_then_wrapped_payload
     request: b8a7ebb1fee2617d9244b716457dab7826157194b9046be6ae5c9ae8bce0cfe4
     golden:
-    - kind: reasoning
-      text: thinking
+    - kind: text
+      text: <think>thinking
     - kind: tool_call
       name: get_weather
       arguments:
@@ -10916,7 +10916,7 @@ cases:
       arguments:
         city: Paris
   guided_quoted_reasoning_closer_named:
-    description: Prefilled guided reasoning quotes its closer inside a contraction-bearing single quotation; the first closer ends reasoning under the default structural policy, and the following guided payload dispatches.
+    description: This flat-text input treats the first close spelling as a delimiter. A token-boundary test covers the literal spelling during inference.
     policy:
     - I7
     display_id: UNIFIED.34-guided_quoted_reasoning_closer_named
@@ -10925,13 +10925,13 @@ cases:
     - kind: reasoning
       text: 'The literal ''doesn''t '
     - kind: text
-      text: ' marker'' stays quoted.'
+      text: ' marker'' stays quoted.</think>'
     - kind: tool_call
       name: get_weather
       arguments:
         city: Paris
   guided_quoted_reasoning_closer_required:
-    description: Prefilled guided reasoning quotes its closer inside a contraction-bearing single quotation; the first closer ends reasoning under the default structural policy, and the following guided payload dispatches.
+    description: This flat-text input treats the first close spelling as a delimiter. A token-boundary test covers the literal spelling during inference.
     policy:
     - I7
     display_id: UNIFIED.34-guided_quoted_reasoning_closer_required
@@ -10940,7 +10940,7 @@ cases:
     - kind: reasoning
       text: 'The literal ''doesn''t '
     - kind: text
-      text: ' marker'' stays quoted.'
+      text: ' marker'' stays quoted.</think>'
     - kind: tool_call
       name: get_weather
       arguments:
@@ -11729,36 +11729,41 @@ cases:
     - kind: text
       text: '''Answer'''
   qwen3_guided_non_ascii_header_in_closed_reasoning:
-    description: Guided Qwen reasoning contains a malformed non-ASCII function header closed by its function terminator. That control span is stripped, the thought closes, and the following guided call dispatches.
+    description: The bridge skips the malformed native call after the first close marker. The apparent thought markers are visible text.
     policy:
     - I3
     display_id: UNIFIED.qwen3-qwen3_guided_non_ascii_header_in_closed_reasoning
     request: 126137bead1670ebc1b08b52119f35a83851fcc28effc811c566662a6e7a964e
     golden:
+    - kind: text
+      text: <think></think>
     - kind: tool_call
       name: get_weather
       arguments:
         city: Paris
   qwen3_guided_non_ascii_header_in_truncated_reasoning:
-    description: Guided Qwen reasoning ends inside an unfinished function header with a non-ASCII name. The control prefix is stripped at EOF, but the remaining reasoning bytes survive without a call or visible text.
+    description: At EOF the bridge removes the incomplete function prefix. The later opener and the rest of the text stay visible.
     policy:
     - I3
     - P2
     display_id: UNIFIED.qwen3-qwen3_guided_non_ascii_header_in_truncated_reasoning
     request: a888f8d324787630b844cae3cd27ebe42e7996f3ebd52c63a7a79ab95f132f2d
     golden:
-    - kind: reasoning
-      text: éaaaaaaaaax
+    - kind: text
+      text: <think>éaaaaaaaaax
   qwen3_guided_reasoning_opener_inside_native_header:
-    description: 'Qwen guided output with no prefilled channel has a reasoning opener inside an unfinished native function header. The reasoning opener wins: without a reasoning closer, the function terminator and following JSON remain reasoning, not a dispatched call.'
+    description: The bridge removes the malformed function prefix. The later thought opener stays visible and the valid JSON call still runs.
     policy:
     - I3
     - I5
     display_id: UNIFIED.qwen3-qwen3_guided_reasoning_opener_inside_native_header
     request: 8d70753fdcee04c5c885c59d02bf11a2e9c0b2a9ce6983e479468028cf63d225
     golden:
-    - kind: reasoning
-      text: x</function>[{"name":"f","arguments":{}}]
+    - kind: text
+      text: <think>x</function>
+    - kind: tool_call
+      name: f
+      arguments: {}
   reason_after_tool:
     description: 'Reasoning AFTER a tool call, then final text (Example A). The split cannot represent reasoning between the call and the answer. Nemotron Shortcut writes one thought per turn: reasoning ends at the first `</think>`, and later `<think>`/`</think>` are visible text.'
     display_id: UNIFIED.11-reason_after_tool

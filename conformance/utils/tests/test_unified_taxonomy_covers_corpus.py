@@ -2960,10 +2960,22 @@ def _assert_input_carries_events(family: str, scenario: str, case: dict) -> None
                 continue
             # Coalescing can remove intervening control/native spans, but it may
             # not invent or reorder the ordinary words on either side of them.
-            projections = (re.sub(r"<[^<>]*>", "", raw), _without_unquoted_markup(raw))
-            for plain in projections:
+            words = text.split()
+            projections = [
+                (re.sub(r"<[^<>]*>", "", raw), words),
+                (_without_unquoted_markup(raw), words),
+            ]
+            if (request_family == "nemotron_shortcut"
+                    and case["init"]["tool_output_mode"] == "GuidedJson"
+                    and event["kind"] == "text"):
+                # After the one thought closes, its marker spellings are visible
+                # text. Check the markers and words in order across discarded
+                # spans of native markup.
+                visible = raw if case["init"]["starting_state"] == "Response" else raw.partition("</think>")[2]
+                projections.append((visible, re.sub(r"</?think>", r" \g<0> ", text).split()))
+            for plain, words in projections:
                 cursor = 0
-                for word in re.findall(r"\S+", text):
+                for word in words:
                     at = plain.find(word, cursor)
                     if at < 0:
                         break
