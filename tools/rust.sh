@@ -148,5 +148,6 @@ run 'Parser recovery work bounds' cargo test --locked -p dynamo-parsers-v2 --fea
 # nextest excludes doctests, so they need their own invocation.
 run 'Doctests' cargo test --workspace --doc --locked
 run 'Protocol schema' cargo test -p dynamo-protocols --features protocol-schema --locked
+run 'Parser arbitrary precision' cargo test --locked -p dynamo-parsers-v2 --features arbitrary-precision --lib --test harmony_continuation_allocations
 run 'Clippy' cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
 run 'Publishability' cargo publish --workspace --dry-run --locked

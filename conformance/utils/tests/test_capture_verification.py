@@ -92,8 +92,6 @@ def test_required_rust_job_runs_full_checks_on_schedule_and_manual_dispatch():
     triggers = workflow.get("on", workflow.get(True))
     assert triggers["schedule"] == [{"cron": "17 6 * * *"}]
     assert "workflow_dispatch" in triggers
-    parser = next(step for step in steps if step.get("name") == "Run parser arbitrary-precision feature mode")
-    assert parser["if"] == "${{ needs.prepare.outputs.rust != 'false' && needs.prepare.outputs.rust_mode != 'multimodal' }}"
     upload = next(step for step in steps if step.get("name") == "Retain executed capture comparisons")
     assert upload["if"] == "${{ needs.prepare.outputs.rust != 'false' && !cancelled() && steps.rust.outputs.capture_report_directory != '' }}"
     assert upload["with"]["path"] == "${{ steps.rust.outputs.capture_report_directory }}/*.json"
@@ -311,6 +309,8 @@ def test_rust_ci_retains_real_receipts_only_after_tests_start(tmp_path, fault, c
              "--no-tests=warn", "-E", "not test(/^video_decode::/)"],
             ["test", "--locked", "-p", "dynamo-parsers-v2", "--features", "test-utils", "--test", "gemma4_native_recovery"],
             ["test", "--workspace", "--doc", "--locked"], ["test", "-p", "dynamo-protocols", "--features", "protocol-schema", "--locked"],
+            ["test", "--locked", "-p", "dynamo-parsers-v2", "--features", "arbitrary-precision", "--lib", "--test",
+             "harmony_continuation_allocations"],
             ["clippy", "--workspace", "--all-targets", "--all-features", "--locked", "--", "-D", "warnings"],
             ["publish", "--workspace", "--dry-run", "--locked"],
         ]
