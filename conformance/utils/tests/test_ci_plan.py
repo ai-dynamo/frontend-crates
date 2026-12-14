@@ -21,10 +21,31 @@ import verify_ci_selection
 from verify_bazel_fixture_coverage import fixture_target_specs
 
 
+def _nested_collection_environment(environment):
+    return {key: value for key, value in environment.items()
+            if not key.startswith("CONFORMANCE_PLAN_")
+            and key not in {"CONFORMANCE_SELECTION_DIR", "CONFORMANCE_CI_LANE"}}
+
+
 def test_fixture_tests_are_owned_by_bazel_or_ci_remainder(tmp_path):
-    environment = os.environ.copy()
+    outer_environment = os.environ.copy()
+    selection_directory = tmp_path / "outer-selection"
+    outer_environment.update({
+        "CONFORMANCE_SELECTION_DIR": str(selection_directory),
+        "CONFORMANCE_CI_LANE": "fixtures",
+        "CONFORMANCE_PLAN_ID": "outer-plan",
+        "CONFORMANCE_PLAN_ENTRY": "fixtures-0",
+        "CONFORMANCE_PLAN_INDEX": "0",
+        "CONFORMANCE_PLAN_COUNT": "1",
+        "CONFORMANCE_INCLUDE_HISTORY": "true",
+        "CONFORMANCE_COVERAGE": "exhaustive",
+    })
+    environment = _nested_collection_environment(outer_environment)
     environment.pop("PYTEST_ADDOPTS", None)
     environment.pop("PYTEST_XDIST_WORKER", None)
+    assert environment["PATH"] == outer_environment["PATH"]
+    assert environment["CONFORMANCE_INCLUDE_HISTORY"] == "true"
+    assert environment["CONFORMANCE_COVERAGE"] == "exhaustive"
     inventory_path = tmp_path / "fixture-inventory.json"
     plugin_path = tmp_path / "fixture_inventory.py"
     plugin_path.write_text(
@@ -34,8 +55,9 @@ def test_fixture_tests_are_owned_by_bazel_or_ci_remainder(tmp_path):
         "    rows = [{\"nodeid\": item.nodeid, \"families\": [mark.args[0] for mark in item.iter_markers(\"family\") if mark.args]} for item in session.items]\n"
         "    Path(os.environ[\"CONFORMANCE_FIXTURE_INVENTORY\"]).write_text(json.dumps(rows))\n"
     )
-    inherited_path = environment.get("PYTHONPATH", "")
+    inherited_path = outer_environment.get("PYTHONPATH", "")
     environment["PYTHONPATH"] = os.pathsep.join(filter(None, (str(tmp_path), inherited_path)))
+    assert str(tmp_path) in environment["PYTHONPATH"].split(os.pathsep)
     environment["CONFORMANCE_FIXTURE_INVENTORY"] = str(inventory_path)
     command = [sys.executable, "-m", "pytest", ci_plan.TESTS, "--conformance-scope", "fixtures",
                "--include-history", "--collect-only", "-p", "fixture_inventory",
@@ -43,6 +65,7 @@ def test_fixture_tests_are_owned_by_bazel_or_ci_remainder(tmp_path):
                  for modules in ci_plan.BROWSER_MODULES.values() for name in modules]]
     result = subprocess.run(command, cwd=ci_plan.ROOT, env=environment, text=True,
                             capture_output=True, check=True)
+    assert not list(selection_directory.glob("*.json")), result.stdout + result.stderr
     rows = json.loads(inventory_path.read_bytes())
     collected = {row["nodeid"]: set(row["families"]) for row in rows}
     assert collected, result.stdout
