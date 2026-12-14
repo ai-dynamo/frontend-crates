@@ -22,8 +22,8 @@ pub use anyhow::{Error, Result};
 
 pub use basetenkenizer::BasetenTokenizer;
 pub use cache::{
-    CacheTokenUsage, CacheTokenUsageFn, CachedTokenizer, L1CacheStats, SharedTokenizerCache,
-    SharedTokenizerCacheStats,
+    CacheTokenUsage, CacheTokenUsageFn, CachedTokenizer, L1CacheStats, OrdinaryChunking,
+    SharedTokenizerCache, SharedTokenizerCacheStats,
 };
 pub use ergo::{ErgoControlProtocol, ErgoTokenizer};
 pub use fastokens::{FastTikTokenTokenizer, FastTokenizer};
@@ -265,6 +265,15 @@ pub mod traits {
             Err(Error::msg(
                 "tokenizer does not support prefix caching within a segment",
             ))
+        }
+
+        /// Rule under which the prefix cache may encode long ordinary segments
+        /// (`allow_special == false`) in separately cached chunks; see
+        /// [`crate::cache::OrdinaryChunking`]. Implementations return one only when their
+        /// [`Encoder::encode_segments`] of ordinary text is exactly the rule's. The
+        /// default, `None`, caches such segments whole.
+        fn ordinary_segment_chunking(&self) -> Option<crate::cache::OrdinaryChunking> {
+            None
         }
 
         /// Apply construction-time [`TokenizerOptions`].

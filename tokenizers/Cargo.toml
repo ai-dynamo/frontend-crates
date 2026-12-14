@@ -45,4 +45,9 @@ tokenizers = { workspace = true, features = [
 ] }
 
 [dev-dependencies]
+criterion = "0.5"
 tempfile.workspace = true
+
+[[bench]]
+name = "chunked_segment_cache"
+harness = false
