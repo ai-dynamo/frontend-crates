@@ -1487,4 +1487,35 @@ mod tests {
         // The selector that takes no `tool_choice: "none"` setting must not pick Qwen4.
         assert!(crate::native_formatter_for(&Some("qwen4_moe".to_string()), "qwen4-35b").is_none());
     }
+
+    /// The shared request rules run before the formatter: a nested `off` must reach
+    /// it beside `thinking: false`, not as a contradicting pair.
+    #[test]
+    fn nested_effort_off_passes_through_the_shared_request_rules() {
+        let nested = [("reasoning_effort".to_string(), json!("off"))];
+        let mut args = Some(HashMap::from(nested));
+        crate::request_rules::fold_reasoning_args(&mut args, None, None);
+        let mut request = Request::new(json!([{"role": "user", "content": "hi"}]));
+        request.args = args.unwrap();
+        assert!(text(&request).ends_with("<|im_start|>assistant\n<think></think>"));
+    }
+
+    #[test]
+    fn shared_selection_passes_the_tool_choice_none_setting() {
+        let mut request = Request::new(json!([{"role": "user", "content": "hi"}]))
+            .with_tools(json!([{"type": "function", "function": {"name": "a"}}]));
+        request.tool_choice = Some(json!("none"));
+        let skip_hf = || panic!("Qwen4 must not read an HF template");
+        for exclude in [false, true] {
+            let selection = crate::model::FormatterSelection {
+                model_type: Some("qwen4_moe"),
+                exclude_tools_when_tool_choice_none: exclude,
+                ..Default::default()
+            };
+            let (crate::PromptFormatter::OAI(formatter), kind) = selection.select(skip_hf).unwrap();
+            assert_eq!(kind, crate::model::FormatterKind::Qwen4);
+            let rendered = formatter.render(&request).unwrap();
+            assert_eq!(rendered.contains("# Tools"), !exclude);
+        }
+    }
 }
