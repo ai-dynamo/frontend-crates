@@ -557,12 +557,35 @@ fn render_role_message(
     Ok(())
 }
 
+/// `may_be_fix_tool_schema` backfills missing descriptions with `""` for Jinja
+/// templates. K3 serializes the full tool JSON, so strip empty descriptions here.
+fn strip_empty_descriptions(tools: &Value) -> Value {
+    match tools {
+        Value::Array(items) => Value::Array(
+            items
+                .iter()
+                .map(|tool| {
+                    let mut tool = tool.clone();
+                    if let Some(function) = tool.get_mut("function")
+                        && let Some(obj) = function.as_object_mut()
+                        && matches!(obj.get("description"), Some(Value::String(s)) if s.is_empty())
+                    {
+                        obj.shift_remove("description");
+                    }
+                    tool
+                })
+                .collect(),
+        ),
+        other => other.clone(),
+    }
+}
+
 fn render_tool_declare(
     segments: &mut Vec<RenderedSegment>,
     tools: &Value,
     dynamic: bool,
 ) -> Result<()> {
-    let tools = compact_json(tools)?;
+    let tools = compact_json(&strip_empty_descriptions(tools))?;
     let body = if dynamic {
         format!(
             "## New Tools Available\n\
@@ -2139,6 +2162,73 @@ mod tests {
         assert_eq!(
             invalid_request_message(&error),
             "Kimi K3 system messages carry either `content` or `tools`, not both"
+        );
+    }
+
+    #[test]
+    fn typed_request_omits_empty_tool_descriptions() {
+        let request = typed(json!({
+            "model": "kimi-k3",
+            "messages": [{"role": "user", "content": "Look it up"}],
+            "tools": [
+                {"type": "function", "function": {"name": "missing"}},
+                {"type": "function", "function": {"name": "null_desc", "description": null}},
+                {"type": "function", "function": {"name": "empty_desc", "description": "", "parameters": {}}},
+                {
+                    "type": "function",
+                    "function": {
+                        "name": "described",
+                        "description": "actual description",
+                        "parameters": {
+                            "type": "object",
+                            "properties": {"x": {"type": "string", "description": "nested"}}
+                        }
+                    }
+                }
+            ]
+        }));
+
+        let rendered = fmt().render(&request).unwrap();
+
+        assert!(!rendered.contains("\"description\":\"\""), "{rendered}");
+        assert!(rendered.contains(concat!(
+            "[{\"function\":{\"name\":\"missing\"},\"type\":\"function\"},",
+            "{\"function\":{\"name\":\"null_desc\"},\"type\":\"function\"},",
+            "{\"function\":{\"name\":\"empty_desc\",\"parameters\":{\"properties\":{},\"type\":\"object\"}},\"type\":\"function\"},",
+            "{\"function\":{\"description\":\"actual description\",\"name\":\"described\",\"parameters\":{\"properties\":",
+            "{\"x\":{\"description\":\"nested\",\"type\":\"string\"}},\"type\":\"object\"}},\"type\":\"function\"}]"
+        )), "{rendered}");
+    }
+
+    #[test]
+    fn typed_request_omits_empty_dynamic_tool_descriptions() {
+        let request = typed(json!({
+            "model": "kimi-k3",
+            "messages": [
+                {
+                    "role": "system",
+                    "tools": [
+                        {"type": "function", "function": {"name": "missing"}},
+                        {"type": "function", "function": {"name": "null_desc", "description": null}},
+                        {"type": "function", "function": {"name": "empty_desc", "description": ""}},
+                        {"type": "function", "function": {"name": "described", "description": "actual description"}}
+                    ]
+                },
+                {"role": "user", "content": "Look it up"}
+            ]
+        }));
+
+        let rendered = fmt().render(&request).unwrap();
+
+        assert!(!rendered.contains("\"description\":\"\""), "{rendered}");
+        assert!(
+            rendered.contains(concat!(
+                "[{\"function\":{\"name\":\"missing\"},\"type\":\"function\"},",
+                "{\"function\":{\"description\":null,\"name\":\"null_desc\"},\"type\":\"function\"},",
+                "{\"function\":{\"name\":\"empty_desc\"},\"type\":\"function\"},",
+                "{\"function\":{\"description\":\"actual description\",\"name\":\"described\"},\"type\":\"function\"}]"
+            )),
+            "{rendered}"
         );
     }
 
