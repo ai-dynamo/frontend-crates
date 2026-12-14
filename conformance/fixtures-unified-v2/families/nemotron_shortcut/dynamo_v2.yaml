@@ -2195,17 +2195,21 @@ records:
     request: c24c85a7d698e89ac9b4168656c020c4f46e44170d6047cd8dc3d9503fc6a708
     output:
       assembled:
-      - kind: reasoning
-        text: checking
+      - kind: text
+        text: <think>checking</think>
       - kind: tool_call
         name: get_weather
         arguments: '{"city": "Paris"}'
       chunks:
-      - expected: []
       - expected:
-        - kind: reasoning
+        - kind: text
+          text: <think>
+      - expected:
+        - kind: text
           text: checking
-      - expected: []
+      - expected:
+        - kind: text
+          text: </think>
       - expected:
         - kind: tool_call
           name: get_weather
@@ -2349,10 +2353,10 @@ records:
       - kind: text
         text: '[{"name": "get_weather", "arguments": {"city": "Paris"}}, {"name": "run", "arguments": {"cmd": ]'
       chunks:
-      - expected: []
       - expected:
         - kind: text
           text: '[{"name": "get_weather", "arguments": {"city": "Paris"}}, {"name": "run", "arguments": {"cmd": ]'
+      - expected: []
   guided_json_malformed_json:
     case_key: UNIFIED.31-guided_json_malformed_json
     request: 22164dac2c940ed87afc6b820bb5e18eb40baaa30f9aa5ec7ea378a6175921c8
@@ -2402,21 +2406,25 @@ records:
     request: 1b08a647366e27035953e708d26c44214b316c3ebdaca968af5324b968ef0f96
     output:
       assembled:
-      - kind: reasoning
-        text: I'll use  next
+      - kind: text
+        text: <think>I'll use next</think>
       - kind: tool_call
         name: get_weather
         arguments: '{"city": "Paris"}'
       chunks:
-      - expected: []
       - expected:
-        - kind: reasoning
+        - kind: text
+          text: <think>
+      - expected:
+        - kind: text
           text: 'I''ll use '
       - expected: []
       - expected:
-        - kind: reasoning
-          text: ' next'
-      - expected: []
+        - kind: text
+          text: next
+      - expected:
+        - kind: text
+          text: </think>
       - expected:
         - kind: tool_call
           name: get_weather
@@ -2428,19 +2436,21 @@ records:
     request: 7f71c691c0034b42ee83d391075f1bf89a02eb56958ae2d7924bfece2041042d
     output:
       assembled:
-      - kind: reasoning
-        text: I'll call get_weather
+      - kind: text
+        text: <think>I'll call get_weather</think>
       - kind: tool_call
         name: get_weather
         arguments: '{"city": "Paris"}'
       chunks:
-      - expected: []
       - expected:
-        - kind: reasoning
+        - kind: text
+          text: <think>
+      - expected:
+        - kind: text
           text: 'I''ll call '
       - expected:
-        - kind: reasoning
-          text: get_weather
+        - kind: text
+          text: get_weather</think>
       - expected:
         - kind: tool_call
           name: get_weather
@@ -2501,15 +2511,17 @@ records:
     request: d0886d82aeb522d72af19f0ac7e76c20827de755ffc720d048e9244149599295
     output:
       assembled:
-      - kind: reasoning
-        text: before  after
+      - kind: text
+        text: <think>before after</think>
       - kind: tool_call
         name: get_weather
         arguments: '{"city": "Paris"}'
       chunks:
-      - expected: []
       - expected:
-        - kind: reasoning
+        - kind: text
+          text: <think>
+      - expected:
+        - kind: text
           text: 'before '
       - expected: []
       - expected: []
@@ -2519,9 +2531,11 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: reasoning
-          text: ' after'
-      - expected: []
+        - kind: text
+          text: after
+      - expected:
+        - kind: text
+          text: </think>
       - expected:
         - kind: tool_call
           name: get_weather
@@ -2629,11 +2643,15 @@ records:
     request: 00279a0820042fa48084907c8f1737deb45c45a9c377f01c5360d33335beec6a
     output:
       assembled:
+      - kind: text
+        text: </think>
       - kind: tool_call
         name: get_weather
         arguments: '{"city": "Paris"}'
       chunks:
-      - expected: []
+      - expected:
+        - kind: text
+          text: </think>
       - expected:
         - kind: tool_call
           name: get_weather
@@ -2674,21 +2692,23 @@ records:
     output:
       assembled:
       - kind: text
-        text: 'Sure. '
-      - kind: reasoning
-        text: checking
+        text: Sure. <think>checking</think>
       - kind: tool_call
         name: get_weather
         arguments: '{"city": "Paris"}'
       chunks:
-      - expected: []
       - expected:
         - kind: text
           text: 'Sure. '
       - expected:
-        - kind: reasoning
+        - kind: text
+          text: <think>
+      - expected:
+        - kind: text
           text: checking
-      - expected: []
+      - expected:
+        - kind: text
+          text: </think>
       - expected:
         - kind: tool_call
           name: get_weather
@@ -2757,15 +2777,17 @@ records:
     request: 55352cdd65706c97a7f3b59a884bd2c694de4b682aca389c071a7925d90b8177
     output:
       assembled:
-      - kind: reasoning
-        text: before  after
+      - kind: text
+        text: <think>before after</think>
       - kind: tool_call
         name: get_weather
         arguments: '{"city": "Paris"}'
       chunks:
-      - expected: []
       - expected:
-        - kind: reasoning
+        - kind: text
+          text: <think>
+      - expected:
+        - kind: text
           text: 'before '
       - expected: []
       - expected: []
@@ -2779,9 +2801,11 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: reasoning
-          text: ' after'
-      - expected: []
+        - kind: text
+          text: after
+      - expected:
+        - kind: text
+          text: </think>
       - expected:
         - kind: tool_call
           name: get_weather
@@ -2886,17 +2910,21 @@ records:
     request: f22fda28b8d5112b1a8ae97bfbf16e3782d12e4b41cf7c3a00984d70ded25853
     output:
       assembled:
-      - kind: reasoning
-        text: secret
+      - kind: text
+        text: <think>secret</think>
       - kind: tool_call
         name: get_weather
         arguments: '{"city": "Paris"}'
       chunks:
-      - expected: []
       - expected:
-        - kind: reasoning
+        - kind: text
+          text: <think>
+      - expected:
+        - kind: text
           text: secret
-      - expected: []
+      - expected:
+        - kind: text
+          text: </think>
       - expected:
         - kind: tool_call
           name: get_weather
@@ -3001,15 +3029,17 @@ records:
     request: b8a7ebb1fee2617d9244b716457dab7826157194b9046be6ae5c9ae8bce0cfe4
     output:
       assembled:
-      - kind: reasoning
-        text: thinking
+      - kind: text
+        text: <think>thinking
       - kind: tool_call
         name: get_weather
         arguments: '{"city": "Paris"}'
       chunks:
-      - expected: []
       - expected:
-        - kind: reasoning
+        - kind: text
+          text: <think>
+      - expected:
+        - kind: text
           text: thinking
       - expected: []
       - expected:
@@ -3044,7 +3074,7 @@ records:
       - kind: reasoning
         text: 'The literal ''doesn''t '
       - kind: text
-        text: ' marker'' stays quoted.'
+        text: ' marker'' stays quoted.</think>'
       - kind: tool_call
         name: get_weather
         arguments: '{"city": "Paris"}'
@@ -3053,10 +3083,12 @@ records:
         - kind: reasoning
           text: 'The literal ''doesn''t '
       - expected: []
-      - expected: []
       - expected:
         - kind: text
           text: ' marker'' stays quoted.'
+      - expected:
+        - kind: text
+          text: </think>
       - expected:
         - kind: tool_call
           name: get_weather
@@ -3071,7 +3103,7 @@ records:
       - kind: reasoning
         text: 'The literal ''doesn''t '
       - kind: text
-        text: ' marker'' stays quoted.'
+        text: ' marker'' stays quoted.</think>'
       - kind: tool_call
         name: get_weather
         arguments: '{"city": "Paris"}'
@@ -3080,10 +3112,12 @@ records:
         - kind: reasoning
           text: 'The literal ''doesn''t '
       - expected: []
-      - expected: []
       - expected:
         - kind: text
           text: ' marker'' stays quoted.'
+      - expected:
+        - kind: text
+          text: </think>
       - expected:
         - kind: tool_call
           name: get_weather
@@ -4754,13 +4788,19 @@ records:
     request: 126137bead1670ebc1b08b52119f35a83851fcc28effc811c566662a6e7a964e
     output:
       assembled:
+      - kind: text
+        text: <think></think>
       - kind: tool_call
         name: get_weather
         arguments: '{"city": "Paris"}'
       chunks:
+      - expected:
+        - kind: text
+          text: <think>
       - expected: []
-      - expected: []
-      - expected: []
+      - expected:
+        - kind: text
+          text: </think>
       - expected:
         - kind: tool_call
           name: get_weather
@@ -4772,32 +4812,41 @@ records:
     request: a888f8d324787630b844cae3cd27ebe42e7996f3ebd52c63a7a79ab95f132f2d
     output:
       assembled:
-      - kind: reasoning
-        text: éaaaaaaaaax
+      - kind: text
+        text: <think>éaaaaaaaaax
       chunks:
-      - expected: []
+      - expected:
+        - kind: text
+          text: <think>
       - expected: []
       - expected:
-        - kind: reasoning
+        - kind: text
           text: éaaaaaaaaax
   qwen3_guided_reasoning_opener_inside_native_header:
     case_key: UNIFIED.qwen3-qwen3_guided_reasoning_opener_inside_native_header
     request: 8d70753fdcee04c5c885c59d02bf11a2e9c0b2a9ce6983e479468028cf63d225
     output:
       assembled:
-      - kind: reasoning
-        text: x</function>[{"name":"f","arguments":{}}]
+      - kind: text
+        text: <think>x</function>
+      - kind: tool_call
+        name: f
+        arguments: '{}'
       chunks:
-      - expected: []
       - expected:
-        - kind: reasoning
+        - kind: text
+          text: <think>
+      - expected:
+        - kind: text
           text: x
       - expected:
-        - kind: reasoning
+        - kind: text
           text: </function>
       - expected:
-        - kind: reasoning
-          text: '[{"name":"f","arguments":{}}]'
+        - kind: tool_call
+          name: f
+          arguments: '{}'
+          complete: true
       - expected: []
   reason_after_tool:
     case_key: UNIFIED.11-reason_after_tool

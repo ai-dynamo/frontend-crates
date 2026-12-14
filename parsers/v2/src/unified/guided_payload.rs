@@ -21,6 +21,7 @@ use crate::tool_calling::scan::{
 };
 use crate::tool_calling::traits::{Result, ToolCallDelta};
 use serde::Deserialize;
+use std::collections::VecDeque;
 use std::ops::Range;
 
 /// Where a guided-decoding stream currently is, relative to the reasoning span.
@@ -230,6 +231,7 @@ pub(super) struct GuidedState {
     /// Response starting_state disables reasoning markers, but tool control markers
     /// still need scanning until the JSON value actually starts.
     pub(super) reasoning_enabled: bool,
+    pub(super) single_reasoning_span: bool,
     pub(super) mode: GuidedMode,
     /// Some backends re-emit the reasoning opener even though the prompt already
     /// opened the channel. Consume exactly one such echo instead of leaking it.
@@ -260,8 +262,29 @@ pub(super) struct GuidedState {
     /// later chunk. Keep that whitespace structural until visible prose resumes.
     pub(super) response_prefill_after_marker: bool,
     pub(super) input: String,
+    reasoning_tokens: Option<ReasoningTokenText>,
     pub(super) input_previous: Option<char>,
     pub(super) json: String,
+}
+
+/// Stream offsets of reasoning markers supplied as individual model tokens.
+#[derive(Default)]
+struct ReasoningTokenText {
+    end: usize,
+    tokenized: VecDeque<Range<usize>>,
+    markers: VecDeque<usize>,
+}
+
+impl ReasoningTokenText {
+    fn permits(&self, input_len: usize, at: usize) -> bool {
+        // The reasoning scan reads the unconsumed suffix of the generated text.
+        let Some(start) = self.end.checked_sub(input_len) else {
+            return false;
+        };
+        let at = start + at;
+        self.markers.binary_search(&at).is_ok()
+            || !self.tokenized.iter().any(|range| range.contains(&at))
+    }
 }
 
 #[derive(Default)]
@@ -1239,6 +1262,7 @@ impl GuidedState {
             named_tool,
             invalid_payload,
             reasoning_enabled: starting_state != UnifiedParserStartingState::Response,
+            single_reasoning_span: false,
             // A prompt that already opened VISIBLE content has routed the turn, so
             // nothing bare may resolve after it — the same seed the native scan uses.
             turn_routed: starting_state == UnifiedParserStartingState::Response,
@@ -1259,6 +1283,7 @@ impl GuidedState {
             response_prefill_text_emitted: false,
             response_prefill_after_marker: false,
             input: String::new(),
+            reasoning_tokens: None,
             input_previous: None,
             json: String::new(),
         }
@@ -1277,6 +1302,54 @@ impl GuidedState {
         chunk: &str,
         output: &mut UnifiedParserOutput,
     ) -> Result<()> {
+        if let Some(tokens) = &mut self.reasoning_tokens {
+            tokens.end += chunk.len();
+        }
+        self.push_chunk(chunk, output)
+    }
+
+    pub(super) fn push_reasoning_token_texts(
+        &mut self,
+        pieces: &[&str],
+        output: &mut UnifiedParserOutput,
+    ) -> Result<()> {
+        let GuidedReasoning::Pair(spec) = self.reasoning else {
+            unreachable!("reasoning token texts require a marker pair");
+        };
+        let retained_len = self.input.len() + self.json.len();
+        let tokens = self
+            .reasoning_tokens
+            .get_or_insert_with(|| ReasoningTokenText {
+                end: retained_len,
+                ..Default::default()
+            });
+        let consumed = tokens.end.saturating_sub(retained_len);
+        while tokens.markers.front().is_some_and(|&at| at < consumed) {
+            tokens.markers.pop_front();
+        }
+        while tokens
+            .tokenized
+            .front()
+            .is_some_and(|range| range.end <= consumed)
+        {
+            tokens.tokenized.pop_front();
+        }
+        let start = tokens.end;
+        for &piece in pieces {
+            if piece == spec.start || piece == spec.end {
+                tokens.markers.push_back(tokens.end);
+            }
+            tokens.end += piece.len();
+        }
+        if let Some(last) = tokens.tokenized.back_mut().filter(|last| last.end == start) {
+            last.end = tokens.end;
+        } else if start != tokens.end {
+            tokens.tokenized.push_back(start..tokens.end);
+        }
+        self.push_chunk(&pieces.concat(), output)
+    }
+
+    fn push_chunk(&mut self, chunk: &str, output: &mut UnifiedParserOutput) -> Result<()> {
         let retained_at = self
             .input
             .len()
@@ -1494,6 +1567,7 @@ impl GuidedState {
         }
         recovered.push_str(&std::mem::take(&mut self.input));
         self.input_previous = None;
+        self.reasoning_tokens = None;
         // Buffers alone are not the state. Leaving `mode` at VisibleOnly would make
         // the NEXT stream treat its reasoning as JSON payload and surface it as text,
         // so put the channel back where `new` would have started it.
@@ -1612,7 +1686,43 @@ impl GuidedState {
         }
     }
 
+    fn permits_reasoning_marker(&self, at: usize) -> bool {
+        self.reasoning_tokens
+            .as_ref()
+            .is_none_or(|tokens| tokens.permits(self.input.len(), at))
+    }
+
+    fn find_reasoning_open(&self, flush: bool) -> Option<(usize, usize)> {
+        let state = self.channel_state();
+        if let (Some(_), GuidedReasoning::Pair(spec)) = (&self.reasoning_tokens, self.reasoning) {
+            let (at, _) = self
+                .input
+                .match_indices(spec.start)
+                .find(|(at, _)| self.permits_reasoning_marker(*at))?;
+            return self
+                .reasoning
+                .open_len_at(&self.input, at, flush, state)
+                .map(|len| (at, len));
+        }
+        self.reasoning.find_open(&self.input, flush, state)
+    }
+
+    fn find_reasoning_close(&self, flush: bool) -> Option<(usize, usize)> {
+        if let (Some(_), GuidedReasoning::Pair(spec)) = (&self.reasoning_tokens, self.reasoning) {
+            return self
+                .input
+                .match_indices(spec.end)
+                .find(|(at, _)| self.permits_reasoning_marker(*at))
+                .map(|(at, marker)| (at, marker.len()));
+        }
+        self.reasoning
+            .find_close(&self.input, flush, self.channel_state())
+    }
+
     pub(super) fn opener_len_at(&self, at: usize, flush: bool) -> Option<usize> {
+        if !self.permits_reasoning_marker(at) {
+            return None;
+        }
         self.reasoning
             .open_len_at(&self.input, at, flush, self.redundant_opener_state())
     }
@@ -1686,7 +1796,7 @@ impl GuidedState {
         let state = self.channel_state();
         let transition =
             self.reasoning.find_transition(&self.input, true, state) == Some((at, len));
-        let close = self.reasoning.find_close(&self.input, true, state) == Some((at, len))
+        let close = self.find_reasoning_close(true) == Some((at, len))
             || self.reasoning.find_turn_end(&self.input, true, state) == Some((at, len));
         if (transition || close) && std::mem::take(&mut self.open_message) {
             output.push(UnifiedParserEvent::MessageEnd);
@@ -1731,11 +1841,7 @@ impl GuidedState {
             // bytes behind it are trailing text — re-opening the payload accumulator here
             // dispatched a call from text that arrived after the turn was over.
             self.content_routed = true;
-        } else if self
-            .reasoning
-            .find_close(&self.input, true, state)
-            .is_some_and(|hit| hit == (at, len))
-        {
+        } else if self.find_reasoning_close(true) == Some((at, len)) {
             self.content_routed = false;
         }
     }
@@ -3263,20 +3369,14 @@ impl GuidedState {
                             .pending_from(&self.input, flush, self.channel_state());
                     let unowned = |at: usize| at < envelope_pending_at;
                     let open = scan_reasoning
-                        .then(|| {
-                            self.reasoning
-                                .find_open(&self.input, flush, self.channel_state())
-                        })
+                        .then(|| self.find_reasoning_open(flush))
                         .flatten()
                         .filter(|(at, _)| unowned(*at));
                     // Position only: an opener still waiting on its label or its
                     // recipient is not YET an opener, but it already proves the
                     // bytes ahead of it are visible text rather than payload.
                     let open_at = scan_reasoning
-                        .then(|| {
-                            self.reasoning
-                                .find_open(&self.input, true, self.channel_state())
-                        })
+                        .then(|| self.find_reasoning_open(true))
                         .flatten()
                         .map(|(at, _)| at)
                         .filter(|at| unowned(*at));
@@ -3322,13 +3422,7 @@ impl GuidedState {
                         .into_iter()
                         .chain(
                             self.reasoning_enabled
-                                .then(|| {
-                                    self.reasoning.find_close(
-                                        &self.input,
-                                        flush,
-                                        self.channel_state(),
-                                    )
-                                })
+                                .then(|| self.find_reasoning_close(flush))
                                 .flatten()
                                 .filter(|(at, _)| unowned(*at)),
                         )
@@ -3640,8 +3734,7 @@ impl GuidedState {
                             .pending_from(&self.input, flush, self.channel_state());
                     let unowned = |at: usize| at < envelope_pending_at;
                     let ends = self
-                        .reasoning
-                        .find_close(&self.input, flush, self.channel_state())
+                        .find_reasoning_close(flush)
                         .filter(|(at, _)| unowned(*at))
                         .into_iter()
                         .chain(
@@ -3661,8 +3754,7 @@ impl GuidedState {
                     // the missing-terminator recovery shape, and the native scan keeps
                     // one thought open across it.
                     let reopen = self
-                        .reasoning
-                        .find_open(&self.input, flush, self.channel_state())
+                        .find_reasoning_open(flush)
                         .filter(|(at, _)| unowned(*at));
                     let input = std::mem::take(&mut self.input);
                     let marker = self
@@ -3816,6 +3908,9 @@ impl GuidedState {
                         self.consume_input_prefix(at + consume);
                         self.reset_invoke_candidate();
                         if closes {
+                            if self.single_reasoning_span {
+                                self.reasoning_enabled = false;
+                            }
                             // Back to OutsideReasoning, NOT straight to VisibleOnly. The
                             // old latch was justified by keeping marker-like bytes inside
                             // a started payload literal, but the payload-first check at

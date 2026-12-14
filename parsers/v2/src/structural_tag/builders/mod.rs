@@ -21,7 +21,7 @@ pub(crate) use harmony::HARMONY;
 pub(crate) use kimi::{KIMI_K2, KIMI_K3};
 pub(crate) use minimax_m3::MINIMAX_M3;
 pub(crate) use muse_spark::MUSE_SPARK;
-pub(crate) use qwen3_coder::QWEN3_CODER;
+pub(crate) use qwen3_coder::{NEMOTRON_V4, QWEN3_CODER};
 
 use serde_json::Value;
 
@@ -189,6 +189,22 @@ pub(super) trait ToolCallGrammar: Send + Sync {
         ""
     }
 
+    fn reasoning_tag(&self, begin: &str, end: &str, exclude_special_tokens: bool) -> Format {
+        let excludes = if exclude_special_tokens {
+            self.tool_call_excludes()
+                .iter()
+                .map(|pattern| (*pattern).to_string())
+                .collect()
+        } else {
+            Vec::new()
+        };
+        Format::Tag(TagFormat {
+            begin: begin.to_string(),
+            content: Box::new(Format::AnyText(AnyTextFormat { excludes })),
+            end: end.to_string(),
+        })
+    }
+
     fn tool_call_excludes(&self) -> &'static [&'static str];
 
     fn default_exclude_special_tokens(&self) -> bool {
@@ -298,33 +314,6 @@ pub(super) fn triggered_calls_format(
     })
 }
 
-fn reasoning_content(grammar: &dyn ToolCallGrammar, exclude_special_tokens: bool) -> Format {
-    let excludes = if exclude_special_tokens {
-        grammar
-            .tool_call_excludes()
-            .iter()
-            .map(|pattern| (*pattern).to_string())
-            .collect()
-    } else {
-        Vec::new()
-    };
-
-    Format::AnyText(AnyTextFormat { excludes })
-}
-
-fn reasoning_tag(
-    grammar: &dyn ToolCallGrammar,
-    begin: &str,
-    reasoning_end: &str,
-    exclude_special_tokens: bool,
-) -> Format {
-    Format::Tag(TagFormat {
-        begin: begin.to_string(),
-        content: Box::new(reasoning_content(grammar, exclude_special_tokens)),
-        end: reasoning_end.to_string(),
-    })
-}
-
 fn wrap_reasoning_if_needed(
     starts_in_reasoning: bool,
     grammar: &dyn ToolCallGrammar,
@@ -346,12 +335,7 @@ fn wrap_reasoning_if_needed(
             .reasoning_begin()
             .ok_or_else(|| anyhow::anyhow!("reasoning begin tag is not configured"))?
     };
-    let mut elements = vec![reasoning_tag(
-        grammar,
-        begin,
-        reasoning_end,
-        exclude_special_tokens,
-    )];
+    let mut elements = vec![grammar.reasoning_tag(begin, reasoning_end, exclude_special_tokens)];
     if !grammar.reasoning_suffix().is_empty() {
         elements.push(Format::ConstString(ConstStringFormat {
             value: grammar.reasoning_suffix().to_string(),

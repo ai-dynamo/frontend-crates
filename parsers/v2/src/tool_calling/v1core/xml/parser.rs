@@ -13,10 +13,11 @@ use uuid::Uuid;
 use super::super::ToolDefinition;
 use super::super::config::XmlParserConfig;
 use super::response::{CalledFunction, ToolCallResponse, ToolCallType};
+use crate::tool_calling::arguments::schema::scope::RefScope;
 #[cfg(test)]
 use crate::tool_calling::arguments::schema::types::exact_schema_types;
 use crate::tool_calling::arguments::schema::types::{
-    LiteralTypes, SchemaType, categorize_type, collect_allowed_types, value_category,
+    LiteralTypes, SchemaType, categorize_type, collect_allowed_types_with_scope, value_category,
 };
 use crate::tool_calling::arguments::{
     ParsedValue, coerce_integral_number, normalize_decimal_spelling, parsed_json_literal,
@@ -538,15 +539,55 @@ pub fn type_raw_arguments(
     Ok(serde_json::to_string(&parameters)?)
 }
 
+/// The coercion rules for one tool whose parameter declarations can come from
+/// several locations in its schema.
+pub(crate) struct QwenToolTypes {
+    name: String,
+    parameters: HashMap<String, SchemaCoercion>,
+}
+
+impl QwenToolTypes {
+    pub(crate) fn new<'a>(
+        name: &str,
+        scope: &RefScope<'a>,
+        declarations: impl IntoIterator<Item = (&'a String, Vec<&'a Value>)>,
+    ) -> Self {
+        let parameters = declarations
+            .into_iter()
+            .map(|(key, schemas)| {
+                let param = match schemas.as_slice() {
+                    [schema] => SchemaCoercion::with_scope(schema, scope, &mut 4096),
+                    _ => {
+                        let union = scope.compose("anyOf", &schemas);
+                        SchemaCoercion::with_scope(&union, scope, &mut 4096)
+                    }
+                };
+                (key.clone(), param)
+            })
+            .collect();
+        Self {
+            name: name.to_owned(),
+            parameters,
+        }
+    }
+}
+
 /// Type already-delimited Qwen-format parameter values, in source order, as a JSON
 /// object. For grammar owners that bound values themselves (a closing tag can be
 /// value data) and so cannot hand `parse_qwen_invoke` a re-delimitable invoke.
 pub(crate) fn type_qwen_arguments(
     name: &str,
     parameters: &[(String, String)],
-    tools: &[ToolDefinition],
+    tools: &[QwenToolTypes],
 ) -> anyhow::Result<String> {
-    let config = get_arguments_config(name, Some(tools));
+    let untyped = HashMap::new();
+    let config = tools.iter().find(|tool| tool.name == name).map_or_else(
+        || {
+            tracing::warn!("Tool '{}' is not defined in the tools list.", name);
+            &untyped
+        },
+        |tool| &tool.parameters,
+    );
     let mut json = String::from("{");
     for (i, (key, raw)) in parameters.iter().enumerate() {
         if i > 0 {
@@ -555,7 +596,7 @@ pub(crate) fn type_qwen_arguments(
         json.push_str(&serde_json::to_string(key)?);
         json.push(':');
         json.push_str(
-            &convert_prepared_param_value(raw.clone(), key, &config, name, &[]).json_text()?,
+            &convert_prepared_param_value(raw.clone(), key, config, name, &[]).json_text()?,
         );
     }
     json.push('}');
@@ -564,28 +605,17 @@ pub(crate) fn type_qwen_arguments(
 
 /// Whether [`type_qwen_arguments`] types every value of this parameter as its raw
 /// text (a JSON string), so a prefix of the value can stream before it ends.
-pub(crate) fn qwen_value_is_raw_string(name: &str, key: &str, tools: &[ToolDefinition]) -> bool {
-    // The schema `get_arguments_config` reads for `key`, without its warning for an
-    // unknown tool (this check repeats while a value arrives).
-    let Some(params) = tools
+pub(crate) fn qwen_value_is_raw_string(name: &str, key: &str, tools: &[QwenToolTypes]) -> bool {
+    tools
         .iter()
         .find(|tool| tool.name == name)
-        .and_then(|tool| tool.parameters.as_ref())
-    else {
-        return false;
-    };
-    let schema = match params.get("properties") {
-        Some(properties) => properties.get(key),
-        None => params.get(key),
-    };
-    // Mirrors `convert_prepared_param_value`: `null` stays text only when String is
-    // allowed and Null is not, and a direct `string` type is used only when allowed.
-    schema.is_some_and(|schema| {
-        let schema = SchemaCoercion::new(schema, params, &mut 4096);
-        schema.direct_type.as_deref() == Some("string")
-            && schema.allowed_types.contains(&SchemaType::String)
-            && !schema.allowed_types.contains(&SchemaType::Null)
-    })
+        .and_then(|tool| tool.parameters.get(key))
+        .is_some_and(|schema| {
+            // Match final coercion of direct strings, including the null special case.
+            schema.direct_type.as_deref() == Some("string")
+                && schema.allowed_types.contains(&SchemaType::String)
+                && !schema.allowed_types.contains(&SchemaType::Null)
+        })
 }
 
 /// Extract argument configuration for a function from the tool definitions.
@@ -634,12 +664,16 @@ struct SchemaCoercion {
 
 impl SchemaCoercion {
     fn new(schema: &Value, root: &Value, remaining: &mut usize) -> Self {
+        Self::with_scope(schema, &RefScope::new(root), remaining)
+    }
+
+    fn with_scope(schema: &Value, scope: &RefScope<'_>, remaining: &mut usize) -> Self {
+        let (allowed_types, has_type_constraints) =
+            collect_allowed_types_with_scope(scope, schema, LiteralTypes::DeclaredFirst, remaining);
         let direct_type = schema
             .get("type")
             .and_then(Value::as_str)
             .map(str::to_lowercase);
-        let (allowed_types, has_type_constraints) =
-            collect_allowed_types(root, schema, LiteralTypes::DeclaredFirst, remaining);
         Self {
             direct_type,
             allowed_types,

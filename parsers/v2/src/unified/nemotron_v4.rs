@@ -70,7 +70,7 @@ use crate::tool_calling::arguments::schema::scope::RefScope;
 use crate::tool_calling::qwen3_coder::Qwen3Emitter;
 use crate::tool_calling::scan::marker_prefix_suffix_len;
 use crate::tool_calling::traits::{Result, Tool, ToolCallDelta};
-use crate::tool_calling::v1core::{ToolDefinition, qwen_value_is_raw_string, type_qwen_arguments};
+use crate::tool_calling::v1core::{QwenToolTypes, qwen_value_is_raw_string, type_qwen_arguments};
 use crate::unified::blank_tool_turn::MAX_HELD_BLANK_BYTES;
 use crate::unified::guided_channel::GuidedReasoning;
 use crate::unified::guided_payload::GuidedGrammar;
@@ -211,8 +211,8 @@ impl Provenance<'_> {
     }
 }
 
-pub(crate) struct NemotronShortcutNative {
-    tools: Vec<ToolDefinition>,
+pub(crate) struct NemotronV4Native {
+    tools: Vec<QwenToolTypes>,
     /// The Qwen3 scanner this family's guided decoding and prefill inspection share.
     guided: ScannerUnified<Qwen3Emitter>,
     phase: Phase,
@@ -250,13 +250,10 @@ pub(crate) struct NemotronShortcutNative {
     eligible: Option<(usize, bool)>,
 }
 
-impl NemotronShortcutNative {
+impl NemotronV4Native {
     fn new(tools: &[Tool]) -> Self {
         Self {
-            tools: tools
-                .iter()
-                .map(|tool| with_root_properties(tool.into()))
-                .collect(),
+            tools: tools.iter().map(root_property_types).collect(),
             guided: qwen3_think_scanner(tools, true),
             phase: Phase::Reasoning,
             buf: String::new(),
@@ -686,7 +683,7 @@ impl NemotronShortcutNative {
     /// Whether the open parameter `key` may stream, decided once per parameter.
     fn open_streams(
         eligible: &mut Option<(usize, bool)>,
-        tools: &[ToolDefinition],
+        tools: &[QwenToolTypes],
         name: &str,
         params: &[(String, String)],
         key: &str,
@@ -720,17 +717,11 @@ impl NemotronShortcutNative {
 /// `anyOf` or `oneOf` branches, or behind a local `$ref`, is typed like one of the
 /// root's `properties`; a name declared more than once there allows each
 /// declaration's types. Top-level properties only; the walk visits each schema once.
-/// The root's own `properties` are kept as they are, so a `$ref` into them keeps its
-/// target (shortcut: the reference parser also merges a root property's other
-/// declarations; upgrade if a schema declares one name both ways).
-fn with_root_properties(mut tool: ToolDefinition) -> ToolDefinition {
+/// Keep the original schema as the reference scope so pointers to root properties
+/// resolve to their original targets.
+fn root_property_types(tool: &Tool) -> QwenToolTypes {
     const COMBINATORS: [&str; 3] = ["allOf", "anyOf", "oneOf"];
-    let Some(params) = tool.parameters.as_ref().filter(|params| {
-        params.get("$ref").is_some() || COMBINATORS.iter().any(|k| params.get(k).is_some())
-    }) else {
-        return tool;
-    };
-    let own = params.get("properties").and_then(Value::as_object);
+    let params = &tool.parameters;
     let scope = RefScope::new(params);
     let mut declared: BTreeMap<&String, Vec<&Value>> = BTreeMap::new();
     let mut seen = HashSet::new();
@@ -747,7 +738,6 @@ fn with_root_properties(mut tool: ToolDefinition) -> ToolDefinition {
             .and_then(Value::as_object)
             .into_iter()
             .flatten()
-            .filter(|(name, _)| own.is_none_or(|own| !own.contains_key(*name)))
         {
             // Each schema object is visited once, so a declaration is never repeated.
             declared.entry(name).or_default().push(schema);
@@ -768,21 +758,14 @@ fn with_root_properties(mut tool: ToolDefinition) -> ToolDefinition {
             stack.push(target);
         }
     }
-    if declared.is_empty() {
-        return tool;
+    // Match the shared Qwen fallback for tool definitions that omit "properties".
+    if declared.is_empty()
+        && params.get("properties").is_none()
+        && let Some(flat) = params.as_object()
+    {
+        declared.extend(flat.iter().map(|(name, schema)| (name, vec![schema])));
     }
-    let mut properties = own.cloned().unwrap_or_default();
-    properties.extend(declared.into_iter().map(|(name, schemas)| {
-        let schema = match schemas.as_slice() {
-            [schema] => (*schema).clone(),
-            _ => serde_json::json!({ "anyOf": schemas }),
-        };
-        (name.clone(), schema)
-    }));
-    if let Some(params) = tool.parameters.as_mut().and_then(Value::as_object_mut) {
-        params.insert("properties".into(), Value::Object(properties));
-    }
-    tool
+    QwenToolTypes::new(&tool.name, &scope, declared)
 }
 
 fn emit_reasoning(out: &mut UnifiedParserOutput, text: String) {
@@ -1226,7 +1209,7 @@ fn value_bounds(s: &str, start: usize, from: &mut usize, eof: bool, prov: &Prove
     }
 }
 
-impl NativeUnified for NemotronShortcutNative {
+impl NativeUnified for NemotronV4Native {
     fn preserve_special_tokens(&self) -> bool {
         self.guided.preserve_special_tokens()
     }
@@ -1295,8 +1278,12 @@ impl NativeUnified for NemotronShortcutNative {
     }
 }
 
-pub(crate) fn nemotron_shortcut_unified(tools: &[Tool]) -> Box<dyn UnifiedParser> {
-    Box::new(GuidedRouted::new(NemotronShortcutNative::new(tools)))
+pub(crate) fn nemotron_v4_unified(tools: &[Tool]) -> Box<dyn UnifiedParser> {
+    Box::new(
+        GuidedRouted::new(NemotronV4Native::new(tools))
+            .with_guided_reasoning_token_texts()
+            .with_single_guided_reasoning_span(),
+    )
 }
 
 #[cfg(test)]
@@ -1337,7 +1324,7 @@ mod tests {
         eos: bool,
     ) -> Vec<UnifiedEvent> {
         let mut parser =
-            crate::unified::create_unified_parser_for_family("nemotron_shortcut", tools).unwrap();
+            crate::unified::create_unified_parser_for_family("nemotron_v4", tools).unwrap();
         parser
             .initialize_request(UnifiedParserInit {
                 starting_state: state,
@@ -1473,8 +1460,7 @@ mod tests {
 
     fn run_tokens(chunks: &[&[String]]) -> Vec<UnifiedEvent> {
         let mut parser =
-            crate::unified::create_unified_parser_for_family("nemotron_shortcut", &tools())
-                .unwrap();
+            crate::unified::create_unified_parser_for_family("nemotron_v4", &tools()).unwrap();
         parser.initialize(&[]).unwrap();
         let mut out = UnifiedParserOutput::default();
         for chunk in chunks {
@@ -1565,7 +1551,7 @@ mod tests {
     /// Each push resumes the open value's scan where the last one stopped.
     #[test]
     fn call_in_progress_reads_only_new_bytes() {
-        let mut parser = NemotronShortcutNative::new(&tools());
+        let mut parser = NemotronV4Native::new(&tools());
         parser.clear(UnifiedParserStartingState::Reasoning);
         let mut out = UnifiedParserOutput::default();
         let head = "R</think><tool_call>\n<function=write_file>\n<parameter=content>\n";
@@ -1592,7 +1578,7 @@ mod tests {
     /// A run in the thought reads only new bytes too, across the block's functions.
     #[test]
     fn run_in_thought_reads_only_new_bytes() {
-        let mut parser = NemotronShortcutNative::new(&tools());
+        let mut parser = NemotronV4Native::new(&tools());
         parser.clear(UnifiedParserStartingState::Reasoning);
         let mut out = UnifiedParserOutput::default();
         let head = "R<tool_call>\n<function=write_file>\n<parameter=content>\n";
@@ -1618,7 +1604,7 @@ mod tests {
     /// Whitespace after a call in the thought is read once too.
     #[test]
     fn run_tail_in_thought_reads_only_new_bytes() {
-        let mut parser = NemotronShortcutNative::new(&tools());
+        let mut parser = NemotronV4Native::new(&tools());
         parser.clear(UnifiedParserStartingState::Reasoning);
         let mut out = UnifiedParserOutput::default();
         let head = "<tool_call>\n<function=get_weather>\n</function>";
@@ -1640,7 +1626,7 @@ mod tests {
     #[test]
     fn draft_header_streams_and_pending_call_is_in_content() {
         let pushed = |input: &str| {
-            let mut parser = nemotron_shortcut_unified(&tools());
+            let mut parser = nemotron_v4_unified(&tools());
             parser.initialize(&[]).unwrap();
             let events: Vec<_> = input
                 .chars()
@@ -1656,37 +1642,44 @@ mod tests {
         assert_eq!(pushed(open), (vec![r("R")], true));
     }
 
-    /// Guided JSON reads native markup in the thought as the Qwen3 families do.
+    /// Guided JSON skips native invocations without changing the current channel.
     #[test]
     fn guided_json_native_markup_in_reasoning_is_chunk_invariant() {
-        let input = "</think><think>before <function=f>\n<parameter=x>\né🙂<par{value}\n</parameter>\n</function> after</think>[{\"name\": \"get_weather\", \"arguments\": {\"city\": \"Paris\"}}]";
-        let chars: Vec<&str> = input
-            .char_indices()
-            .map(|(i, c)| &input[i..i + c.len_utf8()])
-            .collect();
-        for chunks in [vec![input], chars] {
-            let mut parser = nemotron_shortcut_unified(&tools());
-            parser
-                .initialize_request(UnifiedParserInit {
-                    starting_state: UnifiedParserStartingState::None,
-                    tool_output_mode: crate::unified::UnifiedToolOutputMode::GuidedJson {
-                        named_tool: None,
-                    },
-                    ..Default::default()
-                })
-                .unwrap();
-            let mut events = Vec::new();
-            for chunk in &chunks {
-                events.extend(parser.push(chunk).unwrap());
+        let thought = "<think>before <function=f>\n<parameter=x>\né🙂<par{value}\n</parameter>\n</function> after</think>";
+        let payload = r#"[{"name": "get_weather", "arguments": {"city": "Paris"}}]"#;
+        for (prefix, expected) in [
+            ("", r("before  after")),
+            ("</think>", t("<think>before after</think>")),
+        ] {
+            let input = format!("{prefix}{thought}{payload}");
+            let chars: Vec<&str> = input
+                .char_indices()
+                .map(|(i, c)| &input[i..i + c.len_utf8()])
+                .collect();
+            for chunks in [vec![input.as_str()], chars] {
+                let mut parser = nemotron_v4_unified(&tools());
+                parser
+                    .initialize_request(UnifiedParserInit {
+                        starting_state: UnifiedParserStartingState::Reasoning,
+                        tool_output_mode: crate::unified::UnifiedToolOutputMode::GuidedJson {
+                            named_tool: None,
+                        },
+                        ..Default::default()
+                    })
+                    .unwrap();
+                let mut events = Vec::new();
+                for chunk in chunks {
+                    events.extend(parser.push(chunk).unwrap());
+                }
+                events.extend(parser.finish().unwrap().events);
+                assert_eq!(assemble(&events), vec![expected.clone(), paris()]);
             }
-            events.extend(parser.finish().unwrap().events);
-            assert_eq!(assemble(&events), vec![r("before  after"), paris()]);
         }
     }
 
     /// Raw tool deltas when `input` arrives a char at a time.
     fn char_deltas(input: &str) -> Vec<ToolCallDelta> {
-        let mut parser = nemotron_shortcut_unified(&tools());
+        let mut parser = nemotron_v4_unified(&tools());
         parser.initialize(&[]).unwrap();
         let mut out = UnifiedParserOutput::default();
         for (i, c) in input.char_indices() {
@@ -1809,10 +1802,12 @@ mod tests {
             (json!({"type": "string", "not": deep}), false),
         ];
         for (schema, eligible) in schemas {
-            let tools = [ToolDefinition {
+            let tools = [root_property_types(&Tool {
                 name: "f".into(),
-                parameters: Some(json!({"type": "object", "properties": {"x": schema}})),
-            }];
+                description: None,
+                parameters: json!({"type": "object", "properties": {"x": schema}}),
+                strict: None,
+            })];
             assert_eq!(
                 qwen_value_is_raw_string("f", "x", &tools),
                 eligible,
@@ -1827,10 +1822,12 @@ mod tests {
             }
         }
         // An unknown tool or parameter never streams.
-        let tools = [ToolDefinition {
+        let tools = [root_property_types(&Tool {
             name: "f".into(),
-            parameters: None,
-        }];
+            description: None,
+            parameters: Value::Null,
+            strict: None,
+        })];
         assert!(!qwen_value_is_raw_string("g", "x", &tools));
         assert!(!qwen_value_is_raw_string("f", "x", &tools));
     }
@@ -1945,20 +1942,34 @@ mod tests {
             ),
             vec![r("R"), c("edit", json!({"n": 3}))]
         );
-        // A reference into the root's properties keeps its original target.
+        // Merge the root's string declaration with the branch's integer reference.
+        // The reference to the root property must still see only the original string.
         let into_properties = tool(json!({
-            "properties": {"x": {"type": "string"}, "y": {"$ref": "#/properties/x"}},
-            "allOf": [{"properties": {"x": {"type": "integer"}}}]
+            "properties": {
+                "x": {"type": "string"},
+                "y": {"$ref": "#/properties/x"},
+                "z": {"$id": "urn:local:other-schema", "type": "string"}
+            },
+            "allOf": [{"properties": {"x": {"$ref": "#/$defs/Integer"}}}],
+            "$defs": {"Integer": {"type": "integer"}}
         }));
-        assert_eq!(
-            run(
-                UnifiedParserStartingState::Reasoning,
-                &[into_properties],
-                &[&call(&p("y", "42"))],
-                false
-            ),
-            vec![r("R"), c("edit", json!({"y": "42"}))]
-        );
+        let tools = [into_properties];
+        for (raw, expected) in [("42", json!(42)), ("literal", json!("literal"))] {
+            let input = call(&(p("x", raw) + &p("y", "42")));
+            let want = vec![r("R"), c("edit", json!({"x": expected, "y": "42"}))];
+            for split in 0..=input.len() {
+                assert_eq!(
+                    run(
+                        UnifiedParserStartingState::Reasoning,
+                        &tools,
+                        &[&input[..split], &input[split..]],
+                        false
+                    ),
+                    want,
+                    "input {raw}, split at {split}"
+                );
+            }
+        }
     }
 
     #[test]
@@ -1968,7 +1979,7 @@ mod tests {
         assert_eq!(run(state, &tools(), &[input], false), vec![r("R")]);
         assert_eq!(run(state, &tools(), &[input], true), vec![r("R"), paris()]);
 
-        let mut parser = nemotron_shortcut_unified(&tools());
+        let mut parser = nemotron_v4_unified(&tools());
         parser.initialize(&[]).unwrap();
         parser.push(input).unwrap();
         parser.finish().unwrap();
@@ -1980,7 +1991,7 @@ mod tests {
 
     #[test]
     fn reset_reuses_the_parser() {
-        let mut parser = nemotron_shortcut_unified(&tools());
+        let mut parser = nemotron_v4_unified(&tools());
         parser.initialize(&[]).unwrap();
         parser.push("R</think><tool_call>\n<func").unwrap();
         parser.reset();
