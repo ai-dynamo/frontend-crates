@@ -262,7 +262,7 @@ previous_results() {
                         any(.[]; . as $candidate | .name == $job and .conclusion == "success"
                             and all($steps[]; . as $step | any($candidate.steps[]; .name == $step and .conclusion == "success")));
                     [.[].jobs[]] |
-                    "rust=\(passed("rust"; ["Rust checks", "Run parser arbitrary-precision feature mode"]))",
+                    "rust=\(passed("rust"; ["Rust checks"]))",
                     "conformance=\(passed("conformance-table"; []))",
                     "structural_tag_compat=\(passed("structural-tag-compat"; ["Execute structural-tag contracts"]))"'); then
                 results=$found

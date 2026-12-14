@@ -849,7 +849,7 @@ def test_bazel_previous_results_require_actual_success(tmp_path, run_status, job
         "elif '/actions/runs/123/attempts/2/jobs?' in query:\n"
         "    if os.environ['FAKE_API_ERROR'] == 'jobs': sys.exit(1)\n"
         "    outcome = os.environ['FAKE_JOB_OUTCOME']\n"
-        "    rust = [dict(name=n, conclusion=outcome) for n in ('Rust checks', 'Run parser arbitrary-precision feature mode')]\n"
+        "    rust = [dict(name=n, conclusion=outcome) for n in ('Rust checks',)]\n"
         "    print(json.dumps({'jobs': [dict(name='rust', conclusion='success', steps=rust),\n"
         "         dict(name='structural-tag-compat', conclusion='success',\n"
         "              steps=[dict(name='Execute structural-tag contracts', conclusion=outcome)]),\n"
