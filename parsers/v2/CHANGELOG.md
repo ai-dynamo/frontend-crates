@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.11.3](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-parsers-v2-v0.11.2...dynamo-parsers-v2-v0.11.3) - 2026-12-14
+
+### Bug fixes
+
+- *(parsers-v2)* Add deepseekv41 alias to unified registry ([#778](https://github.com/ai-dynamo/frontend-crates/pull/778))
+
 ## [0.11.2](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-parsers-v2-v0.11.1...dynamo-parsers-v2-v0.11.2) - 2026-12-12
 
 ### Bug fixes
