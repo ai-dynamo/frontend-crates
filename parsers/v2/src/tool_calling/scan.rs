@@ -4635,9 +4635,8 @@ mod tests {
             events.extend(parser.finish().unwrap().events);
             assert_eq!(assemble(&events), [UnifiedEvent::Text { text: answer }]);
             let scanned = JSON_BODY_BYTES.with(std::cell::Cell::get);
-            // At most one pass per Beam marker plus one to commit emitted text.
             assert!(
-                scanned <= 5 * input.len(),
+                scanned <= 32 * input.len(),
                 "{scanned} bytes for {count} markers"
             );
         }

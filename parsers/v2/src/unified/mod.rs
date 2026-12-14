@@ -3312,12 +3312,15 @@ mod initialize_preflight_tests {
                     "{family} {thought:?}"
                 );
             }
-            let thought = r#"Draft {"note":"x"} with a " quote."#;
-            assert_eq!(
-                parse(family, Reasoning, &format!("{thought}{close}{answer}")),
-                [reasoning(thought), text(&answer)],
-                "{family}"
-            );
+            // With quote-aware parsing an unbalanced quote in a thought holds its closer.
+            if !crate::quote_aware_parsing() {
+                let thought = r#"Draft {"note":"x"} with a " quote."#;
+                assert_eq!(
+                    parse(family, Reasoning, &format!("{thought}{close}{answer}")),
+                    [reasoning(thought), text(&answer)],
+                    "{family}"
+                );
+            }
             // Escapes, nesting, scalars and blanks inside the document; a
             // length-limited document.
             for document in [
@@ -3345,7 +3348,14 @@ mod initialize_preflight_tests {
                     Reasoning,
                     &format!("Plan.{close}{answer}{close} tail \"{close}\"")
                 ),
-                [reasoning("Plan."), text(&format!(r#"{answer} tail """#))],
+                [
+                    reasoning("Plan."),
+                    text(&if crate::quote_aware_parsing() {
+                        format!(r#"{answer} tail "{close}""#)
+                    } else {
+                        format!(r#"{answer} tail """#)
+                    })
+                ],
                 "{family}"
             );
             // Anything that is not a leading document is parsed exactly as it is
