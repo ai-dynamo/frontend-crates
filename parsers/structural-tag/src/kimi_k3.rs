@@ -655,6 +655,20 @@ const SCHEMA_VALUE_KEYWORDS: &[&str] = &[
 // Each array element in these keyword values is a subschema.
 const SCHEMA_ARRAY_KEYWORDS: &[&str] = &["allOf", "anyOf", "oneOf", "prefixItems"];
 
+// Keywords that annotate a schema without constraining the instances it accepts.
+const ANNOTATION_KEYWORDS: &[&str] = &[
+    "$comment",
+    "$id",
+    "$schema",
+    "default",
+    "deprecated",
+    "description",
+    "examples",
+    "readOnly",
+    "title",
+    "writeOnly",
+];
+
 fn local_ref_with_prefix(reference: &str, prefix: &str) -> Option<String> {
     if reference == "#" {
         Some(prefix.to_string())
@@ -840,6 +854,19 @@ fn resolve_local_refs_inner(
                 if siblings.is_empty() {
                     return Some(resolved);
                 }
+                // Fold annotation-only siblings into the target instead of wrapping
+                // them in `allOf`, which xgrammar fails to enforce on nested objects.
+                if siblings.keys().all(|key| ANNOTATION_KEYWORDS.contains(&key.as_str())) {
+                    let mut merged = match resolved {
+                        Value::Object(object) => object,
+                        other => return Some(other),
+                    };
+                    for (key, value) in siblings {
+                        merged.entry(key).or_insert(value);
+                    }
+                    return Some(Value::Object(merged));
+                }
+                // Constraining siblings still need `allOf` intersection semantics.
                 return Some(serde_json::json!({
                     "allOf": [resolved, Value::Object(siblings)]
                 }));
@@ -1613,5 +1640,48 @@ mod tests {
 
         assert_eq!(format["type"], "const_string");
         assert_eq!(format["value"], "code-42");
+    }
+
+    #[test]
+    fn annotation_siblings_fold_into_the_resolved_reference() {
+        let root = json!({
+            "type": "object",
+            "properties": {"value": {"$ref": "#/$defs/db", "title": "Pyrseas yaml"}},
+            "$defs": {"db": {"type": "object", "additionalProperties": false}}
+        });
+        let resolved = resolve_local_refs(&root, &root, &HashSet::new()).unwrap();
+        let value = &resolved["properties"]["value"];
+
+        assert!(value.get("allOf").is_none(), "must not emit allOf: {value}");
+        assert_eq!(value["type"], "object");
+        assert_eq!(value["additionalProperties"], json!(false));
+        assert_eq!(value["title"], "Pyrseas yaml");
+    }
+
+    #[test]
+    fn constraining_siblings_still_intersect_through_all_of() {
+        let root = json!({
+            "type": "object",
+            "properties": {"value": {"$ref": "#/$defs/db", "minLength": 3}},
+            "$defs": {"db": {"type": "string", "minLength": 1}}
+        });
+        let resolved = resolve_local_refs(&root, &root, &HashSet::new()).unwrap();
+        let value = &resolved["properties"]["value"];
+
+        assert!(value.get("allOf").is_some(), "must keep allOf: {value}");
+        assert_eq!(value["allOf"][0]["minLength"], json!(1));
+        assert_eq!(value["allOf"][1]["minLength"], json!(3));
+    }
+
+    #[test]
+    fn annotation_siblings_do_not_override_the_resolved_target() {
+        let root = json!({
+            "type": "object",
+            "properties": {"value": {"$ref": "#/$defs/db", "title": "outer"}},
+            "$defs": {"db": {"type": "object", "title": "inner"}}
+        });
+        let resolved = resolve_local_refs(&root, &root, &HashSet::new()).unwrap();
+
+        assert_eq!(resolved["properties"]["value"]["title"], "inner");
     }
 }
