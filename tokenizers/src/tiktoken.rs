@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2024-2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-use std::collections::HashSet;
+use std::collections::{HashSet, hash_map::Entry};
 use std::path::Path;
 
 use aho_corasick::{AhoCorasick, MatchKind};
@@ -70,6 +70,10 @@ pub struct TikTokenTokenizer {
     bpe: CoreBPE,
     special_token_ids: HashSet<u32>,
     special_tokens: Vec<String>,
+    /// Explicitly declared added tokens (caller-supplied in `from_file` or
+    /// read from `added_tokens_decoder` in `from_file_auto`), excluding
+    /// auto-generated `<|reserved_token_{id}|>` gap fillers.
+    explicit_added_tokens: FxHashMap<String, TokenIdType>,
     segment_cut: SegmentCut,
     /// Finds the special tokens in text that recognizes them, for
     /// [`split_long_runs_between_special_tokens`]. Set for [`SegmentCut::LongRuns`] when
@@ -117,6 +121,7 @@ impl TikTokenTokenizer {
         let encoder = parse_tiktoken_file(path)?;
         let special_token_ids: HashSet<u32> = special_tokens.values().copied().collect();
         let special_token_strings = sorted_special_token_strings(&special_tokens);
+        let explicit_added_tokens = special_tokens.clone();
 
         let bpe = CoreBPE::new(encoder, special_tokens, pattern)
             .map_err(|err| Error::msg(format!("Error creating tiktoken BPE: {err}")))?;
@@ -125,6 +130,7 @@ impl TikTokenTokenizer {
             bpe,
             special_token_ids,
             special_tokens: special_token_strings,
+            explicit_added_tokens,
             segment_cut: SegmentCut::KimiReference,
             special_token_matcher: None,
         })
@@ -144,7 +150,11 @@ impl TikTokenTokenizer {
         let encoder = parse_tiktoken_file(path)?;
         // Use max rank + 1 (not len) to avoid ID collisions with sparse/non-contiguous ranks
         let num_base_tokens = encoder.values().max().map_or(0, |&m| m + 1) as usize;
-        let AddedTokens { tokens, skip_ids } = load_added_tokens(
+        let AddedTokens {
+            tokens,
+            explicit_tokens,
+            skip_ids,
+        } = load_added_tokens(
             directory,
             num_base_tokens,
             profile.num_reserved_special_tokens,
@@ -162,6 +172,7 @@ impl TikTokenTokenizer {
             bpe,
             special_token_ids: skip_ids,
             special_tokens: special_token_strings,
+            explicit_added_tokens: explicit_tokens,
             segment_cut: profile.segment_cut,
             special_token_matcher,
         })
@@ -382,11 +393,16 @@ impl Tokenizer for TikTokenTokenizer {
     }
 
     // `tiktoken_rs::CoreBPE`'s `encoder` field is `pub(crate)`, so this
-    // crate has no way to enumerate, size, or look up ids in the vocab.
-    // `token_to_id` is left at the trait default (unsupported) for the
-    // same reason.
+    // crate has no way to enumerate, size, or look up ids in the base
+    // vocab. `token_to_id` is left at the trait default (unsupported) for
+    // the same reason, whereas `added_token_to_id` is served from the
+    // explicit added tokens retained by this wrapper.
     fn vocab_size(&self) -> Option<usize> {
         None
+    }
+
+    fn added_token_to_id(&self, token: &str) -> Result<Option<TokenIdType>> {
+        Ok(self.explicit_added_tokens.get(token).copied())
     }
 
     fn special_token_ids(&self) -> Result<Vec<TokenIdType>> {
@@ -469,6 +485,9 @@ pub(crate) fn detect_tiktoken_profile(directory: &Path) -> Result<TiktokenProfil
 pub(crate) struct AddedTokens {
     /// Every added token; each encodes as one unit.
     pub(crate) tokens: FxHashMap<String, u32>,
+    /// Explicitly declared added tokens from `added_tokens_decoder`, excluding
+    /// auto-generated `<|reserved_token_{id}|>` gap fillers.
+    pub(crate) explicit_tokens: FxHashMap<String, u32>,
     /// IDs `skip_special_tokens` removes: `"special": true` entries and reserved slots.
     /// A missing `special` field counts as false, as in Hugging Face.
     pub(crate) skip_ids: HashSet<u32>,
@@ -486,6 +505,7 @@ pub(crate) fn load_added_tokens(
 ) -> Result<AddedTokens> {
     let config_path = directory.join("tokenizer_config.json");
     let mut tokens = FxHashMap::default();
+    let mut explicit_tokens = FxHashMap::default();
     let mut skip_ids = HashSet::new();
 
     if !config_path.exists() {
@@ -495,7 +515,11 @@ pub(crate) fn load_added_tokens(
             tokens.insert(format!("<|reserved_token_{id}|>"), id);
             skip_ids.insert(id);
         }
-        return Ok(AddedTokens { tokens, skip_ids });
+        return Ok(AddedTokens {
+            tokens,
+            explicit_tokens,
+            skip_ids,
+        });
     }
 
     let contents = std::fs::read_to_string(&config_path)
@@ -526,6 +550,7 @@ pub(crate) fn load_added_tokens(
 
             if !content.is_empty() {
                 tokens.insert(content.to_string(), id);
+                explicit_tokens.insert(content.to_string(), id);
                 if token_def
                     .get("special")
                     .and_then(serde_json::Value::as_bool)
@@ -540,8 +565,10 @@ pub(crate) fn load_added_tokens(
         let used_ids: HashSet<u32> = tokens.values().copied().collect();
         for i in 0..num_reserved {
             let id = num_base_tokens as u32 + i;
-            if !used_ids.contains(&id) {
-                tokens.insert(format!("<|reserved_token_{id}|>"), id);
+            if !used_ids.contains(&id)
+                && let Entry::Vacant(entry) = tokens.entry(format!("<|reserved_token_{id}|>"))
+            {
+                entry.insert(id);
                 skip_ids.insert(id);
             }
         }
@@ -554,7 +581,11 @@ pub(crate) fn load_added_tokens(
         }
     }
 
-    Ok(AddedTokens { tokens, skip_ids })
+    Ok(AddedTokens {
+        tokens,
+        explicit_tokens,
+        skip_ids,
+    })
 }
 
 #[cfg(test)]
@@ -753,6 +784,146 @@ mod tests {
 
         assert_eq!(tokenizer.vocab_size(), None);
         assert!(tokenizer.token_to_id("hello").is_err());
+        assert_eq!(tokenizer.added_token_to_id("hello").unwrap(), None);
+        assert_eq!(tokenizer.added_token_to_id("<|missing|>").unwrap(), None);
+    }
+
+    #[test]
+    fn test_added_token_to_id_contract() {
+        // Explicit caller-supplied special_tokens via from_file.
+        let dir = tempfile::tempdir().unwrap();
+        let file_path = create_test_tiktoken_file(dir.path());
+        let mut special_tokens = FxHashMap::default();
+        special_tokens.insert("[BOS]".to_string(), 21_u32);
+        special_tokens.insert("[EOS]".to_string(), 22_u32);
+        let manual =
+            TikTokenTokenizer::from_file(&file_path, r"[\w]+|[^\w\s]+|\s+", special_tokens)
+                .unwrap();
+        assert_eq!(manual.added_token_to_id("[BOS]").unwrap(), Some(21));
+        assert_eq!(manual.added_token_to_id("[EOS]").unwrap(), Some(22));
+        assert_eq!(manual.added_token_to_id("hello").unwrap(), None);
+        assert_eq!(manual.added_token_to_id("<|missing|>").unwrap(), None);
+
+        // from_file_auto with partial added_tokens_decoder covering:
+        // - base-vocab-only token ("hello") -> Ok(None)
+        // - explicit entry matching a base rank spelling ("world") -> Ok(Some(25))
+        // - special:false ("<|open|>") and omitted special ("<|sep|>") -> Ok(Some(_))
+        // - explicitly declared "<|reserved_token_24|>" -> Ok(Some(24)),
+        //   while auto-generated gap filler "<|reserved_token_26|>" -> Ok(None)
+        // - empty content entry is ignored
+        // - unknown token -> Ok(None)
+        let auto_dir = tempfile::tempdir().unwrap();
+        let auto_path = create_test_tiktoken_file(auto_dir.path());
+        create_test_config(auto_dir.path(), "kimi_k3");
+        let config = serde_json::json!({"added_tokens_decoder": {
+            "21": {"content": "[BOS]", "special": true},
+            "22": {"content": "<|open|>", "special": false},
+            "23": {"content": "<|sep|>"},
+            "24": {"content": "<|reserved_token_24|>", "special": true},
+            "25": {"content": "world", "special": false},
+            "27": {"content": "", "special": true},
+        }});
+        std::fs::write(
+            auto_dir.path().join("tokenizer_config.json"),
+            config.to_string(),
+        )
+        .unwrap();
+
+        let auto = TikTokenTokenizer::from_file_auto(&auto_path).unwrap();
+        let specials = auto.special_token_ids().unwrap();
+
+        // Base-vocab-only token
+        assert_eq!(auto.encode("hello").unwrap().token_ids(), &[19]);
+        assert!(auto.token_to_id("hello").is_err());
+        assert_eq!(auto.added_token_to_id("hello").unwrap(), None);
+
+        // Explicit added tokens, including one reusing a base-rank spelling
+        assert_eq!(auto.added_token_to_id("[BOS]").unwrap(), Some(21));
+        assert_eq!(auto.added_token_to_id("world").unwrap(), Some(25));
+        assert!(specials.contains(&21));
+        assert!(!specials.contains(&25));
+
+        // Non-special added tokens (special:false and omitted special)
+        assert_eq!(auto.added_token_to_id("<|open|>").unwrap(), Some(22));
+        assert_eq!(auto.added_token_to_id("<|sep|>").unwrap(), Some(23));
+        assert!(!specials.contains(&22));
+        assert!(!specials.contains(&23));
+
+        // Explicitly declared reserved-like name vs auto-generated gap filler
+        assert_eq!(
+            auto.added_token_to_id("<|reserved_token_24|>").unwrap(),
+            Some(24)
+        );
+        assert!(specials.contains(&24));
+        assert!(
+            auto.special_tokens()
+                .iter()
+                .any(|token| token == "<|reserved_token_26|>")
+        );
+        assert_eq!(
+            auto.added_token_to_id("<|reserved_token_26|>").unwrap(),
+            None
+        );
+        assert_eq!(auto.added_token_to_id("").unwrap(), None);
+
+        // Unknown token
+        assert_eq!(auto.added_token_to_id("<|missing|>").unwrap(), None);
+
+        // Without tokenizer_config.json or without added_tokens_decoder, all reserved
+        // slots are auto-generated fillers and must return Ok(None).
+        let bare_dir = tempfile::tempdir().unwrap();
+        let bare_path = create_test_tiktoken_file(bare_dir.path());
+        create_test_config(bare_dir.path(), "kimi_k3");
+        for cfg in [None, Some("{}")] {
+            if let Some(contents) = cfg {
+                std::fs::write(bare_dir.path().join("tokenizer_config.json"), contents).unwrap();
+            }
+            let tok = TikTokenTokenizer::from_file_auto(&bare_path).unwrap();
+            assert!(
+                tok.special_tokens()
+                    .iter()
+                    .any(|token| token == "<|reserved_token_21|>")
+            );
+            assert_eq!(
+                tok.added_token_to_id("<|reserved_token_21|>").unwrap(),
+                None
+            );
+        }
+    }
+
+    #[test]
+    fn test_gap_filler_does_not_overwrite_explicit_reserved_token_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = create_test_tiktoken_file(dir.path());
+        create_test_config(dir.path(), "kimi_k3");
+        // ID 26 is an unused slot in the reserved range (21..21+256); its default
+        // filler name must not overwrite the explicitly declared ID 21 entry.
+        let config = serde_json::json!({"added_tokens_decoder": {
+            "21": {"content": "<|reserved_token_26|>", "special": true},
+        }});
+        std::fs::write(dir.path().join("tokenizer_config.json"), config.to_string()).unwrap();
+
+        let tokenizer = TikTokenTokenizer::from_file_auto(&path).unwrap();
+        assert_eq!(
+            tokenizer
+                .added_token_to_id("<|reserved_token_26|>")
+                .unwrap(),
+            Some(21)
+        );
+        assert_eq!(
+            tokenizer
+                .encode("<|reserved_token_26|>")
+                .unwrap()
+                .token_ids(),
+            &[21]
+        );
+        assert_eq!(
+            tokenizer.decode(&[21], false).unwrap().as_str(),
+            "<|reserved_token_26|>"
+        );
+        let specials = tokenizer.special_token_ids().unwrap();
+        assert!(specials.contains(&21));
+        assert!(!specials.contains(&26));
     }
 
     #[test]
@@ -861,8 +1032,11 @@ mod tests {
         )
         .unwrap();
 
-        let AddedTokens { tokens, skip_ids } =
-            load_added_tokens(dir.path(), 100, QWEN4_NUM_RESERVED_SPECIAL_TOKENS).unwrap();
+        let AddedTokens {
+            tokens,
+            explicit_tokens,
+            skip_ids,
+        } = load_added_tokens(dir.path(), 100, QWEN4_NUM_RESERVED_SPECIAL_TOKENS).unwrap();
         assert_eq!(tokens.len(), 276);
         assert_eq!(tokens["<|endoftext|>"], 100);
         assert_eq!(tokens["<|fim_prefix|>"], 101);
@@ -870,6 +1044,10 @@ mod tests {
         // Last slot of the 276; the 256-slot default would stop at 355.
         assert_eq!(tokens["<|reserved_token_375|>"], 375);
         assert!(!tokens.contains_key("<|reserved_token_376|>"));
+        assert_eq!(explicit_tokens.len(), 2);
+        assert_eq!(explicit_tokens["<|endoftext|>"], 100);
+        assert_eq!(explicit_tokens["<|fim_prefix|>"], 101);
+        assert!(!explicit_tokens.contains_key("<|reserved_token_102|>"));
         assert!(skip_ids.contains(&100) && skip_ids.contains(&375));
         assert!(!skip_ids.contains(&101));
     }
