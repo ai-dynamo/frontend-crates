@@ -89,6 +89,37 @@ pub struct Glm5NextVideoSpec {
     pub geometry: Glm5NextGeometrySpec,
     pub image_mean: [f32; 3],
     pub image_std: [f32; 3],
+    #[serde(default)]
+    pub fit: Glm5NextVideoFit,
+    #[serde(default)]
+    pub budget: Glm5NextVideoBudget,
+}
+
+/// How each frame of a clip fills the clip's canvas.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Glm5NextVideoFit {
+    /// Stretched to the canvas by torchvision v1's float bicubic. Parity
+    /// reference: SGLang 25c1c439 with `resize_mode` "resize".
+    #[default]
+    Stretch,
+    /// Aspect kept and, above the token minimum, never upscaled: resized to the
+    /// content size by torchvision's uint8 bicubic, then zero-padded right and
+    /// bottom. Parity reference: transformers 5.19.0 `Glm5NextVideoProcessor`.
+    Pad,
+}
+
+/// How the videos of a request share `max_image_tokens`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Glm5NextVideoBudget {
+    /// Each of `n` videos gets `max_image_tokens / n`. Parity reference:
+    /// SGLang 25c1c439.
+    #[default]
+    Split,
+    /// Each video gets all of `max_image_tokens`. Parity reference:
+    /// transformers 5.19.0.
+    PerVideo,
 }
 
 /// GLM-5.3-Flash metadata-only processor. Pixel preprocessing is explicitly
@@ -429,13 +460,15 @@ pub struct Glm5NextVideoPlan {
 /// The geometry of `num_frames` sampled frames: one canvas from
 /// [`smart_resize`] under the budget for the whole clip, `temporal_patch_size`
 /// frames per group (the last frame repeats to fill the last group).
-/// Unsupported when HF's video processor, run on the frames resized to that
-/// canvas, plans a different canvas from it. Parity reference: SGLang 25c1c439.
+/// With [`Glm5NextVideoFit::Stretch`], unsupported when HF's video processor,
+/// run on the frames resized to that canvas, plans a different canvas from it.
+/// Parity reference: SGLang 25c1c439.
 pub fn plan_video_grid(
     num_frames: u32,
     width: u32,
     height: u32,
     spec: &Glm5NextGeometrySpec,
+    fit: Glm5NextVideoFit,
 ) -> Result<Glm5NextVideoPlan> {
     spec.validate()?;
     let factor = spec.alignment_factor()?;
@@ -451,7 +484,9 @@ pub fn plan_video_grid(
         )
     };
     let (resized_height, resized_width) = canvas(height, width)?;
-    if canvas(resized_height, resized_width)? != (resized_height, resized_width) {
+    if fit == Glm5NextVideoFit::Stretch
+        && canvas(resized_height, resized_width)? != (resized_height, resized_width)
+    {
         return Err(MmError::unsupported(
             "glm5_next: the video processor would resize this clip a second time",
         ));
@@ -611,14 +646,14 @@ mod tests {
             ..glm53_flash()
         };
         // 60 s of 1080p at 2 fps fits: sides align up to 28.
-        let plan = plan_video_grid(120, 1920, 1080, &spec).unwrap();
+        let plan = plan_video_grid(120, 1920, 1080, &spec, Glm5NextVideoFit::Stretch).unwrap();
         assert_eq!(
             (plan.resized_height, plan.resized_width, plan.grid_t),
             (1092, 1932, 60)
         );
         assert_eq!(plan.tokens_per_group, 39 * 69);
         // 2 minutes does not: one canvas for all frames, within the budget.
-        let plan = plan_video_grid(240, 1920, 1080, &spec).unwrap();
+        let plan = plan_video_grid(240, 1920, 1080, &spec, Glm5NextVideoFit::Stretch).unwrap();
         assert_eq!(plan.grid_t, 120);
         assert!(plan.grid_t * plan.tokens_per_group <= 240000);
         let step = u64::from(plan.resized_height + 28) * u64::from(plan.resized_width + 28);
@@ -643,9 +678,10 @@ mod tests {
             (28, 364)
         );
         assert!(matches!(
-            plan_video_grid(4, 16, 1, &spec),
+            plan_video_grid(4, 16, 1, &spec, Glm5NextVideoFit::Stretch),
             Err(MmError::Unsupported { .. })
         ));
+        assert!(plan_video_grid(4, 16, 1, &spec, Glm5NextVideoFit::Pad).is_ok());
     }
 
     #[test]

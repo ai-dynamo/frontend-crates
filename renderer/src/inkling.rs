@@ -879,6 +879,10 @@ mod tests {
             assert_eq!(on.as_str(), off.as_str(), "{model_type:?}");
             assert_ne!(on.generation_state(), crate::GenerationState::Unknown);
             assert_eq!(on.generation_state(), off.generation_state());
+            let reports_thinking =
+                matches!(model_type.as_deref(), Some("deepseek_v4" | "deepseek_v41"));
+            assert_eq!(on.applied_thinking().is_some(), reports_thinking);
+            assert_eq!(on.applied_thinking(), off.applied_thinking());
 
             // The methods the wrapper forwards answer as the formatter does.
             assert_eq!(whole_text.render(&request).unwrap(), on.as_str());

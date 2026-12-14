@@ -310,7 +310,7 @@ The engine scatters the ViT's 12 output embeddings into positions `2..14`
 | image-only backends | `frames::encode_jpeg_frames` | `VideoFrames` + JPEG quality → one JPEG per frame with its timestamp |
 | per video, Qwen3-VL, Qwen3.5, `qwen4_exp`, `qwen4_moe` | `process_item(DecodedMedia::Video)`, `layout_with_text`, `positions_with_features`; `QwenVlProcessor::video_layout` from metadata | sampled frames, their source indices and fps, and a `TextEncoder` → features, grid, expanded prompt and M-RoPE; needs a `QwenVlSpec.video` |
 | per video, a model with a frame rule | `ProcessorSpec::frame_rule`, `FrameRule::limit`, then `video::sample::plan_frames` | the model's rule (Qwen3-VL: `QWEN3_VL_FRAMES`; GLM-5.3-Flash: `FrameRule::GlmWalk`; `None` when the checkpoint sets `do_sample_frames` to `false` or `null`, or for a video model whose processor has none), the request's `VideoOptions` under the host's `RequestFps` (`fps` replaces the rule's rate, or only lowers it under `RequestFps::AtMost`, after the host lowers it to any cap that its worker puts on a request rate; `max_frames` can only lower its cap; `num_frames` sets the count, which must stay within that cap after rounding, and the GLM walk ignores it), and the source frame count, fps and duration from the decoder (`VideoInfo::frame_count`, `VideoInfo::average_fps`, `VideoInfo::duration`) → the source frames to decode |
-| per video, GLM-5.3-Flash | `plan_frames` (the row above), then `process_items` (several videos split the budget), `layout_with_text`, `positions_with_features` | the decoded frames → features, grid, expanded prompt and M-RoPE; needs a `Glm5NextSpec.video` (§6) |
+| per video, GLM-5.3-Flash | `plan_frames` (the row above), then `process_items` (`Glm5NextVideoSpec::budget` sets whether several videos split the budget), `layout_with_text`, `positions_with_features` | the decoded frames → features, grid, expanded prompt and M-RoPE; needs a `Glm5NextSpec.video` (§6) |
 | per video, a pre-resize that keeps an even frame count | `plan_frames` with `CountRule::FloorToFactor(2)` and `Rounding::TruncF64Unique`, then `models::qwen_vl::VideoPreResize::resize` | the kept frame count and the decoded frame size (after any rotation, not the coded size) → the size that the frames get before the Qwen3-VL processor sizes them again |
 | per video, Nemotron 3.5 Super VL | `rewrite_prompt`, `process_items`, `layout_with_text`; `NemotronVlProcessor::rewrite_video_prompt` and `video_layout` from metadata | sampled frames, their source indices and fps, and a `TextEncoder` that can decode → features and expanded prompt (§8); needs a `NemotronVlSpec.video` |
 
@@ -463,6 +463,7 @@ Each item reproduces a specific Python behavior, most of them **bit-exactly**:
 | `video::sample::plan_frames` with `QWEN3_VL_FRAMES` | HF `Qwen3VLVideoProcessor.sample_frames` at its class defaults | exact frame indices (transformers 528c2671 goldens in `tests/fixtures/video/qwen3_vl_frames.txt`) |
 | `video::sample::plan_frames` with `FloorToFactor(2)` and `TruncF64Unique`, then `models::qwen_vl::VideoPreResize` | a pre-resize before `Qwen3VLVideoProcessor`: `smart_nframes`, `np.unique(np.linspace(..., dtype=np.int64))`, then `smart_resize` under the clip budget | exact kept frames and frame size (SGLang 1.0.0 `preprocess_video_sync` goldens in `tests/fixtures/video/even_frames_pre_resize.txt`) |
 | `video::sample::plan_frames` with `FrameRule::GlmWalk` and `SparseClip::Walk`, `models::glm5_next::plan_video_grid`, `Glm5NextImageProcessor` video | SGLang's GLM processor (`glm_sample_frame_indices`, the canvas pre-resize, then `Glm5NextVideoProcessor` and `Glm5NextProcessor`) | **bitwise** sampled frames, grids, `pixel_values_videos`, ids, feature spans and M-RoPE (SGLang 25c1c439 goldens in `tests/fixtures/glm5_next_video`, which also record where HF differs) |
+| the same, with `Glm5NextVideoSpec` `keep_all`, `replace`, `pad` and `per_video` | transformers 5.19.0 `Glm5NextProcessor` on the decoded frames | **bitwise** sampled frames, grids, `pixel_values_videos`, ids and feature spans on the same goldens, and `InvalidInput` where transformers keeps no frame; transformers computes no M-RoPE |
 | `image::resize::resize_rgb(AtenF32Bicubic)` | torchvision v1 `transforms.functional.resize(BICUBIC, antialias=True)` on a uint8 tensor (f32, then clamp and round) | **bitwise** against torch 2.14.1's AVX2 and AVX-512 CPU dispatch for outputs at least 2 pixels wide (a 45-size sweep of upscales and integer and non-integer downscales); torch's DEFAULT dispatch can differ by one |
 | `models::nemotron_vl::NemotronVlProcessor` with the SGLang profile (§8) | SGLang `NanoNemotronVLImageProcessor.process_mm_data_async` → `[1, 3, H, W]` bfloat16 features, expanded ids, item offsets (`feature_ranges`) | **bitwise** for a prompt given as token ids, including the request budget |
 | `models::nemotron_vl::NemotronVlProcessor` with the HF profile (§8) | the checkpoint's `image_processing_nemotron_h_omni.py` `_preprocess` sizes and `num_tokens` | exact tile sizes and token counts; no pixel path |
@@ -674,7 +675,8 @@ return `Unsupported`.
 the `video_processor` knobs (`fps`, `max_frames`, the six geometry knobs with
 a budget for the whole clip, `image_mean`, `image_std`) and the
 `<|begin_of_image|>` / `<|end_of_image|>` ids. The video path follows these
-rules:
+rules. The `Glm5NextVideoSpec` fields `fit` and `budget`, and the frame
+rule's `SparseClip` and `RequestFps` that the host picks, select the variants:
 
 - `video::sample::plan_frames(&rule, total_frames, fps, duration)`, with the
   `FrameRule::GlmWalk` that `ProcessorSpec::frame_rule` gives, picks the
@@ -697,18 +699,23 @@ rules:
   `round((total_frames - 1) / fps) + 1` seconds, as the walk does when the
   metadata has none.
 - `plan_video_grid` gives one canvas for all frames from `smart_resize` with
-  the frame count; each frame is stretched to it with torchvision v1's float
-  bicubic (`Resample::AtenF32Bicubic`), normalized, and patchified two frames
-  per temporal group into `pixel_values_videos` and `video_grid_thw`. It
-  refuses a clip when HF's video processor, run on the resized frames, plans a
-  different canvas from them.
-  `process_items` gives each of a request's videos `max_image_tokens / count`;
+  the frame count. With `fit = stretch`, each frame is stretched to it with
+  torchvision v1's float bicubic (`Resample::AtenF32Bicubic`); with `pad`, it
+  keeps its aspect, is never upscaled above the token minimum, is resized with
+  torchvision's uint8 bicubic and is zero-padded right and bottom. The frames
+  are normalized and patchified two per temporal group into
+  `pixel_values_videos` and `video_grid_thw`. With `stretch`, it refuses a
+  clip when HF's video processor, run on the resized frames, plans a different
+  canvas from them.
+  With `budget = split`, `process_items` gives each of a request's videos
+  `max_image_tokens / count`, and with `per_video` the whole budget;
   `process_item` refuses a video, because its size depends on the request.
-  A cache of processed video items must therefore key on that count too.
+  With `split`, a cache of processed video items must therefore key on that
+  count too.
   The per-request `max_tokens_per_frame` and `max_image_tokens` are not
   inputs here: the spec values apply, so a host refuses a request that sets
-  them. Through `FrameRule::limit`, a request's `fps` replaces the frame
-  rule's rate and its `max_frames` can only lower the rule's cap.
+  them. transformers ignores a request `max_frames`, so a host that
+  follows it passes none.
 - `layout_with_text` replaces `<|video|>` with, per group,
   `<|begin_of_image|>`, `<|image|>` × `grid_h * grid_w / merge²`,
   `<|end_of_image|>` and the host-encoded `"{t:.1f} seconds"`, where `t` is
@@ -717,14 +724,11 @@ rules:
   checkpoint's `config.json` has no `mrope_section`, so the model reads 1-D
   positions for images and video alike.
 
-HF's `Glm5NextProcessor` letterboxes each frame (aspect kept, zero padding)
-with another resize kernel, so its pixels can differ from SGLang's on a
-resized clip. On a clip with fewer frames than the count, HF keeps every
-frame where SGLang walks the clip. On a clip shorter than `1 / spec.fps`
-seconds, HF keeps no frame where SGLang keeps one (`SparseClip`). HF also
-gives every video the whole budget.
-Sampling, grids and ids agree otherwise. `tests/glm5_next_video_golden.rs` gates on SGLang and records the
-HF fields that differ per case; regenerate its fixtures with
+`tests/glm5_next_video_golden.rs` gates both: the default fields under
+`SparseClip::Walk` on SGLang, and `pad` and `per_video` under the
+checkpoint's rule on HF's `Glm5NextProcessor`. HF keeps no frame of a clip
+shorter than `1 / spec.fps` seconds, so the plan is empty and processing
+refuses the clip. Regenerate the fixtures with
 `tests/fixtures/glm5_next_video/generate.py <checkpoint dir>`.
 
 Regenerate/check the Python-derived fixtures with:

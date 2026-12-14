@@ -188,8 +188,8 @@ pub fn native_formatter_for_with(
 }
 
 /// A formatter whose prompt is tokenized as one text, with the generation state
-/// the inner formatter reports. Every other method is the inner formatter's;
-/// forward any method added to [`OAIPromptFormatter`] here.
+/// and applied thinking the inner formatter reports. Every other method is the
+/// inner formatter's; forward any method added to [`OAIPromptFormatter`] here.
 struct WholeText(Arc<dyn OAIPromptFormatter>);
 
 impl OAIPromptFormatter for WholeText {
@@ -212,7 +212,10 @@ impl OAIPromptFormatter for WholeText {
     fn render_prompt(&self, req: &dyn super::OAIChatLikeRequest) -> Result<super::RenderedPrompt> {
         let prompt = self.0.render_prompt(req)?;
         let state = prompt.generation_state();
-        Ok(super::RenderedPrompt::text(prompt.into_text()).with_generation_state(state))
+        let thinking = prompt.applied_thinking();
+        Ok(super::RenderedPrompt::text(prompt.into_text())
+            .with_generation_state(state)
+            .with_applied_thinking(thinking))
     }
 
     fn renders_continuation_natively(&self) -> bool {
