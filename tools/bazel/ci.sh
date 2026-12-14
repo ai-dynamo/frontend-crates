@@ -63,11 +63,13 @@ prune_unused_cache_entries() {
 plan() {
     install_bazelisk
 
-    # Main and each mirrored PR have separate cache-key families. GitHub lets a
-    # PR restore its own branch and the default branch, so restore main first.
-    local inputs common_prefix main_prefix pr_prefix bazel_version save pr_number pr_key=""
+    # Keep lockfile-specific saved keys, but fall back across lockfile hashes:
+    # the Bazel disk and repository caches are content-addressed. PR jobs try
+    # the default-branch cache before their PR cache.
+    local inputs version_prefix common_prefix main_prefix pr_prefix bazel_version save pr_number pr_key=""
     bazel_version=$(cat .bazelversion)
     inputs=$(sha256sum MODULE.bazel.lock | cut -c1-16)
+    version_prefix="bazel-${CACHE_VERSION}-${RUNNER_OS}-${bazel_version}-"
     common_prefix="bazel-${CACHE_VERSION}-${RUNNER_OS}-${bazel_version}-${inputs}-"
     main_prefix="${common_prefix}main-"
     pr_number=$(pull_request_number)
@@ -87,10 +89,17 @@ plan() {
         echo "main-key=${main_prefix}${GITHUB_SHA}"
         echo "main-restore-prefix<<PREFIXES"
         printf '%s\n' "$main_prefix"
+        printf '%s\n' "$version_prefix"
         echo "PREFIXES"
         echo "pr-number=$pr_number"
         echo "pr-key=$pr_key"
-        echo "pr-restore-prefix=$pr_prefix"
+        if [[ -n "$pr_number" ]]; then
+            echo "pr-restore-prefix<<PREFIXES"
+            printf '%s\n' "$pr_prefix" "$version_prefix"
+            echo "PREFIXES"
+        else
+            echo "pr-restore-prefix="
+        fi
         echo "paths<<PATHS"
         echo "$CACHE_ROOT/actions"
         echo "$CACHE_ROOT/repository/content_addressable"

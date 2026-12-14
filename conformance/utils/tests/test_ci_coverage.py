@@ -917,11 +917,14 @@ def test_bazel_cache_plan_separates_main_and_pr_namespaces(tmp_path, ref, pr_num
     assert values["save"] == expected_save
     assert values["main-key"].endswith(f"-main-{'a' * 40}")
     main_prefix = values["main-key"][: -len("a" * 40)]
-    assert f"main-restore-prefix<<PREFIXES\n{main_prefix}\nPREFIXES" in output.read_text()
+    version_prefix = "-".join(main_prefix.split("-")[:4]) + "-"
+    output_text = output.read_text()
+    assert f"main-restore-prefix<<PREFIXES\n{main_prefix}\n{version_prefix}\nPREFIXES" in output_text
     assert values["pr-number"] == pr_number
     if pr_number:
         assert values["pr-key"].endswith(f"-pr-{pr_number}-{'a' * 40}")
-        assert values["pr-restore-prefix"].endswith(f"-pr-{pr_number}-")
+        pr_prefix = values["pr-key"][: -len("a" * 40)]
+        assert f"pr-restore-prefix<<PREFIXES\n{pr_prefix}\n{version_prefix}\nPREFIXES" in output_text
     else:
         assert values["pr-key"] == ""
         assert values["pr-restore-prefix"] == ""
