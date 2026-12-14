@@ -547,7 +547,7 @@ unified_registry! {
         d.native_tool_call_marker = Some("<｜DSML｜tool_calls>");
         d.structural_tag_builder = Some(&crate::structural_tag::builders::DEEPSEEK_DSML);
     }),
-    "deepseek_v41" => (deepseek_v41::deepseek_v41_unified, |d| {
+    "deepseek_v41" | "deepseekv41" => (deepseek_v41::deepseek_v41_unified, |d| {
         d.legacy_backend_completion = true;
         d.thinking = thinking::ThinkingDecl::new(thinking::DEEPSEEK_SWITCH_KEYS, thinking::Thinking::On);
         d.thinking.forward_open_reasoning = true;
@@ -2164,9 +2164,12 @@ mod tests {
     }
 
     #[test]
-    fn kimi_k3_hyphen_alias_is_canonical_and_creates() {
-        assert_eq!(canonical_unified_family("kimi-k3"), Some("kimi_k3"));
-        assert!(create_unified_parser_for_family("kimi-k3", &[]).is_ok());
+    fn unified_family_aliases_are_canonical_and_create() {
+        for (alias, canonical) in [("kimi-k3", "kimi_k3"), ("deepseekv41", "deepseek_v41")] {
+            assert_eq!(canonical_unified_family(alias), Some(canonical));
+            assert!(REGISTERED_UNIFIED_FAMILIES.contains(&alias));
+            assert!(create_unified_parser_for_family(alias, &[]).is_ok());
+        }
     }
 
     #[test]
