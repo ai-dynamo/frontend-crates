@@ -23,17 +23,18 @@ from conformance.utils.tests.test_unified_history import _add_backfill_case, _ch
 from gen_unified_golden import r_reason
 
 
-def _receipted_jobs(store, root, implementation, mode, versions=("0.25.1", "0.26.0"), family="gemma4"):
+def _receipted_jobs(store, root, implementation, mode, versions=("0.25.1", "0.26.0"), family="gemma4", text=None):
     root.mkdir(parents=True)
     rows = []
     for version in versions:
         job = root / f"job-{version}.json"
         job.write_text(json.dumps(build_job(store / "families", family, mode=mode)))
-        result = {"capture_input": _request(), "assembled": [{"kind": "text", "text": version}]}
+        output = text or version
+        result = {"capture_input": _request(), "assembled": [{"kind": "text", "text": output}]}
         if mode == "batch":
-            result["batch_final"] = {"reasoning_text": "", "normal_text": version, "calls": []}
+            result["batch_final"] = {"reasoning_text": "", "normal_text": output, "calls": []}
         else:
-            result["chunks"] = [[{"kind": "text", "text": version}]]
+            result["chunks"] = [[{"kind": "text", "text": output}]]
         results = {f"UNIFIED.text_only.{family}": result}
         provenance = {"implementation": implementation, "version": version, "source_sha256": "a" * 64,
             "adapter_sha256": "b" * 64, "job_sha256": digest(job),
@@ -58,6 +59,42 @@ def test_compact_intermediate_insert_updates_parent_without_rewriting_later_obse
     history = unified_history.load_store(store).histories["gemma4", implementation]
     assert history.complete_snapshot(implementation + "-11.0.2") == before
     assert unified_history.load_yaml(history.capture_path(implementation + "-11.0.2"))["parent"] == implementation + "-11.0.1"
+
+
+def test_appended_release_keeps_published_checkpoints_byte_identical(tmp_path):
+    store = tmp_path / "store"
+    _write_family(store)
+    _write_capture(store, "0.26.0", {"text_only": _change("one")})
+    # An older encoding of "captured here, not inherited" that the writer would now spell differently.
+    _write_capture(store, "0.27.0", {"text_only": {"observation": _change("two")["observation"]}}, document_overrides={
+        "text_only": {"capture_provenance": {"captured_with": {"dynamo_v2": "0.27.0"}, "capture_origin": None, "inherited_from": None}}})
+    published = {path: path.read_bytes() for path in (store / "families/gemma4").glob("dynamo_v2-*.yaml")}
+    import_capture_groups(store, {"dynamo_v2": _receipted_jobs(store, tmp_path / "new", "dynamo_v2", "stream", versions=("0.28.0",))})
+    assert {path: path.read_bytes() for path in published} == published
+    assert (store / "families/gemma4/dynamo_v2-0.28.0.yaml").is_file()
+
+
+def test_fresh_unchanged_observation_restates_suppressed_inheritance(tmp_path):
+    store = tmp_path / "store"
+    _write_family(store)
+    import_capture_groups(store, {"dynamo_v2": _receipted_jobs(store, tmp_path / "old", "dynamo_v2", "stream", versions=("0.26.0",), text="same")})
+    path = store / "families/gemma4/dynamo_v2-0.26.0.yaml"
+    document = unified_history.load_yaml(path)
+    # Mirror an older checkpoint: inline stimulus and an explicit False inheritance flag.
+    stimulus = document["changes"]["text_only"]["stimulus"]
+    stimulus.pop("ref")
+    stimulus["inline"] = _request()
+    document["inheritance_changes"] = {"text_only": False}
+    path.write_text(unified_history.dump_yaml(document))
+    import_capture_groups(store, {"dynamo_v2": _receipted_jobs(store, tmp_path / "new", "dynamo_v2", "stream", versions=("0.27.0",), text="same")})
+    added = unified_history.load_yaml(store / "families/gemma4/dynamo_v2-0.27.0.yaml")
+    assert "observation" not in added["changes"].get("text_only", {})
+    assert added["document_overrides"]["text_only"]["capture_provenance"]["inherited_from"] is None
+    # The native publisher lets an explicit flag beat the null override; restate it so both readers agree.
+    assert added["inheritance_changes"] == {"text_only": True}
+    history = unified_history.load_store(store).histories["gemma4", "dynamo_v2"]
+    assert "inherited_from" not in history.resolve("dynamo_v2-0.27.0")["text_only"]["document"]
+    assert history.complete_snapshot("dynamo_v2-0.27.0")["records"]["text_only"].get("suppress_inherited_from") is True
 
 
 def test_grouped_expected_jobs_are_owned_by_each_history_and_transaction(tmp_path, monkeypatch):
