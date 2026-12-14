@@ -2849,6 +2849,100 @@ for _named in [False, True]:
         )}),
     ))
 
+# Qi's constructed review repro combines an argument-owned closer with the real
+# reasoning closer after a bare invoke. No live MiniMax model output was captured.
+EDGE.append((
+    "minimax_m3_bare_invoke_reasoning_close_after_call",
+    "Authored 2026-12-05 from Qi's constructed review repro, not a live model run. With prompt-prefilled reasoning, Plan. precedes a bare lookup invoke whose q string contains a literal </mm:think>; the real closer follows </invoke>. Keep Plan. in reasoning, preserve the argument marker, emit lookup, and expose Answer as text. Model output is unverified.",
+    ["I2", "I5", "P6", "I7"],
+    [
+        {"kind": "reasoning", "text": "Plan. "},
+        {"kind": "tool_call", "name": "lookup", "arguments": {"q": "literal </mm:think> suffix"}},
+        {"kind": "text", "text": "Answer"},
+    ],
+    {"starting_state": "Reasoning", "tool_output_mode": "Native", "named_tool": None},
+    {"finish_reason": "stop"},
+    OnlyFamilies({"minimax_m3": (
+        'Plan. ]<]minimax[>[<invoke name="lookup">'
+        "]<]minimax[>[<q>literal </mm:think> suffix]<]minimax[>[</q>]"
+        "<]minimax[>[</invoke></mm:think>Answer",
+        D("UNSUPPORTED", "vLLM does not capture this MiniMax native-prefill repro."),
+        M,
+    )}),
+    [{"name": "lookup", "parameters": {
+        "type": "object", "properties": {"q": {"type": "string"}},
+    }}],
+))
+
+# Only the M3 template repeats a parameter's name in its closing tag
+# (`]<]minimax[>[</KEY>`); every other registered grammar closes a parameter with
+# a generic marker or has none, so closer-spelling recovery is M3-specific. A
+# closer pairs with its opener when the names are equal or one is the camelCase
+# spelling of the other; a closer naming no open tag makes its invoke malformed.
+_M3_CLOSER_TOOLS = [
+    {"name": "run", "parameters": {"type": "object", "properties": {
+        "timeout_ms": {"type": "integer"}, "workdir": {"type": "string"},
+        "work_dir": {"type": "string"}, "payload": {"type": "object"},
+        "cfg": {"type": "object", "properties": {
+            "work_dir": {"type": "string"}, "time_out": {"type": "integer"}}},
+    }}},
+    {"name": "camel", "parameters": {"type": "object", "properties": {
+        "timeoutMs": {"type": "integer"}}}},
+]
+_M3_UNKNOWN_NESTED_CLOSER = ("run", "<payload><broken>1</wrong>raw-text-not-xml</payload>")
+
+
+def _m3_closer_block(*invokes):
+    """One M3 tool block; every tag in the authored bodies gets the namespace token."""
+    body = "".join(f'<invoke name="{name}">{params}</invoke>' for name, params in invokes)
+    return f"<tool_call>{body}</tool_call>".replace("<", "]<]minimax[>[<")
+
+
+for _scenario, _description, _invokes, _golden in [
+    ("m3_closer_camel_case_closes_snake_case_opener",
+     "A camelCase closer `</timeoutMs>` ends its snake_case opener `<timeout_ms>`, so the declared integer and the following `workdir` argument are both kept.",
+     [("run", "<timeout_ms>10800000</timeoutMs><workdir>/tmp</workdir>")],
+     [{"kind": "tool_call", "name": "run", "arguments": {"timeout_ms": 10800000, "workdir": "/tmp"}}]),
+    ("m3_closer_snake_case_closes_camel_case_opener",
+     "A snake_case closer `</timeout_ms>` ends its camelCase opener `<timeoutMs>`, and the declared `timeout_ms` spelling names and types the argument.",
+     [("run", "<timeoutMs>1</timeout_ms><workdir>/tmp</workdir>")],
+     [{"kind": "tool_call", "name": "run", "arguments": {"timeout_ms": 1, "workdir": "/tmp"}}]),
+    ("m3_closer_declared_spelling_names_the_argument",
+     "When only the closer's spelling is declared, `<timeout_ms>1</timeoutMs>` becomes the `timeoutMs` argument, typed by that property's integer schema.",
+     [("camel", "<timeout_ms>1</timeoutMs>")],
+     [{"kind": "tool_call", "name": "camel", "arguments": {"timeoutMs": 1}}]),
+    ("m3_closer_camel_case_string_then_second_call",
+     "A string value ends at its first equivalent closer `</workDir>`, so the following invoke is a second call instead of part of the first value.",
+     [("run", "<work_dir>/tmp</workDir>"), ("run", "<work_dir>/var</work_dir>")],
+     [{"kind": "tool_call", "name": "run", "arguments": {"work_dir": "/tmp"}},
+      {"kind": "tool_call", "name": "run", "arguments": {"work_dir": "/var"}}]),
+    ("m3_closer_camel_case_string_in_object",
+     "A string child of an object parameter ends at its camelCase closer `</workDir>`, leaving a clean nested `work_dir` value.",
+     [("run", "<cfg><work_dir>/tmp</workDir></cfg>")],
+     [{"kind": "tool_call", "name": "run", "arguments": {"cfg": {"work_dir": "/tmp"}}}]),
+    ("m3_closer_unknown_top_level_closer_alone",
+     "A top-level closer `</timeout>` names no open tag, so the only invoke is malformed and dropped: the turn emits nothing and raises no error.",
+     [("run", "<timeout_ms>1</timeout><workdir>/tmp</workdir>")],
+     []),
+    ("m3_closer_unknown_nested_closer_alone",
+     "A nested closer `</wrong>` names no open tag, so the only invoke is malformed and dropped: the turn emits nothing and raises no error.",
+     [_M3_UNKNOWN_NESTED_CLOSER],
+     []),
+    ("m3_closer_unknown_nested_closer_then_valid_call",
+     "An invoke made malformed by the nested closer `</wrong>` is dropped once the following invoke parses, and that invoke is the only call.",
+     [_M3_UNKNOWN_NESTED_CLOSER, ("run", "<workdir>/tmp</workdir>")],
+     [{"kind": "tool_call", "name": "run", "arguments": {"workdir": "/tmp"}}]),
+]:
+    EDGE.append((
+        _scenario, _description, ["I7"], _golden,
+        {"starting_state": "None", "tool_output_mode": "Native", "named_tool": None},
+        {"finish_reason": "stop", "single_chunk": True},
+        OnlyFamilies({"minimax_m3": (
+            _m3_closer_block(*_invokes), D("UNSUPPORTED", "No peer capture recorded."), M,
+        )}),
+        _M3_CLOSER_TOOLS,
+    ))
+
 # A control marker in a response that the prompt already opened is text, not structure.
 # Muse exercises this through its unframed recipient headers; marker-pair families use
 # their reasoning envelope. The bytes differ, but each variant tests the same request

@@ -421,6 +421,7 @@ impl GuidedNativeHeader {
                     }
                 }
                 let ch = tail.chars().next().expect("cursor is before scan end");
+                count_guided_prefix_bytes(ch.len_utf8());
                 if self.body_json_escape {
                     self.body_json_escape = false;
                 } else if self.body_json_string && ch == '\\' {
