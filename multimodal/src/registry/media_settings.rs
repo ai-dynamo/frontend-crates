@@ -112,9 +112,8 @@ impl MediaSettings {
     /// A modality is `Err` when it is `inexact`, when it patches a file that
     /// the directory lacks or that the resolver does not read, when it has
     /// another stage, another param or a second `select` or `token_pruning`
-    /// stage, or when
-    /// [`build_processor`] refuses its spec or gives a processor that does not
-    /// take that modality.
+    /// stage, or when [`build_processor`] refuses its spec or gives a
+    /// processor that does not take that modality.
     pub fn specs(&self, dir: &Path) -> MediaSpecs {
         MediaSpecs {
             image: self.image.spec(dir, Modality::Image),
@@ -134,7 +133,7 @@ impl ModalitySettings {
         }
         let files = ModelDir::new(dir, &self.config_patches);
         let spec = spec_from_files(&files)?;
-        files.check_patches_read()?;
+        files.check_patches_applied()?;
         let served = run_stages(spec, &self.stages, modality)?;
         if !(build_processor(served.spec.clone())?.capabilities()).supports(modality) {
             return Err(MmError::unsupported(format!("the spec takes no {name}")));

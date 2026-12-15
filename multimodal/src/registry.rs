@@ -2013,18 +2013,21 @@ fn processor_sources_in(dir: &ModelDir) -> Result<ProcessorSources> {
             ));
         }
     };
-    // transformers reads the flat file only when the nested image entry is missing.
-    let flat = match read_optional_json(dir, "preprocessor_config.json") {
-        Err(error) if processor.get("image_processor").is_none_or(Value::is_null) => {
-            return Err(error);
-        }
-        flat => flat.unwrap_or_default(),
+    let nested = |name: &str| processor.get(name).is_some_and(|value| !value.is_null());
+    let video_file = if nested("video_processor") {
+        Ok(None)
+    } else {
+        read_optional_json(dir, "video_preprocessor_config.json")
     };
-    Ok(ProcessorSources::layered(
-        processor,
-        read_optional_json(dir, "video_preprocessor_config.json"),
-        flat,
-    ))
+    // transformers reads the flat file only for a modality with no nested entry or file of its own.
+    let flat = if !nested("image_processor") {
+        read_optional_json(dir, "preprocessor_config.json")?
+    } else if !nested("video_processor") && matches!(video_file, Ok(None)) {
+        read_optional_json(dir, "preprocessor_config.json").unwrap_or_default()
+    } else {
+        None
+    };
+    Ok(ProcessorSources::layered(processor, video_file, flat))
 }
 
 /// [`spec_from_hf_configs`] over a local model directory: `config.json` and
@@ -3424,7 +3427,7 @@ fn resolve_muse_spark_video(
 struct ModelDir<'a> {
     path: &'a std::path::Path,
     patches: &'a BTreeMap<String, Value>,
-    read: RefCell<BTreeSet<String>>,
+    applied: RefCell<BTreeSet<String>>,
 }
 
 impl<'a> ModelDir<'a> {
@@ -3432,7 +3435,7 @@ impl<'a> ModelDir<'a> {
         Self {
             path,
             patches,
-            read: RefCell::default(),
+            applied: RefCell::default(),
         }
     }
 
@@ -3440,10 +3443,10 @@ impl<'a> ModelDir<'a> {
         self.path.join(name)
     }
 
-    /// `Err` for a patch on a file that the resolver did not read.
-    fn check_patches_read(&self) -> Result<()> {
-        let read = self.read.borrow();
-        match self.patches.keys().find(|name| !read.contains(*name)) {
+    /// `Err` for a patch that did not merge into a file that the resolver read.
+    fn check_patches_applied(&self) -> Result<()> {
+        let applied = self.applied.borrow();
+        match self.patches.keys().find(|name| !applied.contains(*name)) {
             Some(name) => Err(MmError::unsupported(format!(
                 "the engine patches {name}, which the resolver does not read"
             ))),
@@ -3453,7 +3456,6 @@ impl<'a> ModelDir<'a> {
 }
 
 fn read_optional_json(dir: &ModelDir, name: &str) -> Result<Option<Value>> {
-    dir.read.borrow_mut().insert(name.to_owned());
     let file = match std::fs::read_to_string(dir.join(name)) {
         Ok(json) => Some(serde_json::from_str(&json).map_err(|error| {
             MmError::invalid_input_with_source(format!("invalid {name}"), error)
@@ -3473,6 +3475,7 @@ fn read_optional_json(dir: &ModelDir, name: &str) -> Result<Option<Value>> {
         ))),
         (Some(mut file), Some(patch)) => {
             merge_patch(&mut file, patch);
+            dir.applied.borrow_mut().insert(name.to_owned());
             Ok(Some(file))
         }
     }

@@ -93,6 +93,71 @@ fn a_patch_that_the_crate_cannot_honor_routes_that_modality_by_text() {
 }
 
 #[test]
+fn a_patch_counts_only_where_it_merges_into_a_file_that_the_resolver_selects() {
+    let dir = std::env::temp_dir().join(format!("mm-media-settings-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let copy = |name: &str| std::fs::copy(qwen().join(name), dir.join(name)).unwrap();
+    let checkpoint = |name: &str| -> Value {
+        serde_json::from_str(&std::fs::read_to_string(qwen().join(name)).unwrap()).unwrap()
+    };
+    let nest = |entries: Value| {
+        std::fs::write(dir.join("processor_config.json"), entries.to_string()).unwrap()
+    };
+    let specs = |modality: &str, patches: Value| {
+        settings(json!({modality: {"config_patches": patches}})).specs(&dir)
+    };
+    let image_cap = json!({"preprocessor_config.json": {"max_pixels": 1_003_520}});
+    let video_fps = json!({"video_preprocessor_config.json": {"fps": 1}});
+    copy("config.json");
+    copy("video_preprocessor_config.json");
+    nest(json!({"image_processor": checkpoint("preprocessor_config.json")}));
+    let absent = specs("image", image_cap.clone());
+    let nested = specs(
+        "image",
+        json!({"processor_config.json": {"image_processor": {"max_pixels": 1_003_520}}}),
+    );
+    copy("preprocessor_config.json");
+    let overridden = specs("image", image_cap).image;
+    std::fs::rename(
+        dir.join("video_preprocessor_config.json"),
+        dir.join("preprocessor_config.json"),
+    )
+    .unwrap();
+    let flat_video = specs(
+        "video",
+        json!({"preprocessor_config.json": {"temporal_patch_size": 2}}),
+    )
+    .video;
+    let no_video_file = specs("video", video_fps.clone()).video;
+    copy("video_preprocessor_config.json");
+    nest(json!({
+        "image_processor": checkpoint("preprocessor_config.json"),
+        "video_processor": checkpoint("video_preprocessor_config.json"),
+    }));
+    let nested_video = specs("video", video_fps).video;
+    std::fs::remove_dir_all(&dir).unwrap();
+    let unread =
+        |name: &str| format!("the engine patches {name}, which the resolver does not read");
+    assert_eq!(
+        image_tokens(absent.image),
+        Err(unread("preprocessor_config.json"))
+    );
+    assert!(absent.video.is_ok());
+    assert_eq!(image_tokens(nested.image), Ok(972));
+    assert_eq!(
+        image_tokens(overridden),
+        Err(unread("preprocessor_config.json"))
+    );
+    assert!(flat_video.is_ok());
+    for video in [no_video_file, nested_video] {
+        assert_eq!(
+            video.unwrap_err().to_string(),
+            unread("video_preprocessor_config.json")
+        );
+    }
+}
+
+#[test]
 fn a_select_stage_hands_the_frames_to_the_host() {
     let select = |rule: &str, params: Value| {
         let stage = json!({"kind": "select", "rule": rule, "params": params});
