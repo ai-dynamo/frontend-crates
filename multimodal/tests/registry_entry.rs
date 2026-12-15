@@ -115,7 +115,7 @@ fn image_entries_mark_and_bind_the_reference_cases() {
             "llama-4-scout Id(200090): aspect_ratios Batched cpu i64[2] = [1, 1], patches_per_image Batched cpu i64[] = [1], pixel_values Flat bf16[1, 3, 336, 336]",
             "llava-1.5 Id(32000): pixel_values Batched f32[3, 336, 336]",
             "llava-v1.6-mistral-7b Id(32000): image_sizes Batched cpu i64[2] = [80, 96], pixel_values Batched f32[3, 3, 336, 336]",
-            "mistral-large-4 Id(10): pixel_values Batched f32[3, 84, 112]",
+            "mistral-large-4 Id(10): image_sizes Batched cpu i64[2] = [84, 112], pixel_values Batched f32[3, 84, 112]",
             "nemotron-3-nano-omni Id(18): imgs_sizes List cpu i64[2] = [512, 512], num_tokens_per_image List cpu i64[] = [256], pixel_values_flat Flat bf16[1024, 768]",
             "nemotron-3.5-super-vl Id(18): pixel_values Flat bf16[1, 3, 448, 640]",
             "phi-3.5-vision Ordinal(32044): image_sizes Batched cpu i64[2] = [672, 672], pixel_values Batched f32[5, 3, 336, 336]",
@@ -131,7 +131,7 @@ fn image_entries_mark_and_bind_the_reference_cases() {
 /// an image at an image entry's marker lays out, by item and by metadata. A
 /// spec has no entry for a modality that its processor does not take, nor a
 /// video entry when its video id equals its image id. GLM-5.3-Flash then has
-/// no image entry either. HY4-VL marks a video with its own id.
+/// no image entry either. HY4-VL and Gemma 4 mark a video with its own id.
 #[test]
 fn entries_mark_what_the_processor_reads() {
     let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
@@ -151,6 +151,8 @@ fn entries_mark_what_the_processor_reads() {
     let muse_image = serde_json::from_value(muse_image).unwrap();
     let hy4 = common::read_json(&fixtures.join("hy_v4_vl_video/checkpoints.json"));
     let hy4: ProcessorSpec = serde_json::from_value(hy4["spec"].clone()).unwrap();
+    let gemma4 = common::read_json(&fixtures.join("gemma4_video/checkpoints.json"));
+    let gemma4: ProcessorSpec = serde_json::from_value(gemma4["spec"].clone()).unwrap();
     let specs = [
         ("qwen3_5", qwen),
         ("qwen3_5 same ids", qwen_same_ids),
@@ -166,6 +168,7 @@ fn entries_mark_what_the_processor_reads() {
             ProcessorSpec::MuseSparkOmni(common::muse_spark_audio_spec()),
         ),
         ("hy4", hy4),
+        ("gemma4", gemma4),
     ];
     let mut entries = Vec::new();
     for (label, spec) in specs {
@@ -228,6 +231,8 @@ fn entries_mark_what_the_processor_reads() {
             "muse_spark_omni Audio: ModalityEntry { marker: Id(200038), reads_alpha: false, sample_rate: Some(24000), count_depends_on_request: false }",
             "hy4 Image: ModalityEntry { marker: Id(120120), reads_alpha: false, sample_rate: None, count_depends_on_request: false }",
             "hy4 Video: ModalityEntry { marker: Id(120124), reads_alpha: false, sample_rate: None, count_depends_on_request: false }",
+            "gemma4 Image: ModalityEntry { marker: Id(258880), reads_alpha: false, sample_rate: None, count_depends_on_request: false }",
+            "gemma4 Video: ModalityEntry { marker: Id(258884), reads_alpha: false, sample_rate: None, count_depends_on_request: false }",
         ]
     );
 }
@@ -338,10 +343,39 @@ fn items_without_a_parity_table_bind() {
             "qwen3_5 video: video_grid_thw Batched cpu i64[3] = [1, 2, 3], patches_per_video Batched i64[] = [6], pixel_values_videos Flat f32[6, 4]",
             "muse_spark_omni audio: audio_sample_counts Batched cpu i64[] = [24000], audio_token_counts Batched cpu i64[] = [13], input_features Flat f32[24000]",
             "muse_spark_omni image: image_patch_counts Batched cpu i64[] = [6], image_pixel_counts Batched cpu i64[] = [14112], image_target_hw Batched cpu i64[2] = [56, 84], images Flat f32[14112]",
-            "muse_spark_omni video: video_frame_counts Batched cpu i64[] = [4], video_target_hw Batched cpu i64[2] = [56, 56], videos Flat f32[37632]",
+            "muse_spark_omni video: video_frame_counts Batched cpu i64[] = [4], video_patch_counts Batched cpu i64[] = [8], video_target_hw Batched cpu i64[2] = [56, 56], videos Flat f32[37632]",
             "hy4 video: pixel_values_videos Flat f32[32, 768], video_grid_thw Batched cpu i64[3] = [2, 4, 4], video_patch_counts Batched cpu i64[] = [32], video_timestamp_counts Batched cpu i64[] = [2], video_timestamps Flat cpu f32[2]",
         ]
     );
+}
+
+/// Gemma 4 video binds its frames and positions flat, and each frame's soft
+/// tokens and time on the CPU.
+#[test]
+fn gemma4_video_binds() {
+    let checkpoints = common::read_json(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/gemma4_video/checkpoints.json"),
+    );
+    let spec = serde_json::from_value(checkpoints["spec"].clone()).unwrap();
+    let gemma4 = build_processor(spec).unwrap();
+    let video = DecodedMedia::Video {
+        rgb: vec![128; 2 * 64 * 64 * 3],
+        height: 64,
+        width: 64,
+        frame_indices: vec![0, 12],
+        fps: 24.0,
+    };
+    let fields = gemma4
+        .engine_fields(gemma4.process_item(&video).unwrap())
+        .unwrap();
+    assert_eq!(
+        describe(&fields),
+        "pixel_position_ids_videos Flat i64[2, 630, 2] weighted sum 34330740, pixel_values_videos Flat f32[2, 630, 768], video_frame_counts Batched cpu i64[] = [2], video_num_soft_tokens Batched cpu i64[2] = [64, 64], video_timestamps Batched cpu f32[2]"
+    );
+    let TensorData::F32(seconds) = &fields[4].value.data else {
+        panic!("video_timestamps is not f32");
+    };
+    assert_eq!(seconds, &[0.0, 0.5]);
 }
 
 /// Nemotron 3 Nano Omni has an image entry only under a profile with a pixel

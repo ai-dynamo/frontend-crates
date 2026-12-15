@@ -105,7 +105,13 @@ impl ProcessorSpec {
                 ..entry
             }),
             ProcessorSpec::Step3Vl(spec) => image(spec.image_token_id),
-            ProcessorSpec::Gemma4(spec) => image(spec.image_token_id),
+            ProcessorSpec::Gemma4(spec) => match modality {
+                Image => Some(id(spec.image_token_id)),
+                Video => {
+                    (spec.video.as_ref()).and_then(|v| video(v.video_token_id, spec.image_token_id))
+                }
+                Audio => None,
+            },
             ProcessorSpec::LlavaNext(spec) => image(spec.image_token_id),
             ProcessorSpec::Llama4(spec) => image(spec.image_id),
             ProcessorSpec::Pixtral(spec) => image(spec.image_token_id),

@@ -462,7 +462,25 @@ impl MmFamilyProcessor for Gemma4Processor {
     }
 
     fn engine_fields(&self, mut item: ProcessedItem) -> Result<Vec<EngineField>> {
-        use crate::engine_fields::{batched, take_aux, unbatch};
+        use crate::engine_fields::{batched, flat, ints, scalar, take_aux, unbatch};
+        if let Some(Geometry::FrameGroups { tokens, timestamps }) = item.geometry.take() {
+            let positions = take_aux(&mut item, "video_position_ids")?;
+            let seconds = Tensor {
+                shape: vec![timestamps.len()],
+                data: TensorData::F32(timestamps.iter().map(|&t| t as f32).collect()),
+            };
+            return Ok(vec![
+                flat("pixel_position_ids_videos", false, positions),
+                flat("pixel_values_videos", false, item.feature),
+                batched("video_frame_counts", true, scalar(tokens.len())),
+                batched(
+                    "video_num_soft_tokens",
+                    true,
+                    ints(tokens.iter().map(|&n| n.into()).collect()),
+                ),
+                batched("video_timestamps", true, seconds),
+            ]);
+        }
         let positions = unbatch(take_aux(&mut item, "image_position_ids")?);
         Ok(vec![
             batched("pixel_position_ids", false, positions),

@@ -825,6 +825,46 @@ fn every_model_dir_family_gives_its_facts() {
     }
 }
 
+/// Qwen/Qwen3-ASR-0.6B: the audio ids of `thinker_config`, and the Whisper feature
+/// extractor of `preprocessor_config.json`. A feature size that the crate does not
+/// extract is refused.
+#[cfg(feature = "audio")]
+#[test]
+fn qwen3_asr_resolves_from_its_files() {
+    let config = json!({
+        "model_type": "qwen3_asr",
+        "thinker_config": {
+            "model_type": "qwen3_asr", "audio_token_id": 151676,
+            "audio_start_token_id": 151669, "audio_end_token_id": 151670
+        }
+    });
+    let extractor = json!({
+        "chunk_length": 30, "dither": 0.0, "feature_extractor_type": "WhisperFeatureExtractor",
+        "feature_size": 128, "hop_length": 160, "n_fft": 400, "n_samples": 480000,
+        "nb_max_frames": 3000, "padding_side": "right", "padding_value": 0.0,
+        "processor_class": "Qwen3ASRProcessor", "return_attention_mask": true
+    });
+    let dir = ModelDir::new(&[
+        ("config.json", config.clone()),
+        ("preprocessor_config.json", extractor.clone()),
+    ]);
+    let resolved = spec_from_model_dir(&dir.0);
+    let Ok(ProcessorSpec::Qwen3Asr(spec)) = &resolved else {
+        panic!("{resolved:?}");
+    };
+    assert_eq!(
+        (spec.audio_token_id, spec.audio_start_id, spec.audio_end_id),
+        (151676, 151669, 151670)
+    );
+    let mut other = extractor;
+    other["feature_size"] = json!(80);
+    let refused = spec_from_hf_configs(&config.to_string(), &other.to_string());
+    assert!(
+        matches!(&refused, Err(MmError::Unsupported { .. })),
+        "{refused:?}"
+    );
+}
+
 #[test]
 fn a_spec_from_json_gives_the_facts_of_its_fields() {
     let qwen = json!({

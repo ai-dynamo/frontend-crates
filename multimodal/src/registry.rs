@@ -325,6 +325,8 @@ fn spec_from_sources(config: &Value, sources: &ProcessorSources) -> Result<Proce
             config,
             sources.image_knobs()?,
         )?)),
+        #[cfg(feature = "audio")]
+        Some("qwen3_asr") => Ok(ProcessorSpec::Qwen3Asr(resolve_qwen3_asr(config, sources)?)),
         Some("deepseek_v4" | "deepseek_v41") => Ok(ProcessorSpec::DeepseekV41(
             resolve_deepseek_v41(config, sources.image.as_ref().unwrap_or(&json!({})))?,
         )),
@@ -339,7 +341,9 @@ fn spec_from_sources(config: &Value, sources: &ProcessorSources) -> Result<Proce
             sources,
             !sources.processor.is_empty(),
         )?)),
-        Some("hy_v4_vl") => Ok(ProcessorSpec::HyV4Vl(resolve_hy_v4_vl(config, sources)?)),
+        Some(_) if hy_v4_vl_model(config) => {
+            Ok(ProcessorSpec::HyV4Vl(resolve_hy_v4_vl(config, sources)?))
+        }
         Some("gemma4" | "gemma4_unified") => {
             // The one processor file: processor_config.json, else the flat image file.
             let file = if sources.processor.is_empty() {
@@ -2060,9 +2064,12 @@ pub fn processor_sources(dir: &std::path::Path) -> Result<ProcessorSources> {
 /// placeholder count from `config.json` and refuses a `processor_config.json`
 /// field that disagrees. It also refuses the processor class that `AutoProcessor`
 /// selects when that class belongs to another family, and so does an `hy_v4_vl` directory.
-/// An `hy_v4_vl` directory also needs `tokenizer.json`: the image token that
+/// An HY4-VL directory (`hy_v4_vl`, `hy_v4_flash_vl`, or `hy_v4_flash` with a
+/// `vision_config`) also needs `tokenizer.json`: the image token that
 /// `HYV4VLProcessor` takes from the tokenizer must have the `config.json` id, which
 /// [`spec_from_hf_configs`] takes as it is.
+/// A `qwen3_asr` directory reads the audio ids of `config.json` `thinker_config` and
+/// the feature extractor of `preprocessor_config.json`.
 /// A directory without `config.json`, or with one that says `mistral_large4`,
 /// resolves from `params.json` (`vision_encoder`) when it holds one. That spec
 /// mirrors the HF `PixtralProcessor`, not an engine that runs mistral-common
@@ -2218,7 +2225,7 @@ pub fn spec_from_model_dir(dir: &std::path::Path) -> Result<ProcessorSpec> {
                 resolve_llava_next(&config, &sources, processor_file).map(ProcessorSpec::LlavaNext)
             }
         }
-        Some("hy_v4_vl") => {
+        Some(_) if hy_v4_vl_model(&config) => {
             let sources = processor_sources(dir)?;
             check_auto_processor_class(dir, &config, &sources)?;
             let spec = resolve_hy_v4_vl(&config, &sources)?;
@@ -4533,6 +4540,16 @@ fn hy_v4_vl_image_class(class: &Value) -> bool {
     )
 }
 
+/// `HYV4FlashConfig` loads an `hy_v4_flash` config with a `vision_config` as
+/// `hy_v4_flash_vl`, which takes the HY4-VL processor.
+fn hy_v4_vl_model(config: &Value) -> bool {
+    match config["model_type"].as_str() {
+        Some("hy_v4_vl" | "hy_v4_flash_vl") => true,
+        Some("hy_v4_flash") => !config["vision_config"].is_null(),
+        _ => false,
+    }
+}
+
 fn check_hy_v4_vl_knobs(knobs: &Map<String, Value>) -> Result<()> {
     for (knob, value) in knobs {
         let honored = match HY_V4_VL_PINNED.iter().find(|(name, _)| name == knob) {
@@ -4642,6 +4659,81 @@ fn hy_v4_vl_named_token(
                 })
         })
         .transpose()
+}
+
+/// Feature extractor knobs with the one value that the Qwen3-ASR profile runs.
+/// `WhisperFeatureExtractor` takes that value for a missing knob, except for the
+/// class and `feature_size`.
+#[cfg(feature = "audio")]
+const QWEN3_ASR_PINNED: &[(&str, Predicate)] = &[
+    ("feature_extractor_type", |v| {
+        v.as_str() == Some("WhisperFeatureExtractor")
+    }),
+    ("feature_size", |v| v.as_u64() == Some(128)),
+    ("sampling_rate", |v| v.as_u64() == Some(16_000)),
+    ("hop_length", |v| v.as_u64() == Some(160)),
+    ("n_fft", |v| v.as_u64() == Some(400)),
+    ("chunk_length", |v| v.as_u64() == Some(30)),
+    ("padding_value", |v| v.as_f64() == Some(0.0)),
+    ("padding_side", |v| v.as_str() == Some("right")),
+    ("dither", |v| v.as_f64() == Some(0.0)),
+];
+
+/// `qwen3_asr`: the audio ids of `config.json` `thinker_config`, and the feature
+/// extractor of `preprocessor_config.json`. `WhisperFeatureExtractor` derives
+/// `n_samples` and `nb_max_frames` from the pinned knobs, and the processor sets
+/// `return_attention_mask` on each call.
+#[cfg(feature = "audio")]
+fn resolve_qwen3_asr(config: &Value, sources: &ProcessorSources) -> Result<Qwen3AsrSpec> {
+    let config = auto_config("qwen3_asr", config)?;
+    if let Some((key, value)) = (sources.processor.iter())
+        .find(|(key, value)| *key != "processor_class" && !value.is_null())
+    {
+        return Err(MmError::unsupported(format!(
+            "qwen3_asr: processor_config.json {key} = {value} cannot be honored"
+        )));
+    }
+    let knobs = (sources.image.as_ref().and_then(Value::as_object))
+        .ok_or_else(|| MmError::invalid_input("qwen3_asr: no feature extractor object"))?;
+    const FREE: &[&str] = &[
+        "processor_class",
+        "n_samples",
+        "nb_max_frames",
+        "return_attention_mask",
+    ];
+    for (knob, value) in knobs {
+        let honored = match QWEN3_ASR_PINNED.iter().find(|(name, _)| name == knob) {
+            Some((_, honored)) => honored(value),
+            None => FREE.contains(&knob.as_str()) || value.is_null(),
+        };
+        if !honored {
+            return Err(MmError::unsupported(format!(
+                "qwen3_asr: feature extractor knob {knob} = {value} cannot be honored"
+            )));
+        }
+    }
+    if let Some(knob) = ["feature_extractor_type", "feature_size"]
+        .into_iter()
+        .find(|knob| !knobs.contains_key(*knob))
+    {
+        return Err(MmError::unsupported(format!(
+            "qwen3_asr: the feature extractor has no {knob}"
+        )));
+    }
+    let id = |key: &str| {
+        (config["thinker_config"][key].as_i64())
+            .and_then(|id| i32::try_from(id).ok())
+            .ok_or_else(|| {
+                MmError::invalid_input(format!(
+                    "qwen3_asr: config.json thinker_config {key} is not a token id"
+                ))
+            })
+    };
+    Ok(Qwen3AsrSpec {
+        audio_token_id: id("audio_token_id")?,
+        audio_start_id: id("audio_start_token_id")?,
+        audio_end_id: id("audio_end_token_id")?,
+    })
 }
 
 /// `hy_v4_vl`: the ids from `config.json`, with the defaults of `HYV4VLConfig`, and
@@ -5988,7 +6080,7 @@ mod tests {
     }
 
     #[test]
-    fn hy_v4_flash_has_no_native_spec() {
+    fn hy_v4_flash_takes_the_hy4_vl_spec() {
         // tencent/Hy4-flash at 1e3e4005: Hy4's files with these values.
         let mut config: Value = serde_json::from_str(HY4_CONFIG).unwrap();
         config["model_type"] = json!("hy_v4_flash");
@@ -6005,15 +6097,33 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("config.json"), &config).unwrap();
         std::fs::write(dir.join("processor_config.json"), &processor).unwrap();
+        std::fs::write(dir.join("tokenizer.json"), hy4_tokenizer()).unwrap();
         let from_dir = spec_from_model_dir(&dir);
         std::fs::remove_dir_all(&dir).unwrap();
-        for result in [spec_from_hf_configs(&config, &processor), from_dir] {
-            assert!(matches!(
-                result,
-                Err(MmError::Unsupported { message, .. })
-                    if message == r#"no native processor for model_type "hy_v4_flash""#
-            ));
+        // The video knobs come from the image section, as `HYV4VLProcessor.from_pretrained`
+        // reads them, so they are Hy4's.
+        let Ok(ProcessorSpec::HyV4Vl(want)) = spec_from_hf_configs(HY4_CONFIG, HY4_PROCESSOR)
+        else {
+            panic!("tencent/Hy4 resolves no HY4-VL spec");
+        };
+        let flash_vl = config.replace(r#""hy_v4_flash""#, r#""hy_v4_flash_vl""#);
+        for result in [
+            spec_from_hf_configs(&config, &processor),
+            spec_from_hf_configs(&flash_vl, &processor),
+            from_dir,
+        ] {
+            assert!(
+                matches!(&result, Ok(ProcessorSpec::HyV4Vl(spec)) if *spec == want),
+                "{result:?}"
+            );
         }
+        let mut text: Value = serde_json::from_str(&config).unwrap();
+        text.as_object_mut().unwrap().remove("vision_config");
+        assert!(matches!(
+            spec_from_hf_configs(&text.to_string(), &processor),
+            Err(MmError::Unsupported { message, .. })
+                if message == r#"no native processor for model_type "hy_v4_flash""#
+        ));
     }
 
     #[test]

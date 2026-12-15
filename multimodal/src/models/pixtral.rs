@@ -200,9 +200,9 @@ impl MmFamilyProcessor for PixtralProcessor {
     }
 
     /// The image at its own size: the engine pads no image to another's.
-    fn engine_fields(&self, item: ProcessedItem) -> Result<Vec<EngineField>> {
-        use crate::engine_fields::{batched, unbatch};
-        Ok(vec![batched("pixel_values", false, unbatch(item.feature))])
+    fn engine_fields(&self, mut item: ProcessedItem) -> Result<Vec<EngineField>> {
+        item.feature = crate::engine_fields::unbatch(item.feature);
+        crate::engine_fields::sized_image(item)
     }
 
     /// The prompt span `rows * (cols + 1)` that the HF processor call writes;

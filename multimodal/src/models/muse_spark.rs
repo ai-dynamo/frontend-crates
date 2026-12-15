@@ -1039,6 +1039,7 @@ impl MmFamilyProcessor for MuseSparkProcessor {
                 let target = vec![height as i64, width as i64];
                 Ok(vec![
                     batched("video_frame_counts", true, scalar(frames)),
+                    batched("video_patch_counts", true, scalar(tokens)),
                     batched("video_target_hw", true, ints(target)),
                     flat("videos", false, values),
                 ])
