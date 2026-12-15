@@ -53,8 +53,8 @@ native_tls_graph() {
 
 parser_minimal_graph() {
   local graph
-  graph=$(cargo tree --locked -p dynamo-parsers-v2 --no-default-features -e normal --prefix none --format '{p}') || return
-  ! grep -E '^(openai-harmony|tokio|rayon(-core)?|reqwest) ' <<< "$graph"
+  graph=$(cargo tree --locked -p dynamo-parsers-v2 --no-default-features -e normal --target all --prefix none --format '{p}') || return
+  ! grep -E '^(openai-harmony|tokio|rayon(-core)?|reqwest|image) ' <<< "$graph"
 }
 
 tokenizer_minimal_graph() {
