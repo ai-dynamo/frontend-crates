@@ -24,17 +24,9 @@
     "do_normalize": true,
     "do_rescale": true,
     "do_resize": true,
-    "image_mean": [
-     0.5,
-     0.5,
-     0.5
-    ],
+    "image_mean": [0.5, 0.5, 0.5],
     "image_processor_type": "HYV4VLImageProcessor",
-    "image_std": [
-     0.5,
-     0.5,
-     0.5
-    ],
+    "image_std": [0.5, 0.5, 0.5],
     "max_frames": 1024,
     "max_pixels": 4194304,
     "merge_size": 2,
@@ -61,16 +53,8 @@
     "do_resize": true,
     "do_sample_frames": false,
     "fps": 2,
-    "image_mean": [
-     0.5,
-     0.5,
-     0.5
-    ],
-    "image_std": [
-     0.5,
-     0.5,
-     0.5
-    ],
+    "image_mean": [0.5, 0.5, 0.5],
+    "image_std": [0.5, 0.5, 0.5],
     "max_frames": 1024,
     "max_pixels": 4194304,
     "merge_size": 2,
@@ -102,16 +86,8 @@
   "merge_size": 2,
   "min_pixels": 4096,
   "max_pixels": 4194304,
-  "image_mean": [
-   0.5,
-   0.5,
-   0.5
-  ],
-  "image_std": [
-   0.5,
-   0.5,
-   0.5
-  ],
+  "image_mean": [0.5, 0.5, 0.5],
+  "image_std": [0.5, 0.5, 0.5],
   "video": {
    "video_token_id": 120124,
    "fps": 2,
@@ -128,377 +104,60 @@
  "media": [
   {
    "kind": "video",
-   "shape": [
-    4,
-    56,
-    28
-   ],
+   "shape": [4, 56, 28],
    "seed": 1205,
    "fps": 1.0
   }
  ],
- "prompt_ids": [
-  120000,
-  13251,
-  120001,
-  120039,
-  59785,
-  287,
-  62,
-  4138,
-  506,
-  25,
-  19369,
-  120025,
-  120000,
-  3717,
-  120001,
-  120122,
-  120124,
-  120123,
-  3462,
-  30,
-  120025,
-  120000,
-  611,
-  10372,
-  120001,
-  120029
- ],
+ "prompt_ids": [120000, 13251, 120001, 120039, 59785, 287, 62, 4138, 506, 25, 19369, 120025, 120000, 3717, 120001, 120122, 120124, 120123, 3462, 30, 120025, 120000, 611, 10372, 120001, 120029],
  "kwargs": {},
  "loader": {},
  "timestamp_ids": {
-  "<0.0 seconds>": [
-   27,
-   15,
-   13,
-   15,
-   10253,
-   29
-  ],
-  "<1.0 seconds>": [
-   27,
-   16,
-   13,
-   15,
-   10253,
-   29
-  ],
-  "<2.0 seconds>": [
-   27,
-   17,
-   13,
-   15,
-   10253,
-   29
-  ]
+  "<0.0 seconds>": [27, 15, 13, 15, 10253, 29],
+  "<1.0 seconds>": [27, 16, 13, 15, 10253, 29],
+  "<2.0 seconds>": [27, 17, 13, 15, 10253, 29]
  },
  "vllm": {
-  "sampled": [
-   [
-    0,
-    1,
-    2,
-    2
-   ]
-  ],
-  "input_ids": [
-   120000,
-   13251,
-   120001,
-   120039,
-   59785,
-   287,
-   62,
-   4138,
-   506,
-   25,
-   19369,
-   120025,
-   120000,
-   3717,
-   120001,
-   120122,
-   27,
-   15,
-   13,
-   15,
-   10253,
-   29,
-   120118,
-   120124,
-   120124,
-   120119,
-   27,
-   16,
-   13,
-   15,
-   10253,
-   29,
-   120118,
-   120124,
-   120124,
-   120119,
-   27,
-   17,
-   13,
-   15,
-   10253,
-   29,
-   120118,
-   120124,
-   120124,
-   120119,
-   27,
-   17,
-   13,
-   15,
-   10253,
-   29,
-   120118,
-   120124,
-   120124,
-   120119,
-   120123,
-   3462,
-   30,
-   120025,
-   120000,
-   611,
-   10372,
-   120001,
-   120029
-  ],
+  "sampled": [[0, 1, 2, 2]],
   "num_input_ids": 65,
-  "video_grids": [
-   [
-    4,
-    2,
-    2
-   ]
-  ],
-  "video_spans": [
-   [
-    [
-     23,
-     24
-    ],
-    [
-     33,
-     34
-    ],
-    [
-     43,
-     44
-    ],
-    [
-     53,
-     54
-    ]
-   ]
-  ],
+  "video_grids": [[4, 2, 2]],
+  "video_spans": [[[23, 24], [33, 34], [43, 44], [53, 54]]],
   "image_spans": [],
   "pixel_values_videos_blake3": "5af9f9d3b5145b99391171dfad2acef44bbf1779d55896ab0a101d442eccabf9",
-  "pixel_values_videos_shape": [
-   16,
-   768
-  ],
+  "pixel_values_videos_shape": [16, 768],
   "mrope_blake3": "82ee1629a6fbc0b38bd8b73551a97641071d544d7dfba88281e9af9a1641b97a",
   "mrope_delta": 0,
   "loader": [
    {
-    "frames": [
-     0,
-     1,
-     2,
-     3
-    ],
+    "frames": [0, 1, 2, 3],
     "do_sample_frames": true
    }
   ],
-  "video_timestamps": [
-   [
-    0.0,
-    1.0,
-    2.0,
-    2.0
-   ]
-  ],
+  "video_timestamps": [[0.0, 1.0, 2.0, 2.0]],
   "video_timestamps_dtype": "torch.float32",
-  "timestamp_texts": [
-   [
-    "<0.0 seconds>",
-    "<1.0 seconds>",
-    "<2.0 seconds>",
-    "<2.0 seconds>"
-   ]
-  ],
+  "timestamp_texts": [["<0.0 seconds>", "<1.0 seconds>", "<2.0 seconds>", "<2.0 seconds>"]],
   "served_bfloat16": {
-   "video_timestamps": [
-    [
-     0.0,
-     1.0,
-     2.0,
-     2.0
-    ]
-   ],
-   "timestamp_texts": [
-    [
-     "<0.0 seconds>",
-     "<1.0 seconds>",
-     "<2.0 seconds>",
-     "<2.0 seconds>"
-    ]
-   ],
-   "input_ids": [
-    120000,
-    13251,
-    120001,
-    120039,
-    59785,
-    287,
-    62,
-    4138,
-    506,
-    25,
-    19369,
-    120025,
-    120000,
-    3717,
-    120001,
-    120122,
-    27,
-    15,
-    13,
-    15,
-    10253,
-    29,
-    120118,
-    120124,
-    120124,
-    120119,
-    27,
-    16,
-    13,
-    15,
-    10253,
-    29,
-    120118,
-    120124,
-    120124,
-    120119,
-    27,
-    17,
-    13,
-    15,
-    10253,
-    29,
-    120118,
-    120124,
-    120124,
-    120119,
-    27,
-    17,
-    13,
-    15,
-    10253,
-    29,
-    120118,
-    120124,
-    120124,
-    120119,
-    120123,
-    3462,
-    30,
-    120025,
-    120000,
-    611,
-    10372,
-    120001,
-    120029
-   ]
-  }
+   "video_timestamps": [[0.0, 1.0, 2.0, 2.0]],
+   "timestamp_texts": [["<0.0 seconds>", "<1.0 seconds>", "<2.0 seconds>", "<2.0 seconds>"]],
+   "num_input_ids": 65,
+   "input_ids_sha256": "a00b20faf1e557e17df57d455780efca71048294a299de0699f4ceb167ec4eb7"
+  },
+  "input_ids_sha256": "a00b20faf1e557e17df57d455780efca71048294a299de0699f4ceb167ec4eb7"
  },
  "hf": {
-  "sampled": [
-   [
-    0,
-    1,
-    2,
-    3
-   ]
-  ],
-  "input_ids": [
-   120000,
-   13251,
-   120001,
-   120039,
-   59785,
-   287,
-   62,
-   4138,
-   506,
-   25,
-   19369,
-   120025,
-   120000,
-   3717,
-   120001,
-   120122,
-   120124,
-   120124,
-   120124,
-   120124,
-   120124,
-   120124,
-   120124,
-   120124,
-   120123,
-   3462,
-   30,
-   120025,
-   120000,
-   611,
-   10372,
-   120001,
-   120029
-  ],
+  "sampled": [[0, 1, 2, 3]],
   "num_input_ids": 33,
-  "video_grids": [
-   [
-    4,
-    2,
-    2
-   ]
-  ],
-  "video_spans": [
-   [
-    [
-     16,
-     23
-    ]
-   ]
-  ],
+  "video_grids": [[4, 2, 2]],
+  "video_spans": [[[16, 23]]],
   "image_spans": [],
   "pixel_values_videos_blake3": "e0b4255cdb26dde77eaad075ffb93400c3fb69613070297734860f04db51a1ef",
-  "pixel_values_videos_shape": [
-   16,
-   768
-  ],
+  "pixel_values_videos_shape": [16, 768],
   "mrope_blake3": "a0feab79cd6416f9136bd1620fe5472037b697deb1d54afdcb3c115f08017156",
-  "mrope_delta": 0
+  "mrope_delta": 0,
+  "input_ids_sha256": "8d9f045e5195d53c1f37dc1aca4486a4890fdde018c72c3c2017a4b68d941ab4"
  },
- "hf_omits": [
-  "video_timestamps",
-  "loader"
- ],
- "vllm_differs": [
-  "sampled",
-  "input_ids",
-  "video_spans",
-  "pixel_values_videos_blake3",
-  "mrope_blake3"
- ],
+ "hf_omits": ["video_timestamps", "loader"],
+ "vllm_differs": ["sampled", "input_ids", "video_spans", "pixel_values_videos_blake3", "mrope_blake3"],
  "provenance": {
   "generator": "multimodal/tests/fixtures/hy_v4_vl_video/generate.py",
   "checkpoint": "tencent/Hy4@d5189e504c89ca3bcf58a2d1b58e5a9f2ecdbe3d",

@@ -5,9 +5,14 @@
 //! vLLM 0.35.0's `HYV4VLProcessor` and transformers' on the same clips. The
 //! crate must equal vLLM, the engine that serves Hy4, at each stage: the frames
 //! that its loader and processor keep, the grids, the pixels, the timestamps and
-//! ids at the served dtype (bfloat16), the feature spans and the M-RoPE.
+//! ids at the served dtype (bfloat16), the feature spans and the M-RoPE. A case
+//! keeps each id list as its length and sha256; with `HY4_VIDEO_IDS` set to the
+//! directory of `generate.py --ids`, a mismatch names the first id that differs.
+
+mod common;
 
 use std::collections::HashMap;
+use std::path::Path;
 
 use dynamo_multimodal::MmError;
 use dynamo_multimodal::models::hy_v4_vl::HyV4VlSpec;
@@ -42,7 +47,8 @@ enum Media {
 #[derive(serde::Deserialize)]
 struct Served {
     video_timestamps: Vec<Vec<f64>>,
-    input_ids: Vec<i32>,
+    num_input_ids: usize,
+    input_ids_sha256: String,
 }
 
 #[derive(serde::Deserialize)]
@@ -123,6 +129,30 @@ fn floats(data: &TensorData) -> &[f32] {
         panic!("float dtype");
     };
     values
+}
+
+/// Where the crate's ids first differ from vLLM's served ids, from the lists
+/// that `generate.py --ids` wrote to `HY4_VIDEO_IDS`.
+fn where_ids_differ(name: &str, got: &[i32], len: usize) -> String {
+    let Some(dir) = std::env::var_os("HY4_VIDEO_IDS") else {
+        return format!(
+            "{} ids, want {len} with another sha256; set HY4_VIDEO_IDS to the directory of `generate.py --ids` to see where they differ",
+            got.len()
+        );
+    };
+    let lists = common::read_json(&Path::new(&dir).join(format!("{name}.json")));
+    let want: Vec<i32> = serde_json::from_value(lists["vllm.served_bfloat16"].clone()).unwrap();
+    let at = (got.iter().zip(&want))
+        .position(|(a, b)| a != b)
+        .unwrap_or(got.len().min(want.len()));
+    let window = |ids: &[i32]| ids[at..ids.len().min(at + 8)].to_vec();
+    format!(
+        "{} ids, want {}; the first difference is at {at}: the crate has {:?}, vLLM {:?}",
+        got.len(),
+        want.len(),
+        window(got),
+        window(&want)
+    )
 }
 
 /// The spec under the case's `mm_processor_kwargs`, as vLLM's video processor
@@ -231,15 +261,20 @@ fn check(
     let layout = family.layout_with_text(&case.prompt_ids, &items, &text)?;
     let counts: Vec<usize> = items.iter().map(|item| item.feature_token_count).collect();
     let expanded = token_layout::apply_layout(&case.prompt_ids, &layout, &counts, usize::MAX)?;
-    assert_eq!(
-        expanded.input_ids, want.served_bfloat16.input_ids,
-        "{name}: input_ids"
-    );
     let spans: Vec<Vec<[u32; 2]>> = (items.iter().zip(&expanded.feature_ranges))
         .filter(|(item, _)| item.modality == Modality::Video)
         .map(|(_, ranges)| ranges.iter().map(|r| [r.start, r.end - 1]).collect())
         .collect();
     assert_eq!(spans, want.video_spans, "{name}: video feature spans");
+    let ids = &expanded.input_ids;
+    let sha = common::sha256_le(ids.iter().map(|id| id.to_le_bytes()));
+    let served = &want.served_bfloat16;
+    if (ids.len(), &sha) != (served.num_input_ids, &served.input_ids_sha256) {
+        panic!(
+            "{name}: input_ids: {}",
+            where_ids_differ(name, ids, served.num_input_ids)
+        );
+    }
 
     let PositionOutput::MRope { positions, delta } = family.positions_with_features(
         expanded.input_ids.len(),

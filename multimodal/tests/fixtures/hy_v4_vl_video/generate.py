@@ -17,20 +17,24 @@ which the Rust test rebuilds. Both references take the whole source clip:
   only the decode is skipped. Its M-RoPE is the model class's
   `get_mrope_input_positions`.
 
-`<case>/case.json` holds, per reference, the sampled source frames, the expanded
-`input_ids`, the video grids, the inclusive feature spans of each video, the
+`<case>/case.json` holds, per reference, the sampled source frames, the length and
+sha256 (little-endian i32) of the expanded `input_ids`, the video grids, the inclusive feature spans of each video, the
 blake3 of `pixel_values_videos` (little-endian f32) and of the M-RoPE (little-endian
 i64, `[3, len]`) and its delta. The `vllm` record also holds the loader's frames,
 `video_timestamps` and their dtype. HF writes no timestamps. `vllm_differs` names
 the fields where vLLM and HF differ. The Rust test gates on `vllm`.
 
-    TMPDIR=<dir> python -I -B generate.py <tencent/Hy4 dir> --vllm-python <python>
+    TMPDIR=<dir> python -I -B generate.py <tencent/Hy4 dir> --vllm-python <python> [--ids <ids dir>]
+
+`--ids` also writes each case's `input_ids` lists to `<ids dir>/<case>.json`. With
+`HY4_VIDEO_IDS=<ids dir>`, the Rust test names the first id where the crate differs.
 
 The directory needs the checkpoint's json and jinja files, not the weights. The
 driver runs under transformers 5.27.0; `--vllm-python` is an environment with vLLM.
 """
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -173,6 +177,36 @@ def model_variant(model_dir, video_budget):
     with open(path, "w") as f:
         json.dump(config, f, indent=2)
     return variant
+
+
+def dumps(value, indent=""):
+    """JSON with one key per line and each list without objects on one line."""
+    if isinstance(value, dict) and value:
+        items = [f"{indent} {json.dumps(k)}: {dumps(v, indent + ' ')}" for k, v in value.items()]
+        return "{\n" + ",\n".join(items) + f"\n{indent}}}"
+    if isinstance(value, list) and any(isinstance(v, dict) for v in value):
+        items = [f"{indent} {dumps(v, indent + ' ')}" for v in value]
+        return "[\n" + ",\n".join(items) + f"\n{indent}]"
+    return json.dumps(value)
+
+
+def split_ids(record):
+    """Replaces each `input_ids` list of the record with its length and sha256 (little-endian
+    i32), and returns the lists by the path of the part that held them."""
+    lists = {}
+
+    def walk(part, path):
+        if "input_ids" in part:
+            ids = lists[path] = part.pop("input_ids")
+            part["num_input_ids"] = len(ids)
+            part["input_ids_sha256"] = hashlib.sha256(np.asarray(ids, dtype="<i4").tobytes()).hexdigest()
+        for key, value in part.items():
+            if isinstance(value, dict):
+                walk(value, f"{path}.{key}")
+
+    for column in ("vllm", "hf"):
+        walk(record[column], column)
+    return lists
 
 
 def item_spans(ids, token, start):
@@ -398,7 +432,7 @@ def rust_spec(files, resolved):
                                "timestamp_token_reserve", "video_max_image_size", "max_pixels")}))
 
 
-def main(model_dir, vllm_python):
+def main(model_dir, vllm_python, ids_dir):
     import torch
     import torchvision
     import transformers
@@ -443,10 +477,14 @@ def main(model_dir, vllm_python):
                         "checkpoint": f"{MODEL}@{REVISION}", "vllm": response["versions"],
                         "hf": {"transformers": transformers.__version__, "torch": torch.__version__,
                                "torchvision": torchvision.__version__, "numpy": np.__version__}})
+        lists = split_ids(record)
         os.makedirs(os.path.join(ROOT, name), exist_ok=True)
         with open(os.path.join(ROOT, name, "case.json"), "w") as f:
-            json.dump(record, f, indent=1)
-            f.write("\n")
+            f.write(dumps(record) + "\n")
+        if ids_dir:
+            os.makedirs(ids_dir, exist_ok=True)
+            with open(os.path.join(ids_dir, f"{name}.json"), "w") as f:
+                json.dump(lists, f)
         print(name, "vllm differs from hf in:", differs or "nothing")
 
 
@@ -457,5 +495,6 @@ if __name__ == "__main__":
         parser = argparse.ArgumentParser()
         parser.add_argument("model_dir")
         parser.add_argument("--vllm-python", required=True)
+        parser.add_argument("--ids", help="a directory for each case's input_ids lists")
         args = parser.parse_args()
-        main(args.model_dir, args.vllm_python)
+        main(args.model_dir, args.vllm_python, args.ids)
