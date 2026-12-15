@@ -2,10 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! The registry entry of each family and modality: the facts a host reads at
-//! load to serve that modality. The binding of processed tensors to engine
-//! inputs stays with the host.
+//! load to serve that modality, so a host keeps no table of families.
 
 use super::ProcessorSpec;
+use crate::models::glm5_next::Glm5NextVideoBudget;
 use crate::models::muse_spark::MuseSparkAudioSpec;
 use crate::processor::Modality;
 use crate::{MmError, Result};
@@ -39,10 +39,16 @@ pub enum Marker {
 }
 
 impl ProcessorSpec {
-    /// The registry entry of `modality`. One arm per family, so a new variant
-    /// does not compile until it declares its entries. `Err(Unsupported)` when
-    /// the spec takes no `modality`, or when no one id marks its items:
-    /// Nemotron VL's chat template writes text for each video.
+    /// The registry entry of `modality`, when the crate runs the whole pipeline
+    /// for it: decode, resize, patch, the token count and the named fields of
+    /// [`crate::processor::MmFamilyProcessor::engine_fields`]. One arm per
+    /// family, so a new variant does not compile until it declares its entries.
+    /// `Err(Unsupported)` otherwise: the spec takes no `modality`, no one id
+    /// marks its items (a video id that equals the image id marks no video apart
+    /// from the images), the family names no fields for it, or an item's token
+    /// count depends on the request's other items, so a host that caches items
+    /// gets other counts (GLM-5.3-Flash video under
+    /// [`Glm5NextVideoBudget::Split`]).
     pub fn entry(&self, modality: Modality) -> Result<ModalityEntry> {
         use Modality::{Audio, Image, Video};
         let id = |id| ModalityEntry {
@@ -50,19 +56,22 @@ impl ProcessorSpec {
             reads_alpha: false,
             sample_rate: None,
         };
+        let video = |video: i32, image: i32| (video != image).then(|| id(video));
         let image = |marker| (modality == Image).then(|| id(marker));
         let entry = match self {
             ProcessorSpec::QwenVl(spec) => match modality {
                 Image => Some(id(spec.image_token_id)),
-                Video => spec.video.as_ref().map(|video| id(video.video_token_id)),
+                Video => {
+                    (spec.video.as_ref()).and_then(|v| video(v.video_token_id, spec.image_token_id))
+                }
                 Audio => None,
             },
-            ProcessorSpec::Glm5Next(planner) => image(planner.image_token_id),
             ProcessorSpec::Glm5NextImage(spec) => match modality {
                 Image => Some(id(spec.planner.image_token_id)),
                 Video => (spec.planner.video.as_ref())
+                    .filter(|v| v.budget == Glm5NextVideoBudget::PerVideo)
                     .and(spec.planner.video_token_id)
-                    .map(id),
+                    .and_then(|v| video(v, spec.planner.image_token_id)),
                 Audio => None,
             },
             ProcessorSpec::KimiK3(spec) => image(spec.image_token_id).map(|entry| ModalityEntry {
@@ -70,20 +79,16 @@ impl ProcessorSpec {
                 ..entry
             }),
             ProcessorSpec::KimiK25(spec) => image(spec.image_token_id),
-            ProcessorSpec::NemotronVl(spec) => image(spec.image_token_id),
-            ProcessorSpec::Pixtral(spec) => image(spec.image_token_id),
             ProcessorSpec::DeepseekV41(spec) => image(spec.image_token_id),
             ProcessorSpec::MuseSpark(spec) => image(spec.image_token_id),
             ProcessorSpec::MuseSparkOmni(spec) => match modality {
                 Image => Some(id(spec.image.image_token_id)),
-                Video => spec.video.as_ref().map(|video| id(video.video_token_id)),
                 Audio => spec.audio.as_ref().map(|audio| ModalityEntry {
                     sample_rate: Some(MuseSparkAudioSpec::SAMPLE_RATE),
                     ..id(audio.audio_token_id)
                 }),
+                Video => None,
             },
-            ProcessorSpec::Inkling(spec) => image(spec.image_token_id),
-            ProcessorSpec::Inkling2(spec) => image(spec.image_token_id),
             ProcessorSpec::Llava(spec) => image(spec.image_token_id),
             ProcessorSpec::Phi3V(spec) => image(spec.image_token_id).map(|entry| ModalityEntry {
                 marker: Marker::Ordinal(spec.image_token_id),
@@ -92,13 +97,15 @@ impl ProcessorSpec {
             ProcessorSpec::Step3Vl(spec) => image(spec.image_token_id),
             ProcessorSpec::Gemma4(spec) => image(spec.image_token_id),
             ProcessorSpec::LlavaNext(spec) => image(spec.image_token_id),
-            ProcessorSpec::HyV4Vl(spec) => image(spec.image_token_id),
             ProcessorSpec::Llama4(spec) => image(spec.image_id),
+            ProcessorSpec::Glm5Next(_)
+            | ProcessorSpec::NemotronVl(_)
+            | ProcessorSpec::Pixtral(_)
+            | ProcessorSpec::Inkling(_)
+            | ProcessorSpec::Inkling2(_)
+            | ProcessorSpec::HyV4Vl(_) => None,
             #[cfg(feature = "audio")]
-            ProcessorSpec::Qwen3Asr(spec) => (modality == Audio).then(|| ModalityEntry {
-                sample_rate: Some(crate::models::qwen3_asr::SAMPLE_RATE),
-                ..id(spec.audio_token_id)
-            }),
+            ProcessorSpec::Qwen3Asr(_) => None,
         };
         entry.ok_or_else(|| MmError::unsupported(format!("this spec has no {modality:?} entry")))
     }

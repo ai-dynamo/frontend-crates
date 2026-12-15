@@ -9,8 +9,9 @@
 //! token accounting), selected through [`registry::ProcessorSpec`] — resolved
 //! from the HF config files ([`registry::spec_from_model_dir`]) or handed
 //! over pre-resolved, with the facts a host reads around the processor
-//! ([`registry::ProcessorSpec::model_facts`]) and the registry entry of each
-//! modality ([`registry::ProcessorSpec::entry`]). The crate also carries what
+//! ([`registry::ProcessorSpec::model_facts`]), the support check of each
+//! modality ([`registry::ProcessorSpec::entry`]) and the model's names for each
+//! item's inputs ([`engine_fields`]). The crate also carries what
 //! routers and engines must agree on: token accounting and content-hash identity
 //! ([`content_hash_bytes`], [`content_hash_canonical_image`]). The
 //! feature-gated `fetch` module offers `MediaFetcher`, a protected http(s)/data:
@@ -37,6 +38,7 @@
 
 #[cfg(feature = "audio")]
 pub mod audio;
+pub mod engine_fields;
 pub mod execution;
 #[cfg(any(feature = "fetch", feature = "fetch-native-tls"))]
 pub mod fetch;

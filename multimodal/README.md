@@ -74,7 +74,8 @@ prompt length (token costs)         │
 | module | responsibility |
 | --- | --- |
 | `processor` | the model-family seam: `MmFamilyProcessor` trait + data carriers |
-| `registry` | family selection from a typed/JSON spec, or resolved straight from the HF config files (the `AutoProcessor` entry) |
+| `registry` | family selection from a typed/JSON spec, or resolved straight from the HF config files (the `AutoProcessor` entry); `entry(modality)`, the support check of each modality (§2.6) |
+| `engine_fields` | the processed items of a request, named and laid out as the model reads them (§2.6) |
 | `models/` | one module per family — `models::qwen_vl` first |
 | `image/` | decode (8-bit samples and 16-bit PNG, PIL-matching), header-only dimension probe, bit-exact resize kernels, transforms |
 | `fetch` *(feature)* | `MediaFetcher`: protected fetcher for untrusted http(s)/data: URLs. Also a planned trusted-source helper (`fetch_bytes*`: data:/base64/file/http, `requests`-parity proxy semantics) that is still a stub returning `MmError::Unsupported` and is not for untrusted request URLs |
@@ -432,10 +433,13 @@ capture scripts. PCM imported from a future SHM snapshot enters at stage 1
 and bypasses container decoding; mapping validation and read receipts stay
 with the host. No SHM transport changes are part of this crate.
 
-### 2.6 Registry entries
+### 2.6 Registry entries and engine fields
 
-`ProcessorSpec::entry(modality)` gives the facts that a host reads at load to
-serve one modality of a spec, in place of a match on the family:
+`ProcessorSpec::entry(modality)` is the support check. It returns an entry
+only when the crate runs the whole pipeline for that modality: decode,
+resize, patch, the token count and the named fields below. On
+`Err(Unsupported)`, the host uses its own path. The entry holds the facts that
+a host reads at load, in place of a match on the family:
 
 - `marker`: how the prompt marks each item before the layout expands it.
   `Marker::Id(id)`: an unexpanded prompt holds `id` once per item.
@@ -445,13 +449,42 @@ serve one modality of a spec, in place of a match on the family:
   keeps it.
 - `sample_rate`: the rate that the processor requires audio at.
 
-`Err(Unsupported)` means that the spec takes no such modality, or that no one
-id marks its items (Nemotron VL video, whose chat template writes text). The
-entry does not bind processed tensors to engine inputs. Each engine names,
-batches and places its inputs in its own way, so a host keeps that binding per
-family. `tests/registry_entry.rs` checks each image marker against the
-reference prompts of the parity tables, and each video and audio marker
-against the processor's own reading of a prompt.
+`MmFamilyProcessor::engine_fields(item)` names the inputs of one processed
+item as the model reads them. They depend on that item alone, so a host can
+bind and cache each item apart. Each `EngineField` has a name, a tensor, a
+layout and a placement:
+
+- `Batched`: the value of this item. An engine stacks the values when their
+  shapes match, and keeps them as a list when they do not.
+- `Flat`: the rows of this item, which an engine joins on dim 0 with the rows
+  of the other items.
+- `keep_on_cpu`: the model reads the value on the CPU.
+
+The names and layouts follow vLLM's model inputs. An engine that reads a name
+differently maps it; for example, SGLang's Gemma 4 reads `image_position_ids`.
+So one host function serves every family that has an entry:
+
+```rust
+let spec = spec_from_model_dir(dir)?;
+let Ok(entry) = spec.entry(Modality::Image) else {
+    return host_path(); // the crate does not serve it
+};
+let processor = build_processor(spec)?;
+// per request
+let items = processor.process_items(&input_ids, &media)?;
+for item in items {
+    lower(processor.engine_fields(item)?); // name, tensor, layout, keep_on_cpu
+}
+```
+
+A family whose fields have no names yet has no entry. A video id that equals the image id also has no entry,
+because it marks no video apart from the images. A host picks a video's frames
+by `frame_rule()` and `plan_frames`. When `frame_rule()` gives `Ok(None)`,
+the spec takes frames that the host picks, so a host without a rule of its own
+does not serve that video through the crate.
+GLM-5.3-Flash video has an entry only under the `PerVideo` budget: under
+`Split`, each video's token count depends on the request's other videos, so a
+host that caches items would get other counts.
 
 ## 3. Python-parity map
 

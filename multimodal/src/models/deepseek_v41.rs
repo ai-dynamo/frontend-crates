@@ -11,6 +11,7 @@
 //! Configuration is supplied explicitly so both consumers use the same model
 //! revision's rules.
 
+use crate::engine_fields::EngineField;
 use crate::execution;
 use crate::image::resize::{self, Filter, Resample};
 use crate::models::qwen_vl::{Resampler, bf16_bits, normalize_lut};
@@ -99,6 +100,29 @@ impl DeepseekV41Processor {
 }
 
 impl MmFamilyProcessor for DeepseekV41Processor {
+    /// Patches, the ViT and LLM grids, and the role of each span position
+    /// (start, image, row end, end).
+    fn engine_fields(&self, mut item: ProcessedItem) -> Result<Vec<EngineField>> {
+        use crate::engine_fields::{batched, flat, int_scalar, ints, rows, scalar, take_aux};
+        let ratio = i64::from(self.spec.geometry.vision_downsample_ratio);
+        let vit_h = int_scalar(&take_aux(&mut item, "n_vit_h")?)?;
+        let vit_w = int_scalar(&take_aux(&mut item, "n_vit_w")?)?;
+        let llm = |vit: i64| {
+            u32::try_from((vit + ratio - 1) / ratio)
+                .map_err(|_| MmError::internal("deepseek_v41 grid is out of range"))
+        };
+        let (llm_h, llm_w) = (llm(vit_h)?, llm(vit_w)?);
+        let types = token_types(llm_h, llm_w).map(i64::from).collect();
+        Ok(vec![
+            batched("llm_grid", true, ints(vec![llm_h.into(), llm_w.into()])),
+            batched("patches_per_image", false, scalar(rows(&item.feature))),
+            flat("patches", false, item.feature),
+            flat("types", true, ints(types)),
+            batched("types_per_image", false, scalar(item.feature_token_count)),
+            batched("vit_grid", true, ints(vec![vit_h, vit_w])),
+        ])
+    }
+
     fn num_media_tokens(&self, media: &MediaMetadata) -> Result<usize> {
         match media {
             MediaMetadata::Image { width, height } => {
@@ -278,12 +302,18 @@ impl DeepseekV41ImagePlan {
     /// These are not vocabulary ids: every expanded id is `image_token_id`.
     /// Iteration does not allocate; consumers choose whether to materialize it.
     pub fn token_types(&self) -> impl Iterator<Item = u8> + '_ {
-        std::iter::once(0)
-            .chain((0..self.llm_height).flat_map(|_| {
-                std::iter::repeat_n(1, self.llm_width as usize).chain(std::iter::once(2))
-            }))
-            .chain(std::iter::once(3))
+        token_types(self.llm_height, self.llm_width)
     }
+}
+
+fn token_types(height: u32, width: u32) -> impl Iterator<Item = u8> {
+    std::iter::once(0)
+        .chain(
+            (0..height).flat_map(move |_| {
+                std::iter::repeat_n(1, width as usize).chain(std::iter::once(2))
+            }),
+        )
+        .chain(std::iter::once(3))
 }
 
 impl DeepseekV41GeometrySpec {

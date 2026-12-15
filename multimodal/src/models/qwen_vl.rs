@@ -17,6 +17,7 @@
 
 use std::borrow::Cow;
 
+use crate::engine_fields::EngineField;
 use crate::image::resize;
 use crate::processor::{
     Capabilities, DecodedMedia, ExpansionPart, Geometry, MediaMetadata, MmFamilyProcessor,
@@ -478,6 +479,10 @@ pub(crate) fn patchify(
 }
 
 impl MmFamilyProcessor for QwenVlProcessor {
+    fn engine_fields(&self, item: ProcessedItem) -> Result<Vec<EngineField>> {
+        crate::engine_fields::grid_patches(item)
+    }
+
     fn num_media_tokens(&self, media: &MediaMetadata) -> Result<usize> {
         match media {
             MediaMetadata::Image { width, height } => {

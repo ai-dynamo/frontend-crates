@@ -8,6 +8,7 @@
 //! `Glm4vImageProcessor` over transformers' `Glm5NextImageProcessor`.
 
 use crate::MmError;
+use crate::engine_fields::EngineField;
 use crate::image::decode::{DecodeLimits, decode_rgb_smart};
 use crate::image::resize::{Resample, try_resize_rgb};
 use crate::models::glm5_next::video::{self, VideoStage};
@@ -132,6 +133,10 @@ impl Glm5NextImageProcessor {
 }
 
 impl MmFamilyProcessor for Glm5NextImageProcessor {
+    fn engine_fields(&self, item: ProcessedItem) -> crate::Result<Vec<EngineField>> {
+        crate::engine_fields::grid_patches(item)
+    }
+
     fn capabilities(&self) -> Capabilities {
         Capabilities::new(true, self.spec.planner.video.is_some(), false)
     }

@@ -354,6 +354,21 @@ pub trait MmFamilyProcessor: Send + Sync {
         media.iter().map(|item| self.process_item(item)).collect()
     }
 
+    /// The engine fields of one processed item, as [`Self::process_items`]
+    /// returns it: its inputs, named as the model reads them. They depend on
+    /// this item alone, so a host may bind and cache each item apart. A family
+    /// binds each modality that has a [`crate::registry::ProcessorSpec::entry`];
+    /// the default binds none.
+    fn engine_fields(
+        &self,
+        item: ProcessedItem,
+    ) -> crate::Result<Vec<crate::engine_fields::EngineField>> {
+        let _ = item;
+        Err(crate::MmError::unsupported(
+            "this family binds no engine fields",
+        ))
+    }
+
     /// Describe how the prompt expands around the processed items (in prompt
     /// order). Sees the full prompt and all items, so structured schemes
     /// (tile markers, separators) are expressible.

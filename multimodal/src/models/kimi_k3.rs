@@ -24,6 +24,7 @@
 
 use std::borrow::Cow;
 
+use crate::engine_fields::EngineField;
 use crate::image::decode::{DecodeLimits, decode_native};
 use crate::image::resize::{self, Filter, Resample};
 use crate::models::moonvit::Navit;
@@ -225,6 +226,10 @@ fn control_id(text: &dyn TextEncoder, token: &str) -> Result<i32> {
 }
 
 impl MmFamilyProcessor for KimiK3Processor {
+    fn engine_fields(&self, item: ProcessedItem) -> Result<Vec<EngineField>> {
+        super::moonvit::engine_fields(item, "image_grid_thw")
+    }
+
     fn decode_image(&self, data: &[u8], limits: &DecodeLimits) -> Result<DecodedMedia> {
         let image = decode_native(data, limits)?;
         let (height, width) = (image.height, image.width);
