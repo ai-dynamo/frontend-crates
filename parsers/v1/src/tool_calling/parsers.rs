@@ -36,7 +36,7 @@ use super::xml::{
 };
 use super::xtml::{
     detect_tool_call_start_kimi_k3, find_tool_call_end_position_kimi_k3,
-    try_tool_call_parse_kimi_k3,
+    is_unclosed_reasoning_call_handoff, try_tool_call_parse_kimi_k3,
 };
 use std::collections::HashMap;
 use std::sync::OnceLock;
@@ -164,6 +164,11 @@ pub async fn detect_and_parse_tool_call_with_context(
         match segment {
             crate::NormalTextSegment::Literal(text) => normal.push_str(text),
             crate::NormalTextSegment::Protocol(text) => {
+                if matches!(parser_str, Some("kimi_k3" | "kimi-k3"))
+                    && is_unclosed_reasoning_call_handoff(text)
+                {
+                    continue;
+                }
                 let (parsed, text) =
                     detect_and_parse_tool_call_with_recovery(text, parser_str, tools).await?;
                 calls.extend(parsed);

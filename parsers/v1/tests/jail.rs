@@ -3687,6 +3687,12 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn test_kimi_k3_regression_literal_call_opener_with_close_marker_keeps_prefix() {
+        let input = "To show syntax, print `<|open|>call` and `<|close|>call<|sep|>` as written.";
+        assert_kimi_k3_regression_chunks(input, "To show syntax, print `").await;
+    }
+
+    #[tokio::test]
     async fn test_kimi_k3_regression_argument_response_closer_does_not_finish_tools() {
         for input in [
             concat!(

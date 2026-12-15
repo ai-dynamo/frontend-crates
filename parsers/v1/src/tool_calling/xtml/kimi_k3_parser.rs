@@ -245,6 +245,17 @@ pub(crate) fn split_reasoning_handoff(message: &str) -> Option<(&str, &str)> {
     Some(message.split_at(position))
 }
 
+/// A call opener at the start of a reasoning handoff is a structural boundary
+/// unless a completed call follows it in the same accumulated handoff.
+pub(crate) fn is_unclosed_reasoning_call_handoff(message: &str) -> bool {
+    let logical_end =
+        earliest_position(message, &[MESSAGE_CLOSE, END_OF_MSG]).unwrap_or(message.len());
+    let logical = &message[..logical_end];
+    logical.starts_with(CALL_OPEN_PREFIX)
+        && !logical.contains(CALL_CLOSE)
+        && !logical.contains(TOOLS_OPEN)
+}
+
 /// Find a canonical K3 marker or its spaced spelling and return the byte
 /// position immediately after it.
 fn find_wire_marker_end(text: &str, canonical: &str) -> Option<usize> {
@@ -293,18 +304,26 @@ fn extract_response_text(message: &str) -> String {
         return strip_leading_message_open(&text[..end.unwrap_or(close)]).to_string();
     }
 
+    if JAIL_BOUNDARIES
+        .into_iter()
+        .any(|marker| marker != CALL_OPEN_PREFIX && logical.contains(marker))
+    {
+        let call_open = logical.find(CALL_OPEN_PREFIX);
+        if let Some(tools) = logical.find(TOOLS_OPEN)
+            && call_open.is_none_or(|call| tools < call)
+        {
+            return strip_leading_message_open(&logical[..tools]).to_string();
+        }
+        return call_open
+            .map(|at| strip_leading_message_open(&logical[..at]).to_string())
+            .unwrap_or_default();
+    }
+
     let bare_call = logical
         .match_indices(CALL_OPEN_PREFIX)
         .find_map(|(at, _)| parse_call_header(&logical[at..]).map(|_| at));
     if let Some(tools) = logical.find(TOOLS_OPEN).into_iter().chain(bare_call).min() {
         return strip_leading_message_open(&logical[..tools]).to_string();
-    }
-
-    if JAIL_BOUNDARIES
-        .into_iter()
-        .any(|marker| marker != CALL_OPEN_PREFIX && logical.contains(marker))
-    {
-        return String::new();
     }
 
     strip_leading_message_open(logical).to_string()
@@ -638,6 +657,15 @@ mod tests {
         let (calls, text) = parse(input);
         assert!(calls.is_empty());
         assert_eq!(text, input);
+    }
+
+    #[test]
+    fn regression_literal_call_opener_with_other_marker_keeps_prefix() {
+        let input =
+            format!("To show syntax, print `{CALL_OPEN_PREFIX}` and `{CALL_CLOSE}` as written.");
+        let (calls, text) = parse(&input);
+        assert!(calls.is_empty());
+        assert_eq!(text, "To show syntax, print `");
     }
 
     #[test]
