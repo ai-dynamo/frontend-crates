@@ -528,7 +528,7 @@ Each item reproduces a specific Python behavior, most of them **bit-exactly**:
 | `NemotronVlProcessor` video with the vLLM profile | vLLM 0.35.0 `MultiModalProcessor.apply` for Nano Omni videos with `mm_device_do_normalize=False`, which vLLM's Rust frontend sets, and EVS at `--video-pruning-rate` → bfloat16 `pixel_values_flat_video`, the expanded ids, each placeholder's `is_embed`, and the item's kwargs | **bitwise**: the float32 antialias bicubic resize, the normalize to bfloat16, the frame size, token counts, expanded ids, embedding positions (the whole replacement with EVS) and engine fields (`tests/fixtures/nemotron_vl_video/vllm_nano_omni_video.json`). vLLM 0.34.0 goldens for chat prompts with the checkpoint's tokenizer (`vllm_nano_omni_prompts.json`), and the layouts of Dynamo's copy of the rule (`vllm_nano_omni.json`) |
 | `models::qwen_vl::mrope_image_only` | `get_rope_index` (in transformers' Qwen model code; image-only branch, identical across Qwen generations) | exact, optional model-input preparation beyond strict `AutoProcessor` parity |
 | `image::resize::resize_rgba` | `PIL.Image.resize` on an RGBA or LA image (BICUBIC, u8) | **bitwise** against Pillow 12.3 (Pillow resizes premultiplied `RGBa` and divides back with truncation) |
-| `models::kimi_k3::KimiK3Processor::decode_image` | `PIL.Image.open(...)` and `load()`, then `convert("RGBA")` when the mode has alpha or a `transparency` entry and is not RGB, else `convert("RGB")` | no EXIF transpose. JPEG and WebP: same pixels (libjpeg-turbo and libwebp on both sides). PNG, BMP, GIF: no known difference on the forms the gate accepts; the 6 forms known to differ are an error, and an unknown one would decode with other pixels (§7) |
+| `models::kimi_k3::KimiK3Processor::decode_image` | `PIL.Image.open(...)` and `load()`, then `convert("RGBA")` when the mode has alpha or a `transparency` entry and is not RGB, else `convert("RGB")` | no EXIF transpose unless the spec sets `exif_transpose`. JPEG and WebP: same pixels (libjpeg-turbo and libwebp on both sides). PNG, BMP, GIF: no known difference on the forms the gate accepts; the 6 forms known to differ are an error, and an unknown one would decode with other pixels (§7) |
 | `models::kimi_k3::KimiK3Processor::process_item` | the Kimi-K3 checkpoint's `KimiK3VisionProcessor.preprocess` (SGLang's CPU path) → `pixel_values`, `grid_thws` | **bitwise** against Pillow 12.3 from the decoded pixels on (resize, composite, pad, normalize, patchify); the decode has the scope of the row above |
 | `models::kimi_k25::KimiK25Processor::decode_image` | `PIL.Image.open(...).convert("RGB")` | the Kimi-K3 decode with its alpha dropped, so it has the scope of that row (§7.1) |
 | `models::kimi_k25::KimiK25Processor::process_item` | the Kimi-K2.5 checkpoint's `KimiK25VisionProcessor.preprocess` → `pixel_values`, `grid_thws` | **bitwise** against Pillow 12.3 from the decoded pixels on (resize, pad, normalize, patchify) |
@@ -550,7 +550,13 @@ Each item reproduces a specific Python behavior, most of them **bit-exactly**:
 | the same, with `Gemma4VideoSpec` `linspace` and `image_processor` | vLLM 7d68d76fe0's default video loader and Gemma 4 processor, with `mm_device_do_normalize` off | **bitwise** on the same goldens, including a request `num_frames` or `fps` |
 
 For workers that transpose EXIF, pair `dimensions_exif_transposed` for token
-accounting with `decode_rgb_exif_transposed` for pixels. Raw APIs remain
+accounting with `decode_rgb_exif_transposed` for pixels. The specs of
+Qwen-VL, DeepSeek-V4.1, Inkling, Kimi-K2.5, Kimi-K3, Muse Spark, Nemotron VL
+and Pixtral have an `exif_transpose` field (default false). When it is true, the
+family's `decode_image` applies the EXIF orientation first, as a loader that
+transposes before the processor. `ProcessorSpec::exif_oriented` tells whether
+a spec's decode applies the orientation, so a router can size an image by its
+oriented size. Raw APIs remain
 unchanged; forwarding and raw-content hashing still use the original bytes.
 PNG EXIF includes `eXIf` chunks and legacy `Raw profile type exif` tEXt/zTXt
 profiles, including trailing text metadata, with a 1 MiB profile-text cap.
@@ -820,7 +826,8 @@ family for `model_type` `kimi_k3` and `kimi_k31`, from the shipped
 (checked on transformers 5.19.0).
 
 Call `family.decode_image(bytes, &limits)` before `family.process_item`: it
-keeps alpha (`DecodedMedia::ImageRgba`), applies no EXIF transpose, and holds
+keeps alpha (`DecodedMedia::ImageRgba`), applies no EXIF transpose unless the
+spec sets `exif_transpose`, and holds
 the input checks below. The output is `[grid_h * grid_w, 3, 14, 14]` patches
 with `image_grid_thw`; positions are 1-D.
 
@@ -1310,7 +1317,9 @@ when it serves the checkpoint with the HF tokenizer (`tokenizer.json` and
   multiple of `patch_size * spatial_merge_size` (28 pixels), so a small image
   stretches. `grid(width, height)` returns `(rows, cols)`. An image whose
   short side floors to 0 pixels (3080x1) is `InvalidInput`: HF raises there.
-- **Pixels.** `decode_image` is the trait default (PIL `convert("RGB")`).
+- **Pixels.** `decode_image` is PIL `convert("RGB")`, with no EXIF
+  transpose unless the spec sets `exif_transpose`: transformers'
+  `load_image` applies it, and SGLang's Pixtral path does not.
   `process_item` resizes with the spec's resampler (`aten_u8`, the default,
   or `pil`), normalizes with the rounding of that backend, and returns planar
   `[1, 3, H, W]` f32 plus the model kwarg `image_sizes` (`[1, 2]` i64). Each
@@ -1344,8 +1353,6 @@ Not implemented:
 - GPU resize. An engine that resizes on the GPU gets the same sizes and ids
   as the CPU path that this crate mirrors, but not the same pixel values.
 - A prompt with fewer `[IMG]` than images is `InvalidInput`.
-- EXIF orientation. transformers' `load_image` applies it; this decode does
-  not, as SGLang's Pixtral path does not.
 
 The `mm_parity` test replays the 41 cases of
 `tests/fixtures/mm_parity/mistral-large-4.json` (decode forms, sizes that
@@ -1375,8 +1382,8 @@ token minimum and with another fallback. Parity reference: SGLang's
   grids, such as `(n, n)` and `(n + 1, n + 1)` for a near-square image, are
   decided by CPython's iteration order of the `set` that holds them, which
   `grid` reproduces.
-- **Pixels.** `decode_image` is the trait default (PIL `convert("RGB")`, no
-  EXIF transpose). `process_item` resizes with Pillow's
+- **Pixels.** `decode_image` is PIL `convert("RGB")`, with no EXIF transpose
+  unless the spec sets `exif_transpose`. `process_item` resizes with Pillow's
   Lanczos (`image::resize`), normalizes `(v / 255 - mean) / std` in f32, and
   returns planar `[3, H, W]` f32 with no model kwargs. Parity reference:
   SGLang's two image backends, which both resize with Lanczos.
@@ -1498,8 +1505,9 @@ sglang-mm kernel, which give the same values.
   `rescale_image_max_upscaled_long_edge` (2048) pixels. An image that is
   already longer keeps its size. Each side rounds half up
   (`image::resize::scaled_dims`), and PIL Lanczos resizes.
-- **Pixels.** `decode_image` is the trait default (PIL `convert("RGB")`, no
-  EXIF transpose). The image is cut into `patch_size` squares:
+- **Pixels.** `decode_image` is PIL `convert("RGB")`, with no EXIF transpose
+  unless the spec sets `exif_transpose`. The image is cut into `patch_size`
+  squares:
   `ceil(h / patch_size)` rows and `w / patch_size + 1` columns, so the last
   column always holds pad. Each value is `(x / 255 - mean) / std` in f32,
   rounded to bfloat16; a pad position takes `x / 255 = -1 / 255`. The

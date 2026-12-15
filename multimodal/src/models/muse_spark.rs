@@ -28,11 +28,13 @@
 //! the CPU (`muse_spark_omni.py` blob `bef644bb`).
 
 use crate::engine_fields::EngineField;
+use crate::image::decode::DecodeLimits;
 use crate::image::resize::{Filter, Resample, try_resize_rgb};
 use crate::models::qwen_vl::{Resampler, normalize_lut};
 use crate::processor::{
     Capabilities, DecodedMedia, ExpansionPart, Geometry, MediaMetadata, MmFamilyProcessor,
     Modality, ProcessedItem, Segment, Tensor, TensorData, TextEncoder, TokenLayout,
+    decode_rgb_image,
 };
 use crate::{MmError, Result, execution};
 
@@ -60,6 +62,10 @@ pub struct MuseSparkSpec {
     pub max_image_tokens: u32,
     pub image_mean: [f32; 3],
     pub image_std: [f32; 3],
+    /// Decode with the EXIF orientation applied before `convert("RGB")`, as a
+    /// loader that transposes before the processor runs.
+    #[serde(default)]
+    pub exif_transpose: bool,
 }
 
 /// A [`MuseSparkSpec`] with the checkpoint's video and audio settings, for
@@ -1000,6 +1006,10 @@ fn cpython_set_order(items: [(u64, u64); 4]) -> Vec<(u64, u64)> {
 }
 
 impl MmFamilyProcessor for MuseSparkProcessor {
+    fn decode_image(&self, data: &[u8], limits: &DecodeLimits) -> Result<DecodedMedia> {
+        decode_rgb_image(data, limits, self.spec.exif_transpose)
+    }
+
     fn engine_fields(&self, item: ProcessedItem) -> Result<Vec<EngineField>> {
         use crate::engine_fields::{batched, flat, ints, scalar};
         let mut values = item.feature;
@@ -1143,6 +1153,7 @@ mod tests {
             max_image_tokens: 4096,
             image_mean: [0.5; 3],
             image_std: [0.5; 3],
+            exif_transpose: false,
         }
     }
 

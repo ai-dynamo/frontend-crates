@@ -855,6 +855,7 @@ fn resolve_inkling(config: &Value) -> Result<InklingSpec> {
         // OpenAI CLIP's, which SGLang names `IMAGE_MEAN` and `IMAGE_STD`.
         image_mean: [0.481_454_66, 0.457_827_5, 0.408_210_73],
         image_std: [0.268_629_54, 0.261_302_6, 0.275_777_1],
+        exif_transpose: false,
     };
     InklingProcessor::new(spec.clone())?;
     Ok(spec)
@@ -3367,6 +3368,7 @@ fn resolve_muse_spark(
         max_image_tokens: 4096,
         image_mean: [0.5; 3],
         image_std: [0.5; 3],
+        exif_transpose: false,
     };
     let mut spec = MuseSparkOmniSpec {
         image,

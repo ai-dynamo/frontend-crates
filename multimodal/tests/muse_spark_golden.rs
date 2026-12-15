@@ -150,7 +150,7 @@ fn grids_match_find_resize_target_over_a_size_sweep() {
     assert!(rows.len() > 2000, "{}", rows.len());
 }
 
-/// A spec written as a struct literal of its nine image fields.
+/// A spec written as a struct literal of its ten image fields.
 #[test]
 fn image_spec_builds_from_its_struct_literal() {
     let spec = MuseSparkSpec {
@@ -163,6 +163,7 @@ fn image_spec_builds_from_its_struct_literal() {
         max_image_tokens: 4096,
         image_mean: [0.5; 3],
         image_std: [0.5; 3],
+        exif_transpose: false,
     };
     let Ok(ProcessorSpec::MuseSpark(recorded)) =
         serde_json::from_value(fixture("cases.json")["spec"].clone())
