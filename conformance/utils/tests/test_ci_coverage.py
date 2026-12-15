@@ -488,6 +488,68 @@ def test_workflow_publishes_before_qualification_and_requires_every_lane():
     assert conversion < phase("catalog") < phase("publish") < phase("verify")
 
 
+# Cargo accepts a member path with a trailing slash.
+SCOPE_MEMBERS = {"multimodal/": "dynamo-multimodal", "multimodal/tool": "multimodal-tool", "renderer": "dynamo-renderer",
+                 "tokenizers": "dynamo-tokenizers"}
+
+
+def scope_lock(edges):
+    dependencies = {name: ["serde 1.0.0"] for name in SCOPE_MEMBERS.values()}
+    for crate, dependency in edges:
+        dependencies.setdefault(crate, []).append(dependency)
+    registry = 'source = "registry+https://github.com/rust-lang/crates.io-index"\n'
+    packages = [f'[[package]]\nname = "{name}"\nversion = "0.1.0"\ndependencies = [\n'
+                + "".join(f' "{item}",\n' for item in items) + "]\n" for name, items in dependencies.items()]
+    # A registry crate that shares a workspace crate's name adds no workspace edge.
+    packages.append(f'[[package]]\nname = "dynamo-renderer"\nversion = "0.0.1"\n{registry}dependencies = [\n "dynamo-multimodal",\n]\n')
+    packages.append(f'[[package]]\nname = "serde"\nversion = "1.0.0"\n{registry}')
+    return "version = 4\n\n" + "\n".join(packages)
+
+
+def run_scope(tmp_path, changed, edges):
+    root = Path(__file__).resolve().parents[3]
+    repo = tmp_path / "repo"
+    (repo / "ci").mkdir(parents=True)
+    (repo / "ci/scope.sh").write_bytes((root / "ci/scope.sh").read_bytes())
+    (repo / "ci/scope.sh").chmod(0o755)
+    members = "".join(f'    "{directory}",\n' for directory in SCOPE_MEMBERS)
+    (repo / "Cargo.toml").write_text(f"[workspace]\nmembers = [\n{members}]\n")
+    for directory, name in SCOPE_MEMBERS.items():
+        (repo / directory).mkdir(parents=True, exist_ok=True)
+        (repo / directory / "Cargo.toml").write_text(f'[[bin]]\nname = "tool"\n\n[package]\nname = "{name}"\n')
+    (repo / "Cargo.lock").write_text(scope_lock(edges))
+    git = ["git", "-C", str(repo), "-c", "user.name=ci", "-c", "user.email=ci@example.com", "-c", "commit.gpgsign=false"]
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    subprocess.run([*git, "add", "-A"], check=True)
+    subprocess.run([*git, "commit", "-qm", "base"], check=True)
+    subprocess.run([*git, "update-ref", "refs/remotes/origin/main", "HEAD"], check=True)
+    for path in changed:
+        (repo / path).parent.mkdir(parents=True, exist_ok=True)
+        with (repo / path).open("a") as handle:
+            handle.write("change\n")
+    subprocess.run([*git, "add", "-A"], check=True)
+    subprocess.run([*git, "commit", "-qm", "change"], check=True)
+    environment = {**os.environ, "GITHUB_EVENT_NAME": "push", "GITHUB_REF": "refs/heads/pull-request/1"}
+    return subprocess.run([str(repo / "ci/scope.sh")], capture_output=True, text=True, env=environment, check=True).stdout
+
+
+@pytest.mark.parametrize("changed,edges,expected", [
+    (["multimodal/src/lib.rs"], [], "multimodal\n"),
+    (["renderer/src/lib.rs", "tokenizers/README.md"], [], "core\n"),
+    (["multimodal/tool/src/lib.rs"], [], "core\n"),
+    (["multimodal/src/lib.rs", "tokenizers/src/lib.rs"], [], "all\n"),
+    (["tokenizers/src/lib.rs"], [("dynamo-multimodal", "dynamo-tokenizers")], "all\n"),
+    (["multimodal/src/lib.rs"], [("dynamo-renderer", "dynamo-multimodal")], "all\n"),
+    (["multimodal/src/lib.rs"], [("dynamo-multimodal", "dynamo-tokenizers")], "multimodal\n"),
+    (["multimodal/src/lib.rs"], [("dynamo-renderer", "bridge"), ("bridge", "dynamo-multimodal")], "all\n"),
+    (["tokenizers/Cargo.toml"], [], "all\n"),
+    (["multimodal-docs/README.md"], [], "all\n"),
+    (["multimodal/src/lib.rs", "rust-toolchain.toml"], [], "all\n"),
+])
+def test_scope_selects_changed_areas_and_their_dependents(tmp_path, changed, edges, expected):
+    assert run_scope(tmp_path, changed, edges) == expected
+
+
 @pytest.mark.parametrize("arguments", [[], ["--baseline", "."], ["--shard-matrix", "--selections", "."]])
 def test_ci_accounting_cli_rejects_incomplete_or_mixed_modes(arguments):
     result = subprocess.run([sys.executable, verify_ci_selection.__file__, *arguments],

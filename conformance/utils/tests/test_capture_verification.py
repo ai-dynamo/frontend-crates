@@ -176,6 +176,7 @@ def test_family_receipt_path_and_shape_must_match(tmp_path, monkeypatch):
     ("managed-grammar", 0, True), ("grammar-setup", 23, False), ("grammar-deps", 23, False),
     ("actions", 0, True), ("actions-sudo", 100, True), ("local-sudo", 0, True), ("false-actions", 0, True),
     ("multimodal", 0, False), ("multimodal-tests-fail", 24, False), ("multimodal-features-fail", 25, False),
+    ("core", 0, True),
 ])
 def test_rust_ci_retains_real_receipts_only_after_tests_start(tmp_path, fault, code, started):
     root = Path(__file__).resolve().parents[3]
@@ -220,7 +221,8 @@ def test_rust_ci_retains_real_receipts_only_after_tests_start(tmp_path, fault, c
                 print(json.dumps({{"workspace_root": "/", "packages": []}}))
             if fault == "test-build" and "--no-run" in args:
                 sys.exit(101)
-            if args == ["nextest", "run", "--workspace", "--all-targets", "--locked"]:
+            if args in (["nextest", "run", "--workspace", "--all-targets", "--locked"],
+                        ["nextest", "run", "--workspace", "--all-targets", "--locked", "-E", "not package(dynamo-multimodal)"]):
                 assert Path(os.environ["CONFORMANCE_GOLDEN_ROOT"], "prepared").is_file()
                 directory = Path(os.environ["CONFORMANCE_CAPTURE_REPORT_DIR"])
                 for suite, blocking in {report_capture_verification.SUITES!r}.items():
@@ -262,7 +264,7 @@ def test_rust_ci_retains_real_receipts_only_after_tests_start(tmp_path, fault, c
     elif fault == "false-actions":
         environment["GITHUB_ACTIONS"] = "false"
     for _ in range(2 if fault == "managed-grammar" else 1):
-        mode = ["multimodal"] if fault.startswith("multimodal") else []
+        mode = ["multimodal"] if fault.startswith("multimodal") else ["core"] if fault == "core" else []
         result = subprocess.run([str(root / "ci/rust.sh"), *mode], capture_output=True, text=True, env=environment)
         assert result.returncode == code, result.stdout + result.stderr
     assert ("Capture verification" in (tmp_path / "summary").read_text()) == started
@@ -284,9 +286,9 @@ def test_rust_ci_retains_real_receipts_only_after_tests_start(tmp_path, fault, c
     sudo = [item["args"] for item in trace if item["tool"] == "sudo"]
     expected_sudo = [["apt-get", "update"], ["apt-get", "install", "-y", "--no-install-recommends", "libvpx9"]]
     assert sudo == (expected_sudo if fault == "actions" else expected_sudo[:1] if fault == "actions-sudo" else [])
-    if fault == "success":
+    if fault in {"success", "core"}:
         cargo = [item for item in trace if item["tool"] == "cargo"]
-        assert [item["args"] for item in cargo] == [
+        expected = [
             ["machete"], ["deny", "--all-features", "check", "bans", "licenses"],
             ["metadata", "--no-deps", "--format-version", "1", "--locked"], ["fmt", "--all", "--", "--check"],
             ["test", "-p", "dynamo-tokenizers", "--all-targets", "--no-default-features", "--locked"],
@@ -311,6 +313,11 @@ def test_rust_ci_retains_real_receipts_only_after_tests_start(tmp_path, fault, c
             ["clippy", "--workspace", "--all-targets", "--all-features", "--locked", "--", "-D", "warnings"],
             ["publish", "--workspace", "--dry-run", "--locked"],
         ]
+        if fault == "core":
+            workspace_tests = ["nextest", "run", "--workspace", "--all-targets", "--locked"]
+            expected = [args for args in expected if "dynamo-multimodal" not in args]
+            expected[expected.index(workspace_tests)] = [*workspace_tests, "-E", "not package(dynamo-multimodal)"]
+        assert [item["args"] for item in cargo] == expected
         optimized = next(item for item in cargo if "unified_parity" in item["args"])
         assert optimized["optimized"] == "1"
         assert len({item["golden_root"] for item in cargo[4:]}) == 1

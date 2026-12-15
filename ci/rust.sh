@@ -4,10 +4,10 @@
 set -euo pipefail
 mode=${1:-all}
 if [[ "$mode" == --help ]]; then
-  echo 'usage: ci/rust.sh [all|multimodal]'
+  echo 'usage: ci/rust.sh [all|core|multimodal]'
   exit 0
 fi
-[[ $# -le 1 && "$mode" =~ ^(all|multimodal)$ ]] || exit 2
+[[ $# -le 1 && "$mode" =~ ^(all|core|multimodal)$ ]] || exit 2
 cd "$(dirname "$0")/.."
 
 runtime=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/rust-ci.XXXXXX")
@@ -121,7 +121,10 @@ tests_started=true
 if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
   printf 'capture_report_directory=%s\n' "$CONFORMANCE_CAPTURE_REPORT_DIR" >> "$GITHUB_OUTPUT"
 fi
-run 'Workspace tests' cargo nextest run --workspace --all-targets --locked
+workspace_tests=(cargo nextest run --workspace --all-targets --locked)
+# The filter skips tests but keeps the build whole, so the other crates get the features of main.
+if [[ "$mode" == core ]]; then workspace_tests+=(-E 'not package(dynamo-multimodal)'); fi
+run 'Workspace tests' "${workspace_tests[@]}"
 # CI runs every ignored test except these. Add a new exception here with its reason.
 not_run=(
   # Other steps run these.
@@ -152,7 +155,7 @@ not_run=(
 )
 run 'Ignored tests' cargo nextest run --workspace --all-targets --locked --run-ignored only --no-tests=warn -E "$(IFS='|'; echo "not (${not_run[*]})")"
 run 'Optimized Python grammar' env PYTHONOPTIMIZE=1 cargo test --workspace --locked --test unified_parity structural_response_case_checks_the_schema_before_parsing
-multimodal_checks
+if [[ "$mode" == all ]]; then multimodal_checks; fi
 run 'Parser recovery work bounds' cargo test --locked -p dynamo-parsers-v2 --features test-utils --test gemma4_native_recovery
 # nextest excludes doctests, so they need their own invocation.
 run 'Doctests' cargo test --workspace --doc --locked
