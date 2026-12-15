@@ -290,7 +290,7 @@ def test_rust_ci_retains_real_receipts_only_after_tests_start(tmp_path, fault, c
             ["machete"], ["deny", "--all-features", "check", "bans", "licenses"],
             ["metadata", "--no-deps", "--format-version", "1", "--locked"], ["fmt", "--all", "--", "--check"],
             ["test", "-p", "dynamo-tokenizers", "--all-targets", "--no-default-features", "--locked"],
-            ["tree", "--locked", "-p", "dynamo-tokenizers", "--no-default-features", "-e", "normal",
+            ["tree", "--locked", "-p", "dynamo-tokenizers", "--no-default-features", "-e", "normal", "--target", "all",
              "--prefix", "none", "--format", "{p}"],
             ["test", "-p", "dynamo-tokenizers", "--all-targets", "--no-default-features", "--features", "hf", "--locked"],
             ["test", "--locked", "-p", "dynamo-parsers-v2", "--test", "structural_tag_xgrammar", "--", "--ignored", "--nocapture"],

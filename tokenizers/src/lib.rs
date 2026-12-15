@@ -97,7 +97,11 @@ pub enum TokenizerType {
 pub type Offsets = (usize, usize);
 
 /// Contains the results of tokenizing text: token IDs, string tokens, and their spans
+///
+/// `Hf` exists only with the `hf` feature, which any crate in the build can turn on, so a
+/// match outside this crate needs a wildcard arm.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub enum Encoding {
     /// Hugging Face
     #[cfg(feature = "hf")]

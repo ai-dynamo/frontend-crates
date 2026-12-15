@@ -53,7 +53,7 @@ native_tls_graph() {
 
 tokenizer_minimal_graph() {
   local graph
-  graph=$(cargo tree --locked -p dynamo-tokenizers --no-default-features -e normal --prefix none --format '{p}') || return
+  graph=$(cargo tree --locked -p dynamo-tokenizers --no-default-features -e normal --target all --prefix none --format '{p}') || return
   ! grep -E '^rayon(-core)? ' <<< "$graph"
 }
 
