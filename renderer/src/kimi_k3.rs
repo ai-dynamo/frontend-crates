@@ -527,7 +527,6 @@ fn join_text_parts(message: &mut Value) -> Result<()> {
         return Ok(());
     };
     if parts.len() < 2
-        || parts.iter().any(|part| part["type"] != "text")
         || ["reasoning_content", "reasoning"]
             .iter()
             .any(|key| message[*key].as_str().is_some_and(|text| !text.is_empty()))
@@ -535,10 +534,21 @@ fn join_text_parts(message: &mut Value) -> Result<()> {
         return Ok(());
     }
     let mut joined = String::new();
-    for part in parts {
-        let text = part["text"].as_str().ok_or_else(|| {
-            PromptRenderError::invalid_request("Kimi K3.1 text part requires a string")
-        })?;
+    let mut parts = parts.iter();
+    while let Some(part) = parts.next() {
+        if part["type"] != "text" {
+            return Ok(());
+        }
+        let Some(text) = part["text"].as_str() else {
+            // Mixed content uses the per-part renderer even if media comes last.
+            if parts.any(|part| part["type"] != "text") {
+                return Ok(());
+            }
+            return Err(PromptRenderError::invalid_request(
+                "Kimi K3.1 text part requires a string",
+            )
+            .into());
+        };
         joined.push_str(text);
     }
     message["content"] = joined.into();
@@ -2376,6 +2386,16 @@ mod tests {
             image_segments(&fmt(), &req),
             image_segments(&KimiK3Formatter::new_k31(true), &req)
         );
+    }
+
+    #[test]
+    fn k31_validates_text_only_when_joining() {
+        let mut message = json!({"content": [{"type": "text"}, {"type": "image"}]});
+        let original = message.clone();
+        join_text_parts(&mut message).unwrap();
+        assert_eq!(message, original);
+        message["content"][1] = json!({"type": "text", "text": "ok"});
+        assert!(join_text_parts(&mut message).is_err());
     }
 
     #[test]

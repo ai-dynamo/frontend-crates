@@ -510,6 +510,20 @@ mod detection_tests {
             KimiVersion::detect(None, "kimi_k3-instruct"),
             Some(KimiVersion::K3)
         );
+        for name in [
+            "kimi-k3.1-pro",
+            "kimi_k3.1",
+            "kimik3.1",
+            "kimi-k31",
+            "kimi_k31",
+            "kimik31",
+        ] {
+            assert_eq!(
+                KimiVersion::detect(None, name),
+                Some(KimiVersion::K31),
+                "{name}"
+            );
+        }
         assert_eq!(KimiVersion::detect(None, "kimi-k2.5"), None);
     }
 
