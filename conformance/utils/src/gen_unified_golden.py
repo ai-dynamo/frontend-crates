@@ -1131,6 +1131,119 @@ def _open_parameter_boundary(family, empty):
     return wire, expected, description
 
 
+# Grammars that end a string argument with literal text and have no escape for it.
+# A value that quotes the grammar's own call syntax therefore holds a byte-identical
+# copy of the delimiter that ends it. JSON-string grammars escape their delimiter
+# inside a value and cannot express this; arg_marker_in_string and the
+# quoted_parameter_close pair cover marker text inside their strings. Ergo delimits
+# by control token identity, so printable marker text never ends one of its values.
+QUOTED_ARGUMENT_CLOSE_FAMILIES = frozenset({
+    "beam", "deepseek_v4", "deepseek_v41", "gemma4", "glm47", "kimi_k3",
+    "minimax_m3", "muse_glimmer", "muse_spark", "nemotron_v3", "qwen3", "solar_open2",
+})
+QUOTED_ARGUMENT_CLOSE_SCENARIOS = (
+    "arg_string_quoted_call_block",
+    "arg_string_quoted_own_close",
+)
+QUOTED_ARGUMENT_CLOSE_TOOLS = [
+    {"name": "write", "parameters": {"type": "object", "properties": {
+        "path": {"type": "string"}, "content": {"type": "string"}, "i": {"type": "string"}}}},
+    {"name": "read", "parameters": {"type": "object", "properties": {"path": {"type": "string"}}}},
+]
+
+
+def _own_argument_close(grammar):
+    """The literal text that ends the string argument `content` in one grammar."""
+    return {
+        "beam": "</rfl:parameter>",
+        "deepseek_v4": "</｜DSML｜parameter>",
+        "deepseek_v41": "</｜DSML｜ parameter>",
+        "gemma4": '<|"|>',
+        "glm47": "</arg_value>",
+        "kimi_k3": k3_close("argument"),
+        "minimax_m3": "]<]minimax[>[</content>",
+        "muse_glimmer": "</atem:parameter>",
+        "qwen3": "</parameter>",
+        "solar_open2": "<|tool_arg:end|>",
+    }[grammar]
+
+
+@cache
+def _quoted_argument_close(family, lone):
+    grammar = {"nemotron_v3": "qwen3", "muse_spark": "muse_glimmer"}.get(family, family)
+    close = _own_argument_close(grammar)
+    framing = None
+    if lone:
+        content = f"the close tag is {close} here"
+    else:
+        block = r_tool(grammar, "read", "path", "app/main.py", 0)
+        # Quote the call body alone where reserved tokens frame the message: such a
+        # token ends the message wherever it appears, which the reserved-token cases cover.
+        framing = {
+            "muse_glimmer": ("<|start|>assistant to=read<|message|>", "<|eom|>"),
+            "beam": ("<|start|>assistant to=read<|channel|>analysis <|constrain|>xml<|message|>", "<|call|>"),
+        }.get(grammar)
+        if framing:
+            body = block.removeprefix(framing[0]).removesuffix(framing[1])
+            if len(body) != len(block) - len(framing[0]) - len(framing[1]):
+                raise ValueError(f"{family}: the native call lost its expected message framing")
+            block = body
+        content = "# Format\n\n```\n" + block + "\n```"
+    # M3 closes an argument with a tag that names it, so only a quoted `content`
+    # close is a copy of the delimiter; its quoted call is the control.
+    control = not lone and grammar == "minimax_m3"
+    if (content.count(close) != 1) if lone else ((close in content) == control):
+        raise ValueError(f"{family}: the quoted value does not hold its own closing delimiter")
+    arguments = {"path": "docs/format.md", "content": content, "i": "doc"}
+    wire = r_tool_arguments(family, "write", arguments, 0)
+    if wire.count(content) != 1:
+        raise ValueError(f"{family}: the quoted value is not carried verbatim")
+    if control:
+        oracle = ("An M3 argument closes with a tag that names it, so the quoted `path` close cannot end "
+                  "`content`. This grammar is the control for the others.")
+    else:
+        oracle = (f"`{close}` has no escaped form. It ends the value only where the rest of the call "
+                  "stays well-formed, so the quoted copy is data.")
+    description = (
+        "Native mode, default initialization: the string argument `content` quotes "
+        + ("a lone copy of the delimiter that ends it" if lone else
+           ("the body of one native call without its message framing" if framing else "one complete native call")
+           + ", whose markup holds the delimiter that ends an argument")
+        + ", and the argument `i` follows. Deliver the whole input in one push, then finish. "
+        "One `write` call carries `path`, the whole `content` and `i`"
+        + ("" if lone else "; the quoted markup is not dispatched") + ". Family oracle: " + oracle
+        + " Related: " + ("arg_string_quoted_call_block quotes a complete call" if lone else
+                          "arg_string_quoted_own_close quotes a lone closing delimiter")
+        + "; arg_marker_in_string quotes a marker that cannot end the value.")
+    return wire, [{"kind": "tool_call", "name": "write", "arguments": arguments}], description
+
+
+# The two DSML dialects share one marker family. A value written in one dialect can
+# quote an example that opens in the other dialect and closes in its own, which is the
+# shape a model emitted when asked to document the call syntax. No other registered
+# grammar has a second dialect of its own markers.
+QUOTED_MIXED_DIALECT_FAMILIES = frozenset({"deepseek_v4", "deepseek_v41"})
+QUOTED_MIXED_DIALECT_SCENARIO = "dsml_arg_string_quoted_mixed_dialect_block"
+
+
+@cache
+def _quoted_mixed_dialect(family):
+    gap, calls, other_gap, other_calls = (
+        (" ", " calls", "", "tool_calls") if family == "deepseek_v41" else ("", "tool_calls", " ", " calls"))
+    content = (
+        "# DeepSeek Tool Call Format\n\n```\n"
+        f'<｜DSML｜{other_calls}>\n<｜DSML｜{other_gap}invoke name="read">\n'
+        f'<｜DSML｜{gap}parameter name="path">app/main.py</｜DSML｜{gap}parameter>\n'
+        f"</｜DSML｜{gap}invoke>\n</｜DSML｜{calls}>\n```\n\n"
+        f"A broken call with only the closing tags:\n\n```\n</invoke>\n</｜DSML｜{calls}>\n```"
+    )
+    arguments = {"path": "docs/format.md", "content": content, "i": "doc"}
+    wire = r_tool_arguments(family, "write", arguments, 0)
+    if wire.count(content) != 1:
+        raise ValueError(f"{family}: the quoted value is not carried verbatim")
+    return wire, [{"kind": "tool_call", "name": "write", "arguments": arguments}]
+
+
 EDGE = [
 
 
@@ -5649,6 +5762,41 @@ EDGE.extend((
         for family in OPEN_PARAMETER_BOUNDARY_FAMILIES
     }),
 ) for scenario, empty in zip(OPEN_PARAMETER_BOUNDARY_SCENARIOS, (False, True)))
+
+EDGE.extend((
+    scenario,
+    {family: _quoted_argument_close(family, lone)[2] for family in QUOTED_ARGUMENT_CLOSE_FAMILIES},
+    ["I7"], [],
+    {"starting_state": "None", "tool_output_mode": "Native", "named_tool": None},
+    {"finish_reason": "stop", "single_chunk": True},
+    OnlyFamilies({
+        family: (_quoted_argument_close(family, lone)[0],
+                 D("UNSUPPORTED", "No peer capture recorded for this family-native quoted-delimiter case."),
+                 M, _quoted_argument_close(family, lone)[1])
+        for family in QUOTED_ARGUMENT_CLOSE_FAMILIES
+    }),
+    QUOTED_ARGUMENT_CLOSE_TOOLS,
+) for scenario, lone in zip(QUOTED_ARGUMENT_CLOSE_SCENARIOS, (False, True)))
+
+EDGE.append((
+    QUOTED_MIXED_DIALECT_SCENARIO,
+    "Native mode, default initialization: the string argument `content` documents the DSML call syntax. "
+    "Its first example opens in the other DSML dialect, uses a parameter header without a `string` "
+    "attribute and closes in the dialect of the call; its second example holds a bare calls close outside "
+    "any block. Deliver the whole input in one push, then finish. One `write` call carries `path`, the "
+    "whole `content` and `i`. Only the DSML grammars have a second dialect of their own markers. "
+    "Related: arg_string_quoted_call_block quotes a well-formed call of the same dialect.",
+    ["I7"], [],
+    {"starting_state": "None", "tool_output_mode": "Native", "named_tool": None},
+    {"finish_reason": "stop", "single_chunk": True},
+    OnlyFamilies({
+        family: (_quoted_mixed_dialect(family)[0],
+                 D("UNSUPPORTED", "No peer capture recorded for this DSML dialect case."),
+                 M, _quoted_mixed_dialect(family)[1])
+        for family in QUOTED_MIXED_DIALECT_FAMILIES
+    }),
+    QUOTED_ARGUMENT_CLOSE_TOOLS,
+))
 
 
 _TEMPLATE_FAMILIES = tuple(FAMILIES)

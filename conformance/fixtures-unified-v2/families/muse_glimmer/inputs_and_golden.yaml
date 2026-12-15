@@ -103,6 +103,23 @@ tools:
       - value
       additionalProperties: false
     strict: true
+  tools_8d726711ed738253:
+  - name: write
+    parameters:
+      type: object
+      properties:
+        path:
+          type: string
+        content:
+          type: string
+        i:
+          type: string
+  - name: read
+    parameters:
+      type: object
+      properties:
+        path:
+          type: string
   tools_84d891e8e63c96d4:
   - name: schema_probe
     parameters:
@@ -2134,6 +2151,36 @@ requests:
     - 1
     - 7
     finish_step: true
+  04f6c18f1f6e474bdc5186318b51af4149ebc340d358ebaf5856d9cd0172834a:
+    input: '<|start|>assistant to=write<|message|><atem:function_calls>
+
+      <atem:invoke name="write">
+
+      <atem:parameter name="path">docs/format.md</atem:parameter>
+
+      <atem:parameter name="content"># Format
+
+
+      ```
+
+      <atem:function_calls>
+
+      <atem:invoke name="read">
+
+      <atem:parameter name="path">app/main.py</atem:parameter>
+
+      </atem:invoke>
+
+      </atem:function_calls>
+
+      ```</atem:parameter>
+
+      <atem:parameter name="i">doc</atem:parameter>
+
+      </atem:invoke>
+
+      </atem:function_calls><|eom|>'
+    tools: tools_8d726711ed738253
   050a6052c4e462d02d40c5699314d629f1d7928fb7292d07c3c952fed9c96858:
     input: '<|start|>assistant to=schema_probe<|message|><atem:function_calls>
 
@@ -4476,6 +4523,21 @@ requests:
     chunk_sizes:
     - 95
     finish_step: true
+  4e637ed3fe5724a09b799bd5c48933db338b9bc8f03cb803c97f0c9110387d53:
+    input: '<|start|>assistant to=write<|message|><atem:function_calls>
+
+      <atem:invoke name="write">
+
+      <atem:parameter name="path">docs/format.md</atem:parameter>
+
+      <atem:parameter name="content">the close tag is </atem:parameter> here</atem:parameter>
+
+      <atem:parameter name="i">doc</atem:parameter>
+
+      </atem:invoke>
+
+      </atem:function_calls><|eom|>'
+    tools: tools_8d726711ed738253
   4eddcc806624a5fea980f7ffcabef278003eaab27b74e20f2d03d120bdbe9f5c:
     input: '<|start|>assistant to=schema_probe<|message|><atem:function_calls>
 
@@ -15256,3 +15318,44 @@ cases:
     golden:
     - kind: reasoning
       text: Let me think, I should run this command "grep -v '
+  arg_string_quoted_call_block:
+    description: 'Native mode, default initialization: the string argument `content` quotes the body of one native call without its message framing, whose markup holds the delimiter that ends an argument, and the argument `i` follows. Deliver the whole input in one push, then finish. One `write` call carries `path`, the whole `content` and `i`; the quoted markup is not dispatched. Family oracle: `</atem:parameter>` has no escaped form. It ends the value only where the rest of the call stays well-formed, so the quoted copy is data. Related: arg_string_quoted_own_close quotes a lone closing delimiter; arg_marker_in_string quotes a marker that cannot end the value.'
+    policy:
+    - I7
+    display_id: UNIFIED.7-tool-argument-text-preservation-arg_string_quoted_call_block
+    request: 04f6c18f1f6e474bdc5186318b51af4149ebc340d358ebaf5856d9cd0172834a
+    golden:
+    - kind: tool_call
+      name: write
+      arguments:
+        path: docs/format.md
+        content: '# Format
+
+
+          ```
+
+          <atem:function_calls>
+
+          <atem:invoke name="read">
+
+          <atem:parameter name="path">app/main.py</atem:parameter>
+
+          </atem:invoke>
+
+          </atem:function_calls>
+
+          ```'
+        i: doc
+  arg_string_quoted_own_close:
+    description: 'Native mode, default initialization: the string argument `content` quotes a lone copy of the delimiter that ends it, and the argument `i` follows. Deliver the whole input in one push, then finish. One `write` call carries `path`, the whole `content` and `i`. Family oracle: `</atem:parameter>` has no escaped form. It ends the value only where the rest of the call stays well-formed, so the quoted copy is data. Related: arg_string_quoted_call_block quotes a complete call; arg_marker_in_string quotes a marker that cannot end the value.'
+    policy:
+    - I7
+    display_id: UNIFIED.7-tool-argument-text-preservation-arg_string_quoted_own_close
+    request: 4e637ed3fe5724a09b799bd5c48933db338b9bc8f03cb803c97f0c9110387d53
+    golden:
+    - kind: tool_call
+      name: write
+      arguments:
+        path: docs/format.md
+        content: the close tag is </atem:parameter> here
+        i: doc

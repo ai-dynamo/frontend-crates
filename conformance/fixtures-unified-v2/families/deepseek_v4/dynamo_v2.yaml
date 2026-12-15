@@ -8458,3 +8458,98 @@ records:
         - kind: text
           text: '{"note":"</think>"}'
       - expected: []
+  arg_string_quoted_call_block:
+    case_key: UNIFIED.7-tool-argument-text-preservation-arg_string_quoted_call_block
+    request: dc6235124ab980d5c88ed38cb0dba417a43dbe4552f83b8feb2b8d4a4ca73d18
+    output:
+      assembled:
+      - kind: tool_call
+        name: write
+        arguments: '{"path":"docs/format.md","content":"# Format\n\n```\n<｜DSML｜tool_calls><｜DSML｜invoke name=\"read\"><｜DSML｜parameter name=\"path\" string=\"true\">app/main.py"}'
+      - kind: text
+        text: '
+
+          ```</｜DSML｜parameter><｜DSML｜parameter name="i" string="true">doc</｜DSML｜parameter>'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: write
+          arguments: ''
+          complete: false
+        - kind: tool_call
+          name: null
+          arguments: '{"path":"docs/format.md","content":"# Format\n\n```\n<｜DSML｜tool_calls><｜DSML｜invoke name=\"read\"><｜DSML｜parameter name=\"path\" string=\"true\">app/main.py"}'
+          complete: true
+        - kind: text
+          text: '
+
+            ```</｜DSML｜parameter><｜DSML｜parameter name="i" string="true">doc</｜DSML｜parameter>'
+      - expected: []
+  arg_string_quoted_own_close:
+    case_key: UNIFIED.7-tool-argument-text-preservation-arg_string_quoted_own_close
+    request: da725447fbf77b643c2005e313c4ccaa3f4393435841451e9e4da819b09e8288
+    output:
+      assembled:
+      - kind: tool_call
+        name: write
+        arguments: '{"path":"docs/format.md","content":"the close tag is ","i":"doc"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: write
+          arguments: ''
+          complete: false
+        - kind: tool_call
+          name: null
+          arguments: '{"path":"docs/format.md","content":"the close tag is ","i":"doc"}'
+          complete: true
+      - expected: []
+  dsml_arg_string_quoted_mixed_dialect_block:
+    case_key: UNIFIED.dsml-arg_string_quoted_mixed_dialect_block
+    request: f7581df3161c3175dbfc4cf79b6ddcf2f989441de30680866b1207ea53453d0f
+    output:
+      assembled:
+      - kind: tool_call
+        name: write
+        arguments: '{"path":"docs/format.md","content":"# DeepSeek Tool Call Format\n\n```\n<｜DSML｜ calls>\n<｜DSML｜ invoke name=\"read\">\n<｜DSML｜parameter name=\"path\">app/main.py"}'
+      - kind: text
+        text: '
+
+          ```
+
+
+          A broken call with only the closing tags:
+
+
+          ```
+
+          </invoke>
+
+
+          ```</｜DSML｜parameter><｜DSML｜parameter name="i" string="true">doc</｜DSML｜parameter>'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: write
+          arguments: ''
+          complete: false
+        - kind: tool_call
+          name: null
+          arguments: '{"path":"docs/format.md","content":"# DeepSeek Tool Call Format\n\n```\n<｜DSML｜ calls>\n<｜DSML｜ invoke name=\"read\">\n<｜DSML｜parameter name=\"path\">app/main.py"}'
+          complete: true
+        - kind: text
+          text: '
+
+            ```
+
+
+            A broken call with only the closing tags:
+
+
+            ```
+
+            </invoke>
+
+
+            ```</｜DSML｜parameter><｜DSML｜parameter name="i" string="true">doc</｜DSML｜parameter>'
+      - expected: []

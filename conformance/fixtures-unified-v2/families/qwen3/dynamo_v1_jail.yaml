@@ -1,4 +1,4 @@
-capture_selection: {"family":"qwen3","implementation":"dynamo_v1_jail","lineage":[{"family":"qwen3","implementation":"dynamo_v1_jail","kind":"history","path":"conformance/fixtures-unified-v2/families/qwen3/dynamo_v1_jail-11.0.13.yaml","version":"11.0.13"}],"mode":"unified","payload_sha256":"5e96845838234cfc1fdbb214a9d75ab281982ff815e379ed793e0e31d82ee70e","source":"conformance/fixtures-unified-v2/families/qwen3/dynamo_v1_jail-11.0.13.yaml","surface":"unified","version":"11.0.13"}
+capture_selection: {"family":"qwen3","implementation":"dynamo_v1_jail","lineage":[{"family":"qwen3","implementation":"dynamo_v1_jail","kind":"history","path":"conformance/fixtures-unified-v2/families/qwen3/dynamo_v1_jail-11.0.13.yaml","version":"11.0.13"}],"mode":"unified","payload_sha256":"3fb94601472a9caa345b99fcc216de5508dbe1d4b5d16a6d4b79d0c556f89973","source":"conformance/fixtures-unified-v2/families/qwen3/dynamo_v1_jail-11.0.13.yaml","surface":"unified","version":"11.0.13"}
 document:
   mode: unified
 schema_version: 3
@@ -41,6 +41,11 @@ origins:
     source_sha256: c61e8ef43b7437f7b4e4c47f21278aadbbd7e5bac4b665fe80de43a8771081c1
     adapter_sha256: 0cf8ddfc9b936660b925f478d3b80f9d21727e1c86fd0dfc4b1c06bcd677a10f
     job_sha256: c75161b810e6ae26a92f9106f56efe57c930a15e298a1588e5e91fe4914001d3
+  origin_02a1aed7e2d44b29:
+    crate_version: 11.0.13
+    source_sha256: 5d8ada352d7850ce3bcd740bc93135e46ef559558be74d2fec6bb8b78088ff63
+    adapter_sha256: ca08aafa758127cfab9a39834e7c3d668295de9b2af9c9432a362629837f149c
+    job_sha256: a9a52ebe3ad17abc2aeb168bdd35eb47654947783c39edc5cc84c73e3f828be5
 producers:
   producer_5ed92f390b270cdc:
     captured_with:
@@ -70,6 +75,10 @@ producers:
     captured_with:
       dynamo_v1_jail: 11.0.13
     capture_origin: origin_2ec4032faca3787f
+  producer_43419c3d7c41558f:
+    captured_with:
+      dynamo_v1_jail: 11.0.13
+    capture_origin: origin_02a1aed7e2d44b29
 contexts:
   context_733e20a41c753a40:
     mode: unified
@@ -63425,6 +63434,68 @@ contexts:
         results_sha256: 8e6f8563a2d575d3acad9c8b6420fdacf9afd709bdb0c515e8bd5650c5a43114
         source_sha256: c61e8ef43b7437f7b4e4c47f21278aadbbd7e5bac4b665fe80de43a8771081c1
         version: 11.0.13
+  context_8b4098702a6fb61a:
+    mode: unified
+    record_metadata:
+      batch_final:
+        reasoning_text: ''
+        normal_text: '
+
+          ```
+
+          </parameter>
+
+          <parameter=i>
+
+          doc
+
+          </parameter>
+
+          </function>
+
+          </tool_call>'
+        calls:
+        - name: write
+          arguments: '{"path":"docs/format.md","content":"# Format\n\n```\n<tool_call>\n<function=read>\n<parameter=path>\napp/main.py"}'
+      dynamo_v1_jail_capture_provenance:
+        implementation: dynamo_v1_jail
+        version: 11.0.13
+        source_sha256: 5d8ada352d7850ce3bcd740bc93135e46ef559558be74d2fec6bb8b78088ff63
+        adapter_sha256: ca08aafa758127cfab9a39834e7c3d668295de9b2af9c9432a362629837f149c
+        job_sha256: a9a52ebe3ad17abc2aeb168bdd35eb47654947783c39edc5cc84c73e3f828be5
+        crate_checksum: 5d539ebe2b7528a53e0b18cc833c7c51dac474172566c1249c82aa0f41705a90
+        cargo_lock_sha256: a8ca4211402b9acbaa8569069cbc0e93f0799c2521dccfab6a07f4c6c91908bc
+        compatibility_flags:
+        - conformance_async_tool_api
+        - conformance_tool_api_schemas
+        - conformance_gpt_oss_no_reasoning_init
+        - conformance_reasoning_context
+        results_sha256: 87a7d4fdf89d07d649c1559bbddecf22165859f5467c20b9c42769722eeab6fc
+        binary_sha256: f3f1d0ad7526668b7f70081e516aecbe2fe786fd156e9026027faeb8f8590f6a
+  context_a850cfc67deb8238:
+    mode: unified
+    record_metadata:
+      batch_final:
+        reasoning_text: ''
+        normal_text: ''
+        calls:
+        - name: write
+          arguments: '{"path":"docs/format.md","content":"the close tag is","i":"doc"}'
+      dynamo_v1_jail_capture_provenance:
+        implementation: dynamo_v1_jail
+        version: 11.0.13
+        source_sha256: 5d8ada352d7850ce3bcd740bc93135e46ef559558be74d2fec6bb8b78088ff63
+        adapter_sha256: ca08aafa758127cfab9a39834e7c3d668295de9b2af9c9432a362629837f149c
+        job_sha256: a9a52ebe3ad17abc2aeb168bdd35eb47654947783c39edc5cc84c73e3f828be5
+        crate_checksum: 5d539ebe2b7528a53e0b18cc833c7c51dac474172566c1249c82aa0f41705a90
+        cargo_lock_sha256: a8ca4211402b9acbaa8569069cbc0e93f0799c2521dccfab6a07f4c6c91908bc
+        compatibility_flags:
+        - conformance_async_tool_api
+        - conformance_tool_api_schemas
+        - conformance_gpt_oss_no_reasoning_init
+        - conformance_reasoning_context
+        results_sha256: 87a7d4fdf89d07d649c1559bbddecf22165859f5467c20b9c42769722eeab6fc
+        binary_sha256: f3f1d0ad7526668b7f70081e516aecbe2fe786fd156e9026027faeb8f8590f6a
 record_defaults:
   member: conformance/fixtures-unified-v2/families/qwen3/dynamo_v1_jail-11.0.13.yaml
   producer: producer_ec9e99e29266d70a
@@ -66667,3 +66738,39 @@ records:
     unavailable:
       code: unsupported_request_mode
       detail: Legacy pipeline cannot apply this authored initialization, finish reason, or chunk schedule
+  arg_string_quoted_call_block:
+    case_key: arg_string_quoted_call_block
+    producer: producer_43419c3d7c41558f
+    context: context_8b4098702a6fb61a
+    request: 3ac4a888c89fad493b43b3a4300d63bb5a4063c97e7ece25240c45c14916c1da
+    output:
+      assembled:
+      - kind: text
+        text: '
+
+          ```
+
+          </parameter>
+
+          <parameter=i>
+
+          doc
+
+          </parameter>
+
+          </function>
+
+          </tool_call>'
+      - kind: tool_call
+        name: write
+        arguments: '{"path":"docs/format.md","content":"# Format\n\n```\n<tool_call>\n<function=read>\n<parameter=path>\napp/main.py"}'
+  arg_string_quoted_own_close:
+    case_key: arg_string_quoted_own_close
+    producer: producer_43419c3d7c41558f
+    context: context_a850cfc67deb8238
+    request: a0239b7d05248b9821fdb2a2b192d67193d9e6a34852f731edd093ba995aed22
+    output:
+      assembled:
+      - kind: tool_call
+        name: write
+        arguments: '{"path":"docs/format.md","content":"the close tag is","i":"doc"}'

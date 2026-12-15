@@ -1,4 +1,4 @@
-capture_selection: {"family":"deepseek_v41","implementation":"dynamo_v1","lineage":[{"family":"deepseek_v41","implementation":"dynamo_v1","kind":"history","path":"conformance/fixtures-unified-v2/families/deepseek_v41/dynamo_v1-11.0.13.yaml","version":"11.0.13"}],"mode":"unified","payload_sha256":"0f5b043b5372abadb3a7dd595add36604112a14c253839aed7d8f50340ec0134","source":"conformance/fixtures-unified-v2/families/deepseek_v41/dynamo_v1-11.0.13.yaml","surface":"unified","version":"11.0.13"}
+capture_selection: {"family":"deepseek_v41","implementation":"dynamo_v1","lineage":[{"family":"deepseek_v41","implementation":"dynamo_v1","kind":"history","path":"conformance/fixtures-unified-v2/families/deepseek_v41/dynamo_v1-11.0.13.yaml","version":"11.0.13"}],"mode":"unified","payload_sha256":"6b844ef278d83c6ddf8a207baa2d951b9a9e9d888a201519bbbc665220ec0bd0","source":"conformance/fixtures-unified-v2/families/deepseek_v41/dynamo_v1-11.0.13.yaml","surface":"unified","version":"11.0.13"}
 document:
   mode: unified
 schema_version: 3
@@ -36,6 +36,11 @@ origins:
     source_sha256: 4781105e2fe7a522746b4c47106da7a10587577482e0a3205e970d8a376c516b
     adapter_sha256: c3b5381c7fee19d8ec52cacddc0198145cca85bdc6c1c1064b2c4e8d72cc640a
     job_sha256: 29f8a35ba2f5a0c8a024e6986a440a3add94ef60491e8230a87d3e03ac40cc89
+  origin_ba1dc650d719e3bf:
+    crate_version: 11.0.13
+    source_sha256: 2cb531edeb28801a0552c889cecaa91d0e0c75d6beb70566902c9c0c87557bc5
+    adapter_sha256: 6d57da88736c720c979e560c106d8157602658e273e34f6058a3175cd4554bd7
+    job_sha256: 29c7f307813d5bdf10e904bc8d85b552b1898a316391372cdf8d87f801316980
 producers:
   producer_ef6ba62ff5484a7a:
     captured_with:
@@ -61,6 +66,10 @@ producers:
     captured_with:
       dynamo_v1: 11.0.13
     capture_origin: origin_d8a3ea429a03f089
+  producer_545f4ca7e387cde7:
+    captured_with:
+      dynamo_v1: 11.0.13
+    capture_origin: origin_ba1dc650d719e3bf
 contexts:
   context_a8724dafaeff87c8:
     mode: unified
@@ -48428,6 +48437,87 @@ contexts:
         results_sha256: e4455a0e268e7ad1a4251c3fdf1eb8b6b3bea9db462f75f498537c10f802ce96
         source_sha256: 4781105e2fe7a522746b4c47106da7a10587577482e0a3205e970d8a376c516b
         version: 11.0.13
+  context_72fedaf605b0825e:
+    mode: unified
+    record_metadata:
+      batch_final:
+        reasoning_text: ''
+        normal_text: '<｜DSML｜ calls><｜DSML｜ invoke name="write"><｜DSML｜ parameter name="path" string="true">docs/format.md</｜DSML｜ parameter><｜DSML｜ parameter name="content" string="true"># Format
+
+
+          ```
+
+          <｜DSML｜ calls><｜DSML｜ invoke name="read"><｜DSML｜ parameter name="path" string="true">app/main.py</｜DSML｜ parameter></｜DSML｜ invoke></｜DSML｜ calls>
+
+          ```</｜DSML｜ parameter><｜DSML｜ parameter name="i" string="true">doc</｜DSML｜ parameter></｜DSML｜ invoke></｜DSML｜ calls>'
+        calls: []
+      dynamo_v1_capture_provenance:
+        implementation: dynamo_v1
+        version: 11.0.13
+        source_sha256: 2cb531edeb28801a0552c889cecaa91d0e0c75d6beb70566902c9c0c87557bc5
+        adapter_sha256: 6d57da88736c720c979e560c106d8157602658e273e34f6058a3175cd4554bd7
+        job_sha256: 29c7f307813d5bdf10e904bc8d85b552b1898a316391372cdf8d87f801316980
+        crate_checksum: 5d539ebe2b7528a53e0b18cc833c7c51dac474172566c1249c82aa0f41705a90
+        cargo_lock_sha256: 685dab676b8ef65b2f6279e4ae115996815fca9f03d489cf852e2cf5e725aa36
+        compatibility_flags:
+        - conformance_async_tool_api
+        - conformance_tool_api_schemas
+        - conformance_gpt_oss_no_reasoning_init
+        - conformance_no_jail
+        - conformance_reasoning_context
+        results_sha256: ea4f7390753a41c7dca241e956bab45c10d2baf0e3bfacf643b3c8533d55092f
+        binary_sha256: 4958dba7ff1f17ca7de8b59e91254314102887041c514f5cee7bd53b4f40641b
+  context_63dd790433a93b57:
+    mode: unified
+    record_metadata:
+      batch_final:
+        reasoning_text: ''
+        normal_text: <｜DSML｜ calls><｜DSML｜ invoke name="write"><｜DSML｜ parameter name="path" string="true">docs/format.md</｜DSML｜ parameter><｜DSML｜ parameter name="content" string="true">the close tag is </｜DSML｜ parameter> here</｜DSML｜ parameter><｜DSML｜ parameter name="i" string="true">doc</｜DSML｜ parameter></｜DSML｜ invoke></｜DSML｜ calls>
+        calls: []
+      dynamo_v1_capture_provenance:
+        implementation: dynamo_v1
+        version: 11.0.13
+        source_sha256: 2cb531edeb28801a0552c889cecaa91d0e0c75d6beb70566902c9c0c87557bc5
+        adapter_sha256: 6d57da88736c720c979e560c106d8157602658e273e34f6058a3175cd4554bd7
+        job_sha256: 29c7f307813d5bdf10e904bc8d85b552b1898a316391372cdf8d87f801316980
+        crate_checksum: 5d539ebe2b7528a53e0b18cc833c7c51dac474172566c1249c82aa0f41705a90
+        cargo_lock_sha256: 685dab676b8ef65b2f6279e4ae115996815fca9f03d489cf852e2cf5e725aa36
+        compatibility_flags:
+        - conformance_async_tool_api
+        - conformance_tool_api_schemas
+        - conformance_gpt_oss_no_reasoning_init
+        - conformance_no_jail
+        - conformance_reasoning_context
+        results_sha256: ea4f7390753a41c7dca241e956bab45c10d2baf0e3bfacf643b3c8533d55092f
+        binary_sha256: 4958dba7ff1f17ca7de8b59e91254314102887041c514f5cee7bd53b4f40641b
+  context_efcb07d3be4a4a9b:
+    mode: unified
+    record_metadata:
+      batch_final:
+        reasoning_text: ''
+        normal_text: '<｜DSML｜ calls><｜DSML｜ invoke name="write"><｜DSML｜ parameter name="path" string="true">docs/format.md</｜DSML｜ parameter><｜DSML｜ parameter name="content" string="true"># DeepSeek Tool Call Format
+
+
+          ```
+
+          '
+        calls: []
+      dynamo_v1_capture_provenance:
+        implementation: dynamo_v1
+        version: 11.0.13
+        source_sha256: 2cb531edeb28801a0552c889cecaa91d0e0c75d6beb70566902c9c0c87557bc5
+        adapter_sha256: 6d57da88736c720c979e560c106d8157602658e273e34f6058a3175cd4554bd7
+        job_sha256: 29c7f307813d5bdf10e904bc8d85b552b1898a316391372cdf8d87f801316980
+        crate_checksum: 5d539ebe2b7528a53e0b18cc833c7c51dac474172566c1249c82aa0f41705a90
+        cargo_lock_sha256: 685dab676b8ef65b2f6279e4ae115996815fca9f03d489cf852e2cf5e725aa36
+        compatibility_flags:
+        - conformance_async_tool_api
+        - conformance_tool_api_schemas
+        - conformance_gpt_oss_no_reasoning_init
+        - conformance_no_jail
+        - conformance_reasoning_context
+        results_sha256: ea4f7390753a41c7dca241e956bab45c10d2baf0e3bfacf643b3c8533d55092f
+        binary_sha256: 4958dba7ff1f17ca7de8b59e91254314102887041c514f5cee7bd53b4f40641b
 record_defaults:
   member: conformance/fixtures-unified-v2/families/deepseek_v41/dynamo_v1-11.0.13.yaml
   producer: producer_e55a51bbef273cdf
@@ -51286,3 +51376,42 @@ records:
     unavailable:
       code: unsupported_request_mode
       detail: Legacy pipeline cannot apply this authored initialization, finish reason, or chunk schedule
+  arg_string_quoted_call_block:
+    case_key: arg_string_quoted_call_block
+    producer: producer_545f4ca7e387cde7
+    context: context_72fedaf605b0825e
+    request: 6444fb393276022fdd1682fdd746ecbf1789e72ee54424c17bb49fc84f93d855
+    output:
+      assembled:
+      - kind: text
+        text: '<｜DSML｜ calls><｜DSML｜ invoke name="write"><｜DSML｜ parameter name="path" string="true">docs/format.md</｜DSML｜ parameter><｜DSML｜ parameter name="content" string="true"># Format
+
+
+          ```
+
+          <｜DSML｜ calls><｜DSML｜ invoke name="read"><｜DSML｜ parameter name="path" string="true">app/main.py</｜DSML｜ parameter></｜DSML｜ invoke></｜DSML｜ calls>
+
+          ```</｜DSML｜ parameter><｜DSML｜ parameter name="i" string="true">doc</｜DSML｜ parameter></｜DSML｜ invoke></｜DSML｜ calls>'
+  arg_string_quoted_own_close:
+    case_key: arg_string_quoted_own_close
+    producer: producer_545f4ca7e387cde7
+    context: context_63dd790433a93b57
+    request: 0b4d4b529f008f9ede5e046201354c710c1075789771ee6ab2d0fda7ef239017
+    output:
+      assembled:
+      - kind: text
+        text: <｜DSML｜ calls><｜DSML｜ invoke name="write"><｜DSML｜ parameter name="path" string="true">docs/format.md</｜DSML｜ parameter><｜DSML｜ parameter name="content" string="true">the close tag is </｜DSML｜ parameter> here</｜DSML｜ parameter><｜DSML｜ parameter name="i" string="true">doc</｜DSML｜ parameter></｜DSML｜ invoke></｜DSML｜ calls>
+  dsml_arg_string_quoted_mixed_dialect_block:
+    case_key: dsml_arg_string_quoted_mixed_dialect_block
+    producer: producer_545f4ca7e387cde7
+    context: context_efcb07d3be4a4a9b
+    request: ba2775ee1a29f203446cdce70ef35e28b6b7366a70b11c8d1b696749dede4996
+    output:
+      assembled:
+      - kind: text
+        text: '<｜DSML｜ calls><｜DSML｜ invoke name="write"><｜DSML｜ parameter name="path" string="true">docs/format.md</｜DSML｜ parameter><｜DSML｜ parameter name="content" string="true"># DeepSeek Tool Call Format
+
+
+          ```
+
+          '

@@ -725,6 +725,23 @@ tools:
           enum:
           - 'null'
           - null
+  tools_8d726711ed738253:
+  - name: write
+    parameters:
+      type: object
+      properties:
+        path:
+          type: string
+        content:
+          type: string
+        i:
+          type: string
+  - name: read
+    parameters:
+      type: object
+      properties:
+        path:
+          type: string
   tools_f8e968b4be37d9da:
   - name: a.b
     parameters:
@@ -2408,6 +2425,10 @@ requests:
       <|tool_call:end|>'
     tools: tools_8f1359f32bcc5c31
   2c27e8a4c214a0a6952cf47eed68700ff206bf353ee3338c3970b3fd16e5736d:
+    init:
+      starting_state: Reasoning
+      tool_output_mode: Native
+      named_tool: null
     input: 'Look it up.<|think:end|><|tool_call:start|>lookup_stock
 
       <|tool_arg:start|>symbol<|tool_arg:value|>NVDA<|tool_arg:end|>
@@ -2417,10 +2438,6 @@ requests:
       <|tool_call:end|>
 
       '
-    init:
-      starting_state: Reasoning
-      tool_output_mode: Native
-      named_tool: null
     tools: tools_bc4305bb8be412b3
   2c30808f5aeb46470866e4ebbf43a191b70dd5ab02bad18da9507c572789b3b4:
     input: '<|tool_call:start|>schema_probe
@@ -2828,6 +2845,10 @@ requests:
       <|tool_call:end|>'
     tools: tools_cecec550b41e2979
   51f0239146362c7fb9eccd17056be4ac832a74dfd9a5819d01448722dc050801:
+    init:
+      starting_state: Reasoning
+      tool_output_mode: Native
+      named_tool: null
     input: 'Look it up.<|think:end|><|tool_call:start|>lookup_stock
 
       <|tool_arg:start|>symbol<|tool_arg:value|>NVDA<|tool_arg:end|>
@@ -2839,10 +2860,6 @@ requests:
       <|tool_call:end|>
 
       '
-    init:
-      starting_state: Reasoning
-      tool_output_mode: Native
-      named_tool: null
     tools: tools_bc4305bb8be412b3
   53760ca2dde1151051d8fd9f0ef09f4d7ddd66939fc4a6c83315281d20366d06:
     input: '<|tool_call:start|>capture_payload
@@ -2956,6 +2973,28 @@ requests:
 
       <|tool_call:end|>'
     tools: tools_cbf47ccf5fd2ef00
+  599f28b3fa5a296e4eddb93061ebcd5c3fd897b7dc79217626c5f208a8c15195:
+    input: '<|tool_call:start|>write
+
+      <|tool_arg:start|>path<|tool_arg:value|>docs/format.md<|tool_arg:end|>
+
+      <|tool_arg:start|>content<|tool_arg:value|># Format
+
+
+      ```
+
+      <|tool_call:start|>read
+
+      <|tool_arg:start|>path<|tool_arg:value|>app/main.py<|tool_arg:end|>
+
+      <|tool_call:end|>
+
+      ```<|tool_arg:end|>
+
+      <|tool_arg:start|>i<|tool_arg:value|>doc<|tool_arg:end|>
+
+      <|tool_call:end|>'
+    tools: tools_8d726711ed738253
   5a5fbe5362887854ef498d4653d34ce0b9c763182d7395f1d0484ad6ded83bf8:
     input: <|think:start|>thinking but stream ends
     tools: tools_cbf47ccf5fd2ef00
@@ -3336,6 +3375,10 @@ requests:
       <|tool_call:end|>'
     tools: tools_d1fedfe44119e682
   821de110bae794f8c48a935a1e6ad666788ba5862c95cc69d98dba76472638d0:
+    init:
+      starting_state: Reasoning
+      tool_output_mode: Native
+      named_tool: null
     input: 'Set flags.<|think:end|><|tool_call:start|>set_flags
 
       <|tool_arg:start|>a<|tool_arg:value|>yes<|tool_arg:end|>
@@ -3347,10 +3390,6 @@ requests:
       <|tool_call:end|>
 
       '
-    init:
-      starting_state: Reasoning
-      tool_output_mode: Native
-      named_tool: null
     tools: tools_2b768872bd725048
   8243b60b6b60c3388ff10f3d78030387b135d43b365cab519f0344789df699c4:
     input: '<|tool_call:start|>schema_probe
@@ -3638,6 +3677,17 @@ requests:
       named_tool: null
     input: The literal 'doesn't <|tool_call:start|> marker' stays quoted.
     tools: tools_cbf47ccf5fd2ef00
+  9aff768551d42826cd3ca707da9985c27b6f0926953770c778dbf3c1f128f52c:
+    input: '<|tool_call:start|>write
+
+      <|tool_arg:start|>path<|tool_arg:value|>docs/format.md<|tool_arg:end|>
+
+      <|tool_arg:start|>content<|tool_arg:value|>the close tag is <|tool_arg:end|> here<|tool_arg:end|>
+
+      <|tool_arg:start|>i<|tool_arg:value|>doc<|tool_arg:end|>
+
+      <|tool_call:end|>'
+    tools: tools_8d726711ed738253
   9b68d5a528011baceb35d270bc409fa0f7b87a4d8a6a0ffe7e10d921726cfeb9:
     input: '<|tool_call:start|>run
 
@@ -8730,10 +8780,10 @@ cases:
 
           '
   blank_framing_after_reasoning:
-    description: 'Reasoning, then a newline-framed call and nothing visible: reasoning and the call survive. Nemotron V3 and Solar Open2 emit no framing text; every other family keeps it.'
     policy:
     - P8
     - I2
+    description: 'Reasoning, then a newline-framed call and nothing visible: reasoning and the call survive. Nemotron V3 and Solar Open2 emit no framing text; every other family keeps it.'
     display_id: UNIFIED.11-blank_framing_after_reasoning
     request: 5c670281ae6b30f84150b028b75961c0e784162284077067379a141050e9323e
     golden:
@@ -8744,10 +8794,10 @@ cases:
       arguments:
         city: Paris
   blank_framing_between_calls_single_chunk:
-    description: Two calls framed by newlines before, between, and after them, delivered in one push. Nemotron V3 and Solar Open2 emit no text; every other family keeps the newlines.
     policy:
     - P8
     - I6
+    description: Two calls framed by newlines before, between, and after them, delivered in one push. Nemotron V3 and Solar Open2 emit no text; every other family keeps the newlines.
     display_id: UNIFIED.8-blank_framing_between_calls_single_chunk
     request: 53d109e37efc4d99875d4b9ae65e4632d2dac0c698afdcd0187b85d578907808
     golden:
@@ -8760,10 +8810,10 @@ cases:
       arguments:
         city: Tokyo
   blank_framing_prose_after_call:
-    description: 'Framing newline, a call, then visible prose: the turn has visible text, so every whitespace byte is kept. Nemotron V3 holds the leading newline and releases it in front of the prose, so its text follows the call; Solar Open2 drops that framing newline at the call and keeps only the newline before the prose; every other family keeps it before the call.'
     policy:
     - P8
     - I1
+    description: 'Framing newline, a call, then visible prose: the turn has visible text, so every whitespace byte is kept. Nemotron V3 holds the leading newline and releases it in front of the prose, so its text follows the call; Solar Open2 drops that framing newline at the call and keeps only the newline before the prose; every other family keeps it before the call.'
     display_id: UNIFIED.8-blank_framing_prose_after_call
     request: 5749fa94dfba47b36546cc8613bc7f257b29ea8526abc98169d9128ef312efc9
     golden:
@@ -8776,10 +8826,10 @@ cases:
 
         Done.'
   blank_framing_tool_only:
-    description: A tool-only turn frames its call with a newline on each side, as Nemotron emits it. The tag-aligned schedule delivers each newline in its own chunk. Nemotron V3 and Solar Open2 emit no text; every other family keeps the newlines.
     policy:
     - P8
     - I5
+    description: A tool-only turn frames its call with a newline on each side, as Nemotron emits it. The tag-aligned schedule delivers each newline in its own chunk. Nemotron V3 and Solar Open2 emit no text; every other family keeps the newlines.
     display_id: UNIFIED.8-blank_framing_tool_only
     request: c84e0041063632e5d418722913aaa1fa626c64668c04066397d06131664d0c8e
     golden:
@@ -8788,10 +8838,10 @@ cases:
       arguments:
         city: Paris
   blank_framing_with_prose:
-    description: 'Visible prose before the call: the turn has visible text, so every whitespace byte, including the newline after the call, is kept by every family except Solar Open2, which drops the newline after the call because its template writes that framing itself.'
     policy:
     - P8
     - I1
+    description: 'Visible prose before the call: the turn has visible text, so every whitespace byte, including the newline after the call, is kept by every family except Solar Open2, which drops the newline after the call because its template writes that framing itself.'
     display_id: UNIFIED.8-blank_framing_with_prose
     request: 2b5265d4fc264f7bdb6ab65d6b32b8bfa45bd335cb35a4e16dda8c33bb1da53f
     golden:
@@ -8805,9 +8855,9 @@ cases:
       arguments:
         city: Paris
   solar_open2_boolean_aliases:
-    description: Under a boolean schema Solar also reads `yes` and `1` as true, as the supplier parser does; `0` stays false. Other values keep the shared Qwen3 converter's typing.
     policy:
     - I7
+    description: Under a boolean schema Solar also reads `yes` and `1` as true, as the supplier parser does; `0` stays false. Other values keep the shared Qwen3 converter's typing.
     display_id: UNIFIED.solar-boolean_aliases
     request: 821de110bae794f8c48a935a1e6ad666788ba5862c95cc69d98dba76472638d0
     golden:
@@ -8820,10 +8870,10 @@ cases:
         b: true
         c: false
   solar_open2_framing_newlines_with_prose:
-    description: 'Visible text before two calls: the template''s newline between the calls and after the last one is call framing even though the turn has visible text, so neither is returned as content (P8). The template renders content verbatim and writes those newlines itself; supplier vLLM returns `Checking both.` too.'
     policy:
     - P8
     - I1
+    description: 'Visible text before two calls: the template''s newline between the calls and after the last one is call framing even though the turn has visible text, so neither is returned as content (P8). The template renders content verbatim and writes those newlines itself; supplier vLLM returns `Checking both.` too.'
     display_id: UNIFIED.solar-framing_newlines_with_prose
     request: 72db79bd4c8ff2013357731cc7f6c22d5d1172bf0c174866402bb7b14c0d62cf
     golden:
@@ -8838,9 +8888,9 @@ cases:
       arguments:
         city: Tokyo
   solar_open2_unknown_tool_null_value:
-    description: 'With no schema a literal `null` becomes JSON null, unlike every other schema-less value: Solar types values with the shared Qwen3 converter, which reads `null` before it looks for a schema.'
     policy:
     - I7
+    description: 'With no schema a literal `null` becomes JSON null, unlike every other schema-less value: Solar types values with the shared Qwen3 converter, which reads `null` before it looks for a schema.'
     display_id: UNIFIED.solar-unknown_tool_null_value
     request: 2c27e8a4c214a0a6952cf47eed68700ff206bf353ee3338c3970b3fd16e5736d
     golden:
@@ -8852,9 +8902,9 @@ cases:
         symbol: NVDA
         venue: null
   solar_open2_unknown_tool_untyped_values:
-    description: A call to a tool the request does not offer keeps its name, and with no schema these values stay the literal string. A literal `null` is the exception (`solar_open2_unknown_tool_null_value`).
     policy:
     - I7
+    description: A call to a tool the request does not offer keeps its name, and with no schema these values stay the literal string. A literal `null` is the exception (`solar_open2_unknown_tool_null_value`).
     display_id: UNIFIED.solar-unknown_tool_untyped_values
     request: 51f0239146362c7fb9eccd17056be4ac832a74dfd9a5819d01448722dc050801
     golden:
@@ -8866,3 +8916,40 @@ cases:
         symbol: NVDA
         count: '3'
         live: 'true'
+  arg_string_quoted_call_block:
+    description: 'Native mode, default initialization: the string argument `content` quotes one complete native call, whose markup holds the delimiter that ends an argument, and the argument `i` follows. Deliver the whole input in one push, then finish. One `write` call carries `path`, the whole `content` and `i`; the quoted markup is not dispatched. Family oracle: `<|tool_arg:end|>` has no escaped form. It ends the value only where the rest of the call stays well-formed, so the quoted copy is data. Related: arg_string_quoted_own_close quotes a lone closing delimiter; arg_marker_in_string quotes a marker that cannot end the value.'
+    policy:
+    - I7
+    display_id: UNIFIED.7-tool-argument-text-preservation-arg_string_quoted_call_block
+    request: 599f28b3fa5a296e4eddb93061ebcd5c3fd897b7dc79217626c5f208a8c15195
+    golden:
+    - kind: tool_call
+      name: write
+      arguments:
+        path: docs/format.md
+        content: '# Format
+
+
+          ```
+
+          <|tool_call:start|>read
+
+          <|tool_arg:start|>path<|tool_arg:value|>app/main.py<|tool_arg:end|>
+
+          <|tool_call:end|>
+
+          ```'
+        i: doc
+  arg_string_quoted_own_close:
+    description: 'Native mode, default initialization: the string argument `content` quotes a lone copy of the delimiter that ends it, and the argument `i` follows. Deliver the whole input in one push, then finish. One `write` call carries `path`, the whole `content` and `i`. Family oracle: `<|tool_arg:end|>` has no escaped form. It ends the value only where the rest of the call stays well-formed, so the quoted copy is data. Related: arg_string_quoted_call_block quotes a complete call; arg_marker_in_string quotes a marker that cannot end the value.'
+    policy:
+    - I7
+    display_id: UNIFIED.7-tool-argument-text-preservation-arg_string_quoted_own_close
+    request: 9aff768551d42826cd3ca707da9985c27b6f0926953770c778dbf3c1f128f52c
+    golden:
+    - kind: tool_call
+      name: write
+      arguments:
+        path: docs/format.md
+        content: the close tag is <|tool_arg:end|> here
+        i: doc

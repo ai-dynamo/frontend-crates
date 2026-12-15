@@ -1,4 +1,4 @@
-capture_selection: {"family":"minimax_m3","implementation":"dynamo_v1","lineage":[{"family":"minimax_m3","implementation":"dynamo_v1","kind":"history","path":"conformance/fixtures-unified-v2/families/minimax_m3/dynamo_v1-11.0.13.yaml","version":"11.0.13"}],"mode":"unified","payload_sha256":"bbbfec76fce97747786ecf01251b47289b00e657d06449a399e048a3bebf63c8","source":"conformance/fixtures-unified-v2/families/minimax_m3/dynamo_v1-11.0.13.yaml","surface":"unified","version":"11.0.13"}
+capture_selection: {"family":"minimax_m3","implementation":"dynamo_v1","lineage":[{"family":"minimax_m3","implementation":"dynamo_v1","kind":"history","path":"conformance/fixtures-unified-v2/families/minimax_m3/dynamo_v1-11.0.13.yaml","version":"11.0.13"}],"mode":"unified","payload_sha256":"6d2e23fc1695ef2eb76339de96688e07a339ee4a00f80bef54d15de08e2ea721","source":"conformance/fixtures-unified-v2/families/minimax_m3/dynamo_v1-11.0.13.yaml","surface":"unified","version":"11.0.13"}
 document:
   mode: unified
 schema_version: 3
@@ -51,6 +51,11 @@ origins:
     source_sha256: 4781105e2fe7a522746b4c47106da7a10587577482e0a3205e970d8a376c516b
     adapter_sha256: c3b5381c7fee19d8ec52cacddc0198145cca85bdc6c1c1064b2c4e8d72cc640a
     job_sha256: 8aa5bf4cd176b0fd70da3b363b6e932f731dd6df8d18e8f2d4782f684354d5af
+  origin_dbb5b36ef36fa7d1:
+    crate_version: 11.0.13
+    source_sha256: 2cb531edeb28801a0552c889cecaa91d0e0c75d6beb70566902c9c0c87557bc5
+    adapter_sha256: 6d57da88736c720c979e560c106d8157602658e273e34f6058a3175cd4554bd7
+    job_sha256: 4aa60495c31b71515356a72be1d53ccbd4a47812585194404b567227cfc51cae
 producers:
   producer_fb99ed97bafff494:
     captured_with:
@@ -88,6 +93,10 @@ producers:
     captured_with:
       dynamo_v1: 11.0.13
     capture_origin: origin_816dc455c5df1629
+  producer_c4d300819fa9eafe:
+    captured_with:
+      dynamo_v1: 11.0.13
+    capture_origin: origin_dbb5b36ef36fa7d1
 contexts:
   context_ea04316e572d55eb:
     mode: unified
@@ -55883,6 +55892,56 @@ contexts:
         results_sha256: b7de3c70152322f828d8f9018dff11f4e68a6822eb649c5a858e72397030f277
         source_sha256: 4781105e2fe7a522746b4c47106da7a10587577482e0a3205e970d8a376c516b
         version: 11.0.13
+  context_0551e5686b0ee0aa:
+    mode: unified
+    record_metadata:
+      batch_final:
+        reasoning_text: ''
+        normal_text: ''
+        calls:
+        - name: write
+          arguments: '{"path":"docs/format.md"}'
+      dynamo_v1_capture_provenance:
+        implementation: dynamo_v1
+        version: 11.0.13
+        source_sha256: 2cb531edeb28801a0552c889cecaa91d0e0c75d6beb70566902c9c0c87557bc5
+        adapter_sha256: 6d57da88736c720c979e560c106d8157602658e273e34f6058a3175cd4554bd7
+        job_sha256: 4aa60495c31b71515356a72be1d53ccbd4a47812585194404b567227cfc51cae
+        crate_checksum: 5d539ebe2b7528a53e0b18cc833c7c51dac474172566c1249c82aa0f41705a90
+        cargo_lock_sha256: 685dab676b8ef65b2f6279e4ae115996815fca9f03d489cf852e2cf5e725aa36
+        compatibility_flags:
+        - conformance_async_tool_api
+        - conformance_tool_api_schemas
+        - conformance_gpt_oss_no_reasoning_init
+        - conformance_no_jail
+        - conformance_reasoning_context
+        results_sha256: 185e1049b1e59cab4c47ba51e78bbf129a2e667fcd9e324d8d90104fc087496f
+        binary_sha256: 4958dba7ff1f17ca7de8b59e91254314102887041c514f5cee7bd53b4f40641b
+  context_53556070a7c67e6a:
+    mode: unified
+    record_metadata:
+      batch_final:
+        reasoning_text: ''
+        normal_text: ''
+        calls:
+        - name: write
+          arguments: '{"path":"docs/format.md","content":"the close tag is ","i":"doc"}'
+      dynamo_v1_capture_provenance:
+        implementation: dynamo_v1
+        version: 11.0.13
+        source_sha256: 2cb531edeb28801a0552c889cecaa91d0e0c75d6beb70566902c9c0c87557bc5
+        adapter_sha256: 6d57da88736c720c979e560c106d8157602658e273e34f6058a3175cd4554bd7
+        job_sha256: 4aa60495c31b71515356a72be1d53ccbd4a47812585194404b567227cfc51cae
+        crate_checksum: 5d539ebe2b7528a53e0b18cc833c7c51dac474172566c1249c82aa0f41705a90
+        cargo_lock_sha256: 685dab676b8ef65b2f6279e4ae115996815fca9f03d489cf852e2cf5e725aa36
+        compatibility_flags:
+        - conformance_async_tool_api
+        - conformance_tool_api_schemas
+        - conformance_gpt_oss_no_reasoning_init
+        - conformance_no_jail
+        - conformance_reasoning_context
+        results_sha256: 185e1049b1e59cab4c47ba51e78bbf129a2e667fcd9e324d8d90104fc087496f
+        binary_sha256: 4958dba7ff1f17ca7de8b59e91254314102887041c514f5cee7bd53b4f40641b
 record_defaults:
   member: conformance/fixtures-unified-v2/families/minimax_m3/dynamo_v1-11.0.13.yaml
   producer: producer_fc0f932d59311eaf
@@ -59016,3 +59075,23 @@ records:
     unavailable:
       code: unsupported_request_mode
       detail: Legacy pipeline cannot apply this authored initialization, finish reason, or chunk schedule
+  arg_string_quoted_call_block:
+    case_key: arg_string_quoted_call_block
+    producer: producer_c4d300819fa9eafe
+    context: context_0551e5686b0ee0aa
+    request: 140874b8e2e5da98d133bff5eab1e0f670012bf28c935afdd57f1bf78da04743
+    output:
+      assembled:
+      - kind: tool_call
+        name: write
+        arguments: '{"path":"docs/format.md"}'
+  arg_string_quoted_own_close:
+    case_key: arg_string_quoted_own_close
+    producer: producer_c4d300819fa9eafe
+    context: context_53556070a7c67e6a
+    request: f4cd5148a33204d3522eaaf9d7d839c92d3af3863d55bf207ca0054ef0f1c4a0
+    output:
+      assembled:
+      - kind: tool_call
+        name: write
+        arguments: '{"path":"docs/format.md","content":"the close tag is ","i":"doc"}'

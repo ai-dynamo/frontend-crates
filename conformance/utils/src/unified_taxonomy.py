@@ -106,6 +106,9 @@ UNIFIED_TAX = {
     "conditional_schema_number_types": (7, "30"),
     "reference_object_recursive_and_composed_types": (7, "31"),
     "arg_array_quoted_parameter_close": (7, "28"),
+    # A raw string argument that quotes its own call syntax or closing delimiter.
+    "arg_string_quoted_call_block": (7, "35"),
+    "arg_string_quoted_own_close": (7, "36"),
     "enum_contradicting_declared_type": (7, "32"),
     "deepseek_v41_mixed_control_text_in_string": (7, "3"),
     **{scenario: (7, label.split("-", 1)[1]) for scenario, label, *_ in (*NULL_VARIANTS, *NUMERIC_VARIANTS)},
@@ -432,11 +435,13 @@ UNIFIED_TAX = {
     "blank_framing_after_reasoning": (11, "11"),
     "blank_framing_prose_after_call": (8, "15"),
     "blank_framing_incomplete_call": (5, "5"),
-    # DeepSeek V4 and V4.1 — DSML tool-call separator framing.
+    # DeepSeek V4 and V4.1 — DSML tool-call separator framing, then a string
+    # argument that quotes markup of both DSML dialects.
     **{scenario: ("dsml", str(index)) for index, scenario in enumerate([
         "dsml_separator_two_lf", "dsml_separator_four_lf", "dsml_no_separator",
         "dsml_empty_content_separator", "dsml_bare_invoke_two_lf", "dsml_bare_invoke_four_lf",
         "dsml_whitespace_content_separator", "dsml_reasoning_then_separator",
+        "dsml_arg_string_quoted_mixed_dialect_block",
     ], 1)},
 }
 

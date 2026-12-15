@@ -1,4 +1,4 @@
-capture_selection: {"family":"deepseek_v3_2","implementation":"dynamo_v1_jail","lineage":[{"family":"deepseek_v3_2","implementation":"dynamo_v1_jail","kind":"history","path":"conformance/fixtures-unified-v2/families/deepseek_v3_2/dynamo_v1_jail-11.0.13.yaml","version":"11.0.13"}],"mode":"unified","payload_sha256":"e7af67e4f168443e79682c9d89c80b5bbfd969dabdfdd9e560883ceab1dbac86","source":"conformance/fixtures-unified-v2/families/deepseek_v3_2/dynamo_v1_jail-11.0.13.yaml","surface":"unified","version":"11.0.13"}
+capture_selection: {"family":"deepseek_v3_2","implementation":"dynamo_v1_jail","lineage":[{"family":"deepseek_v3_2","implementation":"dynamo_v1_jail","kind":"history","path":"conformance/fixtures-unified-v2/families/deepseek_v3_2/dynamo_v1_jail-11.0.13.yaml","version":"11.0.13"}],"mode":"unified","payload_sha256":"463ecf497d76dd910fcd814915324e392c1360139ceefbd57296a52b1328a9bf","source":"conformance/fixtures-unified-v2/families/deepseek_v3_2/dynamo_v1_jail-11.0.13.yaml","surface":"unified","version":"11.0.13"}
 document:
   mode: unified
 schema_version: 3
@@ -36,6 +36,11 @@ origins:
     source_sha256: a92988e27e7087c795d36a10b4012fe94eddacb9739172c2ee0968910c7da1ec
     adapter_sha256: 4d373be6ea206898cf758010dc9e742320f2630696c110a9a82fdd3edec7871e
     job_sha256: 7026d8bdb009b994dd587f933f988258a721e94a584ab454416f7eba8c743425
+  origin_d2b0fa2ea80a6a5f:
+    crate_version: 11.0.13
+    source_sha256: 5d8ada352d7850ce3bcd740bc93135e46ef559558be74d2fec6bb8b78088ff63
+    adapter_sha256: ca08aafa758127cfab9a39834e7c3d668295de9b2af9c9432a362629837f149c
+    job_sha256: ff18f7c9bca83cde9ce732728b80dc7b0a41d6b1b9af78b6ebc0be626b72ccf8
 producers:
   producer_9aa7862eb11137ec:
     captured_with:
@@ -61,6 +66,10 @@ producers:
     captured_with:
       dynamo_v1_jail: 11.0.7
     capture_origin: origin_3e06ff7a1173375f
+  producer_ed232b8279005c41:
+    captured_with:
+      dynamo_v1_jail: 11.0.13
+    capture_origin: origin_d2b0fa2ea80a6a5f
 contexts:
   context_33fbc733cef5fefd:
     mode: unified
@@ -36261,6 +36270,106 @@ contexts:
           results_sha256: 38ff47de05c3eddb562f4a4c29d0aa9a6b8a671710f20969822d0c9eacfec457
           binary_sha256: 0e6c51801dac17af27f5d97935e7502ddfb1feb055ced1c49b77715e9d5cc5c2
         resolution: fresh_execution
+  context_94a2f2cd2e153a6d:
+    mode: unified
+    record_metadata:
+      batch_final:
+        reasoning_text: '<｜DSML｜function_calls><｜DSML｜invoke name="write"><｜DSML｜parameter name="path" string="true">docs/format.md</｜DSML｜parameter><｜DSML｜parameter name="content" string="true"># Format
+
+
+          ```
+
+          <｜DSML｜function_calls><｜DSML｜invoke name="read"><｜DSML｜parameter name="path" string="true">app/main.py</｜DSML｜parameter></｜DSML｜invoke></｜DSML｜function_calls>
+
+          ```</｜DSML｜parameter><｜DSML｜parameter name="i" string="true">doc</｜DSML｜parameter></｜DSML｜invoke></｜DSML｜function_calls>'
+        normal_text: ''
+        calls: []
+      dynamo_v1_jail_capture_provenance:
+        implementation: dynamo_v1_jail
+        version: 11.0.13
+        source_sha256: 5d8ada352d7850ce3bcd740bc93135e46ef559558be74d2fec6bb8b78088ff63
+        adapter_sha256: ca08aafa758127cfab9a39834e7c3d668295de9b2af9c9432a362629837f149c
+        job_sha256: ff18f7c9bca83cde9ce732728b80dc7b0a41d6b1b9af78b6ebc0be626b72ccf8
+        crate_checksum: 5d539ebe2b7528a53e0b18cc833c7c51dac474172566c1249c82aa0f41705a90
+        cargo_lock_sha256: a8ca4211402b9acbaa8569069cbc0e93f0799c2521dccfab6a07f4c6c91908bc
+        compatibility_flags:
+        - conformance_async_tool_api
+        - conformance_tool_api_schemas
+        - conformance_gpt_oss_no_reasoning_init
+        - conformance_reasoning_context
+        results_sha256: fef960f0d4ea1ce5c099c9deaf36585e533e9d062742fc7a72e8d3c71f75e301
+        binary_sha256: f3f1d0ad7526668b7f70081e516aecbe2fe786fd156e9026027faeb8f8590f6a
+  context_e36aacf108b5f3ed:
+    mode: unified
+    record_metadata:
+      batch_final:
+        reasoning_text: <｜DSML｜function_calls><｜DSML｜invoke name="write"><｜DSML｜parameter name="path" string="true">docs/format.md</｜DSML｜parameter><｜DSML｜parameter name="content" string="true">the close tag is </｜DSML｜parameter> here</｜DSML｜parameter><｜DSML｜parameter name="i" string="true">doc</｜DSML｜parameter></｜DSML｜invoke></｜DSML｜function_calls>
+        normal_text: ''
+        calls: []
+      dynamo_v1_jail_capture_provenance:
+        implementation: dynamo_v1_jail
+        version: 11.0.13
+        source_sha256: 5d8ada352d7850ce3bcd740bc93135e46ef559558be74d2fec6bb8b78088ff63
+        adapter_sha256: ca08aafa758127cfab9a39834e7c3d668295de9b2af9c9432a362629837f149c
+        job_sha256: ff18f7c9bca83cde9ce732728b80dc7b0a41d6b1b9af78b6ebc0be626b72ccf8
+        crate_checksum: 5d539ebe2b7528a53e0b18cc833c7c51dac474172566c1249c82aa0f41705a90
+        cargo_lock_sha256: a8ca4211402b9acbaa8569069cbc0e93f0799c2521dccfab6a07f4c6c91908bc
+        compatibility_flags:
+        - conformance_async_tool_api
+        - conformance_tool_api_schemas
+        - conformance_gpt_oss_no_reasoning_init
+        - conformance_reasoning_context
+        results_sha256: fef960f0d4ea1ce5c099c9deaf36585e533e9d062742fc7a72e8d3c71f75e301
+        binary_sha256: f3f1d0ad7526668b7f70081e516aecbe2fe786fd156e9026027faeb8f8590f6a
+  context_677b3357b848c845:
+    mode: unified
+    record_metadata:
+      batch_final:
+        reasoning_text: '<｜DSML｜function_calls><｜DSML｜invoke name="write"><｜DSML｜parameter name="path" string="true">docs/format.md</｜DSML｜parameter><｜DSML｜parameter name="content" string="true"># DeepSeek Tool Call Format
+
+
+          ```
+
+          <｜DSML｜ calls>
+
+          <｜DSML｜ invoke name="read">
+
+          <｜DSML｜parameter name="path">app/main.py</｜DSML｜parameter>
+
+          </｜DSML｜invoke>
+
+          </｜DSML｜function_calls>
+
+          ```
+
+
+          A broken call with only the closing tags:
+
+
+          ```
+
+          </invoke>
+
+          </｜DSML｜function_calls>
+
+          ```</｜DSML｜parameter><｜DSML｜parameter name="i" string="true">doc</｜DSML｜parameter></｜DSML｜invoke></｜DSML｜function_calls>'
+        normal_text: ''
+        calls: []
+      dynamo_v1_jail_capture_provenance:
+        implementation: dynamo_v1_jail
+        version: 11.0.13
+        source_sha256: 5d8ada352d7850ce3bcd740bc93135e46ef559558be74d2fec6bb8b78088ff63
+        adapter_sha256: ca08aafa758127cfab9a39834e7c3d668295de9b2af9c9432a362629837f149c
+        job_sha256: ff18f7c9bca83cde9ce732728b80dc7b0a41d6b1b9af78b6ebc0be626b72ccf8
+        crate_checksum: 5d539ebe2b7528a53e0b18cc833c7c51dac474172566c1249c82aa0f41705a90
+        cargo_lock_sha256: a8ca4211402b9acbaa8569069cbc0e93f0799c2521dccfab6a07f4c6c91908bc
+        compatibility_flags:
+        - conformance_async_tool_api
+        - conformance_tool_api_schemas
+        - conformance_gpt_oss_no_reasoning_init
+        - conformance_reasoning_context
+        results_sha256: fef960f0d4ea1ce5c099c9deaf36585e533e9d062742fc7a72e8d3c71f75e301
+        binary_sha256: f3f1d0ad7526668b7f70081e516aecbe2fe786fd156e9026027faeb8f8590f6a
 record_defaults:
   member: conformance/fixtures-unified-v2/families/deepseek_v3_2/dynamo_v1_jail-11.0.13.yaml
   producer: producer_6936617dc2ce3e81
@@ -39255,3 +39364,64 @@ records:
       assembled:
       - kind: reasoning
         text: <｜DSML｜function_calls><｜DSML｜invoke name="schema_probe"><｜DSML｜parameter name="value" string="true">{'a':1}</｜DSML｜parameter></｜DSML｜invoke></｜DSML｜function_calls>
+  arg_string_quoted_call_block:
+    case_key: arg_string_quoted_call_block
+    producer: producer_ed232b8279005c41
+    context: context_94a2f2cd2e153a6d
+    request: 1325c44d520524d807713234db87be1c5eafb5600716e5cfa8ecb1a08a4858c8
+    output:
+      assembled:
+      - kind: reasoning
+        text: '<｜DSML｜function_calls><｜DSML｜invoke name="write"><｜DSML｜parameter name="path" string="true">docs/format.md</｜DSML｜parameter><｜DSML｜parameter name="content" string="true"># Format
+
+
+          ```
+
+          <｜DSML｜function_calls><｜DSML｜invoke name="read"><｜DSML｜parameter name="path" string="true">app/main.py</｜DSML｜parameter></｜DSML｜invoke></｜DSML｜function_calls>
+
+          ```</｜DSML｜parameter><｜DSML｜parameter name="i" string="true">doc</｜DSML｜parameter></｜DSML｜invoke></｜DSML｜function_calls>'
+  arg_string_quoted_own_close:
+    case_key: arg_string_quoted_own_close
+    producer: producer_ed232b8279005c41
+    context: context_e36aacf108b5f3ed
+    request: 82f7a831e17bb51fe5d02578925a55b2bc33984a764a0d1ee98fcf0a050b89a4
+    output:
+      assembled:
+      - kind: reasoning
+        text: <｜DSML｜function_calls><｜DSML｜invoke name="write"><｜DSML｜parameter name="path" string="true">docs/format.md</｜DSML｜parameter><｜DSML｜parameter name="content" string="true">the close tag is </｜DSML｜parameter> here</｜DSML｜parameter><｜DSML｜parameter name="i" string="true">doc</｜DSML｜parameter></｜DSML｜invoke></｜DSML｜function_calls>
+  dsml_arg_string_quoted_mixed_dialect_block:
+    case_key: dsml_arg_string_quoted_mixed_dialect_block
+    producer: producer_ed232b8279005c41
+    context: context_677b3357b848c845
+    request: d05b92eb2bc3ff69ba45b7b3deb9e84bbfbd85c782d822ead9a3e15a5622a6f1
+    output:
+      assembled:
+      - kind: reasoning
+        text: '<｜DSML｜function_calls><｜DSML｜invoke name="write"><｜DSML｜parameter name="path" string="true">docs/format.md</｜DSML｜parameter><｜DSML｜parameter name="content" string="true"># DeepSeek Tool Call Format
+
+
+          ```
+
+          <｜DSML｜ calls>
+
+          <｜DSML｜ invoke name="read">
+
+          <｜DSML｜parameter name="path">app/main.py</｜DSML｜parameter>
+
+          </｜DSML｜invoke>
+
+          </｜DSML｜function_calls>
+
+          ```
+
+
+          A broken call with only the closing tags:
+
+
+          ```
+
+          </invoke>
+
+          </｜DSML｜function_calls>
+
+          ```</｜DSML｜parameter><｜DSML｜parameter name="i" string="true">doc</｜DSML｜parameter></｜DSML｜invoke></｜DSML｜function_calls>'
