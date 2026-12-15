@@ -1,10 +1,13 @@
 // SPDX-FileCopyrightText: Copyright (c) 2024-2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+#[cfg(feature = "baseten")]
 pub mod basetenkenizer;
 pub mod cache;
 pub mod ergo;
+#[cfg(feature = "fastokens")]
 pub mod fastokens;
+#[cfg(feature = "hf")]
 pub mod hf;
 pub mod tekken;
 pub mod tiktoken;
@@ -20,13 +23,16 @@ use std::{fs::File, io::BufReader, ops::Deref, path::Path};
 use anyhow::Context as _;
 pub use anyhow::{Error, Result};
 
+#[cfg(feature = "baseten")]
 pub use basetenkenizer::BasetenTokenizer;
 pub use cache::{
     CacheTokenUsage, CacheTokenUsageFn, CachedTokenizer, L1CacheStats, OrdinaryChunking,
     SharedTokenizerCache, SharedTokenizerCacheStats,
 };
 pub use ergo::{ErgoControlProtocol, ErgoTokenizer};
+#[cfg(feature = "fastokens")]
 pub use fastokens::{FastTikTokenTokenizer, FastTokenizer};
+#[cfg(feature = "hf")]
 pub use hf::HuggingFaceTokenizer;
 pub use tekken::TekkenTokenizer;
 pub use tiktoken::TikTokenTokenizer;
@@ -91,9 +97,14 @@ pub enum TokenizerType {
 pub type Offsets = (usize, usize);
 
 /// Contains the results of tokenizing text: token IDs, string tokens, and their spans
+///
+/// `Hf` exists only with the `hf` feature, which any crate in the build can turn on, so a
+/// match outside this crate needs a wildcard arm.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub enum Encoding {
     /// Hugging Face
+    #[cfg(feature = "hf")]
     Hf(Box<tokenizers::tokenizer::Encoding>),
     /// Sentence Piece
     Sp(Vec<TokenIdType>),
@@ -102,6 +113,7 @@ pub enum Encoding {
 impl Encoding {
     pub fn token_ids(&self) -> &[u32] {
         match self {
+            #[cfg(feature = "hf")]
             Encoding::Hf(inner) => inner.get_ids(),
             Encoding::Sp(inner) => inner,
         }
@@ -119,7 +131,9 @@ pub mod traits {
 
     pub trait Encoder: Send + Sync {
         fn encode(&self, input: &str) -> Result<Encoding>;
-        fn encode_batch(&self, inputs: &[&str]) -> Result<Vec<Encoding>>;
+        fn encode_batch(&self, inputs: &[&str]) -> Result<Vec<Encoding>> {
+            inputs.iter().map(|input| self.encode(input)).collect()
+        }
 
         /// Encode Kimi K3-style renderer segments while preserving trusted
         /// control-token and untrusted content boundaries.
@@ -494,7 +508,7 @@ where
 /// Supported file types are:
 /// - `tekken.json` / `tekken_*.json`: Mistral Tekken tokenizer
 /// - `tokenizer.model` with an Ergo checkpoint declaration: native SentencePiece
-/// - json: HuggingFace tokenizer
+/// - json: Hugging Face tokenizer (requires the `hf` feature)
 /// - model, tiktoken: tiktoken BPE tokenizer (requires `config.json` with a supported
 ///   `model_type` in the same directory; currently: kimi, kimi_k2, kimi_k25, kimi_k3, kimi_k31,
 ///   qwen4_moe)
@@ -507,7 +521,7 @@ pub fn create_tokenizer_from_file(file_path: &str) -> Result<Arc<dyn traits::Tok
 /// Supported file types are:
 /// - `tekken.json` / `tekken_*.json`: Mistral Tekken tokenizer
 /// - `tokenizer.model` with an Ergo checkpoint declaration: native SentencePiece
-/// - json: HuggingFace tokenizer
+/// - json: Hugging Face tokenizer (requires the `hf` feature)
 /// - model, tiktoken: tiktoken BPE tokenizer (requires `config.json` with a supported
 ///   `model_type` in the same directory; currently: kimi, kimi_k2, kimi_k25, kimi_k3, kimi_k31,
 ///   qwen4_moe)
@@ -538,10 +552,15 @@ pub fn create_tokenizer_from_file_with_options(
         .ok_or_else(|| Error::msg("Failed to read file extension".to_string()))?;
 
     match extension {
+        #[cfg(feature = "hf")]
         "json" => {
             let tokenizer = HuggingFaceTokenizer::from_file(file_path)?.with_options(options);
             Ok(Arc::new(tokenizer))
         }
+        #[cfg(not(feature = "hf"))]
+        "json" => Err(Error::msg(
+            "Hugging Face tokenizer support requires the `hf` feature",
+        )),
         "model" | "tiktoken" => {
             let tokenizer = TikTokenTokenizer::from_file_auto(file_path)?.with_options(options);
             Ok(Arc::new(tokenizer))
@@ -550,6 +569,15 @@ pub fn create_tokenizer_from_file_with_options(
             "Unsupported tokenizer file type: .{extension}"
         ))),
     }
+}
+
+#[cfg(all(test, not(feature = "hf")))]
+#[test]
+fn hf_factory_requires_feature() {
+    let error = create_tokenizer_from_file("tokenizer.json")
+        .err()
+        .expect("HF support is disabled");
+    assert!(error.to_string().contains("`hf` feature"));
 }
 
 // With incremental detokenization, we need to consider the final context tokens when handling the initial decode tokens.
@@ -737,6 +765,7 @@ mod decode_stream_unicode_tests {
 
     impl super::traits::Tokenizer for RewritingTokenizer {}
 
+    #[cfg(feature = "hf")]
     #[test]
     fn prompt_suffix_preserves_decode_inputs_and_output() {
         let tokenizer: Arc<dyn super::traits::Tokenizer> = Arc::new(

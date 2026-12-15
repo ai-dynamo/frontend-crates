@@ -713,13 +713,13 @@ pub struct L1CacheStats {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
-
     use super::*;
+    #[cfg(feature = "hf")]
     use crate::{HuggingFaceTokenizer, traits::Tokenizer};
 
     // TinyLlama: real Llama BPE with `<s>` and `</s>` as added tokens with
     // `special: true, normalized: false` — atomic in BPE, safe boundary points.
+    #[cfg(feature = "hf")]
     const TINYLLAMA_PATH: &str = concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/tests/data/sample-models/TinyLlama_v1.1/tokenizer.json"
@@ -727,6 +727,7 @@ mod tests {
 
     const SPECIALS: &[&str] = &["<s>", "</s>"];
 
+    #[cfg(feature = "hf")]
     fn load_tokenizer() -> Arc<dyn Tokenizer> {
         Arc::new(HuggingFaceTokenizer::from_file(TINYLLAMA_PATH).expect("load TinyLlama"))
     }
@@ -807,6 +808,7 @@ mod tests {
         assert_eq!(first_unsafe_overlap(&llama), None);
     }
 
+    #[cfg(feature = "hf")]
     #[test]
     fn insert_then_lookup_finds_shared_prefix() {
         let cache = test_cache(1024 * 1024);
@@ -837,6 +839,7 @@ mod tests {
         assert_eq!(cache.stats().misses, 1);
     }
 
+    #[cfg(feature = "hf")]
     #[test]
     fn hit_increments_hits_counter() {
         let cache = test_cache(1024 * 1024);
@@ -849,6 +852,7 @@ mod tests {
         assert!(cache.stats().hits >= 1);
     }
 
+    #[cfg(feature = "hf")]
     #[test]
     fn merge_invariant_holds_against_uncached_encode() {
         // Load-bearing correctness check: cached prefix + fresh suffix encode must
@@ -882,6 +886,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "hf")]
     #[test]
     fn eviction_respects_memory_budget() {
         // 4 KB budget — tight enough to force eviction after a few inserts.
@@ -902,6 +907,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "hf")]
     #[test]
     fn concurrent_inserts_and_lookups_do_not_corrupt() {
         use std::thread;
@@ -932,6 +938,7 @@ mod tests {
     /// diverging open user turn (no trailing special, so the deepest boundary is the
     /// `<s>` that opens it). Each `turns[i]` shares a strictly longer `</s>`-bounded
     /// prefix with `turns[i + 1]`.
+    #[cfg(feature = "hf")]
     fn growing_chat_turns(n: usize) -> Vec<String> {
         let mut convo = String::from("<s>system\nYou are a helpful assistant.</s>");
         let mut turns = Vec::with_capacity(n);
@@ -944,6 +951,7 @@ mod tests {
         turns
     }
 
+    #[cfg(feature = "hf")]
     #[test]
     fn extend_on_hit_advances_match_depth_each_turn() {
         // The load-bearing behavioral proof. Without extension the match offset is
@@ -994,6 +1002,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "hf")]
     #[test]
     fn extend_on_hit_respects_budget_and_stays_correct() {
         // Tiny budget forces eviction (and over-budget skips) while extending; every
@@ -1029,6 +1038,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "hf")]
     #[test]
     fn concurrent_extend_on_hit_does_not_corrupt() {
         use std::thread;
@@ -1066,6 +1076,7 @@ mod tests {
         assert!(cache.stats().memory_bytes > 0);
     }
 
+    #[cfg(feature = "hf")]
     #[test]
     fn extend_after_match_persists_correct_deepest_entry() {
         let tok = load_tokenizer();
@@ -1136,6 +1147,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "hf")]
     #[test]
     fn extend_without_deeper_boundary_does_not_insert() {
         let tok = load_tokenizer();
@@ -1171,6 +1183,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "hf")]
     #[test]
     fn hash_reuse_does_not_insert_when_either_suffix_encode_fails() {
         let tok = load_tokenizer();
@@ -1197,8 +1210,8 @@ mod tests {
         }
     }
 
+    #[cfg(all(debug_assertions, feature = "hf"))]
     #[test]
-    #[cfg(debug_assertions)]
     fn reused_hashes_reject_mismatched_input_before_insertion() {
         use std::panic::{AssertUnwindSafe, catch_unwind};
 
@@ -1272,6 +1285,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "hf")]
     #[test]
     fn populate_and_encode_matches_uncached_and_seeds_cache() {
         let tok = load_tokenizer();
@@ -1316,6 +1330,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "hf")]
     #[test]
     fn populate_and_encode_handles_inputs_without_special_tokens() {
         let tok = load_tokenizer();
@@ -1331,6 +1346,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "hf")]
     #[test]
     fn populate_and_encode_handles_trailing_special_token() {
         // The boundary at input.len() is excluded, leaving the final `</s>` in the tail.
