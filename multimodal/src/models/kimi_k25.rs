@@ -11,6 +11,7 @@
 //! `<|media_pad|>` and `<|media_end|>` per image, and the model repeats the
 //! pad once per feature token, so the expansion is the pad run alone.
 
+use crate::engine_fields::EngineField;
 use crate::image::decode::{DecodeLimits, decode_native};
 use crate::image::resize::{self, Filter, Resample};
 use crate::models::moonvit::{Navit, NavitPlan};
@@ -82,6 +83,10 @@ impl KimiK25Processor {
 }
 
 impl MmFamilyProcessor for KimiK25Processor {
+    fn engine_fields(&self, item: ProcessedItem) -> Result<Vec<EngineField>> {
+        super::moonvit::engine_fields(item, "grid_thws")
+    }
+
     /// `Image.open(...).convert("RGB")`: the native decode with its alpha
     /// dropped, so the forms known to decode otherwise than Pillow are refused.
     fn decode_image(&self, data: &[u8], limits: &DecodeLimits) -> Result<DecodedMedia> {
