@@ -373,6 +373,10 @@ def test_rust_ci_retains_real_receipts_only_after_tests_start(tmp_path, fault, c
         assert [item["args"] for item in cargo] == [
             ["deny", "--all-features", "check", "bans", "licenses"],
             ["metadata", "--no-deps", "--format-version", "1", "--locked"],
+            ["test", "-p", "dynamo-tokenizers", "--all-targets", "--no-default-features", "--locked"],
+            ["tree", "--locked", "-p", "dynamo-tokenizers", "--no-default-features", "-e", "normal", "--target", "all",
+             "--prefix", "none", "--format", "{p}"],
+            ["test", "-p", "dynamo-tokenizers", "--all-targets", "--no-default-features", "--features", "hf", "--locked"],
             ["test", "--locked", *cargo_tests, "--no-run"],
             ["nextest", "run", "--locked", *cargo_tests,
              "-E", "not binary(unified_parity) or test(/^unified_parser_matches_the_golden_oracle::/)"],

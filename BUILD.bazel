@@ -104,7 +104,18 @@ workspace_crate(
     doc_test = False,
 )
 
-workspace_crate(path = "tokenizers", crate_name = "dynamo_tokenizers")
+workspace_crate(
+    path = "tokenizers",
+    crate_name = "dynamo_tokenizers",
+    crate_features = ["baseten", "fastokens", "hf", "parallel"],
+    test_compile_data = {"kimi_chunked_exactness": [
+        "tokenizers/README.md",
+        "tokenizers/src/cache/l1.rs",
+        "tokenizers/src/cache/mod.rs",
+        "tokenizers/src/lib.rs",
+        "tokenizers/src/tiktoken.rs",
+    ]},
+)
 
 multimodal_tests()
 

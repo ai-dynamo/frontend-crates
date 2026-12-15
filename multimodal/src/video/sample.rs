@@ -20,6 +20,8 @@ pub(crate) const EXACT_F64: u64 = 1 << 53;
 pub enum FrameRule {
     Uniform(UniformFrames),
     GlmWalk(GlmWalk),
+    Stride(StrideFrames),
+    Linspace(LinspaceFrames),
 }
 
 /// `fps` frames per second of source time, spread evenly over the clip,
@@ -122,6 +124,25 @@ pub enum RequestFps {
     AtMost,
 }
 
+/// `num_frames` frames, frame `i` at `floor(i * total_frames / num_frames)`, as
+/// transformers' `default_sample_indices_fn` picks a fixed count
+/// (`np.arange(num_frames) * total_frames // num_frames`). A clip with fewer
+/// frames is an error, as in transformers.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct StrideFrames {
+    pub num_frames: u64,
+}
+
+/// vLLM's default video loader: `n = min(num_frames, total_frames,
+/// trunc(duration * fps))`, at least 1, then `np.linspace(0, total_frames - 1,
+/// n)` truncated. A `None` field sets no bound. Parity reference: vLLM
+/// 7d68d76fe0's `VideoBackend.compute_frames_index_to_sample`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LinspaceFrames {
+    pub num_frames: Option<u64>,
+    pub fps: Option<f64>,
+}
+
 impl FrameRule {
     /// Refuses a rate that is not positive and finite, and a frame count,
     /// factor or step divisor of 0.
@@ -138,6 +159,8 @@ impl FrameRule {
             FrameRule::GlmWalk(rule) => {
                 rate(rule.fps) && rule.max_frames > 0 && rule.step_divisor > 0
             }
+            FrameRule::Stride(rule) => rule.num_frames > 0,
+            FrameRule::Linspace(rule) => rule.num_frames != Some(0) && rule.fps.is_none_or(rate),
         };
         if !valid {
             return Err(MmError::invalid_input(format!(
@@ -151,6 +174,10 @@ impl FrameRule {
     /// `request_fps` says, `max_frames` lowers the rule's cap but never raises
     /// it, and `num_frames` sets [`UniformFrames::num_frames`]. The GLM walk
     /// has no count to set and ignores `num_frames`, as HF's GLM processor does.
+    /// The stride rule takes `num_frames` as its count and refuses `fps`, as
+    /// transformers refuses `fps` next to a `num_frames`. The linspace rule
+    /// takes a request `num_frames` in place of its own and a request `fps` as
+    /// its rate.
     pub fn limit(&self, options: &VideoOptions, request_fps: RequestFps) -> Result<Self> {
         self.validate()?;
         options.validate()?;
@@ -176,6 +203,24 @@ impl FrameRule {
                 }),
                 ..rule
             }),
+            FrameRule::Stride(_) if options.fps.is_some() => {
+                return Err(MmError::invalid_input(
+                    "the stride rule samples a frame count and takes no video fps",
+                ));
+            }
+            FrameRule::Stride(rule) => FrameRule::Stride(StrideFrames {
+                num_frames: (options.num_frames.unwrap_or(rule.num_frames))
+                    .min(options.max_frames.unwrap_or(u64::MAX)),
+            }),
+            FrameRule::Linspace(rule) => {
+                let num_frames = options.num_frames.or(rule.num_frames);
+                FrameRule::Linspace(LinspaceFrames {
+                    num_frames: options.max_frames.map_or(num_frames, |max| {
+                        Some(num_frames.map_or(max, |n| n.min(max)))
+                    }),
+                    fps: rule.fps.map_or(options.fps, |fps| Some(rate(fps))),
+                })
+            }
         })
     }
 }
@@ -183,10 +228,11 @@ impl FrameRule {
 /// The source frames that `rule` keeps from a clip of `total_frames` frames at
 /// `source_fps`, in order. Pass what the host's decoder reports, such as
 /// torchcodec's frame count, `average_fps` and duration: two decoders can
-/// report a different rate for one variable-rate clip. Only the GLM walk reads
-/// `duration`; without one it takes `round((total_frames - 1) / source_fps) + 1`
-/// seconds, as the references do. A clip of more than 2^53 frames is an error,
-/// and a count that cannot be allocated exceeds the limit.
+/// report a different rate for one variable-rate clip. The GLM walk and the
+/// linspace rule read `duration`. Without one, the walk takes
+/// `round((total_frames - 1) / source_fps) + 1` seconds, as the references do,
+/// and the linspace rule `total_frames / source_fps`. A clip of more than 2^53
+/// frames is an error, and a count that cannot be allocated exceeds the limit.
 pub fn plan_frames(
     rule: &FrameRule,
     total_frames: u64,
@@ -232,17 +278,47 @@ pub fn plan_frames(
         }
         FrameRule::GlmWalk(rule) => {
             let duration = match duration {
-                Some(seconds) if seconds.is_finite() && seconds > 0.0 => seconds,
-                Some(seconds) => {
-                    return Err(MmError::invalid_input(format!(
-                        "video duration must be positive and finite, got {seconds}"
-                    )));
-                }
+                Some(seconds) => checked_duration(seconds)?,
                 None => ((total_frames - 1) as f64 / source_fps).round_ties_even() + 1.0,
             };
             rule.frame_indices(total_frames, source_fps, duration)
         }
+        FrameRule::Stride(rule) => {
+            let n = rule.num_frames;
+            if total_frames < n {
+                return Err(MmError::invalid_input(format!(
+                    "a video of {total_frames} frames has fewer than the {n} frames to sample"
+                )));
+            }
+            let mut indices = reserve(n)?;
+            indices.extend(
+                (0..n).map(|i| (u128::from(i) * u128::from(total_frames) / u128::from(n)) as u64),
+            );
+            Ok(indices)
+        }
+        FrameRule::Linspace(rule) => {
+            let seconds = duration
+                .map(checked_duration)
+                .transpose()?
+                .unwrap_or(seconds);
+            let mut n = rule
+                .num_frames
+                .map_or(total_frames, |n| n.min(total_frames));
+            if let Some(fps) = rule.fps {
+                n = n.min((seconds * fps) as u64);
+            }
+            distinct_linspace(0, total_frames - 1, n.max(1))
+        }
     }
+}
+
+fn checked_duration(seconds: f64) -> Result<f64> {
+    if seconds.is_finite() && seconds > 0.0 {
+        return Ok(seconds);
+    }
+    Err(MmError::invalid_input(format!(
+        "video duration must be positive and finite, got {seconds}"
+    )))
 }
 
 fn reserve(len: u64) -> Result<Vec<u64>> {
@@ -722,6 +798,78 @@ mod tests {
             glm(1_000_000_000_000, 1.0, 2.0, 2048),
             distinct_linspace(0, 999_999_999_999, 2048).unwrap()
         );
+    }
+
+    #[test]
+    fn stride_takes_a_fixed_count() {
+        let stride = |num_frames| FrameRule::Stride(StrideFrames { num_frames });
+        assert_eq!(
+            plan_frames(&stride(4), 10, 25.0, None).unwrap(),
+            [0, 2, 5, 7]
+        );
+        assert!(plan_frames(&stride(32), 10, 25.0, None).is_err());
+        let request = |fps, max_frames, num_frames| VideoOptions {
+            fps,
+            max_frames,
+            num_frames,
+        };
+        let rule = stride(32);
+        assert_eq!(
+            rule.limit(&request(None, None, Some(8)), RequestFps::Replace)
+                .unwrap(),
+            stride(8)
+        );
+        assert_eq!(
+            rule.limit(&request(None, Some(4), None), RequestFps::Replace)
+                .unwrap(),
+            stride(4)
+        );
+        assert!(
+            rule.limit(&request(Some(1.0), None, None), RequestFps::Replace)
+                .is_err()
+        );
+        assert!(stride(0).validate().is_err());
+    }
+
+    #[test]
+    fn linspace_follows_the_vllm_loader() {
+        let linspace = |num_frames, fps| FrameRule::Linspace(LinspaceFrames { num_frames, fps });
+        let request = |fps, num_frames| VideoOptions {
+            fps,
+            max_frames: None,
+            num_frames,
+        };
+        let limit = |options| {
+            linspace(Some(32), None)
+                .limit(&options, RequestFps::Replace)
+                .unwrap()
+        };
+        assert_eq!(
+            limit(request(Some(4.0), None)),
+            linspace(Some(32), Some(4.0))
+        );
+        assert_eq!(limit(request(None, Some(40))), linspace(Some(40), None));
+        assert_eq!(limit(request(None, None)), linspace(Some(32), None));
+        // 9 frames at an average 10 fps that the decoder reports as 1 s long.
+        let rule = linspace(None, Some(4.0));
+        assert_eq!(
+            plan_frames(&rule, 9, 10.0, Some(1.0)).unwrap(),
+            [0, 2, 5, 8]
+        );
+        assert_eq!(plan_frames(&rule, 9, 10.0, None).unwrap(), [0, 4, 8]);
+        // vLLM keeps its 32 frames under a request rate: a 125 s clip at 1 fps.
+        let at_1_fps = limit(request(Some(1.0), None));
+        assert_eq!(
+            plan_frames(&at_1_fps, 3750, 30.0, Some(125.0))
+                .unwrap()
+                .len(),
+            32
+        );
+        assert_eq!(
+            plan_frames(&linspace(Some(40), None), 34, 30.0, None).unwrap(),
+            (0..34).collect::<Vec<_>>()
+        );
+        assert!(linspace(Some(0), None).validate().is_err());
     }
 
     #[test]
