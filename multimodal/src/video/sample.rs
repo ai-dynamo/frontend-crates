@@ -206,6 +206,7 @@ impl FrameRule {
     /// [`Midpoints`] takes the options as its loader does vLLM's
     /// `media_io_kwargs`: `fps` sets `loader_fps`, `num_frames` replaces
     /// `loader_frames`, and `max_frames` lowers `loader_frames` and `max_frames`.
+    /// Under [`VideoOptions::all_frames`], both drop the loader's own count.
     pub fn limit(&self, options: &VideoOptions, request_fps: RequestFps) -> Result<Self> {
         self.validate()?;
         options.validate()?;
@@ -214,6 +215,9 @@ impl FrameRule {
                 RequestFps::Replace => fps,
                 RequestFps::AtMost => fps.min(rule_fps),
             })
+        };
+        let count = |rule_frames: Option<u64>| {
+            (options.num_frames).or(rule_frames.filter(|_| !options.all_frames))
         };
         Ok(match *self {
             FrameRule::Uniform(rule) => FrameRule::Uniform(UniformFrames {
@@ -241,7 +245,7 @@ impl FrameRule {
                     .min(options.max_frames.unwrap_or(u64::MAX)),
             }),
             FrameRule::Linspace(rule) => {
-                let num_frames = options.num_frames.or(rule.num_frames);
+                let num_frames = count(rule.num_frames);
                 FrameRule::Linspace(LinspaceFrames {
                     num_frames: options.max_frames.map_or(num_frames, |max| {
                         Some(num_frames.map_or(max, |n| n.min(max)))
@@ -252,7 +256,7 @@ impl FrameRule {
             FrameRule::Midpoints(rule) => {
                 let cap = |frames: u64| options.max_frames.map_or(frames, |max| max.min(frames));
                 FrameRule::Midpoints(Midpoints {
-                    loader_frames: cap(options.num_frames.unwrap_or(rule.loader_frames)),
+                    loader_frames: cap(count(Some(rule.loader_frames)).unwrap_or(u64::MAX)),
                     loader_fps: rule.loader_fps.map(rate).or(options.fps),
                     max_frames: cap(rule.max_frames),
                     ..rule
@@ -697,6 +701,7 @@ mod tests {
             fps,
             max_frames,
             num_frames,
+            all_frames: false,
         };
         assert_eq!(
             ODD_ROUND
@@ -881,6 +886,7 @@ mod tests {
             fps,
             max_frames,
             num_frames,
+            all_frames: false,
         };
         let rule = stride(32);
         assert_eq!(
@@ -905,8 +911,8 @@ mod tests {
         let linspace = |num_frames, fps| FrameRule::Linspace(LinspaceFrames { num_frames, fps });
         let request = |fps, num_frames| VideoOptions {
             fps,
-            max_frames: None,
             num_frames,
+            ..VideoOptions::default()
         };
         let limit = |options| {
             linspace(Some(32), None)
@@ -919,6 +925,12 @@ mod tests {
         );
         assert_eq!(limit(request(None, Some(40))), linspace(Some(40), None));
         assert_eq!(limit(request(None, None)), linspace(Some(32), None));
+        let sent = |json| limit(serde_json::from_str(json).unwrap());
+        assert_eq!(sent(r#"{"num_frames": -1}"#), linspace(None, None));
+        assert_eq!(
+            sent(r#"{"num_frames": -1, "fps": 4}"#),
+            linspace(None, Some(4.0))
+        );
         // 9 frames at an average 10 fps that the decoder reports as 1 s long.
         let rule = linspace(None, Some(4.0));
         assert_eq!(
@@ -942,7 +954,7 @@ mod tests {
     }
 
     #[test]
-    fn midpoints_refuse_a_final_loader_count_over_max_frames() {
+    fn midpoints_follow_the_vllm_loader() {
         let rule = FrameRule::Midpoints(Midpoints {
             loader_frames: 32,
             loader_fps: None,
@@ -953,9 +965,8 @@ mod tests {
         // The clip of the `io_over_max_frames` case: 1200 frames at 30 fps.
         let plan = |num_frames| {
             let options = VideoOptions {
-                fps: None,
-                max_frames: None,
                 num_frames: Some(num_frames),
+                ..VideoOptions::default()
             };
             plan_frames(
                 &rule.limit(&options, RequestFps::Replace)?,
@@ -968,6 +979,22 @@ mod tests {
         assert_eq!(plan(1024).unwrap().len(), 1024);
         // The loader keeps every frame, so the processor takes 2 per second.
         assert_eq!(plan(1200).unwrap().len(), 80);
+        // A sent `-1` keeps every frame of a 90-frame clip at 30 fps, and an
+        // omitted `num_frames` keeps 32.
+        let sent = |json| {
+            let options: VideoOptions = serde_json::from_str(json).unwrap();
+            plan_frames(
+                &rule.limit(&options, RequestFps::Replace).unwrap(),
+                90,
+                30.0,
+                None,
+            )
+            .unwrap()
+        };
+        assert_eq!(sent(r#"{"num_frames": -1}"#), [7, 22, 37, 51, 66, 81]);
+        assert_eq!(sent("{}").len(), 32);
+        assert_eq!(sent(r#"{"num_frames": -1, "fps": 15}"#).len(), 45);
+        assert_eq!(sent(r#"{"fps": 15}"#).len(), 32);
     }
 
     #[test]

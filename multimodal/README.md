@@ -1845,8 +1845,8 @@ The defaults follow transformers' `Gemma4VideoProcessor`:
   count, and a request `fps` is `InvalidInput`. `frame_pick = linspace`
   gives vLLM's default loader, `FrameRule::Linspace`:
   `np.linspace(0, total - 1, n)` truncated, with `n` the `num_frames` and at
-  most every frame. A request `num_frames` replaces `num_frames`. A request
-  `fps` caps `n` at `floor(duration * fps)`, with the decoder's duration, and
+  most every frame. A request `num_frames` replaces `num_frames`, and `-1`
+  keeps every frame. A request `fps` caps `n` at `floor(duration * fps)`, with the decoder's duration, and
   `n` is at least 1.
 - **Pixels.** `frame_pixels = video_processor` resizes with ATen's uint8
   bicubic and divides by 255 in f32. `image_processor` sends each frame
@@ -1953,7 +1953,8 @@ does. It leaves video off, and images on, when that section sets
 defaults each to 0.5), or holds a video value that the crate refuses.
 
 - **Frames.** `frame_rule()` gives `FrameRule::Midpoints`. The loader keeps
-  32 frames on a truncated linspace. When that keeps every frame, the
+  32 frames on a truncated linspace, or every frame for a request
+  `num_frames` of `-1`. When that keeps every frame, the
   processor keeps the midpoints of `trunc(duration * fps)` equal segments,
   within `min_frames..=max_frames`, so a clip slower than `fps` repeats a
   frame. A request's `VideoOptions` are the loader's `media_io_kwargs`. A

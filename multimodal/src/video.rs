@@ -31,7 +31,8 @@ pub mod sample;
 /// rejected. With none set, every frame is requested.
 ///
 /// Each field defaults to unset (`None`): all frames, at the source frame
-/// rate. A literal `-1` in the request is accepted and read as unset.
+/// rate. A literal `-1` in the request reads as unset, and `num_frames: -1`
+/// also sets [`all_frames`](Self::all_frames).
 /// Parity reference: vLLM's `media_io_kwargs.video`, which spells unset `-1`
 /// and also accepts `fps` with `num_frames`.
 /// Deserialization runs [`VideoOptions::validate`], so options that fail it
@@ -45,6 +46,11 @@ pub struct VideoOptions {
     pub max_frames: Option<u64>,
     /// Sample exactly this many frames, evenly spaced.
     pub num_frames: Option<u64>,
+    /// The request sent `num_frames: -1`. A rule whose loader has a default
+    /// count ([`sample::Midpoints`], [`sample::LinspaceFrames`]) then keeps
+    /// every frame. Parity reference: vLLM's `VideoMediaIO`, where `-1` is
+    /// every frame and an omitted `num_frames` is 32.
+    pub all_frames: bool,
 }
 
 /// The wire form of [`VideoOptions`], before validation.
@@ -52,36 +58,39 @@ pub struct VideoOptions {
 struct RawVideoOptions {
     #[serde(default, deserialize_with = "unset_if_minus_one_f64")]
     fps: Option<f64>,
-    #[serde(default, deserialize_with = "unset_if_minus_one_u64")]
-    max_frames: Option<u64>,
-    #[serde(default, deserialize_with = "unset_if_minus_one_u64")]
-    num_frames: Option<u64>,
+    #[serde(default, deserialize_with = "count_or_minus_one")]
+    max_frames: Option<i64>,
+    #[serde(default, deserialize_with = "count_or_minus_one")]
+    num_frames: Option<i64>,
 }
 
 impl TryFrom<RawVideoOptions> for VideoOptions {
     type Error = MmError;
 
     fn try_from(raw: RawVideoOptions) -> Result<Self> {
+        // `count_or_minus_one` refuses every other negative count.
+        let count = |n: Option<i64>| n.and_then(|n| u64::try_from(n).ok());
         let options = Self {
             fps: raw.fps,
-            max_frames: raw.max_frames,
-            num_frames: raw.num_frames,
+            max_frames: count(raw.max_frames),
+            num_frames: count(raw.num_frames),
+            all_frames: raw.num_frames == Some(-1),
         };
         options.validate()?;
         Ok(options)
     }
 }
 
-/// `-1` and JSON `null` as unset; any other negative count is an error.
-fn unset_if_minus_one_u64<'de, D: serde::Deserializer<'de>>(
+/// A frame count, `-1` or JSON `null`; any other negative count is an error.
+fn count_or_minus_one<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
-) -> std::result::Result<Option<u64>, D::Error> {
+) -> std::result::Result<Option<i64>, D::Error> {
     use serde::de::Error;
     match <Option<i64> as serde::Deserialize>::deserialize(deserializer)? {
-        None | Some(-1) => Ok(None),
-        Some(n) => u64::try_from(n)
-            .map(Some)
-            .map_err(|_| D::Error::custom(format!("expected a frame count or -1, got {n}"))),
+        Some(n) if n < -1 => Err(D::Error::custom(format!(
+            "expected a frame count or -1, got {n}"
+        ))),
+        value => Ok(value),
     }
 }
 
@@ -213,6 +222,7 @@ mod tests {
             fps,
             max_frames,
             num_frames,
+            all_frames: false,
         }
     }
 
@@ -327,16 +337,26 @@ mod tests {
 
     #[test]
     fn vllm_minus_one_means_unset() {
+        let all_frames = VideoOptions {
+            all_frames: true,
+            ..VideoOptions::default()
+        };
         let o: VideoOptions =
             serde_json::from_str(r#"{"fps": -1, "num_frames": -1, "max_frames": -1}"#).unwrap();
-        assert_eq!(o, VideoOptions::default());
+        assert_eq!(o, all_frames);
         let o: VideoOptions = serde_json::from_str(r#"{"fps": -1.0, "num_frames": null}"#).unwrap();
         assert_eq!(o, VideoOptions::default());
         // Unset everywhere means every frame, as vLLM's -1 does.
         assert_eq!(resolve_num_frames(&o, 10.0, 300).unwrap(), 300);
         // A real value next to a -1 still counts.
         let o: VideoOptions = serde_json::from_str(r#"{"fps": 2, "num_frames": -1}"#).unwrap();
-        assert_eq!(o, opts(Some(2.0), None, None));
+        assert_eq!(
+            o,
+            VideoOptions {
+                fps: Some(2.0),
+                ..all_frames
+            }
+        );
     }
 
     #[test]
