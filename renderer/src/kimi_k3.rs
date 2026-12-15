@@ -99,9 +99,10 @@ impl KimiK3Formatter {
         if self.exclude_tools_when_tool_choice_none && tool_choice_kind == Some("none") {
             tools = None;
         }
-        let tools = tools
-            .map(deep_sort)
-            .map(|tools| strip_empty_descriptions(&tools));
+        if let Some(tools) = tools.as_mut() {
+            strip_empty_descriptions(tools);
+        }
+        let tools = tools.map(deep_sort);
 
         let args = req.chat_template_args();
         // Moonshot's K3 API defines named tool choice as incompatible with
@@ -560,25 +561,18 @@ fn render_role_message(
 }
 
 /// `may_be_fix_tool_schema` backfills missing descriptions with `""` for Jinja
-/// templates. K3 serializes the full tool JSON, so strip empty descriptions here.
-fn strip_empty_descriptions(tools: &Value) -> Value {
-    match tools {
-        Value::Array(items) => Value::Array(
-            items
-                .iter()
-                .map(|tool| {
-                    let mut tool = tool.clone();
-                    if let Some(function) = tool.get_mut("function")
-                        && let Some(obj) = function.as_object_mut()
-                        && matches!(obj.get("description"), Some(Value::String(s)) if s.is_empty())
-                    {
-                        obj.shift_remove("description");
-                    }
-                    tool
-                })
-                .collect(),
-        ),
-        other => other.clone(),
+/// templates. K3 serializes the full tool JSON, so strip them from top-level tools.
+fn strip_empty_descriptions(tools: &mut Value) {
+    let Some(items) = tools.as_array_mut() else {
+        return;
+    };
+    for tool in items {
+        if let Some(function) = tool.get_mut("function")
+            && let Some(obj) = function.as_object_mut()
+            && matches!(obj.get("description"), Some(Value::String(s)) if s.is_empty())
+        {
+            obj.shift_remove("description");
+        }
     }
 }
 
