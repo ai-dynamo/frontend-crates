@@ -6,8 +6,8 @@ use std::sync::Arc;
 use super::effort::EffortTemplate;
 use super::minimax_m2::{adapt_minimax_m2_thinking_template_source, is_minimax_m2_template_source};
 use super::tokcfg::{
-    ChatTemplate, fromjson, python_format, python_formatter, python_methods, python_string,
-    python_trim, raise_exception, strftime_now, tojson,
+    ChatTemplate, fromjson, named_templates, python_format, python_formatter, python_methods,
+    python_string, python_trim, raise_exception, strftime_now, tojson,
 };
 use super::{
     ChatTemplateContentFormat, ContextMixins, DeveloperFallback, HfTokenizerConfigJsonFormatter,
@@ -481,8 +481,14 @@ fn detect_passthrough_template(env: &Environment) -> bool {
 /// map iteration behavior without colliding with schema keys.
 /// Only executable tags are normalized; comments, raw blocks, and quoted strings
 /// can contain tag-shaped text that must remain literal.
-fn normalize_jinja_syntax(template: &str) -> (String, Option<EffortTemplate>) {
-    let profile = EffortTemplate::detect(template);
+pub(super) fn normalize_jinja_syntax_only(template: &str) -> String {
+    normalize_jinja_syntax(template, None).0
+}
+
+fn normalize_jinja_syntax(
+    template: &str,
+    profile: Option<EffortTemplate>,
+) -> (String, Option<EffortTemplate>) {
     let mut adapted_effort = None;
     let mut out = String::with_capacity(template.len());
     let mut i = 0;
@@ -714,7 +720,7 @@ fn adapt_gemma4_reasoning_template_source(source: &str) -> String {
 }
 
 fn normalize_chat_template(source: &str) -> (String, Option<EffortTemplate>) {
-    let (source, effort) = normalize_jinja_syntax(source);
+    let (source, effort) = normalize_jinja_syntax(source, EffortTemplate::detect(source));
 
     let source = if is_gemma4_reasoning_field_template_source(&source) {
         adapt_gemma4_reasoning_template_source(&source)
@@ -790,7 +796,7 @@ pub(super) fn template_references_variable(source: &str, variable: &str) -> bool
 }
 
 impl JinjaEnvironment {
-    fn env(self) -> Environment<'static> {
+    pub(super) fn env(self) -> Environment<'static> {
         self.env
     }
 }
@@ -806,6 +812,35 @@ impl Default for JinjaEnvironment {
     }
 }
 
+pub(super) fn configure_hf_jinja_env(env: &mut Environment<'static>) {
+    // Safely handle chat templates that check the length of arguments like `tools` even
+    // when `tools=None` when rendered through minijinja. For example:
+    // https://github.com/vllm-project/vllm/blob/d95d0f4b985f28ea381e301490f9d479b34d8980/examples/tool_chat_template_hermes.jinja#L36
+    env.add_filter("length", |value: Value| -> usize {
+        use minijinja::value::ValueKind;
+        match value.kind() {
+            ValueKind::Undefined | ValueKind::None => 0,
+            _ => value.len().unwrap_or(0),
+        }
+    });
+
+    env.set_unknown_method_callback(python_methods);
+    env.add_filter("trim", python_trim);
+
+    env.add_filter("tojson", tojson);
+    env.add_filter("string", python_string);
+    env.add_filter("format", python_format);
+    env.set_formatter(python_formatter);
+
+    // Templates that round-trip tool call `arguments` (a JSON string) back into an
+    // object need this; minijinja has no builtin. Both spellings are in the wild.
+    env.add_filter("fromjson", fromjson);
+    env.add_filter("from_json", fromjson);
+
+    env.add_function("raise_exception", raise_exception);
+    env.add_function("strftime_now", strftime_now);
+}
+
 impl HfTokenizerConfigJsonFormatter {
     #[cfg(test)]
     pub fn new(config: ChatTemplate, mixins: ContextMixins) -> anyhow::Result<Self> {
@@ -819,38 +854,8 @@ impl HfTokenizerConfigJsonFormatter {
     ) -> anyhow::Result<Self> {
         let mut env = JinjaEnvironment::default().env();
 
-        let chat_template = config.chat_template.as_ref().ok_or(anyhow::anyhow!(
-            "chat_template field is required in the tokenizer_config.json file"
-        ))?;
-
-        // Safely handle chat templates that check the length of arguments like `tools` even
-        // when `tools=None` when rendered through minijinja. For example:
-        // https://github.com/vllm-project/vllm/blob/d95d0f4b985f28ea381e301490f9d479b34d8980/examples/tool_chat_template_hermes.jinja#L36
-        env.add_filter("length", |value: Value| -> usize {
-            use minijinja::value::ValueKind;
-            match value.kind() {
-                ValueKind::Undefined | ValueKind::None => 0,
-                _ => value.len().unwrap_or(0),
-            }
-        });
-
-        // add pycompat
-        // todo: should we use this: minijinja_contrib::add_to_environment(&mut env);
-        env.set_unknown_method_callback(python_methods);
-        env.add_filter("trim", python_trim);
-
-        env.add_filter("tojson", tojson);
-        env.add_filter("string", python_string);
-        env.add_filter("format", python_format);
-        env.set_formatter(python_formatter);
-
-        // Templates that round-trip tool call `arguments` (a JSON string) back into an
-        // object need this; minijinja has no builtin. Both spellings are in the wild.
-        env.add_filter("fromjson", fromjson);
-        env.add_filter("from_json", fromjson);
-
-        env.add_function("raise_exception", raise_exception);
-        env.add_function("strftime_now", strftime_now);
+        let chat_template = config.required_chat_template()?;
+        configure_hf_jinja_env(&mut env);
 
         let mut supports_add_generation_prompt = None;
         let mut default_effort_template = None;
@@ -872,41 +877,32 @@ impl HfTokenizerConfigJsonFormatter {
                 env.add_template_owned("tool_use", template_cleaned)?;
             }
             Either::Right(map) => {
-                for t in map {
-                    // Hugging Face saves named templates as
-                    // `{"name": "default", "template": "..."}`; a
-                    // `{"default": "..."}` entry also names its template.
-                    let named: Vec<(&String, &String)> = match (t.get("name"), t.get("template")) {
-                        (Some(name), Some(template)) if t.len() == 2 => vec![(name, template)],
-                        _ => t.iter().collect(),
-                    };
-                    for (k, v) in named {
-                        if v.contains("add_generation_prompt") {
-                            match supports_add_generation_prompt {
-                                Some(true) | None => {
-                                    tracing::debug!(
-                                        "Chat template contains `add_generation_prompt` key. This model supports add_generation_prompt."
-                                    );
-                                    supports_add_generation_prompt = Some(true);
-                                }
-                                Some(false) => {
-                                    tracing::warn!(
-                                        "Not all templates contain `add_generation_prompt` key. This model does not support add_generation_prompt."
-                                    );
-                                }
+                for (k, v) in named_templates(map) {
+                    if v.contains("add_generation_prompt") {
+                        match supports_add_generation_prompt {
+                            Some(true) | None => {
+                                tracing::debug!(
+                                    "Chat template contains `add_generation_prompt` key. This model supports add_generation_prompt."
+                                );
+                                supports_add_generation_prompt = Some(true);
                             }
-                        } else {
-                            supports_add_generation_prompt = Some(false);
+                            Some(false) => {
+                                tracing::warn!(
+                                    "Not all templates contain `add_generation_prompt` key. This model does not support add_generation_prompt."
+                                );
+                            }
                         }
-                        // Remove known non-standard tags before validation (they don't affect output)
-                        let (template_cleaned, effort) = normalize_chat_template(v);
-                        match k.as_str() {
-                            "default" => default_effort_template = effort,
-                            "tool_use" => tool_use_effort_template = effort,
-                            _ => (),
-                        }
-                        env.add_template_owned(k.to_string(), template_cleaned)?;
+                    } else {
+                        supports_add_generation_prompt = Some(false);
                     }
+                    // Remove known non-standard tags before validation (they don't affect output)
+                    let (template_cleaned, effort) = normalize_chat_template(v);
+                    match k.as_str() {
+                        "default" => default_effort_template = effort,
+                        "tool_use" => tool_use_effort_template = effort,
+                        _ => (),
+                    }
+                    env.add_template_owned(k.to_string(), template_cleaned)?;
                 }
                 if env.templates().count() == 0 {
                     anyhow::bail!(
@@ -1299,7 +1295,7 @@ mod tests {
     #[test]
     fn test_normalize_dict_method_calls_rewrites_items_method() {
         let template = "{% for k, v in tool.parameters.properties.items() %}{{ k }}{% endfor %}";
-        let (result, _) = normalize_jinja_syntax(template);
+        let result = normalize_jinja_syntax_only(template);
         assert_eq!(
             result,
             "{% for k, v in tool.parameters.properties|items %}{{ k }}{% endfor %}"
@@ -1309,14 +1305,14 @@ mod tests {
     #[test]
     fn test_normalize_dict_method_calls_rewrites_expression_items_method() {
         let template = "{{ tool.parameters.properties.items() }}";
-        let (result, _) = normalize_jinja_syntax(template);
+        let result = normalize_jinja_syntax_only(template);
         assert_eq!(result, "{{ tool.parameters.properties|items }}");
     }
 
     #[test]
     fn test_normalize_dict_method_calls_preserves_literal_text() {
         let template = "Do not rewrite literal .items() text.";
-        let (result, _) = normalize_jinja_syntax(template);
+        let result = normalize_jinja_syntax_only(template);
         assert_eq!(result, template);
     }
 
@@ -1328,13 +1324,13 @@ mod tests {
             "{{ '.items()' }}",
             "{{ \".items()\" }}",
         );
-        let (result, _) = normalize_jinja_syntax(template);
+        let result = normalize_jinja_syntax_only(template);
         assert_eq!(result, template);
     }
 
     #[test]
     fn test_normalize_dict_method_calls_avoids_schema_items_collision() {
-        let (template, _) = normalize_jinja_syntax(
+        let template = normalize_jinja_syntax_only(
             "{% for param_name, param_spec in tool.parameters.properties.items() %}{{ param_name }}={{ param_spec.type }};{% endfor %}",
         );
 
