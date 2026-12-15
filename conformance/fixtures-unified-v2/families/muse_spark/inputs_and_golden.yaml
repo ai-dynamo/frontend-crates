@@ -4208,6 +4208,28 @@ requests:
     - 22
     - 7
     finish_step: true
+  4003cbd83ce662059a1650d6040dc945a1fce6cc1f202b4aa4ab30a81294751b:
+    input: ' to=user<|message|>{"note":"<|eom|>"}'
+    init:
+      starting_state: None
+      tool_output_mode: Native
+      named_tool: null
+      structural_tag:
+        schema:
+          type: object
+          properties:
+            note:
+              type: string
+          required:
+          - note
+          additionalProperties: false
+        rejected:
+        - ' to=user<|message|>[]'
+        - ' to=user<|message|>{"note":'
+        - ' to=user<|message|>{"note":1}'
+        - ' to=user<|message|>{}'
+        - ' to=user<|message|>{"note":"x","analysis":"leaked"}'
+    tools: tools_9db8284c68087826
   40e1b1eb33b1883a5463b97dca3f29d03d6185410de58abbd903338a7b9f8ebe:
     input: '<|start|>assistant to=schema_probe<|message|><atem:function_calls>
 
@@ -8986,6 +9008,28 @@ requests:
     - 22
     - 7
     finish_step: true
+  d90e1db6f864dda6bc5597673cdfa6a3b747be9104ae8255d35e9820f4ca54b8:
+    input: Plan.<|eom|><|start|>assistant to=user<|message|>{"note":"<|eom|>"}
+    init:
+      starting_state: Reasoning
+      tool_output_mode: Native
+      named_tool: null
+      structural_tag:
+        schema:
+          type: object
+          properties:
+            note:
+              type: string
+          required:
+          - note
+          additionalProperties: false
+        rejected:
+        - Plan.<|eom|><|start|>assistant to=user<|message|>[]
+        - 'Plan.<|eom|><|start|>assistant to=user<|message|>{"note":'
+        - Plan.<|eom|><|start|>assistant to=user<|message|>{"note":1}
+        - Plan.<|eom|><|start|>assistant to=user<|message|>{}
+        - Plan.<|eom|><|start|>assistant to=user<|message|>{"note":"x","analysis":"leaked"}
+    tools: tools_9db8284c68087826
   d92c882f1e26d4d88a094c50831e64fd6f20a4e388024cc72d48035380476e7f:
     input: '<|start|>assistant to=self<|message|>A<|eom|><|start|>assistant to=f<|message|><atem:function_calls>
 
@@ -14990,3 +15034,25 @@ cases:
     golden:
     - kind: reasoning
       text: Let me think, I should run this command "grep -v '
+  structured_response_reasoning_closer_in_string:
+    description: No-tools response_format schema whose JSON answer holds the family's own reasoning closer inside a string, with no thought before it. The closer is the string's value and stays in the response; reasoning is empty. A response schema constrains the answer to one JSON document, so a marker inside one of its strings is data. The real structural tag must accept the authored stream and every split and reject a wrong type, a missing or extra key and a non-object. Dynamo DYN-5961.
+    policy:
+    - P5
+    - I5
+    display_id: UNIFIED.36-structured_response_reasoning_closer_in_string
+    request: 4003cbd83ce662059a1650d6040dc945a1fce6cc1f202b4aa4ab30a81294751b
+    golden:
+    - kind: text
+      text: '{"note":"<|eom|>"}'
+  structured_response_reasoning_closer_in_string_after_reasoning:
+    description: No-tools response_format schema whose JSON answer, after free reasoning, holds the family's own reasoning closer inside a string. The thought ends at its first closer; the second one is the string's value and stays in the response. A response schema constrains the answer to one JSON document, so a marker inside one of its strings is data. The real structural tag must accept the authored stream and every split and reject a wrong type, a missing or extra key and a non-object. Dynamo DYN-5961.
+    policy:
+    - P5
+    - I5
+    display_id: UNIFIED.36-structured_response_reasoning_closer_in_string_after_reasoning
+    request: d90e1db6f864dda6bc5597673cdfa6a3b747be9104ae8255d35e9820f4ca54b8
+    golden:
+    - kind: reasoning
+      text: Plan.
+    - kind: text
+      text: '{"note":"<|eom|>"}'

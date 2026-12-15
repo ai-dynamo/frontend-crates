@@ -12086,3 +12086,31 @@ records:
         - kind: reasoning
           text: Let me think, I should run this command "grep -v '
       - expected: []
+  structured_response_reasoning_closer_in_string:
+    case_key: UNIFIED.36-structured_response_reasoning_closer_in_string
+    request: 083e5264d203b51148910ec7b65f984a1ca63f2b2c833ce31d267478ce020f45
+    output:
+      assembled:
+      - kind: text
+        text: '{"note":"<|end|>"}'
+      chunks:
+      - expected:
+        - kind: text
+          text: '{"note":"<|end|>"}'
+      - expected: []
+  structured_response_reasoning_closer_in_string_after_reasoning:
+    case_key: UNIFIED.36-structured_response_reasoning_closer_in_string_after_reasoning
+    request: 8c01cedaeaca9c33c59d33549abf51f9248ab760d2974d71009e401767576b34
+    output:
+      assembled:
+      - kind: reasoning
+        text: Plan.
+      - kind: text
+        text: '{"note":"<|end|>"}'
+      chunks:
+      - expected:
+        - kind: reasoning
+          text: Plan.
+        - kind: text
+          text: '{"note":"<|end|>"}'
+      - expected: []
