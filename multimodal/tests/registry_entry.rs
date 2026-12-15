@@ -12,6 +12,7 @@ use std::path::Path;
 use dynamo_multimodal::engine_fields::EngineField;
 use dynamo_multimodal::image::decode::DecodeLimits;
 use dynamo_multimodal::models::glm5_next::{Glm5NextImageSpec, Glm5NextVideoBudget};
+use dynamo_multimodal::models::inkling2::Inkling2Spec;
 use dynamo_multimodal::processor::{
     DecodedMedia, MediaMetadata, Modality, ProcessedItem, Tensor, TensorData,
 };
@@ -81,24 +82,7 @@ fn image_entries_mark_and_bind_the_reference_cases() {
             }
             let text = common::KimiK3Text::from_table(&table["text_table"]);
             let items = family.process_items(&input_ids, &media).unwrap();
-            let layout = |ids: &[i32]| {
-                if table["replay"] == "metadata" {
-                    let metadata: Vec<MediaMetadata> = (media.iter())
-                        .map(|media| match media {
-                            DecodedMedia::Image { height, width, .. } => MediaMetadata::Image {
-                                width: *width as u32,
-                                height: *height as u32,
-                            },
-                            _ => unreachable!("{label}: the metadata tables hold RGB images"),
-                        })
-                        .collect();
-                    family
-                        .layout_from_metadata_with_text(ids, &metadata, &text)
-                        .map(drop)
-                } else {
-                    family.layout_with_text(ids, &items, &text).map(drop)
-                }
-            };
+            let layout = |ids: &[i32]| family.layout_with_text(ids, &items, &text).map(drop);
             layout(&input_ids).unwrap_or_else(|error| panic!("{label}: {error}"));
             assert!(
                 layout(&unmarked).is_err(),
@@ -149,7 +133,8 @@ fn image_entries_mark_and_bind_the_reference_cases() {
 /// spec has no entry for a modality that its processor does not take, nor a
 /// video entry when its video id equals its image id. GLM-5.3-Flash then has
 /// no image entry either, and no video entry under the opt-in `Split` budget.
-/// HY4-VL marks a video with its own id.
+/// HY4-VL marks a video with its own id. Inkling 2 has an image entry only at
+/// the marker ids and the 40x40 patch of vLLM's worker.
 #[test]
 fn entries_mark_what_the_processor_reads() {
     let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
@@ -167,8 +152,16 @@ fn entries_mark_what_the_processor_reads() {
     spec.video.as_mut().unwrap().video_token_id = spec.image_token_id;
     let muse_image = common::muse_spark_fixture("cases.json")["spec"].clone();
     let muse_image = serde_json::from_value(muse_image).unwrap();
-    let hy4 = common::read_json(&fixtures.join("hy_v4_vl_video/fps30_3s/case.json"));
+    let hy4 = common::read_json(&fixtures.join("hy_v4_vl_video/checkpoints.json"));
     let hy4: ProcessorSpec = serde_json::from_value(hy4["spec"].clone()).unwrap();
+    let inkling2 = |image_token_id, patch| {
+        ProcessorSpec::Inkling2(Inkling2Spec {
+            image_token_id,
+            content_image_id: Some(200005),
+            patch_height: patch,
+            patch_width: patch,
+        })
+    };
     let specs = [
         ("qwen3_5", qwen),
         ("qwen3_5 same ids", qwen_same_ids),
@@ -184,6 +177,8 @@ fn entries_mark_what_the_processor_reads() {
             ProcessorSpec::MuseSparkOmni(common::muse_spark_audio_spec()),
         ),
         ("hy4", hy4),
+        ("inkling2 marker ids", inkling2(200005, 40)),
+        ("inkling2 32px", inkling2(200054, 32)),
     ];
     let mut entries = Vec::new();
     for (label, spec) in specs {
@@ -246,6 +241,8 @@ fn entries_mark_what_the_processor_reads() {
             "muse_spark_omni Audio: ModalityEntry { marker: Id(200038), reads_alpha: false, sample_rate: Some(24000) }",
             "hy4 Image: ModalityEntry { marker: Id(120120), reads_alpha: false, sample_rate: None }",
             "hy4 Video: ModalityEntry { marker: Id(120124), reads_alpha: false, sample_rate: None }",
+            "inkling2 marker ids Image: none",
+            "inkling2 32px Image: none",
         ]
     );
 }
@@ -337,7 +334,7 @@ fn items_without_a_parity_table_bind() {
         .engine_fields(muse.process_item(&video).unwrap())
         .unwrap();
     bound.push(format!("muse_spark_omni video: {}", describe(&fields)));
-    let hy4 = common::read_json(&fixtures.join("hy_v4_vl_video/fps30_3s/case.json"));
+    let hy4 = common::read_json(&fixtures.join("hy_v4_vl_video/checkpoints.json"));
     let hy4 = build_processor(serde_json::from_value(hy4["spec"].clone()).unwrap()).unwrap();
     let video = DecodedMedia::Video {
         rgb: vec![128; 2 * 64 * 64 * 3],
@@ -426,15 +423,13 @@ fn qwen3_asr_audio_binds() {
 
 /// vLLM's renderer writes Inkling 2's `<|content_image|>` without the image
 /// entry's marker after it. `rewrite_prompt` adds the marker, so each parity
-/// prompt in vLLM's form, and with one image in each form, expands as the chat
-/// template's form does. The template form stays as it is.
+/// prompt in vLLM's form, and with one image in each form, becomes the chat
+/// template's form. The template form stays as it is.
 #[test]
 fn inkling2_rewrite_marks_vllm_prompts() {
-    use dynamo_multimodal::token_layout::apply_layout;
     const CONTENT_IMAGE: i32 = 200005;
     let table = common::table("inkling-2-mini.json");
     let text = common::KimiK3Text::from_table(&table["text_table"]);
-    let mut outcomes = Vec::new();
     for case in table["cases"].as_array().unwrap() {
         let label = &case["name"];
         let mut spec = common::case_spec(&table, case);
@@ -453,41 +448,11 @@ fn inkling2_rewrite_marks_vllm_prompts() {
             .collect();
         let first = (0..template.len()).find(|&at| seeded(at)).unwrap();
         let mixed = [&template[..first], &template[first + 1..]].concat();
-        let images = case["images"].as_array().unwrap();
-        let modalities = vec![Modality::Image; images.len()];
+        let modalities = vec![Modality::Image; case["images"].as_array().unwrap().len()];
         let rewrite = |ids: &[i32]| family.rewrite_prompt(ids, &modalities, &text).unwrap();
         assert_eq!(rewrite(&template), None, "{label}");
-        // mm_parity owns the cases whose images the crate refuses to decode.
-        let Ok(media) = (images.iter())
-            .map(|image| {
-                let bytes = common::image(image.as_str().unwrap());
-                family.decode_image(&bytes, &DecodeLimits::default())
-            })
-            .collect::<dynamo_multimodal::Result<Vec<DecodedMedia>>>()
-        else {
-            continue;
-        };
-        let items = family.process_items(&template, &media).unwrap();
-        let features: Vec<usize> = items.iter().map(|item| item.feature_token_count).collect();
-        let expand = |ids: &[i32]| {
-            (family.layout_with_text(ids, &items, &text))
-                .and_then(|layout| apply_layout(ids, &layout, &features, usize::MAX))
-                .map(|out| (out.input_ids, out.offsets, out.feature_ranges))
-                .map_err(|error| error.to_string())
-        };
-        let expected = expand(&template);
         for ids in [&vllm, &mixed] {
-            let ids = rewrite(ids).unwrap();
-            let marks = ids.iter().filter(|&&id| id == marker).count();
-            assert_eq!(
-                marks,
-                template.iter().filter(|&&id| id == marker).count(),
-                "{label}"
-            );
-            assert_eq!(expand(&ids), expected, "{label}");
+            assert_eq!(rewrite(ids).as_ref(), Some(&template), "{label}");
         }
-        outcomes.push(expected.is_ok());
     }
-    let served = outcomes.iter().filter(|&&ok| ok).count();
-    assert_eq!((served, outcomes.len()), (70, 71));
 }

@@ -185,7 +185,6 @@ def record(args, family, committed):
         },
         "target": family.TARGET,
         **({"target_reason": family.TARGET_REASON} if hasattr(family, "TARGET_REASON") else {}),
-        **({"replay": family.REPLAY} if hasattr(family, "REPLAY") else {}),
         "frameworks": columns,
         "cases": rows,
     }

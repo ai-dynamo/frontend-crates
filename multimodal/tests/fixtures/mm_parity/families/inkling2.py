@@ -152,21 +152,20 @@ CRATE["rgb_32x24.tiff"] = {
 # Rows and columns take different patch sides, so a swap changes the count. vLLM reads
 # no request kwargs, so the crate keeps the checkpoint's patch for the target.
 OVERRIDE = {"size": {"height": 20, "width": 80}}
-OVERRIDE_SPEC = {"patch_height": 20, "patch_width": 80} if TARGET == "hf" else {}
 
 
 def cases(model_dir):
     processor = hf.processor(model_dir, "torchvision")
     text = processor.tokenizer.encode("Describe.", add_special_tokens=False)
 
-    def case(name, images, placeholders=None, image_kwargs=None, spec=None):
+    def case(name, images, placeholders=None, image_kwargs=None):
         """The chat template's `<|content_image|><|unused_200054|>` per image, then the text."""
         block = [CONTENT_IMAGE, processor.image_token_id]
         return {
             "name": name,
             "images": images,
             "image_kwargs": image_kwargs or {},
-            "spec": spec or {},
+            "spec": {},
             "input_ids": block * (placeholders or len(images)) + text,
         }
 
@@ -176,14 +175,12 @@ def cases(model_dir):
         "size override 20x80",
         ["rgb_333x251.jpg"],
         image_kwargs=OVERRIDE,
-        spec=OVERRIDE_SPEC,
     )
     # A turn by 90 degrees keeps the count of a square patch, but not of this one.
     yield case(
         "exif_orientation6_64x48.jpg, size override 20x80",
         ["exif_orientation6_64x48.jpg"],
         image_kwargs=OVERRIDE,
-        spec=OVERRIDE_SPEC,
     )
     yield case("two images", ["rgb_96x80.png", "rgb_333x251.jpg"])
     yield case("two images, alpha and EXIF", ["rgba_80x60.png", "exif_orientation6_64x48.jpg"])

@@ -17,12 +17,17 @@ which the Rust test rebuilds. Both references take the whole source clip:
   only the decode is skipped. Its M-RoPE is the model class's
   `get_mrope_input_positions`.
 
-`<case>/case.json` holds, per reference, the sampled source frames, the length and
-sha256 (little-endian i32) of the expanded `input_ids`, the video grids, the inclusive feature spans of each video, the
-blake3 of `pixel_values_videos` (little-endian f32) and of the M-RoPE (little-endian
-i64, `[3, len]`) and its delta. The `vllm` record also holds the loader's frames,
-`video_timestamps` and their dtype. HF writes no timestamps. `vllm_differs` names
-the fields where vLLM and HF differ. The Rust test gates on `vllm`.
+`<case>/case.json` holds, per reference, the sampled source frames, the video grids, the
+inclusive feature spans of each video, the blake3 of `pixel_values_videos` (little-endian
+f32) and of the M-RoPE (little-endian i64, `[3, len]`) and its delta. The `hf` record also
+holds the length and sha256 (little-endian i32) of the expanded `input_ids`. The `vllm`
+record holds them in `served_bfloat16`, with the `video_timestamps`, from a second run at
+the served dtype. HF writes no timestamps. `vllm_differs` names the fields where vLLM and
+HF differ. The Rust test gates on `vllm`. A case with `video_budget` runs on a copy of the
+checkpoint whose `video_processor` section has that budget.
+`checkpoints.json` holds what every case shares: the checkpoint's files that the Rust
+resolver reads, the spec that it must resolve, the target and its reason, the fields that
+`hf` omits, the tokenizer's ids of each timestamp label and the provenance.
 
     TMPDIR=<dir> python -I -B generate.py <tencent/Hy4 dir> --vllm-python <python> [--ids <ids dir>]
 
@@ -48,7 +53,10 @@ import numpy as np
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(ROOT, "..", "mm_parity"))
+# Ahead of mm_parity, which has a generate.py of its own.
+sys.path.insert(0, os.path.join(ROOT, "..", "gemma4_video"))
 from frameworks import reason, spans  # noqa: E402
+from generate import dumps  # noqa: E402
 
 MODEL, REVISION = "tencent/Hy4", "d5189e504c89ca3bcf58a2d1b58e5a9f2ecdbe3d"
 TARGET = "vllm"
@@ -133,6 +141,8 @@ CASES = {
 }
 FIELDS = ("sampled", "video_grids", "input_ids", "video_spans", "pixel_values_videos_blake3",
           "mrope_blake3", "mrope_delta")
+# The fields of `summary` and `split_ids` that the Rust test does not read in `vllm`; `hf` keeps them.
+VLLM_UNREAD = ("num_input_ids", "image_spans", "pixel_values_videos_shape", "input_ids_sha256")
 
 
 def noise(shape, seed):
@@ -177,17 +187,6 @@ def model_variant(model_dir, video_budget):
     with open(path, "w") as f:
         json.dump(config, f, indent=2)
     return variant
-
-
-def dumps(value, indent=""):
-    """JSON with one key per line and each list without objects on one line."""
-    if isinstance(value, dict) and value:
-        items = [f"{indent} {json.dumps(k)}: {dumps(v, indent + ' ')}" for k, v in value.items()]
-        return "{\n" + ",\n".join(items) + f"\n{indent}}}"
-    if isinstance(value, list) and any(isinstance(v, dict) for v in value):
-        items = [f"{indent} {dumps(v, indent + ' ')}" for v in value]
-        return "[\n" + ",\n".join(items) + f"\n{indent}]"
-    return json.dumps(value)
 
 
 def split_ids(record):
@@ -355,7 +354,7 @@ def vllm_worker():
             out = processor.apply(inputs, TimingContext(enabled=False))
         except Exception as error:  # noqa: BLE001 -- the refusal is the recorded result
             # vLLM's message ends with the request's data, whole frames included.
-            cases[case["name"]] = {"loader": loader, "rejects": re.sub(r" on data=.*", "", reason(error), flags=re.S)}
+            cases[case["name"]] = {"rejects": re.sub(r" on data=.*", "", reason(error), flags=re.S)}
             continue
         # The processor samples only the clips whose loader kept every frame, in order.
         pending = iter(calls)
@@ -375,9 +374,7 @@ def vllm_worker():
         grids = [item["video_grid_thw"].data.tolist() for item in items]
         stamps = [item["video_timestamps"].data for item in items]
         record = summary(ids, sampled, grids, pixels, positions.numpy(), delta)
-        record.update(loader=loader, video_timestamps=[s.tolist() for s in stamps],
-                      video_timestamps_dtype=str(stamps[0].dtype),
-                      timestamp_texts=[[f"<{float(t):.1f} seconds>" for t in s.tolist()] for s in stamps])
+        record["timestamp_texts"] = [[f"<{float(t):.1f} seconds>" for t in s.tolist()] for s in stamps]
         if images:
             record["image_grids"] = [item["image_grid_thw"].data.tolist() for item in out["mm_kwargs"]["image"]]
         # vLLM casts every float output of the HF processor to the model dtype, the
@@ -457,27 +454,25 @@ def main(model_dir, vllm_python, ids_dir):
     if done.returncode:
         sys.exit(f"vLLM worker: exit {done.returncode}\n{done.stderr[-4000:]}")
     response = json.loads(done.stdout)
+    files = checkpoint_files(model_dir)
+    spec = rust_spec(files, response["resolved"][model_dir])
+    texts = set()
     for job in work:
         name, case = job["name"], CASES[job["name"]]
+        assert rust_spec(checkpoint_files(job["model_dir"]), response["resolved"][job["model_dir"]]) == spec, name
         hf = run_hf(job["model_dir"], case, job["media"])
         vllm = response["cases"][name]
         served = vllm.get("served_bfloat16", {})
-        texts = sorted({t for stamps in vllm.get("timestamp_texts", []) + served.get("timestamp_texts", [])
-                        for t in stamps})
+        texts.update(t for stamps in vllm.pop("timestamp_texts", []) + served.pop("timestamp_texts", [])
+                     for t in stamps)
         differs = (["rejects"] if ("rejects" in hf) != ("rejects" in vllm) else
                    [f for f in FIELDS if hf.get(f) != vllm.get(f)])
-        files = checkpoint_files(job["model_dir"])
-        record = dict(
-            checkpoint=files, spec=rust_spec(files, response["resolved"][job["model_dir"]]),
-            target=TARGET, target_reason=TARGET_REASON, media=job["media"],
-            prompt_ids=job["prompt_ids"], kwargs=job["kwargs"], loader=job["loader"],
-            timestamp_ids={t: tokenizer.encode(t, add_special_tokens=False) for t in texts},
-            vllm=vllm, hf=hf, hf_omits=["video_timestamps", "loader"], vllm_differs=differs,
-            provenance={"generator": "multimodal/tests/fixtures/hy_v4_vl_video/generate.py",
-                        "checkpoint": f"{MODEL}@{REVISION}", "vllm": response["versions"],
-                        "hf": {"transformers": transformers.__version__, "torch": torch.__version__,
-                               "torchvision": torchvision.__version__, "numpy": np.__version__}})
+        budget = {"video_budget": case["video_budget"]} if "video_budget" in case else {}
+        record = dict(media=job["media"], prompt_ids=job["prompt_ids"], kwargs=job["kwargs"],
+                      loader=job["loader"], **budget, vllm=vllm, hf=hf, vllm_differs=differs)
         lists = split_ids(record)
+        for key in VLLM_UNREAD:
+            vllm.pop(key, None)
         os.makedirs(os.path.join(ROOT, name), exist_ok=True)
         with open(os.path.join(ROOT, name, "case.json"), "w") as f:
             f.write(dumps(record) + "\n")
@@ -486,6 +481,16 @@ def main(model_dir, vllm_python, ids_dir):
             with open(os.path.join(ids_dir, f"{name}.json"), "w") as f:
                 json.dump(lists, f)
         print(name, "vllm differs from hf in:", differs or "nothing")
+    shared = dict(
+        spec=spec, checkpoint=files, target=TARGET, target_reason=TARGET_REASON,
+        hf_omits=["video_timestamps", "loader"],
+        timestamp_ids={t: tokenizer.encode(t, add_special_tokens=False) for t in sorted(texts)},
+        provenance={"generator": "multimodal/tests/fixtures/hy_v4_vl_video/generate.py",
+                    "checkpoint": f"{MODEL}@{REVISION}", "vllm": response["versions"],
+                    "hf": {"transformers": transformers.__version__, "torch": torch.__version__,
+                           "torchvision": torchvision.__version__, "numpy": np.__version__}})
+    with open(os.path.join(ROOT, "checkpoints.json"), "w") as f:
+        f.write(dumps(shared) + "\n")
 
 
 if __name__ == "__main__":

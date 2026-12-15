@@ -504,6 +504,12 @@ impl Midpoints {
             )
             .max(1);
         if kept < total_frames {
+            if kept > self.max_frames {
+                return Err(MmError::invalid_input(format!(
+                    "the loader keeps {kept} frames, over max_frames {}",
+                    self.max_frames
+                )));
+            }
             return distinct_linspace(0, total_frames - 1, kept);
         }
         let count = ((seconds * self.fps) as u64)
@@ -938,6 +944,35 @@ mod tests {
             (0..34).collect::<Vec<_>>()
         );
         assert!(linspace(Some(0), None).validate().is_err());
+    }
+
+    #[test]
+    fn midpoints_refuse_a_final_loader_count_over_max_frames() {
+        let rule = FrameRule::Midpoints(Midpoints {
+            loader_frames: 32,
+            loader_fps: None,
+            fps: 2.0,
+            min_frames: 2,
+            max_frames: 1024,
+        });
+        // The clip of the `io_over_max_frames` case: 1200 frames at 30 fps.
+        let plan = |num_frames| {
+            let options = VideoOptions {
+                fps: None,
+                max_frames: None,
+                num_frames: Some(num_frames),
+            };
+            plan_frames(
+                &rule.limit(&options, RequestFps::Replace)?,
+                1200,
+                30.0,
+                None,
+            )
+        };
+        assert!(matches!(plan(1025), Err(MmError::InvalidInput { .. })));
+        assert_eq!(plan(1024).unwrap().len(), 1024);
+        // The loader keeps every frame, so the processor takes 2 per second.
+        assert_eq!(plan(1200).unwrap().len(), 80);
     }
 
     #[test]

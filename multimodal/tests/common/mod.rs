@@ -1,8 +1,9 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-//! What the integration tests share: fixture paths, digests in the fixtures'
-//! byte order, and the per-item counts of a token layout.
+//! What the integration tests share: fixture paths, the generators' noise
+//! media, digests in the fixtures' byte order, and the per-item counts of a
+//! token layout.
 
 // Each test binary compiles this module and uses a part of it.
 #![allow(dead_code)]
@@ -144,6 +145,17 @@ pub fn parse_nemotron_vl_spec(spec: &Value) -> NemotronVlSpec {
         ProcessorSpec::NemotronVl(spec) => spec,
         other => panic!("{other:?}"),
     }
+}
+
+/// The generators' `noise`: byte `i` is `(((i + seed) * 2654435761) >> 20) & 255`.
+pub fn noise(len: usize, seed: u64) -> Vec<u8> {
+    (0..len as u64)
+        .map(|i| ((i + seed).wrapping_mul(2_654_435_761) >> 20) as u8)
+        .collect()
+}
+
+pub fn digest(bytes: &[u8]) -> String {
+    blake3::hash(bytes).to_hex().to_string()
 }
 
 pub fn sha256(bytes: &[u8]) -> String {

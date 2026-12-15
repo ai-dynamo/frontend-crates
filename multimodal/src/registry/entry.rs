@@ -112,7 +112,11 @@ impl ProcessorSpec {
                 Audio => None,
             },
             ProcessorSpec::Inkling(spec) => image(spec.image_token_id),
-            ProcessorSpec::Inkling2(spec) => image(spec.image_token_id),
+            // vLLM's worker fixes the marker, the placeholder and a 40x40 patch.
+            ProcessorSpec::Inkling2(spec) => image(spec.image_token_id).filter(|_| {
+                (spec.image_token_id, spec.patch_height, spec.patch_width) == (200054, 40, 40)
+                    && spec.content_image_id.is_none_or(|id| id == 200005)
+            }),
             ProcessorSpec::NemotronVl(spec) if spec.vllm_profile() => image(spec.image_token_id),
             ProcessorSpec::Glm5Next(_) | ProcessorSpec::NemotronVl(_) => None,
             #[cfg(feature = "audio")]
