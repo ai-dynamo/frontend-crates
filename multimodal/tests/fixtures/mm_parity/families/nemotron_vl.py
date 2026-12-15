@@ -263,6 +263,9 @@ def run_sglang(request, args):
 class HfPath:
     """The checkpoint's remote-code processor, loaded by transformers alone."""
 
+    # How `record` lays out each tile, for the column's `source`.
+    TILES = ""
+
     def __init__(self, model_dir):
         self.hf_processor = transformers.AutoProcessor.from_pretrained(
             str(model_dir), trust_remote_code=True
@@ -365,10 +368,10 @@ class HfPath:
         return [w * patch, h * patch, (w * h) // factor**2]
 
 
-def run_hf(request, args):
+def run_hf(request, args, path_type=HfPath):
     # The baseline decodes under PIL's own limits.
     Image.MAX_IMAGE_PIXELS = PIL_MAX_IMAGE_PIXELS
-    path, cases = HfPath(request["model_dir"]), {}
+    path, cases = path_type(request["model_dir"]), {}
     for case in request["cases"]:
         text = path.prompt(case)
         data = [(Path(request["images_dir"]) / name).read_bytes() for name in case["images"]]
@@ -381,7 +384,7 @@ def run_hf(request, args):
     return {
         "version": transformers.__version__,
         "source": "AutoProcessor(trust_remote_code=True)(text, images=load_image(bytes)), with "
-        "the image processor's max_model_len set to the case's; 1-D positions",
+        f"the image processor's max_model_len set to the case's; {path.TILES}1-D positions",
         "processor": type(path.hf_processor).__name__,
         "backend": path.processor.backend,
         "omits": [],
@@ -669,7 +672,7 @@ def files(model_dir):
     return {SIZES: dump({**header, **sizes, "sglang_cases": size_cases})}
 
 
-# Nemotron 3 Nano Omni (`NemotronH_Nano_Omni_Reasoning_V3`): images as vLLM sizes them.
+# Nemotron 3 Nano Omni (`NemotronH_Nano_Omni_Reasoning_V3`): images as vLLM serves them.
 # `generate.py --family nemotron_vl:nano_omni` records its table and sizes file.
 NANO_OMNI_SIZES = "../nemotron_vl/nano_omni_sizes.json"
 NANO_OMNI_CONTEXT = 16384
@@ -763,6 +766,36 @@ def nano_omni_cases(model_dir):
     yield case("reject no placeholder one image", ["rgb_96x80.png"], DESCRIBE)
     yield case("reject one placeholder no image", [], [IMAGE, *DESCRIBE])
     yield case("reject corrupt bytes", ["corrupt.png"], [IMAGE, *DESCRIBE])
+    # Two tiles of one size: HF stacks them into one tensor.
+    yield case("two images one size", ["rgb_96x80.png"] * 2, [IMAGE, *DESCRIBE, IMAGE])
+
+
+def patches(pixels, patch):
+    """`c (py yy) (px xx) -> (py px) (c yy xx)` of one `[3, H, W]` tile, as
+    `DynamicResolutionImageTiler.stack` gives it to the model."""
+    c, h, w = pixels.shape
+    py, px = h // patch, w // patch
+    tile = pixels.reshape(c, py, patch, px, patch).permute(1, 3, 0, 2, 4)
+    return tile.reshape(py * px, c * patch * patch)
+
+
+class NanoOmniHfPath(HfPath):
+    """`HfPath` with each image's tile as vLLM's model reads it."""
+
+    TILES = "each pixel_values tile rearranged c (py yy) (px xx) -> (py px) (c yy xx); "
+
+    def record(self, out):
+        output = super().record(out)
+        patch = self.processor.patch_size
+        features = [patches(pixels, patch).numpy() for pixels in out.get("pixel_values", [])]
+        output.update(
+            feature_shapes=[list(feature.shape) for feature in features],
+            feature_dtypes=[str(feature.dtype) for feature in features],
+            feature_sha256=[sha256(feature, "<f4") for feature in features],
+        )
+        if features:
+            output["imgs_sizes"] = [[int(side) for side in size] for size in out["imgs_sizes"]]
+        return output
 
 
 # vLLM keeps a placeholder without an image as text, where the crate refuses it.
@@ -924,17 +957,81 @@ def vllm_sizes_main():
     stdout.close()
 
 
-def run_nano_omni_vllm(request, args):
-    """The `vllm` column, then vLLM's tiler on sizes alone in the same environment."""
+def nano_omni_vllm_main():
+    """The worker's entry point for the `vllm` column: each item's `pixel_values_flat`
+    through `DynamicResolutionImageTiler.stack`, as the model reads it."""
+    import os
+    import sys
+
     from frameworks import vllm as vllm_framework
+
+    record = vllm_framework.VllmPath.record
+
+    def record_patches(self, out):
+        from vllm.transformers_utils.processors.nano_nemotron_vl import (
+            DynamicResolutionImageTiler,
+        )
+
+        output = record(self, out)
+        items = out["mm_kwargs"].get("image", [])
+        patch = self.config.hf_config.patch_size
+        features = []
+        for item in items:
+            pixels = item["pixel_values_flat"].data
+            flat = DynamicResolutionImageTiler.stack([pixels], patch)[0]
+            assert torch.equal(flat, patches(pixels, patch))
+            # The processor casts to the config's dtype (bfloat16), which ModelConfig's
+            # float32 does not change, so this cast to bfloat16 is exact.
+            bf16 = flat.to(torch.bfloat16)
+            assert torch.equal(bf16.to(flat.dtype), flat)
+            features.append(bf16.view(torch.int16).numpy().view("<u2"))
+        output.update(
+            feature_shapes=[list(feature.shape) for feature in features],
+            feature_dtypes=["bfloat16"] * len(features),
+            feature_sha256=[sha256(feature, "<u2") for feature in features],
+        )
+        if items:
+            output["imgs_sizes"] = [
+                torch.as_tensor(item["imgs_sizes"].data).tolist() for item in items
+            ]
+        return output
+
+    vllm_framework.VllmPath.record = record_patches
+    request = json.load(sys.stdin)
+    os.environ["CUDA_VISIBLE_DEVICES"] = ""
+    # vLLM logs to stdout.
+    stdout = os.fdopen(os.dup(1), "w")
+    os.dup2(2, 1)
+    response = {**vllm_framework.respond(request), "versions": vllm_framework.versions()}
+    response["source"] += (
+        "; each item's pixel_values_flat through DynamicResolutionImageTiler.stack, "
+        "as the model reads it"
+    )
+    json.dump(response, stdout)
+    stdout.write("\n")
+    stdout.close()
+
+
+def run_nano_omni_vllm(request, args):
+    """vLLM's tiler on sizes alone, then the `vllm` column with the driver's Pillow,
+    which the table's `pillow` names, in place of the 13.0.0 that vLLM 0.34.0 requires."""
     from frameworks import worker
 
     here = Path(__file__).resolve().parents[1]
-    boot = f"import sys; sys.path.insert(0, {str(here)!r}); import families.nemotron_vl as f; f.vllm_sizes_main()"
+    family = f"import sys; sys.path.insert(0, {str(here)!r}); import families.nemotron_vl as f; "
     VLLM_SIZES[request["model_dir"]] = worker(
-        [args.vllm_python, "-I", "-c", boot], {"model_dir": request["model_dir"]}
+        [args.vllm_python, "-I", "-c", family + "f.vllm_sizes_main()"],
+        {"model_dir": request["model_dir"]},
     )
-    return vllm_framework.run(request, args)
+    pil = Path(PIL.__file__).parent
+    pin = (
+        "import importlib.util, sys; "
+        f"spec = importlib.util.spec_from_file_location('PIL', {str(pil / '__init__.py')!r}, "
+        f"submodule_search_locations=[{str(pil)!r}]); "
+        "sys.modules['PIL'] = importlib.util.module_from_spec(spec); "
+        "spec.loader.exec_module(sys.modules['PIL']); "
+    )
+    return worker([args.vllm_python, "-I", "-c", pin + family + "f.nano_omni_vllm_main()"], request)
 
 
 def nano_omni_files(model_dir):
@@ -955,15 +1052,19 @@ def nano_omni_files(model_dir):
 nano_omni = SimpleNamespace(
     FILE="nemotron-3-nano-omni.json",
     TARGET="vllm",
-    TARGET_REASON="Dynamo serves this model on vLLM, which shrinks the images of a request "
-    "until they fit the context; the HF remote code sizes each image alone.",
+    TARGET_REASON="Dynamo serves this model on vLLM. vLLM shrinks the images of a request "
+    "until they fit the context, where the HF remote code sizes each image alone; vLLM "
+    "composites an image with transparency onto white, where HF drops the alpha; and vLLM "
+    "rounds the normalized pixels to the config's bfloat16, where HF keeps float32.",
     ID_MAP=ID_MAP,
-    # The crate plans sizes and token counts only, with no pixel path for vLLM's sizing.
-    FIELDS=("offsets",),
-    REPLAY="metadata",
+    # Each image's patches as vLLM's model reads them, and its tile size.
+    FIELDS=("offsets", "feature_shapes", "feature_dtypes", "feature_sha256", "imgs_sizes"),
     CRATE=NANO_OMNI_CRATE,
     cases=nano_omni_cases,
     request=request,
-    ADAPTERS={"hf": run_hf, "vllm": run_nano_omni_vllm},
+    ADAPTERS={
+        "hf": functools.partial(run_hf, path_type=NanoOmniHfPath),
+        "vllm": run_nano_omni_vllm,
+    },
     files=nano_omni_files,
 )

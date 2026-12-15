@@ -124,16 +124,16 @@ fn image_entries_mark_and_bind_the_reference_cases() {
             "gemma-4-12B Id(258880): pixel_position_ids Batched i64[280, 2] weighted sum 1316805, pixel_values Batched f32[280, 6912]",
             "gemma-4-31B-it Id(258880): pixel_position_ids Batched i64[2520, 2] weighted sum 330995475, pixel_values Batched f32[2520, 768]",
             "glm-5.3-flash Id(154854): image_grid_thw Batched cpu i64[3] = [1, 8, 10], patches_per_image Batched i64[] = [80], pixel_values Flat f32[80, 1176]",
-            "hy4: no entry",
-            "inkling-2-mini: no entry",
-            "inkling-small: no entry",
+            "hy4 Id(120120): image_grid_thw Batched cpu i64[3] = [1, 4, 6], image_patch_counts Batched cpu i64[] = [24], pixel_values Flat f32[24, 768]",
+            "inkling-2-mini Id(200054): vision_grid_thw Batched cpu i64[3] = [1, 2, 3], vision_pixels Flat f32[6, 40, 40, 3]",
+            "inkling-small Id(-101): num_patches Batched cpu i64[] = [20], pixel_values Flat bf16[20, 2, 40, 40, 3]",
             "kimi-k2.5 Id(163605): grid_thws Batched cpu i64[3] = [1, 6, 8], patches_per_image Batched i64[] = [48], pixel_values Flat f32[48, 3, 14, 14]",
             "kimi-k3 Id(163605): grid_thws Batched cpu i64[3] = [1, 6, 8], patches_per_image Batched i64[] = [48], pixel_values Flat f32[48, 3, 14, 14]",
             "llama-4-scout Id(200090): aspect_ratios Batched cpu i64[2] = [1, 1], patches_per_image Batched cpu i64[] = [1], pixel_values Flat bf16[1, 3, 336, 336]",
             "llava-1.5 Id(32000): pixel_values Batched f32[3, 336, 336]",
             "llava-v1.6-mistral-7b Id(32000): image_sizes Batched cpu i64[2] = [80, 96], pixel_values Batched f32[3, 3, 336, 336]",
-            "mistral-large-4: no entry",
-            "nemotron-3-nano-omni: no entry",
+            "mistral-large-4 Id(10): pixel_values Batched f32[3, 84, 112]",
+            "nemotron-3-nano-omni Id(18): imgs_sizes List cpu i64[2] = [512, 512], num_tokens_per_image List cpu i64[] = [256], pixel_values_flat Flat bf16[1024, 768]",
             "nemotron-3.5-super-vl: no entry",
             "phi-3.5-vision Ordinal(32044): image_sizes Batched cpu i64[2] = [672, 672], pixel_values Batched f32[5, 3, 336, 336]",
             "qwen2-vl Id(900): image_grid_thw Batched cpu i64[3] = [1, 6, 8], patches_per_image Batched i64[] = [48], pixel_values Flat f32[48, 1176]",
@@ -144,18 +144,20 @@ fn image_entries_mark_and_bind_the_reference_cases() {
     );
 }
 
-/// Each entry of a spec marks what its processor reads as that modality. A
+/// Each entry of a spec marks what its processor reads as that modality, and
+/// an image at an image entry's marker lays out, by item and by metadata. A
 /// spec has no entry for a modality that its processor does not take, nor a
-/// video entry when its video id equals its image id, and GLM-5.3-Flash has a
-/// video entry only under the `PerVideo` budget.
+/// video entry when its video id equals its image id. GLM-5.3-Flash then has
+/// no image entry either, and no video entry under the opt-in `Split` budget.
+/// HY4-VL marks a video with its own id.
 #[test]
 fn entries_mark_what_the_processor_reads() {
     let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
     let glm = common::read_json(&fixtures.join("glm5_next_video/short_clip/case.json"));
     let glm: Glm5NextImageSpec = serde_json::from_value(glm["spec"].clone()).unwrap();
-    let mut glm_per_video = glm.clone();
-    glm_per_video.planner.video.as_mut().unwrap().budget = Glm5NextVideoBudget::PerVideo;
-    let mut glm_same_ids = glm_per_video.clone();
+    let mut glm_split = glm.clone();
+    glm_split.planner.video.as_mut().unwrap().budget = Glm5NextVideoBudget::Split;
+    let mut glm_same_ids = glm.clone();
     glm_same_ids.planner.video_token_id = Some(glm_same_ids.planner.image_token_id);
     let qwen = spec_from_model_dir(&fixtures.join("qwen3_vl_video/models/qwen3_5")).unwrap();
     let mut qwen_same_ids = qwen.clone();
@@ -165,14 +167,13 @@ fn entries_mark_what_the_processor_reads() {
     spec.video.as_mut().unwrap().video_token_id = spec.image_token_id;
     let muse_image = common::muse_spark_fixture("cases.json")["spec"].clone();
     let muse_image = serde_json::from_value(muse_image).unwrap();
+    let hy4 = common::read_json(&fixtures.join("hy_v4_vl_video/fps30_3s/case.json"));
+    let hy4: ProcessorSpec = serde_json::from_value(hy4["spec"].clone()).unwrap();
     let specs = [
         ("qwen3_5", qwen),
         ("qwen3_5 same ids", qwen_same_ids),
-        ("glm5_next split", ProcessorSpec::Glm5NextImage(glm)),
-        (
-            "glm5_next per_video",
-            ProcessorSpec::Glm5NextImage(glm_per_video),
-        ),
+        ("glm5_next", ProcessorSpec::Glm5NextImage(glm)),
+        ("glm5_next split", ProcessorSpec::Glm5NextImage(glm_split)),
         (
             "glm5_next same ids",
             ProcessorSpec::Glm5NextImage(glm_same_ids),
@@ -182,6 +183,7 @@ fn entries_mark_what_the_processor_reads() {
             "muse_spark_omni",
             ProcessorSpec::MuseSparkOmni(common::muse_spark_audio_spec()),
         ),
+        ("hy4", hy4),
     ];
     let mut entries = Vec::new();
     for (label, spec) in specs {
@@ -202,6 +204,25 @@ fn entries_mark_what_the_processor_reads() {
                     [modality],
                     "{label}"
                 );
+                if modality == Modality::Image {
+                    let image = DecodedMedia::Image {
+                        rgb: vec![128; 112 * 112 * 3],
+                        height: 112,
+                        width: 112,
+                    };
+                    let item = family.process_item(&image).unwrap();
+                    let count = item.feature_token_count;
+                    let by_item = common::layout_counts(&family.layout(&[id], &[item]).unwrap());
+                    let size = MediaMetadata::Image {
+                        width: 112,
+                        height: 112,
+                    };
+                    let by_size = (family.layout_from_metadata(&[id], &[size]))
+                        .unwrap_or_else(|e| panic!("{label}: {e}"));
+                    assert_eq!(by_item, common::layout_counts(&by_size), "{label}");
+                    let features: Vec<usize> = by_item.iter().map(|(n, _)| *n).collect();
+                    assert_eq!(features, [count], "{label}");
+                }
             }
             entries.push(format!("{label} {modality:?}: {entry:?}"));
         }
@@ -213,16 +234,18 @@ fn entries_mark_what_the_processor_reads() {
             "qwen3_5 Video: ModalityEntry { marker: Id(248057), reads_alpha: false, sample_rate: None }",
             "qwen3_5 same ids Image: ModalityEntry { marker: Id(248056), reads_alpha: false, sample_rate: None }",
             "qwen3_5 same ids Video: none",
+            "glm5_next Image: ModalityEntry { marker: Id(154854), reads_alpha: false, sample_rate: None }",
+            "glm5_next Video: ModalityEntry { marker: Id(154855), reads_alpha: false, sample_rate: None }",
             "glm5_next split Image: ModalityEntry { marker: Id(154854), reads_alpha: false, sample_rate: None }",
             "glm5_next split Video: none",
-            "glm5_next per_video Image: ModalityEntry { marker: Id(154854), reads_alpha: false, sample_rate: None }",
-            "glm5_next per_video Video: ModalityEntry { marker: Id(154855), reads_alpha: false, sample_rate: None }",
-            "glm5_next same ids Image: ModalityEntry { marker: Id(154854), reads_alpha: false, sample_rate: None }",
+            "glm5_next same ids Image: none",
             "glm5_next same ids Video: none",
             "muse_spark Image: ModalityEntry { marker: Id(200092), reads_alpha: false, sample_rate: None }",
             "muse_spark_omni Image: ModalityEntry { marker: Id(200092), reads_alpha: false, sample_rate: None }",
-            "muse_spark_omni Video: none",
+            "muse_spark_omni Video: ModalityEntry { marker: Id(200091), reads_alpha: false, sample_rate: None }",
             "muse_spark_omni Audio: ModalityEntry { marker: Id(200038), reads_alpha: false, sample_rate: Some(24000) }",
+            "hy4 Image: ModalityEntry { marker: Id(120120), reads_alpha: false, sample_rate: None }",
+            "hy4 Video: ModalityEntry { marker: Id(120124), reads_alpha: false, sample_rate: None }",
         ]
     );
 }
@@ -267,8 +290,10 @@ fn item(modality: Modality, aux: Vec<(String, Tensor)>) -> ProcessedItem {
 }
 
 /// Items that no parity table binds: Qwen video takes the video names, and
-/// Muse Spark audio samples and image pixels are flat, with their counts on
-/// the CPU. Muse Spark audio at another rate is refused.
+/// Muse Spark audio samples, image pixels and video frames are flat, with
+/// their counts on the CPU. Muse Spark audio at another rate is refused.
+/// HY4-VL video binds its patches and timestamps flat, as vLLM's own binder
+/// does, with its grid and counts on the CPU.
 #[test]
 fn items_without_a_parity_table_bind() {
     let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
@@ -301,12 +326,168 @@ fn items_without_a_parity_table_bind() {
         .engine_fields(muse.process_item(&image).unwrap())
         .unwrap();
     bound.push(format!("muse_spark_omni image: {}", describe(&fields)));
+    let video = DecodedMedia::Video {
+        rgb: vec![128; 4 * 56 * 56 * 3],
+        height: 56,
+        width: 56,
+        frame_indices: vec![0, 1, 2, 3],
+        fps: 2.0,
+    };
+    let fields = muse
+        .engine_fields(muse.process_item(&video).unwrap())
+        .unwrap();
+    bound.push(format!("muse_spark_omni video: {}", describe(&fields)));
+    let hy4 = common::read_json(&fixtures.join("hy_v4_vl_video/fps30_3s/case.json"));
+    let hy4 = build_processor(serde_json::from_value(hy4["spec"].clone()).unwrap()).unwrap();
+    let video = DecodedMedia::Video {
+        rgb: vec![128; 2 * 64 * 64 * 3],
+        height: 64,
+        width: 64,
+        frame_indices: vec![0, 1],
+        fps: 2.0,
+    };
+    let fields = hy4
+        .engine_fields(hy4.process_item(&video).unwrap())
+        .unwrap();
+    bound.push(format!("hy4 video: {}", describe(&fields)));
     assert_eq!(
         bound,
         [
             "qwen3_5 video: video_grid_thw Batched cpu i64[3] = [1, 2, 3], patches_per_video Batched i64[] = [6], pixel_values_videos Flat f32[6, 4]",
             "muse_spark_omni audio: audio_sample_counts Batched cpu i64[] = [24000], audio_token_counts Batched cpu i64[] = [13], input_features Flat f32[24000]",
             "muse_spark_omni image: image_patch_counts Batched cpu i64[] = [6], image_pixel_counts Batched cpu i64[] = [14112], image_target_hw Batched cpu i64[2] = [56, 84], images Flat f32[14112]",
+            "muse_spark_omni video: video_frame_counts Batched cpu i64[] = [4], video_target_hw Batched cpu i64[2] = [56, 56], videos Flat f32[37632]",
+            "hy4 video: pixel_values_videos Flat f32[32, 768], video_grid_thw Batched cpu i64[3] = [2, 4, 4], video_patch_counts Batched cpu i64[] = [32], video_timestamp_counts Batched cpu i64[] = [2], video_timestamps Flat cpu f32[2]",
         ]
     );
+}
+
+/// Nemotron 3 Nano Omni has an image entry under the vLLM profile only. Its
+/// videos have no entry, because the trait's `rewrite_prompt` refuses them.
+#[test]
+fn nemotron_omni_entries_follow_the_profile() {
+    let case = common::read_json(
+        &Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/nemotron_vl_video/sglang_target_1024_wide/case.json"),
+    );
+    let mut entries = Vec::new();
+    for sizing in ["vllm", "sglang"] {
+        let mut spec = case["spec"].clone();
+        spec["sizing"] = sizing.into();
+        let spec: ProcessorSpec = serde_json::from_value(common::nemotron_vl_spec(&spec)).unwrap();
+        for modality in [Modality::Image, Modality::Video] {
+            let entry = spec.entry(modality).ok();
+            entries.push(format!("{sizing} {modality:?}: {entry:?}"));
+        }
+    }
+    assert_eq!(
+        entries,
+        [
+            "vllm Image: Some(ModalityEntry { marker: Id(18), reads_alpha: false, sample_rate: None })",
+            "vllm Video: None",
+            "sglang Image: None",
+            "sglang Video: None",
+        ]
+    );
+}
+
+/// Qwen3-ASR audio: a clip lays out at the entry's marker, and binds its
+/// padded features and mask, and its valid frame count on the CPU.
+#[cfg(feature = "audio")]
+#[test]
+fn qwen3_asr_audio_binds() {
+    use dynamo_multimodal::models::qwen3_asr::Qwen3AsrSpec;
+    let spec = ProcessorSpec::Qwen3Asr(Qwen3AsrSpec {
+        audio_token_id: 151676,
+        audio_start_id: 151669,
+        audio_end_id: 151670,
+    });
+    let entry = spec.entry(Modality::Audio).unwrap();
+    let family = build_processor(spec).unwrap();
+    let clip = DecodedMedia::Audio {
+        samples: vec![0.0; 16_000],
+        sample_rate: 16_000,
+        channels: 1,
+    };
+    let item = family.process_item(&clip).unwrap();
+    let layout = family
+        .layout(&[151669, 151676, 151670], std::slice::from_ref(&item))
+        .unwrap();
+    assert_eq!(
+        common::layout_counts(&layout),
+        [(item.feature_token_count, 0)]
+    );
+    let fields = family.engine_fields(item).unwrap();
+    assert_eq!(
+        format!("{entry:?}: {}", describe(&fields)),
+        "ModalityEntry { marker: Id(151676), reads_alpha: false, sample_rate: Some(16000) }: audio_feature_lengths Batched cpu i64[] = [100], feature_attention_mask Batched cpu i64[3000] weighted sum 5050, input_audio_features Batched f32[128, 3000]"
+    );
+}
+
+/// vLLM's renderer writes Inkling 2's `<|content_image|>` without the image
+/// entry's marker after it. `rewrite_prompt` adds the marker, so each parity
+/// prompt in vLLM's form, and with one image in each form, expands as the chat
+/// template's form does. The template form stays as it is.
+#[test]
+fn inkling2_rewrite_marks_vllm_prompts() {
+    use dynamo_multimodal::token_layout::apply_layout;
+    const CONTENT_IMAGE: i32 = 200005;
+    let table = common::table("inkling-2-mini.json");
+    let text = common::KimiK3Text::from_table(&table["text_table"]);
+    let mut outcomes = Vec::new();
+    for case in table["cases"].as_array().unwrap() {
+        let label = &case["name"];
+        let mut spec = common::case_spec(&table, case);
+        spec["content_image_id"] = CONTENT_IMAGE.into();
+        let spec: ProcessorSpec = serde_json::from_value(spec).unwrap();
+        let Marker::Id(marker) = spec.entry(Modality::Image).unwrap().marker else {
+            unreachable!("{label}: Inkling 2 marks an image by id")
+        };
+        let family = build_processor(spec).unwrap();
+        let template: Vec<i32> = serde_json::from_value(case["input_ids"].clone()).unwrap();
+        let seeded =
+            |at: usize| template[at] == marker && at > 0 && template[at - 1] == CONTENT_IMAGE;
+        let vllm: Vec<i32> = (0..template.len())
+            .filter(|&at| !seeded(at))
+            .map(|at| template[at])
+            .collect();
+        let first = (0..template.len()).find(|&at| seeded(at)).unwrap();
+        let mixed = [&template[..first], &template[first + 1..]].concat();
+        let images = case["images"].as_array().unwrap();
+        let modalities = vec![Modality::Image; images.len()];
+        let rewrite = |ids: &[i32]| family.rewrite_prompt(ids, &modalities, &text).unwrap();
+        assert_eq!(rewrite(&template), None, "{label}");
+        // mm_parity owns the cases whose images the crate refuses to decode.
+        let Ok(media) = (images.iter())
+            .map(|image| {
+                let bytes = common::image(image.as_str().unwrap());
+                family.decode_image(&bytes, &DecodeLimits::default())
+            })
+            .collect::<dynamo_multimodal::Result<Vec<DecodedMedia>>>()
+        else {
+            continue;
+        };
+        let items = family.process_items(&template, &media).unwrap();
+        let features: Vec<usize> = items.iter().map(|item| item.feature_token_count).collect();
+        let expand = |ids: &[i32]| {
+            (family.layout_with_text(ids, &items, &text))
+                .and_then(|layout| apply_layout(ids, &layout, &features, usize::MAX))
+                .map(|out| (out.input_ids, out.offsets, out.feature_ranges))
+                .map_err(|error| error.to_string())
+        };
+        let expected = expand(&template);
+        for ids in [&vllm, &mixed] {
+            let ids = rewrite(ids).unwrap();
+            let marks = ids.iter().filter(|&&id| id == marker).count();
+            assert_eq!(
+                marks,
+                template.iter().filter(|&&id| id == marker).count(),
+                "{label}"
+            );
+            assert_eq!(expand(&ids), expected, "{label}");
+        }
+        outcomes.push(expected.is_ok());
+    }
+    let served = outcomes.iter().filter(|&&ok| ok).count();
+    assert_eq!((served, outcomes.len()), (70, 71));
 }

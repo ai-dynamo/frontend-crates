@@ -163,6 +163,11 @@ pub enum ExpansionPart {
     /// Examples: `<|vision_start|>` / `<|vision_end|>` markers, video
     /// timestamps, tile separators.
     Literal(Vec<i32>),
+    /// Fixed ids inserted as-is, at positions that take the item's embeddings:
+    /// the model embeds this text itself, with the item's features. They are
+    /// not feature tokens. Example: the frame labels and markers of a Nemotron
+    /// VL video that vLLM prunes with EVS.
+    Embedded(Vec<i32>),
 }
 
 /// One span of the expanded prompt.

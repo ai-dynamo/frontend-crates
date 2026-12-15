@@ -1273,7 +1273,7 @@ fn context_per_call_matches_a_rebuilt_spec() {
 }
 
 /// A router plans the whole request: `request_budget = strict` has no per-item
-/// count and no pixel path, and plans video only with the spec's video settings.
+/// count, makes image pixels, and plans video only with the spec's video settings.
 #[test]
 fn strict_budget_plans_the_request_from_metadata() {
     let spec = nano_spec();
@@ -1296,10 +1296,9 @@ fn strict_budget_plans_the_request_from_metadata() {
         height: 4,
         width: 4,
     };
-    assert!(matches!(
-        processor.process_items(&[IMAGE], &[pixels]),
-        Err(MmError::Unsupported { .. })
-    ));
+    // 4x4 grows to `min_num_patches`: a 512x512 tile of 1024 patches.
+    let items = processor.process_items(&[IMAGE], &[pixels]).unwrap();
+    assert_eq!(items[0].feature.shape, [1024, 768]);
     let images_only = NemotronVlProcessor::new(NemotronVlSpec {
         video: None,
         ..spec.clone()

@@ -65,8 +65,8 @@ pub enum ProcessorSpec {
     /// Inkling and Inkling-Small images: a Lanczos rescale of the long edge, no
     /// EXIF transpose, and bfloat16 patches. Parity reference: SGLang a8f2d96a8f.
     Inkling(InklingSpec),
-    /// Inkling 2 image counts as transformers' `Inkling2Processor` gives them;
-    /// pixel processing is unsupported.
+    /// Inkling 2 images as vLLM's `Inkling2ImageProcessor` gives them: no EXIF
+    /// orientation, transparency over a checkerboard, no resize, and raw patches.
     Inkling2(Inkling2Spec),
     /// Kimi-K3 and K3.1 images. The prompt expansion prints each image's size,
     /// which `layout_with_text` and `layout_from_metadata_with_text` encode
@@ -926,6 +926,7 @@ const INKLING2_IMAGE_KEYS: &[&str] = &[
 /// processor's `size`, and the `tokenizer.json` id of the image token. The
 /// tokenizer's own `image_token` names that token, else `processor_config.json`
 /// does, else it is `<|unused_200054|>`. `config.json` gives only `model_type`.
+/// The id of `<|content_image|>` is the one that vLLM's renderer writes.
 fn resolve_inkling2(
     dir: &std::path::Path,
     config: &Value,
@@ -1757,8 +1758,17 @@ fn resolve_inkling2(
             "inkling2: image token id {image_token_id} is not below text_config.vocab_size {rows}"
         )));
     }
+    // vLLM's renderer takes the id from `get_vocab`, where an added token wins over the vocabulary.
+    let content_image_id = (loaded.get("<|content_image|>"))
+        .or_else(|| added.model.vocab.get("<|content_image|>"))
+        .map(|id| {
+            i32::try_from(*id)
+                .map_err(|_| MmError::invalid_input("inkling2: <|content_image|> is not an i32 id"))
+        })
+        .transpose()?;
     Ok(Inkling2Spec {
         image_token_id,
+        content_image_id,
         patch_height,
         patch_width,
     })
@@ -4685,11 +4695,23 @@ fn resolve_hy_v4_vl(config: &Value, sources: &ProcessorSources) -> Result<HyV4Vl
         "max_pixels": bound("max_pixels", "longest_edge", 2048 * 2048),
         "image_mean": knob("image_mean", json!([0.48145466, 0.4578275, 0.40821073])),
         "image_std": knob("image_std", json!([0.26862954, 0.26130258, 0.27577711])),
+        // vLLM builds `HYV4VLVideoProcessor` from the image processor section too.
+        "video": {
+            "video_token_id": id("video_token_id"),
+            "fps": knob("fps", json!(2)),
+            "min_frames": knob("min_frames", json!(4)),
+            "max_frames": knob("max_frames", json!(100)),
+            "timestamp_token_per_frame": knob("timestamp_token_per_frame", json!(4)),
+            "timestamp_token_reserve": knob("timestamp_token_reserve", json!(2000)),
+            "video_max_image_size": knob("video_max_image_size", json!(1024)),
+            "max_pixels": bound("max_pixels", "longest_edge", 33_554_432),
+        },
     });
     let mut spec: HyV4VlSpec = serde_json::from_value(fields).map_err(|error| {
         MmError::invalid_input_with_source(
-            "hy_v4_vl: config.json (image_token_id) or the image processor (patch_size, \
-             merge_size, size, image_mean, image_std) lacks a valid field",
+            "hy_v4_vl: config.json (image_token_id, video_token_id) or the image processor \
+             (patch_size, merge_size, size, image_mean, image_std, a video knob) lacks a valid \
+             field",
             error,
         )
     })?;
@@ -4700,6 +4722,7 @@ fn resolve_hy_v4_vl(config: &Value, sources: &ProcessorSources) -> Result<HyV4Vl
         Some(spec.image_token_id),
         spec.image_start_token_id,
         spec.image_end_token_id,
+        spec.video.as_ref().map(|video| video.video_token_id),
     ];
     let vocab = match (config["text_config"].get("vocab_size")).or(config.get("vocab_size")) {
         None => 120832,
@@ -4820,6 +4843,7 @@ fn resolve_gemma4_video(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::models::hy_v4_vl::HyV4VlVideoSpec;
     use crate::models::qwen_vl::Qwen3VlVideo;
 
     /// The shared reader ignores a repeated key that it does not read, as transformers takes
@@ -6295,6 +6319,23 @@ mod tests {
             image_mean: [0.5; 3],
             image_std: [0.5; 3],
             resample: Resampler::AtenU8,
+            video: Some(HyV4VlVideoSpec {
+                video_token_id: 120124,
+                fps: 2.0,
+                min_frames: 2,
+                max_frames: 1024,
+                timestamp_token_per_frame: 6,
+                timestamp_token_reserve: 1000,
+                video_max_image_size: 1024,
+                max_pixels: 4_194_304,
+            }),
+        };
+        // The video processor reads the image's `max_pixels` and `size` as well.
+        let video_max = |max_pixels| {
+            Some(HyV4VlVideoSpec {
+                max_pixels,
+                ..spec.video.clone().unwrap()
+            })
         };
         assert_eq!(resolved(&config, &processor).unwrap(), spec);
         let without = |keys: &[&str]| {
@@ -6380,11 +6421,13 @@ mod tests {
                 spec.clone(),
                 HyV4VlSpec {
                     max_pixels: 65536,
+                    video: video_max(65536),
                     ..spec.clone()
                 },
                 HyV4VlSpec {
                     min_pixels: 1024,
                     max_pixels: 8192,
+                    video: video_max(8192),
                     ..spec.clone()
                 },
                 spec.clone(),
@@ -6506,17 +6549,20 @@ mod tests {
         // The text embedding of 120120 rows has no row for the image id.
         let mut vocab_120120 = config.clone();
         vocab_120120["text_config"]["vocab_size"] = json!(120120);
-        let mut vocab_120121 = config.clone();
-        vocab_120121["text_config"]["vocab_size"] = json!(120121);
+        let mut vocab_120124 = config.clone();
+        vocab_120124["text_config"]["vocab_size"] = json!(120124);
+        let mut vocab_120125 = config.clone();
+        vocab_120125["text_config"]["vocab_size"] = json!(120125);
         let mut top_vocab_120120 = config.clone();
         top_vocab_120120["vocab_size"] = json!(120120);
         // `HYV4VLConfig` takes the nested value first and refuses a null one.
         let mut null_vocab = config.clone();
         null_vocab["text_config"]["vocab_size"] = Value::Null;
         null_vocab["vocab_size"] = json!(120832);
-        assert_eq!(resolved(&vocab_120121, &processor).unwrap(), spec);
+        assert_eq!(resolved(&vocab_120125, &processor).unwrap(), spec);
         for (config, processor) in [
             (&vocab_120120, &processor),
+            (&vocab_120124, &processor),
             (&top_vocab_120120, &processor),
             (&null_vocab, &processor),
             (&null_image_token, &processor),

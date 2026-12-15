@@ -45,10 +45,13 @@ impl ProcessorSpec {
     /// family, so a new variant does not compile until it declares its entries.
     /// `Err(Unsupported)` otherwise: the spec takes no `modality`, no one id
     /// marks its items (a video id that equals the image id marks no video apart
-    /// from the images), the family names no fields for it, or an item's token
-    /// count depends on the request's other items, so a host that caches items
-    /// gets other counts (GLM-5.3-Flash video under
-    /// [`Glm5NextVideoBudget::Split`]).
+    /// from the images, and GLM-5.3-Flash's layout reads that id as video), the
+    /// family names no fields for it, or an item's token count depends on the
+    /// request's other items, so a host that caches items gets other counts
+    /// (GLM-5.3-Flash video under the opt-in [`Glm5NextVideoBudget::Split`]).
+    /// Nemotron 3 Nano Omni images under the vLLM profile size by the request
+    /// too, and still have an entry, because vLLM's processor cache also keeps an
+    /// image's item from the request that first processed it.
     pub fn entry(&self, modality: Modality) -> Result<ModalityEntry> {
         use Modality::{Audio, Image, Video};
         let id = |id| ModalityEntry {
@@ -67,7 +70,8 @@ impl ProcessorSpec {
                 Audio => None,
             },
             ProcessorSpec::Glm5NextImage(spec) => match modality {
-                Image => Some(id(spec.planner.image_token_id)),
+                Image => (spec.planner.video_token_id != Some(spec.planner.image_token_id))
+                    .then(|| id(spec.planner.image_token_id)),
                 Video => (spec.planner.video.as_ref())
                     .filter(|v| v.budget == Glm5NextVideoBudget::PerVideo)
                     .and(spec.planner.video_token_id)
@@ -87,7 +91,8 @@ impl ProcessorSpec {
                     sample_rate: Some(MuseSparkAudioSpec::SAMPLE_RATE),
                     ..id(audio.audio_token_id)
                 }),
-                Video => None,
+                Video => (spec.video.as_ref())
+                    .and_then(|v| video(v.video_token_id, spec.image.image_token_id)),
             },
             ProcessorSpec::Llava(spec) => image(spec.image_token_id),
             ProcessorSpec::Phi3V(spec) => image(spec.image_token_id).map(|entry| ModalityEntry {
@@ -98,14 +103,23 @@ impl ProcessorSpec {
             ProcessorSpec::Gemma4(spec) => image(spec.image_token_id),
             ProcessorSpec::LlavaNext(spec) => image(spec.image_token_id),
             ProcessorSpec::Llama4(spec) => image(spec.image_id),
-            ProcessorSpec::Glm5Next(_)
-            | ProcessorSpec::NemotronVl(_)
-            | ProcessorSpec::Pixtral(_)
-            | ProcessorSpec::Inkling(_)
-            | ProcessorSpec::Inkling2(_)
-            | ProcessorSpec::HyV4Vl(_) => None,
+            ProcessorSpec::Pixtral(spec) => image(spec.image_token_id),
+            ProcessorSpec::HyV4Vl(spec) => match modality {
+                Image => Some(id(spec.image_token_id)),
+                Video => {
+                    (spec.video.as_ref()).and_then(|v| video(v.video_token_id, spec.image_token_id))
+                }
+                Audio => None,
+            },
+            ProcessorSpec::Inkling(spec) => image(spec.image_token_id),
+            ProcessorSpec::Inkling2(spec) => image(spec.image_token_id),
+            ProcessorSpec::NemotronVl(spec) if spec.vllm_profile() => image(spec.image_token_id),
+            ProcessorSpec::Glm5Next(_) | ProcessorSpec::NemotronVl(_) => None,
             #[cfg(feature = "audio")]
-            ProcessorSpec::Qwen3Asr(_) => None,
+            ProcessorSpec::Qwen3Asr(spec) => (modality == Audio).then(|| ModalityEntry {
+                sample_rate: Some(crate::models::qwen3_asr::SAMPLE_RATE),
+                ..id(spec.audio_token_id)
+            }),
         };
         entry.ok_or_else(|| MmError::unsupported(format!("this spec has no {modality:?} entry")))
     }

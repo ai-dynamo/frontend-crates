@@ -1023,7 +1023,17 @@ impl MmFamilyProcessor for MuseSparkProcessor {
                     flat("images", false, values),
                 ])
             }
-            _ => Err(MmError::unsupported("muse_spark binds no video fields")),
+            Modality::Video => {
+                let [frames, _, height, width] = shape[..] else {
+                    return Err(MmError::internal("muse_spark video is not TCHW"));
+                };
+                let target = vec![height as i64, width as i64];
+                Ok(vec![
+                    batched("video_frame_counts", true, scalar(frames)),
+                    batched("video_target_hw", true, ints(target)),
+                    flat("videos", false, values),
+                ])
+            }
         }
     }
 

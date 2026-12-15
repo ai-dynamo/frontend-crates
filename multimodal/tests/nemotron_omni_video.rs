@@ -1,32 +1,37 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-//! Nemotron 3 Nano Omni video as vLLM 0.34.0 writes its prompt.
+//! Nemotron 3 Nano Omni video as vLLM writes its prompt and its model inputs.
 //! `tests/fixtures/nemotron_vl_video/vllm_nano_omni.json` holds the tokens that
 //! Dynamo's copy of vLLM's video expansion (`mm_routing/nemotron.rs` at
 //! ai-dynamo/dynamo@f65c3df) put in place of each `<video>\n`, with a byte
 //! tokenizer: each text part is one id per byte, `1000 + byte`.
-//! `vllm_nano_omni_prompts.json` holds vLLM's own ids for chat prompts with the
-//! checkpoint's tokenizer, from `generate_vllm.py` there.
+//! `vllm_nano_omni_prompts.json` holds vLLM 0.34.0's own ids for chat prompts with the
+//! checkpoint's tokenizer, from `generate_vllm.py` there. `vllm_nano_omni_video.json`,
+//! from `generate_vllm_video.py`, holds what vLLM 0.35.0 gives the model for each clip.
 
 mod common;
 
 use std::collections::HashMap;
 use std::path::Path;
 
+use dynamo_multimodal::engine_fields::EngineField;
 use dynamo_multimodal::models::nemotron_vl::{
     NemotronVlBudget, NemotronVlMissingFps, NemotronVlProcessor, NemotronVlPrunedTokens,
     NemotronVlSpec, NemotronVlTileRule, NemotronVlVideo, NemotronVlVideoPrompt,
     NemotronVlVideoSpec, VIDEO_SLOT_MARKER,
 };
-use dynamo_multimodal::processor::{MmFamilyProcessor, Modality, TextEncoder};
+use dynamo_multimodal::processor::{
+    DecodedMedia, MmFamilyProcessor, Modality, TensorData, TextEncoder,
+};
 use dynamo_multimodal::registry::ProcessorSpec;
 use dynamo_multimodal::token_layout::apply_layout;
 use dynamo_multimodal::{MmError, Result};
-use serde_json::json;
+use serde_json::{Value, json};
 
 const IMAGE: i32 = 18;
 const MARKER: i32 = VIDEO_SLOT_MARKER;
+const CRATE: &str = "dynamo-multimodal";
 
 /// A byte tokenizer with the checkpoint's `<image>`, `<img>` and `</img>`.
 struct Bytes;
@@ -151,6 +156,19 @@ fn video(temporal_patch_size: u32, maintain_aspect_ratio: bool, rate: f64) -> Ne
         missing_fps: NemotronVlMissingFps::Refuse,
         placeholder: "<video>".into(),
         prompt: NemotronVlVideoPrompt::InlineReplacement,
+    }
+}
+
+/// The checkpoint's video settings that a fixture records.
+fn settings(fixture: &Value) -> NemotronVlVideoSpec {
+    let knob = |key: &str| &fixture["video"][key];
+    NemotronVlVideoSpec {
+        target_num_patches: knob("video_target_num_patches").as_u64().unwrap() as u32,
+        ..video(
+            knob("video_temporal_patch_size").as_u64().unwrap() as u32,
+            knob("video_maintain_aspect_ratio").as_bool().unwrap(),
+            0.0,
+        )
     }
 }
 
@@ -283,15 +301,7 @@ fn chat_prompts_match_vllm() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/nemotron_vl_video/vllm_nano_omni_prompts.json");
     let fixture = common::read_json(&path);
-    let knob = |key: &str| &fixture["video"][key];
-    let settings = NemotronVlVideoSpec {
-        target_num_patches: knob("video_target_num_patches").as_u64().unwrap() as u32,
-        ..video(
-            knob("video_temporal_patch_size").as_u64().unwrap() as u32,
-            knob("video_maintain_aspect_ratio").as_bool().unwrap(),
-            0.0,
-        )
-    };
+    let settings = settings(&fixture);
     let cases: Vec<PromptCase> = serde_json::from_value(fixture["cases"].clone()).unwrap();
     assert_eq!(cases.len(), 18);
     for case in &cases {
@@ -435,4 +445,215 @@ fn strict_budget_refuses_video_without_a_frame_target() {
         NemotronVlProcessor::new(spec(refused)),
         Err(MmError::Unsupported { .. })
     ));
+}
+
+#[derive(serde::Deserialize)]
+struct Clip {
+    shape: [usize; 3],
+    seed: u64,
+    frame_indices: Vec<u64>,
+    fps: f64,
+}
+
+#[derive(serde::Deserialize)]
+struct PixelCase {
+    name: String,
+    pruning_rate: f64,
+    videos: Vec<Clip>,
+    prompt_ids: Vec<i32>,
+    // Without an fps a clip has no frame labels, so the generator records no text.
+    #[serde(default)]
+    prompt_text: String,
+    #[serde(default)]
+    decoded: Vec<(Vec<i32>, String)>,
+    #[serde(default)]
+    texts: HashMap<String, Vec<i32>>,
+}
+
+/// The generator's `noise`: byte `i` is `(((i + seed) * 2654435761) >> 20) & 255`.
+fn noise(len: usize, seed: u64) -> Vec<u8> {
+    (0..len as u64)
+        .map(|i| ((i + seed).wrapping_mul(2_654_435_761) >> 20) as u8)
+        .collect()
+}
+
+/// The clip's frames at its `frame_indices`, which the generator gave vLLM.
+fn frames(clip: &Clip) -> Vec<u8> {
+    let [total, height, width] = clip.shape;
+    let frame = height * width * 3;
+    let clip_bytes = noise(total * frame, clip.seed);
+    (clip.frame_indices.iter())
+        .flat_map(|&index| &clip_bytes[index as usize * frame..][..frame])
+        .copied()
+        .collect()
+}
+
+/// `[value, count]` runs, as the generator writes ids and `is_embed`.
+fn runs<T: Copy + PartialEq>(values: &[T]) -> Vec<(T, usize)> {
+    (values.chunk_by(|a, b| a == b))
+        .map(|run| (run[0], run.len()))
+        .collect()
+}
+
+/// An item's engine fields by name, as the generator records vLLM's kwargs.
+fn fields_json(fields: Vec<EngineField>) -> Value {
+    let mut item = serde_json::Map::new();
+    for field in fields {
+        let shape = &field.value.shape;
+        let mut cell = json!({
+            "layout": format!("{:?}", field.layout).to_lowercase(),
+            "keep_on_cpu": field.keep_on_cpu,
+            "shape": shape,
+        });
+        match &field.value.data {
+            TensorData::I64(values) if shape.is_empty() => {
+                cell["dtype"] = json!("int64");
+                cell["values"] = json!(values[0]);
+            }
+            TensorData::I64(values) => {
+                cell["dtype"] = json!("int64");
+                cell["values"] = json!(values);
+            }
+            TensorData::Bf16(bits) => {
+                let bytes: Vec<u8> = bits.iter().flat_map(|bits| bits.to_le_bytes()).collect();
+                cell["dtype"] = json!("bfloat16");
+                cell["blake3"] = json!(blake3::hash(&bytes).to_hex().to_string());
+            }
+            _ => panic!("{}: the generator records no other dtype", field.name),
+        }
+        item.insert(field.name.to_owned(), cell);
+    }
+    Value::Object(item)
+}
+
+/// The fields of a target cell, through the public API: the expanded ids, the
+/// offset, length and `is_embed` runs of each placeholder, and each item's
+/// engine fields.
+fn replay(processor: &NemotronVlProcessor, case: &PixelCase) -> Result<Value> {
+    let text = Recorded {
+        prompt: (&case.prompt_ids, &case.prompt_text),
+        decoded: &case.decoded,
+        texts: &case.texts,
+    };
+    let videos: Vec<_> = (case.videos.iter())
+        .map(|clip| NemotronVlVideo {
+            width: clip.shape[2] as u32,
+            height: clip.shape[1] as u32,
+            frame_indices: &clip.frame_indices,
+            fps: clip.fps,
+        })
+        .collect();
+    let ids = processor.rewrite_video_prompt(&case.prompt_ids, &videos, &text)?;
+    let media: Vec<_> = (case.videos.iter())
+        .map(|clip| DecodedMedia::Video {
+            rgb: frames(clip),
+            height: clip.shape[1],
+            width: clip.shape[2],
+            frame_indices: clip.frame_indices.clone(),
+            fps: clip.fps,
+        })
+        .collect();
+    let items = processor.process_items(&ids, &media)?;
+    let layout = processor.layout_with_text(&ids, &items, &text)?;
+    let counts: Vec<usize> = items.iter().map(|item| item.feature_token_count).collect();
+    let expanded = apply_layout(&ids, &layout, &counts, usize::MAX)?;
+    let placeholders: Vec<Value> = (expanded.offsets.iter())
+        .zip(&expanded.feature_ranges)
+        .map(|(&(start, end), ranges)| {
+            let embed: Vec<bool> = (start..=end)
+                .map(|position| ranges.iter().any(|range| range.contains(&position)))
+                .collect();
+            let embed = if embed.iter().all(|&embed| embed) {
+                Value::Null
+            } else {
+                json!(runs(&embed))
+            };
+            json!([start, end - start + 1, embed])
+        })
+        .collect();
+    let items = (items.into_iter())
+        .map(|item| processor.engine_fields(item).map(fields_json))
+        .collect::<Result<Vec<_>>>()?;
+    Ok(json!({"ids": runs(&expanded.input_ids), "placeholders": placeholders, "items": items}))
+}
+
+/// The crate's cell against the target, in the form of the `mm_parity` crate
+/// column: `{"=": true}`, the fields that differ, or the kind of refusal.
+fn crate_cell(target: &Value, outcome: &Result<Value>) -> Value {
+    let actual = match outcome {
+        Err(MmError::InvalidInput { .. }) => return json!({"rejects": "InvalidInput"}),
+        Err(MmError::Unsupported { .. }) => return json!({"rejects": "Unsupported"}),
+        Err(error) => panic!("a refusal the column does not record: {error}"),
+        Ok(actual) => actual,
+    };
+    if target.get("rejects").is_some() {
+        let mut cell = json!({"differs": ["error"]});
+        for field in ["ids", "placeholders", "items"] {
+            cell[field] = actual[field].clone();
+        }
+        return cell;
+    }
+    let differs: Vec<&str> = (["ids", "placeholders", "items"].into_iter())
+        .filter(|&field| actual[field] != target[field])
+        .collect();
+    if differs.is_empty() {
+        return json!({"=": true});
+    }
+    let mut cell = json!({"differs": differs});
+    for field in differs {
+        cell[field] = actual[field].clone();
+    }
+    cell
+}
+
+/// vLLM 0.35.0 with `mm_device_do_normalize=False` resizes each frame in float32
+/// and gives bfloat16 pixels; the crate gives the same bits. With EVS the whole
+/// replacement takes embeddings (`[offset, length, null]`); without, only the
+/// `<image>` runs. vLLM accepts two frame sizes and refuses no fps, no frames
+/// and no placeholder. With `MM_PARITY_RECORD_CRATE` set to a directory, the
+/// test writes the crate's column there for `generate_vllm_video.py --crate`.
+#[test]
+fn pixels_and_engine_fields_match_vllm() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/nemotron_vl_video/vllm_nano_omni_video.json");
+    let fixture = common::read_json(&path);
+    let target = fixture["target"].as_str().unwrap();
+    let norm = |key: &str| serde_json::from_value(fixture["norm"][key].clone()).unwrap();
+    let record = std::env::var_os("MM_PARITY_RECORD_CRATE");
+    let mut cells = serde_json::Map::new();
+    let mut failures = Vec::new();
+    for case in fixture["cases"].as_array().unwrap() {
+        let parsed: PixelCase = serde_json::from_value(case.clone()).unwrap();
+        let processor = NemotronVlProcessor::new(NemotronVlSpec {
+            image_mean: norm("mean"),
+            image_std: norm("std"),
+            ..spec(NemotronVlVideoSpec {
+                pruning_rate: parsed.pruning_rate,
+                ..settings(&fixture)
+            })
+        })
+        .unwrap();
+        let cell = crate_cell(&case[target], &replay(&processor, &parsed));
+        let refused = cell.get("rejects").is_some() && case[target].get("rejects").is_some();
+        if cell.get("=").is_none() && !refused {
+            failures.push(format!("{}: {cell}", parsed.name));
+        }
+        if record.is_none() && case[CRATE] != cell {
+            failures.push(format!(
+                "{}: the {CRATE} cell is {}",
+                parsed.name, case[CRATE]
+            ));
+        }
+        cells.insert(parsed.name, cell);
+    }
+    assert_eq!(cells.len(), 19);
+    if let Some(dir) = record {
+        let column = json!({"version": env!("CARGO_PKG_VERSION"), "cases": cells});
+        std::fs::write(
+            Path::new(&dir).join(path.file_name().unwrap()),
+            column.to_string(),
+        )
+        .unwrap();
+    }
+    assert!(failures.is_empty(), "\n{}", failures.join("\n"));
 }

@@ -13,6 +13,7 @@
 //! token per patch. Parity reference: SGLang a8f2d96a8f, `InklingImageProcessor`.
 //! README section 11 compares it with transformers' `InklingImageProcessor`.
 
+use crate::engine_fields::EngineField;
 use crate::image::resize::{scaled_dims, try_resize_lanczos_rgb};
 use crate::models::qwen_vl::bf16_bits;
 use crate::processor::{
@@ -162,6 +163,14 @@ impl InklingProcessor {
 }
 
 impl MmFamilyProcessor for InklingProcessor {
+    fn engine_fields(&self, item: ProcessedItem) -> Result<Vec<EngineField>> {
+        use crate::engine_fields::{batched, flat, rows, scalar};
+        Ok(vec![
+            batched("num_patches", true, scalar(rows(&item.feature))),
+            flat("pixel_values", false, item.feature),
+        ])
+    }
+
     fn num_media_tokens(&self, media: &MediaMetadata) -> Result<usize> {
         self.patches(media)
     }
