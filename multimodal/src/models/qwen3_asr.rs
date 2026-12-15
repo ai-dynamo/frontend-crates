@@ -7,8 +7,8 @@
 //! `AutoProcessor` with `padding=True` can use `floor(samples / 160)` and
 //! produce one fewer audio token at a chunk or stride boundary. Parity
 //! reference: SGLang's Python Whisper feature extraction.
-//! The caller provides resolved special token IDs and selects this profile
-//! explicitly.
+//! The registry resolves the special token IDs from `config.json`, or the caller
+//! provides them.
 
 use crate::audio::features::{
     CenterPadding, FeatureLimits, FftOutputPrecision, LogMelConfig, LogMelExtractor,
