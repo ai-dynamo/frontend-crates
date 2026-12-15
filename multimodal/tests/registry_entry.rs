@@ -447,3 +447,80 @@ fn inkling2_rewrite_marks_vllm_prompts() {
         }
     }
 }
+
+/// Each table's spec decodes an image with an EXIF turn as is, with
+/// `exif_transpose` false and with it true: `refused` where the spec refuses
+/// the key, and `oriented` where `exif_oriented` holds, which is where the
+/// decode turns.
+#[test]
+fn exif_transpose_turns_the_decode_and_exif_oriented_follows() {
+    let bytes = common::image("rgba_raw_exif6_56x48.png");
+    let mut specs: Vec<(String, serde_json::Value)> = (common::tables().iter())
+        .map(|path| {
+            let table = common::read_json(path);
+            let name = path.file_stem().unwrap().to_string_lossy().into_owned();
+            (name, common::case_spec(&table, &table["cases"][0]))
+        })
+        .collect();
+    let mut muse = common::muse_spark_fixture("cases.json")["spec"].clone();
+    muse["family"] = "muse_spark".into();
+    specs.push(("muse-spark".to_owned(), muse));
+    let mut lines = Vec::new();
+    for (name, spec) in specs {
+        let mut decodes = Vec::new();
+        for flag in [None, Some(false), Some(true)] {
+            let mut spec = spec.clone();
+            if let Some(flag) = flag {
+                spec["exif_transpose"] = flag.into();
+            }
+            let Ok(spec) = serde_json::from_value::<ProcessorSpec>(spec) else {
+                decodes.push("refused".to_owned());
+                continue;
+            };
+            let oriented = spec.exif_oriented();
+            let family = build_processor(spec).unwrap();
+            let (height, width) = match family.decode_image(&bytes, &DecodeLimits::default()) {
+                Ok(
+                    DecodedMedia::Image { height, width, .. }
+                    | DecodedMedia::ImageRgba { height, width, .. },
+                ) => (height, width),
+                Ok(_) => panic!("{name}: not an image"),
+                Err(error) => panic!("{name}: {error}"),
+            };
+            decodes.push(format!(
+                "{height}x{width}{}",
+                if oriented { " oriented" } else { "" }
+            ));
+        }
+        lines.push(format!("{name}: {}", decodes.join(", ")));
+    }
+    let mut omni = common::muse_spark_audio_spec();
+    omni.image.exif_transpose = true;
+    assert!(ProcessorSpec::MuseSparkOmni(omni).exif_oriented());
+    assert_eq!(
+        lines,
+        [
+            "deepseek-v4.1-flash: 48x56, 48x56, 56x48 oriented",
+            "gemma-4-12B: 56x48 oriented, 56x48 oriented, 56x48 oriented",
+            "gemma-4-31B-it: 56x48 oriented, 56x48 oriented, 56x48 oriented",
+            "glm-5.3-flash: 56x48 oriented, 56x48 oriented, 56x48 oriented",
+            "hy4: 56x48 oriented, 56x48 oriented, 56x48 oriented",
+            "inkling-2-mini: 48x56, refused, refused",
+            "inkling-small: 48x56, 48x56, 56x48 oriented",
+            "kimi-k2.5: 48x56, 48x56, 56x48 oriented",
+            "kimi-k3: 48x56, 48x56, 56x48 oriented",
+            "llama-4-scout: 56x48 oriented, 56x48 oriented, 56x48 oriented",
+            "llava-1.5: 56x48 oriented, 56x48 oriented, 56x48 oriented",
+            "llava-v1.6-mistral-7b: 56x48 oriented, 56x48 oriented, 56x48 oriented",
+            "mistral-large-4: 48x56, 48x56, 56x48 oriented",
+            "nemotron-3-nano-omni: 56x48 oriented, 56x48 oriented, 56x48 oriented",
+            "nemotron-3.5-super-vl: 56x48 oriented, 48x56, 56x48 oriented",
+            "phi-3.5-vision: 56x48 oriented, 56x48 oriented, 56x48 oriented",
+            "qwen2-vl: 48x56, 48x56, 56x48 oriented",
+            "qwen3-omni: 48x56, 48x56, 56x48 oriented",
+            "step-3.7-flash: 56x48 oriented, 56x48 oriented, 56x48 oriented",
+            "step3: 56x48 oriented, 56x48 oriented, 56x48 oriented",
+            "muse-spark: 48x56, 48x56, 56x48 oriented",
+        ]
+    );
+}

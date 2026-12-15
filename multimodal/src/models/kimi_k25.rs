@@ -12,7 +12,7 @@
 //! pad once per feature token, so the expansion is the pad run alone.
 
 use crate::engine_fields::EngineField;
-use crate::image::decode::{DecodeLimits, decode_native};
+use crate::image::decode::{DecodeLimits, decode_native, decode_native_exif_transposed};
 use crate::image::resize::{self, Filter, Resample};
 use crate::models::moonvit::{Navit, NavitPlan};
 use crate::processor::{
@@ -96,10 +96,11 @@ impl MmFamilyProcessor for KimiK25Processor {
     /// `Image.open(...).convert("RGB")`: the native decode with its alpha
     /// dropped, so the forms known to decode otherwise than Pillow are refused.
     fn decode_image(&self, data: &[u8], limits: &DecodeLimits) -> Result<DecodedMedia> {
-        if self.exif_transpose {
-            return crate::processor::decode_rgb_image(data, limits, true);
-        }
-        let image = decode_native(data, limits)?;
+        let image = if self.exif_transpose {
+            decode_native_exif_transposed(data, limits)?
+        } else {
+            decode_native(data, limits)?
+        };
         let rgb = if image.alpha {
             image
                 .pixels
@@ -250,6 +251,36 @@ mod tests {
             }),
             Err(MmError::Unsupported { .. })
         ));
+    }
+
+    /// With `exif_transpose`, the forms known to decode otherwise than Pillow
+    /// stay refused.
+    #[test]
+    fn exif_transpose_keeps_the_refusals() {
+        let spec = KimiK25Spec {
+            exif_transpose: true,
+            ..spec()
+        };
+        let family = KimiK25Processor::new(spec).unwrap();
+        let images = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/mm_parity/images");
+        for name in [
+            "rle8_gap_40x30.bmp",
+            "bmp16_565_50x40.bmp",
+            "two_color_8bit_40x30.bmp",
+            "interlace_text_1x32.png",
+            "local_ramp_table_40x30.gif",
+            "palette_64x48.bmp",
+        ] {
+            let bytes = std::fs::read(images.join(name)).unwrap();
+            assert!(
+                matches!(
+                    family.decode_image(&bytes, &DecodeLimits::default()),
+                    Err(MmError::Unsupported { .. })
+                ),
+                "{name}"
+            );
+        }
     }
 
     #[test]

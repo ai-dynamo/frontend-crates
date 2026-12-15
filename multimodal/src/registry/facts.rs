@@ -205,8 +205,13 @@ impl ProcessorSpec {
         match self {
             ProcessorSpec::QwenVl(spec) => spec.exif_transpose,
             ProcessorSpec::DeepseekV41(spec) => spec.exif_transpose,
+            ProcessorSpec::Inkling(spec) => spec.exif_transpose,
+            ProcessorSpec::KimiK3(spec) => spec.exif_transpose,
             ProcessorSpec::KimiK25(spec) => spec.exif_transpose,
+            ProcessorSpec::MuseSpark(spec) => spec.exif_transpose,
+            ProcessorSpec::MuseSparkOmni(spec) => spec.image.exif_transpose,
             ProcessorSpec::NemotronVl(spec) => spec.exif_transpose || spec.vllm_profile(),
+            ProcessorSpec::Pixtral(spec) => spec.exif_transpose,
             ProcessorSpec::Glm5NextImage(_)
             | ProcessorSpec::Gemma4(_)
             | ProcessorSpec::HyV4Vl(_)

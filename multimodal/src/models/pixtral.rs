@@ -16,11 +16,12 @@
 //! neither is implemented here.
 
 use crate::engine_fields::EngineField;
+use crate::image::decode::DecodeLimits;
 use crate::image::resize::try_resize_rgb;
 use crate::models::qwen_vl::{Resampler, normalize_lut};
 use crate::processor::{
     DecodedMedia, ExpansionPart, Geometry, MediaMetadata, MmFamilyProcessor, ProcessedItem, Tensor,
-    TensorData, TokenLayout,
+    TensorData, TokenLayout, decode_rgb_image,
 };
 use crate::token_layout::layout_by_placeholder_with;
 use crate::{MmError, Result, execution};
@@ -43,6 +44,10 @@ pub struct PixtralSpec {
     pub image_std: [f32; 3],
     #[serde(default)]
     pub resample: Resampler,
+    /// Decode with the EXIF orientation applied before `convert("RGB")`, as a
+    /// loader that transposes before the processor runs.
+    #[serde(default)]
+    pub exif_transpose: bool,
 }
 
 /// Mistral Large 4 image processor: HF `PixtralProcessor` pixels and prompt layout.
@@ -191,6 +196,10 @@ impl PixtralProcessor {
 }
 
 impl MmFamilyProcessor for PixtralProcessor {
+    fn decode_image(&self, data: &[u8], limits: &DecodeLimits) -> Result<DecodedMedia> {
+        decode_rgb_image(data, limits, self.spec.exif_transpose)
+    }
+
     /// The image at its own size: the engine pads no image to another's.
     fn engine_fields(&self, item: ProcessedItem) -> Result<Vec<EngineField>> {
         use crate::engine_fields::{batched, unbatch};
@@ -300,6 +309,7 @@ mod tests {
             image_mean: [0.481_454_66, 0.457_827_5, 0.408_210_73],
             image_std: [0.268_629_54, 0.261_302_6, 0.275_777_1],
             resample: Resampler::AtenU8,
+            exif_transpose: false,
         }
     }
 

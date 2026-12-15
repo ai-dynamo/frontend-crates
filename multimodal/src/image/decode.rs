@@ -6,7 +6,7 @@ mod smart;
 mod transparency;
 mod webp;
 
-pub(crate) use native::decode_native;
+pub(crate) use native::{decode_native, decode_native_exif_transposed};
 pub use smart::decode_rgb_smart;
 pub use transparency::decode_rgb_on_white;
 pub(crate) use transparency::decode_with_transparency;
