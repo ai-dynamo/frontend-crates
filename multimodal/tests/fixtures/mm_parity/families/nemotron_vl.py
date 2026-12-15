@@ -199,6 +199,8 @@ class SglangPath:
             "max_model_len": p.max_model_len,
             "image_mean": list(p.norm_mean),
             "image_std": list(p.norm_std),
+            # SGLang's `load_image` applies the EXIF orientation before the processor.
+            "exif_transpose": True,
         }
 
     def process(self, input_ids, images):

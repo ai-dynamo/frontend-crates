@@ -11,7 +11,7 @@ included, and one for each known gap of the crate.
 
 | model | cases | crate gaps | dynamo-multimodal | SGLang | vLLM | llm-multimodal |
 | --- | ---: | ---: | --- | --- | --- | --- |
-| [DeepSeek-V4.1-Flash](parity/deepseek-v4.1-flash.md) | 32 | 0 | same | same | - | - |
+| [DeepSeek-V4.1-Flash](parity/deepseek-v4.1-flash.md) | 32 | 0 | same | features, ids, n_vit_h, n_vit_w, offsets | - | - |
 | [gemma-4-12B](parity/gemma-4-12B.md) | 49 | 0 | same | - | features | features, shapes, positions, omits mrope |
 | [gemma-4-31B-it](parity/gemma-4-31B-it.md) | 59 | 0 | same | - | features | omits mrope, features, positions |
 | [GLM-5.3-Flash](parity/glm-5.3-flash.md) | 26 | 0 | mrope, features | mrope, features | features | features, omits mrope, grid, rejects |
