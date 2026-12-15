@@ -30,7 +30,8 @@
 //! A video's placeholder is `<image>` too, as the model sees it;
 //! [`MmFamilyProcessor::rewrite_prompt`] turns the chat template's `<video>`
 //! into it. With `prompt = inline_replacement`, [`NemotronVlProcessor::rewrite_video_prompt`]
-//! turns it into [`VIDEO_SLOT_MARKER`], and `rewrite_prompt` refuses a video. Each group
+//! and [`MmFamilyProcessor::rewrite_prompt_with_media`] turn it into
+//! [`VIDEO_SLOT_MARKER`], and `rewrite_prompt` refuses a video. Each group
 //! of `temporal_patch_size` frames expands to its frame label, `<img>`, its
 //! `<image>` run and `</img>`, with the groups joined by a newline. The host
 //! samples the frames. Labels are text, so a video layout needs the host's
@@ -45,8 +46,8 @@ use crate::image::decode::{DecodeLimits, decode_rgb_on_white};
 use crate::image::resize::{Filter, Resample, resize_rgb_f32_bicubic, try_resize_rgb};
 use crate::models::qwen_vl::{Resampler, bf16_bits, normalize_lut};
 use crate::processor::{
-    Capabilities, DecodedMedia, ExpansionPart, Geometry, MediaMetadata, MmFamilyProcessor,
-    Modality, ProcessedItem, Tensor, TensorData, TextEncoder, TokenLayout,
+    Capabilities, DecodedMedia, ExpansionPart, Geometry, ItemMetadata, MediaMetadata,
+    MmFamilyProcessor, Modality, ProcessedItem, Tensor, TensorData, TextEncoder, TokenLayout,
 };
 use crate::token_layout::layout_by_placeholder_reserving;
 use crate::video::evs_retained_tokens;
@@ -1314,7 +1315,7 @@ impl MmFamilyProcessor for NemotronVlProcessor {
 
     /// `prompt = split_spans`: each span between placeholders encodes alone,
     /// because `video_context_token` is not one token. With `prompt = inline_replacement`
-    /// a video is `Unsupported`: call [`NemotronVlProcessor::rewrite_video_prompt`].
+    /// a video is `Unsupported`: call [`MmFamilyProcessor::rewrite_prompt_with_media`].
     fn rewrite_prompt(
         &self,
         input_ids: &[i32],
@@ -1327,13 +1328,39 @@ impl MmFamilyProcessor for NemotronVlProcessor {
         if videos > 0 && self.inline_prompt() {
             return Err(MmError::unsupported(
                 "nemotron_vl: with prompt = inline_replacement the rewrite needs each video's \
-                 frames; call rewrite_video_prompt",
+                 frames; call rewrite_prompt_with_media",
             ));
         }
         if videos == 0 || self.spec.video.is_none() {
             return Ok(None);
         }
         self.rewrite_videos(input_ids, videos, &[], text).map(Some)
+    }
+
+    fn rewrite_prompt_with_media(
+        &self,
+        input_ids: &[i32],
+        media: &[ItemMetadata<'_>],
+        text: &dyn TextEncoder,
+    ) -> Result<Option<Vec<i32>>> {
+        let videos: Vec<_> = (media.iter())
+            .filter(|item| item.modality == Modality::Video)
+            .map(|item| NemotronVlVideo {
+                width: item.width,
+                height: item.height,
+                frame_indices: item.frame_indices,
+                fps: item.fps,
+            })
+            .collect();
+        if videos.is_empty() || self.spec.video.is_none() {
+            return Ok(None);
+        }
+        if videos.len() < media.len() {
+            return Err(MmError::unsupported(
+                "nemotron_vl: a request with both images and videos is not supported",
+            ));
+        }
+        (self.rewrite_video_prompt(input_ids, &videos, text)).map(Some)
     }
 
     fn process_items(

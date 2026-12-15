@@ -111,6 +111,17 @@ pub enum MediaMetadata {
     },
 }
 
+/// A request item without its pixels. `frame_indices` and `fps` are as in
+/// [`DecodedMedia::Video`]; other modalities leave them empty and 0.
+#[derive(Clone, Copy, Debug)]
+pub struct ItemMetadata<'a> {
+    pub modality: Modality,
+    pub width: u32,
+    pub height: u32,
+    pub frame_indices: &'a [u64],
+    pub fps: f64,
+}
+
 /// Family-internal geometry of one processed item, consumed by
 /// [`MmFamilyProcessor::layout`] / [`MmFamilyProcessor::positions`]. Grows a
 /// variant per family style; the driver never interprets it.
@@ -348,8 +359,8 @@ pub trait MmFamilyProcessor: Send + Sync {
 
     /// The prompt ids to expand, when the family's processor rewrites the prompt
     /// text before it splices media; `None` keeps `input_ids`. `modalities` are
-    /// the request's items. A host calls this first and passes the result to
-    /// every later call.
+    /// the request's items. A host calls this or [`Self::rewrite_prompt_with_media`]
+    /// first and passes the result to every later call.
     fn rewrite_prompt(
         &self,
         input_ids: &[i32],
@@ -358,6 +369,18 @@ pub trait MmFamilyProcessor: Send + Sync {
     ) -> crate::Result<Option<Vec<i32>>> {
         let _ = (input_ids, modalities, text);
         Ok(None)
+    }
+
+    /// [`Self::rewrite_prompt`] from each item's metadata, for a family whose
+    /// rewrite reads each item's size or sampled frames.
+    fn rewrite_prompt_with_media(
+        &self,
+        input_ids: &[i32],
+        media: &[ItemMetadata<'_>],
+        text: &dyn TextEncoder,
+    ) -> crate::Result<Option<Vec<i32>>> {
+        let modalities: Vec<Modality> = media.iter().map(|item| item.modality).collect();
+        self.rewrite_prompt(input_ids, &modalities, text)
     }
 
     /// Preprocess every media item of one request, in prompt order, given the
