@@ -19,8 +19,8 @@ use openai_harmony::chat::Role;
 use crate::tool_calling::arguments::{parsed_json_literal, raw_json_literal, valid_json_reader};
 use crate::tool_calling::traits::{Result, Tool, ToolCallDelta};
 use crate::unified::{
-    GuidedChannel, GuidedGrammar, GuidedReasoning, GuidedRouted, NativeUnified, UnifiedParser,
-    UnifiedParserInit, UnifiedParserInputCapabilities, UnifiedParserOutput,
+    GuidedChannel, GuidedGrammar, GuidedReasoning, GuidedRouted, NativeUnified, ResponseFraming,
+    UnifiedParser, UnifiedParserInit, UnifiedParserInputCapabilities, UnifiedParserOutput,
     UnifiedParserStartingState, UnifiedToolOutputMode,
 };
 
@@ -99,6 +99,17 @@ fn encoding_unavailable(error: &anyhow::Error) -> anyhow::Error {
 /// Collected once: `CoreBPE::encode_with_special_tokens` rebuilds this set (~1,090 strings) per call.
 static GLOBAL_HARMONY_SPECIAL_TOKENS: std::sync::OnceLock<HashSet<&'static str>> =
     std::sync::OnceLock::new();
+
+pub(crate) const TOKEN_PROMPT_PREFIX: super::TokenPromptPrefix = super::TokenPromptPrefix {
+    encode: encode_harmony,
+    empty_assistant_prefix: "<|start|>assistant",
+    batch_prefix: |output| {
+        output
+            .trim_start()
+            .starts_with("to=")
+            .then_some("<|start|>assistant")
+    },
+};
 
 pub fn encode_harmony(text: &str) -> anyhow::Result<Vec<u32>> {
     let encoding = harmony_encoding()?;
@@ -1284,6 +1295,10 @@ impl NativeUnified for HarmonyNative {
     fn preserve_special_tokens(&self) -> bool {
         true
     }
+
+    /// Accepted without a change: a Harmony message body that is a JSON document
+    /// already keeps the control markers inside its strings, whatever the request.
+    fn set_response_framing(&mut self, _framing: ResponseFraming) {}
 
     fn input_capabilities(&self) -> UnifiedParserInputCapabilities {
         UnifiedParserInputCapabilities {
@@ -3685,8 +3700,19 @@ mod tests {
                 InvalidGuidedPayloadPolicy::StreamBestEffort,
                 InvalidGuidedPayloadPolicy::Reject,
             ] {
-                let rejected = policy == InvalidGuidedPayloadPolicy::Reject;
-                let expected = if rejected {
+                let quoted = crate::quote_aware_parsing();
+                let rejected = !quoted && policy == InvalidGuidedPayloadPolicy::Reject;
+                let expected = if quoted {
+                    vec![
+                        UnifiedEvent::Text {
+                            text: input.strip_suffix(payload).unwrap().into(),
+                        },
+                        UnifiedEvent::ToolCall {
+                            name: "get_weather".into(),
+                            arguments: serde_json::json!({"city":"Paris"}),
+                        },
+                    ]
+                } else if rejected {
                     Vec::new()
                 } else {
                     vec![UnifiedEvent::Text {
@@ -3729,7 +3755,11 @@ mod tests {
                     policy,
                     &[
                         UnifiedEvent::Text {
-                            text: "The literal \"".into(),
+                            text: if crate::quote_aware_parsing() {
+                                input.strip_suffix(payload).unwrap().into()
+                            } else {
+                                "The literal \"".into()
+                            },
                         },
                         UnifiedEvent::ToolCall {
                             name: "get_weather".into(),

@@ -2,9 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::events::{
-    NativeToolCompletion, ReasoningPrefillState, ToolCallPolicy, UnifiedEvent, UnifiedParserEvent,
-    UnifiedParserInit, UnifiedParserInputCapabilities, UnifiedParserStartingState,
-    UnifiedToolOutputMode,
+    NativeToolCompletion, ReasoningPrefillState, ResponseFraming, ToolCallPolicy, UnifiedEvent,
+    UnifiedParserEvent, UnifiedParserInit, UnifiedParserInputCapabilities,
+    UnifiedParserStartingState, UnifiedToolOutputMode,
 };
 use super::output::{UnifiedParserOutput, assemble};
 use crate::tool_calling::traits::Result;
@@ -79,6 +79,14 @@ pub trait UnifiedParser: Send {
         if policy != ToolCallPolicy::default() {
             anyhow::bail!("this unified parser does not support a tool-call policy");
         }
+        Ok(())
+    }
+
+    /// Apply the request-scoped answer framing before parsing starts. Every
+    /// registered family accepts it. Unlike [`Self::set_tool_call_policy`], the
+    /// default accepts and ignores it, so a parser written before the framing
+    /// existed keeps parsing as it did.
+    fn set_response_framing(&mut self, _framing: ResponseFraming) -> Result<()> {
         Ok(())
     }
 

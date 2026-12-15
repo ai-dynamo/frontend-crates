@@ -52,6 +52,17 @@ def test_legacy_tool_abandon_cfg_tracks_source_capability(
     assert unified_capture.legacy_tool_abandon_cfg(tmp_path, lib) == expected
 
 
+@pytest.mark.parametrize(
+    ("lib", "expected"),
+    [
+        ("pub use unified::{ArgumentFraming, ToolCallPolicy};", ["conformance_no_response_framing"]),
+        ("pub use unified::{ArgumentFraming, ResponseFraming, ToolCallPolicy};", []),
+    ],
+)
+def test_response_framing_cfg_tracks_source_capability(lib: str, expected: list[str]) -> None:
+    assert unified_capture.response_framing_cfg(lib) == expected
+
+
 def test_probe_job_uses_registered_gpt_oss_pipeline_without_changing_request() -> None:
     job = {"family": "gpt_oss", "cases": [{"id": "UNIFIED.example.gpt_oss", "request": {"input": "authored"}}]}
 
