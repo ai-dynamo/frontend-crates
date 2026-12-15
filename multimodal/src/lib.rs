@@ -48,6 +48,11 @@ pub mod token_layout;
 pub mod video;
 #[cfg(feature = "video-decode")]
 pub mod video_decode;
+#[cfg(feature = "vllm-python")]
+// pyo3 0.22 macros predate edition 2024 (as in parsers/v2-py), and
+// `#[pymethods]` wraps `PyResult` returns in an identity conversion.
+#[allow(unsafe_op_in_unsafe_fn, clippy::useless_conversion)]
+pub mod vllm_python;
 
 /// A multimodal preprocessing failure.
 #[derive(Debug)]

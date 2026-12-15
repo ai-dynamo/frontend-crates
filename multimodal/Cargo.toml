@@ -20,6 +20,9 @@ required-features = ["audio-decode"]
 
 [features]
 default = ["parallel"]
+# Optional complete vLLM Python processor; requires a compatible installed
+# vLLM Python runtime. Native/default builds do not link CPython.
+vllm-python = ["dep:pyo3", "video-decode"]
 # `fetch::MediaFetcher`: a protected http(s)/data: fetcher (SSRF policy, size
 # caps, redirect revalidation). The trusted-source `fetch_bytes*` helpers in the
 # same module are still stubs.
@@ -45,6 +48,7 @@ audio-decode = ["audio", "dep:symphonia"]
 video-decode = ["dep:matroska-demuxer"]
 
 [dependencies]
+pyo3 = { workspace = true, optional = true, features = ["auto-initialize"] }
 base64 = { workspace = true, optional = true }
 blake3.workspace = true
 gif.workspace = true
