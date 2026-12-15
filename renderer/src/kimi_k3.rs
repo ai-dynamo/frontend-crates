@@ -99,7 +99,9 @@ impl KimiK3Formatter {
         if self.exclude_tools_when_tool_choice_none && tool_choice_kind == Some("none") {
             tools = None;
         }
-        let tools = tools.map(deep_sort);
+        let tools = tools
+            .map(deep_sort)
+            .map(|tools| strip_empty_descriptions(&tools));
 
         let args = req.chat_template_args();
         // Moonshot's K3 API defines named tool choice as incompatible with
@@ -585,7 +587,7 @@ fn render_tool_declare(
     tools: &Value,
     dynamic: bool,
 ) -> Result<()> {
-    let tools = compact_json(&strip_empty_descriptions(tools))?;
+    let tools = compact_json(tools)?;
     let body = if dynamic {
         format!(
             "## New Tools Available\n\
@@ -2201,7 +2203,7 @@ mod tests {
     }
 
     #[test]
-    fn typed_request_omits_empty_dynamic_tool_descriptions() {
+    fn typed_request_preserves_dynamic_tool_descriptions() {
         let request = typed(json!({
             "model": "kimi-k3",
             "messages": [
@@ -2220,12 +2222,11 @@ mod tests {
 
         let rendered = fmt().render(&request).unwrap();
 
-        assert!(!rendered.contains("\"description\":\"\""), "{rendered}");
         assert!(
             rendered.contains(concat!(
                 "[{\"function\":{\"name\":\"missing\"},\"type\":\"function\"},",
                 "{\"function\":{\"description\":null,\"name\":\"null_desc\"},\"type\":\"function\"},",
-                "{\"function\":{\"name\":\"empty_desc\"},\"type\":\"function\"},",
+                "{\"function\":{\"description\":\"\",\"name\":\"empty_desc\"},\"type\":\"function\"},",
                 "{\"function\":{\"description\":\"actual description\",\"name\":\"described\"},\"type\":\"function\"}]"
             )),
             "{rendered}"
