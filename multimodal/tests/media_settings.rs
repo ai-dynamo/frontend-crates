@@ -141,6 +141,7 @@ fn a_select_stage_hands_the_frames_to_the_host() {
 #[test]
 fn a_stage_that_the_crate_does_not_run_routes_that_modality_by_text() {
     let up_to = json!({"kind": "select", "rule": "up_to", "params": {"max_frames": 8}});
+    let pruning = json!({"kind": "reduce", "rule": "token_pruning", "params": {"rate": 0.0}});
     for (video, error) in [
         (
             json!({"inexact": true}),
@@ -169,6 +170,10 @@ fn a_stage_that_the_crate_does_not_run_routes_that_modality_by_text() {
         (
             json!({"stages": [up_to, up_to]}),
             "the crate plans one video select stage",
+        ),
+        (
+            json!({"stages": [pruning, pruning]}),
+            "the crate plans one video token_pruning stage",
         ),
         (
             json!({"stages": [{"kind": "reduce", "rule": "token_pruning", "params": {"rate": 0.5}}]}),

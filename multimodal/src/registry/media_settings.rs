@@ -111,7 +111,8 @@ impl MediaSettings {
     ///
     /// A modality is `Err` when it is `inexact`, when it patches a file that
     /// the directory lacks or that the resolver does not read, when it has
-    /// another stage, another param or a second `select` stage, or when
+    /// another stage, another param or a second `select` or `token_pruning`
+    /// stage, or when
     /// [`build_processor`] refuses its spec or gives a processor that does not
     /// take that modality.
     pub fn specs(&self, dir: &Path) -> MediaSpecs {
@@ -148,6 +149,7 @@ fn run_stages(
     modality: Modality,
 ) -> Result<ModalitySpec> {
     let mut served = ModalitySpec { spec, frames: None };
+    let mut pruned = false;
     for stage in stages {
         match (modality, stage.kind, stage.rule.as_str()) {
             (Modality::Video, MediaStageKind::Select, _) if served.frames.is_some() => {
@@ -161,6 +163,11 @@ fn run_stages(
                 served.spec = host_frames(served.spec)?;
                 served.frames = Some(frames);
             }
+            (Modality::Video, MediaStageKind::Reduce, "token_pruning") if pruned => {
+                return Err(MmError::unsupported(
+                    "the crate plans one video token_pruning stage",
+                ));
+            }
             (Modality::Video, MediaStageKind::Reduce, "token_pruning") => {
                 #[derive(serde::Deserialize)]
                 #[serde(deny_unknown_fields)]
@@ -169,6 +176,7 @@ fn run_stages(
                 }
                 let TokenPruning { rate } = params(stage)?;
                 served.spec = video_pruning(served.spec, rate)?;
+                pruned = true;
             }
             _ => return Err(no_stage(stage, modality)),
         }
