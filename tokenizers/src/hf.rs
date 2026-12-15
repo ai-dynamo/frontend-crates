@@ -9,7 +9,7 @@
 
 use std::{collections::HashSet, path::Path};
 
-use anyhow::{Context as _, ensure};
+use anyhow::Context as _;
 use serde_json::Value;
 use tokenizers::{
     decoders::Decoder as HfDecoder,
@@ -100,22 +100,6 @@ impl HuggingFaceTokenizer {
             .with_context(|| format!("failed to convert {source} for {RUNTIME}"))?;
         let pipeline = read_pipeline(&config, &source)?;
 
-        // The pipeline decodes byte-level BPE straight from bytes, bypassing the decoder.
-        // Only accept configurations for which that shortcut preserves the decoded text.
-        if matches!(pipeline.get_model(), tk::Model::BPE(bpe) if bpe.is_byte_level()) {
-            let supported = match pipeline.get_decoder() {
-                Some(HfDecoder::ByteLevel(_)) => true,
-                Some(HfDecoder::Sequence(decoders)) => {
-                    matches!(decoders.as_slice(), [HfDecoder::ByteLevel(_)])
-                }
-                _ => false,
-            };
-            ensure!(
-                supported,
-                "unsupported byte-level BPE decoder in {source}: {RUNTIME} requires a direct ByteLevel decoder or a sequence containing only that decoder"
-            );
-        }
-
         if pipeline.get_truncation().is_some() {
             tracing::warn!(
                 target: "tokenizer",
@@ -160,16 +144,6 @@ impl HuggingFaceTokenizer {
         let mut special_tokens = Vec::new();
         let mut added_ids = HashSet::new();
         for (id, token) in pipeline.get_added_vocabulary().get_added_tokens_decoder() {
-            // A lookup can succeed through the model vocabulary even when the decoder
-            // sees a normalized spelling and skips text that the old decoder kept.
-            if token.normalized {
-                ensure!(
-                    pipeline.token_to_id(&token.content) == Some(id)
-                        && pipeline.id_to_token(id).as_deref() == Some(token.content.as_str()),
-                    "unsupported added token {:?} in {source}: {RUNTIME} changes its spelling",
-                    token.content
-                );
-            }
             added_ids.insert(id);
             if token.special {
                 special_ids.insert(id);
@@ -232,8 +206,8 @@ impl HuggingFaceTokenizer {
     ) -> Result<()> {
         pipeline
             .encode_into(input, options, out)
-            .map_err(|err| Error::msg(format!("Error tokenizing input: {err}")))
-            .with_context(|| self.source.clone())
+            .map_err(Error::from_boxed)
+            .with_context(|| format!("{RUNTIME} failed to encode with {}", self.source))
     }
 }
 
@@ -300,7 +274,7 @@ impl Encoder for HuggingFaceTokenizer {
             .encode(inputs, &options)
             .wait()
             .map_err(Error::from_boxed)
-            .with_context(|| self.source.clone())?;
+            .with_context(|| format!("{RUNTIME} failed to encode a batch with {}", self.source))?;
         Ok(batch
             .iter()
             .map(|encoding| Encoding::Sp(encoding.ids().to_vec()))
@@ -324,8 +298,8 @@ impl Decoder for HuggingFaceTokenizer {
                 &DecodeOptions::default().with_skip_special_tokens(skip_special_tokens),
             )
             .map(DecodeResult::from_decoded)
-            .map_err(|err| Error::msg(format!("Error de-tokenizing input: {err}")))
-            .with_context(|| self.source.clone())
+            .map_err(Error::from_boxed)
+            .with_context(|| format!("{RUNTIME} failed to decode with {}", self.source))
     }
 }
 
@@ -481,21 +455,6 @@ mod tests {
     use super::*;
     use std::fs;
     use tempfile::TempDir;
-
-    #[test]
-    fn normalized_special_with_a_model_id_must_not_lose_text() {
-        let config = serde_json::json!({
-            "version": "1.0", "normalizer": {"type": "Lowercase"},
-            "added_tokens": [{"id": 1, "content": "CONTROL", "normalized": true,
-                "special": true, "single_word": false, "lstrip": false, "rstrip": false}],
-            "model": {"type": "WordLevel", "unk_token": "<unk>", "vocab": {"<unk>": 0, "CONTROL": 1}}
-        });
-        let err = HuggingFaceTokenizer::from_json(config).err().unwrap();
-        assert!(
-            err.to_string().contains("unsupported added token"),
-            "{err:#}"
-        );
-    }
 
     #[test]
     fn merge_gate_round_trips_through_decode() {
@@ -715,6 +674,7 @@ mod tests {
 
         let tokenizer = HuggingFaceTokenizer::from_file(path.to_str().unwrap()).unwrap();
         assert_eq!(tokenizer.vocab_size(), Some(3));
+        assert_eq!(tokenizer.token_id_bound(), Some(3));
         assert_eq!(tokenizer.token_to_id("hello").unwrap(), Some(1));
         assert_eq!(tokenizer.special_token_ids().unwrap(), vec![0]);
         assert_eq!(tokenizer.num_special_tokens_added().unwrap(), 0);

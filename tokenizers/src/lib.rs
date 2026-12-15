@@ -103,9 +103,9 @@ pub type Offsets = (usize, usize);
 
 /// The result of tokenizing text: its token ids.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub enum Encoding {
-    /// Token ids, from any backend. The variant name is historical: until 5.0 it marked
-    /// SentencePiece-style output beside a Hugging Face variant that also carried offsets.
+    /// Token IDs from any backend.
     Sp(Vec<TokenIdType>),
 }
 
@@ -115,6 +115,22 @@ impl Encoding {
             Encoding::Sp(inner) => inner,
         }
     }
+
+    /// Take ownership of the encoder's token IDs without copying them.
+    pub fn into_token_ids(self) -> Vec<TokenIdType> {
+        match self {
+            Self::Sp(ids) => ids,
+        }
+    }
+}
+
+#[test]
+fn into_token_ids_reuses_the_encoder_buffer() {
+    let ids = vec![1, 2, 3];
+    let buffer = ids.as_ptr();
+    let taken = Encoding::Sp(ids).into_token_ids();
+    assert_eq!(taken, [1, 2, 3]);
+    assert_eq!(taken.as_ptr(), buffer);
 }
 
 impl Hash for Encoding {

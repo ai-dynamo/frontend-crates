@@ -574,9 +574,18 @@ mod tests {
     }
 
     #[test]
+    fn declared_bound_counts_unigram_pieces_and_sparse_ids() {
+        let unigram = serde_json::json!({"model": {"vocab": [["x", 0.0], ["y", -1.0]]}});
+        assert_eq!(declared_token_id_bound(&unigram), Some(2));
+        let sparse = serde_json::json!({"model": {"vocab": {"x": 0, "y": 7}}});
+        assert_eq!(declared_token_id_bound(&sparse), Some(8));
+    }
+
+    #[test]
     fn vocab_introspection_accessors() {
         let plain = BasetenTokenizer::from_file(TOKENIZER_PATH).unwrap();
         assert_eq!(plain.vocab_size(), Some(23));
+        assert_eq!(plain.token_id_bound(), Some(23));
         assert_eq!(plain.token_to_id("hello").unwrap(), None);
         assert_eq!(plain.token_to_id("h").unwrap(), Some(10));
         assert!(plain.special_token_ids().unwrap().is_empty());
@@ -618,6 +627,7 @@ mod tests {
 
         let genuinely_added = BasetenTokenizer::from_file(path2.to_str().unwrap()).unwrap();
         assert_eq!(genuinely_added.vocab_size(), Some(24));
+        assert_eq!(genuinely_added.token_id_bound(), Some(24));
         assert_eq!(genuinely_added.token_to_id("<extra>").unwrap(), Some(23));
     }
 }

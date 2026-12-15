@@ -45,11 +45,6 @@ gets all four features.
 `FastTokenizer` uses the same decoder. Both ignore saved padding and truncation
 settings and read special tokens from the adjacent `tokenizer_config.json`.
 
-Loading fails if normalization removes an added token's original lookup or a
-byte-level BPE decoder does more than ByteLevel decoding. The HF reader also
-requires a complete byte-fallback alphabet. An ASCII character in the vocabulary
-can supply its own byte.
-
 ## Segmented prompts
 
 `BasetenTokenizer` supports segmented encoding for renderers such as Kimi K3's

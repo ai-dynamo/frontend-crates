@@ -545,6 +545,7 @@ mod tests {
         let fast = FastTokenizer::from_file(TOKENIZER_PATH).unwrap();
         let hf = HuggingFaceTokenizer::from_file(TOKENIZER_PATH).unwrap();
         assert_eq!(fast.vocab_size(), hf.vocab_size());
+        assert_eq!(fast.token_id_bound(), Some(23));
         assert_eq!(
             fast.token_to_id("Hello").unwrap(),
             hf.token_to_id("Hello").unwrap()
