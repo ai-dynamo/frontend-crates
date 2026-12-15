@@ -185,10 +185,12 @@ ADAPTERS = {"hf": run_hf, "sglang": run_sglang}
 def files(model_dir):
     """The files the crate's spec resolver reads: `config.json` cut to the keys it
     checks, `preprocessor_config.json`, and `tokenizer.json` cut to the three image
-    tokens."""
+    tokens, which its vocabulary holds so that the tokenizers library loads them at
+    their ids."""
     config = json.loads((model_dir / "config.json").read_text())
     tokenizer = json.loads((model_dir / "tokenizer.json").read_text())
     names = ("]<]image[>[", "]<]start of image[>[", "]<]end of image[>[")
+    image = [token for token in tokenizer["added_tokens"] if token["content"] in names]
     checkpoint = {
         "config.json": {
             key: config[key]
@@ -202,7 +204,8 @@ def files(model_dir):
         },
         "preprocessor_config.json": json.loads((model_dir / "preprocessor_config.json").read_text()),
         "tokenizer.json": {
-            "added_tokens": [token for token in tokenizer["added_tokens"] if token["content"] in names]
+            "added_tokens": image,
+            "model": {"type": "BPE", "vocab": {token["content"]: token["id"] for token in image}, "merges": []},
         },
     }
     return {"../minimax_m3/checkpoint.json": json.dumps(checkpoint, indent=2) + "\n"}

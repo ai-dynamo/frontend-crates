@@ -1973,11 +1973,13 @@ quarter for random noise.
 - **Decode.** `decode_rgb_exif_transposed`, as `load_image` does. The rule
   is symmetric in height and width, so the orientation does not change the
   count.
-- **Resolver.** It reads the three token ids from `tokenizer.json`, with a
-  marker's `model.vocab` id over its `added_tokens` id as the tokenizer does,
-  and `patch_size`, `merge_size` and `max_pixels` from the image processor,
-  with the class defaults 14, 2 and 451,584. It refuses as `Unsupported` a
-  remote-code reference other than the four classes of the checkpoint, a
+- **Resolver.** It reads the three token ids that the tokenizers library loads
+  from `tokenizer.json`: a marker's `model.vocab` id, else the next id from the
+  vocabulary size up in `added_tokens` order, whatever id `added_tokens`
+  declares. It reads `patch_size`, `merge_size` and `max_pixels` from the
+  image processor, with the class defaults 14, 2 and 451,584. It refuses as
+  `Unsupported` a remote-code reference other than the four classes of the
+  checkpoint, a
   processor class other than `MiniMaxVLProcessor`, an image processor class
   other than `MiniMaxM3VLImageProcessor`, a `do_resize` other than true, a
   null `patch_size`, `merge_size` or `max_pixels`, a
@@ -1988,8 +1990,8 @@ quarter for random noise.
   patch, merge or temporal size in `config.json` that does not fit the image
   processor. It reads a merge or temporal size that `config.json` leaves out
   as 2, as vLLM and SGLang do. A
-  `config.json` `image_token_index` other than the tokenizer's image id is
-  `InvalidInput`.
+  `config.json` `image_token_index` other than the tokenizer's image id, or
+  text other than a marker at the marker's id, is `InvalidInput`.
 
 vLLM and SGLang size images with rules of their own, so their counts differ
 from these on most sizes. SGLang follows `smart_resize` when the server sets an

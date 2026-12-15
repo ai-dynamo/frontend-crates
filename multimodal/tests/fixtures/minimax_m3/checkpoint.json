@@ -80,6 +80,15 @@
         "normalized": false,
         "special": true
       }
-    ]
+    ],
+    "model": {
+      "type": "BPE",
+      "vocab": {
+        "]<]image[>[": 200025,
+        "]<]start of image[>[": 200029,
+        "]<]end of image[>[": 200030
+      },
+      "merges": []
+    }
   }
 }

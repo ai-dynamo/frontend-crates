@@ -1663,7 +1663,10 @@ fn resolve_inkling2(
             "inkling2: tokenizer.json has a flag or a merge that tokenizers refuses",
         ));
     }
-    let loaded = loaded_ids(&added.model.vocab, &added.added_tokens);
+    let loaded = loaded_ids(
+        &added.model.vocab,
+        (added.added_tokens.iter()).map(|row| row.content.as_str()),
+    );
     let decoder = (tokenizer_config["added_tokens_decoder"]
         .as_object()
         .into_iter()
@@ -2811,12 +2814,11 @@ fn flag<'de, D: serde::Deserializer<'de>>(
 /// takes the next id from the vocabulary size up.
 fn loaded_ids<'a>(
     vocab: &std::collections::HashMap<String, u32>,
-    added: &'a [Inkling2Row],
+    added: impl IntoIterator<Item = &'a str>,
 ) -> std::collections::HashMap<&'a str, u32> {
     let mut next = u32::try_from(vocab.len()).unwrap_or(u32::MAX);
     let mut ids = std::collections::HashMap::new();
-    for token in added.iter().filter(|token| !token.content.is_empty()) {
-        let content = token.content.as_str();
+    for content in added.into_iter().filter(|content| !content.is_empty()) {
         if ids.contains_key(content) {
             continue;
         }
@@ -5002,7 +5004,7 @@ fn resolve_minimax_m3(
             )));
         }
     }
-    let tokenizer = NemotronTokenizer::<Value>::parse(tokenizer)?;
+    let tokenizer = NemotronTokenizer::<Vocabulary>::parse(tokenizer)?;
     // The tokenizer encodes a marker by its `model.vocab` id when the vocabulary has one.
     // transformers also adds each token that `tokenizer_config.json` names.
     let config_tokens = (tokenizer_config.as_object().into_iter().flatten())
@@ -5022,6 +5024,10 @@ fn resolve_minimax_m3(
         .map(|token| (token.content.as_str(), token.single_word))
         .chain(config_tokens)
         .collect();
+    let loaded = loaded_ids(
+        &tokenizer.model.vocab,
+        (tokenizer.added_tokens.iter()).map(|token| token.content.as_str()),
+    );
     let token_id = |marker: &str| {
         // A word-boundary flag on the marker, or another token that holds it, keeps the
         // tokenizer from encoding a marker that touches text.
@@ -5033,15 +5039,22 @@ fn resolve_minimax_m3(
                 "minimax_m3_vl: the tokenizer can encode {marker} as part of another token"
             )));
         }
-        let added = tokenizer.token_id(marker)?;
-        let Some(vocab) = vocab_id(&tokenizer.model, marker) else {
-            return Ok(added);
+        let Some(&id) = loaded.get(marker) else {
+            return Err(MmError::invalid_input(format!(
+                "tokenizer.json has no added token {marker}"
+            )));
         };
-        (vocab.as_i64().and_then(|id| i32::try_from(id).ok())).ok_or_else(|| {
-            MmError::invalid_input(format!(
-                "minimax_m3_vl: tokenizer.json model.vocab maps {marker} to {vocab}"
-            ))
-        })
+        // Another piece at the marker's id puts image ids outside the images.
+        let vocab = &tokenizer.model.vocab;
+        if (vocab.iter().map(|(piece, at)| (piece.as_str(), *at)))
+            .chain(loaded.iter().map(|(content, at)| (*content, *at)))
+            .any(|(piece, at)| at == id && piece != marker)
+        {
+            return Err(MmError::invalid_input(format!(
+                "minimax_m3_vl: text other than {marker} can take its id {id}"
+            )));
+        }
+        Ok(id)
     };
     let knob = |name: &str, default: Value| knobs.get(name).cloned().unwrap_or(default);
     let spec: MiniMaxM3Spec = serde_json::from_value(json!({

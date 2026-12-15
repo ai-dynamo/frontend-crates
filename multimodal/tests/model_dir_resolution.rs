@@ -1348,6 +1348,22 @@ fn minimax_m3_refuses_a_file_it_cannot_honor() {
     checkpoint.files[0].1["image_token_index"] = json!(199999);
     let spec = minimax_m3_spec(&checkpoint.files).unwrap();
     assert_eq!(spec.image_token_id, 199999);
+    // tokenizers loads an added token that the vocabulary lacks at the next id from the
+    // vocabulary size up, whatever id tokenizer.json declares.
+    let mut checkpoint = minimax_m3();
+    checkpoint.files[2].1["model"]["vocab"] = json!({"a": 0});
+    checkpoint.files[2].1["added_tokens"][1]["id"] = json!(220000);
+    checkpoint.files[0].1["image_token_index"] = json!(1);
+    let spec = minimax_m3_spec(&checkpoint.files).unwrap();
+    let ids = [
+        spec.image_token_id,
+        spec.image_start_token_id,
+        spec.image_end_token_id,
+    ];
+    assert_eq!(ids, [1, 2, 3]);
+    checkpoint.files[2].1["model"]["vocab"] = json!({"a": 1});
+    let refused = minimax_m3_spec(&checkpoint.files);
+    assert!(matches!(refused, Err(MmError::InvalidInput { .. })));
     // The vision tower packs 2 frames when config.json leaves temporal_patch_size out.
     let mut checkpoint = minimax_m3();
     let merge = json!({"image_token_compression_method": "patch_merge", "spatial_merge_size": 2});
