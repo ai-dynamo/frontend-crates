@@ -440,7 +440,7 @@ with the host. No SHM transport changes are part of this crate.
 only when the crate runs the whole pipeline for that modality: decode,
 resize, patch, the token count and the named fields below. On
 `Err(Unsupported)`, the host uses its own path. The entry holds the facts that
-a host reads at load (`marker`, `reads_alpha`, `sample_rate`), in place of a
+a host reads at load (`marker`, `reads_alpha`, `sample_rate`, `around`), in place of a
 match on the family. `MmFamilyProcessor::engine_fields(item)` names the inputs
 of one processed item as the model reads them, each with a layout (`Batched`,
 `Flat` or `List`) and a placement. They depend on that item alone, so a host

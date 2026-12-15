@@ -27,6 +27,9 @@ pub struct ModalityEntry {
     /// The item's token count depends on the rest of the request, so a host that
     /// caches items by content keys them by the request or does not cache them.
     pub count_depends_on_request: bool,
+    /// `[before, after]`: the template ids next to the placeholder run that the
+    /// engine's prompt replacement writes again. The item's span excludes them.
+    pub around: [Option<i32>; 2],
 }
 
 /// How the prompt marks each item before the layout expands it.
@@ -59,6 +62,7 @@ impl ProcessorSpec {
             reads_alpha: false,
             sample_rate: None,
             count_depends_on_request: false,
+            around: [None; 2],
         };
         let video = |video: i32, image: i32| (video != image).then(|| id(video));
         let image = |marker| (modality == Image).then(|| id(marker));
@@ -110,14 +114,25 @@ impl ProcessorSpec {
             ProcessorSpec::Llama4(spec) => image(spec.image_id),
             ProcessorSpec::Pixtral(spec) => image(spec.image_token_id),
             ProcessorSpec::HyV4Vl(spec) => match modality {
-                Image => Some(id(spec.image_token_id)),
-                Video => {
-                    (spec.video.as_ref()).and_then(|v| video(v.video_token_id, spec.image_token_id))
-                }
+                Image => Some(ModalityEntry {
+                    around: [spec.image_start_token_id, spec.image_end_token_id],
+                    ..id(spec.image_token_id)
+                }),
+                Video => (spec.video.as_ref()).and_then(|v| {
+                    video(v.video_token_id, spec.image_token_id).map(|entry| ModalityEntry {
+                        around: [v.video_start_token_id, v.video_end_token_id],
+                        ..entry
+                    })
+                }),
                 Audio => None,
             },
             ProcessorSpec::Inkling(spec) => image(spec.image_token_id),
-            ProcessorSpec::Inkling2(spec) => image(spec.image_token_id),
+            ProcessorSpec::Inkling2(spec) => {
+                image(spec.image_token_id).map(|entry| ModalityEntry {
+                    around: [spec.marker(), None],
+                    ..entry
+                })
+            }
             ProcessorSpec::NemotronVl(spec) => image(spec.image_token_id)
                 .filter(|_| {
                     spec.vllm_profile() || spec.tile_rule == NemotronVlTileRule::NativeRound

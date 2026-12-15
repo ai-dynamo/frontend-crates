@@ -67,6 +67,11 @@ pub struct HyV4VlVideoSpec {
     /// `<｜hy_video▁pad:opensource｜>`: the prompt's video placeholder and
     /// every feature position of a frame.
     pub video_token_id: i32,
+    /// The ids that the chat template puts around each video placeholder.
+    #[serde(default)]
+    pub video_start_token_id: Option<i32>,
+    #[serde(default)]
+    pub video_end_token_id: Option<i32>,
     /// The rate at which the frame rule samples a clip that vLLM's loader
     /// keeps whole.
     pub fps: f64,

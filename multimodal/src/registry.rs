@@ -4709,6 +4709,8 @@ fn resolve_hy_v4_vl(config: &Value, sources: &ProcessorSources) -> Result<HyV4Vl
     // vLLM builds `HYV4VLVideoProcessor` from the image processor section too.
     let video = json!({
         "video_token_id": id("video_token_id"),
+        "video_start_token_id": id("video_start_token_id"),
+        "video_end_token_id": id("video_end_token_id"),
         "fps": knob("fps", json!(2)),
         "min_frames": knob("min_frames", json!(4)),
         "max_frames": knob("max_frames", json!(100)),
@@ -4744,6 +4746,8 @@ fn resolve_hy_v4_vl(config: &Value, sources: &ProcessorSources) -> Result<HyV4Vl
         spec.image_start_token_id,
         spec.image_end_token_id,
         spec.video.as_ref().map(|video| video.video_token_id),
+        (spec.video.as_ref()).and_then(|video| video.video_start_token_id),
+        (spec.video.as_ref()).and_then(|video| video.video_end_token_id),
     ];
     let vocab = match (config["text_config"].get("vocab_size")).or(config.get("vocab_size")) {
         None => 120832,
@@ -6342,6 +6346,8 @@ mod tests {
             resample: Resampler::AtenU8,
             video: Some(HyV4VlVideoSpec {
                 video_token_id: 120124,
+                video_start_token_id: Some(120122),
+                video_end_token_id: Some(120123),
                 fps: 2.0,
                 min_frames: 2,
                 max_frames: 1024,
@@ -6599,6 +6605,8 @@ mod tests {
         vocab_120124["text_config"]["vocab_size"] = json!(120124);
         let mut vocab_120125 = config.clone();
         vocab_120125["text_config"]["vocab_size"] = json!(120125);
+        let mut video_end_120125 = vocab_120125.clone();
+        video_end_120125["video_end_token_id"] = json!(120125);
         let mut top_vocab_120120 = config.clone();
         top_vocab_120120["vocab_size"] = json!(120120);
         // `HYV4VLConfig` takes the nested value first and refuses a null one.
@@ -6609,6 +6617,7 @@ mod tests {
         for (config, processor) in [
             (&vocab_120120, &processor),
             (&vocab_120124, &processor),
+            (&video_end_120125, &processor),
             (&top_vocab_120120, &processor),
             (&null_vocab, &processor),
             (&null_image_token, &processor),
