@@ -1511,7 +1511,7 @@ dependencies = [
 
 [[package]]
 name = "dynamo-tokenizers"
-version = "4.5.2"
+version = "4.6.0"
 dependencies = [
  "aho-corasick",
  "anyhow",
