@@ -15,6 +15,7 @@
 //! model, sizes with round instead of floor and has its own pixel pipeline;
 //! neither is implemented here.
 
+use crate::engine_fields::EngineField;
 use crate::image::resize::try_resize_rgb;
 use crate::models::qwen_vl::{Resampler, normalize_lut};
 use crate::processor::{
@@ -190,6 +191,12 @@ impl PixtralProcessor {
 }
 
 impl MmFamilyProcessor for PixtralProcessor {
+    /// The image at its own size: the engine pads no image to another's.
+    fn engine_fields(&self, item: ProcessedItem) -> Result<Vec<EngineField>> {
+        use crate::engine_fields::{batched, unbatch};
+        Ok(vec![batched("pixel_values", false, unbatch(item.feature))])
+    }
+
     /// The prompt span `rows * (cols + 1)` that the HF processor call writes;
     /// `rows * cols` of them take embeddings.
     fn num_media_tokens(&self, media: &MediaMetadata) -> Result<usize> {

@@ -2,17 +2,19 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! Inkling 2 images (`inkling2`, `inkling2_loop`: Inkling-2-Mini, Inkling-2-Small)
-//! as transformers' `Inkling2Processor` counts them: the image is padded to a grid
-//! of `size` cells, `ceil(h / size.height)` rows by `ceil(w / size.width)`
-//! columns, and each cell is one placeholder token. The family plans token
-//! counts and layout only; it has no pixel path.
+//! as vLLM's `Inkling2ImageProcessor` runs them: the image is not resized, and
+//! it is padded with -1 to a grid of `size` cells, `ceil(h / size.height)` rows
+//! by `ceil(w / size.width)` columns. Each cell is one patch of raw 0..255
+//! values and one placeholder token.
 
-use crate::image::decode::{DecodeLimits, decode_rgb_exif_transposed};
+use crate::engine_fields::EngineField;
+use crate::image::decode::{DecodeLimits, decode_with_transparency};
+use crate::image::try_filled;
 use crate::processor::{
-    Capabilities, DecodedMedia, ExpansionPart, MediaMetadata, MmFamilyProcessor, ProcessedItem,
-    TokenLayout,
+    DecodedMedia, ExpansionPart, MediaMetadata, MmFamilyProcessor, Modality, ProcessedItem, Tensor,
+    TensorData, TextEncoder, TokenLayout,
 };
-use crate::token_layout::layout_by_placeholder_with;
+use crate::token_layout::{layout_by_placeholder, layout_by_placeholder_with};
 use crate::{MmError, Result};
 
 /// Resolved processor params; [`crate::registry::spec_from_model_dir`] fills
@@ -22,6 +24,12 @@ use crate::{MmError, Result};
 pub struct Inkling2Spec {
     /// The placeholder of each image and of every feature position.
     pub image_token_id: i32,
+    /// The id of `<|content_image|>`, which the chat template writes before
+    /// each placeholder. vLLM's renderer writes it alone, and
+    /// [`MmFamilyProcessor::rewrite_prompt`] adds the placeholder after it.
+    /// `None` when the tokenizer has no such token.
+    #[serde(default)]
+    pub content_image_id: Option<i32>,
     /// `size.height` of the image processor.
     pub patch_height: u32,
     /// `size.width` of the image processor.
@@ -51,9 +59,9 @@ pub struct Inkling2Processor {
 
 impl Inkling2Processor {
     pub fn new(spec: Inkling2Spec) -> Result<Self> {
-        if spec.image_token_id < 0 {
+        if spec.image_token_id < 0 || spec.content_image_id.is_some_and(|id| id < 0) {
             return Err(MmError::invalid_input(
-                "inkling2 spec: image_token_id must be nonnegative",
+                "inkling2 spec: image_token_id and content_image_id must be nonnegative",
             ));
         }
         if spec.patch_height == 0 || spec.patch_width == 0 {
@@ -63,31 +71,71 @@ impl Inkling2Processor {
         }
         Ok(Self { spec })
     }
+
+    /// The rows and columns of cells.
+    fn grid(&self, height: usize, width: usize) -> Result<(usize, usize)> {
+        if width == 0 || height == 0 {
+            return Err(MmError::invalid_input(
+                "inkling2: image has a side of 0 pixels",
+            ));
+        }
+        Ok((
+            height.div_ceil(self.spec.patch_height as usize),
+            width.div_ceil(self.spec.patch_width as usize),
+        ))
+    }
+}
+
+/// vLLM's `_composite_on_checkerboard`: straight alpha over squares of 8
+/// pixels, 204 where `x / 8 + y / 8` is even and 153 where it is odd.
+fn over_checkerboard(rgba: &[u8], width: usize) -> Vec<u8> {
+    (rgba.chunks_exact(4).enumerate())
+        .flat_map(|(i, pixel)| {
+            let (x, y) = (i % width, i / width);
+            let background = if (x / 8 + y / 8) % 2 == 0 { 204 } else { 153 };
+            let alpha = u32::from(pixel[3]);
+            [0, 1, 2].map(|c| {
+                ((u32::from(pixel[c]) * alpha + background * (255 - alpha) + 127) / 255) as u8
+            })
+        })
+        .collect()
 }
 
 impl MmFamilyProcessor for Inkling2Processor {
-    fn capabilities(&self) -> Capabilities {
-        Capabilities::default().counts_only()
+    fn engine_fields(&self, mut item: ProcessedItem) -> Result<Vec<EngineField>> {
+        use crate::engine_fields::{batched, flat, take_aux};
+        Ok(vec![
+            batched(
+                "vision_grid_thw",
+                true,
+                take_aux(&mut item, "image_grid_thw")?,
+            ),
+            flat("vision_pixels", false, item.feature),
+        ])
     }
 
-    /// `transformers.image_utils.load_image`: the EXIF orientation applied,
-    /// then `convert("RGB")`.
+    /// vLLM's `decode_image`: no EXIF orientation, and an image with
+    /// transparency data over the checkerboard.
     fn decode_image(&self, data: &[u8], limits: &DecodeLimits) -> Result<DecodedMedia> {
-        let (rgb, height, width) = decode_rgb_exif_transposed(data, limits)?;
-        Ok(DecodedMedia::Image { rgb, height, width })
+        Ok(match decode_with_transparency(data, limits)? {
+            DecodedMedia::ImageRgba {
+                rgba,
+                height,
+                width,
+            } => DecodedMedia::Image {
+                rgb: over_checkerboard(&rgba, width),
+                height,
+                width,
+            },
+            image => image,
+        })
     }
 
     fn num_media_tokens(&self, media: &MediaMetadata) -> Result<usize> {
         let MediaMetadata::Image { width, height } = *media else {
             return Err(MmError::unsupported("inkling2 supports only images"));
         };
-        if width == 0 || height == 0 {
-            return Err(MmError::invalid_input(
-                "inkling2: image has a side of 0 pixels",
-            ));
-        }
-        let rows = height.div_ceil(self.spec.patch_height) as usize;
-        let cols = width.div_ceil(self.spec.patch_width) as usize;
+        let (rows, cols) = self.grid(height as usize, width as usize)?;
         rows.checked_mul(cols)
             .ok_or_else(|| MmError::limit_exceeded("inkling2: patch count exceeds usize"))
     }
@@ -104,16 +152,82 @@ impl MmFamilyProcessor for Inkling2Processor {
         })
     }
 
-    fn process_item(&self, _media: &DecodedMedia) -> Result<ProcessedItem> {
-        Err(MmError::unsupported(
-            "inkling2 pixel preprocessing is not implemented; use metadata-only planning",
-        ))
+    /// The cells in row order, each `[size.height, size.width, 3]` values of
+    /// the image, and -1 past its edge.
+    fn process_item(&self, media: &DecodedMedia) -> Result<ProcessedItem> {
+        let DecodedMedia::Image { rgb, height, width } = media else {
+            return Err(MmError::unsupported("inkling2: expects an RGB image"));
+        };
+        let (h, w) = (*height, *width);
+        if h.checked_mul(w).and_then(|n| n.checked_mul(3)) != Some(rgb.len()) {
+            return Err(MmError::invalid_input(
+                "inkling2: rgb length does not match height * width * 3",
+            ));
+        }
+        let (rows, cols) = self.grid(h, w)?;
+        let (ph, pw) = (
+            self.spec.patch_height as usize,
+            self.spec.patch_width as usize,
+        );
+        let len = (rows.checked_mul(cols))
+            .and_then(|n| n.checked_mul(ph))
+            .and_then(|n| n.checked_mul(pw))
+            .and_then(|n| n.checked_mul(3));
+        let mut feature = try_filled(len, -1.0f32, "inkling2: patch values exceed memory")?;
+        for (y, line) in rgb.chunks_exact(w * 3).enumerate() {
+            for (col, run) in line.chunks(pw * 3).enumerate() {
+                let at = (((y / ph * cols + col) * ph + y % ph) * pw) * 3;
+                for (out, &value) in feature[at..at + run.len()].iter_mut().zip(run) {
+                    *out = f32::from(value);
+                }
+            }
+        }
+        let count = rows * cols;
+        Ok(ProcessedItem {
+            modality: Modality::Image,
+            feature_token_count: count,
+            feature: Tensor {
+                shape: vec![count, ph, pw, 3],
+                data: TensorData::F32(feature),
+            },
+            aux: vec![(
+                "image_grid_thw".to_string(),
+                crate::engine_fields::ints(vec![1, rows as i64, cols as i64]),
+            )],
+            geometry: None,
+        })
     }
 
-    fn layout(&self, _input_ids: &[i32], _items: &[ProcessedItem]) -> Result<TokenLayout> {
-        Err(MmError::unsupported(
-            "inkling2 processed-item layout is not implemented; use layout_from_metadata",
-        ))
+    /// The chat template's form: `image_token_id` after each
+    /// `content_image_id` that lacks it. vLLM's renderer writes
+    /// `<|content_image|>` alone, and vLLM's processor adds the run after it.
+    fn rewrite_prompt(
+        &self,
+        input_ids: &[i32],
+        modalities: &[Modality],
+        _text: &dyn TextEncoder,
+    ) -> Result<Option<Vec<i32>>> {
+        let seed = self.spec.image_token_id;
+        let Some(marker) = self.spec.content_image_id.filter(|id| *id != seed) else {
+            return Ok(None);
+        };
+        let bare = |at: usize| input_ids[at] == marker && input_ids.get(at + 1) != Some(&seed);
+        if !modalities.contains(&Modality::Image) || !(0..input_ids.len()).any(bare) {
+            return Ok(None);
+        }
+        let mut ids = Vec::with_capacity(input_ids.len() + modalities.len());
+        for (at, &id) in input_ids.iter().enumerate() {
+            ids.push(id);
+            if bare(at) {
+                ids.push(seed);
+            }
+        }
+        Ok(Some(ids))
+    }
+
+    fn layout(&self, input_ids: &[i32], items: &[ProcessedItem]) -> Result<TokenLayout> {
+        let counts: Vec<usize> = items.iter().map(|item| item.feature_token_count).collect();
+        layout_by_placeholder(input_ids, self.spec.image_token_id, &counts)
     }
 }
 
@@ -124,6 +238,7 @@ mod tests {
     fn family(patch_height: u32, patch_width: u32) -> Result<Inkling2Processor> {
         Inkling2Processor::new(Inkling2Spec {
             image_token_id: 200054,
+            content_image_id: Some(200005),
             patch_height,
             patch_width,
         })
@@ -161,14 +276,77 @@ mod tests {
 
     #[test]
     fn refuses_a_negative_image_token_id() {
-        let spec = Inkling2Spec {
-            image_token_id: -1,
-            patch_height: 40,
-            patch_width: 40,
+        for (image_token_id, content_image_id) in [(-1, None), (200054, Some(-1))] {
+            let spec = Inkling2Spec {
+                image_token_id,
+                content_image_id,
+                patch_height: 40,
+                patch_width: 40,
+            };
+            assert!(matches!(
+                Inkling2Processor::new(spec),
+                Err(MmError::InvalidInput { .. })
+            ));
+        }
+    }
+
+    struct NoText;
+
+    impl TextEncoder for NoText {
+        fn encode(&self, _text: &str) -> Result<Vec<i32>> {
+            unreachable!("the rewrite encodes no text")
+        }
+    }
+
+    /// Only a bare `<|content_image|>` of a request with images takes the
+    /// placeholder, and only when it is not the placeholder itself.
+    #[test]
+    fn rewrite_seeds_each_bare_content_image() {
+        let square = family(40, 40).unwrap();
+        let rewrite = |family: &Inkling2Processor, ids: &[i32], media: &[Modality]| {
+            family.rewrite_prompt(ids, media, &NoText).unwrap()
         };
+        let image = [Modality::Image];
+        assert_eq!(
+            rewrite(&square, &[200005, 1, 200005, 200054, 200005], &image),
+            Some(vec![200005, 200054, 1, 200005, 200054, 200005, 200054])
+        );
+        assert_eq!(rewrite(&square, &[200005, 200054, 1], &image), None);
+        assert_eq!(rewrite(&square, &[200005, 1], &[]), None);
+        for content_image_id in [None, Some(200054)] {
+            let spec = Inkling2Spec {
+                content_image_id,
+                ..square.spec.clone()
+            };
+            let family = Inkling2Processor::new(spec).unwrap();
+            assert_eq!(rewrite(&family, &[200005, 1, 200054, 1], &image), None);
+        }
+    }
+
+    /// A 3 x 2 image in cells of 2 x 2: one row of two cells, and -1 past the
+    /// right edge.
+    #[test]
+    fn cells_hold_the_image_in_row_order() {
+        let image = DecodedMedia::Image {
+            rgb: (0..18).collect(),
+            height: 2,
+            width: 3,
+        };
+        let item = family(2, 2).unwrap().process_item(&image).unwrap();
+        assert_eq!(item.feature_token_count, 2);
+        assert_eq!(item.feature.shape, [2, 2, 2, 3]);
+        let TensorData::F32(values) = item.feature.data else {
+            panic!("expected f32 values");
+        };
+        let cells: [i8; 24] = [
+            0, 1, 2, 3, 4, 5, 9, 10, 11, 12, 13, 14, //
+            6, 7, 8, -1, -1, -1, 15, 16, 17, -1, -1, -1,
+        ];
+        assert_eq!(values, cells.map(f32::from));
         assert!(matches!(
-            Inkling2Processor::new(spec),
-            Err(MmError::InvalidInput { .. })
+            &item.aux[..],
+            [(name, Tensor { data: TensorData::I64(grid), .. })]
+                if name == "image_grid_thw" && grid == &[1, 1, 2]
         ));
     }
 

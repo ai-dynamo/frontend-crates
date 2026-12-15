@@ -165,7 +165,9 @@ pub fn layout_counts(layout: &TokenLayout) -> Vec<(usize, usize)> {
                 (0, 0),
                 |(features, literals), part| match part {
                     ExpansionPart::Feature { n, .. } => (features + n, literals),
-                    ExpansionPart::Literal(ids) => (features, literals + ids.len()),
+                    ExpansionPart::Literal(ids) | ExpansionPart::Embedded(ids) => {
+                        (features, literals + ids.len())
+                    }
                     _ => panic!("an expansion part this helper does not count"),
                 },
             )),

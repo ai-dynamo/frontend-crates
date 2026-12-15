@@ -22,6 +22,7 @@ pub enum FrameRule {
     GlmWalk(GlmWalk),
     Stride(StrideFrames),
     Linspace(LinspaceFrames),
+    Midpoints(Midpoints),
 }
 
 /// `fps` frames per second of source time, spread evenly over the clip,
@@ -98,6 +99,23 @@ pub struct GlmWalk {
     pub sparse_clip: SparseClip,
 }
 
+/// vLLM's two steps for HY4-VL. Its `opencv` loader keeps `loader_frames`
+/// frames, and with `loader_fps` at most that many per second of the clip, on
+/// a truncated linspace. When the loader keeps every frame, the processor then
+/// keeps `trunc(duration * fps)` frames, within `min_frames..=max_frames` and
+/// at most the clip's frame count: the midpoint of each of that many equal
+/// segments, each end rounded half to even, so a slow clip repeats a frame.
+/// Parity reference: vLLM 0.35.0 `VideoBackend.compute_frames_index_to_sample`,
+/// then `HYV4VLVideoProcessor.sample_frames`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Midpoints {
+    pub loader_frames: u64,
+    pub loader_fps: Option<f64>,
+    pub fps: f64,
+    pub min_frames: u64,
+    pub max_frames: u64,
+}
+
 /// What [`GlmWalk`] keeps of a clip with fewer frames than its count.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -166,6 +184,13 @@ impl FrameRule {
             }
             FrameRule::Stride(rule) => rule.num_frames > 0,
             FrameRule::Linspace(rule) => rule.num_frames != Some(0) && rule.fps.is_none_or(rate),
+            FrameRule::Midpoints(rule) => {
+                rule.loader_frames > 0
+                    && rule.loader_fps.is_none_or(rate)
+                    && rate(rule.fps)
+                    && rule.min_frames > 0
+                    && rule.max_frames > 0
+            }
         };
         if !valid {
             return Err(MmError::invalid_input(format!(
@@ -183,6 +208,9 @@ impl FrameRule {
     /// transformers refuses `fps` next to a `num_frames`. The linspace rule
     /// takes a request `num_frames` in place of its own and a request `fps` as
     /// its rate.
+    /// [`Midpoints`] takes the options as its loader does vLLM's
+    /// `media_io_kwargs`: `fps` sets `loader_fps`, `num_frames` replaces
+    /// `loader_frames`, and `max_frames` lowers `loader_frames` and `max_frames`.
     pub fn limit(&self, options: &VideoOptions, request_fps: RequestFps) -> Result<Self> {
         self.validate()?;
         options.validate()?;
@@ -224,6 +252,15 @@ impl FrameRule {
                         Some(num_frames.map_or(max, |n| n.min(max)))
                     }),
                     fps: rule.fps.map_or(options.fps, |fps| Some(rate(fps))),
+                })
+            }
+            FrameRule::Midpoints(rule) => {
+                let cap = |frames: u64| options.max_frames.map_or(frames, |max| max.min(frames));
+                FrameRule::Midpoints(Midpoints {
+                    loader_frames: cap(options.num_frames.unwrap_or(rule.loader_frames)),
+                    loader_fps: rule.loader_fps.map(rate).or(options.fps),
+                    max_frames: cap(rule.max_frames),
+                    ..rule
                 })
             }
         })
@@ -314,6 +351,7 @@ pub fn plan_frames(
             }
             distinct_linspace(0, total_frames - 1, n.max(1))
         }
+        FrameRule::Midpoints(rule) => rule.frame_indices(total_frames, seconds),
     }
 }
 
@@ -451,6 +489,31 @@ impl GlmWalk {
                 .map_err(|_| MmError::limit_exceeded("cannot allocate the GLM walk"))?;
             indices.push(indices[indices.len() - 1]);
         }
+        Ok(indices)
+    }
+}
+
+impl Midpoints {
+    /// `seconds` is the clip's duration as vLLM's `opencv` loader reports it:
+    /// the frame count over the source rate.
+    fn frame_indices(&self, total_frames: u64, seconds: f64) -> Result<Vec<u64>> {
+        let kept = (self.loader_frames.min(total_frames))
+            .min(
+                self.loader_fps
+                    .map_or(u64::MAX, |fps| (seconds * fps) as u64),
+            )
+            .max(1);
+        if kept < total_frames {
+            return distinct_linspace(0, total_frames - 1, kept);
+        }
+        let count = ((seconds * self.fps) as u64)
+            .min(self.max_frames)
+            .max(self.min_frames)
+            .min(total_frames);
+        let segment = (total_frames - 1) as f64 / count as f64;
+        let end = |i: u64| (segment * i as f64).round_ties_even() as u64;
+        let mut indices = reserve(count)?;
+        indices.extend((0..count).map(|i| ((end(i) + end(i + 1)) / 2).min(total_frames - 1)));
         Ok(indices)
     }
 }

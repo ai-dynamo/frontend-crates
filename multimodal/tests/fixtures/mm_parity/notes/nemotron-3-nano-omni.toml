@@ -4,15 +4,23 @@
 # gives the format. A comment names the code that the sentence rests on.
 
 ["dynamo-multimodal"]
+# multimodal/src/models/nemotron_vl.rs: `decode_image` (`decode_rgb_on_white`) and `vllm_pixels`
+# (`resize_rgb_f32_bicubic`, then `bf16_bits`) under `NemotronVlBudget::Strict`.
+features = "The crate follows vLLM: it puts an image with transparency over white, resizes with torch's float32 antialiased bicubic and rounds the normalized pixels to bfloat16, where HF drops the alpha and keeps float32."
 # multimodal/src/models/nemotron_vl.rs: `plan_tiler` and `rescale` under `NemotronVlBudget::Strict`,
 # which registry.rs `resolve_nemotron_nano_omni` sets.
-"ids, offsets" = "With `request_budget = strict`, the crate shrinks all images together toward the context less 4 tokens, but to no less than `min_num_patches / 4` tokens per image, where HF gives each image the same patch limit and shrinks no image for the others."
+"shapes, imgs_sizes, ids, offsets" = "With `request_budget = strict`, the crate shrinks all images together toward the context less 4 tokens, but to no less than `min_num_patches / 4` tokens per image, where HF gives each image the same patch limit and shrinks no image for the others."
 rejects = "The crate refuses a prompt whose `<image>` count differs from the image count, which HF's processor does not check."
 
 [vllm]
+# vllm v0.34.0: multimodal/media/image.py `load_bytes` calls multimodal/image.py `convert_image_mode`,
+# which pastes an image with alpha over white; transformers_utils/processors/nano_nemotron_vl.py
+# `_bicubic_resize_and_normalize` casts to `self.dtype`, the config's bfloat16. The checkpoint's
+# image_processing.py `_process_image` calls `convert("RGB")` and keeps float32.
+features = "vLLM puts an image with transparency over white and rounds the normalized pixels to the checkpoint's bfloat16, where HF's `convert(\"RGB\")` drops the alpha and HF keeps float32."
 # vllm v0.34.0: transformers_utils/processors/nano_nemotron_vl.py, `compute_params` and
 # `max_num_tokens_available`; models/nano_nemotron_vl.py gives the processor dummy text.
-ids = "When the images do not fit in the context less 4 tokens, vLLM shrinks all images together toward that budget, where HF sizes each image alone against the whole context."
+"shapes, imgs_sizes, ids" = "When the images do not fit in the context less 4 tokens, vLLM shrinks all images together toward that budget, where HF sizes each image alone against the whole context."
 offsets = "vLLM shrinks the images when they do not fit in the context, and it gives a lone `<image>` id no span when the request has no image."
 # multimodal/processing/processor.py: each image needs a placeholder; a spare placeholder stays text.
 accepts = "With two `<image>` placeholders and one image, vLLM expands one placeholder and leaves the other as text, where HF fails with an IndexError."

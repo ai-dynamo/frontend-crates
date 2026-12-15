@@ -23,6 +23,10 @@ pub enum FieldLayout {
     /// The rows of this item, joined on axis 0 with the rows of the other
     /// items.
     Flat,
+    /// One integer value per item, which the engine keeps as a list of plain
+    /// integers and never stacks: a scalar is an int, a vector a list of ints
+    /// (Nemotron VL `imgs_sizes`).
+    List,
 }
 
 /// One input of one item. A host casts float data to the model's dtype and
@@ -51,6 +55,15 @@ pub(crate) fn flat(name: &'static str, keep_on_cpu: bool, value: Tensor) -> Engi
         name,
         value,
         layout: FieldLayout::Flat,
+        keep_on_cpu,
+    }
+}
+
+pub(crate) fn list(name: &'static str, keep_on_cpu: bool, value: Tensor) -> EngineField {
+    EngineField {
+        name,
+        value,
+        layout: FieldLayout::List,
         keep_on_cpu,
     }
 }

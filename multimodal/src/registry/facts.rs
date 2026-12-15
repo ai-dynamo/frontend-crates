@@ -9,7 +9,9 @@ use super::ProcessorSpec;
 use crate::models::gemma4::Gemma4FramePick;
 use crate::models::glm5_next::Glm5NextImageSpec;
 use crate::models::qwen_vl::{QWEN3_VL_FRAMES, Resampler};
-use crate::video::sample::{FrameRule, GlmWalk, LinspaceFrames, SparseClip, StrideFrames};
+use crate::video::sample::{
+    FrameRule, GlmWalk, LinspaceFrames, Midpoints, SparseClip, StrideFrames,
+};
 use crate::{MmError, Result};
 
 /// What a host reads around the processor.
@@ -170,6 +172,7 @@ impl ProcessorSpec {
                 MRope,
                 ImageProcessor,
                 MediaTokenIds {
+                    video: spec.video.as_ref().map(|video| video.video_token_id),
                     image_start: spec.image_start_token_id,
                     image_end: spec.image_end_token_id,
                     ..ids(spec.image_token_id)
@@ -239,6 +242,17 @@ impl ProcessorSpec {
                     }),
                 })
             }
+            ProcessorSpec::HyV4Vl(spec) => {
+                let video = spec.video.as_ref().ok_or_else(no_video)?;
+                Some(FrameRule::Midpoints(Midpoints {
+                    // `VideoMediaIO`'s default `num_frames`.
+                    loader_frames: 32,
+                    loader_fps: None,
+                    fps: video.fps,
+                    min_frames: video.min_frames,
+                    max_frames: video.max_frames,
+                }))
+            }
             ProcessorSpec::KimiK3(_)
             | ProcessorSpec::KimiK25(_)
             | ProcessorSpec::Pixtral(_)
@@ -250,8 +264,7 @@ impl ProcessorSpec {
             | ProcessorSpec::Phi3V(_)
             | ProcessorSpec::Step3Vl(_)
             | ProcessorSpec::LlavaNext(_)
-            | ProcessorSpec::Llama4(_)
-            | ProcessorSpec::HyV4Vl(_) => return Err(no_video()),
+            | ProcessorSpec::Llama4(_) => return Err(no_video()),
             #[cfg(feature = "audio")]
             ProcessorSpec::Qwen3Asr(_) => return Err(no_video()),
         })
