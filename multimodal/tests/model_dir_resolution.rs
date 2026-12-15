@@ -843,6 +843,33 @@ fn every_model_dir_family_gives_its_facts() {
     }
 }
 
+/// transformers loads a tokenizer.json row that repeats a key, and serde refuses a repeated
+/// key only in a field that the reader names.
+#[test]
+fn a_tokenizer_row_that_repeats_an_unread_key_resolves() {
+    let gemma4_row = r#""content":"<|image>""#;
+    for (checkpoint, from, to) in [
+        (
+            gemma4(),
+            gemma4_row,
+            format!(r#"{gemma4_row},"single_word":true,"single_word":false"#),
+        ),
+        (
+            minimax_m3(),
+            r#""special":true"#,
+            r#""special":true,"special":true"#.to_owned(),
+        ),
+    ] {
+        let dir = checkpoint.dir();
+        let path = dir.0.join("tokenizer.json");
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains(from), "{}", checkpoint.name);
+        std::fs::write(&path, text.replace(from, &to)).unwrap();
+        let spec = spec_from_model_dir(&dir.0).unwrap();
+        assert_eq!(checked_facts(checkpoint.name, &spec), checkpoint.facts);
+    }
+}
+
 #[test]
 fn a_spec_from_json_gives_the_facts_of_its_fields() {
     let qwen = json!({
@@ -1219,6 +1246,17 @@ fn minimax_m3_refuses_tokenizer_config_overrides() {
         ),
         (
             "added_tokens_decoder",
+            json!({"200029": {"content": "]<]start of image[>[", "lstrip": true}}),
+        ),
+        (
+            "added_tokens_decoder",
+            json!({"200030": {"content": "]<]end of image[>[", "rstrip": true}}),
+        ),
+        ("max_length", json!(6)),
+        ("truncation", json!(true)),
+        ("padding", json!("max_length")),
+        (
+            "added_tokens_decoder",
             json!({"200061": {"content": "]<]image[>[Describe"}}),
         ),
         (
@@ -1310,6 +1348,19 @@ fn minimax_m3_refuses_a_file_it_cannot_honor() {
             "unsupported",
         ),
         (0, &["image_token_index"], json!(200026), "invalid"),
+        (
+            2,
+            &["truncation"],
+            json!({"direction": "Right", "max_length": 6, "strategy": "LongestFirst", "stride": 0}),
+            "unsupported",
+        ),
+        (
+            2,
+            &["padding"],
+            json!({"strategy": {"Fixed": 16}, "direction": "Left", "pad_to_multiple_of": null,
+                   "pad_id": 0, "pad_type_id": 0, "pad_token": "<pad>"}),
+            "unsupported",
+        ),
         (1, &["max_pixels"], json!(0), "invalid"),
     ];
     for (file, path, value, kind) in edits {
@@ -1326,16 +1377,16 @@ fn minimax_m3_refuses_a_file_it_cannot_honor() {
         };
         assert!(matched, "{path:?}: {refused:?}");
     }
-    let mut checkpoint = minimax_m3();
-    let added = checkpoint.files[2].1["added_tokens"]
-        .as_array_mut()
-        .unwrap();
-    let marker = added
-        .iter_mut()
-        .find(|token| token["content"] == "]<]image[>[");
-    marker.unwrap()["single_word"] = json!(true);
-    let refused = minimax_m3_spec(&checkpoint.files);
-    assert!(matches!(refused, Err(MmError::Unsupported { .. })));
+    // The image, start and end markers, in that order.
+    for (marker, flag) in [(0, "single_word"), (1, "lstrip"), (2, "rstrip")] {
+        let mut checkpoint = minimax_m3();
+        checkpoint.files[2].1["added_tokens"][marker][flag] = json!(true);
+        let refused = minimax_m3_spec(&checkpoint.files);
+        assert!(
+            matches!(refused, Err(MmError::Unsupported { .. })),
+            "{flag}"
+        );
+    }
     let mut checkpoint = minimax_m3();
     let added = checkpoint.files[2].1["added_tokens"]
         .as_array_mut()

@@ -2215,7 +2215,6 @@ pub fn spec_from_model_dir(dir: &std::path::Path) -> Result<ProcessorSpec> {
                         Some(AddedToken {
                             id: id.parse().ok()?,
                             content,
-                            single_word: token["single_word"] == true,
                         })
                     }));
             }
@@ -2721,8 +2720,6 @@ const NEMOTRON_VL_VIDEO: &[&str] = &["video_target_num_patches", "video_maintain
 struct AddedToken {
     id: i32,
     content: String,
-    #[serde(default)]
-    single_word: bool,
 }
 
 /// An Inkling 2 `tokenizer.json`, read apart from the shared reader so that the
@@ -2762,6 +2759,30 @@ struct Inkling2Row {
     special: Option<Value>,
     #[serde(default, deserialize_with = "present")]
     normalized: Option<Value>,
+}
+
+/// The `tokenizer.json` fields that the MiniMax-M3 resolver checks. Serde refuses a repeated
+/// key only in a field that it reads.
+#[derive(serde::Deserialize)]
+struct MiniMaxM3Tokenizer {
+    added_tokens: Vec<MiniMaxM3Row>,
+    #[serde(default)]
+    model: Vocabulary,
+    #[serde(default)]
+    truncation: Option<serde::de::IgnoredAny>,
+    #[serde(default)]
+    padding: Option<serde::de::IgnoredAny>,
+}
+
+#[derive(serde::Deserialize)]
+struct MiniMaxM3Row {
+    content: String,
+    #[serde(default)]
+    single_word: bool,
+    #[serde(default)]
+    lstrip: bool,
+    #[serde(default)]
+    rstrip: bool,
 }
 
 /// The vocabulary of a `tokenizer.json` model; a Unigram list fails to parse.
@@ -4938,8 +4959,8 @@ fn resolve_minimax_m3(
             "minimax_m3_vl: config.json configuration_files {versioned} cannot be honored"
         )));
     }
-    // `MiniMaxVLProcessor` lets these tokenizer_config.json keys override the image
-    // processor, and transformers loads the tokenizer that `fast_tokenizer_files` names.
+    // These tokenizer_config.json keys override the image processor, truncate or pad the
+    // expanded prompt, or name another tokenizer file.
     let overrides = [
         "do_resize",
         "patch_size",
@@ -4948,6 +4969,9 @@ fn resolve_minimax_m3(
         "temporal_patch_size",
         "fast_tokenizer_files",
         "input_data_format",
+        "truncation",
+        "padding",
+        "max_length",
     ];
     if let Some(key) = overrides
         .iter()
@@ -5004,7 +5028,13 @@ fn resolve_minimax_m3(
             )));
         }
     }
-    let tokenizer = NemotronTokenizer::<Vocabulary>::parse(tokenizer)?;
+    let tokenizer: MiniMaxM3Tokenizer = serde_json::from_str(tokenizer)
+        .map_err(|error| MmError::invalid_input_with_source("invalid tokenizer.json", error))?;
+    if tokenizer.truncation.is_some() || tokenizer.padding.is_some() {
+        return Err(MmError::unsupported(
+            "minimax_m3_vl: truncation or padding in tokenizer.json cannot be honored",
+        ));
+    }
     // The tokenizer encodes a marker by its `model.vocab` id when the vocabulary has one.
     // transformers also adds each token that `tokenizer_config.json` names.
     let config_tokens = (tokenizer_config.as_object().into_iter().flatten())
@@ -5018,10 +5048,14 @@ fn resolve_minimax_m3(
         })
         .filter_map(|value| {
             let content = value.as_str().or_else(|| value["content"].as_str())?;
-            Some((content, value["single_word"] == true))
+            let flags = ["single_word", "lstrip", "rstrip"];
+            Some((content, flags.iter().any(|flag| value[*flag] == true)))
         });
     let tokens: Vec<_> = (tokenizer.added_tokens.iter())
-        .map(|token| (token.content.as_str(), token.single_word))
+        .map(|token| {
+            let flags = [token.single_word, token.lstrip, token.rstrip];
+            (token.content.as_str(), flags.contains(&true))
+        })
         .chain(config_tokens)
         .collect();
     let loaded = loaded_ids(
@@ -5029,14 +5063,14 @@ fn resolve_minimax_m3(
         (tokenizer.added_tokens.iter()).map(|token| token.content.as_str()),
     );
     let token_id = |marker: &str| {
-        // A word-boundary flag on the marker, or another token that holds it, keeps the
-        // tokenizer from encoding a marker that touches text.
-        if (tokens.iter()).any(|(content, single_word)| match *content == marker {
-            true => *single_word,
+        // A word-boundary or strip flag on the marker, or another token that holds it,
+        // changes how the tokenizer encodes the marker and the text beside it.
+        if (tokens.iter()).any(|(content, flagged)| match *content == marker {
+            true => *flagged,
             false => content.contains(marker),
         }) {
             return Err(MmError::unsupported(format!(
-                "minimax_m3_vl: the tokenizer can encode {marker} as part of another token"
+                "minimax_m3_vl: a token flag or another token changes how the tokenizer encodes {marker}"
             )));
         }
         let Some(&id) = loaded.get(marker) else {

@@ -1969,7 +1969,11 @@ quarter for random noise.
   `Understood]<]start` crosses only into the expanded start marker, so the
   reference offsets differ from the planner's, with no error. When a token
   can cross either boundary, use the reference processor, because it expands
-  the markers before it encodes the prompt.
+  the markers before it encodes the prompt. The reference processor also
+  turns each `]<]placeholder[>[` in the rendered text into an image token.
+  The planner reads only the ids and does not look for that text, so the
+  caller checks the rendered text and sends such a prompt to the reference
+  processor.
 - **Decode.** `decode_rgb_exif_transposed`, as `load_image` does. The rule
   is symmetric in height and width, so the orientation does not change the
   count.
@@ -1983,10 +1987,11 @@ quarter for random noise.
   processor class other than `MiniMaxVLProcessor`, an image processor class
   other than `MiniMaxM3VLImageProcessor`, a `do_resize` other than true, a
   null `patch_size`, `merge_size` or `max_pixels`, a
-  `vision_config.num_channels` other than 3, a marker with `single_word` set
-  or inside another token, a `split_special_tokens` other than false, an
-  unknown image processor key, an image key or `fast_tokenizer_files` in
-  `tokenizer_config.json`, a `config.json` `configuration_files`, and a
+  `vision_config.num_channels` other than 3, a marker with `single_word`,
+  `lstrip` or `rstrip` set or inside another token, a `split_special_tokens` other than false, an
+  unknown image processor key, an image key,
+  `fast_tokenizer_files`, `truncation`, `padding` or `max_length` in
+  `tokenizer_config.json`, truncation or padding in `tokenizer.json`, a `config.json` `configuration_files`, and a
   patch, merge or temporal size in `config.json` that does not fit the image
   processor. It reads a merge or temporal size that `config.json` leaves out
   as 2, as vLLM and SGLang do. A
