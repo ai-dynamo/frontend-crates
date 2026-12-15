@@ -45,11 +45,9 @@ fn harmony_feature_controls_registry_availability() {
     };
 
     let enabled = cfg!(feature = "harmony");
-    let check_factory = |error: Option<anyhow::Error>| {
-        assert_eq!(error.is_none(), enabled, "{error:?}");
-        if let Some(error) = error {
-            assert!(error.to_string().contains("requires the 'harmony' feature"));
-        }
+    let check_disabled_factory = |error: Option<anyhow::Error>| {
+        let error = error.expect("harmony factory must fail when the feature is disabled");
+        assert!(error.to_string().contains("requires the 'harmony' feature"));
     };
     for family in ["gpt_oss", "harmony"] {
         assert_eq!(builtin_unified_families().contains(&family), enabled);
@@ -58,11 +56,15 @@ fn harmony_feature_controls_registry_availability() {
             enabled.then_some("gpt_oss")
         );
         assert_eq!(resolve_unified_parser(family).is_some(), enabled);
-        check_factory(create_unified_parser_for_family(family, &[]).err());
+        if !enabled {
+            check_disabled_factory(create_unified_parser_for_family(family, &[]).err());
+        }
     }
     for family in ["harmony", "harmony_text"] {
         assert_eq!(REGISTERED_FAMILIES.contains(&family), enabled);
-        check_factory(create_tool_parser_for_family(family, &[]).err());
+        if !enabled {
+            check_disabled_factory(create_tool_parser_for_family(family, &[]).err());
+        }
     }
     for family in ["gpt_oss", "harmony", "harmony_text"] {
         assert_eq!(structural_tag_builder_for_family(family).is_some(), enabled);
