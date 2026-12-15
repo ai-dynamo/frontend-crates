@@ -429,6 +429,14 @@ impl InvokeBoundary for DsmlInvokeBoundary {
             .flatten()
     }
 
+    fn expect_flush(&mut self) {
+        // Only the spaced dialect may hold an end back, and its boundary is
+        // the delegate: without this it would never learn that it can wait.
+        self.v41
+            .get_or_insert_with(deepseek_v41::invocation_boundary)
+            .expect_flush();
+    }
+
     fn opens(&self, text: &str, at: usize) -> bool {
         text[at..].starts_with(INVOKE_START_PREFIX)
             || text[at..].starts_with(deepseek_v41::INVOKE_START)
@@ -451,7 +459,16 @@ impl InvokeBoundary for DsmlInvokeBoundary {
     }
 
     fn reset(&mut self) {
-        *self = Self::default();
+        // The delegate is reset, not dropped: its own reset withdraws
+        // `expect_flush` and keeps what the end of the stream settled.
+        let mut v41 = self.v41.take();
+        if let Some(boundary) = v41.as_mut() {
+            boundary.reset();
+        }
+        *self = Self {
+            v41,
+            ..Self::default()
+        };
     }
 }
 
@@ -831,6 +848,43 @@ mod tests {
                     );
                 }
             }
+        }
+    }
+
+    #[test]
+    fn tool_selector_keeps_quoted_spaced_markup_in_a_string_value() {
+        // Regression: the selector delegates a spaced invocation to the V4.1
+        // boundary but did not pass on that the invocation is offered again at
+        // EOF, so the delegate ended the value at the first quoted close.
+        let content = "```\n<｜DSML｜ calls>\n<｜DSML｜ invoke name=\"read\">\n<｜DSML｜ parameter name=\"path\" string=\"true\">app/main.py</｜DSML｜ parameter>\n</｜DSML｜ invoke>\n</｜DSML｜ calls>\n```";
+        let input = format!(
+            "<｜DSML｜ calls>\n<｜DSML｜ invoke name=\"write\">\n<｜DSML｜ parameter name=\"content\" string=\"true\">{content}</｜DSML｜ parameter>\n<｜DSML｜ parameter name=\"i\" string=\"true\">doc</｜DSML｜ parameter>\n</｜DSML｜ invoke>\n</｜DSML｜ calls>"
+        );
+        let boundaries: Vec<_> = input
+            .char_indices()
+            .map(|(i, _)| i)
+            .chain([input.len()])
+            .collect();
+        let chars: Vec<_> = boundaries.windows(2).map(|w| &input[w[0]..w[1]]).collect();
+        for chunks in boundaries
+            .iter()
+            .map(|&split| vec![&input[..split], &input[split..]])
+            .chain(std::iter::once(chars))
+        {
+            let mut parser = crate::create_tool_parser_for_family("deepseek_v4", &[]).unwrap();
+            let mut result = ToolParseResult::default();
+            for chunk in chunks {
+                result.append(parser.push(chunk).unwrap());
+            }
+            result.append(parser.finish().unwrap());
+            let result = result.coalesce_calls();
+            assert_eq!(result.normal_text, "");
+            assert_eq!(result.calls.len(), 1);
+            assert_eq!(result.calls[0].name.as_deref(), Some("write"));
+            assert_eq!(
+                serde_json::from_str::<Value>(&result.calls[0].arguments).unwrap(),
+                serde_json::json!({"content": content, "i": "doc"})
+            );
         }
     }
 
