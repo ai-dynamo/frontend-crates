@@ -1368,24 +1368,11 @@ impl MmFamilyProcessor for NemotronVlProcessor {
         input_ids: &[i32],
         media: &[DecodedMedia],
     ) -> Result<Vec<ProcessedItem>> {
-        let has_video = (media.iter()).any(|item| matches!(item, DecodedMedia::Video { .. }));
         if self.spec.tile_rule != NemotronVlTileRule::NativeRound && !self.spec.vllm_profile() {
             return Err(MmError::unsupported(
                 "nemotron_vl: with tile_rule = closest_patch, only request_budget = strict \
                  has a pixel path; other profiles need tile_rule = native_round",
             ));
-        }
-        let placeholder = if has_video {
-            self.video_placeholder()
-        } else {
-            self.spec.image_token_id
-        };
-        let placeholders = input_ids.iter().filter(|&&id| id == placeholder).count();
-        if placeholders != media.len() {
-            return Err(MmError::invalid_input(format!(
-                "nemotron_vl: prompt has {placeholders} image placeholder(s) but {} media item(s)",
-                media.len()
-            )));
         }
         let videos: Vec<_> = (media.iter())
             .filter_map(|item| match item {
