@@ -23,7 +23,7 @@ all backends and their existing batch behavior.
 | Feature | Enables |
 | --- | --- |
 | `parallel` | Rayon batch encoding for TikToken, Tekken, Ergo, and fastokens |
-| `hf` | Hugging Face backend and `Encoding::Hf` |
+| `hf` | Hugging Face backend |
 | `fastokens` | FastTokenizer and FastTikTokenTokenizer; includes `hf` for decoding |
 | `baseten` | BasetenTokenizer |
 
@@ -32,12 +32,23 @@ and streaming remain available. Batch encoding runs sequentially, and the normal
 dependency graph contains no Rayon. Loading a Hugging Face JSON tokenizer through
 the file factory requires `hf`; Tekken JSON files remain supported.
 
-Hugging Face `tokenizers 0.23`, `fastokens`, and `basetenkenizer` each depend on
+Hugging Face `tokenizers 1.0.0`, `fastokens`, and `basetenkenizer` each depend on
 Rayon independently of `parallel`. Enabling these backend features brings Rayon
 back. Cargo unifies features, so every dependency on `dynamo-tokenizers` in a build
 must disable defaults to retain the minimal graph. `dynamo-renderer` depends on
 `dynamo-tokenizers` with default features, so a build that links `dynamo-renderer`
 gets all four features.
+
+## Hugging Face backend
+
+`HuggingFaceTokenizer` uses `tokenizers` 1.0.0 for encoding and decoding.
+`FastTokenizer` uses the same decoder. Both ignore saved padding and truncation
+settings and read special tokens from the adjacent `tokenizer_config.json`.
+
+Loading fails if normalization removes an added token's original lookup or a
+byte-level BPE decoder does more than ByteLevel decoding. The HF reader also
+requires a complete byte-fallback alphabet. An ASCII character in the vocabulary
+can supply its own byte.
 
 ## Segmented prompts
 
