@@ -83,12 +83,10 @@ fn restore_guided_literals(text: &str) -> String {
 }
 
 fn harmony_encoding() -> Result<&'static HarmonyEncoding> {
-    harmony_gpt_oss_encoding()
-        .as_ref()
-        .map_err(encoding_unavailable)
+    harmony_gpt_oss_encoding().map_err(encoding_unavailable)
 }
 
-/// The load result is cached, so its error is only borrowed and cannot become this
+/// The initial load error is borrowed until recovery and cannot become this
 /// error's source. Format it with `{:#}` to keep its whole chain in the message: the
 /// outermost context alone ("loading GPT-OSS Harmony encoding") hides why the load
 /// failed, for example the DNS or HTTP error behind a failed vocabulary download.
