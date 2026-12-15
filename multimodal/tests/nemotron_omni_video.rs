@@ -22,7 +22,7 @@ use dynamo_multimodal::models::nemotron_vl::{
     NemotronVlVideoSpec, VIDEO_SLOT_MARKER,
 };
 use dynamo_multimodal::processor::{
-    DecodedMedia, MmFamilyProcessor, Modality, TensorData, TextEncoder,
+    DecodedMedia, ItemMetadata, MmFamilyProcessor, Modality, TensorData, TextEncoder,
 };
 use dynamo_multimodal::registry::ProcessorSpec;
 use dynamo_multimodal::token_layout::apply_layout;
@@ -355,6 +355,32 @@ fn rewrite_takes_the_first_placeholder_ids_of_each_video() {
     assert_eq!(
         rewrite(two, &[square, square]),
         [ids("a"), vec![MARKER], ids("\nb"), vec![MARKER], ids("\n")].concat()
+    );
+    let clip = ItemMetadata {
+        modality: Modality::Video,
+        width: 512,
+        height: 512,
+        frame_indices: &[0, 1],
+        fps: 30.0,
+    };
+    assert_eq!(
+        (processor.rewrite_prompt_with_media(&ids(two), &[clip, clip], &Bytes)).unwrap(),
+        Some(rewrite(two, &[square, square]))
+    );
+    let image = ItemMetadata {
+        modality: Modality::Image,
+        frame_indices: &[],
+        fps: 0.0,
+        ..clip
+    };
+    let Err(MmError::Unsupported { message, .. }) =
+        processor.rewrite_prompt_with_media(&ids("a<video>\n<image>"), &[clip, image], &Bytes)
+    else {
+        panic!("a request with images and videos must be unsupported");
+    };
+    assert_eq!(
+        message,
+        "nemotron_vl: a request with both images and videos is not supported"
     );
     assert_eq!(
         rewrite(two, &[square]),
