@@ -197,7 +197,7 @@ pub(crate) fn raw_number_literal(value: &str) -> Option<ParsedValue> {
 }
 
 // IgnoredAny uses the same iterative skipper as RawValue and avoids copying the prefix.
-#[cfg(any(feature = "harmony", test))]
+#[cfg(feature = "harmony")]
 pub(crate) fn valid_json_reader(reader: impl std::io::Read) -> bool {
     let mut decoder = serde_json::Deserializer::from_reader(reader);
     serde::Deserialize::deserialize(&mut decoder)
@@ -206,7 +206,7 @@ pub(crate) fn valid_json_reader(reader: impl std::io::Read) -> bool {
         .is_ok()
 }
 
-#[cfg(any(feature = "harmony", test))]
+#[cfg(feature = "harmony")]
 pub(crate) fn raw_json_literal(value: &str) -> Option<ParsedValue> {
     RawValue::from_string(value.to_string())
         .ok()
@@ -671,7 +671,7 @@ mod tests {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "harmony"))]
 mod segmented_validation_tests {
     use super::*;
     use std::io::Read;
