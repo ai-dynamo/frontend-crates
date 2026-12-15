@@ -131,9 +131,7 @@ fn image_entries_mark_and_bind_the_reference_cases() {
 /// an image at an image entry's marker lays out, by item and by metadata. A
 /// spec has no entry for a modality that its processor does not take, nor a
 /// video entry when its video id equals its image id. GLM-5.3-Flash then has
-/// no image entry either, and no video entry under the opt-in `Split` budget.
-/// HY4-VL marks a video with its own id. Only GLM-5.3-Flash video under
-/// `Split` has a token count that depends on the request.
+/// no image entry either. HY4-VL marks a video with its own id.
 #[test]
 fn entries_mark_what_the_processor_reads() {
     let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");

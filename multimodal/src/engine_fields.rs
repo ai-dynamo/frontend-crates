@@ -62,7 +62,11 @@ pub(crate) fn flat(name: &'static str, keep_on_cpu: bool, value: Tensor) -> Engi
     }
 }
 
-pub(crate) fn list(name: &'static str, keep_on_cpu: bool, value: Tensor) -> EngineField {
+pub(crate) fn list(
+    name: impl Into<Cow<'static, str>>,
+    keep_on_cpu: bool,
+    value: Tensor,
+) -> EngineField {
     EngineField {
         name: name.into(),
         value,
@@ -99,14 +103,12 @@ pub fn rename(fields: Vec<EngineField>, names: &FieldNames) -> Result<Vec<Engine
                         )));
                     }
                 };
-                out.extend(split.iter().zip(values).map(|(name, &value)| EngineField {
-                    name: name.clone().into(),
-                    value: Tensor {
+                out.extend(split.iter().zip(values).map(|(name, &value)| {
+                    let value = Tensor {
                         shape: Vec::new(),
                         data: TensorData::I64(vec![value]),
-                    },
-                    layout: FieldLayout::List,
-                    keep_on_cpu: field.keep_on_cpu,
+                    };
+                    list(name.clone(), field.keep_on_cpu, value)
                 }));
             }
         }

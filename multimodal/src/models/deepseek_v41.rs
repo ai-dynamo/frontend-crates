@@ -43,8 +43,7 @@ pub struct DeepseekV41Spec {
     pub image_token_id: i32,
     #[serde(flatten)]
     pub geometry: DeepseekV41GeometrySpec,
-    /// Decode with the EXIF orientation applied before `convert("RGB")`, as a
-    /// loader that transposes before the processor runs.
+    /// Apply the EXIF orientation before `convert("RGB")`.
     #[serde(default)]
     pub exif_transpose: bool,
 }

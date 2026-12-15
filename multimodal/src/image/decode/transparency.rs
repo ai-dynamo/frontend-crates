@@ -282,7 +282,8 @@ mod tests {
             let limits = DecodeLimits::default();
             for result in [
                 decode_rgb_on_white(&corpus(name), &limits).map(|_| ()),
-                super::super::decode_native(&corpus(name), &limits).map(|_| ()),
+                super::decode_native(&corpus(name), &limits).map(|_| ()),
+                super::super::decode_native_image(&corpus(name), &limits, true).map(|_| ()),
             ] {
                 assert!(
                     matches!(&result, Err(MmError::Unsupported { message, .. }) if message == refusal),

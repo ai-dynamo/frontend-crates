@@ -115,8 +115,6 @@ impl Inkling2Processor {
     }
 }
 
-/// `feature` mapped by `value(channel, v)`, with each run of `cell` values
-/// written `repeat` times.
 fn repeat_cells<T: Copy>(
     feature: &[f32],
     cell: usize,
@@ -359,29 +357,19 @@ mod tests {
         }
     }
 
-    #[test]
-    fn refuses_a_negative_content_image_id() {
-        let spec = Inkling2Spec {
-            content_image_id: Some(-1),
-            ..family(40, 40).unwrap().spec
-        };
-        assert!(matches!(
-            Inkling2Processor::new(spec),
-            Err(MmError::InvalidInput { .. })
-        ));
-    }
-
     /// As Inkling v1: each std finite and positive, and each mean finite.
     #[test]
-    fn refuses_a_bad_image_std_or_mean() {
-        for (mean, std) in [
-            (0.5, 0.0),
-            (0.5, -0.5),
-            (0.5, f32::NAN),
-            (0.5, f32::INFINITY),
-            (f32::NAN, 0.5),
+    fn refuses_a_negative_content_image_id_or_a_bad_std_or_mean() {
+        for (content_image_id, mean, std) in [
+            (Some(-1), 0.5, 0.5),
+            (None, 0.5, 0.0),
+            (None, 0.5, -0.5),
+            (None, 0.5, f32::NAN),
+            (None, 0.5, f32::INFINITY),
+            (None, f32::NAN, 0.5),
         ] {
             let spec = Inkling2Spec {
+                content_image_id,
                 image_mean: Some([mean; 3]),
                 image_std: Some([std; 3]),
                 ..family(40, 40).unwrap().spec
@@ -391,13 +379,11 @@ mod tests {
                     Inkling2Processor::new(spec),
                     Err(MmError::InvalidInput { .. })
                 ),
-                "{mean} {std}"
+                "{content_image_id:?} {mean} {std}"
             );
         }
     }
 
-    /// With `temporal_patch_size` 2, each cell repeats in place after the
-    /// normalize, and the bfloat16 rounding applies to each copy.
     #[test]
     fn cells_repeat_on_the_temporal_axis() {
         let spec = Inkling2Spec {

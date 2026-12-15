@@ -164,8 +164,7 @@ pub struct NemotronVlSpec {
     /// Absent: images only.
     #[serde(default)]
     pub video: Option<NemotronVlVideoSpec>,
-    /// Decode with the EXIF orientation applied before `convert("RGB")`, as a
-    /// loader that transposes before the processor runs.
+    /// Apply the EXIF orientation before `convert("RGB")`.
     #[serde(default)]
     pub exif_transpose: bool,
 }
