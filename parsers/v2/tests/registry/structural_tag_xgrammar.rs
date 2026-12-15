@@ -1684,6 +1684,52 @@ fn v2_json_tool_arguments_bound_formatting_whitespace_xgrammar() {
             json!({"id": format!("{family}/over-limit"), "grammar": grammar, "input": format!("{rejected}{suffix}")}),
         ]);
         rejected_prefixes.push(rejected);
+
+        let tabs = "\t".repeat(16);
+        let (grammar, prefix, suffix) = match family {
+            "kimi_k3" => {
+                let loose = [Tool {
+                    strict: Some(false),
+                    ..tools[0].clone()
+                }];
+                let grammar = structural_tag_builder_for_family(family)
+                    .unwrap()
+                    .build_with_options(
+                        &StructuralTagContext {
+                            tools: &loose,
+                            ..request
+                        },
+                        &StructuralTagOptions {
+                            reasoning_boundary: ReasoningBoundary::External,
+                            ..Default::default()
+                        },
+                    )
+                    .unwrap()
+                    .unwrap();
+                let open = open.replace("argument key=\"details\"", "argument  key=\"custom\"");
+                let spaces = " ".repeat(32);
+                let suffix = format!(
+                    "\"note\":\"{spaces}\"}}<|close|>argument<|sep|>\
+                     <|open|>argument  key=\"text\" type=\"string\"<|sep|>{spaces}{close}",
+                );
+                (grammar, format!("{open}{{{tabs}"), suffix)
+            }
+            "muse_spark" => {
+                let (invoke, parameter) = open.rsplit_once('\n').unwrap();
+                (
+                    grammar,
+                    format!("{invoke}{tabs}"),
+                    format!("{parameter}{{\"note\":\"Paris\"}}{close}"),
+                )
+            }
+            _ => continue,
+        };
+        let rejected = format!("{prefix}\t");
+        probes.extend([
+            json!({"id": format!("{family}/reported-gap/at-limit"), "grammar": grammar, "input": format!("{prefix}{suffix}")}),
+            json!({"id": format!("{family}/reported-gap/over-limit"), "grammar": grammar, "input": format!("{rejected}{suffix}")}),
+        ]);
+        rejected_prefixes.push(rejected);
     }
     let outputs = run_xgrammar(probes);
     let mut failures = Vec::new();

@@ -586,18 +586,41 @@ fn resolved_root_parameters(root: &Value) -> anyhow::Result<Option<Value>> {
 }
 
 fn permissive_argument_tag() -> TagFormat {
+    let key = r#"key="[^"<]*""#;
+    let gap = format!(r"[ \t\r\n]{{0,{MAX_JSON_WHITESPACE}}}");
+    // The opening marker already includes the first space.
+    let header_gap = format!(r"[ \t\r\n]{{0,{}}}", MAX_JSON_WHITESPACE - 1);
+    let sep = SEP.replace('|', r"\|");
+    let regex = |pattern| Format::Regex(RegexFormat { pattern });
+
+    // Only string and untyped headers may select raw text.
+    let raw = Format::Sequence(SequenceFormat {
+        elements: vec![
+            regex(format!(
+                r#"{header_gap}(?:{key}(?:{gap}type="string")?|type="string"{gap}{key}){gap}{sep}"#
+            )),
+            Format::AnyText(AnyTextFormat {
+                excludes: vec![CLOSE.to_string()],
+            }),
+        ],
+    });
+    let ty = r#"type="(?:object|array|number|integer|boolean|null)""#;
+    let json = Format::Sequence(SequenceFormat {
+        elements: vec![
+            regex(format!(
+                r"{header_gap}(?:{key}{gap}{ty}|{ty}{gap}{key}){gap}{sep}{gap}"
+            )),
+            Format::JsonSchema(JsonSchemaFormat {
+                json_schema: Value::Bool(true),
+                style: JsonSchemaStyle::Json,
+                max_whitespace_cnt: Some(MAX_JSON_WHITESPACE),
+            }),
+            regex(gap),
+        ],
+    });
     TagFormat {
         begin: format!("{OPEN}argument "),
-        content: Box::new(Format::Sequence(SequenceFormat {
-            elements: vec![
-                Format::Regex(RegexFormat {
-                    pattern: format!(r"[^<]*{}", SEP.replace('|', r"\|")),
-                }),
-                Format::AnyText(AnyTextFormat {
-                    excludes: vec![CLOSE.to_string()],
-                }),
-            ],
-        })),
+        content: Box::new(one_of(vec![raw, json])),
         end: ARGUMENT_CLOSE.to_string(),
     }
 }

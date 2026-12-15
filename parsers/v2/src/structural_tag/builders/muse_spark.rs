@@ -52,7 +52,7 @@ fn repeat(content: Format, min: usize, max: i64) -> Format {
 
 fn whitespace() -> Format {
     Format::Regex(RegexFormat {
-        pattern: "[ \\t\\r\\n]*".into(),
+        pattern: format!(r"[ \t\r\n]{{0,{MAX_JSON_WHITESPACE}}}"),
     })
 }
 

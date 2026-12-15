@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Breaking changes
+
+- When constructing the re-exported `JsonSchemaFormat`, set `max_whitespace_cnt`.
+  Use `None` to keep emitting the grammar without a whitespace limit.
+
 ## [13.1.1](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-parsers-v13.1.0...dynamo-parsers-v13.1.1) - 2026-12-12
 
 ### Bug fixes
