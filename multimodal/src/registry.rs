@@ -51,8 +51,8 @@ pub use media_settings::{
 /// Built directly or deserialized via [`processor_from_spec`], where the
 /// `family` key selects the variant. [`ProcessorSpec::model_facts`] and
 /// [`ProcessorSpec::frame_rule`] give what a host reads around the processor.
-#[derive(Clone, Debug, serde::Deserialize)]
-#[serde(try_from = "Value")]
+#[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
+#[serde(try_from = "Value", tag = "family", rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum ProcessorSpec {
     QwenVl(QwenVlSpec),
@@ -66,6 +66,7 @@ pub enum ProcessorSpec {
     Glm5Next(Glm5NextSpec),
     /// Full GLM image and video pipeline, selected by `glm5_next` specs with
     /// pixel knobs; [`glm5_next_pixel_spec`] resolves it from a checkpoint.
+    #[serde(rename = "glm5_next")]
     Glm5NextImage(Glm5NextImageSpec),
     /// Inkling and Inkling-Small images: a Lanczos rescale of the long edge, no
     /// EXIF transpose, and bfloat16 patches. Parity reference: SGLang a8f2d96a8f.
@@ -90,6 +91,7 @@ pub enum ProcessorSpec {
     MuseSpark(MuseSparkSpec),
     /// Muse Spark Omni images with video or audio, selected by `muse_spark`
     /// specs with a `video` or `audio` key.
+    #[serde(rename = "muse_spark")]
     MuseSparkOmni(MuseSparkOmniSpec),
     /// LLaVA-1.5 images: HF `LlavaProcessor` with a CLIP image processor.
     Llava(LlavaSpec),

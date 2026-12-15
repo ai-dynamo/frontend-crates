@@ -28,7 +28,7 @@ const TILE_TOKENS: usize = 144;
 const ROW_TOKENS: usize = 12;
 
 /// Resolved processor params from `preprocessor_config.json`.
-#[derive(Clone, Debug, PartialEq, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
 pub struct Phi3VSpec {
     /// `<|image|>` in tokenizer.json. The layout keeps `-k` at each feature
     /// position of image `k`, as HF's remote code writes it. A host that writes

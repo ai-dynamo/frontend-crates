@@ -26,7 +26,7 @@ const TIME: usize = 2;
 
 /// Resolved processor params; [`crate::registry::spec_from_hf_configs`]
 /// fills them as SGLang's `InklingMultimodalProcessor` does.
-#[derive(Clone, Debug, PartialEq, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct InklingSpec {
     /// The placeholder of each image and of every feature position.

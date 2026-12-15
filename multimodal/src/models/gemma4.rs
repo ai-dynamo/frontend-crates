@@ -30,7 +30,7 @@ pub const MAX_SOFT_TOKENS: [u32; 5] = [70, 140, 280, 560, 1120];
 
 /// Resolved processor params: the ids from `config.json`, the knobs from the
 /// image processor.
-#[derive(Clone, Debug, PartialEq, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
 pub struct Gemma4Spec {
     /// `<|image|>`: the prompt's placeholder and every feature position.
     pub image_token_id: i32,
