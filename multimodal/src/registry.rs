@@ -2135,10 +2135,15 @@ pub fn spec_from_model_dir(dir: &std::path::Path) -> Result<ProcessorSpec> {
         Some("minimax_m3_vl") => {
             let tokenizer_config =
                 read_optional_json(dir, "tokenizer_config.json")?.unwrap_or_default();
+            // Without `added_tokens_decoder`, `from_pretrained` also reads special_tokens_map.json.
+            let legacy = match tokenizer_config.get("added_tokens_decoder") {
+                None => read_optional_json(dir, "special_tokens_map.json")?.unwrap_or_default(),
+                Some(_) => Value::Null,
+            };
             resolve_minimax_m3(
                 &config,
                 &processor_sources(dir)?,
-                &tokenizer_config,
+                &[tokenizer_config, legacy],
                 &tokenizer()?,
             )
             .map(ProcessorSpec::MiniMaxM3)
@@ -2772,6 +2777,8 @@ struct MiniMaxM3Tokenizer {
     truncation: Option<serde::de::IgnoredAny>,
     #[serde(default)]
     padding: Option<serde::de::IgnoredAny>,
+    #[serde(default)]
+    post_processor: Option<Value>,
 }
 
 #[derive(serde::Deserialize)]
@@ -4948,7 +4955,7 @@ fn check_minimax_m3_code(file: &str, auto_map: &Value, required: &[&str]) -> Res
 fn resolve_minimax_m3(
     config: &Value,
     sources: &ProcessorSources,
-    tokenizer_config: &Value,
+    tokenizer_configs: &[Value; 2],
     tokenizer: &str,
 ) -> Result<MiniMaxM3Spec> {
     check_minimax_m3_code("config.json", &config["auto_map"], &[])?;
@@ -4972,22 +4979,25 @@ fn resolve_minimax_m3(
         "truncation",
         "padding",
         "max_length",
+        "tokenizer_file",
     ];
     if let Some(key) = overrides
         .iter()
-        .find(|key| tokenizer_config.get(**key).is_some())
+        .find(|key| tokenizer_configs.iter().any(|doc| doc.get(**key).is_some()))
     {
         return Err(MmError::unsupported(format!(
-            "minimax_m3_vl: tokenizer_config.json {key} cannot be honored"
+            "minimax_m3_vl: tokenizer {key} cannot be honored"
         )));
     }
     // `split_special_tokens` encodes the markers as text.
-    if !matches!(
-        tokenizer_config.get("split_special_tokens"),
-        None | Some(Value::Bool(false))
-    ) {
+    if (tokenizer_configs.iter()).any(|doc| {
+        !matches!(
+            doc.get("split_special_tokens"),
+            None | Some(Value::Bool(false))
+        )
+    }) {
         return Err(MmError::unsupported(
-            "minimax_m3_vl: tokenizer_config.json split_special_tokens cannot be honored",
+            "minimax_m3_vl: tokenizer split_special_tokens cannot be honored",
         ));
     }
     for (key, value) in &sources.processor {
@@ -5030,14 +5040,28 @@ fn resolve_minimax_m3(
     }
     let tokenizer: MiniMaxM3Tokenizer = serde_json::from_str(tokenizer)
         .map_err(|error| MmError::invalid_input_with_source("invalid tokenizer.json", error))?;
-    if tokenizer.truncation.is_some() || tokenizer.padding.is_some() {
+    // tokenizers picks a post-processor by its fields, whatever its `type`. Only the
+    // ByteLevel fields add no token around the expanded prompt.
+    let byte_level = |processor: &Value| {
+        processor.as_object().is_some_and(|fields| {
+            fields.len() == 4
+                && fields.get("type").is_some_and(|kind| kind == "ByteLevel")
+                && (["add_prefix_space", "trim_offsets", "use_regex"].iter())
+                    .all(|key| fields.get(*key).is_some_and(Value::is_boolean))
+        })
+    };
+    if tokenizer.truncation.is_some()
+        || tokenizer.padding.is_some()
+        || (tokenizer.post_processor.as_ref()).is_some_and(|processor| !byte_level(processor))
+    {
         return Err(MmError::unsupported(
-            "minimax_m3_vl: truncation or padding in tokenizer.json cannot be honored",
+            "minimax_m3_vl: truncation, padding or a post-processor in tokenizer.json cannot be honored",
         ));
     }
     // The tokenizer encodes a marker by its `model.vocab` id when the vocabulary has one.
     // transformers also adds each token that `tokenizer_config.json` names.
-    let config_tokens = (tokenizer_config.as_object().into_iter().flatten())
+    let config_tokens = (tokenizer_configs.iter())
+        .flat_map(|doc| doc.as_object().into_iter().flatten())
         .filter(|(key, _)| {
             key.ends_with("_token") || key.ends_with("_tokens") || *key == "added_tokens_decoder"
         })
