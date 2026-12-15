@@ -3634,7 +3634,11 @@ mod tests {
         }
     }
 
-    async fn assert_kimi_k3_regression_chunks(input: &str, expected_text: &str) {
+    async fn assert_kimi_k3_regression_chunks(
+        input: &str,
+        expected_text: &str,
+        expected_calls: &[(&str, &str)],
+    ) {
         let one_char_chunks = input
             .char_indices()
             .map(|(start, ch)| &input[start..start + ch.len_utf8()])
@@ -3659,22 +3663,33 @@ mod tests {
                 .apply_with_finish_reason(stream::iter(stream))
                 .collect()
                 .await;
-            assert!(
-                results
-                    .iter()
-                    .filter_map(|result| result.data.as_ref())
-                    .flat_map(|data| &data.choices)
-                    .all(|choice| choice.delta.tool_calls.as_ref().is_none_or(Vec::is_empty)),
-                "chunking {index} emitted a tool call"
-            );
+            let calls: Vec<_> = results
+                .iter()
+                .filter_map(|result| result.data.as_ref())
+                .flat_map(|data| &data.choices)
+                .filter_map(|choice| choice.delta.tool_calls.as_ref())
+                .flatten()
+                .filter_map(|call| {
+                    Some((
+                        call.function.as_ref()?.name.as_deref()?,
+                        call.function.as_ref()?.arguments.as_deref()?,
+                    ))
+                })
+                .collect();
+            assert_eq!(calls, expected_calls, "chunking {index}");
             assert_eq!(
                 reconstruct_content(&results),
                 expected_text,
                 "chunking {index}"
             );
+            let finish_reason = if expected_calls.is_empty() {
+                FinishReason::Stop
+            } else {
+                FinishReason::ToolCalls
+            };
             assert_eq!(
                 finish_reasons(&results),
-                [FinishReason::Stop],
+                [finish_reason],
                 "chunking {index}"
             );
         }
@@ -3683,13 +3698,13 @@ mod tests {
     #[tokio::test]
     async fn test_kimi_k3_regression_literal_call_opener_is_prose() {
         let input = "To show syntax, print `<|open|>call` as written.";
-        assert_kimi_k3_regression_chunks(input, input).await;
+        assert_kimi_k3_regression_chunks(input, input, &[]).await;
     }
 
     #[tokio::test]
     async fn test_kimi_k3_regression_literal_call_opener_with_close_marker_keeps_prefix() {
         let input = "To show syntax, print `<|open|>call` and `<|close|>call<|sep|>` as written.";
-        assert_kimi_k3_regression_chunks(input, "To show syntax, print `").await;
+        assert_kimi_k3_regression_chunks(input, "To show syntax, print `", &[]).await;
     }
 
     #[tokio::test]
@@ -3705,8 +3720,28 @@ mod tests {
                 "literal <|close|>response<|sep|> here"
             ),
         ] {
-            assert_kimi_k3_regression_chunks(input, "").await;
+            assert_kimi_k3_regression_chunks(input, "", &[]).await;
         }
+    }
+
+    #[tokio::test]
+    async fn test_kimi_k3_call_without_call_close_recovers_at_eof() {
+        let input = concat!(
+            "<|open|>call tool=\"calc\" index=\"1\"<|sep|>",
+            "<|open|>argument key=\"x\" type=\"number\"<|sep|>1",
+            "<|close|>argument<|sep|>"
+        );
+        assert_kimi_k3_regression_chunks(input, "", &[("calc", r#"{"x":1}"#)]).await;
+    }
+
+    #[tokio::test]
+    async fn test_kimi_k3_abandoned_call_preserves_response_at_eof() {
+        let input = concat!(
+            "<|open|>call tool=\"calc\" index=\"1\"<|sep|>",
+            "<|open|>argument key=\"x\" type=\"number\"<|sep|>1",
+            "<|open|>response<|sep|>The answer is 42."
+        );
+        assert_kimi_k3_regression_chunks(input, "The answer is 42.", &[]).await;
     }
 
     #[tokio::test]

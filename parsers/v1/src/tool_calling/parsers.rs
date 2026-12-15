@@ -164,15 +164,16 @@ pub async fn detect_and_parse_tool_call_with_context(
         match segment {
             crate::NormalTextSegment::Literal(text) => normal.push_str(text),
             crate::NormalTextSegment::Protocol(text) => {
+                let (parsed, parsed_text) =
+                    detect_and_parse_tool_call_with_recovery(text, parser_str, tools).await?;
                 if matches!(parser_str, Some("kimi_k3" | "kimi-k3"))
                     && is_unclosed_reasoning_call_handoff(text)
+                    && parsed.is_empty()
                 {
                     continue;
                 }
-                let (parsed, text) =
-                    detect_and_parse_tool_call_with_recovery(text, parser_str, tools).await?;
                 calls.extend(parsed);
-                if let Some(text) = text {
+                if let Some(text) = parsed_text {
                     normal.push_str(&text);
                 }
             }

@@ -1803,6 +1803,42 @@ mod tests {
         assert!(content.is_none());
     }
 
+    #[tokio::test]
+    async fn test_kimi_k3_call_handoff_keeps_eof_recovered_call_without_reasoning() {
+        let input = concat!(
+            "<|open|>call tool=\"calc\" index=\"1\"<|sep|>",
+            "<|open|>argument key=\"x\" type=\"number\"<|sep|>1",
+            "<|close|>argument<|sep|>"
+        );
+        let output = ReasoningOutput {
+            reasoning_text: String::new(),
+            normal_segments: vec![NormalTextSegment::Protocol(input.to_string())],
+        };
+        let (recovered_calls, _) =
+            crate::tool_calling::parsers::detect_and_parse_tool_call_with_recovery(
+                input,
+                Some("kimi_k3"),
+                None,
+            )
+            .await
+            .unwrap();
+        assert_eq!(recovered_calls.len(), 1);
+
+        let (calls, content) =
+            crate::tool_calling::parsers::detect_and_parse_tool_call_with_context(
+                &output,
+                Some("kimi_k3"),
+                None,
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(content, None);
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].function.name, "calc");
+        assert_eq!(calls[0].function.arguments, r#"{"x":1}"#);
+    }
+
     fn parse_streamed_kimi_k3(
         completion: &str,
         split: usize,
