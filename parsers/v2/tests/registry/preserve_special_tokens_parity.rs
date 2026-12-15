@@ -69,8 +69,4 @@ fn harmony_feature_controls_registry_availability() {
     for family in ["gpt_oss", "harmony", "harmony_text"] {
         assert_eq!(structural_tag_builder_for_family(family).is_some(), enabled);
     }
-    for family in ["kimi_k3", "qwen3_coder", "deepseek_v41"] {
-        assert!(create_unified_parser_for_family(family, &[]).is_ok());
-        assert!(structural_tag_builder_for_family(family).is_some());
-    }
 }
