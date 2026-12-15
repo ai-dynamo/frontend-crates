@@ -65,7 +65,7 @@ Latest files share the family’s frozen request library. Native `dynamo_v2.yaml
 
 Versioned and peer snapshots can retain more than one execution in `verified_recaptures`. An archived entry may use `result_ref` in place of its inline `result` when the full payload matches the active `verified_recapture.result` in the same context. The SHA-256 covers the request, tools, errors and ordered chunks. Each entry keeps its own provenance, resolution and position. The active result stays inline, so a downloaded snapshot can be read on its own.
 
-The Python, Rust and browser readers check the digest, mapping order and scalar types. References support string-key mappings, lists, strings, integers, booleans and null. Other payloads stay inline. Readers reject missing or damaged targets. Older readers require inline results. To check or normalize current YAML, run:
+The writer compares mapping order and scalar types before creating a reference. The Python, Rust and browser readers verify the canonical payload digest and reject missing or damaged targets. References support string-key mappings, lists, strings, integers, booleans and null. Other payloads stay inline. Older readers require inline results. To check or normalize current YAML, run:
 
 ```bash
 python3 conformance/utils/src/normalize_current.py --root .
@@ -370,9 +370,9 @@ Use versionless YAML in `fixtures-unified-v2/families/<family>/` for recorded la
 
 ### Structural-tag request checks
 
-Unified cases may carry `init.structural_tag` with a response `schema` and complete `rejected` streams. The shared Rust request handler builds the real family structural tag and invokes `utils/src/check_structural_tag.py` before feeding the accepted stream into the parser. The CPU matcher checks the authored chunk schedule, every character split, and each rejection probe. A schema-only fixture with parser checks alone does not cover generation constraints. Parser-only peer adapters report unsupported request mode.
+Unified cases may carry `init.structural_tag` with a response `schema` and complete `rejected` streams. The shared Rust request handler builds the real family structural tag and invokes `utils/src/check_structural_tag.py` before feeding the accepted stream into the parser. The CPU matcher checks the authored chunk schedule, every character split, and each rejection probe. A schema-only fixture with parser checks alone does not cover generation constraints. Parser-only peer adapters report unsupported request mode. The handler also sets `ResponseFraming::ConstrainedJson` on the parser for these requests; builds of releases without that API skip the call (`--cfg conformance_no_response_framing`).
 
-Install the pinned CPU verifier with `python3 -m pip install --no-deps -r conformance/utils/structural-tag-requirements.in`. Set `CONFORMANCE_GRAMMAR_PYTHON` to that interpreter when it differs from `python3`. The verifier loads XGrammar's native TVM-FFI binding and does not import torch or transformers. Rust CI installs this environment before running conformance. `UNIFIED.36-structured_response_after_reasoning` covers the available GPT-OSS, Qwen3, GLM and DeepSeek V4 builders.
+Install the pinned CPU verifier with `python3 -m pip install --no-deps -r conformance/utils/structural-tag-requirements.in`. Set `CONFORMANCE_GRAMMAR_PYTHON` to that interpreter when it differs from `python3`. The verifier loads XGrammar's native TVM-FFI binding and does not import torch or transformers. Rust CI installs this environment before running conformance. `UNIFIED.36-structured_response_after_reasoning` covers the available GPT-OSS, Qwen3, GLM and DeepSeek V4 builders. `UNIFIED.36-structured_response_reasoning_closer_in_string_after_reasoning` and `UNIFIED.36-structured_response_reasoning_closer_in_string` send the same kind of request with an answer that carries the family's reasoning closer inside a string.
 
 ### 4. What CI actually checks (the regression gate)
 

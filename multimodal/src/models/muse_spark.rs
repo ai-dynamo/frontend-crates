@@ -3,8 +3,7 @@
 // Sizing adapted from sgl-project/sglang
 // `python/sglang/srt/multimodal/processors/muse_spark_omni.py` (Apache-2.0).
 
-//! Muse Spark Omni images, videos and audio (`muse_spark`) as SGLang's
-//! `MuseSpark1xOmniMultimodalProcessor` runs them on the CPU. Fit the image
+//! Muse Spark Omni images, videos and audio (`muse_spark`). Fit the image
 //! to a grid of `patch_size * merge_size` pixel cells, one token per cell,
 //! within `[min_image_tokens, max_image_tokens]`; resize with Pillow's
 //! Lanczos; normalize to planar `[3, H, W]`; and expand each `<|patch|>` into
@@ -20,12 +19,13 @@
 //! `[n]` float32 feature. It takes one `<|audio|>` per `samples_per_token`
 //! samples, rounded up, between `<|soft_audio_start|>` and `<|soft_audio_end|>`.
 //!
-//! A prompt span that is already expanded is kept as sent, as SGLang keeps it,
-//! when its feature tokens match the item's. Transformers has no
-//! `MuseSparkProcessor`. Its `MuseGlimmerImageProcessor`, which the
-//! checkpoint names, fits without the token minimum and with another fallback,
-//! so SGLang's processor is the reference. SGLang's raw `<image>` text
-//! placeholder is refused.
+//! A prompt span that is already expanded is kept as sent when its feature
+//! tokens match the item's. A raw `<image>` text placeholder stays text, so its
+//! image item is `InvalidInput`.
+//! Transformers has no `MuseSparkProcessor`. Its `MuseGlimmerImageProcessor`,
+//! which the checkpoint names, fits without the token minimum and with another
+//! fallback. Parity reference: SGLang's `MuseSpark1xOmniMultimodalProcessor` on
+//! the CPU (`muse_spark_omni.py` blob `bef644bb`).
 
 use crate::image::resize::{Filter, Resample, try_resize_rgb};
 use crate::models::qwen_vl::{Resampler, normalize_lut};

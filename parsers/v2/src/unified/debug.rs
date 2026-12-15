@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::events::{
-    NativeToolCompletion, ReasoningPrefillState, ToolCallPolicy, UnifiedParserEvent,
-    UnifiedParserInit, UnifiedParserInputCapabilities, UnifiedToolOutputMode,
+    NativeToolCompletion, ReasoningPrefillState, ResponseFraming, ToolCallPolicy,
+    UnifiedParserEvent, UnifiedParserInit, UnifiedParserInputCapabilities, UnifiedToolOutputMode,
 };
 use super::output::UnifiedParserOutput;
 use super::parser::{UnifiedParser, UnifiedParserContinuation};
@@ -102,6 +102,10 @@ impl UnifiedParser for DebugUnifiedParser {
 
     fn set_tool_call_policy(&mut self, policy: ToolCallPolicy) -> Result<()> {
         self.inner.set_tool_call_policy(policy)
+    }
+
+    fn set_response_framing(&mut self, framing: ResponseFraming) -> Result<()> {
+        self.inner.set_response_framing(framing)
     }
 
     fn initialize_request(&mut self, init: UnifiedParserInit) -> Result<()> {

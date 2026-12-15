@@ -5105,7 +5105,7 @@ cases:
     policy:
     - P8
     - I6
-    description: Two calls framed by newlines before, between, and after them, delivered in one push. Nemotron V3 emits no text; every other family keeps the newlines.
+    description: Two calls framed by newlines before, between, and after them, delivered in one push. Nemotron V3 and Solar Open2 emit no text; every other family keeps the newlines.
     display_id: UNIFIED.8-blank_framing_between_calls_single_chunk
     request: 11047e8b4e526e4aff42de3b8868650e370f7111fecebdbf4f09ef2f3a6443ab
     golden:
@@ -5134,7 +5134,7 @@ cases:
     policy:
     - P8
     - I1
-    description: 'Framing newline, a call, then visible prose: the turn has visible text, so every whitespace byte is kept. Nemotron V3 holds the leading newline and releases it in front of the prose, so its text follows the call; every other family keeps it before the call.'
+    description: 'Framing newline, a call, then visible prose: the turn has visible text, so every whitespace byte is kept. Nemotron V3 holds the leading newline and releases it in front of the prose, so its text follows the call; Solar Open2 drops that framing newline at the call and keeps only the newline before the prose; every other family keeps it before the call.'
     display_id: UNIFIED.8-blank_framing_prose_after_call
     request: ed3efe5bdb17e1472361bfe8a3b159191a09935dd4a988b9c00bd27de1e31b30
     golden:
@@ -5154,7 +5154,7 @@ cases:
     policy:
     - P8
     - I5
-    description: A tool-only turn frames its call with a newline on each side, as Nemotron emits it. The tag-aligned schedule delivers each newline in its own chunk. Nemotron V3 emits no text; every other family keeps the newlines.
+    description: A tool-only turn frames its call with a newline on each side, as Nemotron emits it. The tag-aligned schedule delivers each newline in its own chunk. Nemotron V3 and Solar Open2 emit no text; every other family keeps the newlines.
     display_id: UNIFIED.8-blank_framing_tool_only
     request: b8bc537d3f87a47219beba4a74542ce6fa8c8e0457d4a3e6280e9527d834f472
     golden:

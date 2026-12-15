@@ -211,7 +211,8 @@
       "phi4",
       "qwen25",
       "qwen3",
-      "qwen3_coder"
+      "qwen3_coder",
+      "solar_open2"
     ]
   },
   "ergoRetainedNativeExamples": {

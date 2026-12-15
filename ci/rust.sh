@@ -51,6 +51,12 @@ native_tls_graph() {
   ! grep -E '^(ring|rustls) ' <<< "$graph"
 }
 
+tokenizer_minimal_graph() {
+  local graph
+  graph=$(cargo tree --locked -p dynamo-tokenizers --no-default-features -e normal --target all --prefix none --format '{p}') || return
+  ! grep -E '^rayon(-core)? ' <<< "$graph"
+}
+
 multimodal_checks() {
   # Video tests use libvpx for CPU decoding on runners without an NVIDIA GPU.
   if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
@@ -70,10 +76,24 @@ multimodal_checks() {
 if [[ "$mode" == multimodal ]]; then
   run 'Unused dependencies' cargo machete multimodal
   run 'Formatting' cargo fmt -p dynamo-multimodal -- --check
-  # A workspace build gives these tests the dependency features of the full run.
-  run 'Multimodal tests' cargo nextest run --workspace --all-targets --locked -E 'package(dynamo-multimodal)'
-  run 'Doctests' cargo test --workspace --doc --locked
-  multimodal_checks
+  # Build first for workspace features and to avoid racing cold builds for
+  # Cargo's target lock. Nextest releases the lock before running tests.
+  tests=(cargo nextest run --workspace --all-targets --locked -E 'package(dynamo-multimodal)')
+  run 'Multimodal test build' "${tests[@]}" --no-run
+  # Both configurations replay the parity fixtures. Overlap them without
+  # mixing their GitHub log groups, and collect both exit codes.
+  run 'Multimodal tests' "${tests[@]}" >"$runtime/multimodal-tests.log" 2>&1 &
+  tests_pid=$!
+  (
+    run 'Doctests' cargo test --workspace --doc --locked
+    multimodal_checks
+  ) &
+  features_pid=$!
+  result=0
+  wait "$features_pid" || result=$?
+  wait "$tests_pid" || result=$?
+  cat "$runtime/multimodal-tests.log"
+  (( result == 0 )) || exit "$result"
   # A workspace build gives Clippy the dependency features of the full run.
   run 'Clippy' cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
   run 'Publishability' cargo publish -p dynamo-multimodal --dry-run --locked
@@ -85,6 +105,9 @@ run 'Dev-dependency versions' python3 ci/check_dev_dependencies.py
 run 'Formatting' cargo fmt --all -- --check
 export CONFORMANCE_GOLDEN_ROOT="$runtime/unified-golden"
 run 'Authored oracle preparation' python3 conformance/utils/src/gen_unified_golden.py --output "$CONFORMANCE_GOLDEN_ROOT"
+run 'Tokenizer minimal features' cargo test -p dynamo-tokenizers --all-targets --no-default-features --locked
+run 'Tokenizer minimal graph has no rayon' tokenizer_minimal_graph
+run 'Tokenizer HF feature' cargo test -p dynamo-tokenizers --all-targets --no-default-features --features hf --locked
 if [[ -z "${CONFORMANCE_GRAMMAR_PYTHON:-}" ]]; then
   run 'Grammar environment' python3 -m venv "$runtime/structural-tag-venv"
   run 'Grammar dependencies' "$runtime/structural-tag-venv/bin/pip" install --no-deps -r conformance/utils/structural-tag-requirements.in

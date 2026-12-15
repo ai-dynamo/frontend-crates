@@ -4523,6 +4523,28 @@ requests:
     - 12
     - 12
     finish_step: true
+  908e81095edb3d1f93178a4aea2672e275100ceb9364c6af799d694b3cb65959:
+    init:
+      starting_state: None
+      tool_output_mode: Native
+      named_tool: null
+      structural_tag:
+        schema:
+          type: object
+          properties:
+            note:
+              type: string
+          required:
+          - note
+          additionalProperties: false
+        rejected:
+        - '[]'
+        - '{"note":'
+        - '{"note":1}'
+        - '{}'
+        - '{"note":"x","analysis":"leaked"}'
+    input: '{"note":"</think>"}'
+    tools: tools_9db8284c68087826
   910211c49320022ba9c021c14a7bc476cfbc937ad39333030c0cbd993deb9c0d:
     input: <tool_call>schema_probe<arg_key>value</arg_key><arg_value>auto</arg_value></tool_call>
     tools: tools_20ef8090724eb9f3
@@ -5849,6 +5871,28 @@ requests:
     - 12
     - 6
     finish_step: true
+  d07e2385cea2b2217b974b6456420e460a9cdcea683b16f659a60df5dc458432:
+    init:
+      starting_state: Reasoning
+      tool_output_mode: Native
+      named_tool: null
+      structural_tag:
+        schema:
+          type: object
+          properties:
+            note:
+              type: string
+          required:
+          - note
+          additionalProperties: false
+        rejected:
+        - Plan.</think>[]
+        - 'Plan.</think>{"note":'
+        - Plan.</think>{"note":1}
+        - Plan.</think>{}
+        - Plan.</think>{"note":"x","analysis":"leaked"}
+    input: Plan.</think>{"note":"</think>"}
+    tools: tools_9db8284c68087826
   d204d73cc11e6c19653ffc0cdd376c24897f5b76c89792329fa406b9935bd095:
     input: <tool_call>schema_probe<arg_key>value</arg_key><arg_value>auto</arg_value></tool_call>
     tools: tools_592bf92c162ae226
@@ -10491,7 +10535,7 @@ cases:
     policy:
     - P8
     - I5
-    description: A tool-only turn frames its call with a newline on each side, as Nemotron emits it. The tag-aligned schedule delivers each newline in its own chunk. Nemotron V3 emits no text; every other family keeps the newlines.
+    description: A tool-only turn frames its call with a newline on each side, as Nemotron emits it. The tag-aligned schedule delivers each newline in its own chunk. Nemotron V3 and Solar Open2 emit no text; every other family keeps the newlines.
     display_id: UNIFIED.8-blank_framing_tool_only
     request: e7cef13b2af653b2a594af37fdda39bbcd286e2c3dd72570df66434cdd3014a9
     golden:
@@ -10511,7 +10555,7 @@ cases:
     policy:
     - P8
     - I6
-    description: Two calls framed by newlines before, between, and after them, delivered in one push. Nemotron V3 emits no text; every other family keeps the newlines.
+    description: Two calls framed by newlines before, between, and after them, delivered in one push. Nemotron V3 and Solar Open2 emit no text; every other family keeps the newlines.
     display_id: UNIFIED.8-blank_framing_between_calls_single_chunk
     request: ebcf626b05d3ab1bfa8881337776d11bf2ccc06e128c825ed9b62e679f390451
     golden:
@@ -10561,7 +10605,7 @@ cases:
     policy:
     - P8
     - I2
-    description: 'Reasoning, then a newline-framed call and nothing visible: reasoning and the call survive. Nemotron V3 emits no framing text; every other family keeps it.'
+    description: 'Reasoning, then a newline-framed call and nothing visible: reasoning and the call survive. Nemotron V3 and Solar Open2 emit no framing text; every other family keeps it.'
     display_id: UNIFIED.11-blank_framing_after_reasoning
     request: 6946aebb7a885be03c780f7e0f4b5784ca3eeae8190e577e66d6613c7b08b79c
     golden:
@@ -10584,7 +10628,7 @@ cases:
     policy:
     - P8
     - I1
-    description: 'Framing newline, a call, then visible prose: the turn has visible text, so every whitespace byte is kept. Nemotron V3 holds the leading newline and releases it in front of the prose, so its text follows the call; every other family keeps it before the call.'
+    description: 'Framing newline, a call, then visible prose: the turn has visible text, so every whitespace byte is kept. Nemotron V3 holds the leading newline and releases it in front of the prose, so its text follows the call; Solar Open2 drops that framing newline at the call and keeps only the newline before the prose; every other family keeps it before the call.'
     display_id: UNIFIED.8-blank_framing_prose_after_call
     request: a17933e6112b4f271c90a3b471f6cf20596a50367a516635c31a4555384062d0
     golden:
@@ -11333,11 +11377,33 @@ cases:
       name: run
       arguments:
         cmd: prefix</tool_call> first second
+  structured_response_reasoning_closer_in_string:
+    policy:
+    - P5
+    - I5
+    description: No-tools response_format schema whose JSON answer holds the family's own reasoning closer inside a string, with no thought before it. The closer is the string's value and stays in the response; reasoning is empty. A response schema constrains the answer to one JSON document, so a marker inside one of its strings is data. The real structural tag must accept the authored stream and every split and reject a wrong type, a missing or extra key and a non-object. Dynamo DYN-5961.
+    display_id: UNIFIED.36-structured_response_reasoning_closer_in_string
+    request: 908e81095edb3d1f93178a4aea2672e275100ceb9364c6af799d694b3cb65959
+    golden:
+    - kind: text
+      text: '{"note":"</think>"}'
+  structured_response_reasoning_closer_in_string_after_reasoning:
+    policy:
+    - P5
+    - I5
+    description: No-tools response_format schema whose JSON answer, after free reasoning, holds the family's own reasoning closer inside a string. The thought ends at its first closer; the second one is the string's value and stays in the response. A response schema constrains the answer to one JSON document, so a marker inside one of its strings is data. The real structural tag must accept the authored stream and every split and reject a wrong type, a missing or extra key and a non-object. Dynamo DYN-5961.
+    display_id: UNIFIED.36-structured_response_reasoning_closer_in_string_after_reasoning
+    request: d07e2385cea2b2217b974b6456420e460a9cdcea683b16f659a60df5dc458432
+    golden:
+    - kind: reasoning
+      text: Plan.
+    - kind: text
+      text: '{"note":"</think>"}'
   glm47_ambiguous_outer_close_eof_alternative:
+    description: 'The same open-value prefix as the literal holdback case ends at EOF: recover the first outer fence and preserve the suffix as text.'
     policy:
     - I7
     - P2
-    description: 'The same open-value prefix as the literal holdback case ends at EOF: recover the first outer fence and preserve the suffix as text.'
     display_id: UNIFIED.glm5-ambiguous_outer_close_eof_alternative
     request: e1f42f4fdd9968ede04c252542bab4baacbe87e2d0b95080a46b3f9e772c4b35
     golden:
@@ -11348,10 +11414,10 @@ cases:
     - kind: text
       text: ' first second'
   glm47_literal_nested_opener_closes_without_eof:
+    description: A nested opener followed by an impossible invoke name is literal data. Flush at value-close and complete at the real outer close, without EOF.
     policy:
     - I7
     - P2
-    description: A nested opener followed by an impossible invoke name is literal data. Flush at value-close and complete at the real outer close, without EOF.
     display_id: UNIFIED.glm5-literal_nested_opener_closes_without_eof
     request: 0b62a18a22490140b0e57c58c293595288b61808166eaebab3191f7c782ad1b4
     golden:
@@ -11360,10 +11426,10 @@ cases:
       arguments:
         cmd: prefix</tool_call><tool_call> after
   glm47_missing_value_empty_key_leaves_inner_pair_unowned:
+    description: A raw empty key cannot claim its apparent value; its valid inner pair still recovers the missing argument.
     policy:
     - I7
     - P2
-    description: A raw empty key cannot claim its apparent value; its valid inner pair still recovers the missing argument.
     display_id: UNIFIED.glm5-missing_value_empty_key_leaves_inner_pair_unowned
     request: 9c2eda1be37129c18403774ff25393c45b39db021d82ab4f6e1f3af5fd6fbc0e
     golden:
@@ -11372,50 +11438,50 @@ cases:
       arguments:
         cmd: recovered
   glm47_missing_value_empty_replacement:
+    description: GLM does not complete an abandoned argument when the replacement key is empty. The turn emits nothing.
     policy:
     - I7
     - P2
-    description: GLM does not complete an abandoned argument when the replacement key is empty. The turn emits nothing.
     display_id: UNIFIED.glm5-missing_value_empty_replacement
     request: 06a261701eb6c41792efcde3900f76bf30f203607d4e5ab596c6bdab10196a85
     golden: []
   glm47_missing_value_malformed_replacement:
+    description: GLM does not complete an abandoned argument when the replacement key contains malformed XML. The turn emits nothing.
     policy:
     - I7
     - P2
-    description: GLM does not complete an abandoned argument when the replacement key contains malformed XML. The turn emits nothing.
     display_id: UNIFIED.glm5-missing_value_malformed_replacement
     request: 50b403511fd86f4fbc030c32066cd5589c041192a5a51f0e4e655ad37bd91800
     golden: []
   glm47_missing_value_whitespace_owns_inner_pair:
+    description: An apparent pair inside a whitespace key's claimed value cannot validate recovery of an earlier missing value. The turn emits nothing.
     policy:
     - I7
     - P2
-    description: An apparent pair inside a whitespace key's claimed value cannot validate recovery of an earlier missing value. The turn emits nothing.
     display_id: UNIFIED.glm5-missing_value_whitespace_owns_inner_pair
     request: 40b9395338903cd97e2111ac80f153c32953cd1a76c35c3779f7dbca2158edb4
     golden: []
   glm47_missing_value_whitespace_replacement:
+    description: A raw whitespace key is discarded after claiming its value; it cannot validate missing-value recovery. The turn emits nothing.
     policy:
     - I7
     - P2
-    description: A raw whitespace key is discarded after claiming its value; it cannot validate missing-value recovery. The turn emits nothing.
     display_id: UNIFIED.glm5-missing_value_whitespace_replacement
     request: b1ff93a242190efd5a432e93ed68b09ca7a1f82a4797aa9b7c6df72db624a5c4
     golden: []
   glm47_unowned_empty_wrapper_cannot_hide_missing_value:
+    description: An initial raw empty key owns no value, so its apparent value cannot hide a real missing key and invalid replacement. The turn emits nothing.
     policy:
     - I7
     - P2
-    description: An initial raw empty key owns no value, so its apparent value cannot hide a real missing key and invalid replacement. The turn emits nothing.
     display_id: UNIFIED.glm5-unowned_empty_wrapper_cannot_hide_missing_value
     request: 2b7851ac715b4352401b96b84fcbfa04f7d2e38bb157475e4156db6448dab027
     golden: []
   glm47_unowned_malformed_wrapper_cannot_hide_missing_value:
+    description: An initial malformed raw key owns no value; inspect later keys before accepting recovery. The turn emits nothing.
     policy:
     - I7
     - P2
-    description: An initial malformed raw key owns no value; inspect later keys before accepting recovery. The turn emits nothing.
     display_id: UNIFIED.glm5-unowned_malformed_wrapper_cannot_hide_missing_value
     request: a5a0bee68418f66b4eff1476de43c9e9ea30f150a24fcd51cbba6ee68cabb0ac
     golden: []

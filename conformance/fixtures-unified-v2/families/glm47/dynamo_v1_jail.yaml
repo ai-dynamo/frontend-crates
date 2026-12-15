@@ -1,4 +1,4 @@
-capture_selection: {"family":"glm47","implementation":"dynamo_v1_jail","lineage":[{"family":"glm47","implementation":"dynamo_v1_jail","kind":"history","path":"conformance/fixtures-unified-v2/families/glm47/dynamo_v1_jail-11.0.13.yaml","version":"11.0.13"}],"mode":"unified","payload_sha256":"8c7db191359393a93847302f0de04bc1a688d36035523459054b79093663effe","source":"conformance/fixtures-unified-v2/families/glm47/dynamo_v1_jail-11.0.13.yaml","surface":"unified","version":"11.0.13"}
+capture_selection: {"family":"glm47","implementation":"dynamo_v1_jail","lineage":[{"family":"glm47","implementation":"dynamo_v1_jail","kind":"history","path":"conformance/fixtures-unified-v2/families/glm47/dynamo_v1_jail-11.0.13.yaml","version":"11.0.13"}],"mode":"unified","payload_sha256":"8ffc799ccd545ea97f173df856a30d87734a9fc56fbddf030b85417d773efdda","source":"conformance/fixtures-unified-v2/families/glm47/dynamo_v1_jail-11.0.13.yaml","surface":"unified","version":"11.0.13"}
 document:
   mode: unified
 historical_evidence:
@@ -91509,6 +91509,11 @@ origins:
     source_sha256: 7bd561e07692145626fb7e61ed19451c37c3c00fa65099680ccbfdac40c15480
     adapter_sha256: 7610626b102ecf217a1b5ac6c6bec30508b38c35080d0a5c29b5e38dc7952a75
     job_sha256: e2277e96d104b46806b0c892af566ebbd0015f9506e34296677ae37f9b470330
+  origin_4c5ef9963f33ce6f:
+    crate_version: 11.0.13
+    source_sha256: c61e8ef43b7437f7b4e4c47f21278aadbbd7e5bac4b665fe80de43a8771081c1
+    adapter_sha256: 0cf8ddfc9b936660b925f478d3b80f9d21727e1c86fd0dfc4b1c06bcd677a10f
+    job_sha256: fd5d94ea7cd40e207da42b81c06d5b24af664e6753d2ce0e5d4b5eec3e4309e2
   origin_bfd957ee5e1a15bb:
     crate_version: 11.0.7
     source_sha256: a92988e27e7087c795d36a10b4012fe94eddacb9739172c2ee0968910c7da1ec
@@ -91543,6 +91548,10 @@ producers:
     captured_with:
       dynamo_v1_jail: 11.0.7
     capture_origin: origin_0a531fcdc7b7c843
+  producer_dd9973923f425b56:
+    captured_with:
+      dynamo_v1_jail: 11.0.13
+    capture_origin: origin_4c5ef9963f33ce6f
   producer_eb09cf781716e81b:
     captured_with:
       dynamo_v1_jail: 11.0.7
@@ -122325,6 +122334,24 @@ contexts:
           version: 11.0.13
         resolution: fresh_execution
         result_ref: c264b45b365620bc801fa07b564eca4383ff22e181d278d895d851eedf30d453
+  context_1ddcd3a1db6ac386:
+    mode: unified
+    record_metadata:
+      dynamo_v1_jail_capture_provenance:
+        adapter_sha256: 0cf8ddfc9b936660b925f478d3b80f9d21727e1c86fd0dfc4b1c06bcd677a10f
+        binary_sha256: cca92462e9f3a8ec35df8f0e4ce4905b295673f5856e7cd4ac8512ed52d2e414
+        cargo_lock_sha256: 669462d5b59aa228f34388ae6190b5d599ad0fdeda0cbc65d95b2f81f3df4100
+        compatibility_flags:
+        - conformance_async_tool_api
+        - conformance_tool_api_schemas
+        - conformance_gpt_oss_no_reasoning_init
+        - conformance_reasoning_context
+        crate_checksum: 5d539ebe2b7528a53e0b18cc833c7c51dac474172566c1249c82aa0f41705a90
+        implementation: dynamo_v1_jail
+        job_sha256: fd5d94ea7cd40e207da42b81c06d5b24af664e6753d2ce0e5d4b5eec3e4309e2
+        results_sha256: f772260cfd95def431337aa78a1698f6db04b5049a3338dd85a868002caf0f35
+        source_sha256: c61e8ef43b7437f7b4e4c47f21278aadbbd7e5bac4b665fe80de43a8771081c1
+        version: 11.0.13
   context_43fb3974863faef5:
     mode: unified
     inherited_from: 11.0.8
@@ -128190,6 +128217,22 @@ records:
     producer: producer_add11b1c20c4ac36
     context: context_9216ff2198474959
     request: 4a40fcc642ed050079f0a85b4da55975a2137e494e371b80d7631eb711ec582c
+    unavailable:
+      code: unsupported_request_mode
+      detail: Legacy pipeline cannot apply this authored initialization, finish reason, or chunk schedule
+  structured_response_reasoning_closer_in_string:
+    case_key: structured_response_reasoning_closer_in_string
+    producer: producer_dd9973923f425b56
+    context: context_1ddcd3a1db6ac386
+    request: 908e81095edb3d1f93178a4aea2672e275100ceb9364c6af799d694b3cb65959
+    unavailable:
+      code: unsupported_request_mode
+      detail: Legacy pipeline cannot apply this authored initialization, finish reason, or chunk schedule
+  structured_response_reasoning_closer_in_string_after_reasoning:
+    case_key: structured_response_reasoning_closer_in_string_after_reasoning
+    producer: producer_dd9973923f425b56
+    context: context_1ddcd3a1db6ac386
+    request: d07e2385cea2b2217b974b6456420e460a9cdcea683b16f659a60df5dc458432
     unavailable:
       code: unsupported_request_mode
       detail: Legacy pipeline cannot apply this authored initialization, finish reason, or chunk schedule

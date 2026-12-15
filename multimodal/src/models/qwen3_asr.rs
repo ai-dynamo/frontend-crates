@@ -2,11 +2,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! Experimental Qwen3-ASR profile for mono 16 kHz PCM. This profile rejects
-//! clips longer than 30 seconds. For accepted clips, it follows SGLang's
-//! Python Whisper feature extraction: pad to 30 seconds and count
-//! `ceil(samples / 160)` valid frames. For a single clip, Hugging Face
+//! clips longer than 30 seconds. For accepted clips, it pads to 30 seconds and
+//! counts `ceil(samples / 160)` valid frames. For a single clip, Hugging Face
 //! `AutoProcessor` with `padding=True` can use `floor(samples / 160)` and
-//! produce one fewer audio token at a chunk or stride boundary.
+//! produce one fewer audio token at a chunk or stride boundary. Parity
+//! reference: SGLang's Python Whisper feature extraction.
 //! The caller provides resolved special token IDs and selects this profile
 //! explicitly.
 

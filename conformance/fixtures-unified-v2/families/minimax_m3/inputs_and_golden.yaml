@@ -529,6 +529,32 @@ tools:
           anyOf:
           - type: string
           - type: 'null'
+  tools_e5d5bfbe14d723de:
+  - name: run
+    parameters:
+      type: object
+      properties:
+        timeout_ms:
+          type: integer
+        workdir:
+          type: string
+        work_dir:
+          type: string
+        payload:
+          type: object
+        cfg:
+          type: object
+          properties:
+            work_dir:
+              type: string
+            time_out:
+              type: integer
+  - name: camel
+    parameters:
+      type: object
+      properties:
+        timeoutMs:
+          type: integer
   tools_944c6af93200d6d4:
   - name: schema_probe
     parameters:
@@ -2872,6 +2898,13 @@ requests:
     - 1
     - 12
     finish_step: true
+  26b0a7a7a5edb997c67b7aa45cd257ab846c48c232b996b397fae0e958af6d22:
+    init:
+      starting_state: Reasoning
+      tool_output_mode: Native
+      named_tool: null
+    input: Plan. ]<]minimax[>[<invoke name="lookup">]<]minimax[>[<q>literal </mm:think> suffix]<]minimax[>[</q>]<]minimax[>[</invoke></mm:think>Answer
+    tools: tools_81b3b17af2bd185e
   26d644d7f617f9818561b3b6d854773d0583a1c8de63661dc7c02405e5b7d32a:
     input: <mm:think>just thinking, no answer</mm:think>
     tools: tools_cbf47ccf5fd2ef00
@@ -3414,6 +3447,9 @@ requests:
     - 1
     - 12
     finish_step: true
+  3e2ede8916176ca3956d02834142ca117733519af882574fba2dced9ac748044:
+    input: ']<]minimax[>[<tool_call>]<]minimax[>[<invoke name="run">]<]minimax[>[<timeout_ms>1]<]minimax[>[</timeout>]<]minimax[>[<workdir>/tmp]<]minimax[>[</workdir>]<]minimax[>[</invoke>]<]minimax[>[</tool_call>'
+    tools: tools_e5d5bfbe14d723de
   3e439687bee8df6322ccc98b2d06fdb6106152e45c90c2d6099be2b84f9705f7:
     input: ']<]minimax[>[<tool_call>]<]minimax[>[<invoke name="get_weather">]<]minimax[>[<value>4.2e1]<]minimax[>[</value>]<]minimax[>[</invoke>]<]minimax[>[</tool_call>'
     tools: tools_d1fedfe44119e682
@@ -4173,6 +4209,9 @@ requests:
     - 1
     - 12
     finish_step: true
+  59007af4cfa534eee753f8cdeca1add763013a7e8f9b3f0704a1e00c57c795ca:
+    input: ']<]minimax[>[<tool_call>]<]minimax[>[<invoke name="camel">]<]minimax[>[<timeout_ms>1]<]minimax[>[</timeoutMs>]<]minimax[>[</invoke>]<]minimax[>[</tool_call>'
+    tools: tools_e5d5bfbe14d723de
   5a48dbcffe3d959d53b5252d6884cf667750bbcd0b460e77185a3f4ac7a517f6:
     input: ']<]minimax[>[<tool_call>]<]minimax[>[<invoke name="get_weather">]<]minimax[>[<city>bad]<]minimax[>[</invoke>]<]minimax[>[</tool_call>]<]minimax[>[<tool_call>]<]minimax[>[<invoke name="get_weather">]<]minimax[>[<city>Paris]<]minimax[>[</city>]<]minimax[>[</invoke>]<]minimax[>[</tool_call>'
     tools: tools_cbf47ccf5fd2ef00
@@ -5146,6 +5185,9 @@ requests:
     - 1
     - 12
     finish_step: true
+  7cc39a6b3d33d6f6f2adff2f02ac078e748df648a38949964b18d2e1c9051013:
+    input: ']<]minimax[>[<tool_call>]<]minimax[>[<invoke name="run">]<]minimax[>[<work_dir>/tmp]<]minimax[>[</workDir>]<]minimax[>[</invoke>]<]minimax[>[<invoke name="run">]<]minimax[>[<work_dir>/var]<]minimax[>[</work_dir>]<]minimax[>[</invoke>]<]minimax[>[</tool_call>'
+    tools: tools_e5d5bfbe14d723de
   7d19f6006ac302d4391db74705b274f84580c4c185fee78efb992f4864593a89:
     input: ']<]minimax[>[<tool_call>]<]minimax[>[<invoke name="a.b">]<]minimax[>[</invoke>]<]minimax[>[</tool_call>'
     tools: tools_f8e968b4be37d9da
@@ -5339,6 +5381,9 @@ requests:
     chunk_sizes:
     - 46
     finish_step: true
+  86504750db38e95c5cd22418ba0324814e0a574d2e97d2d79f014ea8b2e08992:
+    input: ']<]minimax[>[<tool_call>]<]minimax[>[<invoke name="run">]<]minimax[>[<payload>]<]minimax[>[<broken>1]<]minimax[>[</wrong>raw-text-not-xml]<]minimax[>[</payload>]<]minimax[>[</invoke>]<]minimax[>[<invoke name="run">]<]minimax[>[<workdir>/tmp]<]minimax[>[</workdir>]<]minimax[>[</invoke>]<]minimax[>[</tool_call>'
+    tools: tools_e5d5bfbe14d723de
   87311a137122b445e6c874c3e2621262c074b58298527628f497e33e71005519:
     input: ']<]minimax[>[<tool_call>]<]minimax[>[<invoke name="get_weather">]<]minimax[>[<city>null]<]minimax[>[</city>]<]minimax[>[</invoke>]<]minimax[>[</tool_call>'
     tools: tools_f3cbb76569c2b8fd
@@ -5380,6 +5425,12 @@ requests:
   8937b49c563bde9dd31beeab5f4f2970fcb74d97fa19c8bc039b2b9f4535125a:
     input: ']<]minimax[>[<tool_call>]<]minimax[>[<invoke name="echo">]<]minimax[>[<city>Paris]<]minimax[>[</city>]<]minimax[>[<value>-1E+400]<]minimax[>[</value>]<]minimax[>[</invoke>]<]minimax[>[</tool_call>'
     tools: tools_81ef407beab6fe3e
+  89ebb0345d2574c7580c4c310760d2623cea35777ce2758ada17b66e99ed2472:
+    input: ']<]minimax[>[<tool_call>]<]minimax[>[<invoke name="run">]<]minimax[>[<cfg>]<]minimax[>[<work_dir>/tmp]<]minimax[>[</workDir>]<]minimax[>[</cfg>]<]minimax[>[</invoke>]<]minimax[>[</tool_call>'
+    tools: tools_e5d5bfbe14d723de
+  8a021f3a5c4c19b082c4b0273fbcb207415e2a2c81108b6398f109afdcb52929:
+    input: ']<]minimax[>[<tool_call>]<]minimax[>[<invoke name="run">]<]minimax[>[<payload>]<]minimax[>[<broken>1]<]minimax[>[</wrong>raw-text-not-xml]<]minimax[>[</payload>]<]minimax[>[</invoke>]<]minimax[>[</tool_call>'
+    tools: tools_e5d5bfbe14d723de
   8cc743eef02c13fc9fbc7970c60d51ca735baa6294e5fcb9cef2346c80c35f89:
     init:
       starting_state: Reasoning
@@ -5752,6 +5803,28 @@ requests:
     - 12
     - 56
     finish_step: true
+  99301602c3c1944859c545656867e28a8af6155301ef7713717eb34cb1163f59:
+    input: Plan.</mm:think>{"note":"</mm:think>"}
+    init:
+      starting_state: Reasoning
+      tool_output_mode: Native
+      named_tool: null
+      structural_tag:
+        schema:
+          type: object
+          properties:
+            note:
+              type: string
+          required:
+          - note
+          additionalProperties: false
+        rejected:
+        - Plan.</mm:think>[]
+        - 'Plan.</mm:think>{"note":'
+        - Plan.</mm:think>{"note":1}
+        - Plan.</mm:think>{}
+        - Plan.</mm:think>{"note":"x","analysis":"leaked"}
+    tools: tools_9db8284c68087826
   9937952651cf9f41d008be3204195cb635b8d5c76ac84edaaf7ac93e16c5d41a:
     init:
       starting_state: Reasoning
@@ -5981,6 +6054,9 @@ requests:
     - 1
     - 12
     finish_step: true
+  a09a756eddb7e2937b9c2a5b34b91fe820e4aa6fc9fc6c3f7cbb9cdc7c7f3f94:
+    input: ']<]minimax[>[<tool_call>]<]minimax[>[<invoke name="run">]<]minimax[>[<timeout_ms>10800000]<]minimax[>[</timeoutMs>]<]minimax[>[<workdir>/tmp]<]minimax[>[</workdir>]<]minimax[>[</invoke>]<]minimax[>[</tool_call>'
+    tools: tools_e5d5bfbe14d723de
   a10f2d04405732454de9699f32745cded9ca9ce25e1411d541ac3bbfc1df588f:
     input: ']<]minimax[>[<tool_call>]<]minimax[>[<invoke name="schema_probe">]<]minimax[>[<value>{"x":1}]<]minimax[>[</value>]<]minimax[>[</invoke>]<]minimax[>[</tool_call>'
     tools: tools_a59dec8969ac978b
@@ -6243,6 +6319,28 @@ requests:
     - 1
     - 12
     finish_step: true
+  ae55dd4651a10168170d8848ab3d968ea72c462b9c9882bbb3069320831dfeab:
+    input: '{"note":"</mm:think>"}'
+    init:
+      starting_state: None
+      tool_output_mode: Native
+      named_tool: null
+      structural_tag:
+        schema:
+          type: object
+          properties:
+            note:
+              type: string
+          required:
+          - note
+          additionalProperties: false
+        rejected:
+        - '[]'
+        - '{"note":'
+        - '{"note":1}'
+        - '{}'
+        - '{"note":"x","analysis":"leaked"}'
+    tools: tools_9db8284c68087826
   afc0233c34e044aafac1333d4fc5de4904f1a520e27260c637570153af591558:
     input: ']<]minimax[>[<tool_call>]<]minimax[>[<invoke name="log">]<]minimax[>[<note><mm:think>reconsider</mm:think>]<]minimax[>[</note>]<]minimax[>[</invoke>]<]minimax[>[</tool_call>'
     tools: tools_cbf47ccf5fd2ef00
@@ -8334,6 +8432,9 @@ requests:
     - 1
     - 12
     finish_step: true
+  e5008ad577ffc08e6e4bc390b234961eaee1f4cf0756a561b6e450b63fb4744a:
+    input: ']<]minimax[>[<tool_call>]<]minimax[>[<invoke name="run">]<]minimax[>[<timeoutMs>1]<]minimax[>[</timeout_ms>]<]minimax[>[<workdir>/tmp]<]minimax[>[</workdir>]<]minimax[>[</invoke>]<]minimax[>[</tool_call>'
+    tools: tools_e5d5bfbe14d723de
   e50913ba517c886ab3777a8e9830e2d2f8714d3c28ae546cf798299c8a7c6cfb:
     input: '<mm:think>a</mm:think>Here you go: ]<]minimax[>[<tool_call>]<]minimax[>[<invoke name="get_weather">]<]minimax[>[<city>Paris]<]minimax[>[</city>]<]minimax[>[</invoke>]<]minimax[>[</tool_call>'
     tools: tools_cbf47ccf5fd2ef00
@@ -12455,7 +12556,7 @@ cases:
     policy:
     - P8
     - I5
-    description: A tool-only turn frames its call with a newline on each side, as Nemotron emits it. The tag-aligned schedule delivers each newline in its own chunk. Nemotron V3 emits no text; every other family keeps the newlines.
+    description: A tool-only turn frames its call with a newline on each side, as Nemotron emits it. The tag-aligned schedule delivers each newline in its own chunk. Nemotron V3 and Solar Open2 emit no text; every other family keeps the newlines.
     display_id: UNIFIED.8-blank_framing_tool_only
     request: de4ff590d7de3dab82726506bc6a378c15780319a3044c191f9ff959b64053d7
     golden:
@@ -12475,7 +12576,7 @@ cases:
     policy:
     - P8
     - I6
-    description: Two calls framed by newlines before, between, and after them, delivered in one push. Nemotron V3 emits no text; every other family keeps the newlines.
+    description: Two calls framed by newlines before, between, and after them, delivered in one push. Nemotron V3 and Solar Open2 emit no text; every other family keeps the newlines.
     display_id: UNIFIED.8-blank_framing_between_calls_single_chunk
     request: ceb17b015fed73f758cb17300d0d86fe45a8d016874883823cef09fdb34123c5
     golden:
@@ -12525,7 +12626,7 @@ cases:
     policy:
     - P8
     - I2
-    description: 'Reasoning, then a newline-framed call and nothing visible: reasoning and the call survive. Nemotron V3 emits no framing text; every other family keeps it.'
+    description: 'Reasoning, then a newline-framed call and nothing visible: reasoning and the call survive. Nemotron V3 and Solar Open2 emit no framing text; every other family keeps it.'
     display_id: UNIFIED.11-blank_framing_after_reasoning
     request: 8d40727d63ea4545d5594ed626afb71ce7bfb3958c42e4209ae62e0133c7ca21
     golden:
@@ -12548,7 +12649,7 @@ cases:
     policy:
     - P8
     - I1
-    description: 'Framing newline, a call, then visible prose: the turn has visible text, so every whitespace byte is kept. Nemotron V3 holds the leading newline and releases it in front of the prose, so its text follows the call; every other family keeps it before the call.'
+    description: 'Framing newline, a call, then visible prose: the turn has visible text, so every whitespace byte is kept. Nemotron V3 holds the leading newline and releases it in front of the prose, so its text follows the call; Solar Open2 drops that framing newline at the call and keeps only the newline before the prose; every other family keeps it before the call.'
     display_id: UNIFIED.8-blank_framing_prose_after_call
     request: 8cd3d2a2c23e905a5be2aa16178434a783d02a048b01dcb6b9db1517ac258c0e
     golden:
@@ -13369,3 +13470,130 @@ cases:
     golden:
     - kind: reasoning
       text: Let me think, I should run this command "grep -v '
+  minimax_m3_bare_invoke_reasoning_close_after_call:
+    policy:
+    - I2
+    - I5
+    - P6
+    - I7
+    description: Authored 2026-12-05 from Qi's constructed review repro, not a live model run. With prompt-prefilled reasoning, Plan. precedes a bare lookup invoke whose q string contains a literal </mm:think>; the real closer follows </invoke>. Keep Plan. in reasoning, preserve the argument marker, emit lookup, and expose Answer as text. Model output is unverified.
+    display_id: UNIFIED.minimax_m3-minimax_m3_bare_invoke_reasoning_close_after_call
+    request: 26b0a7a7a5edb997c67b7aa45cd257ab846c48c232b996b397fae0e958af6d22
+    golden:
+    - kind: reasoning
+      text: 'Plan. '
+    - kind: tool_call
+      name: lookup
+      arguments:
+        q: literal </mm:think> suffix
+    - kind: text
+      text: Answer
+  m3_closer_camel_case_closes_snake_case_opener:
+    description: A camelCase closer `</timeoutMs>` ends its snake_case opener `<timeout_ms>`, so the declared integer and the following `workdir` argument are both kept.
+    policy:
+    - I7
+    display_id: UNIFIED.minimax_m3-closer_camel_case_closes_snake_case_opener
+    request: a09a756eddb7e2937b9c2a5b34b91fe820e4aa6fc9fc6c3f7cbb9cdc7c7f3f94
+    golden:
+    - kind: tool_call
+      name: run
+      arguments:
+        timeout_ms: 10800000
+        workdir: /tmp
+  m3_closer_camel_case_string_in_object:
+    description: A string child of an object parameter ends at its camelCase closer `</workDir>`, leaving a clean nested `work_dir` value.
+    policy:
+    - I7
+    display_id: UNIFIED.minimax_m3-closer_camel_case_string_in_object
+    request: 89ebb0345d2574c7580c4c310760d2623cea35777ce2758ada17b66e99ed2472
+    golden:
+    - kind: tool_call
+      name: run
+      arguments:
+        cfg:
+          work_dir: /tmp
+  m3_closer_camel_case_string_then_second_call:
+    description: A string value ends at its first equivalent closer `</workDir>`, so the following invoke is a second call instead of part of the first value.
+    policy:
+    - I7
+    display_id: UNIFIED.minimax_m3-closer_camel_case_string_then_second_call
+    request: 7cc39a6b3d33d6f6f2adff2f02ac078e748df648a38949964b18d2e1c9051013
+    golden:
+    - kind: tool_call
+      name: run
+      arguments:
+        work_dir: /tmp
+    - kind: tool_call
+      name: run
+      arguments:
+        work_dir: /var
+  m3_closer_declared_spelling_names_the_argument:
+    description: When only the closer's spelling is declared, `<timeout_ms>1</timeoutMs>` becomes the `timeoutMs` argument, typed by that property's integer schema.
+    policy:
+    - I7
+    display_id: UNIFIED.minimax_m3-closer_declared_spelling_names_the_argument
+    request: 59007af4cfa534eee753f8cdeca1add763013a7e8f9b3f0704a1e00c57c795ca
+    golden:
+    - kind: tool_call
+      name: camel
+      arguments:
+        timeoutMs: 1
+  m3_closer_snake_case_closes_camel_case_opener:
+    description: A snake_case closer `</timeout_ms>` ends its camelCase opener `<timeoutMs>`, and the declared `timeout_ms` spelling names and types the argument.
+    policy:
+    - I7
+    display_id: UNIFIED.minimax_m3-closer_snake_case_closes_camel_case_opener
+    request: e5008ad577ffc08e6e4bc390b234961eaee1f4cf0756a561b6e450b63fb4744a
+    golden:
+    - kind: tool_call
+      name: run
+      arguments:
+        timeout_ms: 1
+        workdir: /tmp
+  m3_closer_unknown_nested_closer_alone:
+    description: 'A nested closer `</wrong>` names no open tag, so the only invoke is malformed and dropped: the turn emits nothing and raises no error.'
+    policy:
+    - I7
+    display_id: UNIFIED.minimax_m3-closer_unknown_nested_closer_alone
+    request: 8a021f3a5c4c19b082c4b0273fbcb207415e2a2c81108b6398f109afdcb52929
+    golden: []
+  m3_closer_unknown_nested_closer_then_valid_call:
+    description: An invoke made malformed by the nested closer `</wrong>` is dropped once the following invoke parses, and that invoke is the only call.
+    policy:
+    - I7
+    display_id: UNIFIED.minimax_m3-closer_unknown_nested_closer_then_valid_call
+    request: 86504750db38e95c5cd22418ba0324814e0a574d2e97d2d79f014ea8b2e08992
+    golden:
+    - kind: tool_call
+      name: run
+      arguments:
+        workdir: /tmp
+  m3_closer_unknown_top_level_closer_alone:
+    description: 'A top-level closer `</timeout>` names no open tag, so the only invoke is malformed and dropped: the turn emits nothing and raises no error.'
+    policy:
+    - I7
+    display_id: UNIFIED.minimax_m3-closer_unknown_top_level_closer_alone
+    request: 3e2ede8916176ca3956d02834142ca117733519af882574fba2dced9ac748044
+    golden: []
+  structured_response_reasoning_closer_in_string:
+    description: No-tools response_format schema whose JSON answer holds the family's own reasoning closer inside a string, with no thought before it. The closer is the string's value and stays in the response; reasoning is empty. A response schema constrains the answer to one JSON document, so a marker inside one of its strings is data. The real structural tag must accept the authored stream and every split and reject a wrong type, a missing or extra key and a non-object. Dynamo DYN-5961.
+    policy:
+    - P5
+    - I5
+    display_id: UNIFIED.36-structured_response_reasoning_closer_in_string
+    request: ae55dd4651a10168170d8848ab3d968ea72c462b9c9882bbb3069320831dfeab
+    golden:
+    - kind: text
+      text: '{"note":"</mm:think>"}'
+  structured_response_reasoning_closer_in_string_after_reasoning:
+    description: No-tools response_format schema whose JSON answer, after free reasoning, holds the family's own reasoning closer inside a string. The thought ends at its first closer; the second one is the string's value and stays in the response. A response schema constrains the answer to one JSON document, so a marker inside one of its strings is data. The real structural tag must accept the authored stream and every split and reject a wrong type, a missing or extra key and a non-object. Dynamo DYN-5961.
+    policy:
+    - P5
+    - I5
+    display_id: UNIFIED.36-structured_response_reasoning_closer_in_string_after_reasoning
+    request: 99301602c3c1944859c545656867e28a8af6155301ef7713717eb34cb1163f59
+    golden:
+    - kind: reasoning
+      text: Plan.
+    - kind: text
+      text: '{"note":"</mm:think>"}'

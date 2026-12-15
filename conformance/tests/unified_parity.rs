@@ -1135,7 +1135,7 @@ fn native_review_variants_share_split_and_finish_coverage() {
             }
         }
     }
-    assert_eq!(checked, 21);
+    assert_eq!(checked, 22);
 }
 
 #[test]
@@ -1256,6 +1256,7 @@ fn reference_argument_and_dotted_name_cases_preserve_results_at_every_split() {
         "nemotron_v3",
         "qwen3",
         "qwen3_coder",
+        "solar_open2",
     ];
     let mut checked = 0;
     let files = load_native_golden();

@@ -4,6 +4,24 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+## [0.2.51](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-multimodal-v0.2.50...dynamo-multimodal-v0.2.51) - 2026-12-15
+
+### Features
+
+- *(multimodal)* Add Gemma 4 video preprocessing ([#793](https://github.com/ai-dynamo/frontend-crates/pull/793))
+
+## [0.2.50](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-multimodal-v0.2.49...dynamo-multimodal-v0.2.50) - 2026-12-11
+
+### Features
+
+- *(multimodal)* Select GLM video frame fit and token budget ([#792](https://github.com/ai-dynamo/frontend-crates/pull/792))
+
+## [0.2.49](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-multimodal-v0.2.48...dynamo-multimodal-v0.2.49) - 2026-12-11
+
+### Features
+
+- *(multimodal)* Select Nemotron VL rules by field, not by engine ([#787](https://github.com/ai-dynamo/frontend-crates/pull/787))
+
 ## [0.2.48](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-multimodal-v0.2.47...dynamo-multimodal-v0.2.48) - 2026-12-11
 
 ### Features
