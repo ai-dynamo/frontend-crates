@@ -1,4 +1,4 @@
-capture_selection: {"family":"qwen3","implementation":"dynamo_v1_jail","lineage":[{"family":"qwen3","implementation":"dynamo_v1_jail","kind":"history","path":"conformance/fixtures-unified-v2/families/qwen3/dynamo_v1_jail-11.0.13.yaml","version":"11.0.13"}],"mode":"unified","payload_sha256":"6826f5324cd523db9b368ca1052765909ded206338d39472fcfe9f05a67584ec","source":"conformance/fixtures-unified-v2/families/qwen3/dynamo_v1_jail-11.0.13.yaml","surface":"unified","version":"11.0.13"}
+capture_selection: {"family":"qwen3","implementation":"dynamo_v1_jail","lineage":[{"family":"qwen3","implementation":"dynamo_v1_jail","kind":"history","path":"conformance/fixtures-unified-v2/families/qwen3/dynamo_v1_jail-11.0.13.yaml","version":"11.0.13"}],"mode":"unified","payload_sha256":"5e96845838234cfc1fdbb214a9d75ab281982ff815e379ed793e0e31d82ee70e","source":"conformance/fixtures-unified-v2/families/qwen3/dynamo_v1_jail-11.0.13.yaml","surface":"unified","version":"11.0.13"}
 document:
   mode: unified
 schema_version: 3
@@ -36,6 +36,11 @@ origins:
     source_sha256: a92988e27e7087c795d36a10b4012fe94eddacb9739172c2ee0968910c7da1ec
     adapter_sha256: 4d373be6ea206898cf758010dc9e742320f2630696c110a9a82fdd3edec7871e
     job_sha256: cae32dadb5fcae813128ebb80379ab79d93cd14f3006a07c988a3df6a6d4c731
+  origin_2ec4032faca3787f:
+    crate_version: 11.0.13
+    source_sha256: c61e8ef43b7437f7b4e4c47f21278aadbbd7e5bac4b665fe80de43a8771081c1
+    adapter_sha256: 0cf8ddfc9b936660b925f478d3b80f9d21727e1c86fd0dfc4b1c06bcd677a10f
+    job_sha256: c75161b810e6ae26a92f9106f56efe57c930a15e298a1588e5e91fe4914001d3
 producers:
   producer_5ed92f390b270cdc:
     captured_with:
@@ -61,6 +66,10 @@ producers:
     captured_with:
       dynamo_v1_jail: 11.0.7
     capture_origin: origin_6b93dd2fe724091e
+  producer_92bbb8f467d72dd3:
+    captured_with:
+      dynamo_v1_jail: 11.0.13
+    capture_origin: origin_2ec4032faca3787f
 contexts:
   context_733e20a41c753a40:
     mode: unified
@@ -63398,6 +63407,24 @@ contexts:
           - kind: tool_call
             name: schema_probe
             arguments: '{"value":"{''a'':1}"}'
+  context_7902231d0f3a4f11:
+    mode: unified
+    record_metadata:
+      dynamo_v1_jail_capture_provenance:
+        adapter_sha256: 0cf8ddfc9b936660b925f478d3b80f9d21727e1c86fd0dfc4b1c06bcd677a10f
+        binary_sha256: cca92462e9f3a8ec35df8f0e4ce4905b295673f5856e7cd4ac8512ed52d2e414
+        cargo_lock_sha256: 669462d5b59aa228f34388ae6190b5d599ad0fdeda0cbc65d95b2f81f3df4100
+        compatibility_flags:
+        - conformance_async_tool_api
+        - conformance_tool_api_schemas
+        - conformance_gpt_oss_no_reasoning_init
+        - conformance_reasoning_context
+        crate_checksum: 5d539ebe2b7528a53e0b18cc833c7c51dac474172566c1249c82aa0f41705a90
+        implementation: dynamo_v1_jail
+        job_sha256: c75161b810e6ae26a92f9106f56efe57c930a15e298a1588e5e91fe4914001d3
+        results_sha256: 8e6f8563a2d575d3acad9c8b6420fdacf9afd709bdb0c515e8bd5650c5a43114
+        source_sha256: c61e8ef43b7437f7b4e4c47f21278aadbbd7e5bac4b665fe80de43a8771081c1
+        version: 11.0.13
 record_defaults:
   member: conformance/fixtures-unified-v2/families/qwen3/dynamo_v1_jail-11.0.13.yaml
   producer: producer_ec9e99e29266d70a
@@ -66624,3 +66651,19 @@ records:
       - kind: tool_call
         name: schema_probe
         arguments: '{"value":"{''a'':1}"}'
+  structured_response_reasoning_closer_in_string:
+    case_key: structured_response_reasoning_closer_in_string
+    producer: producer_92bbb8f467d72dd3
+    context: context_7902231d0f3a4f11
+    request: 908e81095edb3d1f93178a4aea2672e275100ceb9364c6af799d694b3cb65959
+    unavailable:
+      code: unsupported_request_mode
+      detail: Legacy pipeline cannot apply this authored initialization, finish reason, or chunk schedule
+  structured_response_reasoning_closer_in_string_after_reasoning:
+    case_key: structured_response_reasoning_closer_in_string_after_reasoning
+    producer: producer_92bbb8f467d72dd3
+    context: context_7902231d0f3a4f11
+    request: 58c33981df52b35edfcdf36c369dadcad7a94ef79f0d84e235849bb2080853d8
+    unavailable:
+      code: unsupported_request_mode
+      detail: Legacy pipeline cannot apply this authored initialization, finish reason, or chunk schedule

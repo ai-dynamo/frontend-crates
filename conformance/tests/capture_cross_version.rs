@@ -35,6 +35,8 @@
 //! Builds without `UnifiedParserEvent::ToolCallAbandoned` also require `--cfg conformance_legacy_tool_abandon`.
 //! Builds without the reasoning-aware structural-tag API use `--cfg conformance_no_structural_tag`.
 //! Builds without message-phase events use `--cfg conformance_legacy_message_phases`.
+//! Builds without `UnifiedParser::set_response_framing` use `--cfg conformance_no_response_framing`;
+//! a response-schema request is then parsed as that build parses it, without the framing.
 //!
 //! No-op unless `XVER_INPUTS` is set, so it costs nothing in a normal test run.
 

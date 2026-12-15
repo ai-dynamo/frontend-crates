@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use dynamo_tokenizers::{
-    CachedTokenizer, DecodeResult, Encoding, HuggingFaceTokenizer, Result, SharedTokenizerCache,
+    CachedTokenizer, DecodeResult, Encoding, Result, SharedTokenizerCache,
     cache::L1Cache,
     traits::{Decoder, Encoder, Tokenizer},
 };
@@ -114,10 +114,11 @@ fn shared_entries_survive_reload_with_isolated_namespaces_and_statistics() {
     assert_eq!(stats.memory_bytes, a_stats.memory_bytes);
 }
 
+#[cfg(feature = "hf")]
 #[test]
 fn shared_misses_and_partial_hits_match_uncached_encoding() {
     let raw: Arc<dyn Tokenizer> = Arc::new(
-        HuggingFaceTokenizer::from_file(concat!(
+        dynamo_tokenizers::HuggingFaceTokenizer::from_file(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/tests/data/sample-models/TinyLlama_v1.1/tokenizer.json"
         ))
