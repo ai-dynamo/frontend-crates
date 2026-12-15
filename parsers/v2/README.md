@@ -6,7 +6,7 @@ This guide covers parser goals, grammar families, and contributor workflows for 
 
 **Crate versions and corpus names differ.** `dynamo-parsers` / `dynamo_v1` is the batch/jail implementation. `dynamo-parsers-v2` / `dynamo_v2` includes incremental tool-only and Unified parsers. In conformance, **streaming v1** means non-Unified (`TOOLCALLING.streamv1.*`, now retired); **v2** means Unified (`fixtures-unified-v2`). Both parser implementation generations now use Unified conformance YAML; the old corpus is removed. See [migration terminology](../../docs/PARSERS-V2-MIGRATION-PLAN.md#terminology) for the naming history.
 
-**Pin and test the version you integrate.** Dynamo uses this published crate for compatible configurations, but its `0.x` API can change between minor releases. The [Dynamo routing guide](https://github.com/ai-dynamo/dynamo/blob/main/docs/fern/pages/use-cases/tool-calling-and-reasoning/troubleshooting-tool-calls.md#parser-generation-routing) owns serving selection. Library families and vendor registrations do not automatically add serving adapters or qualification.
+**Pin and test the version you integrate.** Dynamo uses this published crate for compatible configurations, but its `0.x` API can change between minor releases. The [Dynamo routing guide](https://github.com/ai-dynamo/dynamo/blob/main/docs/fern/pages/use-cases/tool-calling-and-reasoning/troubleshooting-tool-calls.md#parser-generation-routing) owns serving selection. Hosts that consume registration descriptors can discover new families after a dependency upgrade and rebuild; registrations do not by themselves establish model or backend qualification.
 
 ## Using Unified Parsing
 
@@ -74,6 +74,8 @@ The setting is read on first use of the shared prose quote tracker and cached fo
 
 Under the default policy, a quoted reasoning closer such as `"</think>"` can end reasoning, and a quoted complete tool call can emit a tool-call event. The quote characters themselves remain ordinary text. Quotes and markers inside an actual tool argument remain argument data under that family's grammar. The default matches the first-delimiter quote policy used by stock SGLang's Qwen3 and DeepSeek-R1 reasoning parsers; it does not establish full parser parity or guarantee training/serving token round trips.
 
+A request that constrains the answer to one JSON document (`response_format`, or guided JSON outside a tool call) changes this for that answer. Call `UnifiedParser::set_response_framing(ResponseFraming::ConstrainedJson)` before the first push. When the first visible answer text opens a JSON object, array or string, reasoning and tool markers inside that document's strings stay text. Reasoning before the document is parsed as described above, and so is everything after the document closes or from its first byte that is not JSON; a `{` or `[` right before that byte is parsed with it, so a marker such as `[TOOL_CALLS]` is read whole. A top-level number, `true`, `false` or `null` has no string and is parsed as before. The default, `ResponseFraming::Lenient`, leaves this section's behavior unchanged. The setting is kept across `reset()`. GPT-OSS keeps markers inside a JSON object, array or string message body with or without the setting. Beam does so for an object or an array, and for a top-level string only with the setting.
+
 This setting belongs to v2 scanners. The v1 `BasicReasoningParser` already ends an open reasoning span at its closer despite surrounding prose quotes; this flag does not change v1 behavior.
 
 ## MiniMax M3 parameter progress
@@ -106,7 +108,15 @@ These goals govern every tool-calling and reasoning parser, v1 and v2, and are t
 
 The end-to-end workflow for adding a parser — fetch the chat template, identify the format, prefer an existing parser + config over new code, register, test, render — lives in the `tool-parser-generator` skill under `.agents/skills/tool-parser-generator/`. Adding a family to the **unified** path (one ordered reasoning + content + tool stream, rather than the reasoning-then-tool split) is a different workflow with its own tiers and traps — see [`UNIFIED_PORTING.md`](UNIFIED_PORTING.md). Reasoning parsers follow the same goals; see [`../v1/src/reasoning/README.md`](../v1/src/reasoning/README.md).
 
-To supply or replace a family without forking, implement `UnifiedParser` and call `register_unified_parser("family", factory)` at startup. Unregistering restores the built-in. See [CUSTOM_PARSERS.md](CUSTOM_PARSERS.md) for the contract and conformance enrollment.
+To add a parser for Dynamo, implement `UnifiedParser` and add its descriptor and factory to the linked registry. Publish a frontend-crates version; Dynamo discovers its names, aliases, capabilities, and factory after updating the dependency and lockfile and rebuilding. A parser that uses existing capabilities needs no Dynamo Rust source changes. `register_unified_parser` and `register_unified_parser_with_descriptor` remain startup override APIs for applications that provide their own linked Rust implementation.
+
+The optional `quote-aware-default` feature preserves integrations whose existing default treats markers inside complete quotes as literal data. `DYNAMO_PARSERS_DISABLE_QUOTE_AWARE_PARSING` overrides that default. Prompt and batch prefill inspection always distinguishes quoted data from channel evidence.
+
+`unified_parser_registrations()` returns effective descriptors and factories together without constructing parser state. Use `resolve_unified_parser_pair()` for selector compatibility, including vendor aliases and borrowed tool grammars. A host can retain the catalog and use `resolve_unified_parser_pair_in()` and `validate_auto_unified_pair_in()` so model setup and requests use the same policy. Call `registration.create(tools)` for fresh state per choice. Register custom capabilities with `register_unified_parser_with_descriptor(descriptor, factory)`; the factory-only API preserves existing selector routing and uses the default text descriptor. At model admission, call `registration.preserves_special_tokens()` so factory-only replacements can supply their original token-preservation behavior through the parser trait. Use an explicit descriptor for additional capabilities.
+
+Run `cargo run --locked -p dynamo-parsers-v2 -- --list-parsers` to print the registry as JSON without installing Dynamo.
+
+
 
 ## Parser families
 
@@ -137,7 +147,7 @@ Reasoning families:
 | **Gemma 4 channel** | `<\|channel>thought\n...<channel\|>` with role-label prefix stripped | `gemma4_parser.rs` | Google Gemma 4 thinking models |
 | **ATEM channel** | `<\|start\|>assistant to=self<\|message\|>...<\|eom\|>` — the recipient picks the channel, so there is no delimiter pair; Muse Spark additionally reserves `commentary` as visible text | No v1 implementation; v2 `unified/muse_glimmer.rs`, `unified/muse_spark.rs` | Muse Glimmer, Muse Spark |
 
-The built-in Unified registry in `src/unified/mod.rs` contains `deepseek_v4`, `deepseek_v41`, `gemma4`, `glm47`, `qwen3` / `qwen3_coder`, `nemotron_v3` / `nemotron3`, `muse_glimmer`, `muse_spark` / `muse_spark_open`, `beam`, `kimi_k2`, `kimi_k3` / `kimi-k3`, `mistral_4`, `solar_open2`, and `gpt_oss` / `harmony`. `builtin_unified_families()` includes aliases; `canonical_unified_family()` resolves them. The separate tool-only registry is `src/tool_calling/registry.rs` and also includes MiniMax M2/M3; their presence there does not imply Unified support.
+The built-in Unified registry in `src/unified/mod.rs` contains `deepseek_v4`, `deepseek_v41` / `deepseekv41`, `gemma4`, `glm47`, `qwen3` / `qwen3_coder`, `nemotron_v3` / `nemotron3`, `muse_glimmer`, `muse_spark` / `muse_spark_open`, `beam`, `kimi_k2`, `kimi_k3` / `kimi-k3`, `mistral_4`, `solar_open2`, and `gpt_oss` / `harmony`. `builtin_unified_families()` includes aliases; `canonical_unified_family()` resolves them. The separate tool-only registry is `src/tool_calling/registry.rs` and also includes MiniMax M2/M3; their presence there does not imply Unified support.
 
 DeepSeek V4.1 uses Unified family `deepseek_v41` for its distinct reasoning and JSON-body behavior. The legacy tool-only `deepseek_v4` selector also accepts spaced V4.1 DSML tags; that compatibility is not a replacement for the Unified V4.1 factory.
 

@@ -64,6 +64,13 @@
 //!   ([`Tokenizer::validate_segment_prefix_cache`]). A prompt's last such segment grows
 //!   with the conversation, so it is looked up by prefix only; an earlier one that misses
 //!   by its exact text continues from its longest cached prefix.
+//! - Long ordinary segments (`allow_special == false`, at least 32 KiB) are cached in
+//!   chunks instead of whole when the inner tokenizer declares an
+//!   [`OrdinaryChunking`] rule: each chunk is keyed by the digest of the segment prefix
+//!   that ends at it, so a message that grows every turn reuses all chunks of the
+//!   previous turn's text and encodes only the junction chunk and the new text. See
+//!   `chunked.rs` for the split points and why they are exact. [`CachedTokenizer::with_chunking`]
+//!   turns this off.
 //! - `max_memory_bytes` — token-ID payload byte budget, excluding keys and metadata.
 //!   Moka shares admission and eviction via W-TinyLFU. Deferred maintenance makes the
 //!   capacity approximate; it is not a limit on total process memory.
@@ -78,10 +85,13 @@
 //! upstream fingerprinting were dropped; L1 covers the multi-turn-chat workload.
 //! Shared caches use caller-supplied namespaces to separate tokenizer identities.
 
+pub(crate) mod chunked;
 mod l1;
 
 use std::sync::Arc;
 
+pub use chunked::OrdinaryChunking;
+use chunked::{MIN_CHUNKED_SEGMENT_BYTES, ReferenceCutState, next_chunk_end};
 use l1::PrefixLookup;
 pub use l1::{
     CacheEventFn, L1Cache, L1CacheStats, SharedTokenizerCache, SharedTokenizerCacheStats,
@@ -122,6 +132,8 @@ pub struct CachedTokenizer {
     /// Segments that allow special tokens share `encode`'s prefix entries.
     segment_prefixes: bool,
     extend_on_hit: bool,
+    /// Rule for caching long ordinary segments in chunks; `None` caches them whole.
+    chunking: Option<OrdinaryChunking>,
     /// Called once after every successful encode while L1 is active.
     token_observer: Option<CacheTokenUsageFn>,
 }
@@ -213,12 +225,18 @@ impl CachedTokenizer {
         let mut l1 = make_cache(cache_tokens);
         l1.split_rules = rules;
         let segment_prefixes = l1_enabled && inner.validate_segment_prefix_cache().is_ok();
+        let chunking = if l1_enabled {
+            inner.ordinary_segment_chunking()
+        } else {
+            None
+        };
         Ok(Self {
             inner,
             l1,
             l1_enabled,
             segment_prefixes,
             extend_on_hit: false,
+            chunking,
             token_observer: None,
         })
     }
@@ -230,6 +248,73 @@ impl CachedTokenizer {
     pub fn with_extend(mut self, enabled: bool) -> Self {
         self.extend_on_hit = enabled;
         self
+    }
+
+    /// Allow or forbid caching long ordinary segments in chunks. Default on when the inner
+    /// tokenizer declares an [`OrdinaryChunking`] rule; turning it on never adds a rule.
+    pub fn with_chunking(mut self, enabled: bool) -> Self {
+        if !enabled {
+            self.chunking = None;
+        }
+        self
+    }
+
+    /// The chunking rule in force, if any.
+    pub fn chunking(&self) -> Option<OrdinaryChunking> {
+        self.chunking
+    }
+
+    /// Encode one long ordinary segment through the chunk cache, appending its ids to
+    /// `ids`. Returns the number of ids that came from the cache and whether any did.
+    fn encode_chunked(
+        &self,
+        rule: OrdinaryChunking,
+        text: &str,
+        ids: &mut Vec<TokenIdType>,
+    ) -> Result<(usize, bool)> {
+        // Kimi averages about four bytes per token on prose; reserve once so the cached
+        // chunks are copied into the output a single time.
+        ids.reserve(text.len() / 3);
+        let mut hasher = self.l1.chunk_hasher(rule);
+        let mut state = ReferenceCutState::default();
+        let mut cached_tokens = 0;
+        let mut hit = false;
+        let mut from = 0;
+        while from < text.len() {
+            let end = next_chunk_end(text, from);
+            let chunk = &text[from..end];
+            hasher.update(chunk.as_bytes());
+            let key = *hasher.finalize().as_bytes();
+            if let Some((tokens, next_state)) = self.l1.get_chunk(&key) {
+                ids.extend_from_slice(&tokens);
+                cached_tokens += tokens.len();
+                hit = true;
+                state = next_state;
+            } else {
+                let start = ids.len();
+                let mut error = None;
+                // Each slice lies inside one reference piece, so the inner tokenizer
+                // encodes it without cuts of its own.
+                state.split(chunk, |piece| {
+                    if error.is_some() {
+                        return;
+                    }
+                    match self
+                        .inner
+                        .encode_segments(&[EncodeSegment::new(piece, false)])
+                    {
+                        Ok(encoding) => ids.extend_from_slice(encoding.token_ids()),
+                        Err(err) => error = Some(err),
+                    }
+                });
+                if let Some(err) = error {
+                    return Err(err);
+                }
+                self.l1.insert_chunk(key, ids[start..].into(), state);
+            }
+            from = end;
+        }
+        Ok((cached_tokens, hit))
     }
 
     /// Install hit/miss callbacks so each L1 lookup pushes an event into the
@@ -367,6 +452,16 @@ impl Encoder for CachedTokenizer {
             run_start = index + 1;
             looked_up = true;
             let by_prefix = self.segment_prefixes && segment.allow_special;
+            if let Some(rule) = self.chunking
+                && !segment.allow_special
+                && segment.text.len() >= MIN_CHUNKED_SEGMENT_BYTES
+            {
+                let (chunk_cached, chunk_hit) =
+                    self.encode_chunked(rule, segment.text, &mut ids)?;
+                cached_tokens += chunk_cached;
+                hit |= chunk_hit;
+                continue;
+            }
             if by_prefix && index + 1 == segments.len() {
                 // The prompt's last segment grows with the conversation: only a
                 // prefix of it repeats, and the whole is not worth an entry.
@@ -1072,6 +1167,247 @@ mod tests {
         assert_eq!(cached.num_special_tokens_added().unwrap(), 0);
         assert_eq!(hf_ids.token_ids().len(), cached_ids.token_ids().len() + 1);
         assert_eq!(&hf_ids.token_ids()[1..], cached_ids.token_ids());
+    }
+
+    /// Kimi-pattern tiktoken over a byte vocabulary plus every two-character merge of a
+    /// small ASCII alphabet, and a special token. Any split inside a pre-token changes
+    /// the ids of such text, so exactness failures show.
+    fn kimi_pattern_tokenizer(dir: &std::path::Path) -> Arc<dyn Tokenizer> {
+        use base64::Engine as _;
+        let engine = base64::engine::general_purpose::STANDARD;
+        let mut content = String::new();
+        let mut rank = 0u32;
+        for byte in 0u16..256 {
+            content.push_str(&format!("{} {rank}\n", engine.encode([byte as u8])));
+            rank += 1;
+        }
+        let alphabet = b" \n\r\taBz's.1-";
+        for &a in alphabet {
+            for &b in alphabet {
+                content.push_str(&format!("{} {rank}\n", engine.encode([a, b])));
+                rank += 1;
+            }
+        }
+        for merge in [
+            &b" aa"[..],
+            b"aaa",
+            b"\n\n\n",
+            b"  a",
+            b". B",
+            b"zz ",
+            b"\naB",
+        ] {
+            content.push_str(&format!("{} {rank}\n", engine.encode(merge)));
+            rank += 1;
+        }
+        let path = dir.join("tiktoken.model");
+        std::fs::write(&path, content).unwrap();
+        let mut specials = rustc_hash::FxHashMap::default();
+        specials.insert("<|ctl|>".to_string(), rank);
+        Arc::new(
+            crate::TikTokenTokenizer::from_file(
+                path.to_str().unwrap(),
+                fastokens::tiktoken::KIMI_PATTERN,
+                specials,
+            )
+            .unwrap(),
+        )
+    }
+
+    /// Deterministic xorshift for property tests.
+    struct Rng(u64);
+
+    impl Rng {
+        fn next(&mut self) -> u64 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            self.0
+        }
+
+        fn below(&mut self, n: usize) -> usize {
+            (self.next() % n as u64) as usize
+        }
+    }
+
+    /// Characters from every class the Kimi pattern distinguishes, including Unicode and
+    /// Python-only whitespace, marks, Han, digits and contractions.
+    const PROPERTY_ALPHABET: &[&str] = &[
+        " ", " ", " ", "\n", "\n", "\r", "\t", "\u{a0}", "\u{1c}", "\u{2028}", "\u{3000}", "a",
+        "a", "a", "B", "z", "é", "\u{301}", "ǅ", "ʰ", "中", "文", "1", "٣", "Ⅻ", "'", "'s", "'T",
+        "s", ".", "!", "-", "😀", "<|ctl|>", "aB", "zz", "\n\n",
+    ];
+
+    fn random_text(rng: &mut Rng, min_bytes: usize) -> String {
+        let mut text = String::new();
+        while text.len() < min_bytes {
+            match rng.below(400) {
+                // Occasional long runs exercise the reference 25,000-character cuts.
+                0 => text.push_str(&"a".repeat(25_000 + rng.below(3_000))),
+                1 => text.push_str(&" ".repeat(25_000 + rng.below(3_000))),
+                2 => text.push_str(&"\n".repeat(rng.below(9_000))),
+                _ => text.push_str(PROPERTY_ALPHABET[rng.below(PROPERTY_ALPHABET.len())]),
+            }
+        }
+        text
+    }
+
+    fn ordinary(text: &str) -> [EncodeSegment<'_>; 1] {
+        [EncodeSegment::new(text, false)]
+    }
+
+    #[test]
+    fn kimi_tiktoken_declares_chunking_rule() {
+        let dir = tempfile::tempdir().unwrap();
+        let inner = kimi_pattern_tokenizer(dir.path());
+        assert_eq!(
+            inner.ordinary_segment_chunking(),
+            Some(OrdinaryChunking::KimiReference)
+        );
+        let cached = CachedTokenizer::new(inner.clone(), vec!["<|ctl|>".into()], 1 << 26).unwrap();
+        assert_eq!(cached.chunking(), Some(OrdinaryChunking::KimiReference));
+        assert_eq!(cached.with_chunking(false).chunking(), None);
+        // No special tokens: L1 is off, and so is chunking.
+        let disabled = CachedTokenizer::new(inner, Vec::new(), 1 << 26).unwrap();
+        assert_eq!(disabled.chunking(), None);
+    }
+
+    #[test]
+    fn chunked_segments_match_inner_on_random_growing_text() {
+        let dir = tempfile::tempdir().unwrap();
+        let inner = kimi_pattern_tokenizer(dir.path());
+        for seed in 1..=6u64 {
+            let mut rng = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15));
+            let (cached, events) = collect_token_usage(
+                CachedTokenizer::new(inner.clone(), vec!["<|ctl|>".into()], 1 << 28).unwrap(),
+            );
+            let mut text = random_text(&mut rng, MIN_CHUNKED_SEGMENT_BYTES);
+            for turn in 0..8 {
+                let expected = inner.encode_segments(&ordinary(&text)).unwrap();
+                for repeat in 0..2 {
+                    let actual = cached.encode_segments(&ordinary(&text)).unwrap();
+                    assert_eq!(
+                        actual.token_ids(),
+                        expected.token_ids(),
+                        "seed {seed} turn {turn} repeat {repeat} len {}",
+                        text.len()
+                    );
+                }
+                // Grow like a conversation held in one message: append a random tail,
+                // sometimes after cutting a few bytes off the end (a junction that
+                // differs from the previous text).
+                if rng.below(3) == 0 {
+                    let mut cut = text.len() - rng.below(64).min(text.len());
+                    while !text.is_char_boundary(cut) {
+                        cut -= 1;
+                    }
+                    text.truncate(cut);
+                }
+                let grow = 1 + rng.below(40_000);
+                text.push_str(&random_text(&mut rng, grow));
+            }
+            let events = events.lock().unwrap();
+            let cached_total: usize = events.iter().map(|e| e.cached_tokens).sum();
+            let all: usize = events
+                .iter()
+                .map(|e| e.cached_tokens + e.uncached_tokens)
+                .sum();
+            assert!(
+                cached_total * 2 > all,
+                "seed {seed}: growing text must mostly hit ({cached_total} of {all})"
+            );
+        }
+    }
+
+    #[test]
+    fn chunked_segments_match_inner_past_400k_characters() {
+        let dir = tempfile::tempdir().unwrap();
+        let inner = kimi_pattern_tokenizer(dir.path());
+        let cached = CachedTokenizer::new(inner.clone(), vec!["<|ctl|>".into()], 1 << 28).unwrap();
+        let mut rng = Rng(42);
+        // More than 400,000 characters, so the reference's character cut applies.
+        let mut text = String::new();
+        while text.chars().count() < 420_000 {
+            text.push_str(["ab ", "B.\n", "中文 ", "z", "\n\n", "1-1 "][rng.below(6)]);
+        }
+        for end in [text.len() - 50_000, text.len()] {
+            let mut end = end;
+            while !text.is_char_boundary(end) {
+                end -= 1;
+            }
+            let prefix = &text[..end];
+            let expected = inner.encode_segments(&ordinary(prefix)).unwrap();
+            for _ in 0..2 {
+                let actual = cached.encode_segments(&ordinary(prefix)).unwrap();
+                assert_eq!(actual.token_ids(), expected.token_ids(), "len {end}");
+            }
+        }
+        // Character 400,000 is the second "a" of " aa", so the reference cut splits a
+        // pre-token whose bytes merge: missing that cut changes the ids.
+        let text = "aa ".repeat(140_000);
+        for end in [300_000, text.len()] {
+            let expected = inner.encode_segments(&ordinary(&text[..end])).unwrap();
+            for _ in 0..2 {
+                let actual = cached.encode_segments(&ordinary(&text[..end])).unwrap();
+                assert_eq!(actual.token_ids(), expected.token_ids(), "aa len {end}");
+            }
+        }
+    }
+
+    #[test]
+    fn chunked_segments_in_a_conversation_with_specials_match_inner() {
+        let dir = tempfile::tempdir().unwrap();
+        let inner = kimi_pattern_tokenizer(dir.path());
+        let (cached, events) = collect_token_usage(
+            CachedTokenizer::new(inner.clone(), vec!["<|ctl|>".into()], 1 << 28).unwrap(),
+        );
+        let mut rng = Rng(7);
+        let system = random_text(&mut rng, 500);
+        let mut body = random_text(&mut rng, 40_000);
+        let mut previous_total = 0;
+        for turn in 0..4 {
+            // A trusted control segment, a long untrusted body (chunked), and the same
+            // body text as a trusted segment (cached whole, never chunked).
+            let segments = [
+                EncodeSegment::new("<|ctl|>", true),
+                EncodeSegment::new(&system, false),
+                EncodeSegment::new("<|ctl|>", true),
+                EncodeSegment::new(&body, false),
+                EncodeSegment::new(&body, true),
+                EncodeSegment::new("<|ctl|>", true),
+            ];
+            let expected = inner.encode_segments(&segments).unwrap();
+            let actual = cached.encode_segments(&segments).unwrap();
+            assert_eq!(actual.token_ids(), expected.token_ids(), "turn {turn}");
+            previous_total = expected.token_ids().len();
+            body.push_str(&random_text(&mut rng, 3_000));
+        }
+        assert!(previous_total > 0);
+        let stats = cached.cache_stats();
+        assert_eq!((stats.hits, stats.misses), (3, 1));
+        let events = events.lock().unwrap();
+        assert_eq!(events[0].cached_tokens, 0);
+        assert!(events[1..].iter().all(|event| event.cached_tokens > 0));
+    }
+
+    #[test]
+    fn chunking_off_and_short_segments_match_inner() {
+        let dir = tempfile::tempdir().unwrap();
+        let inner = kimi_pattern_tokenizer(dir.path());
+        let mut rng = Rng(99);
+        let long = random_text(&mut rng, 3 * MIN_CHUNKED_SEGMENT_BYTES);
+        let short = random_text(&mut rng, MIN_CHUNKED_SEGMENT_BYTES / 2);
+        let cached = CachedTokenizer::new(inner.clone(), vec!["<|ctl|>".into()], 1 << 28)
+            .unwrap()
+            .with_chunking(false);
+        for text in [&long, &short] {
+            let expected = inner.encode_segments(&ordinary(text)).unwrap();
+            for _ in 0..2 {
+                let actual = cached.encode_segments(&ordinary(text)).unwrap();
+                assert_eq!(actual.token_ids(), expected.token_ids());
+            }
+        }
+        assert_eq!(cached.cache_stats().entries, 2);
     }
 
     #[test]

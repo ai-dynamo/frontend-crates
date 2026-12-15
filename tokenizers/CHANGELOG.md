@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+## [4.5.2](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-tokenizers-v4.5.1...dynamo-tokenizers-v4.5.2) - 2026-12-14
+
+### Performance
+
+- *(tokenizers)* Cache long ordinary segments in prefix-keyed chunks ([#689](https://github.com/ai-dynamo/frontend-crates/pull/689))
+
 ## [4.5.1](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-tokenizers-v4.5.0...dynamo-tokenizers-v4.5.1) - 2026-12-09
 
 ### Bug fixes

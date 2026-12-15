@@ -824,6 +824,104 @@ def test_legacy_checkpoint_appends_bound_case_with_matching_source_origin(tmp_pa
     assert updated.captures["dynamo_v2-0.5.0"]["provenance"]["status"] == "legacy"
 
 
+def test_captured_checkpoint_appends_bound_case_without_relabeling_existing_origin(tmp_path):
+    root = _store(tmp_path / "store")
+    original_origin = {
+        "crate_version": "0.5.0",
+        "source_sha256": "a" * 64,
+        "git_commit": "b" * 40,
+    }
+    new_origin = {
+        "crate_version": "0.5.0",
+        "source_sha256": "c" * 64,
+        "git_commit": "d" * 40,
+    }
+    _write_capture(
+        root,
+        "0.5.0",
+        {"text_only": _change()},
+        provenance={"status": "captured", "origin": original_origin},
+    )
+    _write_capture(
+        root,
+        "0.5.2",
+        {"text_only": _change("later")},
+        provenance={
+            "status": "captured",
+            "origin": {
+                "crate_version": "0.5.2",
+                "source_sha256": "e" * 64,
+                "git_commit": "f" * 40,
+            },
+        },
+    )
+    history = unified_history.load_store(root).histories[("gemma4", "dynamo_v2")]
+    original_record = history.resolve("dynamo_v2-0.5.0")["text_only"]
+    later_record = history.resolve("dynamo_v2-0.5.2")["text_only"]
+
+    _add_backfill_case(root)
+    loose = tmp_path / "loose"
+    unified_history.materialize_store(root, loose)
+    _add_loose_backfill_record(loose, "0.5.0", "captured")
+    new_case_path = loose / "dynamo_v2-0.5.0/gemma4/UNIFIED.10-reason_only.yaml"
+    new_case_document = unified_history.load_yaml(new_case_path)
+    new_case_document["capture_origin"] = new_origin
+    new_case_path.write_text(
+        unified_history.dump_yaml(new_case_document), encoding="utf-8"
+    )
+
+    unified_history.update_store_from_loose(root, loose, complete_snapshot=False)
+
+    updated = unified_history.load_store(root).histories[("gemma4", "dynamo_v2")]
+    resolved = updated.resolve("dynamo_v2-0.5.0")
+    assert resolved["text_only"] == original_record
+    assert resolved["text_only"]["document"]["capture_origin"] == original_origin
+    assert resolved["new_case"]["document"]["capture_origin"] == new_origin
+    assert updated.captures["dynamo_v2-0.5.0"]["provenance"] == {
+        "status": "captured",
+        "origin": original_origin,
+    }
+    assert updated.resolve("dynamo_v2-0.5.2")["text_only"] == later_record
+
+
+def test_captured_checkpoint_rejects_unbound_case_addition(tmp_path):
+    root = _store(tmp_path / "store")
+    _write_capture(
+        root,
+        "0.5.0",
+        {"text_only": _change()},
+        provenance={
+            "status": "captured",
+            "origin": {
+                "crate_version": "0.5.0",
+                "source_sha256": "a" * 64,
+            },
+        },
+    )
+    _add_backfill_case(root)
+    loose = tmp_path / "loose"
+    unified_history.materialize_store(root, loose)
+    _add_loose_backfill_record(loose, "0.5.0", "captured")
+    new_case_path = loose / "dynamo_v2-0.5.0/gemma4/UNIFIED.10-reason_only.yaml"
+    new_case_document = unified_history.load_yaml(new_case_path)
+    new_case_document.pop("capture_origin")
+    new_case_path.write_text(
+        unified_history.dump_yaml(new_case_document), encoding="utf-8"
+    )
+    before = {
+        path.relative_to(root): path.read_bytes()
+        for path in root.rglob("*.yaml")
+    }
+
+    with pytest.raises(ValueError, match="only bound, conflict-free active-case additions"):
+        unified_history.update_store_from_loose(root, loose, complete_snapshot=False)
+
+    assert {
+        path.relative_to(root): path.read_bytes()
+        for path in root.rglob("*.yaml")
+    } == before
+
+
 def test_source_capture_origin_is_pinned_for_an_inherited_unchanged_observation(tmp_path):
     root = _store(tmp_path / "store")
     _write_capture(root, "0.5.0", {"text_only": _change()})

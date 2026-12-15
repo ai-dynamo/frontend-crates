@@ -23,6 +23,10 @@
 //! - a JSON value is held only when its schema uses keywords XGrammar compiles, where the
 //!   serving layer compiles the schema to find out.
 //!
+//! When copying tool-level definitions, Dynamo deliberately adds `additionalProperties: true`
+//! to a held tool argument whose schema contains only `"type": "object"` and optional
+//! annotations that XGrammar ignores. SGLang copies the definitions without adding that keyword.
+//!
 //! Under automatic choice, held names must be ASCII: XGrammar cannot exclude a
 //! non-ASCII name from the loose fallback without weakening its argument schema.
 //!
@@ -662,6 +666,14 @@ fn json_value_schema(schema: &Value, parameters: &Map<String, Value>) -> Value {
         if let Some(definitions) = parameters.get(key) {
             merged.insert(key.to_string(), definitions.clone());
         }
+    }
+    if !merged.is_empty()
+        && schema
+            .keys()
+            .all(|key| key == "type" || (key != "$id" && ANNOTATIONS.contains(&key.as_str())))
+        && schema.get("type").is_some_and(|ty| ty == "object")
+    {
+        merged.insert("additionalProperties".to_string(), Value::Bool(true));
     }
     if schema.get("nullable").is_some_and(truthy) {
         // XGrammar ignores `nullable`.

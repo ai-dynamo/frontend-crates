@@ -36,6 +36,7 @@ use aho_corasick::AhoCorasick;
 use moka::sync::Cache;
 use rustc_hash::FxHasher;
 
+use super::chunked::{OrdinaryChunking, ReferenceCutState};
 use crate::{
     TokenIdType,
     traits::{Encoder, PrefixSplitRules},
@@ -46,6 +47,9 @@ type Blake3Hash = [u8; 32];
 
 /// First byte hashed for a segment key (see [`L1Cache::segment_key`]).
 const SEGMENT_KEY_TAG: u8 = 0xFF;
+
+/// First byte hashed for a chunk key (see [`L1Cache::chunk_hasher`]).
+const CHUNK_KEY_TAG: u8 = 0xFE;
 
 /// Keys are blake3 digests (already uniformly distributed), so a fast non-DoS-resistant
 /// hasher suffices — no need for the default SipHash.
@@ -58,6 +62,8 @@ type PrefixCache = Cache<Blake3Hash, CachedPrefix, PrefixHasher>;
 struct CachedPrefix {
     namespace: Blake3Hash,
     tokens: Arc<[TokenIdType]>,
+    /// Reference cut scanner state at the end of a chunk entry; `None` for other entries.
+    chunk_state: Option<ReferenceCutState>,
 }
 
 impl CachedPrefix {
@@ -328,8 +334,45 @@ impl L1Cache {
             CachedPrefix {
                 namespace: self.namespace_hash,
                 tokens,
+                chunk_state: None,
             },
         );
+    }
+
+    /// Hasher for chunk keys of one ordinary segment: feed it the segment text in order
+    /// and finalize at each chunk end. A chunk key is the digest of the segment prefix
+    /// that ends at the chunk, so it identifies the chunk's start, end and the reference
+    /// cut state at its start. UTF-8 never contains `0xFE`, so the key space is disjoint
+    /// from prefix keys; the first byte also differs from segment keys.
+    pub(super) fn chunk_hasher(&self, rule: OrdinaryChunking) -> blake3::Hasher {
+        let mut hasher = self.hasher();
+        hasher.update(&[CHUNK_KEY_TAG]);
+        hasher.update(&rule.key_tag());
+        hasher
+    }
+
+    pub(super) fn insert_chunk(
+        &self,
+        hash: Blake3Hash,
+        tokens: Arc<[TokenIdType]>,
+        state: ReferenceCutState,
+    ) {
+        self.cache.cache.insert(
+            hash,
+            CachedPrefix {
+                namespace: self.namespace_hash,
+                tokens,
+                chunk_state: Some(state),
+            },
+        );
+    }
+
+    pub(super) fn get_chunk(
+        &self,
+        key: &Blake3Hash,
+    ) -> Option<(Arc<[TokenIdType]>, ReferenceCutState)> {
+        let entry = self.cache.cache.get(key)?;
+        Some((entry.tokens, entry.chunk_state?))
     }
 
     /// Key of one renderer segment's tokens.
