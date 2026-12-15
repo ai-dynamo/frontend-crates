@@ -67,6 +67,9 @@ pub enum MediaStageKind {
     Process,
     /// The tokens that the engine drops after the processor.
     Reduce,
+    /// A kind that the crate does not know.
+    #[serde(other)]
+    Unknown,
 }
 
 /// The spec that serves one modality.

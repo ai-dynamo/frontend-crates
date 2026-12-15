@@ -196,7 +196,8 @@ for example video `select` `up_to` with `max_frames`. A video `select` stage
 gives the frame rule under which the router picks the frames with
 `plan_frames`. An `Err` for a modality means that the crate cannot give the
 engine's token count, so the router routes that media by text prefix. An
-unknown file, rule or param gives an `Err`; the crate never ignores one.
+unknown file, stage kind, rule or param gives an `Err`; the crate never
+ignores one.
 
 `ProcessorSpec::model_facts` gives what a host reads around the processor:
 the position scheme, the token ids of the expanded prompt, and the code that

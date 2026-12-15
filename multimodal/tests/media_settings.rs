@@ -163,6 +163,10 @@ fn a_stage_that_the_crate_does_not_run_routes_that_modality_by_text() {
              num_frames: None, count: Trunc, rounding: RoundF64 })",
         ),
         (
+            json!({"stages": [{"kind": "crop", "rule": "center", "params": {}}]}),
+            "the crate runs no video Unknown stage named center",
+        ),
+        (
             json!({"stages": [up_to, up_to]}),
             "the crate plans one video select stage",
         ),
